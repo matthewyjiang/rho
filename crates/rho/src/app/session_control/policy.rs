@@ -20,17 +20,18 @@ use crate::caller_context::{Access, CallerContext, Scope, Workspaces};
 // already runs at once (`config::DEFAULT_AGENT_CONCURRENCY`). The daemon's
 // `sessions` tool queues in that budget instead, under a higher tripwire
 // (`DAEMON_MAX_SESSIONS`).
-pub(crate) const DEFAULT_MAX_SESSIONS: u32 = crate::config::DEFAULT_AGENT_CONCURRENCY as u32;
+pub(crate) const DEFAULT_MAX_SESSIONS: u32 = crate::config::DEFAULT_AGENT_CONCURRENCY.get() as u32;
 
 /// How many sessions a daemon session may have running or queued through
 /// its `sessions` tool. Their turns wait `queued` for the daemon's agent
 /// budget; this only stops a runaway loop of starts, each of which opens a
 /// session (and maybe a worktree) before its turn queues.
 //
-// Tripwire: the highest `behavior.agent_concurrency` a config may set
+// Tripwire: the highest number `behavior.agent_concurrency` takes
 // (`config::MAX_AGENT_CONCURRENCY`), so no budget a person sets is refused
-// before it is queued.
-pub(crate) const DAEMON_MAX_SESSIONS: u32 = crate::config::MAX_AGENT_CONCURRENCY as u32;
+// before it is queued. With no cap there, there is none here either
+// (`Limits::max_sessions`).
+pub(crate) const DAEMON_MAX_SESSIONS: u32 = crate::config::MAX_AGENT_CONCURRENCY.get() as u32;
 
 /// One session-control action. Each maps one to one onto the protocol:
 /// `rho/job/list`, an attach's replay, `rho/session/new` and `prompt`,
@@ -278,8 +279,9 @@ pub(crate) struct Limits {
     /// once, counting every call of the holder's the core admits:
     /// `rho mcp serve --max-sessions`, or for the `sessions` tool
     /// [`DAEMON_MAX_SESSIONS`] in the daemon and, outside it, the first
-    /// calling session's `agent_concurrency`.
-    pub(crate) max_sessions: u32,
+    /// calling session's `agent_concurrency`. `None` for no cap, as either
+    /// has while `agent_concurrency` is `"unlimited"`.
+    pub(crate) max_sessions: Option<u32>,
     /// The deepest a session the caller starts may run: the calling
     /// session's `behavior.max_session_depth`, or `rho mcp serve
     /// --max-depth`, which defaults to it.
@@ -290,7 +292,7 @@ impl Limits {
     /// No session at any depth: for a caller that only reads or follows,
     /// as a watch's check.
     pub(crate) const NONE: Self = Self {
-        max_sessions: 0,
+        max_sessions: Some(0),
         max_depth: 0,
     };
 }
@@ -317,6 +319,18 @@ pub(crate) enum Refusal {
     Workspace {
         holder: Holder,
         workspace: PathBuf,
+        allowed: Vec<PathBuf>,
+    },
+    /// A lead that named no workspace, whose folder rho would make in
+    /// `leads`.
+    #[error(
+        "{holder} may not reach {}, where rho makes a lead's folder; name a folder it may reach as `workspace`: {}",
+        leads.display(),
+        list_paths(allowed)
+    )]
+    LeadFolder {
+        holder: Holder,
+        leads: PathBuf,
         allowed: Vec<PathBuf>,
     },
     #[error(

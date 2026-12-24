@@ -2,153 +2,24 @@
 //! connection. Set `RHO_BROWSER_EXECUTABLE` to one and run with
 //! `--include-ignored`.
 
-use futures_util::future::BoxFuture;
-use std::{sync::Arc, time::Duration};
+use std::sync::Arc;
 
 use pretty_assertions::assert_eq;
-use rho_browser::tab::Tab;
 use rho_protocol::{
-    self as wire, methods::BrowserWatch, BrowserCursor, BrowserCursorParams, BrowserDestination,
-    BrowserFrameAckParams, BrowserFrameAckResponse, BrowserFrames, BrowserInput, BrowserModifiers,
-    BrowserMouseAction, BrowserTabAction, BrowserUnwatchParams, BrowserUnwatchResponse,
-    BrowserWatchParams, BrowserWatchResponse, BuildId, Client, ClientHello, ClientInfo,
-    ConnectionId, DaemonInfo, DaemonNotification, DaemonStatus, Notifications, RestartCost,
-    RpcError, Service, SettingsService,
+    self as wire, methods::BrowserWatch, BrowserCursor, BrowserCursorParams, BrowserInput,
+    BrowserModifiers, BrowserMouseAction, BrowserWatchParams, ConnectionId, DaemonNotification,
 };
 use tempfile::TempDir;
 
 use super::super::{test_sessions::load_browsing, Sessions};
+use super::test_client::{connect, next, open_tab, Pointing, BUDGET};
 use crate::{
     app::{
         daemon_host::jobs::{JobRegistry, JobStore},
         pull_requests::ScriptedForge,
     },
-    browser::{
-        drive::{PersonTabs, Refused},
-        view::{Driver, ViewTab},
-        Browsers, SessionBrowser, VIEWPORT,
-    },
+    browser::{drive::PersonTabs, Browsers},
 };
-
-/// Bounds each wait on the browser; never the way the test syncs.
-const BUDGET: Duration = Duration::from_secs(10);
-
-/// Serves the browser watch methods as the daemon does, from `Sessions`.
-struct Watching(Arc<Sessions>);
-
-impl Service for Watching {
-    fn refused_newer(&self, _: wire::ProtocolVersion) -> RestartCost {
-        RestartCost {
-            in_progress: 0,
-            clients: 0,
-        }
-    }
-
-    fn skewed(&self, _: &ClientInfo, _: &BuildId) -> RestartCost {
-        RestartCost {
-            in_progress: 0,
-            clients: 0,
-        }
-    }
-
-    async fn status(&self) -> DaemonStatus {
-        unreachable!("the test asks no status")
-    }
-
-    async fn stop(&self) {}
-
-    async fn restart(&self) {}
-
-    async fn list_jobs(&self) -> wire::JobListResponse {
-        unreachable!("the test lists no jobs")
-    }
-
-    async fn watch_browser(
-        &self,
-        params: BrowserWatchParams,
-    ) -> Result<(BrowserWatchResponse, BrowserFrames), RpcError> {
-        self.0.watch_browser(params).await
-    }
-
-    async fn ack_browser_frame(
-        &self,
-        params: BrowserFrameAckParams,
-    ) -> Result<BrowserFrameAckResponse, RpcError> {
-        self.0.ack_browser_frame(params)
-    }
-
-    async fn unwatch_browser(
-        &self,
-        params: BrowserUnwatchParams,
-    ) -> Result<BrowserUnwatchResponse, RpcError> {
-        Ok(self.0.unwatch_browser(params))
-    }
-}
-
-impl SettingsService for Watching {}
-
-/// A client of `sessions` over an in-memory connection.
-async fn connect(sessions: &Arc<Sessions>) -> (Client, Notifications) {
-    let (stream, served) = tokio::io::duplex(1 << 20);
-    let info = DaemonInfo {
-        version: "test".into(),
-        pid: 0,
-        build: BuildId::of_this_crate(),
-    };
-    let service = Arc::new(Watching(Arc::clone(sessions)));
-    tokio::spawn(async move {
-        rho_protocol::serve_connection(served, &info, service, std::future::pending()).await
-    });
-    let hello = ClientHello::command(ClientInfo {
-        name: "browser-watch-test".into(),
-        version: "0".into(),
-    });
-    let (client, notifications, _) = Client::handshake(stream, hello).await.unwrap();
-    (client, notifications)
-}
-
-/// Opens a tab in `browser`'s context showing `url`, and lists it in the
-/// session's view as tab `id`, as the session's browser tools do.
-async fn open_tab(browser: &SessionBrowser, id: &str, url: &str) -> Tab {
-    let context = browser.context().await.unwrap();
-    let tab = Tab::open(context.connection(), context.id(), VIEWPORT)
-        .await
-        .unwrap();
-    tab.load(url, BUDGET).await.unwrap();
-    browser.show(|view| {
-        view.tabs.push(ViewTab {
-            id: id.into(),
-            target: tab.page().target_id().clone(),
-            title: String::new(),
-            url: url.into(),
-            loading: false,
-        });
-    });
-    tab
-}
-
-/// The next of `notifications` that `pick` takes, if one comes within
-/// `wait`.
-async fn next<T>(
-    notifications: &mut Notifications,
-    wait: Duration,
-    pick: impl Fn(DaemonNotification) -> Option<T>,
-) -> Option<T> {
-    tokio::time::timeout(wait, async {
-        loop {
-            match notifications.recv().await {
-                Some(notification) => {
-                    if let Some(picked) = pick(notification) {
-                        return picked;
-                    }
-                }
-                None => panic!("the connection closed"),
-            }
-        }
-    })
-    .await
-    .ok()
-}
 
 fn cursor(notification: DaemonNotification) -> Option<BrowserCursorParams> {
     match notification {
@@ -161,40 +32,6 @@ fn cursor(notification: DaemonNotification) -> Option<BrowserCursorParams> {
 const ANIMATED: &str = "data:text/html,<style>@keyframes s{to{transform:rotate(1turn)}}\
     div{width:300px;height:300px;background:linear-gradient(red,blue);\
     animation:s 1s linear infinite}</style><div></div>";
-
-/// A person's tabs whose page has a pointer cursor everywhere, which carry
-/// out nothing else.
-struct Pointing;
-
-impl PersonTabs for Pointing {
-    fn input(
-        &self,
-        _: String,
-        _: BrowserInput,
-    ) -> BoxFuture<'_, Result<Option<BrowserCursor>, Refused>> {
-        Box::pin(async { Ok(Some(BrowserCursor::Pointer)) })
-    }
-
-    fn navigate(&self, tab: String, _: BrowserDestination) -> BoxFuture<'_, Result<(), Refused>> {
-        Box::pin(async move { Err(Refused::NoTab(tab)) })
-    }
-
-    fn tab(&self, _: BrowserTabAction) -> BoxFuture<'_, Result<Option<String>, Refused>> {
-        Box::pin(async { Ok(None) })
-    }
-
-    fn close(&self) -> BoxFuture<'_, ()> {
-        Box::pin(async {})
-    }
-
-    fn fit(&self) -> BoxFuture<'_, ()> {
-        Box::pin(async {})
-    }
-
-    fn follow(&self) -> BoxFuture<'_, ()> {
-        Box::pin(async {})
-    }
-}
 
 // Covers: while a person drives, a client watching the tab under their
 // pointer gets the page's cursor after their input, over its connection,
@@ -232,11 +69,13 @@ async fn a_watch_sends_the_cursor_under_the_persons_pointer() {
         async move { client.request::<BrowserWatch>(&params).await.unwrap().watch }
     };
 
-    let _tab = open_tab(&browser, "tab-1", ANIMATED).await;
-    let _other = open_tab(&browser, "tab-2", ANIMATED).await;
+    for id in ["tab-1", "tab-2"] {
+        let tab = open_tab(&browser, id).await;
+        tab.load(ANIMATED, BUDGET).await.unwrap();
+    }
     let first = watch("tab-1").await;
     let _elsewhere = watch("tab-2").await;
-    browser.control(Driver::Person, ConnectionId::new(1));
+    browser.take_over(ConnectionId::new(1), None).await.unwrap();
     let moved = BrowserInput::Mouse {
         action: BrowserMouseAction::Moved,
         x: 10.0,

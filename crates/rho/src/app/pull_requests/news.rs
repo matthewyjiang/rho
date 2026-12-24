@@ -10,6 +10,7 @@ use rho_protocol::{
 };
 
 use super::{
+    model::GITHUB,
     record::NEWS_PER_SESSION,
     state::{Change, CheckRef, CheckTally, End, Failure, Gate, News, Remark, Reviewed},
     watch::{COMMENT_WAKE_LIMIT, READ_FAILURE_LIMIT},
@@ -64,7 +65,7 @@ pub(crate) fn prompt(news: &[News], dropped: u32) -> String {
 fn omitted(count: usize) -> String {
     let updates = plural(count, "update", "updates");
     format!(
-        "... {count} more pull request {updates} left out to fit {} KiB; read their current state with gh.",
+        "... {count} more pull request {updates} left out to fit {} KiB; read their current state.",
         MODEL_NOTIFICATION_BYTES / 1024
     )
 }
@@ -98,13 +99,9 @@ impl News {
             notification_item(outcome, tone(outcome), subject.clone(), text)
         };
         let commit = on_head(self);
-        let pushed = self.pushed.then(|| {
-            let head = self.head.as_deref().map_or("", short);
-            item(
-                NotificationOutcome::NewCommits,
-                format!("New commits: the head is now {head}"),
-            )
-        });
+        let pushed = self
+            .pushed
+            .then(|| item(NotificationOutcome::NewCommits, new_commits(self)));
         let changes = self.changes.iter().map(|change| {
             let (outcome, text) = change_item(change, &commit);
             item(outcome, text)
@@ -137,7 +134,11 @@ impl News {
         details.extend(self.head.as_ref().map(|head| format!("head: {head}")));
         NotificationCard {
             title: format!("{} · {label}", capitalized(&outcomes.join(", "))),
-            sender: "github".into(),
+            sender: match self.pr.repo.host.as_str() {
+                GITHUB => "github",
+                host => host,
+            }
+            .into(),
             recipient: "session".into(),
             delivery: NotificationDelivery::Received,
             tone,
@@ -175,8 +176,23 @@ fn capitalized(text: &str) -> String {
     })
 }
 
+/// What new commits `news` comes after, for a `pushed` one: the new head,
+/// or that another repository of the pull request moved.
+fn new_commits(news: &News) -> String {
+    if news.pushed_elsewhere {
+        return "New commits: another repository of the pull request moved".to_owned();
+    }
+    let head = news.head.as_deref().map_or("", short);
+    format!("New commits: the head is now {head}")
+}
+
 /// Which head `news`'s checks ran on, as " on <short oid>", if it knows.
+/// Nothing after a push to another repository of the pull request only:
+/// its head here is not what changed.
 fn on_head(news: &News) -> String {
+    if news.pushed_elsewhere {
+        return String::new();
+    }
     news.head
         .as_deref()
         .map(|head| format!(" on {}", short(head)))
@@ -188,9 +204,9 @@ fn change_lines(news: &News) -> Vec<String> {
     let commit = on_head(news);
     let mut lines = Vec::new();
     if news.pushed {
-        let head = news.head.as_deref().map_or("", short);
         lines.push(format!(
-            "- New commits: the head is now {head}, so earlier check results no longer apply."
+            "- {}, so earlier check results no longer apply.",
+            new_commits(news)
         ));
     }
     for change in &news.changes {
@@ -312,6 +328,15 @@ fn remark_line(remark: &Remark) -> String {
     )
 }
 
+/// ` into main`, or nothing for a base an adapter didn't name.
+fn into(base: &str) -> String {
+    if base.is_empty() {
+        String::new()
+    } else {
+        format!(" into {base}")
+    }
+}
+
 fn end_line(end: &End, label: &str, url: &str) -> String {
     match end {
         End::Merged { by, commit, base } => {
@@ -324,7 +349,8 @@ fn end_line(end: &End, label: &str, url: &str) -> String {
                 .map(|commit| format!(" as {}", short(commit)))
                 .unwrap_or_default();
             format!(
-                "Pull request {label} ({url}) was merged into {base}{by}{commit}, so rho stopped watching it."
+                "Pull request {label} ({url}) was merged{}{by}{commit}, so rho stopped watching it.",
+                into(base)
             )
         }
         End::Closed => format!(
@@ -411,7 +437,7 @@ fn end_item(end: &End) -> (NotificationOutcome, String) {
                 .unwrap_or_default();
             (
                 NotificationOutcome::Merged,
-                format!("Merged into {base}{by}"),
+                format!("Merged{}{by}", into(base)),
             )
         }
         End::Closed => (

@@ -120,7 +120,7 @@ async fn a_person_drives_the_tabs_the_agent_uses_while_it_waits() {
     let page = format!("http://{}/", serve(PAGE).await);
     let connection = ConnectionId::new(1);
 
-    browser.control(Driver::Person, connection);
+    browser.take_over(connection, None).await.unwrap();
     let opened = browser.person_tab(BrowserTabAction::New).await.unwrap();
     browser
         .person_navigate(
@@ -236,7 +236,7 @@ async fn take_over_and_load(
             .any(|tab| tab.id == opened && tab.url == page && !tab.loading)
     })
     .await;
-    browser.control(Driver::Agent, connection);
+    browser.hand_back();
     taken
 }
 
@@ -371,7 +371,7 @@ async fn a_persons_tabs_render_at_their_size_until_the_agent_gets_them_back() {
     browser.person_resize(wider).unwrap();
     // The person's next action holds the tabs after the resize's fit.
     let after_resize = laid_out_at(&tabs, "tab-1").await;
-    browser.control(Driver::Agent, connection);
+    browser.hand_back();
     let (person_drove, for_the_agent) = {
         let held = tabs.hold().await.unwrap();
         (held.person_drove, held.tabs.has("tab-1"))
@@ -444,7 +444,7 @@ async fn the_tabs_answer_the_cursor_under_the_persons_pointer() {
     let page = format!("http://{}/", serve(CURSORS).await);
     let connection = ConnectionId::new(1);
     take_over_and_load(&browser, &mut view, connection, &page).await;
-    browser.control(Driver::Person, connection);
+    browser.take_over(connection, None).await.unwrap();
 
     let moved = |x, y| BrowserInput::Mouse {
         action: BrowserMouseAction::Moved,

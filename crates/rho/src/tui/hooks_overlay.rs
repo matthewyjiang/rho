@@ -4,9 +4,10 @@
 //! field that decides what runs is on screen: files, the untrusted-file
 //! notice, argv, working directory, timeout, and environment. Field values
 //! share a column, and each argv element stays one token, so a wrapped path
-//! cannot be read as another argument.
+//! cannot be read as another argument. A hook that failed also shows its
+//! latest failure.
 
-use std::time::Instant;
+use std::{borrow::Cow, time::Instant};
 
 use ratatui::{
     style::Style,
@@ -20,7 +21,7 @@ use super::{
     theme::Theme,
     App, ComposerMode, PanelOverlay,
 };
-use crate::hooks::{HookContractView, HookListedStatus, HookReport};
+use crate::hooks::{HookActivityView, HookContractView, HookListedStatus, HookReport};
 
 const TITLE: &str = "Hooks";
 const FOOTER: &str = "Enter/Esc close";
@@ -52,8 +53,8 @@ impl PanelBody for HooksOverlay {
         TITLE
     }
 
-    fn footer(&self) -> &str {
-        FOOTER
+    fn footer(&self, _width: usize) -> Cow<'_, str> {
+        FOOTER.into()
     }
 
     fn body_lines(&self, width: usize, _now: Instant) -> Vec<Line<'static>> {
@@ -73,12 +74,14 @@ impl App {
 }
 
 fn hooks_body_lines(report: &HookReport, width: usize) -> Vec<Line<'static>> {
-    let mut lines = vec![heading_with_status(
-        "Files",
-        &count_status(report.files.len()),
-        width,
-    )];
-    if report.files.is_empty() {
+    // A file named below did not load, but it was found.
+    let names_unloaded_file = report.skipped_untrusted.is_some() || report.invalid.is_some();
+    let files_status = match report.files.len() {
+        0 if names_unloaded_file => String::new(),
+        count => count_status(count),
+    };
+    let mut lines = vec![heading_with_status("Files", &files_status, width)];
+    if report.files.is_empty() && !names_unloaded_file {
         lines.extend(indented_wrapped_lines(
             NO_FILES,
             ROW_INDENT,
@@ -95,10 +98,7 @@ fn hooks_body_lines(report: &HookReport, width: usize) -> Vec<Line<'static>> {
             ));
         }
     }
-    if report.skipped_untrusted.is_some()
-        || report.skipped_untrusted_error.is_some()
-        || report.invalid.is_some()
-    {
+    if names_unloaded_file && !report.files.is_empty() {
         lines.push(Line::default());
     }
     if let Some(invalid) = &report.invalid {
@@ -143,24 +143,30 @@ fn hooks_body_lines(report: &HookReport, width: usize) -> Vec<Line<'static>> {
         width,
     ));
     if report.hooks.is_empty() {
-        lines.extend(indented_wrapped_lines(
-            NO_HOOKS,
-            ROW_INDENT,
-            width,
-            Theme::dim(),
-        ));
+        if !names_unloaded_file {
+            lines.extend(indented_wrapped_lines(
+                NO_HOOKS,
+                ROW_INDENT,
+                width,
+                Theme::dim(),
+            ));
+        }
         return lines;
     }
     for (index, hook) in report.hooks.iter().enumerate() {
         if index > 0 {
             lines.push(Line::default());
         }
-        lines.extend(hook_lines(hook, width));
+        lines.extend(hook_lines(hook, &report.recent_activity, width));
     }
     lines
 }
 
-fn hook_lines(hook: &HookContractView, width: usize) -> Vec<Line<'static>> {
+fn hook_lines(
+    hook: &HookContractView,
+    activity: &[HookActivityView],
+    width: usize,
+) -> Vec<Line<'static>> {
     let indent = " ".repeat(ROW_INDENT.min(width));
     let mut lines = vec![heading_with_status(
         &format!("{indent}{}", hook.id),
@@ -177,6 +183,9 @@ fn hook_lines(hook: &HookContractView, width: usize) -> Vec<Line<'static>> {
             width,
             Theme::warning(),
         ));
+    }
+    if let Some((note, style)) = failure_note(hook, activity) {
+        lines.extend(indented_wrapped_lines(&note, FIELD_INDENT, width, style));
     }
     let label_width = FIELD_LABELS
         .iter()
@@ -219,6 +228,29 @@ fn status_note(status: HookListedStatus) -> Option<(&'static str, Style)> {
             Theme::warning(),
         )),
     }
+}
+
+/// The latest failure of a hook the session runs, dim once a later run did
+/// not fail. `activity` is oldest first.
+fn failure_note(hook: &HookContractView, activity: &[HookActivityView]) -> Option<(String, Style)> {
+    match hook.status {
+        HookListedStatus::Active | HookListedStatus::Stale => {}
+        HookListedStatus::Off
+        | HookListedStatus::Untrusted
+        | HookListedStatus::Pending
+        | HookListedStatus::NeedsReopen => return None,
+    }
+    let (runs_since, failure) = activity
+        .iter()
+        .rev()
+        .filter(|run| run.hook == hook.id)
+        .enumerate()
+        .find_map(|(runs_since, run)| Some((runs_since, run.failure()?)))?;
+    Some(if runs_since == 0 {
+        (format!("failed: {failure}"), Theme::error())
+    } else {
+        (format!("failed earlier: {failure}"), Theme::dim())
+    })
 }
 
 /// Columns for one contract field. The label yields before the value does.

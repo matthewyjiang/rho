@@ -110,6 +110,7 @@ rho mcp secret delete exa EXA_API_KEY   # or: rho mcp secret rm
 
 - **Where they live.** In the credential store of the [daemon](../daemon.md), under the server's identity, beside its [OAuth](#oauth) tokens: the store the daemon's config selects, never one a client's `RHO_CREDENTIAL_STORE` names. Secrets live on the machine that runs the server, so they work the same from a remote client or a service, whose environment you cannot easily change.
 - **When they apply.** A server reads them each time it connects, so a session opened after you store one uses it, with no daemon restart. A running session picks up a stored or changed secret on [`/mcp reload`](#reloading-servers), which restarts the servers that read it.
+- **Copying to another machine.** A client that copies servers between machines can copy their stored secrets with them, sealed so that the client never sees a value ([protocol](/protocol#copying-stored-mcp-secrets)). Undoing the copy restores the server and its secrets together. If you copy a server without its secrets over one of the same name, it reads the values already stored on that machine, so check that its `command` or `url` is one you trust with them.
 - **Missing secrets.** A server whose secret holds no value is not started. `/mcp` and `rho mcp list --connect` show it as `needs secret`, naming the secrets to store; `rho mcp list --connect --json` lists them as `missing_secrets`. `rho mcp list --connect` starts the servers itself and reads the store this machine's daemon uses, so run it where the daemon runs; from a remote client, use `/mcp`.
 - **One source each.** A name may not also appear in `env` or `env_from_env`, or, for headers, in `headers` or `headers_from_env`. Header names match in any casing, as do variable names on Windows. A server that breaks this rule is reported as invalid and not started; the other servers still load.
 - **Asked by the agent.** An agent that configures a server can ask you for its secret itself, with [`request_secret`](/tools-workspace#secrets): you type it into a masked prompt, the session's commands get it as an environment variable the agent never sees, and the agent stores it under the server's secret name by piping that variable to `rho mcp secret set`, as in `printf %s "$EXA_KEY" | rho mcp secret set exa EXA_API_KEY`. The prompt names the variable, not the server, and the server receives the secret wherever its config points: the agent may have written that config, so check the server's `command` or `url` in `[mcp.servers.<id>]` before it reloads. In Auto or Bypass mode no person approves the store in between. In an ACP or `rho run` session, which has no `request_secret`, store the secret with `rho mcp secret set` yourself.
@@ -358,7 +359,7 @@ An elicitation is for the user alone, since the server takes any answer as the u
 | What happened | What the server is told |
 | --- | --- |
 | The user filled the form in | `accept`, with the answers typed to the schema |
-| The user dismissed the form | `cancel`, which also ends the turn |
+| The user dismissed the form | `cancel` |
 | Rho could not ask, or could not type the answer | `decline` |
 
 Rho declines rather than failing the request, because a decline is a first-class MCP answer that lets the server carry on without the information.
@@ -411,6 +412,8 @@ A session connects its servers when it opens. `/mcp reload` brings a running ses
 The model sees the new tools on its next request. A reload that started or stopped a server rewrites the system prompt, which names the servers, so the next request pays for the prompt again. Rho reloads between turns only; during a turn, the daemon refuses. A config that does not load leaves the servers as they were. A daemon client asks for the same with [`rho/session/mcp/reload`](/protocol#reloading-a-session-s-mcp-servers).
 
 The agent can reload too. Its `mcp_reload` tool, which it calls through `codemode`, does the same reload during a turn, so an agent that just added a server to config, or [asked you for its secret](#stored-secrets), can bring it up without you running `/mcp reload`. It answers with what it kept, started, and stopped, and which servers still wait for a secret. The servers start right away; their tools join the session when the turn ends, and the model can call them from its next turn. The tool needs no approval: it starts only what config already names, as opening a session does, and editing that config is what asks.
+
+An agent a session starts connects the servers config names when that agent starts, not the ones its parent opened with. This covers a subagent, a follow-up of a finished one, `/agent:<name>`, and a workflow run's agent nodes. So after you edit config, an agent can have different servers from an older session that started it, until you reload that session. Servers the session's client passed in stay with it and its subagents. When the config does not load, the agent starts without any of its servers, and a notice in the agent's transcript names the file and the command that shows what is wrong with it.
 
 ## Runtime differences
 

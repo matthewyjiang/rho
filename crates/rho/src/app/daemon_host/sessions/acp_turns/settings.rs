@@ -6,15 +6,24 @@
 use std::path::Path;
 
 use rho_protocol as wire;
+use rho_sdk::ReasoningLevel;
 
+use super::super::started_agent::ClaudeModel;
 use crate::{
-    app::agent_binding::ExternalAgent, permission::PermissionMode, runtime_options::RuntimeOptions,
+    agent::AgentRuntime,
+    app::{agent_binding::ExternalAgent, session_events::external_options},
+    claude_runtime::models::EFFORT_CONFIG_ID,
+    permission::PermissionMode,
+    runtime_options::RuntimeOptions,
     subagent,
 };
 
 /// The settings a session an agent runs keeps in its folder, which its
 /// turns take over the agent's bound ones.
 const AGENT_SETTINGS_FILE: &str = "settings.json";
+
+/// The effort option that leaves the level to Claude.
+const CLAUDES_OWN: &str = "default";
 
 /// What [`AGENT_SETTINGS_FILE`] keeps.
 #[derive(Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
@@ -28,6 +37,10 @@ struct AgentSettings {
     /// agent's.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     options: Option<RuntimeOptions>,
+    /// The effort the session took from its starter, for an agent on its
+    /// starter's model that names none of its own.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    starters_effort: Option<ReasoningLevel>,
 }
 
 /// Readies the session folder `artifacts` for `agent`, which a handoff
@@ -49,13 +62,14 @@ pub(in crate::app::daemon_host::sessions) fn reset(
     write(artifacts, agent)
 }
 
-/// Saves `agent`'s mode, model and runtime options in the session folder
-/// `artifacts`.
+/// Saves `agent`'s mode, model, runtime options and its starter's effort in
+/// the session folder `artifacts`.
 pub(super) fn write(artifacts: &Path, agent: &ExternalAgent) -> anyhow::Result<()> {
     let settings = AgentSettings {
         permission_mode: Some(agent.permission_mode().as_str().to_owned()),
         model: agent.agent().artifact_identity().model,
         options: Some(agent.runtime_options().clone()),
+        starters_effort: agent.starters_effort(),
     };
     subagent::ensure_private_directory(artifacts)?;
     let path = artifacts.join(AGENT_SETTINGS_FILE);
@@ -79,7 +93,11 @@ pub(super) fn restore(
         permission_mode,
         model,
         options,
+        starters_effort,
     } = read(artifacts)?;
+    if let Some(effort) = starters_effort {
+        agent.follow_effort(effort);
+    }
     if let Some(model) = model {
         agent.set_model(model);
     }
@@ -111,6 +129,7 @@ struct Kept {
     permission_mode: Option<PermissionMode>,
     model: Option<String>,
     options: Option<RuntimeOptions>,
+    starters_effort: Option<ReasoningLevel>,
 }
 
 /// What the session folder `artifacts` keeps: nothing without its file, and
@@ -124,6 +143,7 @@ fn read(artifacts: &Path) -> anyhow::Result<Kept> {
         permission_mode,
         model,
         options,
+        starters_effort,
     } = match std::fs::read(&path) {
         Ok(bytes) => serde_json::from_slice(&bytes).map_err(|error| unreadable(&error))?,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => AgentSettings::default(),
@@ -137,6 +157,7 @@ fn read(artifacts: &Path) -> anyhow::Result<Kept> {
         permission_mode,
         model,
         options,
+        starters_effort,
     })
 }
 
@@ -155,6 +176,15 @@ impl super::AcpTurns {
         self.keep(next)
     }
 
+    /// Runs the session just opened in `mode`, without keeping it: its
+    /// folder still holds the one a person chose.
+    pub(in crate::app::daemon_host::sessions) fn open_in(
+        &mut self,
+        mode: PermissionMode,
+    ) -> anyhow::Result<()> {
+        self.agent.set_permission_mode(mode)
+    }
+
     /// Runs later turns on `model`, kept with the session; one the session
     /// could not keep is refused. The agent refuses a model it does not
     /// offer as the next turn starts.
@@ -164,6 +194,23 @@ impl super::AcpTurns {
     ) -> anyhow::Result<()> {
         let mut next = self.agent.clone();
         next.set_model(model);
+        self.keep(next)
+    }
+
+    /// Runs its turns on what `starter`, the session that started it, runs
+    /// on: its model, and its effort unless the agent names its own. Kept
+    /// with the session.
+    pub(in crate::app::daemon_host::sessions) fn follow_starter(
+        &mut self,
+        starter: &ClaudeModel,
+    ) -> anyhow::Result<()> {
+        let mut next = self.agent.clone();
+        if let Some(model) = &starter.model {
+            next.set_model(model.clone());
+        }
+        if let Some(effort) = starter.effort {
+            next.follow_effort(effort);
+        }
         self.keep(next)
     }
 
@@ -186,6 +233,57 @@ impl super::AcpTurns {
         self.keep(next)
     }
 
+    /// The options the session shows: the agent's model, its mode among
+    /// those its runtime's fence takes, and its added directories.
+    pub(in crate::app::daemon_host::sessions) fn options(&self) -> wire::SessionOptions {
+        let identity = self.agent.agent().artifact_identity();
+        let mut options = external_options(
+            &identity.provider,
+            identity.model.as_deref(),
+            self.agent.permission_mode().into(),
+        );
+        options.permission_mode.available = self
+            .agent
+            .permission_modes()
+            .into_iter()
+            .map(wire::PermissionMode::from)
+            .collect();
+        options.added_dirs = self.added_dirs.as_slice().to_vec();
+        options
+    }
+
+    /// What its agent runs on, for a session it starts on the same; `None`
+    /// on another runtime than Claude Code.
+    pub(in crate::app::daemon_host::sessions) fn claude_model(&self) -> Option<ClaudeModel> {
+        let identity = self.agent.agent().artifact_identity();
+        if identity.runtime != AgentRuntime::ClaudeCli {
+            return None;
+        }
+        let chosen = self
+            .agent
+            .runtime_options()
+            .iter()
+            .find_map(|(id, value)| (id == EFFORT_CONFIG_ID).then_some(value));
+        let effort = match chosen {
+            // The person's choice, in place of the agent's own level.
+            Some(CLAUDES_OWN) => None,
+            Some(chosen) => chosen
+                .parse()
+                .inspect_err(|_| {
+                    tracing::warn!(
+                        effort = chosen,
+                        "rho knows no such effort; a session on its starter's model runs at its own"
+                    );
+                })
+                .ok(),
+            None => self.agent.reasoning(),
+        };
+        Some(ClaudeModel {
+            model: identity.model,
+            effort,
+        })
+    }
+
     /// Keeps the settings the session runs with now in its folder, as a
     /// new session that opened in a mode its client asked for does, so a
     /// reopen runs in it.
@@ -206,4 +304,4 @@ impl super::AcpTurns {
 
 #[cfg(test)]
 #[path = "settings_tests.rs"]
-mod tests;
+pub(in crate::app::daemon_host::sessions) mod tests;

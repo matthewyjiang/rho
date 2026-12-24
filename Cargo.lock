@@ -5078,7 +5078,7 @@ dependencies = [
 
 [[package]]
 name = "rho-a2ui"
-version = "0.1.1"
+version = "0.2.0"
 dependencies = [
  "chrono",
  "fancy-regex 0.16.2",
@@ -5091,7 +5091,7 @@ dependencies = [
 
 [[package]]
 name = "rho-agent-tools"
-version = "2.25.0"
+version = "2.32.0"
 dependencies = [
  "base64 0.23.1",
  "calamine",
@@ -5123,7 +5123,7 @@ dependencies = [
 
 [[package]]
 name = "rho-browser"
-version = "0.2.0"
+version = "0.4.0"
 dependencies = [
  "base64 0.23.1",
  "hex",
@@ -5144,9 +5144,10 @@ dependencies = [
 
 [[package]]
 name = "rho-coding-agent"
-version = "3.26.3"
+version = "3.32.0"
 dependencies = [
  "agent-client-protocol",
+ "anstream",
  "anyhow",
  "arboard",
  "async-trait",
@@ -5158,6 +5159,7 @@ dependencies = [
  "core-foundation-sys",
  "crossterm",
  "digest-io",
+ "flate2",
  "fs2",
  "futures-util",
  "gethostname",
@@ -5207,6 +5209,7 @@ dependencies = [
  "similar",
  "sse-stream",
  "starlark",
+ "subtle",
  "syntect",
  "tempfile",
  "termwiz",
@@ -5233,9 +5236,10 @@ dependencies = [
 
 [[package]]
 name = "rho-protocol"
-version = "1.26.0"
+version = "1.33.0"
 dependencies = [
  "base64 0.23.1",
+ "chrono",
  "getrandom 0.4.4",
  "hpke",
  "pretty_assertions",
@@ -5243,6 +5247,7 @@ dependencies = [
  "schemars 1.2.3",
  "serde",
  "serde_json",
+ "serde_path_to_error",
  "sha2 0.11.3",
  "tempfile",
  "thiserror 2.0.21",
@@ -5255,7 +5260,7 @@ dependencies = [
 
 [[package]]
 name = "rho-providers"
-version = "3.17.0"
+version = "3.19.0"
 dependencies = [
  "anyhow",
  "async-io",
@@ -5276,6 +5281,7 @@ dependencies = [
  "rho-sdk",
  "rusqlite",
  "rustls",
+ "rustls-platform-verifier",
  "secret-service",
  "serde",
  "serde_json",
@@ -5296,7 +5302,7 @@ dependencies = [
 
 [[package]]
 name = "rho-sdk"
-version = "6.7.0"
+version = "6.10.0"
 dependencies = [
  "chrono",
  "pretty_assertions",

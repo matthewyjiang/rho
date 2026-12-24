@@ -17,7 +17,7 @@ use rho_protocol::display::DiffRow;
 
 use super::{
     background_tasks::{TaskId, UiOutput},
-    diff_pane::{patch_rows, row_stats},
+    diff_pane::patch_rows,
     local_diff::{self, ChangedFile, DiffSection, FileChange, WorktreeStatus},
     picker::{
         DetailBlock, DetailSheet, DiffDetail, LabelOverflow, OverlayChrome, OverlayShape,
@@ -26,6 +26,7 @@ use super::{
     App, ComposerMode, Entry, PickerBadge, PickerBadgeTone, PickerItem, PickerKeyHints,
     PickerLayout, TabKey, UiPicker,
 };
+use crate::presentation::diff::row_stats;
 
 /// Open viewer state kept beside its picker.
 #[derive(Debug)]
@@ -218,8 +219,6 @@ fn file_item(file: &ChangedFile) -> PickerItem {
         detail: Some(PickerDetail::Text("loading diff…".into())),
         badge: Some(file_badge(file, file.stats)),
         allow_filter_completion: false,
-        // The filter also matches `value`; keep it the path so typing only
-        // ever matches what the row shows.
         ..PickerItem::new(file.path.clone(), file.path.clone())
     }
 }

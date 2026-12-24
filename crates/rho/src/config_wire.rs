@@ -10,14 +10,14 @@
 use std::collections::BTreeMap;
 
 use rho_protocol::{
-    ConfigCategory, ConfigRevision, ConfigSchema, ModelRuntime, ModelSelection, SettingChange,
-    SettingEntry, SettingKey, SettingKind, SettingSpec, SettingValue, ValueSource,
+    ConfigCategory, ConfigRevision, ConfigSchema, ConfigSchemaAnswer, ModelRuntime, ModelSelection,
+    SettingChange, SettingEntry, SettingKey, SettingKind, SettingSpec, SettingValue, ValueSource,
 };
 use rho_providers::reasoning::ReasoningLevel;
 use toml_edit::Value;
 
 use super::{
-    document::{shown, ConfigDocument},
+    document::ConfigDocument,
     entries, load,
     registry::{internal_agent_model, set_internal_agent_model, AGENT_SETTINGS},
     setting::{save_settings, AnySetting, ConfigError, ModelSetting},
@@ -38,8 +38,13 @@ const CATEGORIES: [(&str, &str); 7] = [
 
 /// Every agent setting, with the pages they sit on and the tables only a
 /// hand edit changes.
-pub(crate) fn agent_schema() -> ConfigSchema {
-    ConfigSchema {
+pub(crate) fn agent_schema() -> ConfigSchemaAnswer {
+    let unlimited = AGENT_SETTINGS
+        .iter()
+        .filter(|setting| setting.takes_unlimited())
+        .map(|setting| SettingKey::new(setting.key()))
+        .collect();
+    let schema = ConfigSchema {
         categories: CATEGORIES
             .iter()
             .map(|(id, label)| ConfigCategory {
@@ -52,7 +57,8 @@ pub(crate) fn agent_schema() -> ConfigSchema {
             .map(|setting| setting.spec())
             .collect(),
         file_only: load::file_only_tables(),
-    }
+    };
+    ConfigSchemaAnswer::new(schema, unlimited)
 }
 
 /// The agent settings `config` holds, each marked as set by `doc` or
@@ -279,7 +285,11 @@ pub(crate) fn spec_values(
                 },
                 Ok(None) => default_entry(spec),
                 Err(message) => {
-                    errors.push(ConfigError::at(spec.key.as_str(), message));
+                    let path = spec.key.as_str().split('.').collect::<Vec<_>>();
+                    errors.push(ConfigError::at(
+                        spec.key.as_str(),
+                        doc.placed(&path, message),
+                    ));
                     default_entry(spec)
                 }
             };
@@ -393,11 +403,8 @@ fn plain(value: &Value) -> Result<SettingValue, String> {
         Value::String(text) => Ok(SettingValue::Text(text.value().clone())),
         Value::Integer(number) => u64::try_from(*number.value())
             .map(SettingValue::Integer)
-            .map_err(|_| format!("must not be negative; got {}", shown(value))),
-        _ => Err(format!(
-            "must be true, false, a number, or a string; got {}",
-            shown(value)
-        )),
+            .map_err(|_| "must not be negative".to_owned()),
+        _ => Err("must be true, false, a number, or a string".to_owned()),
     }
 }
 
@@ -408,13 +415,13 @@ fn check(kind: &SettingKind, value: &SettingValue) -> Result<SettingValue, Strin
         }
         (SettingKind::Integer { min, max, .. }, SettingValue::Integer(number)) => {
             if number < min {
-                return Err(format!("must be at least {min}; got {number}"));
+                return Err(format!("must be at least {min}"));
             }
             if let Some(max) = max.filter(|max| number > max) {
-                return Err(format!("must be at most {max}; got {number}"));
+                return Err(format!("must be at most {max}"));
             }
             if i64::try_from(*number).is_err() {
-                return Err(format!("must be at most {}; got {number}", i64::MAX));
+                return Err(format!("must be at most {}", i64::MAX));
             }
         }
         (SettingKind::Choice { choices }, SettingValue::Text(text)) => {
@@ -424,7 +431,7 @@ fn check(kind: &SettingKind, value: &SettingValue) -> Result<SettingValue, Strin
                     .map(|choice| choice.value.as_str())
                     .collect::<Vec<_>>()
                     .join(", ");
-                return Err(format!("must be one of {expected}; got \"{text}\""));
+                return Err(format!("must be one of {expected}"));
             }
         }
         (SettingKind::Model { runtimes }, SettingValue::Model(selection)) => {

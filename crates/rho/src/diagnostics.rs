@@ -1,6 +1,9 @@
-use std::sync::{Arc, RwLock};
+use std::{
+    num::NonZeroUsize,
+    sync::{Arc, RwLock},
+};
 
-use serde::Serialize;
+use serde::{Serialize, Serializer};
 
 #[path = "diagnostics_compaction.rs"]
 mod compaction;
@@ -92,11 +95,23 @@ pub struct SanitizedConfig {
     pub xai_image_generation: bool,
     pub edit_tool: String,
     pub enable_subagents: bool,
-    pub agent_concurrency: usize,
+    /// `None`, for no cap, serializes as the config file spells it.
+    #[serde(serialize_with = "cap_or_unlimited")]
+    pub agent_concurrency: Option<NonZeroUsize>,
     pub advisor_mode: bool,
     pub codemode_mode: String,
     pub rtk: bool,
     pub source: String,
+}
+
+fn cap_or_unlimited<S: Serializer>(
+    cap: &Option<NonZeroUsize>,
+    serializer: S,
+) -> Result<S::Ok, S::Error> {
+    match cap {
+        Some(cap) => cap.serialize(serializer),
+        None => serializer.serialize_str(rho_protocol::SettingValue::UNLIMITED),
+    }
 }
 
 impl From<&Config> for SanitizedConfig {

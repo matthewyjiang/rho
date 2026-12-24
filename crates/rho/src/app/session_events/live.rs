@@ -3,6 +3,7 @@
 use std::{
     collections::{BTreeMap, HashMap},
     path::{Path, PathBuf},
+    time::Duration,
 };
 
 use rho_protocol::{
@@ -11,8 +12,8 @@ use rho_protocol::{
     ToolContent, ToolKind, ToolStatus,
 };
 use rho_sdk::{
-    model, tool::ToolMetadata, ContextEstimate, ProviderErrorKind, ProviderStreamResetReason,
-    RunEvent, SteeringId, ToolCompletion, UserInput,
+    model, tool::ToolMetadata, ContextEstimate, RunEvent, SteeringId, ToolCompletion,
+    ToolExecution, UserInput,
 };
 
 use super::{
@@ -20,13 +21,16 @@ use super::{
     cards,
     message_ids::{fresh_message_id, user_message_id, ChunkKind, MessageStream},
     named_call, opened_call, plan_entries,
+    provider_retry::provider_retry,
     replay::{saved_message_id, SavedTurn},
+    script_surfaces::ScriptSurfaces,
     status_update, steer_to_wire, text_content, tools, user_content, CallIds, FeedEvent,
     UNNAMED_TOOL_TITLE,
 };
 use crate::{
     app::{
         interactive_presenter::{hosted_activity_card, InteractiveToolPresenter},
+        retry_wait,
         session_runtime::{context_window, InsertedMessage, SessionEvent, SessionTools},
     },
     session::tree::ProjectedMessage,
@@ -55,11 +59,12 @@ const UNFINISHED_COMPACTION: &str = "compaction ended without a result";
 /// steer's delivery, which lands mid-response, does not.
 ///
 /// A steer the daemon accepted ([`Self::steered`]) goes out as a user
-/// message carrying its steer id once the run applies it
-/// ([`RunEvent::SteeringApplied`]), and as a delivery while the provider
-/// takes it mid-request ([`RunEvent::SteeringDelivered`]). A steer the
-/// daemon did not record, such as a delegated child's parent's, shows no
-/// user message; its saved row shows once replayed.
+/// message carrying its steer id once the run applied it
+/// ([`RunEvent::SteeringApplied`]) and no call the run waits for is open,
+/// and as a delivery while the provider takes it mid-request
+/// ([`RunEvent::SteeringDelivered`]). A steer the daemon did not record,
+/// such as a delegated child's parent's, shows no user message; its saved
+/// row shows once replayed.
 ///
 /// Each start, progress update and result also carries the card Rho's TUI
 /// draws for the call, from the same presenter (`ToolCallUpdate::display`).
@@ -91,8 +96,8 @@ pub(crate) struct LiveEvents {
     /// usage reports ahead of the one the provider reports.
     configured_window: Option<u64>,
     /// The window the latest usage reported, at first the configured one,
-    /// which a compaction's usage reports again: its outcome carries no
-    /// window.
+    /// which a compaction's usage reports again: a replaced history has no
+    /// provider's report of one.
     window: Option<u64>,
     /// The session's checklist, shared with its `todo` tool.
     todo: TodoState,
@@ -110,6 +115,8 @@ pub(crate) struct LiveEvents {
     /// its result, which replaces the call's content, has to repeat it,
     /// also when the wait was cancelled and the result carries nothing.
     surfaces: HashMap<String, ToolContent>,
+    /// The surfaces the run's scripts showed.
+    script_surfaces: ScriptSurfaces,
     /// Whether the run under way was cancelled, so the calls it leaves
     /// open close `cancelled` rather than `failed`.
     run_cancelled: bool,
@@ -137,17 +144,12 @@ pub(crate) struct LiveEvents {
     /// text, or a hosted tool's card. A reset discards a response only when
     /// its attempt showed one.
     attempt_streamed: bool,
-    /// Each steer the daemon recorded that has not applied, by the id the
-    /// run accepted it under. The run's end clears it.
-    steers: HashMap<SteeringId, Noted>,
-    /// Steers that applied before the daemon recorded them, with the id
-    /// each applied under: the run's receipt and its events reach the
-    /// daemon apart. The run's end clears it, so steers the daemon never
-    /// records do not pile up.
-    applied_unseen: HashMap<SteeringId, MessageId>,
-    /// User messages of steers recorded after they applied, which the next
-    /// [`Self::map`] sends first, so they keep the mapper's order.
-    late_steers: Vec<FeedEvent>,
+    /// The wait before a retry the run last announced, until the next reset
+    /// takes it: its own, or, as a compaction's retry has none, a later one,
+    /// which [`provider_retry`] tells apart.
+    retry_wait: Option<Duration>,
+    /// The run's steers.
+    steers: Steers,
 }
 
 /// A user message the daemon noted before the run saved or applied it.
@@ -180,6 +182,8 @@ enum CallState {
 struct AnnouncedCall {
     id: ToolCallId,
     state: CallState,
+    /// Whether the run waits for it before its next step.
+    attached: bool,
 }
 
 impl LiveEvents {
@@ -237,6 +241,7 @@ impl LiveEvents {
             proposed: HashMap::new(),
             announced: BTreeMap::new(),
             surfaces: HashMap::new(),
+            script_surfaces: ScriptSurfaces::default(),
             run_cancelled: false,
             call_links,
             previews: HashMap::new(),
@@ -247,34 +252,26 @@ impl LiveEvents {
             compaction: None,
             messages: MessageStream::default(),
             attempt_streamed: false,
-            steers: HashMap::new(),
-            applied_unseen: HashMap::new(),
-            late_steers: Vec::new(),
+            retry_wait: None,
+            steers: Steers::default(),
         }
     }
 
     /// Notes `input`, steer `id`, which the run accepted, written by
-    /// `origin` when the person did not, so its
-    /// [`RunEvent::SteeringApplied`] shows it as a user message. When that
-    /// already arrived, the next [`Self::map`] sends the message first.
+    /// `origin` when the person did not, so it
+    /// shows as a user message once it applied, also when it already has.
     pub(crate) fn steered(
         &mut self,
         id: SteeringId,
         input: &UserInput,
         origin: Option<MessageOrigin>,
     ) {
-        let noted = Noted::of(input, origin);
-        if let Some(message) = self.applied_unseen.remove(&id) {
-            let steer = Self::steer_message(&id, message, noted);
-            self.late_steers.push(steer);
-        } else {
-            self.steers.insert(id, noted);
-        }
+        self.steers.record(id, Noted::of(input, origin));
     }
 
     /// Forgets steer `id`, which was withdrawn before it applied.
     pub(crate) fn withdrawn(&mut self, id: &SteeringId) {
-        self.steers.remove(id);
+        self.steers.withdraw(id);
     }
 
     /// Notes `input`, the display input of the turn about to start
@@ -372,15 +369,22 @@ impl LiveEvents {
     }
 
     /// The usage event for `estimate`, the session's context between
-    /// turns, with no cost yet.
-    pub(crate) fn context_usage(&mut self, estimate: ContextEstimate) -> WireEvent {
+    /// turns, with no cost yet. Usage reports against `configured_window`
+    /// from now on, the window of the model the session runs on, which a
+    /// switch or a move in the session's tree may have changed.
+    pub(crate) fn context_usage(
+        &mut self,
+        configured_window: Option<u64>,
+        estimate: ContextEstimate,
+    ) -> WireEvent {
+        self.configured_window = configured_window;
         self.usage(estimate)
     }
 
     /// The wire events for `event`, in order, each with what goes beside
     /// it; empty for events the wire does not carry yet.
     pub(crate) fn map(&mut self, event: &SessionEvent) -> Vec<FeedEvent> {
-        let late_steers = std::mem::take(&mut self.late_steers);
+        let late_steers = self.due_steers();
         if !late_steers.is_empty() {
             // A user message ends any message.
             self.messages.interrupt();
@@ -399,18 +403,22 @@ impl LiveEvents {
         };
         // A boundary's cards carry their notifications, and user messages
         // who wrote them; no other event has anything beside it.
-        let events: Vec<FeedEvent> = match event {
+        let mut events: Vec<FeedEvent> = match event {
             SessionEvent::BoundaryApplied { transcript } => cards(transcript).collect(),
             SessionEvent::MessageInserted(inserted) => {
                 self.user_message(inserted).into_iter().collect()
             }
-            SessionEvent::Run(RunEvent::SteeringApplied { ids }) => self.steering_applied(ids),
+            SessionEvent::Run(RunEvent::SteeringApplied { ids }) => {
+                self.steers.apply(ids, &mut self.messages);
+                Vec::new()
+            }
             event => self
                 .wire_events(event)
                 .into_iter()
                 .map(FeedEvent::from)
                 .collect(),
         };
+        events.extend(self.due_steers());
         if events.iter().any(|event| {
             !matches!(
                 event.event,
@@ -426,6 +434,17 @@ impl LiveEvents {
             .chain(held.into_iter().map(FeedEvent::from))
             .chain(events)
             .collect()
+    }
+
+    /// The user messages of applied steers, once no call the run waits for is
+    /// open. A run's end applies steers before it closes such calls, and the
+    /// conversation has them after the calls.
+    fn due_steers(&mut self) -> Vec<FeedEvent> {
+        let waits = |call: &AnnouncedCall| call.attached && call.state != CallState::Finished;
+        if self.announced.values().any(waits) {
+            return Vec::new();
+        }
+        self.steers.take_applied()
     }
 
     /// The wire events of `event`, any but a boundary's.
@@ -475,38 +494,6 @@ impl LiveEvents {
         })
     }
 
-    /// Applied steer `id`, `noted`, as user message `message`, with who
-    /// wrote it beside it.
-    fn steer_message(id: &SteeringId, message: MessageId, noted: Noted) -> FeedEvent {
-        let Noted { content, origin } = noted;
-        FeedEvent {
-            origin,
-            ..FeedEvent::from(WireEvent::UserMessage {
-                message,
-                content,
-                steer: Some(steer_to_wire(id)),
-            })
-        }
-    }
-
-    /// The user messages of the steers `ids` names, in order. One the
-    /// daemon has not recorded yet waits for [`Self::steered`].
-    fn steering_applied(&mut self, ids: &[SteeringId]) -> Vec<FeedEvent> {
-        ids.iter()
-            .filter_map(|id| {
-                // Numbered as they apply, as the turn's saves number them.
-                let message = self.messages.steer();
-                match self.steers.remove(id) {
-                    Some(noted) => Some(Self::steer_message(id, message, noted)),
-                    None => {
-                        self.applied_unseen.insert(id.clone(), message);
-                        None
-                    }
-                }
-            })
-            .collect()
-    }
-
     fn run_event(&mut self, event: &RunEvent) -> Vec<WireEvent> {
         match event {
             RunEvent::AssistantTextDelta { text } => vec![self.chunk(ChunkKind::Agent, text)],
@@ -538,7 +525,7 @@ impl LiveEvents {
                 call_id,
                 name,
                 metadata,
-                execution: _,
+                execution,
             } => {
                 self.messages.call_seen();
                 self.present_proposal(call_id.as_str());
@@ -560,6 +547,9 @@ impl LiveEvents {
                     }
                     _ => self.announce(call_id.as_str(), CallState::Open),
                 };
+                if let Some(call) = self.announced.get_mut(call_id.as_str()) {
+                    call.attached = *execution == ToolExecution::Attached;
+                }
                 let opened = ToolCallUpdate {
                     display: Some(Presentation::Card(card)),
                     ..opened_call(
@@ -579,7 +569,7 @@ impl LiveEvents {
             RunEvent::ToolUpdated { call_id, progress } => {
                 self.present_proposal(call_id.as_str());
                 let card = self.presenter.updated(call_id, progress).card;
-                let surface = progress_surface(progress);
+                let surface = progress_surface(call_id.as_str(), progress);
                 if let Some(surface) = &surface {
                     self.surfaces
                         .insert(call_id.as_str().to_owned(), surface.clone());
@@ -590,15 +580,17 @@ impl LiveEvents {
                     locations: None,
                     display: Presentation::Card(card),
                 };
-                self.tool_update(call_id, CallState::Open, shown)
-                    .into_iter()
-                    .collect()
+                let update = self.tool_update(call_id, CallState::Open, shown);
+                let of_script = self
+                    .script_surfaces
+                    .reported(call_id.as_str(), progress.metadata());
+                update.into_iter().chain(of_script).collect()
             }
             RunEvent::ToolFinished { call_id, result } => {
                 self.present_proposal(call_id.as_str());
                 let (_ok, shown) = self.presenter.finished(call_id, result);
                 let reported = self.surfaces.remove(call_id.as_str());
-                let content = finished_content(result, &self.workspace, reported);
+                let content = finished_content(call_id.as_str(), result, &self.workspace, reported);
                 let mut finished =
                     finished_update(result, &self.workspace, shown.presentation, content);
                 let linked = self.call_links.finished(call_id.as_str(), result);
@@ -606,7 +598,23 @@ impl LiveEvents {
                 let finished = self.tool_update(call_id, CallState::Finished, finished);
                 // The call may have replaced the checklist, whether it ran
                 // directly or inside code mode.
-                finished.into_iter().chain(self.plan_change()).collect()
+                self.script_surfaces
+                    .finished(call_id.as_str())
+                    .into_iter()
+                    .chain(finished)
+                    .chain(self.plan_change())
+                    .collect()
+            }
+            // Comes before its reset, so the `ProviderRetry` that says what
+            // the turn is doing follows it. A compaction's retry has no reset
+            // and no `ProviderRetry`: only this notice tells of its wait.
+            // NEXT_MAJOR(rho-protocol): carry the retry number and its maximum on SessionEvent::ProviderRetry, send it for a compaction's retries too, and stop sending them as a notice.
+            RunEvent::ProviderRetryScheduled { wait, .. } => {
+                self.retry_wait = Some(*wait);
+                retry_wait::long_wait_notice(event)
+                    .map(|text| WireEvent::Notice { text })
+                    .into_iter()
+                    .collect()
             }
             RunEvent::ProviderStreamReset { reason, .. } => {
                 // The retried response proposes its calls again, and streams
@@ -621,7 +629,7 @@ impl LiveEvents {
                 discarded
                     .into_iter()
                     .chain(streamed.then_some(WireEvent::ResponseDiscarded))
-                    .chain([provider_retry(reason)])
+                    .chain([provider_retry(reason, self.retry_wait.take())])
                     .collect()
             }
             RunEvent::ProviderRequestRetry => vec![WireEvent::ProviderRetry {
@@ -740,9 +748,9 @@ impl LiveEvents {
         self.previews.clear();
         self.presenter =
             InteractiveToolPresenter::new(self.workspace.clone(), self.mcp_tools.clone());
-        self.steers.clear();
-        self.applied_unseen.clear();
+        self.steers.run_ended();
         self.surfaces.clear();
+        let of_scripts = self.script_surfaces.clear();
         self.call_links.clear();
         // Never the run's own error: it is not redacted, and may echo a
         // credential; the turn's end carries the redacted outcome (#1670).
@@ -758,7 +766,11 @@ impl LiveEvents {
             .into_values()
             .filter(|call| call.state != CallState::Finished)
             .map(|call| WireEvent::tool_call(status_update(call.id, Some(closed))));
-        compaction.into_iter().chain(calls).collect()
+        compaction
+            .into_iter()
+            .chain(of_scripts)
+            .chain(calls)
+            .collect()
     }
 
     /// A progress or result update for a call, sent as a full card when
@@ -840,6 +852,7 @@ impl LiveEvents {
         let call = AnnouncedCall {
             id: id.clone(),
             state,
+            attached: true,
         };
         let superseded = self
             .announced
@@ -896,29 +909,6 @@ fn finished_update(
     }
 }
 
-/// The retry that follows a stream reset for `reason`.
-fn provider_retry(reason: &ProviderStreamResetReason) -> WireEvent {
-    let (reason, retry_after) = match reason {
-        ProviderStreamResetReason::RetryableFailure {
-            kind: ProviderErrorKind::RateLimit,
-            retry_after,
-        } => (RetryReason::RateLimit, *retry_after),
-        ProviderStreamResetReason::RetryableFailure { retry_after, .. } => {
-            (RetryReason::ProviderError, *retry_after)
-        }
-        ProviderStreamResetReason::InvalidResponse => (RetryReason::InvalidResponse, None),
-        ProviderStreamResetReason::ContextOverflow => (RetryReason::ContextOverflow, None),
-        // `ProviderStreamResetReason` is non-exhaustive. A reason a newer
-        // SDK adds is still the provider failing a request, and a client
-        // that shows it so says no more than it knows.
-        _ => (RetryReason::ProviderError, None),
-    };
-    WireEvent::ProviderRetry {
-        reason,
-        retry_after_ms: retry_after.map(|wait| u64::try_from(wait.as_millis()).unwrap_or(u64::MAX)),
-    }
-}
-
 /// Hosted tool `name`'s activity, which the provider ran itself, as a call
 /// that opens finished with `detail` and the card the TUI draws for it. Its
 /// id is fresh: no provider call or saved row has one like it, and the run
@@ -957,6 +947,10 @@ pub(crate) use compaction::CompactionEnd;
 #[path = "live_previews.rs"]
 mod previews;
 use previews::StreamedPreview;
+
+#[path = "live_steers.rs"]
+mod steers;
+use steers::Steers;
 
 #[cfg(test)]
 #[path = "live_tests.rs"]

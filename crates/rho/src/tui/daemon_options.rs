@@ -3,17 +3,17 @@
 //! Only attach and session events update displayed state. No provider is
 //! replaced here and no local config default is written on behalf of a session.
 
-use rho_protocol::{ModelRef, SessionChange, SessionOptions};
+use rho_protocol::{ModelRef, SessionCapability, SessionChange, SessionOptions};
 use rho_providers::model::favorites::{CycleDirection, FavoriteModel};
 
 use super::{
     config_row::{permission_mode_picker, ConfigRow},
     model_switch::{SwitchOutcome, SwitchRequest, SwitchTrigger},
+    setting_command::SettingCommand,
     settings_screen::ConfigPage,
-    App, CommandId, CommandInvocation, ComposerMode, Entry, UiPicker,
+    App, CommandInvocation, ComposerMode, Entry, UiPicker,
 };
 use crate::{
-    agent::AgentRuntime,
     app::{reasoning_from_wire, OfferedModels},
     permission::PermissionMode,
 };
@@ -74,6 +74,14 @@ pub(super) fn change_failure(change: &SessionChange) -> String {
 fn next_choice<T: Copy + PartialEq>(current: T, available: &[T]) -> Option<T> {
     let index = available.iter().position(|value| *value == current)?;
     available.get((index + 1) % available.len()).copied()
+}
+
+/// The permission modes to choose from.
+struct PermissionChoices {
+    modes: rho_protocol::PermissionModeOptions,
+    /// Why the config does not say whether Auto has a classifier, when this
+    /// screen knows of none.
+    classifier_unknown: Option<anyhow::Error>,
 }
 
 /// The offered model pin cycling moves to from `current`, in pin order, or
@@ -394,6 +402,15 @@ impl App {
         Ok(())
     }
 
+    /// Whether the session names the model it runs on. The protocol sends an
+    /// empty current model while none is set up.
+    pub(super) fn daemon_session_names_model(&self) -> bool {
+        self.daemon_options.as_ref().is_some_and(|options| {
+            let current = &options.model.current;
+            !current.provider.is_empty() && !current.model.is_empty()
+        })
+    }
+
     /// Whether a daemon session's first launch has a model to choose: one
     /// offered besides its own, or its own when it names one, signed in.
     pub(super) fn daemon_setup_can_choose_model(&self) -> bool {
@@ -401,14 +418,12 @@ impl App {
             return self.setup_state().signed_in;
         };
         let current = &options.model.current;
-        // The protocol sends an empty current model while none is set up.
-        let names_one = !current.provider.is_empty() && !current.model.is_empty();
         options
             .model
             .available
             .iter()
             .any(|choice| choice.model != *current)
-            || (names_one && self.setup_state().signed_in)
+            || (self.daemon_session_names_model() && self.setup_state().signed_in)
     }
 
     /// The model picker over the models the daemon offers: pins, scope and
@@ -523,6 +538,9 @@ impl App {
     }
 
     pub(super) fn cycle_daemon_reasoning(&mut self) -> anyhow::Result<()> {
+        if self.refuse_capability(SessionCapability::ModelSettings) {
+            return Ok(());
+        }
         let Some(reasoning) = self
             .daemon_options
             .as_ref()
@@ -554,16 +572,30 @@ impl App {
         Ok(())
     }
 
+    /// Whether offering Auto needs the classifier `config.toml` names: only
+    /// Rho's own loop has one, and a session in Auto keeps it.
+    fn auto_needs_a_classifier(&self) -> bool {
+        self.session_engine.is_rho()
+            && self.daemon_options.as_ref().is_some_and(|options| {
+                options.permission_mode.current != rho_protocol::PermissionMode::Auto
+            })
+    }
+
     /// Only Rho's own loop gates Auto on the saved classifier. Keep restricted
     /// offers intact: a full native list can be missing only Auto for this reason.
-    fn permission_choices(&mut self) -> Option<rho_protocol::PermissionModeOptions> {
+    /// A config that does not load leaves Auto in: picking it reads the
+    /// config again.
+    fn permission_choices(&mut self) -> Option<PermissionChoices> {
         let options = self.daemon_options.as_ref()?;
         let mut modes = options.permission_mode.clone();
-        if AgentRuntime::of_model_provider(&options.model.current.provider) == AgentRuntime::Rho
-            && modes.current != rho_protocol::PermissionMode::Auto
-        {
+        let mut classifier_unknown = None;
+        if self.auto_needs_a_classifier() {
             let auto = rho_protocol::PermissionMode::Auto;
-            if !self.refresh_permission_classifier_models() {
+            let loaded = self.load_permission_classifier_models();
+            if !self.permission_classifier_model_configured() {
+                classifier_unknown = loaded.err();
+            }
+            if !self.permission_classifier_model_configured() && classifier_unknown.is_none() {
                 modes.available.retain(|mode| *mode != auto);
             } else if PermissionMode::ALL.iter().all(|mode| {
                 modes.available.contains(&(*mode).into()) || *mode == PermissionMode::Auto
@@ -572,12 +604,53 @@ impl App {
                 modes.available.push(auto);
             }
         }
-        Some(modes)
+        Some(PermissionChoices {
+            modes,
+            classifier_unknown,
+        })
     }
 
     pub(super) fn cycle_daemon_permission(&mut self) -> anyhow::Result<()> {
-        let Some(modes) = self.permission_choices() else {
+        if self.refuse_capability(SessionCapability::PermissionMode) {
             return Ok(());
+        }
+        match self.next_permission_mode() {
+            Ok(Some(mode)) => {
+                self.configure_daemon(SessionChange::PermissionMode { mode: mode.into() })
+            }
+            Ok(None) => Ok(()),
+            Err(error) => {
+                self.show_permission_mode_error(&error);
+                Ok(())
+            }
+        }
+    }
+
+    fn show_permission_mode_error(&mut self, error: &anyhow::Error) {
+        self.insert_entry(&Entry::Error(format!(
+            "could not change the permission mode: {error:#}"
+        )));
+    }
+
+    /// The mode cycling goes to, or why it cannot tell whether that is Auto:
+    /// skipping Auto would go from Allow edits to Bypass.
+    ///
+    /// Fails rather than wait for a config being saved: keys pressed during
+    /// a wait would each move a mode after it, unseen. A file that lost text
+    /// long ago still holds up one press for a quarter of a second.
+    fn next_permission_mode(&mut self) -> anyhow::Result<Option<PermissionMode>> {
+        if self.auto_needs_a_classifier() {
+            let path = self.info.services.config_repository.configured_path()?;
+            if crate::settled_file::is_being_saved(&path) {
+                anyhow::bail!("{} is still being saved; try again", path.display());
+            }
+        }
+        let Some(PermissionChoices {
+            modes,
+            classifier_unknown,
+        }) = self.permission_choices()
+        else {
+            return Ok(None);
         };
         let available = PermissionMode::strictest_first(
             modes
@@ -594,59 +667,44 @@ impl App {
                 _ => None,
             })
             .unwrap_or(modes.current);
-        if let Some(mode) = PermissionMode::try_from(current)
+        let next = PermissionMode::try_from(current)
             .ok()
-            .and_then(|current| next_choice(current, &available))
-        {
-            self.configure_daemon(SessionChange::PermissionMode { mode: mode.into() })?;
+            .and_then(|current| next_choice(current, &available));
+        match (next, classifier_unknown) {
+            (Some(PermissionMode::Auto), Some(error)) => Err(error),
+            _ => Ok(next),
         }
-        Ok(())
     }
 
     pub(super) fn execute_daemon_option_command(
         &mut self,
         invocation: &CommandInvocation,
     ) -> anyhow::Result<()> {
-        match invocation.id {
-            CommandId::Model => {
-                if invocation.args.trim().is_empty() {
-                    if let Some(picker) = self.daemon_model_picker() {
-                        self.input_ui.set_composer(ComposerMode::Picker(picker));
-                    }
-                    Ok(())
-                } else {
-                    self.select_daemon_model(invocation.args.trim(), SwitchTrigger::Command)?;
-                    Ok(())
+        let command = match SettingCommand::parse(invocation) {
+            Some(Ok(command)) => command,
+            Some(Err(usage)) => {
+                self.say_refused(usage);
+                return Ok(());
+            }
+            None => unreachable!("only daemon option commands reach option dispatch"),
+        };
+        match command {
+            SettingCommand::Model(None) => {
+                if let Some(picker) = self.daemon_model_picker() {
+                    self.input_ui.set_composer(ComposerMode::Picker(picker));
                 }
             }
-            CommandId::Permissions => {
-                let args = invocation.args.trim();
-                if args.is_empty() {
-                    self.open_daemon_permission_picker();
-                    return Ok(());
-                }
-                match args.parse::<PermissionMode>() {
-                    Ok(mode) => self.set_daemon_permission(mode),
-                    Err(error) => {
-                        self.insert_entry(&Entry::Error(format!(
-                            "could not change permission mode: {error}"
-                        )));
-                        Ok(())
-                    }
-                }
+            SettingCommand::Model(Some(reference)) => {
+                self.select_daemon_model(&reference, SwitchTrigger::Command)?;
             }
-            CommandId::Persistent => self.set_persistent_reasoning(invocation.args.trim()),
-            CommandId::Fast => self.set_daemon_fast(invocation.args.trim()),
-            CommandId::Advisor => {
-                self.execute_daemon_advisor_command(&invocation.args);
-                Ok(())
-            }
-            CommandId::Codemode => {
-                self.execute_daemon_codemode_command(&invocation.args);
-                Ok(())
-            }
-            _ => unreachable!("only daemon option commands reach option dispatch"),
+            SettingCommand::Permissions(None) => self.open_daemon_permission_picker(),
+            SettingCommand::Permissions(Some(mode)) => self.set_daemon_permission(mode)?,
+            SettingCommand::Persistent(on) => self.set_persistent_reasoning(on)?,
+            SettingCommand::Fast(on) => self.set_daemon_fast(on)?,
+            SettingCommand::Advisor(argument) => self.execute_daemon_advisor_command(argument),
+            SettingCommand::Codemode(mode) => self.execute_daemon_codemode_command(mode),
         }
+        Ok(())
     }
 
     pub(super) fn set_daemon_permission(&mut self, mode: PermissionMode) -> anyhow::Result<()> {
@@ -655,8 +713,12 @@ impl App {
         // while the Auto its options offer follows the config it opened
         // with, so one saved since is judged by the session, not them.
         if mode == PermissionMode::Auto {
-            if !self.refresh_permission_classifier_models() {
-                self.offer_auto_classifier_setup();
+            let loaded = self.load_permission_classifier_models();
+            if !self.permission_classifier_model_configured() {
+                match loaded {
+                    Ok(()) => self.offer_auto_classifier_setup(),
+                    Err(error) => self.show_permission_mode_error(&error),
+                }
                 return Ok(());
             }
             return self.configure_daemon(SessionChange::PermissionMode { mode: mode.into() });
@@ -676,7 +738,8 @@ impl App {
         }
     }
 
-    pub(super) fn set_daemon_fast(&mut self, args: &str) -> anyhow::Result<()> {
+    /// Turns fast mode on or off, or over with `None`.
+    pub(super) fn set_daemon_fast(&mut self, on: Option<bool>) -> anyhow::Result<()> {
         let current = self
             .daemon_options
             .as_ref()
@@ -690,15 +753,7 @@ impl App {
                 _ => None,
             })
             .unwrap_or_else(|| current.is_some_and(|fast| fast.enabled));
-        let enabled = match args.to_ascii_lowercase().as_str() {
-            "" => !requested,
-            "on" => true,
-            "off" => false,
-            _ => {
-                self.insert_entry(&Entry::Error("usage: /fast [on|off]".into()));
-                return Ok(());
-            }
-        };
+        let enabled = on.unwrap_or(!requested);
         let supported = current.is_some();
         if enabled && !supported {
             self.refuse_fast_mode();
@@ -723,7 +778,7 @@ impl App {
     }
 
     pub(super) fn daemon_permission_picker(&mut self) -> Option<UiPicker> {
-        let modes = self.permission_choices()?;
+        let modes = self.permission_choices()?.modes;
         let mut picker = permission_mode_picker(self.info.runtime.permission_mode);
         picker
             .items

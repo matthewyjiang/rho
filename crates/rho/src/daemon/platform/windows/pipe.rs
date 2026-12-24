@@ -31,7 +31,9 @@ use super::security::{owned_by_current_user, OwnerOnly};
 // debug binary, 16, 64 and 256 `rho daemon status` started at once, three
 // rounds each: at most 14 of 256 clients found the pipe busy, and the longest
 // any waited was 71 ms idle and 324 ms with all 16 cores loaded. Hitting the
-// limit means the daemon stopped accepting without closing its pipe.
+// limit means the daemon stopped accepting without closing its pipe. A daemon
+// that is starting accepts no one until it has read its config: up to 2.25 s
+// while someone saves it, twice that for a file that never stops changing.
 const PIPE_BUSY_TIMEOUT: Duration = Duration::from_secs(5);
 
 /// Interval between attempts to open a busy pipe. Each attempt is one
@@ -60,25 +62,55 @@ impl PipeServer {
         })
     }
 
-    /// The next client's connection. Cancel safe: a client that connected
-    /// stays connected to the waiting instance until a later call returns
-    /// it.
-    pub(super) async fn accept(&mut self) -> io::Result<NamedPipeServer> {
+    /// Waits until a client connected, which [`Self::take_connected`] then
+    /// takes. Cancel safe: the client stays connected meanwhile.
+    pub(super) async fn connected(&self) -> io::Result<()> {
         let Some(waiting) = &self.next else {
             return std::future::pending().await;
         };
         match waiting.connect().await {
-            Ok(()) => {}
+            Ok(()) => Ok(()),
             // The client connected and closed before this call: still a
             // connection, which the caller reads as ended.
-            Err(error) if error.raw_os_error() == Some(ERROR_NO_DATA as i32) => {}
-            Err(error) => return Err(error),
+            Err(error) if error.raw_os_error() == Some(ERROR_NO_DATA as i32) => Ok(()),
+            Err(error) => Err(error),
         }
+    }
+
+    /// The next client's connection. Cancel safe: a client that connected
+    /// stays connected to the waiting instance until a later call returns
+    /// it.
+    pub(super) async fn accept(&mut self) -> io::Result<NamedPipeServer> {
+        self.connected().await?;
+        self.take_connected()
+    }
+
+    /// The connection of the client [`Self::connected`] waited for, once
+    /// the instance the next one connects to is made. Where that fails, the
+    /// client stays connected, and a later call takes it.
+    pub(super) fn take_connected(&mut self) -> io::Result<NamedPipeServer> {
         let next = instance(&self.name, &self.security, Instance::Another)?;
         Ok(self
             .next
             .replace(next)
             .expect("the instance that connected was there"))
+    }
+}
+
+#[cfg(test)]
+impl PipeServer {
+    /// [`Self::create`], but no second instance of the pipe can be made, as
+    /// when the system has nothing left to make one with.
+    pub(super) fn create_only(name: &OsStr) -> io::Result<Self> {
+        let next = ServerOptions::new()
+            .first_pipe_instance(true)
+            .max_instances(1)
+            .create(name)?;
+        Ok(Self {
+            name: name.to_owned(),
+            security: OwnerOnly::new()?,
+            next: Some(next),
+        })
     }
 }
 

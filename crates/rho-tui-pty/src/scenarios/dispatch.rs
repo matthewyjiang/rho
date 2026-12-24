@@ -73,6 +73,10 @@ pub fn run_named(runner: &ScenarioRunner, name: &str) -> Result<ScenarioOutcome>
         return super::daemon_reports::run(runner);
     }
     #[cfg(unix)]
+    if name == super::pull_request_status::AT_LAUNCH.id {
+        return super::pull_request_status::run_at_launch(runner);
+    }
+    #[cfg(unix)]
     if name == super::daemon_context::SCENARIO.id {
         return super::daemon_context::run(runner);
     }
@@ -81,11 +85,18 @@ pub fn run_named(runner: &ScenarioRunner, name: &str) -> Result<ScenarioOutcome>
         return super::daemon_switch::run(runner);
     }
     #[cfg(unix)]
+    if name == super::daemon_leave::SCENARIO.id {
+        return super::daemon_leave::run(runner);
+    }
+    #[cfg(unix)]
     if name == super::daemon_lazy_session::SCENARIO.id {
         return super::daemon_lazy_session::run(runner);
     }
     if name == super::daemon_new_session_config::SCENARIO.id {
         return super::daemon_new_session_config::run(runner);
+    }
+    if name == super::turn_ends::SCENARIO.id {
+        return super::turn_ends::run(runner);
     }
     if name == super::daemon_detach::SCENARIO.id {
         return super::daemon_detach::run(runner);
@@ -95,8 +106,15 @@ pub fn run_named(runner: &ScenarioRunner, name: &str) -> Result<ScenarioOutcome>
         return super::daemon_restart_mcp::run(runner);
     }
     #[cfg(unix)]
+    if name == super::keep_warm::KEEP_WARM_DAEMON_GONE_SCENARIO.id {
+        return super::keep_warm::run_daemon_gone(runner);
+    }
+    #[cfg(unix)]
     if name == super::daemon_restart::SCENARIO.id {
         return super::daemon_restart::run(runner);
+    }
+    if name == super::daemon_stop::SCENARIO.id {
+        return super::daemon_stop::run(runner);
     }
     #[cfg(unix)]
     if name == super::message_origins::SCENARIO.id {
@@ -107,8 +125,12 @@ pub fn run_named(runner: &ScenarioRunner, name: &str) -> Result<ScenarioOutcome>
         return super::daemon_build_skew::run(runner);
     }
     #[cfg(unix)]
-    if name == super::daemon_jobs_view::SCENARIO.id {
-        return super::daemon_jobs_view::run(runner);
+    if name == super::daemon_sessions_list::SCENARIO.id {
+        return super::daemon_sessions_list::run(runner);
+    }
+    #[cfg(unix)]
+    if name == super::daemon_sessions_problems::STOPPED_SCENARIO.id {
+        return super::daemon_sessions_problems::run_stopped(runner);
     }
     #[cfg(unix)]
     if name == super::daemon_mcp::SCENARIO.id {

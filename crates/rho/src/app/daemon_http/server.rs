@@ -35,16 +35,19 @@ use super::{
     redeem::{Redeemer, PAIR_ENDPOINT},
     tokens::DaemonTokenSet,
 };
-use crate::app::{
-    http_guard::{
-        bearer_token, check_host, check_origin, is_private, own_hosts, AllowedHost, AllowedOrigin,
-        Refusal, LOOPBACK_HOSTS,
-    },
-    http_upgrade::{adopted_listener, Drain, Upgrade},
-    mcp_server::token_store::Accounts,
-    mesh::{
-        link::{LINK_ENDPOINT, LINK_FINISH_ENDPOINT},
-        store::LinkSet,
+use crate::{
+    accept::Accepting,
+    app::{
+        http_guard::{
+            bearer_token, check_host, check_origin, is_private, own_hosts, AllowedHost,
+            AllowedOrigin, Refusal, LOOPBACK_HOSTS,
+        },
+        http_upgrade::{adopted_listener, Drain, Upgrade},
+        mcp_server::token_store::Accounts,
+        mesh::{
+            link::{LINK_ENDPOINT, LINK_FINISH_ENDPOINT},
+            store::LinkSet,
+        },
     },
 };
 
@@ -58,7 +61,8 @@ pub(super) fn ws_url(listen: SocketAddr) -> anyhow::Result<BridgeUrl> {
 
 /// The longest the server waits, on a stop signal or an in-place upgrade,
 /// for each WebSocket to receive the daemon's answers to requests it already
-/// sent and its closing frame.
+/// sent and its closing frame, and for each other request under way to be
+/// answered.
 //
 // A tripwire for a stalled client or daemon: daemon requests answer once
 // started (a prompt or a login answers, then streams), and a closing daemon
@@ -189,7 +193,7 @@ impl TokenLoader for StoreTokenLoader {
 /// without it, so an open one must not outlive it.
 async fn until_cut_off(tokens: &impl TokenLoader, presented: &str, opener: &Opener) -> CloseFrame {
     match opener {
-        Opener::Device(name) => until_revoked(tokens, presented, name).await,
+        Opener::Device(name, _) => until_revoked(tokens, presented, name).await,
         Opener::Machine(peer) => until_unlinked(tokens, presented, peer).await,
     }
 }
@@ -317,8 +321,9 @@ pub(super) struct ServerState<C, T> {
     tokens: T,
     /// Answers `POST /pair`, `POST /link` and `POST /link/finish`.
     redeemer: Redeemer,
-    /// Counts each open WebSocket and each redeem as a call under way, and
-    /// tells each WebSocket to close once the server stops or upgrades.
+    /// Counts each connection, each open WebSocket and each redeem's store
+    /// work as under way, and tells each connection and WebSocket to close
+    /// once the server stops or upgrades.
     pub(super) drain: Drain,
 }
 
@@ -473,21 +478,29 @@ pub(crate) async fn serve_http(
 }
 
 /// Closes every open WebSocket once the daemon has answered what it sent,
-/// and lets each pairing code's redeem under way finish, waiting at most
-/// [`DRAIN_TIMEOUT`].
+/// and every other connection once it answered the request it serves, such
+/// as a pairing code's redeem, waiting at most [`DRAIN_TIMEOUT`].
 async fn stop(drain: &Drain) {
     let left = drain.settle(DRAIN_TIMEOUT).await;
     if left > 0 {
         eprintln!(
-            "rho daemon serve: {left} WebSockets or redeems still under way after DRAIN_TIMEOUT ({DRAIN_TIMEOUT:?}); ending them"
+            "rho daemon serve: {left} connections, WebSockets or redeems still under way after DRAIN_TIMEOUT ({DRAIN_TIMEOUT:?}); ending them"
         );
     }
 }
 
 /// Serves each connection `listener` accepts until `until` resolves, and
-/// returns its output. Connections close once `state.drain` begins.
+/// returns its output. Once `state.drain` begins, a connection closes after
+/// the request it serves, and an idle one at once. One that sent only part
+/// of a request holds the drain until it sends the rest or the drain's limit
+/// runs out.
+///
+/// The drain counts each connection from here until it closes or becomes a
+/// WebSocket, which is counted itself. Counting a redeem only until its
+/// store work ends would let the server exit with the code spent and the
+/// token it bought not yet written to the client.
 pub(super) async fn accept_until<C, T, U>(
-    listener: &TcpListener,
+    mut listener: &TcpListener,
     state: &Arc<ServerState<C, T>>,
     until: impl Future<Output = U>,
 ) -> std::io::Result<U>
@@ -495,18 +508,12 @@ where
     C: DaemonConnector,
     T: TokenLoader,
 {
+    let mut accepting = Accepting::new(|notice| eprintln!("rho daemon serve: {notice}"));
     tokio::pin!(until);
     loop {
         let (stream, peer) = tokio::select! {
             ended = &mut until => return Ok(ended),
-            accepted = listener.accept() => match accepted {
-                Ok(accepted) => accepted,
-                Err(error) if is_transient_accept_error(&error) => {
-                    tracing::debug!(%error, "daemon HTTP accept failed");
-                    continue;
-                }
-                Err(error) => return Err(error),
-            }
+            accepted = accepting.next(&mut listener) => accepted?,
         };
         // Each daemon message goes out as its own small frame (a text
         // delta is about 250 bytes). Nagle would hold each one while an
@@ -516,7 +523,9 @@ where
         }
         let state = Arc::clone(state);
         let began = state.drain.began();
+        let call = state.drain.calls().enter();
         tokio::spawn(async move {
+            let _call = call;
             let handler = hyper::service::service_fn(move |request| {
                 let state = Arc::clone(&state);
                 async move { Ok::<_, Infallible>(handle(state, request, peer).await) }
@@ -622,7 +631,7 @@ async fn handle<C: DaemonConnector, T: TokenLoader>(
         }
     };
     let opener = match tokens.authenticate(&presented) {
-        Some(token) => Opener::Device(token.name.clone()),
+        Some(token) => Opener::Device(token.name.clone(), token.generation()),
         None => match state.tokens.load_links().await {
             Ok(links) => match links.authenticate(&presented) {
                 Some(link) => {
@@ -643,7 +652,7 @@ async fn handle<C: DaemonConnector, T: TokenLoader>(
     let reverse_to = match (flow, &opener) {
         (Flow::Asks, _) => None,
         (Flow::Answers, Opener::Machine(machine)) => Some(machine.clone()),
-        (Flow::Answers, Opener::Device(_)) => {
+        (Flow::Answers, Opener::Device(..)) => {
             return refusal(
                 StatusCode::FORBIDDEN,
                 "only a linked machine opens /peer; a device's token opens /ws",
@@ -689,8 +698,8 @@ async fn handle<C: DaemonConnector, T: TokenLoader>(
 
     let accept = derive_accept_key(ws_key.as_bytes());
     let upgrade = hyper::upgrade::on(request);
-    // Counted from the response on, so a drain that begins meanwhile waits
-    // for this WebSocket too.
+    // Counted before the response, which ends the connection's own count, so
+    // a drain that begins meanwhile waits for this WebSocket too.
     let call = state.drain.calls().enter();
     let draining = state.drain.began();
     tokio::spawn(async move {
@@ -781,16 +790,6 @@ pub(super) fn refusal(status: StatusCode, message: &str) -> Response<Body> {
     let mut response = Response::new(Full::new(Bytes::from(message.to_owned())).boxed());
     *response.status_mut() = status;
     response
-}
-
-fn is_transient_accept_error(error: &std::io::Error) -> bool {
-    matches!(
-        error.kind(),
-        std::io::ErrorKind::ConnectionAborted
-            | std::io::ErrorKind::ConnectionReset
-            | std::io::ErrorKind::Interrupted
-            | std::io::ErrorKind::WouldBlock
-    )
 }
 
 #[cfg(test)]

@@ -16,6 +16,7 @@ use super::{
     RuntimeModelView,
 };
 use {
+    crate::cache_warm::WarmProgress,
     crate::permission::PermissionMode,
     rho_providers::model::{
         ContextUsage, ContextUsageSource, ModelMetadata, ModelUsage, ReasoningCapabilities,
@@ -36,7 +37,7 @@ pub(super) use field_row::StatusClick;
 use field_row::{click_action, status_fields_line, StatusFieldHit};
 
 /// Optional cwd-row suffix. Tone is resolved at paint so a theme switch
-/// recolors without waiting for another probe.
+/// recolors without waiting for another answer.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct CwdExtra {
     text: String,
@@ -47,6 +48,9 @@ pub(super) struct CwdExtra {
 pub(super) enum CwdExtraTone {
     Success,
     Error,
+    Accent,
+    /// Body text.
+    Plain,
     Dim,
 }
 
@@ -62,6 +66,8 @@ impl CwdExtra {
         match self.tone {
             CwdExtraTone::Success => Theme::success(),
             CwdExtraTone::Error => Theme::error(),
+            CwdExtraTone::Accent => Theme::accent(),
+            CwdExtraTone::Plain => Theme::text(),
             CwdExtraTone::Dim => Theme::dim(),
         }
     }
@@ -88,6 +94,8 @@ pub(super) struct StatusLineState {
     /// Non-main session cost (subagents + advisor) folded into one total.
     extra_cost_usd_micros: u64,
     average_generation_rate: Option<u64>,
+    /// Keep-warm pings sent, while the session's host warms the prompt cache.
+    cache_warm: Option<WarmProgress>,
     /// The active provider resolved to usable credentials. When false the row
     /// names the gap instead of a model the session cannot reach.
     signed_in: bool,
@@ -136,6 +144,7 @@ impl Default for StatusLineState {
             model_metadata: None,
             extra_cost_usd_micros: 0,
             average_generation_rate: None,
+            cache_warm: None,
             signed_in: true,
             not_saved: false,
             hovered: None,
@@ -163,6 +172,7 @@ impl StatusLineState {
             model_metadata: None,
             extra_cost_usd_micros: 0,
             average_generation_rate: None,
+            cache_warm: None,
             signed_in: true,
             not_saved: false,
             hovered: None,
@@ -317,6 +327,14 @@ impl StatusLine {
         }
     }
 
+    /// Sets the keep-warm counter; `None` shows none.
+    pub(super) fn update_cache_warm(&mut self, cache_warm: Option<WarmProgress>) {
+        if self.state.cache_warm != cache_warm {
+            self.state.cache_warm = cache_warm;
+            self.invalidate();
+        }
+    }
+
     pub(super) fn update_model_metadata(&mut self, model_metadata: Option<&ModelMetadata>) {
         if self.state.model_metadata.as_ref() != model_metadata {
             self.state.model_metadata = model_metadata.cloned();
@@ -414,6 +432,8 @@ const CONTEXT_CRITICAL_PERCENT: f64 = 90.0;
 
 // Drop ranks for the bottom row. Lower values drop first when width is scarce.
 // Decade gaps leave room for severity promotion (context urgent at 65).
+/// Comes and goes on its own, so it must never push out a standing field.
+const RANK_CACHE_WARM: u8 = 5;
 const RANK_REASONING: u8 = 10;
 const RANK_RATE: u8 = 20;
 const RANK_ZEN: u8 = 30;
@@ -439,6 +459,7 @@ enum FieldKey {
     Context,
     Cost,
     Rate,
+    CacheWarm,
     Permission,
     Zen,
     Provider,
@@ -567,20 +588,21 @@ fn statusline_lines(
 /// Bottom row layout with an explicit field hierarchy.
 ///
 /// Sides:
-/// - left: `not saved · context · cost · rate`
+/// - left: `not saved · context · cost · rate · cache warming`
 /// - right identity: `permission · zen · provider · model · reasoning`
 ///
 /// Drop order when width is scarce (first dropped first):
-/// 1. reasoning
-/// 2. generation rate
-/// 3. zen indicator
-/// 4. provider label
-/// 5. session cost
-/// 6. context usage (ambient; promotes above model at warning/critical fill, rank 65)
-/// 7. model id
-/// 8. unsaved-session warning
-/// 9. permission mode
-/// 10. signed-out warning (kept last)
+/// 1. cache-warming counter
+/// 2. reasoning
+/// 3. generation rate
+/// 4. zen indicator
+/// 5. provider label
+/// 6. session cost
+/// 7. context usage (ambient; promotes above model at warning/critical fill, rank 65)
+/// 8. model id
+/// 9. unsaved-session warning
+/// 10. permission mode
+/// 11. signed-out warning (kept last)
 ///
 /// Warning and critical fill share the urgent rank; only style differs at 90%.
 fn pack_bottom_status(
@@ -593,7 +615,7 @@ fn pack_bottom_status(
 }
 
 fn bottom_fields(state: &StatusLineState) -> Vec<StatusField> {
-    let mut fields = Vec::with_capacity(9);
+    let mut fields = Vec::with_capacity(10);
 
     if state.not_saved {
         fields.push(field(
@@ -626,6 +648,16 @@ fn bottom_fields(state: &StatusLineState) -> Vec<StatusField> {
             RANK_RATE,
             2,
             format!("{rate} tok/s"),
+            Theme::dim(),
+        ));
+    }
+    if let Some(progress) = state.cache_warm {
+        fields.push(field(
+            FieldKey::CacheWarm,
+            Side::Left,
+            RANK_CACHE_WARM,
+            3,
+            progress.status_text(),
             Theme::dim(),
         ));
     }

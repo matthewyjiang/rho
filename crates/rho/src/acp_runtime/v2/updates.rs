@@ -8,12 +8,13 @@
 //! sends TodoWrite's) becomes v1's `plan`, and its removal an empty one; v1
 //! has no shape for a markdown plan. The rest are not rendered on v2: the session's state ends turns
 //! ([`TurnEnd`]), its config options are checked against the mode fence
-//! ([`super::setup::check_mode`]), and the agent's own subagents are
-//! recorded as runs of their own ([`super::children`]).
+//! ([`super::setup::check_mode`]), the agent's own subagents are recorded as
+//! runs of their own ([`super::children`]), and its compactions as notices
+//! ([`super::compaction`]).
 
 use super::{bridge, tool_calls::ToolCalls};
 use crate::acp_runtime::turn::{classify_stop, TurnClassification};
-use agent_client_protocol::{v1::schema as v1, v2::schema as v2, Error};
+use agent_client_protocol::{v1::schema as v1, v2::schema as v2, Error, ErrorCode};
 
 /// The v1 update rho renders for `update`, given the session's tool calls
 /// so far; `None` for a kind the v2 client does not render.
@@ -77,6 +78,10 @@ impl TurnEnd {
                     .error
                     .as_deref()
                     .map(|failure| failure.message.clone()),
+                wants_sign_in: stopped
+                    .error
+                    .as_deref()
+                    .is_some_and(|failure| ErrorCode::AUTH_REQUIRED == failure.code),
             },
             (None, _) => TurnClassification::Invalid,
         };

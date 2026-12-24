@@ -296,6 +296,9 @@ fn resolve_agent(
         }
         | BoundRuntime::Devin {
             permission_mode, ..
+        }
+        | BoundRuntime::Kiro {
+            permission_mode, ..
         } => permission_mode.to_string(),
     };
     let common = ResolvedAgent {
@@ -306,6 +309,7 @@ fn resolve_agent(
             BoundRuntime::ClaudeCli { .. } => crate::workflow::AgentRuntime::ClaudeCli,
             BoundRuntime::Antigravity { .. } => crate::workflow::AgentRuntime::Antigravity,
             BoundRuntime::Devin { .. } => crate::workflow::AgentRuntime::Devin,
+            BoundRuntime::Kiro { .. } => crate::workflow::AgentRuntime::Kiro,
         },
         source_origin,
         // Workflow-local agents ship with the workflow source the user planned.
@@ -351,6 +355,7 @@ fn resolve_agent(
             max_turns,
             reasoning,
             options,
+            rho_tools: _,
         } => {
             let (executable, executable_identity) =
                 host.resolve_executable(crate::claude_runtime::executable::ADAPTER_PROGRAM)?;
@@ -425,6 +430,31 @@ fn resolve_agent(
                 ..common
             }
         }
+        BoundRuntime::Kiro {
+            model,
+            permission_mode,
+            options,
+        } => {
+            let (executable, executable_identity) =
+                host.resolve_executable(crate::kiro_runtime::executable::KIRO_PROGRAM)?;
+            crate::kiro_runtime::fence::KiroFence::new(
+                *permission_mode,
+                crate::acp_runtime::person::Attendance::Unattended,
+            )?;
+            ResolvedAgent {
+                model: model.clone(),
+                executable: Some(crate::paths::display(&executable)),
+                executable_identity: Some(executable_identity),
+                // Unused at launch (the policy rebuilds argv and adds the
+                // mode's own flag); recorded so the plan shows what will run.
+                arguments: crate::kiro_runtime::executable::SERVER_ARGS
+                    .iter()
+                    .map(|arg| (*arg).to_owned())
+                    .collect(),
+                options: options.clone(),
+                ..common
+            }
+        }
     })
 }
 
@@ -449,6 +479,19 @@ fn frozen_capabilities(capabilities: &crate::agent::AgentCapabilities) -> BTreeS
         .collect()
 }
 
+/// Where the bare name `executable` may be, in search order: on
+/// `search_path`, then, for Claude Code's adapter, Rho's own copy, as a
+/// session finds it.
+pub(super) fn executable_candidates<'a>(
+    executable: &'a str,
+    search_path: Option<&'a OsStr>,
+) -> impl Iterator<Item = PathBuf> + 'a {
+    use crate::claude_runtime::executable::{own_copy, ADAPTER_PROGRAM};
+
+    let own_copy = (executable == ADAPTER_PROGRAM).then(own_copy).flatten();
+    crate::executable::candidates_on(executable, search_path).chain(own_copy)
+}
+
 /// `executable` canonicalized: a bare name found on `search_path`, a
 /// relative path under `workspace`.
 fn resolve_executable_path(
@@ -461,7 +504,8 @@ fn resolve_executable_path(
     // the identity's canonical path, and PATH entries are often symlinks
     // (`~/.local/bin/agy -> versions/<v>/agy`).
     let resolved = if path.components().count() == 1 {
-        crate::executable::find_on(executable, search_path)
+        executable_candidates(executable, search_path)
+            .find(|candidate| crate::executable::is_executable_file(candidate))
             .ok_or_else(|| anyhow::anyhow!("executable '{executable}' was not found on PATH"))?
             .canonicalize()?
     } else if path.is_absolute() {

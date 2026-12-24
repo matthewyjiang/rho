@@ -7,10 +7,15 @@
 
 use std::{
     io,
-    process::{Output, Stdio},
+    pin::pin,
+    process::{ExitStatus, Output, Stdio},
+    time::Duration,
 };
 
-use tokio::{io::AsyncWriteExt as _, process::Command};
+use tokio::{
+    io::{AsyncRead, AsyncReadExt as _, AsyncWriteExt as _},
+    process::Command,
+};
 
 /// Terminates a supervised process tree.
 ///
@@ -92,6 +97,133 @@ pub(crate) async fn supervised_output_with_input(
     run_supervised(command, Some(input)).await
 }
 
+/// How long after a command ended [`supervised_output_capped`] still reads.
+/// What it printed is in the pipe by then and takes milliseconds to read;
+/// only a process that left its tree keeps the pipe open longer.
+const DRAIN_DEADLINE: Duration = Duration::from_secs(1);
+
+/// How much of what a command prints [`supervised_output_capped`] reads.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct OutputCaps {
+    /// The most bytes of standard output; one more ends the command.
+    pub(crate) stdout: usize,
+    /// How much of the end of its error output is kept, in bytes. The rest
+    /// is read and dropped.
+    pub(crate) stderr_tail: usize,
+}
+
+/// Why [`supervised_output_capped`] has no output.
+#[derive(Debug)]
+pub(crate) enum CappedError {
+    Io(io::Error),
+    /// It printed more than [`OutputCaps::stdout`], and was killed.
+    TooLong,
+}
+
+/// [`supervised_output_with_input`] for a program that may print anything:
+/// it reads no more than `caps` allows. Everything the command started is
+/// killed as soon as the command itself ends, so one it left behind holding
+/// its output open keeps no caller waiting; one that left the tree, as a
+/// daemon does, holds it up for [`DRAIN_DEADLINE`].
+pub(crate) async fn supervised_output_capped(
+    command: &mut Command,
+    input: Vec<u8>,
+    caps: OutputCaps,
+) -> Result<Output, CappedError> {
+    SupervisedTree::prepare(command);
+    let mut child = command
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .map_err(CappedError::Io)?;
+    let mut tree = SupervisedTree::attach(&child).map_err(CappedError::Io)?;
+    let (stdin, stdout, stderr) = (child.stdin.take(), child.stdout.take(), child.stderr.take());
+    let (mut printed, mut tail) = (Vec::new(), Vec::new());
+    let status = {
+        let write = async {
+            if let Some(mut stdin) = stdin {
+                // A child that exits without reading all of it says why itself.
+                let _ = stdin.write_all(&input).await;
+            }
+            Ok(())
+        };
+        let mut pipes = pin!(async {
+            tokio::try_join!(
+                write,
+                read_whole(stdout, caps.stdout, &mut printed),
+                read_tail(stderr, caps.stderr_tail, &mut tail),
+            )
+        });
+        let mut ended = pin!(async {
+            let status = child.wait().await.map_err(CappedError::Io);
+            tree.kill();
+            status
+        });
+        tokio::select! {
+            status = &mut ended => {
+                let status = status?;
+                if let Ok(read) = tokio::time::timeout(DRAIN_DEADLINE, pipes).await {
+                    read?;
+                }
+                status
+            }
+            read = &mut pipes => {
+                read?;
+                ended.await?
+            }
+        }
+    };
+    Ok(Output {
+        status,
+        stdout: printed,
+        stderr: tail,
+    })
+}
+
+/// Reads all `pipe` gives into `read`, unless it is over `most` bytes.
+async fn read_whole(
+    pipe: Option<impl AsyncRead + Unpin>,
+    most: usize,
+    read: &mut Vec<u8>,
+) -> Result<(), CappedError> {
+    if let Some(pipe) = pipe {
+        let one_more = u64::try_from(most).unwrap_or(u64::MAX).saturating_add(1);
+        let mut pipe = pipe.take(one_more);
+        pipe.read_to_end(read).await.map_err(CappedError::Io)?;
+    }
+    if read.len() > most {
+        return Err(CappedError::TooLong);
+    }
+    Ok(())
+}
+
+/// Reads all `pipe` gives, keeping the last `most` bytes in `tail`.
+async fn read_tail(
+    pipe: Option<impl AsyncRead + Unpin>,
+    most: usize,
+    tail: &mut Vec<u8>,
+) -> Result<(), CappedError> {
+    if let Some(mut pipe) = pipe {
+        while pipe.read_buf(tail).await.map_err(CappedError::Io)? > 0 {
+            tail.drain(..tail.len().saturating_sub(most));
+        }
+    }
+    Ok(())
+}
+
+/// How `command` ended, run as [`supervised_output`] runs one but with what
+/// it prints discarded unread, as when that is a secret.
+pub(crate) async fn supervised_status(command: &mut Command) -> io::Result<ExitStatus> {
+    SupervisedTree::prepare(command);
+    let mut child = command
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()?;
+    let _tree = SupervisedTree::attach(&child)?;
+    child.wait().await
+}
+
 async fn run_supervised(command: &mut Command, input: Option<Vec<u8>>) -> io::Result<Output> {
     SupervisedTree::prepare(command);
     if input.is_some() {
@@ -111,6 +243,27 @@ async fn run_supervised(command: &mut Command, input: Option<Vec<u8>>) -> io::Re
     };
     let ((), output) = tokio::join!(write, child.wait_with_output());
     output
+}
+
+/// Kills the process group `leader` leads, with all it started in it: for
+/// a child started in a group or session of its own, by the id it had
+/// (`Child::id`, `None` once reaped), as the login shell and a clone stop.
+#[cfg(unix)]
+pub(crate) fn kill_group(leader: Option<u32>) {
+    signal_group(leader, libc::SIGKILL);
+}
+
+/// Sends `signal` to the process group `leader` leads, as [`kill_group`]
+/// does; signal 0 sends none. Answers whether the group had a member.
+#[cfg(unix)]
+pub(crate) fn signal_group(leader: Option<u32>, signal: libc::c_int) -> bool {
+    let Some(group) = leader.and_then(|id| libc::pid_t::try_from(id).ok()) else {
+        return false;
+    };
+    // SAFETY: killpg takes no pointers. The group is the child's: no
+    // process takes its id while the group has members, and once it has
+    // none, killpg finds nothing to signal.
+    unsafe { libc::killpg(group, signal) == 0 }
 }
 
 /// Test probe for whether a killed tree's member is still running.
@@ -134,3 +287,7 @@ pub(crate) fn process_is_running(pid: i32) -> bool {
     #[cfg(not(target_os = "linux"))]
     true
 }
+
+#[cfg(all(test, unix))]
+#[path = "process_tree_tests.rs"]
+mod tests;

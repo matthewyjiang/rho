@@ -14,6 +14,7 @@ RUST_MIN_STACK = "16777216"
 # session index past what the installed rho reads. rho and rho-providers
 # both resolve RHO_HOME. The OS keyring ignores RHO_HOME (one "rho" service
 # per user), and its D-Bus prompt can block a test forever, so credentials
-# use the file store under RHO_HOME. Exported values are left alone.
-RHO_HOME = { value = "target/rho-home", relative = true }
-RHO_CREDENTIAL_STORE = "file"
+# use the file store under RHO_HOME. Both are forced over exported values: a
+# shell that a rho session starts exports the session's own RHO_HOME.
+RHO_HOME = { value = "target/rho-home", relative = true, force = true }
+RHO_CREDENTIAL_STORE = { value = "file", force = true }

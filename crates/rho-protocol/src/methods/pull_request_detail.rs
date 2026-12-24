@@ -6,7 +6,9 @@
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
-use super::PullRequestSummary;
+use super::{
+    PullRequestCustomAction, PullRequestCustomGroup, PullRequestScheduled, PullRequestSummary,
+};
 
 /// One pull request as the daemon last read it whole.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -26,6 +28,15 @@ pub struct PullRequestDetail {
     pub additions: u32,
     pub deletions: u32,
     pub changed_files: u32,
+    /// Whether the forge left out any of `additions`, `deletions` and
+    /// `changed_files`, as GitLab does the lines. The ones it left out are
+    /// 0 here, so show none of the three. Absent when it gave them all.
+    ///
+    /// # Next major
+    ///
+    /// NEXT_MAJOR(rho-protocol): make PullRequestDetail::{additions, deletions, changed_files} optional and remove counts_incomplete.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub counts_incomplete: bool,
     pub review: PullRequestReview,
     pub mergeable: PullRequestMergeable,
     /// How the repository lets the reader merge it, the reader's default
@@ -53,6 +64,24 @@ pub struct PullRequestDetail {
     /// The commit it merged as, once merged.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub merge_commit: Option<String>,
+    /// What the forge that read it can do to it with [`super::FORGE_ACT`],
+    /// so a client offers nothing else. Empty when it can do nothing, and
+    /// from a daemon that does not name [`super::DaemonFeature::Forges`].
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub actions: Vec<PullRequestActionKind>,
+    /// What the forge offers beyond `actions`, as its adapter named it, in
+    /// the order a client shows it. `actions` then holds `custom`. Empty
+    /// for a forge with none, such as `gh`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub custom_actions: Vec<PullRequestCustomAction>,
+    /// The menus `custom_actions` name as their `group`, each with at least
+    /// one, lowest `order` first.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub custom_groups: Vec<PullRequestCustomGroup>,
+    /// What the forge will do to it on its own, such as a merge once its
+    /// pipeline passes. Empty when nothing is set or the forge doesn't say.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub scheduled: Vec<PullRequestScheduled>,
 }
 
 impl PullRequestDetail {
@@ -69,6 +98,7 @@ impl PullRequestDetail {
             additions: 0,
             deletions: 0,
             changed_files: 0,
+            counts_incomplete: false,
             review: PullRequestReview::None,
             mergeable: PullRequestMergeable::Undetermined,
             merge_methods: Vec::new(),
@@ -81,8 +111,30 @@ impl PullRequestDetail {
             viewer: None,
             merged_by: None,
             merge_commit: None,
+            actions: Vec::new(),
+            custom_actions: Vec::new(),
+            custom_groups: Vec::new(),
+            scheduled: Vec::new(),
         }
     }
+}
+
+/// An action a forge can do to a pull request: the `kind` of a
+/// [`super::ForgePullRequestAction`]. Protocol minors may add values.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+#[non_exhaustive]
+pub enum PullRequestActionKind {
+    Comment,
+    Ready,
+    Draft,
+    Merge,
+    /// Any of [`PullRequestDetail::custom_actions`].
+    Custom,
+    /// A value a newer daemon sends.
+    #[serde(other)]
+    #[schemars(extend("x-rho-other" = true))]
+    Unknown,
 }
 
 /// Where a pull request's review is. Protocol minors may add values.
@@ -126,8 +178,8 @@ pub enum PullRequestMergeMethod {
     Squash,
     Rebase,
     /// A method a newer daemon sends, or a newer client asks
-    /// [`super::FORGE_PULL_REQUEST_ACT`] for, which answers
-    /// [`crate::ErrorCode::InvalidParams`].
+    /// [`super::FORGE_ACT`] or [`super::FORGE_PULL_REQUEST_ACT`] for, which
+    /// answer [`crate::ErrorCode::InvalidParams`].
     #[serde(other)]
     #[schemars(extend("x-rho-other" = true))]
     Unknown,

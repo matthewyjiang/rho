@@ -74,7 +74,8 @@ or disable inherited Claude config."
     Unbound,
     #[error(
         "claude-cli agents cannot run in Supervised permission mode unattended: \
-only a daemon session a person opened can ask you for approval. Switch to \
+only a daemon session a person opened, or one that reports to the session that \
+started it, can ask you for approval. Switch to \
 Auto, Allow edits, Plan, or Bypass, or change the agent. Auto and Allow edits \
 only work when every tool is proven not to bypass that Rho approval class and \
 inherit_claude_config is false."

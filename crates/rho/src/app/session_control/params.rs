@@ -14,9 +14,10 @@ use rho_protocol::{
     Seq, SessionId, SessionWorktree, SteerId, StreamId, TurnId, TurnOutcome,
 };
 use schemars::JsonSchema;
-use serde::{Deserialize, Serialize};
+use serde::{de::Error as _, Deserialize, Deserializer, Serialize};
 
 use super::ControlError;
+use crate::agent::AgentRuntime;
 
 /// How many sessions `list` returns by default.
 //
@@ -107,29 +108,11 @@ impl ListParams {
     }
 }
 
-/// What runs a session `new` opens.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, JsonSchema)]
-#[serde(rename_all = "kebab-case")]
-pub(crate) enum Runtime {
-    /// Rho's own loop.
-    Rho,
-    /// Claude Code.
-    ClaudeCli,
-    /// Antigravity.
-    Antigravity,
-    /// Devin, on its own Devin Cloud VM.
-    Devin,
-}
-
-impl From<Runtime> for rho_protocol::AgentRuntime {
-    fn from(runtime: Runtime) -> Self {
-        match runtime {
-            Runtime::Rho => Self::Rho,
-            Runtime::ClaudeCli => Self::ClaudeCli,
-            Runtime::Antigravity => Self::Antigravity,
-            Runtime::Devin => Self::Devin,
-        }
-    }
+/// A runtime by its name, as an agent definition names it.
+fn runtime<'de, D: Deserializer<'de>>(from: D) -> Result<Option<AgentRuntime>, D::Error> {
+    Option::<String>::deserialize(from)?
+        .map(|name| name.parse().map_err(D::Error::custom))
+        .transpose()
 }
 
 /// Who opened a session, as far as the daemon records it. It keeps the
@@ -311,21 +294,34 @@ pub(crate) struct NewParams {
     /// when absent. Its workspace is then a path on that machine.
     #[serde(default)]
     pub(crate) machine: Option<String>,
-    /// The session's workspace, an absolute path to an existing directory.
-    pub(crate) workspace: PathBuf,
-    /// The first prompt, which starts the session's first turn.
+    /// The session's workspace, an absolute path to an existing directory;
+    /// for the agent `lead`, leave it out, and rho makes the lead a folder of
+    /// its own.
+    #[serde(default)]
+    pub(crate) workspace: Option<PathBuf>,
+    /// The first prompt, which starts the session's first turn; for the agent
+    /// `lead`, name in it the repositories the lead may work in, by absolute
+    /// path.
     pub(crate) prompt: String,
     /// The agent the session runs as, by id, one of the workspace's; the
-    /// default agent when absent. Only an agent of rho's runtime: a session
-    /// on another runs as that runtime's own agent (see `runtime`).
+    /// default agent when absent. Only an agent of rho's runtime, which
+    /// `runtime` may run on Claude Code.
     #[serde(default)]
     pub(crate) agent: Option<String>,
     /// What runs the session: `rho`, the default, or `claude-cli`,
-    /// `antigravity` or `devin` (a preview), which run it as that runtime's own agent,
-    /// with its own tools, model and conversation; `agent` and `model` are
-    /// then left out.
-    #[serde(default)]
-    pub(crate) runtime: Option<Runtime>,
+    /// `antigravity` or `devin` (a preview), which run it as that runtime's
+    /// own agent, with its own tools, model and conversation, when `agent`
+    /// is left out. Devin works on its own Devin Cloud VM. `claude-cli` also
+    /// runs an `agent` that adds instructions to rho's, names no model of its
+    /// own, and lists only tools Claude Code or rho can give it there, such
+    /// as `lead`. `model` is then left out.
+    // A plain string in the schema, so that it holds nobody to the runtimes
+    // this text names: text for models leaves Kiro out while it is a
+    // preview, so no agent starts it unasked, and one told to use it still
+    // can.
+    #[serde(default, deserialize_with = "runtime")]
+    #[schemars(with = "Option<String>")]
+    pub(crate) runtime: Option<AgentRuntime>,
     /// The model, as `provider/model` or a model id one provider alone
     /// offers; when absent, the agent's own when it names one, else the
     /// calling session's own for an agent that opens on it, else the one a
@@ -357,7 +353,7 @@ pub(crate) struct NewParams {
 pub(crate) struct NewResult {
     /// The session, qualified as `<machine>:<id>` on another machine.
     pub(crate) session: SessionId,
-    /// The workspace the call named.
+    /// The workspace the call named, or the folder rho made for a lead.
     pub(crate) workspace: PathBuf,
     /// The worktree the session works in, for a call that asked for one:
     /// its branch, its directory, and the workspace it was added from.

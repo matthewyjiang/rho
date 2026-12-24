@@ -387,6 +387,25 @@ async fn dispatch_enforces_the_handshake_and_rejects_unknown_requests() {
     let id = |id| Some(RequestId::Number(id));
     let incompatible = ProtocolVersion::new(PROTOCOL_VERSION.major + 1, 0);
     let cases: Vec<(&str, Vec<String>, Vec<Outcome>)> = vec![
+        numbered(
+            "an agent cannot change or inherit child defaults but may still configure",
+            "agent",
+            &[],
+            {
+                use serde_json::json;
+                let configure = |change, outcome| {
+                    (SESSION_CONFIGURE, Some(json!({"session": "s", "change": change})), outcome)
+                };
+                vec![
+                    configure(json!({"kind":"started_session_permission_mode"}), CAPABILITY_REQUIRED),
+                    configure(json!({"kind":"started_session_model"}), CAPABILITY_REQUIRED),
+                    configure(json!({"kind":"started_session_runtime", "runtime":"rho"}), CAPABILITY_REQUIRED),
+                    configure(json!({"kind":"started_session_reasoning"}), CAPABILITY_REQUIRED),
+                    (SESSION_STARTED_INHERIT, Some(json!({"session":"s"})), CAPABILITY_REQUIRED),
+                    configure(json!({"kind":"permission_mode", "mode":"plan"}), Err(Some(ErrorCode::MethodNotFound))),
+                ]
+            },
+        ),
         (
             "request before hello",
             vec![request_line(1, DAEMON_STATUS)],
@@ -590,6 +609,13 @@ async fn dispatch_enforces_the_handshake_and_rejects_unknown_requests() {
                 (DEVICE_REVOKE, None, CAPABILITY_REQUIRED),
                 (HOOKS_CONFIG_SET, None, CAPABILITY_REQUIRED),
                 (HOOKS_FILE_SET, None, CAPABILITY_REQUIRED),
+                (INSTRUCTIONS_FILE_SET, None, CAPABILITY_REQUIRED),
+                (MODEL_PROMPTS_FILE_DELETE, None, CAPABILITY_REQUIRED),
+                (MODEL_PROMPTS_FILE_SET, None, CAPABILITY_REQUIRED),
+                (PROMPT_TEMPLATES_FILE_DELETE, None, CAPABILITY_REQUIRED),
+                (PROMPT_TEMPLATES_FILE_SET, None, CAPABILITY_REQUIRED),
+                (SKILLS_DELETE, None, CAPABILITY_REQUIRED),
+                (SKILLS_FILE_SET, None, CAPABILITY_REQUIRED),
                 (MCP_CONFIG_SET, None, CAPABILITY_REQUIRED),
                 (LIMITS_READ, None, CAPABILITY_REQUIRED),
                 (USAGE_HISTORY_READ, None, CAPABILITY_REQUIRED),
@@ -599,8 +625,16 @@ async fn dispatch_enforces_the_handshake_and_rejects_unknown_requests() {
                 (SESSION_EXPORT_CLOSE, None, CAPABILITY_REQUIRED),
                 (SESSION_EXPORT_READ, None, CAPABILITY_REQUIRED),
                 (SESSION_HOLD, None, CAPABILITY_REQUIRED),
+                (SHARED_FOLLOW, None, CAPABILITY_REQUIRED),
+                (SHARED_GET, None, CAPABILITY_REQUIRED),
+                (SHARED_ONLY_HERE, None, CAPABILITY_REQUIRED),
+                (SHARED_SET, None, CAPABILITY_REQUIRED),
+                (SHARED_START, None, CAPABILITY_REQUIRED),
+                (SHARED_STOP, None, CAPABILITY_REQUIRED),
                 (SYNC_COMPARE, None, CAPABILITY_REQUIRED),
                 (SYNC_EXPORT, None, CAPABILITY_REQUIRED),
+                (WORKTREE_DELETE, None, CAPABILITY_REQUIRED),
+                (WORKTREE_LIST, None, CAPABILITY_REQUIRED),
                 (SYNC_RECIPIENT, None, Err(Some(ErrorCode::MethodNotFound))),
             ],
         ),
@@ -635,11 +669,20 @@ async fn dispatch_enforces_the_handshake_and_rejects_unknown_requests() {
                 (HOST_UPLOAD_ABORT, None, CAPABILITY_REQUIRED),
                 (HOST_STREAM_READ, None, CAPABILITY_REQUIRED),
                 (FS_READ, None, CAPABILITY_REQUIRED),
+                (FS_WRITE, None, CAPABILITY_REQUIRED),
                 (GIT_DIFF, None, CAPABILITY_REQUIRED),
                 (DAEMON_UPDATE, None, CAPABILITY_REQUIRED),
                 (DAEMON_UPDATE_RESULT, None, CAPABILITY_REQUIRED),
                 (DAEMON_UPDATE_CHECK, None, CAPABILITY_REQUIRED),
+                (RUNTIME_INSTALL, None, CAPABILITY_REQUIRED),
+                (RUNTIME_LOGIN, None, CAPABILITY_REQUIRED),
+                (RUNTIME_LOGIN_CODE, None, CAPABILITY_REQUIRED),
+                (RUNTIME_SIGN_IN_STATUS, None, CAPABILITY_REQUIRED),
                 (FORGE_STATUS, None, CAPABILITY_REQUIRED),
+                (FORGE_LIST, None, CAPABILITY_REQUIRED),
+                // Above all a forge's own actions, which forge text an agent
+                // reads could otherwise talk it into.
+                (FORGE_ACT, Some(custom_act_params()), CAPABILITY_REQUIRED),
                 (HOST_SHELL_OPEN, None, CAPABILITY_REQUIRED),
                 (HOST_SHELL_INPUT, None, CAPABILITY_REQUIRED),
                 (HOST_SHELL_RESIZE, None, CAPABILITY_REQUIRED),
@@ -795,7 +838,22 @@ async fn dispatch_enforces_the_handshake_and_rejects_unknown_requests() {
                 request_line(6, MCP_GET),
                 request_line(9, LIMITS_READ),
                 request_line(10, USAGE_HISTORY_READ),
+                request_line(30, WORKTREE_LIST),
+                request_line(31, WORKTREE_DELETE),
                 request_line(8, HOST_UPLOAD_WRITE),
+                request_line(11, INSTRUCTIONS_FILE_GET),
+                request_line(12, INSTRUCTIONS_FILE_SET),
+                request_line(13, PROMPT_TEMPLATES_LIST),
+                request_line(14, PROMPT_TEMPLATES_FILE_SET),
+                request_line(15, PROMPT_TEMPLATES_FILE_DELETE),
+                request_line(16, MODEL_PROMPTS_LIST),
+                request_line(17, MODEL_PROMPTS_FILE_SET),
+                request_line(18, MODEL_PROMPTS_FILE_DELETE),
+                request_line(19, SKILLS_LIST),
+                request_line(20, SKILLS_FILE_GET),
+                request_line(21, SKILLS_FILE_SET),
+                request_line(22, SKILLS_DELETE),
+                request_line(23, SHARED_FOLLOW),
                 request_with_params(
                     7,
                     SESSION_NEW,
@@ -811,7 +869,22 @@ async fn dispatch_enforces_the_handshake_and_rejects_unknown_requests() {
                 (id(6), Err(Some(ErrorCode::NotForLinkedMachines))),
                 (id(9), Err(Some(ErrorCode::NotForLinkedMachines))),
                 (id(10), Err(Some(ErrorCode::NotForLinkedMachines))),
+                (id(30), Err(Some(ErrorCode::NotForLinkedMachines))),
+                (id(31), Err(Some(ErrorCode::NotForLinkedMachines))),
                 (id(8), Err(Some(ErrorCode::NotForLinkedMachines))),
+                (id(11), Err(Some(ErrorCode::NotForLinkedMachines))),
+                (id(12), Err(Some(ErrorCode::NotForLinkedMachines))),
+                (id(13), Err(Some(ErrorCode::NotForLinkedMachines))),
+                (id(14), Err(Some(ErrorCode::NotForLinkedMachines))),
+                (id(15), Err(Some(ErrorCode::NotForLinkedMachines))),
+                (id(16), Err(Some(ErrorCode::NotForLinkedMachines))),
+                (id(17), Err(Some(ErrorCode::NotForLinkedMachines))),
+                (id(18), Err(Some(ErrorCode::NotForLinkedMachines))),
+                (id(19), Err(Some(ErrorCode::NotForLinkedMachines))),
+                (id(20), Err(Some(ErrorCode::NotForLinkedMachines))),
+                (id(21), Err(Some(ErrorCode::NotForLinkedMachines))),
+                (id(22), Err(Some(ErrorCode::NotForLinkedMachines))),
+                (id(23), Err(Some(ErrorCode::NotForLinkedMachines))),
                 (id(7), Err(Some(ErrorCode::NotForLinkedMachines))),
             ],
         ),
@@ -2921,6 +2994,13 @@ fn frame(seq: u64) -> BrowserFrameParams {
     )
 }
 
+fn custom_act_params() -> serde_json::Value {
+    serde_json::json!({
+        "pull_request": {"host": "git.example.com", "owner": "team", "name": "app", "number": 12},
+        "action": {"kind": "custom", "id": "merge_without_approvals"},
+    })
+}
+
 fn watch_params() -> serde_json::Value {
     serde_json::json!({"session": "s", "tab": "tab-1", "max_width": 640, "max_height": 400})
 }
@@ -3241,6 +3321,7 @@ fn job(id: &str, state: JobState) -> JobSummary {
         worktree_stale: false,
         child: None,
         seen: Default::default(),
+        prompted_by: None,
     }
 }
 

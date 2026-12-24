@@ -74,6 +74,7 @@ const docsSidebar: Group[] = [
       { label: 'Claude Code runtime', link: '/subagents/claude-cli' },
       { label: 'Antigravity runtime', link: '/subagents/antigravity' },
       { label: 'Devin runtime (preview)', link: '/subagents/devin' },
+      { label: 'Kiro runtime (preview)', link: '/subagents/kiro' },
       { label: 'Attachment and artifacts', link: '/subagents/attachment-and-artifacts' },
       { label: 'Advisor mode', link: '/configuration/advisor-mode' },
     ],
@@ -116,6 +117,7 @@ const docsSidebar: Group[] = [
       { label: 'RTK', link: '/integrations/rtk' },
       { label: 'Model Context Protocol', link: '/integrations/mcp' },
       { label: 'OpenAPI', link: '/integrations/openapi' },
+      { label: 'Forge adapters', link: '/integrations/forge-adapters' },
       {
         label: 'Agent Client Protocol',
         collapsed: true,

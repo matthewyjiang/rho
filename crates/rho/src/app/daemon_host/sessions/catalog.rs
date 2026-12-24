@@ -48,6 +48,7 @@ use crate::{
         catalog::{self, CatalogError},
         ExactDelete, NoSessionFound, Session as StoredSession, SessionOrigin, SessionSummary,
     },
+    sqlite_support::extended_code,
 };
 
 /// The most sessions one `rho/session/list` or `rho/session/list_detailed`
@@ -307,9 +308,11 @@ impl Sessions {
             }
             taken.push(held);
         }
+        let _opening = self.choices.opening.write().await;
         let unloaded = self
             .unload_to_delete(&id, taken, discards, params.unless_attached)
             .await?;
+        let _choices = self.choices.changes.lock().await;
         let deleted = {
             let id = id.clone();
             store_blocking("delete the session", move || {
@@ -337,6 +340,8 @@ impl Sessions {
         // A T3 wake watcher's recorded wait, the pull requests a session
         // linked, and its ended background work go with it and the sessions
         // it owns.
+        self.republish_choices().await?;
+        drop((_choices, _opening));
         let mut gone = self.complete_discards(&id);
         gone.extend(unloaded.iter().map(|session| session.id.clone()));
         gone.push(id.clone());
@@ -632,13 +637,23 @@ fn page_size(limit: Option<NonZeroU32>) -> Result<NonZeroUsize, RpcError> {
         })
 }
 
-/// `summary` as `rho/session/list_detailed` sends it; its `summary` is what
-/// `rho/session/list` sends.
 /// The error a listing that failed to `action` answers.
 fn catalog_failed(action: &'static str) -> impl Fn(CatalogError) -> RpcError {
     move |error| match error {
         CatalogError::RelativeCwd | CatalogError::UnknownCursor(_) => invalid(error.to_string()),
-        CatalogError::Store(error) => store_failed(action, &error),
+        CatalogError::Store(error) => {
+            // The client may show the refusal only until its next list
+            // succeeds, so the log is where its cause can still be found.
+            let sqlite_code = extended_code(&error);
+            tracing::warn!(
+                operation = action,
+                database = sqlite_code.map(|_| "sessions/index.sqlite3"),
+                sqlite_code,
+                error = %format_args!("{error:#}"),
+                "a session list failed"
+            );
+            store_failed(action, &error)
+        }
     }
 }
 
@@ -665,6 +680,7 @@ pub(super) fn summary_to_wire(
     summary: SessionSummary,
     listing: JobListing,
 ) -> wire::DetailedSessionSummary {
+    let engine = summary.runtime();
     let SessionSummary {
         id,
         path: _,
@@ -679,7 +695,7 @@ pub(super) fn summary_to_wire(
         origin: _,
         agent,
         started_by,
-        handed_off_to,
+        runs_on: _,
         mark,
     } = summary;
     let summary = wire::SessionSummary {
@@ -695,12 +711,8 @@ pub(super) fn summary_to_wire(
     // `parent` on the wire, as `rho/session/new` names the session that
     // starts another.
     let parent = started_by.map(wire::SessionId::new);
-    // The runtime a handoff moved it to; else only a runtime's own session
-    // agent runs a session on it, under an id no definition of a user's
-    // takes.
-    let engine = handed_off_to.unwrap_or_else(|| crate::agent::session_engine(agent.as_deref()));
     wire::DetailedSessionSummary::new(summary, agent, parent, mark.map(marks::mark_to_wire))
-        .on_engine(engine.into())
+        .on_engine(engine)
         .with_seen(listing.seen)
         .with_parent_address(listing.parent_address)
         .with_started_by_machine(listing.started_by_machine)

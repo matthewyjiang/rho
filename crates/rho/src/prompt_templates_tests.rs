@@ -1,4 +1,4 @@
-use super::{expand, merge, usage, validate, PromptTemplates};
+use super::{expand, load, usage, validate, PromptTemplates};
 use pretty_assertions::assert_eq;
 
 #[test]
@@ -18,54 +18,51 @@ fn validates_names_and_builtin_conflicts() {
     assert!(validate(&valid).is_ok());
 }
 
+// Covers: for one name, ignoring case, `config.toml` wins over the project's
+// file and that over the global one; a file rho cannot use overrides nothing.
+// Owner: prompt template discovery.
 #[test]
-fn merges_case_insensitive_overrides() {
-    let mut templates = PromptTemplates::from([("Review".into(), "global".into())]);
-
-    merge(
-        &mut templates,
-        PromptTemplates::from([("review".into(), "project".into())]),
-    );
-
-    assert_eq!(
-        templates,
-        PromptTemplates::from([("review".into(), "project".into())])
-    );
-}
-
-#[test]
-fn discovers_global_and_project_template_files() {
+fn config_wins_over_the_project_and_the_project_over_the_home() {
     let home = tempfile::tempdir().unwrap();
     let project = tempfile::tempdir().unwrap();
     let nested = project.path().join("nested");
     std::fs::create_dir_all(project.path().join(".git")).unwrap();
-    std::fs::create_dir_all(home.path().join(".rho/prompts")).unwrap();
-    std::fs::create_dir_all(project.path().join(".rho/prompts")).unwrap();
     std::fs::create_dir_all(&nested).unwrap();
-    std::fs::write(home.path().join(".rho/prompts/review.md"), "global review").unwrap();
-    std::fs::write(
-        project.path().join(".rho/prompts/review.md"),
-        "project review\n",
-    )
-    .unwrap();
-    std::fs::write(
-        project.path().join(".rho/prompts/explain.txt"),
-        "explain this",
-    )
-    .unwrap();
-    std::fs::write(project.path().join(".rho/prompts/ignored.json"), "ignored").unwrap();
-
-    let templates = super::discover_with_home(&nested, Some(home.path()));
+    for (root, files) in [
+        (
+            home.path(),
+            &[
+                ("Review.md", "global review"),
+                ("explain.md", "global explain"),
+                ("kept.md", " global kept\n"),
+            ][..],
+        ),
+        (
+            project.path(),
+            &[
+                ("review.md", "project review\n"),
+                ("explain.txt", "project explain"),
+                ("kept.md", " "),
+                ("ignored.json", "ignored"),
+            ][..],
+        ),
+    ] {
+        let folder = root.join(".rho/prompts");
+        std::fs::create_dir_all(&folder).unwrap();
+        for (file, text) in files {
+            std::fs::write(folder.join(file), text).unwrap();
+        }
+    }
+    let configured = PromptTemplates::from([("Explain".into(), "configured".into())]);
 
     assert_eq!(
-        templates.get("review").map(String::as_str),
-        Some("project review")
+        load(&nested, Some(home.path()), configured),
+        PromptTemplates::from([
+            ("Explain".into(), "configured".into()),
+            ("kept".into(), "global kept".into()),
+            ("review".into(), "project review".into()),
+        ])
     );
-    assert_eq!(
-        templates.get("explain").map(String::as_str),
-        Some("explain this")
-    );
-    assert_eq!(templates.len(), 2);
 }
 
 // Covers: only namespaced commands resolve templates, regardless of prefix case;

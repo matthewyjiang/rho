@@ -202,7 +202,7 @@ pub(in crate::tui) fn apply_picker_key(
             picker.pop_filter_char();
             PickerKeyEffect::Handled
         }
-        (KeyModifiers::NONE, code) if picker.key_hints.row_delete.deletes(code) => {
+        (KeyModifiers::NONE, KeyCode::Delete) if picker.key_hints.row_delete => {
             PickerKeyEffect::DeleteRow
         }
         (KeyModifiers::NONE, KeyCode::Char(' ')) if space_confirms => PickerKeyEffect::Submit,
@@ -520,7 +520,7 @@ impl App {
     pub(in crate::tui) async fn handle_running_picker_key(
         &mut self,
         key: KeyEvent,
-        terminal: &DefaultTerminal,
+        terminal: &mut DefaultTerminal,
     ) -> anyhow::Result<bool> {
         if !matches!(self.input_ui.composer(), ComposerMode::Picker(_)) {
             return Ok(false);
@@ -546,7 +546,7 @@ impl App {
                 Ok(true)
             }
             PickerKeyEffect::Submit => {
-                self.submit_picker_selection_during_turn().await?;
+                self.submit_picker_selection_during_turn(terminal).await?;
                 Ok(true)
             }
             PickerKeyEffect::Escape => {

@@ -106,13 +106,13 @@ Claude Code through `claude-agent-acp`, and nothing else changes: the advisor
 still sees only the rendered transcript, still gets no tools, and still returns
 guidance text into the same card.
 
-The rows appear only when `claude-agent-acp` is on `PATH`
+The rows appear only when `claude-agent-acp` is installed
 ([installation](/installation#claude-code-binary-optional)). Sign in first with
 `/login claude-code`; Rho never stores a Claude token. A signed-out Claude Code
 makes the advisor call fail with `Authentication required`, and the executor's
 turn survives it. In a [daemon](/daemon#environment) session, each call finds
-`claude-agent-acp` on the prompting client's `PATH` and runs it with that
-client's whole environment.
+`claude-agent-acp` on the prompting client's `PATH`, or else uses Rho's own
+copy, and runs it with that client's whole environment.
 
 The equivalent config is:
 

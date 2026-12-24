@@ -11,6 +11,8 @@ use crate::{
 
 #[path = "cli_daemon.rs"]
 mod daemon;
+#[path = "cli_forge.rs"]
+mod forge;
 #[path = "cli_machines.rs"]
 mod machines;
 #[path = "cli_mcp.rs"]
@@ -20,6 +22,7 @@ pub use daemon::{
     BridgeSetupArgs, DaemonBridgeCommand, DaemonCommand, DaemonPushCommand, DaemonServeArgs,
     DaemonTokenCommand, ProxyMonitorCommand,
 };
+pub use forge::ForgeCommand;
 pub use machines::{MachinesCommand, VouchSetting};
 pub use mcp::{
     McpCommand, McpRemoteCommand, McpSecretCommand, McpServeArgs, McpTokenCommand, McpTokenScope,
@@ -142,10 +145,10 @@ pub struct Cli {
     /// Keep this interactive session in memory without saving its transcript or prompt history.
     #[arg(long, conflicts_with_all = ["resume", "continue_latest"])]
     pub no_save: bool,
-    /// Resume an existing session by UUID or UUID prefix. Omit the ID to choose from a picker.
+    /// Resume an existing session by UUID or UUID prefix. Omit the ID to choose from a list.
     #[arg(short = 'R', long, value_name = "ID", num_args = 0..=1)]
     pub resume: Option<Option<String>>,
-    /// Resume the most recent session in the current workspace without a picker.
+    /// Resume the most recent session in the current workspace.
     ///
     /// Starts a new session when the workspace has no saved sessions yet.
     #[arg(short = 'c', long = "continue", conflicts_with = "resume")]
@@ -296,7 +299,8 @@ pub enum Command {
         /// `cliproxyapi` to set up an API base and optional key,
         /// or `antigravity` to run agy's own sign-in for Antigravity subagents,
         /// or `devin` to run the Devin CLI's (`--device-auth` then pastes a
-        /// token instead of opening a browser).
+        /// token instead of opening a browser),
+        /// or `kiro` to run `kiro-cli login`.
         #[arg(value_name = "PROVIDER")]
         provider: String,
         /// Use device-code login instead of opening a local browser callback.
@@ -404,7 +408,13 @@ Run rho model-prompt edit --help for editor setup, saving, and reload behavior."
         #[arg(long)]
         json: bool,
     },
+    /// Check programs that connect a source control forge to rho.
+    Forge {
+        #[command(subcommand)]
+        command: ForgeCommand,
+    },
     /// Inspect and clean up the git worktrees under the rho home.
+    #[command(alias = "worktree")]
     Worktrees {
         #[command(subcommand)]
         command: WorktreesCommand,
@@ -567,24 +577,43 @@ pub enum WorktreesCommand {
     /// and say why each other one stays.
     ///
     /// A worktree is removed when nothing uses it, it has no uncommitted or
-    /// untracked changes, and its branch is merged into the current HEAD of
-    /// the checkout it was added from or the remote's default branch, by a
-    /// merge, rebase, or squash. Nothing uses a session's worktree when the
-    /// session is neither loaded nor running; nothing uses one no session
-    /// owns, as `rho run --worktree` and `git worktree add` make, when no
-    /// process works in it. The daemon does the same soon after it starts
-    /// and once a day, for worktrees unused for a day. Starts the daemon
-    /// when none is running.
+    /// untracked changes, ones `git status` hides included, and its branch is
+    /// merged into the current HEAD of the checkout it was added from or the
+    /// remote's default branch, by a merge, rebase, or squash. Nothing uses it
+    /// when no process works in it and its session, if it has one, is neither
+    /// loaded nor running. One that holds another git repository, or has a
+    /// rebase, merge, or bisect under way, stays. The daemon does the same
+    /// soon after it starts and once a day, for worktrees unused for a day.
+    /// Starts the daemon when none is running.
     Prune {
         /// List what would be removed, and why, without removing anything.
         #[arg(long)]
         dry_run: bool,
     },
-    /// List each worktree, largest first, with the space it takes and
-    /// whether `rho worktrees prune` would remove it, then the totals.
+    /// List each worktree, and each folder left there that is no longer one,
+    /// largest first, with the space it takes and whether `rho worktrees
+    /// prune` would remove it, then the totals.
     ///
     /// Changes nothing, and needs the daemon running.
     Status,
+    /// Delete worktrees, uncommitted work included, after saying exactly
+    /// what each loses.
+    ///
+    /// A worktree's branch stays, with its commits, and reopening its
+    /// session adds the worktree back on it without the uncommitted
+    /// changes. Files git ignores go too. A worktree whose session is open,
+    /// that a process works in, that `git worktree lock` locked, or that
+    /// holds another git repository stays. Starts the daemon when none is
+    /// running.
+    Delete {
+        /// The worktrees, by name or path, as `rho worktrees status` lists
+        /// them.
+        #[arg(required = true, value_name = "WORKTREE")]
+        worktrees: Vec<String>,
+        /// Delete them without asking, as is needed without a terminal.
+        #[arg(long, short)]
+        yes: bool,
+    },
 }
 
 #[derive(Subcommand, Clone, Debug)]

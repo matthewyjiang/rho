@@ -2,7 +2,7 @@
 
 use rho_protocol::{ErrorCode, RpcError, SessionSurfaceActionParams, SessionSurfaceActionResponse};
 
-use super::Sessions;
+use super::{super::jobs::PersonWaits, Sessions};
 
 impl Sessions {
     /// Hands a session what the user did on an A2UI surface its `ui` tool
@@ -14,14 +14,24 @@ impl Sessions {
         params: SessionSurfaceActionParams,
     ) -> Result<SessionSurfaceActionResponse, RpcError> {
         let invalid = |message: String| RpcError::new(ErrorCode::InvalidParams, message);
-        let surfaces = self
+        let (session, surfaces) = self
             .loaded_session(&params.session)
             .await?
-            .and_then(|session| session.background.surfaces())
+            .and_then(|session| {
+                let surfaces = session.background.surfaces()?;
+                Some((session, surfaces))
+            })
             .ok_or_else(|| invalid(format!("the session has no surface `{}`", params.surface)))?;
+        // Under the turn lock, as a delivery turn starts, so the action and
+        // whose it is reach the same turn: the one under way or the next.
+        let _turn = session.turn();
         surfaces
             .act(&params.surface, &params.action, params.data_model)
             .map_err(invalid)?;
+        // A person's, as an answer is.
+        session
+            .jobs
+            .person_joined(&session.job, PersonWaits::NextTurn);
         Ok(SessionSurfaceActionResponse {})
     }
 }

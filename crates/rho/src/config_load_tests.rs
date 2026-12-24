@@ -80,26 +80,38 @@ base_url   =   "http://127.0.0.1:8787/v1"   # spacing kept
 }
 
 // Covers: out-of-range values fail loudly instead of being clamped, and the
-// error names the key, the limit, and the asked value.
+// error names the key, the limit, and the place.
 // Owner: config load
 #[test]
-fn out_of_range_values_name_the_key_limit_and_value() {
+fn out_of_range_values_name_the_key_limit_and_place() {
     for (text, expected) in [
         (
             "[compaction]\ncompact_threshold_percent = 101\n",
-            "`compaction.compact_threshold_percent`: must be at most 100; got 101",
+            "`compaction.compact_threshold_percent`: must be at most 100 (line 2, column 29)",
         ),
         (
             "[compaction]\ncompact_target_percent = 0\n",
-            "`compaction.compact_target_percent`: must be at least 1; got 0",
+            "`compaction.compact_target_percent`: must be at least 1 (line 2, column 26)",
         ),
         (
-            "[behavior]\nagent_concurrency = 65\n",
-            "`behavior.agent_concurrency`: must be at most 64; got 65",
+            "[behavior]\nagent_concurrency = 513\n",
+            "`behavior.agent_concurrency`: must be at most 512 (line 2, column 21)",
+        ),
+        (
+            "[behavior]\nagent_concurrency = 0\n",
+            "`behavior.agent_concurrency`: must be at least 1 (line 2, column 21)",
+        ),
+        (
+            "[behavior]\nagent_concurrency = \"lots\"\n",
+            "`behavior.agent_concurrency`: must be a whole number or \"unlimited\" (line 2, column 21)",
+        ),
+        (
+            "[behavior]\nprovider_max_retries = 4294967296\n",
+            "`behavior.provider_max_retries`: must be at most 4294967295 (line 2, column 24)",
         ),
         (
             "[output]\nmax_output_bytes = -1\n",
-            "`output.max_output_bytes`: must be at least 1; got -1",
+            "`output.max_output_bytes`: must be at least 1 (line 2, column 20)",
         ),
     ] {
         assert_eq!(load_error(text), expected, "{text}");
@@ -112,36 +124,36 @@ fn out_of_range_values_name_the_key_limit_and_value() {
 #[test]
 fn unknown_and_2x_keys_are_rejected() {
     for (text, expected) in [
-        ("provder = \"openai\"\n", "unknown key `provder`"),
-        ("provider = \"openai\"\n", "unknown key `provider`"),
-        ("title_model = \"gpt-5.5\"\n", "unknown key `title_model`"),
+        ("provder = \"openai\"\n", "unknown key `provder` (line 1, column 1)"),
+        ("provider = \"openai\"\n", "unknown key `provider` (line 1, column 1)"),
+        ("title_model = \"gpt-5.5\"\n", "unknown key `title_model` (line 1, column 1)"),
         (
             "[display]\nzen_mode = true\n",
-            "unknown key `display.zen_mode`",
+            "unknown key `display.zen_mode` (line 2, column 1)",
         ),
         (
             "[display]\ntheme = \"dark\"\n",
-            "unknown key `display.theme`",
+            "unknown key `display.theme` (line 2, column 1)",
         ),
         (
             "[behavior]\ncheck_for_updates = false\n",
-            "unknown key `behavior.check_for_updates`",
+            "unknown key `behavior.check_for_updates` (line 2, column 1)",
         ),
         (
             "[web_search]\nhosted = true\n",
-            "unknown key `web_search.hosted`",
+            "unknown key `web_search.hosted` (line 2, column 1)",
         ),
         (
             "[keybindings]\nopen_editor = \"ctrl+e\"\n",
-            "unknown key `keybindings.open_editor`",
+            "unknown key `keybindings.open_editor` (line 2, column 1)",
         ),
         (
             "model = \"gpt-5.5\"\n",
-            "`model`: must be a table with provider and model keys",
+            "`model`: must be a table with provider and model keys (line 1, column 9)",
         ),
         (
             "[behavior]\nedit_tool = \"hashline\"\n",
-            "`behavior.edit_tool`: must be one of auto, str_replace, apply_patch; got \"hashline\"",
+            "`behavior.edit_tool`: must be one of auto, str_replace, apply_patch (line 2, column 13)",
         ),
     ] {
         assert_eq!(load_error(text), expected, "{text}");
@@ -154,8 +166,123 @@ fn unknown_and_2x_keys_are_rejected() {
 fn every_bad_key_is_reported() {
     assert_eq!(
         load_error("zen_mode = true\n[compaction]\ncompact_threshold_percent = 0\n"),
-        "unknown key `zen_mode`\n`compaction.compact_threshold_percent`: must be at least 1; got 0"
+        "unknown key `zen_mode` (line 1, column 1)\n`compaction.compact_threshold_percent`: must be at least 1 (line 3, column 29)"
     );
+}
+
+// Covers: no error or warning about a file holds a value of it, nor a name
+// that is itself what is wrong, whichever table it is in, and each says
+// which line to look at.
+// Owner: config load
+#[test]
+fn problems_name_a_line_and_never_quote_the_file() {
+    /// No real key.
+    const TOKEN: &str = "sk-MADEUP 7f3a@host";
+    let line_two = [
+        "[behavior]\nedit_tool = \"{}\"\n",
+        "[behavior]\nagent_concurrency = \"{}\"\n",
+        "[behavior]\nrtk = \"{}\"\n",
+        "[model]\nmodel = \"@{}\"\n",
+        "[model.aliases]\ndeep = \"{}\"\n",
+        "[model.aliases]\n\"{}\" = \"openai/gpt-5.5\"\n",
+        "[model.aliases]\ndeep = \"{}\"\nfast = [1]\n",
+        "[internal_agents.advisor]\nreasoning = \"{}\"\n",
+        "[internal_agents.advisor]\nkind = [\"{}\"]\n",
+        "[providers.custom.mock]\nbase_url = \"{}\"\n",
+        "[providers.custom.mock]\nbase_url = [\"{}\"]\n",
+        "[providers.custom]\n\"{}\" = { base_url = \"https://x.example\" }\n",
+        "[providers.cliproxyapi]\napi = \"{}\"\n",
+        "[providers.ollama]\nbase_url = \"{}\"\n",
+        "[browser]\nexecutable = \"{}\"\n",
+        "[browser]\nunload_idle_after = \"{}\"\n",
+        "[forges]\n\"{}\" = { gh = \"gh\" }\n",
+        "[forges]\n\"git.example.com\" = { gh = \"{}\" }\n",
+        "[openapi.x]\nspec = [\"{}\"]\n",
+        "[prompt_templates]\n\"{}\" = \"text\"\n",
+        "[prompt_templates]\nreview = [\"{}\"]\n",
+        "[mcp.servers.gh]\n\"{} = 1\n",
+        "[browser]\nexecutable = [\"{}\"]\n",
+        // A wrong name, and something wrong under it.
+        "[openapi]\n\"{}\" = { base_url = \"x\" }\n",
+        "[providers.custom]\n\"{}\" = { url = \"x\" }\n",
+        "[prompt_templates]\n\"{}\" = [\"a\"]\n",
+        "[model.aliases]\n\"{}\" = 1\n",
+        "[providers.custom]\nMADEUP_7f3a = { url = \"x\" }\n",
+    ];
+    for text in line_two {
+        let text = text.replace("{}", TOKEN);
+        let error = load_error(&text);
+        assert!(!error.contains("MADEUP"), "{text}{error}");
+        assert!(error.contains("(line 2, column "), "{text}{error}");
+    }
+
+    let stdio = "[mcp.servers.gh]\ntransport = \"stdio\"\ncommand = \"x\"\n";
+    for (server, expected) in [
+        ("[mcp.servers.gh]\ntransport = \"{}\"\n".to_owned(), "`transport`: expected `stdio` or `streamable_http` (line 2, column 13)"),
+        (format!("{stdio}env = \"{{}}\"\n"), "`env`: expected a map (line 4, column 7)"),
+        (format!("{stdio}enabled = \"{{}}\"\n"), "`enabled`: expected a boolean (line 4, column 11)"),
+        (
+            // Two wrong in the same way: the first is said.
+            format!("{stdio}env = \"{{}}\"\nenv_from_env = \"{{}}\"\n"),
+            "`env`: expected a map (line 4, column 7)",
+        ),
+        (
+            // Two wrong in different ways: the first, with its own reason.
+            format!("{stdio}env = \"{{}}\"\nargs = \"{{}}\"\n"),
+            "`env`: expected a map (line 4, column 7)",
+        ),
+        (
+            "[mcp.servers.gh]\ntransport = \"stdio\"\ncommand = [\"{}\"]\n".to_owned(),
+            "`command`: expected a string (line 3, column 11)",
+        ),
+        (
+            // The `url` is right only beside `allow_insecure_http`.
+            "[mcp.servers.gh]\ntransport = \"streamable_http\"\nurl = \"http://10.0.0.5/mcp\"\nallow_insecure_http = true\nheaders = \"{}\"\n".to_owned(),
+            "`headers`: expected a map (line 5, column 11)",
+        ),
+        (
+            "[mcp.servers.gh]\ntransport = \"streamable_http\"\nurl = \"http://10.0.0.5/mcp\"\nallow_insecure_http = \"{}\"\n".to_owned(),
+            "`allow_insecure_http`: expected a boolean (line 4, column 23)",
+        ),
+        (
+            format!("{stdio}cmd = \"{{}}\"\nargs = \"{{}}\"\n"),
+            "unknown field `cmd`, expected one of `enabled`, `tools`, `log_level`, `sampling`, `command`, `args`, `cwd`, `env`, `env_from_env`, `env_from_secret` (line 4, column 1)",
+        ),
+        (
+            format!("{stdio}env = {{ A = \"{{}}\" }}\nenv_from_env = {{ A = \"B\" }}\n"),
+            "stdio env repeats child variable `A` across env and env_from_env (line 1, column 14)",
+        ),
+        (
+            format!("{stdio}env_from_secret = [\"{{}}\"]\n"),
+            "`env_from_secret`: an MCP secret name must contain only ASCII letters, digits, '-' or '_' (line 4, column 19)",
+        ),
+        (
+            format!("{stdio}env = {{ \"{{}}=\" = \"y\" }}\n"),
+            "`env`: stdio env variable name must not contain '=' (line 4, column 7)",
+        ),
+        (
+            "[mcp.servers.\"{}\"]\ntransport = \"stdio\"\ncommand = \"x\"\n".to_owned(),
+            "server identity must contain only ASCII letters, digits, '-' or '_' (line 1, column 14)",
+        ),
+    ] {
+        let text = server.replace("{}", TOKEN);
+        let (config, _) = parse_settings(&text).unwrap();
+        let invalid = &config.mcp.invalid_servers;
+        let errors = invalid
+            .iter()
+            .map(|server| server.error.as_str())
+            .collect::<Vec<_>>();
+        assert_eq!(errors, [expected], "{text}");
+        assert!(!invalid[0].identity.contains("MADEUP"), "{invalid:?}");
+    }
+
+    let (_, warnings) = parse_settings(&format!(
+        "[internal_agents.advisor]\nruntime = \"claude-cli\"\nauth = \"{TOKEN}\"\n\
+         [internal_agents.compaction]\nruntime = \"{TOKEN}\"\n"
+    ))
+    .unwrap();
+    assert!(!warnings.is_empty());
+    assert!(!format!("{warnings:?}").contains("MADEUP"), "{warnings:?}");
 }
 
 // Covers: the compaction target must stay below the threshold, at load and
@@ -164,10 +291,16 @@ fn every_bad_key_is_reported() {
 #[test]
 fn compaction_target_at_or_above_threshold_is_rejected() {
     assert_eq!(
-        load_error(
-            "[compaction]\ncompact_threshold_percent = 60\ncompact_target_percent = 60\n"
-        ),
-        "`compaction.compact_target_percent`: must be below compaction.compact_threshold_percent (60); got 60"
+        load_error("[compaction]\ncompact_threshold_percent = 60\ncompact_target_percent = 60\n"),
+        "`compaction.compact_target_percent`: must be below compaction.compact_threshold_percent (line 3, column 26)"
+    );
+    // One the file leaves out has a default, which the error says.
+    assert_eq!(
+        load_error("[compaction]\ncompact_threshold_percent = 2\n"),
+        format!(
+            "`compaction.compact_target_percent`: must be below compaction.compact_threshold_percent; compaction.compact_target_percent is unset, so {} (line 1, column 2)",
+            Config::default().compact_target_percent
+        )
     );
 
     let dir = tempfile::tempdir().unwrap();
@@ -251,6 +384,13 @@ image_generation = true
 executable = '{}'
 sandbox = false
 unload_idle_after = "90s"
+
+[forges."ghe.example.com"]
+gh = "~/bin/gh"
+
+[forges."git.example.com"]
+command = ["rho-forge-gitea", "--url", "https://git.example.com"]
+env_from_env = {{ GITEA_TOKEN = "WORK_TOKEN" }}
 "#,
         executable.display()
     ))
@@ -275,15 +415,19 @@ fn browser_rejects_a_zero_idle_limit_and_a_relative_executable() {
     for (line, expected) in [
         (
             r#"unload_idle_after = "0s""#,
-            "must be greater than zero\nin `unload_idle_after`",
+            "must be greater than zero (line 2, column 21)",
         ),
         (
             r#"unload_idle_after = "soon""#,
-            "invalid duration 'soon': expected number at 0\nin `unload_idle_after`",
+            "must be a duration such as \"5m\" (line 2, column 21)",
+        ),
+        (
+            r#"unload_idle_after = "5""#,
+            "must be a duration such as \"5m\" (line 2, column 21)",
         ),
         (
             r#"executable = "chrome/chrome""#,
-            "must be an absolute path; got chrome/chrome\nin `executable`",
+            "must be an absolute path (line 2, column 14)",
         ),
     ] {
         assert_eq!(
@@ -351,12 +495,12 @@ auth = "anthropic-api-key"
         vec![
             ConfigWarning::Normalized {
                 key: "internal_agents.provider",
-                from: "\"anthropic\"".into(),
+                from: "for agent 'advisor'".into(),
                 to: "no value; [internal_agents.advisor] runtime claude-cli has no Rho provider or auth".into(),
             },
             ConfigWarning::Normalized {
                 key: "internal_agents.auth",
-                from: "\"anthropic-api-key\"".into(),
+                from: "for agent 'advisor'".into(),
                 to: "no value; [internal_agents.advisor] runtime claude-cli has no Rho provider or auth".into(),
             },
         ]
@@ -494,7 +638,7 @@ model = "opus"
         warnings,
         vec![ConfigWarning::Normalized {
             key: "internal_agents.runtime",
-            from: "\"claude-cli\"".into(),
+            from: "for agent 'compaction'".into(),
             to: "\"rho\" with the conversation selection; agent 'compaction' cannot delegate"
                 .into(),
         }]
@@ -535,7 +679,7 @@ auth = "api-key"
         warnings,
         vec![ConfigWarning::Normalized {
             key: "internal_agents.runtime",
-            from: "\"codex\"".into(),
+            from: "for agent 'advisor'".into(),
             to: "\"rho\" with the conversation selection".into(),
         }]
     );

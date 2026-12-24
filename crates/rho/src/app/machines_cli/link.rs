@@ -6,36 +6,23 @@
 //! machine it runs on listen first (`rho/mesh/listen`), so that once linked
 //! either can reach the other.
 
-use std::{
-    process::{Output, Stdio},
-    time::{Duration, Instant},
-};
-
 use rho_protocol::{
     methods::{MeshLink, MeshLinkCode},
     AnyPairing, Client, CodePairing, DaemonId, LinkedMachine, MeshLinkCodeParams,
     MeshLinkCodeResponse, MeshLinkParams, PairingIntent,
 };
 
-use super::{could_not, could_not_say, listen, machines, text, wait_for, Clock, Reader};
-use crate::app::mesh::dial_budget::CONNECT_TIMEOUT;
+use super::{
+    could_not, could_not_say, listen, machines,
+    ssh::{Asks, Remote, SshFailure, SSH_TIMEOUT},
+    text, wait_for, Clock, Reader,
+};
 
 /// What every pairing string starts with, a link string's included.
-const PAIRING_PREFIX: &str = "rho_pair_";
+pub(super) const PAIRING_PREFIX: &str = "rho_pair_";
 
-/// The longest `ssh HOST rho machines link --json` runs.
-//
-// Tripwire, the sum of the waits it bounds and a fifth: ssh connects
-// within CONNECT_TIMEOUT (10 s); sshd then gives a login at most its
-// LoginGraceTime, 120 s by default, within which a password or host key
-// prompt waits; rho there checks its executable within 10 s
-// (`daemon::executable`), starts its daemon within 5 s (`daemon::spawn`),
-// listens, waiting at most setup's PROBE_TIMEOUT (30 s) for its bridge,
-// on a Mac reads its firewall in two reads of at most READ_TIMEOUT (5 s,
-// `daemon_http::macos_firewall`), or on Windows in one of at most 10 s
-// (`daemon_http::windows_firewall`), and mints a string in milliseconds.
-// 185 s and a fifth is 222 s.
-const SSH_TIMEOUT: Duration = Duration::from_secs(222);
+/// What rho on the other machine runs to mint a link string.
+const MINT: &str = "machines link --json";
 
 /// `rho machines link [HOST|STRING]`, as the module says, printing the
 /// machine linked, or, with `json` and neither, the link string.
@@ -44,7 +31,7 @@ pub(super) async fn run(
     reader: &Reader,
     target: Option<String>,
     json: bool,
-    rho: &str,
+    rho: Option<&str>,
 ) -> anyhow::Result<()> {
     let Some(target) = target else {
         return offer(client, json).await;
@@ -64,20 +51,28 @@ pub(super) async fn run(
 pub(super) async fn link_string_for(
     client: &Client,
     target: &str,
-    rho: &str,
+    rho: Option<&str>,
 ) -> anyhow::Result<CodePairing> {
     if target.starts_with(PAIRING_PREFIX) {
-        let pairing = link_string(target).map_err(|why| could_not_say("link", &why))?;
+        let pairing = link_string(target).map_err(|why| could_not_say("link", &why.to_string()))?;
         listen(client, &format!("link {}", pairing.name)).await?;
         return Ok(pairing);
     }
     let what = format!("link {target}");
     listen(client, &what).await?;
-    eprintln!("over ssh to {target}, once");
-    let minted = mint_over_ssh(target, rho)
+    eprintln!("over ssh to {target}");
+    let remote = Remote {
+        host: target,
+        rho,
+        asks: Asks::Terminal,
+    };
+    let (minted, notes) = mint_over_ssh(&remote)
         .await
-        .map_err(|why| could_not_say(&what, &why))?;
-    link_string(&minted.pairing).map_err(|why| could_not_say(&what, &why))
+        .map_err(|why| could_not_say(&what, &why.said(&remote, MINT)))?;
+    for note in notes {
+        eprintln!("on {target}: {note}");
+    }
+    link_string(&minted.pairing).map_err(|why| could_not_say(&what, &why.to_string()))
 }
 
 /// Links the machine that minted `pairing`: the machine linked.
@@ -102,114 +97,54 @@ pub(super) fn minted_by(pairing: &CodePairing) -> Option<&DaemonId> {
     }
 }
 
+/// Why a string links no machine.
+#[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
+pub(crate) enum NoLinkString {
+    /// A device's pairing string, minted on `machine`.
+    #[error("that string pairs a device, not a machine; on {machine} run `rho machines link` for a link string")]
+    ForDevice { machine: String },
+    /// A string of a newer rho.
+    #[error("this rho can't read that string; update Rho here")]
+    Newer,
+    #[error("that is not a link string: {0}")]
+    Malformed(String),
+}
+
 /// The link string `string` holds; why it is none, as a device's string.
-fn link_string(string: &str) -> Result<CodePairing, String> {
+pub(super) fn link_string(string: &str) -> Result<CodePairing, NoLinkString> {
+    let for_device = |machine: String| Err(NoLinkString::ForDevice { machine });
     let pairing = match string.parse::<AnyPairing>() {
         Ok(AnyPairing::Code(pairing)) => pairing,
-        Ok(AnyPairing::Token(pairing)) => return Err(device_string(&pairing.name)),
+        Ok(AnyPairing::Token(pairing)) => return for_device(pairing.name),
         // `AnyPairing` is non-exhaustive: a newer string's.
-        Ok(_) => return Err("this rho can't read that string; update Rho here".to_owned()),
-        Err(error) => return Err(format!("that is not a link string: {error}")),
+        Ok(_) => return Err(NoLinkString::Newer),
+        Err(error) => return Err(NoLinkString::Malformed(error.to_string())),
     };
     match &pairing.intent {
         PairingIntent::Link { .. } => Ok(pairing),
-        PairingIntent::Device => Err(device_string(&pairing.name)),
+        PairingIntent::Device => for_device(pairing.name),
         // `PairingIntent` is non-exhaustive: a newer string's.
-        _ => Err("this rho can't read that string; update Rho here".to_owned()),
+        _ => Err(NoLinkString::Newer),
     }
 }
 
-/// Why a device's pairing string, minted on `machine`, links nothing.
-fn device_string(machine: &str) -> String {
-    format!(
-        "that string pairs a device, not a machine; on {machine} run `rho machines link` for a link string"
-    )
-}
-
-/// Runs `rho machines link --json` on `host` over the person's own ssh, as
-/// `rho`: the link string rho there minted once it listened. ssh connects
-/// within [`CONNECT_TIMEOUT`], and is killed past [`SSH_TIMEOUT`].
-async fn mint_over_ssh(host: &str, rho: &str) -> Result<MeshLinkCodeResponse, String> {
-    let mut ssh = tokio::process::Command::new("ssh");
-    ssh.arg("-o")
-        .arg(format!("ConnectTimeout={}", CONNECT_TIMEOUT.as_secs()))
-        .arg("--")
-        .arg(host)
-        .arg(format!("{} machines link --json", remote_program(rho)))
-        // A password or host key prompt reads the terminal, not stdin.
-        .stdin(Stdio::null())
-        .kill_on_drop(true);
-    let started = Instant::now();
-    let output = tokio::time::timeout(SSH_TIMEOUT, ssh.output())
-        .await
-        .map_err(|_| {
-            format!(
-                "ssh to {host} did not finish within SSH_TIMEOUT ({SSH_TIMEOUT:?}; waited {:.1?}); check that `ssh {host}` logs in and that `{} machines link --json` ends there",
-                started.elapsed(),
-                remote_program(rho)
-            )
-        })?
-        .map_err(|error| match error.kind() {
-            std::io::ErrorKind::NotFound => "no `ssh` on this machine's PATH".to_owned(),
-            _ => format!("could not run ssh: {error}"),
-        })?;
-    if !output.status.success() {
-        return Err(ssh_failure(host, rho, &output));
-    }
-    // What rho there said as it listened, such as that its bridge stops at
-    // logout, is for the person here.
-    for line in String::from_utf8_lossy(&output.stderr).lines() {
-        if !line.trim().is_empty() {
-            eprintln!("on {host}: {line}");
-        }
-    }
-    serde_json::from_slice(&output.stdout).map_err(|error| {
-        format!(
-            "rho on {host} printed no link string ({error}): {}",
-            String::from_utf8_lossy(&output.stdout).trim()
-        )
-    })
-}
-
-/// `rho` as the far shell runs it: quoted, except a leading `~/`, which
-/// that shell expands to the home there.
-fn remote_program(rho: &str) -> String {
-    match rho.strip_prefix("~/") {
-        Some(under) => format!("~/{}", shell_words::quote(under)),
-        None => shell_words::quote(rho).into_owned(),
-    }
-}
-
-/// Why `ssh host rho machines link --json` failed, as `output` says: ssh
-/// itself, no `rho` there, a rho there too old to link machines, or rho
-/// there refusing, in its own words.
-fn ssh_failure(host: &str, rho: &str, output: &Output) -> String {
-    let stderr = String::from_utf8_lossy(&output.stderr);
-    let said = stderr
+/// Runs `rho machines link --json` on `remote`: the link string rho there
+/// minted once it listened, and what it said for the person meanwhile, such
+/// as that its bridge stops at logout.
+pub(super) async fn mint_over_ssh(
+    remote: &Remote<'_>,
+) -> Result<(MeshLinkCodeResponse, Vec<String>), SshFailure> {
+    let output = remote.run(MINT, SSH_TIMEOUT, |_| false).await?;
+    let notes = String::from_utf8_lossy(&output.stderr)
         .lines()
-        .map(str::trim)
-        .rfind(|line| !line.is_empty())
-        .unwrap_or_default();
-    // A remote shell exits 127 for a command it cannot find; ssh exits 255
-    // for its own failures.
-    match output.status.code() {
-        Some(127) => format!(
-            "no `{rho}` on {host}'s PATH over ssh; pass its full path there, such as --rho ~/.local/bin/rho"
-        ),
-        // As ssh says once its ConnectTimeout passed, connecting or in the
-        // banner exchange.
-        Some(255) if said.contains("timed out") => format!(
-            "ssh to {host} failed: {said} (CONNECT_TIMEOUT {CONNECT_TIMEOUT:?}, as ssh's ConnectTimeout)"
-        ),
-        Some(255) => format!("ssh to {host} failed: {said}"),
-        _ if stderr.contains("unrecognized subcommand 'machines'") => {
-            format!("the rho on {host} can't link machines; update Rho on {host}")
-        }
-        _ => format!(
-            "on {host}: {}",
-            said.strip_prefix("Error: ").unwrap_or(said)
-        ),
-    }
+        .filter(|line| !line.trim().is_empty())
+        .map(str::to_owned)
+        .collect();
+    let minted = serde_json::from_slice(&output.stdout).map_err(|error| {
+        tracing::warn!(host = %remote.host, %error, "could not read the link string from ssh");
+        SshFailure::Unreadable
+    })?;
+    Ok((minted, notes))
 }
 
 /// `rho machines link` with no host or string: has this machine listen,
@@ -218,11 +153,8 @@ fn ssh_failure(host: &str, rho: &str, output: &Output) -> String {
 async fn offer(client: &Client, json: bool) -> anyhow::Result<()> {
     let what = "offer a link";
     listen(client, what).await?;
-    let before: Vec<DaemonId> = machines(client, what)
-        .await?
-        .machines
-        .into_iter()
-        .map(|machine| machine.identity.id)
+    let before: Vec<Link> = (machines(client, what).await?.machines.iter())
+        .map(Link::of)
         .collect();
     let minted = client
         .request::<MeshLinkCode>(&MeshLinkCodeParams::default())
@@ -237,20 +169,48 @@ async fn offer(client: &Client, json: bool) -> anyhow::Result<()> {
     eprintln!("it works once, until {until}");
     println!("{}", minted.pairing);
     eprintln!("waiting for a machine… (Ctrl+C stops waiting; the string stays good until {until})");
-    let machine = wait_for(
-        minted.expires_at,
+    let machine = linked_since(client, &before, minted.expires_at).await?;
+    println!("linked {} and {}", this_name(client), machine.name);
+    Ok(())
+}
+
+/// One link with a machine: unlinked and linked again, it has another.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct Link {
+    machine: DaemonId,
+    linked_at: u64,
+}
+
+impl Link {
+    pub(super) fn of(machine: &LinkedMachine) -> Self {
+        Self {
+            machine: machine.identity.id.clone(),
+            linked_at: machine.linked_at,
+        }
+    }
+}
+
+/// Waits until a machine is linked with this one by a link not in `before`,
+/// as by the link string that expires at Unix second `expires_at`, and
+/// fails then.
+pub(super) async fn linked_since(
+    client: &Client,
+    before: &[Link],
+    expires_at: u64,
+) -> anyhow::Result<LinkedMachine> {
+    let what = "offer a link";
+    wait_for(
+        expires_at,
         &format!("could not {what}: no machine took the link string before it expired; run `rho machines link` again"),
-        async || {
+        || async move {
             let listed = machines(client, what).await?;
             Ok(listed
                 .machines
                 .into_iter()
-                .find(|machine| !before.contains(&machine.identity.id)))
+                .find(|machine| !before.contains(&Link::of(machine))))
         },
     )
-    .await?;
-    println!("linked {} and {}", this_name(client), machine.name);
-    Ok(())
+    .await
 }
 
 /// What this machine's daemon calls it, as its hello said.
@@ -259,7 +219,3 @@ pub(super) fn this_name(client: &Client) -> &str {
         .daemon_identity()
         .map_or("this machine", |this| this.name.as_str())
 }
-
-#[cfg(all(test, unix))]
-#[path = "link_tests.rs"]
-mod tests;

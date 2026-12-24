@@ -3,10 +3,11 @@ use std::path::PathBuf;
 use pretty_assertions::assert_eq;
 use rho_protocol::{
     Ask, InputAsker, InputRequest, InputRequestId, JobChangedParams, JobId, JobKind,
-    JobListResponse, JobLive, JobState, JobSummary, ModelRef, SessionId,
+    JobListResponse, JobLive, JobState, JobSummary, ModelRef, SessionId, SubagentRef,
 };
 
 use super::{apply_job_change, rail_jobs};
+use crate::tui::{daemon_job::Waits, daemon_subagents::asking_runs};
 
 const NOW: u64 = 1_000;
 
@@ -34,6 +35,7 @@ fn job(id: &str, kind: JobKind, parent: Option<&str>) -> JobSummary {
         worktree_stale: false,
         child: None,
         seen: Default::default(),
+        prompted_by: None,
     }
 }
 
@@ -50,6 +52,33 @@ fn run(id: &str, parent: &str, state: JobState, updated_at: u64) -> JobSummary {
         updated_at,
         run: Some(format!("run-{id}")),
         ..job(id, JobKind::Subagent, Some(parent))
+    }
+}
+
+fn live(inputs: Vec<InputRequest>) -> JobLive {
+    JobLive {
+        title: None,
+        model: ModelRef {
+            provider: "xai".into(),
+            model: "grok-fixture".into(),
+        },
+        turn_elapsed_ms: None,
+        usage: None,
+        inputs,
+    }
+}
+
+/// A question of the subagent run `run`, which the session `held_by` holds.
+fn subagent_asks(run: Option<&str>, held_by: Option<&str>) -> InputRequest {
+    InputRequest {
+        id: InputRequestId(1),
+        ask: Ask::Unknown,
+        tool_call: None,
+        timeout: None,
+        asker: InputAsker::Subagent,
+        subagent: run.map(|run| SubagentRef::new(run, None)),
+        told_starter: held_by.is_some(),
+        held_by: held_by.map(SessionId::new),
     }
 }
 
@@ -131,25 +160,7 @@ fn the_rail_takes_the_sessions_it_started_while_their_turns_run() {
         started("long_done", JobState::Completed, NOW - 60),
         // Its subagent asked a question after its turn ended.
         JobSummary {
-            live: Some(JobLive {
-                title: None,
-                model: ModelRef {
-                    provider: "xai".into(),
-                    model: "grok-fixture".into(),
-                },
-                turn_elapsed_ms: None,
-                usage: None,
-                inputs: vec![InputRequest {
-                    id: InputRequestId(1),
-                    ask: Ask::Unknown,
-                    tool_call: None,
-                    timeout: None,
-                    asker: InputAsker::Subagent,
-                    subagent: None,
-                    told_starter: false,
-                    held_by: None,
-                }],
-            }),
+            live: Some(live(vec![subagent_asks(None, None)])),
             ..started("idle_asking", JobState::Idle, NOW - 60)
         },
         run("idle_run", "mine", JobState::Idle, NOW - 60),
@@ -193,4 +204,44 @@ fn a_late_subagent_wakes_its_parent_rail() {
         ..child
     };
     assert_eq!(push(vec![follow_up]), [SessionId::new("s1")]);
+}
+
+// Covers: a run with a question for a person waits on them, whatever else it
+// asked a session and in whatever order, and only the followed session's own
+// questions count.
+// Owner: daemon subagent rail (pure selection)
+#[test]
+fn a_run_that_asks_a_person_waits_on_them_first() {
+    let person = |run| subagent_asks(Some(run), None);
+    let held = |run| subagent_asks(Some(run), Some("starter"));
+    let asks = |job: JobSummary, inputs| JobSummary {
+        live: Some(live(inputs)),
+        ..job
+    };
+    let jobs = [
+        asks(
+            session("mine", "s1"),
+            vec![
+                person("person"),
+                held("session"),
+                person("person_first"),
+                held("person_first"),
+                held("person_last"),
+                person("person_last"),
+            ],
+        ),
+        asks(session("other", "s2"), vec![person("elsewhere")]),
+    ];
+
+    assert_eq!(
+        asking_runs(&jobs, "s1"),
+        [
+            ("person", Waits::Person),
+            ("session", Waits::Session),
+            ("person_first", Waits::Person),
+            ("person_last", Waits::Person),
+        ]
+        .map(|(run, waits)| (run.to_owned(), waits))
+        .into()
+    );
 }

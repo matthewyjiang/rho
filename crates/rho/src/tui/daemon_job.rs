@@ -1,11 +1,13 @@
-//! What the TUI reads off a daemon job wherever it lists one, `/jobs` and
-//! the agent rail: its title, whether it waits on a person, the agent a
-//! child job runs as, and the run a subagent's job follows.
+//! What the TUI reads off a daemon job wherever it lists one, the list of
+//! sessions and the agent rail: its title, whether it waits on a person, the
+//! agent a child job runs as, and the run a subagent's job follows.
 
 use rho_protocol::{AgentRuntime as WireRuntime, ChildInfo, ChildRole, JobKind, JobSummary};
 
-use super::{agent_rail::SubagentAttachTarget, session_picker::short_session_id};
-use crate::agent::{agent_display_name, session_agent_runtime, AgentRuntime};
+use super::{agent_rail::SubagentAttachTarget, session_labels::short_session_id};
+use crate::agent::{
+    agent_display_name, agent_display_name_on, session_agent_runtime, AgentRuntime,
+};
 
 /// The run of its own `job` follows, to open read-only in place: a
 /// delegated subagent's, or one its parent's agent runtime started. A
@@ -27,12 +29,16 @@ pub(super) fn child_run(job: &JobSummary) -> Option<SubagentAttachTarget> {
 /// What `job` shows as: its live title, the newest; else a child's, kept
 /// once it ends; else its kind and the id a person names it by.
 pub(super) fn title(job: &JobSummary) -> String {
+    titled(job).unwrap_or_else(|| untitled(job))
+}
+
+/// The title of `job`, once it has one.
+pub(super) fn titled(job: &JobSummary) -> Option<String> {
     let titled = |title: &Option<String>| title.clone().filter(|title| !title.is_empty());
     job.live
         .as_ref()
         .and_then(|live| titled(&live.title))
         .or_else(|| job.child.as_ref().and_then(|child| titled(&child.title)))
-        .unwrap_or_else(|| untitled(job))
 }
 
 /// What a job with no title yet is called: its kind and the id a person
@@ -100,21 +106,15 @@ impl ChildAgent {
     /// other agent with the runtime that runs it after it, unless that is
     /// rho's own loop.
     pub(super) fn label(&self) -> Option<String> {
-        let runtime = match self.engine.map(AgentRuntime::try_from) {
-            None | Some(Ok(AgentRuntime::Rho)) => None,
-            Some(Ok(
-                runtime @ (AgentRuntime::ClaudeCli
-                | AgentRuntime::Antigravity
-                | AgentRuntime::Devin),
-            )) => Some(runtime.display_label()),
-            Some(Err(_)) => Some("another runtime".into()),
-        };
-        match runtime {
-            Some(runtime) if session_agent_runtime(&self.id).is_none() => {
-                Some(format!("{} ({runtime})", self.id))
+        let label = match self.engine.map(AgentRuntime::try_from) {
+            None => agent_display_name(&self.id),
+            Some(Ok(runtime)) => agent_display_name_on(&self.id, runtime),
+            Some(Err(_)) if session_agent_runtime(&self.id).is_none() => {
+                Some(format!("{} (another runtime)", self.id).into())
             }
-            Some(_) | None => agent_display_name(&self.id).map(std::borrow::Cow::into_owned),
-        }
+            Some(Err(_)) => agent_display_name(&self.id),
+        };
+        label.map(std::borrow::Cow::into_owned)
     }
 }
 

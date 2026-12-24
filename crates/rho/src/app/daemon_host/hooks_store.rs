@@ -21,13 +21,9 @@ use std::{
 };
 
 use rho_protocol::{ConfigRevision, ErrorCode, RpcError};
-use sha2::{Digest, Sha256};
 
+use super::text_file;
 use crate::hooks::HookConfigError;
-
-/// The revision of an absent file, which no hex digest equals, so it differs
-/// from an empty file's.
-const ABSENT: &str = "absent";
 
 /// The hooks files the daemon writes: the user's, and any project's a
 /// client names.
@@ -121,16 +117,11 @@ impl HooksStore {
     ) -> Result<ConfigRevision, RpcError> {
         let path = target.path();
         let _editing = self.edits.lock().await;
-        let _locked = lock(path)?;
+        let _locked = crate::config_writer::edit_lock::acquire_edit_lock(path)
+            .map_err(|error| text_file::not_locked(path, &error))?;
         let current = Snapshot::read(path)?;
         if current.revision != *expected {
-            return Err(RpcError::new(
-                ErrorCode::ConfigConflict,
-                format!(
-                    "{} changed since it was read; read it again",
-                    current.path.display()
-                ),
-            ));
+            return Err(text_file::changed(&current.path));
         }
         let replacement = edit(&current)?;
         let written = match &replacement {
@@ -145,13 +136,8 @@ impl HooksStore {
                 removed => removed,
             },
         };
-        written.map_err(|error| {
-            RpcError::new(
-                ErrorCode::InternalError,
-                format!("could not write {}: {error}", path.display()),
-            )
-        })?;
-        Ok(revision(match &replacement {
+        written.map_err(|error| text_file::not_written(path, &error))?;
+        Ok(text_file::revision(match &replacement {
             Replacement::Text(text) => Some(text.as_bytes()),
             Replacement::Delete => None,
         }))
@@ -177,19 +163,10 @@ impl HooksTarget {
 
 impl Snapshot {
     fn read(path: &Path) -> Result<Self, RpcError> {
-        let bytes = match std::fs::read(path) {
-            Ok(bytes) => Some(bytes),
-            Err(error) if error.kind() == io::ErrorKind::NotFound => None,
-            Err(error) => {
-                return Err(RpcError::new(
-                    ErrorCode::InternalError,
-                    format!("could not read {}: {error}", path.display()),
-                ));
-            }
-        };
+        let bytes = text_file::read(path)?;
         Ok(Self {
             path: crate::paths::without_verbatim_prefix(path.to_path_buf()),
-            revision: revision(bytes.as_deref()),
+            revision: text_file::revision(bytes.as_deref()),
             bytes,
         })
     }
@@ -199,41 +176,7 @@ impl Snapshot {
     pub(super) fn text(&self) -> Result<Option<&str>, RpcError> {
         self.bytes
             .as_deref()
-            .map(|bytes| {
-                std::str::from_utf8(bytes).map_err(|_| {
-                    RpcError::new(
-                        ErrorCode::ConfigInvalid,
-                        format!("{} is not UTF-8 text", self.path.display()),
-                    )
-                })
-            })
+            .map(|bytes| text_file::utf8(&self.path, bytes))
             .transpose()
     }
-}
-
-/// The revision of a file holding `bytes`, or of no file.
-fn revision(bytes: Option<&[u8]>) -> ConfigRevision {
-    ConfigRevision::new(bytes.map_or_else(
-        || ABSENT.to_owned(),
-        |bytes| hex::encode(Sha256::digest(bytes)),
-    ))
-}
-
-/// The edit lock of the file at `path`, which every rho writer of it takes.
-/// Held by another, it is a conflict the client can retry after reading
-/// again.
-fn lock(path: &Path) -> Result<crate::config_writer::edit_lock::EditFileLock, RpcError> {
-    crate::config_writer::edit_lock::acquire_edit_lock(path).map_err(|error| {
-        if error.kind() == io::ErrorKind::WouldBlock {
-            RpcError::new(
-                ErrorCode::ConfigConflict,
-                format!("{} is being edited; read it again", path.display()),
-            )
-        } else {
-            RpcError::new(
-                ErrorCode::InternalError,
-                format!("could not lock {}: {error}", path.display()),
-            )
-        }
-    })
 }

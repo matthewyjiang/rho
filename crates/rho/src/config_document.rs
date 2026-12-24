@@ -4,36 +4,114 @@
 //! Keys are dotted paths (`web_search.openai.connection`). Reads and writes
 //! walk standard tables, dotted keys, and inline tables alike.
 
-use std::path::Path;
+use std::{fmt, path::Path, sync::Arc};
 
 use anyhow::Context;
 use serde::{de::DeserializeOwned, Serialize};
 use toml_edit::{DocumentMut, InlineTable, Item, Table, TableLike, Value};
 
+use crate::toml_text::{self, TomlProblem};
+
+#[path = "config_save.rs"]
+mod save;
+use save::{save_change, IfGone};
+pub(crate) use save::{SaveError, SavedChange};
+
 /// A parsed TOML file that keeps everything the user wrote.
 #[derive(Clone, Debug, Default)]
 pub(crate) struct ConfigDocument {
     doc: DocumentMut,
+    /// The text it was parsed from: says where in it a problem is, and is
+    /// what [`Self::save`] makes its change against.
+    source: Option<Arc<str>>,
 }
 
 impl ConfigDocument {
-    /// Reads `path`. A missing file is an empty document; reading never
-    /// creates one.
+    /// Reads `path`, waiting out a save under way ([`crate::settled_file`]).
+    /// A missing file is an empty document; reading never creates one.
     pub(crate) fn read(path: &Path) -> anyhow::Result<Self> {
-        match std::fs::read_to_string(path) {
-            Ok(text) => Self::parse(&text)
+        Self::settled(path, crate::settled_file::read(path))
+    }
+
+    /// [`Self::read`], of a client's settings rather than `config.toml`.
+    pub(crate) fn read_client(path: &Path) -> anyhow::Result<Self> {
+        Self::settled(path, crate::settled_file::read_client(path))
+    }
+
+    fn settled(path: &Path, text: std::io::Result<Option<String>>) -> anyhow::Result<Self> {
+        match text {
+            Ok(Some(text)) => Self::parse(&text)
                 .with_context(|| format!("failed to parse config file {}", path.display())),
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(Self::default()),
+            Ok(None) => Ok(Self::default()),
             Err(error) => {
                 Err(error).with_context(|| format!("failed to read config file {}", path.display()))
             }
         }
     }
 
-    pub(crate) fn parse(text: &str) -> anyhow::Result<Self> {
+    /// The document `text` holds: for the 2.x `config.toml` this process
+    /// could not upgrade on disk, the upgraded one.
+    pub(crate) fn parse(text: &str) -> Result<Self, TomlProblem> {
         Ok(Self {
-            doc: text.parse::<DocumentMut>()?,
+            doc: match super::upgrade_2x::unsaved(text) {
+                Some(upgraded) => upgraded,
+                None => toml_text::document(text)?,
+            },
+            source: Some(text.into()),
         })
+    }
+
+    /// The text this document was parsed from, while the entry at `path` is
+    /// still as that text has it: a problem with an entry changed since has
+    /// no place in the file a person sees.
+    fn source_at(&self, path: &[&str]) -> Option<&str> {
+        let source = self.source.as_deref()?;
+        let parsed = Self::from(toml_text::document(source).ok()?);
+        let found = |doc: &Self| {
+            let (_, item) = toml_text::entry(doc.doc.as_table(), path)?;
+            rendered(Some(item))
+        };
+        (found(&parsed)? == found(self)?).then_some(source)
+    }
+
+    /// `reason`, a problem with what the file sets at `path`, with where
+    /// that is. `reason` must not quote the file.
+    pub(crate) fn placed(&self, path: &[&str], reason: impl fmt::Display) -> String {
+        toml_text::placed(
+            self.source_at(path)
+                .and_then(|source| toml_text::position(source, path)),
+            reason,
+        )
+    }
+
+    /// [`Self::placed`], for a problem with the name at the end of `path`.
+    pub(crate) fn placed_name(&self, path: &[&str], reason: impl fmt::Display) -> String {
+        toml_text::placed(
+            self.source_at(path)
+                .and_then(|source| toml_text::name_position(source, path)),
+            reason,
+        )
+    }
+
+    /// Decodes the structured table `item` at the key `key` of this
+    /// document, as [`decode_table`] does. The error also says where in the
+    /// file the problem is.
+    pub(crate) fn decode<T: DeserializeOwned>(&self, key: &str, item: &Item) -> Result<T, String> {
+        let path = key.split('.').collect::<Vec<_>>();
+        let placed = self.source_at(&path).and_then(|source| {
+            let document = toml_text::spanned(source)?;
+            let mut item = document.as_item();
+            for segment in &path {
+                item = item.as_table_like()?.get(segment)?;
+            }
+            Some((item.clone().into_table().ok()?, source))
+        });
+        match placed {
+            Some((table, source)) => {
+                toml_text::from_table(table, Some(source)).map_err(|problem| problem.to_string())
+            }
+            None => decode_table(item).map_err(|error| self.placed(&path, error)),
+        }
     }
 
     /// The file text this document writes.
@@ -41,10 +119,45 @@ impl ConfigDocument {
         self.doc.to_string()
     }
 
-    /// Replaces `path` atomically with this document.
-    pub(crate) fn write(&self, path: &Path) -> anyhow::Result<()> {
-        crate::config_writer::write_bytes_atomically(path, self.doc.to_string().as_bytes())
-            .with_context(|| format!("failed to write config file {}", path.display()))
+    /// The text this document was read from; empty for a missing file and a
+    /// document made here.
+    pub(crate) fn source(&self) -> &str {
+        self.source.as_deref().unwrap_or_default()
+    }
+
+    /// Whether anything was edited since the document was read. Compared as
+    /// parsed: `toml_edit` writes no `\r`, so a file with Windows line ends
+    /// would always differ from its text.
+    fn is_edited(&self) -> bool {
+        Self::parse(self.source()).map_or(true, |read| read.text() != self.text())
+    }
+
+    /// Saves to `path` what was edited since this document was read from
+    /// there. An edit someone else saved meanwhile stays: see
+    /// [`save_change`], which `check` goes to. Returns the document the file
+    /// then held and what the save changed in it; when nothing was edited,
+    /// nothing is saved, and that is the one read.
+    pub(crate) fn save(
+        &self,
+        path: &Path,
+        check: impl Fn(&Self) -> Result<(), String>,
+    ) -> Result<(Self, SavedChange), SaveError> {
+        if !self.is_edited() {
+            let change = SavedChange {
+                before: self.source().to_owned(),
+                after: self.source().to_owned(),
+            };
+            return Ok((self.clone(), change));
+        }
+        save_change(path, self.source(), &self.text(), IfGone::Create, check)
+    }
+
+    /// The change [`Self::save`] was to make to the text this was read from.
+    pub(crate) fn planned_change(&self) -> SavedChange {
+        SavedChange {
+            before: self.source().to_owned(),
+            after: self.text(),
+        }
     }
 
     /// The item at `key`, if the file sets it.
@@ -153,7 +266,7 @@ impl ConfigDocument {
 
 impl From<DocumentMut> for ConfigDocument {
     fn from(doc: DocumentMut) -> Self {
-        Self { doc }
+        Self { doc, source: None }
     }
 }
 
@@ -170,8 +283,7 @@ pub(crate) fn decode_table<T: DeserializeOwned>(item: &Item) -> Result<T, String
         .clone()
         .into_table()
         .map_err(|_| "must be a table".to_owned())?;
-    toml_edit::de::from_document(DocumentMut::from(table))
-        .map_err(|error| error.to_string().trim_end().to_owned())
+    toml_text::from_table(table, None).map_err(|error| error.to_string())
 }
 
 /// Encodes a serde value as a standard table, the way a person would write
@@ -195,6 +307,17 @@ pub(crate) fn shown(value: &Value) -> String {
     let mut value = value.clone();
     value.decor_mut().clear();
     value.to_string()
+}
+
+/// `item` as a file holding it would read. An item's own `Display` leaves
+/// out the sub-tables of an implicit table, which is most of what
+/// `internal_agents` holds, so two different tables could print alike.
+pub(super) fn rendered(item: Option<&Item>) -> Option<String> {
+    item.map(|item| {
+        let mut doc = DocumentMut::new();
+        doc.insert("table", item.clone());
+        doc.to_string()
+    })
 }
 
 fn split_key(key: &str) -> (Vec<&str>, &str) {

@@ -1,5 +1,6 @@
 use std::sync::Arc;
 
+use futures_util::FutureExt;
 use pretty_assertions::assert_eq;
 use rho_protocol::{self as wire, InputRequestId, Resolution};
 use rho_sdk::{
@@ -8,24 +9,28 @@ use rho_sdk::{
         PreparedToolInvocation, Tool, ToolContext, ToolError, ToolErrorKind, ToolFuture,
         ToolInvocation, ToolMetadata, ToolOutput, ToolPreparationContext, ToolPrepareFuture,
     },
-    HostChoice, HostInputRequest, HostInputResponse, HostQuestion, PendingToolHostInput,
-    SelectionMode, ToolCallId, ToolHost, ToolHostCall, ToolHostEvent, ToolHostRun,
+    ApprovalDecision, HostChoice, HostInputRequest, HostInputResponse, HostQuestion,
+    PendingToolHostInput, SelectionMode, ToolCallId, ToolHost, ToolHostCall, ToolHostEvent,
+    ToolHostRun,
 };
 use serde_json::json;
 use tempfile::TempDir;
+use tokio::sync::oneshot;
 
 use super::{AllowedForSession, TurnAsks};
+use crate::acp_runtime::person::{Asked, AskedCall, PersonAnswer, PersonAsk};
 use crate::app::{
     daemon_host::{
         jobs::{JobRegistry, JobStore},
         sessions::{
             acp_tools::ServedAsk,
+            budget::{test_support::Turn, Lending},
             test_sessions::{load, Load},
             Sessions,
         },
     },
     pull_requests::ScriptedForge,
-    session_runtime::TurnControl,
+    session_runtime::{ApprovalId, TurnControl},
 };
 
 /// Asks the host one question and returns the choice picked. It claims no
@@ -112,7 +117,7 @@ async fn a_served_calls_asks_are_withdrawn_when_it_ends() {
     );
     let session = load(&sessions, &root, Load::Saved).await;
     let host = ToolHost::builder().tool(Asking).build().unwrap();
-    let mut asks = TurnAsks::new("claude-cli");
+    let mut asks = TurnAsks::new("claude-cli", Arc::default());
 
     let (mut ended_run, ended, input) = asking(&host, "toolu_ended").await;
     asks.put_served(
@@ -167,5 +172,112 @@ async fn a_served_calls_asks_are_withdrawn_when_it_ends() {
             true,
             "yes".to_owned(),
         )
+    );
+}
+
+// Covers: a turn that lent its slot while its agent waited for a person's
+// approval takes one back before the agent hears the answer, in line behind
+// the run that took the lent one, and then keeps it.
+// Kills: `hand_back` answering at once (the agent runs on without a slot);
+// `hand_back` dropping what the agent waited on only after the retake (the
+// turn lends the slot again at once).
+// Owner: daemon sessions on an external runtime (the agent's own asks).
+#[tokio::test]
+async fn an_answer_reaches_the_agent_once_its_turn_holds_a_slot_again() {
+    let (root, home) = (TempDir::new().unwrap(), TempDir::new().unwrap());
+    let sessions = Sessions::new(
+        Arc::new(JobRegistry::open(JobStore::open(home.path()).unwrap())),
+        home.path(),
+        ScriptedForge::new(),
+    );
+    let session = load(&sessions, &root, Load::Saved).await;
+    let (turn, budgeted) = Turn::admitted().await;
+    turn.start_child();
+    let running = turn.run(budgeted, Lending::WhileAgentBlocked);
+    tokio::pin!(running);
+    let mut asks = TurnAsks::new("claude-cli", Arc::clone(&turn.model));
+    let mut allowed = AllowedForSession::default();
+    let (reply, mut heard) = oneshot::channel();
+    let ask = PersonAsk::Tool {
+        tool_call: "toolu_bash".to_owned(),
+        asked: AskedCall {
+            title: Some("touch go".to_owned()),
+            covers: Some("touch go".to_owned()),
+        },
+    };
+    asks.put(&session, Asked { ask, reply }, &allowed);
+    assert!(running.as_mut().now_or_never().is_none());
+    let other = turn.take_lent_slot();
+
+    let approve = TurnControl::RespondApproval {
+        id: ApprovalId::nth(0),
+        decision: ApprovalDecision::AllowOnce,
+    };
+    let _no_plan = asks.answered(approve, &mut allowed);
+    assert!(asks.answer(&session).now_or_never().is_none());
+    let while_taken = heard.try_recv().ok();
+    drop(other);
+    assert!(asks.answer(&session).now_or_never().is_none());
+    let once_freed = heard.try_recv().ok();
+    assert!(running.as_mut().now_or_never().is_none());
+
+    assert_eq!(
+        (while_taken, once_freed, turn.slot_free()),
+        (None, Some(PersonAnswer::Allow), false)
+    );
+}
+
+// Covers: an ask of the agent's own that it stops waiting on, as when it
+// aborts the call, closes for the session's clients, and the turn, which
+// lent its slot for it, takes one back and keeps it, as the agent works on.
+// Kills: `poll_withdrawn` not polled (the approval stays open, and the turn
+// runs on without its slot); the retake dropped (the same slot stays lent).
+// Owner: daemon sessions on an external runtime (the agent's own asks).
+#[tokio::test]
+async fn an_ask_the_agent_withdraws_closes_and_takes_the_slot_back() {
+    let (root, home) = (TempDir::new().unwrap(), TempDir::new().unwrap());
+    let sessions = Sessions::new(
+        Arc::new(JobRegistry::open(JobStore::open(home.path()).unwrap())),
+        home.path(),
+        ScriptedForge::new(),
+    );
+    let session = load(&sessions, &root, Load::Saved).await;
+    let (turn, budgeted) = Turn::admitted().await;
+    turn.start_child();
+    let running = turn.run(budgeted, Lending::WhileAgentBlocked);
+    tokio::pin!(running);
+    let mut asks = TurnAsks::new("claude-cli", Arc::clone(&turn.model));
+    let (reply, heard) = oneshot::channel();
+    let ask = PersonAsk::Tool {
+        tool_call: "toolu_bash".to_owned(),
+        asked: AskedCall {
+            title: Some("touch go".to_owned()),
+            covers: Some("touch go".to_owned()),
+        },
+    };
+    asks.put(
+        &session,
+        Asked { ask, reply },
+        &AllowedForSession::default(),
+    );
+    assert!(running.as_mut().now_or_never().is_none());
+    let lent = turn.slot_free();
+
+    drop(heard);
+    assert!(asks.answer(&session).now_or_never().is_none());
+    assert!(running.as_mut().now_or_never().is_none());
+    let closed: Vec<Resolution> = session
+        .feed
+        .buffered_for_tests()
+        .into_iter()
+        .filter_map(|event| match event {
+            wire::SessionEvent::InputResolved { resolution, .. } => Some(resolution),
+            _ => None,
+        })
+        .collect();
+
+    assert_eq!(
+        (lent, closed, turn.slot_free()),
+        (true, vec![Resolution::Withdrawn], false)
     );
 }

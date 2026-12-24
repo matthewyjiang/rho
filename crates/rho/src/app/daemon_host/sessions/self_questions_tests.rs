@@ -14,7 +14,7 @@ use crate::{
     app::{
         daemon_host::jobs::{
             JobRegistry, JobStore, QuestionState, SavedQuestion, StarterNotice, TurnEnd,
-            TurnRecord, Word, WordChange,
+            TurnRecord, Word, WordChange, WorkLeft,
         },
         mesh::addressed::Addressed,
         pull_requests::ScriptedForge,
@@ -90,6 +90,7 @@ async fn a_saved_question_keeps_a_reloaded_session_from_stopping() {
                 None,
                 StarterNotice::Nothing,
                 answered,
+                WorkLeft::Nothing,
             )
             .unwrap();
         let state = match kept {

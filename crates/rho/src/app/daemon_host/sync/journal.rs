@@ -5,7 +5,8 @@
 //! store under [`JOURNAL_ACCOUNT`], as protected as the secrets it holds.
 //! Each item keeps where it restores to ([`Place`]): an API key's raw store
 //! account, so a revert does not need the auth profile to still resolve, or
-//! an MCP server's identity, whose whole entry it keeps. It keeps a SHA-256
+//! an MCP server's identity, whose whole entry it keeps, with the stored
+//! secrets the sync wrote for it. It keeps a SHA-256
 //! digest of what the sync wrote, so a revert can tell whether anything
 //! changed it since.
 //!
@@ -70,6 +71,45 @@ pub(super) enum Place {
     ApiKey { auth: String, account: String },
     /// The MCP server `identity` of `config.toml`.
     McpServer { identity: String },
+    /// The MCP server `identity`, and the secrets the sync stored for it.
+    /// A kind of its own, not a field of [`Self::McpServer`]: a daemon that
+    /// predates it drops the journal, where it would ignore a field and
+    /// restore the server beside a secret stored for another.
+    McpServerWithSecrets {
+        identity: String,
+        secrets: Vec<StoredSecret>,
+    },
+}
+
+/// One stored secret a sync wrote for a server.
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize, Zeroize, ZeroizeOnDrop)]
+pub(super) struct StoredSecret {
+    #[zeroize(skip)]
+    pub(super) name: String,
+    /// The value before the sync; `None` when it added the secret.
+    pub(super) previous: Option<String>,
+    /// The hex SHA-256 of the value the sync wrote.
+    #[zeroize(skip)]
+    written: String,
+}
+
+impl StoredSecret {
+    /// Whether `current`, the value stored now, is still what the sync wrote.
+    pub(super) fn unchanged(&self, current: Option<&str>) -> bool {
+        current.is_some_and(|current| written(current) == self.written)
+    }
+}
+
+// By hand, so printing a journal never prints a secret.
+impl fmt::Debug for StoredSecret {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("StoredSecret")
+            .field("name", &self.name)
+            .field("previous", &self.previous.as_ref().map(|_| "[secret]"))
+            .field("written", &self.written)
+            .finish()
+    }
 }
 
 impl Place {
@@ -77,7 +117,17 @@ impl Place {
     pub(super) fn item(&self) -> SyncItem {
         match self {
             Self::ApiKey { auth, .. } => SyncItem::api_key(auth),
-            Self::McpServer { identity } => SyncItem::mcp_server(identity),
+            Self::McpServer { identity } | Self::McpServerWithSecrets { identity, .. } => {
+                SyncItem::mcp_server(identity)
+            }
+        }
+    }
+
+    /// The stored secrets that restore with it.
+    pub(super) fn stored_secrets(&self) -> &[StoredSecret] {
+        match self {
+            Self::ApiKey { .. } | Self::McpServer { .. } => &[],
+            Self::McpServerWithSecrets { secrets, .. } => secrets,
         }
     }
 }
@@ -127,6 +177,42 @@ impl Journal {
             written,
         });
         None
+    }
+
+    /// Records that the sync stores `value` as secret `name` of MCP server
+    /// `identity`, which it recorded already and whose secret held
+    /// `previous`. A secret the sync already wrote keeps the value from
+    /// before its first write.
+    pub(super) fn record_stored(
+        &mut self,
+        identity: &str,
+        name: &str,
+        previous: Option<&str>,
+        value: &str,
+    ) {
+        let item = SyncItem::mcp_server(identity);
+        let journaled = self
+            .items
+            .iter_mut()
+            .find(|journaled| journaled.place.item() == item)
+            .expect("a set stores secrets only of the servers it puts");
+        if let Place::McpServer { identity } = &journaled.place {
+            journaled.place = Place::McpServerWithSecrets {
+                identity: identity.clone(),
+                secrets: Vec::new(),
+            };
+        }
+        let Place::McpServerWithSecrets { secrets, .. } = &mut journaled.place else {
+            unreachable!("found by its server");
+        };
+        match secrets.iter_mut().find(|secret| secret.name == name) {
+            Some(secret) => secret.written = written(value),
+            None => secrets.push(StoredSecret {
+                name: name.to_owned(),
+                previous: previous.map(str::to_owned),
+                written: written(value),
+            }),
+        }
     }
 
     /// Puts back the entry for `item` that [`Self::record`] displaced.

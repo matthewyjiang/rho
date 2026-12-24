@@ -20,7 +20,7 @@ use rho_protocol::{self as wire, ErrorCode, HandoffSide, PermissionModeChange, R
 use tokio::sync::OwnedMutexGuard;
 
 use super::{
-    acp_turns::{self, settings, Opener},
+    acp_turns::{self, settings, Opener, StartedAs},
     agent_fit::RhoOnly,
     capabilities,
     engine::Engine,
@@ -32,7 +32,7 @@ use super::{
 };
 use crate::{
     acp_runtime::person::Attendance,
-    agent::AgentRuntime,
+    agent::{AgentRuntime, StarterHears},
     app::{
         agent_binding::ExternalAgent,
         background_delivery::CountedWork,
@@ -102,10 +102,11 @@ impl Sessions {
             return Err(could_not(ErrorCode::InvalidParams, &why));
         }
         let Switchable { folder, started } =
-            self.switchable(session, runtime).map_err(|why| match why {
-                Unswitchable::Refused(why) => could_not(ErrorCode::InvalidParams, &why),
-                Unswitchable::Failed(error) => error,
-            })?;
+            self.switchable(session, runtime, to)
+                .map_err(|why| match why {
+                    Unswitchable::Refused(why) => could_not(ErrorCode::InvalidParams, &why),
+                    Unswitchable::Failed(error) => error,
+                })?;
         {
             // Under the turn lock every turn starts under. Only the daemon
             // starts one behind a queued switch (see `hold::Switch`): for a
@@ -126,6 +127,9 @@ impl Sessions {
             .jobs
             .grant_of(&session.job)
             .ok_or_else(|| RpcError::new(ErrorCode::InternalError, "the session's job is gone"))?;
+        // The runtime's own agent runs it from now on, which reports to
+        // nobody.
+        let started = StartedAs::of(started, StarterHears::TurnEnds);
         let attended = acp_turns::attendance(started, Opener::of(&grant));
         let (agent, mode_change) = self
             .agent_for(session, runtime, to, model, attended)
@@ -167,9 +171,9 @@ impl Sessions {
             })
     }
 
-    /// What `session`, which `runtime` runs, brings to a switch to an agent
-    /// of another runtime, or why it cannot move: it is not saved in a
-    /// folder of its own, it holds what only Rho's loop takes, as an open
+    /// What `session`, which `runtime` runs, brings to a switch to the agent
+    /// of runtime `to`, or why it cannot move: it is not saved in a
+    /// folder of its own, it holds what that agent does not take, as an open
     /// on such an agent refuses, or it waits on what the agent could not
     /// take over: work it started that is not done, or word the idle
     /// unload would not drop either ([`LoadedSession::waits_on_word`]).
@@ -177,6 +181,7 @@ impl Sessions {
         &self,
         session: &LoadedSession,
         runtime: &SessionRuntime,
+        to: AgentRuntime,
     ) -> Result<Switchable, Unswitchable> {
         let refused = |why: &str| Err(Unswitchable::Refused(why.to_owned()));
         let Some(stored) = runtime.saved_file() else {
@@ -186,7 +191,7 @@ impl Sessions {
         // and what its client opened it with.
         let setup = Setup::resolve(&session.setup, &session.workspace, Base::Reopened(stored))
             .map_err(Unswitchable::Failed)?;
-        if let Some(why) = RhoOnly::of(&setup).refusal() {
+        if let Some(why) = RhoOnly::of(&setup).refusal(to) {
             return refused(&why.to_string());
         }
         if self.jobs.session_started_in_progress(&session.id)
@@ -304,7 +309,9 @@ impl Sessions {
             setup: session.setup.clone(),
             grant,
         };
-        let reopened = self.reopen(id, &with, FirstTurn::Daemon).await;
+        let reopened = self
+            .reopen(id, &with, FirstTurn::Daemon, /*within*/ None)
+            .await;
         // Either way: a client attaching again finds the reopened session,
         // or reopens it itself and is told why it does not open. Evicted,
         // the session's feed is past the stop's reach, so it is told here.

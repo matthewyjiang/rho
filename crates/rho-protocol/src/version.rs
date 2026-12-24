@@ -5,9 +5,10 @@ use std::fmt;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
-/// A protocol version. Major 0 is the unstable protocol: every minor may
-/// change anything. From major 1 on, minors add optional fields, methods,
-/// and error codes, and only majors may change anything.
+/// A protocol version. Within a major, 0 included, each rho release only
+/// adds to the protocol of the one before: optional fields, methods, error
+/// codes, and values of open enums. From major 1 on, additions raise the
+/// minor.
 #[derive(
     Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize, JsonSchema,
 )]
@@ -17,9 +18,9 @@ pub struct ProtocolVersion {
 }
 
 /// The protocol this crate speaks. It stays at major 0 until a frontend
-/// outside this repository has run against it (#1776). Until the beta the
-/// wire changes without raising the minor: nothing is released, and the
-/// version is set once then.
+/// outside this repository has run against it (#1776). Until then an
+/// addition does not raise the minor, since major 0 peers need equal
+/// versions: a new one would part them from every released peer.
 pub const PROTOCOL_VERSION: ProtocolVersion = ProtocolVersion::new(0, 1);
 
 impl ProtocolVersion {
@@ -28,10 +29,10 @@ impl ProtocolVersion {
     }
 
     /// Two sides can talk iff their majors match and, in major 0, their
-    /// minors do too: an unstable minor may change anything. From major 1
-    /// on, each side ignores fields it does not know and checks
-    /// `capabilities` for optional features, so minors never block a
-    /// connection.
+    /// minors do too, so an addition leaves [`PROTOCOL_VERSION`] as it is
+    /// there. Each side ignores fields it does not know and checks
+    /// `capabilities` for optional features, so from major 1 on minors never
+    /// block a connection.
     pub const fn is_compatible_with(self, other: Self) -> bool {
         self.major == other.major && (self.major > 0 || self.minor == other.minor)
     }
@@ -60,9 +61,8 @@ pub enum VersionFix {
 /// counted.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
 pub struct RestartCost {
-    /// How many things the restart would interrupt: jobs in progress
-    /// (queued, running, or waiting for input), logins under way, and
-    /// sessions with work of their own, such as a background process.
+    /// How many things the restart would interrupt, counted as
+    /// [`crate::DaemonStatus::in_progress`] counts them.
     pub in_progress: u64,
     /// How many other clients are connected, which the restart disconnects.
     /// They speak the daemon's protocol, so each needs updating or
@@ -129,8 +129,7 @@ impl fmt::Display for BuildSkew {
 /// actionable message for users.
 ///
 /// Both sides must read this whatever their versions, so it only ever gains
-/// optional fields, also while the protocol is unstable; CI holds it to
-/// that.
+/// optional fields, also in a new major; CI holds it to that.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
 pub struct VersionMismatch {
     pub daemon: ProtocolVersion,

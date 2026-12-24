@@ -9,8 +9,9 @@
 //! to continue: a prompt still waiting for its turn to begin is refused as
 //! stopping, which a client such as the TUI sends again to the restarted
 //! daemon. A prompt answered before its turn began, as one queued for
-//! capacity or waiting on a handoff (`DaemonView::accepted`), is lost with
-//! the turn either way. A continuing turn counts as begun from its start,
+//! capacity or waiting on a handoff (`DaemonView::accept`), is saved as its
+//! turn ends, which then counts as begun; a session on another runtime loses
+//! it. A continuing turn counts as begun from its start,
 //! since it carries on the interrupted turn's work. The turn that
 //! continues it is one the daemon starts, with no limit, so a session
 //! opened to take no such turns, as `rho run --detach`'s is, or a turn
@@ -32,14 +33,15 @@
 //! is lost to the other.
 //!
 //! The restarted daemon continues a session's turn once a client attaches
-//! to the session, rather than reopening the session itself: only a
-//! client's request brings what the session runs with, its environment,
-//! credentials among them (#1659, #1779), and its setup, and neither ever
-//! reaches disk. So the continuing turn runs in the environment of the
-//! client whose attach reopened the session, which must take the daemon's
-//! turns too. The TUI attaches again on its own once told the daemon is
-//! restarting. A turn that starts first, such as a prompt's, takes the
-//! continuing turn's place.
+//! to the session, rather than reopening the session for it: only a
+//! client's request brings the environment the session ran in, credentials
+//! among them (#1659, #1779), and its MCP servers, and neither ever reaches
+//! disk. So the continuing turn runs in the environment of the client whose
+//! attach reopened the session, which must take the daemon's turns too.
+//! Should pull request news open the session first (see `unattended`), its
+//! idle watcher continues the turn as above, in what that opened it with. The
+//! TUI attaches again on its own once told the daemon is restarting. A turn
+//! that starts first, such as a prompt's, takes the continuing turn's place.
 
 use std::{
     collections::HashSet,
@@ -143,6 +145,7 @@ impl Sessions {
         };
         // The interrupted turn's, read before the continuing turn replaces it.
         let starter = self.jobs.starter_of(&session.job);
+        let prompted_by = self.jobs.prompted_by(&session.job);
         let with = OpenWith {
             environment: session.environment.current(),
             // Unread: `start_turn` takes the environment and grant alone,
@@ -150,7 +153,14 @@ impl Sessions {
             setup: SessionSetup::default(),
             grant,
         };
-        match self.start_turn(session, turn, &with, /*key*/ None, /*limit*/ None) {
+        match self.start_turn(
+            session,
+            turn,
+            &with,
+            /*key*/ None,
+            /*limit*/ None,
+            prompted_by,
+        ) {
             Ok(Entered::Started(started)) => {
                 if let Some(starter) = starter {
                     self.carry_starter(session, &started.id, starter);

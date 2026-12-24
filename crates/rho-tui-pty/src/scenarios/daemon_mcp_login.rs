@@ -121,6 +121,8 @@ pub(super) fn run(runner: &ScenarioRunner) -> Result<ScenarioOutcome> {
             "/mcp login is unavailable while a model turn is running",
             SETTLE,
         )?;
+        // The command stays in the composer, so clear it.
+        harness.inject_key(&Key::Ctrl('c'))?;
         super::release_fixture(&mut harness, ".rho-fixture-release-reply")?;
         harness.wait_for_text("reply completed after release", STREAM)?;
 

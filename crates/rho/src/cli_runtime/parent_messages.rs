@@ -108,14 +108,19 @@ impl ParentMessage {
     }
 
     /// The message's text as the agent reads it. A steer's is its text
-    /// blocks alone, which an ACP v1 run would send; a session steers only
-    /// over v2, which takes [`Self::content`].
+    /// blocks alone, which is all an ACP v1 steer carries: one with images
+    /// ([`Self::has_images`]) goes as a prompt of its [`Self::content`].
     pub(crate) fn framed(&self) -> String {
         match &self.0 {
             MessageKind::Parent(text) => frame_parent_message(text),
             MessageKind::Hosted { framed, .. } => framed.clone(),
             MessageKind::Steer { content, .. } => super::prompt::text_of(content),
         }
+    }
+
+    pub(crate) fn has_images(&self) -> bool {
+        let is_image = |block: &PromptBlock| matches!(block, PromptBlock::Image { .. });
+        self.content().iter().any(is_image)
     }
 
     /// The message as the agent reads it, images included.
@@ -227,12 +232,41 @@ impl ParentMessageHandle {
 pub(crate) struct ParentMessageInbox {
     gate: Arc<Mutex<Option<mpsc::Sender<ParentMessage>>>>,
     receiver: mpsc::Receiver<ParentMessage>,
+    /// The run's own message, which goes ahead of the queue and takes no
+    /// place in it, so a full queue never keeps it out.
+    first: Option<ParentMessage>,
+    /// Whether the turn in flight takes no message now
+    /// ([`Self::hold_while`]).
+    holds: Option<Box<dyn Fn() -> bool + Send + Sync>>,
+    /// The message that arrived as the inbox began to hold, ahead of the
+    /// queue.
+    held: Option<ParentMessage>,
 }
 
 impl ParentMessageInbox {
+    /// Holds messages back from the turn in flight ([`Self::recv`]) while
+    /// `holds` says so: they go as the next turn instead
+    /// ([`Self::take_next_or_close`]).
+    pub(crate) fn hold_while(&mut self, holds: impl Fn() -> bool + Send + Sync + 'static) {
+        self.holds = Some(Box::new(holds));
+    }
+
+    fn holding(&self) -> bool {
+        self.holds.as_ref().is_some_and(|holds| holds())
+    }
+
     /// Reject later sends; bodies already queued remain drainable through recv.
     pub(crate) fn seal(&self) {
         *self.gate.lock().expect("parent message gate") = None;
+    }
+
+    /// Puts the run's own `message` ahead of the queued ones, in place of
+    /// one still waiting there, for a turn in flight to take
+    /// ([`Self::recv`]). One still waiting as the turn ends starts no turn
+    /// ([`Self::take_next_or_close`]), whose reply would replace the run's
+    /// answer; one the agent refused goes as the next turn, as any does.
+    pub(crate) fn put_first(&mut self, message: ParentMessage) {
+        self.first = Some(message);
     }
 
     /// The next queued message, or close the port when none is queued.
@@ -241,6 +275,9 @@ impl ParentMessageInbox {
     /// A steer its person withdrew is skipped.
     pub(crate) fn take_next_or_close(&mut self) -> Option<ParentMessage> {
         let mut gate = self.gate.lock().expect("parent message gate");
+        if let Some(held) = self.held.take().filter(ParentMessage::take) {
+            return Some(held);
+        }
         loop {
             match self.receiver.try_recv() {
                 Ok(message) if message.take() => return Some(message),
@@ -253,11 +290,26 @@ impl ParentMessageInbox {
         }
     }
 
-    /// The next message, once one is queued; a steer its person withdrew
-    /// is skipped.
+    /// The next message for the turn in flight, once one is queued; a steer
+    /// its person withdrew is skipped. Never returns while the inbox holds
+    /// ([`Self::hold_while`]), which it looks at as it is called and as a
+    /// message arrives: call it again once the turn went on.
     pub(crate) async fn recv(&mut self) -> Option<ParentMessage> {
+        if self.holding() {
+            return std::future::pending().await;
+        }
+        if let Some(first) = self.first.take() {
+            return Some(first);
+        }
+        if let Some(held) = self.held.take().filter(ParentMessage::take) {
+            return Some(held);
+        }
         loop {
             let message = self.receiver.recv().await?;
+            if self.holding() {
+                self.held = Some(message);
+                return std::future::pending().await;
+            }
             if message.take() {
                 return Some(message);
             }
@@ -346,7 +398,13 @@ pub(crate) fn message_channel() -> (ParentMessageHandle, ParentMessageInbox) {
         ParentMessageHandle {
             gate: Arc::clone(&gate),
         },
-        ParentMessageInbox { gate, receiver },
+        ParentMessageInbox {
+            gate,
+            receiver,
+            first: None,
+            holds: None,
+            held: None,
+        },
     )
 }
 

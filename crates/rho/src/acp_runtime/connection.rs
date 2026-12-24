@@ -1,12 +1,13 @@
 //! Steps every ACP connection takes the same way, whichever protocol it
 //! speaks ([`super::driver`] for v1, [`super::v2`] for v2): serving rho's
-//! tools, a refused resume, the first prompt and a queued next turn, and how
+//! tools, a refused reopening, the first prompt and a queued next turn, and how
 //! a connection's end settles.
 
 use super::{
     agent_tools::Served,
     driver::{render, DriverOutcome},
-    handshake::error,
+    handshake,
+    policy::AcpAgentPolicy,
 };
 use crate::cli_runtime::{
     agent_event::{render::EventRenderer, AgentEvent},
@@ -17,6 +18,7 @@ use crate::cli_runtime::{
 };
 use agent_client_protocol::{v1::schema as v1, v2::schema as v2, Error, ErrorCode};
 use rho_tools::cancellation::RunCancellation;
+use std::{path::PathBuf, sync::Mutex};
 
 /// The tools the run serves its agent, declared over the connection when
 /// the agent takes them there (`takes_over_connection`, the capability
@@ -42,28 +44,67 @@ pub(super) fn serve<'s>(
     }
 }
 
-/// The run's error for a `session/resume` the agent refused. Its own
-/// refusal, not a sign-in it wants, says the conversation is not there to
-/// resume.
-pub(super) fn resume_refused(sink: &mut StatusSink, refused: Error) -> Error {
+/// The directories the agent's session opens with beside its own, `dirs`,
+/// as the agent names paths. An agent that does not take them (`taken`, the
+/// capability `capability` names) fails the run, which would otherwise work
+/// without directories its session has.
+pub(super) fn added_dirs<P: AcpAgentPolicy>(
+    dirs: &[PathBuf],
+    taken: bool,
+    capability: &str,
+    policy: &Mutex<P>,
+) -> Result<Vec<PathBuf>, Error> {
+    if !dirs.is_empty() && !taken {
+        let program = policy.lock().expect("ACP policy").label().program;
+        return Err(handshake::refusal(format!(
+            "the session has added directories, which the installed version of {program}'s ACP adapter does not take (it does not advertise {capability}): update the adapter, then prompt the session again"
+        )));
+    }
+    Ok(dirs
+        .iter()
+        .cloned()
+        .map(crate::paths::without_verbatim_prefix)
+        .collect())
+}
+
+/// The run's error for a request to reopen the session, `method`, that the
+/// agent refused. Its own refusal, not a sign-in it wants, says the
+/// conversation is not there to reopen.
+pub(super) fn reopen_refused<P: AcpAgentPolicy>(
+    policy: &Mutex<P>,
+    sink: &mut StatusSink,
+    method: &str,
+    refused: Error,
+) -> Error {
+    let refused = classified(policy, refused);
     if refused.code != ErrorCode::AUTH_REQUIRED {
         sink.conversation_not_restored();
     }
-    error(format!("acp: session/resume: {refused}"))
+    handshake::refused(method, &refused)
 }
 
-/// The blocks of the run's first prompt, in order: the background results
-/// it carries as a text block of their own, ahead of the prompt's blocks,
-/// so the agent reads where they end and the person's content begins.
-pub(super) fn first_prompt(
-    prompt: &CliPrompt,
-    results: Option<&ParentMessage>,
-) -> Vec<PromptBlock> {
-    results
-        .map(|results| PromptBlock::Text {
-            text: results.framed(),
+/// `refused`, the agent's answer to a request, whose code then is
+/// `AUTH_REQUIRED` exactly when the policy reads it as wanting a sign-in
+/// ([`AcpAgentPolicy::wants_sign_in`]).
+pub(super) fn classified<P: AcpAgentPolicy>(policy: &Mutex<P>, mut refused: Error) -> Error {
+    if policy.lock().expect("ACP policy").wants_sign_in(&refused) {
+        refused.code = ErrorCode::AUTH_REQUIRED;
+    } else if refused.code == ErrorCode::AUTH_REQUIRED {
+        refused.code = ErrorCode::INTERNAL_ERROR;
+    }
+    refused
+}
+
+/// The blocks of the run's first prompt, in order: the messages it carries,
+/// such as background results, each as a text block of its own, ahead of the
+/// prompt's blocks, so the agent reads where they end and the person's
+/// content begins.
+pub(super) fn first_prompt(prompt: &CliPrompt, carried: &[ParentMessage]) -> Vec<PromptBlock> {
+    carried
+        .iter()
+        .map(|message| PromptBlock::Text {
+            text: message.framed(),
         })
-        .into_iter()
         .chain(prompt.blocks().iter().cloned())
         .collect()
 }
@@ -114,13 +155,13 @@ pub(super) fn v2_blocks(blocks: Vec<PromptBlock>) -> Vec<v2::ContentBlock> {
         .collect()
 }
 
-/// The first prompt is out: the results it carried are delivered, and the
+/// The first prompt is out: the messages it carried are delivered, and the
 /// run names the agent's `session`. Recorded only now: a later turn resumes
 /// the session this names, and one that never took a prompt holds no
 /// conversation to resume.
-pub(super) fn prompt_sent(sink: &mut StatusSink, results: Option<ParentMessage>, session: &str) {
-    if let Some(results) = results {
-        delivered(sink, results, Delivered::NextTurn);
+pub(super) fn prompt_sent(sink: &mut StatusSink, carried: Vec<ParentMessage>, session: &str) {
+    for message in carried {
+        delivered(sink, message, Delivered::NextTurn);
     }
     sink.apply_effect(StreamEffect::Status(StatusPatch {
         runtime_session_id: Some(session.to_owned()),
@@ -138,7 +179,8 @@ pub(super) fn delivered(sink: &mut StatusSink, message: ParentMessage, how: Deli
 /// How a connection that ended settles. Local cancellation is
 /// authoritative on every path, not only when a stop reason arrives: an
 /// agent that closes stdio, or a failed `session/cancel` send, still
-/// settles as stopped (`stopped`), with the diagnostic kept.
+/// settles as stopped (`stopped`), with the diagnostic kept. That an
+/// agent wants a sign-in is noted in `sink`.
 pub(super) fn ended<T>(
     outcome: Result<T, Error>,
     cancellation: &RunCancellation,
@@ -156,7 +198,12 @@ pub(super) fn ended<T>(
             );
             Ok(stopped(DriverOutcome::stopped(renderer, None)))
         }
-        Err(source) => Err(failure(&source)),
+        Err(source) => {
+            if source.code == ErrorCode::AUTH_REQUIRED {
+                sink.note_agent_wants_sign_in();
+            }
+            Err(failure(&source))
+        }
     }
 }
 

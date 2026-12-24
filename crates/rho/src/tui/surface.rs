@@ -5,14 +5,17 @@
 //! `ui` call's messages go through once. [`tree`] reads one surface out of
 //! it as a typed [`tree::SurfaceTree`]: what to draw, and the controls the
 //! keyboard reaches, in order. [`render`] turns a tree into transcript
-//! lines, and [`focus`] is where the keyboard is. A [`SurfaceEntry`] holds
-//! a snapshot of its surface, so drawing the transcript stays a function
-//! of its entries; `app` takes a new snapshot after every change.
+//! lines, and [`focus`] is where the keyboard is. [`reconcile`] tells which
+//! of the reader's choices still belong to the same control after an update.
+//! A [`SurfaceEntry`] holds a snapshot of its surface, so drawing the
+//! transcript stays a function of its entries; `app` takes a new snapshot
+//! after every change.
 
 use rho_sdk::ToolCallId;
 
 mod app;
 mod focus;
+mod reconcile;
 mod render;
 mod store;
 mod tree;
@@ -21,6 +24,11 @@ pub(super) use focus::SurfaceFocus;
 pub(super) use render::surface_lines;
 use store::SurfaceStore;
 use tree::SurfaceTree;
+
+/// Center the whole surface, including short hint lines, in the transcript.
+pub(super) fn leading_gutter(inner_width: usize) -> usize {
+    super::render::TRANSCRIPT_LEADING_GUTTER + inner_width.saturating_sub(render::MAX_WIDTH) / 2
+}
 
 /// A surface in the transcript, under the card of the call that showed it.
 #[derive(Clone, Debug, PartialEq)]
@@ -39,6 +47,18 @@ pub(super) struct SurfaceEntry {
 pub(super) struct SurfaceView {
     tree: std::sync::Arc<SurfaceTree>,
     keyboard: Keyboard,
+    /// Boxed, since every transcript entry has room for a view.
+    stands_for: Box<StandsFor>,
+}
+
+/// The data behind the focused control, to notice when an update puts
+/// another item in its place.
+#[derive(Clone, Debug, Default, PartialEq)]
+struct StandsFor {
+    /// The list its template repeats for.
+    list: Option<serde_json::Value>,
+    /// What pressing it would send.
+    context: Option<serde_json::Value>,
 }
 
 /// What the keyboard does to a surface, as its view shows it.
@@ -66,33 +86,42 @@ struct Editing {
 /// The followed session's surfaces, and where the keyboard is on them.
 #[derive(Default)]
 pub(super) struct Surfaces {
+    session: Option<String>,
     store: SurfaceStore,
     /// Surfaces of calls still in the live tool batch, drawn under their
     /// live cards. A call that closes takes its surface to the transcript.
     live: Vec<SurfaceEntry>,
     focus: SurfaceFocus,
+    /// Reveal the new stop once, without fighting subsequent manual scrolling.
+    reveal: bool,
 }
 
 impl Surfaces {
-    /// The surfaces of calls still running, as the rows under their live
-    /// cards, each followed by the blank row a transcript entry ends with.
-    pub(super) fn live_lines(&self, width: usize) -> Vec<ratatui::text::Line<'static>> {
-        use super::render::{pad_display_line, padded_content_width, styled_blank_line};
-        let mut lines = Vec::new();
+    /// Surfaces follow live tool cards, even in zen mode where the cards
+    /// themselves are hidden. Their focus rows are relative to the feed.
+    pub(super) fn append_live(&self, live: &mut super::view::LiveHistory, width: usize) {
+        use super::render::{pad_line_with_gutter, padded_content_width, styled_blank_line};
+        let inner_width = padded_content_width(width);
+        let gutter = leading_gutter(inner_width);
+        let lines = &mut live.lines;
         for view in self.live.iter().filter_map(|entry| entry.view.as_ref()) {
+            let block = render::surface_layout(view, inner_width);
+            if let Some(range) = block.focus {
+                live.surface_focus = Some(lines.len() + range.start..lines.len() + range.end);
+            }
             lines.extend(
-                surface_lines(view, padded_content_width(width))
+                block
+                    .lines
                     .into_iter()
-                    .map(pad_display_line),
+                    .map(|line| pad_line_with_gutter(line, gutter)),
             );
             lines.push(styled_blank_line(width, ratatui::style::Style::default()));
         }
-        lines
     }
 
     /// Whether the keyboard is on a surface, not the composer.
     pub(super) fn has_keyboard(&self) -> bool {
-        !matches!(self.focus, SurfaceFocus::Idle)
+        self.focus.place().is_some()
     }
 
     /// The index in `entries`, the transcript, of the surface the keyboard
@@ -103,5 +132,49 @@ impl Surfaces {
             matches!(entry, super::Entry::Surface(shown)
                 if shown.surface == surface && shown.view.is_some())
         })
+    }
+}
+
+impl super::App {
+    pub(super) fn reveal_surface_focus(
+        &mut self,
+        live: &super::view::LiveHistory,
+        history_len: usize,
+        height: usize,
+        width: usize,
+    ) {
+        if !std::mem::take(&mut self.surfaces.reveal) {
+            return;
+        }
+        let (top, focus) = if let Some(range) = &live.surface_focus {
+            (history_len - live.lines.len(), range.clone())
+        } else {
+            let Some(index) = self.surfaces.operated_entry(self.history.entries()) else {
+                return;
+            };
+            let Some(rows) = self.history.lines().entry_line_range(index) else {
+                return;
+            };
+            let Some(super::Entry::Surface(SurfaceEntry {
+                view: Some(view), ..
+            })) = self.history.get(index)
+            else {
+                return;
+            };
+            let layout = render::surface_layout(view, super::render::padded_content_width(width));
+            let Some(focus) = layout.focus else { return };
+            (self.visible_session_header_len(width) + rows.start, focus)
+        };
+        // Move just far enough to show the opened part, never past its title.
+        let current = self
+            .history
+            .scroll_chrome()
+            .visible_start(history_len, height);
+        let start = current
+            .max((top + focus.end).saturating_sub(height))
+            .min(top + focus.start);
+        self.history
+            .scroll_chrome_mut()
+            .hold_top_line(history_len, height, start);
     }
 }

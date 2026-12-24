@@ -6,7 +6,9 @@
 
 use std::{
     ffi::OsString,
-    fs, io,
+    fs,
+    future::Future,
+    io,
     sync::Arc,
     time::{SystemTime, UNIX_EPOCH},
 };
@@ -19,10 +21,11 @@ use super::{
     executable::Executable,
     lock::{self, DaemonLock, DaemonRecord},
     paths::DaemonPaths,
-    platform::{self, Listener},
+    platform::{self, Accepted, Listener},
     reverse::{self, Opened, ReverseChannels, ReverseKey},
     shutdown::{Ending, Shutdown},
 };
+use crate::accept::{Accepting, Listen};
 
 /// A daemon that owns its socket and is ready to serve.
 pub(crate) struct BoundDaemon {
@@ -204,6 +207,14 @@ fn publish(
     })
 }
 
+impl Listen for Listener {
+    type Connection = Accepted;
+
+    fn accept(&mut self) -> impl Future<Output = io::Result<Accepted>> + Send {
+        Listener::accept(self)
+    }
+}
+
 impl BoundDaemon {
     /// Unix seconds when the daemon bound its socket, as published in the
     /// info file.
@@ -243,6 +254,7 @@ impl BoundDaemon {
             pid: std::process::id(),
             build: reported_build(),
         });
+        let mut accepting = Accepting::new(|notice| tracing::warn!("{notice}"));
         let mut connections = JoinSet::new();
         // Ends the connections, once the listener is closed or held. A
         // client reconnects as soon as its connection ends, so one that
@@ -256,7 +268,7 @@ impl BoundDaemon {
                 biased;
                 () = shutdown.requested() => break Ok(()),
                 Some(_) = connections.join_next(), if !connections.is_empty() => {}
-                accepted = listener.accept() => match accepted {
+                accepted = accepting.next(&mut listener) => match accepted {
                     Ok(stream) => {
                         let service = Arc::clone(&service);
                         let info = Arc::clone(&info);
@@ -302,9 +314,6 @@ impl BoundDaemon {
                                 }
                             }
                         });
-                    }
-                    Err(error) if is_transient_accept_error(&error) => {
-                        tracing::debug!(%error, "accept failed");
                     }
                     Err(error) => {
                         tracing::error!(%error, "accept failed; shutting down");
@@ -378,17 +387,6 @@ fn remove_daemon_files(paths: &DaemonPaths) {
             }
         }
     }
-}
-
-/// Accept errors caused by one connection rather than by the listener.
-fn is_transient_accept_error(error: &io::Error) -> bool {
-    matches!(
-        error.kind(),
-        io::ErrorKind::ConnectionAborted
-            | io::ErrorKind::ConnectionReset
-            | io::ErrorKind::Interrupted
-            | io::ErrorKind::WouldBlock
-    )
 }
 
 #[cfg(test)]

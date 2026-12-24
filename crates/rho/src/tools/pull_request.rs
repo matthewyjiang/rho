@@ -1,4 +1,4 @@
-//! The pull request tools: link GitHub pull requests to the session and
+//! The pull request tools: link pull requests to the session and
 //! watch them, so the daemon wakes the session when one changes.
 //!
 //! Each call goes to the session's [`PullRequestInbox`]; the daemon's PR
@@ -52,7 +52,7 @@ impl Action {
     fn description(self) -> &'static str {
         match self {
             Self::Watch => {
-                "Watch an open GitHub pull request for this session, linking it first. Returns \
+                "Watch an open pull request for this session, linking it first. Returns \
                  its state now: head, checks, conflicts and comment count. That is the baseline, \
                  not news, so handle it before you end your turn. After that rho wakes this \
                  session when checks fail, when the required checks pass (all checks when none \
@@ -78,8 +78,8 @@ impl Action {
             Self::List => {
                 "List this session's linked pull requests: URL, who linked it, whether rho \
                  watches it, its last known state and checks, how old that read is, and any \
-                 trouble reading it. This is rho's last read, not a readiness check; ask `gh` \
-                 for the current state."
+                 trouble reading it. This is rho's last read, not a readiness check; ask the \
+                 forge for the current state."
             }
         }
     }
@@ -214,8 +214,9 @@ fn refused(error: PullRequestError) -> ToolError {
     let kind = match &error {
         PullRequestError::InvalidTarget(_) => ToolErrorKind::InvalidArguments,
         PullRequestError::AlreadyEnded { .. }
-        | PullRequestError::NotInstalled
+        | PullRequestError::NotInstalled(_)
         | PullRequestError::SignedOut { .. }
+        | PullRequestError::NoForge(_)
         | PullRequestError::Budget { .. }
         | PullRequestError::TooManyWatches { .. }
         | PullRequestError::NotFound(_)
@@ -232,6 +233,7 @@ fn watched_text(watched: &Watched) -> String {
         state,
         head,
         checks,
+        rollup,
         gate,
         gate_checks,
         mergeable,
@@ -255,8 +257,11 @@ fn watched_text(watched: &Watched) -> String {
         )
     };
     let state = PrState::word(*state);
-    let head = head.get(..7).unwrap_or(head);
-    let checks = checks_text(checks, *gate, *gate_checks);
+    let head = match head.get(..7).unwrap_or(head) {
+        "" => "not given",
+        head => head,
+    };
+    let checks = checks_text(checks, *rollup, *gate, *gate_checks);
     let conflicts = match mergeable {
         Mergeable::Yes => "no conflicts",
         Mergeable::Conflicting => "conflicts with its base branch",
@@ -287,7 +292,7 @@ fn watched_text(watched: &Watched) -> String {
 /// waits on all 14)`,
 /// or `50 of 60 checks read (...)` when the read left some out. A workflow
 /// whose checks are still to come shows after the counts, and as waited on.
-fn checks_text(checks: &CheckCounts, gate: Gate, gate_checks: u32) -> String {
+fn checks_text(checks: &CheckCounts, rollup: Rollup, gate: Gate, gate_checks: u32) -> String {
     let CheckCounts {
         total,
         passed,
@@ -307,7 +312,12 @@ fn checks_text(checks: &CheckCounts, gate: Gate, gate_checks: u32) -> String {
         ),
     };
     if total == 0 {
-        return format!("no checks yet{queued}");
+        return match rollup {
+            Rollup::Unsaid => "checks unknown, as the forge adapter doesn't give them".to_owned(),
+            Rollup::None | Rollup::Pending | Rollup::Passing | Rollup::Failing => {
+                format!("no checks yet{queued}")
+            }
+        };
     }
     // A read lists the first checks and check suites only. With some left
     // out, the watch can't know they passed: it tells failures among those
@@ -392,6 +402,7 @@ fn listed_text(listed: &[ListedPullRequest]) -> String {
                     Rollup::Pending => "checks running",
                     Rollup::Passing => "checks passing",
                     Rollup::Failing => "checks failing",
+                    Rollup::Unsaid => "checks unknown",
                 };
                 format!(
                     "{}, {checks}, read {} ago",
@@ -408,7 +419,9 @@ fn listed_text(listed: &[ListedPullRequest]) -> String {
             "- {pr} ({url}): {origin}, {watched}, {read}{trouble}\n"
         ));
     }
-    text.push_str("This is rho's last read, not a readiness check; ask gh for the current state.");
+    text.push_str(
+        "This is rho's last read, not a readiness check; ask the forge for the current state.",
+    );
     text
 }
 

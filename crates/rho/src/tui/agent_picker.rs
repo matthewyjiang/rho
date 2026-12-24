@@ -1,8 +1,9 @@
 use crate::{
     agent::{
         configured_model::{self, check_override_change, OverrideChange, OverrideState},
-        internal_agent_requires_model, AgentAccess, AgentCatalog, AgentCatalogEntry, AgentOrigin,
-        AgentRuntimeSpec, ModelPolicy, ModelSelection, PromptPolicy,
+        internal_agent_requires_model, AgentAccess, AgentCatalog, AgentCatalogEntry,
+        AgentCatalogError, AgentOrigin, AgentRuntimeSpec, ModelPolicy, ModelSelection,
+        PromptPolicy,
     },
     config::{InternalAgentModelConfig, InternalAgentTarget},
 };
@@ -109,14 +110,17 @@ pub(super) fn agent_picker(catalog: AgentCatalog, models: AgentModelView<'_>) ->
     let mut entries = catalog.iter_with_internal().collect::<Vec<_>>();
     // Stable, so catalog order holds within a section.
     entries.sort_by_key(|entry| agent_section(entry.metadata.origin).0);
-    let items = entries
-        .into_iter()
-        .map(|entry| agent_item(entry, &models))
+    // First, so a broken file and its reason are in view as the picker opens.
+    let items = catalog
+        .skipped()
+        .iter()
+        .map(skipped_file_item)
+        .chain(entries.into_iter().map(|entry| agent_item(entry, &models)))
         .collect();
     UiPicker::view_agent("Loaded agents", items)
         .with_restore_status("loaded agents")
         .with_key_hints(super::PickerKeyHints {
-            row_delete: super::RowDeleteKeys::DeleteOnly,
+            row_delete: true,
             ..Default::default()
         })
         .with_layout(PickerLayout::Overlay)
@@ -191,6 +195,55 @@ fn agent_item(entry: &AgentCatalogEntry, models: &AgentModelView<'_>) -> PickerI
         badge: Some(access.marker()),
         selection_verb: Some(access.selection_verb()),
         ..PickerItem::new(definition.id.to_string(), definition.id.to_string())
+    }
+}
+
+/// Starts the value of a skipped file's row. No agent id contains a colon.
+const SKIPPED_FILE_VALUE: &str = "skipped:";
+
+/// Whether a row's `value` stands for a skipped file rather than an agent.
+pub(super) fn is_skipped_file(value: &str) -> bool {
+    value.starts_with(SKIPPED_FILE_VALUE)
+}
+
+/// A definition file discovery skipped, with the reason as its detail.
+fn skipped_file_item(error: &AgentCatalogError) -> PickerItem {
+    let path = crate::paths::display(&error.path);
+    let name = error
+        .path
+        .file_name()
+        .map_or_else(|| path.clone(), |name| name.to_string_lossy().into_owned());
+    let reason = match &error.field {
+        Some(field) => format!("{field}: {}", error.message),
+        None => error.message.clone(),
+    };
+    let badge = |text: &str| PickerBadge {
+        text: text.into(),
+        tone: PickerBadgeTone::Error,
+    };
+    let detail = DetailSheet {
+        blocks: vec![
+            DetailBlock::Title {
+                text: name.clone(),
+                tag: Some(badge("● skipped")),
+            },
+            DetailBlock::Rule,
+            DetailBlock::Fields(vec![DetailField::new(
+                "Source",
+                path.clone(),
+                DetailTone::Normal,
+            )
+            .keep_end()]),
+            DetailBlock::Rule,
+            DetailBlock::Error(reason),
+        ],
+    };
+    PickerItem {
+        section: Some("SKIPPED".into()),
+        detail: Some(detail.into()),
+        badge: Some(badge("●")),
+        selection_verb: Some("close"),
+        ..PickerItem::new(name, format!("{SKIPPED_FILE_VALUE}{path}"))
     }
 }
 
@@ -592,22 +645,15 @@ impl super::App {
         true
     }
 
-    /// Discovers agents for the session cwd, reporting skipped definition files
-    /// and failures in the transcript. The composer is left for the caller to
-    /// settle.
+    /// Discovers agents for the session cwd, reporting a failure in the
+    /// transcript. The picker lists skipped definition files. The composer is
+    /// left for the caller to settle.
     pub(super) fn load_agents_or_report(&mut self) -> Option<AgentCatalog> {
         match AgentCatalog::discover(
             &self.info.runtime.cwd,
             crate::workspace::ProjectTrusts::of_this_process(),
         ) {
-            Ok(catalog) => {
-                for error in catalog.skipped() {
-                    self.insert_entry(&super::Entry::Error(format!(
-                        "could not load agent: {error}"
-                    )));
-                }
-                Some(catalog)
-            }
+            Ok(catalog) => Some(catalog),
             Err(error) => {
                 self.insert_entry(&super::Entry::Error(format!(
                     "could not load agents: {error}"

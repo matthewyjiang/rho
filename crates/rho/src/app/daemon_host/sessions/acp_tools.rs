@@ -1,6 +1,6 @@
 //! The tools of rho's that a daemon session serves the agent that runs it
-//! on another runtime, over the ACP connection or, for agy, which takes no
-//! MCP server there, a stdio bridge
+//! on another runtime, over the ACP connection or, for agy and
+//! Kiro, which take no such server there, a stdio bridge
 //! ([`crate::acp_runtime::agent_tools`]). Each call runs in the session as
 //! the session's own tool call would: under its permission mode and its
 //! hooks, with what needs approval and what a tool asks put to the person
@@ -29,13 +29,17 @@
 //!
 //! No tool grants the agent more than its definition does: what reaches
 //! beyond the session is served only to a definition that gives the agent
-//! the same reach ([`Reach`], `SERVED`). What runs any command or starts
+//! the same reach ([`Reach`], `agent/served.rs`). What runs any command or starts
 //! agents or sessions that do (`process`, `agent`, `agents`, `sessions`,
 //! `workflow`, the browser) needs commands: Claude's `Bash`, listed bare,
 //! or agy's `run_command`; `get_search_content`, which reads what the web
 //! gave, needs web reads: Claude's `WebFetch` or agy's `search_web`;
 //! `fetch_content`, which also reads GitHub signed in with the session's
 //! token and clones with `git`, needs both.
+//!
+//! An agent of rho's that runs on Claude Code (`agent::on_runtime`) is served
+//! only what its definition lists besides, and its instructions say which
+//! tool stands in for each of rho's names.
 //!
 //! Each call draws the card a Rho session draws for its call of the same
 //! tool, in place of the agent's own (see `acp_tools/cards.rs`). The
@@ -44,10 +48,16 @@
 //! for a turn to deliver it, as the results of the work the tools start do
 //! (see `acp_background.rs`). The questions the session's subagents ask
 //! are the session's input requests (see `child_questions.rs`).
+//!
+//! A session that reports to the session that started it (see
+//! `app::starter_report`) is served `report_to_starter` besides, whatever
+//! its definition lists, and its `questionnaire` passes the form up and
+//! returns at once (see `self_questions.rs`), as on rho's loop.
 
 use std::{collections::HashMap, ffi::OsString, path::PathBuf, sync::Arc};
 
 use rho_sdk::{
+    hooks::HookDispatcher,
     tool::{Tool, ToolInvocationSource},
     ApprovalRequestReceiver, ApprovalSession, SessionId, ToolHost, Workspace,
 };
@@ -61,7 +71,10 @@ use super::{
 use crate::{
     acp_runtime::agent_tools::{AgentTools, McpToolNaming},
     added_dirs::AddedDirs,
-    agent::{AgentCapabilities, AntigravityTool, ToolCapability},
+    agent::{
+        antigravity_reach, claude_reach, served_within, AgentCapabilities, ClaudeNames, Reach,
+        RhoTools, ToolCapability,
+    },
     app::{
         agent_binding::{BoundRuntime, ExternalAgent},
         background_delivery::HeldNotices,
@@ -71,6 +84,7 @@ use crate::{
         session_assembly::{ApprovalInputs, SessionApproval},
         session_events::{runtime_model, LinkSources},
         session_runtime::{ApprovalPolicy, ModeMove, QuestionSupport, SameMode, SessionPermission},
+        starter_report::StarterReport,
         subagent_host_input::{SubagentHostInputBridge, SubagentHostInputRequest},
         subagent_pool::SubagentPool,
         workflow_cli::workflow_tool_service,
@@ -79,10 +93,11 @@ use crate::{
     diagnostics::RuntimeDiagnostics,
     hooks::HookPipeline,
     permission::PermissionMode,
-    prompt::agent_session::ServedToolGuide,
+    prompt::agent_session::{QuestionWait, ServedToolGuide},
     session::{Session as StoredSession, SessionPersistence},
     session_environment::SessionEnvironment,
     tools::{
+        report_to_starter::report_to_starter_bundle,
         sdk_registry::{AppToolSet, DelegationConfig, IdleDelivery, ToolCaller, ToolSetOptions},
         ui::SurfaceHost,
         workflow_tracker::WorkflowRunTracker,
@@ -95,66 +110,6 @@ mod cards;
 pub(super) use calls::{ServedApproval, ServedAsk, ServedQuestion};
 use calls::{ToolsByName, TurnCalls, TurnHost};
 use cards::CardScope;
-
-/// What a definition's own tools let its agent reach beyond the session,
-/// which bounds what rho serves it.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Reach {
-    /// Any command: Claude's bare `Bash`, agy's `run_command`.
-    Commands,
-    /// What the web gives: Claude's bare `WebFetch`, agy's `search_web`.
-    WebReads,
-}
-
-/// The capabilities whose tools the agent is served, as far as the
-/// session's config leaves them, each with the reach a definition must
-/// grant for its agent to get them: none for a tool that only reaches the
-/// person or reads rho's own state and the skills rho lists.
-const SERVED: [(ToolCapability, &[Reach]); 13] = [
-    (ToolCapability::Questionnaire, &[]),
-    (ToolCapability::Ui, &[]),
-    (ToolCapability::Rho, &[]),
-    (ToolCapability::Skill, &[]),
-    (ToolCapability::PullRequests, &[]),
-    // They run any command, or start agents or sessions that do.
-    (ToolCapability::Process, &[Reach::Commands]),
-    (ToolCapability::Agent, &[Reach::Commands]),
-    (ToolCapability::Agents, &[Reach::Commands]),
-    (ToolCapability::Sessions, &[Reach::Commands]),
-    (ToolCapability::Workflow, &[Reach::Commands]),
-    (ToolCapability::Browser, &[Reach::Commands]),
-    // It reads what the web gave.
-    (ToolCapability::GetSearchContent, &[Reach::WebReads]),
-    // It reads the web, and GitHub signed in with the session's token,
-    // cloning with `git`: what `gh` and `git` do through a shell.
-    (
-        ToolCapability::FetchContent,
-        &[Reach::Commands, Reach::WebReads],
-    ),
-];
-
-/// The reach of a Claude definition with `tools`. A grant counts only
-/// bare: `Bash(git *)` runs some commands, not any.
-fn claude_reach(tools: &[String]) -> Vec<Reach> {
-    let granted = |grant: &str| tools.iter().any(|tool| tool == grant);
-    [("Bash", Reach::Commands), ("WebFetch", Reach::WebReads)]
-        .into_iter()
-        .filter(|(grant, _)| granted(grant))
-        .map(|(_, reach)| reach)
-        .collect()
-}
-
-/// The reach of an Antigravity definition with `tools`.
-fn antigravity_reach(tools: &[AntigravityTool]) -> Vec<Reach> {
-    [
-        (AntigravityTool::RunCommand, Reach::Commands),
-        (AntigravityTool::SearchWeb, Reach::WebReads),
-    ]
-    .into_iter()
-    .filter(|(tool, _)| tools.contains(tool))
-    .map(|(_, reach)| reach)
-    .collect()
-}
 
 /// Whether a session's clients draw A2UI surfaces, which `ui` shows.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -174,10 +129,7 @@ fn served_capabilities(
     reach: &[Reach],
 ) -> AgentCapabilities {
     AgentCapabilities::new(
-        SERVED
-            .into_iter()
-            .filter(|(_, needs)| needs.iter().all(|need| reach.contains(need)))
-            .map(|(capability, _)| capability)
+        served_within(reach)
             .filter(|capability| available.contains(capability))
             .filter(|capability| match questions {
                 QuestionSupport::Available => true,
@@ -205,12 +157,18 @@ pub(super) struct ToolsSetup<'a> {
     pub(super) services: RunServices<'a>,
     /// The host tools the session's config leaves it.
     pub(super) available: AgentCapabilities,
+    /// The directories the session added beside its workspace, which its
+    /// tools and the agents they start reach as a Rho session's do.
+    pub(super) added_dirs: AddedDirs,
     pub(super) questions: QuestionSupport,
     /// The session's A2UI surfaces, when its clients draw them.
     pub(super) surfaces: Option<SurfaceHost>,
     /// Whether the daemon wakes the idle session for its results (see
     /// `acp_background::idle_delivery`).
     pub(super) idle: IdleDelivery,
+    /// Where the session reports and asks its own questions, when it
+    /// reports to the session that started it.
+    pub(super) report: Option<StarterReport>,
     /// The session's slot in the agent budget, which each of the agent's
     /// requests to the tools takes back for a turn that lent it before the
     /// request's answer goes back (see `budget`), and whose activity the
@@ -226,13 +184,26 @@ impl ToolsSetup<'_> {
         file: &StoredSession,
         agent: &ExternalAgent,
     ) -> Option<ServedTools> {
-        let (reach, client) = match agent.agent().runtime() {
-            BoundRuntime::ClaudeCli { tools, .. } => (claude_reach(tools), McpClient::ClaudeCode),
+        let (reach, client, rho_tools) = match agent.agent().runtime() {
+            BoundRuntime::ClaudeCli {
+                tools, rho_tools, ..
+            } => (claude_reach(tools), McpClient::ClaudeCode, rho_tools),
             // Over the stdio bridge: agy takes no MCP server over its
             // connection.
-            BoundRuntime::Antigravity { tools, .. } => {
-                (antigravity_reach(tools), McpClient::Antigravity)
-            }
+            BoundRuntime::Antigravity { tools, .. } => (
+                antigravity_reach(tools),
+                McpClient::Antigravity,
+                &RhoTools::Every,
+            ),
+            // Over the stdio bridge too: Kiro takes only HTTP and SSE
+            // servers over its connection. Its definitions list no tools:
+            // it has them all, as far as the permission mode lets it, and
+            // the mode bounds rho's the same way.
+            BoundRuntime::Kiro { .. } => (
+                vec![Reach::Commands, Reach::WebReads],
+                McpClient::Kiro,
+                &RhoTools::Every,
+            ),
             // Rho's loop serves its own tools, and Devin's agent works on
             // its own cloud VM, which has no way back to them.
             BoundRuntime::Rho { .. } | BoundRuntime::Devin { .. } => return None,
@@ -245,9 +216,11 @@ impl ToolsSetup<'_> {
             subagent_pool,
             services,
             available,
+            added_dirs,
             questions,
             surfaces,
             idle,
+            report,
             model_slot,
         } = self;
         let cwd = file.cwd().to_path_buf();
@@ -255,6 +228,7 @@ impl ToolsSetup<'_> {
             Some(_) => SurfaceSupport::Available,
             None => SurfaceSupport::Unavailable,
         };
+        let available = rho_tools.of(available);
         let capabilities = served_capabilities(&available, questions, surface_support, &reach);
         // What the `rho` tool reports the session running on.
         let diagnostics = RuntimeDiagnostics::new(&config);
@@ -274,6 +248,7 @@ impl ToolsSetup<'_> {
             .caller(ToolCaller::ExternalAgent(idle))
             .environment(environment.clone())
             .surfaces(surfaces)
+            .result_limit(client.result_limit())
             .pull_requests(Some(services.pull_requests.inbox(id, &cwd)))
             .browser(crate::browser::Browsers::session(services.browsers, id))
             .workflow_tracker(tracker.clone())
@@ -290,7 +265,13 @@ impl ToolsSetup<'_> {
                 subagent_pool,
                 environment.clone(),
             ));
-        let set = AppToolSet::new(&config, diagnostics, options);
+        let mut set = AppToolSet::new(&config, diagnostics, options);
+        if let Some(report) = &report {
+            set.add_bundle(report_to_starter_bundle(report.clone()));
+            // It asks without waiting: nothing below the top of a tree
+            // holds a turn open on a person.
+            set.bind_self_questions(report.questions().clone());
+        }
         set.bind_session_search(id.as_str());
         // Only a session the daemon wakes hears of the turns it starts in
         // other sessions, as a Rho session (see `peer_wake`).
@@ -303,6 +284,7 @@ impl ToolsSetup<'_> {
         }
         if let Some(manager) = set.subagents() {
             manager.bind_parent_session(id.to_string(), Some(file), SessionPersistence::Saved);
+            manager.update_added_dirs(added_dirs.clone());
         }
         // The session asks a person its subagents' questions, as a Rho
         // session does, when its clients show questions.
@@ -325,7 +307,7 @@ impl ToolsSetup<'_> {
                 .description
                 .as_deref()
                 .map_or(0, |text| text.chars().count());
-            if chars > limit {
+            if let Some(limit) = limit.filter(|limit| chars > *limit) {
                 tracing::warn!(
                     session = %id,
                     tool = %tool.name,
@@ -340,7 +322,7 @@ impl ToolsSetup<'_> {
             .map(|tool| (tool.spec().name, Arc::clone(tool)))
             .collect();
         let workspace = WorkspaceOptions { root: cwd.clone() }
-            .build_workspace(&AddedDirs::default())
+            .build_workspace(&added_dirs)
             .map_err(|error| format!("could not open the session's workspace: {error}"));
         let cards = CardScope {
             cwd: cwd.clone(),
@@ -364,7 +346,9 @@ impl ToolsSetup<'_> {
             child_questions,
             idle,
             peers,
+            report,
             client,
+            claude_names: rho_tools.claude_names(),
         })
     }
 }
@@ -385,12 +369,41 @@ pub(super) const CLAUDE_MCP_DESCRIPTION_LIMIT: usize = 4096;
 /// seen, not a cut agy makes.
 const ANTIGRAVITY_MCP_DESCRIPTION_KEPT: usize = 20_000;
 
+/// The longest MCP tool result Claude Code keeps in the conversation: past
+/// it, it saves the result to a file and gives the agent the path and a
+/// preview. Receipt: Claude Code 2.1.333, bundled with claude-agent-acp
+/// 0.114.0, saves an MCP result past `Qy = 50000` characters (the smaller
+/// of that and the tool's `maxResultSizeChars`, 100,000), and passes one of
+/// up to half of `MAX_MCP_OUTPUT_TOKENS` (25,000 by default) without
+/// counting its tokens, at 4 characters each: 50,000 characters too. A flag
+/// Anthropic sets remotely (`tengu_velvet_ibis`) can change both. Used as
+/// bytes, which no text has fewer of than characters.
+const CLAUDE_MCP_RESULT_LIMIT: usize = 50_000;
+
+/// The longest MCP tool result, in bytes, agy keeps in the conversation:
+/// past it, it saves the result to a file and gives the agent the path.
+/// Receipt: read from agy 1.6.2's binary, not run: `mcpToolCall.callTool`
+/// compares the result with `McpToolConfig.max_output_bytes`, `0x2800` in
+/// agy's default config. Its 1.4.7 changelog names the same 10 KB.
+const ANTIGRAVITY_MCP_RESULT_LIMIT: usize = 10_240;
+
+/// The longest tool result Kiro keeps in the conversation: of a longer one
+/// its model reads the first and last 500 characters, and the path of a file
+/// with all of it. Receipt: github.com/dwalleck/cyril's wire audits of
+/// `kiro-cli` 2.22.0, engine 0.66.0 (`docs/kiro-2.22.0-wire-audit.md`,
+/// section 8), recorded with a shell command; the same handler covers
+/// `mcp_*` tools (`docs/kiro-2.19.2-wire-audit.md`). Nobody recorded it for
+/// an MCP tool, or on 3.13.0. It counts characters; used as bytes, as
+/// [`CLAUDE_MCP_RESULT_LIMIT`] is.
+const KIRO_MCP_RESULT_LIMIT: usize = 30_000;
+
 /// The MCP client of the agent's runtime, which names the served tools
-/// and keeps as much of their descriptions as it does.
+/// and keeps as much of their descriptions and results as it does.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum McpClient {
     ClaudeCode,
     Antigravity,
+    Kiro,
 }
 
 impl McpClient {
@@ -399,14 +412,26 @@ impl McpClient {
         match self {
             Self::ClaudeCode => crate::claude_runtime::MCP_TOOL_NAMING,
             Self::Antigravity => crate::antigravity_runtime::policy::MCP_TOOL_NAMING,
+            Self::Kiro => crate::kiro_runtime::policy::MCP_TOOL_NAMING,
         }
     }
 
-    /// The longest description the agent is known to keep whole.
-    fn description_limit(self) -> usize {
+    /// The longest description the agent is known to keep whole; `None`
+    /// where nobody measured one.
+    fn description_limit(self) -> Option<usize> {
         match self {
-            Self::ClaudeCode => CLAUDE_MCP_DESCRIPTION_LIMIT,
-            Self::Antigravity => ANTIGRAVITY_MCP_DESCRIPTION_KEPT,
+            Self::ClaudeCode => Some(CLAUDE_MCP_DESCRIPTION_LIMIT),
+            Self::Antigravity => Some(ANTIGRAVITY_MCP_DESCRIPTION_KEPT),
+            Self::Kiro => None,
+        }
+    }
+
+    /// The longest tool result, in bytes, the agent keeps whole.
+    fn result_limit(self) -> usize {
+        match self {
+            Self::ClaudeCode => CLAUDE_MCP_RESULT_LIMIT,
+            Self::Antigravity => ANTIGRAVITY_MCP_RESULT_LIMIT,
+            Self::Kiro => KIRO_MCP_RESULT_LIMIT,
         }
     }
 }
@@ -463,8 +488,13 @@ pub(super) struct ServedTools {
     /// Notices of the turns the session's `sessions` calls start in other
     /// sessions, where the daemon wakes it for them.
     peers: Option<PeerInbox>,
+    /// Where the session reports and asks its own questions, when it
+    /// reports to the session that started it.
+    report: Option<StarterReport>,
     /// The agent's MCP client.
     client: McpClient,
+    /// Claude's tools for those of rho's its instructions name.
+    claude_names: Option<ClaudeNames>,
 }
 
 /// The served tools' wiring for one mode.
@@ -483,30 +513,35 @@ impl ServedTools {
     /// found off the async runtime: finding them reads the skill folders.
     pub(super) async fn guide(&self) -> ServedToolGuide {
         let tools: Vec<String> = self.served.iter().map(|tool| tool.spec().name).collect();
-        if !tools.iter().any(|name| name == "skill") {
-            return ServedToolGuide {
-                tools,
-                skills: Vec::new(),
-                idle: self.idle,
-                naming: self.client.naming(),
-            };
+        let skills = match tools.iter().any(|name| name == "skill") {
+            true => self.skills().await,
+            false => Vec::new(),
+        };
+        ServedToolGuide {
+            tools,
+            skills,
+            questions: match self.report {
+                Some(_) => QuestionWait::PassedUp,
+                None => QuestionWait::Held,
+            },
+            idle: self.idle,
+            naming: self.client.naming(),
+            claude_names: self.claude_names.clone(),
         }
+    }
+
+    /// The skills rho finds for the session.
+    async fn skills(&self) -> Vec<crate::skills::Skill> {
         let cwd = self.cwd.clone();
         let trust = self.environment.project_trust();
-        let skills = tokio::task::spawn_blocking(move || {
+        tokio::task::spawn_blocking(move || {
             crate::skills::discover_with_home(&cwd, crate::paths::home_dir().as_deref(), trust)
         })
         .await
         .unwrap_or_else(|error| {
             tracing::warn!(%error, "could not find the session's skills");
             Vec::new()
-        });
-        ServedToolGuide {
-            tools,
-            skills,
-            idle: self.idle,
-            naming: self.client.naming(),
-        }
+        })
     }
 
     /// The tools for one turn in `mode`, whose commands find executables on
@@ -647,6 +682,29 @@ impl ServedTools {
         self.peers.as_ref()
     }
 
+    /// Where the session reports and asks its own questions, when it
+    /// reports to the session that started it.
+    pub(super) fn report(&self) -> Option<&StarterReport> {
+        self.report.as_ref()
+    }
+
+    /// Tells the session's hooks what waits on a person outside a call: a
+    /// question of the session's own, or of a subagent of its. It tells
+    /// nobody in a session without hooks.
+    pub(super) fn hook_dispatcher(&self) -> HookDispatcher {
+        let mut builder = ToolHost::builder();
+        if let Ok(workspace) = &self.workspace {
+            builder = builder.workspace(workspace.clone());
+        }
+        if let Some(hooks) = &self.hooks {
+            builder = hooks.attach_tool_host(builder);
+        }
+        builder
+            .build()
+            .expect("a host with no tools has no two of one name")
+            .hooks()
+    }
+
     /// The children's notices the last turn left undelivered, held for the
     /// next.
     pub(super) fn held_notices(&self) -> Option<&HeldNotices> {
@@ -660,7 +718,8 @@ impl ServedTools {
     pub(super) fn deliver_into_turn(&mut self) -> TurnBackground {
         let held = self.held.take();
         let delivery = acp_background::bind(self.session.to_string(), self, held);
-        TurnDelivery::start(delivery, self.model_slot.activity().clone())
+        let activity = self.model_slot.activity().clone();
+        TurnDelivery::start(delivery, activity, self.report.clone())
     }
 
     /// Keeps the children's notice binding a turn left, for the next.

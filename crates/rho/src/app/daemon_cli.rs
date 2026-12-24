@@ -141,37 +141,57 @@ fn monitor_failure(failure: rho_protocol::MonitorFailure) -> String {
 #[error("could not reach the rho daemon: {reason}; see https://matthewyjiang.github.io/rho/daemon")]
 pub(crate) struct Unreachable {
     reason: String,
-    /// What the daemon said when it refused the handshake over its
-    /// protocol version.
-    mismatch: Option<VersionMismatch>,
+    /// The handshake's failure, when a daemon was there but it failed.
+    handshake: Option<Box<ClientError>>,
 }
 
 impl Unreachable {
     fn new(reason: String) -> Self {
         Self {
             reason,
-            mismatch: None,
+            handshake: None,
         }
     }
 
-    fn of_connect(error: &daemon::ConnectError) -> Self {
+    fn of_connect(error: daemon::ConnectError) -> Self {
         Self {
-            mismatch: error.version_mismatch(),
-            ..Self::new(error.to_string())
+            reason: error.to_string(),
+            handshake: error.into_handshake().map(Box::new),
         }
     }
 
-    pub(super) fn of_spawn(error: &daemon::SpawnError) -> Self {
+    pub(super) fn of_spawn(error: daemon::SpawnError) -> Self {
         Self {
-            mismatch: error.version_mismatch(),
-            ..Self::new(error.to_string())
+            reason: error.to_string(),
+            handshake: error.into_handshake().map(Box::new),
         }
+    }
+
+    /// Whether a daemon runs that this build cannot talk to, so connecting
+    /// again would fail the same.
+    pub(crate) fn is_incompatible(&self) -> bool {
+        self.handshake()
+            .is_some_and(daemon::is_incompatible_handshake)
+    }
+
+    /// What failed, without how to look into it.
+    pub(crate) fn reason(&self) -> &str {
+        &self.reason
     }
 
     /// What the daemon said when it refused the handshake over its
     /// protocol version, if that is why it was not reached.
     pub(super) fn mismatch(&self) -> Option<VersionMismatch> {
-        self.mismatch
+        match self.handshake()? {
+            ClientError::VersionMismatch(mismatch) => Some(*mismatch),
+            _ => None,
+        }
+    }
+
+    /// How the handshake with the daemon failed, if that is why it was not
+    /// reached.
+    pub(crate) fn handshake(&self) -> Option<&ClientError> {
+        self.handshake.as_deref()
     }
 }
 
@@ -222,7 +242,7 @@ pub(super) async fn connect_with(
     if reach == Reach::Running {
         return daemon::connect(&paths, connect_as.hello())
             .await
-            .map_err(|error| Unreachable::of_connect(&error));
+            .map_err(Unreachable::of_connect);
     }
     let executable = std::env::current_exe()
         .map_err(|error| Unreachable::new(format!("could not find the rho executable: {error}")))?;
@@ -240,7 +260,7 @@ async fn connect_starting(
     let spawner = daemon::ProcessSpawner::new(executable, run_from);
     daemon::connect_or_spawn(paths, connect_as.hello(), &CheckedSpawner(spawner))
         .await
-        .map_err(|error| Unreachable::of_spawn(&error))
+        .map_err(Unreachable::of_spawn)
 }
 
 /// Connects to this rho home's daemon once it answers again after a
@@ -257,7 +277,7 @@ pub(super) async fn connect_restarted(
     )
     .await
     {
-        Ok(connected) => connected.map_err(|error| Unreachable::of_connect(&error)),
+        Ok(connected) => connected.map_err(Unreachable::of_connect),
         Err(_elapsed) => Err(Unreachable::new(format!(
             "it did not answer within DAEMON_RESTART_TIMEOUT ({DAEMON_RESTART_TIMEOUT:?}) of restarting"
         ))),
@@ -343,6 +363,7 @@ async fn run_foreground(
         LogSink::File(file)
     };
     logging::install(&filter, sink);
+    daemon::raise_open_file_limit();
     // Every rho process refuses a store it does not know rather than pick
     // one, so the daemon does before serving anyone. An auto-spawned
     // daemon's stderr goes nowhere, so the log says why it stopped.
@@ -393,9 +414,8 @@ async fn run_foreground(
     // Listen before the socket exists so an early request to stop still
     // shuts down cleanly.
     let mut stops = StopRequests::listen(paths)?;
-    // Everything the host needs is open before the socket is published, so
-    // a client never reaches a daemon that cannot serve it.
-    open_credential_store();
+    // Everything the host cannot do without is open before the socket is
+    // published, so a client never reaches a daemon that cannot serve it.
     let jobs = JobRecords::open(&lock, &paths.state_dir, startup).with_context(|| {
         format!(
             "could not open the daemon's job records in {}",
@@ -410,6 +430,11 @@ async fn run_foreground(
         None => daemon::bind(paths, lock)?,
         Some(socket) => daemon::rebind(paths, lock, socket)?,
     };
+    // Reads the config, which can wait for seconds while someone saves it.
+    // So the daemon listens first: the client that started it gives up on
+    // one that does not listen in time, but waits for the answer of one that
+    // does, and no one is answered before this and the host's own read.
+    open_credential_store();
     if !journald {
         eprintln!(
             "rho daemon running (pid {}); logs: {}",
@@ -428,6 +453,8 @@ async fn run_foreground(
         store_environment,
         crate::app::mesh::identity::ThisMachine::new(paths.state_dir.clone(), identity),
     ));
+    // Connections made meanwhile wait: serving starts after.
+    host.recover_worktree_deletes().await;
     // Not awaited: a credential store that waits, as a keychain asking to
     // trust a new binary does, must not hold the daemon's start. Until it
     // reads, hellos don't name push.
@@ -447,7 +474,8 @@ async fn run_foreground(
     });
     let pull_request_polls = {
         let host = Arc::clone(&host);
-        tokio::spawn(async move { host.poll_pull_requests().await })
+        // The same grace: both leave a client time to come back.
+        tokio::spawn(async move { host.poll_pull_requests(unload_idle_after).await })
     };
     let worktree_prunes = {
         let host = Arc::clone(&host);
@@ -486,9 +514,8 @@ async fn run_foreground(
         move || host.begin_stop()
     });
     // `stop_requested` is when the stop was asked for, whether by `rho
-    // daemon stop`, `rho daemon restart`, an upgrade, or a signal: the turns'
-    // drain budget runs from then, not from when the requests in flight
-    // finished.
+    // daemon stop` or a signal: the turns' drain budget runs from then, and
+    // only a restart's from when the requests in flight finished.
     let (served, stop_requested) = tokio::join!(
         async {
             let reverse = {
@@ -724,9 +751,9 @@ pub(super) async fn stop(paths: &DaemonPaths, after: AfterStop) -> anyhow::Resul
         // version-mismatch advice to run `rho daemon restart`, which stops
         // it this way, still works. A signal ends it as a stop, whatever
         // `after` says.
-        Err(daemon::ConnectError::Handshake(
-            ClientError::VersionMismatch(_) | ClientError::UnreadableHello(_),
-        )) => daemon::terminate_recorded_daemon(paths)?.ok_or(daemon::ConnectError::NotRunning)?,
+        Err(error) if error.is_incompatible() => {
+            daemon::terminate_recorded_daemon(paths)?.ok_or(daemon::ConnectError::NotRunning)?
+        }
         Err(error) => return Err(error.into()),
     };
     match daemon::wait_until_released(paths, DAEMON_STOP_TIMEOUT).await? {
@@ -785,9 +812,7 @@ async fn restart(paths: &DaemonPaths) -> anyhow::Result<()> {
             );
             return Ok(());
         }
-        Err(daemon::ConnectError::Handshake(
-            ClientError::VersionMismatch(_) | ClientError::UnreadableHello(_),
-        )) => {
+        Err(error) if error.is_incompatible() => {
             let started = replace(paths).await?;
             println!("rho daemon started (pid {})", started.hello.daemon.pid);
             return Ok(());

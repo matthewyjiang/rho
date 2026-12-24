@@ -75,9 +75,8 @@ struct HooksDoc(DocumentMut);
 
 impl HooksDoc {
     fn parse(text: &str) -> Result<Self, HookEditError> {
-        let doc = text
-            .parse::<DocumentMut>()
-            .map_err(|error| HookEditError::FileInvalid(error.to_string().trim_end().to_owned()))?;
+        let doc = crate::toml_text::document(text)
+            .map_err(|problem| HookEditError::FileInvalid(problem.to_string()))?;
         match doc.get(HOOK) {
             None => {}
             Some(Item::ArrayOfTables(hooks)) => {

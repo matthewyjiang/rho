@@ -90,8 +90,8 @@ pub trait Service: SettingsService + Send + Sync {
     /// return without waiting.
     fn skewed(&self, client: &ClientInfo, build: &BuildId) -> RestartCost;
 
-    /// What the service does that a daemon of an earlier protocol minor
-    /// may not, which every hello's answer names
+    /// What the service does that a daemon of an earlier release may not,
+    /// which every hello's answer names
     /// ([`crate::HelloAnswer::features`]). None by default. It runs in the
     /// connection's read loop, so it must return without waiting.
     fn features(&self) -> BTreeSet<DaemonFeature> {
@@ -384,9 +384,8 @@ pub trait Service: SettingsService + Send + Sync {
         unsupported(SESSION_HOLD)
     }
 
-    /// Handles `rho/session/configure`: apply one change to the session's
-    /// settings between its turns, once the turn under way ends, and answer
-    /// with its options then.
+    /// Handles `rho/session/configure`: apply one change, immediately
+    /// for child defaults, otherwise between turns. Return current options.
     fn configure_session(
         &self,
         params: SessionConfigureParams,
@@ -598,9 +597,9 @@ pub trait Service: SettingsService + Send + Sync {
         unsupported(SESSION_REPORT)
     }
 
-    /// Handles `rho/session/tree`: list the loaded session's conversation
-    /// tree and its turns' workspace checkpoints, between its turns,
-    /// refusing while one runs.
+    /// Handles `rho/session/tree`: list the session's conversation tree
+    /// and its turns' workspace checkpoints, leaving those out while a turn
+    /// runs and for a session not loaded, which it reads without loading it.
     fn session_tree(
         &self,
         params: SessionTreeParams,

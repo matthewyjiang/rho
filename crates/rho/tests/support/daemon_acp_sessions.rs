@@ -46,7 +46,7 @@ async fn new_agent_session(
 
 /// `rho/session/new` of a session on Antigravity in `sandbox`'s workspace,
 /// from `environment`, started by `parent`.
-fn on_antigravity(
+pub(super) fn on_antigravity(
     sandbox: &Sandbox,
     environment: ClientEnvironment,
     parent: Option<SessionId>,
@@ -56,7 +56,7 @@ fn on_antigravity(
 
 /// A new daemon session on Claude Code in the sandbox's workspace, from
 /// `environment`, started by session `parent` if any.
-fn on_claude_code(
+pub(super) fn on_claude_code(
     sandbox: &Sandbox,
     environment: ClientEnvironment,
     parent: Option<SessionId>,
@@ -273,21 +273,31 @@ pub(super) async fn prompt(
         .expect("the prompt starts a turn");
 }
 
-/// The ACP methods the scripted agent heard, in order, with the session
-/// each `session/resume` named. A last line without its newline is one the
-/// agent is still writing, and is left out: the agent appends each line in
-/// one write, so every line before it is whole.
-fn heard(journal: &Path) -> Vec<String> {
+/// The entries of the scripted agent's journal, in order. A last line
+/// without its newline is one the agent is still writing, and is left out:
+/// the agent appends each line in one write, so every line before it is
+/// whole.
+fn journal_entries(journal: &Path) -> Vec<serde_json::Value> {
     std::fs::read_to_string(journal)
         .unwrap_or_default()
         .split_inclusive('\n')
         .filter_map(|line| line.strip_suffix('\n'))
-        .filter_map(|line| {
-            let entry: serde_json::Value = serde_json::from_str(line).unwrap();
+        .map(|line| serde_json::from_str(line).unwrap())
+        .collect()
+}
+
+/// The ACP methods the scripted agent heard, in order, with the session
+/// each `session/resume` or `session/load` named.
+fn heard(journal: &Path) -> Vec<String> {
+    journal_entries(journal)
+        .into_iter()
+        .filter_map(|entry| {
             let request = entry.get("request")?;
             let method = request["method"].as_str()?;
             Some(match method {
-                "session/resume" => format!("{method} {}", request["params"]["sessionId"]),
+                "session/resume" | "session/load" => {
+                    format!("{method} {}", request["params"]["sessionId"])
+                }
                 _ => method.to_owned(),
             })
         })
@@ -295,7 +305,7 @@ fn heard(journal: &Path) -> Vec<String> {
 }
 
 /// The prompts and the agent's whole messages `events` show, in order.
-fn conversation(events: &[SessionEvent]) -> Vec<String> {
+pub(super) fn conversation(events: &[SessionEvent]) -> Vec<String> {
     let mut shown: Vec<String> = Vec::new();
     let mut in_message = false;
     for event in events {
@@ -322,13 +332,26 @@ fn conversation(events: &[SessionEvent]) -> Vec<String> {
 
 // Covers: a daemon session an ACP agent runs keeps its conversation across
 // turns and across a daemon restart: the first turn opens the agent's
-// session, every later one resumes it in a new process, and a client that
-// attaches after the restart sees every turn the agent's journal holds.
+// session, every later one reopens it in a new process, with
+// `session/resume` or, for an agent that lacks it, `session/load`, and a
+// client that attaches after the restart sees every turn once, without what
+// the load replayed.
 // Owner: daemon sessions on an external runtime (acp_turns).
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn an_agents_session_resumes_its_conversation_each_turn() {
+    for (script, reopens_with) in [
+        ("session.json", "session/resume"),
+        ("session_load.json", "session/load"),
+    ] {
+        keeps_its_conversation(script, reopens_with).await;
+    }
+}
+
+/// Two turns, a daemon killed and restarted, and a third turn, on an agent
+/// that plays `script` and reopens its session with `reopens_with`.
+async fn keeps_its_conversation(script: &str, reopens_with: &str) {
     let sandbox = Sandbox::new();
-    let environment = fake_antigravity_playing(&sandbox, "session.json");
+    let environment = fake_antigravity_playing(&sandbox, script);
     // Antigravity runs only in modes whose permissions it can enforce.
     sandbox.set_permission_mode("bypass");
     let (mut daemon, client) = sandbox.spawn_daemon(sandbox.rho("tool-call"), &[]).await;
@@ -354,7 +377,11 @@ async fn an_agents_session_resumes_its_conversation_each_turn() {
     let records = sandbox.session_records(&session);
     let journal = fake_antigravity_journal(&sandbox);
 
-    let resumed = r#"session/resume "scripted-session""#.to_owned();
+    let tool_calls = shown
+        .iter()
+        .filter(|event| matches!(event, SessionEvent::ToolCall(_)))
+        .count();
+    let reopened = format!(r#"{reopens_with} "scripted-session""#);
     assert_eq!(
         (
             (first, second, after_restart),
@@ -362,10 +389,11 @@ async fn an_agents_session_resumes_its_conversation_each_turn() {
             heard(&journal)
                 .into_iter()
                 .filter(|method| method.starts_with("session/new")
-                    || method.starts_with("session/resume")
+                    || method.starts_with(reopens_with)
                     || method == "session/prompt")
                 .collect::<Vec<_>>(),
             conversation(&shown),
+            tool_calls,
         ),
         (
             (
@@ -377,9 +405,9 @@ async fn an_agents_session_resumes_its_conversation_each_turn() {
             vec![
                 "session/new".to_owned(),
                 "session/prompt".to_owned(),
-                resumed.clone(),
+                reopened.clone(),
                 "session/prompt".to_owned(),
-                resumed,
+                reopened,
                 "session/prompt".to_owned(),
             ],
             vec![
@@ -390,6 +418,7 @@ async fn an_agents_session_resumes_its_conversation_each_turn() {
                 "person: Still there?".to_owned(),
                 format!("agent: {RESUMED_REPLY}"),
             ],
+            0,
         ),
         "log:\n{}",
         sandbox.isolated.daemon_log()
@@ -662,7 +691,8 @@ async fn a_users_agent_of_another_runtime_runs_no_session() {
 
 // Covers: a turn whose agent cannot resume the session's conversation
 // fails as `conversation_not_restored`, so a client can offer to start
-// fresh; here the agent advertises no `session/resume`.
+// fresh; here the agent advertises neither `session/resume` nor
+// `session/load`.
 // Owner: daemon sessions on an external runtime (acp_turns).
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_conversation_the_agent_cannot_resume_fails_typed() {
@@ -859,6 +889,14 @@ async fn a_refused_agent_session_leaves_nothing_saved() {
         .await
         .unwrap();
 
+    // The parent's child choice is durable before its first prompt.
+    let transcripts = || {
+        let mut paths = walkdir(&sandbox.isolated.rho_home().join("sessions"));
+        paths.retain(|path| path.file_name().is_some_and(|name| name == "session.jsonl"));
+        paths.sort();
+        paths
+    };
+    let before = transcripts();
     let opened = client
         .request::<SessionNewQueried>(&on_antigravity(&sandbox, environment, Some(parent.clone())))
         .await
@@ -867,15 +905,9 @@ async fn a_refused_agent_session_leaves_nothing_saved() {
             ClientError::Rpc { error, .. } => error.error_code(),
             error => panic!("the open failed outside the protocol: {error}"),
         });
-    // The parent saved nothing either: it was never prompted.
-    let saved: Vec<_> = walkdir(&sandbox.isolated.rho_home().join("sessions"))
-        .into_iter()
-        .filter(|path| path.file_name().is_some_and(|name| name == "session.jsonl"))
-        .collect();
-
     assert_eq!(
-        (opened, saved),
-        (Err(Some(ErrorCode::SessionOpenFailed)), Vec::new()),
+        (opened, transcripts()),
+        (Err(Some(ErrorCode::SessionOpenFailed)), before),
         "log:\n{}",
         sandbox.isolated.daemon_log()
     );
@@ -967,12 +999,10 @@ pub(super) enum Part<'a> {
 
 /// What the scripted agent's journal shows of `method`, as `part` says.
 pub(super) fn journaled(journal: &Path, method: &str, part: Part<'_>) -> Vec<serde_json::Value> {
-    std::fs::read_to_string(journal)
-        .unwrap_or_default()
-        .lines()
-        .filter_map(|line| {
-            let entry: serde_json::Value = serde_json::from_str(line).unwrap();
-            match (part, entry.get("request"), entry.get("reply")) {
+    journal_entries(journal)
+        .into_iter()
+        .filter_map(
+            |entry| match (part, entry.get("request"), entry.get("reply")) {
                 (Part::Param(field), Some(request), _) if request["method"] == method => {
                     Some(request["params"][field].clone())
                 }
@@ -980,13 +1010,13 @@ pub(super) fn journaled(journal: &Path, method: &str, part: Part<'_>) -> Vec<ser
                     Some(reply["result"].clone())
                 }
                 _ => None,
-            }
-        })
+            },
+        )
         .collect()
 }
 
 /// The next input request `follower` sees open.
-async fn next_input(follower: &mut Follower) -> InputRequest {
+pub(super) async fn next_input(follower: &mut Follower) -> InputRequest {
     follower
         .read_until(|event| matches!(event, SessionEvent::InputRequested { .. }))
         .await;
@@ -996,7 +1026,12 @@ async fn next_input(follower: &mut Follower) -> InputRequest {
     }
 }
 
-async fn answer(client: &Client, session: &SessionId, request: &InputRequest, answer: InputAnswer) {
+pub(super) async fn answer(
+    client: &Client,
+    session: &SessionId,
+    request: &InputRequest,
+    answer: InputAnswer,
+) {
     client
         .request::<SessionAnswer>(&SessionAnswerParams {
             session: session.clone(),
@@ -1082,7 +1117,7 @@ async fn a_person_answers_what_an_agents_session_asks() {
                     operation: Operation::AgentTool {
                         title: "`touch go`".into(),
                     },
-                    reason: "the agent asks before this tool call".into(),
+                    reason: String::new(),
                 }),
                 Some(ToolCallId::new("toolu_bash_1")),
             ),
@@ -1233,8 +1268,8 @@ async fn a_claude_agents_next_turn_runs_on_the_model_a_person_picks() {
 // keeps the choice, so one it starts runs on Claude Code; on a client
 // whose machine lacks the Claude adapter the start is refused rather than
 // opened on rho's loop; and a `new` naming only an agent that reports to
-// its starter, which runs only on rho's loop, is refused rather than run
-// there on a model nobody chose, unless it names rho's runtime too.
+// its starter opens on Claude Code and that model too, unless it names
+// rho's runtime.
 // Owner: daemon sessions other sessions start (sessions/new.rs).
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_started_session_runs_on_the_runtime_a_person_chose() {
@@ -1366,11 +1401,129 @@ async fn a_started_session_runs_on_the_runtime_a_person_chose() {
         (
             Ok(opus.clone()),
             parents_model.clone(),
-            Ok(opus),
+            Ok(opus.clone()),
             Ok(parents_model.clone()),
             Err(Some(ErrorCode::SessionOpenFailed)),
-            Err(Some(ErrorCode::SessionOpenFailed)),
+            Ok(opus),
             Ok(parents_model),
+        ),
+        "log:\n{}",
+        sandbox.isolated.daemon_log()
+    );
+}
+
+// Covers: a session on another runtime opens on the model its client names,
+// over the one chosen for the sessions its parent starts, and still runs on
+// it after a daemon restart; a model of another provider is refused as
+// `InvalidParams`, whether `runtime` or `agent` names the runtime, with no
+// session saved and no worktree or branch added.
+// Owner: daemon sessions on an external runtime (sessions/new.rs).
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_agents_session_opens_on_the_model_its_client_names() {
+    use super::git_repo::{git, init_repo};
+
+    let sandbox = Sandbox::new();
+    let environment = fake_claude_playing(&sandbox, "session_replies.json");
+    sandbox.set_permission_mode("bypass");
+    init_repo(&sandbox.workspace);
+    let (mut daemon, client) = sandbox.spawn_daemon(sandbox.rho("tool-call"), &[]).await;
+    let parent = sandbox.new_session(&client).await;
+    let claudes = |model: &str| ModelRef {
+        provider: "claude-code".to_owned(),
+        model: model.to_owned(),
+    };
+    client
+        .request::<SessionConfigure>(&SessionConfigureParams {
+            session: parent.clone(),
+            change: SessionChange::StartedSessionRuntime {
+                runtime: AgentRuntime::ClaudeCli,
+                model: Some(claudes("opus")),
+            },
+        })
+        .await
+        .expect("the daemon takes Claude Code's listed model");
+    let naming = |model: ModelRef, parent: Option<SessionId>| {
+        let mut query = on_claude_code(&sandbox, environment.clone(), parent);
+        query.params.setup.model = Some(SetupModel::new(model));
+        query
+    };
+    let open = |query: SessionNewQuery| {
+        let client = &client;
+        async move {
+            client
+                .request::<SessionNewQueried>(&query)
+                .await
+                .map(|opened| (opened.session, opened.options.model.current))
+                .map_err(|error| match error {
+                    ClientError::Rpc { error, .. } => error.error_code(),
+                    error => panic!("the open failed outside the protocol: {error}"),
+                })
+        }
+    };
+    let left_behind = || {
+        let sessions = walkdir(&sandbox.isolated.rho_home().join("sessions"))
+            .into_iter()
+            .filter(|path| path.file_name().is_some_and(|name| name == "session.jsonl"))
+            .count();
+        (
+            sessions,
+            git(&sandbox.workspace, &["worktree", "list", "--porcelain"]),
+            git(&sandbox.workspace, &["branch", "--list"]),
+        )
+    };
+
+    let before = left_behind();
+    let anothers = ModelRef {
+        provider: "anthropic".to_owned(),
+        model: "claude-opus".to_owned(),
+    };
+    let mut by_runtime = naming(anothers, /*parent*/ None);
+    by_runtime.params.worktree = true;
+    let mut by_agent = by_runtime.clone();
+    by_agent.runtime = None;
+    by_agent.params.agent = Some("claude-cli".to_owned());
+    let refused = [open(by_runtime).await, open(by_agent).await];
+    assert_eq!(
+        (refused, left_behind()),
+        (
+            [
+                Err(Some(ErrorCode::InvalidParams)),
+                Err(Some(ErrorCode::InvalidParams)),
+            ],
+            before,
+        )
+    );
+
+    let (_, persons) = open(naming(claudes("sonnet"), /*parent*/ None))
+        .await
+        .expect("a person's session opens on the model it names");
+    let (session, started) = open(naming(claudes("sonnet"), Some(parent)))
+        .await
+        .expect("a started session opens on the model its `new` names");
+    prompt(&client, &session, "First.", &environment).await;
+    let first = settled_job(&sandbox, &client, &session).await.state;
+    drop(client);
+    daemon.kill().unwrap();
+    daemon.wait().unwrap();
+    let client = sandbox.start_daemon("tool-call").await;
+    prompt(&client, &session, "Second.", &environment).await;
+    let reopened = settled_job(&sandbox, &client, &session).await.state;
+    // One line per process of the agent; how many probe its ACP version
+    // first is not this test's.
+    let ran_on: std::collections::BTreeSet<String> =
+        std::fs::read_to_string(fake_claude_journal(&sandbox).with_file_name(CLAUDE_MODELS))
+            .unwrap_or_default()
+            .lines()
+            .map(str::to_owned)
+            .collect();
+
+    assert_eq!(
+        (persons, started, [first, reopened], ran_on),
+        (
+            claudes("sonnet"),
+            claudes("sonnet"),
+            [JobState::Completed; 2],
+            ["sonnet".to_owned()].into(),
         ),
         "log:\n{}",
         sandbox.isolated.daemon_log()
@@ -1509,7 +1662,7 @@ async fn a_claude_session_is_titled_from_its_first_prompt() {
 // Covers: the runtime list says which runtimes the client's machine can
 // run a session on, with why not, where each one's models come from,
 // found on the client's `PATH`: here one with `agy` and no Claude adapter,
-// which ship as a preview: Devin alone, and the permission modes a person's
+// which ship as a preview: Devin and Kiro, and the permission modes a person's
 // new session on each takes, whether the machine runs it or not.
 // Owner: daemon runtime list (runtimes.rs).
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -1551,11 +1704,10 @@ async fn the_runtime_list_says_what_the_clients_machine_runs() {
             )
         })
         .collect();
-    let every_mode = vec![
+    let all_but_auto = vec![
         PermissionMode::Plan,
         PermissionMode::Supervised,
         PermissionMode::AllowEdits,
-        PermissionMode::Auto,
         PermissionMode::Bypass,
     ];
 
@@ -1568,7 +1720,7 @@ async fn the_runtime_list_says_what_the_clients_machine_runs() {
                 "model_list".into(),
                 None,
                 false,
-                Some(every_mode)
+                Some(all_but_auto)
             ),
             (
                 AgentRuntime::ClaudeCli,
@@ -1601,6 +1753,63 @@ async fn the_runtime_list_says_what_the_clients_machine_runs() {
                 true,
                 Some(vec![PermissionMode::Bypass]),
             ),
+            (
+                AgentRuntime::Kiro,
+                false,
+                "unlisted".into(),
+                None,
+                true,
+                Some(vec![
+                    PermissionMode::Plan,
+                    PermissionMode::Supervised,
+                    PermissionMode::Bypass
+                ]),
+            ),
+        ]
+    );
+}
+
+// Covers: the runtime list offers Auto on rho's loop only where a new
+// session can ask for it, by the config as it is now: not without a
+// permission classifier model, and once one is saved. A config that does
+// not load hides no mode, so the open's refusal says why.
+// Owner: daemon runtime list (sessions/runtime_modes.rs).
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_runtime_list_offers_auto_only_with_a_classifier() {
+    let sandbox = Sandbox::new();
+    let client = sandbox.start_daemon("tool-call").await;
+    let classifier = r#"[internal_agents.permission-classifier]
+provider = "xai"
+model = "grok-fixture"
+auth = "xai-oauth"
+"#;
+
+    let mut offered = Vec::new();
+    for (config, tables) in [
+        ("no classifier", ""),
+        ("a classifier", classifier),
+        ("one that does not load", "[unclosed"),
+    ] {
+        sandbox.set_config("supervised", tables);
+        let listed = client
+            .request::<RuntimeList>(&RuntimeListParams::new(sandbox.client_environment()))
+            .await
+            .unwrap();
+        let rho = listed
+            .runtimes
+            .into_iter()
+            .find(|runtime| runtime.runtime == AgentRuntime::Rho)
+            .unwrap();
+        let modes = rho.permission_modes.unwrap();
+        offered.push((config, modes.contains(&PermissionMode::Auto)));
+    }
+
+    assert_eq!(
+        offered,
+        [
+            ("no classifier", false),
+            ("a classifier", true),
+            ("one that does not load", true),
         ]
     );
 }
@@ -1638,6 +1847,7 @@ async fn a_new_session_on_a_runtime_the_machine_lacks_is_refused() {
         (AgentRuntime::ClaudeCli, "claude-agent-acp"),
         (AgentRuntime::Antigravity, "agy"),
         (AgentRuntime::Devin, "devin"),
+        (AgentRuntime::Kiro, "kiro-cli"),
     ] {
         assert!(
             reasons.get(&runtime).is_some_and(|reason| {
@@ -1691,6 +1901,79 @@ async fn a_new_session_on_a_runtime_the_machine_lacks_is_refused() {
         "log:\n{}",
         sandbox.isolated.daemon_log()
     );
+}
+
+// Covers: the runtime list offers to install Claude Code's adapter, with the
+// command a person can run instead, exactly while it is missing. Once rho's
+// own copy is there, a client whose PATH has Node.js may open a session on
+// it, and one whose PATH has none is told so, with no install to offer, since
+// another would not help.
+// Owner: the runtime list (daemon_host/runtimes.rs).
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_runtime_list_offers_to_install_claude_codes_missing_adapter() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let sandbox = Sandbox::new();
+    let root = sandbox.workspace.parent().unwrap();
+    let program = |path: &Path| {
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, "#!/bin/sh\nexit 0\n").unwrap();
+        std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755)).unwrap();
+    };
+    program(&root.join("node-bin/node"));
+    let client_with = |bin: &str| -> ClientEnvironment {
+        sandbox
+            .client_environment()
+            .into_iter()
+            .filter(|(name, _)| name != "PATH")
+            .chain([("PATH".to_owned(), root.join(bin).display().to_string())])
+            .collect()
+    };
+    let client = sandbox.start_daemon("tool-call").await;
+    let listed = async |bin: &str| {
+        let claude = client
+            .request::<RuntimeList>(&RuntimeListParams::new(client_with(bin)))
+            .await
+            .unwrap()
+            .runtimes
+            .into_iter()
+            .find(|runtime| runtime.runtime == AgentRuntime::ClaudeCli)
+            .unwrap();
+        (
+            claude.unavailable.is_none(),
+            claude.install.map(|install| install.command),
+        )
+    };
+
+    let missing = listed("node-bin").await;
+    program(
+        &sandbox
+            .isolated
+            .rho_home()
+            .join("runtimes/claude-agent-acp/bin/claude-agent-acp"),
+    );
+    let installed = listed("node-bin").await;
+    let without_node = listed("no-bin").await;
+    let opened = client
+        .request::<SessionNewQueried>(&on_claude_code(
+            &sandbox,
+            client_with("node-bin"),
+            /*parent*/ None,
+        ))
+        .await;
+
+    assert_eq!(
+        (missing, installed, without_node),
+        (
+            (
+                false,
+                Some("npm install -g @agentclientprotocol/claude-agent-acp".to_owned())
+            ),
+            (true, None),
+            (false, None),
+        )
+    );
+    opened.expect("a session opens on rho's own copy");
 }
 
 /// How a daemon comes to know agy's models.

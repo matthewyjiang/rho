@@ -187,9 +187,8 @@ pub(crate) async fn check_unattended(
     current_version: &str,
     environment: &ClientEnvironment,
 ) -> anyhow::Result<UpdateCheck> {
-    let update = latest_release(current_version)
-        .await
-        .context("could not check the latest rho release")?;
+    // Its error is a sentence of its own, which the daemon's answer introduces.
+    let update = latest_release(current_version).await?;
     let (method, lookups) = install_method(environment).await?;
     let (by, _) = daemon_update(method, &lookups);
     UpdateCheck::new(update, method, by, &lookups)

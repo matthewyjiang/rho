@@ -4,7 +4,17 @@ use pretty_assertions::assert_eq;
 use rho_protocol::{MessageOrigin, SessionId};
 use rho_sdk::model::{AbortedAssistant, AssistantMessage, ContentBlock, Message, ToolCall};
 
-use super::{Anchor, SaveScope, Steered, TurnDisplay};
+use super::{Anchor, SaveScope, SessionStorage, Steered, StoredSession, TurnDisplay};
+use crate::{
+    agent::{AgentCapabilities, ToolCapability},
+    app::session_runtime::{
+        test_support::idle_built, ChildChoice, ChoiceWrite, SessionRuntime, StartedSessions,
+    },
+    config::Config,
+    diagnostics::RuntimeDiagnostics,
+    permission::PermissionMode,
+    tools::sdk_registry::{AppToolSet, ToolSetOptions},
+};
 
 // Covers: a compaction that rewrites history before or during the turn must
 // not make display copy unrelated rows, even once history grows past the
@@ -242,5 +252,81 @@ fn turn_display_shows_recorded_rows_for_background_results() {
     assert_eq!(
         display.pending_rows(&history, SaveScope::Settle).rows,
         Vec::<Message>::new()
+    );
+}
+
+// Covers: a fork whose child settings are edited before its first prompt
+// keeps what its parent's agent saw of files once it is opened again from
+// disk. A miss lets the agent's next `write` wipe out a person's change.
+// Kills: a first save that only the runtime binds the tools at.
+// Owner: session runtime persistence, whoever makes the first save.
+#[tokio::test]
+async fn a_fork_first_saved_by_a_child_edit_keeps_what_its_parent_saw() {
+    use rho_sdk::{ScopedWorkspacePolicy, ToolHost, ToolHostCall, Workspace};
+    use serde_json::json;
+
+    let root = tempfile::tempdir().unwrap();
+    let notes = root.path().join("notes.md");
+    let config = Config::with_model("test", "model", "none");
+    let file_tools = || {
+        let options = ToolSetOptions::new(AgentCapabilities::new(
+            ["read_file", "write"]
+                .map(|name| ToolCapability::parse(name.to_owned()))
+                .into(),
+        ));
+        AppToolSet::new(&config, RuntimeDiagnostics::new(&config), options)
+    };
+    let call = async |tools: &AppToolSet, name: &str, arguments| {
+        let policy = ScopedWorkspacePolicy::new()
+            .allow_read_paths()
+            .allow_write_paths();
+        let mut host = ToolHost::builder()
+            .workspace(Workspace::new(root.path()).unwrap())
+            .workspace_policy(policy);
+        for tool in tools.tools() {
+            host = host.tool_shared(Arc::clone(tool));
+        }
+        let host = host.build().unwrap();
+        host.invoke(ToolHostCall::new(name, arguments))
+            .await
+            .is_ok()
+    };
+
+    std::fs::write(&notes, "parent saw this\n").unwrap();
+    let parent = StoredSession::create_in_root(root.path(), root.path()).unwrap();
+    let parents = file_tools();
+    parents.bind_storage(Some(&parent));
+    let read = call(&parents, "read_file", json!({"path": "notes.md"})).await;
+
+    let id = rho_sdk::SessionId::new();
+    let mut built = idle_built(&config, id.clone()).await;
+    built.tools = file_tools();
+    let (file_root, file_id) = (root.path().to_owned(), id.to_string());
+    let storage = SessionStorage::unsaved(
+        root.path().to_owned(),
+        Box::new(move || {
+            StoredSession::create_with_id_in_root_for_test(&file_root, &file_root, &file_id)
+        }),
+    );
+    let fork = SessionRuntime::for_tests(built, storage, &config);
+    // As `open_fork` does, once the runtime holds the tools.
+    fork.built.tools.inherit_seen_files(&parent);
+    let plan = StartedSessions::default().with_permission_mode(Some(PermissionMode::Plan));
+    fork.choice_editor()
+        .save(ChildChoice::Own(plan), ChoiceWrite::Edit)
+        .unwrap();
+    fork.shutdown().await;
+
+    std::fs::write(&notes, "a person's change\n").unwrap();
+    let (fork, _) =
+        StoredSession::open_by_id_in_root(root.path(), root.path(), id.as_str()).unwrap();
+    let reopened = file_tools();
+    reopened.bind_storage(Some(&fork));
+    let write = json!({"path": "notes.md", "content": "the agent's\n"});
+    let wrote = call(&reopened, "write", write).await;
+
+    assert_eq!(
+        (read, wrote, std::fs::read_to_string(&notes).unwrap()),
+        (true, false, "a person's change\n".to_owned())
     );
 }

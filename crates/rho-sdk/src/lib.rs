@@ -170,7 +170,9 @@ pub use boundary_input::{
     boundary_input_channel, BoundaryInputRequest, BoundaryInputSource, InputBoundary,
 };
 pub use cancellation::CancellationToken;
-pub use client::{Rho, RhoBuilder, SessionOptions, ShutdownOutcome, SystemPrompt};
+pub use client::{
+    Rho, RhoBuilder, SessionOptions, ShutdownOutcome, SystemPrompt, DEFAULT_PROVIDER_MAX_RETRIES,
+};
 pub use compaction::{
     CompactionFuture, CompactionOutcome, CompactionOutput, CompactionPolicy, CompactionRequest,
     CompactionState, CompactionThreshold, CompactionTrigger, Compactor, CompactorCancellationMode,

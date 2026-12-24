@@ -2,7 +2,8 @@ use pretty_assertions::assert_eq;
 
 use crate::permission::PermissionMode;
 
-use super::{read_kept, write, STARTED_SESSIONS_FILE};
+use super::{save, ChildChoice};
+use crate::session::child_choice::SavedChoice;
 use crate::{
     agent::AgentRuntime,
     app::session_runtime::{StartedMode, StartedSessionDefaults, StartedSessions},
@@ -47,14 +48,23 @@ fn a_folder_reads_back_its_choice_and_fails_closed() {
     let mut expected = Vec::new();
     for (folder, want) in cases {
         let dir = tempfile::tempdir().unwrap();
-        let file = dir.path().join(STARTED_SESSIONS_FILE);
+        let file = dir.path().join("started_sessions.json");
         match folder {
-            Folder::Saved(chosen) => write(dir.path(), chosen).unwrap(),
+            Folder::Saved(chosen) => save(
+                dir.path(),
+                &ChildChoice::Own(StartedSessions::Chosen(chosen.clone())),
+            )
+            .unwrap(),
             Folder::Empty => {}
             Folder::Holds(record) => std::fs::write(&file, record).unwrap(),
             Folder::NotAFile => std::fs::create_dir(&file).unwrap(),
         }
-        read_back.push((format!("{folder:?}"), read_kept(dir.path())));
+        read_back.push((
+            format!("{folder:?}"),
+            SavedChoice::in_folder(dir.path())
+                .map(|choice| choice.map(|c| ChildChoice::from_saved(c).local()))
+                .unwrap_or(Some(StartedSessions::Unreadable(None))),
+        ));
         expected.push((format!("{folder:?}"), want));
     }
 

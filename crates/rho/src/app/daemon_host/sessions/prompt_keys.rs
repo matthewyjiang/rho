@@ -123,6 +123,11 @@ impl PromptMessage {
         });
     }
 
+    /// Whether the turn may yet insert it.
+    pub(super) fn is_pending(&self) -> bool {
+        *self.0.borrow() == Inserting::Pending
+    }
+
     /// The message, if the turn inserted one by now.
     pub(super) fn get(&self) -> Option<MessageId> {
         match &*self.0.borrow() {
@@ -197,6 +202,7 @@ impl PromptKeys {
             report: _,
             prompter: _,
             steer_keys: _,
+            prompted_by: _,
         }) = job.turn.clone()
         {
             // A saved row names the turn's message as well as the record.

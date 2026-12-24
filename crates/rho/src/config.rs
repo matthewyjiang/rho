@@ -3,6 +3,7 @@ use serde::{Deserialize, Serialize};
 use std::{
     collections::BTreeMap,
     fmt,
+    num::NonZeroUsize,
     path::{Path, PathBuf},
     str::FromStr,
 };
@@ -43,10 +44,18 @@ pub use internal_agent::{
 
 #[path = "config_document.rs"]
 mod document;
-pub(crate) use document::ConfigDocument;
+pub(crate) use document::{ConfigDocument, SaveError, SavedChange};
 
 #[path = "config_entries.rs"]
 pub(crate) mod entries;
+
+#[path = "config_file_mode.rs"]
+mod file_mode;
+pub(crate) use file_mode::{permission_mode_in, FileMode};
+
+#[path = "config_forges.rs"]
+mod forges;
+pub(crate) use forges::{AdapterConfig, ForgeConfig, ForgeHost, ForgeProgram, ForgesConfig};
 
 #[path = "config_mcp_servers.rs"]
 mod mcp_servers;
@@ -64,7 +73,7 @@ pub(crate) use tables::{apply_table_changes, read_table, table_revision, Editabl
 mod setting;
 pub(crate) use setting::{
     any_value, load_settings, unknown_keys, AnySetting, Apply, ConfigError, IntegerSpec, Setting,
-    SettingMeta,
+    SettingMeta, MODEL_LEAVES,
 };
 
 #[path = "config_registry.rs"]
@@ -117,6 +126,7 @@ pub enum EffectiveModelSource {
 pub(crate) enum ConfigWarning {
     Normalized {
         key: &'static str,
+        /// Whose value it was, never the value: a log gets this too.
         from: String,
         to: String,
     },
@@ -151,9 +161,9 @@ pub use web_search::{
 
 #[path = "config_load.rs"]
 mod load;
-pub(crate) use load::resolve as resolve_document;
+pub(crate) use load::{check_loads, resolve as resolve_document};
 
-pub(crate) use provider_config::{ProviderConfigs, ProxySetup};
+pub(crate) use provider_config::{ProviderConfigs, ProviderEndpointConfig, ProxySetup};
 
 /// Keep in lockstep with [`rho_tools::DEFAULT_MAX_OUTPUT_BYTES`].
 pub(crate) const DEFAULT_MAX_OUTPUT_BYTES: usize = rho_tools::DEFAULT_MAX_OUTPUT_BYTES;
@@ -162,12 +172,14 @@ pub(crate) const DEFAULT_MAX_OUTPUT_BYTES: usize = rho_tools::DEFAULT_MAX_OUTPUT
 /// Receipt: 4 serialized a 6-way background fan-out behind a permit queue.
 /// 10 is the asked default; each slot is a full child agent, so this stays a
 /// tripwire rather than a hardware measurement.
-pub const DEFAULT_AGENT_CONCURRENCY: usize = 10;
-/// Named ceiling for `behavior.agent_concurrency`.
+pub const DEFAULT_AGENT_CONCURRENCY: NonZeroUsize = NonZeroUsize::new(10).unwrap();
+/// The highest number `behavior.agent_concurrency` takes; `"unlimited"`
+/// turns the cap off instead.
 ///
-/// Receipt: generous versus the default of 10. A typo like 100000 must fail at
-/// check time instead of spawning. Raise this if a real workload hits it.
-pub const MAX_AGENT_CONCURRENCY: usize = 64;
+/// Receipt (2026-12-22): one daemon ran 512 subagents at once in under
+/// 500 MiB. A typo like 100000 still fails at check time instead of
+/// spawning.
+pub const MAX_AGENT_CONCURRENCY: NonZeroUsize = NonZeroUsize::new(512).unwrap();
 
 /// Default for `behavior.max_session_depth`, the deepest a session started
 /// through session control may run.
@@ -241,14 +253,20 @@ pub struct Config {
     /// [`EditTool::Auto`] resolves a concrete format from the active provider.
     pub edit_tool: EditTool,
     pub enable_subagents: bool,
-    /// Maximum delegated agents that may execute at once, including background.
-    pub agent_concurrency: usize,
+    /// Maximum delegated agents that may execute at once, including
+    /// background. `None` means no cap, which the file always spells out
+    /// as `"unlimited"`; a file that leaves the key out gets
+    /// [`DEFAULT_AGENT_CONCURRENCY`].
+    pub agent_concurrency: Option<NonZeroUsize>,
     /// The deepest a session started through session control may run (see
     /// [`DEFAULT_MAX_SESSION_DEPTH`]).
     pub max_session_depth: u32,
     /// The most hops a peer conversation may take between a person's
     /// prompts (see [`DEFAULT_MAX_PEER_CONVERSATION_HOPS`]).
     pub max_peer_conversation_hops: u32,
+    /// The most times one model turn asks the provider again after its first
+    /// request (see [`rho_sdk::RhoBuilder::provider_max_retries`]).
+    pub provider_max_retries: u32,
     /// Offer the `advisor` tool, which reviews the session with the model
     /// configured for the `advisor` internal agent.
     pub advisor_mode: bool,
@@ -275,6 +293,7 @@ pub struct Config {
     pub(crate) mcp: McpConfig,
     pub(crate) openapi: crate::tools::openapi::config::OpenApiConfig,
     pub(crate) browser: crate::browser::config::BrowserConfig,
+    pub(crate) forges: ForgesConfig,
 }
 
 pub(crate) fn default_inline_shell() -> String {
@@ -332,9 +351,10 @@ impl Default for Config {
             xai_image_generation: true,
             edit_tool: EditTool::default(),
             enable_subagents: true,
-            agent_concurrency: DEFAULT_AGENT_CONCURRENCY,
+            agent_concurrency: Some(DEFAULT_AGENT_CONCURRENCY),
             max_session_depth: DEFAULT_MAX_SESSION_DEPTH,
             max_peer_conversation_hops: DEFAULT_MAX_PEER_CONVERSATION_HOPS,
+            provider_max_retries: rho_sdk::DEFAULT_PROVIDER_MAX_RETRIES,
             advisor_mode: false,
             workspace_rewind: true,
             keep_cache_warm: true,
@@ -349,6 +369,7 @@ impl Default for Config {
             mcp: McpConfig::default(),
             openapi: Default::default(),
             browser: Default::default(),
+            forges: ForgesConfig::default(),
         }
     }
 }
@@ -586,6 +607,9 @@ impl<'de> Deserialize<'de> for EditTool {
     }
 }
 
+/// Why a model's `@alias` does not load.
+const UNDEFINED_ALIAS: &str = "names an alias that [model.aliases] does not define";
+
 impl Config {
     pub fn default_path() -> anyhow::Result<PathBuf> {
         Ok(paths::rho_dir()?.join("config.toml"))
@@ -624,12 +648,14 @@ impl Config {
     ///
     /// Holds the file's edit lock throughout and fails without waiting when
     /// another writer holds it. Nothing is written when the file does not
-    /// load before the edit, or would not load after it.
+    /// load before the edit, or would not load after it. What an editor
+    /// saves meanwhile, which takes no lock, stays beside the change.
     pub(crate) fn edit<T>(path: &Path, edit: impl FnOnce(&mut Config) -> T) -> anyhow::Result<T> {
+        // Waits out a save under way before the lock, which refuses others.
+        ConfigDocument::read(path)?;
         let _lock = crate::config_writer::edit_lock::acquire_edit_lock(path)
             .with_context(|| format!("could not save config file {}", path.display()))?;
         let mut doc = ConfigDocument::read(path)?;
-        let original = doc.text();
         let (value, _) = apply_config_edit(&mut doc, edit).map_err(|error| match error {
             ChangeError::FileInvalid(errors) => load::errors_error(&errors)
                 .context(format!("invalid config file {}", path.display())),
@@ -637,9 +663,8 @@ impl Config {
                 load::errors_error(&errors).context("the change was not saved")
             }
         })?;
-        if doc.text() != original {
-            doc.write(path)?;
-        }
+        doc.save(path, check_loads)
+            .with_context(|| format!("could not write config file {}", path.display()))?;
         Ok(value)
     }
 
@@ -652,7 +677,7 @@ impl Config {
         Self::edit(&path, |saved| *saved = self.clone())
     }
 
-    fn validate_model_aliases(&self) -> anyhow::Result<()> {
+    fn validate_model_aliases(&self) -> Result<(), ConfigError> {
         let implemented_providers = catalog::implemented_providers();
         for (name, target) in self.model_aliases.iter() {
             let Some(provider) = target.provider.as_deref() else {
@@ -660,7 +685,10 @@ impl Config {
             };
             if !implemented_providers.contains(&provider) && self.providers.host(provider).is_none()
             {
-                anyhow::bail!("model alias '{name}' targets unknown provider '{provider}'");
+                return Err(ConfigError::at(
+                    format!("model.aliases.{name}"),
+                    "names a provider rho does not have",
+                ));
             }
         }
         Ok(())
@@ -674,14 +702,14 @@ impl Config {
     /// A `[model]` table may leave `provider` empty for an `@alias` to name;
     /// one whose alias names none chooses nothing, so this leaves the
     /// conversation model unset.
-    fn resolve_model_alias(&mut self) -> anyhow::Result<()> {
+    fn resolve_model_alias(&mut self) -> Result<(), ConfigError> {
         let Some(chosen) = &mut self.conversation_model else {
             return Ok(());
         };
         let resolved = self
             .model_aliases
             .resolve(&chosen.model)
-            .map_err(|error| anyhow::anyhow!("session model: {error}"))?;
+            .map_err(|_| ConfigError::at("model.model", UNDEFINED_ALIAS))?;
         chosen.alias = resolved.alias;
         if let Some(provider) = resolved
             .provider
@@ -707,14 +735,13 @@ impl Config {
     /// Only Rho selections take part: the Claude Code runtime passes its model
     /// straight to `--model` and never resolves a Rho alias, the same rule the
     /// agent parser applies to `runtime: claude-cli` definitions.
-    fn resolve_internal_agent_model_aliases(&mut self) -> anyhow::Result<()> {
+    fn resolve_internal_agent_model_aliases(&mut self) -> Result<(), ConfigError> {
         for (id, selection) in &mut self.internal_agents {
             match &mut selection.target {
                 InternalAgentTarget::Rho(rho) => {
-                    let resolved = self
-                        .model_aliases
-                        .resolve(&rho.model)
-                        .map_err(|error| anyhow::anyhow!("internal agent '{id}' model: {error}"))?;
+                    let resolved = self.model_aliases.resolve(&rho.model).map_err(|_| {
+                        ConfigError::at(format!("internal_agents.{id}.model"), UNDEFINED_ALIAS)
+                    })?;
                     rho.model_alias = resolved.alias;
                     if let Some(provider) = resolved.provider {
                         if rho.provider != provider {

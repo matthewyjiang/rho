@@ -129,9 +129,10 @@ async fn script(host: &ToolHost, source: &str) -> Result<Value, String> {
     Ok(output.structured_content().unwrap()["return_value"].clone())
 }
 
-// Covers: completed failures stay values, host status wins over payload status,
-// envelopes support native dictionary operations, and floats remain numeric
-// through JSON -> Starlark -> JSON.
+// Covers: failures a tool reports are values from `call_tool` and `call_tools`
+// alike, while a denial or cancellation stops the script; host status wins
+// over payload status, envelopes support native dictionary operations, and
+// floats remain numeric through JSON -> Starlark -> JSON.
 // Owner: codemode engine / ToolHost bridge.
 #[tokio::test]
 async fn nested_outcomes_preserve_values_and_failure_status() {
@@ -164,8 +165,13 @@ async fn nested_outcomes_preserve_values_and_failure_status() {
         ),
         (
             Err(ToolError::new(ToolErrorKind::Execution, "boom")),
-            Err(()),
+            Ok(json!({"content": "boom", "data": null, "is_error": true})),
         ),
+        (
+            Err(ToolError::new(ToolErrorKind::InvalidArguments, "no tab")),
+            Ok(json!({"content": "no tab", "data": null, "is_error": true})),
+        ),
+        (Err(ToolError::cancelled()), Err(())),
         (
             Err(ToolError::new(ToolErrorKind::PolicyDenied, "plan mode")),
             Err(()),
@@ -205,6 +211,65 @@ async fn nested_outcomes_preserve_values_and_failure_status() {
         .unwrap(),
         json!(3.0)
     );
+}
+
+// Covers: a script that ends with nothing for the model to read, after calls
+// failed that it did not check, says which failed and the first one's whole
+// error, within the output limit; one that printed or returned something, or
+// whose calls all succeeded, says nothing of them.
+// Owner: codemode ToolHost output boundary.
+#[tokio::test]
+async fn a_silent_script_says_which_calls_failed() {
+    let limit = rho_tools::DEFAULT_MAX_OUTPUT_BYTES;
+    let error = format!("broken block\n{} at line 7", "x".repeat(200));
+    let long = format!("broken block\n{}", "é".repeat(limit));
+    let calls = r#"call_tools([("fine", {"path": "f"}), ("bad", {"path": "a"}), ("worse", {"path": "b"})])"#;
+    for (name, error, source, reported) in [
+        ("silent", &error, calls.to_owned(), true),
+        ("long error", &long, calls.to_owned(), true),
+        ("printed", &error, format!("{calls}\nprint(1)"), false),
+        ("returned", &error, format!("{calls}\nresult = 1"), false),
+        ("succeeded", &error, "call_tool(\"fine\")".to_owned(), false),
+    ] {
+        let tools: [Arc<dyn Tool>; 3] = [
+            Arc::new(StubTool {
+                name: "fine",
+                ..StubTool::output(ToolOutput::text("ok"))
+            }),
+            Arc::new(StubTool {
+                name: "bad",
+                ..StubTool::output(ToolOutput::text(error.clone()).failed())
+            }),
+            Arc::new(StubTool {
+                name: "worse",
+                ..StubTool::output(ToolOutput::text("later error").failed())
+            }),
+        ];
+        let host = ToolHost::builder()
+            .tool(CodeModeTool::new(surface(tools.into())))
+            .build()
+            .unwrap();
+
+        let output = host
+            .invoke(ToolHostCall::new(
+                CODEMODE_TOOL_NAME,
+                json!({"script": source}),
+            ))
+            .await
+            .unwrap();
+
+        let content = output.content();
+        let says = |text: &str| content.contains(text);
+        assert_eq!(
+            (says("bad a"), says("worse b"), says("broken block")),
+            (reported, reported, reported),
+            "{name}: {content:.300}"
+        );
+        assert!(!says("fine") && !says("later error"), "{name}");
+        assert_eq!(says(error), reported && error.len() < limit, "{name}");
+        assert!(content.len() <= limit, "{name}: {}", content.len());
+        assert!(!output.is_failure(), "{name}");
+    }
 }
 
 #[derive(Clone)]
@@ -769,6 +834,41 @@ async fn nested_events_reach_parent_and_finish() {
             true,
             json!({"content": "yes", "data": null, "is_error": false})
         )
+    );
+}
+
+// Covers: a question a person dismisses stops the script, though the tool that
+// asked reports it as an ordinary failure, and that tool learns of the refusal.
+// Owner: codemode ToolHost bridge.
+#[tokio::test]
+async fn a_dismissed_question_stops_the_script() {
+    let refusal = rho_sdk::HostInputRefusal::Dismissed;
+    let host = host(StubTool {
+        ask: true,
+        ..StubTool::output(ToolOutput::text(""))
+    });
+    let mut run = host
+        .start(ToolHostCall::new(
+            CODEMODE_TOOL_NAME,
+            json!({"script": "call_tool(\"probe\")\nprint(\"went on\")"}),
+        ))
+        .unwrap();
+    while let Some(event) = run.next_event().await {
+        if let rho_sdk::ToolHostEvent::HostInputRequested(mut question) = event {
+            question.refuse(refusal).unwrap();
+        }
+    }
+    let output = run.outcome().await.unwrap();
+    let data = output.structured_content().unwrap();
+    // The tool puts the error it got into its own.
+    let told = rho_sdk::Error::HostInputRefused { refusal }.to_string();
+    assert_eq!(
+        (
+            output.is_failure(),
+            data["prints"].clone(),
+            data["error"].as_str().unwrap().contains(&told),
+        ),
+        (true, json!([]), true)
     );
 }
 

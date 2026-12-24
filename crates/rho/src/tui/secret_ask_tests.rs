@@ -3,12 +3,12 @@ use pretty_assertions::assert_eq;
 use rho_protocol::{SecretValue, SessionSecretAsk};
 use tokio::sync::oneshot;
 
-use super::{Refusal, SecretAskComposer, SecretKey, SecretReply};
+use super::{ComposerMode, Refusal, SecretAskComposer, SecretKey, SecretReply};
 
 fn composer() -> SecretAskComposer {
     let (reply, _) = oneshot::channel();
     let ask = SessionSecretAsk::new("TOKEN", None);
-    SecretAskComposer::new(ask, reply, /*restore_side*/ false)
+    SecretAskComposer::new(ask, reply)
 }
 
 fn key(code: KeyCode) -> KeyEvent {
@@ -157,4 +157,26 @@ fn a_closed_prompt_keeps_nothing_typed() {
     composer.close();
     composer.insert_text("-rest");
     assert_eq!(composer.editor.value, "");
+}
+
+// Covers: going to the message from a prompt whose request is over closes it,
+// rather than leaving it to wait for input above the message.
+// Owner: pure focus policy
+#[test]
+fn a_closed_prompt_does_not_wait_beside_the_message() {
+    for (closed, waits) in [(true, false), (false, true)] {
+        let mut app = crate::tui::tests::test_app();
+        app.input_ui.set_text("a draft".into());
+        let mut prompt = composer();
+        if closed {
+            prompt.close();
+        }
+        app.input_ui.set_composer(ComposerMode::SecretAsk(prompt));
+
+        app.go_to_message();
+
+        assert!(matches!(app.input_ui.composer(), ComposerMode::Input));
+        let still_open = app.input_ui.request_or_composer().is_request();
+        assert_eq!(still_open, waits, "closed: {closed}");
+    }
 }

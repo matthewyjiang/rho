@@ -186,7 +186,12 @@ impl Fixture {
         };
         let mut slot = session.turn();
         match self.sessions.start_turn(
-            session, &mut slot, &with, /*key*/ None, /*limit*/ None,
+            session,
+            &mut slot,
+            &with,
+            /*key*/ None,
+            /*limit*/ None,
+            Some(wire::PromptedBy::Rho),
         ) {
             Ok(Entered::Started(turn)) => turn.id,
             _ => panic!("the idle session starts a turn"),

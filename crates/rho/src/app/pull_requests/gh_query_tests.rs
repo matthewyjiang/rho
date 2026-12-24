@@ -2,7 +2,13 @@ use pretty_assertions::assert_eq;
 use serde_json::{json, Value};
 
 use super::*;
-use crate::app::pull_requests::model::BranchId;
+use crate::app::pull_requests::{
+    gh::GH_ACTIONS,
+    model::{
+        BranchId, ChangeKey, CheckRun, CheckStatus, CustomOffers, Head, MergeMethod, Mergeable,
+        Post, PrDetail, PrId, PrState, PrSummary, Review, Rollup, Thread, ThreadState, Verdict,
+    },
+};
 
 /// 2026-11-22T00:00:00Z.
 const MIDNIGHT: i64 = 1_795_305_600;
@@ -18,7 +24,7 @@ fn repo(name: &str) -> RepoId {
 fn branch(name: &str, branch: &str) -> BranchId {
     BranchId {
         repo: repo(name),
-        branch: branch.to_owned(),
+        head: Head::Branch(branch.to_owned()),
     }
 }
 
@@ -131,7 +137,7 @@ fn a_real_answer_reads_by_its_aliases() {
     assert_eq!(detail.summary, **found, "the detail reads the same summary");
     assert_eq!(
         (detail.additions, detail.deletions, detail.changed_files),
-        (111, 4, 8)
+        (Some(111), Some(4), Some(8))
     );
     assert_eq!(detail.checks_total, 2);
     let checks: Vec<(CheckStatus, Option<&str>)> = detail
@@ -230,81 +236,6 @@ fn a_real_conversation_reads_oldest_first() {
     );
 }
 
-// Covers: a PR offers the merge methods its repository allows, the
-// viewer's default first, else in GitHub's order, so a merge menu never
-// offers one the repository forbids.
-// Owner: pure unit (parser)
-#[test]
-fn merges_offer_what_the_repository_allows() {
-    use MergeMethod::{Merge, Rebase, Squash};
-    let settings = |allowed: [bool; 3], default: Option<&str>| GhMergeSettings {
-        merge_commit_allowed: allowed[0],
-        squash_merge_allowed: allowed[1],
-        rebase_merge_allowed: allowed[2],
-        viewer_default_merge_method: default.map(str::to_owned),
-    };
-    let cases = [
-        ([true; 3], Some("REBASE"), vec![Rebase, Merge, Squash]),
-        ([true; 3], None, vec![Merge, Squash, Rebase]),
-        ([false, true, false], Some("MERGE"), vec![Squash]),
-    ];
-    for (allowed, default, expected) in cases {
-        assert_eq!(
-            settings(allowed, default).methods(),
-            expected,
-            "{allowed:?} {default:?}"
-        );
-    }
-}
-
-// Covers: comments and reviews cut short at their newest: posts older than
-// the later cut go, as the other list's posts from then weren't read, and
-// count as older.
-// Owner: pure unit (parser)
-#[test]
-fn a_cut_timeline_has_no_holes() {
-    let comment = |at: &str| GhComment {
-        id: String::new(),
-        author: None,
-        author_association: None,
-        body: "c".to_owned(),
-        created_at: at.to_owned(),
-        published_at: None,
-        url: String::new(),
-    };
-    let review = |at: &str| GhReview {
-        id: String::new(),
-        author: None,
-        author_association: None,
-        body: String::new(),
-        state: "APPROVED".to_owned(),
-        submitted_at: Some(at.to_owned()),
-        url: String::new(),
-    };
-    let comments = Connection {
-        total_count: 10,
-        nodes: vec![
-            comment("2026-01-02T00:00:00Z"),
-            comment("2026-01-04T00:00:00Z"),
-        ],
-    };
-    let reviews = Connection {
-        total_count: 2,
-        nodes: vec![
-            review("2026-01-01T00:00:00Z"),
-            review("2026-01-03T00:00:00Z"),
-        ],
-    };
-    let (posts, older) = timeline(comments, reviews);
-    let verdicts: Vec<Option<Verdict>> = posts.iter().map(|post| post.verdict).collect();
-    assert_eq!(
-        verdicts,
-        [None, Some(Verdict::Approved), None],
-        "the cut is the oldest comment read"
-    );
-    assert_eq!(older, 8 + 1);
-}
-
 // Covers: a branch named like a fork's takes the repository's own PR, an
 // open one over an older closed one; with only forks' PRs, it has none,
 // unless they fill the lookup, which may hide its own.
@@ -321,7 +252,8 @@ fn a_branch_takes_its_own_open_pr() {
         json!({
             "number": number, "title": "t", "url": "u", "state": state, "isDraft": false,
             "isCrossRepository": fork, "updatedAt": "2026-11-15T00:00:00Z",
-            "headRefOid": "abc", "commits": { "nodes": [] }
+            "headRefOid": "abc", "mergeable": "UNKNOWN", "reviewDecision": null,
+            "commits": { "nodes": [] }
         })
     };
     let picked = |nodes: Value| {
@@ -348,6 +280,55 @@ fn a_branch_takes_its_own_open_pr() {
     ];
     for (nodes, expected) in cases {
         assert_eq!(picked(nodes.clone()), expected, "{nodes}");
+    }
+}
+
+// Covers: a list is told whether an open pull request or a draft merges and
+// where its review is, one GitHub has not worked out as undetermined; of
+// one merged or closed it is told neither, though GitHub answers `UNKNOWN`
+// and its last review for it. Otherwise a list shows a conflict or an
+// approval that is not there.
+// Owner: pure unit (wire contract)
+#[test]
+fn a_list_is_told_how_an_open_pr_stands() {
+    use rho_protocol::{PullRequestMergeable as Merges, PullRequestReview as Reviewed};
+    let cases = [
+        (
+            ("OPEN", false, "CONFLICTING", None),
+            (Some(Merges::Conflicting), Some(Reviewed::None)),
+        ),
+        (
+            ("OPEN", false, "MERGEABLE", Some("APPROVED")),
+            (Some(Merges::Clean), Some(Reviewed::Approved)),
+        ),
+        (
+            ("OPEN", true, "UNKNOWN", Some("REVIEW_REQUIRED")),
+            (Some(Merges::Undetermined), Some(Reviewed::Required)),
+        ),
+        (("MERGED", false, "UNKNOWN", Some("APPROVED")), (None, None)),
+        (("CLOSED", false, "UNKNOWN", None), (None, None)),
+    ];
+    let plan = FetchPlan {
+        links: vec![pr("rho", 7)],
+        ..FetchPlan::default()
+    };
+    for (given, expected) in cases {
+        let (state, draft, mergeable, review) = given;
+        let answer = json!({ "data": { "r0": {
+            "defaultBranchRef": { "name": "main" },
+            "l0": {
+                "number": 7, "title": "t", "url": "u", "state": state, "isDraft": draft,
+                "updatedAt": "2026-11-15T00:00:00Z", "headRefOid": "abc",
+                "mergeable": mergeable, "reviewDecision": review,
+                "commits": { "nodes": [] }
+            }
+        } } });
+        let batch = parse(&plan, answer.to_string().as_bytes(), "").unwrap();
+        let [(_, Found::Pr(found))] = batch.links.as_slice() else {
+            panic!("the linked PR: {:?}", batch.links);
+        };
+        let sent = rho_protocol::PullRequestSummary::from(&**found);
+        assert_eq!((sent.mergeable, sent.review), expected, "{given:?}");
     }
 }
 
@@ -494,19 +475,21 @@ fn a_full_read_takes_what_the_watch_needs() {
             change: ChangeKey {
                 updated_at: "2026-11-22T06:00:00Z".to_owned(),
                 head_oid: "1a2b3c4".to_owned(),
+                repos: Vec::new(),
                 rollup: Rollup::Passing,
             },
             opened_at: None,
             merged_at: None,
+            mergeable: Some(Mergeable::Unknown),
+            review: Some(Review::Approved),
         },
         author: "alice".to_owned(),
         head: "widgets".to_owned(),
         base: "main".to_owned(),
         body: String::new(),
-        additions: 1,
-        deletions: 0,
-        changed_files: 1,
-        review: Review::Approved,
+        additions: Some(1),
+        deletions: Some(0),
+        changed_files: Some(1),
         checks: vec![
             check("test", 2, Some(true)),
             check("lint", 3, Some(false)),
@@ -553,11 +536,12 @@ fn a_full_read_takes_what_the_watch_needs() {
             more_comments: 5,
         }],
         older_threads: 0,
-        mergeable: Mergeable::Unknown,
         merge_methods: vec![MergeMethod::Rebase, MergeMethod::Squash],
         viewer: Some("rho-bot".to_owned()),
         merged_by: Some("bob".to_owned()),
         merge_commit: Some("9f8e7d6".to_owned()),
+        actions: GH_ACTIONS.to_vec(),
+        custom: CustomOffers::default(),
     };
     let widgets = id.repo.clone();
     assert_eq!(
@@ -569,10 +553,8 @@ fn a_full_read_takes_what_the_watch_needs() {
                 cost: Some(1),
             }),
             default_branches: vec![(widgets, Some("main".to_owned()))],
-            branches: Vec::new(),
-            links: Vec::new(),
             details: vec![(id, Some(detail))],
-            missing: Vec::new(),
+            ..Batch::default()
         }
     );
 }

@@ -1,37 +1,46 @@
-//! `rho/mcp/config/set`, and the MCP servers a revert restores. A set may
+//! `rho/mcp/config/set`. A set may
 //! fill secret values from a bundle sealed to this daemon and journal each
 //! server's whole entry under a sync, so the target, which alone holds the
 //! secret values, can put it back.
 //!
+//! The bundle may also carry secrets a server reads from the credential
+//! store. Those are only stored beside a put of the server that lists them,
+//! in the same request, so the client that chose the server's destination
+//! chose the secret's too; and only journaled, so they revert with it. A
+//! secret the server lists and the bundle lacks is left as this daemon
+//! holds it.
+//!
 //! A journaled set takes the journal lock before `config.toml`'s, as every
-//! journaled write takes them, and saves the journal before the file
-//! ([`Draft`]).
+//! journaled write takes them, and saves the journal before the secrets and
+//! the file ([`Draft`], [`super::stored`]).
 
 use std::{collections::HashSet, time::Instant};
 
 use rho_protocol::{
-    ConfigRevision, McpConfigSetParams, McpConfigSetResponse, McpServerChange, RevertOutcome,
-    RpcError, SealedSecrets, SecretItem, SecretSource,
+    ConfigRevision, McpConfigSetParams, McpConfigSetResponse, McpServerChange, RpcError,
+    SealedSecrets, SecretItem, SecretSource, SyncId,
 };
 use zeroize::Zeroizing;
 
 use super::{
     invalid,
     journal::{Draft, Place},
-    open_values,
-    revert::Pending,
-    store_error,
-    values::{mcp_item, mcp_slot},
+    open_values, store_error,
+    stored::{self, NotSaved, StoredChange},
+    values::{mcp_item, mcp_slot, stored_secret},
     SecretSync,
 };
 use crate::{
     app::daemon_host::settings::{AppliedMcpEdit, ConfigStore},
-    config::{apply_mcp_changes, mcp_server, restore_mcp_servers, ConfigDocument, SealedValues},
+    config::{apply_mcp_changes, mcp_server, mcp_server_from_json, SealedValues},
 };
 
 /// Each server a set changes, by identity, with its entry from before as
 /// [`mcp_server`] gives it.
 type Before = Vec<(String, Option<String>)>;
+
+/// The stored secrets a bundle holds: each one's server, name and value.
+type StoredValues = Vec<(String, String, Zeroizing<String>)>;
 
 impl SecretSync {
     /// Answers `rho/mcp/config/set`: applies the changes while the servers
@@ -50,8 +59,9 @@ impl SecretSync {
             ..
         } = params;
         refuse_unasked(&changes, sealed.as_ref())?;
+        refuse_stray_stored(&changes, sealed.as_ref(), sync.as_ref())?;
         let Some(sync) = sync else {
-            let (applied, _) = self
+            let (mut applied, ..) = self
                 .apply_mcp(settings, &revision, &changes, sealed.as_ref())
                 .await?;
             return applied.save().map(McpConfigSetResponse::new);
@@ -59,10 +69,10 @@ impl SecretSync {
         let _held = self.journal.lock().await;
         let mut draft = self
             .offload(move |stores, now| {
-                Draft::begin(stores.journal, &sync, now).map_err(store_error)
+                Draft::begin(stores.untracked, &sync, now).map_err(store_error)
             })
             .await?;
-        let (applied, before) = self
+        let (applied, before, stored) = self
             .apply_mcp(settings, &revision, &changes, sealed.as_ref())
             .await?;
         for (identity, previous) in before {
@@ -71,17 +81,45 @@ impl SecretSync {
                 .journal
                 .record(Place::McpServer { identity }, previous, written.as_deref());
         }
-        let draft = self
+        let (draft, stored) = self
             .offload(move |stores, _| {
-                draft.save(stores.journal).map_err(store_error)?;
-                Ok(draft)
+                let mut changes = Vec::with_capacity(stored.len());
+                for (server, name, value) in stored {
+                    let held = stored::read(stores.untracked, &server, &name)?;
+                    let previous = held.as_deref().map(String::as_str);
+                    draft
+                        .journal
+                        .record_stored(&server, &name, previous, &value);
+                    changes.push(StoredChange {
+                        server,
+                        name,
+                        held,
+                        next: Some(value),
+                    });
+                }
+                draft.save(stores.untracked).map_err(store_error)?;
+                Ok((draft, changes))
             })
             .await?;
-        match applied.save() {
+        match self.save_servers(applied, stored).await {
             Ok(revision) => Ok(McpConfigSetResponse::new(revision)),
-            Err(error) => {
+            // The journal alone may still hold a replaced secret, so it stays,
+            // and the client must not replace it with another sync's.
+            Err(NotSaved {
+                mut error,
+                put_back: false,
+            }) => {
+                error.message.push_str(
+                    "; what it replaced could not be put back either: revert this sync with `overwrite`, or send the set again under the same `sync`",
+                );
+                Err(error)
+            }
+            Err(NotSaved {
+                error,
+                put_back: true,
+            }) => {
                 let abandoned = self
-                    .offload(move |stores, _| draft.abandon(stores.journal).map_err(store_error))
+                    .offload(move |stores, _| draft.abandon(stores.untracked).map_err(store_error))
                     .await;
                 if let Err(abandoned) = abandoned {
                     // Its servers read as changed, so a revert leaves them
@@ -102,7 +140,7 @@ impl SecretSync {
         revision: &ConfigRevision,
         changes: &[McpServerChange],
         sealed: Option<&SealedSecrets>,
-    ) -> Result<(AppliedMcpEdit<'a>, Before), RpcError> {
+    ) -> Result<(AppliedMcpEdit<'a>, Before, StoredValues), RpcError> {
         let edit = settings.edit_mcp_at(revision).await?;
         let values = match sealed {
             Some(sealed) => open_values(&self.recipients, Instant::now(), sealed)?,
@@ -116,6 +154,19 @@ impl SecretSync {
                 mcp_slot(item).map(|(server, slot)| ((server.to_owned(), slot), value.as_str()))
             })
             .collect::<SealedValues>();
+        let stored = sealed
+            .iter()
+            .flat_map(|sealed| &sealed.items)
+            .zip(values.iter())
+            .filter_map(|(item, value)| stored_secret(item).map(|named| (named, value)))
+            .map(|((server, name), value)| {
+                if value.is_empty() {
+                    return Err(invalid(&format!("MCP secret `{name}` must not be empty")));
+                }
+                let value = Zeroizing::new(value.clone());
+                Ok((server.to_owned(), name.to_owned(), value))
+            })
+            .collect::<Result<StoredValues, _>>()?;
         let mut identities = changes
             .iter()
             .map(McpServerChange::identity)
@@ -127,80 +178,13 @@ impl SecretSync {
             .map(|identity| (identity.to_owned(), mcp_server(edit.doc(), identity)))
             .collect();
         let applied = edit.apply(|doc| apply_mcp_changes(doc, changes, &filled))?;
-        Ok((applied, before))
+        Ok((applied, before, stored))
     }
 }
 
-/// Restores each of `servers`, by identity, that still holds what the sync
-/// wrote, or that its revert overwrites. They are saved together, so a file
-/// that would not load with them fails each; when none is restored the file
-/// is left as it is.
-pub(super) async fn restore_servers(
-    settings: &ConfigStore,
-    servers: Vec<(String, Pending)>,
-) -> Vec<(usize, RevertOutcome)> {
-    if servers.is_empty() {
-        return Vec::new();
-    }
-    let fail = |message: &str, outcomes: Vec<(usize, RevertOutcome)>| {
-        outcomes
-            .into_iter()
-            .map(|(index, outcome)| match outcome {
-                RevertOutcome::Restored => (
-                    index,
-                    RevertOutcome::Failed {
-                        message: format!("could not restore it: {message}"),
-                    },
-                ),
-                outcome => (index, outcome),
-            })
-            .collect()
-    };
-    let edit = match settings.edit_mcp().await {
-        Ok(edit) => edit,
-        Err(error) => {
-            let all = servers
-                .iter()
-                .map(|(_, pending)| (pending.index, RevertOutcome::Restored))
-                .collect();
-            return fail(&error.message, all);
-        }
-    };
-    let (restores, outcomes) = plan(edit.doc(), servers);
-    if restores.is_empty() {
-        return outcomes;
-    }
-    match edit
-        .apply(|doc| restore_mcp_servers(doc, &restores))
-        .and_then(AppliedMcpEdit::save)
-    {
-        Ok(_) => outcomes,
-        Err(error) => fail(&error.message, outcomes),
-    }
-}
-
-/// Which of `servers` a revert restores from `doc`: the entries to write
-/// back, and each server's outcome once they are written.
-fn plan(
-    doc: &ConfigDocument,
-    servers: Vec<(String, Pending)>,
-) -> (Before, Vec<(usize, RevertOutcome)>) {
-    let mut restores = Vec::new();
-    let mut outcomes = Vec::with_capacity(servers.len());
-    for (identity, pending) in servers {
-        let current = mcp_server(doc, &identity);
-        if pending.journaled.unchanged(current.as_deref()) || pending.overwrite {
-            restores.push((identity, pending.journaled.previous.clone()));
-            outcomes.push((pending.index, RevertOutcome::Restored));
-        } else {
-            outcomes.push((pending.index, RevertOutcome::Changed));
-        }
-    }
-    (restores, outcomes)
-}
-
-/// Refuses, before opening, a bundle whose items are not exactly the
-/// secrets the puts take from it, so its recipient stays usable.
+/// Refuses, before opening, a bundle whose items, stored secrets aside, are
+/// not exactly the secrets the puts take from it, so its recipient stays
+/// usable.
 fn refuse_unasked(
     changes: &[McpServerChange],
     sealed: Option<&SealedSecrets>,
@@ -220,7 +204,9 @@ fn refuse_unasked(
         .collect::<HashSet<SecretItem>>();
     let sent = sealed
         .iter()
-        .flat_map(|sealed| sealed.items.iter().cloned())
+        .flat_map(|sealed| &sealed.items)
+        .filter(|item| stored_secret(item).is_none())
+        .cloned()
         .collect::<HashSet<_>>();
     if asked != sent {
         return Err(invalid(
@@ -230,6 +216,53 @@ fn refuse_unasked(
     Ok(())
 }
 
+/// Refuses, before opening, a bundle holding a stored secret of a server
+/// that `changes` do not leave put and listing it, or any with no `sync` to
+/// journal under.
+fn refuse_stray_stored(
+    changes: &[McpServerChange],
+    sealed: Option<&SealedSecrets>,
+    sync: Option<&SyncId>,
+) -> Result<(), RpcError> {
+    let stored = sealed
+        .iter()
+        .flat_map(|sealed| &sealed.items)
+        .filter_map(stored_secret);
+    for (server, name) in stored {
+        if sync.is_none() {
+            return Err(invalid(
+                "a stored MCP secret is written only with `sync`, so it can be reverted",
+            ));
+        }
+        // The last change to a server is the one that stands.
+        let last = changes
+            .iter()
+            .rev()
+            .find(|change| change.identity() == server);
+        let lists = match last {
+            Some(McpServerChange::Put { value, .. }) => {
+                let put = mcp_server_from_json(value)
+                    .map_err(|error| invalid(&format!("`{server}` would not load: {error}")))?;
+                put.transport
+                    .secret_names()
+                    .iter()
+                    .any(|listed| listed == name)
+            }
+            Some(McpServerChange::Remove { .. }) | None => false,
+        };
+        if !lists {
+            return Err(invalid(&format!(
+                "stored secret `{name}` of `{server}` needs a put of that server that lists it in `env_from_secret` or `headers_from_secret`"
+            )));
+        }
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 #[path = "mcp_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "mcp_stored_tests.rs"]
+mod stored_tests;

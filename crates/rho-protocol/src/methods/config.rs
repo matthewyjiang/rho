@@ -169,7 +169,9 @@ pub enum Applies {
 }
 
 /// A setting's value; which variant a setting takes follows its
-/// [`SettingKind`]: a choice is [`Self::Text`].
+/// [`SettingKind`]: a choice is [`Self::Text`]. A setting
+/// [`ConfigSchemaAnswer::unlimited`] names takes a whole number, or
+/// [`Self::UNLIMITED`] as [`Self::Text`].
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(untagged)]
 pub enum SettingValue {
@@ -177,6 +179,12 @@ pub enum SettingValue {
     Integer(u64),
     Text(String),
     Model(ModelSelection),
+}
+
+impl SettingValue {
+    /// The text that turns off the cap a [`SettingKind::Integer`] setting
+    /// sets, in the settings [`ConfigSchemaAnswer::unlimited`] names.
+    pub const UNLIMITED: &'static str = "unlimited";
 }
 
 /// The value of a [`SettingKind::Model`] setting.
@@ -342,6 +350,39 @@ pub struct ConfigSchema {
     /// as provider profiles. A hand edit changes them, and
     /// [`super::CONFIG_TABLE_SET`] those it names in [`super::ConfigTable`].
     pub file_only: Vec<FileOnlyTable>,
+}
+
+/// What a [`CONFIG_SCHEMA`] answer carries: [`ConfigSchema`], flat, and
+/// what that struct cannot take in a protocol minor. A client that reads
+/// only [`ConfigSchema`] ignores the rest; one that reads this type asks
+/// with [`super::ConfigSchemaAnswered`].
+///
+/// # Next major
+///
+/// NEXT_MAJOR(rho-protocol): add unlimited: bool to SettingKind::Integer and remove ConfigSchemaAnswer, ConfigSchemaAnswered and SettingsService::answer_config_schema.
+///
+/// `SettingKind::Integer`, `SettingSpec` and `ConfigSchema` have only
+/// public fields and none is `#[non_exhaustive]`, so a field is a major
+/// change, and a client shows no control for a kind it does not know. Until
+/// then the schema publishes [`CONFIG_SCHEMA`]'s result as this type.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[non_exhaustive]
+pub struct ConfigSchemaAnswer {
+    #[serde(flatten)]
+    pub schema: ConfigSchema,
+    /// The [`SettingKind::Integer`] settings that cap something and also
+    /// take [`SettingValue::UNLIMITED`], as [`SettingValue::Text`], for no
+    /// cap. A daemon that predates it names none, and its settings take
+    /// only numbers.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub unlimited: Vec<SettingKey>,
+}
+
+impl ConfigSchemaAnswer {
+    /// `schema`, whose settings `unlimited` also take no cap.
+    pub fn new(schema: ConfigSchema, unlimited: Vec<SettingKey>) -> Self {
+        Self { schema, unlimited }
+    }
 }
 
 /// A settings page; [`SettingSpec::category`] names its `id`.

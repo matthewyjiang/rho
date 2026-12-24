@@ -10,16 +10,23 @@
 //! reads all of it and the session can switch to it; else its next turn
 //! hands the node's conversation off first (see `handoff.rs`). A node
 //! another runtime ran is refused. Clients find the nodes in
-//! [`SessionRuntime::tree_rows`].
+//! [`SavedTree::rows`].
 
-use std::collections::HashMap;
+use std::{
+    collections::HashMap,
+    path::Path,
+    sync::{Arc, OnceLock},
+};
 
 use super::{model_scoped_config, open::prompt_cache_key, SessionRuntime, SettingChangeError};
 use crate::{
     config::Config,
+    prompt::model_prompts::ModelPromptProblem,
     session::{
+        read_saved_tree,
         tree::{NodeId, SessionTreeItem},
         workspace_checkpoint::WorkspaceCheckpointSummary,
+        KeptByAgent, Session as StoredSession, TreeReader,
     },
 };
 
@@ -34,6 +41,106 @@ pub(crate) struct TreeRow {
     /// later row, and lists here still. Without the ones too old to
     /// rewind.
     pub(crate) checkpoints: Vec<WorkspaceCheckpointSummary>,
+}
+
+impl TreeRow {
+    fn without_checkpoints(item: SessionTreeItem) -> Self {
+        Self {
+            item,
+            checkpoints: Vec::new(),
+        }
+    }
+}
+
+/// Whether [`SavedTree::rows`] reads the turns' workspace checkpoints, or
+/// leaves every row without.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum ListCheckpoints {
+    Yes,
+    No,
+}
+
+/// A session's saved tree, read beside the runtime, which a running turn
+/// holds (see [`TreeReader`]). Empty until the session's first save. Clones
+/// read the same session.
+#[derive(Clone, Default)]
+pub(crate) struct SavedTree(Arc<OnceLock<TreeReader>>);
+
+impl SavedTree {
+    /// The tree of `stored`, a session already saved.
+    pub(super) fn of(stored: &StoredSession) -> Self {
+        Self(Arc::new(OnceLock::from(TreeReader::of(stored))))
+    }
+
+    /// Reads `stored` from now on, which the session's first save made.
+    pub(super) fn saved_as(&self, stored: &StoredSession) {
+        self.0.get_or_init(|| TreeReader::of(stored));
+    }
+
+    /// The tree, one row for each prompt, each with the workspace
+    /// checkpoints of the turns that started on it if `checkpoints` asks;
+    /// empty when nothing is saved, and `None` once the session closed.
+    pub(crate) fn rows(
+        &self,
+        checkpoints: ListCheckpoints,
+    ) -> anyhow::Result<Option<Vec<TreeRow>>> {
+        let Some(reader) = self.0.get() else {
+            return Ok(Some(Vec::new()));
+        };
+        // Before the tree, which then holds every node they name.
+        let checkpoints = match checkpoints {
+            ListCheckpoints::Yes => reader.checkpoints()?,
+            ListCheckpoints::No => Vec::new(),
+        };
+        reader.with_tree(|tree| {
+            let items = tree.turn_items()?;
+            // As the loop below leaves them, without holding up a save.
+            if checkpoints.is_empty() {
+                return Ok(items
+                    .into_iter()
+                    .map(TreeRow::without_checkpoints)
+                    .collect());
+            }
+            let row_of: HashMap<&NodeId, usize> = items
+                .iter()
+                .enumerate()
+                .flat_map(|(row, item)| item.run.iter().map(move |node| (node, row)))
+                .collect();
+            let mut taken = vec![Vec::new(); items.len()];
+            for checkpoint in checkpoints {
+                // One saved before rewind boundaries cannot be rewound.
+                let Some(before) = &checkpoint.before_node_id else {
+                    continue;
+                };
+                let row = tree
+                    .turn_start(before, &checkpoint.node_id)
+                    .and_then(|start| row_of.get(start));
+                if let Some(&row) = row {
+                    taken[row].push(checkpoint);
+                }
+            }
+            Ok(items
+                .into_iter()
+                .zip(taken)
+                .map(|(item, checkpoints)| TreeRow { item, checkpoints })
+                .collect())
+        })
+    }
+}
+
+/// The rows of the tree the session file at `path`, under `rho_home`,
+/// holds, whoever has the session open or nobody, each without checkpoints,
+/// as only an open session rewinds (see [`read_saved_tree`]).
+pub(crate) fn rows_in_file(
+    rho_home: &Path,
+    path: &Path,
+) -> anyhow::Result<Result<Vec<TreeRow>, KeptByAgent>> {
+    let tree = match read_saved_tree(rho_home, path)? {
+        Ok(tree) => tree,
+        Err(kept) => return Ok(Err(kept)),
+    };
+    let items = tree.turn_items()?.into_iter();
+    Ok(Ok(items.map(TreeRow::without_checkpoints).collect()))
 }
 
 /// Why [`SessionRuntime::select_node`] left the conversation where it was.
@@ -60,45 +167,6 @@ fn runtime_name(runtime: rho_protocol::AgentRuntime) -> &'static str {
 }
 
 impl SessionRuntime {
-    /// The session's saved tree, one row for each prompt, each with the
-    /// workspace checkpoints of the turns that started on it; empty when
-    /// nothing is saved.
-    pub(crate) fn tree_rows(&self) -> anyhow::Result<Vec<TreeRow>> {
-        let Some(stored) = self.storage.file() else {
-            return Ok(Vec::new());
-        };
-        let checkpoints = match stored.workspace_checkpoint_store()? {
-            Some(store) => store.list()?,
-            None => Vec::new(),
-        };
-        stored.with_session_tree(|tree| {
-            let items = tree.turn_items()?;
-            let row_of: HashMap<&NodeId, usize> = items
-                .iter()
-                .enumerate()
-                .flat_map(|(row, item)| item.run.iter().map(move |node| (node, row)))
-                .collect();
-            let mut taken = vec![Vec::new(); items.len()];
-            for checkpoint in checkpoints {
-                // One saved before rewind boundaries cannot be rewound.
-                let Some(before) = &checkpoint.before_node_id else {
-                    continue;
-                };
-                let row = tree
-                    .turn_start(before, &checkpoint.node_id)
-                    .and_then(|start| row_of.get(start));
-                if let Some(&row) = row {
-                    taken[row].push(checkpoint);
-                }
-            }
-            Ok(items
-                .into_iter()
-                .zip(taken)
-                .map(|(item, checkpoints)| TreeRow { item, checkpoints })
-                .collect())
-        })
-    }
-
     /// The row of the session's tree holding `node`.
     pub(crate) fn tree_row_of(&self, node: &NodeId) -> anyhow::Result<NodeId> {
         let stored = self
@@ -163,12 +231,20 @@ impl SessionRuntime {
             .map_err(read)?;
         let continuation = super::persistent::Continuation::load(&conversation);
         let previous = self.built.session.snapshot();
-        self.rebuild_onto(conversation, process_config)
-            .await
-            .map_err(SelectNodeError::Change)?;
+        // Each point runs on the instructions it had, not those a later
+        // compaction moved the session to.
+        let previous_instructions = self
+            .instructions_at(&stored, node, &conversation)
+            .map_err(read)?
+            .map(|instructions| self.replace_instructions(instructions));
+        if let Err(error) = self.rebuild_onto(conversation, process_config).await {
+            previous_instructions.map(|previous| self.replace_instructions(previous));
+            return Err(SelectNodeError::Change(error));
+        }
         if let Err(error) = stored.set_leaf(node) {
             // The file still continues from the old leaf; so must the
             // runtime.
+            previous_instructions.map(|previous| self.replace_instructions(previous));
             let error = match self.rebuild_onto(previous, process_config).await {
                 Ok(()) => error,
                 Err(rollback) => error.context(format!("rollback failed: {rollback}")),
@@ -206,6 +282,16 @@ impl SessionRuntime {
                 model = writer.model,
                 "could not continue on the model that wrote this point; the next turn hands it off"
             );
+            // The person can repair the file, so it is never passed over
+            // silently.
+            if let SettingChangeError::Apply(error) = &error {
+                if error.is::<ModelPromptProblem>() {
+                    self.notice_with_next_turn(Some(format!(
+                        "could not continue on {}: {error}",
+                        rho_providers::provider::model_reference(&writer.provider, &writer.model)
+                    )));
+                }
+            }
             return;
         }
         if let Err(error) = self.keep_settings() {

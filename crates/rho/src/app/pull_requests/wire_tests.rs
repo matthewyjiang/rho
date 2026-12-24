@@ -4,9 +4,12 @@ use rho_sdk::SessionId;
 
 use super::session;
 use crate::app::pull_requests::{
-    checkout::{Checkout, Worktree},
+    checkout::{ByCommit, Checkout, Worktree},
     gh::ReadError,
-    model::{BranchId, Budget, ChangeKey, Found, PrId, PrState, PrSummary, RepoId, Rollup},
+    model::{
+        BranchId, Budget, ChangeKey, Found, Head, Mergeable, PrId, PrState, PrSummary, RepoId,
+        Review, Rollup,
+    },
     poller::BUDGET_FLOOR,
     record::LinkOrigin,
     service::{BranchRead, DefaultBranch, Snapshot, State, Trouble},
@@ -43,7 +46,47 @@ fn pr(number: u32) -> PrId {
 fn branch(name: &str) -> BranchId {
     BranchId {
         repo: repo(),
-        branch: name.into(),
+        head: Head::Branch(name.into()),
+    }
+}
+
+/// HEAD's commit, and the one below it.
+const HEAD_OID: &str = "8f2c1d7b0e6a4c539d1f7e2a6b8c0d4e5f6a7b8c";
+const BELOW: &str = "5e6f7a8b9c0d1e2f3a4b5c6d7e8f9a0b1c2d3e4f";
+
+/// A lookup by commit `oid` on `branch`, or on none.
+fn at(oid: &str, branch: Option<&str>) -> BranchId {
+    BranchId {
+        repo: repo(),
+        head: Head::Commit {
+            oid: oid.into(),
+            branch: branch.map(str::to_owned),
+        },
+    }
+}
+
+/// A lookup by HEAD's commit on `branch`, or on none.
+fn by_commit(branch: Option<&str>) -> BranchId {
+    at(HEAD_OID, branch)
+}
+
+/// A detached head at [`HEAD_OID`], which builds on `builds_on`.
+fn detached(builds_on: &[&str]) -> Checkout {
+    Checkout::Detached {
+        commit: "8f2c1d7".to_owned(),
+        lookup: Some(ByCommit {
+            branch: by_commit(None),
+            builds_on: builds_on.iter().map(|&oid| oid.to_owned()).collect(),
+        }),
+    }
+}
+
+/// A lookup that found `found`, at [`NOW`].
+fn read(found: Found) -> BranchRead {
+    BranchRead {
+        found: Some(found),
+        asked_at: Some(NOW),
+        trouble: None,
     }
 }
 
@@ -57,16 +100,19 @@ fn summary(number: u32, updated_at: &str) -> PrSummary {
         change: ChangeKey {
             updated_at: updated_at.into(),
             head_oid: "1a2b3c4d5e6f".into(),
+            repos: Vec::new(),
             rollup: Rollup::Passing,
         },
         opened_at: None,
         merged_at: None,
+        mergeable: Some(Mergeable::Conflicting),
+        review: Some(Review::Approved),
     }
 }
 
 /// [`summary`] as the wire sends it.
 fn sent(number: u32, updated_at: &str) -> wire::PullRequestSummary {
-    wire::PullRequestSummary::new(
+    let mut sent = wire::PullRequestSummary::new(
         wire::PullRequestId::new("github.com", "acme", "widgets", number),
         "Widgets",
         format!("https://github.com/acme/widgets/pull/{number}"),
@@ -74,7 +120,10 @@ fn sent(number: u32, updated_at: &str) -> wire::PullRequestSummary {
         wire::PullRequestRollup::Passing,
         "1a2b3c4d5e6f",
         updated_at,
-    )
+    );
+    sent.mergeable = Some(wire::PullRequestMergeable::Conflicting);
+    sent.review = Some(wire::PullRequestReview::Approved);
+    sent
 }
 
 /// PR 12 linked to the session by its user, read as `snapshot`.
@@ -109,6 +158,7 @@ fn shared(branch: BranchId) -> Checkout {
     Checkout::Branch {
         branch,
         worktree: Worktree::Shared,
+        builds_on: Vec::new(),
     }
 }
 
@@ -136,13 +186,15 @@ type Setup = fn(&mut State);
 // Covers: a session's view says why there is no pull request to show: not
 // looked up yet, a lookup or read that failed (keeping what an earlier one
 // found), the default branch, a checkout on no branch or no forge; that a
-// found PR shows its newest read; and that a paused host wins over a
-// read's own trouble. Otherwise a client says "no pull request" where the
-// truth is "still looking" or "could not read".
+// found PR shows its newest read; that a checkout looked up by commit says
+// what it is on until its lookup finds a PR; and that a paused host wins
+// over a read's own trouble. Otherwise a client says "no pull request" where
+// the truth is "still looking" or "could not read", or a detached head reads
+// as a branch with none.
 // Owner: pull request wire conversion.
 #[test]
 fn a_view_says_what_was_found_and_why_not() {
-    let cases: [(&str, Setup, bool, wire::SessionPullRequests); 10] = [
+    let cases: [(&str, Setup, bool, wire::SessionPullRequests); 14] = [
         (
             "a link not read yet, its session never listed",
             |state| link_12(state, None),
@@ -294,7 +346,8 @@ fn a_view_says_what_was_found_and_why_not() {
             "a detached checkout names its commit",
             |state| {
                 let commit = "1a2b3c4".to_owned();
-                list(state, Checkout::Detached { commit });
+                let lookup = None;
+                list(state, Checkout::Detached { commit, lookup });
             },
             // Nothing is read for it, so no host's pause is its trouble.
             true,
@@ -303,6 +356,94 @@ fn a_view_says_what_was_found_and_why_not() {
                     None,
                     wire::BranchLookup::Detached {
                         commit: "1a2b3c4".into(),
+                    },
+                    None,
+                ),
+                Vec::new(),
+            ),
+        ),
+        (
+            "a detached checkout looked up by commit names its commit until it finds one",
+            |state| {
+                list(state, detached(&[]));
+                state.branches.insert(by_commit(None), read(Found::None));
+            },
+            false,
+            wire::SessionPullRequests::new(
+                on_branch(
+                    None,
+                    wire::BranchLookup::Detached {
+                        commit: "8f2c1d7".into(),
+                    },
+                    None,
+                ),
+                Vec::new(),
+            ),
+        ),
+        (
+            "a default branch looked up by commit shows the pull request it found",
+            |state| {
+                let lookup = by_commit(Some("main"));
+                let branch = "main".to_owned();
+                list(
+                    state,
+                    Checkout::DefaultBranch {
+                        branch,
+                        lookup: Some(ByCommit {
+                            branch: lookup.clone(),
+                            builds_on: Vec::new(),
+                        }),
+                    },
+                );
+                let found = Found::Pr(Box::new(summary(7, "2026-11-22T00:00:00Z")));
+                state.branches.insert(lookup, read(found));
+            },
+            false,
+            wire::SessionPullRequests::new(
+                on_branch(
+                    Some("main"),
+                    wire::BranchLookup::Found {
+                        pull_request: Box::new(sent(7, "2026-11-22T00:00:00Z")),
+                    },
+                    None,
+                ),
+                Vec::new(),
+            ),
+        ),
+        (
+            "a pull request found below HEAD is kept while HEAD's lookup finds none",
+            |state| {
+                list(state, detached(&[BELOW]));
+                state.branches.insert(by_commit(None), read(Found::None));
+                let found = Found::Pr(Box::new(summary(7, "2026-11-22T00:00:00Z")));
+                state.branches.insert(at(BELOW, None), read(found));
+            },
+            false,
+            wire::SessionPullRequests::new(
+                on_branch(
+                    None,
+                    wire::BranchLookup::Found {
+                        pull_request: Box::new(sent(7, "2026-11-22T00:00:00Z")),
+                    },
+                    None,
+                ),
+                Vec::new(),
+            ),
+        ),
+        (
+            "a pull request found at a commit HEAD doesn't build on is not kept",
+            |state| {
+                list(state, detached(&[]));
+                state.branches.insert(by_commit(None), read(Found::None));
+                let found = Found::Pr(Box::new(summary(7, "2026-11-22T00:00:00Z")));
+                state.branches.insert(at(BELOW, None), read(found));
+            },
+            false,
+            wire::SessionPullRequests::new(
+                on_branch(
+                    None,
+                    wire::BranchLookup::Detached {
+                        commit: "8f2c1d7".into(),
                     },
                     None,
                 ),

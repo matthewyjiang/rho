@@ -16,7 +16,9 @@
 //! replaced executable finds it idle (`upgrade.rs`, #1713), and the daemon
 //! it re-executes continues the session turns that restart interrupted
 //! (`sessions/restart_resume.rs`). It updates rho on its machine for a
-//! person's frontend, then moves onto it (`machine_update.rs`).
+//! person's frontend, then moves onto it (`machine_update.rs`), and installs
+//! a runtime's missing program there (`runtime_installs.rs`) and runs its
+//! agent's own sign-in for a client (`runtime_logins.rs`).
 
 use std::{
     collections::BTreeSet,
@@ -36,7 +38,11 @@ use rho_protocol::{
 use rho_providers::credentials::CredentialStoreBackend;
 
 use crate::{
-    app::{mesh::identity::ThisMachine, pull_requests::unix_ms},
+    app::{
+        mesh::identity::ThisMachine,
+        pull_requests::{unix_ms, ForgeRegistry},
+        user_login::UserLogin,
+    },
     daemon::{Ending, Shutdown},
 };
 
@@ -48,7 +54,9 @@ mod cliproxyapi;
 mod compression;
 mod configured;
 mod devices;
+mod ending;
 mod features;
+mod global_files;
 mod hooks_config;
 mod hooks_file;
 mod hooks_store;
@@ -75,41 +83,33 @@ mod monitor;
 mod plugins;
 mod providers;
 mod push;
+mod runtime_installs;
+mod runtime_logins;
+mod runtime_sign_in;
 mod runtimes;
 mod sessions;
 mod settings;
 mod settings_service;
+pub(super) mod shared_setup;
+mod skills;
 mod store;
 mod subagents;
 mod sync;
+mod text_file;
 mod upgrade;
 mod wire;
+mod work;
 
 use job_feed::JobFeed;
 pub(super) use job_records::{JobRecords, Startup};
 use jobs::JobRegistry;
 use logins::Logins;
 use machine_update::Daemon;
+use runtime_installs::RuntimeInstalls;
 use sessions::{Pass, Prune, Sessions};
 pub(super) use sessions::{DAEMON_COMMANDS, UNLOAD_IDLE_AFTER};
 use upgrade::Upgrades;
-
-/// How often the daemon prunes session worktrees, after the pass it runs
-/// at start.
-//
-// Policy: once a day, as the cleanup proposal Matt approved in #1917 says.
-// A pass runs git on each kept worktree, so it does not run per listing.
-const WORKTREE_PRUNE_INTERVAL: Duration = Duration::from_secs(24 * 60 * 60);
-
-/// How long after the daemon starts its first worktree pass runs.
-//
-// Tripwire, not measured to the millisecond: a client that starts the
-// daemon, as `rho worktrees prune` can, sends its request well under a
-// second after the daemon answers (each e2e prune test runs in about 1 s
-// whole), so its own pass removes, and reports, what the daemon's would
-// have. The daemon's pass skips sessions used within the last day, so
-// waiting a minute delays nothing it would remove.
-const WORKTREE_PRUNE_AFTER_START: Duration = Duration::from_secs(60);
+use work::Work;
 
 // Allow a local and a paired frontend to read together. Each scan sorts
 // independently and consumes a blocking worker even after disconnect.
@@ -117,11 +117,14 @@ const HISTORY_READS: usize = 2;
 
 /// The daemon's protocol service.
 pub(super) struct DaemonHost {
+    shared_setup: Arc<shared_setup::SharedStore>,
     socket: PathBuf,
     started_at: u64,
     started: Instant,
     shutdown: Shutdown,
     jobs: Arc<JobRegistry>,
+    /// What a restart would cut short, counted.
+    work: Work,
     /// The job list connections follow.
     job_feed: Arc<JobFeed>,
     /// Shared with the logins, which refresh the sessions' options once
@@ -134,6 +137,10 @@ pub(super) struct DaemonHost {
     plugins: plugins::Plugins,
     /// The hooks files `rho/hooks/file/*` and `rho/hooks/config/*` write.
     hooks_store: hooks_store::HooksStore,
+    /// The user's global instructions and prompt templates.
+    global_files: Arc<global_files::GlobalFiles>,
+    /// The user's own skills.
+    skills: Arc<skills::Skills>,
     /// Shared with the machine's updates, which answer from a replacement
     /// the watch already probed.
     upgrades: Arc<Upgrades>,
@@ -175,23 +182,32 @@ impl DaemonHost {
         store_environment: Option<CredentialStoreBackend>,
         this_machine: ThisMachine,
     ) -> Self {
-        let forge = Arc::new(crate::app::pull_requests::GhCli::for_daemon());
-        let sessions = Sessions::new(Arc::clone(&jobs), rho_home, forge);
+        let login = Arc::new(UserLogin::of_this_account());
+        let forges = ForgeRegistry::for_daemon(Arc::clone(&login));
+        let sessions = Sessions::new(Arc::clone(&jobs), rho_home, forges);
+        let shared_setup = Arc::new(shared_setup::SharedStore::new(
+            this_machine.state_dir(),
+            this_machine.identity().id,
+            Arc::clone(sessions.settings()),
+        ));
         let uploads = sessions::uploads::Service::start(&sessions);
+        machine_fs::lead_folders::serve(rho_home, sessions.made_folders());
         sessions.resume_after_restart(interrupted_by_restart);
         sessions.note_restart_notices();
         let push = Arc::clone(sessions.push());
-        let logins = Arc::new(Logins::new());
+        let logins = Arc::new(Logins::new(shutdown.clone()));
         let upgrades = Arc::new(Upgrades::default());
+        let work = Work {
+            jobs: Arc::clone(&jobs),
+            logins: Arc::clone(&logins),
+            sessions: Arc::clone(&sessions),
+            installs: Arc::new(RuntimeInstalls::new(rho_home, shutdown.clone())),
+        };
         let daemon = Daemon {
             // What an update that moves once idle waits for.
             in_progress: {
-                let (jobs, logins, sessions) = (
-                    Arc::clone(&jobs),
-                    Arc::clone(&logins),
-                    Arc::clone(&sessions),
-                );
-                Arc::new(move || in_progress(&jobs, &logins, &sessions))
+                let work = work.clone();
+                Arc::new(move || work.in_progress())
             },
             replaced: {
                 let upgrades = Arc::clone(&upgrades);
@@ -207,13 +223,23 @@ impl DaemonHost {
             history_reads: Arc::new(tokio::sync::Semaphore::new(HISTORY_READS)),
             monitor: Default::default(),
             job_feed: JobFeed::new(Arc::clone(&jobs), Arc::clone(&sessions)),
-            machine: machine::Machine::new(rho_home, daemon, uploads, &sessions)
+            machine: machine::Machine::new(rho_home, daemon, uploads, &sessions, login)
+                .with_runtime_installs(Arc::clone(&work.installs))
+                .with_logins(Arc::clone(&logins))
                 .with_push(Arc::clone(&push))
-                .with_mesh(this_machine.clone(), Arc::clone(&sessions)),
+                .with_mesh(
+                    this_machine.clone(),
+                    Arc::clone(&sessions),
+                    Arc::clone(&shared_setup),
+                ),
+            shared_setup,
+            work,
             sessions,
             logins,
             plugins: plugins::Plugins::new(rho_home.to_path_buf()),
             hooks_store: hooks_store::HooksStore::new(rho_home),
+            global_files: Arc::new(global_files::GlobalFiles::new(rho_home)),
+            skills: Arc::new(skills::Skills::new()),
             upgrades,
             clients: AtomicU64::new(0),
             shutdown,
@@ -233,45 +259,9 @@ impl DaemonHost {
             .expect("a daemon's machine keeps its links")
     }
 
-    /// Starts the daemon's stop: refuses new sessions and prompts, detaches
-    /// every attached client as `daemon_stopping`, then requests the
-    /// transport's `shutdown`, which closes the connections, each told how
-    /// the daemon ends (`rho/daemon/stopping`). How every stop begins, from
-    /// `rho/daemon/stop` or a signal.
-    pub(super) fn begin_stop(&self) {
-        self.begin(Ending::Stop);
-    }
-
-    /// Starts the daemon's restart, as [`Self::begin_stop`] starts its stop
-    /// but telling clients `restarting`; the caller re-executes the daemon
-    /// once its turns are stopped. The session turns it interrupts that may
-    /// continue are marked for the re-executed daemon to continue (see
-    /// `sessions/restart_resume.rs`).
-    pub(super) fn begin_restart(&self) {
-        self.begin(Ending::Restart);
-    }
-
-    /// Starts the daemon's stop for a client that has another daemon take
-    /// its place, as [`Self::begin_stop`] does but telling clients so.
-    fn begin_replace(&self) {
-        self.begin(Ending::Replace);
-    }
-
-    fn begin(&self, ending: Ending) {
-        self.shutdown.request(ending, |ending| {
-            // Before any turn stops, so the registry records each turn the
-            // stop interrupts as this ending leaves it.
-            self.jobs.stopping_for(ending);
-            self.sessions.begin_stop(match ending {
-                Ending::Stop | Ending::Replace => DetachReason::DaemonStopping,
-                Ending::Restart => DetachReason::Restarting,
-            });
-        });
-    }
-
     /// Everything a restart would cut short, which an upgrade waits for.
     fn in_progress(&self) -> u64 {
-        in_progress(&self.jobs, &self.logins, &self.sessions)
+        self.work.in_progress()
     }
 
     /// What a restart would cost now: what an upgrade waits for, which
@@ -302,37 +292,39 @@ impl DaemonHost {
 
     /// Polls the sessions' pull requests, tells their clients when they
     /// change, and marks a session done when the last of those linked to it
-    /// merges, until the daemon starts stopping.
-    pub(super) async fn poll_pull_requests(&self) {
-        self.sessions.poll_pull_requests().await;
+    /// merges, until the daemon starts stopping. News opens no session until
+    /// clients had `reconnect` to come back after the daemon's start.
+    pub(super) async fn poll_pull_requests(&self, reconnect: Duration) {
+        self.sessions.poll_pull_requests(reconnect).await;
     }
 
-    /// Prunes the worktrees [`WORKTREE_PRUNE_AFTER_START`] after
-    /// the daemon starts and every [`WORKTREE_PRUNE_INTERVAL`] after that,
-    /// until the daemon starts stopping.
+    /// Finishes or undoes the deletes of worktrees the last daemon left
+    /// midway. Run it before serving, so no session opens before.
+    pub(super) async fn recover_worktree_deletes(&self) {
+        self.sessions.recover_worktree_deletes().await;
+    }
+
+    /// Prunes the worktrees soon after the daemon starts and once a day after
+    /// that, until the daemon starts stopping.
     pub(super) async fn prune_worktrees_daily(&self) {
-        let mut wait = WORKTREE_PRUNE_AFTER_START;
-        loop {
-            tokio::select! {
-                () = tokio::time::sleep(wait) => {}
-                () = self.shutdown.requested() => return,
-            }
-            let pass = Pass {
-                prune: Prune::Daily,
-                measure: false,
-            };
-            self.sessions.prune_worktrees(pass).await;
-            wait = WORKTREE_PRUNE_INTERVAL;
-        }
+        self.sessions.prune_worktrees_daily().await;
     }
 
-    /// Stops the turns under way, waits for them to save, and records
-    /// them interrupted; the wait's budget runs from `stop_requested`. Call
-    /// once the transport stopped serving, before releasing the daemon lock.
+    /// Stops the turns under way, waits for them to save, and records them
+    /// interrupted; that wait's budget runs from `stop_requested`, or from
+    /// this call for a restart. Waits too for the runtime install the stop
+    /// cut short to kill its npm, and the sign-ins of runtimes' agents to end
+    /// theirs. Call once the transport stopped serving, before releasing the
+    /// daemon lock.
     /// Returns whether all of it finished in time: a turn stuck past the
     /// budget still holds processes only exiting ends.
     pub(super) async fn stop_sessions(&self, stop_requested: tokio::time::Instant) -> bool {
-        self.sessions.stop(stop_requested).await
+        let (drained, (), ()) = tokio::join!(
+            self.sessions.stop(self.shutdown.ending(), stop_requested),
+            self.work.installs.stopped(),
+            self.logins.agents_stopped()
+        );
+        drained
     }
 }
 
@@ -347,19 +339,6 @@ pub(crate) fn new_session_commands(
 ) -> Vec<rho_protocol::SessionCommand> {
     crate::app::session_options::CommandMenu::new_session(cwd, capabilities, DAEMON_COMMANDS)
         .list(config)
-}
-
-/// What a restart would cut short besides jobs in progress: logins under
-/// way and sessions with work of their own. An upgrade waits for it, and a
-/// newer client is told of it, so both count it here.
-fn work_outside_jobs(logins: &Logins, sessions: &Sessions) -> usize {
-    logins.under_way() + sessions.upgrade_blockers()
-}
-
-/// Everything a restart would cut short, which an upgrade, and an update
-/// that restarts once idle, wait for.
-fn in_progress(jobs: &JobRegistry, logins: &Logins, sessions: &Sessions) -> u64 {
-    u64::try_from(jobs.in_progress() + work_outside_jobs(logins, sessions)).unwrap_or(u64::MAX)
 }
 
 impl Service for DaemonHost {
@@ -864,7 +843,7 @@ impl Service for DaemonHost {
             measure: measure && dry_run,
         };
         Ok(WorktreePruneResponse {
-            worktrees: self.sessions.prune_worktrees(pass).await,
+            worktrees: self.sessions.prune_worktrees(pass).await?,
         })
     }
 

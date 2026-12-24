@@ -32,6 +32,7 @@ impl From<crate::agent::AgentRuntime> for wire::AgentRuntime {
             crate::agent::AgentRuntime::ClaudeCli => Self::ClaudeCli,
             crate::agent::AgentRuntime::Antigravity => Self::Antigravity,
             crate::agent::AgentRuntime::Devin => Self::Devin,
+            crate::agent::AgentRuntime::Kiro => Self::Kiro,
         }
     }
 }
@@ -53,6 +54,7 @@ impl TryFrom<wire::AgentRuntime> for crate::agent::AgentRuntime {
             wire::AgentRuntime::ClaudeCli => Ok(Self::ClaudeCli),
             wire::AgentRuntime::Antigravity => Ok(Self::Antigravity),
             wire::AgentRuntime::Devin => Ok(Self::Devin),
+            wire::AgentRuntime::Kiro => Ok(Self::Kiro),
             unknown => Err(unknown),
         }
     }
@@ -134,10 +136,11 @@ pub(super) fn job_summary(
         created_at,
         updated_at,
         outcome: _,
-        turn: _,
+        turn,
         worktree,
         worktree_removed_at: _,
         worktree_git_dir: _,
+        worktree_branch: _,
         resume_after_restart: _,
         agent,
         title,
@@ -151,8 +154,14 @@ pub(super) fn job_summary(
         // On the wire as the ids of the session's input requests.
         next_input_request: _,
         seen,
+        // On the wire once it makes a turn the person's.
+        person_waits: _,
         // Not on the wire: a prompt past the budget is refused.
         peer_hops: _,
+        // Not on the wire: the notices they make are.
+        reports: _,
+        // Not on the wire: only the daemon opens a session with it.
+        opening: _,
     } = record;
     let session = subject.session().cloned().map(session_to_wire);
     let child = child_role(&subject, parent_job).map(|role| {
@@ -207,6 +216,7 @@ pub(super) fn job_summary(
         worktree_stale,
         child,
         seen,
+        prompted_by: turn.and_then(|turn| turn.prompted_by),
     }
 }
 

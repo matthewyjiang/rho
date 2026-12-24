@@ -61,6 +61,8 @@ class ForbiddenSourcePattern:
     sequences: tuple[tuple[str, ...], ...]
     allow: tuple[str, ...]
     reason: str
+    # Whether dedicated test files may contain the sequences.
+    production_only: bool = False
 
 
 @dataclass(frozen=True)
@@ -237,12 +239,15 @@ def _forbidden_source_patterns(raw: object) -> tuple[ForbiddenSourcePattern, ...
         for path in allow:
             _require(isinstance(path, str) and path, f"{label}.allow entries must be non-empty strings")
         _require(isinstance(reason, str), f"{label}.reason must be a string")
+        production_only = item.get("production_only", False)
+        _require(isinstance(production_only, bool), f"{label}.production_only must be a boolean")
         entries.append(
             ForbiddenSourcePattern(
                 roots=tuple(roots),
                 sequences=tuple(parsed_sequences),
                 allow=tuple(allow),
                 reason=reason,
+                production_only=production_only,
             )
         )
     return tuple(entries)
@@ -589,7 +594,11 @@ def format_token_sequence(sequence: tuple[str, ...]) -> str:
 
 
 def check_forbidden_source_patterns(
-    root: Path, patterns: Iterable[ForbiddenSourcePattern]
+    root: Path,
+    patterns: Iterable[ForbiddenSourcePattern],
+    *,
+    test_file_names: Iterable[str] = DEFAULT_TEST_FILE_NAMES,
+    test_file_suffixes: Iterable[str] = DEFAULT_TEST_FILE_SUFFIXES,
 ) -> list[str]:
     errors: list[str] = []
     for pattern in patterns:
@@ -606,6 +615,10 @@ def check_forbidden_source_patterns(
         for source_path in sources:
             relative = relative_path(source_path, root)
             if relative in allow:
+                continue
+            if pattern.production_only and is_dedicated_test_file(
+                relative, names=test_file_names, suffixes=test_file_suffixes
+            ):
                 continue
             tokens = rust_tokens(source_path.read_text(encoding="utf-8"))
             for sequence in pattern.sequences:
@@ -652,7 +665,14 @@ def run_checks(root: Path, config: ArchitectureConfig) -> int:
     errors.extend(
         check_package_dependency_boundaries(root, config.forbidden_package_dependencies)
     )
-    errors.extend(check_forbidden_source_patterns(root, config.forbidden_source_patterns))
+    errors.extend(
+        check_forbidden_source_patterns(
+            root,
+            config.forbidden_source_patterns,
+            test_file_names=config.test_file_names,
+            test_file_suffixes=config.test_file_suffixes,
+        )
+    )
     errors.extend(check_thin_binaries(root, config.thin_binary_budgets))
 
     if errors:
@@ -893,6 +913,30 @@ class ArchitectureCheckTests(unittest.TestCase):
                     "src/bad.rs: must not use reqwest::Client::builder; install ring first",
                 ],
             )
+
+            (source / "bad_tests.rs").write_text(
+                (source / "bad.rs").read_text(encoding="utf-8"), encoding="utf-8"
+            )
+            for production_only, files in (
+                (False, ["src/bad.rs", "src/bad_tests.rs"]),
+                (True, ["src/bad.rs"]),
+            ):
+                errors = check_forbidden_source_patterns(
+                    root,
+                    [
+                        ForbiddenSourcePattern(
+                            roots=("src",),
+                            sequences=(("reqwest", "::", "Client", "::", "builder"),),
+                            allow=(),
+                            reason="",
+                            production_only=production_only,
+                        )
+                    ],
+                )
+                self.assertEqual(
+                    errors,
+                    [f"{file}: must not use reqwest::Client::builder" for file in files],
+                )
 
     def test_production_files_include_workspace_crates(self) -> None:
         with tempfile.TemporaryDirectory() as directory:

@@ -12,15 +12,18 @@ mod deciders;
 mod driver;
 mod elicitation;
 mod handshake;
+mod latest_options;
 pub(crate) mod one_shot;
 pub(crate) mod permission;
 pub(crate) mod person;
 pub(crate) mod policy;
+mod reopen;
 pub(crate) mod runtime_children;
 pub(crate) mod seen_models;
 pub(crate) mod seen_options;
 mod session;
-mod steering;
+mod sign_in;
+pub(crate) mod steering;
 mod transport;
 mod turn;
 mod v2;
@@ -56,6 +59,9 @@ pub(crate) mod scripted_agent;
 #[cfg(test)]
 mod test_support;
 
+#[cfg(test)]
+#[path = "added_dirs_tests.rs"]
+mod added_dirs_tests;
 #[cfg(test)]
 #[path = "attended_tests.rs"]
 mod attended_tests;

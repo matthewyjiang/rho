@@ -22,6 +22,7 @@ use crate::{
     claude_runtime::auth::ClaudeProbeSnapshot,
     config::Config,
     devin_runtime::auth::{DevinProbeError, DevinStatus},
+    kiro_runtime::{auth::KiroStatus, executable::KiroExecutableError},
 };
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -36,6 +37,8 @@ pub(crate) enum DoctorProbeId {
     Antigravity,
     /// `devin --version` and `devin auth status`.
     Devin,
+    /// `kiro-cli --version` and `kiro-cli whoami`.
+    Kiro,
     /// `rtk --version`.
     Rtk,
     /// The running daemon's handshake and status, its socket, service, and
@@ -52,6 +55,7 @@ pub(crate) enum DoctorProbeOutcome {
     Claude(ClaudeProbeSnapshot),
     Antigravity(Result<AntigravityStatus, AntigravityProbeError>),
     Devin(Result<DevinStatus, DevinProbeError>),
+    Kiro(Result<KiroStatus, KiroExecutableError>),
     Rtk {
         available: bool,
     },
@@ -72,7 +76,7 @@ pub(crate) enum DoctorProbeGate {
 
 /// Probes this host should spawn: the active OpenAI-compatible endpoint when
 /// it is probeable, any other host the user configured an endpoint for, plus
-/// the Claude Code, Antigravity and Devin binaries, rtk unless
+/// the Claude Code, Antigravity, Devin and Kiro binaries, rtk unless
 /// `[behavior].rtk` is off, and the daemon. Built-in defaults for unused keyless hosts are not
 /// probed; those would fail `rho doctor` on machines that never run them.
 ///
@@ -109,6 +113,7 @@ pub(crate) fn plan_probes(
     probes.push(DoctorProbeId::Claude);
     probes.push(DoctorProbeId::Antigravity);
     probes.push(DoctorProbeId::Devin);
+    probes.push(DoctorProbeId::Kiro);
     if config.rtk {
         probes.push(DoctorProbeId::Rtk);
     }
@@ -134,6 +139,7 @@ pub(crate) async fn run_probe(
         DoctorProbeId::Devin => {
             DoctorProbeOutcome::Devin(crate::devin_runtime::auth::query().await)
         }
+        DoctorProbeId::Kiro => DoctorProbeOutcome::Kiro(crate::kiro_runtime::auth::query().await),
         DoctorProbeId::Rtk => DoctorProbeOutcome::Rtk {
             available: probe_rtk().await,
         },
@@ -225,6 +231,7 @@ pub(crate) fn probe_checks(
         DoctorProbeOutcome::Claude(snapshot) => checks::claude_checks(snapshot),
         DoctorProbeOutcome::Antigravity(status) => vec![checks::antigravity_check(status)],
         DoctorProbeOutcome::Devin(status) => vec![checks::devin_check(status)],
+        DoctorProbeOutcome::Kiro(status) => vec![checks::kiro_check(status)],
         DoctorProbeOutcome::Rtk { available } => vec![checks::rtk_check(*available)],
         DoctorProbeOutcome::Daemon(observation) => observation.rows(),
         DoctorProbeOutcome::Failed(id) => failed_rows(
@@ -258,7 +265,9 @@ fn failed_rows(
         }
         DoctorProbeId::ProviderEndpoint { .. } => DoctorStatus::Info,
         DoctorProbeId::Claude | DoctorProbeId::Rtk | DoctorProbeId::Daemon => DoctorStatus::Warn,
-        DoctorProbeId::Antigravity | DoctorProbeId::Devin => DoctorStatus::Info,
+        DoctorProbeId::Antigravity | DoctorProbeId::Devin | DoctorProbeId::Kiro => {
+            DoctorStatus::Info
+        }
     };
     probe_rows(id)
         .into_iter()
@@ -285,6 +294,7 @@ fn probe_rows(id: &DoctorProbeId) -> Vec<(DoctorCheckId, String)> {
             vec![(DoctorCheckId::Antigravity, checks::ANTIGRAVITY_LABEL.into())]
         }
         DoctorProbeId::Devin => vec![(DoctorCheckId::Devin, checks::devin_label())],
+        DoctorProbeId::Kiro => vec![(DoctorCheckId::Kiro, checks::kiro_label())],
         DoctorProbeId::Rtk => vec![(DoctorCheckId::Rtk, checks::RTK_LABEL.into())],
         DoctorProbeId::Daemon => super::daemon::ROWS
             .iter()

@@ -134,7 +134,7 @@ fn only_a_started_navigation_ends_when_loading_stops_with_no_new_document() {
             "started, download",
             Ready::started(),
             &download,
-            Some((1, Effect::Stayed)),
+            Some((1, Effect::Stopped)),
         ),
         (
             "history step, download",

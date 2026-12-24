@@ -71,7 +71,7 @@ define_tool_capabilities! {
     ListDir => "list_dir" : "List a directory.",
     Powershell => "powershell" : "Run PowerShell commands.",
     Process => "process" : "Start, poll, and stop background processes.",
-    PullRequests => "pull_requests" : "Link and watch GitHub pull requests; rho wakes the session on changes.",
+    PullRequests => "pull_requests" : "Link and watch pull requests; rho wakes the session on changes.",
     Questionnaire => "questionnaire" : "Ask the user structured questions.",
     ReadFile => "read_file" : "Read files, documents, and images.",
     Rho => "rho" : "Inspect the running Rho harness.",
@@ -278,7 +278,8 @@ pub enum ToolPolicy {
 /// `claude-agent-acp` and uses Claude Code tool names. `Antigravity` delegates
 /// the loop to `agy acp` and uses the closed Antigravity tool vocabulary.
 /// `Devin` delegates the loop to Devin Cloud over `devin acp --cloud`, whose
-/// agent runs every tool on its own VM.
+/// agent runs every tool on its own VM. `Kiro` delegates the loop to
+/// `kiro-cli acp`, whose tools the permission mode decides.
 #[derive(
     Clone, Copy, Debug, Default, Hash, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize,
 )]
@@ -289,21 +290,29 @@ pub enum AgentRuntime {
     ClaudeCli,
     Antigravity,
     Devin,
+    Kiro,
 }
 
 impl AgentRuntime {
     /// Every runtime, rho's first.
-    pub const ALL: [Self; 4] = [Self::Rho, Self::ClaudeCli, Self::Antigravity, Self::Devin];
+    pub const ALL: [Self; 5] = [
+        Self::Rho,
+        Self::ClaudeCli,
+        Self::Antigravity,
+        Self::Devin,
+        Self::Kiro,
+    ];
 
     /// The built-in agent a daemon session on this runtime runs as, whose
     /// id is the runtime's name: `None` for rho, whose sessions run as any
-    /// agent of rho's runtime. Only these agents run a session on another
-    /// runtime; a user's agent on one runs only through the `agent` tool.
+    /// agent of rho's runtime. Of the agents written for another runtime
+    /// only these run a session; a user's runs only through the `agent`
+    /// tool. Claude Code also runs agents of rho's (`on_runtime`).
     /// The ids are reserved from every tier, so no file stands in for them.
     pub fn session_agent(self) -> Option<&'static str> {
         match self {
             Self::Rho => None,
-            Self::ClaudeCli | Self::Antigravity | Self::Devin => Some(self.as_str()),
+            Self::ClaudeCli | Self::Antigravity | Self::Devin | Self::Kiro => Some(self.as_str()),
         }
     }
 
@@ -316,6 +325,7 @@ impl AgentRuntime {
             Self::ClaudeCli => Some(crate::claude_runtime::models::CLAUDE_CODE_SOURCE_LABEL),
             Self::Antigravity => Some(crate::antigravity_runtime::ANTIGRAVITY_LABEL_NAME),
             Self::Devin => Some(crate::devin_runtime::DEVIN_LABEL_NAME),
+            Self::Kiro => Some(crate::kiro_runtime::KIRO_LABEL_NAME),
         }
     }
 
@@ -335,7 +345,7 @@ impl AgentRuntime {
     /// ([`Self::label`], [`Self::display_label`]).
     pub fn is_preview(self) -> bool {
         match self {
-            Self::Devin => true,
+            Self::Devin | Self::Kiro => true,
             Self::Rho | Self::ClaudeCli | Self::Antigravity => false,
         }
     }
@@ -368,6 +378,7 @@ impl AgentRuntime {
             Self::ClaudeCli => "Claude Code",
             Self::Antigravity => "Antigravity",
             Self::Devin => "Devin",
+            Self::Kiro => "Kiro",
         }
     }
 
@@ -377,6 +388,7 @@ impl AgentRuntime {
             Self::ClaudeCli => "claude-cli",
             Self::Antigravity => "antigravity",
             Self::Devin => "devin",
+            Self::Kiro => "kiro",
         }
     }
 
@@ -387,7 +399,7 @@ impl AgentRuntime {
     pub fn is_external_cli(self) -> bool {
         match self {
             Self::Rho => false,
-            Self::ClaudeCli | Self::Antigravity | Self::Devin => true,
+            Self::ClaudeCli | Self::Antigravity | Self::Devin | Self::Kiro => true,
         }
     }
 }
@@ -407,6 +419,7 @@ impl FromStr for AgentRuntime {
             "claude-cli" => Ok(Self::ClaudeCli),
             "antigravity" => Ok(Self::Antigravity),
             "devin" => Ok(Self::Devin),
+            "kiro" => Ok(Self::Kiro),
             REMOVED_CURSOR_RUNTIME => Err(AgentRuntimeError::Removed {
                 value: value.to_string(),
             }),
@@ -424,6 +437,7 @@ const REMOVED_CURSOR_RUNTIME: &str = "cursor";
 
 #[derive(Clone, Debug, Error, PartialEq, Eq)]
 pub enum AgentRuntimeError {
+    // Models read this too, so it leaves out Kiro while that is a preview.
     #[error("unknown runtime '{value}'; expected rho, claude-cli, antigravity, or devin")]
     Unknown { value: String },
     #[error("runtime '{value}' was removed in rho 3.10; use claude-cli or antigravity")]
@@ -506,6 +520,18 @@ pub struct DevinAgentConfig {
     pub options: RuntimeOptions,
 }
 
+/// Settings that only the Kiro runtime understands.
+///
+/// The permission mode alone decides which of Kiro's tools a run has (see
+/// `kiro_runtime::fence`), so a definition names no tools.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct KiroAgentConfig {
+    /// Session `model` config option value. `None` keeps Kiro's default.
+    pub model: Option<String>,
+    /// Front matter `options:`, such as `effortLevel: high`.
+    pub options: RuntimeOptions,
+}
+
 /// The runtime together with the settings only that runtime understands.
 ///
 /// One value carries the whole runtime axis, so a definition cannot pair one
@@ -520,6 +546,7 @@ pub enum AgentRuntimeSpec {
     ClaudeCli(ClaudeAgentConfig),
     Antigravity(AntigravityAgentConfig),
     Devin(DevinAgentConfig),
+    Kiro(KiroAgentConfig),
 }
 
 impl Default for AgentRuntimeSpec {
@@ -539,11 +566,12 @@ impl AgentRuntimeSpec {
             Self::ClaudeCli(_) => AgentRuntime::ClaudeCli,
             Self::Antigravity(_) => AgentRuntime::Antigravity,
             Self::Devin(_) => AgentRuntime::Devin,
+            Self::Kiro(_) => AgentRuntime::Kiro,
         }
     }
 
     /// Pass-through model for external runtimes: the session `model` option
-    /// for Claude Code and Antigravity, `devin_version` for Devin.
+    /// for Claude Code, Antigravity and Kiro, `devin_version` for Devin.
     ///
     /// `Some` for every external runtime (inner `None` keeps its default).
     /// `None` for Rho, which uses [`ModelPolicy`] instead.
@@ -552,6 +580,7 @@ impl AgentRuntimeSpec {
             Self::ClaudeCli(config) => Some(&config.model),
             Self::Antigravity(config) => Some(&config.model),
             Self::Devin(config) => Some(&config.model),
+            Self::Kiro(config) => Some(&config.model),
             Self::Rho { .. } => None,
         }
     }
@@ -564,6 +593,7 @@ impl AgentRuntimeSpec {
             Self::ClaudeCli(config) => Some(&config.options),
             Self::Antigravity(config) => Some(&config.options),
             Self::Devin(config) => Some(&config.options),
+            Self::Kiro(config) => Some(&config.options),
             Self::Rho { .. } => None,
         }
     }
@@ -574,6 +604,7 @@ impl AgentRuntimeSpec {
             Self::ClaudeCli(config) => Some(&mut config.model),
             Self::Antigravity(config) => Some(&mut config.model),
             Self::Devin(config) => Some(&mut config.model),
+            Self::Kiro(config) => Some(&mut config.model),
             Self::Rho { .. } => None,
         }
     }
@@ -672,7 +703,8 @@ impl AgentDefinition {
                 AgentRuntimeSpec::Rho { model, .. } => Cow::Borrowed(model),
                 AgentRuntimeSpec::ClaudeCli(_)
                 | AgentRuntimeSpec::Antigravity(_)
-                | AgentRuntimeSpec::Devin(_) => {
+                | AgentRuntimeSpec::Devin(_)
+                | AgentRuntimeSpec::Kiro(_) => {
                     unreachable!("external CLI runtimes expose a pass-through model")
                 }
             },
@@ -684,7 +716,9 @@ impl AgentDefinition {
         match &self.runtime {
             AgentRuntimeSpec::Rho { reasoning, .. } => *reasoning,
             AgentRuntimeSpec::ClaudeCli(config) => config.reasoning,
-            AgentRuntimeSpec::Antigravity(_) | AgentRuntimeSpec::Devin(_) => None,
+            AgentRuntimeSpec::Antigravity(_)
+            | AgentRuntimeSpec::Devin(_)
+            | AgentRuntimeSpec::Kiro(_) => None,
         }
     }
 
@@ -722,7 +756,8 @@ impl AgentDefinition {
             | (
                 AgentRuntimeSpec::ClaudeCli(_)
                 | AgentRuntimeSpec::Antigravity(_)
-                | AgentRuntimeSpec::Devin(_),
+                | AgentRuntimeSpec::Devin(_)
+                | AgentRuntimeSpec::Kiro(_),
                 _,
                 _,
             ) => None,
@@ -799,6 +834,8 @@ impl AgentDefinition {
                     }
                     // Devin's own, which a definition does not list.
                     AgentRuntimeSpec::Devin(_) => hash_field(&mut hash, b"tools:devin"),
+                    // The permission mode's, which a definition does not list.
+                    AgentRuntimeSpec::Kiro(_) => hash_field(&mut hash, b"tools:kiro"),
                 }
             }
             FingerprintEncoding::LegacyV1 { tools } => match tools {

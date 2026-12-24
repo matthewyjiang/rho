@@ -80,6 +80,7 @@ exit 1
             org_id: None,
             org_name: None,
             subscription_type: Some("pro".into()),
+            login_expires_at: None,
         }
     );
 }
@@ -109,6 +110,7 @@ exit 2
             org_id: None,
             org_name: None,
             subscription_type: None,
+            login_expires_at: None,
         }
     );
 }
@@ -228,5 +230,135 @@ exit 1
     assert!(
         !status.logged_in,
         "status after failed logout child must still report signed out"
+    );
+}
+
+/// A stand-in for `claude-agent-acp`, whose `auth status` runs `body`, and
+/// the environment a client's session runs it in.
+#[cfg(unix)]
+struct StandIn {
+    root: tempfile::TempDir,
+}
+
+#[cfg(unix)]
+impl StandIn {
+    fn new(body: &str) -> Self {
+        let root = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(root.path().join("home/.claude")).unwrap();
+        let script = format!("printf '%s\\n' \"$@\" > \"$HOME/args\"\n{body}\n");
+        std::fs::write(root.path().join("adapter"), script).unwrap();
+        Self { root }
+    }
+
+    fn path(&self, name: &str) -> std::path::PathBuf {
+        self.root.path().join(name)
+    }
+
+    /// The check's answer, with the store of the sign-in open or not.
+    async fn state(&self, store_is_open: bool) -> SignInState {
+        // Read by a stable shell, never executed itself (see `STABLE_SH`).
+        let adapter =
+            CliExecutable::interpreted(STABLE_SH.into(), vec![self.path("adapter").into()]);
+        let home = self.path("home");
+        let environment =
+            Ambient::client(&[("HOME", home.to_str().unwrap()), ("PATH", "/usr/bin:/bin")]);
+        let managed = ManagedPlaces {
+            folders: vec![self.path("managed")],
+            ..ManagedPlaces::default()
+        };
+        sign_in_state_in(&managed, || store_is_open, &adapter, &environment).await
+    }
+
+    /// The arguments its last run got, a line each, if it ran.
+    fn args(&self) -> Option<String> {
+        std::fs::read_to_string(self.path("home/args")).ok()
+    }
+}
+
+// Covers: what each answer of the CLI says of the sign-in, and that it is
+// always asked with its network blocked: without these exact settings a check
+// may renew or empty the user's stored sign-in.
+// Owner: Claude Code's sign-in check.
+#[cfg(unix)]
+#[tokio::test]
+async fn the_sign_in_is_read_with_the_network_blocked() {
+    let cases = [
+        (
+            r#"{"loggedIn":false,"loginExpiresAt":null}"#,
+            1,
+            SignInState::SignedOut,
+        ),
+        (
+            r#"{"loggedIn":true,"loginExpiresAt":null}"#,
+            0,
+            SignInState::SignedIn,
+        ),
+        (
+            r#"{"loggedIn":true,"loginExpiresAt":"2999-01-01T00:00:00.000Z"}"#,
+            0,
+            SignInState::SignedIn,
+        ),
+        (
+            r#"{"loggedIn":true,"loginExpiresAt":"2020-01-01T00:00:00.000Z"}"#,
+            0,
+            SignInState::Expired,
+        ),
+        // A shape this rho does not know says nothing about the date.
+        (
+            r#"{"loggedIn":true,"loginExpiresAt":17}"#,
+            0,
+            SignInState::SignedIn,
+        ),
+        ("not json", 1, SignInState::Unknown),
+        ("", 1, SignInState::Unknown),
+    ];
+    for (answer, exit, expected) in cases {
+        let adapter = StandIn::new(&format!("printf '%s' '{answer}'\nexit {exit}"));
+        assert_eq!(
+            adapter.state(/*store_is_open*/ true).await,
+            expected,
+            "{answer}"
+        );
+        assert_eq!(
+            adapter.args().as_deref(),
+            Some(concat!(
+                "--cli\n--settings\n",
+                r#"{"env":{"HTTPS_PROXY":"http://127.0.0.1:9","https_proxy":"http://127.0.0.1:9","NO_PROXY":"","no_proxy":""}}"#,
+                "\nauth\nstatus\n"
+            ))
+        );
+    }
+}
+
+// Covers: the CLI is not run at all under settings that may undo the blocked
+// network, nor with a store that would ask for a password.
+// Owner: Claude Code's sign-in check.
+#[cfg(unix)]
+#[tokio::test]
+async fn the_sign_in_is_not_checked_where_that_is_not_safe() {
+    for (managed, store_is_open) in [(true, true), (false, false)] {
+        let adapter = StandIn::new(r#"printf '%s' '{"loggedIn":false}'"#);
+        if managed {
+            std::fs::create_dir(adapter.path("managed")).unwrap();
+            std::fs::write(adapter.path("managed/managed-settings.json"), "{}").unwrap();
+        }
+        assert_eq!(
+            (adapter.state(store_is_open).await, adapter.args()),
+            (SignInState::Unknown, None),
+            "managed: {managed}, store open: {store_is_open}"
+        );
+    }
+}
+
+// Covers: a CLI that never answers leaves the sign-in unknown instead of
+// failing the check. The paused clock runs out the probe's budget at once.
+// Owner: Claude Code's sign-in check.
+#[cfg(unix)]
+#[tokio::test(start_paused = true)]
+async fn a_cli_that_hangs_leaves_the_sign_in_unknown() {
+    let adapter = StandIn::new("exec sleep 600");
+    assert_eq!(
+        adapter.state(/*store_is_open*/ true).await,
+        SignInState::Unknown
     );
 }

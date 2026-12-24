@@ -173,9 +173,12 @@ pub struct RunStatus {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum RunFailure {
-    /// The external agent could not resume the session the run continues
-    /// (`session/resume`), so its conversation is not there to continue.
+    /// The external agent could not reopen the session the run continues
+    /// (`session/resume` or `session/load`), so its conversation is not
+    /// there to continue.
     ConversationNotRestored,
+    /// The external agent wants a sign-in it does not have.
+    SignInRequired,
     /// One a newer rho wrote.
     #[serde(other)]
     Other,
@@ -295,6 +298,8 @@ fn write_status_inner(path: &Path, status: &RunStatus, force: bool) -> std::io::
 fn write_status_locked(path: &Path, status: &RunStatus, force: bool) -> std::io::Result<()> {
     // One read covers monotonicity and finish-time preservation for same-run updates.
     let existing = if force { None } else { read_status(path) };
+    #[cfg(test)]
+    tests::after_status_read();
     if !force
         && !status.state.is_terminal()
         && existing

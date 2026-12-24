@@ -37,7 +37,7 @@ async fn a_daemon_that_predates_the_server_is_refused_with_what_to_do() {
         &CallerContext::ROOT,
         ClientEnvironment::default(),
         Limits {
-            max_sessions: 1,
+            max_sessions: Some(1),
             max_depth: 1,
         },
     );

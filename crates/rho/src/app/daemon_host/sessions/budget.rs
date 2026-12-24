@@ -28,23 +28,26 @@
 //! (`agent_concurrency::RunSlot`), so the session that would answer it
 //! through `sessions answer` can take the slot to do so.
 //!
-//! A Claude Code or Antigravity turn's agent makes its own model requests,
+//! The agent of a turn on another runtime makes its own model requests,
 //! which rho cannot hold back, so such a turn lends its slot only while it
-//! does not run alone and the agent waits on rho's served tools alone
-//! ([`Lending::WhileAgentBlocked`], `agent_activity`): blocked on one of its
-//! requests to them, a `tools/call` or, for Antigravity, an `await` of a
-//! call still running, with no tool call of its own in progress, since a
-//! Claude Code Task subagent makes model requests while its agent waits.
+//! does not run alone and the agent waits on rho's served tools or a person
+//! alone ([`Lending::WhileAgentBlocked`], `agent_activity`): blocked on one
+//! of its requests to the tools, a `tools/call` or, over the stdio bridge, an
+//! `await` of a call still running, or on a person's answer to what it
+//! asked them, with no tool call of its own in progress but those that wait
+//! for that answer, since a Claude Code Task subagent makes model requests
+//! while its agent waits.
 //! Not running alone, for such a turn, means waiting on sessions or
 //! subagents it started, or on a person: a served call's approval or
 //! question puts its job waiting for input, so a turn whose agent waits in
-//! that call lends.
+//! that call lends, and so does the agent's own ask, whose answer takes the
+//! slot back before the agent hears it (`acp_asks`).
 //! The turn decides to lend under the slot's lock, where a request's answer
 //! looks for a lent slot to take back ([`ModelSlot::give_back_if`]). Each
 //! request takes a slot back for the turn, in line, its job requeued while
 //! it waits, before its answer goes back to the agent
-//! ([`ModelSlot::retake`]), an Antigravity call's answer that it is still
-//! running included, since agy goes on while that call runs; the turn then
+//! ([`ModelSlot::retake`]), a bridged call's answer that it is still
+//! running included, since the agent goes on while that call runs; the turn then
 //! keeps the slot until it lends again, at once if the agent still waits on
 //! another request.
 //!
@@ -55,7 +58,7 @@
 //! - after the budget ended a wait without a slot ([`in_line`]'s `None`),
 //!   which it should never do;
 //! - after an answer its transport sent before the slot came back, past the
-//!   transport's deadline, as each Antigravity answer goes back ahead of
+//!   transport's deadline, as each bridged answer goes back ahead of
 //!   agy's limit on an MCP call ([`ModelSlot::overdue`]): the turn runs over
 //!   the budget, logged and shown in its transcript once, until a later
 //!   answer finds a slot free, its answers waiting in no line meanwhile;
@@ -65,11 +68,13 @@
 //!   the background, as a Claude Code `run_in_background` Bash or Task call
 //!   may (not verified against the agent): the call no longer counts as in
 //!   progress (`OwnCalls`), so the turn may lend while that work makes
-//!   model requests.
+//!   model requests, and, while that work asks a person for approval, while
+//!   the agent itself makes them.
 
 use std::{
     convert::Infallible,
     future::Future,
+    pin::Pin,
     sync::{Arc, Mutex, MutexGuard, PoisonError, Weak},
 };
 
@@ -131,9 +136,10 @@ pub(super) async fn admit(
     let permits = match acquire.as_mut().now_or_never() {
         Some(permits) => permits,
         None => {
-            // Answered as begun, but not recorded so: nothing ran yet, so
-            // a later daemon runs the prompt when it is sent again.
-            view.accepted();
+            // Answered as begun, but not recorded so: nothing ran yet.
+            if !view.accept() {
+                return Err(Withdrawn);
+            }
             tokio::select! {
                 biased;
                 () = stopping.cancelled() => None,
@@ -152,11 +158,11 @@ pub(super) enum Lending {
     /// Whenever: a Rho turn, whose runtime takes a slot back before each
     /// model request ([`ModelSlot`] as its [`ModelRequestGate`]).
     WhileWaiting,
-    /// Only while the session's agent waits on the served tools alone
-    /// ([`super::agent_activity::Activity::waits_on_served_tools`]): a
-    /// Claude Code or Antigravity turn, whose agent makes its own model
-    /// requests. Each request takes a slot back before its answer goes
-    /// back ([`ModelSlot::retake`]).
+    /// Only while the session's agent waits on the served tools or a person
+    /// alone ([`super::agent_activity::Activity::waits`]): a turn on another
+    /// runtime, whose agent makes its own model requests. Each request, and
+    /// each ask, takes a slot back before its answer goes back
+    /// ([`ModelSlot::retake`]).
     WhileAgentBlocked,
 }
 
@@ -167,7 +173,7 @@ impl Lending {
     fn lends_now(self, activity: &AgentActivity, jobs: &JobRegistry, job: &JobId) -> bool {
         let agent_allows = match self {
             Self::WhileWaiting => true,
-            Self::WhileAgentBlocked => activity.now().waits_on_served_tools(),
+            Self::WhileAgentBlocked => activity.now().waits(),
         };
         agent_allows && !jobs.runs_alone(job)
     }
@@ -177,11 +183,16 @@ impl Slot {
     /// Runs `turn`, the turn of `session`, lending the slot whenever the
     /// turn does not run alone and `lending` allows; the session's
     /// [`ModelSlot`] takes one again for the turn while it is lent.
+    ///
+    /// Boxed, since each layer around the turn holds copies of it on the
+    /// stack: unboxed, an agent's run, and `/agent:` starting MCP servers,
+    /// overflowed the daemon's worker stack in a debug build, which aborts
+    /// the daemon.
     pub(super) async fn run_budgeted<T>(
         self,
         session: &Arc<LoadedSession>,
         lending: Lending,
-        turn: impl Future<Output = T>,
+        turn: Pin<Box<impl Future<Output = T>>>,
     ) -> T {
         match self {
             Self::Unbudgeted => turn.await,
@@ -375,18 +386,19 @@ impl ModelSlot {
     /// turn's run shows, only as the turn first runs over: each of agy's
     /// `await`s of a long call may miss its deadline again, and the turn
     /// says nothing more until it holds a slot again. Nothing for a turn
-    /// that holds a slot after all, as when another request took it back.
+    /// that holds a slot after all, as when another request took it back,
+    /// or once the budget has no cap to run over.
     fn overdue(&self) -> Option<String> {
-        let (line, session) = {
+        let (limit, session) = {
             let mut state = self.state();
             let turn = state
                 .as_mut()
                 .filter(|turn| turn.held.is_none() && !turn.over_budget)?;
+            let limit = turn.line.limit()?;
             turn.over_budget = true;
-            (turn.line.clone(), turn.session.clone())
+            (limit, turn.session.clone())
         };
         let budget = Budget::AgentConcurrency.setting();
-        let limit = line.limit();
         let job = session.upgrade().map(|session| session.job.clone());
         tracing::warn!(
             budget,

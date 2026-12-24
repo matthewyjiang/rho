@@ -170,6 +170,12 @@ impl Connection {
                         .map(|params| Route::Stream(StreamRequest::Login(params))),
                     MCP_LOGIN => decode_params::<McpLogin>(params)
                         .map(|params| Route::Stream(StreamRequest::McpLogin(params))),
+                    RUNTIME_LOGIN => decode_params::<RuntimeLogin>(params).map(|params| {
+                        Route::Stream(StreamRequest::RuntimeLogin(params, caller.for_call()))
+                    }),
+                    SHARED_GET => decode_params::<SharedGet>(params).map(|params| {
+                        Route::Stream(StreamRequest::Watch(WatchRequest::Shared(params)))
+                    }),
                     CONFIG_GET => decode_params::<ConfigGet>(params).map(|params| {
                         Route::Stream(StreamRequest::Watch(WatchRequest::Config(params)))
                     }),
@@ -218,6 +224,9 @@ impl Connection {
                     method => {
                         let call = ServiceCall::decode(method, params)?;
                         match &call {
+                            ServiceCall::ConfigureSession(params) => {
+                                declared.permit_change(&params.change)?
+                            }
                             ServiceCall::NewSession(query) => {
                                 declared.permit_setup(&query.params.setup)?
                             }
@@ -290,6 +299,11 @@ impl Connection {
             .and_then(Value::as_bool)
             .unwrap_or(false);
         // Read leniently too: a value that is not a string names nothing.
+        let generation = params
+            .as_ref()
+            .and_then(|p| p.get("bridge_generation"))
+            .and_then(Value::as_str)
+            .map(str::to_owned);
         let bridge_device = params
             .as_ref()
             .and_then(|params| params.get("bridge_device"))
@@ -338,11 +352,16 @@ impl Connection {
             answer = answer.with_compression(Compression::Zstd);
         }
         let mut caller = Caller::with_streams(self.this, client.clone(), self.streams.clone());
+        caller.frontend = declared.permit(HOST_INFO).is_ok();
+        caller.role = Some(declared.role());
         // A linked machine's connection is no device's, whatever the hello
         // also says.
         match (bridge_peer, bridge_device) {
             (Some(peer), _) => caller = caller.from_bridge_peer(peer),
-            (None, Some(device)) => caller = caller.from_bridge_device(device),
+            (None, Some(device)) => {
+                caller = caller.from_bridge_device(device);
+                caller.bridge_generation = generation;
+            }
             (None, None) => {}
         }
         let host_reader = reads_host.then(|| caller.for_call());

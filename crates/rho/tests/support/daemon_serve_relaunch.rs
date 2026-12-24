@@ -9,7 +9,9 @@ use pretty_assertions::assert_eq;
 use tokio::io::{AsyncBufReadExt, BufReader};
 
 use super::{
-    serve_http::{free_port, next_line, status_without_token, took_over, write_newer_rho},
+    serve_http::{
+        free_port, next_line, status_without_token, swap_running_rho, took_over, write_newer_rho,
+    },
     sessions::{Sandbox, DEADLINE},
 };
 
@@ -35,8 +37,8 @@ impl Install {
     fn replace(&self) {
         let staged = self.dir.path().join("rho.new.exe");
         write_newer_rho(&staged);
-        fs::rename(self.rho(), self.dir.path().join("rho.old.exe")).unwrap();
-        fs::rename(&staged, self.rho()).unwrap();
+        let aside = self.dir.path().join("rho.old.exe");
+        swap_running_rho(&self.rho(), &staged, &aside);
     }
 }
 

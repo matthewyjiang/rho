@@ -59,16 +59,17 @@ pub enum MachinesCommand {
         target: Option<String>,
         /// Print one JSON document instead of text. Without HOST or STRING,
         /// prints the link string and when it expires, and does not wait.
-        #[arg(long, conflicts_with = "all")]
+        /// With --all, says what came of each machine.
+        #[arg(long)]
         json: bool,
-        /// Then link with every machine the other is linked with. Exits
+        /// Then link with the other machine's direct links only. Exits
         /// with an error unless every one of them is linked with this one.
         #[arg(long, requires = "target")]
         all: bool,
-        /// The `rho` to run on HOST over ssh. A non-interactive ssh shell
-        /// often lacks `~/.local/bin` or mise's shims on its `PATH`.
-        #[arg(long, value_name = "PATH", default_value = "rho")]
-        rho: String,
+        /// Run this `rho` on HOST instead of searching its PATH,
+        /// ~/.local/bin and mise's shims.
+        #[arg(long, value_name = "PATH")]
+        rho: Option<String>,
     },
     /// Set what a linked machine may do here: start sessions, up to a
     /// permission mode, in any folder or only some.

@@ -8,7 +8,8 @@ use rho_sdk::{SessionOptions, UserInput};
 use serde::{Deserialize, Serialize};
 
 use super::{
-    build::{build_session, mcp_discovery, session_config},
+    build::{bind_mcp_sources, build_session, session_config},
+    current_mcp::CurrentMcp,
     model_scoped_config,
     open::session_options_for_id,
     CommandRejected, PromptScope, SessionPermission, SessionRuntime, SessionUse,
@@ -19,7 +20,7 @@ use crate::{
         agent_binding::{AgentBinder, AgentInvocation, AgentRole, BoundAgent, ModelOverride},
         agent_reopen::{reopened, Instructions},
         session_assembly::BuiltSession,
-        tools_prompt::ToolSourceLoad,
+        tools_prompt::{ModelSettles, ToolSourceLoad},
     },
     config::Config,
     session::Session as StoredSession,
@@ -127,16 +128,18 @@ impl SessionRuntime {
         };
         let snapshot = self.durable_snapshot();
         if snapshot.metadata().contains_key(MODEL_OVERRIDE_METADATA) {
-            stored.save_snapshot(&snapshot, &[])?;
+            self.started_sessions
+                .commit(snapshot, |snapshot| stored.save_snapshot(snapshot, &[]))?;
         }
         Ok(())
     }
 
     /// Rebuilds a fresh child for `task` within `prompt`, with its selected
-    /// model and definition's prompt and tools. The host then submits only
-    /// the task to the model as the prompt's turn; the original command
-    /// remains in display history so the host can show how the child was
-    /// launched.
+    /// model and definition's prompt and tools, and the MCP servers the
+    /// config file names now rather than `process_config`'s. The host then
+    /// submits only the task to the model as the prompt's turn; the original
+    /// command remains in display history so the host can show how the child
+    /// was launched.
     pub(crate) async fn rebind_agent(
         &mut self,
         prompt: &PromptScope,
@@ -152,12 +155,19 @@ impl SessionRuntime {
         let model_override = task.model_override.clone();
         let cwd = self.storage.cwd().to_path_buf();
         let added_dirs = self.added_dirs.clone();
-        let build = self.build.clone();
+        let mut build = self.build.clone();
+        // A rebind runs within a prompt, which must find its tools there.
+        build.host.tool_sources = ToolSourceLoad::Inline;
         let host_mcp = self.host_mcp.clone();
+        let CurrentMcp { servers, notice } = CurrentMcp::read(&build.launch.config_path);
+        let process_config = Config {
+            mcp: servers,
+            ..process_config.clone()
+        };
         self.rebind_agent_with(
             prompt,
             task,
-            process_config,
+            &process_config,
             |base| {
                 let mut bound = bind_delegated_agent(
                     definition,
@@ -176,21 +186,19 @@ impl SessionRuntime {
                     &config,
                     &cwd,
                     &added_dirs,
-                    // A rebind runs within a prompt, which must find its
-                    // tools there.
-                    ToolSourceLoad::Inline,
+                    ModelSettles::AtOpen,
                     |_| Ok(session_options_for_id(id)),
                 ))
                 .await
                 .inspect(|(built, _)| {
-                    built
-                        .tools
-                        .mcp_host()
-                        .set_discovery(mcp_discovery(&build, &host_mcp, &cwd));
+                    bind_mcp_sources(built, &build, &host_mcp, &cwd);
                 })
             },
         )
-        .await
+        .await?;
+        // A session without tools starts no servers either way.
+        self.notice_with_next_turn(notice.filter(|_| !self.build.launch.left_out.tools));
+        Ok(())
     }
 
     /// Keep the rebind transaction independent of credential/provider discovery
@@ -270,7 +278,7 @@ impl SessionRuntime {
         }
         // Publish the concrete selection and delegated identity in one durable
         // replacement, before teardown or host notifications can suspend us.
-        let initial_snapshot = task.model_override.as_ref().map(|_| {
+        let initial_snapshot = {
             super::persist::DurableState {
                 prompt: built.prompt.clone(),
                 todo: built.tools.todo_state(),
@@ -285,11 +293,14 @@ impl SessionRuntime {
                 continuation: self.continuation.clone(),
             }
             .decorate(built.session.snapshot())
-        });
+        };
         // An ephemeral session has no file to record the rebind on.
+        let choice = self.started_sessions.clone();
         let rebound = self.stored().and_then(|stored| {
             stored.map_or(Ok(()), |stored| {
-                stored.rebind_fresh_delegated_agent(&bound.saved(), initial_snapshot.as_ref())
+                choice.commit(initial_snapshot, |snapshot| {
+                    stored.rebind_fresh_delegated_agent(&bound.saved(), Some(snapshot))
+                })
             })
         });
         if let Err(error) = rebound {
@@ -308,7 +319,8 @@ impl SessionRuntime {
         self.auth_origin = chosen.auth_origin;
         tracing::debug!(previous = %self.agent.id(), agent = %bound.id(), "rebound session agent");
         self.agent = bound;
-        self.built.tools.bind_recall(self.storage.file());
+        self.built.tools.bind_storage(self.storage.file());
+        self.report_ignored_model_prompts();
         // The rebuilt tools hold new subagents.
         self.send_child_questions_to_host();
         Ok(())
@@ -380,7 +392,7 @@ pub(in crate::app) fn loaded_agent_with(
         auth: &saved.auth,
     });
     let mut bound = bind(definition, selection, launch_agent, &config)?;
-    bound.origin = (bound.definition() == current).then_some(entry.metadata.origin);
+    bound.origin = Some(entry.metadata.origin);
     let config = bound
         .rho_config()
         .cloned()

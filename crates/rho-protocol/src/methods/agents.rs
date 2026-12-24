@@ -122,7 +122,14 @@ pub struct AgentInfo {
     pub plugin: Option<String>,
     /// What the user may change.
     pub access: AgentAccess,
+    /// The runtime its definition names.
     pub runtime: AgentRuntime,
+    /// The runtimes a session can run it on, each one [`super::SESSION_NEW`]
+    /// takes with it as `runtime` and `agent`. Absent from a daemon that
+    /// predates the field, whose sessions run it on [`Self::runtime`] alone,
+    /// and for an agent no session runs as, such as an internal one.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub runtimes: Vec<AgentRuntime>,
     pub description: String,
     /// The model its definition names. An internal agent's is
     /// [`AgentModelPolicy::Inherit`]: it runs on its override, or else on
@@ -155,7 +162,8 @@ pub struct AgentInfo {
 }
 
 impl AgentInfo {
-    /// Builds it from each of its fields.
+    /// Builds it from each of its fields but [`Self::runtimes`], which are
+    /// none until [`Self::with_runtimes`] sets them.
     #[allow(clippy::too_many_arguments)]
     pub fn new(
         id: String,
@@ -182,6 +190,7 @@ impl AgentInfo {
             plugin,
             access,
             runtime,
+            runtimes: Vec::new(),
             description,
             model,
             model_override,
@@ -193,6 +202,12 @@ impl AgentInfo {
             inherits_claude_config,
             prompt,
         }
+    }
+
+    /// The agent, which sessions run on `runtimes` ([`Self::runtimes`]).
+    #[must_use]
+    pub fn with_runtimes(self, runtimes: Vec<AgentRuntime>) -> Self {
+        Self { runtimes, ..self }
     }
 }
 

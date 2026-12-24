@@ -121,6 +121,7 @@ pub struct ToolSetOptions {
     pull_requests: Option<crate::app::pull_requests::PullRequestInbox>,
     browser: Option<crate::browser::SessionBrowser>,
     caller: ToolCaller,
+    result_limit: Option<usize>,
 }
 
 impl Default for ToolSetOptions {
@@ -143,6 +144,7 @@ impl ToolSetOptions {
             pull_requests: None,
             browser: None,
             caller: ToolCaller::RhoLoop,
+            result_limit: None,
         }
     }
 
@@ -150,6 +152,13 @@ impl ToolSetOptions {
     /// ([`ToolCaller::RhoLoop`]).
     pub(crate) fn caller(mut self, caller: ToolCaller) -> Self {
         self.caller = caller;
+        self
+    }
+
+    /// The longest tool result, in bytes, the caller's runtime keeps whole:
+    /// `ui` returns its notation in parts that fit. No limit unless set.
+    pub(crate) fn result_limit(mut self, bytes: usize) -> Self {
+        self.result_limit = Some(bytes);
         self
     }
 
@@ -307,6 +316,8 @@ pub struct AppToolSet {
     /// Present only when the `sessions` tool is installed, since recall is
     /// the only way to read an elided result back.
     recall: Option<crate::session::recall::RecallStore>,
+    /// What the agent saw of each file, which its `write` checks.
+    seen_files: rho_tools::SeenFiles,
     todo: super::todo::TodoState,
     /// The session's A2UI surfaces, when the `ui` tool is installed.
     surfaces: Option<super::ui::SurfaceHost>,
@@ -353,6 +364,7 @@ impl AppToolSet {
             session_search: super::sessions::SessionBinding::default(),
             self_asks: super::questionnaire_tool::SelfAsks::default(),
             recall: None,
+            seen_files: rho_tools::SeenFiles::default(),
             todo: super::todo::TodoState::default(),
             surfaces: None,
             pull_requests: None,
@@ -374,6 +386,7 @@ impl AppToolSet {
             pull_requests,
             browser,
             caller,
+            result_limit,
         } = options;
         let mut tool_set = Self::disabled_for(environment.credentials());
         tool_set.secrets = environment.secrets_view();
@@ -394,6 +407,7 @@ impl AppToolSet {
             tool_set.checkpoint_tracker.clone(),
             config.resolved_edit_tool(),
             config.rtk,
+            tool_set.seen_files.clone(),
         ));
         if capabilities.contains(&ToolCapability::Process) {
             let bundle = super::process::sdk_bundle(
@@ -448,7 +462,11 @@ impl AppToolSet {
             ));
         }
         if let (true, Some(surfaces)) = (capabilities.contains(&ToolCapability::Ui), surfaces) {
-            tool_set.add_bundle(super::ui::UiBundle::new(surfaces.clone(), caller));
+            tool_set.add_bundle(super::ui::UiBundle::new(
+                surfaces.clone(),
+                caller,
+                result_limit,
+            ));
             tool_set.surfaces = Some(surfaces);
         }
         if let (true, Some(inbox)) = (
@@ -691,12 +709,30 @@ impl AppToolSet {
         self.session_search.bind_peers(inbox);
     }
 
-    /// Binds where elided tool results are saved, for hosts without an
-    /// interactive session controller. No-op when recall is unavailable.
-    pub(crate) fn bind_recall(&self, storage: Option<&crate::session::Session>) {
-        if let Some(recall) = &self.recall {
-            recall.bind(storage.and_then(crate::session::Session::recall_dir));
+    /// Binds what the tools keep beside the session's transcript: the tool
+    /// results compaction elides, when recall is available, and what the
+    /// agent saw of each file.
+    pub(crate) fn bind_storage(&self, storage: Option<&crate::session::Session>) {
+        self.storage_binding()(storage);
+    }
+
+    pub(crate) fn storage_binding(
+        &self,
+    ) -> impl Fn(Option<&crate::session::Session>) + Send + Sync + 'static {
+        let (recall, seen) = (self.recall.clone(), self.seen_files.clone());
+        move |storage| {
+            if let Some(recall) = &recall {
+                recall.bind(storage.and_then(crate::session::Session::recall_dir));
+            }
+            if let Some(session) = storage {
+                crate::session::seen_files::keep(&seen, session);
+            }
         }
+    }
+
+    /// Gives a fork what `parent`'s agent saw of files.
+    pub(crate) fn inherit_seen_files(&self, parent: &crate::session::Session) {
+        crate::session::seen_files::inherit(&self.seen_files, parent);
     }
 
     /// Recall store for the compactor and session sidecars, or `None` when

@@ -1,5 +1,5 @@
 use std::{
-    collections::{HashMap, HashSet},
+    collections::HashSet,
     fs,
     path::{Path, PathBuf},
 };
@@ -13,9 +13,9 @@ use super::super::persistence::{
 };
 use super::super::{SessionIndexRecord, SessionOrigin, SessionProvenance, SessionSummary};
 use super::{
-    apply_reconciliation_updates, list_all_sessions, list_workspace_sessions, migrate_index,
-    open_index, reconcile_sessions_with_hook, stale_index_keys, sync_workspace, IndexedFile,
-    ReconcileScope,
+    list_all_sessions, list_workspace_sessions, migrate_index, open_index,
+    reconcile::{apply_reconciliation_updates, reconcile_sessions_with_hook, ReconcileScope},
+    sync_workspace,
 };
 
 #[test]
@@ -184,7 +184,6 @@ fn reconciliation_revalidates_competing_index_writes() {
     let stale_key = workspace_key(stale_owner.path());
     let stale_scope = ReconcileScope::Workspace {
         workspace_key: stale_key.clone(),
-        dir: session_dir_in_root(stale_root.path(), stale_owner.path()),
     };
     reconcile_sessions_with_hook(stale_root.path(), stale_scope, || {
         fs::write(&stale_path, stale_transcript)?;
@@ -222,7 +221,6 @@ fn reconciliation_revalidates_competing_index_writes() {
     let upsert_key = workspace_key(upsert_owner.path());
     let upsert_scope = ReconcileScope::Workspace {
         workspace_key: upsert_key.clone(),
-        dir: session_dir_in_root(upsert_root.path(), upsert_owner.path()),
     };
     reconcile_sessions_with_hook(upsert_root.path(), upsert_scope, || {
         let competing = Connection::open(upsert_root.path().join("index.sqlite3"))?;
@@ -317,82 +315,6 @@ fn workspace_updates_delete_stale_ids_in_same_transaction() {
     );
 }
 
-#[test]
-fn stale_index_keys_uses_loaded_map_without_requery() {
-    let existing_dir = TempDir::new().unwrap();
-    let existing_path = existing_dir.path().join("exists.jsonl");
-    fs::write(&existing_path, "").unwrap();
-    let indexed = HashMap::from([
-        (
-            ("ws".into(), "seen-current".into()),
-            IndexedFile {
-                cwd: "/tmp".into(),
-                path: existing_path.to_string_lossy().into_owned(),
-                file_size: Some(1),
-                file_mtime: Some(1),
-                message_count: 1,
-                first_user_message: Some("x".into()),
-                added_dirs_read_at: None,
-                agent_starter_read_at: None,
-            },
-        ),
-        (
-            ("ws".into(), "seen-path-moved".into()),
-            IndexedFile {
-                cwd: "/tmp".into(),
-                path: "/tmp/definitely-missing-rho-session.jsonl".into(),
-                file_size: Some(1),
-                file_mtime: Some(1),
-                message_count: 0,
-                first_user_message: None,
-                added_dirs_read_at: None,
-                agent_starter_read_at: None,
-            },
-        ),
-        (
-            ("ws".into(), "seen-unreadable".into()),
-            IndexedFile {
-                cwd: "/tmp".into(),
-                path: "/tmp/definitely-missing-rho-session-unreadable.jsonl".into(),
-                file_size: Some(1),
-                file_mtime: Some(1),
-                message_count: 0,
-                first_user_message: None,
-                added_dirs_read_at: None,
-                agent_starter_read_at: None,
-            },
-        ),
-        (
-            ("ws".into(), "not-seen".into()),
-            IndexedFile {
-                cwd: "/tmp".into(),
-                path: existing_path.to_string_lossy().into_owned(),
-                file_size: Some(1),
-                file_mtime: Some(1),
-                message_count: 0,
-                first_user_message: None,
-                added_dirs_read_at: None,
-                agent_starter_read_at: None,
-            },
-        ),
-    ]);
-    let seen = HashSet::from([
-        ("ws".into(), "seen-current".into()),
-        ("ws".into(), "seen-path-moved".into()),
-        ("ws".into(), "seen-unreadable".into()),
-    ]);
-    let refreshed = HashSet::from([("ws".into(), "seen-path-moved".into())]);
-    let mut stale = stale_index_keys(&indexed, &seen, &refreshed);
-    stale.sort();
-    assert_eq!(
-        stale,
-        vec![
-            ("ws".to_string(), "not-seen".to_string()),
-            ("ws".to_string(), "seen-unreadable".to_string()),
-        ]
-    );
-}
-
 // Covers: the roots a listing reports must follow the transcript even when
 // an older Rho, which writes rows without the `added_dirs` column, refreshed
 // the row's stamps: an older update keeps the previous roots, an older insert
@@ -461,6 +383,51 @@ fn started_worker(root: &Path, cwd: &Path) -> crate::session::Session {
         provenance,
     )
     .unwrap()
+}
+
+// Covers: a listing reads again a session whose header names its runtime
+// when a rho that knew no such header wrote its row at the file's own
+// stamp, and reports the runtime the header names.
+// Owner: session index reconciliation
+#[test]
+fn a_listing_reads_the_runtime_an_older_rho_left_out_of_a_row() {
+    let home = TempDir::new().unwrap();
+    let workspace = TempDir::new().unwrap();
+    let cwd = workspace.path().canonicalize().unwrap();
+    let (session, _) = crate::session::Session::create_on_agent_in(
+        home.path(),
+        &cwd,
+        "lead",
+        crate::session::SavedAgent::named("lead", "fingerprint"),
+        crate::agent::AgentRuntime::ClaudeCli,
+        SessionOrigin::Daemon.into(),
+        rho_protocol::PermissionMode::Bypass,
+    )
+    .unwrap();
+    let root = &session.session_root;
+    let runs_on = || list_workspace_sessions(root, &cwd).unwrap()[0].runs_on;
+    let created = runs_on();
+    let connection = open_index(root).unwrap();
+    let column: String = connection
+        .lock()
+        .unwrap()
+        .query_row("select agent_starter from sessions", [], |row| row.get(0))
+        .unwrap();
+    let mut older: serde_json::Value = serde_json::from_str(&column).unwrap();
+    for key in ["handed_off_to", "reads_runtime"] {
+        older.as_object_mut().unwrap().remove(key).unwrap();
+    }
+    connection
+        .lock()
+        .unwrap()
+        .execute(
+            "update sessions set agent_starter = ?1",
+            [older.to_string()],
+        )
+        .unwrap();
+
+    let claude = Some(rho_protocol::AgentRuntime::ClaudeCli);
+    assert_eq!((created, runs_on()), (claude, claude));
 }
 
 /// Each session `list_workspace_sessions` lists: its agent and starter.
@@ -566,6 +533,115 @@ fn listed_agent_and_starter_follow_the_header() {
         ]
         .map(|writer| (writer, header.clone()))
     );
+}
+
+// Covers: another Rho process holding the index's write lock must not fail a
+// list that finds nothing to write ("database is locked" in rho-ui).
+// Owner: session index reconciliation
+#[test]
+fn an_unchanged_list_does_not_need_the_write_lock() {
+    let root = TempDir::new().unwrap();
+    let cwd = TempDir::new().unwrap();
+    write_test_session(root.path(), cwd.path(), "saved", 10, "prompt");
+    // Reads as an image-only prompt does: a message, but no text to show.
+    write_test_session(root.path(), cwd.path(), "textless", 20, "");
+    let listed = list_all_sessions(root.path()).unwrap();
+    assert_eq!(
+        listed
+            .iter()
+            .map(|session| (session.message_count, session.first_user_message.as_deref()))
+            .collect::<Vec<_>>(),
+        [(1, None), (1, Some("prompt"))]
+    );
+
+    let other_process = Connection::open(root.path().join("index.sqlite3")).unwrap();
+    other_process.execute_batch("begin immediate").unwrap();
+
+    // A process that opens the index now, as each `rho sessions list` does.
+    let mut opening = Connection::open(root.path().join("index.sqlite3")).unwrap();
+    migrate_index(&mut opening).unwrap();
+    assert_eq!(list_all_sessions(root.path()).unwrap(), listed);
+    assert_eq!(
+        list_workspace_sessions(root.path(), cwd.path()).unwrap(),
+        listed
+    );
+}
+
+// Covers: a list through another name of the same home wrote every row again,
+// as each process compared rows with its own spelling of the path (#2660).
+// The daemon uses the canonical one, and other commands the one they are
+// given. Each still gets paths back in its own, also from a home that did not
+// exist when it was named.
+// Owner: session index reconciliation
+#[test]
+fn a_list_through_another_name_of_the_home_writes_nothing() {
+    let base = TempDir::new().unwrap();
+    let base = base.path();
+    fs::create_dir(base.join("other")).unwrap();
+    let cwd = TempDir::new().unwrap();
+    let mut roots = vec![
+        base.join("home/sessions"),
+        base.join("other/../home/sessions"),
+    ];
+    #[cfg(unix)]
+    {
+        std::os::unix::fs::symlink(base, base.join("link")).unwrap();
+        roots.push(base.join("link/home/sessions"));
+    }
+    // Each saves a session, the first of them the one that makes the home.
+    for root in roots.iter().rev() {
+        crate::session::Session::create_in_root(root, cwd.path())
+            .unwrap()
+            .append_message(&Message::user_text("prompt"))
+            .unwrap();
+    }
+    roots.push(base.join("home/sessions").canonicalize().unwrap());
+    list_all_sessions(&roots[0]).unwrap();
+
+    let other_process = Connection::open(roots[0].join("index.sqlite3")).unwrap();
+    other_process.execute_batch("begin immediate").unwrap();
+
+    let saved = roots.len() - 1;
+    for root in &roots {
+        let listed = list_all_sessions(root).unwrap();
+        assert_eq!(
+            listed
+                .iter()
+                .filter(|session| session.path.starts_with(root))
+                .count(),
+            saved,
+            "{}",
+            root.display()
+        );
+        assert_eq!(list_workspace_sessions(root, cwd.path()).unwrap(), listed);
+    }
+}
+
+// Covers: moving a symlinked home while a process has its index open must not
+// read as every session being deleted, which would lose their titles.
+// Owner: session index reconciliation
+#[cfg(unix)]
+#[test]
+fn a_home_moved_under_an_open_index_keeps_its_titles() {
+    let base = TempDir::new().unwrap();
+    let cwd = TempDir::new().unwrap();
+    let [home, moved, link] = ["home", "moved", "link"].map(|name| base.path().join(name));
+    fs::create_dir(&home).unwrap();
+    std::os::unix::fs::symlink(&home, &link).unwrap();
+    write_test_session(&link, cwd.path(), "saved", 10, "prompt");
+    list_all_sessions(&link).unwrap();
+    super::set_title(&link, cwd.path(), "saved", "kept").unwrap();
+
+    fs::rename(&home, &moved).unwrap();
+    fs::remove_file(&link).unwrap();
+    std::os::unix::fs::symlink(&moved, &link).unwrap();
+
+    let titles = list_all_sessions(&link)
+        .unwrap()
+        .into_iter()
+        .map(|session| session.title)
+        .collect::<Vec<_>>();
+    assert_eq!(titles, [Some("kept".to_owned())]);
 }
 
 // Covers: cross-project list must index never-synced workspace dirs
@@ -753,7 +829,7 @@ fn test_index_record(id: &str, path: &str, first_user: &str) -> SessionIndexReco
             origin: None,
             agent: None,
             started_by: None,
-            handed_off_to: None,
+            runs_on: None,
             mark: None,
         },
         file_size: Some(10),

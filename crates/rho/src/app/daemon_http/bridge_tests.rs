@@ -24,7 +24,7 @@ use super::{
 
 /// The opener of a device's WebSocket.
 fn phone() -> Opener {
-    Opener::Device("phone".to_owned())
+    Opener::Device("phone".to_owned(), "gen".to_owned())
 }
 
 /// A linked machine's daemon id, and one a client forges.
@@ -154,7 +154,7 @@ fn a_hello_carries_the_bridges_opener_never_the_clients() {
     let forged = json!({
         "role": "frontend",
         "capabilities": ["answer"],
-        "bridge_device": "victim",
+        "bridge_device": "victim", "bridge_generation":"forged",
         "bridge_peer": {"id": DECOY, "name": "victim"},
     });
     let other = json!({"jsonrpc": "2.0", "id": 2, "method": "rho/daemon/status", "params": {"bridge_device": "x"}});
@@ -166,9 +166,9 @@ fn a_hello_carries_the_bridges_opener_never_the_clients() {
             sent(other, &mac),
         ],
         [
-            json!({"role": "frontend", "capabilities": ["answer"], "bridge_device": "phone"}),
+            json!({"role": "frontend", "capabilities": ["answer"], "bridge_device": "phone", "bridge_generation":"gen"}),
             json!({"role": "agent", "capabilities": [], "bridge_peer": {"id": MAC, "name": "mac"}}),
-            json!({"bridge_device": "phone"}),
+            json!({"bridge_device": "phone", "bridge_generation":"gen"}),
             json!({"bridge_device": "x"}),
         ]
     );
@@ -445,6 +445,7 @@ async fn only_a_hello_answer_naming_a_codec_relays_the_rest_as_binary_frames() {
             let mut expected = request.clone();
             if expected["method"] == "rho/hello" {
                 expected["params"]["bridge_device"] = json!("phone");
+                expected["params"]["bridge_generation"] = json!("gen");
             }
             assert_eq!(forwarded, expected, "{}", case.name);
         }

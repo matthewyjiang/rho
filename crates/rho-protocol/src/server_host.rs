@@ -14,6 +14,7 @@ use serde_json::Value;
 use crate::methods::*;
 use crate::{
     host_streams::{HostStreamWriter, HostStreams, StreamPacing},
+    login_relay::LoginStream,
     server_codec::{decode_params, encode_result, unsupported},
     server_control::ControlService,
     server_device::{DeviceCall, DeviceService},
@@ -24,6 +25,7 @@ use crate::{
     server_linked::LinkedService,
     server_mcp_status::McpStatusService,
     server_mesh::MeshService,
+    server_worktrees::WorktreeService,
     ConnectionId, DaemonIdentity, ErrorCode, RpcError,
 };
 
@@ -41,6 +43,11 @@ pub struct Caller {
     /// Whose bridge token opened the connection, as its hello said; `None`
     /// for a connection that did not come through the bridge.
     bridged: Option<Bridged>,
+    pub(crate) bridge_generation: Option<String>,
+    pub(crate) frontend: bool,
+    /// The role its hello declared; `None` for a caller a service's own
+    /// tests made.
+    pub(crate) role: Option<ClientRole>,
 }
 
 /// Whose bridge token opened a [`Caller`]'s connection: one or the other,
@@ -72,6 +79,9 @@ impl Caller {
             streams,
             opened: Arc::default(),
             bridged: None,
+            frontend: false,
+            role: None,
+            bridge_generation: None,
         }
     }
 
@@ -80,8 +90,14 @@ impl Caller {
     pub fn from_bridge_device(self, device: impl Into<String>) -> Self {
         Self {
             bridged: Some(Bridged::Device(device.into())),
+            bridge_generation: None,
             ..self
         }
+    }
+
+    /// Opaque generation of the credential the bridge authenticated. Absent on older bridges.
+    pub fn bridge_generation(&self) -> Option<&str> {
+        self.bridge_device().and(self.bridge_generation.as_deref())
     }
 
     /// The name of the bridge token whose device opened the caller's
@@ -153,6 +169,9 @@ impl Caller {
     pub(crate) fn for_call(&self) -> Self {
         Self {
             bridged: self.bridged.clone(),
+            frontend: self.frontend,
+            role: self.role,
+            bridge_generation: self.bridge_generation.clone(),
             ..Self::with_streams(self.connection, self.client.clone(), self.streams.clone())
         }
     }
@@ -351,6 +370,54 @@ pub trait HostService: Send + Sync {
         unsupported(DAEMON_UPDATE_CHECK)
     }
 
+    /// Answers `rho/runtime/install`: once the program `params`' runtime
+    /// runs is installed on the machine and runs, or why it is not. The
+    /// install goes on when `caller`'s connection ends.
+    fn install_runtime(
+        &self,
+        caller: Caller,
+        params: RuntimeInstallParams,
+    ) -> impl Future<Output = Result<RuntimeInstallResponse, RpcError>> + Send {
+        let _ = (caller, params);
+        unsupported(RUNTIME_INSTALL)
+    }
+
+    /// Answers `rho/runtime/sign_in_status`: whether the agent of `params`'
+    /// runtime is signed in, once its own check said.
+    fn runtime_sign_in_status(
+        &self,
+        caller: Caller,
+        params: RuntimeSignInStatusParams,
+    ) -> impl Future<Output = Result<RuntimeSignInStatusResponse, RpcError>> + Send {
+        let _ = (caller, params);
+        unsupported(RUNTIME_SIGN_IN_STATUS)
+    }
+
+    /// Handles `rho/runtime/login`: start the sign-in of the agent of
+    /// `params`' runtime in a task the host owns, which sends its prompts
+    /// and end through the [`crate::LoginRelay`] whose
+    /// [`crate::LoginStream`] this returns, as [`crate::Service::login`]
+    /// does. `rho/auth/login_cancel` stops it.
+    fn login_runtime(
+        &self,
+        caller: Caller,
+        params: RuntimeLoginParams,
+    ) -> impl Future<Output = Result<(RuntimeLoginResponse, LoginStream), RpcError>> + Send {
+        let _ = (caller, params);
+        unsupported(RUNTIME_LOGIN)
+    }
+
+    /// Handles `rho/runtime/login_code`: hand a login the code the person
+    /// pasted, without waiting for how it goes. Never log the code.
+    fn runtime_login_code(
+        &self,
+        caller: Caller,
+        params: RuntimeLoginCodeParams,
+    ) -> impl Future<Output = Result<RuntimeLoginCodeResponse, RpcError>> + Send {
+        let _ = (caller, params);
+        unsupported(RUNTIME_LOGIN_CODE)
+    }
+
     /// What answers `rho/forge/*`. A host that keeps this answers each with
     /// [`ErrorCode::MethodNotFound`].
     fn forge(&self) -> &impl ForgeService {
@@ -393,9 +460,46 @@ pub trait HostService: Send + Sync {
         &NoHost
     }
 
+    /// Answers [`GUEST_CREATE`] for a person's frontend. Requires [`DaemonFeature::GuestHost`].
+    fn guest_create(
+        &self,
+        caller: Caller,
+        params: GuestCreateParams,
+    ) -> impl Future<Output = Result<GuestCreateResponse, RpcError>> + Send {
+        let _ = (caller, params);
+        unsupported(GUEST_CREATE)
+    }
+
+    /// Answers [`GUEST_STATUS`] for a person's frontend. Requires [`DaemonFeature::GuestHost`].
+    fn guest_status(
+        &self,
+        caller: Caller,
+        params: GuestStatusParams,
+    ) -> impl Future<Output = Result<GuestStatusResponse, RpcError>> + Send {
+        let _ = (caller, params);
+        unsupported(GUEST_STATUS)
+    }
+
+    /// Answers [`GUEST_REVOKE`] for a person's frontend. Requires [`DaemonFeature::GuestHost`].
+    fn guest_revoke(
+        &self,
+        caller: Caller,
+        params: GuestRevokeParams,
+    ) -> impl Future<Output = Result<GuestRevokeResponse, RpcError>> + Send {
+        let _ = (caller, params);
+        unsupported(GUEST_REVOKE)
+    }
+
     /// What answers `rho/mcp/get`: see [`crate::McpStatusService`]. A host
     /// that keeps this answers it with [`ErrorCode::MethodNotFound`].
     fn mcp_status(&self) -> &impl McpStatusService {
+        &NoHost
+    }
+
+    /// What answers `rho/worktree/list` and `rho/worktree/delete`: see
+    /// [`crate::WorktreeService`]. A host that keeps this answers each with
+    /// [`ErrorCode::MethodNotFound`].
+    fn worktrees(&self) -> &impl WorktreeService {
         &NoHost
     }
 }
@@ -426,14 +530,22 @@ impl ControlService for NoHost {}
 
 impl McpStatusService for NoHost {}
 
+impl WorktreeService for NoHost {}
+
 /// A host call whose params decoded.
 pub(crate) enum HostCall {
+    GuestCreate(GuestCreateParams),
+    GuestStatus(GuestStatusParams),
+    GuestRevoke(GuestRevokeParams),
     Info(HostInfoParams),
     Read(HostStreamReadParams),
     Close(HostStreamCloseParams),
     Update(DaemonUpdateParams),
     UpdateResult(DaemonUpdateResultParams),
     UpdateCheck(DaemonUpdateCheckParams),
+    InstallRuntime(RuntimeInstallParams),
+    RuntimeSignInStatus(RuntimeSignInStatusParams),
+    RuntimeLoginCode(RuntimeLoginCodeParams),
     Fs(FsCall),
     Git(GitCall),
     Forge(ForgeCall),
@@ -446,7 +558,14 @@ impl HostCall {
     pub(crate) const PREFIX: &str = "rho/host/";
 
     /// The host calls named outside a host prefix.
-    const ELSEWHERE: [&str; 3] = [DAEMON_UPDATE, DAEMON_UPDATE_RESULT, DAEMON_UPDATE_CHECK];
+    const ELSEWHERE: [&str; 6] = [
+        DAEMON_UPDATE,
+        DAEMON_UPDATE_RESULT,
+        DAEMON_UPDATE_CHECK,
+        RUNTIME_INSTALL,
+        RUNTIME_SIGN_IN_STATUS,
+        RUNTIME_LOGIN_CODE,
+    ];
 
     /// Whether `method` is a host call, of any area, by its prefix, or one
     /// of [`Self::ELSEWHERE`]: the one test both dispatch and the `answer`
@@ -474,9 +593,15 @@ impl HostCall {
             Self::Info(_)
             | Self::Read(_)
             | Self::Close(_)
+            | Self::GuestCreate(_)
+            | Self::GuestStatus(_)
+            | Self::GuestRevoke(_)
             | Self::Update(_)
             | Self::UpdateResult(_)
             | Self::UpdateCheck(_)
+            | Self::InstallRuntime(_)
+            | Self::RuntimeSignInStatus(_)
+            | Self::RuntimeLoginCode(_)
             | Self::Fs(_)
             | Self::Git(_)
             | Self::Forge(_)
@@ -487,6 +612,9 @@ impl HostCall {
     /// Decodes a request for a method [`Self::handles`], or refuses another.
     pub(crate) fn decode(method: &str, params: Option<Value>) -> Result<Self, RpcError> {
         match method {
+            GUEST_CREATE => decode_params::<GuestCreate>(params).map(Self::GuestCreate),
+            GUEST_STATUS => decode_params::<GuestStatus>(params).map(Self::GuestStatus),
+            GUEST_REVOKE => decode_params::<GuestRevoke>(params).map(Self::GuestRevoke),
             HOST_INFO => decode_params::<HostInfoMethod>(params).map(Self::Info),
             HOST_STREAM_READ => decode_params::<HostStreamRead>(params).map(Self::Read),
             HOST_STREAM_CLOSE => decode_params::<HostStreamClose>(params).map(Self::Close),
@@ -505,6 +633,24 @@ impl HostCall {
             }
             DAEMON_UPDATE_CHECK => {
                 decode_params::<DaemonUpdateCheckMethod>(params).map(Self::UpdateCheck)
+            }
+            RUNTIME_INSTALL => {
+                decode_params::<RuntimeInstallMethod>(params).map(Self::InstallRuntime)
+            }
+            RUNTIME_SIGN_IN_STATUS => {
+                decode_params::<RuntimeSignInStatus>(params).map(Self::RuntimeSignInStatus)
+            }
+            RUNTIME_LOGIN_CODE => {
+                decode_params::<RuntimeLoginCode>(params)
+                    .map(Self::RuntimeLoginCode)
+                    // The decoder's own message quotes a value of the wrong
+                    // type, which may be the code.
+                    .map_err(|_| {
+                        RpcError::new(
+                            ErrorCode::InvalidParams,
+                            "`login` and `code` must be strings",
+                        )
+                    })
             }
             method if method.starts_with(FsCall::PREFIX) => {
                 FsCall::decode(method, params).map(Self::Fs)
@@ -535,6 +681,15 @@ impl HostCall {
         caller: Caller,
     ) -> Result<Value, RpcError> {
         match self {
+            Self::GuestCreate(params) => {
+                encode_result::<GuestCreate>(&host.guest_create(caller, params).await?)
+            }
+            Self::GuestStatus(params) => {
+                encode_result::<GuestStatus>(&host.guest_status(caller, params).await?)
+            }
+            Self::GuestRevoke(params) => {
+                encode_result::<GuestRevoke>(&host.guest_revoke(caller, params).await?)
+            }
             Self::Info(params) => {
                 let call = caller.clone();
                 call.answer::<HostInfoMethod>(host.host_info(caller, params).await)
@@ -548,6 +703,15 @@ impl HostCall {
             ),
             Self::UpdateCheck(params) => {
                 encode_result::<DaemonUpdateCheckMethod>(&host.update_check(caller, params).await?)
+            }
+            Self::InstallRuntime(params) => {
+                encode_result::<RuntimeInstallMethod>(&host.install_runtime(caller, params).await?)
+            }
+            Self::RuntimeSignInStatus(params) => encode_result::<RuntimeSignInStatus>(
+                &host.runtime_sign_in_status(caller, params).await?,
+            ),
+            Self::RuntimeLoginCode(params) => {
+                encode_result::<RuntimeLoginCode>(&host.runtime_login_code(caller, params).await?)
             }
             Self::Fs(call) => call.run(host.fs(), caller).await,
             Self::Git(call) => call.run(host.git(), caller).await,

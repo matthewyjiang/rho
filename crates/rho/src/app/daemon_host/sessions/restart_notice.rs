@@ -3,12 +3,12 @@
 //! request it watches.
 //!
 //! Such a session owes its starter nothing: its starter merges what it
-//! reported, and pull request news wakes the session to report again,
-//! through the opening the idle unload kept (see `pull_request_wake`). That
-//! opening lives only in memory, so once the daemon ends, nothing wakes the
-//! session until it is prompted. Its starter, told of the sessions a
-//! daemon's end stopped (see `peer_wake`), would hear nothing of it and
-//! never prompt it.
+//! reported, and pull request news wakes the session to report again (see
+//! `pull_request_wake`). News cannot wake one the daemon cannot open with no
+//! client, as one an earlier rho last opened, which saved nothing to open it
+//! with (see `unattended`): nothing does until it is prompted. Its starter,
+//! told of the sessions a daemon's end stopped (see `peer_wake`), would hear
+//! nothing of it and never prompt it.
 //!
 //! So the daemon notes, as it starts, each session whose job records that it
 //! reports to a starter (`JobRecord::reports_to`) and whose last turn

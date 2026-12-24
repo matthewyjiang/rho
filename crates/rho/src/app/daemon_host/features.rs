@@ -9,6 +9,7 @@ use rho_protocol::DaemonFeature;
 /// [`DaemonFeature::Browser`] only when built with the `browser` feature.
 fn always() -> BTreeSet<DaemonFeature> {
     let mut features = BTreeSet::from([
+        DaemonFeature::AgentRuntimes,
         DaemonFeature::AnswerFingerprints,
         DaemonFeature::ControlAct,
         DaemonFeature::DaemonUpdate,
@@ -18,10 +19,13 @@ fn always() -> BTreeSet<DaemonFeature> {
         DaemonFeature::EndedBackground,
         DaemonFeature::DevicesInBridgeStore,
         DaemonFeature::EntryCursors,
+        DaemonFeature::Forges,
         DaemonFeature::GrantUpdates,
+        DaemonFeature::GuestHost,
         DaemonFeature::Host,
         DaemonFeature::HostForge,
         DaemonFeature::HostFs,
+        DaemonFeature::HostFsWrite,
         DaemonFeature::HostGit,
         DaemonFeature::HostShell,
         DaemonFeature::HostStreamQueuedReads,
@@ -35,20 +39,26 @@ fn always() -> BTreeSet<DaemonFeature> {
         DaemonFeature::NewSessionPermissionMode,
         DaemonFeature::PersonRuntimeOptions,
         DaemonFeature::PromptRetries,
+        DaemonFeature::PromptedBy,
         DaemonFeature::ReplayWindows,
         DaemonFeature::RuntimeOptions,
+        DaemonFeature::RuntimeSignIn,
         DaemonFeature::SessionSeen,
         DaemonFeature::SetupModels,
+        DaemonFeature::SharedSetup,
         DaemonFeature::StartedSessionReasoning,
         DaemonFeature::StartedSessionRuntimes,
+        DaemonFeature::StartedSessionsInherit,
         DaemonFeature::SteerAttachments,
         DaemonFeature::SteerRetries,
         DaemonFeature::StoppingNotice,
         DaemonFeature::SessionExport,
+        DaemonFeature::StoredMcpSecrets,
         DaemonFeature::SystemPrompts,
         DaemonFeature::ToldStarter,
         DaemonFeature::HeldQuestions,
         DaemonFeature::UniqueInputIds,
+        DaemonFeature::WorktreeDelete,
     ]);
     if cfg!(feature = "browser") {
         features.insert(DaemonFeature::Browser);

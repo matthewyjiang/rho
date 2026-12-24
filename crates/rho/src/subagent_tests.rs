@@ -1,5 +1,23 @@
 use super::*;
 use pretty_assertions::assert_eq;
+use std::{
+    cell::RefCell,
+    sync::{mpsc, TryLockError},
+};
+
+type StatusReadHook = Box<dyn FnOnce()>;
+
+thread_local! {
+    /// Runs once, in this thread's next status write, between its read and
+    /// its replace.
+    static AFTER_STATUS_READ: RefCell<Option<StatusReadHook>> = const { RefCell::new(None) };
+}
+
+pub(super) fn after_status_read() {
+    if let Some(hook) = AFTER_STATUS_READ.take() {
+        hook();
+    }
+}
 
 #[test]
 fn converts_usd_amounts_to_micros() {
@@ -61,6 +79,49 @@ fn write_status_preserves_an_existing_title() {
     let loaded = read_status(&path).unwrap();
     assert_eq!(loaded.title.as_deref(), Some("Review the auth path"));
     assert_eq!(loaded.last_activity.as_deref(), Some("responding"));
+}
+
+// Covers: a stale `Running` write that has read the file must not land after
+// a concurrent terminal write, which would leave a failed run running forever.
+// Owner: run status persistence
+#[test]
+fn stale_running_write_does_not_land_after_a_racing_terminal_write() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join(RESULT_FILE_NAME);
+    let status = |state| RunStatus {
+        state,
+        ..RunStatus::default()
+    };
+    write_status(&path, &status(RunState::Running)).unwrap();
+
+    std::thread::scope(|scope| {
+        let (read, stale_read) = mpsc::channel();
+        let (release, released) = mpsc::channel();
+        let (stale_path, stale) = (&path, status(RunState::Running));
+        scope.spawn(move || {
+            // Parks the stale write until the test releases it.
+            AFTER_STATUS_READ.set(Some(Box::new(move || {
+                read.send(()).unwrap();
+                released.recv().unwrap();
+            })));
+            write_status(stale_path, &stale).unwrap();
+        });
+        stale_read.recv().unwrap();
+        // Lock held: release the stale write first, or the terminal one would
+        // wait on it forever. Lock not held: the terminal write lands first,
+        // and the stale one would overwrite it.
+        if matches!(
+            status_write_lock().try_lock(),
+            Err(TryLockError::WouldBlock)
+        ) {
+            release.send(()).unwrap();
+        }
+        write_status(&path, &status(RunState::Error)).unwrap();
+        // Nobody listens when the stale write was released above.
+        let _ = release.send(());
+    });
+
+    assert_eq!(read_status(&path).unwrap().state, RunState::Error);
 }
 
 #[test]

@@ -10,22 +10,27 @@ use std::{
 
 use futures_util::future::join_all;
 use rho_sdk::model::ImageContent;
-use rho_sdk::tool::{ToolContext, ToolMetadata, ToolOutput, ToolProgress};
+use rho_sdk::tool::{
+    ToolContext, ToolError, ToolErrorKind, ToolMetadata, ToolOutput, ToolProgress,
+};
 use rho_sdk::{Error as SdkError, ToolHost, ToolHostCall, ToolHostEvent, ToolHostRun};
 use serde_json::Value;
 use thiserror::Error;
 
-use super::call_log::{NestedCallRecord, NestedCallStatus};
+use super::call_log::{failures, NestedCallRecord, NestedCallStatus};
 use super::exposure::{CodeModeSurface, ScriptTool, ToolCatalogEntry};
 use super::search::search_entries;
-use super::shown::Shown;
+use super::shown::{Shown, ShownSurfaces};
 use super::unknown_tool::UnknownTool;
-use crate::tools::mcp::exported_name::resolve_foreign_spelling;
+use crate::tools::{mcp::exported_name::resolve_foreign_spelling, ui::ReportedSurface};
 
 pub(crate) const CODEMODE_TOOL_NAME: &str = "codemode";
 /// Existing runaway-loop tripwire; failures name the limit and requested count.
 const MAX_NESTED_CALLS: usize = 64;
 
+/// Why a nested call has no result: `call_tool` stops the script with it, and
+/// `call_tools` returns it in the call's place. A failure the tool reports is
+/// a failed [`ToolOutput`] instead ([`reported_failure`]).
 #[derive(Debug, Error)]
 pub(super) enum BridgeError {
     #[error("codemode: parent call cancelled")]
@@ -54,6 +59,9 @@ pub(super) struct ToolHostBridge {
     /// Held while a rendered snapshot is sent, so concurrent calls cannot
     /// deliver an older snapshot after a newer one.
     log: tokio::sync::Mutex<CallLog>,
+    /// Beside the log, whose lock is held while a report waits to be read:
+    /// a cancelled call has to end at once.
+    surfaces: std::sync::Mutex<ShownSurfaces>,
 }
 
 /// The script's nested calls: one row each in codemode's progress, and
@@ -77,6 +85,7 @@ impl ToolHostBridge {
             catalog: OnceLock::new(),
             calls: AtomicUsize::new(0),
             log: tokio::sync::Mutex::default(),
+            surfaces: std::sync::Mutex::default(),
         })
     }
 
@@ -126,11 +135,25 @@ impl ToolHostBridge {
         self.log.lock().await.records.len()
     }
 
+    /// The nested calls that failed and the first error, if any did.
+    pub(super) async fn failures(&self) -> Option<String> {
+        failures(&self.log.lock().await.records)
+    }
+
     /// What the script's nested calls showed besides text, for codemode's
     /// output: the latest presentation, and every image.
     pub(super) async fn take_shown(&self) -> (ToolMetadata, Vec<ImageContent>) {
         let shown = std::mem::take(&mut self.log.lock().await.shown);
         (shown.metadata(), shown.into_images())
+    }
+
+    /// How the script's call ends once it is cancelled.
+    pub(super) fn cancelled(&self) -> ToolError {
+        self.surfaces().cancelled()
+    }
+
+    fn surfaces(&self) -> std::sync::MutexGuard<'_, ShownSurfaces> {
+        self.surfaces.lock().expect("script surfaces")
     }
 
     pub(super) async fn call_tool(
@@ -199,15 +222,20 @@ impl ToolHostBridge {
         let result: Result<ToolOutput, BridgeError> = async {
             UnknownTool::check(&name, self.tools.iter().map(ScriptTool::name))
                 .map_err(BridgeError::UnknownTool)?;
+            if name == crate::tools::ui::TOOL_NAME {
+                if let Some(refused) = self.surfaces().refused() {
+                    return Ok(ToolOutput::text(refused).failed());
+                }
+            }
             let run = self.host.start(ToolHostCall::new(name, arguments))?;
-            self.report(index, |_, _| {}).await;
+            self.report(index, /*presents*/ None, |_, _| {}).await;
             Ok(self.run_nested(run, index).await?)
         }
         .await;
         let cancelled = self.parent.cancellation().is_cancelled();
-        self.report(index, |record, shown| {
+        let presents = result.as_ref().ok().map(ToolOutput::presentation);
+        self.report(index, presents, |record, shown| {
             if let Ok(output) = &result {
-                shown.present(output.presentation());
                 shown.add_images(output.images());
             }
             record.duration_ms = Some(started.elapsed().as_millis() as u64);
@@ -234,14 +262,31 @@ impl ToolHostBridge {
         result
     }
 
-    /// Updates one call's record and what the calls show, then relays every
-    /// row as the parent's progress text, with the latest presentation: each
-    /// progress replaces the last, so a surface a waiting call showed stays
-    /// in every later one.
-    async fn report(&self, index: usize, update: impl FnOnce(&mut NestedCallRecord, &mut Shown)) {
+    /// Updates one call's record and what the calls show, now also what the
+    /// call `presents`, then relays every row as the parent's progress text.
+    /// Each progress replaces the last, so it repeats the latest
+    /// presentation, but a surface goes out once, with the report of the
+    /// call that showed it: clients get it as a call of its own.
+    async fn report(
+        &self,
+        index: usize,
+        presents: Option<&ToolMetadata>,
+        update: impl FnOnce(&mut NestedCallRecord, &mut Shown),
+    ) {
         let mut log = self.log.lock().await;
         let CallLog { records, shown } = &mut *log;
         update(&mut records[index], shown);
+        let mut metadata = shown.metadata();
+        if let Some(presents) = presents {
+            if let Some(surface) = ReportedSurface::of(presents) {
+                self.surfaces().present(&surface.shown);
+                let report = presents.assets().iter().cloned();
+                metadata = report.fold(metadata, ToolMetadata::asset);
+            } else {
+                shown.present(presents);
+                metadata = shown.metadata();
+            }
+        }
         let rendered = records
             .iter()
             .map(NestedCallRecord::row)
@@ -250,12 +295,16 @@ impl ToolHostBridge {
         let _ = self
             .parent
             .progress()
-            .send(ToolProgress::new(rendered).with_metadata(shown.metadata()))
+            .send(ToolProgress::new(rendered).with_metadata(metadata))
             .await;
     }
 
+    /// Runs a started call to its result. An error the tool reports is a
+    /// failed output, unless a person cancelled the call or refused a question
+    /// it asked: then it stays an error, which stops the script.
     async fn run_nested(&self, mut run: ToolHostRun, index: usize) -> Result<ToolOutput, SdkError> {
         let cancellation = self.parent.cancellation().clone();
+        let mut refused = false;
         loop {
             tokio::select! {
                 biased;
@@ -265,22 +314,47 @@ impl ToolHostBridge {
                 }
                 event = run.next_event() => match event {
                     Some(ToolHostEvent::Progress(progress)) => {
-                        self.report(index, |record, shown| {
+                        self.report(index, Some(progress.metadata()), |record, _| {
                             record.set_progress(progress.message());
-                            shown.present(progress.metadata());
                         })
                         .await;
                     }
                     Some(ToolHostEvent::HostInputRequested(mut pending)) => {
-                        if let Ok(response) = self.parent.request_host_input(pending.request().clone()).await {
-                            let _ = pending.respond(response);
+                        match self.parent.request_host_input(pending.request().clone()).await {
+                            Ok(response) => {
+                                let _ = pending.respond(response);
+                            }
+                            Err(SdkError::HostInputRefused { refusal }) => {
+                                refused = true;
+                                let _ = pending.refuse(refusal);
+                            }
+                            // Dropping the question fails it for the tool.
+                            Err(_) => {}
                         }
                     }
                     Some(_) => {}
-                    None => return run.outcome().await,
+                    None => {
+                        return match run.outcome().await {
+                            Err(SdkError::Tool(error)) if !refused => reported_failure(error),
+                            outcome => outcome,
+                        };
+                    }
                 },
             }
         }
+    }
+}
+
+/// A failure the tool itself reports, as the failed output a direct call shows
+/// the model. Denial, cancellation and any kind a newer SDK adds stay errors.
+fn reported_failure(error: ToolError) -> Result<ToolOutput, SdkError> {
+    match error.kind() {
+        // Tools also report `InvalidArguments` for state that changes under a
+        // script, such as a browser tab that closed.
+        ToolErrorKind::Execution | ToolErrorKind::InvalidArguments => {
+            Ok(ToolOutput::text(error.message()).failed())
+        }
+        _ => Err(SdkError::Tool(error)),
     }
 }
 

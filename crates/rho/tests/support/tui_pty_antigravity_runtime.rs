@@ -12,7 +12,11 @@ const FAKE_ANTIGRAVITY: FakeAcpAgent = FakeAcpAgent {
     program: "agy",
     fixtures: "antigravity_acp",
     acp_subcommand: Some("acp"),
-    prelude: "",
+    // agy logs each request to `--log-file`, which Rho reads.
+    prelude: r#"after=; for arg in "$@"; do
+  [ "$after" != --log-file ] || echo session/new > "$arg"
+  after="$arg"
+done"#,
 };
 
 /// Full fake-Antigravity ACP path: matrix parent -> agent tool ->
@@ -83,13 +87,16 @@ fn fake_antigravity_acp_runtime_end_to_end() {
     let name = spawn.args.last().cloned().unwrap_or_default();
     // A daemon names the run by its home's real path, which on macOS is not
     // the temp dir's spelling.
-    let added_dir = spawn.args.get(4).cloned().unwrap_or_default();
+    let added_dir = spawn.args.get(6).cloned().unwrap_or_default();
+    let log = spawn.args.get(4).cloned().unwrap_or_default();
     assert_eq!(
         spawn.args,
         [
             "acp",
             "--cli_dir_name",
             "rho",
+            "--log-file",
+            &log,
             "--add-dir",
             &added_dir,
             "--agent",

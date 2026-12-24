@@ -86,6 +86,7 @@ pub(super) async fn run(json: bool, cli: &Cli) -> anyhow::Result<()> {
         available_auths: &available_auths,
         credential_store: store.as_ref(),
         config_path: &config_path,
+        home: home.as_deref(),
         session_root: &rho_home.join("sessions"),
         herdr: HerdrProbe::from_reporter(&HerdrReporter::from_env()),
         clipboard: &clipboard,

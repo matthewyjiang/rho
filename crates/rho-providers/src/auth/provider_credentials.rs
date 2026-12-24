@@ -147,6 +147,13 @@ impl ProviderCredentialSource for ApplicationCredentialSource {
                             missing_message,
                         )?)
                     }
+                    ProviderAuthKind::Command {
+                        provider,
+                        missing_message,
+                    } => CompatibleAuth::Command(
+                        crate::auth::credential_command::credential_command(provider)
+                            .ok_or(ModelError::MissingCredentials(missing_message))?,
+                    ),
                     ProviderAuthKind::CodexOAuth { .. }
                     | ProviderAuthKind::GithubCopilotDevice { .. }
                     | ProviderAuthKind::XaiOAuth { .. } => {

@@ -107,6 +107,12 @@ impl StoredSnapshotDelta {
         &self.metadata
     }
 
+    pub(super) fn replace_metadata(&mut self, entries: &[(&str, &str)]) {
+        for &(key, value) in entries {
+            self.metadata.insert(key.to_owned(), value.to_owned());
+        }
+    }
+
     pub(super) fn appended_history(&self) -> &[Message] {
         &self.appended_history
     }

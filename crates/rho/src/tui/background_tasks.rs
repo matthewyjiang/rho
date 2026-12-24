@@ -15,8 +15,8 @@ use futures_util::{future::BoxFuture, FutureExt};
 use tokio::task::{AbortHandle, JoinError, JoinHandle};
 
 use super::{
-    changelog_command::ChangelogFetchResult, github_pr::GithubPrLookup,
-    limits_command::LimitsFetchResult, App, DefaultTerminal,
+    changelog_command::ChangelogFetchResult, limits_command::LimitsFetchResult, App,
+    DefaultTerminal,
 };
 use crate::doctor::{DoctorProbeId, DoctorProbeOutcome};
 
@@ -32,7 +32,10 @@ pub(super) enum TaskId {
     CustomModels,
     SyntaxWarmup,
     InteractiveLogin,
-    GithubPr,
+    /// Whether the CLI a login handed the terminal to is signed in.
+    ExternalLoginCheck(super::external_login::ExternalLogin),
+    /// An ask for the session's pull requests.
+    PullRequests,
     UsageLimits(Option<rho_protocol::LimitsSectionId>),
     DoctorProbe(DoctorProbeId),
     InfoRuntimes,
@@ -43,6 +46,8 @@ pub(super) enum TaskId {
     Changelog,
     /// Which transcript path mentions are workspace files.
     PathCheck,
+    /// Work of the `/machines` pages.
+    Machines(super::machines::MachinesTask),
 }
 
 /// A finished task's result, routed to its feature by the dispatch point.
@@ -53,7 +58,7 @@ pub(super) enum TaskOutput {
 
 /// Results that only touch overlays and chrome, safe during a running turn.
 pub(super) enum UiOutput {
-    GithubPr(Result<GithubPrLookup, JoinError>),
+    PullRequests(Result<super::pull_requests::Asked, JoinError>),
     UsageLimits(Option<rho_protocol::LimitsSectionId>, LimitsFetchResult),
     DoctorProbe(DoctorProbeOutcome),
     InfoRuntimes(Result<Vec<String>, JoinError>),
@@ -62,6 +67,7 @@ pub(super) enum UiOutput {
     DiffPatch(usize, anyhow::Result<Vec<rho_protocol::display::DiffRow>>),
     Changelog(Result<ChangelogFetchResult, JoinError>),
     PathCheck(Result<super::path_links::CheckedPaths, JoinError>),
+    Machines(Box<super::machines::MachinesOutput>),
 }
 
 /// Results that may change the session; applied only when idle.
@@ -71,6 +77,7 @@ pub(super) enum SessionOutput {
     CustomModels,
     SyntaxWarmup,
     InteractiveLogin(Box<super::login_pending::FinishedInteractiveLogin>),
+    ExternalLoginCheck(super::external_login::CheckedLogin),
 }
 
 impl From<UiOutput> for TaskOutput {
@@ -261,6 +268,13 @@ impl BackgroundTasks {
 }
 
 impl App {
+    /// Whether background work finished and waits to be applied, which
+    /// repaints. Work still in flight does not count: the idle loop ticks
+    /// while it runs, and would repaint on every tick.
+    pub(super) fn background_ready(&self) -> bool {
+        self.tasks.has_finished() || self.prompt_history.load_finished()
+    }
+
     /// Apply finished `Ui` outputs. Every loop calls this through
     /// `update_activity_panels`.
     pub(super) fn apply_finished_ui_tasks(&mut self) -> bool {
@@ -296,7 +310,7 @@ impl App {
     /// Returns whether the screen changed.
     fn apply_ui_output(&mut self, output: UiOutput) -> bool {
         match output {
-            UiOutput::GithubPr(result) => self.apply_github_pr(result),
+            UiOutput::PullRequests(result) => self.apply_pull_requests(result),
             UiOutput::UsageLimits(id, result) => self.apply_limits_fetch(id, result),
             UiOutput::DoctorProbe(outcome) => self.apply_doctor_probe(&outcome),
             UiOutput::InfoRuntimes(result) => self.apply_info_runtimes_result(result),
@@ -305,6 +319,7 @@ impl App {
             UiOutput::DiffPatch(index, result) => self.apply_diff_patch(index, result),
             UiOutput::Changelog(result) => self.apply_changelog_fetch(result),
             UiOutput::PathCheck(result) => self.apply_path_check(result),
+            UiOutput::Machines(output) => self.apply_machines(*output),
         }
     }
 
@@ -335,6 +350,10 @@ impl App {
             SessionOutput::InteractiveLogin(finished) => {
                 self.apply_interactive_login(*finished, terminal).await?;
                 Ok(false)
+            }
+            SessionOutput::ExternalLoginCheck(checked) => {
+                self.apply_external_login_check(checked);
+                Ok(true)
             }
         }
     }

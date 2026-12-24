@@ -42,8 +42,8 @@ pub(crate) mod test_owner;
 pub(crate) mod test_support;
 
 pub(crate) use client::{
-    connect, connect_raw, connect_restarting, ConnectAs, ConnectError, Connection,
-    DAEMON_RESTART_TIMEOUT,
+    connect, connect_raw, connect_restarting, is_incompatible_handshake, ConnectAs, ConnectError,
+    Connection, DAEMON_RESTART_TIMEOUT,
 };
 pub(crate) use executable::{probe_version, started_path, Executable, ProbeError};
 pub(crate) use executable_copy::stage as stage_executable_copy;
@@ -71,8 +71,8 @@ pub(crate) use platform::process_image;
 pub(crate) use platform::DaemonPathError;
 pub(crate) use platform::{
     account_lock_path, connect_local, create_private_dir, create_private_file, lock_account_file,
-    prepare_private_dir, release_freed_memory, stderr_is_journal_stream, sync_dir, FileIdentity,
-    LocalConnected, LocalListener, StopRequests, REPLACEABLE_WHILE_RUNNING,
+    prepare_private_dir, raise_open_file_limit, release_freed_memory, stderr_is_journal_stream,
+    sync_dir, FileIdentity, LocalConnected, LocalListener, StopRequests, REPLACEABLE_WHILE_RUNNING,
 };
 #[cfg(unix)]
 pub(crate) use platform::{adopt, reap_exited_children, set_close_on_exec};

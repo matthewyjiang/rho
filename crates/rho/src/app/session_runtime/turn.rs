@@ -17,10 +17,12 @@ use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender};
 use super::{
     delegation::{Delegation, OfferedDisplays},
     events::{SessionEvent, TurnControl},
+    instructions::{InstructionSwitch, NextInstructions, Running},
     origin_stamp::stamp_origin,
     persist::TurnCheckpoint,
     prompt_gate::ActiveWork,
-    pump::{pump, AppliedDisplays, ApprovalSource, EventSource, PumpSources},
+    pump::{pump, ApprovalSource, EventSource, PumpSources, TurnRecorder},
+    shown_outputs::CallWatcher,
     PromptScope, SessionRuntime,
 };
 use crate::app::background_delivery::BackgroundSources;
@@ -180,7 +182,8 @@ impl SessionRuntime {
             stored.as_ref(),
             self.storage.persistence(),
             &mut self.held_notices,
-        )?;
+        )?
+        .ends_on(self.build.host.starter_report.clone());
         let displays = delegation.offered_displays();
         // Children outlive a cancelled, failed, or step-limited prompt, as they
         // do across TUI turns: T3 Code cancels the open prompt to send each
@@ -242,7 +245,7 @@ impl SessionRuntime {
             {
                 io.emit(SessionEvent::TitleRequested(Box::new(job)));
             }
-            for text in self.reopen_notice.take().into_iter().chain(paused) {
+            for text in self.opening_notices.drain(..).chain(paused) {
                 io.emit(SessionEvent::Notice { text });
             }
             self.drive_run(prompt, &checkpoint, input, displays, io)
@@ -272,6 +275,7 @@ impl SessionRuntime {
         displays: OfferedDisplays,
         io: &mut TurnIo,
     ) -> anyhow::Result<TurnOutcome> {
+        let mut next_instructions = self.prepare_instructions().await;
         let started = match input {
             RunInput::Prompt { model, calls } if calls.is_empty() => {
                 self.built.session.start(model).await
@@ -308,9 +312,20 @@ impl SessionRuntime {
                 approvals: ApprovalSource::Receiver(approval_receiver.as_mut()),
                 plan_approvals: plan_approvals.as_mut(),
                 secret_asks: secret_asks.as_mut(),
-                displays: Some(AppliedDisplays {
+                recorder: Some(TurnRecorder {
                     offered: displays,
+                    watcher: CallWatcher::default(),
                     checkpoint,
+                }),
+                instructions: Some(InstructionSwitch {
+                    next: &mut next_instructions,
+                    running: Running {
+                        agent: &mut self.agent,
+                        template: &mut self.built.prompt_template,
+                        prompt: &mut self.built.prompt,
+                        diagnostics: &self.built.diagnostics,
+                        advisor: self.built.tools.advisor(),
+                    },
                 }),
                 hooks: self.built.runtime.hooks(),
                 session: self.built.session.id(),
@@ -327,6 +342,10 @@ impl SessionRuntime {
         if let Err(error) = pumped {
             run.cancel();
             let _ = run.outcome().await;
+            // It may have compacted without the pump there to hear of it.
+            if let NextInstructions::Move(_) = &next_instructions {
+                self.adopt_instructions(&mut next_instructions);
+            }
             io.emit(SessionEvent::RunClosed);
             self.persist_failed_turn(checkpoint);
             self.dispatch_failed(&error.to_string());

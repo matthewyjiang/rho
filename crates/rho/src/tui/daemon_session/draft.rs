@@ -7,21 +7,16 @@
 use std::sync::Arc;
 
 use anyhow::Context;
-use rho_protocol::{
-    methods::SessionNew, ClientEnvironment, ErrorCode, SessionChange, SessionNewParams,
-};
+use rho_protocol::{ClientEnvironment, ErrorCode, SessionChange, SessionNewParams};
 use tokio::sync::watch;
 
 use super::{
     attach::{Attached, Connection},
-    initial_settings::{carry, changes_between, configure_all, ModelChange, Refused},
+    initial_settings::{carry, changes_between, configure_all, open_new, ModelChange, Refused},
     DaemonSession, Following, Target, LOST, NOT_OPENED,
 };
 use crate::{
-    app::{
-        daemon_client::{DaemonError, Link},
-        DraftOptions, SettingChangeError, SettingOrigin,
-    },
+    app::{daemon_client::Link, DraftOptions, SettingChangeError, SettingOrigin},
     tui::{
         daemon_events::DaemonView,
         daemon_launch::{DaemonLaunch, InitialSettings},
@@ -117,10 +112,14 @@ impl DaemonSession {
     /// settings apply before the attach; the rest are the config the
     /// daemon read as it opened the session. One carried from the session
     /// `/new` replaced keeps the new session's own when the daemon
-    /// refuses it. A chosen one the daemon refuses fails the open and
-    /// leaves the draft, so no turn runs on settings nobody chose, and the
-    /// session it made, which nothing follows or saved, is discarded at
-    /// the daemon's next idle sweeps.
+    /// refuses it, but for a model it knows and can't open the session on,
+    /// as when that model's prompt file is broken: that fails the open, as
+    /// a chosen one does, rather than run the prompt on another model
+    /// unsaid. A carried model without credentials stays too, and asks for
+    /// a login. A chosen one the daemon refuses fails the open and leaves
+    /// the draft, so no turn runs on settings nobody chose, and the session
+    /// it made, which nothing follows or saved, is discarded at the
+    /// daemon's next idle sweeps.
     pub(in crate::tui) async fn open_drafted(&mut self) -> anyhow::Result<()> {
         let Following::Draft(draft) = &self.following else {
             return Ok(());
@@ -128,24 +127,26 @@ impl DaemonSession {
         let mut setup = self.launch.setup.clone();
         // The launch's, and those `/add-dir` added since.
         setup.additional_directories = draft.options.added_dirs().to_vec();
-        // While `config.toml` names no model the daemon opens a session
-        // only on one its setup names, so a model someone chose or carried
-        // goes there rather than in a switch after the open.
-        let applies_setup_models = self
-            .daemon
-            .link()
-            .await
-            .context(LOST)?
-            .applies_setup_models();
-        if applies_setup_models
-            && self
+        // The daemon opens the session on the model its setup names, else
+        // on the config's, which a chosen one is switched from once open.
+        // The setup names it while `config.toml` names none, and when it is
+        // carried, so a broken prompt file for it fails the open rather
+        // than leave the session on the config's model.
+        let link = self.daemon.reach().await.context(LOST)?;
+        let picked = link
+            .applies_setup_models()
+            .then(|| draft.options.picked_model())
+            .flatten();
+        let carried = draft.options.origins().model_origin() == SettingOrigin::Carried;
+        if carried
+            || self
                 .launch
                 .config_now()
                 .is_none_or(|(settled, _)| settled.conversation_model.is_none())
         {
-            setup.model = draft.options.picked_model();
+            setup.model = picked.clone();
         }
-        let params = SessionNewParams {
+        let mut params = SessionNewParams {
             cwd: self.launch.cwd.clone(),
             environment: ClientEnvironment::of_this_process(),
             agent: self.launch.agent.clone(),
@@ -154,11 +155,20 @@ impl DaemonSession {
             grant: None,
             worktree: false,
         };
-        let created = match self.daemon.request::<SessionNew>(&params).await {
-            Ok(created) => created,
-            Err(DaemonError::Request(refused))
-                if refused.error_code() == Some(ErrorCode::ModelRequired) =>
+        let mut created = open_new(&link, &mut params, picked).await;
+        // A carried model the daemon does not take: the config's.
+        if let Err(refused) = &created {
+            if carried
+                && params.setup.model.is_some()
+                && refused.error_code() == Some(ErrorCode::InvalidParams)
             {
+                params.setup.model = None;
+                created = open_new(&link, &mut params, /*model*/ None).await;
+            }
+        }
+        let created = match created {
+            Ok(created) => created,
+            Err(refused) if refused.error_code() == Some(ErrorCode::ModelRequired) => {
                 anyhow::bail!(NO_MODEL)
             }
             Err(error) => {
@@ -343,6 +353,20 @@ impl DaemonSession {
             if draft.options.set_available_auths(auths) {
                 draft.publish_options(&mut self.pending);
             }
+        }
+    }
+
+    /// Shows what a draft will open with now that `config.toml` changed;
+    /// nothing once the session opened, which keeps the settings it opened
+    /// with. A file that does not load leaves the draft as it was, as the
+    /// daemon keeps its last good settings.
+    pub(in crate::tui) fn config_changed(&mut self) {
+        let Following::Draft(draft) = &mut self.following else {
+            return;
+        };
+        if let Some((config, _)) = self.launch.config_now() {
+            draft.options.follow_config(config);
+            draft.publish_options(&mut self.pending);
         }
     }
 

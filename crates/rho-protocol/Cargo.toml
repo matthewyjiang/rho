@@ -1,6 +1,6 @@
 [package]
 name = "rho-protocol"
-version = "1.26.0"
+version = "1.33.0"
 edition = "2021"
 rust-version = "1.86"
 description = "Versioned JSON-RPC protocol between the Rho daemon and its frontends"
@@ -16,10 +16,15 @@ categories = ["asynchronous", "network-programming"]
 [dependencies]
 # Encodes the bytes a host stream read answers (`rho/host/stream/read`).
 base64 = "0.23"
-# Publishes the wire types as JSON Schema (`schema/protocol.json`).
+# Checks the times in a forge adapter's answer (`forge_adapter::Timestamp`).
+chrono = { version = "0.4", default-features = false }
+# Publishes the wire types as JSON Schema (`schema/protocol.json`,
+# `schema/forge-adapter.json`).
 schemars = "1.2"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+# Names the wrong field in a forge adapter's answer (`forge_adapter`).
+serde_path_to_error = "0.1"
 thiserror = "2"
 # Reads the bridge address in a pairing string (`BridgeUrl`).
 url = "2"

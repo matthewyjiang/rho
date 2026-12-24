@@ -4,8 +4,8 @@ use super::{evaluate, failed_read, refused_read, Report, COMMENT_WAKE_LIMIT, REA
 use crate::app::pull_requests::{
     gh::ReadError,
     model::{
-        ChangeKey, CheckRun, CheckStatus, MergeMethod, Mergeable, Post, PrDetail, PrId, PrState,
-        PrSummary, RepoId, Review, Rollup, Thread, ThreadState, Verdict,
+        ChangeKey, CheckRun, CheckStatus, CustomOffers, MergeMethod, Mergeable, Post, PrDetail,
+        PrId, PrState, PrSummary, RepoHead, RepoId, Review, Rollup, Thread, ThreadState, Verdict,
     },
     state::{Baseline, Change, CheckRef, End, Failure, Gate, Owed, Remark, Reviewed, WatchState},
 };
@@ -35,19 +35,21 @@ fn read(checks: Vec<CheckRun>) -> PrDetail {
             change: ChangeKey {
                 updated_at: "2026-11-22T00:00:00Z".into(),
                 head_oid: HEAD.into(),
+                repos: Vec::new(),
                 rollup: Rollup::Pending,
             },
             opened_at: None,
             merged_at: None,
+            mergeable: Some(Mergeable::Yes),
+            review: Some(Review::None),
         },
         author: "me".into(),
         head: "feature".into(),
         base: "main".into(),
         body: String::new(),
-        additions: 1,
-        deletions: 1,
-        changed_files: 1,
-        review: Review::None,
+        additions: Some(1),
+        deletions: Some(1),
+        changed_files: Some(1),
         checks_total: u32::try_from(checks.len()).unwrap(),
         queued_workflows: 0,
         unread_suites: 0,
@@ -56,11 +58,12 @@ fn read(checks: Vec<CheckRun>) -> PrDetail {
         older_posts: 0,
         threads: Vec::new(),
         older_threads: 0,
-        mergeable: Mergeable::Yes,
         merge_methods: vec![MergeMethod::Squash],
         viewer: Some("me".into()),
         merged_by: None,
         merge_commit: None,
+        actions: Vec::new(),
+        custom: CustomOffers::default(),
     }
 }
 
@@ -70,7 +73,7 @@ fn with_head(mut detail: PrDetail, head: &str) -> PrDetail {
 }
 
 fn with_mergeable(mut detail: PrDetail, mergeable: Mergeable) -> PrDetail {
-    detail.mergeable = mergeable;
+    detail.summary.mergeable = Some(mergeable);
     detail
 }
 
@@ -560,7 +563,43 @@ fn a_new_head_starts_over() {
         head_oid: Some(NEW_HEAD.into()),
         ..watched()
     };
+    // A pull request that changes two repositories, at `HEAD` in its own
+    // and at `other` in the second.
+    let across = |other: &str| {
+        let mut detail = with_mergeable(
+            read(vec![check("a", Running), check("b", Failed)]),
+            Mergeable::Unknown,
+        );
+        detail.summary.change.repos = [("widgets", HEAD), ("gears", other)]
+            .map(|(name, head_oid)| RepoHead {
+                owner: "acme".into(),
+                name: name.into(),
+                head_oid: head_oid.into(),
+            })
+            .into();
+        detail
+    };
+    let pushed = across(NEW_HEAD);
     assert_cases(vec![
+        Case {
+            name: "a push to another of its repositories is a new head too",
+            before: WatchState {
+                seen: across(HEAD).summary.change.seen(),
+                ..old_head.clone()
+            },
+            read: pushed.clone(),
+            expected: told(
+                vec![Change::ChecksFailed {
+                    failed: vec![failure("b")],
+                }],
+                WatchState {
+                    seen: pushed.summary.change.seen(),
+                    failed: names(&["b"]),
+                    owed: Owed::Everything,
+                    ..watched()
+                },
+            ),
+        },
         Case {
             name: "nothing owed from the old head is told",
             before: old_head.clone(),
@@ -904,5 +943,27 @@ fn refused_reads_end_the_watch_at_the_limit() {
         evaluate(&failing(last), &read(vec![]), NOW),
         quiet(watched()),
         "a good read starts the count over"
+    );
+}
+
+// Covers: a read from an adapter that gives no head is no push: what the
+// watch knew of the head and its checks stands, so a failure told already
+// is not told again.
+// Owner: watch evaluator
+#[test]
+fn a_read_without_a_head_is_no_push() {
+    let failing = || vec![check("test", CheckStatus::Failed)];
+    let first = evaluate(&WatchState::new(0), &read(failing()), 0).next;
+    assert!(first.head_oid.is_some());
+
+    let report = evaluate(&first, &with_head(read(failing()), ""), 0);
+
+    assert_eq!(
+        report,
+        Report {
+            changes: Vec::new(),
+            next: first,
+            end: None,
+        }
     );
 }

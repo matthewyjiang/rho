@@ -538,8 +538,8 @@ impl From<InstallMethod> for UpdateMethod {
     }
 }
 
-/// The daemon is stopping, so it `does` nothing more for an update.
-fn stopping(does: &str) -> RpcError {
+/// The daemon is stopping, so it `does` no more of what was asked.
+pub(super) fn stopping(does: &str) -> RpcError {
     RpcError::new(
         ErrorCode::HostCallFailed,
         format!("the daemon is stopping, so it {does}; ask again once it runs"),

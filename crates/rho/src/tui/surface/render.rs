@@ -7,8 +7,13 @@ use ratatui::{
 };
 use unicode_width::UnicodeWidthChar;
 
+mod buttons;
+mod collapsible;
+mod layout;
 use super::{
-    tree::{ButtonVariant, ChoiceOption, Control, Failure, FieldKind, MediaKind, Node, TextRole},
+    tree::{
+        Button, ButtonVariant, ChoiceOption, Control, Failure, FieldKind, MediaKind, Node, TextRole,
+    },
     Editing, Keyboard, SurfaceView,
 };
 use crate::tui::{
@@ -25,7 +30,7 @@ const ROW_GAP: usize = 2;
 const MIN_COLUMN: usize = 12;
 
 /// The widest a surface draws, so a form stays readable on a wide terminal.
-const MAX_WIDTH: usize = 80;
+pub(super) const MAX_WIDTH: usize = 80;
 
 /// The widest a field's value area draws.
 const MAX_FIELD: usize = 48;
@@ -39,6 +44,17 @@ const SLIDER_TRACK: usize = 20;
 /// The lines of `view`, each at most `width` columns wide: the surface in a
 /// frame, then the keys that apply to it.
 pub(in crate::tui) fn surface_lines(view: &SurfaceView, width: usize) -> Vec<Line<'static>> {
+    surface_layout(view, width).lines
+}
+
+/// A block carries the rows to keep visible with its keyboard stop.
+#[derive(Default)]
+pub(super) struct Block {
+    pub(super) lines: Vec<Line<'static>>,
+    pub(super) focus: Option<std::ops::Range<usize>>,
+}
+
+pub(super) fn surface_layout(view: &SurfaceView, width: usize) -> Block {
     let painter = Painter {
         view,
         focused: match &view.keyboard {
@@ -57,14 +73,24 @@ pub(in crate::tui) fn surface_lines(view: &SurfaceView, width: usize) -> Vec<Lin
     } else {
         Theme::dim()
     };
-    let mut lines = framed(painter.card(content, frame_inner(width)), width, border);
+    let mut block = painter
+        .card(content, frame_inner(width))
+        .framed(width, border);
     if let Some(hint) = painter.hint() {
-        push_wrapped_text(&mut lines, hint, width, Theme::dim(), LineFill::Natural);
+        push_wrapped_text(
+            &mut block.lines,
+            hint,
+            width,
+            Theme::dim(),
+            LineFill::Natural,
+        );
     }
-    lines
+    block.lines = block
+        .lines
         .into_iter()
         .map(|line| clip_line(line, width))
-        .collect()
+        .collect();
+    block
 }
 
 /// The glyph drawn for the basic catalog's icon `name`.
@@ -134,8 +160,7 @@ impl Painter<'_> {
     }
 
     /// `style` as the control at `focus` draws its label: bold and
-    /// underlined under the keyboard, so focus reads without color and is
-    /// never taken for a filled button.
+    /// underlined under the keyboard, so focus reads without color.
     fn label(&self, focus: Option<usize>, style: Style) -> Style {
         if self.is_focused(focus) {
             style.add_modifier(Modifier::BOLD | Modifier::UNDERLINED)
@@ -200,7 +225,12 @@ impl Painter<'_> {
                     Control::Slider { .. } | Control::Tabs { .. } => {
                         "Tab move  Left/Right change  Esc leave"
                     }
-                    Control::Button { .. }
+                    Control::Collapsible { open: true } => "Tab move  Enter collapse  Esc leave",
+                    Control::Collapsible { open: false } => "Tab move  Enter expand  Esc leave",
+                    Control::Button(Button::Sent | Button::Locked) => {
+                        "Answer sent  Tab move  Esc leave"
+                    }
+                    Control::Button(_)
                     | Control::Modal
                     | Control::CheckBox { .. }
                     | Control::Choice { .. } => "Tab move  Enter select  Esc leave",
@@ -211,7 +241,7 @@ impl Painter<'_> {
 
     /// A card's content. A column that opens with a line of bold text has
     /// that line as its title.
-    fn card(&self, content: &Node, width: usize) -> Vec<Line<'static>> {
+    fn card(&self, content: &Node, width: usize) -> Block {
         match content {
             Node::Column(children) => self.column(children, width, Titled::Yes),
             content => self.block(content, width),
@@ -220,29 +250,32 @@ impl Painter<'_> {
 
     /// Children stacked, with a blank line between any two that do not
     /// belong together.
-    fn column(&self, children: &[Node], width: usize, titled: Titled) -> Vec<Line<'static>> {
-        let mut lines = Vec::new();
+    fn column(&self, children: &[Node], width: usize, titled: Titled) -> Block {
+        let mut column = Block::default();
         let mut above: Option<&Node> = None;
-        for (index, child) in children.iter().enumerate() {
-            let block = match child {
-                Node::Text {
+        let listed = |node: &Node| matches!(node, Node::Collapsible { .. });
+        let runs = children.chunk_by(|above, below| listed(above) && listed(below));
+        for (index, run) in runs.enumerate() {
+            let block = match run {
+                [Node::Text {
                     text,
                     role: TextRole::Body,
-                } if titled == Titled::Yes && index == 0 && is_bold_line(text) => {
-                    self.text(text, TextRole::Heading, width)
+                }] if titled == Titled::Yes && index == 0 && is_bold_line(text) => {
+                    Block::plain(self.text(text, TextRole::Heading, width))
                 }
-                child => self.block(child, width),
+                [child] => self.block(child, width),
+                run => self.collapsibles(run, width),
             };
-            if block.is_empty() {
+            if block.lines.is_empty() {
                 continue;
             }
-            if above.is_some_and(|above| !sits_tight(above, child)) {
-                lines.push(Line::default());
+            if above.is_some_and(|above| !sits_tight(above, &run[0])) {
+                column.lines.push(Line::default());
             }
-            lines.extend(block);
-            above = Some(child);
+            column.append(block);
+            above = run.last();
         }
-        lines
+        column
     }
 
     fn text(&self, text: &str, role: TextRole, width: usize) -> Vec<Line<'static>> {
@@ -258,8 +291,16 @@ impl Painter<'_> {
         lines
     }
 
-    fn block(&self, node: &Node, width: usize) -> Vec<Line<'static>> {
-        match node {
+    fn block(&self, node: &Node, width: usize) -> Block {
+        let mut block = self.unchecked(node, width);
+        block.push_failures(node.failures(), width);
+        block
+    }
+
+    /// `node` without what its own checks say.
+    fn unchecked(&self, node: &Node, width: usize) -> Block {
+        let mut active = None;
+        let lines = match node {
             Node::Text { text, role } => self.text(text, *role, width),
             Node::Icon(name) => vec![Line::from(Span::styled(icon_glyph(name), Theme::accent()))],
             Node::Media {
@@ -280,10 +321,12 @@ impl Painter<'_> {
                 wrapped(&text, width, Theme::dim())
             }
             Node::Divider => vec![Line::from(Span::styled("─".repeat(width), Theme::dim()))],
-            Node::Row(children) => self.row(children, width),
-            Node::Column(children) => self.column(children, width, Titled::No),
+            Node::Row(children) => return self.row(children, width),
+            Node::Column(children) => return self.column(children, width, Titled::No),
             Node::Card(content) => {
-                framed(self.card(content, frame_inner(width)), width, Theme::dim())
+                return self
+                    .card(content, frame_inner(width))
+                    .framed(width, Theme::dim());
             }
             Node::Tabs {
                 focus,
@@ -315,14 +358,17 @@ impl Painter<'_> {
                 }
                 // The rule marks the active tab only while the bar is one
                 // line; a bar that wraps leaves it to the tab's own style.
-                let mut lines = if used <= width {
+                let lines = if used <= width {
                     rule.push(Span::styled("─".repeat(width - used), Theme::dim()));
                     vec![Line::from(bar), Line::from(rule)]
                 } else {
                     flow(bar, width)
                 };
-                lines.extend(body.iter().flat_map(|body| self.block(body, width)));
-                lines
+                let mut tabs = self.control(lines, Some(*focus));
+                if let Some(body) = body {
+                    tabs.append(self.block(body, width));
+                }
+                return tabs;
             }
             Node::Modal {
                 focus,
@@ -331,76 +377,44 @@ impl Painter<'_> {
             } => {
                 let marker = if content.is_some() { "▾" } else { "▸" };
                 let style = self.label(Some(*focus), Theme::accent());
-                let mut lines = vec![Line::from(Span::styled(format!("{marker} {label}"), style))];
+                let mut modal = self.control(
+                    vec![Line::from(Span::styled(format!("{marker} {label}"), style))],
+                    Some(*focus),
+                );
                 if let Some(content) = content {
-                    lines.extend(framed(
-                        self.card(content, frame_inner(width)),
-                        width,
-                        Theme::dim(),
-                    ));
+                    modal.append(
+                        self.card(content, frame_inner(width))
+                            .framed(width, Theme::dim()),
+                    );
                 }
-                lines
+                return modal;
+            }
+            Node::Collapsible { .. } => {
+                return self.collapsibles(std::slice::from_ref(node), width);
             }
             Node::Button {
                 focus,
                 label,
                 variant,
-                failures,
+                ..
             } => {
-                let enabled = matches!(
-                    self.view
-                        .tree
-                        .focusables
-                        .get(*focus)
-                        .map(|focusable| &focusable.control),
-                    Some(Control::Button { action: Some(_) })
-                );
-                let focus = Some(*focus);
-                let fill = match variant {
-                    ButtonVariant::Borderless => None,
-                    ButtonVariant::Default | ButtonVariant::Primary if !enabled => {
-                        Some(Theme::command_block().patch(Theme::activity_rail_dim()))
-                    }
-                    ButtonVariant::Default => Some(Theme::command_block()),
-                    ButtonVariant::Primary => Some(Theme::accent_fill()),
-                };
-                let spans = match fill {
-                    Some(fill) => {
-                        let lead = if self.is_focused(focus) { "▸ " } else { "  " };
-                        vec![
-                            Span::styled(lead, fill),
-                            Span::styled(label.clone(), self.label(focus, fill)),
-                            Span::styled("  ", fill),
-                        ]
-                    }
-                    None => {
-                        let style = if enabled {
-                            Theme::accent()
-                        } else {
-                            Theme::dim()
-                        };
-                        vec![Span::styled(label.clone(), self.label(focus, style))]
-                    }
-                };
-                let mut lines = vec![Line::from(spans)];
-                push_failures(&mut lines, failures, width);
-                lines
+                active = Some(*focus);
+                self.button(*focus, label, *variant, /*least*/ 0, width)
             }
             Node::CheckBox {
                 focus,
                 label,
                 checked,
-                failures,
+                ..
             } => {
+                active = *focus;
                 let mark = if *checked { "■" } else { "□" };
-                let mut lines = hanging(
+                hanging(
                     self.option_mark(*focus, mark, *checked),
                     label,
                     width,
                     self.option_label(*focus),
-                );
-                push_failures(&mut lines, failures, width);
-                lines
+                )
             }
             Node::Field {
                 focus,
@@ -408,12 +422,13 @@ impl Painter<'_> {
                 value,
                 placeholder,
                 kind,
-                failures,
+                ..
             } => {
                 let mut lines = Vec::new();
                 if !label.is_empty() {
                     lines.extend(wrapped(label, width, self.label(*focus, Theme::dim())));
                 }
+                active = *focus;
                 let editing = self.editing(*focus);
                 let fill = Theme::command_block();
                 let edge = if self.is_focused(*focus) {
@@ -448,7 +463,6 @@ impl Painter<'_> {
                 if let Some(invalid) = editing.and_then(|editing| editing.invalid) {
                     lines.extend(wrapped(&format!("! {invalid}"), width, Theme::error()));
                 }
-                push_failures(&mut lines, failures, width);
                 lines
             }
             Node::Choices {
@@ -456,32 +470,35 @@ impl Painter<'_> {
                 options,
                 multiple,
                 chips,
-                failures,
+                ..
             } => {
-                let mut lines = Vec::new();
+                let mut picker = Block::default();
                 if !label.is_empty() {
-                    lines.extend(wrapped(label, width, Theme::dim()));
+                    picker.lines = wrapped(label, width, Theme::dim());
                 }
                 if *chips {
-                    lines.extend(flow(self.chips(options), width));
-                } else {
-                    for option in options {
-                        let mark = match (multiple, option.selected) {
-                            (true, true) => "■",
-                            (true, false) => "□",
-                            (false, true) => "●",
-                            (false, false) => "○",
-                        };
-                        lines.extend(hanging(
-                            self.option_mark(option.focus, mark, option.selected),
-                            &option.label,
-                            width,
-                            self.option_label(option.focus),
-                        ));
-                    }
+                    let active = options.iter().find_map(|option| {
+                        option.focus.filter(|index| Some(*index) == self.focused)
+                    });
+                    picker.append(self.control(flow(self.chips(options), width), active));
+                    return picker;
                 }
-                push_failures(&mut lines, failures, width);
-                lines
+                for option in options {
+                    let mark = match (multiple, option.selected) {
+                        (true, true) => "■",
+                        (true, false) => "□",
+                        (false, true) => "●",
+                        (false, false) => "○",
+                    };
+                    let lines = hanging(
+                        self.option_mark(option.focus, mark, option.selected),
+                        &option.label,
+                        width,
+                        self.option_label(option.focus),
+                    );
+                    picker.append(self.control(lines, option.focus));
+                }
+                return picker;
             }
             Node::Slider {
                 focus,
@@ -489,12 +506,13 @@ impl Painter<'_> {
                 value,
                 min,
                 max,
-                failures,
+                ..
             } => {
                 let mut lines = Vec::new();
                 if !label.is_empty() {
                     lines.extend(wrapped(label, width, self.label(*focus, Theme::dim())));
                 }
+                active = *focus;
                 let track = SLIDER_TRACK.min(width.saturating_sub(8)).max(1);
                 let span = max - min;
                 let filled = if span > 0.0 {
@@ -514,30 +532,37 @@ impl Painter<'_> {
                     Span::raw(" "),
                     Span::styled(number_text(*value), number),
                 ]));
-                push_failures(&mut lines, failures, width);
                 lines
             }
             Node::Placeholder(kind) => wrapped(&format!("[{kind}]"), width, Theme::dim()),
-        }
+        };
+        self.control(lines, active)
     }
 
     /// Children side by side at their natural widths when they fit, in
     /// equal columns when those are wide enough, and stacked otherwise.
-    fn row(&self, children: &[Node], width: usize) -> Vec<Line<'static>> {
-        let stacked: Vec<Vec<Line<'static>>> = children
+    fn row(&self, children: &[Node], width: usize) -> Block {
+        let stacked: Vec<Block> = children
             .iter()
             .map(|child| self.block(child, width))
             .collect();
         let gaps = ROW_GAP * children.len().saturating_sub(1);
-        let natural: Vec<usize> = stacked.iter().map(|lines| block_width(lines)).collect();
+        let natural: Vec<usize> = stacked
+            .iter()
+            .map(|block| block_width(&block.lines))
+            .collect();
         if natural.iter().sum::<usize>() + gaps <= width {
-            return side_by_side(natural.into_iter().zip(stacked).collect());
+            return Block::beside(natural.into_iter().zip(stacked).collect());
         }
         let column = width.saturating_sub(gaps) / children.len().max(1);
         if column < MIN_COLUMN {
-            return stacked.into_iter().flatten().collect();
+            let mut result = Block::default();
+            for block in stacked {
+                result.append(block);
+            }
+            return result;
         }
-        side_by_side(
+        Block::beside(
             children
                 .iter()
                 .map(|child| (column, self.block(child, column)))
@@ -596,10 +621,14 @@ fn sits_tight(above: &Node, below: &Node) -> bool {
         || matches!(below, Node::Divider)
         || (prose(above) && prose(below))
         || (checkbox(above) && checkbox(below))
+        || matches!(
+            (above, below),
+            (Node::Collapsible { .. }, Node::Collapsible { .. })
+        )
 }
 
 /// The width a frame `width` columns wide leaves its content.
-fn frame_inner(width: usize) -> usize {
+const fn frame_inner(width: usize) -> usize {
     if width < MIN_FRAMED {
         width
     } else {
@@ -709,17 +738,6 @@ fn hanging(mark: Span<'static>, text: &str, width: usize, style: Style) -> Vec<L
             Line::from(spans)
         })
         .collect()
-}
-
-fn push_failures(lines: &mut Vec<Line<'static>>, failures: &[Failure], width: usize) {
-    for failure in failures {
-        let style = if failure.blocks {
-            Theme::error()
-        } else {
-            Theme::warning()
-        };
-        lines.extend(wrapped(&format!("! {}", failure.message), width, style));
-    }
 }
 
 /// A field's text on rows of at most `width` columns, breaking at its own

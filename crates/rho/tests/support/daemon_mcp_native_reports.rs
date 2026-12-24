@@ -25,8 +25,12 @@ mod done;
 mod held;
 #[path = "daemon_mcp_native_lead.rs"]
 mod lead;
+#[path = "daemon_mcp_native_lead_folder.rs"]
+mod lead_folder;
 #[path = "daemon_mcp_native_peers.rs"]
 mod peers;
+#[path = "daemon_mcp_native_piled.rs"]
+mod piled;
 #[path = "daemon_mcp_native_stopped.rs"]
 mod stopped;
 

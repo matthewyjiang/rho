@@ -18,9 +18,13 @@ cargo run -- run "summarize this repository"
 
 Use the local binary to test the [interactive TUI](/interactive-tui), [automation mode](/automation-cli), [configuration](/configuration), and [tools](/tools-workspace) behavior while developing.
 
-Everything Cargo launches (`cargo run` and every test) keeps its data root (config, sessions, credentials) in `target/rho-home` in the checkout and uses the file credential store, so it never migrates or writes your real data or OS keyring. Global instructions, skills, agents, and prompts still load from `~/.rho`, as they always do. `.cargo/config.toml` sets `RHO_HOME` and `RHO_CREDENTIAL_STORE` only when they are unset, and Rho treats an empty value as unset, so `RHO_HOME= RHO_CREDENTIAL_STORE= cargo run` runs exactly as the installed `rho` does. An exported `RHO_HOME` wins over this, so unset it before running tests. To reset the development home, for example when an older branch refuses a session index a newer build migrated, run `cargo run -- daemon stop` first (a development daemon outlives Cargo), then delete `target/rho-home`. Without `XDG_RUNTIME_DIR` (always on macOS) the daemon socket is `<home>/run/daemon.sock`, measured after symlinks resolve, so a `target` linked into a cache counts at its real location. On macOS a resolved home longer than 87 bytes passes the 103-byte socket limit and daemon commands fail with `SocketPathTooLong`; export a short `RHO_HOME`, such as `/tmp/rho-dev`, there.
+Everything Cargo launches (`cargo run` and every test) keeps its data root (config, sessions, credentials) in `target/rho-home` in the checkout and uses the file credential store, so it never migrates or writes your real data or OS keyring. Global instructions, skills, agents, and prompts still load from `~/.rho`, as they always do. `.cargo/config.toml` forces `RHO_HOME` and `RHO_CREDENTIAL_STORE` over exported values, because the shell of a Rho session exports that session's own `RHO_HOME`. To use another home, pass it to `cargo run` or `cargo test` (cargo-nextest doesn't take this override): `cargo run --config 'env.RHO_HOME.value="/tmp/rho-dev"'`. To run exactly as the installed `rho` does, build it and run `target/debug/rho` directly.
 
-Setup opens by itself while no conversation model is set up. `RHO_FIRST_RUN` opens it on a machine that has one. It does not clear history, credentials, or the model.
+This covers only what Cargo and cargo-nextest launch from inside the checkout. A test binary or `target/debug/rho` that you run directly, as under a debugger or in a stress loop, uses your exported `RHO_HOME` or else your real `~/.rho`: set `RHO_HOME` to a temporary directory and `RHO_CREDENTIAL_STORE=file` for it. None of this isolates a daemon, including one that `cargo run` starts: for that, use [a sandbox](#testing-with-a-real-daemon). Model catalogs follow `XDG_CACHE_HOME`, not `RHO_HOME`, so tests can still share your user cache (`~/.cache/rho` on Linux).
+
+To reset the development home, for example when an older branch refuses a session index a newer build migrated, run `cargo run -- daemon stop` first (a development daemon outlives Cargo), then delete `target/rho-home`. Without `XDG_RUNTIME_DIR` (always on macOS) the daemon socket is `<home>/run/daemon.sock`, measured after symlinks resolve, so a `target` linked into a cache counts at its real location. On macOS a resolved home longer than 87 bytes passes the 103-byte socket limit and daemon commands fail with `SocketPathTooLong`; pass Cargo a short `RHO_HOME`, as above, there.
+
+Setup opens by itself while no conversation model is set up, except over a resumed session, which runs on its own. `RHO_FIRST_RUN` opens it on a machine that has one. It does not clear history, credentials, or the model.
 
 ```bash
 RHO_FIRST_RUN=signin rho
@@ -38,6 +42,32 @@ flowchart LR
     fast --> pr[validate.py full before PR]
     pr --> ci[CI gates]
 ```
+
+## Testing with a real daemon
+
+A temporary `HOME` and `RHO_HOME` don't isolate a real daemon, and many `rho` commands start one:
+
+- To run `git` and `gh` for you, the daemon starts your account's login shell in your account's home, whatever `HOME` says. That runs your own shell files, and so finds your tokens and your signed-in `gh`.
+- `gh` can reach your keyring without `HOME`. With an empty `HOME` and no D-Bus address set, `gh` 2.102 still contacted the keyring on the user's session bus.
+- A daemon that `rho` starts doesn't inherit `RHO_CREDENTIAL_STORE`, so it uses your keyring unless `credential_store` in its config says `file`.
+- Lock files for tokens, pairing, push, and machine links still go in your account's home.
+
+On Linux, run it in a [bubblewrap](https://github.com/containers/bubblewrap) sandbox instead. This opens a shell in one:
+
+```bash
+dir=$(mktemp -d) && mkdir -m 700 "$dir/run" && cp target/debug/rho "$dir"
+home=$(readlink -f "$(getent passwd "$(id -u)" | cut -d: -f6)")
+env -i PATH=/usr/local/bin:/usr/bin:/bin TERM="$TERM" HOME="$dir" \
+  RHO_HOME="$dir/.rho" XDG_RUNTIME_DIR="$dir/run" RHO_CREDENTIAL_STORE=file \
+  bwrap --die-with-parent --unshare-net --unshare-pid --unshare-ipc \
+  --ro-bind / / --dev /dev --proc /proc \
+  --tmpfs /tmp --tmpfs /run --tmpfs "${home:?no account home}" \
+  --bind "$dir" "$dir" --chdir "$dir" bash
+```
+
+In that shell, `./rho daemon start`, `./rho daemon status`, and `./rho daemon stop` work as usual. Exiting it ends everything it started, the daemon included.
+
+The sandbox hides your account's home, `/tmp`, `/run` (so D-Bus and the keyring), your environment variables, other processes, and every network but its own loopback. The rest of the system stays readable but read-only, including any files you keep outside your home. Only `$dir` is writable and kept, so delete it when you're done.
 
 ## Local validation
 
@@ -67,18 +97,16 @@ Development and test profiles use reduced debug information to keep artifacts an
 
 ### Changing the daemon protocol
 
-While `PROTOCOL_VERSION` in `crates/rho-protocol/src/version.rs` is 0.x, a change to the wire (anything in `crates/rho-protocol/schema/protocol.json` other than descriptions and names) does not raise its minor: nothing of the protocol is released while 3.0 is built, so the version stays as it is and is set once, at the beta. Do not raise it in a pull request. Until then a frontend and a daemon of different builds may report the same version and still differ, so run both from one build ([Versions](/daemon#versions)). Regenerate the schema after a change:
+While `PROTOCOL_VERSION` in `crates/rho-protocol/src/version.rs` is 0.x, a change to the wire (anything in `crates/rho-protocol/schema/protocol.json` other than descriptions and names) does not raise its minor: a client and daemon need equal versions there, so another version would part every released client from newer daemons. Do not raise it in a pull request. A frontend and a daemon of different builds may report the same version while only the newer has an addition ([Versions](/daemon#versions)). Regenerate the schema after a change:
 
 ```bash
 cargo run -p rho-protocol --example protocol_schema > crates/rho-protocol/schema/protocol.json
 ```
 
-The version a hello names and the data of the error that refuses it are the exception: clients and daemons of every version read them, so they only ever gain optional fields.
-
-CI still holds that exception, and that the version never goes down, comparing each pull request with its base and each push with the commit before it. To run the same check against your base:
+A change may only add to what the last rho release shipped: [Versions and compatibility](/protocol#versions-and-compatibility) says what counts as an addition. Instead of changing or removing something released, add a new field, method or value and keep the old one. What only `main` has may still change or go. CI compares each change with the last release. To run the same check, first merge `main` into a branch older than that release, or what the release added counts as removed:
 
 ```bash
-python3 scripts/check_protocol_compat.py --baseline-ref origin/daemon-v3 --unstable-only
+python3 scripts/check_protocol_compat.py
 ```
 
 #### Keeping protocol changes mergeable
@@ -108,7 +136,7 @@ crates/rho-a2ui/scripts/vendor-a2ui.sh <upstream-checkout>
 
 ```bash
 RHO_BROWSER_EXECUTABLE=/path/to/chrome-headless-shell \
-  cargo test -p rho-browser --test live_browser -- --ignored
+  cargo test -p rho-browser --test live_browser --test live_downloads -- --ignored
 ```
 
 The tools have live tests of their own in `rho-coding-agent`, for the page actions and for a session's permission mode, ignored the same way:
@@ -124,6 +152,49 @@ Each release pins one chrome-headless-shell build, with the sha256 and size of e
 python3 scripts/pin_chrome_headless_shell.py --latest-stable
 cargo test -p rho-browser --test live_install -- --ignored   # downloads about 130 MB
 ```
+
+## macOS checks
+
+Pull requests run no macOS job, because the account can run only 5 at once. `.github/workflows/macos.yml` runs Clippy and the whole test suite on macOS, and `.github/workflows/macos-batch.yml` starts it on `main` once 8 merges have landed since the last run there. The summary of a run it starts links the merges since the last one.
+
+For a change that could break macOS, such as code behind `cfg(target_os = "macos")` or `cfg(unix)`, run the checks on its branch before it merges:
+
+```bash
+gh workflow run macos.yml --ref <branch>
+```
+
+### Before a release
+
+The commit a release is cut from needs a green macOS run. A run tests the commit its branch pointed to when it was started, and nothing cancels or replaces it. `main` can move before you start one, so give the commit its own branch. Holding other merges until the release PR is in saves repeating this.
+
+1. Point a temporary branch at the commit and start a run there:
+
+   ```bash
+   git fetch origin main
+   commit=$(git rev-parse origin/main)   # or any full commit hash
+   git push origin "$commit:refs/heads/macos-check"
+   gh workflow run macos.yml --ref macos-check
+   ```
+
+2. Check that the exact commit has a green run. This lists only successful runs on it, so an empty list means it has none:
+
+   ```bash
+   gh run list --workflow macos.yml --event workflow_dispatch \
+     --commit "${commit:?set it to the full hash from step 1}" --status success
+   ```
+
+3. Just before merging the release PR, check that `main` is still at that commit. Anything this prints would ship without a macOS run, so start again from step 1 if it prints a commit:
+
+   ```bash
+   git fetch origin main
+   git log --oneline "${commit:?set it to the full hash from step 1}..origin/main"
+   ```
+
+   The release PR itself adds only versions, changelogs, and lockfiles.
+
+4. Delete the branch once the run has finished: `git push origin --delete macos-check`.
+
+If the run is red, fix `main` and start again from step 1.
 
 ## Crate publish preparation
 
@@ -263,7 +334,7 @@ Smoke scenarios cover startup/stream/exit, cancel-and-resubmit, resize-during-st
 
 On Linux, the startup smoke test launches Rho with a 1 MiB main-thread stack, matching the [Windows linker default](https://learn.microsoft.com/en-us/cpp/build/reference/stack-stack-allocations). This catches debug async-frame overflows that Linux's larger default stack would hide.
 
-The native smoke test runs in the Linux and Windows workspace CI jobs on every pull request, and in the macOS workspace tests on pushes to `main`:
+The native smoke test runs in the Linux and Windows workspace CI jobs on every pull request, and in the [macOS checks](#macos-checks):
 
 ```bash
 cargo test -p rho-coding-agent --test tui_pty_native --jobs 8
@@ -353,7 +424,7 @@ After building Rho, run:
 python3 scripts/test_workflow_cancellation.py --rho target/debug/rho
 ```
 
-The test requires Linux with Unix sockets and `pidfd_open`, and `rustc` on `PATH`. It isolates `HOME` and `RHO_HOME` in a temporary directory so local agents and credentials cannot affect the result.
+The test requires Linux with Unix sockets and `pidfd_open`, and `rustc` on `PATH`. It points `HOME` and `RHO_HOME` at a temporary directory, so your agents, config, and credential files don't affect the result. That doesn't hide API keys in your environment or your keyring, but the test's one command node needs no credentials, and it starts no daemon.
 
 ## Provider identity and auth modes
 

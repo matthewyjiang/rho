@@ -23,8 +23,9 @@ use tokio::{
     sync::{mpsc, Notify},
 };
 
-use super::{relay_program, serve, Announced, BridgeCalls, Parked, ToolCalls};
+use super::{listen, relay_program, serve, Announced, BridgeCalls, Parked, ToolCalls};
 use crate::{
+    accept::{tests::out_of_files, Listen},
     acp_runtime::agent_tools::{
         parked::{AGENT_CALL_LIMIT, ANSWER_BY, CALL_WAIT},
         AgentRequest, AgentToolCall, AgentTools,
@@ -193,6 +194,46 @@ async fn only_the_runs_token_opens_its_tools() {
             vec!["slow".to_owned(), "await".to_owned()]
         )
     );
+}
+
+/// An endpoint that has no file left for its first connection, `relay`,
+/// takes it once asked again, and then finds none waiting.
+struct ShortOnce {
+    short: bool,
+    relay: Option<DuplexStream>,
+}
+
+impl Listen for ShortOnce {
+    type Connection = DuplexStream;
+
+    async fn accept(&mut self) -> std::io::Result<DuplexStream> {
+        if std::mem::take(&mut self.short) {
+            return Err(out_of_files());
+        }
+        match self.relay.take() {
+            Some(relay) => Ok(relay),
+            None => std::future::pending().await,
+        }
+    }
+}
+
+// Covers: a run whose daemon is out of open files as the agent's relay
+// connects used to stop listening, so the agent had none of its tools for
+// the rest of the run.
+// Owner: stdio bridge (its accept loop).
+#[tokio::test(start_paused = true)]
+async fn a_relay_that_connects_while_files_are_out_is_served_later() {
+    let (calls, _drawn, _heard) = bridge_calls(&Arc::new(Notify::new()), Readies::AtOnce);
+    let (relay, bridge) = tokio::io::duplex(64 * 1024);
+    let listener = ShortOnce {
+        short: true,
+        relay: Some(bridge),
+    };
+    let _listening = super::AbortOnDrop(tokio::spawn(listen(listener, TOKEN.into(), calls)));
+
+    let listed = client(relay).await.list_all_tools().await.unwrap();
+
+    assert_eq!(listed.len(), 2);
 }
 
 /// A `tools/list` request as agy sends one, which a connection the bridge

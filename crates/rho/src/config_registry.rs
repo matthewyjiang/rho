@@ -5,6 +5,8 @@
 //! schema all walk [`AGENT_SETTINGS`]; the structured tables that stay
 //! hand-edited are listed in `config_load::FILE_ONLY`.
 
+use std::num::NonZeroUsize;
+
 use rho_protocol::{IntegerUnit, ModelRuntime};
 
 use super::setting::{
@@ -37,6 +39,7 @@ pub(crate) static AGENT_SETTINGS: &[&dyn AnySetting<Config>] = &[
     &AGENT_CONCURRENCY,
     &MAX_SESSION_DEPTH,
     &MAX_PEER_CONVERSATION_HOPS,
+    &PROVIDER_MAX_RETRIES,
     &QUESTIONNAIRE_TIMEOUT,
     &WORKSPACE_REWIND,
     &KEEP_CACHE_WARM,
@@ -305,24 +308,24 @@ static ENABLE_SUBAGENTS: Setting<Config, bool> = Setting {
     validate: any_value,
 };
 
-static AGENT_CONCURRENCY: Setting<Config, u64> = Setting {
+static AGENT_CONCURRENCY: Setting<Config, Option<NonZeroUsize>> = Setting {
     key: "behavior.agent_concurrency",
     // It sizes this daemon.
     meta: per_machine(daemon_wide(meta(
         "agent",
         Some("Subagents"),
         "Concurrent agents",
-        "Maximum delegated agents running at once, including background ones.",
+        "Maximum delegated agents running at once, including background ones. \"unlimited\" turns the cap off.",
         Apply::Immediately,
     ))),
     // Receipt for the ceiling: `MAX_AGENT_CONCURRENCY`.
     spec: IntegerSpec {
         min: 1,
-        max: Some(super::MAX_AGENT_CONCURRENCY as u64),
+        max: Some(super::MAX_AGENT_CONCURRENCY.get() as u64),
         unit: None,
     },
-    get: |config| config.agent_concurrency as u64,
-    set: |config, slots| config.agent_concurrency = slots as usize,
+    get: |config| config.agent_concurrency,
+    set: |config, slots| config.agent_concurrency = slots,
     validate: any_value,
 };
 
@@ -365,6 +368,27 @@ static MAX_PEER_CONVERSATION_HOPS: Setting<Config, u64> = Setting {
     },
     get: |config| u64::from(config.max_peer_conversation_hops),
     set: |config, hops| config.max_peer_conversation_hops = hops as u32,
+    validate: any_value,
+};
+
+static PROVIDER_MAX_RETRIES: Setting<Config, u64> = Setting {
+    key: "behavior.provider_max_retries",
+    meta: meta(
+        "agent",
+        Some("Provider"),
+        "Provider retries",
+        "Most times a turn asks the model provider again after a failure that may pass, such as a refused connection. Waits double from 1 second up to 5 minutes, so 9 retries last about 8.5 minutes, or up to 45 if the provider asks for longer waits. An automatic compaction gets as many of its own. 0 means no retries.",
+        Apply::NextSession,
+    ),
+    // The ceiling is the type's: the wait is capped, so no count overflows.
+    // Receipt for the default: `DEFAULT_PROVIDER_MAX_RETRIES`.
+    spec: IntegerSpec {
+        min: 0,
+        max: Some(u32::MAX as u64),
+        unit: None,
+    },
+    get: |config| u64::from(config.provider_max_retries),
+    set: |config, retries| config.provider_max_retries = retries as u32,
     validate: any_value,
 };
 

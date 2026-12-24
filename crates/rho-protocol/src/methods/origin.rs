@@ -113,6 +113,10 @@ pub enum RhoNotice {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[non_exhaustive]
 pub struct SessionPromptQuery {
+    #[serde(skip)]
+    pub(crate) frontend: bool,
+    #[serde(skip)]
+    pub(crate) role: Option<super::ClientRole>,
     #[serde(flatten)]
     pub params: SessionPromptParams,
     /// The session whose turn sends the prompt, as session control names
@@ -144,12 +148,30 @@ pub struct SessionPromptQuery {
 }
 
 impl SessionPromptQuery {
-    /// `params`, from the person.
+    /// True only on the server for a prompt received from a frontend with answer authority. Never read from the wire.
+    pub fn from_frontend(&self) -> bool {
+        self.frontend
+    }
+
+    /// Whether a person's client sent the prompt, one of role
+    /// [`super::ClientRole::Frontend`] whatever it may answer, and names no
+    /// session as its sender. Known on the server alone, never read from
+    /// the wire. An agent's own `rho` command says so too: its
+    /// `environment` carries the grant that tells it apart.
+    pub fn from_person(&self) -> bool {
+        self.role == Some(super::ClientRole::Frontend)
+            && self.from.is_none()
+            && self.from_address.is_none()
+    }
+
+    /// `params`, naming no session as their sender.
     pub fn new(params: SessionPromptParams) -> Self {
         Self {
             params,
             from: None,
             from_address: None,
+            frontend: false,
+            role: None,
         }
     }
 

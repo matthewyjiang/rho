@@ -13,8 +13,9 @@
 
 use std::{
     collections::VecDeque,
+    num::NonZeroUsize,
     sync::{
-        atomic::{AtomicBool, AtomicUsize, Ordering},
+        atomic::{AtomicBool, Ordering},
         Arc, Mutex, MutexGuard, PoisonError,
     },
 };
@@ -33,18 +34,22 @@ pub(crate) use run_slot::{RunSlot, SlotWait};
 
 /// Default Claude-specific concurrency. Always nested under the total pool so
 /// Claude fan-out cannot exceed this even when Rho capacity remains.
-const DEFAULT_CLAUDE_CONCURRENCY: usize = 2;
+const DEFAULT_CLAUDE_CONCURRENCY: NonZeroUsize = NonZeroUsize::new(2).unwrap();
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct ConcurrencyLimits {
-    pub(crate) total: usize,
+    /// `None` for no cap.
+    pub(crate) total: Option<NonZeroUsize>,
     /// Nested Claude cap before clamping to `total`.
-    pub(crate) claude_requested: usize,
+    pub(crate) claude_requested: NonZeroUsize,
 }
 
 impl ConcurrencyLimits {
-    fn claude_nested(self) -> usize {
-        self.claude_requested.min(self.total)
+    fn claude_nested(self) -> NonZeroUsize {
+        match self.total {
+            Some(total) => self.claude_requested.min(total),
+            None => self.claude_requested,
+        }
     }
 }
 
@@ -82,7 +87,7 @@ pub(crate) struct QueuePlace {
 pub(crate) struct AgentConcurrency {
     total: Arc<Pool>,
     claude: Arc<Pool>,
-    claude_requested: Arc<AtomicUsize>,
+    claude_requested: NonZeroUsize,
 }
 
 pub(crate) struct RuntimePermits {
@@ -97,7 +102,9 @@ struct Pool {
 }
 
 struct PoolState {
-    limit: usize,
+    /// `None` for no cap: every run is granted its slot as it joins, so
+    /// none ever waits.
+    limit: Option<NonZeroUsize>,
     /// Slots granted and not yet returned. Above `limit` only after the
     /// limit was lowered under work already running.
     active: usize,
@@ -131,7 +138,7 @@ impl Drop for PoolPermit {
 impl PoolState {
     /// Grants free slots to the runs at the front of the queue.
     fn grant_waiters(&mut self) {
-        while self.active < self.limit {
+        while self.limit.is_none_or(|limit| self.active < limit.get()) {
             let Some(waiter) = self.queue.pop_front() else {
                 break;
             };
@@ -145,7 +152,7 @@ impl PoolState {
 }
 
 impl Pool {
-    fn new(budget: Budget, limit: usize) -> Arc<Self> {
+    fn new(budget: Budget, limit: Option<NonZeroUsize>) -> Arc<Self> {
         Arc::new(Self {
             budget,
             state: Mutex::new(PoolState {
@@ -162,17 +169,19 @@ impl Pool {
         self.state.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    fn limit(&self) -> usize {
+    fn limit(&self) -> Option<NonZeroUsize> {
         self.state().limit
     }
 
     #[cfg(test)]
     fn available(&self) -> usize {
         let state = self.state();
-        state.limit.saturating_sub(state.active)
+        state
+            .limit
+            .map_or(usize::MAX, |limit| limit.get().saturating_sub(state.active))
     }
 
-    fn set_limit(&self, limit: usize) {
+    fn set_limit(&self, limit: Option<NonZeroUsize>) {
         let mut state = self.state();
         state.limit = limit;
         state.grant_waiters();
@@ -224,7 +233,8 @@ impl Pool {
             .position(|queued| Arc::ptr_eq(queued, waiter))?;
         Some(QueuePlace {
             budget: self.budget,
-            limit: state.limit,
+            // A run waits only on a limit.
+            limit: state.limit?.get(),
             position: index + 1,
         })
     }
@@ -388,26 +398,32 @@ impl AgentConcurrency {
     pub(crate) fn new(limits: ConcurrencyLimits) -> Self {
         Self {
             total: Pool::new(Budget::AgentConcurrency, limits.total),
-            claude: Pool::new(Budget::ClaudeAgentConcurrency, limits.claude_nested()),
-            claude_requested: Arc::new(AtomicUsize::new(limits.claude_requested)),
+            claude: Pool::new(Budget::ClaudeAgentConcurrency, Some(limits.claude_nested())),
+            claude_requested: limits.claude_requested,
         }
     }
 
-    pub(crate) fn from_config(configured_total: usize) -> Self {
+    /// The pools a config's `agent_concurrency` sizes, `None` for no cap.
+    pub(crate) fn from_config(configured_total: Option<NonZeroUsize>) -> Self {
         Self::new(concurrency_limits(configured_total))
     }
 
-    /// Replace the global cap. In-flight runs keep their slots; a lower cap
-    /// only delays new acquires until `active` falls under the new limit.
-    /// Claude nested capacity is `min(requested, total)`.
-    pub(crate) fn set_total(&self, total: usize) {
-        let total = total.clamp(1, MAX_AGENT_CONCURRENCY);
-        self.total.set_limit(total);
-        let claude = self.claude_requested.load(Ordering::Acquire).min(total);
-        self.claude.set_limit(claude);
+    /// Replace the global cap, or lift it with `None`, which starts every
+    /// waiting run but the Claude ones past their own cap. In-flight runs
+    /// keep their slots; a lower cap only delays new acquires until `active`
+    /// falls under the new limit. Claude nested capacity is
+    /// `min(requested, total)`, and `requested` with no total.
+    pub(crate) fn set_total(&self, total: Option<NonZeroUsize>) {
+        let limits = ConcurrencyLimits {
+            total: total.map(clamp_concurrency),
+            claude_requested: self.claude_requested,
+        };
+        self.total.set_limit(limits.total);
+        self.claude.set_limit(Some(limits.claude_nested()));
     }
 
-    pub(crate) fn total_limit(&self) -> usize {
+    /// The global cap now; `None` for no cap.
+    pub(crate) fn total_limit(&self) -> Option<NonZeroUsize> {
         self.total.limit()
     }
 
@@ -429,9 +445,10 @@ impl AgentConcurrency {
                 claude: self.claude.join(),
                 global: Arc::clone(&self.total),
             },
-            CapacityClass::Rho | CapacityClass::Antigravity | CapacityClass::Devin => {
-                Line::Global(self.total.join())
-            }
+            CapacityClass::Rho
+            | CapacityClass::Antigravity
+            | CapacityClass::Devin
+            | CapacityClass::Kiro => Line::Global(self.total.join()),
         };
         let watch = QueueWatch::default();
         let (Line::Global(first) | Line::ClaudeThenGlobal { claude: first, .. }) = &line;
@@ -458,7 +475,7 @@ impl AgentConcurrency {
 /// still overrides the nested Claude cap. Both are clamped to
 /// [`MAX_AGENT_CONCURRENCY`], and Claude is nested under the resolved total so
 /// the env cannot open a 2N fan-out window.
-pub(crate) fn concurrency_limits(configured_total: usize) -> ConcurrencyLimits {
+pub(crate) fn concurrency_limits(configured_total: Option<NonZeroUsize>) -> ConcurrencyLimits {
     concurrency_limits_from_claude_env(
         std::env::var("RHO_CLAUDE_AGENT_CONCURRENCY")
             .ok()
@@ -469,26 +486,18 @@ pub(crate) fn concurrency_limits(configured_total: usize) -> ConcurrencyLimits {
 
 pub(crate) fn concurrency_limits_from_claude_env(
     claude_raw: Option<&str>,
-    configured_total: usize,
+    configured_total: Option<NonZeroUsize>,
 ) -> ConcurrencyLimits {
     ConcurrencyLimits {
-        total: clamp_concurrency(configured_total),
-        claude_requested: parse_concurrency_or(claude_raw, DEFAULT_CLAUDE_CONCURRENCY),
+        total: configured_total.map(clamp_concurrency),
+        claude_requested: claude_raw
+            .and_then(|value| value.parse().ok())
+            .map_or(DEFAULT_CLAUDE_CONCURRENCY, clamp_concurrency),
     }
 }
 
-fn parse_concurrency_or(raw: Option<&str>, fallback: usize) -> usize {
-    parse_positive_concurrency(raw).unwrap_or(clamp_concurrency(fallback))
-}
-
-fn parse_positive_concurrency(raw: Option<&str>) -> Option<usize> {
-    raw.and_then(|value| value.parse().ok())
-        .filter(|limit: &usize| *limit > 0)
-        .map(clamp_concurrency)
-}
-
-fn clamp_concurrency(value: usize) -> usize {
-    value.clamp(1, MAX_AGENT_CONCURRENCY)
+fn clamp_concurrency(value: NonZeroUsize) -> NonZeroUsize {
+    value.min(MAX_AGENT_CONCURRENCY)
 }
 
 #[cfg(test)]

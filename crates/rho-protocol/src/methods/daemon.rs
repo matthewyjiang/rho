@@ -26,6 +26,16 @@ pub const DAEMON_REPLACE: &str = "rho/daemon/replace";
 /// hello it accepted.
 pub const DAEMON_STOPPING: &str = "rho/daemon/stopping";
 
+/// How long a client told [`DaemonEnding::Restart`] or
+/// [`DaemonEnding::Upgrade`] keeps trying to connect again, without
+/// starting a daemon, in seconds. After [`DaemonEnding::Replace`] it waits
+/// as long, and may then start one. The number belongs to the version of
+/// this crate a client is built with, not to the daemon it talks to.
+//
+// The measurements behind it are at `DAEMON_RESTART_TIMEOUT` in rho's
+// `daemon/client.rs`; docs/protocol.md repeats the number.
+pub const DAEMON_RESTART_TIMEOUT_SECS: u64 = 20;
+
 /// Who is connecting. Logged by the daemon; never used for authorization,
 /// which goes by [`ClientRole`] and [`ClientCapability`].
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -175,7 +185,7 @@ pub struct HelloResponse {
 pub struct HelloAnswer {
     #[serde(flatten)]
     pub response: HelloResponse,
-    /// What the daemon does that a daemon of an earlier minor may not; a
+    /// What the daemon does that one of an earlier release may not; a
     /// client relies on one only once the daemon names it.
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
     pub features: BTreeSet<DaemonFeature>,
@@ -224,15 +234,16 @@ impl HelloAnswer {
     }
 }
 
-/// Something a daemon does that a daemon of an earlier protocol minor may
-/// not, which it names in [`HelloAnswer::features`]. Protocol minors may
-/// add features.
+/// Something a daemon does that one of an earlier release may not, which it
+/// names in [`HelloAnswer::features`]. Later releases may add features.
 #[derive(
     Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize, JsonSchema,
 )]
 #[serde(rename_all = "snake_case")]
 #[non_exhaustive]
 pub enum DaemonFeature {
+    /// Serves the guest management methods. Check [`super::GUEST_STATUS`] for pack readiness.
+    GuestHost,
     /// It knows a [`super::SessionPromptParams::idempotency_key`] for as
     /// long as the prompt's message is saved, and answers a prompt sent
     /// again with its key with [`super::SessionPromptAnswer::sent_again`]
@@ -319,8 +330,8 @@ pub enum DaemonFeature {
     /// version ([`crate::RefusedConnection`]). A daemon that does not name
     /// it answers them with [`crate::ErrorCode::MethodNotFound`].
     DaemonUpdate,
-    /// It serves the `rho/forge/*` host calls, such as
-    /// [`super::FORGE_STATUS`]. A daemon that does not name it answers them
+    /// It serves the first `rho/forge/*` host calls: [`super::FORGE_STATUS`],
+    /// [`super::FORGE_PULL_REQUEST_ACT`] and [`super::FORGE_FETCH`]. A daemon that does not name it answers them
     /// with [`crate::ErrorCode::MethodNotFound`].
     HostForge,
     /// It marks a question it gave the session that started the asking
@@ -528,7 +539,16 @@ pub enum DaemonFeature {
     /// A daemon of an earlier minor refuses the change, so a front end
     /// tells one that takes it by this name until then.
     StartedSessionReasoning,
-    /// It vouches for a device paired with it to the machines linked with
+    /// Child sessions follow their starter's choice live. Changes apply
+    /// immediately, including [`super::SESSION_STARTED_INHERIT`].
+    ///
+    /// # Next major
+    ///
+    /// NEXT_MAJOR(rho-protocol): drop the StartedSessionsInherit feature gate.
+    ///
+    /// Earlier daemons copy the choice and defer changes until turn end.
+    StartedSessionsInherit,
+    /// It vouches for a person's client to the machines linked with
     /// it, and takes such a vouch: it serves [`super::DEVICE_VOUCH`],
     /// [`super::MESH_DEVICE_MINT`] and [`super::MESH_ACCEPT_VOUCHED`],
     /// links a machine with every machine one is linked with and removes one
@@ -606,6 +626,107 @@ pub enum DaemonFeature {
     /// A daemon of an earlier minor stages a steer sent again twice, so a
     /// client tells one that takes the key by this name until then.
     SteerRetries,
+    /// It says who is behind each session's turn
+    /// ([`super::JobSummary::prompted_by`]). An earlier daemon never does,
+    /// so a client that alerts a person only for the turns they wait on
+    /// tells one that does by this name.
+    ///
+    /// # Next major
+    ///
+    /// NEXT_MAJOR(rho-protocol): drop the PromptedBy feature gate; every daemon says who is behind a session's turn.
+    ///
+    /// The field is absent from a daemon of an earlier minor, as it is for a
+    /// session without a turn, so a client tells the two apart by this name
+    /// until then.
+    PromptedBy,
+    /// It copies the secrets MCP servers read from its credential store: it
+    /// takes [`super::SecretItem::McpStored`] in [`super::SYNC_EXPORT`],
+    /// [`super::SYNC_COMPARE`] and the `sealed` bundle of
+    /// [`super::MCP_CONFIG_SET`]. An earlier daemon refuses the item with
+    /// [`crate::ErrorCode::InvalidParams`], so a client copies stored
+    /// secrets only when both the source and the target name this.
+    ///
+    /// # Next major
+    ///
+    /// NEXT_MAJOR(rho-protocol): drop the StoredMcpSecrets feature gate; every daemon copies stored MCP secrets.
+    ///
+    /// A daemon of an earlier minor refuses the item, so a client tells one
+    /// that takes it by this name until then.
+    StoredMcpSecrets,
+    /// It chooses the forge that serves a pull request's host: it serves
+    /// [`super::FORGE_LIST`] and [`super::FORGE_ACT`], gives
+    /// [`super::PullRequestDetail::actions`], and edits
+    /// [`super::ConfigTable::Forges`]. An earlier daemon answers the methods
+    /// with [`crate::ErrorCode::MethodNotFound`], so a client that needs
+    /// them asks for rho to be updated.
+    ///
+    /// # Next major
+    ///
+    /// NEXT_MAJOR(rho-protocol): drop the Forges and HostForge feature gates; every daemon serves rho/forge/*.
+    ///
+    /// A daemon of an earlier minor does not serve the methods, so a client
+    /// tells one that does by this name until then.
+    Forges,
+    /// It runs an agent written for rho's loop, such as `lead`, on another
+    /// runtime: `rho/session/new` takes `runtime` with an `agent` that is
+    /// not the runtime's own, and [`super::AgentInfo::runtimes`] lists where
+    /// each agent can run. An earlier daemon refuses the pair with
+    /// [`crate::ErrorCode::InvalidParams`], so a client offers it only where
+    /// the daemon names this.
+    ///
+    /// # Next major
+    ///
+    /// NEXT_MAJOR(rho-protocol): drop the AgentRuntimes feature gate; every daemon runs an agent on each runtime it lists.
+    ///
+    /// A daemon of an earlier minor refuses such a session, so a client
+    /// tells one that opens it by this name until then.
+    AgentRuntimes,
+    /// It tells whether Claude Code or Antigravity is signed in on its
+    /// machine and runs their own sign-ins for a client: it serves
+    /// [`super::RUNTIME_SIGN_IN_STATUS`], [`super::RUNTIME_LOGIN`] and
+    /// [`super::RUNTIME_LOGIN_CODE`]. A daemon that does not name it may
+    /// answer them with [`crate::ErrorCode::MethodNotFound`].
+    ///
+    /// # Next major
+    ///
+    /// NEXT_MAJOR(rho-protocol): drop the RuntimeSignIn feature gate; every daemon signs runtimes' agents in.
+    ///
+    /// A daemon of an earlier minor does not serve the methods, so a client
+    /// tells one that does by this name until then.
+    RuntimeSignIn,
+    /// It serves [`super::WORKTREE_LIST`] and [`super::WORKTREE_DELETE`] to
+    /// a connection that declared [`ClientCapability::Answer`]. An earlier
+    /// daemon answers them with [`crate::ErrorCode::MethodNotFound`], so a
+    /// client offers to delete a worktree only once the daemon names this.
+    ///
+    /// # Next major
+    ///
+    /// NEXT_MAJOR(rho-protocol): drop the WorktreeDelete feature gate; every daemon lists and deletes worktrees.
+    ///
+    /// A daemon of an earlier minor does not serve the methods, so a client
+    /// tells one that does by this name until then.
+    WorktreeDelete,
+    /// It serves [`super::FS_WRITE`], which saves a text file on its
+    /// machine. A daemon that names [`Self::HostFs`] but not this answers it
+    /// with [`crate::ErrorCode::MethodNotFound`], so a client opens files
+    /// there read-only.
+    ///
+    /// # Next major
+    ///
+    /// NEXT_MAJOR(rho-protocol): drop the HostFsWrite feature gate; every daemon serves rho/fs/write.
+    ///
+    /// A daemon of an earlier minor does not serve the method, so a client
+    /// tells one that does by this name until then.
+    HostFsWrite,
+    /// A frontend with [`ClientCapability::Answer`] can manage shared
+    /// settings with `rho/shared/*`. This feature also gates
+    /// [`super::MESH_SHARED_EXCHANGE`] between linked machines.
+    /// It does not mean sharing is on.
+    ///
+    /// # Next major
+    ///
+    /// NEXT_MAJOR(rho-protocol): drop the SharedSetup gate once every daemon serves rho/shared/* and rho/mesh/shared/exchange.
+    SharedSetup,
     /// A feature a newer daemon names that this crate does not know.
     #[serde(other)]
     #[schemars(extend("x-rho-other" = true))]
@@ -630,8 +751,9 @@ pub struct DaemonStatus {
     /// [`crate::JobState::WaitingForInput`].
     pub jobs: u64,
     /// How many things stopping or restarting the daemon would interrupt:
-    /// the jobs counted in `jobs`, logins under way, and sessions with work
-    /// of their own, such as a background process. Zero is what the daemon
+    /// the jobs counted in `jobs`, logins and runtime installs
+    /// ([`super::RUNTIME_INSTALL`]) under way, and sessions with work of
+    /// their own, such as a background process. Zero is what the daemon
     /// waits for before it upgrades in place.
     pub in_progress: u64,
     /// The socket the daemon listens on.
@@ -700,9 +822,8 @@ impl DaemonStatusAnswer {
 pub struct PendingUpgrade {
     /// The rho version the replacement reports.
     pub version: String,
-    /// How many things the upgrade waits for: jobs in progress (queued,
-    /// running, or waiting for input), logins under way, and sessions with
-    /// work of their own, such as a background process.
+    /// How many things the upgrade waits for, counted as
+    /// [`DaemonStatus::in_progress`] counts them.
     pub waiting_for: u64,
 }
 

@@ -23,14 +23,7 @@
 //! loads it. Except for persistent reasoning, a setting stays with the file, so a
 //! session the daemon unloads while idle reopens with it.
 //!
-//! What the sessions a session starts open with is a choice of the
-//! starting session, kept with its file apart from its own settings, so
-//! setting it leaves the session following the config, or keeping its
-//! settings, as before. Like every change, one sent during the session's
-//! turn waits for that turn's end, so the sessions that turn starts
-//! meanwhile open with the choice as it was. `new.rs` applies the choice to
-//! each session it starts, with [`set_up_new_session`] (through these same
-//! changes) or [`set_up_started_agent_session`].
+//! Changes for future children bypass the turn queue (see `choices.rs`).
 
 use std::{path::PathBuf, sync::Arc};
 
@@ -52,8 +45,8 @@ use crate::{
         daemon_host::runtimes,
         session_options::{reasoning_from_wire, resolve_model, AuthPick},
         session_runtime::{
-            AddDirError, RewoundConversation, SelectNodeError, SessionRuntime, SettingChangeError,
-            StartedModel,
+            AddDirError, CurrentModel, RewoundConversation, SelectNodeError, SessionRuntime,
+            SettingChangeError, StartedModel,
         },
         workspace_rewind::rewind_audit_text,
     },
@@ -78,17 +71,6 @@ enum Change {
         enabled: bool,
     },
     PermissionMode(PermissionMode),
-    /// What the sessions this one starts open in; `None` clears it.
-    StartedSessionPermissionMode(Option<PermissionMode>),
-    /// What the sessions this one starts open on: `runtime`, and `model`,
-    /// that runtime's default when `None`. Rho's loop with no model clears
-    /// the choice. Both wire changes that choose them parse to it.
-    StartedSessionRuntime {
-        runtime: AgentRuntime,
-        model: Option<wire::ModelRef>,
-    },
-    /// The level the sessions this one starts reason at; `None` clears it.
-    StartedSessionReasoning(Option<ReasoningLevel>),
     Context {
         text: String,
         display: String,
@@ -117,6 +99,9 @@ impl Sessions {
         params: SessionConfigureParams,
     ) -> Result<SessionConfigureResponse, RpcError> {
         self.refuse_when_stopping()?;
+        if params.change.for_started_sessions() {
+            return self.configure_children(params).await;
+        }
         // A model change that waits on a `/compact`, which the turn under
         // way or last done must be.
         let after_compaction = matches!(
@@ -124,6 +109,9 @@ impl Sessions {
             wire::SessionChange::ModelAfterCompaction { .. }
         );
         let change = Change::parse(params.change)?;
+        if let Change::AddDirectory(dir) = &change {
+            self.keep_added_dirs(std::slice::from_ref(dir));
+        }
         let (options, _) = self
             .apply_change(&params.session, change, after_compaction)
             .await?;
@@ -260,7 +248,7 @@ impl Sessions {
             Engine::Rho(runtime) => runtime,
             Engine::Acp(turns) => {
                 let mode_change = matches!(change, Change::PermissionMode(_));
-                let changed = agent_change(&session, turns, change);
+                let changed = agent_change(&session, turns, change).await;
                 // The tools the session serves its agent take the mode now,
                 // reading the classifier models as they are now, as a Rho
                 // session's mode change does.
@@ -282,13 +270,6 @@ impl Sessions {
             Ok(Applied::Superseded)
         } else {
             match change {
-                // The started sessions' mode is checked against the
-                // classifier models as they are now, as a mode change is;
-                // the session's own config does not change.
-                Change::StartedSessionPermissionMode(_) => {
-                    let config = session.config_for_permission_change().await;
-                    change.apply(runtime, &config, &auths).await
-                }
                 Change::PermissionMode(_) => {
                     let config = session.config_for_permission_change().await;
                     let applied = change.apply(runtime, &config, &auths).await;
@@ -376,9 +357,7 @@ impl Sessions {
                 Ok(())
             }
             // Saved by the runtime, apart from the session's settings.
-            Ok(Applied::Transient | Applied::StartedSessionDefaults | Applied::Superseded) => {
-                Ok(())
-            }
+            Ok(Applied::Transient | Applied::Superseded) => Ok(()),
             Err(error) => Err(error),
         };
         // Even after a failure: a model switch can fail partway, after it
@@ -439,10 +418,6 @@ enum Applied {
     },
     /// What every loaded session's options show was read again.
     SharedOptions,
-    /// What the sessions this one starts open with changed, and the
-    /// runtime saved it, apart from the session's own settings, which keep
-    /// following the config or stay kept as they were.
-    StartedSessionDefaults,
     /// Only the loaded session changed; publish without saving settings.
     Transient,
     /// Nothing: a plan approved after the change was sent set the
@@ -466,10 +441,7 @@ impl Change {
             | Self::PersistentReasoning { .. }
             | Self::ModelCatalog => Needs::ModelSettings,
             Self::PermissionMode(_) => Needs::PermissionMode,
-            Self::StartedSessionPermissionMode(_)
-            | Self::StartedSessionRuntime { .. }
-            | Self::StartedSessionReasoning(_)
-            | Self::AgentCatalog => Needs::Delegation,
+            Self::AgentCatalog => Needs::Delegation,
             Self::Context { .. } => Needs::AddContext,
             Self::AddDirectory(_) => Needs::AddDirectory,
             Self::SelectNode(_) => Needs::Fork,
@@ -498,25 +470,6 @@ impl Change {
             wire::SessionChange::PermissionMode { mode } => {
                 parse_permission_mode(mode).map(Self::PermissionMode)
             }
-            wire::SessionChange::StartedSessionPermissionMode { mode } => mode
-                .map(parse_permission_mode)
-                .transpose()
-                .map(Self::StartedSessionPermissionMode),
-            wire::SessionChange::StartedSessionModel { model } => Ok(Self::StartedSessionRuntime {
-                runtime: AgentRuntime::Rho,
-                model,
-            }),
-            wire::SessionChange::StartedSessionRuntime { runtime, model } => {
-                AgentRuntime::try_from(runtime)
-                    .map(|runtime| Self::StartedSessionRuntime { runtime, model })
-                    .map_err(|_| invalid("unknown runtime"))
-            }
-            wire::SessionChange::StartedSessionReasoning { level } => level
-                .map(|level| {
-                    reasoning_from_wire(level).ok_or_else(|| invalid("unknown reasoning level"))
-                })
-                .transpose()
-                .map(Self::StartedSessionReasoning),
             wire::SessionChange::Context { text, .. } if text.trim().is_empty() => {
                 Err(invalid("context to add must not be empty"))
             }
@@ -658,51 +611,42 @@ impl Change {
                 return Ok(Applied::Transient);
             }
             Self::PermissionMode(mode) => runtime.reapply_permission_mode(mode, config).await,
-            Self::StartedSessionPermissionMode(mode) => {
-                return runtime
-                    .set_started_session_permission_mode(mode, config)
-                    .map(|()| Applied::StartedSessionDefaults)
-                    .map_err(setting_error);
-            }
-            Self::StartedSessionReasoning(level) => {
-                return runtime
-                    .set_started_session_reasoning(level)
-                    .map(|()| Applied::StartedSessionDefaults)
-                    .map_err(setting_error);
-            }
-            Self::StartedSessionRuntime { runtime: on, model } => {
-                // Refused now rather than in each session it starts: on
-                // rho's loop a model this session could not switch to, on
-                // another runtime one its list does not carry.
-                let model = match (on, model) {
-                    (_, None) => None,
-                    (AgentRuntime::Rho, Some(model)) => {
-                        let selection =
-                            model_selection(runtime, &model, /*auth*/ None, auths)?;
-                        Some(StartedModel {
-                            provider: selection.provider,
-                            model: selection.model,
-                        })
-                    }
-                    (
-                        on @ (AgentRuntime::ClaudeCli
-                        | AgentRuntime::Antigravity
-                        | AgentRuntime::Devin),
-                        Some(model),
-                    ) => {
-                        runtimes::check_listed_model(on, &model).map_err(invalid)?;
-                        Some(model.into())
-                    }
-                };
-                return runtime
-                    .set_started_session_runtime(on, model)
-                    .map(|()| Applied::StartedSessionDefaults)
-                    .map_err(setting_error);
-            }
         };
         applied
             .map(|()| Applied::Setting { notice: None })
             .map_err(setting_error)
+    }
+}
+
+/// `model` as a choice for the sessions a session starts on `on`: on rho's
+/// loop resolved as a switch from `current`, the session's own model there,
+/// with an auth in `auths`, and on another runtime one its list carries.
+pub(super) fn started_model(
+    on: AgentRuntime,
+    model: Option<wire::ModelRef>,
+    current: Option<&CurrentModel>,
+    auths: &[String],
+) -> Result<Option<StartedModel>, RpcError> {
+    let Some(model) = model else {
+        return Ok(None);
+    };
+    match on {
+        AgentRuntime::Rho => {
+            let auth = AuthPick::AnyOf(auths);
+            let selection = resolve_model(&model.provider, &model.model, current, auth)
+                .map_err(|refused| invalid(refused.to_string()))?;
+            Ok(Some(StartedModel {
+                provider: selection.provider,
+                model: selection.model,
+            }))
+        }
+        AgentRuntime::ClaudeCli
+        | AgentRuntime::Antigravity
+        | AgentRuntime::Devin
+        | AgentRuntime::Kiro => {
+            runtimes::check_listed_model(on, &model).map_err(invalid)?;
+            Ok(Some(model.into()))
+        }
     }
 }
 
@@ -725,7 +669,7 @@ fn model_selection(
 }
 
 /// The error a refused change answers; the session keeps its old setting.
-fn setting_error(error: SettingChangeError) -> RpcError {
+pub(super) fn setting_error(error: SettingChangeError) -> RpcError {
     match error {
         SettingChangeError::Unsupported(message) => invalid(message),
         // No turn runs while the change holds the runtime.
@@ -757,7 +701,9 @@ mod handoff;
 
 #[path = "configure_new_session.rs"]
 mod new_session;
-pub(super) use new_session::{set_up_new_session, set_up_started_agent_session, NewModel};
+pub(super) use new_session::{
+    check_agent_model, set_up_new_session, set_up_started_agent_session, AgentModel, NewModel,
+};
 
 #[cfg(test)]
 #[path = "configure_tests.rs"]

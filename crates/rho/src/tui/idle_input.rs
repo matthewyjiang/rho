@@ -1,12 +1,12 @@
 use crate::tui::DefaultTerminal;
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
-use super::session_attach::AttachPhase;
 use super::{
     command_actions::CommandSubmission,
     command_palette::{slash_command_args, CommandPaletteKeyOutcome},
     commands,
     composer_buffer::ComposerEditKey,
+    daemon_gate::SlashWord,
     ActivityPhase, App, ChatMedia, ComposerMode, InputSubmissionMode, PasteSegment, QueuedPrompt,
     TurnPrompt,
 };
@@ -89,8 +89,7 @@ impl App {
             ComposerMode::Picker(_) => self.handle_picker_key(key, terminal).await,
             ComposerMode::Panel(_) => {
                 let handled = self.handle_panel_overlay_key(key, terminal);
-                self.attach_from_jobs_view(AttachPhase::Idle { terminal })
-                    .await;
+                self.open_from_sessions_view(terminal).await;
                 Ok(handled)
             }
             ComposerMode::Side => Ok(self.handle_side_chat_key(key, terminal)),
@@ -105,7 +104,10 @@ impl App {
         key: KeyEvent,
         terminal: &mut DefaultTerminal,
     ) -> anyhow::Result<()> {
-        if self.handle_paste_burst_key(key) {
+        if self.ignores_stale_press(key, std::time::Instant::now())
+            || self.handle_sessions_key(key)
+            || self.handle_paste_burst_key(key)
+        {
             return Ok(());
         }
 
@@ -159,6 +161,10 @@ impl App {
             }
         }
 
+        if self.handle_request_tab(key) {
+            return Ok(());
+        }
+
         if self.handle_file_palette_key(key)? {
             return Ok(());
         }
@@ -184,7 +190,7 @@ impl App {
                     self.clear_submitted_input();
                     self.input_ui
                         .set_submission_mode(InputSubmissionMode::ParseCommands);
-                    self.notify_status("input cleared; press ctrl-c again to quit");
+                    self.notify_status("input cleared; press Ctrl+C again to quit");
                     self.ctrl_c_streak = 1;
                 } else {
                     self.should_quit = true;
@@ -247,14 +253,22 @@ impl App {
 
         match self.parse_input_command() {
             Ok(Some(invocation)) => {
-                // A command the daemon runs as a prompt needs credentials
-                // as any prompt does: held for `/login` the same way.
+                // The composer keeps what is not sent.
+                if self.refuse_command(&invocation) {
+                    return Ok(());
+                }
                 if super::daemon_gate::command_route(invocation.id)
                     == super::daemon_gate::CommandRoute::Prompt
-                    && self.daemon_offers_built_in(invocation.id)
-                    && self.daemon_prompt_needs_login()
                 {
-                    return self.offer_login_instead_of_turn(turn);
+                    if !self.daemon_offers_built_in(invocation.id) {
+                        self.daemon_command_unavailable(&invocation.name);
+                        return Ok(());
+                    }
+                    // It needs credentials as any prompt does: held for
+                    // `/login` the same way.
+                    if self.daemon_prompt_needs_login() {
+                        return self.offer_login_instead_of_turn(turn);
+                    }
                 }
                 let submission = self.take_command_submission(invocation, turn);
                 self.execute_command(submission, terminal).await?;
@@ -262,28 +276,18 @@ impl App {
             }
             Ok(None) => {}
             Err(commands::CommandParseError::Unknown(name)) => {
-                // `/skill:<name>` goes as the daemon's `/$<name>`, which
-                // loads the skill or says why the session cannot.
-                if let Some(skill) = name.strip_prefix("skill:") {
-                    if !self.daemon_may_load_skill(skill) {
-                        // The files may hold it since the list was read.
-                        if self.wait_for_command(&name) {
-                            return Ok(());
-                        }
-                        self.clear_submitted_input();
-                        self.report_unknown_command(&name);
+                match self.slash_word(&name) {
+                    SlashWord::Unsettled => return Ok(()),
+                    SlashWord::Refused(notice) => {
+                        self.refuse_slash_word(notice);
                         return Ok(());
                     }
-                    turn =
-                        TurnPrompt::command(turn.model, turn.display).with_skill(skill.to_owned());
-                } else if !self.daemon_prompt_command_available(&name) {
-                    // The files may hold it since the list was read.
-                    if self.wait_for_command(&name) {
-                        return Ok(());
+                    // `/skill:<name>` goes as the daemon's `/$<name>`,
+                    // which loads the skill or says why the session cannot.
+                    SlashWord::Skill(skill) => {
+                        turn = TurnPrompt::command(turn.model, turn.display).with_skill(skill);
                     }
-                    self.clear_submitted_input();
-                    self.daemon_command_unavailable(&name);
-                    return Ok(());
+                    SlashWord::Command | SlashWord::Message => {}
                 }
                 if self.daemon_prompt_needs_login() {
                     // The held text is what Enter sends after login, so a

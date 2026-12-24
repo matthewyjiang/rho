@@ -9,7 +9,10 @@ use super::{
 };
 use crate::{
     app::{
-        agent_executor::AgentRunHandle, pull_requests::ScriptedForge, subagent_pool::SubagentPool,
+        agent_executor::AgentRunHandle,
+        peer_sessions::{PeerTurnEnd, Receipt},
+        pull_requests::ScriptedForge,
+        subagent_pool::SubagentPool,
     },
     subagent::{RunState, RunStatus},
     tools::process::{KeepWarm, ProcessLimits, ProcessRole},
@@ -37,6 +40,9 @@ enum Work {
     QuietWatch,
     /// A watched pull request whose check failed since.
     PullRequestNews,
+    /// A session it started, whose turn ended since.
+    PeerNotice,
+    PeerNoticeAndExitedTask,
 }
 
 const TASK: ProcessRole = ProcessRole::Task {
@@ -49,6 +55,9 @@ struct Awaited {
     outstanding: bool,
     has_result: bool,
     running: bool,
+    left: WorkLeft,
+    /// Read only of a result that wakes the session.
+    wakes_as: Option<wire::PromptedBy>,
 }
 
 /// A session that started `work`, its daemon turns delivering its
@@ -91,8 +100,14 @@ async fn started_waiting(wait: BackgroundWait, work: Work, root: &Path) -> Start
     let forge = ScriptedForge::new();
     let pull_requests = PullRequestWake::open(root, forge.clone());
     let inbox = pull_requests.inbox(&rho_sdk::SessionId::from_string(SESSION).unwrap(), root);
+    let peers = PeerInbox::default();
     match work {
         Work::Nothing => {}
+        Work::PeerNotice => peer_ended(&peers),
+        Work::PeerNoticeAndExitedTask => {
+            peer_ended(&peers);
+            exit(&processes, &start(&processes, root, TASK).await).await;
+        }
         Work::QuietWatch => watch_for_tests(&forge, &inbox).await,
         Work::PullRequestNews => {
             watch_for_tests(&forge, &inbox).await;
@@ -151,6 +166,7 @@ async fn started_waiting(wait: BackgroundWait, work: Work, root: &Path) -> Start
             processes: Some(processes.clone()),
             subagents: Some(subagents),
             pull_requests: Some(inbox),
+            peers: Some(peers),
             ..Sources::default()
         },
     );
@@ -160,6 +176,12 @@ async fn started_waiting(wait: BackgroundWait, work: Work, root: &Path) -> Start
         running,
         item,
     }
+}
+
+/// The turn of a session this one started ends.
+fn peer_ended(peers: &PeerInbox) {
+    let child = crate::app::mesh::addressed::here("child");
+    peers.tell_ended(child, None, PeerTurnEnd::Interrupted, Receipt::new(|| {}));
 }
 
 /// Starts a long-running process as `role` in `root`; returns its id.
@@ -184,24 +206,64 @@ async fn exit(processes: &ProcessManager, id: &str) {
 // settling; and work counts as running exactly while it may still give a
 // result, which a waker that gave up relies on. A watched pull request is
 // never running work, so a quiet watch keeps nothing active, and its news
-// is a result until a turn takes it. Owner: daemon awaited work.
+// is a result until a turn takes it, though none of the session's own work.
+// Another session's word alone wakes it as that agent, and with a result of
+// its own work as Rho. Owner: daemon awaited work.
 #[tokio::test]
 async fn tasks_and_subagents_are_awaited_and_services_are_not() {
-    let awaited = |outstanding, has_result, running| Awaited {
+    use wire::PromptedBy::{Agent, Rho};
+    let awaited = |outstanding, has_result, running, left, wakes_as| Awaited {
         outstanding,
         has_result,
         running,
+        left,
+        wakes_as,
     };
     let cases = [
-        (Work::Nothing, awaited(false, false, false)),
-        (Work::LiveTask, awaited(true, false, true)),
-        (Work::ExitedTask, awaited(true, true, false)),
-        (Work::LiveService, awaited(false, false, false)),
-        (Work::ExitedService, awaited(false, false, false)),
-        (Work::RunningSubagent, awaited(true, false, true)),
-        (Work::FinishedSubagent, awaited(true, true, false)),
-        (Work::QuietWatch, awaited(false, false, false)),
-        (Work::PullRequestNews, awaited(true, true, false)),
+        (
+            Work::Nothing,
+            awaited(false, false, false, WorkLeft::Nothing, None),
+        ),
+        (
+            Work::LiveTask,
+            awaited(true, false, true, WorkLeft::Running, None),
+        ),
+        (
+            Work::ExitedTask,
+            awaited(true, true, false, WorkLeft::Untaken, Some(Rho)),
+        ),
+        (
+            Work::LiveService,
+            awaited(false, false, false, WorkLeft::Nothing, None),
+        ),
+        (
+            Work::ExitedService,
+            awaited(false, false, false, WorkLeft::Nothing, None),
+        ),
+        (
+            Work::RunningSubagent,
+            awaited(true, false, true, WorkLeft::Running, None),
+        ),
+        (
+            Work::FinishedSubagent,
+            awaited(true, true, false, WorkLeft::Untaken, Some(Rho)),
+        ),
+        (
+            Work::QuietWatch,
+            awaited(false, false, false, WorkLeft::Nothing, None),
+        ),
+        (
+            Work::PullRequestNews,
+            awaited(true, true, false, WorkLeft::Nothing, Some(Rho)),
+        ),
+        (
+            Work::PeerNotice,
+            awaited(true, true, false, WorkLeft::Nothing, Some(Agent)),
+        ),
+        (
+            Work::PeerNoticeAndExitedTask,
+            awaited(true, true, false, WorkLeft::Untaken, Some(Rho)),
+        ),
     ];
     for (work, expected) in cases {
         let root = tempfile::tempdir().unwrap();
@@ -211,6 +273,8 @@ async fn tasks_and_subagents_are_awaited_and_services_are_not() {
                 outstanding: work_of.outstanding(),
                 has_result: work_of.has_result(),
                 running: work_of.running(),
+                left: work_of.left(),
+                wakes_as: work_of.has_result().then(|| work_of.wakes_as()),
             },
             expected,
             "{work:?}"

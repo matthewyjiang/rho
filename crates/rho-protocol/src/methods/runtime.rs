@@ -3,9 +3,10 @@
 //! out, each with why, and the errors that refuse them.
 //!
 //! A session runs on rho's own loop, or on an agent of another runtime
-//! (Claude Code, Antigravity, Devin) over ACP, which keeps its own
-//! conversation. Such a session runs as that runtime's built-in agent,
-//! which the daemon picks from [`super::SessionNewQuery::runtime`]: an
+//! (Claude Code, Antigravity, Devin, Kiro) over ACP, which keeps its own
+//! conversation. [`super::SessionNewQuery::runtime`] picks it. Such a
+//! session runs as that runtime's built-in agent, or, on Claude Code, as an
+//! agent of rho's that can run there ([`super::AgentInfo::runtimes`]). An
 //! agent definition of a user's whose runtime is not rho runs only through
 //! the `agent` tool.
 
@@ -22,6 +23,44 @@ use super::{ClientEnvironment, ModelChoice, ModelRef, PermissionMode};
 /// loop alone.
 pub const RUNTIME_LIST: &str = "rho/runtime/list";
 
+/// Install the program a runtime's sessions run, on the daemon's machine,
+/// where [`RuntimeInfo::install`] offers it. It answers once the install is
+/// over: success means the daemon found the program and it ran, so the next
+/// [`RUNTIME_LIST`] shows what the client can open. That can take minutes on
+/// a slow link, and other requests on the connection go on meanwhile.
+///
+/// One install runs at a time for each runtime. A call while one runs joins
+/// it and gets the same answer, and a call for a program already installed
+/// succeeds at once. The install is the daemon's: it goes on when the
+/// connection that asked closes.
+///
+/// It is a host call: it needs
+/// [`ClientCapability::Answer`](super::ClientCapability::Answer), and a
+/// linked machine may not make it. A failure is
+/// [`crate::ErrorCode::HostCallFailed`], whose message says why in its first
+/// line, for a person, then gives the end of the installer's output. A
+/// runtime the daemon cannot install is
+/// [`crate::ErrorCode::InvalidParams`].
+pub const RUNTIME_INSTALL: &str = "rho/runtime/install";
+
+/// Ask whether a runtime's agent is signed in on the daemon's machine, as a
+/// session a client opens from this environment would find it. It waits for
+/// the agent's own check, which takes up to a few seconds, and never opens
+/// a sign-in. The check is not an error when it cannot tell: see
+/// [`RuntimeSignInState::Unknown`].
+///
+/// Asking about Claude Code leaves the stored sign-in as it is, so a client
+/// may ask as it shows the runtime. Antigravity can only be asked with its
+/// service, which may renew the stored sign-in, so ask about it only once
+/// the person has chosen it.
+///
+/// It serves `claude-cli` and `antigravity`; any other runtime is
+/// [`crate::ErrorCode::InvalidParams`]. It is a host call: it needs
+/// [`ClientCapability::Answer`](super::ClientCapability::Answer), and a
+/// linked machine may not make it. A daemon that predates it answers
+/// [`crate::ErrorCode::MethodNotFound`].
+pub const RUNTIME_SIGN_IN_STATUS: &str = "rho/runtime/sign_in_status";
+
 /// What runs a session's turns. On the wire it is the `runtime:` an agent
 /// definition names. Protocol minors may add values.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
@@ -36,6 +75,8 @@ pub enum AgentRuntime {
     Antigravity,
     /// Devin, in Devin Cloud, through `devin acp --cloud`.
     Devin,
+    /// Kiro, through `kiro-cli acp`.
+    Kiro,
     /// A value a newer daemon sends that this crate does not know.
     #[serde(other)]
     #[schemars(extend("x-rho-other" = true))]
@@ -49,8 +90,9 @@ pub struct RuntimeListParams {
     /// The asking client's environment, whose `PATH` the daemon looks for
     /// each runtime's program on, as a session that client opens runs it.
     pub environment: ClientEnvironment,
-    /// Allow the daemon to run `devin auth status` from this environment
-    /// in the background and report its last result in [`RuntimeInfo::signed_out`].
+    /// Allow the daemon to run `devin auth status` and `kiro-cli whoami`
+    /// from this environment in the background and report their last results
+    /// in [`RuntimeInfo::signed_out`].
     /// Requires [`ClientCapability::Answer`](super::ClientCapability::Answer).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub probe_sign_in: bool,
@@ -73,6 +115,93 @@ impl RuntimeListParams {
             ..self
         }
     }
+}
+
+/// Params of [`RUNTIME_INSTALL`]. The daemon alone decides what it runs to
+/// install `runtime`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[non_exhaustive]
+pub struct RuntimeInstallParams {
+    pub runtime: AgentRuntime,
+}
+
+impl RuntimeInstallParams {
+    /// Install `runtime`.
+    pub fn new(runtime: AgentRuntime) -> Self {
+        Self { runtime }
+    }
+}
+
+/// Result of [`RUNTIME_INSTALL`]: the runtime's program is installed and
+/// runs.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[non_exhaustive]
+pub struct RuntimeInstallResponse {}
+
+/// Params of [`RUNTIME_SIGN_IN_STATUS`].
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[non_exhaustive]
+pub struct RuntimeSignInStatusParams {
+    pub runtime: AgentRuntime,
+    /// The asking client's environment. The daemon finds the runtime's
+    /// program on its `PATH` and runs the check in it, as a session that
+    /// client opens runs, so the answer is about the sign-in that session
+    /// would use.
+    pub environment: ClientEnvironment,
+}
+
+impl RuntimeSignInStatusParams {
+    /// Ask about `runtime` in `environment`.
+    pub fn new(runtime: AgentRuntime, environment: ClientEnvironment) -> Self {
+        Self {
+            runtime,
+            environment,
+        }
+    }
+}
+
+/// Result of [`RUNTIME_SIGN_IN_STATUS`].
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[non_exhaustive]
+pub struct RuntimeSignInStatusResponse {
+    pub state: RuntimeSignInState,
+    /// What a person runs in a terminal on that machine to sign in by hand,
+    /// quoted for its shell. Present whenever the runtime's program is
+    /// there, whatever the state.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub command: Option<String>,
+}
+
+impl RuntimeSignInStatusResponse {
+    /// Builds it from each of its fields.
+    pub fn new(state: RuntimeSignInState, command: Option<String>) -> Self {
+        Self { state, command }
+    }
+}
+
+/// Whether a runtime's agent is signed in ([`RUNTIME_SIGN_IN_STATUS`]), as
+/// far as the agent says without a turn. An API key counts as signed in
+/// where the agent takes one, whether or not its service accepts it.
+/// Protocol minors may add values.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+#[non_exhaustive]
+pub enum RuntimeSignInState {
+    /// A sign-in is there. Its service may still refuse it, which only a
+    /// turn shows.
+    SignedIn,
+    /// A sign-in is stored, but past the date it was said to last: it may
+    /// have ended.
+    Expired,
+    /// The agent said nobody is signed in. Antigravity also says so when it
+    /// cannot reach its service to renew a sign-in.
+    SignedOut,
+    /// The daemon cannot tell, as when the program is missing or did not
+    /// answer, or a value a newer daemon sends that this crate does not
+    /// know.
+    #[serde(other)]
+    #[schemars(extend("x-rho-other" = true))]
+    Unknown,
 }
 
 /// Result of [`RUNTIME_LIST`].
@@ -102,6 +231,19 @@ pub struct RuntimeInfo {
     /// refused with [`crate::ErrorCode::SessionOpenFailed`].
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub unavailable: Option<String>,
+    /// How to install the runtime's program, present exactly when it is
+    /// missing and this daemon serves [`RUNTIME_INSTALL`] for it, so a
+    /// client offers to install it where this is present. Absent from a
+    /// daemon of an earlier minor, which serves no install.
+    ///
+    /// # Next major
+    ///
+    /// NEXT_MAJOR(rho-protocol): make RuntimeInfo::unavailable an object of the reason and an optional install, and remove RuntimeInfo::install.
+    ///
+    /// `unavailable` is a string on the wire, so a minor cannot nest this in
+    /// it, though it is only ever present beside a reason.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub install: Option<RuntimeInstall>,
     /// How to sign in before the first turn. Unlike [`Self::unavailable`],
     /// this does not prevent opening a session. A list with
     /// [`RuntimeListParams::probe_sign_in`] returns the last known reason
@@ -130,7 +272,11 @@ pub struct RuntimeInfo {
     /// The permission modes a session a person opens on it takes, with no
     /// `parent` and no grant that limits it, strictest first, in the order
     /// [`super::PermissionModeChange`] ranks them: every mode for rho's own
-    /// loop, and for another runtime those its built-in agent takes. A
+    /// loop, and for another runtime those its built-in agent takes. Rho's
+    /// leaves out `Auto` while the config names no permission classifier
+    /// model: a [`super::SESSION_NEW`] that asks for it is then refused with
+    /// [`crate::ErrorCode::SessionOpenFailed`], though one that asks for no
+    /// mode still opens in the config's `Auto`. A
     /// session nobody attends, one another session starts or one opened
     /// under such a grant, may take fewer: Claude Code's takes no
     /// Supervised. A [`super::SESSION_NEW`] in a mode its runtime does not
@@ -150,12 +296,20 @@ impl RuntimeInfo {
         Self {
             runtime,
             unavailable,
+            install: None,
             signed_out: None,
             models,
             options: None,
             preview: false,
             permission_modes: None,
         }
+    }
+
+    /// It, with how to install its program, when [`RUNTIME_INSTALL`] can
+    /// ([`Self::install`]).
+    #[must_use]
+    pub fn with_install(self, install: Option<RuntimeInstall>) -> Self {
+        Self { install, ..self }
     }
 
     /// Include the sign-in hint ([`Self::signed_out`]).
@@ -186,6 +340,25 @@ impl RuntimeInfo {
         Self {
             options: Some(options),
             ..self
+        }
+    }
+}
+
+/// How to install a runtime's missing program ([`RuntimeInfo::install`]).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[non_exhaustive]
+pub struct RuntimeInstall {
+    /// What a person runs to install it by hand, such as
+    /// `npm install -g @agentclientprotocol/claude-agent-acp`. A client may
+    /// show it; [`RUNTIME_INSTALL`] takes no command.
+    pub command: String,
+}
+
+impl RuntimeInstall {
+    /// Builds it from each of its fields.
+    pub fn new(command: impl Into<String>) -> Self {
+        Self {
+            command: command.into(),
         }
     }
 }
@@ -288,9 +461,10 @@ impl RuntimeOptionValue {
 
 /// The models a session on one runtime may run, as far as the daemon knows
 /// them before such a session runs, tagged by `source`. A session opens on
-/// its runtime's default; a client that chose another sends it as a setup
-/// [`super::SessionChange::Model`] once the session opened, which a session
-/// on another runtime than rho's takes only while its
+/// its runtime's default, or on the one a client names in
+/// [`super::SessionSetup::model`], which rho 3.30 and earlier ignore on
+/// another runtime than rho's: there, a client sends it as a setup
+/// [`super::SessionChange::Model`] once the session opened, while its
 /// [`SessionCapability::SwitchModel`] is available. Protocol minors may add
 /// sources.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]

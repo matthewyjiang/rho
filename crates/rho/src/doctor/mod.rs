@@ -27,7 +27,10 @@ pub(crate) use report::{
 use rho_protocol::SessionMcpInventory;
 
 use crate::{
-    clipboard::ClipboardDoctorReport, config::InternalAgentModelConfig, plugins::PluginLoadReport,
+    clipboard::ClipboardDoctorReport,
+    config::InternalAgentModelConfig,
+    plugins::PluginLoadReport,
+    prompt::model_prompts::{ModelPromptCatalog, NamedModel},
     tools::mcp::McpSessionSummary,
 };
 
@@ -69,6 +72,8 @@ pub(crate) struct DoctorInputs<'a> {
     pub(crate) available_auths: &'a [String],
     pub(crate) credential_store: &'a dyn CredentialStore,
     pub(crate) config_path: &'a Path,
+    /// The person's home, whose model prompt files are checked.
+    pub(crate) home: Option<&'a Path>,
     pub(crate) session_root: &'a Path,
     pub(crate) herdr: HerdrProbe,
     pub(crate) clipboard: &'a ClipboardDoctorReport,
@@ -114,6 +119,15 @@ pub(crate) fn build_report(inputs: DoctorInputs<'_>) -> DoctorReport {
         inputs.config_path,
         checks::PathKind::File,
     ));
+    rows.extend(inputs.home.map(|home| {
+        checks::model_prompts_check(
+            ModelPromptCatalog::read(home),
+            &NamedModel {
+                provider: inputs.provider.to_owned(),
+                model: inputs.model.to_owned(),
+            },
+        )
+    }));
     rows.push(checks::path_check(
         DoctorCheckId::SessionRoot,
         "Sessions",

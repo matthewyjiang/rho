@@ -21,6 +21,7 @@ mod after_cancel;
 mod ask_bridge;
 mod background;
 mod children;
+mod compaction;
 mod inbound;
 mod options;
 mod pages;
@@ -82,12 +83,14 @@ pub(super) async fn run<P: AcpAgentPolicy>(
         prompt,
         cwd,
         resume,
+        added_dirs,
         cancellation,
         inbox,
         renderer,
         sink,
         person,
         prompt_results,
+        after_compaction,
         background_work,
         runtime_children,
         adapter,
@@ -149,7 +152,7 @@ pub(super) async fn run<P: AcpAgentPolicy>(
                 _ = cancellation.cancelled() => return Ok(Driven::Ran(DriverOutcome::stopped(renderer, None))),
                 initialized = setup::initialize(&cx, Attendance::of(person)) => initialized?,
             };
-            let (mcp_over_acp, image) = match initialized {
+            let (mcp_over_acp, image, takes_dirs) = match initialized {
                 Initialized::SpeaksV1 { version, image } => {
                     if let Some(adapter) = adapter {
                         adapter.initialized(AcpProtocol::V2, AcpProtocol::V1, version, image);
@@ -160,11 +163,12 @@ pub(super) async fn run<P: AcpAgentPolicy>(
                     version,
                     mcp_over_acp,
                     image,
+                    added_dirs,
                 } => {
                     if let Some(adapter) = adapter {
                         adapter.initialized(AcpProtocol::V2, AcpProtocol::V2, Some(version), image);
                     }
-                    (mcp_over_acp, image)
+                    (mcp_over_acp, image, added_dirs)
                 }
             };
             if prompt.has_images() && !image {
@@ -172,6 +176,12 @@ pub(super) async fn run<P: AcpAgentPolicy>(
                     "acp: the agent does not take image prompts: it does not advertise session.prompt.image",
                 ));
             }
+            let added_dirs = connection::added_dirs(
+                added_dirs,
+                takes_dirs,
+                "session.additionalDirectories",
+                &policy,
+            )?;
             // A child the agent starts is seen only through a host that
             // records it.
             let nested = match runtime_children {
@@ -188,6 +198,7 @@ pub(super) async fn run<P: AcpAgentPolicy>(
                 None => {
                     let request = v2::NewSessionRequest::new(cwd.to_path_buf())
                         .meta(session_meta)
+                        .additional_directories(added_dirs)
                         .mcp_servers(mcp_servers);
                     let SessionSetup { session, response, .. } = tokio::select! {
                         biased;
@@ -208,6 +219,7 @@ pub(super) async fn run<P: AcpAgentPolicy>(
                     // Rho keeps its own transcript, so nothing replays.
                     let request = v2::ResumeSessionRequest::new(id.to_owned(), cwd.to_path_buf())
                         .meta(session_meta)
+                        .additional_directories(added_dirs)
                         .mcp_servers(mcp_servers);
                     let SessionSetup { session, response, .. } = tokio::select! {
                         biased;
@@ -216,7 +228,7 @@ pub(super) async fn run<P: AcpAgentPolicy>(
                             Ok(updates.ask(cx.resume_session_from(request).start_session()).await)
                         }) => match setup? {
                             Ok(setup) => setup,
-                            Err(refused) => return Err(connection::resume_refused(sink, refused)),
+                            Err(refused) => return Err(connection::reopen_refused(&policy, sink, "session/resume", refused)),
                         },
                     };
                     let offered = updates
@@ -236,7 +248,7 @@ pub(super) async fn run<P: AcpAgentPolicy>(
                 _ = cancellation.cancelled() => return Ok(Driven::Ran(DriverOutcome::stopped(renderer, None))),
                 fenced = setup::require_mode_and_config(&session, &offered, &policy, runtime_options, defaults, &mut updates) => fenced?,
             }
-            let context = turns::Turns { prompt, cancellation, inbox, renderer, sink, prompt_results, served, person, background_work };
+            let context = turns::Turns { prompt, cancellation, inbox, renderer, sink, prompt_results, after_compaction, served, person, background_work };
             let incoming = turns::Incoming { updates: &mut updates, asks: &mut asks_rx, events: &mut events_rx };
             // The runs of subagents still working end with the run's.
             let label = policy.lock().expect("ACP policy").label();

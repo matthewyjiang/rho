@@ -31,7 +31,8 @@ pub(crate) enum ModelSetting {
     },
 }
 
-const MODEL_LEAVES: [&str; 4] = ["runtime", "provider", "model", "auth"];
+/// The keys of a model table that hold the model itself.
+pub(crate) const MODEL_LEAVES: [&str; 4] = ["runtime", "provider", "model", "auth"];
 
 fn read_model(
     doc: &ConfigDocument,
@@ -41,7 +42,9 @@ fn read_model(
     if doc.get(key).is_some_and(|item| !item.is_table_like()) {
         return Err("must be a table with provider and model keys".into());
     }
-    let leaf = |name: &str| read_string(doc, &format!("{key}.{name}"));
+    let leaf = |name: &str| {
+        read_string(doc, &format!("{key}.{name}")).map_err(|reason| format!("{name} {reason}"))
+    };
     let (runtime, provider, model, auth) = (
         leaf("runtime")?,
         leaf("provider")?,
@@ -71,7 +74,7 @@ fn read_model(
             }
             Ok(Some(ModelSetting::ClaudeCli { model }))
         }
-        other => {
+        _ => {
             let expected = spec
                 .runtimes
                 .iter()
@@ -82,9 +85,7 @@ fn read_model(
                 })
                 .collect::<Vec<_>>()
                 .join(", ");
-            Err(format!(
-                "runtime must be one of {expected}; got \"{other}\""
-            ))
+            Err(format!("runtime must be one of {expected}"))
         }
     }
 }

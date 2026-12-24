@@ -1,6 +1,6 @@
 //! Shared take-terminal-session login for external CLIs.
 //!
-//! Policy (program, args, copy, confirm-vs-direct, post-success) stays on
+//! Policy (program, args, copy, confirm-vs-direct) stays on
 //! [`ExternalLoginSpec`]. This module owns suspend/spawn/restore and the
 //! child-result × auth-probe state machine.
 
@@ -14,10 +14,22 @@ use crate::cli_runtime::CliExecutable;
 
 #[cfg(unix)]
 use super::external_editor;
-use super::{App, Entry};
+use super::{
+    background_tasks::{SessionOutput, TaskId},
+    setup_screen::NoticeTone,
+    App, Entry,
+};
 
 pub(super) type QueryFuture<S, E> = Pin<Box<dyn Future<Output = Result<S, E>> + Send>>;
-pub(super) type AfterSuccessFuture = Pin<Box<dyn Future<Output = ()> + Send>>;
+
+/// The CLI an external login signs in to.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum ExternalLogin {
+    ClaudeCode,
+    Antigravity,
+    Devin,
+    Kiro,
+}
 
 /// Ask before the first handoff, or hand the terminal over immediately.
 #[derive(Clone, Copy)]
@@ -27,7 +39,7 @@ pub(super) enum LoginConfirm<S, E> {
         prompt_unsigned: fn(&mut App),
         prompt_signed_in: fn(&mut App, S),
         failed_status: &'static str,
-        is_binary_missing: fn(&E) -> bool,
+        cannot_start: fn(&E) -> bool,
     },
     /// Hand off immediately (Antigravity).
     Direct,
@@ -54,6 +66,7 @@ pub(super) struct LoginAuthCopy<S, E> {
 
 /// Feature policy for one external CLI login.
 pub(super) struct ExternalLoginSpec<S, E> {
+    pub login: ExternalLogin,
     pub command_label: &'static str,
     pub resolve: fn() -> Result<CliExecutable, E>,
     pub login_args: &'static [&'static str],
@@ -64,7 +77,6 @@ pub(super) struct ExternalLoginSpec<S, E> {
     pub handoff_notice: String,
     pub handoff_status: String,
     pub complete_announcement: CompleteAnnouncement,
-    pub after_success: Option<fn(&S) -> AfterSuccessFuture>,
 }
 
 /// Post-login status outcome recorded in the transcript.
@@ -75,16 +87,11 @@ pub(super) enum LoginAuthOutcome {
     Failed { message: String },
 }
 
-/// Result of post-suspend login handling.
-#[derive(Debug)]
-enum LoginAfterSuspend<S> {
-    ResumeFailed {
-        error: anyhow::Error,
-    },
-    AuthResolved {
-        outcome: LoginAuthOutcome,
-        status: Option<S>,
-    },
+/// A finished sign-in check and how to record it.
+pub(super) struct CheckedLogin {
+    outcome: LoginAuthOutcome,
+    status_line_prefix: &'static str,
+    announcement: CompleteAnnouncement,
 }
 
 impl App {
@@ -94,6 +101,7 @@ impl App {
         spec: ExternalLoginSpec<S, E>,
     ) -> anyhow::Result<()>
     where
+        S: 'static,
         E: std::error::Error + Send + Sync + 'static,
     {
         match spec.confirm {
@@ -102,7 +110,7 @@ impl App {
                 prompt_unsigned,
                 prompt_signed_in,
                 failed_status,
-                is_binary_missing,
+                cannot_start,
             } => match (spec.query)().await {
                 Ok(status) if (spec.is_signed_in)(&status) => {
                     prompt_signed_in(self, status);
@@ -112,13 +120,12 @@ impl App {
                     prompt_unsigned(self);
                     Ok(())
                 }
-                Err(error) if is_binary_missing(&error) => {
+                Err(error) if cannot_start(&error) => {
                     prompt_unsigned(self);
                     Ok(())
                 }
                 Err(error) => {
-                    self.insert_entry(&Entry::Error(error.to_string()));
-                    self.set_status(failed_status);
+                    self.fail_sign_in(failed_status, error.to_string());
                     Ok(())
                 }
             },
@@ -131,6 +138,7 @@ impl App {
         spec: ExternalLoginSpec<S, E>,
     ) -> anyhow::Result<()>
     where
+        S: 'static,
         E: std::error::Error + Send + Sync + 'static,
     {
         self.insert_entry(&Entry::Notice(spec.handoff_notice.clone()));
@@ -173,145 +181,89 @@ impl App {
             })
             .await;
         self.terminal_session = Some(terminal_session);
-        self.program_status.invalidate();
-
-        match resolve_login_after_suspend(
-            suspended_run.resume_result,
-            suspended_run.operation_result,
-            spec.query,
-            spec.is_signed_in,
-            &spec.copy,
-            spec.command_label,
-        )
-        .await
-        {
-            LoginAfterSuspend::ResumeFailed { error } => return Err(error),
-            LoginAfterSuspend::AuthResolved { outcome, status } => {
-                self.record_login_auth_outcome(
-                    &outcome,
-                    spec.copy.status_line_prefix,
-                    spec.complete_announcement,
-                );
-                if let (LoginAuthOutcome::Complete { .. }, Some(status), Some(after_success)) =
-                    (&outcome, status.as_ref(), spec.after_success)
-                {
-                    after_success(status).await;
-                }
-            }
-        }
-
+        self.terminal_returned();
         self.ctrl_c_streak = 0;
         self.input_ui.clear_paste_burst();
+        if let Err(resume_error) = suspended_run.resume_result {
+            return Err(match suspended_run.operation_result {
+                Ok(()) => resume_error,
+                Err(operation_error) => resume_error
+                    .context(format!("{command_label} also failed: {operation_error:#}")),
+            });
+        }
+
+        // The check can take seconds, and input must work meanwhile.
+        let status_line_prefix = spec.copy.status_line_prefix;
+        let checking = format!("checking {status_line_prefix}");
+        self.note_in_setup(NoticeTone::Info, checking.clone());
+        self.set_status(checking);
+        let task = TaskId::ExternalLoginCheck(spec.login);
+        self.tasks.abort(|id| *id == task);
+        self.tasks.spawn(
+            task,
+            async move {
+                let status = (spec.query)().await;
+                login_auth_outcome(
+                    suspended_run.operation_result,
+                    status,
+                    spec.is_signed_in,
+                    &spec.copy,
+                )
+            },
+            move |result| {
+                SessionOutput::ExternalLoginCheck(CheckedLogin {
+                    outcome: result.unwrap_or_else(|error| LoginAuthOutcome::Failed {
+                        message: format!("could not check {status_line_prefix}: {error}"),
+                    }),
+                    status_line_prefix,
+                    announcement: spec.complete_announcement,
+                })
+                .into()
+            },
+        );
         Ok(())
     }
 
-    fn record_login_auth_outcome(
-        &mut self,
-        outcome: &LoginAuthOutcome,
-        status_line_prefix: &'static str,
-        announcement: CompleteAnnouncement,
-    ) {
-        match outcome {
+    /// Records a finished check in the transcript and the status bar.
+    pub(super) fn apply_external_login_check(&mut self, checked: CheckedLogin) {
+        let (message, suffix) = match checked.outcome {
             LoginAuthOutcome::Complete { notice } => {
-                if matches!(announcement, CompleteAnnouncement::NoticeAndStatus) {
-                    self.insert_entry(&Entry::Notice(notice.clone()));
+                self.set_status(&notice);
+                self.note_in_setup(NoticeTone::Info, notice.clone());
+                if matches!(checked.announcement, CompleteAnnouncement::NoticeAndStatus) {
+                    self.insert_entry(&Entry::Notice(notice));
                 }
-                self.set_status(notice);
+                return;
             }
-            LoginAuthOutcome::Incomplete { message } | LoginAuthOutcome::Failed { message } => {
-                self.insert_entry(&Entry::Error(message.clone()));
-                let suffix = match outcome {
-                    LoginAuthOutcome::Incomplete { .. } => "incomplete",
-                    LoginAuthOutcome::Failed { .. } => "failed",
-                    LoginAuthOutcome::Complete { .. } => unreachable!(),
-                };
-                self.set_status(format!("{status_line_prefix} {suffix}"));
-            }
-        }
-    }
-}
-
-/// Check terminal resume before any auth status work or child-result UI.
-///
-/// `query` is injected so unit tests can prove resume failures never call it,
-/// while successful resume always re-queries regardless of child exit.
-async fn resolve_login_after_suspend<S, E, F, Fut>(
-    resume_result: Result<(), anyhow::Error>,
-    operation_result: Result<(), anyhow::Error>,
-    query: F,
-    is_signed_in: fn(&S) -> bool,
-    copy: &LoginAuthCopy<S, E>,
-    command_label: &'static str,
-) -> LoginAfterSuspend<S>
-where
-    F: FnOnce() -> Fut,
-    Fut: Future<Output = Result<S, E>>,
-{
-    if let Err(resume_error) = resume_result {
-        let error = match operation_result {
-            Ok(()) => resume_error,
-            Err(operation_error) => {
-                resume_error.context(format!("{command_label} also failed: {operation_error:#}"))
-            }
+            LoginAuthOutcome::Incomplete { message } => (message, "incomplete"),
+            LoginAuthOutcome::Failed { message } => (message, "failed"),
         };
-        return LoginAfterSuspend::ResumeFailed { error };
+        self.fail_sign_in(format!("{} {suffix}", checked.status_line_prefix), message);
     }
-
-    let (outcome, status) =
-        resolve_login_auth_outcome(operation_result, query, is_signed_in, copy).await;
-    LoginAfterSuspend::AuthResolved { outcome, status }
 }
 
-/// Map login child result plus a fresh auth status probe into UI state.
-///
-/// `query` is injected so unit tests can cover the state machine without
-/// spawning an external CLI or reading personal auth.
-async fn resolve_login_auth_outcome<S, E, F, Fut>(
-    operation_result: Result<(), anyhow::Error>,
-    query: F,
+/// Maps the login child's result and the sign-in status read after it.
+fn login_auth_outcome<S, E>(
+    child: anyhow::Result<()>,
+    status: Result<S, E>,
     is_signed_in: fn(&S) -> bool,
     copy: &LoginAuthCopy<S, E>,
-) -> (LoginAuthOutcome, Option<S>)
-where
-    F: FnOnce() -> Fut,
-    Fut: Future<Output = Result<S, E>>,
-{
-    match operation_result {
-        Ok(()) => match query().await {
-            Ok(status) if is_signed_in(&status) => {
-                let notice = (copy.signed_in_notice)(&status);
-                (LoginAuthOutcome::Complete { notice }, Some(status))
-            }
-            Ok(status) => (
-                LoginAuthOutcome::Incomplete {
-                    message: (copy.incomplete_signed_out)(&status),
-                },
-                Some(status),
-            ),
-            Err(error) => (
-                LoginAuthOutcome::Incomplete {
-                    message: (copy.incomplete_query_error)(&error),
-                },
-                None,
-            ),
+) -> LoginAuthOutcome {
+    match (child, status) {
+        (Ok(()), Ok(status)) if is_signed_in(&status) => LoginAuthOutcome::Complete {
+            notice: (copy.signed_in_notice)(&status),
         },
-        Err(error) => match query().await {
-            Ok(status) if is_signed_in(&status) => {
-                let notice = (copy.child_failed_but_signed_in)(&error, &status);
-                (LoginAuthOutcome::Complete { notice }, Some(status))
-            }
-            Ok(status) => (
-                LoginAuthOutcome::Failed {
-                    message: (copy.failed)(&error),
-                },
-                Some(status),
-            ),
-            Err(_) => (
-                LoginAuthOutcome::Failed {
-                    message: (copy.failed)(&error),
-                },
-                None,
-            ),
+        (Ok(()), Ok(status)) => LoginAuthOutcome::Incomplete {
+            message: (copy.incomplete_signed_out)(&status),
+        },
+        (Ok(()), Err(error)) => LoginAuthOutcome::Incomplete {
+            message: (copy.incomplete_query_error)(&error),
+        },
+        (Err(error), Ok(status)) if is_signed_in(&status) => LoginAuthOutcome::Complete {
+            notice: (copy.child_failed_but_signed_in)(&error, &status),
+        },
+        (Err(error), Ok(_) | Err(_)) => LoginAuthOutcome::Failed {
+            message: (copy.failed)(&error),
         },
     }
 }

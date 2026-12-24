@@ -43,9 +43,21 @@ pub(crate) fn agent_display_name(id: &str) -> Option<Cow<'_, str>> {
     Some(session_agent_runtime(id).map_or(Cow::Borrowed(id), |runtime| runtime.display_label()))
 }
 
-/// What runs a session saved as `agent`: the runtime whose session agent it
-/// is, else rho's loop. Sound because those ids are reserved from every
-/// tier.
+/// [`agent_display_name`] of the agent `id` with what runs it, `runtime`,
+/// after it when that is another runtime than the agent's name says, such as
+/// `lead (Claude Code)`.
+pub(crate) fn agent_display_name_on(id: &str, runtime: AgentRuntime) -> Option<Cow<'_, str>> {
+    if runtime == AgentRuntime::Rho || session_agent_runtime(id).is_some() {
+        return agent_display_name(id);
+    }
+    Some(format!("{id} ({})", runtime.display_label()).into())
+}
+
+/// What runs a session saved as `agent` whose file names no runtime: the
+/// one whose session agent it is, else rho's loop. Sound because those ids
+/// are reserved from every tier, and a session that runs any other agent on
+/// another runtime names it (`SessionEngine::AgentSession`). Only for such
+/// files: an agent's id says nothing of a session yet to open.
 pub(crate) fn session_engine(agent: Option<&str>) -> AgentRuntime {
     agent
         .and_then(session_agent_runtime)
@@ -76,6 +88,7 @@ const BUILTINS: &[(&str, &str)] = &[
         include_str!("../builtin_agents/antigravity.md"),
     ),
     ("devin", include_str!("../builtin_agents/devin.md")),
+    ("kiro", include_str!("../builtin_agents/kiro.md")),
 ];
 
 /// The definition file rho embeds for the built-in agent `id`.
@@ -84,6 +97,14 @@ pub(crate) fn builtin_source(id: &str) -> Option<&'static str> {
         .iter()
         .find(|(builtin, _)| *builtin == id)
         .map(|(_, contents)| *contents)
+}
+
+/// The definition rho embeds for the built-in agent `id`, whatever any file
+/// says.
+pub(crate) fn builtin_definition(id: &str) -> Option<AgentDefinition> {
+    let path = PathBuf::from(format!("<builtin:{id}>"));
+    let parsed = parse_definition(&path, id, builtin_source(id)?);
+    Some(parsed.expect("a built-in agent parses"))
 }
 
 /// Source kind, ordered from lowest to highest discovery precedence.

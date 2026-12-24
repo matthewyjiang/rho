@@ -31,7 +31,14 @@ fn daemon_turn(sessions: &Sessions, session: &LoadedSession) -> Result<bool, i64
         grant: sessions.jobs.grant_of(&session.job).unwrap(),
     };
     sessions
-        .start_turn(session, &mut session.turn(), &with, None, None)
+        .start_turn(
+            session,
+            &mut session.turn(),
+            &with,
+            /*key*/ None,
+            /*limit*/ None,
+            Some(rho_protocol::PromptedBy::Rho),
+        )
         .map(|entered| matches!(entered, Entered::Started(_)))
         .map_err(|error| error.code)
 }

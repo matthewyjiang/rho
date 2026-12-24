@@ -92,6 +92,7 @@ fn contributions<'a>(discovery: &'a super::PluginDiscovery, name: &str) -> Plugi
         skills: discovery
             .skills
             .iter()
+            .filter_map(|candidate| candidate.read.as_ref().ok())
             .filter(|skill| {
                 matches!(
                     &skill.source,

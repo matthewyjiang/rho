@@ -19,7 +19,7 @@ use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
 
-use super::sessions::KeyDigest;
+use super::sessions::{KeyDigest, SavedOpening};
 use crate::{
     app::{mesh::addressed::Addressed, subagent_pool::RunStarter},
     caller_context::CallerContext,
@@ -33,11 +33,12 @@ mod store;
 
 pub(super) use registry::PeerHops;
 pub(super) use registry::{
-    AnswerRefused, Delivered, JobListing, JobRegistry, Moved, OwedAs, OwedWord, Owing,
+    AnswerRefused, Delivered, JobListing, JobRegistry, Moved, OwedAs, OwedWord, Owing, PersonWaits,
     RegisterError, Reporter, SessionJob, StartTurnError, StarterNotice, StoppedWord,
-    TransitionError, UntoldEnd, Word, WordChange,
+    TransitionError, UntoldEnd, Word, WordChange, WorkLeft,
 };
 pub(super) use registry::{HeldBy, QuestionState, SavedQuestion};
+pub(super) use registry::{KeptReport, UntoldReport};
 pub(super) use state::{JobEvent, JobState, TurnEnd};
 pub(super) use store::JobStore;
 
@@ -228,15 +229,20 @@ pub(super) struct JobRecord {
     /// for a session in its own workspace and for other jobs.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) worktree: Option<rho_protocol::SessionWorktree>,
-    /// The commit `worktree` had checked out when the daemon's cleanup
-    /// removed it, which a reopen or read adds it back at. `None` while it
-    /// is on disk, and for one a person removed: the daemon never adds that
-    /// back.
+    /// The commit `worktree` had checked out when the daemon removed it, by
+    /// its cleanup or as a person asked it to, which a reopen or read adds
+    /// it back at. `None` while it is on disk, and for one a person removed
+    /// without the daemon: the daemon never adds that back.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) worktree_removed_at: Option<String>,
     /// Shared Git directory for restoring a child after its creating workspace goes away.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) worktree_git_dir: Option<PathBuf>,
+    /// The branch the removed `worktree` had checked out, which it is added
+    /// back on. `None` for its own branch, `worktree.branch`, and while it
+    /// is on disk.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) worktree_branch: Option<String>,
     /// Whether the daemon's restart in place interrupted this session job's
     /// last turn, one that began and [`TurnRecord::continues_after_restart`], which
     /// the restarted daemon then continues (see
@@ -270,6 +276,11 @@ pub(super) struct JobRecord {
     /// nothing, and for other sessions and jobs.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) word: Option<OwedWord>,
+    /// The reports a session job's session made to its starter that no turn
+    /// of the starter took yet, oldest first (see `registry_reports.rs`).
+    /// Empty for other sessions and jobs.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(super) reports: Vec<KeptReport>,
     /// The session a session job's session reports to (see
     /// `app::starter_report`), as it last opened, kept so a later daemon
     /// knows whom to tell that it restarted (see
@@ -300,12 +311,27 @@ pub(super) struct JobRecord {
     /// its next turn ends. See `registry_seen.rs`.
     #[serde(default, skip_serializing_if = "is_unseen")]
     pub(super) seen: rho_protocol::SessionSeen,
+    /// What a person still waits for from a session job's turns to come;
+    /// see `registry_prompted.rs`. [`PersonWaits::No`] for other jobs.
+    #[serde(default, skip_serializing_if = "PersonWaits::is_no")]
+    pub(super) person_waits: PersonWaits,
     /// How many hops a session job's session sent each peer it converses
     /// with since a person last prompted either of them (see
     /// `sessions/peer_hops.rs`), kept so a restart does not start the
     /// count over. Empty for other sessions and jobs.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub(super) peer_hops: Vec<PeerHops>,
+    /// What a session job's session last opened with that holds no secret,
+    /// and the mode it was last in, from which the daemon reopens it with no
+    /// client (see `sessions/unattended.rs`). `None` for other jobs, in a
+    /// record an earlier daemon wrote until its session reopens, and for one
+    /// this daemon cannot read, which costs the session nothing else.
+    #[serde(
+        default,
+        deserialize_with = "SavedOpening::if_readable",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub(super) opening: Option<SavedOpening>,
     /// Whether the record has a file. Never read from one: a record a file
     /// holds is kept.
     #[serde(skip)]
@@ -370,9 +396,11 @@ pub(super) struct TurnRecord {
     /// [`JobRegistry::untold_ends`]).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) starter: Option<Addressed>,
-    /// What the turn reported to the session that started its session, for
-    /// a session that reports to its starter, so a starter told of the end
-    /// after a restart reads it as the report it was.
+    /// What the turn's answer reported to the session that started its
+    /// session, in a record a rho before 3.32 wrote, so a starter told of
+    /// the end since reads it as the report it was. Never set now: reports
+    /// are kept apart from the turns that made them
+    /// ([`JobRecord::reports`]).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) report: Option<crate::app::starter_report::ReportKind>,
     /// The session whose `sessions` call started the turn, when its session
@@ -388,6 +416,12 @@ pub(super) struct TurnRecord {
     /// answered (see `sessions/steer_keys.rs`).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub(super) steer_keys: Vec<SentSteer>,
+    /// Who is behind the turn, a person included, where `prompter` names the
+    /// session that prompted it; see `registry_prompted.rs`. `None` in a
+    /// record an earlier daemon wrote. Read leniently: a kind a later
+    /// daemon recorded reads as unknown.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) prompted_by: Option<rho_protocol::PromptedBy>,
 }
 
 /// A steer sent to a turn under an idempotency key, as its record keeps
@@ -413,11 +447,53 @@ impl TurnRecord {
             report: None,
             prompter: None,
             steer_keys: Vec::new(),
+            prompted_by: None,
         }
     }
 }
 
+/// A session's worktree as the daemon removed it, for adding it back.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct RemovedWorktree {
+    /// The commit it had checked out.
+    pub(super) commit: String,
+    /// The branch to add it back on: the one it had checked out, or its own
+    /// when it had none.
+    pub(super) branch: Option<String>,
+    /// The Git directory its repository's worktrees share, which a record of
+    /// an older daemon lacks.
+    pub(super) git_dir: Option<PathBuf>,
+}
+
 impl JobRecord {
+    /// Its worktree as the daemon removed it, `None` while it is on disk.
+    pub(super) fn removed_worktree(&self) -> Option<RemovedWorktree> {
+        let own = self.worktree.as_ref().map(|worktree| &worktree.branch);
+        Some(RemovedWorktree {
+            commit: self.worktree_removed_at.clone()?,
+            branch: self.worktree_branch.as_ref().or(own).cloned(),
+            git_dir: self.worktree_git_dir.clone(),
+        })
+    }
+
+    /// Records that the daemon removed its worktree, or, with `None`, that
+    /// it is on disk again.
+    pub(super) fn set_removed_worktree(&mut self, removed: Option<RemovedWorktree>) {
+        let own = self.worktree.as_ref().map(|worktree| &worktree.branch);
+        (
+            self.worktree_removed_at,
+            self.worktree_branch,
+            self.worktree_git_dir,
+        ) = match removed {
+            Some(removed) => (
+                Some(removed.commit),
+                removed.branch.filter(|branch| Some(branch) != own),
+                removed.git_dir,
+            ),
+            None => (None, None, None),
+        };
+    }
+
     /// A new job `id` for the turns of `session` in `workspace`, before its
     /// first turn.
     pub(super) fn new_session(id: JobId, workspace: PathBuf, session: rho_sdk::SessionId) -> Self {
@@ -536,15 +612,19 @@ impl JobRecord {
             worktree: None,
             worktree_removed_at: None,
             worktree_git_dir: None,
+            worktree_branch: None,
             resume_after_restart: false,
             agent: None,
             title: None,
             word: None,
+            reports: Vec::new(),
             reports_to: None,
             questions: Vec::new(),
             next_input_request: first_input_request(),
             seen: rho_protocol::SessionSeen::default(),
+            person_waits: PersonWaits::No,
             peer_hops: Vec::new(),
+            opening: None,
             keeping: Keeping::Stored,
         }
     }

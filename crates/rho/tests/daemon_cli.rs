@@ -29,7 +29,8 @@
 //! ids of a session's input requests across its reloads are in
 //! [`input_ids`]; a session's ended background work, which a client that
 //! came later lists, is in [`ended_background`]; a secret a person gives a
-//! session's commands is in [`session_secrets`].
+//! session's commands is in [`session_secrets`]; a daemon that runs out of
+//! open files is in [`open_files`].
 
 use std::{
     fs::File,
@@ -46,6 +47,9 @@ use serde_json::{json, Value};
 #[path = "support/daemon_sessions.rs"]
 mod sessions;
 
+#[path = "support/daemon_guest.rs"]
+mod guest;
+
 #[path = "support/daemon_transcript.rs"]
 mod transcript;
 
@@ -61,10 +65,26 @@ mod acp_sessions;
 #[path = "support/daemon_acp_steer.rs"]
 mod acp_steer;
 
+// Unix: its agents are shell shims, one of which execs the scripted ACP
+// agent.
+#[cfg(unix)]
+#[path = "support/daemon_runtime_sign_in.rs"]
+mod runtime_sign_in;
+
+// Unix: its agents are shell scripts.
+#[cfg(unix)]
+#[path = "support/daemon_runtime_login.rs"]
+mod runtime_login;
+
 // Unix: its `devin` is a shell shim that execs the scripted ACP agent.
 #[cfg(unix)]
 #[path = "support/daemon_devin_sessions.rs"]
 mod devin_sessions;
+
+// Unix: its agent is a shell shim that execs the scripted ACP agent.
+#[cfg(unix)]
+#[path = "support/daemon_kiro_sessions.rs"]
+mod kiro_sessions;
 
 // Unix: the agent it hands off to is a shell shim that execs the scripted
 // ACP agent.
@@ -76,6 +96,11 @@ mod runtime_switch;
 #[path = "support/daemon_acp_children.rs"]
 mod acp_children;
 
+// Unix: its agent is a shell shim that execs the scripted ACP agent.
+#[cfg(unix)]
+#[path = "support/daemon_acp_leads.rs"]
+mod acp_leads;
+
 #[path = "support/daemon_forks.rs"]
 mod forks;
 
@@ -84,6 +109,9 @@ mod surfaces;
 
 #[path = "support/daemon_configure.rs"]
 mod configure;
+
+#[path = "support/daemon_model_prompts.rs"]
+mod model_prompts;
 
 #[path = "support/daemon_catalog.rs"]
 mod catalog;
@@ -161,6 +189,11 @@ mod login;
 #[path = "support/daemon_starting_auth.rs"]
 mod starting_auth;
 
+// Linux: other systems' trust stores do not read `SSL_CERT_FILE`.
+#[cfg(target_os = "linux")]
+#[path = "support/daemon_no_certificates.rs"]
+mod no_certificates;
+
 #[path = "support/daemon_headless.rs"]
 mod headless;
 
@@ -183,16 +216,22 @@ mod ended_background;
 mod agents;
 #[path = "support/daemon_config.rs"]
 mod config;
+#[path = "support/daemon_config_secrets.rs"]
+mod config_secrets;
 #[path = "support/daemon_config_tables.rs"]
 mod config_tables;
 #[path = "support/daemon_configured.rs"]
 mod configured;
+#[path = "support/daemon_global_files.rs"]
+mod global_files;
 #[path = "support/daemon_hooks_config.rs"]
 mod hooks_config;
 #[path = "support/daemon_hooks_file.rs"]
 mod hooks_file;
 #[path = "support/daemon_plugins.rs"]
 mod plugins;
+#[path = "support/daemon_skills.rs"]
+mod skills;
 #[path = "support/daemon_sync.rs"]
 mod sync;
 // Unix: only there does `rho daemon bridge setup` record a bridge to pair
@@ -203,6 +242,11 @@ mod devices;
 #[cfg(unix)]
 #[path = "support/daemon_limits.rs"]
 mod limits;
+// Linux: only there can a test lower the open-file limit of a daemon that
+// runs.
+#[cfg(target_os = "linux")]
+#[path = "support/daemon_open_files.rs"]
+mod open_files;
 // Unix: it links with a machine whose bridge `devices` sets up.
 #[cfg(unix)]
 #[path = "support/daemon_mesh.rs"]
@@ -219,6 +263,10 @@ mod mesh_join;
 #[cfg(unix)]
 #[path = "support/daemon_mesh_revoke.rs"]
 mod mesh_revoke;
+// Unix: its machines have the bridges `devices` sets up.
+#[cfg(unix)]
+#[path = "support/daemon_mesh_shared.rs"]
+mod mesh_shared;
 // Unix: its machines' bridges are the ones `devices` sets up, and its
 // stand-ins are shell scripts.
 #[cfg(unix)]
@@ -228,6 +276,10 @@ mod machines;
 #[cfg(unix)]
 #[path = "support/daemon_machines_join.rs"]
 mod machines_join;
+// Unix: it runs on the machines of `machines`.
+#[cfg(unix)]
+#[path = "support/daemon_machines_tui.rs"]
+mod machines_tui;
 // Windows: setup registers the bridge as a task there, through the real
 // Task Scheduler; `machines` covers systemd's and launchd's stand-ins.
 #[cfg(windows)]
@@ -257,6 +309,11 @@ mod serve_again;
 
 #[path = "support/serve_http.rs"]
 mod serve_http;
+
+// Unix: it holds the daemon's reads up with the FIFOs `upgrade` makes.
+#[cfg(unix)]
+#[path = "support/daemon_start_config.rs"]
+mod start_config;
 
 // Unix: it holds turns open with the FIFOs `upgrade` makes.
 #[cfg(unix)]
@@ -299,6 +356,11 @@ mod memory;
 #[cfg(unix)]
 #[path = "support/daemon_pull_requests.rs"]
 mod pull_requests;
+
+// Unix: the `gh` it reads pull requests with is a shell script.
+#[cfg(unix)]
+#[path = "support/daemon_unattended.rs"]
+mod unattended;
 
 #[path = "support/key_checking_provider.rs"]
 mod key_checking_provider;

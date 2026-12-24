@@ -49,8 +49,8 @@ use rho_protocol::{
         AUTH_CHOOSE_STORE, AUTH_CLIPROXYAPI_GET, AUTH_CLIPROXYAPI_SET, AUTH_KEY, AUTH_LIST,
         AUTH_LOGIN, AUTH_LOGOUT, HELLO, HOOKS_LIST, MCP_LIST, MCP_LOGIN, MCP_PROBE, MODEL_LIST,
         MODEL_REFRESH, PLUGINS_INSTALL, PLUGINS_LIST, PLUGINS_SET_ENABLED, PLUGINS_UPDATE,
-        RUNTIME_LIST, SESSION_ATTACH, SESSION_CONTROL_ACT, SESSION_FORK, SESSION_NEW,
-        SESSION_PROMPT,
+        RUNTIME_LIST, RUNTIME_LOGIN, RUNTIME_SIGN_IN_STATUS, SESSION_ATTACH, SESSION_CONTROL_ACT,
+        SESSION_FORK, SESSION_NEW, SESSION_PROMPT, SKILLS_FILE_GET, SKILLS_LIST,
     },
     DaemonIdentity, FrameError, Message, MessageReader, RequestId, Response, MAX_LINE_BYTES,
 };
@@ -121,7 +121,7 @@ pub(super) const CUT_OFF_DRAIN: Duration = rho_protocol::CLOSE_GRACE;
 
 /// Protocol methods whose `params` include `environment: ClientEnvironment`.
 /// A test holds this to the protocol schema.
-const ENVIRONMENT_METHODS: [&str; 28] = [
+const ENVIRONMENT_METHODS: [&str; 32] = [
     SESSION_NEW,
     SESSION_FORK,
     SESSION_PROMPT,
@@ -136,6 +136,8 @@ const ENVIRONMENT_METHODS: [&str; 28] = [
     MODEL_LIST,
     MODEL_REFRESH,
     RUNTIME_LIST,
+    RUNTIME_SIGN_IN_STATUS,
+    RUNTIME_LOGIN,
     MCP_LIST,
     MCP_LOGIN,
     MCP_PROBE,
@@ -149,6 +151,8 @@ const ENVIRONMENT_METHODS: [&str; 28] = [
     AGENTS_FILE_GET,
     AGENTS_FILE_SET,
     AGENTS_FILE_DELETE,
+    SKILLS_LIST,
+    SKILLS_FILE_GET,
     // The daemon refuses it from the bridge (`LocalOnly`); listed so the
     // list stays the schema's.
     SESSION_CONTROL_ACT,
@@ -668,7 +672,7 @@ pub(super) enum Flow {
 pub(super) enum Opener {
     /// A paired device, by its token's name: its hellos carry
     /// `bridge_device`.
-    Device(String),
+    Device(String, String),
     /// A linked machine, by its daemon's id and the name this machine calls
     /// it: its hellos carry `bridge_peer`, as an agent's with no
     /// capability, and its sessions get this machine's environment alone.
@@ -678,7 +682,7 @@ pub(super) enum Opener {
 impl fmt::Display for Opener {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::Device(name) => write!(formatter, "daemon token {name:?}"),
+            Self::Device(name, _) => write!(formatter, "daemon token {name:?}"),
             Self::Machine(peer) => {
                 write!(formatter, "linked machine {:?} ({})", peer.name, peer.id)
             }
@@ -741,7 +745,7 @@ pub(super) fn prepare_daemon_line(
         Some(mut value) => {
             let overlay = match relayed.opener {
                 Opener::Machine(_) => Overlay::Replace,
-                Opener::Device(_) => Overlay::Merge,
+                Opener::Device(..) => Overlay::Merge,
             };
             apply_host_environment(&mut value, relayed.host_env, overlay);
             let is_hello = value.get("method").and_then(Value::as_str) == Some(HELLO);
@@ -779,9 +783,14 @@ fn stamp_opener(hello: &mut Value, opener: &Opener) {
         _ => Map::new(),
     };
     params.remove("bridge_device");
+    params.remove("bridge_generation");
     params.remove("bridge_peer");
     match opener {
-        Opener::Device(name) => {
+        Opener::Device(name, generation) => {
+            params.insert(
+                "bridge_generation".to_owned(),
+                Value::from(generation.as_str()),
+            );
             params.insert("bridge_device".to_owned(), Value::from(name.as_str()));
         }
         Opener::Machine(peer) => {

@@ -14,6 +14,7 @@ use tokio::sync::mpsc;
 use super::{AgentAnswerer, Asker, Inputs};
 use crate::{
     app::{
+        daemon_host::jobs::PersonWaits,
         daemon_host::sessions::test_events::{
             approval, approval_withdrawn, elicitation, plan, question, question_id,
             question_with_fallback, question_withdrawn, secret, secret_target,
@@ -44,6 +45,11 @@ fn opened(inputs: &mut Inputs) -> wire::InputRequest {
         [wire::SessionEvent::InputRequested { request }] => (**request).clone(),
         _ => panic!("the event opens a request"),
     }
+}
+
+/// Whether a request took an answer, or the code that refused it.
+fn code<T>(result: Result<T, rho_protocol::RpcError>) -> Result<(), Option<ErrorCode>> {
+    result.map(drop).map_err(|error| error.error_code())
 }
 
 fn resolved(id: InputRequestId, resolution: Resolution) -> wire::SessionEvent {
@@ -205,7 +211,7 @@ fn a_request_hands_the_turn_only_the_answers_it_takes() {
         let refused = matches!(expected, Outcome::Refused(_));
 
         let outcome = match inputs.answer(id, answer.clone(), /*fingerprint*/ None) {
-            Ok(()) => {
+            Ok(_) => {
                 inputs.send_answers();
                 Outcome::Turn(turn.try_recv().expect("the turn got the answer"))
             }
@@ -366,7 +372,9 @@ fn answer_rows(by: AgentAnswerer, source: HostInputSource, resolution: Resolutio
 
 // Covers: a subagent's question is not the turn's: clients are told whose
 // it is, down to the subagent's run and session, the turn's end leaves it
-// open, and no turn waits on it, so the job does not wait for input.
+// open, and no turn waits on it, so the job does not wait for input. A
+// person who answers it waits for the subagent's result, not for the next
+// turn, which does not take the answer.
 // Owner: daemon input requests.
 #[test]
 fn a_subagents_question_outlives_the_turn() {
@@ -387,7 +395,8 @@ fn a_subagents_question_outlives_the_turn() {
             inputs.waiting(),
             inputs
                 .answer(subagents, InputAnswer::Decline, /*fingerprint*/ None)
-                .is_ok(),
+                .unwrap()
+                .answer_waits_for(),
         ),
         (
             wire::InputAsker::Subagent,
@@ -400,7 +409,7 @@ fn a_subagents_question_outlives_the_turn() {
                 resolution: Resolution::Withdrawn,
             }],
             false,
-            true,
+            PersonWaits::Result,
         )
     );
 }
@@ -430,6 +439,7 @@ fn only_the_first_answer_to_an_open_request_wins() {
 
     let first = inputs
         .answer(approved, InputAnswer::AllowOnce, /*fingerprint*/ None)
+        .map(drop)
         .map_err(code);
     let second = inputs
         .answer(
@@ -515,8 +525,6 @@ const QUESTION_TIMEOUT: Duration = Duration::from_secs(60);
 // Owner: daemon input requests.
 #[test]
 fn an_answers_fingerprint_must_be_its_open_requests() {
-    let code =
-        |result: Result<(), rho_protocol::RpcError>| result.map_err(|error| error.error_code());
     let pushed = |request: &wire::InputRequest| {
         crate::app::push::trigger::due_for(&wire::SessionId::new("s"), request)
             .fingerprint
@@ -541,7 +549,7 @@ fn an_answers_fingerprint_must_be_its_open_requests() {
 
     let outcomes = [
         code(inputs.answer(approved.id, InputAnswer::AllowOnce, Some(&other))),
-        code(inputs.begin_secret(secret_ask.id, Some(&other)).map(drop)),
+        code(inputs.begin_secret(secret_ask.id, Some(&other))),
         code(inputs.answer(
             approved.id,
             InputAnswer::AllowOnce,
@@ -665,7 +673,9 @@ fn play(event: &SessionEvent, steps: &[Step]) -> Played {
     let mut refused = Vec::new();
     for step in steps {
         let result = match step {
-            Step::Answer => inputs.answer(id, InputAnswer::Decline, /*fingerprint*/ None),
+            Step::Answer => inputs
+                .answer(id, InputAnswer::Decline, /*fingerprint*/ None)
+                .map(drop),
             Step::Hold => inputs.hold(id),
             Step::EndTurn => {
                 turn.close();
@@ -888,7 +898,7 @@ fn a_queued_questions_clock_starts_however_the_front_closes() {
                         InputAnswer::AllowOnce,
                         /*fingerprint*/ None,
                     )
-                    .unwrap()
+                    .unwrap();
             },
             vec![resolved(front, Resolution::Answered), started(1, 70_000)],
         ),
@@ -1022,24 +1032,24 @@ fn a_secret_ask_resolves_only_once_its_value_is_stored() {
     inputs.note(Asker::Turn, &asked, &secret(0), UNIX_EPOCH);
     let ask = opened(&mut inputs);
     let (question_id, _question_turn) = open(&mut inputs, &question("q"));
-    let code =
-        |result: Result<(), rho_protocol::RpcError>| result.map_err(|error| error.error_code());
 
-    let refused = code(
-        inputs
-            .begin_secret(question_id, /*fingerprint*/ None)
-            .map(drop),
-    );
+    let refused = code(inputs.begin_secret(question_id, /*fingerprint*/ None));
     let slot = inputs.begin_secret(ask.id, /*fingerprint*/ None).unwrap();
     let while_storing = (
-        code(inputs.begin_secret(ask.id, /*fingerprint*/ None).map(drop)),
+        code(inputs.begin_secret(ask.id, /*fingerprint*/ None)),
         code(inputs.answer(ask.id, InputAnswer::Decline, /*fingerprint*/ None)),
     );
     inputs.end_secret(ask.id, /*stored*/ false);
     let after_failure = (inputs.take_events(), inputs.open.contains_key(&ask.id));
     inputs.begin_secret(ask.id, /*fingerprint*/ None).unwrap();
-    inputs.end_secret(ask.id, /*stored*/ true);
+    // Answered once: an ask gone by then, as one its turn withdrew, joins
+    // the person to no turn.
+    let answered = [(); 2].map(|()| {
+        let asker = inputs.end_secret(ask.id, /*stored*/ true);
+        asker.map(|asker| asker.answer_waits_for())
+    });
     inputs.send_answers();
+    assert_eq!(answered, [Some(PersonWaits::NextTurn), None]);
 
     assert_eq!(
         (

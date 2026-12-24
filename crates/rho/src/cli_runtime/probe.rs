@@ -9,7 +9,7 @@ use thiserror::Error;
 use tokio::io::{AsyncRead, AsyncReadExt};
 use tokio::process::Command;
 
-use super::{CliExecutable, CliExecutableError};
+use super::{CliExecutable, CliExecutableError, OwnedChild};
 use crate::session_environment::Ambient;
 
 /// Hard cap for each of stdout and stderr on a probe.
@@ -108,12 +108,13 @@ pub(crate) async fn run_bounded_command_with_timeout(
         .stderr(Stdio::piped())
         .kill_on_drop(true);
 
-    let mut child = command
-        .spawn()
-        .map_err(|source| map_spawn_error(&program, source))?;
+    // Owns the whole process tree: an npm shim or an adapter starts the real
+    // CLI as a child, which outlives a kill of the shim alone.
+    let mut child =
+        OwnedChild::spawn(command).map_err(|source| map_spawn_error(&program, source))?;
 
-    let stdout = child.stdout.take();
-    let stderr = child.stderr.take();
+    let stdout = child.stdout();
+    let stderr = child.stderr();
 
     let collect = async {
         let stdout_task = async {
@@ -145,13 +146,7 @@ pub(crate) async fn run_bounded_command_with_timeout(
     match tokio::time::timeout(timeout, collect).await {
         Ok(result) => result,
         Err(_) => {
-            // Kill and reap the direct child. Probes use short budgets and
-            // `kill_on_drop`; this path covers the timeout case explicitly so
-            // the direct child is not left running. Full process-tree ownership
-            // (descendants of a misbehaving binary) belongs to the execution
-            // lifecycle, not these short status/version probes.
-            let _ = child.start_kill();
-            let _ = child.wait().await;
+            child.terminate().await;
             Err(ProbeError::Timeout { program, timeout })
         }
     }

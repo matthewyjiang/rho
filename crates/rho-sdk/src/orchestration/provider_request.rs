@@ -1,19 +1,16 @@
 use crate::{
-    model::{Message, ModelResponse, ModelUsage},
+    model::{ContentBlock, Message, ModelResponse, ModelStopReason, ModelUsage},
     ProviderError, ProviderErrorKind, Retryability, RunEvent,
 };
 
 use super::{
-    accept_non_tool_command, accepting_commands, emit, forward_job_notice, provider_turn,
-    stream_capture::StreamCapture, Rho, RunControl, INVALID_RESPONSE_ATTEMPTS,
-    MAX_HONORED_RETRY_AFTER, PROVIDER_TURN_ATTEMPTS, RETRYABLE_REQUEST_BASE_DELAY,
+    emit,
+    provider_retries::ProviderRetries,
+    provider_turn,
+    run_wait::{admit_request, serving_run},
+    stream_capture::StreamCapture,
+    Rho, RunControl, INVALID_RESPONSE_ATTEMPTS,
 };
-
-/// How the wait before retrying a provider request ended.
-enum RetryDelay {
-    Elapsed,
-    Cancelled,
-}
 
 pub(super) struct RequestFailure {
     pub error: ProviderError,
@@ -23,6 +20,61 @@ pub(super) struct RequestFailure {
 impl RequestFailure {
     pub(super) fn boxed(error: ProviderError, capture: StreamCapture) -> Box<Self> {
         Box::new(Self { error, capture })
+    }
+
+    /// The run stopped between attempts, so there is no partial output to
+    /// commit.
+    fn between_attempts(error: crate::Error) -> Box<Self> {
+        Self::boxed(
+            ProviderError::interrupted(error.to_string()),
+            StreamCapture::default(),
+        )
+    }
+}
+
+/// The failure of a turn the provider refused or filtered before it held an
+/// answer. Permanent: the runtime never sends such a request again by itself.
+fn content_filtered(diagnostic: Option<&str>) -> ProviderError {
+    let error = ProviderError::new(
+        ProviderErrorKind::InvalidResponse,
+        "the provider's content filter stopped the answer",
+        Retryability::Permanent,
+    );
+    match diagnostic {
+        Some(diagnostic) => error.with_diagnostic(diagnostic),
+        None => error,
+    }
+}
+
+type TurnResult = Result<(ModelResponse, StreamCapture), Box<RequestFailure>>;
+
+/// Makes a turn the provider refused or filtered final: it keeps its text but
+/// no tool call, and without text it fails for good, however it ended.
+fn end_if_refused(result: TurnResult) -> TurnResult {
+    let refused = |capture: &StreamCapture| capture.stop_reason() == Some(ModelStopReason::Refusal);
+    match result {
+        Ok((ModelResponse::Assistant(mut content), mut capture)) if refused(&capture) => {
+            let blocks = content.len();
+            content.retain(|block| !matches!(block, ContentBlock::ToolCall(_)));
+            let dropped_calls = content.len() < blocks;
+            let response = ModelResponse::Assistant(content);
+            if response.protocol_issue().is_some() {
+                return Err(RequestFailure::boxed(
+                    content_filtered(/*diagnostic*/ None),
+                    capture,
+                ));
+            }
+            if dropped_calls {
+                // Its positions may name a dropped call, which a replay rejects.
+                capture.take_assistant_context();
+            }
+            Ok((response, capture))
+        }
+        Err(mut failure) if refused(&failure.capture) => {
+            failure.error = content_filtered(failure.error.diagnostic());
+            Err(failure)
+        }
+        result => result,
     }
 }
 
@@ -44,14 +96,15 @@ pub(super) async fn request_valid_response(
     control: &mut RunControl<'_>,
 ) -> Result<(ModelResponse, StreamCapture), Box<RequestFailure>> {
     let mut next_attempt_index = 1;
-    let mut provider_turn_attempts = 0;
+    // Malformed responses and retryable failures share one retry budget.
+    let mut retries = ProviderRetries::new(scope.runtime.provider_max_retries);
     let mut invalid_responses = 0;
-    let mut failed_requests = 0;
     loop {
-        provider_turn_attempts += 1;
         // Held for the attempt, its stream drained, and given back before
         // any wait to retry.
-        let permit = admit_request(scope.runtime, scope.session_id, control).await?;
+        let permit = admit_request(scope.runtime, scope.session_id, control)
+            .await
+            .map_err(RequestFailure::between_attempts)?;
         let result = provider_turn(
             scope.runtime,
             history,
@@ -63,7 +116,7 @@ pub(super) async fn request_valid_response(
         )
         .await;
         drop(permit);
-        let (response, capture) = match result {
+        let (response, capture) = match end_if_refused(result) {
             Ok((response, mut capture)) => {
                 next_attempt_index =
                     record_failed_provider_attempts(&scope, next_attempt_index, &mut capture).await;
@@ -97,57 +150,39 @@ pub(super) async fn request_valid_response(
                 )
                 .await;
                 next_attempt_index += 1;
-                failed_requests += 1;
-                if control.cancellation.is_cancelled()
-                    || !failure.error.is_retryable()
-                    || provider_turn_attempts >= PROVIDER_TURN_ATTEMPTS
-                {
+                if control.cancellation.is_cancelled() {
                     return Err(failure);
                 }
-                let detail = format!(
-                    "retrying after provider attempt {provider_turn_attempts} of {PROVIDER_TURN_ATTEMPTS}: {}",
-                    failure.error.message()
-                );
-                let retry_after = failure.error.retry_after();
+                let Some(wait) = retries.take_after(&failure.error) else {
+                    return Err(failure);
+                };
+                let _ = emit(
+                    control.events,
+                    control.cancellation,
+                    retries.scheduled(wait),
+                )
+                .await;
                 let _ = emit(
                     control.events,
                     control.cancellation,
                     RunEvent::ProviderStreamReset {
                         reason: crate::ProviderStreamResetReason::RetryableFailure {
                             kind: failure.error.kind(),
-                            retry_after: retry_after.filter(|delay| !delay.is_zero()),
+                            retry_after: failure
+                                .error
+                                .retry_after()
+                                .filter(|delay| !delay.is_zero()),
                         },
-                        detail,
+                        detail: retries.describe(failure.error.message()),
                     },
                 )
                 .await;
-                let exponential =
-                    RETRYABLE_REQUEST_BASE_DELAY * 2u32.pow(failed_requests as u32 - 1);
-                // Honor a provider wait when present. Cap so a multi-hour
-                // Retry-After cannot stall the interactive session; the final
-                // error still carries the full provider hint.
-                let delay = match retry_after {
-                    Some(wait) if !wait.is_zero() => {
-                        wait.min(MAX_HONORED_RETRY_AFTER).max(exponential)
-                    }
-                    _ => exponential,
-                };
-                let cancellation = control.cancellation;
-                let wait = async {
-                    tokio::select! {
-                        () = tokio::time::sleep(delay) => RetryDelay::Elapsed,
-                        () = cancellation.cancelled() => RetryDelay::Cancelled,
-                    }
-                };
-                match accepting_commands(control.commands, control.steering, wait).await {
-                    RetryDelay::Elapsed => {}
-                    RetryDelay::Cancelled => {
-                        // ProviderStreamReset already abandoned this attempt.
-                        // Do not commit its discarded partials as AbortedAssistant.
-                        failure.capture = StreamCapture::default();
-                        return Err(failure);
-                    }
-                }
+                // ProviderStreamReset already abandoned this attempt, so a
+                // cancel here must not commit its partials as
+                // AbortedAssistant.
+                serving_run(control, tokio::time::sleep(wait))
+                    .await
+                    .map_err(RequestFailure::between_attempts)?;
                 continue;
             }
         };
@@ -155,9 +190,7 @@ pub(super) async fn request_valid_response(
             return Ok((response, capture));
         };
         invalid_responses += 1;
-        if invalid_responses >= INVALID_RESPONSE_ATTEMPTS
-            || provider_turn_attempts >= PROVIDER_TURN_ATTEMPTS
-        {
+        if invalid_responses >= INVALID_RESPONSE_ATTEMPTS || !retries.take() {
             // Invalid attempts are discarded; do not install stream fragments
             // into session history on the terminal failure path.
             return Err(RequestFailure::boxed(
@@ -169,15 +202,12 @@ pub(super) async fn request_valid_response(
                 StreamCapture::default(),
             ));
         }
-        let detail = format!(
-            "retrying malformed provider response after provider attempt {provider_turn_attempts} of {PROVIDER_TURN_ATTEMPTS}"
-        );
         let _ = emit(
             control.events,
             control.cancellation,
             RunEvent::ProviderStreamReset {
                 reason: crate::ProviderStreamResetReason::InvalidResponse,
-                detail,
+                detail: retries.describe("malformed provider response"),
             },
         )
         .await;
@@ -231,53 +261,4 @@ async fn record_request_usage(
             context, usage, outcome,
         ))
         .await;
-}
-
-/// Waits for the runtime's [`crate::ModelRequestGate`] to admit the next
-/// provider request of `session_id`, taking the run's commands and serving
-/// its background jobs meanwhile, as a request in flight does: a job may be
-/// what frees the capacity the gate waits for.
-async fn admit_request(
-    runtime: &Rho,
-    session_id: &crate::SessionId,
-    control: &mut RunControl<'_>,
-) -> Result<crate::ModelRequestPermit, Box<RequestFailure>> {
-    let Some(gate) = runtime.model_request_gate.as_ref() else {
-        return Ok(crate::ModelRequestPermit::free());
-    };
-    let admit = gate.admit(session_id);
-    tokio::pin!(admit);
-    let mut commands_open = true;
-    loop {
-        tokio::select! {
-            // A cancel wins over a permit ready in the same poll, so no
-            // request starts after it.
-            biased;
-            () = control.cancellation.cancelled() => {
-                return Err(RequestFailure::boxed(
-                    ProviderError::interrupted("provider request cancelled"),
-                    StreamCapture::default(),
-                ));
-            }
-            permit = &mut admit => return Ok(permit),
-            command = control.commands.recv(), if commands_open => match command {
-                Some(command) => accept_non_tool_command(command, control.steering),
-                None => commands_open = false,
-            },
-            notice = control.async_jobs.poll_event() => {
-                if let Err(error) = forward_job_notice(
-                    notice,
-                    control.pending_outputs,
-                    control.hooks,
-                    control.events,
-                    control.cancellation,
-                ).await {
-                    return Err(RequestFailure::boxed(
-                        ProviderError::interrupted(error.to_string()),
-                        StreamCapture::default(),
-                    ));
-                }
-            }
-        }
-    }
 }

@@ -1,19 +1,18 @@
 use std::{path::PathBuf, sync::Arc};
 
 use pretty_assertions::assert_eq;
-use rho_protocol::SessionSetup;
 use tempfile::TempDir;
 
 use super::super::{
-    open::OpenWith,
     pull_request_wake::{watch_for_tests, TEST_PULL_REQUEST},
     test_sessions::{load, Load},
-    Sessions,
+    SavedOpening, Sessions,
 };
 use crate::{
     app::{
         daemon_host::jobs::{
-            JobId, JobRecord, JobRegistry, JobStore, StarterNotice, TurnEnd, TurnRecord, WordChange,
+            JobId, JobRecord, JobRegistry, JobStore, StarterNotice, TurnEnd, TurnRecord,
+            WordChange, WorkLeft,
         },
         mesh::addressed::Addressed,
         peer_sessions::{PeerEvent, PeerNotice},
@@ -30,8 +29,8 @@ enum Child {
     /// As [`Self::Waiting`], but the starter's first load never delivered
     /// the notice, as when it unloaded first.
     WaitingUndelivered,
-    /// Pull request news reopens it: the idle unload kept its opening.
-    KeptForNews,
+    /// Pull request news reopens it: its job says what it opened with.
+    OpensForNews,
     /// A client has it loaded, so its pull request news reaches it.
     Loaded,
     /// Its pull request merged.
@@ -59,12 +58,12 @@ enum Child {
 #[tokio::test]
 async fn a_loading_starter_hears_once_of_a_reported_session_waiting_on_its_pull_request() {
     use Child::{
-        Cancelled, KeptForNews, Loaded, Merged, OwesWord, Unwatched, Waiting, WaitingUndelivered,
+        Cancelled, Loaded, Merged, OpensForNews, OwesWord, Unwatched, Waiting, WaitingUndelivered,
     };
     for child in [
         Waiting,
         WaitingUndelivered,
-        KeptForNews,
+        OpensForNews,
         Loaded,
         Merged,
         Unwatched,
@@ -118,18 +117,19 @@ async fn a_loading_starter_hears_once_of_a_reported_session_waiting_on_its_pull_
             .unwrap();
         sessions
             .jobs
-            .end_turn(&id, end, None, StarterNotice::Nothing, change)
+            .end_turn(
+                &id,
+                end,
+                None,
+                StarterNotice::Nothing,
+                change,
+                WorkLeft::Nothing,
+            )
             .unwrap();
         match child {
-            KeptForNews => {
-                let opening = OpenWith {
-                    environment: starter.environment.current(),
-                    setup: SessionSetup::default(),
-                    grant: CallerContext::ROOT,
-                };
-                sessions
-                    .pull_requests
-                    .keep_opening_for_tests(&session, opening);
+            OpensForNews => {
+                let opening = SavedOpening::of(&starter);
+                sessions.jobs.set_opening(&id, opening);
             }
             Merged => sessions.pull_requests.merge_for_tests(&forge, 1).await,
             Unwatched => {
@@ -166,7 +166,7 @@ async fn a_loading_starter_hears_once_of_a_reported_session_waiting_on_its_pull_
         let expected = match child {
             Waiting => (vec![restarted], Vec::new()),
             WaitingUndelivered => (vec![restarted.clone()], vec![restarted]),
-            KeptForNews | Loaded | Merged | Unwatched | Cancelled => (Vec::new(), Vec::new()),
+            OpensForNews | Loaded | Merged | Unwatched | Cancelled => (Vec::new(), Vec::new()),
             OwesWord => (vec![stopped], Vec::new()),
         };
         assert_eq!((told, again), expected, "{child:?}");

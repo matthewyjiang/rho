@@ -6,11 +6,14 @@
 use std::time::Duration;
 
 use rho_protocol::{DetachReason, RpcError};
+use tokio::time::Instant;
 
-use super::{errors::stopping, Sessions};
+use super::{dropped_folder::Dropped, errors::stopping, Sessions};
+use crate::daemon::Ending;
 
 /// How long the daemon's stop waits for its turns to save once it was
-/// asked to stop, before it records them interrupted and exits anyway.
+/// asked to stop, before it records them interrupted and exits anyway. A
+/// restart waits [`RESTART_DRAIN_TIMEOUT`] instead.
 //
 // Tripwire, not measured: a cancelled turn saves in milliseconds, so this
 // fires only on a turn stuck in a tool that ignores the cancel. An ACP turn
@@ -18,10 +21,17 @@ use super::{errors::stopping, Sessions};
 // (`acp_runtime::v2::after_cancel::TAKEN_BUDGET` and its receipt). It runs from
 // the stop request and stays under `DAEMON_STOP_TIMEOUT` (5 s) with room for
 // the rest of the exit (44 ms max measured), so `rho daemon stop` still sees
-// the daemon go. `rho daemon restart` drains the same way; an upgrade waits
-// for the daemon to be idle first, so it has nothing to drain.
-// docs/protocol.md states it, beside `DAEMON_RESTART_TIMEOUT`.
+// the daemon go.
 const DRAIN_TIMEOUT: Duration = Duration::from_secs(4);
+
+/// How long a restart waits for its sessions to save and tear down once the
+/// daemon stopped serving, before it exits instead of re-executing.
+//
+// Tripwire for a turn that is stuck, not slow: the MCP servers of many
+// sessions take seconds to close on a busy host. The requests the daemon
+// answers first take none of it. `DAEMON_RESTART_TIMEOUT` covers both, and
+// docs/protocol.md states the two.
+const RESTART_DRAIN_TIMEOUT: Duration = Duration::from_secs(10);
 
 impl Sessions {
     /// Starts the daemon's stop, or its restart: from now on no session
@@ -37,21 +47,43 @@ impl Sessions {
         let told = *self.stop_told.get_or_init(|| told);
         self.stopping.cancel();
         for session in loaded.values() {
+            // A client that follows an unsaved session may open another in
+            // its folder once a daemon answers again, as the TUI does after
+            // a restart, so the folder stays. Under `loaded` still, so a
+            // second stop, which finds the feeds closed, cannot drain the
+            // sessions before this.
+            if session.feed.followed() {
+                self.made_folders.forget(&session.workspace);
+            }
             session.feed.close(told);
         }
     }
 
-    /// Stops every session for the daemon's exit, beginning the stop if
-    /// [`Self::begin_stop`] has not. Stops each turn, waits until
-    /// [`DRAIN_TIMEOUT`] after `stop_requested` for the turns to save and
-    /// the runtimes to tear down, the idle unload's included, and records
-    /// every job still under way as interrupted. Returns whether every turn
-    /// saved and every runtime was torn down in time.
+    /// Stops every session for the daemon's exit as `ending`, beginning the
+    /// stop if [`Self::begin_stop`] has not. Stops each turn, waits for the
+    /// turns to save and the runtimes to tear down, the idle unload's
+    /// included, until [`DRAIN_TIMEOUT`] after `stop_requested`, or for a
+    /// restart until [`RESTART_DRAIN_TIMEOUT`] from now, and records every
+    /// job still under way as interrupted. The empty folders the daemon made
+    /// for sessions that saved nothing go too. Returns whether every turn
+    /// saved and every runtime was torn down in time. Call once the daemon
+    /// stopped serving.
     pub(in crate::app::daemon_host) async fn stop(
         &self,
-        stop_requested: tokio::time::Instant,
+        ending: Ending,
+        stop_requested: Instant,
     ) -> bool {
+        let (limit, timeout, from) = match ending {
+            Ending::Stop | Ending::Replace => ("DRAIN_TIMEOUT", DRAIN_TIMEOUT, stop_requested),
+            Ending::Restart => (
+                "RESTART_DRAIN_TIMEOUT",
+                RESTART_DRAIN_TIMEOUT,
+                Instant::now(),
+            ),
+        };
+        let deadline = from + timeout;
         self.begin_stop(DetachReason::DaemonStopping);
+        self.guest_revoke(None).await;
         let sessions: Vec<_> = self.loaded().drain().map(|(_, session)| session).collect();
         for session in &sessions {
             // The turn stops as one its client lost, so the session keeps
@@ -62,7 +94,8 @@ impl Sessions {
             // Free once the session's turn saved and recorded its end.
             let engine = session.engine.lock().await.take();
             if let Some(engine) = engine {
-                let staged = if engine.is_saved() {
+                let saved = engine.is_saved();
+                let staged = if saved {
                     Ok(None)
                 } else {
                     self.stage_discard(session).await
@@ -77,11 +110,10 @@ impl Sessions {
                     Err(_) => false,
                 };
                 engine.shutdown().await;
-                return retired;
+                return (retired, (!saved).then(|| Dropped::of(session)));
             }
-            true
+            (true, None)
         });
-        let deadline = stop_requested + DRAIN_TIMEOUT;
         let (teardowns, unloads, pending) = tokio::join!(
             tokio::time::timeout_at(deadline, futures_util::future::join_all(teardowns)),
             tokio::time::timeout_at(deadline, self.unloading.write()),
@@ -90,12 +122,22 @@ impl Sessions {
         let drained = teardowns.is_ok() && unloads.is_ok();
         if !drained {
             tracing::warn!(
-                timeout = ?DRAIN_TIMEOUT,
-                "turns did not save within DRAIN_TIMEOUT of the stop request; exiting anyway"
+                ?timeout,
+                "sessions did not save and close within {limit}; exiting anyway"
             );
         }
-        if !matches!(pending, Ok(true)) || teardowns.is_ok_and(|retired| retired.contains(&false)) {
+        let (retired, dropped): (Vec<_>, Vec<_>) =
+            teardowns.unwrap_or_default().into_iter().unzip();
+        if !matches!(pending, Ok(true)) || retired.contains(&false) {
             tracing::warn!("could not retire discarded session uploads at shutdown");
+        }
+        // Only once every session is torn down: one cut off by the deadline
+        // may still work in a folder.
+        if drained {
+            let removed = self.remove_dropped_folders(dropped.into_iter().flatten().collect());
+            if tokio::time::timeout_at(deadline, removed).await.is_err() {
+                tracing::warn!("could not remove the folders of unsaved sessions in time");
+            }
         }
         // After the sessions, which close their contexts as they tear down.
         if let Some(browsers) = &self.browsers {
@@ -116,3 +158,7 @@ impl Sessions {
         }
     }
 }
+
+#[cfg(test)]
+#[path = "stop_tests.rs"]
+mod tests;

@@ -15,6 +15,7 @@ use super::{
     answer::{by_choice_values, not_open, Answerer},
     canonical,
     dispatch::parse_arguments,
+    lead_folder::{self, Asked, LeadFolder, NewWorkspace},
     prompt_content,
     router::{starts_nothing_there, MachineError, Routed, Target},
     Action, AnswerParams, Caller, CancelParams, ControlError, ListParams, NewParams, PromptParams,
@@ -35,12 +36,10 @@ pub(super) enum CheckedCall {
         params: ReadParams,
         at: Routed,
     },
-    /// `workspace` is the params' workspace, canonical on this machine, as
-    /// `target` canonicalizes it on another.
     New {
         params: NewParams,
         target: Target,
-        workspace: PathBuf,
+        workspace: NewWorkspace,
     },
     Prompt {
         params: PromptParams,
@@ -76,7 +75,8 @@ pub(crate) struct ActedOn {
     /// another machine; `None` for one it starts.
     pub(crate) session: Option<SessionId>,
     /// The session's workspace, canonical, on its machine; for a start on
-    /// another machine, as the call named it.
+    /// another machine, as the call named it, and for a lead whose folder
+    /// rho makes, the folder as proposed.
     pub(crate) workspace: PathBuf,
     /// What it sends: the first prompt, the prompt's or steer's text, or
     /// the answer with the request it answers.
@@ -173,17 +173,20 @@ impl SessionControl {
                         .into());
                     }
                 }
-                let workspace = match &target {
-                    Target::Local => {
-                        let workspace = canonical(&params.workspace)?;
+                let workspace = match (lead_folder::asked(&params, &target)?, &target) {
+                    (Asked::LeadFolder(name), _) => {
+                        NewWorkspace::LeadFolder(LeadFolder::propose(caller, name)?)
+                    }
+                    (Asked::Named(workspace), Target::Local) => {
+                        let workspace = canonical(workspace)?;
                         caller.grant.reach(&workspace)?;
-                        workspace
+                        self.keep_briefs_apart(caller, &params, &workspace).await?;
+                        NewWorkspace::Named(workspace)
                     }
                     // Its machine canonicalizes it, and holds it to the
                     // folders it lets this machine use and those the
                     // caller reaches there, which it is held to here first.
-                    Target::Peer(_) => {
-                        let workspace = &params.workspace;
+                    (Asked::Named(workspace), Target::Peer(_)) => {
                         if !crate::paths::is_plain_absolute(workspace) {
                             return Err(ControlError::Invalid(format!(
                                 "workspace {} is not a plain absolute path; name the folder on that machine from its root, with no `..`",
@@ -191,7 +194,7 @@ impl SessionControl {
                             )));
                         }
                         caller.on(&target).grant.reach(workspace)?;
-                        workspace.clone()
+                        NewWorkspace::Named(workspace.to_path_buf())
                     }
                 };
                 prompt_content(&params.prompt)?;
@@ -202,7 +205,7 @@ impl SessionControl {
                     action,
                     machine: target.machine_name().map(str::to_owned),
                     session: None,
-                    workspace: workspace.clone(),
+                    workspace: workspace.path().to_path_buf(),
                     text: Some(params.prompt.clone()),
                 });
                 let call = CheckedCall::New {

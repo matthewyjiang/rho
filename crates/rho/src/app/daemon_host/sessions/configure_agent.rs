@@ -1,6 +1,6 @@
 //! A change to a session an agent of another runtime runs: its
-//! permission mode, a model of its own runtime, or its runtime options
-//! until its first turn starts. Everything else is rho's loop's own.
+//! permission mode, a model of its own runtime, its runtime options until
+//! its first turn starts. Future children are configured separately.
 
 use rho_protocol::{self as wire, ErrorCode, RpcError};
 
@@ -11,10 +11,11 @@ use super::{
 use crate::{app::daemon_host::runtimes, runtime_options::RuntimeOptions};
 
 /// Applies `change` to `turns`, an agent's session, for its next turn on:
-/// its permission mode, or its model, of its agent's provider. Anything
-/// else is the agent's own. Answers with the session's options, which its
-/// clients are told.
-pub(super) fn agent_change(
+/// its permission mode, its model, of its agent's provider, its runtime
+/// options. Anything else is the
+/// agent's own. Answers with the session's options, which its clients are
+/// told.
+pub(super) async fn agent_change(
     session: &LoadedSession,
     turns: &mut AcpTurns,
     change: Change,
@@ -22,20 +23,20 @@ pub(super) fn agent_change(
     // What the capability table refuses was refused before the change
     // queued (see `Sessions::apply_change`); these arms back it up.
     let needs = change.capability(session.runtime);
+    if needs == wire::SessionCapability::Delegation {
+        session.require(needs)?;
+    }
     let changed = match change {
         Change::PermissionMode(mode) => turns.set_permission_mode(mode),
         Change::Model { model, .. } if needs == wire::SessionCapability::SwitchModel => {
             turns.set_model(model.model)
         }
+        Change::AgentCatalog => return Ok(session.feed.options()),
         Change::Model { .. }
         | Change::Reasoning(_)
         | Change::FastMode { .. }
         | Change::PersistentReasoning { .. }
-        | Change::StartedSessionPermissionMode(_)
-        | Change::StartedSessionRuntime { .. }
-        | Change::StartedSessionReasoning(_)
         | Change::Context { .. }
-        | Change::AgentCatalog
         | Change::AddDirectory(_)
         | Change::ModelCatalog
         | Change::SelectNode(_)
@@ -58,7 +59,8 @@ pub(super) fn agent_change(
             format!("could not change the session: {error:#}"),
         )
     })?;
-    session.feed.update_options(turns.options());
+    session.set_claude_model(turns.claude_model());
+    session.update_options(turns.options());
     session
         .feed
         .update_runtime_options(turns.runtime_options().clone().into());

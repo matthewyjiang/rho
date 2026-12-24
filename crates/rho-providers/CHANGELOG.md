@@ -1,5 +1,51 @@
 # Changelog
 
+## [3.19.0](https://github.com/matthewyjiang/rho/compare/rho-providers-v3.18.2...rho-providers-v3.19.0) (2026-12-24)
+
+
+### Features
+
+* **agents:** run Kiro as a preview runtime ([#2641](https://github.com/matthewyjiang/rho/issues/2641)) ([d6285f7](https://github.com/matthewyjiang/rho/commit/d6285f704ec7ceb2c30b1cec997b932ce33b7a4e))
+* **sdk:** report a compaction's whole context so the meter reads right ([#2737](https://github.com/matthewyjiang/rho/issues/2737)) ([2780cd5](https://github.com/matthewyjiang/rho/commit/2780cd542b3b930ee87679f0739998d9a1435041))
+* **tui:** say how a turn ended and when a retry comes ([#2765](https://github.com/matthewyjiang/rho/issues/2765)) ([90a0a67](https://github.com/matthewyjiang/rho/commit/90a0a673786a919074efbf0ffa79643ccf11f410))
+
+
+### Bug Fixes
+
+* **codemode:** keep scripts running past a failed call and keep their images ([#2736](https://github.com/matthewyjiang/rho/issues/2736)) ([6d7a587](https://github.com/matthewyjiang/rho/commit/6d7a5874296176a89da74f612f70b802d3374fbd))
+* **credentials:** replace secrets.json on windows while it is open ([#2752](https://github.com/matthewyjiang/rho/issues/2752)) ([feff859](https://github.com/matthewyjiang/rho/commit/feff859b2191e88a97b8e63537254a4f0cea8d7b)), refs [#2739](https://github.com/matthewyjiang/rho/issues/2739)
+* **daemon:** a report to a starter is no longer replaced by a later message ([#2759](https://github.com/matthewyjiang/rho/issues/2759)) ([c2a2ece](https://github.com/matthewyjiang/rho/commit/c2a2ece7b9db5c83863e5e84ade9ee080f62a556))
+
+## [3.18.2](https://github.com/matthewyjiang/rho/compare/rho-providers-v3.18.1...rho-providers-v3.18.2) (2026-12-23)
+
+
+### Dependencies
+
+* The following workspace dependencies were updated
+  * dependencies
+    * rho-sdk bumped from 6.9.0 to 6.9.1
+
+## [3.18.1](https://github.com/matthewyjiang/rho/compare/rho-providers-v3.18.0...rho-providers-v3.18.1) (2026-12-23)
+
+
+### Bug Fixes
+
+* **tls:** open sessions on a machine without CA certificates ([#2666](https://github.com/matthewyjiang/rho/issues/2666)) ([f016cdb](https://github.com/matthewyjiang/rho/commit/f016cdb478c3aec1f5bbe46d161595229f3c40ee))
+
+
+### Dependencies
+
+* The following workspace dependencies were updated
+  * dependencies
+    * rho-sdk bumped from 6.8.0 to 6.9.0
+
+## [3.18.0](https://github.com/matthewyjiang/rho/compare/rho-providers-v3.17.0...rho-providers-v3.18.0) (2026-12-22)
+
+
+### Features
+
+* wait out provider outages with a configurable retry limit ([#2637](https://github.com/matthewyjiang/rho/issues/2637)) ([992a09f](https://github.com/matthewyjiang/rho/commit/992a09fe21ddf3a2102176a6c28c2557f9715f5e))
+
 ## [3.17.0](https://github.com/matthewyjiang/rho/compare/rho-providers-v3.16.0...rho-providers-v3.17.0) (2026-12-17)
 
 

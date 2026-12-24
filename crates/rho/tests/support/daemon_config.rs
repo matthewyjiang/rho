@@ -274,7 +274,7 @@ async fn a_provider_added_later_reaches_each_internal_agent_of_a_loaded_session(
     std::fs::write(
         &sandbox.isolated.config_path,
         format!(
-            "{config}\n[behavior]\nadvisor_mode = true\n\n{}\n{}\n{}\n{}\n{}",
+            "{config}advisor_mode = true\n\n{}\n{}\n{}\n{}\n{}",
             agent("advisor", "advisor"),
             agent("permission-classifier", "classifier"),
             agent("compaction", "compaction"),
@@ -674,7 +674,7 @@ async fn a_broken_config_fails_the_new_session_not_the_daemon() {
             Err(RpcError::new(
                 ErrorCode::SessionOpenFailed,
                 format!(
-                    "could not open session: invalid config file {}:\n`behavior.edit_tool`: must be one of auto, str_replace, apply_patch; got \"sed\"",
+                    "could not open session: invalid config file {}:\n`behavior.edit_tool`: must be one of auto, str_replace, apply_patch (line 12, column 13)",
                     sandbox.shown_config_path().display()
                 ),
             )),
@@ -842,11 +842,11 @@ async fn a_stale_or_refused_change_writes_nothing() {
         [
             Err(RpcError::new(
                 ErrorCode::ConfigConflict,
-                "the settings changed since that revision; read them again",
+                "the settings changed meanwhile; try again",
             )),
             Err(RpcError::new(
                 ErrorCode::InvalidParams,
-                "`display.zen_mode`: no such setting\n`compaction.compact_threshold_percent`: must be at most 100; got 101",
+                "`display.zen_mode`: no such setting\n`compaction.compact_threshold_percent`: must be at most 100",
             )),
             Err(RpcError::new(
                 ErrorCode::InvalidParams,
@@ -916,7 +916,7 @@ async fn a_writers_quick_changes_do_not_conflict_with_each_other() {
                 Ok(()),
                 Err(RpcError::new(
                     ErrorCode::ConfigConflict,
-                    "the settings changed since that revision; read them again",
+                    "the settings changed meanwhile; try again",
                 )),
                 Ok(()),
                 Ok(()),
@@ -959,7 +959,7 @@ async fn a_hand_edit_is_served_and_a_broken_one_keeps_the_last_good_values() {
             global(SettingValue::Integer(4096)),
             vec![ConfigError {
                 key: Some(SettingKey::new("output.max_output_bytes")),
-                message: "must be at least 1; got 0".into(),
+                message: "must be at least 1 (line 13, column 20)".into(),
             }]
         )
     );
@@ -970,7 +970,7 @@ async fn a_hand_edit_is_served_and_a_broken_one_keeps_the_last_good_values() {
         Err(RpcError::new(
             ErrorCode::SessionOpenFailed,
             format!(
-                "could not open session: invalid config file {}:\n`output.max_output_bytes`: must be at least 1; got 0",
+                "could not open session: invalid config file {}:\n`output.max_output_bytes`: must be at least 1 (line 13, column 20)",
                 sandbox.shown_config_path().display()
             ),
         ))

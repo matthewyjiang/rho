@@ -1,5 +1,25 @@
 # Changelog
 
+## [0.3.0](https://github.com/matthewyjiang/rho/compare/rho-browser-v0.2.1...rho-browser-v0.3.0) (2026-12-24)
+
+
+### Features
+
+* **browser:** let agents download files into a private session directory ([#2754](https://github.com/matthewyjiang/rho/issues/2754)) ([c7121f7](https://github.com/matthewyjiang/rho/commit/c7121f729aaf589d93ae3b5c879be644f7c19baf))
+* **browser:** show agents why a page failed to load ([#2741](https://github.com/matthewyjiang/rho/issues/2741)) ([ef04d52](https://github.com/matthewyjiang/rho/commit/ef04d5214d777abd5e42b73b9295f7daa350f120))
+
+
+### Bug Fixes
+
+* **browser:** keep a request's kind when network capture restarts ([#2803](https://github.com/matthewyjiang/rho/issues/2803)) ([97ded64](https://github.com/matthewyjiang/rho/commit/97ded64b68f8af976aae906ce6e3b626e78a0b0a))
+
+## [0.2.1](https://github.com/matthewyjiang/rho/compare/rho-browser-v0.2.0...rho-browser-v0.2.1) (2026-12-22)
+
+
+### Bug Fixes
+
+* **browser:** keep a person's hold on the browser they drive ([#2629](https://github.com/matthewyjiang/rho/issues/2629)) ([c374d82](https://github.com/matthewyjiang/rho/commit/c374d8271717669f9c464c84a746b0f1e800db8d))
+
 ## [0.2.0](https://github.com/matthewyjiang/rho/compare/rho-browser-v0.1.0...rho-browser-v0.2.0) (2026-12-04)
 
 

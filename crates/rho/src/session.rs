@@ -17,12 +17,15 @@ use rho_sdk::{CompactionState, Revision, SessionId};
 mod agent_identity;
 mod append_cursor;
 pub(crate) mod catalog;
+pub(crate) mod child_choice;
 mod delete;
+mod display_marks;
 mod display_rows;
 mod engine;
 mod engine_change;
 mod id_match;
 mod index;
+mod instructions;
 mod layout;
 mod lease;
 mod loaded_history;
@@ -36,6 +39,7 @@ mod search_journal;
 pub(crate) mod search_page;
 mod search_scope;
 mod search_window;
+pub(crate) mod seen_files;
 mod snapshot_delta;
 mod snapshot_store;
 #[cfg(test)]
@@ -47,6 +51,7 @@ mod tests;
 mod title;
 mod transcript;
 pub(crate) mod tree;
+mod tree_reader;
 #[cfg(test)]
 #[path = "session_tree_tests.rs"]
 mod tree_tests;
@@ -69,9 +74,7 @@ use persistence::{
 
 pub(crate) use agent_identity::{SavedAgent, SavedRoot};
 pub use delete::{is_cross_project, DeleteOptions, DeleteOutcome};
-pub(crate) use delete::{
-    is_in_use, CleanupFailure, CleanupOutcome, ExactDelete, RunNotFinished, WorkspaceDeleteOutcome,
-};
+pub(crate) use delete::{BatchDeleteOutcome, CleanupOutcome, ExactDelete, RunNotFinished};
 pub(crate) use engine::{PromptRow, RunArtifacts, SessionEngine};
 pub(crate) use engine_change::{HandedOff, TurnEngine};
 pub(crate) use id_match::SavedInManyWorkspaces;
@@ -81,6 +84,7 @@ pub(crate) use mark::{MarkChange, NewMark, SessionMark};
 pub(crate) use persistence::NoSessionFound;
 pub(crate) use title::TitleRejected;
 pub(crate) use transcript::SnapshotError;
+pub(crate) use tree_reader::{read_saved_tree, KeptByAgent, TreeReader};
 pub(crate) use workspace_scope::Workspace;
 
 #[derive(Clone, Debug)]
@@ -91,6 +95,7 @@ pub struct Session {
     cwd: PathBuf,
     workspace_key: String,
     write_lock: Arc<Mutex<AppendCursor>>,
+    prepared_instructions: instructions::Prepared,
     lease: SessionLease,
 }
 
@@ -117,10 +122,11 @@ pub struct SessionSummary {
     /// The session that started this one through session control, by id:
     /// see `SessionProvenance::started_by`.
     pub started_by: Option<String>,
-    /// The agent runtime the latest handoff on the active branch moved the
-    /// session's turns to, which runs them in place of what [`Self::agent`]
-    /// runs; `None` when no handoff there moved them to one.
-    pub(crate) handed_off_to: Option<crate::agent::AgentRuntime>,
+    /// The runtime that runs the session's turns, where its file names one:
+    /// the one the latest handoff on the active branch moved them to, else
+    /// the one its header names. `None` leaves it to [`Self::agent`]
+    /// ([`Self::runtime`]).
+    pub(crate) runs_on: Option<rho_protocol::AgentRuntime>,
     /// How a person has marked the session, if they have. Kept in the
     /// index alone: a summary read from the transcript has none.
     pub(crate) mark: Option<SessionMark>,
@@ -158,6 +164,12 @@ pub(crate) enum SessionOrigin {
 }
 
 impl SessionSummary {
+    /// The runtime that runs the session's turns.
+    pub(crate) fn runtime(&self) -> rho_protocol::AgentRuntime {
+        self.runs_on
+            .unwrap_or_else(|| crate::agent::session_engine(self.agent.as_deref()).into())
+    }
+
     /// Whether person-facing listings show this session: its origin is
     /// person-facing, or the file predates origins.
     pub(crate) fn is_person_facing(&self) -> bool {
@@ -225,12 +237,12 @@ pub(crate) enum SessionPersistence {
 /// Which saved sessions a listing returns.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum SessionListing {
-    /// The sessions a person picks from: pickers, `rho sessions`,
+    /// The sessions a person picks from: the TUI's list, `rho sessions`,
     /// `--continue` and ACP lists. Only person-facing origins (see
     /// [`SessionOrigin::is_person_facing`]) and files older than origins.
     PersonFacing,
-    /// Every saved session: exact-id lookups and bulk deletes that must not
-    /// strand a hidden session's files.
+    /// Every saved session, also those a list hides.
+    #[cfg(test)]
     Everything,
 }
 
@@ -238,6 +250,7 @@ impl SessionListing {
     fn retain(self, sessions: &mut Vec<SessionSummary>) {
         match self {
             Self::PersonFacing => sessions.retain(SessionSummary::is_person_facing),
+            #[cfg(test)]
             Self::Everything => {}
         }
     }
@@ -568,10 +581,6 @@ impl Session {
         delete::list_missing_workspaces_in_root(&session_root()?)
     }
 
-    pub(crate) fn workspace_directory_is_missing(cwd: &Path) -> anyhow::Result<bool> {
-        delete::workspace_directory_is_missing(cwd)
-    }
-
     pub(crate) fn cleanup_missing_targets(
         targets: &[SessionTarget],
         options: DeleteOptions,
@@ -640,7 +649,7 @@ impl Session {
     pub(crate) fn delete_targets(
         targets: &[SessionTarget],
         options: DeleteOptions,
-    ) -> anyhow::Result<WorkspaceDeleteOutcome> {
+    ) -> anyhow::Result<BatchDeleteOutcome> {
         delete::delete_targets_in_roots(
             &session_root()?,
             &crate::paths::rho_dir()?.join("subagents"),
@@ -926,6 +935,7 @@ impl Session {
             session_root: session_root.to_path_buf(),
             cwd,
             write_lock: Arc::new(Mutex::new(AppendCursor::default())),
+            prepared_instructions: Default::default(),
             lease,
         }
     }
@@ -954,6 +964,12 @@ impl Session {
     /// Elided tool-result originals owned by this folder-layout session.
     pub(crate) fn recall_dir(&self) -> Option<PathBuf> {
         persistence::SessionUnit::from_path(&self.path)?.recall_dir()
+    }
+
+    /// Where this folder-layout session keeps what its agent saw of files
+    /// (see [`rho_tools::SeenFiles`]).
+    fn seen_files_log(&self) -> Option<PathBuf> {
+        persistence::SessionUnit::from_path(&self.path)?.seen_files_log()
     }
 
     pub fn id(&self) -> &str {

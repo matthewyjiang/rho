@@ -17,7 +17,7 @@ use agent_client_protocol::v1::schema::{
     AuthMethod, AuthMethodId, RequestPermissionRequest, SessionConfigOption, SessionModeId,
     ToolKind,
 };
-use serde_json::{json, Value};
+use serde_json::{json, Map, Value};
 
 use crate::{
     acp_runtime::{
@@ -29,16 +29,23 @@ use crate::{
     agent::{AntigravityTool, PromptPolicy},
     cli_runtime::{status_sink::RuntimeLabel, CliExecutable},
     permission::PermissionMode,
+    runtime_sign_in::SignIn,
 };
 
 use super::{
+    agent_check::AgentCheck,
     agent_file, executable,
     fence::AntigravityFence,
     models::{self, MODEL_CONFIG_ID},
     ANTIGRAVITY_LABEL,
 };
 
-/// How agy 1.5.21 names an MCP server's tools: `mcp_rho_<tool>`.
+/// How agy names the tools of an MCP server it loads eagerly:
+/// `mcp_rho_<tool>`. Up to 1.5.25 it loaded every server so. From 1.5.26 it
+/// loads a server the client declares lazily, and the model calls its tools
+/// through agy's own `call_mcp_tool`, unless the session's `_meta` names the
+/// server in `antigravity.eagerMcpServers`, as a run that serves rho's tools
+/// does ([`RhoTools::mcp_servers`]). Recorded against agy 1.6.2.
 pub(crate) const MCP_TOOL_NAMING: McpToolNaming = McpToolNaming::separated_by("_");
 
 /// Bound Antigravity run policy. `prepare` must run before the session
@@ -54,7 +61,7 @@ pub(crate) struct AntigravityAcpPolicy {
     /// Recorded against agy 1.5.16 (ACP server 1.5.21).
     system_prompt: PromptPolicy,
     /// Whether the run serves its agent rho's tools, whose server its
-    /// agent file then lists.
+    /// agent file then lists and its session loads eagerly.
     rho_tools: RhoTools,
     /// Set by `prepare`; permission requests before it fail closed.
     prepared: Option<Prepared>,
@@ -68,7 +75,8 @@ enum RhoTools {
 }
 
 impl RhoTools {
-    /// The MCP servers the run's agent file lists.
+    /// The MCP servers the run's agent file lists, and the session's
+    /// `_meta.antigravity.eagerMcpServers` names.
     fn mcp_servers(self) -> &'static [&'static str] {
         match self {
             Self::Unserved => &[],
@@ -80,6 +88,7 @@ impl RhoTools {
 struct Prepared {
     fence: AntigravityFence,
     agent: agent_file::RunAgent,
+    check: AgentCheck,
 }
 
 impl AntigravityAcpPolicy {
@@ -102,7 +111,7 @@ impl AntigravityAcpPolicy {
     }
 
     /// The policy, for a run that serves its agent rho's tools: its agent
-    /// sees rho's MCP server.
+    /// sees rho's MCP server, whose tools its session loads eagerly.
     pub(crate) fn serving_rho_tools(self) -> Self {
         Self {
             rho_tools: RhoTools::Served,
@@ -129,7 +138,7 @@ impl AcpAgentPolicy for AntigravityAcpPolicy {
             .as_ref()
             .ok_or("antigravity: run was not prepared")?;
         Ok(AcpSpawnPlan {
-            argv: executable::server_args(&prepared.agent),
+            argv: executable::server_args(&prepared.agent, prepared.check.log()),
             cwd: self.cwd.clone(),
             env: Vec::new(),
         })
@@ -150,7 +159,13 @@ impl AcpAgentPolicy for AntigravityAcpPolicy {
             .map_err(|error| {
                 format!("antigravity: could not write the run's agy agent: {error}")
             })?;
-        self.prepared = Some(Prepared { fence, agent });
+        let check = AgentCheck::prepare(run_dir)
+            .map_err(|error| format!("antigravity: could not clear agy's last log: {error}"))?;
+        self.prepared = Some(Prepared {
+            fence,
+            agent,
+            check,
+        });
         Ok(())
     }
 
@@ -169,14 +184,26 @@ impl AcpAgentPolicy for AntigravityAcpPolicy {
         &self,
         _nested: NestedAgents,
     ) -> Option<agent_client_protocol::v1::schema::Meta> {
+        let mut antigravity = Map::new();
         match &self.system_prompt {
             PromptPolicy::Extend(text) if !text.trim().is_empty() => {
-                json!({"antigravity": {"systemPrompt": {"append": text}}})
-                    .as_object()
-                    .cloned()
+                antigravity.insert("systemPrompt".into(), json!({"append": text}));
             }
-            PromptPolicy::Extend(_) | PromptPolicy::Replace(_) => None,
+            PromptPolicy::Extend(_) | PromptPolicy::Replace(_) => {}
         }
+        // Sent with each reopen too: agy does not keep it with the session.
+        let eager = self.rho_tools.mcp_servers();
+        if !eager.is_empty() {
+            antigravity.insert("eagerMcpServers".into(), json!(eager));
+        }
+        if antigravity.is_empty() {
+            return None;
+        }
+        Some(Map::from_iter([("antigravity".into(), antigravity.into())]))
+    }
+
+    fn sign_in(&self) -> Option<SignIn> {
+        Some(SignIn::Antigravity)
     }
 
     fn session_mode(&self) -> Option<SessionModeId> {
@@ -201,6 +228,24 @@ impl AcpAgentPolicy for AntigravityAcpPolicy {
         models::CACHE.record(options);
     }
 
+    fn opened(&self, session: &str, agent_version: Option<&str>) -> Result<(), String> {
+        let prepared = self
+            .prepared
+            .as_ref()
+            .ok_or("antigravity: run was not prepared")?;
+        prepared
+            .check
+            .opened(&prepared.agent.name, session, agent_version)
+    }
+
+    fn may_reopen(&self, session: &str) -> Result<(), String> {
+        self.prepared
+            .as_ref()
+            .ok_or("antigravity: run was not prepared")?
+            .check
+            .may_reopen(session)
+    }
+
     fn decide_permission(&self, request: &RequestPermissionRequest) -> PermissionDecision {
         self.prepared
             .as_ref()
@@ -209,13 +254,15 @@ impl AcpAgentPolicy for AntigravityAcpPolicy {
             })
     }
 
-    /// agy 1.5.21 names an MCP tool's call as [`MCP_TOOL_NAMING`] says,
-    /// kind `other`, in its `tool_call`, its updates and its permission
-    /// ask, and puts no tool name in `_meta`. Its `_` is ambiguous: a
-    /// server `rho_watch`'s tool `pull_request` would read as rho's
-    /// `watch_pull_request`. That is safe only because the run's agent file
-    /// lists no server but `rho` ([`RhoTools::mcp_servers`]), so every MCP
-    /// call agy makes is to the run's.
+    /// agy names a call of an eagerly loaded MCP tool as
+    /// [`MCP_TOOL_NAMING`] says, kind `other`, in its `tool_call`, its
+    /// updates and its permission ask, and puts no tool name in `_meta`. Its
+    /// `_` is ambiguous: a server `rho_watch`'s tool `pull_request` would
+    /// read as rho's `watch_pull_request`. That is safe only while agy runs
+    /// the run's own agent, whose file lists no server but `rho`
+    /// ([`RhoTools::mcp_servers`]), so that every MCP call agy makes is to
+    /// the run's. `agent_check` refuses a run on agy's default agent, which
+    /// sees the servers of the user's agy config too.
     fn agent_tool<'a>(&self, call: AgentToolCallRef<'a>) -> Option<&'a str> {
         if call.kind != Some(ToolKind::Other) {
             return None;

@@ -1,13 +1,15 @@
 use std::{collections::HashMap, path::PathBuf, time::Duration};
 
+use crossterm::event::{MouseButton, MouseEventKind};
 use pretty_assertions::assert_eq;
+use ratatui::{backend::TestBackend, Terminal};
 use rho_protocol::{
     AgentRuntime, Ask, ChildInfo, ChildRole, InputAsker, InputRequest, InputRequestId, JobId,
     JobKind, JobLive, JobState, JobSummary, ModelRef, SessionId,
 };
 
 use super::started_session;
-use crate::tui::agent_rail::RailState;
+use crate::tui::{agent_rail::RailState, tests::test_app, ComposerMode};
 
 const NOW: u64 = 1_000;
 
@@ -35,6 +37,7 @@ fn job(state: JobState) -> JobSummary {
         worktree_stale: false,
         child: Some(ChildInfo::new(ChildRole::Started).running_as("default", AgentRuntime::Rho)),
         seen: Default::default(),
+        prompted_by: None,
     }
 }
 
@@ -58,7 +61,7 @@ fn live(turn_ms: Option<u64>) -> JobLive {
 // resting idle (it changed since it opened, or opened long ago), or how its
 // turn ended; it keeps the time its
 // turn ran once the turn ends, and a queued turn's time is how long it has
-// waited. It is named as `/jobs` names it: by its agent unless that is the
+// waited. It is named as the list of sessions names it: by its agent unless that is the
 // default, then its title, else its id; a job with no session has no row.
 // Owner: daemon agent rail (pure row).
 #[test]
@@ -172,4 +175,39 @@ fn a_started_sessions_row_says_what_its_job_is_doing() {
             None,
         ]
     );
+}
+
+// Covers: a click on the row finished children fold into opens `/attach`
+// with those children shown, not the running ones only.
+// Owner: daemon agent rail (unit seam; the row leaves the rail on real time,
+// so a PTY scenario would race its click against that)
+#[test]
+fn a_click_on_the_finished_row_opens_attach_on_finished_children() {
+    let mut app = test_app();
+    // No workspace, so `/attach` lists no runs from this machine's rho home.
+    app.info.runtime.cwd = PathBuf::new();
+    let finished = job(JobState::Idle);
+    app.show_started_sessions(&[&finished], /*starter*/ None, NOW);
+    let mut terminal = Terminal::new(TestBackend::new(80, 24)).unwrap();
+    let area = terminal.get_frame().area();
+    let row = app.frame_context(area).layout.agents;
+
+    for kind in [
+        MouseEventKind::Down(MouseButton::Left),
+        MouseEventKind::Up(MouseButton::Left),
+    ] {
+        app.handle_mouse_event(kind, row.x + 1, row.y, &mut terminal)
+            .unwrap();
+    }
+
+    let ComposerMode::Picker(picker) = app.input_ui.composer() else {
+        panic!("the click opened no picker");
+    };
+    assert!(picker.is_attach_agent());
+    let listed: Vec<_> = picker
+        .items
+        .iter()
+        .map(|item| item.value.as_str())
+        .collect();
+    assert_eq!(listed, [finished.session.as_ref().unwrap().as_str()]);
 }

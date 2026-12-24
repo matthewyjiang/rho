@@ -1,24 +1,31 @@
 //! The instructions rho gives an agent that runs a daemon session on
-//! another runtime (Claude Code, Antigravity): its session definition's
-//! own text, then how to write for rho's clients, then how to use the
-//! tools rho serves it, if any, then the AGENTS.md files the agent does not
-//! read itself, then the skills it does not find itself.
+//! another runtime (Claude Code, Antigravity, Devin, Kiro): its session
+//! definition's own text, then, for an agent of rho's, which tools stand in
+//! for those it names, then how to write for rho's clients, then how to use
+//! the tools rho serves it, if any, then the directories the session added,
+//! then the AGENTS.md files the agent does not read itself, then the skills
+//! it does not find itself.
 //!
 //! The agent keeps its own system prompt and tools, so rho's base prompt,
 //! per-model prompt files and the guidance for tools rho does not serve it
 //! stay out.
 
-use std::path::Path;
+use std::{
+    collections::BTreeMap,
+    path::{Path, PathBuf},
+};
 
 use super::{
-    agent_instruction_paths, project_instructions::AGENTS_MD_HEADER, push_context_file,
-    push_delegation_guidance, read_existing_files, skill_listing, AGENT_OR_SESSION_GUIDANCE,
-    RENDERING_GUIDANCE,
+    agent_instruction_paths,
+    project_instructions::{agents_md_header, push_added_dirs},
+    push_context_file, push_delegation_guidance, read_existing_files, skill_listing,
+    AGENT_OR_SESSION_GUIDANCE, RENDERING_GUIDANCE,
 };
 use crate::{
     acp_runtime::agent_tools::McpToolNaming,
+    agent::ClaudeNames,
     skills::{Skill, SkillSource},
-    tools::sdk_registry::IdleDelivery,
+    tools::{sdk_registry::IdleDelivery, ui::notation_note},
 };
 
 /// Whether the agent's runtime reads the project's AGENTS.md files itself.
@@ -44,6 +51,17 @@ pub(crate) enum SkillFiles {
     FromRho,
 }
 
+/// What a `questionnaire` call of the agent's does until its answer comes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum QuestionWait {
+    /// It waits for the answer, which it returns.
+    Held,
+    /// It returns at once, the question passed up to the session that
+    /// started this one, and the answer comes as a message (see
+    /// `app::self_questions`).
+    PassedUp,
+}
+
 /// The tools of rho's a run serves the agent
 /// ([`crate::acp_runtime::agent_tools`]), for the instructions on using
 /// them.
@@ -53,11 +71,16 @@ pub(crate) struct ServedToolGuide {
     pub(crate) tools: Vec<String>,
     /// The skills rho finds for the session, which the `skill` tool loads.
     pub(crate) skills: Vec<Skill>,
+    /// Whether a question the agent asks holds its call.
+    pub(crate) questions: QuestionWait,
     /// How the results of the work they start reach the agent once its turn
     /// ended: whether the daemon wakes the session for them.
     pub(crate) idle: IdleDelivery,
     /// How the agent names them.
     pub(crate) naming: McpToolNaming,
+    /// Claude's own tool in place of each of rho's that has one, for an
+    /// agent whose definition names rho's tools.
+    pub(crate) claude_names: Option<ClaudeNames>,
 }
 
 impl ServedToolGuide {
@@ -66,15 +89,25 @@ impl ServedToolGuide {
     }
 }
 
-/// How the agent reaches rho's tools, named as `naming` says, and how
-/// their calls run; the instructions follow it with how the results of the
-/// background work they start reach it ([`IdleDelivery::clause`]).
-fn served_tools(naming: McpToolNaming) -> String {
+/// How the agent reaches rho's tools, those `served`, and how their calls
+/// run, a question's as [`QuestionWait`] says; the instructions follow it
+/// with how the results of the background work they start reach it
+/// ([`IdleDelivery::clause`]).
+fn served_tools(served: &ServedToolGuide) -> String {
+    let naming = served.naming;
+    let asks = match served.questions {
+        QuestionWait::PassedUp if !served.serves("questionnaire") => "an approval a call needs goes to the person through rho, and the call waits for the answer.".to_owned(),
+        QuestionWait::Held => "an approval a call needs, or a question a tool asks, goes to the person through rho, and the call waits for the answer.".to_owned(),
+        QuestionWait::PassedUp => format!(
+            "an approval a call needs goes to the person through rho, and the call waits for the answer. A question you ask with `{}` goes to the session that started you, or up to the person, and the call returns at once: its answer comes as a message in a later turn.",
+            naming.name_of("questionnaire"),
+        ),
+    };
     format!(
         "
 # rho's tools
 
-rho serves you tools of its own through the MCP server `rho`, which lists them as `{}`, such as `{}`. Each call runs in this rho session under its permission mode: an approval a call needs, or a question a tool asks, goes to the person through rho, and the call waits for the answer.
+rho serves you tools of its own through the MCP server `rho`, which lists them as `{}`, such as `{}`. Each call runs in this rho session under its permission mode: {asks}
 
 Work you start with them in the background, such as a `process` task, an `agent` run or a `workflow` run, outlives your turn, and its result comes as a message saying it is rho's background results. ",
         naming.name_of("<name>"),
@@ -82,32 +115,61 @@ Work you start with them in the background, such as a `process` task, an `agent`
     )
 }
 
+/// Which tool to use for each of rho's names the agent's definition, written
+/// for rho's loop, may use: `claude`'s own, those `served`, or either.
+fn tool_names(claude: &ClaudeNames, served: &ServedToolGuide) -> String {
+    let mut names: BTreeMap<&str, Vec<String>> = BTreeMap::new();
+    for (rho, claude) in claude {
+        names.entry(rho).or_default().push(format!("`{claude}`"));
+    }
+    for tool in &served.tools {
+        let name = format!("`{}`", served.naming.name_of(tool));
+        names.entry(tool).or_default().push(name);
+    }
+    let mut text = "
+# Tool names in this session
+
+The instructions above use rho's names for tools. Use these for them:
+
+"
+    .to_owned();
+    for (rho, here) in names {
+        text.push_str(&format!("- `{rho}`: {}\n", here.join(" or ")));
+    }
+    if served.serves("sessions") {
+        text.push_str(&format!(
+            "\n`{}` has no `quiet_handoff` action in this session: use `prompt`, then end your turn in one line.\n",
+            served.naming.name_of("sessions")
+        ));
+    }
+    text
+}
+
 /// What `ui` does for an agent that runs a daemon session on another
 /// runtime: what the tool's description tells a Rho session, and how the person's
 /// actions reach it: through a call that waits, or, for one taken after the
-/// call returned, as a background result. The Express notation follows
-/// ([`crate::tools::ui::express_notation`]): the tool's own description
-/// leaves it out, since Claude Code cuts an MCP tool's description past
-/// 4,096 characters, and nothing else would load it when the agent needs it.
+/// call returned, as a background result. The agent reads the Express
+/// notation from a call ([`notation_note`]).
 fn ui_tool(naming: McpToolNaming) -> String {
+    let tool = naming.name_of("ui");
+    let notation = notation_note(&tool);
     format!(
         "
 # User interface
 
-`{}` shows the person a form, a choice or a result card in rho's transcript. With `wait: true` it returns what they do on it. Use `wait: true` whenever you need their answer now: an action taken after a call returned reaches you later, as a background result naming the surface. Write the call's `express` block in A2UI Express:
-
-",
-        naming.name_of("ui"),
+`{tool}` shows the person a form, a choice or a result card in rho's transcript. With `wait: true` it returns what they do on it. Use `wait: true` whenever you need their answer now: an action taken after a call returned reaches you later, as a background result naming the surface. Write the call's `express` block in A2UI Express. {notation}
+"
     )
 }
 
 /// The instructions for an agent whose session `definition` text describes,
-/// working in `cwd`, with `home`'s `~/.rho/AGENTS.md`, served `served` of
-/// rho's tools, if any, on a runtime that reads `project` and `skills` as
-/// they say.
+/// working in `cwd` with `added_dirs` beside it, with `home`'s
+/// `~/.rho/AGENTS.md`, served `served` of rho's tools, if any, on a runtime
+/// that reads `project` and `skills` as they say.
 pub(crate) fn agent_session_instructions(
     definition: &str,
     cwd: &Path,
+    added_dirs: &[PathBuf],
     home: Option<&Path>,
     project: ProjectInstructionFiles,
     served: Option<&ServedToolGuide>,
@@ -115,15 +177,18 @@ pub(crate) fn agent_session_instructions(
 ) -> String {
     let mut text = definition.trim_end().to_owned();
     text.push('\n');
+    if let Some((claude, served)) =
+        served.and_then(|served| Some((served.claude_names.as_ref()?, served)))
+    {
+        text.push_str(&tool_names(claude, served));
+    }
     text.push_str(RENDERING_GUIDANCE);
     if let Some(served) = served {
-        text.push_str(&served_tools(served.naming));
+        text.push_str(&served_tools(served));
         text.push_str(served.idle.clause());
         text.push('\n');
         if served.serves("ui") {
             text.push_str(&ui_tool(served.naming));
-            text.push_str(crate::tools::ui::express_notation().trim_end());
-            text.push('\n');
         }
         if served.serves("agent") {
             push_delegation_guidance(&mut text);
@@ -133,14 +198,21 @@ pub(crate) fn agent_session_instructions(
         }
     }
     let paths = match project {
-        ProjectInstructionFiles::FromRho => agent_instruction_paths(cwd, &[], home),
+        ProjectInstructionFiles::FromRho => agent_instruction_paths(cwd, added_dirs, home),
         ProjectInstructionFiles::ReadByAgent => {
-            home.map(crate::paths::user_agents_md).into_iter().collect()
+            // It reads its own directory's files, not the added ones'.
+            let read = agent_instruction_paths(cwd, &[], /*home*/ None);
+            let added = agent_instruction_paths(cwd, added_dirs, /*home*/ None);
+            home.map(crate::paths::user_agents_md)
+                .into_iter()
+                .chain(added.into_iter().filter(|path| !read.contains(path)))
+                .collect()
         }
     };
+    push_added_dirs(&mut text, added_dirs);
     let files = read_existing_files(paths);
     if !files.is_empty() {
-        text.push_str(AGENTS_MD_HEADER);
+        text.push_str(agents_md_header(added_dirs));
         for (path, contents) in &files {
             push_context_file(&mut text, "agents_instructions", path, contents);
         }

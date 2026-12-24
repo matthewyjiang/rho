@@ -137,7 +137,7 @@ async fn make_way(paths: &DaemonPaths, output: &mut impl Write) -> anyhow::Resul
 }
 
 /// What a daemon's count of work in progress counts, after the number.
-const IN_PROGRESS: &str = "job(s), login(s), or session task(s) in progress";
+const IN_PROGRESS: &str = "job(s), login(s), install(s), or session task(s) in progress";
 
 impl Watched {
     /// Moves the daemon to the rho the update installed, or says when it
@@ -256,9 +256,7 @@ async fn stop_if_idle(paths: &DaemonPaths, after: AfterStop) -> anyhow::Result<R
     let connection = match daemon::connect(paths, ConnectAs::Command.hello()).await {
         Ok(connection) => connection,
         Err(ConnectError::NotRunning) => return Ok(Retired::NotRunning),
-        Err(ConnectError::Handshake(
-            ClientError::VersionMismatch(_) | ClientError::UnreadableHello(_),
-        )) => return Ok(Retired::OtherProtocol),
+        Err(error) if error.is_incompatible() => return Ok(Retired::OtherProtocol),
         Err(error) => return Err(error.into()),
     };
     let in_progress = connection

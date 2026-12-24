@@ -24,12 +24,15 @@ use rho_sdk::{
 
 use super::{
     agent_binding::BoundAgent,
+    next_system_prompt::NextSystemPrompt,
     policy::AppPolicy,
     runtime_builder::{
         build_runtime_with_max_steps, configured_context_window, RuntimeBuildOptions,
     },
     sdk_config::SdkBootstrapOptions,
-    tools_prompt::{assemble_tools_and_prompt, ToolsAndPrompt, ToolsAndPromptOptions},
+    tools_prompt::{
+        assemble_tools_and_prompt, ModelSettles, ToolsAndPrompt, ToolsAndPromptOptions,
+    },
 };
 use crate::{
     config::Config, diagnostics::RuntimeDiagnostics, permission::SessionWriteLog,
@@ -39,6 +42,7 @@ use crate::{
 /// Everything a caller must supply to assemble a session, including the three
 /// policy hooks that differ between callers.
 pub(super) struct SessionAssemblyOptions<'a, ExtendTools, Approval, Options> {
+    pub model_settles: ModelSettles,
     pub config: &'a Config,
     pub config_path: PathBuf,
     pub cwd: &'a Path,
@@ -160,6 +164,8 @@ pub(super) struct BuiltSession {
     pub approval_receiver: Option<ApprovalRequestReceiver>,
     pub prompt_template: Option<crate::prompt::ModelPromptTemplate>,
     pub prompt: super::active_prompt::ActivePrompt,
+    /// Shared with every compactor the session builds.
+    pub next_prompt: NextSystemPrompt,
     pub diagnostics: RuntimeDiagnostics,
     /// The tool sources still loading, when the session defers them.
     pub tool_sources: Option<super::tools_prompt::PendingToolSources>,
@@ -253,6 +259,7 @@ where
         host_prompt,
         approval,
         session_options,
+        model_settles,
     } = options;
     // A host logged in through its endpoint (Ollama) and not logged in is
     // missing its credential like a provider without a key.
@@ -319,6 +326,7 @@ where
         prompt_template,
         pending_tool_sources,
     } = assemble_tools_and_prompt(ToolsAndPromptOptions {
+        model_settles,
         config,
         config_path,
         cwd,
@@ -397,6 +405,7 @@ where
             return Err(error);
         }
     };
+    let next_prompt = NextSystemPrompt::default();
     let startup_result: anyhow::Result<_> = async {
         let runtime = build_runtime_with_max_steps(
             RuntimeBuildOptions {
@@ -412,6 +421,7 @@ where
                 system_prompt: prompt.system.clone(),
                 reasoning: sdk_options.runtime.reasoning,
                 service_tier: sdk_options.runtime.service_tier,
+                provider_max_retries: config.provider_max_retries,
                 compaction,
                 context_window,
                 usage_purpose,
@@ -421,6 +431,7 @@ where
                 hooks: hooks.as_ref(),
                 diagnostics: diagnostics.clone(),
                 recall: tool_set.recall_store(),
+                next_prompt: next_prompt.clone(),
                 model_requests,
             },
             max_steps,
@@ -467,6 +478,7 @@ where
             approval_receiver,
             prompt_template,
             prompt,
+            next_prompt,
             diagnostics: diagnostics.clone(),
             tool_sources,
             provider_credentials,

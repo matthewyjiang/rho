@@ -7,14 +7,22 @@
 
 use pretty_assertions::assert_eq;
 use rho_protocol::{
-    methods::{JobList, SessionCancel, SessionConfigure, SessionList, SessionNew},
-    AgentRuntime, Budget, ChildInfo, ChildRole, Client, JobListParams, JobState, JobSummary,
-    PermissionMode, QueuePlace, ReasoningLevel, SessionCancelParams, SessionChange,
-    SessionConfigureParams, SessionEvent, SessionId, SessionListParams, SessionNewParams,
-    SessionNewResponse, SessionOptions, SessionSetup, StartedSessionDefaults,
+    methods::{
+        ConfigGet, ConfigSchemaAnswered, ConfigSet, JobList, SessionCancel, SessionConfigure,
+        SessionList, SessionNew,
+    },
+    AgentRuntime, Budget, ChildInfo, ChildRole, Client, ConfigGetParams, ConfigLayer,
+    ConfigNamespace, ConfigSchemaParams, ConfigSetParams, IdleWake, JobListParams, JobState,
+    JobSummary, MessageOrigin, PermissionMode, QueuePlace, ReasoningLevel, SessionCancelParams,
+    SessionChange, SessionConfigureParams, SessionEvent, SessionId, SessionListParams,
+    SessionNewParams, SessionNewResponse, SessionOptions, SessionSetup, SettingChange, SettingKey,
+    SettingValue, StartedSessionDefaults,
 };
 
-use super::sessions::{answer, blue, settled, settled_job, Follower, Sandbox, UNLOAD_SOON};
+use super::{
+    message_origins::replayed_user_messages,
+    sessions::{answer, blue, settled, settled_job, Follower, Sandbox, UNLOAD_SOON},
+};
 
 /// A `tool-call` fixture prompt that runs bash until `go` exists in its
 /// workspace.
@@ -189,6 +197,87 @@ async fn sessions_a_session_starts_are_its_children_and_share_the_agent_budget()
         "log:\n{}",
         sandbox.isolated.daemon_log()
     );
+}
+
+/// Sets `behavior.agent_concurrency` to `value`, as a client's settings
+/// screen does.
+async fn set_agent_concurrency(client: &Client, value: SettingValue) {
+    let namespace = ConfigNamespace::Agent;
+    let revision = client
+        .request::<ConfigGet>(&ConfigGetParams {
+            namespace: namespace.clone(),
+        })
+        .await
+        .unwrap()
+        .revision;
+    client
+        .request::<ConfigSet>(&ConfigSetParams {
+            namespace,
+            layer: ConfigLayer::Global,
+            revision,
+            writer: None,
+            changes: vec![SettingChange::Set {
+                key: SettingKey::new("behavior.agent_concurrency"),
+                value,
+            }],
+        })
+        .await
+        .unwrap();
+}
+
+// Covers: the schema says the agent cap can be turned off; turning it off
+// starts the turn waiting on it at once, and a number set again leaves both
+// running while the next one queues.
+// Owner: daemon settings and the shared agent budget.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn turning_the_agent_cap_off_and_on_applies_at_once() {
+    let sandbox = Sandbox::new();
+    sandbox.set_config("bypass", "agent_concurrency = 1\n");
+    let client = sandbox.start_daemon("tool-call").await;
+    let schema = client
+        .request::<ConfigSchemaAnswered>(&ConfigSchemaParams {})
+        .await
+        .unwrap();
+    assert_eq!(
+        schema.unlimited,
+        [SettingKey::new("behavior.agent_concurrency")]
+    );
+    let parent = sandbox.new_session(&client).await;
+    let [first, second, third] = [
+        start_child(&sandbox, &client, &parent).await,
+        start_child(&sandbox, &client, &parent).await,
+        start_child(&sandbox, &client, &parent).await,
+    ];
+    let reaches = async |session: &SessionId, state: JobState| {
+        sandbox
+            .poll_until("the turn to get there", async || {
+                (job_of(&client, session).await.state == state).then_some(())
+            })
+            .await;
+    };
+    sandbox.prompt_tool_call(&client, &first, &blocked()).await;
+    reaches(&first, JobState::Running).await;
+    sandbox.prompt_tool_call(&client, &second, &blocked()).await;
+    reaches(&second, JobState::Queued).await;
+
+    let unlimited = SettingValue::Text(SettingValue::UNLIMITED.into());
+    set_agent_concurrency(&client, unlimited).await;
+    reaches(&second, JobState::Running).await;
+
+    set_agent_concurrency(&client, SettingValue::Integer(1)).await;
+    sandbox.prompt_tool_call(&client, &third, &blocked()).await;
+    reaches(&third, JobState::Queued).await;
+    assert_eq!(
+        [
+            job_of(&client, &first).await.state,
+            job_of(&client, &second).await.state
+        ],
+        [JobState::Running, JobState::Running],
+    );
+    std::fs::write(sandbox.workspace.join("go"), "").unwrap();
+    for session in [&first, &second, &third] {
+        settled_job(&sandbox, &client, session).await;
+    }
 }
 
 // Covers: a session a `sessions new` call starts shows in the job list as
@@ -778,4 +867,92 @@ async fn a_session_an_ended_subagent_starts_takes_its_owners_choice() {
         "log:\n{}",
         sandbox.isolated.daemon_log()
     );
+}
+
+// Covers: a message one session sends another, which the daemon accepted
+// while its turn waits for a slot, is in that session once after the daemon
+// stopped or restarted, though nothing of the session was saved before. A
+// restart also continues its turn, where a client takes the daemon's turns.
+// Owner: daemon session turns and the shared agent budget.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_message_accepted_while_waiting_for_a_slot_outlives_the_daemon() {
+    const MESSAGE: &str = "look at the parser next";
+    let taking_turns = || SessionSetup {
+        idle_wake: IdleWake::Turn,
+        ..SessionSetup::default()
+    };
+    for (ending, state) in [
+        ("stop", JobState::Interrupted),
+        ("restart", JobState::Completed),
+    ] {
+        let sandbox = Sandbox::new();
+        sandbox.set_config("bypass", "agent_concurrency = 1\n");
+        let client = sandbox.start_daemon("tool-call").await;
+        let sender = sandbox.new_session(&client).await;
+        let running = start_child(&sandbox, &client, &sender).await;
+        let receiver = client
+            .request::<SessionNew>(&SessionNewParams {
+                setup: taking_turns(),
+                ..child_request(&sandbox, &sender)
+            })
+            .await
+            .unwrap()
+            .session;
+        let reaches = async |session: &SessionId, state: JobState| {
+            sandbox
+                .poll_until("the turn to get there", async || {
+                    (job_of(&client, session).await.state == state).then_some(())
+                })
+                .await;
+        };
+        sandbox
+            .prompt_tool_call(&client, &running, &blocked())
+            .await;
+        reaches(&running, JobState::Running).await;
+        let send = serde_json::json!({
+            "id": "send",
+            "name": "sessions",
+            "arguments": {"action": "prompt", "session": receiver, "prompt": MESSAGE},
+        });
+        sandbox.prompt_tool_call(&client, &sender, &send).await;
+        reaches(&receiver, JobState::Queued).await;
+        reaches(&sender, JobState::Completed).await;
+
+        let ended = sandbox
+            .rho("tool-call")
+            .args(["daemon", ending])
+            .status()
+            .unwrap();
+        assert!(ended.success(), "log:\n{}", sandbox.isolated.daemon_log());
+        if ending == "stop" {
+            sandbox.start_daemon("tool-call").await;
+        }
+
+        let client = sandbox.connect().await;
+        // Its client comes back, which a restart waits for to go on.
+        let _attached = Follower::attach_with_setup(
+            &sandbox,
+            &receiver,
+            Vec::new(),
+            /*after*/ None,
+            taking_turns(),
+        )
+        .await;
+        let ended_as = settled_job(&sandbox, &client, &receiver).await.state;
+        let (_client, _notifications, shown) = replayed_user_messages(&sandbox, &receiver).await;
+        let senders: Vec<_> = shown
+            .into_iter()
+            .filter(|(text, _)| text == MESSAGE)
+            .map(|(_, origin)| match origin {
+                Some(MessageOrigin::Session { id, .. }) => Some(id),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            (ended_as, senders),
+            (state, vec![Some(sender)]),
+            "{ending}, log:\n{}",
+            sandbox.isolated.daemon_log()
+        );
+    }
 }

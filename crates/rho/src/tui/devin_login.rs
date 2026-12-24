@@ -14,7 +14,9 @@ use crate::tui::DefaultTerminal;
 use rho_providers::auth::browser::BrowserAvailability;
 
 use super::{
-    external_login::{CompleteAnnouncement, ExternalLoginSpec, LoginAuthCopy, LoginConfirm},
+    external_login::{
+        CompleteAnnouncement, ExternalLogin, ExternalLoginSpec, LoginAuthCopy, LoginConfirm,
+    },
     App, Entry,
 };
 
@@ -27,8 +29,7 @@ impl App {
         // `/login antigravity` does.
         if let Err(error) = executable::resolve(&Ambient::ThisProcess) {
             // The error already names devin (`devin: ...`).
-            self.insert_entry(&Entry::Error(format!("could not log in to {error}")));
-            self.set_status("devin login failed");
+            self.fail_sign_in("devin login failed", format!("could not log in to {error}"));
             return Ok(());
         }
         let flow = LoginFlow::where_browser_is(BrowserAvailability::from_process());
@@ -48,6 +49,7 @@ impl App {
 fn devin_login_spec(flow: LoginFlow) -> ExternalLoginSpec<DevinStatus, DevinProbeError> {
     let command = flow.command_line();
     ExternalLoginSpec {
+        login: ExternalLogin::Devin,
         command_label: command,
         resolve: || executable::resolve(&Ambient::ThisProcess).map_err(DevinProbeError::from),
         login_args: flow.args(),
@@ -65,7 +67,6 @@ fn devin_login_spec(flow: LoginFlow) -> ExternalLoginSpec<DevinStatus, DevinProb
         handoff_notice: format!("handing the terminal to {command}"),
         handoff_status: command.into(),
         complete_announcement: CompleteAnnouncement::NoticeAndStatus,
-        after_success: None,
     }
 }
 

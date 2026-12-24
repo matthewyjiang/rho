@@ -4,6 +4,7 @@
 
 use std::{
     future::{pending, Future},
+    num::NonZeroUsize,
     path::PathBuf,
     sync::{Arc, Weak},
 };
@@ -42,7 +43,7 @@ impl Turn {
         let home = TempDir::new().unwrap();
         let jobs = Arc::new(JobRegistry::open(JobStore::open(home.path()).unwrap()));
         let subagents = Subagents::new(Arc::clone(&jobs), CancellationToken::new());
-        subagents.concurrency().set_total(1);
+        subagents.concurrency().set_total(Some(NonZeroUsize::MIN));
         let record = JobRecord::new_session(
             JobId::generate(),
             PathBuf::from("/work"),

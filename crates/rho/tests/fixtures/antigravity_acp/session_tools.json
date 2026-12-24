@@ -202,6 +202,120 @@
       {
         "step": "update",
         "update": {
+          "sessionUpdate": "tool_call",
+          "toolCallId": "call_rho_notation_1",
+          "name": "mcp_rho_ui",
+          "kind": "other",
+          "title": "Run mcp_rho_ui",
+          "status": "in_progress",
+          "rawInput": {
+            "notation": true
+          }
+        }
+      },
+      {
+        "step": "stdio_mcp",
+        "message": {
+          "jsonrpc": "2.0",
+          "id": 4,
+          "method": "tools/call",
+          "params": {
+            "_meta": {
+              "io.modelcontextprotocol/clientCapabilities": {
+                "elicitation": {
+                  "form": {},
+                  "url": {}
+                },
+                "roots": {
+                  "listChanged": true
+                }
+              },
+              "io.modelcontextprotocol/clientInfo": {
+                "name": "antigravity-client",
+                "version": "v1.0.0"
+              },
+              "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+              "antigravity.google/conversation_id": "scripted-session",
+              "progressToken": "scripted-session:4"
+            },
+            "name": "ui",
+            "arguments": {
+              "notation": true
+            }
+          }
+        }
+      },
+      {
+        "step": "update",
+        "update": {
+          "sessionUpdate": "tool_call_update",
+          "toolCallId": "call_rho_notation_1",
+          "name": "mcp_rho_ui",
+          "kind": "other",
+          "status": "completed"
+        }
+      },
+      {
+        "step": "update",
+        "update": {
+          "sessionUpdate": "tool_call",
+          "toolCallId": "call_rho_notation_2",
+          "name": "mcp_rho_ui",
+          "kind": "other",
+          "title": "Run mcp_rho_ui",
+          "status": "in_progress",
+          "rawInput": {
+            "notation": true,
+            "part": 2
+          }
+        }
+      },
+      {
+        "step": "stdio_mcp",
+        "message": {
+          "jsonrpc": "2.0",
+          "id": 5,
+          "method": "tools/call",
+          "params": {
+            "_meta": {
+              "io.modelcontextprotocol/clientCapabilities": {
+                "elicitation": {
+                  "form": {},
+                  "url": {}
+                },
+                "roots": {
+                  "listChanged": true
+                }
+              },
+              "io.modelcontextprotocol/clientInfo": {
+                "name": "antigravity-client",
+                "version": "v1.0.0"
+              },
+              "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+              "antigravity.google/conversation_id": "scripted-session",
+              "progressToken": "scripted-session:5"
+            },
+            "name": "ui",
+            "arguments": {
+              "notation": true,
+              "part": 2
+            }
+          }
+        }
+      },
+      {
+        "step": "update",
+        "update": {
+          "sessionUpdate": "tool_call_update",
+          "toolCallId": "call_rho_notation_2",
+          "name": "mcp_rho_ui",
+          "kind": "other",
+          "status": "completed"
+        }
+      },
+      {
+        "step": "update",
+        "update": {
           "sessionUpdate": "agent_message_chunk",
           "content": {
             "type": "text",

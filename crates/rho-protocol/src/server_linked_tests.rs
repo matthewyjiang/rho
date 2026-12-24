@@ -142,12 +142,14 @@ async fn a_linked_machines_session_calls_reach_the_linked_service_alone() {
     for (method, params, expected) in calls {
         let params = (!params.is_null()).then_some(params);
         let call = ServiceCall::decode(method, params).unwrap();
-        let went = match call.run_linked(&Named, &peer).await {
+        let went = match call.run_linked(&Named, &peer) {
             ControlFlow::Continue(_) => Went::Read,
-            ControlFlow::Break(Ok(_)) => panic!("{method}: answered without a service"),
-            ControlFlow::Break(Err(error)) => match error.error_code() {
-                Some(ErrorCode::InternalError) => Went::Linked(error.message),
-                code => Went::Refused(code),
+            ControlFlow::Break(answer) => match answer.await {
+                Ok(_) => panic!("{method}: answered without a service"),
+                Err(error) => match error.error_code() {
+                    Some(ErrorCode::InternalError) => Went::Linked(error.message),
+                    code => Went::Refused(code),
+                },
             },
         };
         assert_eq!(went, expected, "{method}");

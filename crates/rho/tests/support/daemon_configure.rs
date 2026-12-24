@@ -20,7 +20,7 @@ use super::sessions::{settled_job, Sandbox, DEADLINE, UNLOAD_SOON};
 
 /// Asks the daemon to apply `change` to `session`; the session's options
 /// then, or the error that refused the change.
-async fn configure(
+pub(super) async fn configure(
     client: &Client,
     session: &SessionId,
     change: SessionChange,
@@ -219,7 +219,7 @@ async fn a_change_reaches_attached_clients_and_the_next_turn() {
     );
 }
 
-fn with_xai_key(sandbox: &Sandbox) -> rho_protocol::ClientEnvironment {
+pub(super) fn with_xai_key(sandbox: &Sandbox) -> rho_protocol::ClientEnvironment {
     sandbox
         .isolated
         .command_env()

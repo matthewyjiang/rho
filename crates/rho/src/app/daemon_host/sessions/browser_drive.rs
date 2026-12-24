@@ -3,7 +3,7 @@
 //! `close`. While a person drives it, the session's browser tools wait,
 //! and its tabs render at the size the person's client reports; the
 //! browser goes back to the agent, and its tabs to the agent's size, when
-//! the person hands it back or their connection leaves.
+//! the person hands it back, their connection leaves or the session closes.
 
 use rho_browser::tab::Viewport;
 use rho_protocol::{
@@ -15,7 +15,7 @@ use rho_protocol::{
 };
 
 use super::Sessions;
-use crate::browser::{drive::Refused, view::Driver, wire_viewport, SessionBrowser, VIEWPORT};
+use crate::browser::{drive::Refused, wire_viewport, SessionBrowser, VIEWPORT};
 
 impl Sessions {
     /// Hands the session's browser to the person at `connection`, or back
@@ -34,7 +34,7 @@ impl Sessions {
                 ))
             }
             (BrowserControlDriver::Agent, None) => {
-                browser.control(Driver::Agent, connection);
+                browser.hand_back();
                 VIEWPORT
             }
             (BrowserControlDriver::User, asked) => browser

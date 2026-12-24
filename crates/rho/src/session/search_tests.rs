@@ -668,6 +668,7 @@ fn display_rows_preserve_roles_and_visible_omissions() {
         .enumerate()
         .map(|(row, message)| tree::ProjectedMessage {
             message_origin: None,
+            output: None,
             origin: Some(tree::DisplayRowOrigin {
                 node: node.clone(),
                 row,
@@ -681,6 +682,7 @@ fn display_rows_preserve_roles_and_visible_omissions() {
         .collect::<Vec<_>>();
     rows.push(tree::ProjectedMessage {
         message_origin: None,
+        output: None,
         origin: None,
         message: Message::user_text("added by the load"),
         saved_at: None,
@@ -733,5 +735,104 @@ fn symlinked_transcripts_cannot_disclose_files_outside_session_storage() {
     assert_eq!(
         (ids(&result), result["index"]["skipped_files"].clone()),
         (vec![], json!(1))
+    );
+}
+
+// Covers: searches through two names of one home must find a session once,
+// with what was saved through the other name, also when an older Rho indexed
+// it under the name it was given (#2660).
+// Owner: session search index.
+#[cfg(unix)]
+#[test]
+fn a_session_is_found_once_through_either_name_of_the_home() {
+    use crate::session::{search_page, session_root_in};
+
+    let base = TempDir::new().unwrap();
+    let cwd = TempDir::new().unwrap();
+    let home = base.path().canonicalize().unwrap().join("home");
+    fs::create_dir(&home).unwrap();
+    let link = home.with_file_name("link");
+    std::os::unix::fs::symlink(&home, &link).unwrap();
+    let roots = [&home, &link].map(|home| session_root_in(home));
+    let session = Session::create_in_root(&roots[1], cwd.path()).unwrap();
+    // The agent's tool, which does not list first, then the daemon's search.
+    let found = |word: &str| {
+        let tool = roots.each_ref().map(|root| {
+            let found = run(
+                root,
+                cwd.path(),
+                "current",
+                json!({"action":"search","query":word,"scope":"all"}),
+            );
+            ids(&found).len()
+        });
+        let daemon = roots.each_ref().map(|root| {
+            let request = search_page::SearchRequest {
+                query: word,
+                cwd: None,
+                cursor: None,
+                limit: std::num::NonZeroUsize::MIN,
+            };
+            let listed = search_page::listed(root, None).unwrap();
+            let index = search_index::open(root).unwrap();
+            search_page::search(&index, listed, search_page::check(request).unwrap())
+                .unwrap()
+                .total
+        });
+        (tool, daemon)
+    };
+
+    for word in ["firstneedle", "secondneedle"] {
+        session.append_message(&Message::user_text(word)).unwrap();
+        crate::session::index::sync_session_file(&roots[1], cwd.path(), session.path()).unwrap();
+        assert_eq!(found(word), ([1, 1], [1, 1]), "{word}");
+    }
+
+    let [stored, linked] = roots
+        .each_ref()
+        .map(|root| root.join(session.path().strip_prefix(&roots[1]).unwrap()));
+    let [stored, linked] = [&stored, &linked].map(|path| path.to_str().unwrap());
+    let search = search_index::open(&roots[0]).unwrap();
+    // An older Rho's search left the session under the link, alone or beside
+    // the stored name, and no journal entry names it any more.
+    for alone in [false, true] {
+        for copy in [
+            "insert into files select 'older', ?1, id, cwd, worktree, repo, size, stamp,
+                 omitted, person_facing from files where path=?2",
+            "insert into evidence(session,anchor,role,text,omitted,at_kind,at_id,saved_at)
+                 select 'older', e.anchor, e.role, e.text, e.omitted, e.at_kind, e.at_id,
+                 e.saved_at from evidence e join files f on f.key=e.session
+                 where f.path=?2 and ?1<>?2",
+        ] {
+            assert!(search.execute(copy, [linked, stored]).unwrap() > 0);
+        }
+        if alone {
+            search
+                .execute("delete from files where path=?1", [stored])
+                .unwrap();
+        }
+        assert_eq!(
+            found("secondneedle"),
+            ([1, 1], [1, 1]),
+            "left by an older rho, alone: {alone}"
+        );
+    }
+
+    // An older Rho saved it under the link, and nothing listed it since.
+    let index = crate::session::index::open_index(&roots[0]).unwrap();
+    for change in [
+        "update sessions set path=?1 where path=?2",
+        "delete from search_changes where path=?2 and ?1<>?2",
+    ] {
+        let changed = index.lock().unwrap().execute(change, [linked, stored]);
+        assert_eq!(changed.unwrap(), 1, "{change}");
+    }
+    search
+        .execute("delete from files where path=?1", [stored])
+        .unwrap();
+    assert_eq!(
+        found("secondneedle"),
+        ([1, 1], [1, 1]),
+        "saved by an older rho"
     );
 }

@@ -7,9 +7,9 @@
 //! offers them for a model setting. Antigravity lists its models only in a
 //! session's config options, so they are the ones its last new session
 //! offered, by a run or a `rho/model/refresh` probe, and unlisted before
-//! one ([`crate::antigravity_runtime::models`]). Devin's are likewise the
-//! ones its last new session offered, by a run alone
-//! ([`crate::devin_runtime::models`]).
+//! one ([`crate::antigravity_runtime::models`]). Devin's and Kiro's are
+//! likewise the ones their last new session offered, by a run alone
+//! ([`crate::devin_runtime::models`], [`crate::kiro_runtime::models`]).
 //!
 //! The options it lists for each ([`crate::runtime_options`]) are the ones
 //! a person chooses among those its agent offered its last new session, by
@@ -17,11 +17,13 @@
 //! The permission modes it lists for each are a person's new session's
 //! ([`super::sessions::new_session_modes`]). Devin's sign-in is the one
 //! the last background `devin auth status` saw
-//! ([`crate::devin_runtime::auth::signed_out`]).
+//! ([`crate::devin_runtime::auth::signed_out`]), and Kiro's the last
+//! `kiro-cli whoami`'s ([`crate::kiro_runtime::auth::signed_out`]).
 
 use rho_protocol::{self as wire, ModelChoice, ModelRef, RpcError, RuntimeListParams};
 
 use super::{
+    runtime_installs::install_command,
     sessions::{new_session_modes, session_environment},
     settings::ConfigStore,
 };
@@ -32,7 +34,7 @@ use crate::{
     },
     agent::AgentRuntime,
     app::session_events::runtime_model,
-    claude_runtime::models::offered_models,
+    claude_runtime::{auth::ClaudeAuthError, models::offered_models},
     cli_runtime::CliExecutable,
     runtime_options::RuntimeOptions,
     session_environment::Ambient,
@@ -54,19 +56,24 @@ pub(super) async fn list(
                 .map(|modes| modes.into_iter().map(Into::into).collect());
             let program = executable(runtime, &ambient);
             let signed_out = match &program {
-                Some(Ok(devin)) if runtime == AgentRuntime::Devin && params.probe_sign_in => {
-                    crate::devin_runtime::auth::signed_out(devin, &ambient)
-                }
+                Some(Ok(program)) if params.probe_sign_in => match runtime {
+                    AgentRuntime::Devin => {
+                        crate::devin_runtime::auth::signed_out(program, &ambient)
+                    }
+                    AgentRuntime::Kiro => crate::kiro_runtime::auth::signed_out(program, &ambient),
+                    AgentRuntime::Rho | AgentRuntime::ClaudeCli | AgentRuntime::Antigravity => None,
+                },
                 _ => None,
             };
-            let info = wire::RuntimeInfo::new(
-                runtime.into(),
-                program.and_then(Result::err),
-                models(runtime),
-            )
-            .with_preview(runtime.is_preview())
-            .with_signed_out(signed_out)
-            .with_permission_modes(permission_modes);
+            let (unavailable, install) = match program.and_then(Result::err) {
+                Some(Missing { why, install }) => (Some(why), install),
+                None => (None, None),
+            };
+            let info = wire::RuntimeInfo::new(runtime.into(), unavailable, models(runtime))
+                .with_install(install)
+                .with_preview(runtime.is_preview())
+                .with_signed_out(signed_out)
+                .with_permission_modes(permission_modes);
             match options(runtime) {
                 Some(options) => info.with_options(options),
                 None => info,
@@ -77,11 +84,43 @@ pub(super) async fn list(
 }
 
 /// Why `ambient`'s machine cannot run a session on `runtime`: its program
-/// is not on the `PATH`. Signed out is not a reason: the agent signs in
+/// is missing. Signed out is not a reason: the agent signs in
 /// itself, or its first turn says how, and the session
 /// still opens.
 pub(super) fn unavailable(runtime: AgentRuntime, ambient: &Ambient) -> Option<String> {
-    executable(runtime, ambient)?.err()
+    Some(executable(runtime, ambient)?.err()?.why)
+}
+
+/// A runtime whose program cannot run.
+struct Missing {
+    /// Why, for a person.
+    why: String,
+    /// How to install it, where `rho/runtime/install` can
+    /// ([`super::runtime_installs`]).
+    install: Option<wire::RuntimeInstall>,
+}
+
+impl Missing {
+    /// A program only a person can install.
+    fn by_hand(why: impl ToString) -> Self {
+        Self {
+            why: why.to_string(),
+            install: None,
+        }
+    }
+
+    /// Claude Code's adapter. Installing it again would not bring the
+    /// Node.js an installed one lacks.
+    fn claude(missing: ClaudeAuthError) -> Self {
+        let install = matches!(missing, ClaudeAuthError::BinaryMissing { .. })
+            .then(|| install_command(AgentRuntime::ClaudeCli))
+            .flatten()
+            .map(wire::RuntimeInstall::new);
+        Self {
+            install,
+            ..Self::by_hand(missing)
+        }
+    }
 }
 
 /// What the ACP adapter a session on `runtime` runs from `ambient` said,
@@ -93,17 +132,23 @@ pub(in crate::app::daemon_host) fn adapter(
     ADAPTERS.known(executable(runtime, ambient)?.ok()?.path())
 }
 
-/// The program a session on `runtime` runs, found on `ambient`'s `PATH` as
-/// its turns find it, or why it is missing; `None` for rho's own loop.
-fn executable(runtime: AgentRuntime, ambient: &Ambient) -> Option<Result<CliExecutable, String>> {
+/// The program a session on `runtime` runs from `ambient`, found as its
+/// turns find it, or why it is missing; `None` for rho's own loop.
+fn executable(runtime: AgentRuntime, ambient: &Ambient) -> Option<Result<CliExecutable, Missing>> {
     let found = match runtime {
         AgentRuntime::Rho => return None,
-        AgentRuntime::ClaudeCli => crate::claude_runtime::executable::resolve(ambient)
-            .map_err(|missing| missing.to_string()),
-        AgentRuntime::Antigravity => crate::antigravity_runtime::executable::resolve(ambient)
-            .map_err(|missing| missing.to_string()),
-        AgentRuntime::Devin => crate::devin_runtime::executable::resolve(ambient)
-            .map_err(|missing| missing.to_string()),
+        AgentRuntime::ClaudeCli => {
+            crate::claude_runtime::executable::resolve(ambient).map_err(Missing::claude)
+        }
+        AgentRuntime::Antigravity => {
+            crate::antigravity_runtime::executable::resolve(ambient).map_err(Missing::by_hand)
+        }
+        AgentRuntime::Devin => {
+            crate::devin_runtime::executable::resolve(ambient).map_err(Missing::by_hand)
+        }
+        AgentRuntime::Kiro => {
+            crate::kiro_runtime::executable::resolve(ambient).map_err(Missing::by_hand)
+        }
     };
     Some(found)
 }
@@ -140,6 +185,11 @@ fn models(runtime: AgentRuntime) -> wire::RuntimeModels {
             runtime,
             &crate::devin_runtime::models::CACHE,
             crate::devin_runtime::models::MODEL_CONFIG_ID,
+        ),
+        AgentRuntime::Kiro => last_seen_models(
+            runtime,
+            &crate::kiro_runtime::models::CACHE,
+            crate::kiro_runtime::models::MODEL_CONFIG_ID,
         ),
     }
 }
@@ -228,9 +278,13 @@ pub(super) async fn refresh_models(ambient: &Ambient) {
     let refreshes = AgentRuntime::ALL.into_iter().map(|runtime| async move {
         match runtime {
             // Rho's are the provider lists the refresh fetches; Claude
-            // Code's ship with rho. Devin's come from its runs alone: each
-            // session it opens is a cloud session of its own.
-            AgentRuntime::Rho | AgentRuntime::ClaudeCli | AgentRuntime::Devin => {}
+            // Code's ship with rho. Devin's and Kiro's come from their runs
+            // alone: a session opened just to list them would be a cloud
+            // session of its own, or stay in the person's Kiro sessions.
+            AgentRuntime::Rho
+            | AgentRuntime::ClaudeCli
+            | AgentRuntime::Devin
+            | AgentRuntime::Kiro => {}
             AgentRuntime::Antigravity => {
                 if unavailable(runtime, ambient).is_some() {
                     return;

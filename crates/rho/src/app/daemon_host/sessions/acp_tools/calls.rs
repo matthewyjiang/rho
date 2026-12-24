@@ -11,8 +11,12 @@
 //! on the tools, so each request takes one back for the turn before its
 //! answer goes back ([`ModelSlot::request`]).
 
-use std::{collections::HashMap, sync::Arc};
+use std::{
+    collections::{HashMap, HashSet},
+    sync::Arc,
+};
 
+use agent_client_protocol::v1::schema::ToolCallId as AgentCallId;
 use futures_util::future::BoxFuture;
 use rho_sdk::{
     tool::{Tool as RhoTool, ToolOutput},
@@ -179,7 +183,8 @@ impl AgentTools for TurnCalls {
         self.slot.request()
     }
 
-    fn agent_calls(&self, running: usize) {
+    fn agent_calls(&self, running: HashSet<AgentCallId>) {
+        let running = running.iter().map(ToString::to_string).collect();
         self.slot.activity().set_agent_calls(running);
     }
 }

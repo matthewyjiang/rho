@@ -5,9 +5,11 @@
 
 use std::path::{Path, PathBuf};
 
+use futures_util::future::join_all;
 use rho_protocol::SessionWorktree;
+use tokio::sync::Semaphore;
 
-use super::{canonical, succeeded, WorktreeError};
+use super::{canonical, succeeded, Aside, WorktreeError};
 
 /// A worktree no daemon session owns.
 #[derive(Debug)]
@@ -21,8 +23,9 @@ pub(crate) struct Unowned {
 
 /// Every git worktree directly under `root` but those in `owned`, which
 /// are canonical. A directory that is no linked worktree, as a clone is
-/// not, stays out, and so does one git cannot read, with a warning.
-pub(crate) async fn unowned(root: &Path, owned: &[&Path]) -> Vec<Unowned> {
+/// not, stays out, and so does one git cannot read, with a warning. Each is
+/// read under one of the `checks` permits.
+pub(crate) async fn unowned(root: &Path, owned: &[&Path], checks: &Semaphore) -> Vec<Unowned> {
     let entries = match canonical(root).and_then(|root| {
         std::fs::read_dir(&root).map_err(|error| WorktreeError::Io { path: root, error })
     }) {
@@ -40,7 +43,7 @@ pub(crate) async fn unowned(root: &Path, owned: &[&Path]) -> Vec<Unowned> {
             return Vec::new();
         }
     };
-    let mut found = Vec::new();
+    let mut linked = Vec::new();
     for entry in entries {
         let entry = match entry {
             Ok(entry) => entry,
@@ -67,22 +70,37 @@ pub(crate) async fn unowned(root: &Path, owned: &[&Path]) -> Vec<Unowned> {
             }
         };
         // A linked worktree's `.git` is a file naming its admin directory.
-        if !is_dir || !path.join(".git").is_file() || owned.contains(&path.as_path()) {
+        // One set aside is being deleted.
+        if !is_dir
+            || !path.join(".git").is_file()
+            || owned.contains(&path.as_path())
+            || Aside::is(&path)
+        {
             continue;
         }
-        match read(path.clone()).await {
-            Ok(unowned) => found.push(unowned),
-            Err(error) => tracing::warn!(
-                path = %path.display(),
-                %error,
-                "could not read a worktree no session owns; leaving it"
-            ),
-        }
+        linked.push(path);
     }
-    found
+    join_all(linked.into_iter().map(|path| async move {
+        let _permit = checks.acquire().await;
+        read(path.clone())
+            .await
+            .inspect_err(|error| {
+                tracing::warn!(
+                    path = %path.display(),
+                    %error,
+                    "could not read a worktree no session owns; leaving it"
+                );
+            })
+            .ok()
+    }))
+    .await
+    .into_iter()
+    .flatten()
+    .collect()
 }
 
-pub(super) async fn read(path: PathBuf) -> Result<Unowned, WorktreeError> {
+/// The worktree at `path`, canonical.
+pub(crate) async fn read(path: PathBuf) -> Result<Unowned, WorktreeError> {
     let malformed = |detail: &str| WorktreeError::Git {
         action: "worktree list".to_owned(),
         repository: path.clone(),

@@ -190,14 +190,23 @@ impl StopRequests {
     pub(crate) async fn recv(&mut self) -> &'static str {
         loop {
             let asked = async {
-                match &mut self.pipe {
-                    Some(pipe) => pipe.accept().await.map(drop),
+                match &self.pipe {
+                    Some(pipe) => pipe.connected().await,
                     None => std::future::pending().await,
                 }
             };
             tokio::select! {
                 asked = asked => match asked {
-                    Ok(()) => return "stop request",
+                    Ok(()) => {
+                        // The connection alone is the request, whatever
+                        // comes of listening for another.
+                        let taken = self.pipe.as_mut().map(PipeServer::take_connected);
+                        if let Some(Err(error)) = taken {
+                            tracing::warn!(%error, "the stop pipe failed after this stop request; only the console asks this daemon again");
+                            self.pipe = None;
+                        }
+                        return "stop request";
+                    }
                     Err(error) => {
                         tracing::warn!(%error, "the stop pipe failed; only a protocol request or the console stops this daemon now");
                         self.pipe = None;
@@ -326,3 +335,7 @@ pub(crate) fn end_process(pid: u32, ends: &dyn Fn(&Path) -> bool) -> io::Result<
         _ => Err(io::Error::last_os_error()),
     }
 }
+
+#[cfg(test)]
+#[path = "process_tests.rs"]
+mod tests;

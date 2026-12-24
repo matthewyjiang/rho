@@ -117,6 +117,65 @@ async fn repos_reads_each_folder_in_order() {
     );
 }
 
+// Covers: `repos` answers a folder it can't look at, a relative one or one
+// spelled as another OS spells it, with its own error and the folder as
+// asked, in its place among the rest, which answer in full; and one naming
+// no folder it can look at, or none at all, answers too.
+// Owner: daemon host calls.
+#[tokio::test]
+async fn repos_answers_a_bad_folder_with_its_own_error() {
+    let dir = tempfile::tempdir().unwrap();
+    let main = dir.path().join("main");
+    repository(&main, &[("a.txt", "a")]);
+    let missing = dir.path().join("missing");
+    let foreign = HostPath::new(if cfg!(windows) {
+        "/home/me/project"
+    } else {
+        r"C:\Users\me\project"
+    });
+    let relative = HostPath::new("project");
+    let refused = |folder: &HostPath| {
+        GitFolder::failed(folder.clone(), absolute(folder).unwrap_err().message)
+    };
+    let head = GitHead::Branch {
+        reference: "refs/heads/main".to_owned(),
+    };
+    let repo = GitFolder::new(Some(GitRepo::new(Some(head), None)), real(&main), None);
+    let gone = GitFolder::new(None, host(&missing), None);
+    let cases = [
+        (
+            vec![
+                foreign.clone(),
+                host(&main),
+                relative.clone(),
+                host(&missing),
+                host(&main),
+            ],
+            vec![
+                refused(&foreign),
+                repo.clone(),
+                refused(&relative),
+                gone,
+                repo,
+            ],
+        ),
+        (
+            vec![relative.clone(), foreign.clone()],
+            vec![refused(&relative), refused(&foreign)],
+        ),
+        (vec![], vec![]),
+    ];
+    let machine = machine();
+
+    for (folders, expected) in cases {
+        let answered = machine
+            .repos(caller(), GitReposParams::new(folders, Vec::new()))
+            .await
+            .unwrap();
+        assert_eq!(answered.folders, expected);
+    }
+}
+
 // Covers: `diff` streams, from any folder of a repository, its tracked
 // changes, then each untracked file git doesn't ignore as a new one, with
 // paths from the top, ending done; past a limit, only the leading whole

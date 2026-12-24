@@ -30,14 +30,15 @@ fn subagent(run: Option<&str>, child: Option<ChildInfo>) -> JobSummary {
         worktree_stale: false,
         child,
         seen: Default::default(),
+        prompted_by: None,
     }
 }
 
-// Covers: `/jobs` opens a run in place only for the job of a delegated
+// Covers: the list of sessions opens a run in place only for the job of a delegated
 // subagent, or of one its parent's runtime started, that names its run, by
 // the agent it ran as; a workflow node's job names its node, not a run, and
 // a job that says nothing of its child opens none.
-// Owner: daemon job reading, for `/jobs` attach.
+// Owner: daemon job reading, for opening a row.
 #[test]
 fn only_a_subagent_opens_its_run() {
     let delegated = ChildInfo::new(ChildRole::Delegated).running_as("worker", AgentRuntime::Rho);

@@ -7,7 +7,8 @@ use rho_sdk::{
 
 pub(crate) use super::model_compactor::ModelCompactor;
 use {
-    super::model_compactor::Summarizer, crate::compaction::CompactionConfig, crate::config::Config,
+    super::model_compactor::Summarizer, super::next_system_prompt::NextSystemPrompt,
+    crate::compaction::CompactionConfig, crate::config::Config,
     crate::diagnostics::RuntimeDiagnostics, crate::session::recall::RecallStore,
     rho_providers::model::models_dev::cached_model_metadata,
 };
@@ -21,6 +22,8 @@ pub(crate) struct RuntimeBuildOptions<'a, P> {
     pub(crate) system_prompt: SystemPrompt,
     pub(crate) reasoning: rho_sdk::ReasoningLevel,
     pub(crate) service_tier: Option<rho_sdk::model::ServiceTier>,
+    /// `behavior.provider_max_retries`.
+    pub(crate) provider_max_retries: u32,
     pub(crate) compaction: CompactionConfig,
     pub(crate) context_window: Option<u64>,
     pub(crate) usage_purpose: &'static str,
@@ -36,6 +39,8 @@ pub(crate) struct RuntimeBuildOptions<'a, P> {
     pub(crate) diagnostics: RuntimeDiagnostics,
     /// From [`crate::tools::sdk_registry::AppToolSet::recall_store`]; `None` disables elision.
     pub(crate) recall: Option<RecallStore>,
+    /// The system prompt a compaction moves the session to.
+    pub(crate) next_prompt: NextSystemPrompt,
     /// What each model request waits on before it is sent; `None` sends
     /// them at once.
     pub(crate) model_requests: Option<Arc<dyn rho_sdk::ModelRequestGate>>,
@@ -61,6 +66,7 @@ where
         system_prompt,
         reasoning,
         service_tier,
+        provider_max_retries,
         compaction,
         context_window,
         usage_purpose,
@@ -70,6 +76,7 @@ where
         hooks,
         diagnostics,
         recall,
+        next_prompt,
         model_requests,
     } = options;
     let (compactor, policy) = build_compaction(CompactionSetup {
@@ -81,6 +88,7 @@ where
         usage_recording: usage_recording.clone(),
         diagnostics,
         recall,
+        next_prompt,
         todo: Some(tools.todo_state()),
         credentials: tools.credentials(),
     });
@@ -92,6 +100,7 @@ where
         .reasoning_level(reasoning)
         .max_steps(max_steps.unwrap_or_else(super::sdk_config::run_step_limit))
         .max_parallel_tools(super::sdk_config::parallel_tool_limit())
+        .provider_max_retries(provider_max_retries)
         .usage_purpose(usage_purpose)
         .usage_recording(usage_recording)
         .hook_host_labels(hook_host_labels)
@@ -145,6 +154,8 @@ pub(crate) struct CompactionSetup {
     /// Where elided originals are saved. `None` turns elision off, because the
     /// agent could not recall them.
     pub(crate) recall: Option<RecallStore>,
+    /// The system prompt a compaction moves the session to.
+    pub(crate) next_prompt: NextSystemPrompt,
     /// Host-owned exact checklist, shared with nested tool execution.
     pub(crate) todo: Option<crate::tools::todo::TodoState>,
     /// The session's credentials, which a configured summarizer model signs
@@ -164,6 +175,7 @@ pub(crate) fn build_compaction(
         usage_recording,
         diagnostics,
         recall,
+        next_prompt,
         todo,
         credentials,
     } = setup;
@@ -181,6 +193,7 @@ pub(crate) fn build_compaction(
         context_window,
         diagnostics,
         recall,
+        next_prompt,
         todo,
     };
     (compactor, policy)

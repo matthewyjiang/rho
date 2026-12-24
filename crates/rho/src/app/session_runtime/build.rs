@@ -19,7 +19,7 @@ use crate::{
         },
         subagent_messaging::NoticePoster,
         subagent_pool::SubagentPool,
-        tools_prompt::{ToolSourceAttach, ToolSourceLoad},
+        tools_prompt::{ModelSettles, ToolSourceAttach, ToolSourceLoad},
     },
     config::Config,
     credential_store::AppCredentialStore,
@@ -172,7 +172,8 @@ impl HostCapabilities {
 /// Whether the session's host runs a cache warmer (see
 /// [`crate::cache_warm`]), which decides whether `process start` offers
 /// `keep_warm`. The host chooses as the session opens, so a rebuilt tool
-/// set offers what the first one did.
+/// set shares the first one's route, which hides the option while the
+/// session's model cannot be pinged.
 #[derive(Clone, Debug)]
 pub(crate) enum CacheWarming {
     /// Nothing warms the cache, so `keep_warm` stays hidden.
@@ -182,13 +183,16 @@ pub(crate) enum CacheWarming {
     /// the session keeps up to date as its provider changes.
     // Only the daemon warms a session it runs.
     Host(crate::tools::process::CacheWarmRoute),
+    /// The host never pings, so `keep_warm` stays hidden, but it follows
+    /// what the cache holds, to compact a quiet session it marks for that.
+    Followed(crate::tools::process::CacheWarmRoute),
 }
 
 impl CacheWarming {
     /// What `process start` offers under this host.
     pub(super) fn offer(&self) -> crate::tools::process::KeepWarmOffer {
         match self {
-            Self::None => crate::tools::process::KeepWarmOffer::Hidden,
+            Self::None | Self::Followed(_) => crate::tools::process::KeepWarmOffer::Hidden,
             Self::Host(route) => crate::tools::process::KeepWarmOffer::Offered(route.clone()),
         }
     }
@@ -199,7 +203,7 @@ impl CacheWarming {
     pub(super) fn bind(&self, provider: &dyn rho_sdk::provider::ModelProvider) {
         match self {
             Self::None => {}
-            Self::Host(route) => {
+            Self::Host(route) | Self::Followed(route) => {
                 route.set_supported(provider.honors_max_output_tokens());
                 route.prefix_dropped();
             }
@@ -212,7 +216,7 @@ impl CacheWarming {
     pub(super) fn reasoning_changed(&self, model: &rho_sdk::model::ModelIdentity) {
         match self {
             Self::None => {}
-            Self::Host(route) => {
+            Self::Host(route) | Self::Followed(route) => {
                 if !rho_providers::providers::openai::reasoning_change_preserves_prefix(model) {
                     route.prefix_dropped();
                 }
@@ -220,11 +224,12 @@ impl CacheWarming {
         }
     }
 
-    /// The route the host's warmer reads, when it runs one.
+    /// The route the host reads what the cache holds from, when it follows
+    /// it.
     pub(crate) fn route(&self) -> Option<&crate::tools::process::CacheWarmRoute> {
         match self {
             Self::None => None,
-            Self::Host(route) => Some(route),
+            Self::Host(route) | Self::Followed(route) => Some(route),
         }
     }
 }
@@ -369,7 +374,7 @@ pub(super) async fn build_session(
     config: &Config,
     workspace: &Path,
     added_dirs: &AddedDirs,
-    tool_source_load: ToolSourceLoad,
+    model_settles: ModelSettles,
     session_options: impl FnOnce(Arc<dyn ModelProvider>) -> anyhow::Result<SessionOptions>,
 ) -> anyhow::Result<(BuiltSession, SessionPermission)> {
     let credentials = build.host.environment.credentials();
@@ -403,15 +408,25 @@ pub(super) async fn build_session(
         max_steps,
         hook_labels,
     } = &build.run;
+    // A session opened only to be read sends no model a prompt, so it keeps
+    // the one it was saved with, and no broken prompt file stops the read.
+    let (no_system_prompt, host_prompt) = match build.host.session_use {
+        SessionUse::Run(_) => (
+            build.launch.left_out.system_prompt,
+            build.launch.host_prompt.as_ref(),
+        ),
+        SessionUse::Read => (true, None),
+    };
     let SessionAssembly {
         built,
         workspace_root,
         session_writes,
     } = assemble_session(SessionAssemblyOptions {
+        model_settles,
         config,
         config_path: build.launch.config_path.clone(),
         cwd: workspace,
-        no_system_prompt: build.launch.left_out.system_prompt,
+        no_system_prompt,
         no_tools: build.launch.left_out.tools,
         no_subagents: build.launch.left_out.subagents,
         questionnaire_enabled: questions,
@@ -428,7 +443,7 @@ pub(super) async fn build_session(
             SessionUse::Run(_) => ToolSourceAttach::Connect,
             SessionUse::Read => ToolSourceAttach::None,
         },
-        tool_source_load,
+        tool_source_load: build.host.tool_sources,
         hook_start: match build.host.session_use {
             SessionUse::Run(_) => HookStart::Start,
             SessionUse::Read => HookStart::Skip,
@@ -478,7 +493,7 @@ pub(super) async fn build_session(
             with_plan_exit(tools, build, agent, config)
         },
         system_prompt_suffix: build.launch.prompt_suffix,
-        host_prompt: build.launch.host_prompt.as_ref(),
+        host_prompt,
         approval: |inputs: ApprovalInputs| Ok(build.host.approvals.wire(inputs)),
         session_options,
     })
@@ -515,7 +530,7 @@ pub(super) fn with_plan_exit(
 /// How a session built from `build` in `workspace`, with `host_mcp` from
 /// its host, finds its MCP servers when they reload: as opening it did, the
 /// host's on top of config's, and the plugins its project trust loads.
-pub(super) fn mcp_discovery(
+fn mcp_discovery(
     build: &SessionBuild,
     host_mcp: &McpConfig,
     workspace: &Path,
@@ -531,6 +546,24 @@ pub(super) fn mcp_discovery(
         )
         .merged()
     })
+}
+
+/// Tells the tools of `built`, built from `build` in `workspace`, where the
+/// session's MCP servers come from: a reload finds them as opening did, and
+/// the subagents it starts get `host_mcp`, its host's, as it does.
+pub(super) fn bind_mcp_sources(
+    built: &BuiltSession,
+    build: &SessionBuild,
+    host_mcp: &McpConfig,
+    workspace: &Path,
+) {
+    built
+        .tools
+        .mcp_host()
+        .set_discovery(mcp_discovery(build, host_mcp, workspace));
+    if let Some(subagents) = built.tools.subagents() {
+        subagents.update_host_mcp(host_mcp.clone());
+    }
 }
 
 /// The process config with the host's MCP servers merged in.

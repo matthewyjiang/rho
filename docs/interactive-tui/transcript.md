@@ -48,6 +48,24 @@ It must differ from `open_editor`. Restart Rho after keybinding changes.
 
 Press the jump binding or click the button to resume following live output.
 
+## How a turn ended
+
+Each turn closes with a dim line that says how it ended and how long it ran:
+
+| Line | The turn |
+| --- | --- |
+| `Worked for 15.2s` | Answered |
+| `Stopped after 46.7s` | Was stopped, by you or as the daemon stopped |
+| `Failed after 6.1s · ↑ to try again` | Failed, for the reason in the error above. `up` brings the prompt back without sending it; the hint shows only when it does |
+| `Stopped after 3.2s · content filter` | Was stopped by the provider's content filter or safety check, such as an Anthropic `refusal` |
+| `Stopped after 12.4s · token limit` | Reached the provider's output token limit, so the reply is cut off |
+| `Stopped after 2m 03s · step limit` | Used all its model steps before it answered |
+
+When you reopen a session, its last turn still says how it ended, without the
+time or the hint, unless it answered. Earlier turns don't.
+
+A subagent's view closes with the same line, without the limits and refusals.
+
 ## Find in the transcript
 
 Press `ctrl-f` to search the transcript. A `find` prompt replaces the composer
@@ -85,6 +103,7 @@ Assistant Markdown renders in the feed as it streams.
 | Code fences | Bordered blocks with a top-right `COPY` control that highlights on hover |
 | Mermaid fences | Terminal diagram art when supported; see [Mermaid diagrams](/interactive-tui/mermaid) |
 | Display and inline math | TXM Unicode art for closed `$$...$$` and single-row `$...$`; see [Math rendering](/interactive-tui/math) |
+| Strikethrough `~~...~~` | Struck out, where the terminal can |
 | Tables and ordinary Markdown | Wrapped to the pane width |
 
 Heading-like text inside code fences, or invalid heading lines, stays literal.

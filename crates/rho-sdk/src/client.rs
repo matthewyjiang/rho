@@ -15,6 +15,11 @@ use crate::{
 
 pub(crate) const DEFAULT_EVENT_CAPACITY: NonZeroUsize = NonZeroUsize::new(64).unwrap();
 const DEFAULT_MAX_STEPS: NonZeroUsize = NonZeroUsize::new(32).unwrap();
+/// Default for [`RhoBuilder::provider_max_retries`].
+///
+/// Nine doubling waits, 1 to 256 seconds, ride out an outage of about 8.5
+/// minutes; three gave up on a restarting model proxy after 7 seconds.
+pub const DEFAULT_PROVIDER_MAX_RETRIES: u32 = 9;
 
 #[derive(Debug, Default)]
 struct LifecycleState {
@@ -170,6 +175,7 @@ pub struct RhoBuilder {
     event_capacity: Option<NonZeroUsize>,
     max_steps: Option<NonZeroUsize>,
     max_parallel_tools: Option<NonZeroUsize>,
+    provider_max_retries: Option<u32>,
     workspace: Option<crate::Workspace>,
     workspace_policy: Option<Arc<dyn crate::WorkspacePolicy>>,
     approval_handler: Option<Arc<dyn crate::ApprovalHandler>>,
@@ -256,6 +262,20 @@ impl RhoBuilder {
     /// embedding host opts in to parallel tool calls.
     pub fn max_parallel_tools(mut self, max_parallel_tools: NonZeroUsize) -> Self {
         self.max_parallel_tools = Some(max_parallel_tools);
+        self
+    }
+
+    /// Sets how many times one model turn asks the provider again after its
+    /// first request; `0` never retries. A compaction within a run gets as
+    /// many of its own: the runtime calls the [`crate::Compactor`] again when
+    /// it fails with a retryable [`crate::Error::Provider`].
+    ///
+    /// Only retryable failures and malformed responses use retries, and a
+    /// malformed response is retried once however many remain. The wait
+    /// before each retry doubles from 1 second up to 5 minutes. The default
+    /// is [`DEFAULT_PROVIDER_MAX_RETRIES`].
+    pub fn provider_max_retries(mut self, max_retries: u32) -> Self {
+        self.provider_max_retries = Some(max_retries);
         self
     }
 
@@ -467,6 +487,9 @@ impl RhoBuilder {
             max_parallel_tools: self
                 .max_parallel_tools
                 .unwrap_or_else(|| NonZeroUsize::new(1).unwrap()),
+            provider_max_retries: self
+                .provider_max_retries
+                .unwrap_or(DEFAULT_PROVIDER_MAX_RETRIES),
             workspace: self.workspace,
             workspace_policy: self
                 .workspace_policy
@@ -510,6 +533,7 @@ pub struct Rho {
     pub(crate) event_capacity: NonZeroUsize,
     pub(crate) max_steps: NonZeroUsize,
     pub(crate) max_parallel_tools: NonZeroUsize,
+    pub(crate) provider_max_retries: u32,
     pub(crate) workspace: Option<crate::Workspace>,
     pub(crate) workspace_policy: Arc<dyn crate::WorkspacePolicy>,
     pub(crate) approval_handler: Arc<dyn crate::ApprovalHandler>,

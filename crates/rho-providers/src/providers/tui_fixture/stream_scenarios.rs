@@ -6,7 +6,7 @@ use std::{
 };
 
 use rho_sdk::{
-    model::{ContentBlock, ModelEvent, ModelRequest, ModelResponse, ToolCall},
+    model::{ContentBlock, ModelEvent, ModelRequest, ModelResponse, ModelStopReason, ToolCall},
     provider::ProviderEventSender,
     ProviderError, ProviderErrorKind, Retryability,
 };
@@ -219,6 +219,12 @@ pub(super) async fn intercept(
         }
         "fixture scroll checkpoint" => Some(stream_scroll_checkpoint(request, events).await),
         "fixture stream failure" => Some(stream_failure(request, events).await),
+        "fixture token limit" => {
+            Some(stopped_early("reply cut at the limit", ModelStopReason::MaxTokens, events).await)
+        }
+        "fixture refusal" => {
+            Some(stopped_early("reply that declines", ModelStopReason::Refusal, events).await)
+        }
         "fixture web search" => Some(stream_web_search(events).await),
         "fixture provider diagnostic" => Some(Err(ProviderError::new(
             ProviderErrorKind::Other,
@@ -227,6 +233,7 @@ pub(super) async fn intercept(
         )
         .with_diagnostic("fixture diagnostic detail"))),
         "fixture provider retry" => Some(provider_retry(request, events).await),
+        "fixture provider outage" => Some(provider_outage(events).await),
         "fixture bulk one" | "fixture bulk two" => Some(stream_bulk(prompt, events).await),
         _ => None,
     }
@@ -666,6 +673,17 @@ async fn stream_failure(
     ))
 }
 
+/// Replies `reply`, which the provider ended early for `reason`.
+async fn stopped_early(
+    reply: &str,
+    reason: ModelStopReason,
+    events: &ProviderEventSender,
+) -> Result<ModelResponse, ProviderError> {
+    events.send(ModelEvent::OutputDelta(reply.into())).await?;
+    events.send(ModelEvent::Stopped(reason)).await?;
+    completed(reply)
+}
+
 async fn stream_web_search(events: &ProviderEventSender) -> Result<ModelResponse, ProviderError> {
     events
         .send(ModelEvent::WebSearch("fixture search query".into()))
@@ -694,7 +712,7 @@ async fn provider_retry(
         .is_multiple_of(2)
     {
         super::release::consume_release(RELEASE_MARKER)?;
-        // No retry-after, so the status says it retries without a countdown.
+        // No retry-after, so the run waits its own first backoff.
         return Err(ProviderError::new(
             ProviderErrorKind::RateLimit,
             "deterministic rate limit",
@@ -705,6 +723,20 @@ async fn provider_retry(
     let reply = "reply after provider retry";
     events.send(ModelEvent::OutputDelta(reply.into())).await?;
     completed(reply)
+}
+
+/// Breaks off mid-reply and asks for the longest wait before a retry, which
+/// the scenario cancels.
+async fn provider_outage(events: &ProviderEventSender) -> Result<ModelResponse, ProviderError> {
+    events
+        .send(ModelEvent::OutputDelta("reply cut off".into()))
+        .await?;
+    Err(ProviderError::new(
+        ProviderErrorKind::Unavailable,
+        "deterministic outage",
+        Retryability::Retryable,
+    )
+    .with_retry_after(std::time::Duration::from_secs(300)))
 }
 
 async fn stream_bulk(

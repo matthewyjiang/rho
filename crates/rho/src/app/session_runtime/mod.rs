@@ -54,12 +54,14 @@ mod codemode;
 mod compact;
 mod context;
 mod credentials;
+mod current_mcp;
 mod delegation;
 mod events;
 mod handle;
 mod handoff;
 mod host_prompt;
 mod inspect;
+mod instructions;
 mod left_out;
 mod mode;
 mod open;
@@ -74,6 +76,7 @@ mod pump;
 mod saved_settings;
 mod session_tools;
 mod settings;
+mod shown_outputs;
 mod started_sessions;
 mod subagent_links;
 mod switch;
@@ -98,8 +101,10 @@ pub(crate) use build::{
     CacheWarming, ChildAgents, HostCapabilities, IdleTurns, QuestionSupport, RunShape,
     SessionBuild, SessionLaunch, SessionRole, SessionUse,
 };
+pub(crate) use compact::SavedCompaction;
 pub(crate) use credentials::CredentialFailure;
 use credentials::SessionCredentials;
+pub(crate) use current_mcp::CurrentMcp;
 pub(crate) use delegation::BackgroundWait;
 pub(crate) use events::{
     cancelled_approval, ApprovalId, InsertedMessage, PlanApprovalId, PlanApprovalRequest,
@@ -109,18 +114,19 @@ pub(crate) use handle::{SessionHandle, SteerError};
 pub(crate) use handoff::{PlannedHandoff, UnplannedHandoff};
 pub(crate) use host_prompt::saved as saved_host_prompt;
 pub(crate) use left_out::LeftOut;
-pub(crate) use mode::{ModeMove, SameMode, SessionPermission};
+pub(crate) use mode::{config_in_mode, ModeMove, SameMode, SessionPermission};
 pub(crate) use open::{subagent_session, NodeSession, SavedHistory, SessionOpening};
 pub(crate) use origin_stamp::stamp_origin;
 pub(crate) use persist::SessionStorage;
 pub(crate) use prompt::PromptScope;
 pub(crate) use prompt_turn::{PlanReport, TurnView};
-pub(crate) use saved_settings::saved_model;
 use saved_settings::SettingsPolicy;
+pub(crate) use saved_settings::{kept_model, saved_model};
 pub(crate) use session_tools::{NoTools, SessionTools};
 pub(crate) use settings::SettingChangeError;
 pub(crate) use started_sessions::{
-    StartedMode, StartedModel, StartedSessionDefaults, StartedSessions,
+    ChildChoice, ChoiceEditor, ChoiceWrite, StartedMode, StartedModel, StartedSessionDefaults,
+    StartedSessions,
 };
 pub(crate) use switch::{resolve_switch_reasoning, ModelSwitch};
 #[cfg(test)]
@@ -129,7 +135,7 @@ pub(in crate::app) use test_support::{
     unsaved_unattended_runtime_on, HangUntilCancel,
 };
 pub(crate) use title::{first_user_message, TitleJob, TitleState};
-pub(crate) use tree::{SelectNodeError, TreeRow};
+pub(crate) use tree::{rows_in_file, ListCheckpoints, SelectNodeError, TreeRow};
 pub(crate) use turn::{Turn, TurnIo, TurnOutcome, TurnStart};
 pub(crate) use workflow::{StartedBy, WorkflowStart};
 pub(crate) use workspace_rewind::{
@@ -190,9 +196,6 @@ struct OpenedSession {
     /// Launch `--add-dir` values plus the host's own roots.
     added_dirs: AddedDirs,
     permission: SessionPermission,
-    /// A notice found while reopening, such as a changed model prompt,
-    /// reported with the first turn.
-    reopen_notice: Option<String>,
     /// What the session's provider read its credentials at (#1662).
     credentials: SessionCredentials,
     /// The configured providers the session was built on.
@@ -206,7 +209,7 @@ pub(crate) struct SessionRuntime {
     turn_provider: Option<std::sync::Arc<persistent::TurnProvider>>,
     continuation: persistent::Continuation,
     built: BuiltSession,
-    storage: SessionStorage,
+    storage: std::sync::Arc<SessionStorage>,
     agent: BoundAgent,
     build: SessionBuild,
     host_mcp: McpConfig,
@@ -232,9 +235,12 @@ pub(crate) struct SessionRuntime {
     /// Later prompts are refused so the session never diverges further
     /// from its file; a reload starts a fresh runtime from storage.
     unsaved_compaction: bool,
-    /// A notice found while reopening, reported with the first turn, because
-    /// hosts such as T3 Code discard live updates while a load is in flight.
-    reopen_notice: Option<String>,
+    /// Notices found while opening or rebinding, reported with the next turn,
+    /// because hosts such as T3 Code discard live updates while a load is in
+    /// flight.
+    opening_notices: Vec<String>,
+    /// The problems with other models' prompt files already reported.
+    reported_model_prompts: Vec<crate::prompt::model_prompts::ModelPromptProblem>,
     /// Child notice binding kept between prompts, since children outlive them.
     held_notices: Option<HeldNotices>,
     /// Where the questions of the session's subagents go when the host
@@ -247,38 +253,43 @@ pub(crate) struct SessionRuntime {
     settings: SettingsPolicy,
     /// What the sessions this one starts through session control open
     /// with; saved apart from its settings (see `started_sessions.rs`).
-    started_sessions: StartedSessions,
+    started_sessions: started_sessions::SharedChoice,
     /// Set once checkpoint storage failed or filled: later turns take no
     /// workspace checkpoint.
     checkpoints_paused: bool,
 }
 
 impl SessionRuntime {
+    /// Reports `notice`, if any, with the next turn.
+    pub(crate) fn notice_with_next_turn(&mut self, notice: Option<String>) {
+        self.opening_notices.extend(notice);
+    }
+
     /// A runtime for `opened`.
     fn new(opened: OpenedSession) -> Self {
         let OpenedSession {
             build,
             built,
-            storage,
+            mut storage,
             agent,
             auth,
             auth_origin,
             host_mcp,
             added_dirs,
             permission,
-            reopen_notice,
             credentials,
             providers,
         } = opened;
-        built.tools.bind_recall(storage.file());
+        storage.bind_tools(&built.tools);
         build.host.cache_warming.bind(built.provider.as_ref());
         let settings = SettingsPolicy::of(storage.file());
-        Self {
+        let handle = SessionHandle::new(storage.saved_tree().clone());
+        let mut runtime = Self {
             persistent_enabled: false,
             turn_provider: persistent::TurnProvider::bind(&built),
             continuation: persistent::Continuation::load(&built.session.snapshot()),
             built,
-            storage,
+            storage: std::sync::Arc::new(storage),
             agent,
             build,
             host_mcp,
@@ -288,17 +299,38 @@ impl SessionRuntime {
             auth_origin,
             credentials,
             providers,
-            handle: SessionHandle::new(),
+            handle,
             completed_runs: 0,
             title: TitleState::Unasked,
             unsaved_compaction: false,
-            reopen_notice,
+            opening_notices: Vec::new(),
+            reported_model_prompts: Vec::new(),
             held_notices: None,
             child_questions: None,
             settings,
             // Restored from the file a reopen or a fork reads.
-            started_sessions: StartedSessions::default(),
+            started_sessions: started_sessions::SharedChoice::default(),
             checkpoints_paused: false,
+        };
+        runtime.report_ignored_model_prompts();
+        runtime
+    }
+
+    /// Tells the person, with the next turn, which other models' prompt files
+    /// the prompt just installed ignored, each problem once a session. A
+    /// subagent only logs them, not to repeat its parent's: a parent that
+    /// never reads the folder, as one on another runtime, tells nobody, but
+    /// `rho doctor` lists them all the same.
+    fn report_ignored_model_prompts(&mut self) {
+        for problem in std::mem::take(&mut self.built.prompt.ignored) {
+            if self.reported_model_prompts.contains(&problem) {
+                continue;
+            }
+            tracing::warn!("ignored {problem}");
+            if self.build.run.role.parent().is_none() {
+                self.opening_notices.push(format!("ignored {problem}"));
+            }
+            self.reported_model_prompts.push(problem);
         }
     }
 
@@ -422,41 +454,6 @@ impl SessionRuntime {
     /// with its first prompt.
     pub(crate) fn is_saved(&self) -> bool {
         self.storage.file().is_some()
-    }
-
-    /// Replaces the saved session's mark with what `change` makes of the
-    /// one it has and of the time now, as
-    /// [`crate::session::Session::change_mark`] does; `None`, and nothing
-    /// changes, for a session with no file.
-    pub(crate) fn change_mark(
-        &self,
-        change: impl FnOnce(
-            Option<crate::session::SessionMark>,
-            u64,
-        ) -> Option<crate::session::SessionMark>,
-    ) -> anyhow::Result<Option<crate::session::MarkChange>> {
-        self.storage
-            .file()
-            .map(|stored| stored.change_mark(change))
-            .transpose()
-    }
-
-    /// The saved session's `updated_at` as its index row lists it, as
-    /// [`crate::session::Session::listed_updated_at`] reads it; `None` for a
-    /// session with no file.
-    pub(crate) fn listed_updated_at(&self) -> anyhow::Result<Option<u64>> {
-        self.storage
-            .file()
-            .map_or(Ok(None), crate::session::Session::listed_updated_at)
-    }
-
-    /// The saved session's mark as its index row lists it, as
-    /// [`crate::session::Session::listed_mark`] reads it; `None` for a
-    /// session with no file.
-    pub(crate) fn listed_mark(&self) -> anyhow::Result<Option<crate::session::SessionMark>> {
-        self.storage
-            .file()
-            .map_or(Ok(None), crate::session::Session::listed_mark)
     }
 
     /// Tells the session's hooks what it does, for a host that reports

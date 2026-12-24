@@ -1,27 +1,104 @@
-//! `rho/forge/pull_request/act`: commenting on, marking ready or draft, or
-//! merging a pull request with `gh pr`, by its repository and in no
+//! `rho/forge/act` and `rho/forge/pull_request/act`: commenting on, marking ready or draft, or
+//! merging a pull request with `gh pr`, the first with the `gh` that serves
+//! its host and the second with the one it names, by its repository and in no
 //! checkout, ported from rho-ui's `forge/gh_actions.rs` (its
 //! `ACTION_SCRIPT` and `action_here`).
 
+use std::path::Path;
+
 use rho_protocol::{
     methods::{
-        ForgePullRequestActParams, ForgePullRequestActResponse, ForgePullRequestAction,
-        PullRequestMergeMethod, FORGE_PULL_REQUEST_ACT,
+        ForgeActParams, ForgeActResponse, ForgePullRequestActParams, ForgePullRequestActResponse,
+        ForgePullRequestAction, HostPath, PullRequestId, PullRequestMergeMethod, FORGE_ACT,
+        FORGE_PULL_REQUEST_ACT,
     },
-    Caller, ErrorCode, RpcError,
+    Caller, ClientEnvironment, ErrorCode, RpcError,
 };
 
 use super::{
-    absolute, failed, gh_command, log_call, supervised_output, supervised_output_with_input,
-    within_deadline, Machine,
+    absolute, failed, gh_command, log_call, status::find, supervised_output,
+    supervised_output_with_input, within_deadline, Machine,
 };
-use crate::app::pull_requests::gh_failure;
+#[cfg(doc)]
+use crate::app::pull_requests::ForgeRegistry;
+use crate::{
+    app::pull_requests::{gh_failure, holds_sign_in, no_forge, PrId, RepoId, Runs},
+    config::ForgeProgram,
+};
 
-/// Answers `rho/forge/pull_request/act`: runs `gh pr` on the pull request
-/// with `--repo`, so it reads no checkout. Refuses an action or merge
-/// method this daemon doesn't know, or a head that isn't a whole commit id,
-/// before `gh` runs. When `gh` fails, the call fails with the first line it
-/// said.
+/// Answers `rho/forge/act`: does the action through the forge that serves
+/// the pull request's host ([`ForgeRegistry::serving`]). Refuses what
+/// [`act`] does before anything runs, and fails when no forge serves the
+/// host or its program is missing. An adapter does it as
+/// `ExternalForge::act` says.
+pub(super) async fn act_by_host(
+    machine: &Machine,
+    caller: Caller,
+    params: ForgeActParams,
+) -> Result<ForgeActResponse, RpcError> {
+    let ForgeActParams {
+        mut pull_request,
+        action,
+        seen,
+        ..
+    } = params;
+    pull_request.host.make_ascii_lowercase();
+    log_act(&caller, FORGE_ACT, &pull_request, &action, None);
+    // Only an adapter offers custom actions, which `gh` is refused below.
+    let pr = match &action {
+        ForgePullRequestAction::Custom { .. } => None,
+        _ => Some(pr(action.clone())?),
+    };
+    within_deadline(async {
+        let host = pull_request.host.as_str();
+        let (environment, origin) = machine.login_environment_and_origin().await;
+        let locate = |program: ForgeProgram| async {
+            let shown = program.to_string();
+            let found = find(program, &environment, origin).await?;
+            found.map(|(gh, _)| gh).ok_or_else(|| {
+                failed(format!(
+                    "There's no {shown} on this machine to run for {host}."
+                ))
+            })
+        };
+        let signed_in = || async {
+            let gh = locate(ForgeProgram::gh()).await?;
+            let held = holds_sign_in(gh_command(&gh, &environment), host).await;
+            held.map_err(|error| failed(error.to_string()))
+        };
+        let served = machine.forges().serving(host, signed_in).await?;
+        let program = match served.ok_or_else(|| failed(no_forge(host)))?.runs {
+            Runs::Gh(program) => program,
+            Runs::Adapter(adapter) => {
+                let PullRequestId { owner, name, .. } = &pull_request;
+                let id = PrId {
+                    repo: RepoId {
+                        host: host.to_owned(),
+                        owner: owner.clone(),
+                        name: name.clone(),
+                    },
+                    number: pull_request.number,
+                };
+                let acted = adapter.act(&id, action, seen).await;
+                return acted.map_err(|error| failed(error.message));
+            }
+        };
+        let pr = pr.ok_or_else(|| {
+            RpcError::new(
+                ErrorCode::InvalidParams,
+                format!("The forge for {host} offers no custom actions."),
+            )
+        })?;
+        let gh = locate(program).await?;
+        run(&gh, &environment, &pull_request, pr).await
+    })
+    .await?;
+    Ok(ForgeActResponse::default())
+}
+
+/// Answers `rho/forge/pull_request/act`, through the `gh` it names. Refuses
+/// an action or merge method this daemon doesn't know, or a head that isn't
+/// a whole commit id, before `gh` runs.
 pub(super) async fn act(
     machine: &Machine,
     caller: Caller,
@@ -33,41 +110,69 @@ pub(super) async fn act(
         action,
         ..
     } = params;
-    let repo = format!(
-        "{}/{}/{}",
-        pull_request.host, pull_request.owner, pull_request.name
+    log_act(
+        &caller,
+        FORGE_PULL_REQUEST_ACT,
+        &pull_request,
+        &action,
+        Some(&gh),
     );
-    // The pull request and what is done to it, never a comment's text.
-    let shown = format!("{}/{pull_request}", pull_request.host);
-    tracing::info_span!("forge_act", pull_request = %shown, action = kind(&action))
-        .in_scope(|| log_call(&caller, FORGE_PULL_REQUEST_ACT, [&gh]));
-    let Pr {
-        verb,
-        options,
-        input,
-    } = pr(action)?;
+    let pr = pr(action)?;
     let gh = absolute(&gh)?;
     within_deadline(async {
         let environment = machine.login_environment().await;
-        let mut command = gh_command(gh, &environment);
-        command
-            .args(["pr", verb])
-            .arg(pull_request.number.to_string())
-            .arg(format!("--repo={repo}"))
-            .args(options);
-        let output = match input {
-            Some(input) => supervised_output_with_input(&mut command, input).await,
-            None => supervised_output(&mut command).await,
-        };
-        let output =
-            output.map_err(|error| failed(format!("Couldn't run {}: {error}", gh.display())))?;
-        if output.status.success() {
-            Ok(ForgePullRequestActResponse::default())
-        } else {
-            Err(failed(gh_failure(&output.stderr, output.status)))
-        }
+        run(gh, &environment, &pull_request, pr).await
     })
-    .await
+    .await?;
+    Ok(ForgePullRequestActResponse::default())
+}
+
+/// Logs a call of `method`: the pull request and what is done to it, never
+/// a comment's text, and the `gh` it names, if any.
+fn log_act(
+    caller: &Caller,
+    method: &str,
+    pull_request: &PullRequestId,
+    action: &ForgePullRequestAction,
+    gh: Option<&HostPath>,
+) {
+    let shown = format!("{}/{pull_request}", pull_request.host);
+    tracing::info_span!("forge_act", pull_request = %shown, action = kind(action))
+        .in_scope(|| log_call(caller, method, gh));
+}
+
+/// Runs `gh pr` on the pull request with `--repo`, so it reads no checkout.
+/// When `gh` fails, so does this, with the first line it said.
+async fn run(
+    gh: &Path,
+    environment: &ClientEnvironment,
+    pull_request: &PullRequestId,
+    Pr {
+        verb,
+        options,
+        input,
+    }: Pr,
+) -> Result<(), RpcError> {
+    let PullRequestId {
+        host, owner, name, ..
+    } = pull_request;
+    let mut command = gh_command(gh, environment);
+    command
+        .args(["pr", verb])
+        .arg(pull_request.number.to_string())
+        .arg(format!("--repo={host}/{owner}/{name}"))
+        .args(options);
+    let output = match input {
+        Some(input) => supervised_output_with_input(&mut command, input).await,
+        None => supervised_output(&mut command).await,
+    };
+    let output =
+        output.map_err(|error| failed(format!("Couldn't run {}: {error}", gh.display())))?;
+    if output.status.success() {
+        Ok(())
+    } else {
+        Err(failed(gh_failure(&output.stderr, output.status)))
+    }
 }
 
 /// What `action` is, for the log.
@@ -77,6 +182,7 @@ fn kind(action: &ForgePullRequestAction) -> &'static str {
         ForgePullRequestAction::Ready => "ready",
         ForgePullRequestAction::Draft => "draft",
         ForgePullRequestAction::Merge { .. } => "merge",
+        ForgePullRequestAction::Custom { .. } => "custom",
         _ => "unknown",
     }
 }
@@ -117,6 +223,12 @@ fn pr(action: ForgePullRequestAction) -> Result<Pr, RpcError> {
             whole_commit(&head_oid)?;
             let options = vec![method.to_owned(), format!("--match-head-commit={head_oid}")];
             ("merge", options, None)
+        }
+        ForgePullRequestAction::Custom { .. } => {
+            return Err(RpcError::new(
+                ErrorCode::InvalidParams,
+                "gh offers no custom actions.",
+            ))
         }
         _ => return Err(unknown("action")),
     };

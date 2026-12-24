@@ -136,3 +136,58 @@ fn a_saved_session_reopens_as_the_agent_its_latest_handoff_moved_it_to() {
         assert_eq!(bound.definition().id.as_str(), expected, "{name}");
     }
 }
+
+// Covers: `quiet_handoff`, the built-in lead's alone, goes by where the
+// agent of the session's id comes from and not by its text: a lead saved on
+// an earlier release's text has it, a session on a person's own `lead` file
+// does not.
+// Owner: daemon session open (agent binding).
+#[test]
+fn a_saved_lead_is_the_built_in_one_by_its_agents_origin() {
+    use crate::{
+        agent::{AgentCapabilities, PromptPolicy},
+        session::{SavedAgent, Session, SessionOrigin},
+        session_environment::SessionEnvironment,
+        workspace::{ProjectTrust, ProjectTrusts},
+    };
+
+    let mut config = crate::config::Config::default();
+    config.set_conversation_model(
+        "openai".into(),
+        "gpt-5.5".into(),
+        "openai-api-key".into(),
+        crate::config::AuthOrigin::Inferred,
+    );
+    let environment = SessionEnvironment::for_reading(ProjectTrusts {
+        agents: ProjectTrust::Trusted,
+        ..ProjectTrusts::UNTRUSTED
+    });
+
+    for (own_file, expected) in [(false, true), (true, false)] {
+        let (root, cwd) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        if own_file {
+            let agents = cwd.path().join(".agents/agents");
+            std::fs::create_dir_all(&agents).unwrap();
+            let own = "---\ndescription: my lead\n---\nmy text\n";
+            std::fs::write(agents.join("lead.md"), own).unwrap();
+        }
+        let saved = SavedAgent {
+            prompt: Some(PromptPolicy::Extend("an earlier text".into())),
+            ..SavedAgent::named("lead", "fingerprint")
+        };
+        let stored =
+            Session::create_in_root_as(root.path(), cwd.path(), &saved, SessionOrigin::Daemon)
+                .unwrap();
+
+        let bound = super::bind_saved_agent(
+            cwd.path(),
+            &config,
+            &stored,
+            AgentCapabilities::all_host_tools(),
+            &environment,
+        )
+        .unwrap();
+
+        assert_eq!(bound.builtin_lead(), expected, "own file: {own_file}");
+    }
+}

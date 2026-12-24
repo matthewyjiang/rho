@@ -8,6 +8,7 @@ use ratatui::{
 };
 
 use super::{
+    agent_rail::{AgentRailTarget, ChildTarget},
     copy_interaction::{selection_position, selection_position_clamped, CopyHit},
     frame_context::FrameContext,
     picker::PickerMouseEvent,
@@ -35,7 +36,7 @@ impl App {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum SessionRailPointer {
-    Agent(super::agent_rail::AgentRailTarget),
+    Agent(AgentRailTarget),
     Process(super::process_panel::ProcessPeekTarget),
     Workflow(String),
 }
@@ -111,7 +112,20 @@ impl App {
         // One layout snapshot serves both the choice hit test and the screen
         // handler it may fall through to.
         let ctx = self.frame_context(screen);
-        if composer_owns_choices && self.handle_choice_composer_mouse(kind, &ctx, column, row, now)
+        // A press on the message goes to it from the request above it.
+        if kind == MouseEventKind::Down(MouseButton::Left)
+            && self.input_ui.message_below_request()
+            && ctx.layout.composer.contains(Position { x: column, y: row })
+        {
+            self.go_to_message();
+        }
+        if self.scroll_request_plan(kind, &ctx, Position { x: column, y: row }) {
+            return Ok(());
+        }
+        let request_beside_message =
+            ctx.request.is_some() && matches!(self.input_ui.composer(), ComposerMode::Input);
+        if (composer_owns_choices || request_beside_message)
+            && self.handle_choice_composer_mouse(kind, &ctx, column, row, now)
         {
             return Ok(());
         }
@@ -430,18 +444,16 @@ impl App {
                     self.input_ui.clear_selection();
                     self.history.clear_text_selection();
                     match target {
-                        SessionRailPointer::Agent(super::agent_rail::AgentRailTarget::Child(
-                            child,
-                        )) => {
+                        SessionRailPointer::Agent(AgentRailTarget::Child(child)) => {
                             // Following a session switches sessions, which
                             // only the event loop can do.
                             self.input_ui.request_pointer_action(
                                 super::app_state::PointerAction::AttachChild(child),
                             );
                         }
-                        SessionRailPointer::Agent(
-                            super::agent_rail::AgentRailTarget::OpenAttachPicker(filter),
-                        ) => self.open_attach_picker_on(filter),
+                        SessionRailPointer::Agent(AgentRailTarget::OpenAttachPicker(filter)) => {
+                            self.open_attach_picker_on(filter)
+                        }
                         SessionRailPointer::Process(target) => {
                             self.activate_process_row(&target);
                         }
@@ -569,10 +581,21 @@ impl App {
         column: u16,
         row: u16,
     ) -> Option<SessionRailPointer> {
-        if !matches!(self.input_ui.composer(), ComposerMode::Input) {
-            return None;
+        let agent = || self.agent_rail.attach_target_at(agents, column, row);
+        match self.input_ui.composer() {
+            ComposerMode::Input => {}
+            // The session asks again on return, so its request does not hold
+            // the person here.
+            ComposerMode::Questionnaire(_) | ComposerMode::Approval(_) => {
+                return agent()
+                    .filter(|target| {
+                        matches!(target, AgentRailTarget::Child(ChildTarget::Session(_)))
+                    })
+                    .map(SessionRailPointer::Agent);
+            }
+            _ => return None,
         }
-        if let Some(target) = self.agent_rail.attach_target_at(agents, column, row) {
+        if let Some(target) = agent() {
             return Some(SessionRailPointer::Agent(target));
         }
         self.process_panel
@@ -769,8 +792,7 @@ impl App {
         area: Rect,
         ctx: &mut FrameContext,
     ) -> Option<(Rect, usize, CopyHit)> {
-        if let Some(step) = self.setup_step() {
-            let origin = super::setup_screen::setup_composer_origin(area, step);
+        if let Some(origin) = self.setup_layout(area).map(|layout| layout.body) {
             let hit = self
                 .composer_frame(origin.width as usize, origin.height as usize)
                 .copy_hit?;

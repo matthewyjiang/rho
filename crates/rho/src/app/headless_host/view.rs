@@ -26,6 +26,7 @@ use crate::{
     app::{
         agent_concurrency::{RunSlot, SlotWait},
         automation_protocol::JsonlStream,
+        retry_wait,
         session_commands::{CommandSet, Hosting},
         session_events::LiveEvents,
         session_options,
@@ -55,6 +56,9 @@ const REPORT_HEARTBEAT: std::time::Duration = std::time::Duration::from_secs(10)
 pub(crate) struct HeadlessView<'a> {
     reporter: Option<&'a mut RunReporter>,
     wire: Option<WireView<'a>>,
+    /// Whether the session's notices and long waits to retry the provider
+    /// also go to stderr, for a run whose output shows only its answer.
+    notices_on_stderr: bool,
     /// The parent that answers a delegated child's questions.
     parent: Option<ParentQuestions>,
 }
@@ -65,6 +69,7 @@ impl<'a> HeadlessView<'a> {
         Self {
             reporter: None,
             wire: None,
+            notices_on_stderr: false,
             parent: None,
         }
     }
@@ -72,6 +77,13 @@ impl<'a> HeadlessView<'a> {
     /// Also keeps `reporter`'s status file and event log.
     pub(crate) fn reporting_to(mut self, reporter: &'a mut RunReporter) -> Self {
         self.reporter = Some(reporter);
+        self
+    }
+
+    /// Also writes the session's notices to stderr, and when the run waits
+    /// long to retry its provider.
+    pub(crate) fn telling_notices_on_stderr(mut self) -> Self {
+        self.notices_on_stderr = true;
         self
     }
 
@@ -156,6 +168,9 @@ impl<'a> HeadlessView<'a> {
                 biased;
                 Some((id, answer)) = asked.pending.next() => {
                     asked.tokens.remove(&id);
+                    if let Some(reporter) = self.reporter.as_deref_mut() {
+                        reporter.question_closed(&id);
+                    }
                     let _ = control.send(TurnControl::AnswerQuestion { id, answer });
                 }
                 changed = next_change(&mut slot_wait) => match changed {
@@ -197,6 +212,11 @@ impl<'a> HeadlessView<'a> {
         }
         match event {
             SessionEvent::Run(event) => {
+                if self.notices_on_stderr {
+                    if let Some(text) = retry_wait::long_wait_notice(&event) {
+                        eprintln!("rho: {text}");
+                    }
+                }
                 if let Some(reporter) = self.reporter.as_deref_mut() {
                     reporter.on_event(&event);
                 }
@@ -235,6 +255,14 @@ impl<'a> HeadlessView<'a> {
                     token.cancel();
                 }
             }
+            SessionEvent::Notice { text } => {
+                if self.notices_on_stderr {
+                    eprintln!("rho: {text}");
+                }
+                if let Some(reporter) = self.reporter.as_deref_mut() {
+                    reporter.notice(text);
+                }
+            }
             // A headless run is not named: the job is dropped unrun.
             SessionEvent::TitleRequested(_)
             | SessionEvent::MessageInserted(_)
@@ -243,7 +271,6 @@ impl<'a> HeadlessView<'a> {
             | SessionEvent::ApprovalWithdrawn { .. }
             | SessionEvent::PlanApprovalWithdrawn { .. }
             | SessionEvent::SecretWithdrawn { .. }
-            | SessionEvent::Notice { .. }
             | SessionEvent::RunClosed
             | SessionEvent::RunFinished { .. } => {}
         }

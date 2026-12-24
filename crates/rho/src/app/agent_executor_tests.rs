@@ -9,7 +9,9 @@ fn parent_selection_updates_are_shared_with_executor_clones() {
         Config::default(),
         PathBuf::new(),
         PathBuf::new(),
-        crate::app::agent_concurrency::AgentConcurrency::from_config(1),
+        crate::app::agent_concurrency::AgentConcurrency::from_config(Some(
+            std::num::NonZeroUsize::MIN,
+        )),
         SubagentHostInputBridge::new(),
         crate::app::subagent_messaging::SubagentNoticeBridge::new(),
     );
@@ -55,7 +57,9 @@ fn update_selection_does_not_alter_bound_claude_runtime() {
         },
         PathBuf::new(),
         PathBuf::new(),
-        crate::app::agent_concurrency::AgentConcurrency::from_config(1),
+        crate::app::agent_concurrency::AgentConcurrency::from_config(Some(
+            std::num::NonZeroUsize::MIN,
+        )),
         SubagentHostInputBridge::new(),
         crate::app::subagent_messaging::SubagentNoticeBridge::new(),
     );
@@ -129,7 +133,8 @@ fn update_selection_does_not_alter_bound_claude_runtime() {
         }
         BoundRuntime::Rho { .. }
         | BoundRuntime::Antigravity { .. }
-        | BoundRuntime::Devin { .. } => {
+        | BoundRuntime::Devin { .. }
+        | BoundRuntime::Kiro { .. } => {
             panic!("expected Claude bound runtime")
         }
     }
@@ -157,7 +162,8 @@ fn update_selection_does_not_alter_bound_claude_runtime() {
         }
         BoundRuntime::Rho { .. }
         | BoundRuntime::Antigravity { .. }
-        | BoundRuntime::Devin { .. } => {
+        | BoundRuntime::Devin { .. }
+        | BoundRuntime::Kiro { .. } => {
             panic!("expected Claude bound runtime")
         }
     }

@@ -10,6 +10,7 @@
 use pretty_assertions::assert_eq;
 use serde_json::{json, Value};
 
+use rho_a2ui::{AllowedMessage, Catalog, Express, Framing, PromptOptions};
 use rho_protocol::{
     methods::{SessionAttach, SessionDelete, SessionNewQueried, SessionSurfaceAction},
     AnswerStop, ApprovalSource, Ask, BackgroundStatus, BuildId, Client, ClientEnvironment,
@@ -182,7 +183,9 @@ async fn a_claude_session_serves_rhos_tools_as_its_own_calls() {
 // discovers rho's server in the revision agy speaks and lists them; a
 // served `questionnaire` call reaches the person as the session's question,
 // named by agy's announced tool call though agy's MCP call names none, and
-// their answer goes back as the call's result. Kills: agy served none (no
+// their answer goes back as the call's result. The Express notation, which
+// is longer than agy keeps of a result, comes back whole over two `ui`
+// calls. Kills: agy served none (no
 // stdio server declared, so no replies), the relay or its token broken (the
 // listing closed), discovery not offering agy's revision, the question
 // named by no tool call or another, the answer lost.
@@ -193,12 +196,10 @@ async fn an_antigravity_session_serves_rhos_tools_over_the_stdio_bridge() {
     let environment = fake_antigravity_playing(&sandbox, "session_tools.json");
     sandbox.set_permission_mode("bypass");
     let client = sandbox.start_daemon("tool-call").await;
+    let mut opening = on_antigravity(&sandbox, environment.clone(), /*parent*/ None);
+    opening.params.setup = drawing();
     let session = client
-        .request::<SessionNewQueried>(&on_antigravity(
-            &sandbox,
-            environment.clone(),
-            /*parent*/ None,
-        ))
+        .request::<SessionNewQueried>(&opening)
         .await
         .expect("the agent's session opens")
         .session;
@@ -217,10 +218,11 @@ async fn an_antigravity_session_serves_rhos_tools_over_the_stdio_bridge() {
     .await;
     let state = settled_job(&sandbox, &client, &session).await.state;
     let replies = journaled(&journal, "stdio/mcp", Part::Reply);
-    // Discovery, the listing and the questionnaire's answer.
+    // Discovery, the listing, the questionnaire's answer and the Express
+    // notation's two parts.
     assert_eq!(
         replies.len(),
-        3,
+        5,
         "{replies:#?}\nlog:\n{}",
         sandbox.isolated.daemon_log()
     );
@@ -235,6 +237,18 @@ async fn an_antigravity_session_serves_rhos_tools_over_the_stdio_bridge() {
         .collect();
     let (answered, failed) = call_result(&replies[2]);
     let answered: Value = serde_json::from_str(&answered).unwrap_or_default();
+    let (first, first_failed) = call_result(&replies[3]);
+    let (second, second_failed) = call_result(&replies[4]);
+    // The first part ends with a line that says how to get the second.
+    let first = first.rsplit_once("\n[Part ").map_or("", |(text, _)| text);
+    let ui = replies[1]["result"]["tools"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .find(|tool| tool["name"] == "ui")
+        .expect("the session serves `ui`");
+    let offers_parts = ui["inputSchema"]["properties"]["part"].is_object();
+    let notation = (format!("{first}{second}"), first_failed, second_failed);
 
     assert_eq!(
         (
@@ -243,6 +257,7 @@ async fn an_antigravity_session_serves_rhos_tools_over_the_stdio_bridge() {
             WITHHELD.map(|name| listed.iter().any(|listed| listed == name)),
             question.tool_call,
             (answered["answers"].clone(), failed),
+            (offers_parts, notation),
             state,
         ),
         (
@@ -251,6 +266,7 @@ async fn an_antigravity_session_serves_rhos_tools_over_the_stdio_bridge() {
             [false; 7],
             Some(ToolCallId::new("call_rho_ask")),
             (json!([{"id": "color", "answer": "Blue"}]), false),
+            (true, (express_notation(), false, false)),
             JobState::Completed,
         ),
         "log:\n{}",
@@ -346,7 +362,7 @@ fn drawing() -> SessionSetup {
 
 /// A daemon session on Claude Code, opened by a person from `environment`
 /// on a client that draws surfaces.
-async fn new_drawn_claude_session(
+pub(super) async fn new_drawn_claude_session(
     sandbox: &Sandbox,
     client: &Client,
     environment: ClientEnvironment,
@@ -358,6 +374,23 @@ async fn new_drawn_claude_session(
         .await
         .expect("the agent's session opens")
         .session
+}
+
+/// The Express notation for the surfaces a `ui` call can show.
+fn express_notation() -> String {
+    Express::with_default(Catalog::basic().clone(), vec![Catalog::rho().clone()])
+        .expect("the catalogs compile")
+        .prompt(&PromptOptions {
+            framing: Framing::Bare,
+            allowed: Some(vec![
+                AllowedMessage::CreateSurface,
+                AllowedMessage::UpdateComponents,
+                AllowedMessage::UpdateDataModel,
+                AllowedMessage::DeleteSurface,
+            ]),
+            examples: Vec::new(),
+        })
+        .expect("the notation renders")
 }
 
 /// The updates of call `id` among `events`.
@@ -415,7 +448,9 @@ fn pressed(shown: &ToolContent) -> Value {
 // those cards, which a reopen after a daemon restart replays as they went
 // out live. A served `ui` call that waits shows its surface to a client
 // that draws surfaces, and that client's action on it is what the agent
-// hears back.
+// hears back. The agent's instructions leave out the Express notation:
+// `tools/list` offers `notation`, and a call with it returns the notation
+// whole and shows no surface.
 // Owner: daemon sessions on an external runtime (served calls' cards).
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_served_call_shows_rhos_card_and_a_waiting_ui_call_takes_the_action() {
@@ -489,7 +524,29 @@ async fn a_served_call_shows_rhos_card_and_a_waiting_ui_call_takes_the_action() 
     let replayed = updates_of("toolu_rho_ui", &reopened.leave().await);
     let replies = journaled(&journal, "mcp/message", Part::Reply);
     let (heard, failed) = call_result(&replies[2]);
+    let notation = express_notation();
+    let ui = replies[1]["result"]["tools"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .find(|tool| tool["name"] == "ui")
+        .expect("the session serves `ui`");
+    let instructions = journaled(&journal, "session/new", Part::Param("_meta"));
+    let instructions = instructions[0]["systemPrompt"]["append"]
+        .as_str()
+        .expect("the session starts with rho's instructions");
 
+    assert_eq!(
+        (
+            instructions.contains(&notation),
+            ui["inputSchema"]["properties"]["notation"]["type"].clone(),
+            call_result(&replies[4]),
+            updates_of("toolu_rho_notation", &events)
+                .iter()
+                .any(|update| surface_of(update).is_some()),
+        ),
+        (false, json!("boolean"), (notation, false), false),
+    );
     assert_eq!(
         (
             state,

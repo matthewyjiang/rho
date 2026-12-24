@@ -242,3 +242,138 @@ async fn an_mcp_server_travels_with_its_header_sealed_and_reverts() {
         vec![]
     );
 }
+
+/// Runs `rho mcp secret set <server> <name>` in `sandbox`, piping `value`.
+#[cfg(unix)]
+fn store_secret(sandbox: &super::sessions::Sandbox, server: &str, name: &str, value: &str) {
+    use std::io::Write as _;
+
+    let mut child = sandbox
+        .rho("tool-call")
+        .args(["mcp", "secret", "set", server, name])
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    child
+        .stdin
+        .take()
+        .unwrap()
+        .write_all(value.as_bytes())
+        .unwrap();
+    let output = child.wait_with_output().unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+}
+
+// Covers: a secret stored on one machine with `rho mcp secret set` reaches
+// another with the server that reads it, over a client that sees only
+// ciphertext: a session there starts the server with the value, the daemon
+// logs it nowhere, and a revert takes back both the server and the secret,
+// leaving the one the target had stored under that name before.
+// Owner: daemon e2e (two daemons over their sockets).
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_mcp_server_starts_on_another_machine_with_its_stored_secret() {
+    use rho_protocol::DaemonFeature;
+    use rho_providers::credentials::FileCredentialStore;
+
+    use super::{
+        mcp_reload::{bash_true, run, Probe},
+        sessions::Sandbox,
+    };
+
+    const VALUE: &str = "fake-token-from-source";
+    let (source, target) = (Sandbox::new(), Sandbox::new());
+    let probe = Probe::new(&source);
+    source.set_config(
+        "bypass",
+        &probe.named("probe", "env_from_secret = [\"TOKEN\"]"),
+    );
+    target.set_config("bypass", "");
+    let from = source.start_daemon("tool-call").await;
+    let to = target.start_daemon("tool-call").await;
+    store_secret(&source, "probe", "TOKEN", VALUE);
+    store_secret(&target, "probe", "TOKEN", "fake-token-of-target");
+    for daemon in [&from, &to] {
+        assert!(daemon
+            .daemon_features()
+            .contains(&DaemonFeature::StoredMcpSecrets));
+    }
+    let token = SecretItem::mcp_stored("probe", "TOKEN");
+    let sync = SyncId::new("press-1");
+
+    let read = from
+        .request::<McpConfigGet>(&McpConfigGetParams::default())
+        .await
+        .unwrap();
+    let recipient = to
+        .request::<SyncRecipient>(&SyncRecipientParams::default())
+        .await
+        .unwrap()
+        .recipient;
+    let exported = from
+        .request::<SyncExport>(
+            &SyncExportParams::new(recipient, vec![token.clone()])
+                .with_mcp_revision(read.revision.clone()),
+        )
+        .await
+        .unwrap();
+    assert!(!serde_json::to_string(&(&read, &exported))
+        .unwrap()
+        .contains(VALUE));
+    let revision = to
+        .request::<McpConfigGet>(&McpConfigGetParams::default())
+        .await
+        .unwrap()
+        .revision;
+    let put = McpServerChange::Put {
+        identity: "probe".into(),
+        value: read.servers[0].value.clone(),
+        secrets: Vec::new(),
+    };
+    to.request::<McpConfigSet>(
+        &McpConfigSetParams::new(revision, vec![put])
+            .with_sealed(exported.sealed)
+            .with_sync(sync.clone()),
+    )
+    .await
+    .unwrap();
+    let session = target.new_session(&to).await;
+    run(&target, &to, &session, bash_true()).await;
+
+    let log = source.workspace.parent().unwrap().join("mcp.txt");
+    assert_eq!(
+        std::fs::read_to_string(log).unwrap_or_default(),
+        format!("{VALUE}\n"),
+        "log:\n{}",
+        target.isolated.daemon_log()
+    );
+    for sandbox in [&source, &target] {
+        assert!(!sandbox.isolated.daemon_log().contains(VALUE));
+    }
+
+    let item = SyncItem::mcp_server("probe");
+    assert_eq!(
+        to.request::<SyncRevert>(&SyncRevertParams::new(sync, vec![item.clone()]))
+            .await
+            .unwrap(),
+        SyncRevertResponse::new(vec![RevertedItem::new(item, RevertOutcome::Restored)])
+    );
+    let store = FileCredentialStore::with_rho_home(target.isolated.rho_home()).unwrap();
+    assert_eq!(
+        (
+            to.request::<McpConfigGet>(&McpConfigGetParams::default())
+                .await
+                .unwrap()
+                .servers,
+            store.get_secret("mcp-secret:probe:TOKEN").unwrap(),
+            store.get_secret("sync:journal").unwrap(),
+        ),
+        (vec![], Some("fake-token-of-target".to_owned()), None)
+    );
+}

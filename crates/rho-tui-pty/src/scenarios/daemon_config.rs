@@ -4,9 +4,11 @@ use anyhow::{ensure, Result};
 
 use super::{daemon_resume::write_daemon_config, DEFAULT_SIZE, SETTLE, STARTUP, STREAM};
 use crate::{
+    env::IsolatedHome,
     harness::PtyHarness,
     keys::Key,
     scenario::{Scenario, Step},
+    PtySize,
 };
 
 const ENV: &[(&str, &str)] = &[
@@ -72,8 +74,7 @@ fn set_compact_threshold(harness: &mut PtyHarness) -> Result<()> {
     harness.type_into_field("61")?;
     harness.inject_key(&Key::Enter)?;
     harness.wait_for_text("compact threshold: 61%; applies next turn", SETTLE)?;
-    // The status above is set as the write is sent; the row's own badge
-    // changes only once the daemon saved it and said so.
+    // The row's own badge changes with the daemon's notification.
     harness.wait_for_screen("the threshold row shows 61%", SETTLE, |screen| {
         screen
             .rows_text()
@@ -89,7 +90,34 @@ fn set_compact_threshold(harness: &mut PtyHarness) -> Result<()> {
     }
     harness.type_into_field("101")?;
     harness.inject_key(&Key::Enter)?;
-    harness.wait_for_text("must be at most 100; got 101", SETTLE)?;
+    harness.wait_for_text(
+        "could not save compact threshold: must be at most 100",
+        SETTLE,
+    )?;
+    close_config(harness)
+}
+
+fn turn_the_agent_cap_off(harness: &mut PtyHarness) -> Result<()> {
+    // Every agent page matches "agent"; only this one has Delegation, and only
+    // the open page shows its Subagents section.
+    open_category(harness, "delegation", "Subagents")?;
+    harness.type_into_field("concurrent agents")?;
+    harness.inject_key(&Key::Enter)?;
+    harness.wait_for_text("edit concurrent agents (1–512 or unlimited)", SETTLE)?;
+    harness.inject_key(&Key::End)?;
+    for _ in 0..2 {
+        harness.inject_key(&Key::Backspace)?;
+    }
+    harness.type_into_field("unlimited")?;
+    harness.inject_key(&Key::Enter)?;
+    harness.wait_for_screen("the agents row shows no cap", SETTLE, |screen| {
+        screen
+            .rows_text()
+            .iter()
+            // The help beside the row quotes the word; its badge does not.
+            .map(|row| row.replace("\"unlimited\"", ""))
+            .any(|row| row.contains("Concurrent agents") && row.contains("unlimited"))
+    })?;
     close_config(harness)
 }
 
@@ -193,6 +221,7 @@ fn lowering_prompt_history_asks_first(harness: &mut PtyHarness) -> Result<()> {
 // and takes effect live (zen re-renders the transcript; vim mode turns on, and
 // off again from the page's default row); an agent setting shows its saved
 // value once the daemon confirms it, and one the daemon refuses says why;
+// the agent cap takes "unlimited" where the daemon says it does;
 // lowering the prompt history limit asks before deleting prompts, a reset
 // to a lower default included. Fails if
 // `/config` edits only local state, or if a change never comes back from the
@@ -217,6 +246,7 @@ pub(super) const DAEMON_CONFIG: Scenario = Scenario::new(
         Step::Custom(zen_condenses_the_tool_card),
         Step::Phase("compact_threshold"),
         Step::Custom(set_compact_threshold),
+        Step::Custom(turn_the_agent_cap_off),
         Step::Phase("editing_mode"),
         Step::Custom(editing_mode_and_its_default),
         Step::Phase("prompt_history_limit"),
@@ -363,3 +393,113 @@ fn space_types_into_the_model_filter(harness: &mut PtyHarness) -> Result<()> {
     }
     Ok(())
 }
+
+const CHORDS: &str = "# mine\n[keybindings]\nsearch_transcript = \"ctrl+f\" # keep\n";
+
+fn setup_broken_theme(home: &IsolatedHome) -> Result<()> {
+    write_daemon_config(home)?;
+    let themes = home.rho_home().join("themes");
+    std::fs::create_dir_all(&themes)?;
+    std::fs::write(themes.join("broken.json"), "{bad")?;
+    std::fs::write(&home.tui_path, CHORDS)?;
+    Ok(())
+}
+
+fn a_refusal_shows_on_the_page(harness: &mut PtyHarness) -> Result<()> {
+    // Hidden row data holds "agent" too; only the category shows it.
+    open_category(harness, "Agent", "Permission mode")?;
+    harness.wait_for_text("Agent · Type to search", SETTLE)?;
+    harness.inject_key(&Key::Enter)?;
+    harness.wait_for_text("Permission mode · Type to search", SETTLE)?;
+    harness.type_into_field("Auto")?;
+    harness.inject_key(&Key::Enter)?;
+    harness.wait_for_screen("the open page says why", SETTLE, |screen| {
+        let rows = screen.rows_text();
+        let row = |text: &str| rows.iter().position(|row| row.contains(text));
+        row("Permission classifier model")
+            .zip(row("could not save permission mode: auto needs"))
+            .zip(row("Agent · Type to search"))
+            .is_some_and(|((setting, error), footer)| setting < error && error < footer)
+    })?;
+    ensure!(
+        !harness.screen().contains_text("permission mode: Auto"),
+        "a refused change reads as saved:\n{}",
+        harness.screen().contents()
+    );
+    close_config(harness)
+}
+
+fn the_status_line_follows_the_default_model(harness: &mut PtyHarness) -> Result<()> {
+    open_category(harness, "^models", "Conversation model")?;
+    harness.inject_key(&Key::Enter)?;
+    harness.wait_for_text("Conversation model · Type to search", SETTLE)?;
+    harness.type_into_field("grok-4.5")?;
+    harness.inject_key(&Key::Enter)?;
+    harness.wait_for_text("Models · Type to search", SETTLE)?;
+    close_config(harness)?;
+    harness.wait_for_screen("the status line names the new default", SETTLE, |screen| {
+        screen
+            .rows_text()
+            .iter()
+            .any(|row| row.contains("Bypass ·") && row.contains("grok-4.5"))
+    })
+}
+
+fn a_theme_is_saved(harness: &mut PtyHarness) -> Result<()> {
+    let tui_toml = harness
+        .working_directory()
+        .and_then(std::path::Path::parent)
+        .ok_or_else(|| anyhow::anyhow!("matrix workspace has no isolated home parent"))?
+        .join("home/.rho/tui.toml");
+    harness.submit_text("/theme")?;
+    harness.wait_for_text("Enter apply", SETTLE)?;
+    // Raw text on the terminal is on no frame, so the bytes tell.
+    ensure!(
+        !String::from_utf8_lossy(harness.raw_output()).contains("broken.json"),
+        "the broken theme file printed over the screen:\n{}",
+        harness.screen().contents()
+    );
+    harness.type_into_field("broken")?;
+    harness.wait_for_text("Enter unavailable", SETTLE)?;
+    harness.wait_for_text("invalid", SETTLE)?;
+    for _ in 0.."broken".len() {
+        harness.inject_key(&Key::Backspace)?;
+    }
+    harness.type_into_field("dracula")?;
+    harness.inject_key(&Key::Enter)?;
+    harness.wait_for_text("theme: Dracula", SETTLE)?;
+    let saved = std::fs::read_to_string(&tui_toml)?;
+    ensure!(
+        saved == format!("theme = \"dracula\"\n{CHORDS}"),
+        "tui.toml after choosing a theme:\n{saved}"
+    );
+    Ok(())
+}
+
+// Covers: a change the daemon refuses shows why on the open page at 80x24
+// and never reads as saved; `/config` search finds the category it names;
+// the status line of a session without a prompt follows the default model;
+// `/theme` saves its choice and marks a broken theme file instead of
+// printing over the screen.
+// Owner: interactive TUI settings screen
+pub(super) const CONFIG_FEEDBACK: Scenario = Scenario::new(
+    "config_feedback",
+    "Show refused settings, the new default model, and a saved theme as they are",
+    PtySize { rows: 24, cols: 80 },
+    &[
+        Step::WaitText {
+            text: "Bypass ·",
+            timeout: STARTUP,
+        },
+        Step::Phase("refused_change"),
+        Step::Custom(a_refusal_shows_on_the_page),
+        Step::Phase("default_model"),
+        Step::Custom(the_status_line_follows_the_default_model),
+        Step::Phase("theme"),
+        Step::Custom(a_theme_is_saved),
+        Step::ExitCommand,
+    ],
+    /*smoke*/ false,
+)
+.with_setup(setup_broken_theme)
+.with_env(ENV);

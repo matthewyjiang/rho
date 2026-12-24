@@ -44,9 +44,12 @@ pub(super) const MIN_SESSION_VERSION: u32 = 4;
 /// reference same-node model messages (`display_rows::MODEL_REF_VERSION`);
 /// older binaries reject the header instead of misreading rows.
 pub(super) const SESSION_VERSION: u32 = 5;
-/// Version of a file a handoff moved to another runtime, which its header
-/// takes as that handoff is saved (`engine_change.rs`): an older binary would
-/// reopen it on the runtime the header names, so it rejects the header.
+/// Version of a file whose turns run on a runtime its agent's id does not
+/// say: one a handoff moved to another runtime, which its header takes as
+/// that handoff is saved (`engine_change.rs`), or one an agent that isn't its
+/// runtime's own runs (`SessionEngine::AgentSession`), from its creation. An
+/// older binary would reopen it on the runtime the header or the agent
+/// names, so it rejects the header.
 /// Rows are stored as in version 5.
 pub(super) const ENGINE_CHANGE_VERSION: u32 = 6;
 /// Newest header version this binary opens.
@@ -124,11 +127,13 @@ impl SessionStore {
     /// once on a miss, so a session another process saved before indexing it
     /// is still found.
     pub(super) fn workspace_of(root: &Path, id: &str) -> anyhow::Result<Option<PathBuf>> {
-        if let Some(cwd) = indexed_workspace(root, id)? {
-            return Ok(Some(cwd));
-        }
-        index::reconcile_all_workspaces(root)?;
-        indexed_workspace(root, id)
+        Ok(find_indexed(root, id)?.map(|found| found.cwd))
+    }
+
+    /// The file of the session saved under exactly `id`, found as
+    /// [`Self::workspace_of`] finds its workspace.
+    pub(super) fn file_of(root: &Path, id: &str) -> anyhow::Result<Option<PathBuf>> {
+        Ok(find_indexed(root, id)?.map(|found| found.path))
     }
 
     /// [`Self::workspace_of`] of each of `ids`, in order, each with its own
@@ -208,7 +213,17 @@ impl SessionStore {
         self.ensure_dir()?;
         match index::list_workspace_sessions(&self.root, &self.cwd) {
             Ok(summaries) => Ok(summaries),
-            Err(_) => self.list_by_scan(),
+            Err(error) => {
+                let sqlite_code = crate::sqlite_support::extended_code(&error);
+                tracing::warn!(
+                    operation = "list a workspace's sessions",
+                    database = sqlite_code.map(|_| "sessions/index.sqlite3"),
+                    sqlite_code,
+                    error = %format_args!("{error:#}"),
+                    "the session index failed; listing transcripts without titles or marks"
+                );
+                self.list_by_scan()
+            }
         }
     }
 
@@ -259,6 +274,26 @@ pub(crate) struct StoredDisplayMessage {
     /// (`SessionNode::display_origins`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) message_origin: Option<rho_protocol::MessageOrigin>,
+    /// What the row, a tool result, showed that the model did not get
+    /// (`SessionNode::display_outputs`). Only
+    /// `SessionTree::projected_display_rows` fills it: a later node may hold
+    /// it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) output: Option<std::sync::Arc<super::display_marks::ShownOutput>>,
+}
+
+impl StoredDisplayMessage {
+    /// A row that shows `message`, saved at `timestamp`, with no marks.
+    pub(crate) fn new(timestamp: String, message: Message) -> Self {
+        Self {
+            timestamp,
+            message,
+            key: None,
+            subagent: None,
+            message_origin: None,
+            output: None,
+        }
+    }
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -483,7 +518,7 @@ impl Session {
         engine: Option<&SessionEngine>,
     ) -> anyhow::Result<()> {
         self.append_entry(&SessionEntry::Session {
-            version: SESSION_VERSION,
+            version: SessionEngine::header_version(engine),
             id,
             timestamp: created_at.to_string(),
             cwd: self.cwd.clone(),
@@ -498,7 +533,7 @@ impl Session {
             engine: engine.cloned(),
         })?;
         let id = agent.map(|agent| agent.id.as_str());
-        let _ = index::record_created(self, created_at, id, provenance);
+        let _ = index::record_created(self, created_at, id, engine, provenance);
         Ok(())
     }
 
@@ -554,11 +589,30 @@ impl Session {
 /// The workspace the index names for the session saved under exactly `id`,
 /// without reconciling it; `None` when it names none.
 fn indexed_workspace(root: &Path, id: &str) -> anyhow::Result<Option<PathBuf>> {
+    Ok(indexed(root, id)?.map(|found| found.cwd))
+}
+
+/// [`indexed`], the index reconciled once on a miss.
+fn find_indexed(root: &Path, id: &str) -> anyhow::Result<Option<ResolvedSession>> {
+    if let Some(found) = indexed(root, id)? {
+        return Ok(Some(found));
+    }
+    index::reconcile_all_workspaces(root)?;
+    indexed(root, id)
+}
+
+/// The session indexed under exactly `id`, in whichever workspace it is.
+fn indexed(root: &Path, id: &str) -> anyhow::Result<Option<ResolvedSession>> {
     let exact: Vec<_> = index::matching_sessions_any_workspace(root, id)?
         .into_iter()
         .filter(|(path, _)| session_id_from_path(path).as_deref() == Some(id))
         .collect();
-    Ok(single_workspace(&exact, id)?.map(|(_, cwd)| cwd.clone()))
+    let found = single_workspace(&exact, id)?;
+    Ok(found.map(|(path, cwd)| ResolvedSession {
+        id: id.to_owned(),
+        path: path.clone(),
+        cwd: cwd.clone(),
+    }))
 }
 
 /// Workspace directory recorded on the session header line.
@@ -748,6 +802,7 @@ pub(super) fn test_transcript(cwd: &Path, id: &str, created_at: u64, prompts: &[
                 display_keys: Default::default(),
                 display_subagents: Default::default(),
                 display_origins: Default::default(),
+                display_outputs: Default::default(),
                 turn_end: None,
                 transition: StoredStateTransition::Snapshot {
                     snapshot: Box::new(snapshot),

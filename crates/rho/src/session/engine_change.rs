@@ -96,6 +96,11 @@ impl Session {
         SessionUnit::from_path(&self.path)?.agent_dir()
     }
 
+    /// The runtime that runs this session's turns ([`SessionTree::runtime`]).
+    pub(crate) fn runtime(&self) -> anyhow::Result<AgentRuntime> {
+        self.with_session_tree(SessionTree::runtime)
+    }
+
     /// The session as a handoff from Rho's loop to an agent left it, if
     /// one did.
     pub(crate) fn handed_off(&self) -> anyhow::Result<Option<HandedOff>> {
@@ -105,7 +110,7 @@ impl Session {
     /// What runs the turns of the session saved under exactly `id` in
     /// `cwd`'s workspace, and how a handoff to that engine left it, read
     /// without opening it, which another process may hold; an error when
-    /// nothing is saved under `id` there. Only a version 6 file holds a
+    /// nothing is saved under `id` there. Only a version 6 file may hold a
     /// handoff that moves them, so another file's header is all it reads.
     pub(crate) fn turn_engine_by_id(cwd: &Path, id: &str) -> anyhow::Result<TurnEngine> {
         let path = resolve_saved(cwd, id)?.path;
@@ -126,7 +131,12 @@ impl Session {
         // Only an engine a handoff moved the session to was left by it.
         let handed_off = match engine {
             Some(SessionEngine::AcpSession { .. }) => handed_off_in(&tree)?,
-            Some(SessionEngine::Acp { .. } | SessionEngine::Unknown) | None => None,
+            Some(
+                SessionEngine::Acp { .. }
+                | SessionEngine::AgentSession { .. }
+                | SessionEngine::Unknown,
+            )
+            | None => None,
         };
         Ok(TurnEngine { engine, handed_off })
     }
@@ -170,7 +180,9 @@ impl Session {
 pub(super) fn agent_runtime(runtime: AgentRuntime) -> Option<crate::agent::AgentRuntime> {
     use crate::agent::AgentRuntime as Runtime;
     match Runtime::try_from(runtime) {
-        Ok(agent @ (Runtime::ClaudeCli | Runtime::Antigravity | Runtime::Devin)) => Some(agent),
+        Ok(
+            agent @ (Runtime::ClaudeCli | Runtime::Antigravity | Runtime::Devin | Runtime::Kiro),
+        ) => Some(agent),
         Ok(Runtime::Rho) | Err(_) => None,
     }
 }
@@ -208,7 +220,7 @@ fn handed_off_in(tree: &SessionTree) -> anyhow::Result<Option<HandedOff>> {
 /// artifacts, or one an agent created, whose folder still holds the
 /// conversation the agent would resume instead of starting from the
 /// summary.
-fn engine_after(
+pub(super) fn engine_after(
     path: &Path,
     header: Option<SessionEngine>,
     latest: Option<&ContextHandoff>,

@@ -17,10 +17,16 @@ fn machine_path() -> Option<OsString> {
 }
 
 pub(crate) fn installed(program: &'static str) -> Option<CliExecutable> {
+    CliExecutable::resolve_in(program, Some(&lookup_path()?))
+}
+
+/// The `PATH` [`run`] gives a program, to look the program up on; none in a
+/// test, which must not run the machine's own.
+pub(crate) fn lookup_path() -> Option<OsString> {
     if cfg!(test) {
         return None;
     }
-    CliExecutable::resolve_in(program, Some(&machine_path()?))
+    machine_path()
 }
 
 /// Only provider-owned constant arguments. Discard all spawn diagnostics at

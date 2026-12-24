@@ -18,6 +18,8 @@ use super::super::{
     machine::Machine,
     machine_test_support::{caller, caller_on, host, machine_in},
 };
+#[cfg(unix)]
+use super::{Spawn, Terminal};
 use crate::pty::{QueryReply, QueryWatch};
 
 /// Failure bound for each wait on what a shell prints. The tests
@@ -146,6 +148,19 @@ impl<'a> Shell<'a> {
     }
 }
 
+/// Waits until `condition` holds, looking again and again; past
+/// [`DEADLINE`] it fails with `expected`.
+#[cfg(unix)]
+async fn wait_until(expected: &str, condition: impl Fn() -> bool) {
+    let deadline = tokio::time::Instant::now() + DEADLINE;
+    while !condition() {
+        // timing-ok: tripwire on a 20 s DEADLINE, not the sync
+        assert!(tokio::time::Instant::now() < deadline, "{expected}");
+        // timing-ok: poll interval of a tripwire wait
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+}
+
 fn cells(count: u16) -> NonZeroU16 {
     NonZeroU16::new(count).unwrap()
 }
@@ -252,16 +267,7 @@ async fn a_shell_that_ended_lets_go_of_the_terminal_a_job_it_left_holds() {
     );
     let end = shell.ending().await;
     let hung = home.path().join("hung");
-    let deadline = tokio::time::Instant::now() + DEADLINE;
-    while !hung.exists() {
-        // timing-ok: tripwire on a 20 s DEADLINE, not the sync
-        assert!(
-            tokio::time::Instant::now() < deadline,
-            "the job's terminal is still open"
-        );
-        // timing-ok: poll interval of a tripwire wait
-        tokio::time::sleep(Duration::from_millis(10)).await;
-    }
+    wait_until("the job's terminal should close", || hung.exists()).await;
 
     assert_eq!(end, HostStreamEnd::exited(4));
 }
@@ -352,46 +358,124 @@ fn printed_pid(text: &str, label: &str) -> i32 {
         .unwrap_or_else(|| panic!("no {marker} in {text}"))
 }
 
+/// A shell with a job in its foreground, started with a hang-up grace of
+/// the test's.
+#[cfg(unix)]
+struct ShellWithJob {
+    caller: Caller,
+    id: HostStreamId,
+    shell: i32,
+    job: i32,
+}
+
+#[cfg(unix)]
+impl ShellWithJob {
+    /// Starts `/bin/sh` in `home` and `script` in its foreground, once the
+    /// script wrote its process id to `job`.
+    async fn start(home: &Path, script: &str, hangup_grace: Duration) -> Self {
+        std::fs::write(home.join("job.sh"), script).unwrap();
+        let caller = caller();
+        let output = caller.open_stream().unwrap();
+        let id = output.id().clone();
+        let (terminal, handle) = Terminal::start(Spawn {
+            program: "/bin/sh".into(),
+            args: &["-l"],
+            folder: home.to_path_buf(),
+            environment: [
+                ("PATH".to_owned(), std::env::var("PATH").unwrap()),
+                ("HOME".to_owned(), home.to_str().unwrap().to_owned()),
+            ]
+            .into_iter()
+            .collect(),
+            columns: 80,
+            rows: 24,
+            hangup_grace,
+        })
+        .unwrap();
+        tokio::spawn(terminal.run(output));
+        let typed = handle.write(b"echo $$ > shell; sh job.sh\r".to_vec());
+        assert!(typed.is_ok());
+        // `None` until the whole line is written.
+        let pid = |name: &str| -> Option<i32> {
+            let line = std::fs::read_to_string(home.join(name)).ok()?;
+            line.strip_suffix('\n')?.parse().ok()
+        };
+        wait_until("the job should start", || pid("job").is_some()).await;
+        let started = Self {
+            caller,
+            id,
+            shell: pid("shell").unwrap(),
+            job: pid("job").unwrap(),
+        };
+        assert!(running(started.shell) && running(started.job));
+        started
+    }
+
+    fn close_stream(&self) {
+        self.caller.close_stream(&self.id);
+    }
+
+    async fn wait_until_gone(&self) {
+        wait_until("the shell and its job should be gone", || {
+            !running(self.shell) && !running(self.job)
+        })
+        .await;
+    }
+}
+
 // Covers: closing a shell's stream, as a closed terminal or connection
-// does, hangs up on the shell and the job in its foreground: the job's
-// hang-up handler gets its grace to finish, and what is left once it is
-// over is killed, so nothing the shell ran outlives its terminal.
+// does, hangs up on the shell and the job in its foreground, and the job's
+// hang-up handler is not killed while it cleans up within its grace.
 // Owner: daemon host shell.
 #[cfg(unix)]
 #[tokio::test]
-async fn closing_a_shells_stream_hangs_up_on_the_shell_and_its_foreground_job() {
+async fn a_hung_up_job_finishes_its_cleanup_within_the_grace() {
     let home = tempfile::tempdir().unwrap();
-    let machine = shell_machine(home.path());
-    let mut shell = Shell::open(&machine, caller(), home.path()).await;
-    std::fs::write(
-        home.path().join("job.sh"),
-        // On SIGHUP it cleans up at once, well within the grace, then
-        // ignores the rest.
-        "trap 'echo done > cleaned; trap \"\" HUP; sleep 1000' HUP\n\
-         echo \"job=$$.\"\n\
-         sleep 1000\n",
-    )
-    .unwrap();
+    // The handler ignores further hang-ups first: the kernel sends the
+    // foreground one more as the shell, its session's leader, exits.
+    // The job waits in short sleeps, as `sh` runs a trap only once the
+    // command it waits on ended, and one it had yet to start misses the
+    // hang-up. Each wait ends should the test fail and remove its folder.
+    let script = "trap 'trap \"\" HUP\n\
+                  touch cleaning\n\
+                  while [ -e cleaning ] && [ ! -e release ]; do sleep 0.01; done\n\
+                  echo done > cleaned\n\
+                  exit' HUP\n\
+                  echo $$ > job\n\
+                  while [ -e job ]; do sleep 0.01; done\n";
+    // Longer than the test can run, so only the handler ends the job.
+    let grace = Duration::from_secs(3600);
+    let shell = ShellWithJob::start(home.path(), script, grace).await;
 
-    shell.type_in("echo \"shell=$$\"; sh job.sh\r");
-    // Only the job's output ends its pid with `.`.
-    shell.wait_for(".\r\n").await;
-    let text = shell.text();
-    let pids = [printed_pid(&text, "shell"), printed_pid(&text, "job")];
-    assert!(pids.iter().all(|pid| running(*pid)), "{text}");
-    shell.caller.close_stream(&shell.id);
+    shell.close_stream();
+    // Or the job is gone, which the last assertion reports.
+    wait_until("the job should hear the hang-up", || {
+        home.path().join("cleaning").exists() || !running(shell.job)
+    })
+    .await;
+    std::fs::write(home.path().join("release"), "").unwrap();
+    shell.wait_until_gone().await;
 
-    let deadline = tokio::time::Instant::now() + DEADLINE;
-    while pids.iter().any(|pid| running(*pid)) {
-        // timing-ok: tripwire on a 20 s DEADLINE, not the sync
-        assert!(tokio::time::Instant::now() < deadline, "{pids:?} still run");
-        // timing-ok: poll interval of a tripwire wait
-        tokio::time::sleep(Duration::from_millis(10)).await;
-    }
     assert_eq!(
         std::fs::read_to_string(home.path().join("cleaned")).ok(),
-        Some("done\n".to_owned())
+        Some("done\n".to_owned()),
+        "the job was killed before its cleanup finished"
     );
+}
+
+// Covers: a job that ignores the hang-up is killed once the grace is over,
+// so nothing the shell ran in its foreground outlives its terminal.
+// Owner: daemon host shell.
+#[cfg(unix)]
+#[tokio::test]
+async fn a_job_that_ignores_the_hang_up_is_killed_after_the_grace() {
+    let home = tempfile::tempdir().unwrap();
+    let script = "trap '' HUP\necho $$ > job\nwhile [ -e job ]; do sleep 0.01; done\n";
+    let shell = ShellWithJob::start(home.path(), script, Duration::ZERO).await;
+
+    shell.close_stream();
+
+    shell.wait_until_gone().await;
 }
 
 // Covers: input a shell is not reading waits in the daemon up to

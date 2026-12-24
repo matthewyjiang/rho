@@ -1,22 +1,22 @@
 //! The `rho/forge/*` host calls on the daemon's machine (`docs/protocol.md`,
-//! "The forge CLI on the daemon's machine"): rho-ui's check of `gh`, its
-//! acting on a pull request through it, and its fetching of a forge's
-//! pictures, which it ran over ssh as shell scripts, ported from those
-//! scripts and the Rust twins it ran on its own machine. Each call runs
-//! `gh` with the login environment, never letting it prompt, within
-//! [`FORGE_DEADLINE_SECS`] in all, and is logged with the pull request it
-//! names, or the scheme, host and path of a URL: never a URL's query, a
-//! comment's text or a token.
+//! "Source control forges"): listing its forges, acting on a pull request,
+//! and fetching a forge's pictures, and the earlier check of `gh` alone.
+//! Which forge serves a host is the pull request service's to say
+//! (`ForgeRegistry`). Each call runs `gh` with the login environment, never
+//! letting it prompt, or the host's adapter (`pull_requests::adapter`), within [`FORGE_DEADLINE_SECS`] in all, and is logged
+//! with the pull request it names, or the scheme, host and path of a URL:
+//! never a URL's query, a comment's text or a token.
 //!
-//! This module answers the calls and keeps how `gh` runs; `status`, `act`
-//! and `fetch` do the work.
+//! This module answers the calls and keeps how `gh` runs; `list`, `status`,
+//! `act` and `fetch` do the work.
 
 use std::{future::Future, path::Path, time::Duration};
 
 use rho_protocol::{
     methods::{
-        ForgeFetchParams, ForgeFetchResponse, ForgePullRequestActParams,
-        ForgePullRequestActResponse, ForgeStatusParams, GhStatus, FORGE_DEADLINE_SECS,
+        ForgeActParams, ForgeActResponse, ForgeFetchParams, ForgeFetchResponse, ForgeListParams,
+        ForgeListResponse, ForgePullRequestActParams, ForgePullRequestActResponse,
+        ForgeStatusParams, GhStatus, FORGE_DEADLINE_SECS,
     },
     Caller, ClientEnvironment, ForgeService, RpcError,
 };
@@ -34,6 +34,7 @@ use crate::{
 
 mod act;
 mod fetch;
+mod list;
 mod status;
 
 pub(super) use fetch::Web;
@@ -42,6 +43,24 @@ pub(super) use fetch::Web;
 const FORGE_DEADLINE: Duration = Duration::from_secs(FORGE_DEADLINE_SECS);
 
 impl ForgeService for Machine {
+    /// Answered in `list.rs`.
+    async fn list(
+        &self,
+        caller: Caller,
+        params: ForgeListParams,
+    ) -> Result<ForgeListResponse, RpcError> {
+        list::list(self, caller, params).await
+    }
+
+    /// Answered in `act.rs`.
+    async fn act_by_host(
+        &self,
+        caller: Caller,
+        params: ForgeActParams,
+    ) -> Result<ForgeActResponse, RpcError> {
+        act::act_by_host(self, caller, params).await
+    }
+
     /// Answered in `status.rs`.
     async fn status(
         &self,
@@ -88,8 +107,8 @@ fn gh_command(program: &Path, environment: &ClientEnvironment) -> Command {
     command
 }
 
-/// Runs `call`, all of a forge call that runs `gh`, within
-/// [`FORGE_DEADLINE`]: past it, the `gh` running is killed and the call
+/// Runs `call`, all of a forge call that runs a program, within
+/// [`FORGE_DEADLINE`]: past it, the program running is killed and the call
 /// fails saying so.
 async fn within_deadline<T>(
     call: impl Future<Output = Result<T, RpcError>>,
@@ -99,13 +118,18 @@ async fn within_deadline<T>(
         Err(_) => {
             tracing::warn!(
                 deadline_secs = FORGE_DEADLINE_SECS,
-                "gh didn't answer in time, so it was killed"
+                "a forge's program didn't answer in time, so it was killed"
             );
-            Err(failed(format!(
-                "gh didn't answer within {FORGE_DEADLINE_SECS} s (FORGE_DEADLINE_SECS)."
-            )))
+            Err(out_of_time())
         }
     }
+}
+
+/// What a call, or a forge of `rho/forge/list`, past [`FORGE_DEADLINE`] says.
+fn out_of_time() -> RpcError {
+    failed(format!(
+        "The forge didn't answer within {FORGE_DEADLINE_SECS} s (FORGE_DEADLINE_SECS)."
+    ))
 }
 
 #[cfg(all(test, unix))]

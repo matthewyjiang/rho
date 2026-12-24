@@ -31,9 +31,9 @@ pub(in crate::tui) fn inline_choice_frame(
         width,
         Theme::text().add_modifier(Modifier::BOLD),
     );
-    if !choice.description.is_empty() {
+    for line in choice.description.lines() {
         lines.extend(indented_wrapped_lines(
-            &choice.description,
+            line,
             /*indent*/ 0,
             width,
             Theme::dim(),
@@ -53,6 +53,10 @@ pub(in crate::tui) fn inline_choice_frame(
                 .chain(hints.iter().map(String::as_str))
                 .chain([esc]);
             push_footer(&mut lines, keys, width);
+            return ComposerFrame::new(lines, Position { x: 0, y: 0 });
+        }
+        ChoiceLayout::Notice => {
+            push_footer(&mut lines, [esc], width);
             return ComposerFrame::new(lines, Position { x: 0, y: 0 });
         }
     }
@@ -88,16 +92,21 @@ pub(in crate::tui) fn inline_choice_frame(
         .options
         .iter()
         .filter(|option| option.available)
-        .map(|option| option.shortcut.to_string())
+        .filter_map(|option| option.shortcut)
+        .map(String::from)
         .collect::<Vec<_>>()
         .join("/");
     let shortcut_hint = format!("{shortcuts} choose");
     lines.push(Line::default());
-    push_footer(
-        &mut lines,
-        ["↑↓ move", "Enter/Space choose", &shortcut_hint, esc],
-        width,
-    );
+    if shortcuts.is_empty() {
+        push_footer(&mut lines, ["↑↓ move", "Enter choose", esc], width);
+    } else {
+        push_footer(
+            &mut lines,
+            ["↑↓ move", "Enter/Space choose", &shortcut_hint, esc],
+            width,
+        );
+    }
     // The composer viewport follows this row even though choices hide the caret.
     ComposerFrame {
         choice_hits,
@@ -144,7 +153,10 @@ fn option_lines(option: &InlineChoiceOption, focused: bool, width: usize) -> Vec
         Theme::dim()
     };
     // Reserve at least one cell for the label, even in a tiny terminal.
-    let prefix = format!("{marker} {}  ", option.shortcut);
+    let prefix = option.shortcut.map_or_else(
+        || format!("{marker} "),
+        |shortcut| format!("{marker} {shortcut}  "),
+    );
     let prefix = truncate_to_display_width(&prefix, width.saturating_sub(1));
     let indent = display_width(&prefix);
     let mut lines = Vec::new();

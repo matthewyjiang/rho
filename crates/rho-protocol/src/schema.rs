@@ -10,11 +10,10 @@
 //! cargo run -p rho-protocol --example protocol_schema > crates/rho-protocol/schema/protocol.json
 //! ```
 //!
-//! CI compares it with the last release's (`scripts/check_protocol_compat.py`):
-//! a change a protocol minor does not allow fails unless the major rises, and
-//! any other change needs the minor to rise. While the major is 0, CI also
-//! compares each change with the commit before it, where any change to the
-//! wire needs the minor to rise.
+//! CI compares each change with the last release's
+//! (`scripts/check_protocol_compat.py`): anything but an addition fails unless
+//! the major rises. While the major is 0 the version stays put; from major 1
+//! on, an addition needs the minor to rise.
 
 use schemars::{generate::SchemaSettings, JsonSchema, SchemaGenerator};
 use serde::{ser::SerializeMap, Serialize, Serializer};
@@ -27,8 +26,8 @@ use crate::{
 };
 
 /// The marker on the `Unknown` variant of an enum that reads every value it
-/// does not know as `Unknown` (`#[serde(other)]`), so a protocol minor may
-/// add values to it.
+/// does not know as `Unknown` (`#[serde(other)]`), so a later release
+/// may add values to it.
 const OTHER: &str = "x-rho-other";
 
 /// The protocol's JSON Schema (draft 2020-12). Wire types are under
@@ -74,6 +73,15 @@ impl Serialize for Document<'_> {
         }
         map.end()
     }
+}
+
+/// `value` as pretty JSON with a final newline, each object's members in name
+/// order.
+pub(crate) fn sorted_text(value: &Value) -> String {
+    let mut text =
+        serde_json::to_string_pretty(&Sorted(value)).expect("a JSON value always serializes");
+    text.push('\n');
+    text
 }
 
 /// A value with each object's members in name order, whatever order

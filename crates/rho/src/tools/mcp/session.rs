@@ -468,10 +468,10 @@ async fn establish_session(
             // Looked up on the session's `PATH`; a path with a separator
             // resolves against this process's working directory.
             let working_directory = std::env::current_dir().with_context(|| {
-                format!("cannot read the working directory to find MCP executable `{command}`")
+                "cannot read the working directory to find the MCP server's `command`"
             })?;
             let executable = which::which_in(command, environment.path(), working_directory)
-                .with_context(|| format!("MCP executable `{command}` was not found"))
+                .context("the program the MCP server's `command` names was not found")
                 .map_err(McpStdioStartFailed)?;
             let mut command = tokio::process::Command::new(executable);
             command.args(args);
@@ -786,7 +786,7 @@ fn apply_stdio_environment(
     command.envs(env);
     for (name, variable) in env_from_env {
         let value = environment.read(variable).with_context(|| {
-            format!("environment variable `{variable}` for MCP child variable `{name}` is not set")
+            format!("the environment variable that MCP child variable `{name}` takes its value from is not set")
         })?;
         command.env(name, value);
     }

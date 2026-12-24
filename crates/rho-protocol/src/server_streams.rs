@@ -13,11 +13,12 @@ use crate::{
     login_relay::LoginStream,
     methods::{
         AuthLogin, AuthLoginParams, BrowserWatch, BrowserWatchParams, DaemonFeature, JobList,
-        JobListQuery, LoginId, McpLogin, McpLoginParams, SessionAttachQueried, SessionAttachQuery,
-        SessionObserveQuery,
+        JobListQuery, LoginId, McpLogin, McpLoginParams, RuntimeLogin, RuntimeLoginParams,
+        SessionAttachQueried, SessionAttachQuery, SessionObserveQuery,
     },
     server::Service,
     server_codec::encode_result,
+    server_host::{Caller, HostService as _},
     server_outbox::Responder,
     server_settings::{self, WatchRequest},
 };
@@ -32,6 +33,9 @@ pub(crate) enum StreamRequest {
     Login(AuthLoginParams),
     /// `rho/mcp/login`: then the login's prompt and end, as a provider's.
     McpLogin(McpLoginParams),
+    /// `rho/runtime/login`, from this caller: then the login's prompts and
+    /// end, as a provider's.
+    RuntimeLogin(RuntimeLoginParams, Caller),
     /// `rho/config/get` or `rho/model/list`: then the state's changes.
     Watch(WatchRequest),
     /// `rho/job/list`: then, if it follows the list, the jobs' changes.
@@ -53,6 +57,9 @@ pub(crate) async fn serve<Svc: Service>(
         StreamRequest::Login(params) => login(service, params, responder, forwarders).await,
         StreamRequest::McpLogin(params) => {
             mcp_login(service, params, responder, forwarders).await;
+        }
+        StreamRequest::RuntimeLogin(params, caller) => {
+            runtime_login(service, params, caller, responder, forwarders).await;
         }
         StreamRequest::Watch(request) => {
             server_settings::watch(service, request, responder, forwarders).await;
@@ -137,6 +144,28 @@ async fn mcp_login<Svc: Service>(
             let result = encode_result::<McpLogin>(&response)?;
             Ok((response.login, result, stream))
         });
+    relay_started_login(started, responder, forwarders);
+}
+
+/// Answers the login of a runtime's agent, which `caller` asked for,
+/// through `responder`, then forwards the login's prompts and end through
+/// `forwarders`, as a provider's.
+async fn runtime_login<Svc: Service>(
+    service: &Svc,
+    params: RuntimeLoginParams,
+    caller: Caller,
+    responder: Responder,
+    forwarders: &Arc<Forwarders>,
+) {
+    let started =
+        service
+            .host()
+            .login_runtime(caller, params)
+            .await
+            .and_then(|(response, stream)| {
+                let result = encode_result::<RuntimeLogin>(&response)?;
+                Ok((response.login, result, stream))
+            });
     relay_started_login(started, responder, forwarders);
 }
 

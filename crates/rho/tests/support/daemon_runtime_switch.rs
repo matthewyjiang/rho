@@ -321,7 +321,7 @@ async fn a_rho_session_hands_off_to_devin_once_its_branch_is_pushed() {
 
 // Covers: a switch the agent could not run is refused before anything is
 // handed off, as an open on such an agent is: one of a session that holds
-// what only Rho's loop takes, here an added directory, and one whose
+// what the agent's runtime does not take, here an added directory, and one whose
 // runtime's program is not on the session's `PATH`. The session stays on
 // Rho's loop, where its next prompt runs.
 // Owner: daemon runtime switch (runtime_switch.rs).

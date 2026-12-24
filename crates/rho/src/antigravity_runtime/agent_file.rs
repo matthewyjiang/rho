@@ -12,14 +12,22 @@
 //! shadows it.
 //!
 //! agy silently falls back to its default agent (every built-in) when the
-//! named agent is not found. A failed write fails the run before spawn, and
-//! the fence still refuses undeclared commands (see `fence`).
+//! named agent is not found or its file is rejected. A failed write fails the
+//! run before spawn, and rho refuses a conversation on any other agent (see
+//! `agent_check`).
 //!
-//! A custom agent sees only the MCP servers its `mcpServers:` lists, by the
-//! name the session declared them under: agy 1.5.21 (ACP server 1.5.21)
-//! gave the agent `mcp_rho_*` tools with `mcpServers: [rho]` and none with
-//! `rho` in `tools:`. A listed server the session did not declare is
-//! ignored.
+//! `mcpServers:` takes one mapping per server, `- name: <server>`, by the
+//! name the session declared it under. agy rejects a file that lists plain
+//! names.
+//!
+//! Without `inheritMcp: false`, an agent that lists no servers gets the
+//! person's own, those of their agy config and plugins. So every run's file
+//! says it, and a run gets only what its definition lists. agy still starts
+//! the person's servers, but offers the agent none of their tools and refuses
+//! it their resources.
+//!
+//! This holds on every agy release from 1.5.0 to 1.6.2; for plugins it was
+//! checked on those two.
 
 use std::{
     io,
@@ -57,7 +65,8 @@ pub(crate) fn write(
 /// The agent Markdown. The body is empty: agy keeps its default system
 /// prompt, which Rho's prompt policy appends to (see `policy`).
 fn render(name: &str, tools: &[AntigravityTool], mcp_servers: &[&str]) -> String {
-    let mut out = format!("---\nname: {name}\ndescription: Rho delegated run.\ntools:\n");
+    let mut out =
+        format!("---\nname: {name}\ndescription: Rho delegated run.\ninheritMcp: false\ntools:\n");
     for tool in tools {
         out.push_str("  - ");
         out.push_str(tool.as_name());
@@ -66,7 +75,7 @@ fn render(name: &str, tools: &[AntigravityTool], mcp_servers: &[&str]) -> String
     if !mcp_servers.is_empty() {
         out.push_str("mcpServers:\n");
         for server in mcp_servers {
-            out.push_str("  - ");
+            out.push_str("  - name: ");
             out.push_str(server);
             out.push('\n');
         }

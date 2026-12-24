@@ -34,6 +34,9 @@ pub struct Navigated {
     /// Why the navigation failed, such as `net::ERR_NAME_NOT_RESOLVED`. The
     /// call itself still succeeds, and the tab shows Chrome's error page.
     pub error_text: Option<String>,
+    /// Whether it became a download, which leaves the tab on its page.
+    #[serde(default)]
+    pub is_download: bool,
 }
 
 impl Command for Navigate {
@@ -261,8 +264,20 @@ pub struct FrameTreeResult {
 }
 
 #[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct FrameTree {
     pub frame: Frame,
+    #[serde(default)]
+    pub child_frames: Vec<FrameTree>,
+}
+
+impl FrameTree {
+    /// The ids of the frame and every one inside it.
+    pub fn ids(&self) -> Vec<FrameId> {
+        let mut ids = vec![self.frame.id.clone()];
+        ids.extend(self.child_frames.iter().flat_map(Self::ids));
+        ids
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Deserialize)]
@@ -273,6 +288,38 @@ pub struct Frame {
     /// new one; a move within the document keeps it.
     pub loader_id: String,
     pub url: String,
+    /// The frame it is in; `None` for a tab's main frame.
+    #[serde(default)]
+    pub parent_id: Option<FrameId>,
+}
+
+/// `Page.frameNavigated`: a frame shows a new document. It comes before
+/// what the document logs or requests.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+pub struct FrameNavigated {
+    pub frame: Frame,
+}
+
+impl EventKind for FrameNavigated {
+    const METHOD: &'static str = "Page.frameNavigated";
+}
+
+/// `Page.addScriptToEvaluateOnNewDocument`: runs a script in each new
+/// document of the target and its frames, before the document's own.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AddScriptToEvaluateOnNewDocument {
+    pub source: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct AddedScript {
+    pub identifier: String,
+}
+
+impl Command for AddScriptToEvaluateOnNewDocument {
+    const METHOD: &'static str = "Page.addScriptToEvaluateOnNewDocument";
+    type Response = AddedScript;
 }
 
 impl Command for GetFrameTree {
@@ -341,6 +388,11 @@ pub struct StartScreencast {
     pub quality: u8,
     pub max_width: u32,
     pub max_height: u32,
+    /// Whether the browser keeps the newest frame it draws while out of
+    /// credit, unencoded, and sends it on the next ack. Otherwise it drops
+    /// what it draws meanwhile, as an older browser always does: this was
+    /// added to the DevTools protocol in August 2026.
+    pub send_last_frame: bool,
 }
 
 impl Command for StartScreencast {
@@ -374,6 +426,9 @@ pub struct ScreencastFrameMetadata {
     pub device_height: Option<f64>,
     /// When the frame was drawn, in seconds since the Unix epoch.
     pub timestamp: Option<f64>,
+    /// The same in seconds on a clock that never steps back. Older browsers
+    /// leave it out.
+    pub monotonic_timestamp: Option<f64>,
 }
 
 /// `Page.screencastFrameAck`: lets the browser send one more frame.

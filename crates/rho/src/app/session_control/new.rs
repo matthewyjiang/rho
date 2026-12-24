@@ -14,21 +14,23 @@
 //! token's holder. Its machine resolves its workspace and holds it to what
 //! this machine may do there.
 
-use std::{collections::BTreeSet, path::PathBuf};
+use std::collections::BTreeSet;
 
 use rho_protocol::{
     methods::{ModelListMethod, SessionConfigure, SessionNewQueried},
-    DaemonFeature, DaemonId, DaemonIdentity, MachineStarter, ModelListParams, ModelRef,
-    SessionAddress, SessionChange, SessionConfigureParams, SessionNewParams, SessionNewQuery,
-    SessionSetup, SetupModel,
+    ClientError, DaemonFeature, DaemonId, DaemonIdentity, ErrorCode, MachineStarter,
+    ModelListParams, ModelRef, SessionAddress, SessionChange, SessionConfigureParams,
+    SessionNewParams, SessionNewQuery, SessionSetup, SetupModel,
 };
 
 use super::{
-    params::{self, NewParams, NewResult},
+    lead_folder::NewWorkspace,
+    params::{NewParams, NewResult},
     place_of, prompt_content,
     router::{MachineError, Reached, Routed, Sender, Target},
-    Caller, ControlError, SessionControl,
+    Caller, ControlError, DaemonError, SessionControl,
 };
+use crate::agent::{session_agent_runtime, AgentRuntime};
 use crate::app::{
     mesh::{
         children::{ChildStarter, RemoteChild},
@@ -36,6 +38,10 @@ use crate::app::{
     },
     pull_requests::unix_ms,
     session_options::OfferedModels,
+};
+use crate::{
+    caller_context::{ModeCap, Scope},
+    permission::PermissionMode,
 };
 
 /// What a session started on another machine names as its starter there.
@@ -48,14 +54,15 @@ enum PeerStarter {
 }
 
 impl SessionControl {
-    /// Opens a session in `workspace`, the params' canonical, on `target`,
-    /// and starts its first turn.
+    /// Opens a session in `workspace` on `target`, making a lead's own
+    /// folder first, and starts its first turn. The folder goes again if
+    /// the session does not open.
     pub(super) async fn new_session(
         &self,
         caller: &Caller,
         params: NewParams,
         target: Target,
-        workspace: PathBuf,
+        workspace: NewWorkspace,
     ) -> Result<NewResult, ControlError> {
         // What it may do there: its folders on that machine, there.
         let caller = &*caller.on(&target);
@@ -65,7 +72,7 @@ impl SessionControl {
         if params.model.is_some()
             && params
                 .runtime
-                .is_some_and(|runtime| runtime != params::Runtime::Rho)
+                .is_some_and(|runtime| runtime != AgentRuntime::Rho)
         {
             return Err(ControlError::Invalid(
                 "model is rho's only: a session on another runtime runs its agent's own model"
@@ -75,7 +82,7 @@ impl SessionControl {
         if !params.options.is_empty()
             && params
                 .runtime
-                .is_none_or(|runtime| runtime == params::Runtime::Rho)
+                .is_none_or(|runtime| runtime == AgentRuntime::Rho)
         {
             return Err(ControlError::Invalid(
                 "options are for a session on another runtime than rho's: name its runtime"
@@ -85,7 +92,12 @@ impl SessionControl {
         let _admitted = self.admit(caller, None).await?;
         let reached = self.reached(&target)?;
         if !params.options.is_empty() {
-            takes_runtime_options(&reached).await?;
+            let opens = "open a session with runtime options";
+            requires(&reached, DaemonFeature::RuntimeOptions, opens).await?;
+        }
+        if let Some(agent) = rhos_agent_on_claude_code(&params) {
+            let opens = format!("run agent {agent:?} on Claude Code");
+            requires(&reached, DaemonFeature::AgentRuntimes, &opens).await?;
         }
         let started_by = self.started_by(caller, &reached)?;
         let environment = reached.environment_for(caller);
@@ -122,6 +134,29 @@ impl SessionControl {
             }
             (Some(wanted), false) => (None, Some(wanted)),
         };
+        let folder = workspace.ready().await?;
+        let workspace = folder.path().to_path_buf();
+        let own = caller.child_context();
+        let chosen = match (&reached, &started_by) {
+            (Reached::Peer { reach, .. }, Some(PeerStarter::Session(starter))) => reach
+                .child_modes
+                .chosen(&starter.session)
+                .await
+                .map_err(ControlError::Invalid)?,
+            (Reached::Peer { .. }, Some(PeerStarter::Machine { .. }) | None)
+            | (Reached::Local(_), _) => None,
+        };
+        let grant = own.narrowed_to(&Scope {
+            max_mode: chosen.map(ModeCap),
+            ..Scope::FULL
+        });
+        // Only a choice stricter than the caller's own cap may be why the
+        // open fails.
+        let own_cap = own
+            .scope
+            .max_mode
+            .map_or(PermissionMode::Bypass, |cap| cap.0);
+        let limited_to = chosen.filter(|mode| !ModeCap(*mode).allows(own_cap));
         let mut query = SessionNewQuery::new(
             SessionNewParams {
                 cwd: workspace.clone(),
@@ -137,7 +172,7 @@ impl SessionControl {
                     Reached::Local(_) => caller.session.clone(),
                     Reached::Peer { .. } => None,
                 },
-                grant: Some(caller.child_context().into()),
+                grant: Some(grant.into()),
                 worktree: params.worktree,
             },
             params.runtime.map(Into::into),
@@ -151,9 +186,19 @@ impl SessionControl {
             }
             None => {}
         }
-        let opened = reached
+        let opened = match reached
             .request_unbounded::<SessionNewQueried>(&query, "opened the session")
-            .await?;
+            .await
+        {
+            Ok(opened) => opened,
+            Err(mut error) => {
+                folder.discard_unopened(&error).await;
+                if let Some(mode) = limited_to {
+                    name_choice(&mut error, mode);
+                }
+                return Err(error);
+            }
+        };
         // Before the first turn, so nothing runs in a checkout the caller
         // asked to keep out of.
         crate::worktree::require(params.worktree, opened.worktree.as_ref())
@@ -271,27 +316,63 @@ impl SessionControl {
     }
 }
 
-/// Refuses runtime options for a session on `reached`'s daemon unless it
-/// takes them: an earlier one would open the session on its agent's
-/// defaults.
-async fn takes_runtime_options(reached: &Reached<'_>) -> Result<(), ControlError> {
-    let takes = match reached {
-        Reached::Local(daemon) => daemon.link().await?.names(DaemonFeature::RuntimeOptions),
-        Reached::Peer { link, .. } => link
-            .client
-            .daemon_features()
-            .contains(&DaemonFeature::RuntimeOptions),
+/// Adds the mode chosen for child sessions to a failed open. The other
+/// machine only knows its own limits, and its reason stays as it gave it: the
+/// choice may not be the cause.
+fn name_choice(error: &mut ControlError, mode: PermissionMode) {
+    let ControlError::Daemon(DaemonError::Request(ClientError::Rpc { error, .. })) = error else {
+        return;
     };
-    if takes {
+    if error.error_code() == Some(ErrorCode::SessionOpenFailed) {
+        error.message = format!(
+            "{} (the mode chosen for this session's child sessions is {})",
+            error.message,
+            mode.as_str()
+        );
+    }
+}
+
+/// The agent `params` name to run on Claude Code, when it is no runtime's
+/// own: one of rho's, or one the daemon refuses by its definition.
+/// The other runtimes run only their own agent, however new the daemon,
+/// which refuses any other itself.
+fn rhos_agent_on_claude_code(params: &NewParams) -> Option<&str> {
+    match params.runtime? {
+        AgentRuntime::ClaudeCli => params
+            .agent
+            .as_deref()
+            .filter(|agent| session_agent_runtime(agent).is_none()),
+        AgentRuntime::Rho
+        | AgentRuntime::Antigravity
+        | AgentRuntime::Devin
+        | AgentRuntime::Kiro => None,
+    }
+}
+
+/// Refuses what `opens` says unless `reached`'s daemon names `feature`: an
+/// earlier one would refuse it in other words, or open the session without
+/// it.
+async fn requires(
+    reached: &Reached<'_>,
+    feature: DaemonFeature,
+    opens: &str,
+) -> Result<(), ControlError> {
+    let (named, machine) = match reached {
+        Reached::Local(daemon) => (daemon.link().await?.names(feature), "this machine"),
+        Reached::Peer { machine, link, .. } => (
+            link.client.daemon_features().contains(&feature),
+            machine.name.as_str(),
+        ),
+    };
+    if named {
         return Ok(());
     }
-    let machine = match reached {
-        Reached::Local(_) => "this machine".to_owned(),
-        Reached::Peer { machine, .. } => machine.name.clone(),
-    };
-    Err(ControlError::Invalid(format!(
-        "update rho on {machine} to open a session with runtime options"
-    )))
+    Err(update_first(machine, opens))
+}
+
+/// The refusal of what `opens` says, which the rho on `machine` predates.
+fn update_first(machine: &str, opens: &str) -> ControlError {
+    ControlError::Invalid(format!("update rho on {machine} to {opens}"))
 }
 
 /// Refuses a session this machine itself starts on `machine`, whose daemon
@@ -304,10 +385,10 @@ fn takes_machine_starters(
     if features.contains(&DaemonFeature::MachineStarter) {
         return Ok(());
     }
-    Err(ControlError::Invalid(format!(
-        "update rho on {} to start sessions there from outside a session",
-        machine.name
-    )))
+    Err(update_first(
+        &machine.name,
+        "start sessions there from outside a session",
+    ))
 }
 
 /// The model `wanted` names among `offered`, the models the session's

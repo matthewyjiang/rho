@@ -165,6 +165,7 @@ impl Mesh {
                 return Err(vouch_refused(VouchRefusal::NoAnswer, message));
             }
         };
+        drop(link);
         let joined = join_all(
             vouched
                 .machines
@@ -462,7 +463,7 @@ fn refused(why: VouchRefusal, names: &Names<'_>) -> RpcError {
 }
 
 /// What a person does about `why`, which `names.machine` made no link code
-/// for: link directly, update rho there, or ask again once it is online.
+/// for: link directly, update rho there, or retry once it is online.
 fn worded(why: &VouchRefusal, names: &Names<'_>) -> String {
     let Names {
         machine,
@@ -474,20 +475,20 @@ fn worded(why: &VouchRefusal, names: &Names<'_>) -> String {
             "{machine} doesn't accept machines vouched for by linked machines; link {vouched} with {machine} directly"
         ),
         VouchRefusal::GrantLowered => format!(
-            "{machine} lets {asker} do less than a new link may, so it takes no machine {asker} vouches for; link {vouched} with {machine} directly"
+            "{machine} restricts {asker}'s access; link {vouched} with {machine} directly"
         ),
         VouchRefusal::AlreadyLinked => format!("{machine} is linked with {vouched} already"),
         VouchRefusal::NeedsUpdate => format!(
             "{machine}'s rho doesn't link machines another machine vouches for; update rho on {machine}"
         ),
         VouchRefusal::Unavailable { state } => match state {
-            LinkState::Asleep { .. } => format!("{machine} is asleep; ask again once it wakes"),
+            LinkState::Asleep { .. } => format!("{machine} is asleep; retry once it wakes"),
             LinkState::NeedsUpdate { .. } => {
                 format!("{machine}'s rho can't keep a link with {asker}; update rho on {machine}")
             }
             LinkState::Unlinked { .. } => format!("{machine} unlinked {asker}"),
             _ => format!(
-                "{machine} is not connected with {asker} now; ask again once it is online"
+                "{machine} is not connected with {asker} now; retry once it is online"
             ),
         },
         VouchRefusal::NoAnswer => no_answer(machine, TELL_TIMEOUT),

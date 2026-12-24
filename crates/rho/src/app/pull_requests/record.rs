@@ -51,6 +51,11 @@ pub(crate) struct Link {
     /// each news since. News on another head says new commits came.
     #[serde(default)]
     pub(crate) told_head: Option<String>,
+    /// For a pull request that changes several repositories, what the
+    /// agent last heard of every head ([`super::model::ChangeKey::seen`]):
+    /// news after a push to another of them says new commits came there.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) told_seen: Option<String>,
     /// How the pull request stood at the last read of it made since it was
     /// linked; `None` until one is kept. Saved, so a merge that came while
     /// the daemon was down still reads as one.
@@ -140,6 +145,7 @@ impl SessionRecord {
             linked_at: now,
             watch: None,
             told_head: None,
+            told_seen: None,
             stood: None,
         });
         true
@@ -224,6 +230,24 @@ impl SessionRecord {
             link.stood = Some(read);
         }
         kept
+    }
+
+    /// Takes the URL a read gave each linked pull request, `None` for one
+    /// not read, in place of the one the person named it by, which rho may
+    /// have had to make up. A URL of the form every GitHub host has
+    /// ([`PrId::url`]) stands as it is. Whether any changed.
+    pub(crate) fn keep_urls<'a>(&mut self, read: impl Fn(&PrId) -> Option<&'a str>) -> bool {
+        let mut changed = false;
+        for link in &mut self.links {
+            let Some(url) = read(&link.pr) else {
+                continue;
+            };
+            if link.url != url && link.url != link.pr.url() {
+                link.url = url.to_owned();
+                changed = true;
+            }
+        }
+        changed
     }
 
     /// Whether every linked pull request the session's work waits on has

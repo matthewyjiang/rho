@@ -10,8 +10,9 @@
 
 use rho_protocol::{
     ContentBlock, ErrorCode, IdempotencyKey, IdleWake, ProjectTrustMismatch, PromptAuthor,
-    RpcError, SessionCapability, SessionPromptAnswer, SessionPromptQuery, SessionPromptResponse,
-    SessionPromptSentParams, SessionPromptSentResponse, SessionSetup, TurnId,
+    PromptedBy, RpcError, SessionCapability, SessionPromptAnswer, SessionPromptQuery,
+    SessionPromptResponse, SessionPromptSentParams, SessionPromptSentResponse, SessionSetup,
+    TurnId,
 };
 use rho_sdk::CancellationToken;
 use tokio::sync::watch;
@@ -56,6 +57,16 @@ pub(super) struct StartedTurn {
     /// its record was told of: a restart continues only a turn without one
     /// (see [`TurnRecord::continues_after_restart`]).
     pub(super) limit: Option<TurnLimit>,
+}
+
+impl StartedTurn {
+    pub(super) fn receipt(&self) -> SentBefore {
+        SentBefore {
+            id: self.id.clone(),
+            start: self.start.subscribe(),
+            message: self.message.clone(),
+        }
+    }
 }
 
 /// The error for a prompt whose client's project trust is not its
@@ -126,6 +137,8 @@ impl Sessions {
         query: SessionPromptQuery,
         limit: Option<&SessionLimit>,
     ) -> Result<SessionPromptAnswer, RpcError> {
+        let answers = query.from_frontend();
+        let from_person = query.from_person();
         let from = query.from;
         let params = query.params;
         self.refuse_when_stopping()?;
@@ -168,6 +181,12 @@ impl Sessions {
         let prompter = match (sender, limit) {
             (marks::Sender::Person, _) => None,
             (marks::Sender::SessionControl, limit) => self.prompter(limit, from),
+        };
+        // An agent's connection, such as `rho mcp serve`'s, is no person's,
+        // though it names no session.
+        let prompted_by = match sender {
+            marks::Sender::Person if from_person => PromptedBy::Person,
+            marks::Sender::Person | marks::Sender::SessionControl => PromptedBy::Agent,
         };
         let mut written_by = prompter
             .as_ref()
@@ -213,9 +232,21 @@ impl Sessions {
                             self.tally(sender, prompter.as_ref(), session)?
                         };
                         let timeout = params.timeout_ms.map(TurnLimit::starting_now);
-                        let entered =
-                            self.start_turn(session, turn, &with, key.clone(), timeout)?;
+                        let entered = self.start_turn(
+                            session,
+                            turn,
+                            &with,
+                            key.clone(),
+                            timeout,
+                            Some(prompted_by),
+                        )?;
                         if let Entered::Started(started) = &entered {
+                            if answers
+                                && prompted_by == PromptedBy::Person
+                                && params.author == PromptAuthor::Person
+                            {
+                                session.feed.person_prompt(&params.content);
+                            }
                             session.show_until_titled(&params.content);
                             tally.record(&self.jobs, session, &started.id);
                         }
@@ -225,11 +256,7 @@ impl Sessions {
                 .await?;
             match entered {
                 Entered::Started(turn) => {
-                    let sent = SentBefore {
-                        id: turn.id.clone(),
-                        start: turn.start.subscribe(),
-                        message: turn.message.clone(),
-                    };
+                    let sent = turn.receipt();
                     // Spawned before anything awaits, so the turn runs and
                     // records its end apart from this request: the
                     // transport joins every request it read, but this one
@@ -287,7 +314,7 @@ impl Sessions {
 
     /// Answers the prompt that started `sent`'s turn, or, when it was
     /// `sent_again`, one that named its key again, once the turn began.
-    async fn answer_prompt(
+    pub(super) async fn answer_prompt(
         &self,
         sent: SentBefore,
         sent_again: bool,
@@ -297,19 +324,20 @@ impl Sessions {
             mut start,
             message,
         } = sent;
-        // An answer that is already in wins over the stop, so a prompt the
-        // turn saved is not reported refused. Once the daemon stops, the
-        // turn goes on until the stop drains it.
+        // Once the daemon stops, the turn goes on until the stop drains it.
         tokio::select! {
             biased;
-            start = start.wait_for(|start| *start != PromptStart::Pending) => match start.as_deref() {
-                Ok(PromptStart::Began) => {}
-                Ok(PromptStart::Ended(outcome)) => return Err(ended_early(outcome)),
-                // Only a turn the daemon's stop interrupted, or one whose
-                // task the exiting runtime dropped, never says.
-                Ok(PromptStart::Pending) | Err(_) => return Err(stopping()),
-            },
-            () = self.stopping.cancelled() => return Err(stopping()),
+            _ = start.wait_for(|start| *start != PromptStart::Pending) => {}
+            () = self.stopping.cancelled() => {}
+        }
+        // Read again: the turn may have answered as the stop came, and
+        // accepts nothing from here on (see `DaemonView::accept`).
+        match &*start.borrow() {
+            PromptStart::Began => {}
+            PromptStart::Ended(outcome) => return Err(ended_early(outcome)),
+            // Only a turn the daemon's stop interrupted, or one whose task
+            // the exiting runtime dropped, never says.
+            PromptStart::Pending => return Err(stopping()),
         }
         let response = SessionPromptResponse { turn: id };
         if !sent_again {
@@ -327,6 +355,8 @@ impl Sessions {
     /// Starts a turn of a prompt sent with `with`, naming `key`, under
     /// `limit`, on `session`, whose turn lock `turn` is held, unless the
     /// session is busy or being deleted, or the prompt was sent before.
+    /// `prompted_by` is who is behind the turn, `None` only for one that
+    /// continues a turn whose record does not say.
     pub(super) fn start_turn(
         &self,
         session: &LoadedSession,
@@ -334,6 +364,7 @@ impl Sessions {
         with: &OpenWith,
         key: Option<IdempotencyKey>,
         limit: Option<TurnLimit>,
+        prompted_by: Option<PromptedBy>,
     ) -> Result<Entered, RpcError> {
         // The turn queues on the runtime behind the changes, so they apply
         // first, the prompt waiting for them; not behind a switch under way.
@@ -362,6 +393,7 @@ impl Sessions {
             continues_after_restart: session.idle_wake.is_some()
                 && client_takes_turns
                 && limit.is_none(),
+            prompted_by,
             ..TurnRecord::starting(digest.clone())
         };
         let id = record.id.clone();

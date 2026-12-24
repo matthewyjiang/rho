@@ -360,6 +360,33 @@ fn bottom_row_drops_fields_by_global_rank() {
 }
 
 #[test]
+fn cache_warming_never_pushes_out_another_field() {
+    // Covers: the counter comes and goes while nobody types, so it shows only
+    // in room the standing fields leave
+    // Owner: statusline field hierarchy
+    let mut statusline = fully_populated_statusline();
+    let widths = 1..=120;
+    let standing: Vec<_> = widths
+        .clone()
+        .map(|width| packed_keys(&statusline.state, width))
+        .collect();
+    statusline.update_cache_warm(Some(WarmProgress {
+        pings: 1,
+        max_pings: 5,
+    }));
+
+    let mut shown = 0;
+    for (width, standing) in widths.zip(standing) {
+        let mut keys = packed_keys(&statusline.state, width);
+        let before = keys.len();
+        keys.retain(|key| *key != FieldKey::CacheWarm);
+        shown += before - keys.len();
+        assert_eq!(keys, standing, "width {width}");
+    }
+    assert!(shown > 0, "the counter shows once there is room");
+}
+
+#[test]
 fn signed_out_keeps_not_signed_in_over_permission() {
     // Covers: signed-out row must still name the auth gap when space is tight
     // Owner: statusline field hierarchy
