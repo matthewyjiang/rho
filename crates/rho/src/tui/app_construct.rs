@@ -124,6 +124,7 @@ impl App {
             daemon_compact_turn: None,
             info_compaction_read: Default::default(),
             awaited_daemon_report: None,
+            hooks_refusal_shown: None,
             daemon_rail: Default::default(),
             pull_requests: PullRequests::launched(Instant::now()),
             daemon_login: None,

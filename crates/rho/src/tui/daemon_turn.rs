@@ -16,7 +16,9 @@ use rho_protocol::{PromptAuthor, TurnErrorKind, TurnOutcome};
 
 use super::{
     daemon_failure::DaemonFailure,
-    daemon_prompt, drafts,
+    daemon_prompt,
+    daemon_session::CameBack,
+    drafts,
     during_turn::RunningTerminalError,
     pending_input::{AcceptedSteering, PendingInputAction},
     App, ChatMedia, DefaultTerminal, Entry, FrameScheduler, PasteSegment, StreamControl,
@@ -43,7 +45,10 @@ impl App {
         paste_segments: Vec<PasteSegment>,
         terminal: &mut DefaultTerminal,
     ) -> anyhow::Result<()> {
-        if !self.open_daemon_draft(terminal).await? {
+        if !self
+            .ensure_promptable_daemon_session("could not send the prompt", terminal)
+            .await?
+        {
             self.give_back_turn(turn, media, paste_segments);
             return Ok(());
         }
@@ -70,28 +75,55 @@ impl App {
         self.info.session.daemon.tool_sources_loading()
     }
 
-    /// Opens the new session a first prompt opens, with the settings
-    /// chosen before it, ahead of the hold for its MCP servers, which only
-    /// an open session connects; `true` once it is open. When it could not
-    /// open, the transcript says why, and the caller gives the prompt back.
-    pub(super) async fn open_daemon_draft(
+    /// Has the daemon hold the session, ahead of a prompt or a command that
+    /// reads it: opens the new session a first prompt opens, with the
+    /// settings chosen before it, and attaches one whose daemon stopped
+    /// again, starting a daemon when none runs. Ahead of the hold for its MCP
+    /// servers, which only an open session connects. `None` when it could not
+    /// open, which the transcript says; the caller gives a prompt back.
+    pub(super) async fn ensure_daemon_session(
         &mut self,
         terminal: &mut DefaultTerminal,
-    ) -> anyhow::Result<bool> {
-        if !self.info.session.daemon.is_draft() {
-            return Ok(true);
-        }
-        let opened = self.info.session.daemon.open_drafted().await;
+    ) -> anyhow::Result<Option<CameBack>> {
+        let daemon = &mut self.info.session.daemon;
+        let (opened, failure) = if daemon.is_draft() {
+            let opened = daemon.open_drafted().await;
+            (
+                opened.map(|()| CameBack::AsItWas),
+                "could not open the session",
+            )
+        } else {
+            (daemon.reopen().await, "could not reopen the session")
+        };
         self.show_taken_daemon_views(terminal).await?;
-        match opened {
-            Ok(()) => Ok(true),
-            Err(error) => {
-                self.insert_entry(&Entry::Error(format!(
-                    "could not open the session: {error:#}"
-                )));
-                Ok(false)
-            }
+        if let Err(error) = &opened {
+            self.insert_entry(&Entry::Error(format!("{failure}: {error:#}")));
         }
+        Ok(opened.ok())
+    }
+
+    /// As [`Self::ensure_daemon_session`], for a prompt: `false`, which the
+    /// transcript says too, `failure` first, also when the session came back
+    /// without the conversation, or with other persistent reasoning than the
+    /// person sent it to, so it must not run unseen.
+    pub(super) async fn ensure_promptable_daemon_session(
+        &mut self,
+        failure: &str,
+        terminal: &mut DefaultTerminal,
+    ) -> anyhow::Result<bool> {
+        let persistent = self.prompt_mode().expects_persistent();
+        let changed = match self.ensure_daemon_session(terminal).await? {
+            None => return Ok(false),
+            Some(CameBack::WithoutConversation) => "the session's conversation was not saved",
+            // A toggle the daemon has yet to confirm counts on both sides;
+            // the prompt waits for it as it is sent.
+            Some(CameBack::AsItWas) if self.prompt_mode().expects_persistent() != persistent => {
+                "persistent reasoning changed"
+            }
+            Some(CameBack::AsItWas) => return Ok(true),
+        };
+        self.insert_entry(&Entry::Error(format!("{failure}: {changed}")));
+        Ok(false)
     }
 
     /// Asks the daemon to run `turn` with `media` now: the caller already

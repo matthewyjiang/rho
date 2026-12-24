@@ -46,14 +46,14 @@ Stopping the daemon also ends the commands and background processes your session
 - `Ctrl+T` lists every session with its state, in every project. From there you can answer approvals, send messages, stop turns, and open sessions ([Interactive TUI](/interactive-tui#all-sessions)).
 - `/login` opens the browser on the machine where the TUI runs. Sessions use the new sign-in from their next prompt.
 - You can't delete a session from the list while a client has it open, or while its turn or background work runs.
-- After `rho daemon restart`, or an update the daemon picks up on its own, the TUI reconnects by itself, and a turn the restart interrupted continues. If the daemon stops instead, after `rho daemon stop` or a mise or Windows update, reopen the session with `rho --resume <id>`.
+- After `rho daemon restart`, or an update the daemon picks up on its own, the TUI reconnects by itself, and a turn the restart interrupted continues. If the daemon stops instead, after `rho daemon stop` or a mise or Windows update, an open session says so and leaves it stopped. Once a daemon runs again, the TUI goes on with the session by itself; a turn the stop interrupted doesn't continue. Sending a message, or a command that reads the session such as `/context`, starts the daemon and goes on at once.
 
 Launch flags work as follows:
 
 - `--provider`, `--model`, `--auth`, `--reasoning`, and `--permission-mode` apply to a new session at its first prompt, and to a resumed session once it opens. A bare `--resume` refuses them.
 - `--agent` with `--resume` or `--continue` must name the agent the session was saved as.
 - `--config` is refused. Every session uses the config in your Rho home. Set `RHO_HOME` to use another one.
-- A `--no-save` session exists only in the daemon's memory. Quitting the TUI cancels its turn, and a daemon restart loses it.
+- A `--no-save` session exists only in the daemon's memory. Quitting the TUI cancels its turn, and a daemon stop or restart loses it. A message you send while the daemon is stopped then stays in the composer, and the TUI goes on in a new session.
 
 With [`behavior.keep_cache_warm`](/configuration) on, the daemon keeps the provider's prompt cache warm whether or not a TUI is open, while a process started with `keep_warm` runs. The `process` tool offers `keep_warm` only on models Rho can warm: those of `openai` and of custom hosts with `api = "responses"`, for example, but not of [`openai-codex`](/providers/openai-codex), `xai` or `anthropic`.
 

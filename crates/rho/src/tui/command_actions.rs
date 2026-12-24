@@ -90,7 +90,7 @@ impl App {
             // first prompt would. It saves nothing until prompted, so the
             // daemon discards it once this TUI no longer follows it.
             CommandId::Context | CommandId::Hooks | CommandId::Mcp
-                if !self.open_daemon_draft(terminal).await? =>
+                if self.ensure_daemon_session(terminal).await?.is_none() =>
             {
                 Ok(())
             }

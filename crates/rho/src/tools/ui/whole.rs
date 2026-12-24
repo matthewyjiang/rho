@@ -21,8 +21,8 @@ use super::reach::reached;
 const MAX_DATA_DEPTH: usize = 50;
 
 /// Applies messages the session's surfaces accepted before. One for the
-/// process, since compiling the catalog costs more than what it reads here;
-/// it holds a surface only while [`whole_surface`] runs.
+/// process, so that a call copies no catalog; it holds a surface only while
+/// [`whole_surface`] runs.
 static READER: LazyLock<Mutex<MessageProcessor>> =
     LazyLock::new(|| Mutex::new(super::surface_processor(Validation::Skip)));
 

@@ -39,6 +39,7 @@ pub(super) async fn act_by_host(
     let ForgeActParams {
         mut pull_request,
         action,
+        seen,
         ..
     } = params;
     pull_request.host.make_ascii_lowercase();
@@ -78,7 +79,7 @@ pub(super) async fn act_by_host(
                     },
                     number: pull_request.number,
                 };
-                let acted = adapter.act(&id, action).await;
+                let acted = adapter.act(&id, action, seen).await;
                 return acted.map_err(|error| failed(error.message));
             }
         };
@@ -212,11 +213,7 @@ fn pr(action: ForgePullRequestAction) -> Result<Pr, RpcError> {
         ),
         ForgePullRequestAction::Ready => ("ready", Vec::new(), None),
         ForgePullRequestAction::Draft => ("ready", vec!["--undo".to_owned()], None),
-        // A pull request on GitHub changes one repository, so it has no
-        // `seen`.
-        ForgePullRequestAction::Merge {
-            method, head_oid, ..
-        } => {
+        ForgePullRequestAction::Merge { method, head_oid } => {
             let method = match method {
                 PullRequestMergeMethod::Merge => "--merge",
                 PullRequestMergeMethod::Squash => "--squash",

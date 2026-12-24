@@ -239,12 +239,18 @@ impl App {
                 DaemonView::McpReloaded(result) => self.show_daemon_mcp_reloaded(result),
                 DaemonView::ToolSourcesLoaded => self.show_daemon_tool_sources_loaded(),
                 DaemonView::Report { report, result } => self.show_daemon_report(report, result),
-                DaemonView::HooksNotReloaded(reason) => self.show_hooks_not_reloaded(&reason),
+                DaemonView::HooksReloaded { refused } => self.show_hooks_reload(refused),
                 DaemonView::Login(update) => self.show_daemon_login(update, terminal).await?,
                 DaemonView::SubagentAdded(parent) => {
                     if self.info.session.daemon.id() == Some(parent.as_str()) {
                         self.owe_daemon_jobs();
                     }
+                }
+                DaemonView::DeliveredSteersSaved => {
+                    let steers = self.pending.accepted_steering().iter();
+                    let delivered = steers.filter(|steer| steer.delivered);
+                    let ids: Vec<_> = delivered.map(|steer| steer.id.clone()).collect();
+                    self.take_accepted_steering(&ids);
                 }
                 DaemonView::Jobs(jobs) => {
                     self.show_sessions_view(&jobs);
@@ -445,6 +451,7 @@ impl App {
         // runs the session.
         self.session_engine = Arc::default();
         self.set_history_entries(Vec::new());
+        self.hooks_refusal_shown = None;
         self.turn.clear_tool_calls();
         self.clear_surfaces();
         self.set_todo_list(None);
@@ -502,6 +509,11 @@ impl App {
         if matches!(rest, Rest::Unfollowed) {
             // Nothing will report the end of the warming.
             self.usage.daemon_cache_warm = None;
+            // Held for tool sources nothing loads now. Released, they would
+            // start the daemon the person stopped.
+            if !self.held_turns.is_empty() {
+                self.stop_pending_prompts();
+            }
         }
         if !self.turn.is_provider_turn() {
             return;

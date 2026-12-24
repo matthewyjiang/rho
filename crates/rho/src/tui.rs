@@ -27,6 +27,7 @@ mod background_tasks;
 mod background_view;
 mod cache_stats;
 mod cache_warm;
+mod card_selection;
 mod click_sequence;
 mod client_settings;
 mod clipboard;
@@ -97,6 +98,7 @@ mod handoff_display;
 mod handoff_need;
 mod line_editor;
 mod line_editor_view;
+mod live_history;
 mod panel_overlay;
 mod text_input;
 mod text_links;
@@ -131,6 +133,7 @@ mod exit_receipt;
 mod help_picker;
 mod herdr_resume;
 mod history_cache;
+mod history_jump;
 mod history_soft_settings;
 mod hook_actions;
 mod hooks_overlay;
@@ -225,7 +228,6 @@ mod session_actions;
 mod session_attach;
 mod session_calls;
 mod session_engine;
-mod session_labels;
 mod session_requests;
 mod session_states;
 mod session_title;
@@ -285,7 +287,6 @@ mod tool_output_ui;
 mod tool_search;
 mod tree_actions;
 mod turn_prompt;
-mod unfollowed_jobs;
 mod usage_cost;
 mod view;
 mod view_composer;
@@ -295,6 +296,7 @@ mod workflow_hub;
 mod workflow_panel;
 // Separate full-screen mode for an active workflow run. The chat hub hands off
 // through terminal suspend when starting or resuming a run.
+mod setting_command;
 mod settings_screen;
 pub(crate) mod workflow;
 mod workspace;
@@ -677,6 +679,8 @@ struct App {
     /// The report the person last asked the daemon for and still waits on;
     /// see `daemon_reports`.
     awaited_daemon_report: Option<rho_protocol::SessionReport>,
+    /// Why the session's hooks did not reload, as the transcript last said.
+    hooks_refusal_shown: Option<String>,
     /// The rails' job-list polling for the daemon session.
     daemon_rail: daemon_jobs::DaemonRail,
     /// The session's pull requests, and when to ask for them again.

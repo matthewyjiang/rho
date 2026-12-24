@@ -2,6 +2,14 @@
 
 use super::BearerCredentialAcquisition;
 
+/// How one auth mode of a provider gets its credential.
+///
+/// # Next major
+///
+/// NEXT_MAJOR(rho-providers): mark ProviderAuthKind #[non_exhaustive].
+///
+/// Without it, a variant added in a minor breaks a `match` that names every
+/// variant; keep a wildcard arm until then.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ProviderAuthKind {
     None,
