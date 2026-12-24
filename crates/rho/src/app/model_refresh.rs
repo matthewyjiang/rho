@@ -168,6 +168,7 @@ fn failure(error: &ModelError) -> String {
         // rho's own words, naming at most the provider, auth mode or model.
         ModelError::MissingCredentials(_)
         | ModelError::SignIn(_)
+        | ModelError::CredentialCommand(_)
         | ModelError::Io(_)
         | ModelError::UnsupportedReasoning { .. }
         | ModelError::UnsupportedProvider(_) => error.to_string(),

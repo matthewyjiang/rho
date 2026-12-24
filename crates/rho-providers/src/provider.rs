@@ -683,7 +683,7 @@ pub use custom_openai_compatible::{
     install_custom_openai_compatible_providers, intern_custom_openai_compatible_providers,
     interned_custom_provider, is_custom_provider_api_key_auth,
     reset_custom_openai_compatible_providers_for_tests, scope_custom_openai_compatible_providers,
-    validate_custom_provider_name, CliProxyApi, CliProxyApiKey, CustomProviderSpec,
+    validate_custom_provider_name, CliProxyApi, CliProxyApiKey, CustomHostAuth, CustomProviderSpec,
     CustomProviderThreadScope,
 };
 pub use provider_table::PROVIDERS;

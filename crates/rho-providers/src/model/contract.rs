@@ -32,6 +32,11 @@ pub enum ModelError {
     /// and says how to fix it, so a failed turn shows it.
     #[error("{0}")]
     SignIn(String),
+    /// A custom host's credential command gave no credential. The text is
+    /// rho's own, naming the program and how it ended, never what the
+    /// program printed, so it is shown to the user.
+    #[error("{0}")]
+    CredentialCommand(String),
     /// Transport failed before a usable HTTP status arrived.
     #[error("request failed: {0}")]
     Request(#[source] super::TransportError),

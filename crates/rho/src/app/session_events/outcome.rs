@@ -39,8 +39,9 @@ pub(crate) fn turn_error(error: &anyhow::Error, model: &Config) -> TurnError {
     let message = match kind {
         // The provider's text may echo credentials, so an authentication
         // failure names only the selection and how to fix it.
-        TurnErrorKind::Authentication => bedrock_authentication_message(error, &chosen.provider)
-            .unwrap_or_else(|| authentication_message(&chosen.provider, &chosen.auth)),
+        TurnErrorKind::Authentication => {
+            authentication_message(&chosen.provider, &chosen.auth, error)
+        }
         TurnErrorKind::Provider => provider_message(model, &chosen.provider, &chain_message(error)),
         _ => chain_message(error),
     };
@@ -136,9 +137,9 @@ fn failure_kind(error: &anyhow::Error) -> TurnErrorKind {
         if let Some(error) = cause.downcast_ref::<rho_providers::model::ModelError>() {
             use rho_providers::model::ModelError;
             return match error {
-                ModelError::MissingCredentials(_) | ModelError::Credentials(_) => {
-                    TurnErrorKind::Authentication
-                }
+                ModelError::MissingCredentials(_)
+                | ModelError::Credentials(_)
+                | ModelError::CredentialCommand(_) => TurnErrorKind::Authentication,
                 ModelError::UnsupportedReasoning { .. } | ModelError::UnsupportedProvider(_) => {
                     TurnErrorKind::Configuration
                 }
@@ -172,8 +173,16 @@ fn bedrock_authentication_message(error: &anyhow::Error, provider: &str) -> Opti
 
 /// What an authentication failure says for `provider` with `auth`: only
 /// those config identifiers and how to fix them, offering the provider's
-/// other keyed auth modes as `--auth` fixes.
-fn authentication_message(provider: &str, auth: &str) -> String {
+/// other keyed auth modes as `--auth` fixes. A host signed in to by its
+/// credential command has no login, so its failure says why the command
+/// failed ([`command_failure`]) instead.
+fn authentication_message(provider: &str, auth: &str, error: &anyhow::Error) -> String {
+    if let Some(message) = bedrock_authentication_message(error, provider) {
+        return message;
+    }
+    if let Some(reason) = command_failure(provider, auth, error) {
+        return format!("authentication failed for {provider} (auth: {auth}): {reason}");
+    }
     let alternatives = rho_providers::provider::provider_descriptor(provider)
         .into_iter()
         .flat_map(|descriptor| descriptor.auth_modes())
@@ -193,6 +202,33 @@ fn authentication_message(provider: &str, auth: &str) -> String {
         message.push_str(&alternatives.join(" or "));
     }
     message
+}
+
+/// Why `provider`'s credential command left `error`, when `auth` is that
+/// command: the run's own failure, which is rho's text and never what the
+/// command printed, or else that the host refused what it printed.
+fn command_failure(provider: &str, auth: &str, error: &anyhow::Error) -> Option<String> {
+    let mode = rho_providers::provider::provider_descriptor(provider)?.auth_mode(auth)?;
+    if !matches!(
+        mode.auth_kind,
+        rho_providers::provider::ProviderAuthKind::Command { .. }
+    ) {
+        return None;
+    }
+    let ran = error.chain().find_map(|cause| match cause.downcast_ref() {
+        Some(rho_sdk::Error::Provider(failure))
+            if rho_providers::auth::credential_command::is_failure_message(
+                provider,
+                failure.message(),
+            ) =>
+        {
+            Some(failure.message().to_owned())
+        }
+        _ => None,
+    });
+    Some(ran.unwrap_or_else(|| {
+        format!("the host refused the token its credential command printed; check providers.custom.{provider}.auth in config.toml")
+    }))
 }
 
 #[cfg(test)]

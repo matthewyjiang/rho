@@ -168,7 +168,7 @@ impl SavedChoice {
     pub(super) fn save(&self, stored: &Session, rho_home: &Path) -> anyhow::Result<()> {
         match folder(stored.engine()?, rho_home)? {
             Some(dir) => self.save_folder(&dir),
-            None => self.save_metadata(stored, None),
+            None => self.save_metadata(stored, /*initial*/ None),
         }
     }
 

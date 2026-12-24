@@ -122,6 +122,14 @@ impl UserLogin {
         Self::new(login)
     }
 
+    /// [`Self::of_this_account`], one per process, for what runs programs
+    /// for the user outside a daemon call, such as credential commands: its
+    /// login shell is read once, when the first of them runs.
+    pub(crate) fn of_this_process() -> std::sync::Arc<Self> {
+        static LOGIN: std::sync::OnceLock<std::sync::Arc<UserLogin>> = std::sync::OnceLock::new();
+        std::sync::Arc::clone(LOGIN.get_or_init(|| std::sync::Arc::new(Self::of_this_account())))
+    }
+
     /// `login`, or with none this process's own environment.
     pub(crate) fn new(login: Option<Login>) -> Self {
         Self(match login {

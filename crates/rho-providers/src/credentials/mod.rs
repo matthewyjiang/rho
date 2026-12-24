@@ -735,6 +735,8 @@ fn auth_mode_has_credentials(
         // Bedrock is set up is its config table's to say, as an Ollama
         // endpoint's is.
         ProviderAuthKind::AwsCli { .. } => Ok(true),
+        // The command is the credential, run when a request needs it.
+        ProviderAuthKind::Command { .. } => Ok(true),
     }
 }
 

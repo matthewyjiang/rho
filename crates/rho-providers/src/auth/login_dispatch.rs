@@ -163,7 +163,8 @@ impl ProviderAuthentication {
     pub fn method(provider_or_auth: &str) -> Result<AuthenticationMethod, AuthenticationError> {
         let profile = resolve_login_profile(provider_or_auth)?;
         Ok(match profile.auth_kind() {
-            ProviderAuthKind::None => AuthenticationMethod::None,
+            // The user's own command signs in, so there is nothing to ask.
+            ProviderAuthKind::None | ProviderAuthKind::Command { .. } => AuthenticationMethod::None,
             ProviderAuthKind::ApiKey { entry_label, .. } => {
                 AuthenticationMethod::ApiKey { entry_label }
             }
@@ -247,7 +248,9 @@ impl ProviderAuthentication {
             return Ok(interactive_login(started?, availability));
         }
         let started = match profile.auth_kind() {
-            ProviderAuthKind::None | ProviderAuthKind::ApiKey { .. } => {
+            ProviderAuthKind::None
+            | ProviderAuthKind::ApiKey { .. }
+            | ProviderAuthKind::Command { .. } => {
                 return Err(AuthenticationError::NotInteractive(provider_or_auth.into()));
             }
             ProviderAuthKind::CodexOAuth { .. } => start_codex(mode).await?,

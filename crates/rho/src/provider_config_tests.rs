@@ -257,6 +257,10 @@ fn endpoint_updates_preserve_unrelated_custom_options() {
         edit_tool: Some(rho_tools::EditFormat::ApplyPatch),
         prompt_cache_ttl: Some(std::time::Duration::from_secs(3600)),
         request_compression: Some(rho_providers::providers::RequestCompression::Zstd),
+        auth: Some(
+            crate::credential_command::CredentialCommandConfig::new(vec!["~/bin/token".into()])
+                .unwrap(),
+        ),
     };
     providers
         .custom
@@ -319,7 +323,8 @@ fn custom_provider_edit_tool_configures_auto_resolution() {
 
 // Covers: every custom endpoint option loads, interns into provider
 // construction, and survives a settings write and reload, while an omitted
-// api stays Chat Completions.
+// api stays Chat Completions. A host with a credential command takes only
+// that auth mode, and a selection saved as keyless moves to it.
 // Owner: provider config
 #[test]
 fn custom_endpoint_options_load_intern_and_persist() {
@@ -333,7 +338,7 @@ fn custom_endpoint_options_load_intern_and_persist() {
     let path = dir.path().join("config.toml");
     std::fs::write(
         &path,
-        "[model]\nprovider = \"litellm\"\nmodel = \"gpt-5.6\"\n[providers.custom.composer]\nbase_url = \"http://127.0.0.1:8787/v1\"\ncatalog_mode = \"model-id\"\n[providers.custom.litellm]\nbase_url = \"http://127.0.0.1:4000/v1\"\napi = \"responses\"\ncatalog = \"llmgateway\"\nprompt_cache_ttl = \"1h\"\nrequest_compression = \"zstd\"\n",
+        "[model]\nprovider = \"composer\"\nmodel = \"gpt-5.6\"\nauth = \"none\"\n[providers.custom.composer]\nbase_url = \"http://127.0.0.1:8787/v1\"\ncatalog_mode = \"model-id\"\nauth = { command = [\"~/bin/token\", \"--host\", \"composer\"] }\n[providers.custom.litellm]\nbase_url = \"http://127.0.0.1:4000/v1\"\napi = \"responses\"\ncatalog = \"llmgateway\"\nprompt_cache_ttl = \"1h\"\nrequest_compression = \"zstd\"\n",
     )
     .unwrap();
 
@@ -356,24 +361,44 @@ fn custom_endpoint_options_load_intern_and_persist() {
     );
     let composer = &config.providers.custom["composer"];
     assert_eq!(
-        (composer.api, composer.catalog_lookup),
+        (
+            composer.api,
+            composer.catalog_lookup,
+            composer.auth.as_ref().map(|auth| auth.command().to_vec()),
+        ),
         (
             OpenAiCompatibleApi::ChatCompletions,
-            CatalogLookupMode::ModelId
+            CatalogLookupMode::ModelId,
+            Some(vec![
+                "~/bin/token".into(),
+                "--host".into(),
+                "composer".into()
+            ]),
         )
     );
+    assert_eq!(config.expect_conversation_model().auth, "composer-command");
     let litellm = interned_custom_provider("litellm").unwrap();
     let composer = interned_custom_provider("composer").unwrap();
+    let auth_ids = |descriptor: &rho_providers::provider::ProviderDescriptor| {
+        descriptor
+            .auth_modes()
+            .map(|mode| mode.id)
+            .collect::<Vec<_>>()
+    };
     assert_eq!(
         (
             litellm.openai_compatible_api(),
             composer.openai_compatible_api(),
             composer.catalog_lookup(),
+            auth_ids(litellm),
+            auth_ids(composer),
         ),
         (
             OpenAiCompatibleApi::Responses,
             OpenAiCompatibleApi::ChatCompletions,
             CatalogLookupMode::ModelId,
+            vec!["none", "litellm-api-key"],
+            vec!["composer-command"],
         )
     );
 
@@ -446,6 +471,21 @@ fn invalid_endpoint_options_name_the_offending_field() {
             "ollama request_compression",
             format!("{ollama}request_compression = \"zstd\"\n"),
             "providers.ollama does not accept request_compression",
+        ),
+        (
+            "auth command without a program",
+            format!("{custom}auth = {{ command = [] }}\n"),
+            "providers.custom.cliproxy.auth",
+        ),
+        (
+            "auth command run through a shell",
+            format!("{custom}auth = {{ command = [\"token --host x\"] }}\n"),
+            "providers.custom.cliproxy.auth",
+        ),
+        (
+            "ollama auth",
+            format!("{ollama}auth = {{ command = [\"token\"] }}\n"),
+            "providers.ollama does not accept auth",
         ),
     ];
     let dir = tempfile::tempdir().unwrap();

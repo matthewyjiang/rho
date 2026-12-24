@@ -228,6 +228,7 @@ fn login_method_prompt(auth_kind: ProviderAuthKind) -> &'static str {
         ProviderAuthKind::ApiKey { .. } => "API Key",
         ProviderAuthKind::OllamaDeviceKey { .. } => "Device Key",
         ProviderAuthKind::AwsCli { .. } => "AWS login",
+        ProviderAuthKind::Command { .. } => "Command",
         ProviderAuthKind::CodexOAuth { .. }
         | ProviderAuthKind::GithubCopilotDevice { .. }
         | ProviderAuthKind::XaiOAuth { .. }

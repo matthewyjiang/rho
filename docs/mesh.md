@@ -115,7 +115,7 @@ Allow it, then link again with a new string.
 
 Each machine decides what each linked machine may do **on it**, and enforces it. It reads as a sentence: "mac may start sessions here, up to Bypass, in any folder."
 
-- **Start sessions**: start, prompt, steer, cancel and answer sessions here. Without it, the machine may only list, read and wait for them. Links get session control only, never terminals, files, settings or secrets, and pair no device beyond vouching for one, which this machine accepts only while the link may do all a new link may ([Vouching for a device](#vouching-for-a-device)).
+- **Start sessions**: start, prompt, steer, cancel and answer sessions here. Without it, the machine may only list, read and wait for them. Links get session control only, never terminals, files, settings or secrets, with one exception: the settings a person shares between their machines, once a person turned sharing on here ([Shared settings](#shared-settings)). They pair no device beyond vouching for one, which this machine accepts only while the link may do all a new link may ([Vouching for a device](#vouching-for-a-device)).
 - **Up to** a permission mode: the most permissive mode a session it starts here runs in. From least to most permissive, the modes are Plan, Supervised, Allow edits, Auto and Bypass. A session it starts opens in the lower of the mode it would have had and this one. A start may ask for a mode, but only one no more permissive than the mode the session would open in; a looser one is refused.
 - **In** folders: any folder, or only the folders you name on this machine, each with everything under it.
 
@@ -137,6 +137,10 @@ A linked machine reaches this one over the link the two keep ([Staying connected
 ## Driving another machine's sessions
 
 An agent names the other machine with its `sessions` tool: `new` takes `machine`, and the session it starts there comes back as `mac:<id>`, which `prompt`, `steer`, `cancel`, `wait`, `read` and `answer` take. `list` takes `machine`, or `"*"` for every machine. See [Sessions on another machine](/sessions#sessions-on-another-machine).
+
+If you chose Plan for a session's children, a child it starts on a linked machine opens in **at most** Plan, even if that machine and the link both allow Bypass. The same goes for an inherited choice. The other machine uses its own settings within that limit. If the runtime offers no mode within it, the start fails.
+
+The limit goes with the start, not with later prompts or steers. It also limits sessions the child starts there. Changing the starter's choice later doesn't reach a child already on another machine. A person there can still raise the child's own mode.
 
 The other machine holds each call to what it lets this one do. A session it starts for this machine carries this machine as its **origin**: it and every session it starts may use sessions on their own machine only, within the grant's folders and mode. So links never chain: a session one machine started on a second can't reach a third, or back. This machine keeps a record of each session its sessions started on another, in `daemon/remote-children.json` in its rho home, and lists them with its own sessions, so a client shows a worker on an asleep machine under the session that started it.
 
@@ -383,6 +387,30 @@ Two consequences follow:
 
 - A machine whose access you lowered can still remove machines from yours, since any linked machine may ask. It can take a link away, never add one.
 - Linking the removed machine again takes the removal back. If you link it with this machine again, the pending removals are dropped. A machine that linked with it again itself keeps that new link when the removal arrives.
+
+## Shared settings
+
+A person can share settings between their machines, so one changed for all of them reaches each. Every machine that shares keeps the whole shared setup in rho's own state, none is the main one, and linked machines pass changes on to each other whenever they connect and as soon as one changes, whether or not an app is open. So a machine that was asleep gets a change from any machine linked with it that has it, even while the one it was made on is off.
+
+**This is the one way a linked machine changes settings here.** It does so only while this machine shares, which a person turns on here (`rho/shared/start`), and only for a change a person made for all machines: a setting changed in `config.toml` by hand, by an agent or by `rho/config/set` stays on its machine. No secret is ever part of it, and neither is a setting that belongs to one machine, such as its credential store.
+
+**Whose changes this machine takes.** It takes a change only if every machine the change came through has full access here. A change names the machines it came through, and this machine adds the one that handed it over, which it knows from the link, not from the message. Full access is the whole grant a new link has ([What a linked machine may do here](#what-a-linked-machine-may-do-here)). So a machine you limited here can't change a setting here, not even by way of a third. Neither can one this machine isn't linked with: link the two, or make the change on a machine this one is linked with.
+
+This machine keeps a change it takes and passes it on. It applies the change to its own settings only if every machine it came through still has full access here, and all of these hold:
+
+- **This machine still has the shared value it was last given**, or a person here chose the shared one over its own. Otherwise it keeps its own value until a person here chooses. The same goes for a machine that had another value when it started to share.
+- **It can be used here.** A setting this rho doesn't know, or a model of a provider this machine isn't signed in to, waits, and the machine keeps what it had. It is looked at again when an app shows the shared setup, and when a linked machine passes its own on: as the two connect, or as something changes.
+- **A person here agrees, where it matters.** A looser permission mode, another model deciding in Auto mode, and an address that a saved key is sent to never apply on a linked machine's word. They wait until a person approves them on this machine.
+
+Two changes made to one setting while the machines were apart are both kept, and no machine's value moves until a person picks one.
+
+**What a linked machine learns.** Limiting a machine here limits what it may change, not what it is sent: while both share, it gets every shared setting this machine holds, changes made on other machines included, with the names of the machines each came through. It never gets a value this machine keeps for itself. To keep the shared setup from a machine, unlink it or turn sharing off on it.
+
+**Who shares.** This machine lists every linked machine that last said it shares, those asleep and those you limited here included, and whether its settings have arrived here since this machine started to share. Being listed gives a machine no rights. A person who turns sharing off here can turn it off on the others too. Each stops once it hears of it, unless it limits this machine or one that passed the request on: then turn sharing off there.
+
+**What this trusts, honestly.** The check on the route stops a machine you limited. It can't stop a machine with full access here from changing an ordinary shared setting, such as the default model, or from hiding where a change came from. With that grant, it could already start a session here in Bypass and change the setting there.
+
+Unlinking a machine, limiting it here or turning sharing off here stops this machine from taking its changes at once; what this machine already has stays. Give a limited machine full access again, and what it held back arrives without a new change. A machine that doesn't share is sent no settings, and one whose rho is from before shared settings isn't asked, so its link works as before.
 
 ## Renaming this machine
 

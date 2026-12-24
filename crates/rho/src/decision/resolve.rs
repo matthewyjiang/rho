@@ -340,7 +340,8 @@ fn api_key(
         | ProviderAuthKind::KimiOAuth { .. }
         | ProviderAuthKind::MetaOAuth { .. }
         | ProviderAuthKind::OllamaDeviceKey { .. }
-        | ProviderAuthKind::AwsCli { .. } => Err(unsupported().into()),
+        | ProviderAuthKind::AwsCli { .. }
+        | ProviderAuthKind::Command { .. } => Err(unsupported().into()),
     }
 }
 

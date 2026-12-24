@@ -1,7 +1,10 @@
+use std::sync::Arc;
+
 use reqwest::{RequestBuilder, Url};
 
 use crate::{
     auth::{
+        credential_command::{credential_command, CommandAuth, IssuedCredential},
         kimi_oauth::{refresh_kimi_tokens, KimiOAuthError},
         kimi_token::token_is_expiring,
         meta_token::{ensure_fresh, env_api_key},
@@ -19,6 +22,8 @@ pub(super) enum ModelRequestAuth {
     None,
     Bearer(String),
     OllamaDevice(OllamaDeviceKey),
+    /// A credential command's token, and the command to run again on `401`.
+    Command(CommandAuth, Arc<IssuedCredential>),
 }
 
 pub(super) async fn load(
@@ -97,6 +102,15 @@ pub(super) async fn load(
                 crate::auth::provider_credentials::load_ollama_device_key(store, missing_message)?,
             ))
         }
+        ProviderAuthKind::Command {
+            provider,
+            missing_message,
+        } => {
+            let command = credential_command(provider)
+                .ok_or(ModelError::MissingCredentials(missing_message))?;
+            let issued = command.current().await?;
+            Ok(ModelRequestAuth::Command(command, issued))
+        }
         ProviderAuthKind::CodexOAuth { .. }
         | ProviderAuthKind::GithubCopilotDevice { .. }
         | ProviderAuthKind::XaiOAuth { .. }
@@ -115,6 +129,7 @@ pub(super) fn authorize_get(
     Ok(match auth {
         ModelRequestAuth::None => client.get(url),
         ModelRequestAuth::Bearer(token) => client.get(url).bearer_auth(token),
+        ModelRequestAuth::Command(_, issued) => client.get(url).bearer_auth(issued.token()),
         ModelRequestAuth::OllamaDevice(key) => {
             let (url, authorization) = key
                 .authorize_request("GET", url)
@@ -134,6 +149,7 @@ pub(super) fn authorize_post(
     Ok(match auth {
         ModelRequestAuth::None => client.post(url),
         ModelRequestAuth::Bearer(token) => client.post(url).bearer_auth(token),
+        ModelRequestAuth::Command(_, issued) => client.post(url).bearer_auth(issued.token()),
         ModelRequestAuth::OllamaDevice(key) => {
             let (url, authorization) = key
                 .authorize_request("POST", url)

@@ -73,7 +73,7 @@ pub(crate) use tables::{apply_table_changes, read_table, table_revision, Editabl
 mod setting;
 pub(crate) use setting::{
     any_value, load_settings, unknown_keys, AnySetting, Apply, ConfigError, IntegerSpec, Setting,
-    SettingMeta,
+    SettingMeta, MODEL_LEAVES,
 };
 
 #[path = "config_registry.rs"]
@@ -163,7 +163,9 @@ pub use web_search::{
 mod load;
 pub(crate) use load::{check_loads, resolve as resolve_document};
 
-pub(crate) use provider_config::{LoginRecord, ProviderConfigs, ProxySetup};
+pub(crate) use provider_config::{
+    LoginRecord, ProviderConfigs, ProviderEndpointConfig, ProxySetup,
+};
 
 /// Keep in lockstep with [`rho_tools::DEFAULT_MAX_OUTPUT_BYTES`].
 pub(crate) const DEFAULT_MAX_OUTPUT_BYTES: usize = rho_tools::DEFAULT_MAX_OUTPUT_BYTES;

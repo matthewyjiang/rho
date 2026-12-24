@@ -72,7 +72,15 @@ async fn a_session_a_subagent_starts_takes_its_leads_choice() {
             .choosing_session(parent, writer.as_ref())
             .await
             .unwrap();
-        let choice = sessions.chosen_by(&choosing).await.unwrap();
+        let choice = sessions.chosen_by(&choosing).await.unwrap().unwrap();
+        let linked = sessions
+            .linked_child_mode(&session_to_wire(parent.clone()))
+            .await
+            .unwrap();
+        assert_eq!(
+            linked.map(wire::PermissionMode::from),
+            choice.permission_mode
+        );
         chosen.push((choosing.id, choice));
     }
 
@@ -108,7 +116,7 @@ async fn admission_refuses_a_starter_deleted_after_choice_resolution() {
     .unwrap();
     let owner = super::owning_session(id.clone()).unwrap();
     assert_ne!(owner.owner, super::Owner::Missing);
-    sessions.chosen_by(&owner).await.unwrap();
+    sessions.chosen_by(&owner).await.unwrap().unwrap();
     let _opening = sessions.choices.opening.read().await;
     let (job, mut opened) = super::super::test_sessions::opened_unadded(
         &sessions,
@@ -268,8 +276,11 @@ async fn an_override_pins_the_whole_choice_until_removed() {
         model: None,
     };
     assert_eq!(
-        sessions.resolve_start(&worker.id, None).await.unwrap(),
-        pinned
+        sessions
+            .resolve_start(&worker.id, /*cwd*/ None)
+            .await
+            .unwrap(),
+        Some(pinned)
     );
     let inherit = |id: &rho_sdk::SessionId| {
         sessions.inherit_started_sessions(wire::SessionStartedInheritParams {
@@ -286,8 +297,11 @@ async fn an_override_pins_the_whole_choice_until_removed() {
         ..Default::default()
     };
     assert_eq!(
-        sessions.resolve_start(&worker.id, None).await.unwrap(),
-        restored
+        sessions
+            .resolve_start(&worker.id, /*cwd*/ None)
+            .await
+            .unwrap(),
+        Some(restored.clone())
     );
     let events = worker.feed.buffered_for_tests();
     assert_eq!(

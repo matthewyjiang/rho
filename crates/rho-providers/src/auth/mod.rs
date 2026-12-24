@@ -1,6 +1,7 @@
 pub mod aws_login;
 pub mod browser;
 pub mod codex_oauth;
+pub mod credential_command;
 mod device_code;
 pub mod github_copilot_device;
 pub mod github_copilot_token;
@@ -15,6 +16,7 @@ pub mod meta_token;
 pub mod ollama_device;
 pub mod openrouter_oauth;
 pub mod provider_credentials;
+pub mod single_flight;
 pub mod xai_oauth;
 pub mod xai_token;
 
