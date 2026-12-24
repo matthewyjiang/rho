@@ -190,6 +190,8 @@ mod login;
 #[cfg(unix)]
 #[path = "support/daemon_bedrock.rs"]
 mod bedrock;
+// Unix: the programs are shell scripts, found by pid.
+#[cfg(unix)]
 #[path = "support/daemon_restart_programs.rs"]
 mod restart_programs;
 
