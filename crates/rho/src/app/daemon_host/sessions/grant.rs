@@ -31,7 +31,7 @@ use crate::{
     caller_context::{CallerContext, ENV_NAMES},
     client_variables,
     session_environment::Ambient,
-    workspace::{HooksSaid, ProjectTrusts},
+    workspace::{HooksSaid, ProjectTrust, ProjectTrusts},
 };
 
 /// The grant a request asks for: the one it names, else the one its
@@ -112,24 +112,29 @@ impl OpenWith {
     }
 
     /// What open `session` ran its last turn with, under `grant`, for a turn
-    /// that no client's request starts.
+    /// that no client's request starts, or to open it again as it is.
     pub(super) fn of_open(session: &LoadedSession, grant: CallerContext) -> Self {
         Self {
             environment: session.environment.current(),
-            hooks: HooksSaid::Nothing,
+            hooks: session.environment.hooks_said(),
             setup: session.setup.clone(),
             grant,
         }
     }
 
     /// This, for a session the daemon opens again itself: with exactly
-    /// `trusts`, whatever its environment grants and the settings say.
-    pub(super) fn holding(self, trusts: ProjectTrusts) -> Self {
+    /// `trusts`, what is left of the trust it `had`, whatever its environment
+    /// grants and the settings say. Hooks trust withheld before still is.
+    pub(super) fn holding(self, had: ProjectTrusts, trusts: ProjectTrusts) -> Self {
+        let withheld = had.hooks.is_trusted() || self.hooks == HooksSaid::Withheld;
         Self {
             environment: self
                 .environment
                 .edited(|variables| trusts.set_in(variables)),
-            hooks: HooksSaid::Trust(trusts.hooks),
+            hooks: match trusts.hooks {
+                ProjectTrust::Untrusted if withheld => HooksSaid::Withheld,
+                hooks => HooksSaid::Trust(hooks),
+            },
             ..self
         }
     }

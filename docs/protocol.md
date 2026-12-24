@@ -1608,7 +1608,7 @@ A project's hooks run commands as the user, outside the sandbox, so its `.rho/ho
 
 `rho/hooks/trust/set` saves the setting. Read it with `rho/config/get`, where it is absent until it is first set, and follow it as any other setting ([changes](#settings)). A hello declares `hooks_setting` only from a client that shows the person this setting rather than one of its own.
 
-An open session keeps the trust it opened with. A `rho/session/prompt` that doesn't send the variable never conflicts with it when the client declared `hooks_setting`; one that sends it is compared as [the other trust variables](#the-client-s-environment) are.
+An open session keeps the trust it opened with. A `rho/session/prompt` that doesn't send the variable never conflicts with it when the client declared `hooks_setting`; one that sends it is compared as [the other trust variables](#the-client-s-environment) are. In a session that the daemon opened by itself without the trust it had, a prompt that sends `1` is accepted, and the session stays without the trust.
 
 When the daemon opens a session again by itself, as for pull request news, a session without the trust stays without it. One that had it keeps it while the setting is on, and opens without it once the setting is off. While the setting was never set, the daemon opens such a session only if its project defines no hooks, and without the trust. Otherwise, or if the session's worktree was removed, it leaves it closed: no turn fails, the daemon's log says why, and a trigger shows it as the reason its run couldn't open the session. `rho/hooks/trust/set` opens the ones pull request news waits for.
 

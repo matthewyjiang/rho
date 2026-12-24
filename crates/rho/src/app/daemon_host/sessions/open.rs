@@ -414,10 +414,10 @@ pub(super) async fn open_session(
         rho_protocol::SignIn::Required => SignIn::Required,
         rho_protocol::SignIn::Later => SignIn::Optional,
     };
-    let hooks = with.hooks.decide(ProjectTrust::of_hooks_setting(&global));
     open_runtime(
         opening,
-        SessionEnvironment::new(with.environment.clone()).with_hooks_trust(hooks),
+        SessionEnvironment::new(with.environment.clone())
+            .with_hooks(with.hooks, ProjectTrust::of_hooks_setting(&global)),
         setup,
         Purpose::Run {
             sign_in,
