@@ -12,7 +12,7 @@ use std::{
 };
 
 use rho_a2ui::{
-    Action, Dispatched, Interaction, MessageProcessor, Pointer, Scope, UserActivation, Validation,
+    Action, Dispatched, Interaction, MessageProcessor, Pointer, UserActivation, Validation,
 };
 use rho_sdk::ToolCallId;
 use serde_json::Value;
