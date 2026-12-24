@@ -13,8 +13,9 @@ use std::{
 
 use rho_protocol::{
     methods::{
-        HostStreamId, DAEMON_RESTART, DAEMON_UPDATE, DAEMON_UPDATE_CHECK, DAEMON_UPDATE_RESULT,
-        HOST_INFO, RUNTIME_INSTALL, RUNTIME_LOGIN, RUNTIME_LOGIN_CODE, RUNTIME_SIGN_IN_STATUS,
+        FolderRepo, HostStreamId, DAEMON_RESTART, DAEMON_UPDATE, DAEMON_UPDATE_CHECK,
+        DAEMON_UPDATE_RESULT, HOST_INFO, RUNTIME_INSTALL, RUNTIME_LOGIN, RUNTIME_LOGIN_CODE,
+        RUNTIME_SIGN_IN_STATUS,
     },
     Caller, ClientEnvironment, DaemonUpdateCheck, DaemonUpdateCheckParams, DaemonUpdateParams,
     DaemonUpdateResponse, DaemonUpdateResult, DaemonUpdateResultParams, DeviceService, ErrorCode,
@@ -73,6 +74,9 @@ pub(super) struct Machine {
     sessions: std::sync::Weak<super::sessions::Sessions>,
     /// Shared with the sessions, which remove those of dropped ones.
     made_folders: std::sync::Arc<super::machine_fs::MadeFolders>,
+    /// The searches of folders for the repositories they hold, shared with
+    /// the sessions, so a folder has one at a time.
+    folder_repos: std::sync::Arc<super::machine_git::FolderRepos>,
     pub(super) uploads: super::sessions::uploads::Service,
 }
 
@@ -132,6 +136,7 @@ impl Machine {
             sessions: std::sync::Arc::downgrade(sessions),
             made_folders: std::sync::Arc::clone(sessions.made_folders()),
             forges: std::sync::Arc::clone(sessions.forges()),
+            folder_repos: std::sync::Arc::clone(sessions.folder_repos()),
             ..Self::with(rho_home, login, daemon)
         }
     }
@@ -162,6 +167,7 @@ impl Machine {
         Self {
             sessions: std::sync::Arc::downgrade(sessions),
             made_folders: std::sync::Arc::clone(sessions.made_folders()),
+            folder_repos: std::sync::Arc::clone(sessions.folder_repos()),
             ..Self::without_login(rho_home)
         }
     }
@@ -192,6 +198,8 @@ impl Machine {
             mesh: Mesh::default(),
             sessions: Default::default(),
             made_folders: std::sync::Arc::new(super::machine_fs::MadeFolders::new(rho_home)),
+            // Its own; the daemon's machine shares the sessions' searches.
+            folder_repos: std::sync::Arc::default(),
             uploads: super::sessions::uploads::Service::default(),
             login,
         }
@@ -254,6 +262,12 @@ impl Machine {
     /// The folders it made for sessions.
     pub(super) fn made_folders(&self) -> &std::sync::Arc<super::machine_fs::MadeFolders> {
         &self.made_folders
+    }
+
+    /// The repositories `folder`, in no repository, holds, searched as the
+    /// daemon's sessions search it, and whether the search was cut short.
+    pub(super) async fn folder_repos(&self, folder: &Path) -> (Vec<FolderRepo>, bool) {
+        self.folder_repos.look(&self.forges, folder).await.repos()
     }
 
     fn sessions(&self) -> Result<std::sync::Arc<super::sessions::Sessions>, RpcError> {

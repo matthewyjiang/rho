@@ -370,7 +370,7 @@ impl Shared {
         branches.retain(|branch, _| {
             interest
                 .sessions()
-                .any(|(_, looked)| looked.checkout().branch() == Some(branch))
+                .any(|(_, looked)| looked.checkout().branches().contains(&branch))
         });
         let found: HashSet<&PrId> = branches
             .values()
@@ -407,7 +407,10 @@ impl Shared {
 /// [`SessionRecord::all_merged`]), also once the worktree is gone and its
 /// branch no longer looked up. A session in a shared checkout gets none:
 /// another session's, or a person's, branch may be checked out there for a
-/// while. Only this tick's own lookup counts, which runs only while a
+/// while, nor does one whose workspace holds repositories
+/// ([`Checkout::Repos`]): every session in that folder shares them, so
+/// their pull requests are shown and only the agent's link tool or a
+/// person links one. Only this tick's own lookup counts, which runs only while a
 /// client lists or shows the session: an older one, or one shared with a
 /// session listed since, may show open a pull request that has merged. A
 /// merged pull request that opened before the worktree, as an old branch

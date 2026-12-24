@@ -23,7 +23,7 @@ use std::{
     collections::HashMap,
     fmt,
     future::Future,
-    path::Path,
+    path::{Path, PathBuf},
     sync::{Arc, Mutex, MutexGuard, PoisonError},
     time::{SystemTime, UNIX_EPOCH},
 };
@@ -147,23 +147,29 @@ impl State {
     }
 
     /// Makes `session`'s branch lookup due again when `pr`, just linked or
-    /// watched, is in its repository and the last lookup did not find it:
+    /// watched, is in its repository (or in those its workspace holds, each
+    /// branch of it) and no last lookup there found it:
     /// it may be the PR the session's agent has just opened for its branch.
     /// Otherwise clients would show it beside a branch that says it has
     /// none until the lookup's next period.
     pub(super) fn recheck_branch(&mut self, session: &SessionId, pr: &PrId) {
-        let Some(branch) = self
+        // Each branch of its repository: a folder may hold two clones of it.
+        let branches: Vec<BranchId> = self
             .interest
             .session(session)
-            .and_then(|interest| interest.checkout().branch())
-        else {
-            return;
-        };
-        if branch.repo != pr.repo || self.found(branch) == Some(pr) {
+            .map(|interest| interest.checkout().branches())
+            .unwrap_or_default()
+            .into_iter()
+            .filter(|branch| branch.repo == pr.repo)
+            .cloned()
+            .collect();
+        if branches.iter().any(|branch| self.found(branch) == Some(pr)) {
             return;
         }
-        if let Some(read) = self.branches.get_mut(branch) {
-            read.asked_at = None;
+        for branch in &branches {
+            if let Some(read) = self.branches.get_mut(branch) {
+                read.asked_at = None;
+            }
         }
     }
 
@@ -325,6 +331,9 @@ pub(crate) enum ShowTarget {
     /// A pull request linked to it, as [`PullRequestInbox::resolve`]
     /// resolved the client's text.
     Linked(PrId),
+    /// The pull request of the branch of the repository at this folder,
+    /// one its workspace holds.
+    Repo(PathBuf),
 }
 
 impl Snapshot {
@@ -681,13 +690,22 @@ impl PullRequests {
                     }
                     Shown::Linked(pr)
                 }
+                ShowTarget::Repo(folder) => {
+                    if checkout.repo(&folder).is_none() {
+                        return Err(PullRequestError::InvalidTarget(format!(
+                            "{} is not a repository on a branch in this session's folder",
+                            folder.display()
+                        )));
+                    }
+                    Shown::Repo(folder)
+                }
             };
-        let of = match (&shown, checkout.branch()) {
-            (Shown::Linked(pr), _) => Some(ShowOf::Linked(pr)),
-            (Shown::Branch, Some(branch)) => Some(ShowOf::Branch(branch)),
+        let of = match &shown {
+            Shown::Linked(pr) => Some(ShowOf::Linked(pr)),
             // On no branch of a repository on a served host: nothing to
             // look up.
-            (Shown::Branch, None) => None,
+            Shown::Branch => checkout.branch().map(ShowOf::Branch),
+            Shown::Repo(folder) => checkout.repo(folder).map(ShowOf::Branch),
         };
         let reads = of.is_some_and(|of| due::show_reads(&self.0.state(), of, read, now));
         let fresh = match of {

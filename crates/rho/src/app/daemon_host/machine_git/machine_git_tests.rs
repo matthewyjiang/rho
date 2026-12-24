@@ -117,6 +117,57 @@ async fn repos_reads_each_folder_in_order() {
     );
 }
 
+// Covers: `repos` of a folder in no repository, asked by a symlink to it,
+// answers the repositories it holds under its `project`, resolved, as a
+// session in that folder names them in its pull requests; a folder in a
+// repository holds none. Otherwise a client can't list a folder of
+// repositories, or match one to its pull request.
+// Owner: daemon host calls.
+#[cfg(unix)]
+#[tokio::test]
+async fn repos_answers_the_repositories_a_folder_holds() {
+    let dir = tempfile::tempdir().unwrap();
+    let work = dir.path().join("work");
+    repository(&work.join("app"), &[("a.txt", "a")]);
+    repository(&work.join("src/lib"), &[("a.txt", "a")]);
+    std::fs::create_dir_all(work.join("notes")).unwrap();
+    let link = dir.path().join("link");
+    std::os::unix::fs::symlink(&work, &link).unwrap();
+
+    let answered = machine()
+        .repos(
+            caller(),
+            GitReposParams::new(vec![host(&link), host(&work.join("app"))], Vec::new()),
+        )
+        .await
+        .unwrap();
+
+    let held: Vec<(HostPath, Vec<HostPath>, bool)> = answered
+        .folders
+        .iter()
+        .map(|folder| {
+            let mut repos: Vec<HostPath> = folder
+                .repos
+                .iter()
+                .map(|repo| repo.folder.clone())
+                .collect();
+            repos.sort_by(|a, b| a.as_str().cmp(b.as_str()));
+            (folder.project.clone(), repos, folder.repos_cut_short)
+        })
+        .collect();
+    assert_eq!(
+        held,
+        [
+            (
+                real(&work),
+                vec![real(&work.join("app")), real(&work.join("src/lib"))],
+                false
+            ),
+            (real(&work.join("app")), Vec::new(), false),
+        ]
+    );
+}
+
 // Covers: `repos` answers a folder it can't look at, a relative one or one
 // spelled as another OS spells it, with its own error and the folder as
 // asked, in its place among the rest, which answer in full; and one naming

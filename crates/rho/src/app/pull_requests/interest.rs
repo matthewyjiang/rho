@@ -10,6 +10,7 @@
 
 use std::{
     collections::{hash_map, HashMap},
+    path::PathBuf,
     time::Duration,
 };
 
@@ -17,7 +18,7 @@ use rho_sdk::SessionId;
 
 use super::{
     checkout::Checkout,
-    model::PrId,
+    model::{BranchId, PrId},
     poller::{LINKED_POLL, WATCH_POLL},
 };
 
@@ -95,6 +96,9 @@ pub(super) enum Shown {
     Branch,
     /// A pull request linked to it.
     Linked(PrId),
+    /// The pull request of the branch of the repository at this folder,
+    /// one its workspace holds ([`Checkout::Repos`]).
+    Repo(PathBuf),
 }
 
 /// Whether a lease was taken anew. A renewal changes nothing the poller
@@ -130,6 +134,27 @@ impl SessionInterest {
     /// What its workspace had checked out at the last list or show.
     pub(super) fn checkout(&self) -> &Checkout {
         &self.checkout
+    }
+
+    /// Each branch its checkout has looked up, with the target that shows
+    /// it: the workspace's own, or each of the repositories it holds.
+    pub(super) fn looked_up(&self) -> Vec<(Shown, &BranchId)> {
+        match &self.checkout {
+            Checkout::Repos { repos, .. } => repos
+                .iter()
+                .map(|repo| (Shown::Repo(repo.folder.clone()), &repo.branch))
+                .collect(),
+            Checkout::NotGit
+            | Checkout::Detached { .. }
+            | Checkout::NoForge { .. }
+            | Checkout::DefaultBranch { .. }
+            | Checkout::Branch { .. } => self
+                .checkout
+                .branch()
+                .map(|branch| (Shown::Branch, branch))
+                .into_iter()
+                .collect(),
+        }
     }
 
     /// The targets a client shows at `now`.

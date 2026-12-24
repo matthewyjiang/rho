@@ -17,7 +17,7 @@ use std::fmt;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
-use super::{PullRequestDetail, PullRequestMergeable, PullRequestReview, SessionId};
+use super::{HostPath, PullRequestDetail, PullRequestMergeable, PullRequestReview, SessionId};
 
 /// List the pull requests of each session named, as the daemon last read
 /// them, and keep reading them every 5 minutes: the request leases each
@@ -241,6 +241,12 @@ pub enum PullRequestTarget {
     /// One linked to the session, written as [`SessionPullRequestLinkParams`]
     /// takes it.
     Linked { pull_request: String },
+    /// The pull request of the branch of one of the repositories the
+    /// session's folder holds, by its `folder` as
+    /// [`SessionPullRequests::repos`] names it. One the session does not
+    /// follow is [`crate::ErrorCode::InvalidParams`], as is this target
+    /// sent to a daemon before it.
+    Repo { folder: HostPath },
 }
 
 /// Whether [`SESSION_PULL_REQUEST_SHOW`] reads GitHub before answering.
@@ -280,12 +286,56 @@ pub struct SessionPullRequests {
     /// its own ([`PullRequestLinkOrigin::Branch`]), or by a watch: match by
     /// `id`.
     pub linked: Vec<LinkedPullRequest>,
+    /// When the workspace is in no repository but holds some, up to two
+    /// folders below it, those on a branch other than their `origin`'s
+    /// default, most recently used first, as many as the daemon follows;
+    /// `branch` is then [`BranchLookup::NotGit`]. Their pull requests are
+    /// shown, never linked by the daemon. Each folder is as
+    /// [`super::GitFolder::repos`] names it. Absent otherwise, and from a
+    /// daemon before it.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub repos: Vec<RepoPullRequest>,
+    /// How many more of those repositories there are past the ones the
+    /// daemon follows, left out of `repos`. Absent when none are.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub repos_left_out: u32,
+    /// Whether the daemon's search for the repositories the workspace holds
+    /// stopped at its time limit, as for a folder on a disk that stopped
+    /// answering: `repos` holds those found by then, and there may be more,
+    /// or there may be some when `branch` says [`BranchLookup::NotGit`].
+    /// Absent otherwise.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub repos_cut_short: bool,
 }
 
 impl SessionPullRequests {
-    /// Builds it from each of its fields.
+    /// Builds it from each of its fields but the repositories, which are
+    /// none.
     pub fn new(branch: Option<BranchPullRequest>, linked: Vec<LinkedPullRequest>) -> Self {
-        Self { branch, linked }
+        Self {
+            branch,
+            linked,
+            repos: Vec::new(),
+            repos_left_out: 0,
+            repos_cut_short: false,
+        }
+    }
+
+    /// It, with the repositories the workspace holds, how many more were
+    /// left out, and whether their search was cut short.
+    #[must_use]
+    pub fn with_repos(
+        self,
+        repos: Vec<RepoPullRequest>,
+        repos_left_out: u32,
+        repos_cut_short: bool,
+    ) -> Self {
+        Self {
+            repos,
+            repos_left_out,
+            repos_cut_short,
+            ..self
+        }
     }
 
     /// The pull request the branch's lookup found, if it found one.
@@ -336,6 +386,28 @@ impl BranchPullRequest {
             trouble,
         }
     }
+}
+
+/// One repository a session's workspace holds, in
+/// [`SessionPullRequests::repos`].
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[non_exhaustive]
+pub struct RepoPullRequest {
+    /// Its folder, absolute.
+    pub folder: HostPath,
+    /// The branch it has checked out, and its pull request.
+    pub branch: BranchPullRequest,
+}
+
+impl RepoPullRequest {
+    /// Builds it from each of its fields.
+    pub fn new(folder: HostPath, branch: BranchPullRequest) -> Self {
+        Self { folder, branch }
+    }
+}
+
+fn is_zero(count: &u32) -> bool {
+    *count == 0
 }
 
 /// What looking up a branch's pull request found. Protocol minors may add

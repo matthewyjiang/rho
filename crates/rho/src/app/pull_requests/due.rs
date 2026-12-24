@@ -117,11 +117,14 @@ pub(super) fn due(state: &State, now: u64) -> BTreeMap<String, Due> {
         }
     }
     let mut branches: HashMap<&BranchId, Cadence> = HashMap::new();
-    for (session, interest) in state.interest.sessions() {
-        let Some(branch) = interest.checkout().branch() else {
-            continue;
-        };
-        let Some(cadence) = state.interest.cadence(session, &Shown::Branch, now) else {
+    let looked_up = state.interest.sessions().flat_map(|(session, interest)| {
+        let looked_up = interest.looked_up();
+        looked_up
+            .into_iter()
+            .map(move |(shown, branch)| (session, shown, branch))
+    });
+    for (session, shown, branch) in looked_up {
+        let Some(cadence) = state.interest.cadence(session, &shown, now) else {
             continue;
         };
         // A default branch has no PR of its own, but only an observation
@@ -255,6 +258,13 @@ pub(super) fn shown(state: &State, now: u64) -> HashSet<PrId> {
                     let found = interest
                         .checkout()
                         .branch()
+                        .and_then(|branch| state.found(branch));
+                    shown.extend(found.cloned());
+                }
+                Shown::Repo(folder) => {
+                    let found = interest
+                        .checkout()
+                        .repo(folder)
                         .and_then(|branch| state.found(branch));
                     shown.extend(found.cloned());
                 }

@@ -11,8 +11,8 @@ use super::{
     checkout::Checkout,
     gh::ReadError,
     model::{
-        Budget, ChangeKey, CheckRun, CheckStatus, Found, MergeMethod, Mergeable, Post, PrDetail,
-        PrId, PrState, PrSummary, Review, Rollup, Thread, ThreadState, Verdict,
+        BranchId, Budget, ChangeKey, CheckRun, CheckStatus, Found, MergeMethod, Mergeable, Post,
+        PrDetail, PrId, PrState, PrSummary, Review, Rollup, Thread, ThreadState, Verdict,
     },
     poller::BUDGET_FLOOR,
     record::{Link, LinkOrigin},
@@ -23,7 +23,8 @@ use super::{
 /// the order linked, each with its newest summary, and its branch's, once
 /// a client listed or showed it since the daemon started. `paused` names a
 /// host's budget while reads of it wait; that wins over a read's own
-/// trouble, since nothing is read there until it resets.
+/// trouble, since nothing is read there until it resets. A workspace in no
+/// repository that holds some has each one's branch too.
 pub(super) fn session(
     state: &State,
     paused: impl Fn(&str) -> Option<Budget>,
@@ -37,11 +38,38 @@ pub(super) fn session(
             .map(|link| linked(state, &paused, link))
             .collect()
     });
-    let branch = state
+    let checkout = state
         .interest
         .session(session)
-        .map(|interest| branch(state, &paused, interest.checkout()));
-    wire::SessionPullRequests::new(branch, linked)
+        .map(|interest| interest.checkout());
+    let branch = checkout.map(|checkout| branch(state, &paused, checkout));
+    let (repos, left_out, cut_short) = match checkout {
+        Some(Checkout::Repos {
+            repos,
+            left_out,
+            cut_short,
+        }) => {
+            let repos = repos
+                .iter()
+                .filter_map(|repo| {
+                    let folder = wire::HostPath::new(repo.folder.to_str()?);
+                    let branch = looked_up(state, &paused, &repo.branch);
+                    Some(wire::RepoPullRequest::new(folder, branch))
+                })
+                .collect();
+            let left_out = u32::try_from(*left_out).unwrap_or(u32::MAX);
+            (repos, left_out, *cut_short)
+        }
+        Some(
+            Checkout::NotGit
+            | Checkout::Detached { .. }
+            | Checkout::NoForge { .. }
+            | Checkout::DefaultBranch { .. }
+            | Checkout::Branch { .. },
+        )
+        | None => (Vec::new(), 0, false),
+    };
+    wire::SessionPullRequests::new(branch, linked).with_repos(repos, left_out, cut_short)
 }
 
 /// `link` with the last read of its pull request.
@@ -80,7 +108,8 @@ fn branch(
     checkout: &Checkout,
 ) -> wire::BranchPullRequest {
     let branch = match checkout {
-        Checkout::NotGit => {
+        // The repositories it holds answer for themselves.
+        Checkout::NotGit | Checkout::Repos { .. } => {
             return wire::BranchPullRequest::new(None, wire::BranchLookup::NotGit, None)
         }
         Checkout::Detached { commit } => {
@@ -99,6 +128,16 @@ fn branch(
         }
         Checkout::Branch { branch, .. } => branch,
     };
+    looked_up(state, paused, branch)
+}
+
+/// `branch`, which is looked up, and what its last lookup found, as
+/// [`branch`] says.
+fn looked_up(
+    state: &State,
+    paused: &impl Fn(&str) -> Option<Budget>,
+    branch: &BranchId,
+) -> wire::BranchPullRequest {
     let name = Some(branch.branch.clone());
     if state.is_default(branch) {
         return wire::BranchPullRequest::new(name, wire::BranchLookup::DefaultBranch, None);

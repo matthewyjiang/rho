@@ -58,7 +58,7 @@ pub(crate) use self::{
         PullRequestInbox, Unlinked, Unwatched, Watched,
     },
     interest::LISTED_LEASE,
-    model::{Mergeable, PrId, PrState, RepoId, Rollup, GITHUB},
+    model::{BranchId, Mergeable, PrId, PrState, RepoId, Rollup, GITHUB},
     poller::WATCH_POLL,
     record::LinkOrigin,
     registry::{no_forge, ForgeRegistry, ReadForges, Runs, Served},
