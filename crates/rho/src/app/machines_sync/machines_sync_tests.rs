@@ -7,11 +7,11 @@ use rho_protocol::{
         SharedLocal, SharedMachine, SharedOnlyHereParams, SharedRecord, SharedSetParams,
         SharedSettings, SharedSetup, SharedStatus, SharedUnavailable, SharedValue, SharedWriter,
     },
-    DaemonId, DaemonIdentity, LinkGrant, LinkedMachine, ModelSelection, SettingChange, SettingKey,
-    SettingValue,
+    DaemonId, DaemonIdentity, LinkGrant, LinkState, LinkedMachine, ModelSelection, SettingChange,
+    SettingKey, SettingValue,
 };
 
-use super::{decision::Request, view::Side, *};
+use super::{decision::Request, steps::may_yet_tell, view::Side, *};
 use crate::permission::PermissionMode;
 
 const HERE: &str = "67e55044-10b1-426f-9247-bb680e5fe0c8";
@@ -705,4 +705,22 @@ fn a_mode_chosen_for_all_machines_is_agreed_to_here() {
     ));
     let chosen = Decision::ForAll(value("bypass").remove(0));
     assert!(chosen.follow_up(&seen, &now, &writer(HERE)).is_some());
+}
+
+// Covers: turning syncing on waits for a connected machine that hasn't said
+// whether it syncs, not for one whose rho can't, which isn't one to set up
+// next either.
+// Owner: who may sync, as every client reads it.
+#[test]
+fn a_connected_machine_whose_rho_cannot_sync_is_not_waited_for() {
+    let mut view = view(Vec::new());
+    let mac = &mut view.machines.as_mut().unwrap()[0];
+    mac.state = LinkState::Online {
+        since: 0,
+        rtt_ms: None,
+    };
+    let next = |view: &View| view.could_join().count();
+    assert_eq!((may_yet_tell(&view, false), next(&view)), (true, 1));
+    view.setup.needs_update = vec![DaemonId::new(MAC).unwrap()];
+    assert_eq!((may_yet_tell(&view, false), next(&view)), (false, 0));
 }

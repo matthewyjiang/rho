@@ -148,6 +148,19 @@ pub(crate) enum Started {
     Alone(View),
 }
 
+/// Whether a machine this one is linked with may still tell whether it syncs,
+/// or send its settings; one that isn't connected may while `connecting`.
+pub(super) fn may_yet_tell(view: &View, connecting: bool) -> bool {
+    view.linked().iter().any(|machine| {
+        let may_answer = match machine.state {
+            LinkState::Online { .. } => true,
+            LinkState::Connecting => connecting,
+            _ => false,
+        };
+        may_answer && !view.told(&machine.identity.id)
+    })
+}
+
 /// Turns syncing on after the person's yes and waits for the settings of
 /// the others. A setting that differs stays as it is until the person
 /// chooses.
@@ -157,15 +170,7 @@ pub(crate) async fn set_up(client: &Client) -> Result<Started, SyncError> {
         .await?;
     let started = Instant::now();
     let view = read_until(client, SETTINGS_WAIT, |view| {
-        let connecting = started.elapsed() < CONNECT_WAIT;
-        !view.linked().iter().any(|machine| {
-            let may_answer = match machine.state {
-                LinkState::Online { .. } => true,
-                LinkState::Connecting => connecting,
-                _ => false,
-            };
-            may_answer && !view.told(&machine.identity.id)
-        })
+        !may_yet_tell(view, started.elapsed() < CONNECT_WAIT)
     })
     .await?;
     if !view.is_syncing() {

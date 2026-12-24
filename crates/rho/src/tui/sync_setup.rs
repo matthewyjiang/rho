@@ -20,9 +20,10 @@ use super::{
 use crate::{
     app::{
         machines_cli::and_list,
-        machines_sync::{is_near, Setting, Standing, View},
+        machines_sync::{is_near, Setting, Standing, Syncs, View},
     },
     presentation::label::plural,
+};
 };
 
 /// Whether syncing is being turned on, or the rest of the settings shared.
@@ -457,7 +458,7 @@ fn question_text(view: &View) -> Result<String, String> {
             ));
         }
         let unknown: Vec<_> = (machines.iter())
-            .filter(|machine| view.syncs(&machine.identity.id).is_none())
+            .filter(|machine| view.syncs(&machine.identity.id) == Syncs::Unknown)
             .map(|machine| machine.name.as_str())
             .collect();
         if !unknown.is_empty() {
@@ -472,8 +473,8 @@ fn question_text(view: &View) -> Result<String, String> {
     }
     lines.extend((view.restricted()).map(|machine| {
         let when = match view.syncs(&machine.identity.id) {
-            Some(true) => "",
-            Some(false) | None => " once it syncs",
+            Syncs::Yes => "",
+            Syncs::No | Syncs::NeedsUpdate | Syncs::Unknown => " once it syncs",
         };
         format!(
             "{} is a restricted link: it receives these settings too{when}, but its own \
@@ -496,10 +497,11 @@ fn unknown_links(why: &str) -> String {
 
 fn machine_state(view: &View, machine: &LinkedMachine) -> &'static str {
     match view.syncs(&machine.identity.id) {
-        Some(true) => "Syncing",
-        Some(false) => "Not syncing",
-        None if is_near(machine) => "Not known",
-        None if matches!(machine.state, LinkState::Asleep { .. }) => "Not known, asleep",
-        None => "Not known, not connected",
+        Syncs::Yes => "Syncing",
+        Syncs::No => "Not syncing",
+        Syncs::NeedsUpdate => "Rho update required",
+        Syncs::Unknown if is_near(machine) => "Not known",
+        Syncs::Unknown if matches!(machine.state, LinkState::Asleep { .. }) => "Not known, asleep",
+        Syncs::Unknown => "Not known, not connected",
     }
 }

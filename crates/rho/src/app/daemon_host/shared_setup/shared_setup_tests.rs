@@ -263,7 +263,26 @@ async fn a_linked_machine_that_shares_stays_listed_until_it_stops_or_is_unlinked
     store.connected(&peer.machine).await;
     assert!(store.get().await.unwrap().not_syncing.is_empty());
 
+    // It comes back with an older rho, over a connection that a second one
+    // replaces, then with a newer one that says no before the last ended.
+    let outdated = async || store.get().await.unwrap().needs_update;
+    let (first, second) = (store.outdated(&peer.machine), store.outdated(&peer.machine));
+    drop(first);
+    assert_eq!(outdated().await, vec![peer.machine.clone()]);
+    says(&store, SharedExchange::default()).await;
+    assert_eq!(outdated().await, vec![]);
+    store.connected(&peer.machine).await;
+    let changes = store.changed();
+    drop(second);
+    assert!(changes.has_changed().unwrap());
+    assert_eq!(outdated().await, vec![]);
+
     says(&store, sharing(&peer)).await;
+    // One that shares and goes back to an older rho is listed only as that.
+    let older = store.outdated(&peer.machine);
+    let view = store.get().await.unwrap();
+    assert_eq!((view.machines, view.needs_update), (both, vec![]));
+    drop(older);
     store.unlinked(&peer.machine).await.unwrap();
     assert_eq!(store.get().await.unwrap().machines, vec![this.clone()]);
     says(&store, sharing(&peer)).await;

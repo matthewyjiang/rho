@@ -25846,8 +25846,15 @@
           },
           "type": "array"
         },
+        "needs_update": {
+          "description": "Peers connected now whose rho can't share. One in `machines` stays\nonly there, so no peer is in two of the lists; one in none of them is\nunknown.",
+          "items": {
+            "$ref": "#/$defs/DaemonId"
+          },
+          "type": "array"
+        },
         "not_syncing": {
-          "description": "Peers that said they do not share since connecting. Others are unknown.",
+          "description": "Peers that said they do not share since connecting.",
           "items": {
             "$ref": "#/$defs/DaemonId"
           },
@@ -25872,6 +25879,7 @@
         "settings",
         "machines",
         "not_syncing",
+        "needs_update",
         "can_undo"
       ],
       "type": "object"

@@ -21,7 +21,7 @@ use super::{
 use crate::{
     app::machines_sync::{
         self, decide, follow_the_same, is_near, read_until, set_up, share, Decision, Outcome,
-        Setting, Standing, Started, Stop, SyncError, Unreadable, View,
+        Setting, Standing, Started, Stop, SyncError, Syncs, Unreadable, View,
     },
     cli::SyncCommand,
 };
@@ -213,6 +213,7 @@ async fn start(client: &Client, before: &View, asks: Asks) -> anyhow::Result<()>
     }
     ready(before, asks, "--yes")?;
     println!("{EXPERIMENTAL}");
+    print!("{}", say::needs_update(before));
     print!("{}", say::restricted(before));
     print!("{}", say::cannot_tell(before));
     let question = format!("sync {this}?");
@@ -244,13 +245,17 @@ async fn join(client: &Client, reader: &Reader, before: &View, asks: Asks) -> an
     }
     before.settings().map_err(|why| failed(this, why.into()))?;
     ready(before, asks, "--keep-separate")?;
-    if !before.linked().iter().any(is_near) {
+    let may_sync = |machine: &LinkedMachine| {
+        is_near(machine) && before.syncs(&machine.identity.id) != Syncs::NeedsUpdate
+    };
+    if !before.linked().iter().any(may_sync) {
         return Err(say::could_not_sync(
             this,
             &say::nobody_to_join(before, &reader.clock),
         ));
     }
     println!("{EXPERIMENTAL}");
+    print!("{}", say::needs_update(before));
     print!("{}", say::restricted(before));
     let differ = match asks {
         Asks::KeepSeparate => "settings that differ stay as they are, as overrides",

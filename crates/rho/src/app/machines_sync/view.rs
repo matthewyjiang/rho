@@ -142,6 +142,17 @@ impl Waiting {
     }
 }
 
+/// Whether a linked machine syncs, as far as this one knows.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Syncs {
+    Yes,
+    No,
+    /// It is connected, and its rho can't.
+    NeedsUpdate,
+    /// It hasn't said since the two connected, if they are.
+    Unknown,
+}
+
 /// Whether `machine` is connected, or may be within moments.
 pub(crate) fn is_near(machine: &LinkedMachine) -> bool {
     matches!(
@@ -236,20 +247,29 @@ impl View {
             .collect()
     }
 
-    /// Whether the machine `id` syncs, as far as it said; `None` when it
-    /// hasn't.
-    pub(crate) fn syncs(&self, id: &DaemonId) -> Option<bool> {
-        if self.setup.machines.iter().any(|m| m.writer.machine == *id) {
-            return Some(true);
+    pub(crate) fn syncs(&self, id: &DaemonId) -> Syncs {
+        let setup = &self.setup;
+        if setup.machines.iter().any(|m| m.writer.machine == *id) {
+            Syncs::Yes
+        } else if setup.not_syncing.contains(id) {
+            Syncs::No
+        } else if setup.needs_update.contains(id) {
+            Syncs::NeedsUpdate
+        } else {
+            Syncs::Unknown
         }
-        self.setup.not_syncing.contains(id).then_some(false)
     }
 
-    /// Whether the machine `id` told this one all it has to: its settings,
-    /// or that it doesn't sync.
+    /// Whether the machine `id` told this one all it can: its settings, or
+    /// that it doesn't sync.
     pub(super) fn told(&self, id: &DaemonId) -> bool {
-        self.setup.not_syncing.contains(id)
-            || (self.setup.machines.iter()).any(|m| m.writer.machine == *id && m.received)
+        match self.syncs(id) {
+            Syncs::Yes => {
+                (self.setup.machines.iter()).any(|m| m.writer.machine == *id && m.received)
+            }
+            Syncs::No | Syncs::NeedsUpdate => true,
+            Syncs::Unknown => false,
+        }
     }
 
     /// The settings no machine shared yet, which this one could: not those
@@ -290,14 +310,14 @@ impl View {
         })
     }
 
-    /// The linked machines that don't sync yet, and could: neither they nor
-    /// this one restricts the other.
+    /// The linked machines that don't sync yet, and could: their rho can, as
+    /// far as known, and neither they nor this one restricts the other.
     pub(crate) fn could_join(&self) -> impl Iterator<Item = &LinkedMachine> {
         (self.linked().iter()).filter(|machine| {
             let full = |grant: &LinkGrant| full_grant(grant).is_ok();
             full(&machine.may_here)
                 && machine.may_there.as_ref().is_none_or(full)
-                && self.syncs(&machine.identity.id) != Some(true)
+                && matches!(self.syncs(&machine.identity.id), Syncs::No | Syncs::Unknown)
         })
     }
 

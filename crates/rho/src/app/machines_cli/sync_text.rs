@@ -10,7 +10,7 @@ use super::{
     text::{and_list, link_state, Clock},
 };
 use crate::app::machines_sync::{
-    is_near, Allows, Counts, Decision, Outcome, Setting, Standing, Unreadable, View, Waiting,
+    Allows, Counts, Decision, Outcome, Setting, Standing, Syncs, Unreadable, View, Waiting,
 };
 
 /// Whether settings sync, as `rho machines` lists it.
@@ -84,7 +84,10 @@ pub(super) fn counted(count: usize, one: &str, more: &str) -> String {
 /// not, when this machine's settings can't be read.
 pub(super) fn status(view: &View) -> Result<String, String> {
     if !view.is_syncing() {
-        return Ok("not syncing (experimental)\nstart with `rho machines sync start`, or `rho machines sync join` if another machine syncs already\n".to_owned());
+        return Ok(format!(
+            "not syncing (experimental)\n{}start with `rho machines sync start`, or `rho machines sync join` if another machine syncs already\n",
+            needs_update(view)
+        ));
     }
     let settings = view.settings().map_err(|why| {
         format!("{why}; stop syncing with `rho machines sync stop`, which works all the same")
@@ -92,9 +95,10 @@ pub(super) fn status(view: &View) -> Result<String, String> {
     let this = &view.this_machine.name;
     let names: Vec<_> = std::iter::once(this.clone()).chain(view.others()).collect();
     let mut text = format!(
-        "syncing {}: {}\n",
+        "syncing {}: {}\n{}",
         counted(names.len(), "machine", "machines"),
-        names.join(", ")
+        names.join(", "),
+        needs_update(view)
     );
     let (mut undecided, mut approvals, mut conflicts, mut overrides, mut pending) =
         (Vec::new(), Vec::new(), Vec::new(), Vec::new(), Vec::new());
@@ -314,12 +318,23 @@ pub(super) fn on_leaving(view: &View) -> String {
     format!("stopped asking; {this} keeps syncing, and answers already given stay\n{left}{back}")
 }
 
+/// The connected machines whose rho can't sync, if any.
+pub(super) fn needs_update(view: &View) -> String {
+    let outdated = (view.linked().iter())
+        .filter(|machine| view.syncs(&machine.identity.id) == Syncs::NeedsUpdate);
+    let names: Vec<_> = outdated.map(|machine| machine.name.clone()).collect();
+    if names.is_empty() {
+        return String::new();
+    }
+    format!("Rho update required on {}\n", and_list(names.into_iter()))
+}
+
 /// A line for each linked machine that hasn't said whether it syncs, and
 /// what that leads to.
 pub(super) fn cannot_tell(view: &View) -> String {
     let silent = view.linked().iter().filter(|machine| {
         !matches!(machine.state, LinkState::Online { .. })
-            && view.syncs(&machine.identity.id).is_none()
+            && view.syncs(&machine.identity.id) == Syncs::Unknown
     });
     silent
         .map(|machine| {
@@ -369,17 +384,18 @@ pub(super) fn restricted(view: &View) -> String {
 
 /// Why there is no machine to join, and what a person does.
 pub(super) fn nobody_to_join(view: &View, clock: &Clock) -> String {
-    let away = view.linked().iter().filter(|machine| !is_near(machine));
-    let away = away.map(|machine| {
-        format!(
-            "{} is {}",
-            machine.name,
-            link_state(&machine.state, &machine.name, clock)
-        )
+    let why = (view.linked().iter()).map(|machine| {
+        let name = &machine.name;
+        match view.syncs(&machine.identity.id) {
+            Syncs::NeedsUpdate => format!("Rho update required on {name}"),
+            Syncs::Yes | Syncs::No | Syncs::Unknown => {
+                format!("{name} is {}", link_state(&machine.state, name, clock))
+            }
+        }
     });
     format!(
         "{}; run `rho machines sync join` again once one that syncs is online",
-        and_list(away)
+        and_list(why)
     )
 }
 

@@ -27,7 +27,7 @@ pub(crate) use steps::{
     decide, follow_the_same, read_until, set_up, share, stop, Outcome, Started, Stop, SyncError,
 };
 pub(crate) use view::{
-    is_near, Allows, Counts, Setting, Side, Standing, Unreadable, View, Waiting,
+    is_near, Allows, Counts, Setting, Side, Standing, Syncs, Unreadable, View, Waiting,
 };
 
 #[cfg(test)]
