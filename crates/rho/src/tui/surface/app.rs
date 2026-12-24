@@ -269,6 +269,14 @@ impl App {
         true
     }
 
+    /// Takes the keyboard off the surface it is on, if any.
+    pub(in crate::tui) fn leave_surface(&mut self) {
+        if self.surfaces.has_keyboard() {
+            self.surfaces.focus = SurfaceFocus::Idle;
+            self.sync_surfaces();
+        }
+    }
+
     /// Pastes `text` into the field being edited, keeping what typing
     /// would keep. While the keyboard is on a surface but not in a field,
     /// the paste is dropped rather than reaching the composer behind it.
@@ -369,6 +377,7 @@ impl App {
             || bindings.cycle_permission_mode_matches(key)
             || bindings.cycle_pinned_model.matches(key)
             || bindings.cycle_pinned_model_back.matches(key)
+            || bindings.open_background_matches(key)
     }
 
     fn edit_field(&mut self, key: KeyEvent, control: &Control) -> bool {

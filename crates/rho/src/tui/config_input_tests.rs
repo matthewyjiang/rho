@@ -8,7 +8,7 @@ use crate::tui::{
     custom_provider_login::CustomHostStep,
     exclusive_screen::ExclusiveOccupant,
     login::SecretInput,
-    setup_screen::SetupStep,
+    setup_screen::{SetupScreen, SetupStep},
     tests::{codex_login_target, test_app},
     text_input::TextInput,
     ComposerMode, PendingLoginComposer, PendingLoginFinish, PendingLoginStage,
@@ -65,9 +65,11 @@ enum CancelComposer {
 }
 
 fn cancel_occupant(app: &crate::tui::App) -> CancelOccupant {
-    match app.exclusive {
-        ExclusiveOccupant::Setup(SetupStep::SignIn) => CancelOccupant::SignIn,
-        ExclusiveOccupant::Setup(SetupStep::ChooseModel) => CancelOccupant::ChooseModel,
+    match &app.exclusive {
+        ExclusiveOccupant::Setup(screen) => match screen.step() {
+            SetupStep::SignIn => CancelOccupant::SignIn,
+            SetupStep::ChooseModel => CancelOccupant::ChooseModel,
+        },
         ExclusiveOccupant::Session => CancelOccupant::Session,
         ExclusiveOccupant::Attach { .. } | ExclusiveOccupant::Peek { .. } => {
             panic!("unexpected exclusive occupant after login cancel")
@@ -93,8 +95,10 @@ enum CancelOverlay {
 fn set_cancel_occupant(app: &mut crate::tui::App, occupant: CancelOccupant) {
     app.exclusive = match occupant {
         CancelOccupant::Session => ExclusiveOccupant::Session,
-        CancelOccupant::SignIn => ExclusiveOccupant::Setup(SetupStep::SignIn),
-        CancelOccupant::ChooseModel => ExclusiveOccupant::Setup(SetupStep::ChooseModel),
+        CancelOccupant::SignIn => ExclusiveOccupant::Setup(SetupScreen::at(SetupStep::SignIn)),
+        CancelOccupant::ChooseModel => {
+            ExclusiveOccupant::Setup(SetupScreen::at(SetupStep::ChooseModel))
+        }
     };
 }
 

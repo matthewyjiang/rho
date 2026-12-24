@@ -4,6 +4,8 @@
 //! - A request that opens over an empty message box takes the keyboard. One
 //!   that opens beside a draft waits, drawn above it: `Tab` goes to the
 //!   request, and back.
+//! - `Esc` leaves an approval or a form open and goes to the message box,
+//!   where it means what it always does. It never answers.
 //! - A key pressed before the person could have read the request was not
 //!   meant for it, so it never answers ([`KeyHold`]). Text typed then, or
 //!   text the request has no field for, goes to the message box, and the
@@ -68,7 +70,8 @@ impl KeyHold {
 enum Interrupted {
     /// The message box: text not meant for the request is the message's.
     Message,
-    /// `/side`, which comes back once the request closes.
+    /// `/side`, which comes back once the request closes, unless the person
+    /// went to the message box since.
     Side,
     /// Any other prompt. Its text may be a key or a password, so it never
     /// reaches the message box.
@@ -81,6 +84,10 @@ enum Interrupted {
 pub(in crate::tui) struct RequestFocus {
     /// The request while the message box has the keyboard.
     beside: Option<ComposerMode>,
+    /// The message box has had the keyboard since the request opened. It then
+    /// stays on screen though empty, so the request's choices never move
+    /// under the pointer.
+    left: bool,
     interrupted: Interrupted,
     hold: KeyHold,
 }
@@ -107,15 +114,6 @@ impl RequestKeys {
             Self::Held { .. } | Self::InMessage => String::new(),
         }
     }
-
-    /// Whether the message box shows below the request, for `Tab` to go to.
-    pub(in crate::tui) fn above_message(self) -> bool {
-        match self {
-            Self::AboveMessage | Self::InMessage => true,
-            Self::Held { above_message } => above_message,
-            Self::Active => false,
-        }
-    }
 }
 
 /// Where text goes that is typed or pasted while a request has the keyboard.
@@ -138,6 +136,7 @@ impl InputUi {
         };
         *self.request_focus_mut() = RequestFocus {
             beside,
+            left: beside_draft,
             interrupted,
             hold: KeyHold::UntilDrawn,
         };
@@ -176,7 +175,7 @@ impl InputUi {
     /// Whether the message box is on screen without the keyboard, which the
     /// request above it has.
     pub(in crate::tui) fn message_below_request(&self) -> bool {
-        self.composer().is_request() && self.message_has_content()
+        self.composer().is_request() && (self.message_has_content() || self.request_focus().left)
     }
 
     pub(in crate::tui) fn request_keys(&self, now: Instant) -> RequestKeys {
@@ -247,6 +246,9 @@ impl InputUi {
         let request = self.take_composer();
         let focus = self.request_focus_mut();
         focus.beside = Some(request);
+        focus.left = true;
+        // Whatever it interrupted, the person is at the message now.
+        focus.interrupted = Interrupted::Message;
         // The person typing the message has seen, or will find, the request.
         focus.hold = KeyHold::Released;
     }
@@ -255,8 +257,10 @@ impl InputUi {
 impl App {
     /// Opens `request`, which takes the keyboard unless a draft has it.
     pub(super) fn open_request(&mut self, request: ComposerMode) {
-        // A paste burst still pending belongs to the composer it began in.
+        // A paste burst still pending belongs to the composer it began in,
+        // and so does a first Ctrl+C.
         self.flush_pending_paste_burst();
+        self.ctrl_c_streak = 0;
         let interrupted = match self.input_ui.composer() {
             ComposerMode::Input if !self.surfaces.has_keyboard() => Interrupted::Message,
             ComposerMode::Side => Interrupted::Side,
@@ -270,6 +274,7 @@ impl App {
     pub(super) fn close_request(&mut self) -> Option<ComposerMode> {
         let RequestFocus {
             beside,
+            left: _,
             interrupted,
             hold: _,
         } = std::mem::take(self.input_ui.request_focus_mut());
@@ -288,7 +293,7 @@ impl App {
 
     /// Settles whether `key` is meant for the open request that has the
     /// keyboard, before anything handles it. Returns true when it is used
-    /// up: ignored, or a `Tab` to the message box. Text meant for the
+    /// up: ignored, or a `Tab` or `Esc` to the message box. Text meant for the
     /// message box moves the keyboard there and goes on.
     pub(super) fn settle_request_key(&mut self, key: KeyEvent, now: Instant) -> bool {
         if !self.input_ui.composer().is_request() {
@@ -314,13 +319,16 @@ impl App {
             self.input_ui.request_focus_mut().hold.key_ignored(now);
             return true;
         }
-        if self.input_ui.message_has_content() && self.request_ends_at_tab(key) {
+        if self.input_ui.message_below_request() && self.request_ends_at_tab(key) {
             self.go_to_message();
-            self.ctrl_c_streak = 0;
             return true;
         }
         if let ComposerMode::Questionnaire(questionnaire) = self.input_ui.composer_mut() {
             questionnaire.observe_input(&Event::Key(key));
+        }
+        if key.code == KeyCode::Esc && self.request_ends_at_esc() {
+            self.go_to_message();
+            return true;
         }
         false
     }
@@ -392,15 +400,19 @@ impl App {
     }
 
     /// Moves the keyboard to the message box. Keys still pending as a paste
-    /// burst go to the request they were typed into first.
+    /// burst go to the request they were typed into first, and a first
+    /// Ctrl+C there does not count here.
     pub(super) fn go_to_message(&mut self) {
         self.flush_pending_paste_burst();
+        self.ctrl_c_streak = 0;
         // A secret prompt whose request is over has nothing to come back to.
         if matches!(self.input_ui.composer(), ComposerMode::SecretAsk(ask) if !ask.asking()) {
             self.close_request();
             return;
         }
         self.input_ui.focus_message();
+        // A surface the request interrupted would take the message's keys.
+        self.leave_surface();
     }
 
     /// Moves the keyboard to the request above the message box, as
@@ -426,6 +438,15 @@ impl App {
             }
             _ => false,
         }
+    }
+
+    /// Whether `Esc` leaves the request that has the keyboard. A secret ask
+    /// has its own, which declines; a focused queue row takes it first.
+    fn request_ends_at_esc(&self) -> bool {
+        matches!(
+            self.input_ui.composer(),
+            ComposerMode::Approval(_) | ComposerMode::Questionnaire(_)
+        ) && !self.pending_input_focused()
     }
 
     /// Whether a plain `Tab` goes from the request to the message box, as the

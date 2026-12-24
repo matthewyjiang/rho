@@ -39,6 +39,7 @@ use rho_sdk::{SteeringId, ToolCallId};
 use super::{
     activity::ProviderRetryHint,
     compaction_display::CompactionUiOutcome,
+    daemon_background::BackgroundUpdate,
     daemon_compaction::DaemonCompactions,
     daemon_inputs::{AnswerRefusal, OpenInputs},
     handoff_display::HandoffUiEnd,
@@ -218,6 +219,8 @@ pub(super) enum DaemonView {
         asked: Option<rho_protocol::ProcessOutputParams>,
         result: Result<rho_protocol::SessionProcessesResponse, String>,
     },
+    /// The session's background work, for `/background`.
+    Background(BackgroundUpdate),
     /// The daemon's settings, read once the session attached and again on
     /// each reconnect, or why they could not be read.
     SettingsLoaded(Result<Box<super::daemon_settings::DaemonSettings>, String>),
@@ -712,9 +715,11 @@ impl DaemonEvents {
                 }),
                 cost_usd_micros: cost_usd_micros.unwrap_or_default(),
             }],
-            // The process rail reads `rho/session/processes`, which also
-            // carries each process's clock.
-            SessionEvent::Background { .. } => Vec::new(),
+            // The attach response already said what runs now.
+            SessionEvent::Background { .. } if self.replay_end.is_some() => Vec::new(),
+            SessionEvent::Background { work } => {
+                vec![DaemonView::Background(BackgroundUpdate::Work(work))]
+            }
             // The TUI shows the turn's state and the background rail; the
             // daemon's own wake turns arrive as turns.
             SessionEvent::Activity { .. } => Vec::new(),

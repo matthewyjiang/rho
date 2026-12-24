@@ -85,6 +85,8 @@ impl App {
         } else if self.info.runtime.keybindings.search_transcript.matches(key) {
             self.open_transcript_search(terminal)
                 .map_err(|error| anyhow::anyhow!("could not read terminal size: {error}"))?;
+        } else if self.info.runtime.keybindings.open_background_matches(key) {
+            self.execute_background_command()?;
         } else if self.handle_surface_focus_chord(key) {
             // After every configurable chord, so a binding the user gave
             // this key keeps it.
@@ -157,6 +159,8 @@ impl App {
             self.insert_input_char('\n');
         } else if self.info.runtime.keybindings.search_transcript.matches(key) {
             self.open_transcript_search(terminal)?;
+        } else if self.info.runtime.keybindings.open_background_matches(key) {
+            self.execute_background_command()?;
         } else if self.handle_surface_focus_chord(key) {
             // After every configurable chord, so a binding the user gave
             // this key keeps it.

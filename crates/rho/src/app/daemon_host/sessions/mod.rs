@@ -229,6 +229,9 @@ pub(super) struct Sessions {
     /// delete holds a session's until its files are gone, so a reopen then
     /// finds nothing saved.
     reopening: ReopenLocks,
+    /// Reads of unloaded sessions' trees, one at a time each; no other
+    /// session lock is taken under one.
+    tree_reads: tree::FileReads,
     uploads: uploads::Batches,
     /// The daemon-wide budget the sessions' subagents share, and their jobs.
     subagents: Subagents,
@@ -763,6 +766,7 @@ impl Sessions {
             jobs,
             loaded: Mutex::default(),
             reopening: ReopenLocks::default(),
+            tree_reads: Default::default(),
             uploads: uploads::Batches::default(),
             sharing: guest::Sharing::default(),
             stopping,

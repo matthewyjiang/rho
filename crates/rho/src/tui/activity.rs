@@ -372,17 +372,17 @@ impl AgentCounts {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(super) struct BackgroundCounts {
     pub(super) agents: AgentCounts,
-    pub(super) job_count: usize,
+    pub(super) process_count: usize,
     pub(super) workflow_count: usize,
 }
 
 impl BackgroundCounts {
     fn is_empty(self) -> bool {
-        self.agents.total() == 0 && self.job_count == 0 && self.workflow_count == 0
+        self.agents.total() == 0 && self.process_count == 0 && self.workflow_count == 0
     }
 
     fn nonzero(self) -> impl Iterator<Item = usize> {
-        [self.agents.total(), self.job_count, self.workflow_count]
+        [self.agents.total(), self.process_count, self.workflow_count]
             .into_iter()
             .filter(|count| *count > 0)
     }
@@ -442,6 +442,16 @@ impl ActivityStatus {
             (None, false, _) => Some(Self::Background(background)),
             (None, true, true) => Some(Self::FinishedRowsOnly),
             (None, true, false) => None,
+        }
+    }
+
+    /// Whether its line counts work that runs in the background.
+    fn counts_background(self) -> bool {
+        match self {
+            Self::Parent { background, .. } | Self::Background(background) => {
+                !background.is_empty()
+            }
+            Self::FinishedRowsOnly => false,
         }
     }
 }
@@ -525,7 +535,7 @@ fn background_wide(counts: BackgroundCounts) -> String {
             .agents
             .by_state()
             .or_else(|| counted(counts.agents.total(), "agent", "agents")),
-        counted(counts.job_count, "job", "jobs"),
+        counted(counts.process_count, "process", "processes"),
         counted(counts.workflow_count, "workflow", "workflows"),
     ]
     .into_iter()
@@ -538,12 +548,19 @@ fn background_wide(counts: BackgroundCounts) -> String {
 /// turn runs, whose clock `elapsed` is: a queued turn does not run, and
 /// background work started at times of its own, which its rows show.
 ///
-/// Narrow widths drop the timer before degrading the status text, matching
-/// stacked rails that keep elapsed as a trailing column.
-fn activity_label(available: usize, status: ActivityStatus, elapsed: Option<Duration>) -> String {
+/// Narrow widths drop `hint`, the key that lists the background work and
+/// `None` when it has none, then
+/// the timer before degrading the status text, matching stacked rails that
+/// keep elapsed as a trailing column.
+fn activity_label(
+    available: usize,
+    status: ActivityStatus,
+    elapsed: Option<Duration>,
+    hint: Option<&str>,
+) -> String {
     let first_frame = LoadingSpinner::FRAMES[0];
     let labels = activity_status_labels(status);
-    let mut candidates = Vec::with_capacity(labels.len() + usize::from(elapsed.is_some()));
+    let mut candidates = Vec::with_capacity(labels.len() + 2);
     let runs = match status {
         ActivityStatus::Parent { phase, .. } => phase != ActivityPhase::Queued,
         ActivityStatus::Background(_) | ActivityStatus::FinishedRowsOnly => false,
@@ -556,6 +573,9 @@ fn activity_label(available: usize, status: ActivityStatus, elapsed: Option<Dura
         ));
     }
     candidates.extend(labels);
+    if let Some(hint) = hint.filter(|_| status.counts_background()) {
+        candidates.insert(0, format!("{} · {hint}", candidates[0]));
+    }
     candidates
         .into_iter()
         .find(|label| display_width(label) <= available)
@@ -616,8 +636,9 @@ impl LoadingSpinner {
         now: Instant,
         available: usize,
         status: ActivityStatus,
+        background_hint: Option<&str>,
     ) -> Line<'static> {
-        let label = activity_label(available, status, self.elapsed_at(now));
+        let label = activity_label(available, status, self.elapsed_at(now), background_hint);
         let Some(rest) = label.strip_prefix(Self::FRAMES[0]) else {
             return Line::default();
         };

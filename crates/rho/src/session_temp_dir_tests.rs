@@ -36,6 +36,23 @@ fn a_sessions_temp_dir_is_its_own_and_stable() {
     }
 }
 
+// Covers: a command a session runs, whose temp dir is the session's own,
+// finds the daemon's temp root too, so `rho sessions rm` there still deletes
+// a session's downloads.
+// Owner: unit (session temp dir)
+#[test]
+fn a_sessions_own_temp_dir_leads_to_the_daemons() {
+    let root = std::path::PathBuf::from("root");
+    let inside = root.join(super::parent_name()).join("0123456789abcdef");
+    assert_eq!(
+        [
+            super::roots_from(inside.clone()),
+            super::roots_from(root.clone())
+        ],
+        [vec![inside, root.clone()], vec![root]]
+    );
+}
+
 // Covers: a parent another user could write into is refused, so a
 // session's scratch files never land where someone else can read or
 // replace them.
