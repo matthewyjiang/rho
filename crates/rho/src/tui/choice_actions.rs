@@ -62,6 +62,9 @@ impl App {
                     | InlineChoicePending::SyncStop(_) => {
                         self.restore_choice_parent_picker(modal.parent_picker);
                     }
+                    InlineChoicePending::TrustHooks { hooks } => {
+                        self.close_hooks_trust_question(hooks, modal.parent_picker);
+                    }
                     InlineChoicePending::SwitchModel(pending) => {
                         self.cancel_model_switch(pending, modal.parent_picker)?;
                     }
@@ -191,6 +194,9 @@ impl App {
             }
             InlineChoicePending::SyncStop(view) => {
                 self.submit_sync_stop(&value, *view, modal.parent_picker);
+            }
+            InlineChoicePending::TrustHooks { hooks } => {
+                self.submit_hooks_trust(&value, hooks, modal.parent_picker);
             }
             InlineChoicePending::SwitchModel(pending) => {
                 self.confirm_model_switch(pending, modal.parent_picker)?;

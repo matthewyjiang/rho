@@ -182,6 +182,20 @@ impl DaemonSession {
             .set_config(params, words)
     }
 
+    /// Saves whether projects' hooks are trusted; how it went arrives as a
+    /// view in `words`, and the change itself as `SettingsChanged`.
+    pub(in crate::tui) fn set_hooks_trust(
+        &self,
+        trusted: bool,
+        words: SettingsWords,
+    ) -> anyhow::Result<()> {
+        self.ensure_not_ended()?;
+        self.requests
+            .as_ref()
+            .expect("attached session has requests")
+            .set_hooks_trust(trusted, words)
+    }
+
     /// Asks what this machine syncs, which arrives as `DaemonView::Sync`.
     pub(in crate::tui) fn request_sync(&self) -> anyhow::Result<()> {
         self.ensure_not_ended()?;

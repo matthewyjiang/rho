@@ -5,17 +5,20 @@
 //! notice, argv, working directory, timeout, and environment. Field values
 //! share a column, and each argv element stays one token, so a wrapped path
 //! cannot be read as another argument. A hook that failed also shows its
-//! latest failure.
+//! latest failure. The top row says whether projects' hooks are trusted, and
+//! `t` changes it (`hooks_trust.rs`).
 
 use std::{borrow::Cow, time::Instant};
 
+use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use ratatui::{
     style::Style,
     text::{Line, Span},
 };
 
 use super::{
-    overlay_panel::{PanelBody, PanelState},
+    hooks_trust::{self, HooksTrust},
+    overlay_panel::{PanelBody, PanelKeyOutcome, PanelState},
     panel_text::{heading_with_status, indented_wrapped_lines, truncate_to},
     render::{display_width, wrap_line_at_whitespace},
     theme::Theme,
@@ -25,6 +28,7 @@ use crate::hooks::{HookActivityView, HookContractView, HookListedStatus, HookRep
 
 const TITLE: &str = "Hooks";
 const FOOTER: &str = "Enter/Esc close";
+const TRUST_KEY: char = 't';
 const NO_FILES: &str = "no hooks files found";
 const NO_HOOKS: &str = "no hooks are configured";
 /// File paths and hook ids sit under the section heading.
@@ -37,7 +41,29 @@ const FIELD_LABELS: &[&str] = &["tools", "argv", "directory", "timeout", "enviro
 #[derive(Clone, Debug, PartialEq)]
 pub(super) struct HooksOverlay {
     report: HookReport,
+    trust: HooksTrust,
+    /// Why the last change of `trust` was not saved.
+    error: Option<String>,
+    /// [`TRUST_KEY`] was pressed, for [`App::act_on_hooks_overlay`].
+    changes_trust: bool,
     panel: PanelState,
+}
+
+impl HooksOverlay {
+    fn new(report: HookReport, trust: HooksTrust) -> Self {
+        Self {
+            report,
+            trust,
+            error: None,
+            changes_trust: false,
+            panel: PanelState::default(),
+        }
+    }
+
+    /// Says on the overlay why a change was not saved.
+    pub(super) fn show_error(&mut self, error: String) {
+        self.error = Some(error);
+    }
 }
 
 impl PanelBody for HooksOverlay {
@@ -54,26 +80,97 @@ impl PanelBody for HooksOverlay {
     }
 
     fn footer(&self, _width: usize) -> Cow<'_, str> {
-        FOOTER.into()
+        match self.trust.verb() {
+            Some(verb) => format!("{TRUST_KEY} {verb}  {FOOTER}").into(),
+            None => FOOTER.into(),
+        }
     }
 
     fn body_lines(&self, width: usize, _now: Instant) -> Vec<Line<'static>> {
-        hooks_body_lines(&self.report, width)
+        let mut lines = trust_lines(self.trust, self.error.as_deref(), width);
+        lines.extend(hooks_body_lines(&self.report, self.trust, width));
+        lines
+    }
+
+    fn handle_key(&mut self, key: KeyEvent) -> PanelKeyOutcome {
+        if (key.modifiers, key.code) != (KeyModifiers::NONE, KeyCode::Char(TRUST_KEY))
+            || self.trust.verb().is_none()
+        {
+            return PanelKeyOutcome::Unhandled;
+        }
+        self.changes_trust = true;
+        PanelKeyOutcome::Handled
     }
 }
 
 impl App {
     pub(super) fn show_hooks_report(&mut self, report: HookReport) {
+        let overlay = HooksOverlay::new(report, self.hooks_trust());
         self.input_ui
-            .set_composer(ComposerMode::Panel(PanelOverlay::Hooks(HooksOverlay {
-                report,
-                panel: PanelState::default(),
-            })));
+            .set_composer(ComposerMode::Panel(PanelOverlay::Hooks(overlay)));
         self.set_status_quiet("hooks");
+    }
+
+    fn hooks_overlay_mut(&mut self) -> Option<&mut HooksOverlay> {
+        match self.input_ui.composer_mut() {
+            ComposerMode::Panel(PanelOverlay::Hooks(overlay)) => Some(overlay),
+            _ => None,
+        }
+    }
+
+    /// Shows on an open `/hooks` whether projects' hooks are trusted now.
+    pub(super) fn refresh_hooks_overlay(&mut self) {
+        let trust = self.hooks_trust();
+        if let Some(overlay) = self.hooks_overlay_mut() {
+            overlay.trust = trust;
+        }
+    }
+
+    /// Does what a key pressed on `/hooks` asked for.
+    pub(super) fn act_on_hooks_overlay(&mut self) {
+        let Some(overlay) = self.hooks_overlay_mut() else {
+            return;
+        };
+        if !std::mem::take(&mut overlay.changes_trust) {
+            return;
+        }
+        overlay.error = None;
+        if let Err(error) = self.change_hooks_trust() {
+            self.show_settings_error(error.to_string());
+        }
     }
 }
 
-fn hooks_body_lines(report: &HookReport, width: usize) -> Vec<Line<'static>> {
+/// The row that says whether projects' hooks are trusted, with the blank one
+/// under it. None while that isn't known, or from a daemon that can't say.
+fn trust_lines(trust: HooksTrust, error: Option<&str>, width: usize) -> Vec<Line<'static>> {
+    let HooksTrust::Setting { on, overridden } = trust else {
+        return Vec::new();
+    };
+    let mut lines = vec![heading_with_status(
+        hooks_trust::LABEL,
+        hooks_trust::state_word(on),
+        width,
+    )];
+    lines.extend(indented_wrapped_lines(
+        &hooks_trust::applies(overridden),
+        ROW_INDENT,
+        width,
+        Theme::dim(),
+    ));
+    if let Some(error) = error {
+        lines.extend(indented_wrapped_lines(
+            error,
+            ROW_INDENT,
+            width,
+            Theme::error(),
+        ));
+    }
+    lines.push(Line::default());
+    lines
+}
+
+fn hooks_body_lines(report: &HookReport, trust: HooksTrust, width: usize) -> Vec<Line<'static>> {
     // A file named below did not load, but it was found.
     let names_unloaded_file = report.skipped_untrusted.is_some() || report.invalid.is_some();
     let files_status = match report.files.len() {
@@ -111,21 +208,26 @@ fn hooks_body_lines(report: &HookReport, width: usize) -> Vec<Line<'static>> {
         ));
     }
     if let Some(skipped) = &report.skipped_untrusted {
+        let off = if matches!(trust, HooksTrust::Setting { on: true, .. }) {
+            // It opened without them.
+            format!("project hooks are off in this session ({skipped})")
+        } else {
+            format!("project hooks are off ({skipped})")
+        };
         lines.extend(indented_wrapped_lines(
-            &format!("project hooks are off ({skipped})"),
+            &off,
             ROW_INDENT,
             width,
             Theme::warning(),
         ));
-        lines.extend(indented_wrapped_lines(
-            &format!(
-                "set behavior.trust_project_hooks = true in config.toml, or {}=1",
-                crate::hooks::TRUST_PROJECT_HOOKS_ENV
-            ),
-            ROW_INDENT,
-            width,
-            Theme::warning(),
-        ));
+        if trust == HooksTrust::TooOld {
+            lines.extend(indented_wrapped_lines(
+                "update and restart the rho daemon to trust them",
+                ROW_INDENT,
+                width,
+                Theme::warning(),
+            ));
+        }
     }
     if let Some(error) = &report.skipped_untrusted_error {
         lines.extend(indented_wrapped_lines(

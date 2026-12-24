@@ -133,6 +133,7 @@ impl App {
                     reveal_panel_cursor(panel.body_mut(), area);
                 }
                 self.act_on_background_view(terminal);
+                self.act_on_hooks_overlay();
                 // Before anything may take the panel's place, with what the
                 // key confirmed.
                 self.refresh_pull_request_view();

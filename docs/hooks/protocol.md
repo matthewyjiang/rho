@@ -241,7 +241,10 @@ denial, and they cannot rewrite tool arguments.
 ## Trust
 
 User hooks are your own files and always load. Project hooks stay off until
-you trust projects' hooks, in every project you open:
+you trust projects' hooks, in every project you open. In the terminal, press
+`t` in `/hooks`, or choose **Trust projects' hooks** in `/config` under
+**Agent**. Either way Rho asks once before turning it on. The setting is in
+`config.toml`:
 
 ```toml
 # ~/.rho/config.toml

@@ -140,6 +140,7 @@ mod history_jump;
 mod history_soft_settings;
 mod hook_actions;
 mod hooks_overlay;
+mod hooks_trust;
 mod info_command;
 mod info_overlay;
 mod inline_choice;

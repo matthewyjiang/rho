@@ -858,6 +858,17 @@ fn hooks_overlay_shows_a_hooks_latest_failure() {
     assert_pass("hook_failure");
 }
 
+// Covers: `/hooks` and `/config` turn on the trust in projects' hooks, which
+// runs their commands outside the sandbox, only with the answer that says
+// so: no paste and no number of Enters gives it. A session opened after that
+// loads the project's hooks, and stopping asks nothing.
+// Owner: interactive TUI
+#[cfg(unix)]
+#[test]
+fn projects_hooks_are_trusted_only_by_the_answer_that_says_so() {
+    assert_pass("hooks_trust");
+}
+
 // Covers: an agent file that cannot load is listed in /agents with its reason
 // and never reported in the transcript, however often /agents opens.
 // Owner: interactive TUI

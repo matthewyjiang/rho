@@ -36,15 +36,17 @@ use std::{
 
 use rho_protocol::{
     methods::{
-        ConfigSet, SessionBackgroundStop, SessionConfigure, SessionHooksReload, SessionInspect,
-        SessionMcpReload, SessionPrompt, SessionRename, SessionRewind, SessionRewindPreview,
+        ConfigSet, HooksTrustSet, SessionBackgroundStop, SessionConfigure, SessionHooksReload,
+        SessionInspect, SessionMcpReload, SessionPrompt, SessionRename, SessionRewind,
+        SessionRewindPreview,
     },
     BackgroundItem, ClientEnvironment, ConfigNamespace, ConfigSetParams, ConfigSetResponse,
-    ConfigWriter, ContentBlock, ErrorCode, HooksReloadOutcome, IdempotencyKey, ProcessOutputParams,
-    PromptAuthor, SessionBackgroundStopParams, SessionChange, SessionConfigureParams,
-    SessionHooksReloadParams, SessionId, SessionInspectParams, SessionInspectResponse,
-    SessionMcpReloadParams, SessionPromptParams, SessionRenameParams, SessionReport,
-    SessionRewindParams, SessionRewindPreviewParams, SessionRewindResponse, TreeNodeId,
+    ConfigWriter, ContentBlock, ErrorCode, HooksReloadOutcome, HooksTrustSetParams, IdempotencyKey,
+    ProcessOutputParams, PromptAuthor, SessionBackgroundStopParams, SessionChange,
+    SessionConfigureParams, SessionHooksReloadParams, SessionId, SessionInspectParams,
+    SessionInspectResponse, SessionMcpReloadParams, SessionPromptParams, SessionRenameParams,
+    SessionReport, SessionRewindParams, SessionRewindPreviewParams, SessionRewindResponse,
+    TreeNodeId,
 };
 use tokio::sync::{mpsc, oneshot, watch};
 
@@ -279,6 +281,12 @@ enum Change {
         params: ConfigSetParams,
         words: SettingsWords,
     },
+    /// Whether projects' hooks are trusted, as a person chose, whose end
+    /// `words` says.
+    SetHooksTrust {
+        trusted: bool,
+        words: SettingsWords,
+    },
     /// What a person decided about syncing.
     Sync(SyncChange),
 }
@@ -294,6 +302,11 @@ pub(super) struct SettingsWords {
 }
 
 impl SettingsWords {
+    /// What a refusal begins with.
+    pub(super) fn failure(&self) -> String {
+        format!("could not save {}", self.label)
+    }
+
     /// What the TUI shows of the write `params`, answered `answer`; `None`
     /// when the connection was gone.
     fn view(
@@ -326,8 +339,8 @@ impl SettingsWords {
             None => LOST.to_owned(),
         };
         Some(DaemonView::SettingRefused(format!(
-            "could not save {}: {why}",
-            self.label
+            "{}: {why}",
+            self.failure()
         )))
     }
 }
@@ -525,6 +538,29 @@ impl DaemonRequests {
                         if let Some(view) = words.view(&params, answer) {
                             let _ = control_views.send(view);
                         }
+                    }
+                    Change::SetHooksTrust { trusted, words } => {
+                        let answer =
+                            on_connection(&mut control_target, &daemon, |link| async move {
+                                link.ask::<HooksTrustSet>(&HooksTrustSetParams::new(trusted))
+                                    .await
+                            })
+                            .await;
+                        let why = match answer {
+                            // `rho/config/changed` updates what the TUI shows.
+                            Some(Ok(_)) => {
+                                if let Some(saved) = words.saved {
+                                    let _ = control_views.send(DaemonView::Status(saved));
+                                }
+                                continue;
+                            }
+                            Some(Err(error)) => error.to_string(),
+                            None => LOST.to_owned(),
+                        };
+                        let _ = control_views.send(DaemonView::SettingRefused(format!(
+                            "{}: {why}",
+                            words.failure()
+                        )));
                     }
                 }
             }
@@ -771,6 +807,18 @@ impl DaemonRequests {
     ) -> anyhow::Result<()> {
         self.control
             .send(Control::Change(Change::SetConfig { params, words }))
+            .map_err(|_| anyhow::anyhow!(LOST))
+    }
+
+    /// Saves whether projects' hooks are trusted, without waiting for the
+    /// active turn.
+    pub(super) fn set_hooks_trust(
+        &self,
+        trusted: bool,
+        words: SettingsWords,
+    ) -> anyhow::Result<()> {
+        self.control
+            .send(Control::Change(Change::SetHooksTrust { trusted, words }))
             .map_err(|_| anyhow::anyhow!(LOST))
     }
 

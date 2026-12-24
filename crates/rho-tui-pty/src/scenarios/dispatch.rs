@@ -73,6 +73,10 @@ pub fn run_named(runner: &ScenarioRunner, name: &str) -> Result<ScenarioOutcome>
         return super::daemon_reports::run(runner);
     }
     #[cfg(unix)]
+    if name == super::hooks_trust::SCENARIO.id {
+        return super::hooks_trust::run(runner);
+    }
+    #[cfg(unix)]
     if name == super::pull_request_status::AT_LAUNCH.id {
         return super::pull_request_status::run_at_launch(runner);
     }

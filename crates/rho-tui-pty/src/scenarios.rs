@@ -87,6 +87,8 @@ mod first_run;
 #[cfg(unix)]
 mod header_hints;
 mod hooks;
+#[cfg(unix)]
+mod hooks_trust;
 mod hover_clicks;
 mod init_command;
 mod inline_choice_click;
@@ -602,6 +604,8 @@ const ALL_SCENARIOS: &[Scenario] = &[
     daemon_mcp_login::SCENARIO,
     #[cfg(unix)]
     daemon_reports::SCENARIO,
+    #[cfg(unix)]
+    hooks_trust::SCENARIO,
     #[cfg(unix)]
     daemon_tree::SCENARIO,
     #[cfg(unix)]

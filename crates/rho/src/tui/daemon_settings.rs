@@ -135,10 +135,12 @@ impl DaemonSettings {
         } = answer;
         // `/config` leaves out what `rho/config/set` refuses, such as the
         // credential store, which `rho credential-store set` and the login
-        // question change through `rho/auth/choose_store`.
-        schema
-            .settings
-            .retain(|spec| !spec.read_only && spec.key.as_str() != PRE_READ_ONLY_REFUSED);
+        // question change through `rho/auth/choose_store`; but for the trust
+        // in projects' hooks, which `hooks_trust` changes.
+        schema.settings.retain(|spec| match spec.key.as_str() {
+            super::hooks_trust::KEY => true,
+            key => !spec.read_only && key != PRE_READ_ONLY_REFUSED,
+        });
         Self {
             schema,
             unlimited,
