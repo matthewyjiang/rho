@@ -28,8 +28,8 @@ use std::time::{Duration, Instant};
 use rho_protocol::{
     display::{Presentation, ToolCard},
     InputRequest, InputRequestId, JobState, LoginId, LoginOutcome, LoginPrompt, MessageId,
-    MessageOrigin, Replay, SessionEvent, SessionId, SteerId, ToolCallUpdate, ToolContent, TurnId,
-    TurnOutcome,
+    MessageOrigin, Replay, SessionEvent, SessionId, SteerId, ToolCallUpdate, ToolContent, ToolKind,
+    TurnId, TurnOutcome,
 };
 use rho_sdk::{SteeringId, ToolCallId};
 
@@ -105,6 +105,7 @@ pub(super) enum DaemonView {
     /// A tool call's running card, opened or replaced.
     ToolRunning {
         call: ToolCallId,
+        kind: ToolKind,
         card: ToolCard,
     },
     /// A tool call closed with this presentation.
@@ -821,6 +822,7 @@ impl DaemonEvents {
         self.open_message = None;
         let ToolCallUpdate {
             id,
+            kind,
             status,
             content,
             display,
@@ -846,7 +848,7 @@ impl DaemonEvents {
                 _ => None,
             });
         self.cards
-            .update(id, call, status, display)
+            .update(id, call, kind, status, display)
             .into_iter()
             .chain(surface)
             .collect()

@@ -541,7 +541,7 @@ fn error_entries_include_text_severity_marker() {
 #[test]
 fn duration_receipt_leaves_a_blank_row_after_body() {
     let receipt =
-        crate::tui::turn_end::TurnReceipt::worked(std::time::Duration::from_millis(2_300));
+        crate::tui::turn_end::TurnReceipt::token_limit(std::time::Duration::from_millis(2_300));
     let body_only = crate::tui::Entry::Assistant("Hello".into());
     let with_receipt = crate::tui::Entry::Assistant(crate::tui::AssistantEntry {
         text: "Hello".into(),

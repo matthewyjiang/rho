@@ -32,7 +32,7 @@ const SPINNER_ACTIVITY_ANCHOR_STEPS: &[Step] = &[
         timeout: STREAM,
     },
     Step::WaitText {
-        text: "responding",
+        text: "writing",
         timeout: STREAM,
     },
     Step::Custom(assert_activity_anchored_above_composer),
@@ -59,10 +59,7 @@ const SPINNER_ACTIVITY_JUMP_RAIL_STEPS: &[Step] = &[
     },
     // Line 180 paints before the turn is idle. Submitting the delay fixture
     // during that tail queues it as a steer and the next wait never sees it.
-    Step::WaitText {
-        text: "Worked for",
-        timeout: STREAM,
-    },
+    super::TURN_IDLE,
     Step::Phase("start_turn"),
     Step::SubmitText("fixture delay"),
     Step::WaitText {
@@ -70,7 +67,7 @@ const SPINNER_ACTIVITY_JUMP_RAIL_STEPS: &[Step] = &[
         timeout: STREAM,
     },
     Step::WaitText {
-        text: "responding",
+        text: "writing",
         timeout: STREAM,
     },
     Step::Phase("scroll_away"),
@@ -115,7 +112,7 @@ fn assert_activity_anchored_above_composer(harness: &mut PtyHarness) -> Result<(
     let rows = harness.screen().rows_text();
     let activity_row = rows
         .iter()
-        .position(|row| row.contains("responding"))
+        .position(|row| row.contains("writing"))
         .ok_or_else(|| {
             anyhow::anyhow!(
                 "activity rail label missing while turn is live:\n{}",
@@ -147,7 +144,7 @@ fn assert_activity_shares_rail_with_jump(harness: &mut PtyHarness) -> Result<()>
     let rows = harness.screen().rows_text();
     let activity_row = rows
         .iter()
-        .position(|row| row.contains("responding"))
+        .position(|row| row.contains("writing"))
         .ok_or_else(|| {
             anyhow::anyhow!(
                 "activity rail label missing after scroll:\n{}",

@@ -73,6 +73,7 @@ pub(in crate::tui) fn render_entry_with_options(
             assistant
                 .receipt
                 .map(crate::tui::turn_end::TurnReceipt::text),
+            Theme::dim(),
         ),
         Entry::Reasoning(reasoning) => render_markdown_entry_with_summary(
             &reasoning.text,
@@ -82,6 +83,7 @@ pub(in crate::tui) fn render_entry_with_options(
             reasoning
                 .thought_for
                 .map(crate::tui::elapsed::thought_summary),
+            Theme::dim().add_modifier(Modifier::DIM),
         ),
         _ => {
             let mut lines = Vec::new();
@@ -159,6 +161,7 @@ fn render_markdown_entry_with_summary(
     inner_width: usize,
     render_content: impl FnOnce(&str, usize) -> RenderedEntry,
     summary: Option<String>,
+    summary_style: Style,
 ) -> RenderedEntry {
     let mut rendered = if text.is_empty() {
         RenderedEntry::default()
@@ -167,8 +170,7 @@ fn render_markdown_entry_with_summary(
     };
     if let Some(summary) = summary {
         // Keep the dim receipt off the last content row so short replies
-        // do not sit flush against `Worked for` / `Thought for`.
-        let summary_style = Theme::dim().add_modifier(Modifier::DIM);
+        // do not sit flush against `Stopped after` / `Thought for`.
         if !rendered.lines.is_empty() {
             rendered
                 .lines

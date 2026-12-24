@@ -634,7 +634,8 @@ impl App {
             _ => self.turn.provider_retry_at(Instant::now()),
         };
         ActivityStatus::from_parent_and_background(
-            self.loading_active().then_some((phase, retry)),
+            self.loading_active()
+                .then(|| (phase, retry, self.turn.tool_calls().running_calls())),
             BackgroundCounts {
                 agents: self.agent_rail.counts(),
                 process_count: self.process_panel.live_count(),
