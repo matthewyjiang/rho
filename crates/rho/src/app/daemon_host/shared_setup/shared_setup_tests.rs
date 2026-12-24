@@ -613,8 +613,10 @@ async fn a_difference_is_not_resolved_by_the_shared_value_passing_through_it() {
 
 // Covers: a host only some machines have must not stop a value from being
 // shared. Owner: validation of a published group.
+#[allow(clippy::await_holding_lock)]
 #[tokio::test]
 async fn a_model_on_a_custom_host_can_be_published() {
+    let _lock = rho_providers::provider::custom_provider_registry_test_lock();
     let home = TempDir::new().unwrap();
     let host = "provider = 'shared-setup-host'\nmodel = 'own'\nauth = 'none'\n";
     fs::write(
