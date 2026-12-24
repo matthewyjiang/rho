@@ -311,10 +311,7 @@ fn open_saved(cwd: &Path, id: &SessionId, purpose: SavedFor) -> Result<StoredSes
                 ));
             }
             Ok(Some(SessionEngine::Unknown)) => {
-                return Err(RpcError::new(
-                    ErrorCode::SessionOpenFailed,
-                    format!("session {id} ran on an engine this daemon does not know"),
-                ));
+                return Err(unknown_engine(id));
             }
             Ok(
                 None | Some(SessionEngine::AcpSession { .. } | SessionEngine::AgentSession { .. }),
@@ -363,6 +360,14 @@ fn open_saved(cwd: &Path, id: &SessionId, purpose: SavedFor) -> Result<StoredSes
         ) => {}
     }
     Ok(stored)
+}
+
+/// The refusal of session `id`, which an engine this rho does not know ran.
+pub(super) fn unknown_engine(id: &SessionId) -> RpcError {
+    RpcError::new(
+        ErrorCode::SessionOpenFailed,
+        format!("session {id} ran on an engine this daemon does not know"),
+    )
 }
 
 fn in_use_error(in_use: &SessionInUse) -> RpcError {

@@ -21,11 +21,15 @@ use super::{is_zero, CompactionCounts, MessageId, SessionId};
 /// A session the daemon has not loaded is read from its saved file, whoever
 /// has it open, without loading it or changing anything: every row's
 /// [`SessionTreeRow::checkpoints`] is left out, as only a loaded session
-/// rewinds. Attach to it, then ask again. An unloaded session that an agent
-/// on another runtime than rho's runs has no such tree and is
-/// [`crate::ErrorCode::SessionNotLoaded`], a file that does not read
+/// rewinds. Attach to it, then ask again. A file that does not read is
 /// [`crate::ErrorCode::SessionOpenFailed`]. A daemon before rho 3.32
-/// answers `SessionNotLoaded` for every unloaded session.
+/// answers [`crate::ErrorCode::SessionNotLoaded`] for every unloaded
+/// session.
+///
+/// A session that an agent on another runtime than rho's runs has no such
+/// tree, loaded or not, and is [`crate::ErrorCode::EngineUnsupported`]; an
+/// unloaded one on a runtime the daemon does not know is
+/// `SessionOpenFailed`, as attaching to it is.
 ///
 /// While a turn runs, or another job writes the session, the answer is the
 /// tree as last saved, without waiting for the turn: every row's

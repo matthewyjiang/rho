@@ -1,15 +1,19 @@
-use std::{fs, io::Write as _};
+use std::{fs, io::Write as _, path::PathBuf};
 
 use pretty_assertions::assert_eq;
-use rho_protocol::{AgentRuntime, ContextHandoff, HandoffSide};
+use rho_protocol::{AgentRuntime, ContextHandoff, HandoffSide, PermissionMode};
 use rho_providers::model::{Message, ModelIdentity};
 use rho_sdk::{CompactionState, Revision, SessionId, SessionSnapshot};
 
-use super::{read_saved_tree, TreeReader};
-use crate::session::{
-    lease::{self, LeasePurpose},
-    persistence::SessionEntry,
-    Session, SessionEngine,
+use super::{read_saved_tree, KeptByAgent, TreeReader};
+use crate::{
+    agent::AgentRuntime as Runtime,
+    session::{
+        lease::{self, LeasePurpose},
+        persistence::SessionEntry,
+        RunArtifacts, Session, SessionEngine,
+    },
+    subagent::{self, RunStatus, RESULT_FILE_NAME},
 };
 
 // Covers: a session that closes while its tree is read lets go of its file
@@ -110,7 +114,7 @@ fn a_file_cut_off_or_damaged_reads_as_the_session_opens() {
             .unwrap()
             .write_all(&contents)
             .unwrap();
-        let read = read_saved_tree(&path)
+        let read = read_saved_tree(root.path(), &path)
             .ok()
             .map(|tree| tree.expect("Rho runs it").facts().node_count);
         let unchanged = fs::read(&path).unwrap() == contents;
@@ -122,11 +126,11 @@ fn a_file_cut_off_or_damaged_reads_as_the_session_opens() {
 }
 
 // Covers: the file of a session another runtime runs, created on it or
-// moved to it by a handoff, reads as no tree, so an unloaded one is refused
-// as a loaded one is; one Rho's loop runs reads as its tree.
+// moved to it by a handoff, reads as no tree but names the runtime, a single
+// run's from the run's status; one Rho's loop runs reads as its tree.
 // Owner: session store tree reader.
 #[test]
-fn a_session_another_runtime_runs_reads_as_no_tree() {
+fn a_session_another_runtime_runs_reads_as_no_tree_but_its_runtime() {
     let root = tempfile::tempdir().unwrap();
     let created = |engine: Option<SessionEngine>| {
         let session = Session::create_in_root(root.path(), root.path()).unwrap();
@@ -155,8 +159,56 @@ fn a_session_another_runtime_runs_reads_as_no_tree() {
         )
         .unwrap();
 
-    let has_tree = [created(None), created(Some(SessionEngine::Unknown)), moved]
-        .map(|session| read_saved_tree(session.path()).unwrap().is_some());
+    let run = root.path().join("run");
+    fs::create_dir(&run).unwrap();
+    let status = RunStatus {
+        runtime: Some(Runtime::Devin.into()),
+        ..RunStatus::default()
+    };
+    subagent::write_status(&run.join(RESULT_FILE_NAME), &status).unwrap();
+    let artifacts = |name: &str| RunArtifacts::try_from(PathBuf::from(name)).unwrap();
+    let permission_mode = PermissionMode::Plan;
+    let ran = |name| SessionEngine::Acp {
+        artifacts: artifacts(name),
+        permission_mode,
+    };
+    let opened_on = |runtime| SessionEngine::AgentSession {
+        artifacts: artifacts("agent"),
+        permission_mode,
+        runtime,
+    };
+    let cases = [
+        ("rho's loop", created(None), None),
+        ("a handoff", moved, Some(Some(Runtime::ClaudeCli))),
+        (
+            "opened on it",
+            created(Some(opened_on(AgentRuntime::Antigravity))),
+            Some(Some(Runtime::Antigravity)),
+        ),
+        (
+            "a run",
+            created(Some(ran("run"))),
+            Some(Some(Runtime::Devin)),
+        ),
+        (
+            "a run with no status",
+            created(Some(ran("gone"))),
+            Some(None),
+        ),
+        (
+            "a runtime of a later rho",
+            created(Some(opened_on(AgentRuntime::Unknown))),
+            Some(None),
+        ),
+        (
+            "an engine of a later rho",
+            created(Some(SessionEngine::Unknown)),
+            Some(None),
+        ),
+    ];
 
-    assert_eq!(has_tree, [true, false, false]);
+    for (name, session, kept) in cases {
+        let read = read_saved_tree(root.path(), session.path()).unwrap();
+        assert_eq!(read.err(), kept.map(KeptByAgent), "{name}");
+    }
 }

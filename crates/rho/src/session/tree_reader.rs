@@ -9,7 +9,7 @@ use std::{
 
 use super::{
     append_cursor::AppendCursor,
-    engine_change::runs_on_rho,
+    engine_change::engine_after,
     layout::{session_id_from_path, session_root_in},
     persistence::{SessionEntry, SessionStore},
     snapshot_store::read_cached_tree,
@@ -17,7 +17,11 @@ use super::{
     workspace_checkpoint::{
         CheckpointLimits, WorkspaceCheckpointStore, WorkspaceCheckpointSummary,
     },
-    Session,
+    Session, SessionEngine,
+};
+use crate::{
+    agent::AgentRuntime,
+    subagent::{self, RecordedRuntime, RESULT_FILE_NAME},
 };
 
 /// Reads the tree an open [`Session`] saves, sharing its cached tree and
@@ -71,16 +75,24 @@ impl Session {
     }
 }
 
-/// The tree the session file at `path` holds, as last saved, or `None` for
-/// a session another runtime than Rho's own loop runs, whose file holds no
-/// tree of its turns.
+/// Why a session's file has no tree of its turns: an agent on another
+/// runtime runs them and keeps the conversation itself. `None` for a
+/// runtime this rho cannot tell.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct KeptByAgent(pub(crate) Option<AgentRuntime>);
+
+/// The tree the session file at `path`, under `rho_home`, holds, as last
+/// saved, for a session Rho's own loop runs.
 ///
 /// It takes no lock and no lease and writes nothing, so the session may be
 /// open, here or in another process, and saving: a save not yet whole is
 /// left out, as one a crash cut off is. The file is read at once and then
 /// parsed, so it is open no longer than the read: Windows may refuse to
 /// replace an open file, as a handoff to another runtime replaces this one.
-pub(crate) fn read_saved_tree(path: &Path) -> anyhow::Result<Option<SessionTree>> {
+pub(crate) fn read_saved_tree(
+    rho_home: &Path,
+    path: &Path,
+) -> anyhow::Result<Result<SessionTree, KeptByAgent>> {
     let contents = fs::read(path)?;
     let mut header = None;
     let id = session_id_from_path(path);
@@ -90,7 +102,21 @@ pub(crate) fn read_saved_tree(path: &Path) -> anyhow::Result<Option<SessionTree>
         }
         Ok(())
     })?;
-    Ok(runs_on_rho(header.as_ref(), tree.latest_handoff()?).then_some(tree))
+    let runtime = match engine_after(path, header, tree.latest_handoff()?, rho_home)? {
+        None => return Ok(Ok(tree)),
+        Some(SessionEngine::Acp { artifacts, .. }) => {
+            let status = artifacts.directory(rho_home).join(RESULT_FILE_NAME);
+            match subagent::read_status(&status).and_then(|status| status.runtime) {
+                Some(RecordedRuntime::Known(runtime)) => Some(runtime),
+                Some(RecordedRuntime::Retired(_)) | None => None,
+            }
+        }
+        Some(SessionEngine::AcpSession { .. } | SessionEngine::AgentSession { .. }) => {
+            AgentRuntime::try_from(tree.runtime()?).ok()
+        }
+        Some(SessionEngine::Unknown) => None,
+    };
+    Ok(Err(KeptByAgent(runtime)))
 }
 
 #[cfg(test)]

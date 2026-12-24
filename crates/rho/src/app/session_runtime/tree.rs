@@ -26,7 +26,7 @@ use crate::{
         read_saved_tree,
         tree::{NodeId, SessionTreeItem},
         workspace_checkpoint::WorkspaceCheckpointSummary,
-        Session as StoredSession, TreeReader,
+        KeptByAgent, Session as StoredSession, TreeReader,
     },
 };
 
@@ -128,16 +128,19 @@ impl SavedTree {
     }
 }
 
-/// The rows of the tree the session file at `path` holds, whoever has the
-/// session open or nobody, each without checkpoints, as only an open session
-/// rewinds; `None` for a session another runtime runs (see
-/// [`read_saved_tree`]).
-pub(crate) fn rows_in_file(path: &Path) -> anyhow::Result<Option<Vec<TreeRow>>> {
-    let Some(tree) = read_saved_tree(path)? else {
-        return Ok(None);
+/// The rows of the tree the session file at `path`, under `rho_home`,
+/// holds, whoever has the session open or nobody, each without checkpoints,
+/// as only an open session rewinds (see [`read_saved_tree`]).
+pub(crate) fn rows_in_file(
+    rho_home: &Path,
+    path: &Path,
+) -> anyhow::Result<Result<Vec<TreeRow>, KeptByAgent>> {
+    let tree = match read_saved_tree(rho_home, path)? {
+        Ok(tree) => tree,
+        Err(kept) => return Ok(Err(kept)),
     };
     let items = tree.turn_items()?.into_iter();
-    Ok(Some(items.map(TreeRow::without_checkpoints).collect()))
+    Ok(Ok(items.map(TreeRow::without_checkpoints).collect()))
 }
 
 /// Why [`SessionRuntime::select_node`] left the conversation where it was.

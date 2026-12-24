@@ -630,6 +630,21 @@ impl SessionTree {
         Ok(latest_handoff_on(self.active_path()?))
     }
 
+    /// The runtime the file names for the session's turns: the one the
+    /// latest handoff moved them to, else the header's.
+    fn named_runtime(&self) -> anyhow::Result<Option<rho_protocol::AgentRuntime>> {
+        let moved = self.latest_handoff()?.map(|handoff| handoff.to.runtime);
+        Ok(moved.or(self.runtime))
+    }
+
+    /// The runtime that runs the session's turns: the one its file names,
+    /// else its agent's. Not for a single run's file, whose status names it
+    /// ([`SessionEngine::Acp`]).
+    pub(super) fn runtime(&self) -> anyhow::Result<rho_protocol::AgentRuntime> {
+        let agent = || crate::agent::session_engine(self.agent.as_deref()).into();
+        Ok(self.named_runtime()?.unwrap_or_else(agent))
+    }
+
     /// As [`Self::latest_handoff`], for the conversation at `target_id`.
     pub(crate) fn latest_handoff_at(
         &self,
@@ -767,10 +782,7 @@ impl SessionTree {
                 origin: self.origin,
                 agent: self.agent.clone(),
                 started_by: self.started_by.clone(),
-                runs_on: self
-                    .latest_handoff()?
-                    .map(|handoff| handoff.to.runtime)
-                    .or(self.runtime),
+                runs_on: self.named_runtime()?,
                 mark: None,
             },
             file_size,

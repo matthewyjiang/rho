@@ -17,10 +17,11 @@ use rho_protocol::{
 use rho_sdk::SessionId;
 
 use super::{
+    capabilities,
     inspect::not_loaded,
     keyed_locks::KeyedLocks,
     open_failed::open_failed,
-    reopen::{not_found, parse_session, saved_file},
+    reopen::{not_found, parse_session, saved_file, unknown_engine},
     LoadedSession, SessionJob, Sessions,
 };
 use crate::{
@@ -37,6 +38,7 @@ use crate::{
             AuditResult, CheckpointFileBudgetExceeded, RestoreClassification, RestorePlanEntry,
             UntrackedEffect, UntrackedEffectKind, WorkspaceCheckpointSummary,
         },
+        KeptByAgent,
     },
 };
 
@@ -118,12 +120,14 @@ impl Sessions {
     /// has in its file, none with checkpoints. It waits only for another
     /// such read of the session, not for a load, an unload or a run that has
     /// it, and holds none of those up: one that loads it meanwhile changes
-    /// nothing in the answer. An agent runtime's session is refused as not
-    /// loaded, for it has no tree.
+    /// nothing in the answer. An agent runtime's session is refused as a
+    /// loaded one is, and as a reopen refuses it when this rho does not know
+    /// the runtime.
     async fn rows_from_file(&self, id: &SessionId) -> Result<Vec<TreeRow>, RpcError> {
         let _only_read = self.tree_reads.lock(id).await;
         let file = saved_file(&self.rho_home, id).await?;
-        let read = tokio::task::spawn_blocking(move || rows_in_file(&file)).await;
+        let home = self.rho_home.clone();
+        let read = tokio::task::spawn_blocking(move || rows_in_file(&home, &file)).await;
         read.map_err(anyhow::Error::from)
             .flatten()
             .map_err(|error| match error.downcast_ref::<io::Error>() {
@@ -131,7 +135,10 @@ impl Sessions {
                 Some(gone) if gone.kind() == io::ErrorKind::NotFound => not_found(id),
                 _ => open_failed(error),
             })?
-            .ok_or_else(not_loaded)
+            .map_err(|KeptByAgent(runtime)| match runtime {
+                Some(runtime) => capabilities::rho_only(runtime, SessionCapability::Rewind),
+                None => unknown_engine(id),
+            })
     }
 
     pub(in crate::app::daemon_host) async fn rewind_preview(

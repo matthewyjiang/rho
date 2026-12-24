@@ -33,7 +33,7 @@ use crate::{
     session::{
         tree::MessageKey,
         workspace_checkpoint::{CheckpointOutcome, WorkspaceCheckpointTracker},
-        Session,
+        RunArtifacts, Session, SessionEngine,
     },
 };
 
@@ -600,8 +600,8 @@ async fn an_unloaded_sessions_tree_waits_for_nobody_who_has_the_session() {
 }
 
 // Covers: why the tree of a session that is not loaded is refused: an
-// agent on another runtime runs it, which is no empty conversation, or its
-// file is damaged.
+// agent on another runtime runs it, as for a loaded one, or an engine this
+// rho does not know, or its file is damaged, both as for a reopen.
 // Owner: daemon session tree.
 #[tokio::test]
 async fn an_unloaded_session_without_a_tree_to_read_is_refused() {
@@ -609,14 +609,28 @@ async fn an_unloaded_session_without_a_tree_to_read_is_refused() {
     let root = home.path().join("sessions");
     let jobs = Arc::new(JobRegistry::open(JobStore::open(home.path()).unwrap()));
     let sessions = Sessions::new(jobs, home.path(), ScriptedForge::new());
-    let header_on_agent = |header: &str| {
+    let on_engine = |header: &str, engine: SessionEngine| {
         let mut header: serde_json::Value = serde_json::from_str(header).unwrap();
-        header["engine"] = serde_json::json!({"kind": "of_a_later_rho"});
+        header["engine"] = serde_json::to_value(engine).unwrap();
         format!("{header}\n")
     };
+    let agent = || SessionEngine::AgentSession {
+        artifacts: RunArtifacts::try_from(PathBuf::from("agent")).unwrap(),
+        permission_mode: wire::PermissionMode::Plan,
+        runtime: wire::AgentRuntime::ClaudeCli,
+    };
     type Contents<'a> = &'a dyn Fn(&str) -> String;
-    let cases: [(&str, Contents<'_>, ErrorCode); 2] = [
-        ("agent", &header_on_agent, ErrorCode::SessionNotLoaded),
+    let cases: [(&str, Contents<'_>, ErrorCode); 3] = [
+        (
+            "agent",
+            &|header| on_engine(header, agent()),
+            ErrorCode::EngineUnsupported,
+        ),
+        (
+            "unknown-engine",
+            &|header| on_engine(header, SessionEngine::Unknown),
+            ErrorCode::SessionOpenFailed,
+        ),
         (
             "damaged",
             &|header| format!("{header}{{\"type\": nonsense}}\n"),
