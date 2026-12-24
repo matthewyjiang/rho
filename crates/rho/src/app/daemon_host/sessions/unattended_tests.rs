@@ -337,7 +337,7 @@ async fn an_agents_session_opens_in_no_looser_a_mode_than_it_had() {
 #[tokio::test]
 async fn a_session_opens_on_its_own_model_or_not_at_all() {
     let mut opens = Vec::new();
-    for own_provider in ["openai", "anthropic"] {
+    for on_its_own in [true, false] {
         let (root, home) = (TempDir::new().unwrap(), TempDir::new().unwrap());
         let sessions = Sessions::new(
             Arc::new(JobRegistry::open(JobStore::open(home.path()).unwrap())),
@@ -356,9 +356,14 @@ async fn a_session_opens_on_its_own_model_or_not_at_all() {
         let Engine::Rho(runtime) = &opened.engine else {
             panic!("a session on Rho's loop");
         };
-        let own = CurrentModel {
-            provider: own_provider.into(),
-            ..runtime.current_model()
+        let runs_on = runtime.current_model();
+        let own = if on_its_own {
+            runs_on
+        } else {
+            CurrentModel {
+                provider: "elsewhere".into(),
+                ..runs_on
+            }
         };
         let held = opened
             .held_to(Some(&own), ModeCap(PermissionMode::Bypass))
