@@ -614,14 +614,16 @@ fn resolve_route_pricing(
     price_route: &mut impl FnMut(&str, &str) -> RoutePricing,
 ) -> Result<RoutePrices, UsageLedgerError> {
     let mut statement = connection.prepare(&format!(
-        "SELECT DISTINCT provider, model FROM usage_events{} ORDER BY provider, model",
+        "SELECT DISTINCT provider, model FROM usage_events{}",
         scope.filter()
     ))?;
-    let routes = statement
+    let mut routes = statement
         .query_map(scope.params(), |row| {
             Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
         })?
         .collect::<Result<Vec<_>, _>>()?;
+    // Not `ORDER BY`: SQLite would sort every row of the ledger, not the routes.
+    routes.sort_unstable();
     let resolved: Vec<_> = routes
         .into_iter()
         .map(|(provider, model)| {
