@@ -128,6 +128,7 @@ pub(super) struct UiPicker {
     /// What the page applies to, when it says so. Boxed, like
     /// `overlay_options`.
     scope: Option<Box<PickerScope>>,
+    /// Index into `items`; past the last one while none is selected.
     pub(super) selected: usize,
     pub(super) filter: String,
     pub(in crate::tui::picker) action: PickerAction,
@@ -862,11 +863,8 @@ impl UiPicker {
             if matches.is_empty() {
                 return;
             }
-            let position = matches
-                .iter()
-                .position(|index| *index == self.selected)
-                .unwrap_or(0);
-            matches[(position + 1) % matches.len()]
+            let position = matches.iter().position(|index| *index == self.selected);
+            matches[position.map_or(0, |position| (position + 1) % matches.len())]
         };
         self.selected = next;
         self.on_selection_changed();
@@ -874,7 +872,10 @@ impl UiPicker {
 
     pub(super) fn push_filter_char(&mut self, ch: char) {
         self.filter.push(ch);
-        self.select_first_match();
+        // The search is trimmed, so a blank narrows nothing and selects nothing.
+        if !ch.is_whitespace() {
+            self.select_first_match();
+        }
     }
 
     pub(super) fn pop_filter_char(&mut self) {

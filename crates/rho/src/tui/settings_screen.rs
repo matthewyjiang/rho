@@ -12,8 +12,9 @@
 //! write sent before `rho/config/changed` for the last one arrives is not
 //! refused for it; nothing changes here until that notification says so, nor
 //! reads as saved until the daemon answered. Then an open page re-renders
-//! with its selection kept, and a `tui` client change takes effect live. A
-//! refusal shows on the open page, which may cover the transcript.
+//! with its search and selected row kept, and a `tui` client change takes
+//! effect live. A refusal shows on the open page, which may cover the
+//! transcript.
 
 use rho_protocol::{
     Applies, ConfigLayer, ConfigSetParams, DaemonId, SettingChange, SettingKey, SettingKind,
@@ -216,9 +217,10 @@ impl App {
     }
 
     /// Rebuilds a config page so its rows show the current settings.
-    /// The parent carries over, and so do the selected row and the filter
-    /// while that row exists. Pickers without a [`ConfigPage`], or whose
-    /// page is gone, return unchanged.
+    /// Filter, selected row, and parent carry over. Where that row is gone, or
+    /// nothing matched, nothing is selected, so that no key or click meant for
+    /// what the page showed runs another row. Pickers without a
+    /// [`ConfigPage`], or whose page is gone, return unchanged.
     pub(super) fn refreshed_config_page(&mut self, mut stale: UiPicker) -> UiPicker {
         let Some(mut fresh) = stale
             .config_page()
@@ -226,15 +228,14 @@ impl App {
         else {
             return stale;
         };
-        let selected = stale
-            .selected_item()
-            .map(|item| item.value.clone())
-            .filter(|value| fresh.items.iter().any(|item| item.value == *value));
-        // Without it the page opens as it does at first: on the value in force,
-        // if it has one.
-        if let Some(selected) = selected {
-            Self::restore_picker_position(&mut fresh, &selected, std::mem::take(&mut stale.filter));
+        // One that had no rows, as while syncing starts, opens like a new page.
+        if !stale.items.is_empty() {
+            fresh.selected = stale
+                .selected_item()
+                .and_then(|row| fresh.items.iter().position(|item| item.value == row.value))
+                .unwrap_or(fresh.items.len());
         }
+        fresh.filter = std::mem::take(&mut stale.filter);
         fresh.keep_error_of(&mut stale);
         match stale.take_parent() {
             Some(parent) => fresh.with_parent(parent),
