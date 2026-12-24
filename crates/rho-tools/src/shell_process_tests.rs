@@ -204,7 +204,7 @@ async fn stream_read_failure_is_reported_on_stderr() {
     );
 }
 
-// Covers: the presentation parser recovers notice, stdout, exit, and duration
+// Covers: the presentation parser recovers notice, both streams, exit, and duration
 // from every envelope shape, without splitting on sentinel text inside stdout
 // Owner: pure unit (shell process parser)
 #[test]
@@ -215,6 +215,7 @@ fn shell_content_parses_every_envelope_shape() {
             "stdout:\nout\n\nstderr:\nerr\n\ntime: 1.5s  exit code: signal",
             ShellContent {
                 stdout: "out".into(),
+                stderr: "err".into(),
                 exit_status: Some("signal".into()),
                 duration_ms: Some(1500),
                 ..ShellContent::default()
@@ -238,6 +239,16 @@ fn shell_content_parses_every_envelope_shape() {
             },
         ),
         (
+            "stderr alone",
+            "stderr:\nboom\n\n\ntime: 0.0s  exit code: 3",
+            ShellContent {
+                stderr: "boom".into(),
+                exit_code: Some(3),
+                duration_ms: Some(0),
+                ..ShellContent::default()
+            },
+        ),
+        (
             "exit-only failure",
             "exit code: 2",
             ShellContent {
@@ -251,6 +262,7 @@ fn shell_content_parses_every_envelope_shape() {
             ShellContent {
                 notice: Some("command timed out after 5s".into()),
                 stdout: "a\n\nstderr:\nb".into(),
+                stderr: "warning".into(),
                 ..ShellContent::default()
             },
         ),

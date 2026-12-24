@@ -21,6 +21,7 @@ use super::{
     message_ids::{fresh_message_id, user_message_id, ChunkKind, MessageStream},
     named_call, opened_call, plan_entries,
     replay::{saved_message_id, SavedTurn},
+    script_surfaces::ScriptSurfaces,
     status_update, steer_to_wire, text_content, tools, user_content, CallIds, FeedEvent,
     UNNAMED_TOOL_TITLE,
 };
@@ -111,6 +112,8 @@ pub(crate) struct LiveEvents {
     /// its result, which replaces the call's content, has to repeat it,
     /// also when the wait was cancelled and the result carries nothing.
     surfaces: HashMap<String, ToolContent>,
+    /// The surfaces the run's scripts showed.
+    script_surfaces: ScriptSurfaces,
     /// Whether the run under way was cancelled, so the calls it leaves
     /// open close `cancelled` rather than `failed`.
     run_cancelled: bool,
@@ -238,6 +241,7 @@ impl LiveEvents {
             proposed: HashMap::new(),
             announced: BTreeMap::new(),
             surfaces: HashMap::new(),
+            script_surfaces: ScriptSurfaces::default(),
             run_cancelled: false,
             call_links,
             previews: HashMap::new(),
@@ -587,7 +591,7 @@ impl LiveEvents {
             RunEvent::ToolUpdated { call_id, progress } => {
                 self.present_proposal(call_id.as_str());
                 let card = self.presenter.updated(call_id, progress).card;
-                let surface = progress_surface(progress);
+                let surface = progress_surface(call_id.as_str(), progress);
                 if let Some(surface) = &surface {
                     self.surfaces
                         .insert(call_id.as_str().to_owned(), surface.clone());
@@ -598,15 +602,17 @@ impl LiveEvents {
                     locations: None,
                     display: Presentation::Card(card),
                 };
-                self.tool_update(call_id, CallState::Open, shown)
-                    .into_iter()
-                    .collect()
+                let update = self.tool_update(call_id, CallState::Open, shown);
+                let of_script = self
+                    .script_surfaces
+                    .reported(call_id.as_str(), progress.metadata());
+                update.into_iter().chain(of_script).collect()
             }
             RunEvent::ToolFinished { call_id, result } => {
                 self.present_proposal(call_id.as_str());
                 let (_ok, shown) = self.presenter.finished(call_id, result);
                 let reported = self.surfaces.remove(call_id.as_str());
-                let content = finished_content(result, &self.workspace, reported);
+                let content = finished_content(call_id.as_str(), result, &self.workspace, reported);
                 let mut finished =
                     finished_update(result, &self.workspace, shown.presentation, content);
                 let linked = self.call_links.finished(call_id.as_str(), result);
@@ -614,7 +620,12 @@ impl LiveEvents {
                 let finished = self.tool_update(call_id, CallState::Finished, finished);
                 // The call may have replaced the checklist, whether it ran
                 // directly or inside code mode.
-                finished.into_iter().chain(self.plan_change()).collect()
+                self.script_surfaces
+                    .finished(call_id.as_str())
+                    .into_iter()
+                    .chain(finished)
+                    .chain(self.plan_change())
+                    .collect()
             }
             // Comes before its reset, so the `ProviderRetry` that says what
             // the turn is doing follows it. A compaction's retry has no reset
@@ -759,6 +770,7 @@ impl LiveEvents {
         self.steers.clear();
         self.applied_unseen.clear();
         self.surfaces.clear();
+        let of_scripts = self.script_surfaces.clear();
         self.call_links.clear();
         // Never the run's own error: it is not redacted, and may echo a
         // credential; the turn's end carries the redacted outcome (#1670).
@@ -774,7 +786,11 @@ impl LiveEvents {
             .into_values()
             .filter(|call| call.state != CallState::Finished)
             .map(|call| WireEvent::tool_call(status_update(call.id, Some(closed))));
-        compaction.into_iter().chain(calls).collect()
+        compaction
+            .into_iter()
+            .chain(of_scripts)
+            .chain(calls)
+            .collect()
     }
 
     /// A progress or result update for a call, sent as a full card when

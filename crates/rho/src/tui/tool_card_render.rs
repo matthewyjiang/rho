@@ -25,6 +25,7 @@ use wrap::{push_wrapped_prefixed, push_wrapped_prefixed_linked};
 use super::{
     feed_image::reserve_optional_image_rows,
     path_links::PathLinker,
+    plural_suffix,
     render::{
         display_width, pad_display_line, pad_spaces, padded_content_width, push_wrapped_text,
         slice_spans_by_bytes, soft_wrap_visible_ranges, spans_display_width, styled_blank_line,
@@ -354,19 +355,20 @@ pub(super) fn paint_card_sections(
     let last_fact_is_end = prefix_groups > 0 && !later_has_tree[prefix_groups - 1] && !has_prompt;
 
     if has_prompt {
+        let plural = plural_suffix(hidden_rows);
         // Tail windows show the newest rows, so the notice goes above them and
         // the card ends on generated source. Head windows append it below.
         let (hidden, above) = match &card.body {
             ToolBody::Code {
                 window: CodeWindow::Tail,
                 ..
-            } => (format!("... {hidden_rows} earlier lines"), true),
+            } => (format!("... {hidden_rows} earlier line{plural}"), true),
             ToolBody::None
             | ToolBody::Lines(_)
             | ToolBody::Search { .. }
             | ToolBody::Diff(_)
             // Head windows, and window kinds this build does not know.
-            | ToolBody::Code { .. } => (format!("... {hidden_rows} more lines"), false),
+            | ToolBody::Code { .. } => (format!("... {hidden_rows} more line{plural}"), false),
         };
         let mut notice = Vec::new();
         push_wrapped_text(

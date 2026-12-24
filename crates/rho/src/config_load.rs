@@ -190,10 +190,22 @@ pub(crate) fn check_loads(doc: &ConfigDocument) -> Result<(), String> {
         .map_err(|errors| errors_error(&errors).to_string())
 }
 
-/// The config `doc` describes, or every problem that keeps it from loading.
-pub(crate) fn resolve(
-    doc: &ConfigDocument,
-) -> Result<(Config, Vec<ConfigWarning>), Vec<ConfigError>> {
+/// Whether every key and value of `doc` is one rho takes, looked at alone.
+/// Unlike [`resolve`] it registers no provider and reads no model cache, so it
+/// may look at a file that is still being saved.
+pub(super) fn has_valid_entries(doc: &ConfigDocument) -> bool {
+    read_entries(doc).is_ok()
+}
+
+/// What the keys of a file say, before what concerns more than one of them or
+/// needs the model cache.
+struct Entries {
+    config: Config,
+    internal_agents: BTreeMap<String, PartialInternalAgent>,
+    warnings: Vec<ConfigWarning>,
+}
+
+fn read_entries(doc: &ConfigDocument) -> Result<Entries, Vec<ConfigError>> {
     let mut config = Config::default();
     let mut warnings = Vec::new();
     let file_only_keys = FILE_ONLY.map(|table| table.key);
@@ -213,10 +225,7 @@ pub(crate) fn resolve(
                     .map(|aliases| config.model_aliases = aliases),
             },
             "model.favorite_models" => favorite_models(item)
-                .map(|models| {
-                    config.favorite_models =
-                        favorite_model_values(&normalized_favorite_models(&models));
-                })
+                .map(|models| config.favorite_models = models)
                 .map_err(|reason| doc.placed(&["model", "favorite_models"], reason)),
             "internal_agents" => doc
                 .decode::<BTreeMap<String, PartialInternalAgent>>(key, item)
@@ -268,6 +277,26 @@ pub(crate) fn resolve(
     if !errors.is_empty() {
         return Err(errors);
     }
+    Ok(Entries {
+        config,
+        internal_agents: internal_agents.unwrap_or_default(),
+        warnings,
+    })
+}
+
+/// The config `doc` describes, or every problem that keeps it from loading.
+/// Registers its custom providers for the whole process.
+pub(crate) fn resolve(
+    doc: &ConfigDocument,
+) -> Result<(Config, Vec<ConfigWarning>), Vec<ConfigError>> {
+    let Entries {
+        mut config,
+        internal_agents,
+        mut warnings,
+    } = read_entries(doc)?;
+    config.favorite_models =
+        favorite_model_values(&normalized_favorite_models(&config.favorite_models));
+    let mut errors = Vec::new();
 
     // The setting is named in the message: a client shows `key` errors at
     // the setting, and these concern more than one.
@@ -289,7 +318,6 @@ pub(crate) fn resolve(
     }
     let mut waiting = BTreeMap::new();
     config.internal_agents = internal_agents
-        .unwrap_or_default()
         .into_iter()
         .filter_map(|(id, entry)| {
             if id == REMOVED_GOAL_JUDGE_ID {

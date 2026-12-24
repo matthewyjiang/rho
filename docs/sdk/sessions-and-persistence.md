@@ -15,7 +15,7 @@ A run starts from a cloned history and appends user input to a private candidate
 | Outcome | History behavior |
 | --- | --- |
 | Successful final answer | Commit the user message, completed assistant/tool steps, steering, and final assistant atomically under the session lock |
-| Cooperative cancellation completion | Commit recoverable work, including the user message and an `AbortedAssistant` when partial provider output exists, then return `Error::Cancelled` |
+| Cooperative cancellation completion | Commit recoverable work, including the user message, an `AbortedAssistant` when partial provider output exists, and steering the provider already took, then return `Error::Cancelled` |
 | Cooperative terminal failure | Commit recoverable work the same way as cancellation, including an `AbortedAssistant` when partial provider output exists, emit `Failed`, and return the typed error. Read `Session::revision` after the run for the post-commit revision. Provider adapters may add a model-visible abort marker when replaying `AbortedAssistant` |
 | Run-handle drop or task abort | No commit, terminal-event, or partial-recovery guarantee |
 | Tool success or tool-reported failure | Append a tool result to candidate history and continue the model loop |

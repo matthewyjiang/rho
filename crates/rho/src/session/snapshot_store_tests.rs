@@ -387,6 +387,7 @@ fn saved_outputs_load_on_their_calls_results() {
             newer,
             diff: Some(diff.into()),
             script_calls: None,
+            surfaces: Vec::new(),
         })
     };
     let mut history = Vec::new();

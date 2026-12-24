@@ -537,6 +537,14 @@ fn cancelled_steer_keeps_attachments() {
     assert_pass("cancelled_steer_keeps_attachments");
 }
 
+// Covers: Esc put a steer the model already took back in the composer, though
+// it stays in the conversation, so it was easily sent twice
+// Owner: interactive TUI
+#[test]
+fn cancel_keeps_delivered_steer() {
+    assert_pass("cancel_keeps_delivered_steer");
+}
+
 // Covers: Alt+Enter and Ctrl+Enter must queue follow-ups during a turn, not steers
 // Owner: interactive TUI
 #[test]
@@ -565,6 +573,15 @@ fn submit_during_compact() {
 #[test]
 fn compact_completes() {
     assert_pass("compact_completes");
+}
+
+// Covers: a compaction that moves the session to its agent's edited
+// instructions says so below its card, and the next one, with nothing to
+// move to, does not.
+// Owner: interactive TUI
+#[test]
+fn compact_updates_instructions() {
+    assert_pass("compact_updates_instructions");
 }
 
 // Covers: idle usage calibration must survive into the next prompt's visible
@@ -1426,6 +1443,13 @@ fn composer_attachment_click_removes_it() {
 #[test]
 fn text_selection_highlight_follows_drag_before_release() {
     assert_pass("text_selection_drag");
+}
+
+// Covers: tool cards show stderr, plain text and true search counts.
+// Owner: interactive TUI
+#[test]
+fn tool_card_output() {
+    assert_pass("tool_card_output");
 }
 
 // Covers: hovering a collapsed tool card lifts its text and reverts on exit,

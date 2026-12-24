@@ -628,7 +628,8 @@ impl App {
     /// skipping Auto would go from Allow edits to Bypass.
     ///
     /// Fails rather than wait for a config being saved: keys pressed during
-    /// a wait would each move a mode after it, unseen.
+    /// a wait would each move a mode after it, unseen. A file that lost text
+    /// long ago still holds up one press for a quarter of a second.
     fn next_permission_mode(&mut self) -> anyhow::Result<Option<PermissionMode>> {
         if self
             .daemon_options

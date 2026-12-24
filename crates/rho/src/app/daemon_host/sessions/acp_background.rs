@@ -435,7 +435,9 @@ fn shown(display: DisplayTranscript) -> Vec<AttachmentEvent> {
             DisplayRow::Notification(row) => Some(AttachmentEvent::Message(Box::new(row.card))),
             DisplayRow::Notice(text) => Some(AttachmentEvent::Notice(text)),
             // A delivery renders none.
-            DisplayRow::Compaction(_) | DisplayRow::Handoff { .. } => None,
+            DisplayRow::Compaction(_)
+            | DisplayRow::Handoff { .. }
+            | DisplayRow::InstructionsUpdated => None,
         })
         .collect()
 }

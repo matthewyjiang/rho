@@ -733,6 +733,30 @@ fn is_login_bash(execution: &ProcessExecution) -> bool {
     )
 }
 
+/// `executable` as the child will find it, on the `PATH` its environment
+/// gives it, so that starting it doesn't fork this process
+/// ([`rho_tools::process_session::program_on_path`]).
+fn program_command(executable: &Path, execution: &ProcessExecution) -> tokio::process::Command {
+    #[cfg(unix)]
+    {
+        let path = rho_tools::parent_path_for(execution.environment());
+        let found = rho_tools::process_session::program_on_path(
+            executable.as_os_str(),
+            path.as_deref(),
+            execution.working_directory(),
+        );
+        if let Some(found) = found {
+            use std::os::unix::process::CommandExt;
+            let mut command = tokio::process::Command::new(found);
+            command.as_std_mut().arg0(executable);
+            return command;
+        }
+    }
+    #[cfg(not(unix))]
+    let _ = execution;
+    tokio::process::Command::new(executable)
+}
+
 fn command_from_execution(execution: &ProcessExecution) -> Result<tokio::process::Command, String> {
     match execution.invocation() {
         ProcessInvocation::Shell {
@@ -741,7 +765,7 @@ fn command_from_execution(execution: &ProcessExecution) -> Result<tokio::process
             command,
             ..
         } => {
-            let mut cmd = tokio::process::Command::new(executable);
+            let mut cmd = program_command(executable, execution);
             // As the shell tool runs it: login init may reset `PATH`, so the
             // parent's, or a daemon client's (#1659), is re-prepended.
             let script = if is_login_bash(execution) {
@@ -757,7 +781,7 @@ fn command_from_execution(execution: &ProcessExecution) -> Result<tokio::process
             arguments,
             ..
         } => {
-            let mut cmd = tokio::process::Command::new(executable);
+            let mut cmd = program_command(executable, execution);
             cmd.args(arguments);
             Ok(cmd)
         }
