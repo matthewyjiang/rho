@@ -91,6 +91,30 @@ pub(super) fn is_folder(path: &Path) -> bool {
     std::fs::symlink_metadata(path).is_ok_and(|metadata| metadata.is_dir())
 }
 
+/// Deletes the folder `dir` if nothing but folders is in it, and says whether
+/// it did. It looks first, so one that holds anything else stays as it is.
+pub(super) fn remove_empty_folders(dir: &Path) -> bool {
+    let mut folders = vec![dir.to_owned()];
+    let mut read = 0;
+    while let Some(folder) = folders.get(read) {
+        let Ok(entries) = std::fs::read_dir(folder) else {
+            return false;
+        };
+        for entry in entries {
+            match entry {
+                Ok(entry) if is_folder(&entry.path()) => folders.push(entry.path()),
+                Ok(_) | Err(_) => return false,
+            }
+        }
+        read += 1;
+    }
+    // Each comes after the one it is in.
+    folders
+        .iter()
+        .rev()
+        .all(|folder| std::fs::remove_dir(folder).is_ok())
+}
+
 /// Deletes the folder `dir` and everything in it, never following a
 /// symlink, nor `dir` itself when it is one, and making read-only folders
 /// writable first, as Go's module cache is. It deletes all it can and returns

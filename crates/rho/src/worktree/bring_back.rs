@@ -15,6 +15,7 @@ use std::{
 
 use super::{
     add_back, answered,
+    aside::{is_folder, remove_empty_folders},
     folder::{admin_named_by, in_git_dir, lacks_only, Linked},
     present, succeeded, supervised,
     unowned::main_checkout,
@@ -83,8 +84,9 @@ impl ToBringBack<'_> {
         if kept.is_some() {
             self.refuse_worked_in().await?;
         }
-        // An empty folder is in nobody's way.
-        let in_the_way = present(&at)? && std::fs::remove_dir(&at).is_err();
+        // Empty folders are in nobody's way, such as those of a read cut
+        // short.
+        let in_the_way = present(&at)? && !remove_empty_folders(&at);
         match &kept {
             Some(linked)
                 if in_the_way
@@ -176,7 +178,7 @@ impl ToBringBack<'_> {
             if let Some(part) = part {
                 at.push(part);
             }
-            if present(&at)? && !super::aside::is_folder(&at) {
+            if present(&at)? && !is_folder(&at) {
                 return Err(self.failed(&format!(
                     "{} is a link or a file, not a folder; move it away first",
                     at.display()

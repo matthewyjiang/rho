@@ -444,6 +444,16 @@ impl Sessions {
     /// Goes on with the delete of the folder from `path` left at `deleted`, or
     /// undoes one that had not begun and can't tell a session all it lost.
     async fn recover_deleted(&self, path: &Path, deleted: &Path) -> Result<(), String> {
+        let recorded = self.job_of(path).and_then(|job| job.removed_worktree());
+        // What an older daemon left of a single worktree once git forgot it,
+        // which it didn't mark: worktrees still in there are none of the
+        // session's, and must not be recorded in place of its own.
+        let linked = crate::worktree::present(&deleted.join(".git"));
+        let linked = linked.map_err(|error| error.to_string())?;
+        if matches!(recorded, Some(Removed::Worktree(_))) && !linked {
+            self.sweep_later(deleted.to_owned());
+            return Ok(());
+        }
         let left = left_of(deleted, path)
             .await
             .map_err(|unfit| format!("{unfit:?}"))?;

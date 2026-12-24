@@ -678,6 +678,41 @@ async fn a_delete_git_refuses_keeps_the_worktree_until_its_place_is_free() {
     assert_eq!(allowed(&freed, &name).await.1, seen);
 }
 
+// Covers: files an older daemon left of a worktree git forgot are only
+// deleted, though another worktree is among the ignored ones: the session
+// still gets its own back, not that one.
+// Owner: deleting a worktree (recovery at the daemon's start).
+#[tokio::test]
+async fn what_an_older_daemon_left_of_a_worktree_is_not_taken_for_a_folder_of_them() {
+    let fixture = Fixture::new();
+    let (name, path) = fixture.worktree().await;
+    let nested = path.join("ignored/nested");
+    let add = ["worktree", "add", "--quiet", "--detach"];
+    let at = nested.to_str().unwrap();
+    git(&fixture.repository, &[&add[..], &[at]].concat());
+    let removed = Some(Removed::Worktree(RemovedWorktree {
+        commit: git(&path, &["rev-parse", "HEAD"]),
+        branch: Some(git(&path, &["branch", "--show-current"])),
+        git_dir: Some(fixture.repository.join(".git")),
+    }));
+    let job = fixture.sessions.job_of(&path).unwrap();
+    let recorded = fixture
+        .sessions
+        .jobs
+        .set_worktree_removed(&job.id, removed.clone());
+    recorded.unwrap();
+    let deleted = Aside::deleted(path.parent().unwrap(), &name);
+    std::fs::rename(&path, &deleted).unwrap();
+    let forget = ["worktree", "remove", "--force", path.to_str().unwrap()];
+    git(&fixture.repository, &forget);
+    std::fs::remove_file(deleted.join(".git")).unwrap();
+
+    let restarted = fixture.restarted().await;
+
+    let job = restarted.job_of(&path).unwrap();
+    assert_eq!((job.removed_worktree(), deleted.exists()), (removed, false));
+}
+
 /// A process that works in `dir` until its stdin closes, once it does.
 fn working_in(dir: &Path) -> Child {
     let (shell, flag, wait) = match cfg!(windows) {

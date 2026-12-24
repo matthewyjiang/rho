@@ -829,6 +829,7 @@ async fn a_folder_comes_back_whole_or_the_session_stays_shut() {
     let half_edited: Act = |shop| {
         half_added(shop);
         std::fs::write(shop.at("web/one.txt"), "someone's work").unwrap();
+        std::fs::create_dir_all(shop.at("web/empty/deep")).unwrap();
     };
     // Git's status says nothing of a file there.
     let half_with_notes: Act = |shop| {
@@ -841,10 +842,13 @@ async fn a_folder_comes_back_whole_or_the_session_stays_shut() {
         git(&repository, &["commit", "--quiet", "-m", "submodule"]);
         git(&repository, &["checkout", "--quiet", "main"]);
         half_added(shop);
+        std::fs::create_dir_all(shop.at("web/empty/deep")).unwrap();
         std::fs::create_dir(shop.at("web/vendor")).unwrap();
         std::fs::write(shop.at("web/vendor/notes.txt"), "notes").unwrap();
     };
     let set_aside: Act = |shop| {
+        // What was refused is untouched.
+        assert!(shop.at("web/empty/deep").exists());
         std::fs::rename(shop.at("web"), shop.root.join("kept")).unwrap();
     };
     // What is in the way, whether the first try fails for it, and what takes
@@ -858,6 +862,12 @@ async fn a_folder_comes_back_whole_or_the_session_stays_shut() {
         ),
         ("branch elsewhere", shared_elsewhere, true, no_longer_shared),
         ("cut short", half, false, |_| {}),
+        (
+            "a read cut short",
+            |shop| std::fs::create_dir_all(shop.at("web/src/deep")).unwrap(),
+            false,
+            |_| {},
+        ),
         ("cut short, and worked in", half_edited, true, set_aside),
         ("cut short, with notes", half_with_notes, true, set_aside),
         (
