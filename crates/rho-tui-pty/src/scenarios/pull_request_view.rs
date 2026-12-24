@@ -155,6 +155,120 @@ pub(super) const SCENARIO: Scenario = Scenario::new(
 )
 .with_setup(setup);
 
+/// Starts a session that links #15, as an agent that reports: only those get
+/// the pull request tools.
+const START_CHILD: &str = concat!(
+    r#"fixture sessions call [{"action":"new","agent":"pr-worker","workspace":"$WORKSPACE","prompt":"#,
+    r#""fixture tools call [{\"tool\":\"codemode\",\"arguments\":{\"script\":"#,
+    r#"\"result = call_tool('link_pull_request', {'pull_request': '#15'})\"}}]"},"#,
+    r#"{"action":"wait","session":"$NEW","timeout_secs":30}]"#,
+);
+
+// Covers: in a session that started another, `/pr` lists the pull requests of
+// both; typing filters them; Enter opens one and Esc goes back to the list;
+// one that both link unlinks from the session its question names, and leaves
+// the list with its last link.
+// Owner: interactive TUI (PTY)
+pub(super) const LIST: Scenario = Scenario::new(
+    "pull_request_list",
+    "List, filter, open and unlink the pull requests of a session and those it started in /pr",
+    DEFAULT_SIZE,
+    &[
+        Step::Phase("startup"),
+        Step::WaitText {
+            text: "gpt-5.5",
+            timeout: STARTUP,
+        },
+        Step::SubmitText(START_CHILD),
+        Step::WaitText {
+            text: "sessions calls complete: 2",
+            timeout: STREAM,
+        },
+        Step::Phase("link_over_the_list"),
+        Step::SubmitText("/pr 15"),
+        Step::WaitText {
+            text: "linked #15",
+            timeout: STREAM,
+        },
+        Step::WaitText {
+            text: "src/router.py:42",
+            timeout: STREAM,
+        },
+        // It opened by itself, so keys work after a moment.
+        Step::WaitText {
+            text: "Esc back",
+            timeout: STREAM,
+        },
+        Step::Phase("filter"),
+        Step::Key(Key::Esc),
+        Step::WaitText {
+            text: "Type to search",
+            timeout: STREAM,
+        },
+        // On the row of the one it left.
+        Step::AssertText("→ failing   #15"),
+        Step::AssertText("Title of 12"),
+        Step::AssertText("Title of 15"),
+        Step::TypeText("of 15"),
+        Step::WaitTextGone {
+            text: "Title of 12",
+            timeout: STREAM,
+        },
+        Step::Phase("open"),
+        Step::Key(Key::Enter),
+        Step::WaitText {
+            text: "Esc back",
+            timeout: STREAM,
+        },
+        Step::Phase("unlink_from_each"),
+        Step::Key(Key::Char('u')),
+        Step::WaitText {
+            text: "Tab session",
+            timeout: STREAM,
+        },
+        Step::Key(Key::Tab),
+        Step::WaitText {
+            text: "from this session?",
+            timeout: STREAM,
+        },
+        Step::WaitText {
+            text: "Enter unlink",
+            timeout: STREAM,
+        },
+        Step::Key(Key::Enter),
+        Step::WaitText {
+            text: "unlinked #15",
+            timeout: STREAM,
+        },
+        // The other session's link is left, and nothing else to choose.
+        Step::Key(Key::Char('u')),
+        Step::WaitText {
+            text: "Enter unlink",
+            timeout: STREAM,
+        },
+        Step::AssertTextGone("Tab session"),
+        Step::Key(Key::Enter),
+        Step::Phase("back_on_the_list"),
+        Step::WaitText {
+            text: "No matches",
+            timeout: STREAM,
+        },
+        Step::Key(Key::Esc),
+        Step::WaitText {
+            text: "Title of 12",
+            timeout: STREAM,
+        },
+        Step::Key(Key::Esc),
+        Step::WaitTextGone {
+            text: "Type to search",
+            timeout: STREAM,
+        },
+        Step::ExitCommand,
+    ],
+    /*smoke*/ false,
+)
+.with_setup(setup);
+
 fn merge(harness: &mut PtyHarness) -> Result<()> {
     // Typed as one, so nobody read the question.
     harness.inject_bytes(b"m\r")?;

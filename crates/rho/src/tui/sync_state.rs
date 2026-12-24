@@ -13,7 +13,10 @@ use super::{
     UiPicker,
 };
 use crate::{
-    app::machines_sync::{Allows, Decision, Setting, Standing, Unreadable, View},
+    app::{
+        machines_cli::whose_value,
+        machines_sync::{Allows, Decision, Setting, Standing, Unreadable, View},
+    },
     tui::inline_choice::InlineChoiceOption,
 };
 
@@ -412,11 +415,10 @@ fn answers(setting: &Setting, this: &str) -> Vec<Answer> {
             let picks = (sides.into_iter().zip(shortcuts)).map(|(side, shortcut)| {
                 // One this machine can't use may still be right for the
                 // others, and is asked about here after.
-                let detail: Vec<_> =
-                    std::iter::once(format!("Set on {}", side.machines.join(", ")))
-                        .chain(allowed(&side.allows))
-                        .chain(side.allows_elsewhere.clone())
-                        .collect();
+                let detail: Vec<_> = std::iter::once(whose_value(&side.machines))
+                    .chain(allowed(&side.allows))
+                    .chain(side.allows_elsewhere.clone())
+                    .collect();
                 for_all(
                     InlineChoiceOption::available(
                         shortcut,

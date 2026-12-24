@@ -100,6 +100,7 @@ mod handoff_display;
 mod handoff_need;
 mod line_editor;
 mod line_editor_view;
+mod listed_pull_requests;
 mod live_history;
 mod panel_overlay;
 mod text_input;

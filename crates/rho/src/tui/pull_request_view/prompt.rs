@@ -8,13 +8,14 @@ use ratatui::{
 };
 use rho_protocol::{
     PullRequestCheckStatus, PullRequestDetail, PullRequestId, PullRequestMergeMethod,
-    PullRequestMergeable, PullRequestReview, PullRequestSummary,
+    PullRequestMergeable, PullRequestReview, PullRequestSummary, SessionId,
 };
 use unicode_segmentation::UnicodeSegmentation;
 
 use super::{
     super::{
-        composer_buffer::ComposerBuffer, render::slice_spans_by_bytes, request_focus::KeyHold,
+        composer_buffer::ComposerBuffer, panel_text::truncate_to, render::slice_spans_by_bytes,
+        request_focus::KeyHold,
     },
     body::commits,
 };
@@ -58,10 +59,20 @@ pub(super) enum Asked {
         /// At least one, the chosen one first.
         methods: Vec<PullRequestMergeMethod>,
     },
-    Unlink {
-        /// Whether the session's agent watches it, which ends too.
-        watched: bool,
-    },
+    /// From one of these, at least one, the chosen one first.
+    Unlink(Vec<Linker>),
+}
+
+/// A session that links the pull request.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct Linker {
+    /// None for the session `/pr` is of, where that is the only one there is.
+    pub(super) session: Option<SessionId>,
+    pub(super) title: String,
+    /// How it links it.
+    pub(super) url: String,
+    /// Whether its agent watches it, which ends too.
+    pub(super) watched: bool,
 }
 
 /// What `Enter` does to the question.
@@ -107,14 +118,19 @@ impl Confirm {
         Enter::TooEarly
     }
 
-    /// Chooses the merge method `by` further.
-    pub(super) fn step_method(&mut self, by: isize) {
-        if let Asked::Merge { methods, .. } = &mut self.what {
+    /// Goes to the next answer there is, or the one before: a merge method,
+    /// or a session to unlink from.
+    pub(super) fn step(&mut self, by: isize) {
+        fn rotate<T>(choices: &mut [T], by: isize) {
             if by < 0 {
-                methods.rotate_right(1);
+                choices.rotate_right(1);
             } else {
-                methods.rotate_left(1);
+                choices.rotate_left(1);
             }
+        }
+        match &mut self.what {
+            Asked::Merge { methods, .. } => rotate(methods, by),
+            Asked::Unlink(linkers) => rotate(linkers, by),
         }
     }
 
@@ -126,9 +142,20 @@ impl Confirm {
     ) -> Vec<Line<'static>> {
         let number = self.on.number;
         match &self.what {
-            Asked::Unlink { watched } => {
-                let mut lines = vec![question(format!("Unlink #{number}?"))];
-                if *watched {
+            Asked::Unlink(linkers) => {
+                let from = &linkers[0];
+                let ask = format!("Unlink #{number}");
+                let text = match &from.session {
+                    Some(_) => {
+                        // On one row, the title cut before the question is.
+                        let around = display_width(&format!(" {ask} from ?"));
+                        let title = truncate_to(&from.title, width.saturating_sub(around));
+                        format!("{ask} from {title}?")
+                    }
+                    None => format!("{ask}?"),
+                };
+                let mut lines = vec![question(text)];
+                if from.watched {
                     let text = " The agent stops watching it";
                     lines.push(Line::from(Span::styled(text, Theme::warning())));
                 }
