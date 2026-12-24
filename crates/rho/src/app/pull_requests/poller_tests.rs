@@ -1722,6 +1722,58 @@ async fn each_repository_a_folder_holds_is_looked_up_and_shown_but_never_linked(
     );
 }
 
+// Covers: a list whose search of the workspace was cut short, as on a disk
+// that stopped answering, says so and forgets nothing: the session keeps
+// its link and is not told merged, and once a search ends again the branch
+// shows the PR its last lookup found, for a session in a repository and for
+// one in a folder of them. Otherwise a disk away for a moment drops every
+// PR shown until the forge is read again.
+// Owner: PR service
+#[tokio::test]
+async fn a_search_cut_short_forgets_no_pull_request() {
+    let in_repo = Checkout::Branch {
+        branch: BranchId {
+            repo: pr(0).repo,
+            branch: "app-work".into(),
+        },
+        worktree: Worktree::Own { added_at: 0 },
+    };
+    let in_folder = holding(&[("/work/app", "app-work")], /*left_out*/ 0);
+    for (checkout, links) in [(in_repo, 1), (in_folder, 0)] {
+        let fixture = Fixture::new();
+        let session = SessionId::new();
+        fixture.forge.set(open(12, CheckStatus::Passed));
+        fixture.forge.set_branch(&target(12), "app-work");
+        fixture.service.list(&session, checkout.clone(), NOW);
+        fixture.service.tick(NOW).await;
+        let before = fixture.service.view(&session, NOW);
+        let cut_short = Checkout::Repos {
+            repos: Vec::new(),
+            left_out: 0,
+            cut_short: true,
+        };
+
+        // Twice, as a disk stays away.
+        for at in [NOW + 1, NOW + 2] {
+            fixture.service.list(&session, cut_short.clone(), at);
+            fixture.service.tick(at).await;
+        }
+        let meanwhile = fixture.service.view(&session, NOW + 2);
+        fixture.service.list(&session, checkout, NOW + 3);
+        let after = fixture.service.view(&session, NOW + 3);
+
+        assert!(meanwhile.repos_cut_short && meanwhile.repos.is_empty());
+        assert_eq!(meanwhile.linked, before.linked);
+        let branches = after.branch.iter();
+        let branches = branches.chain(after.repos.iter().map(|repo| &repo.branch));
+        let found = branches
+            .filter(|branch| matches!(branch.lookup, wire::BranchLookup::Found { .. }))
+            .count();
+        assert_eq!((after.linked.len(), found), (links, 1));
+        assert_eq!(after, before);
+    }
+}
+
 // Covers: linking a PR in a repository a session's folder holds two
 // clones of looks up the branch of each again on the next tick, the second
 // one's too, though the listed cadence is not due: the agent may have just

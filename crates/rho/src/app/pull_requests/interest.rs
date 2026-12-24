@@ -128,12 +128,25 @@ pub(super) struct SessionInterest {
     /// What its workspace had checked out when a client last listed or
     /// showed it.
     checkout: Checkout,
+    /// The last of those whose search was not cut short
+    /// ([`Checkout::cut_short`]), which `checkout` may miss branches of.
+    whole: Checkout,
 }
 
 impl SessionInterest {
     /// What its workspace had checked out at the last list or show.
     pub(super) fn checkout(&self) -> &Checkout {
         &self.checkout
+    }
+
+    /// Every branch whose last lookup is still this session's: those of its
+    /// checkout, and, while a disk that stopped answering cuts its search
+    /// short, those it had before, which it most likely still has.
+    pub(super) fn remembered(&self) -> impl Iterator<Item = &BranchId> + '_ {
+        let whole = self.checkout.cut_short().then_some(&self.whole);
+        std::iter::once(&self.checkout)
+            .chain(whole)
+            .flat_map(Checkout::branches)
     }
 
     /// Each branch its checkout has looked up, with the target that shows
@@ -256,6 +269,9 @@ impl Interest {
             hash_map::Entry::Occupied(entry) => {
                 let entry = entry.into_mut();
                 let moved = entry.checkout != checkout;
+                if !checkout.cut_short() {
+                    entry.whole = checkout.clone();
+                }
                 entry.checkout = checkout;
                 (entry, moved)
             }
@@ -263,6 +279,7 @@ impl Interest {
                 let entry = entry.insert(SessionInterest {
                     listed_until: 0,
                     shown: Vec::new(),
+                    whole: checkout.clone(),
                     checkout,
                 });
                 (entry, true)

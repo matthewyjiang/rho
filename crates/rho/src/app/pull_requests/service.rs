@@ -157,9 +157,8 @@ impl State {
         let branches: Vec<BranchId> = self
             .interest
             .session(session)
-            .map(|interest| interest.checkout().branches())
-            .unwrap_or_default()
             .into_iter()
+            .flat_map(|interest| interest.remembered())
             .filter(|branch| branch.repo == pr.repo)
             .cloned()
             .collect();

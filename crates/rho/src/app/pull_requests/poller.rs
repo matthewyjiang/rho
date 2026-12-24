@@ -364,13 +364,13 @@ impl Shared {
             }
         }
         // Forget the sessions that only ever asked for news, the branches
-        // no session has checked out, what no session links and no lookup
+        // no session has checked out as far as is known, what no session links and no lookup
         // found, and the details no session watches and no client shows.
         sessions.retain(|_, entry| !entry.disposable());
         branches.retain(|branch, _| {
             interest
                 .sessions()
-                .any(|(_, looked)| looked.checkout().branches().contains(&branch))
+                .any(|(_, looked)| looked.remembered().any(|kept| kept == branch))
         });
         let found: HashSet<&PrId> = branches
             .values()

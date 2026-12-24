@@ -101,6 +101,18 @@ impl Checkout {
         }
     }
 
+    /// Whether the search of the workspace stopped at its time limit, so it
+    /// may have more checked out than this says.
+    pub(super) fn cut_short(&self) -> bool {
+        matches!(
+            self,
+            Self::Repos {
+                cut_short: true,
+                ..
+            }
+        )
+    }
+
     /// Every branch whose pull request is looked up: [`Self::branch`], or
     /// that of each repository the workspace holds.
     pub(super) fn branches(&self) -> Vec<&BranchId> {
