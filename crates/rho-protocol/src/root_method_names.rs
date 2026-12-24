@@ -58,6 +58,7 @@ pub use crate::methods::HOOKS_CONFIG_SET;
 pub use crate::methods::HOOKS_FILE_GET;
 pub use crate::methods::HOOKS_FILE_SET;
 pub use crate::methods::HOOKS_LIST;
+pub use crate::methods::HOOKS_TRUST_SET;
 pub use crate::methods::HOST_INFO;
 pub use crate::methods::HOST_SHELL_FOREGROUND;
 pub use crate::methods::HOST_SHELL_INPUT;

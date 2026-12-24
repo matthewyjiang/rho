@@ -321,6 +321,12 @@ fn agent_changes_touch_only_their_keys_and_can_repair_the_file() {
             vec![reset("behavior.credential_store")],
             Err(vec!["`behavior.credential_store`: change it with rho/auth/choose_store"]),
         ),
+        (
+            "an agent's connection may not trust projects' hooks",
+            String::new(),
+            vec![set("behavior.trust_project_hooks", SettingValue::Bool(true))],
+            Err(vec!["`behavior.trust_project_hooks`: change it with rho/hooks/trust/set"]),
+        ),
     ];
     for (name, before, changes, expected) in cases {
         assert_eq!(applied(&before, &changes), expected, "{name}");

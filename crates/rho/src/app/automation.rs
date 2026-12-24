@@ -36,6 +36,7 @@ use crate::{
     diagnostics::RuntimeDiagnostics,
     herdr::{HerdrReporter, HerdrState},
     session::SessionPersistence,
+    session_environment::SessionEnvironment,
 };
 
 mod terminal;
@@ -301,7 +302,10 @@ async fn run_session(
             prompt_suffix: None,
             host_prompt: None,
         },
-        host: HostCapabilities::unattended(UnattendedApprovals::Alone),
+        host: HostCapabilities {
+            environment: SessionEnvironment::of_terminal(startup.config),
+            ..HostCapabilities::unattended(UnattendedApprovals::Alone)
+        },
         run: RunShape {
             role: SessionRole::Run,
             max_steps: startup.max_steps,

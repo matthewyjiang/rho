@@ -332,6 +332,16 @@ pub trait SettingsService: Send + Sync {
         unsupported(HOOKS_CONFIG_SET)
     }
 
+    /// Handles `rho/hooks/trust/set`: save whether sessions trust projects'
+    /// hooks where their client does not say.
+    fn set_hooks_trust(
+        &self,
+        params: HooksTrustSetParams,
+    ) -> impl Future<Output = Result<HooksTrustSetResponse, RpcError>> + Send {
+        let _ = params;
+        unsupported(HOOKS_TRUST_SET)
+    }
+
     /// Answers `rho/instructions/file/get`: the user's global instructions
     /// as text, with their revision.
     fn read_instructions_file(

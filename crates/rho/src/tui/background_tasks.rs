@@ -58,7 +58,9 @@ pub(super) enum TaskId {
 
 /// A finished task's result, routed to its feature by the dispatch point.
 pub(super) enum TaskOutput {
-    Ui(UiOutput),
+    /// Boxed for `clippy::large_enum_variant`: it can carry a session's pull
+    /// requests.
+    Ui(Box<UiOutput>),
     Session(SessionOutput),
 }
 
@@ -91,7 +93,7 @@ pub(super) enum SessionOutput {
 
 impl From<UiOutput> for TaskOutput {
     fn from(output: UiOutput) -> Self {
-        Self::Ui(output)
+        Self::Ui(Box::new(output))
     }
 }
 
@@ -295,7 +297,7 @@ impl App {
             let TaskOutput::Ui(output) = output else {
                 unreachable!("only Ui outputs are accepted");
             };
-            changed |= self.apply_ui_output(output);
+            changed |= self.apply_ui_output(*output);
         }
         changed
     }
@@ -309,7 +311,7 @@ impl App {
         let mut changed = false;
         while let Some(output) = self.tasks.take_next_finished(|_| true) {
             changed |= match output {
-                TaskOutput::Ui(output) => self.apply_ui_output(output),
+                TaskOutput::Ui(output) => self.apply_ui_output(*output),
                 TaskOutput::Session(output) => self.apply_session_output(output, terminal).await?,
             };
         }

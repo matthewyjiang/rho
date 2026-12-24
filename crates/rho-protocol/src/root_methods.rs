@@ -305,6 +305,8 @@ pub use crate::methods::HooksListParams;
 pub use crate::methods::HooksListResponse;
 pub use crate::methods::HooksProjectTrust;
 pub use crate::methods::HooksReloadOutcome;
+pub use crate::methods::HooksTrustSetParams;
+pub use crate::methods::HooksTrustSetResponse;
 pub use crate::methods::HostInfo;
 pub use crate::methods::HostInfoParams;
 pub use crate::methods::HostPath;

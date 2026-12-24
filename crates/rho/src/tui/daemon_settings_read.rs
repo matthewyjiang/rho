@@ -28,6 +28,15 @@ pub(super) fn route_settings(daemon: &Daemon) -> mpsc::UnboundedReceiver<Setting
 }
 
 impl DaemonView {
+    /// The card that says the project's hooks are off, as a line that says
+    /// where to see them.
+    pub(super) fn hooks_off(self) -> Self {
+        match self {
+            Self::Card(card) => Self::Notice(format!("{}. See /hooks", card.title)),
+            other => other,
+        }
+    }
+
     /// The view of what the settings route carried.
     pub(super) fn of_settings(change: SettingsChange) -> Self {
         match change {
