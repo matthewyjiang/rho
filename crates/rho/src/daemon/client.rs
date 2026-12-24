@@ -8,6 +8,7 @@ use super::{
 };
 use rho_protocol::{
     Client, ClientError, ClientHello, ClientInfo, HelloResponse, Notifications, VersionMismatch,
+    DAEMON_RESTART_TIMEOUT_SECS,
 };
 
 /// How long a client waits, once the daemon began restarting in place, for
@@ -22,8 +23,9 @@ use rho_protocol::{
 // saturated. 20 s covers the drain, seconds of requests before it, a cold page
 // cache for the new binary, and its wait for a config someone is saving
 // (2.25 s, or twice that for a file that never stops changing).
-// docs/protocol.md gives it to clients as how long to retry after a restart.
-pub(crate) const DAEMON_RESTART_TIMEOUT: Duration = Duration::from_secs(20);
+// Other clients read the number from `rho-protocol` or docs/protocol.md.
+pub(crate) const DAEMON_RESTART_TIMEOUT: Duration =
+    Duration::from_secs(DAEMON_RESTART_TIMEOUT_SECS);
 
 #[derive(Debug, thiserror::Error)]
 pub(crate) enum ConnectError {

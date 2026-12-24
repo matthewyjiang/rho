@@ -26,6 +26,16 @@ pub const DAEMON_REPLACE: &str = "rho/daemon/replace";
 /// hello it accepted.
 pub const DAEMON_STOPPING: &str = "rho/daemon/stopping";
 
+/// How long a client told [`DaemonEnding::Restart`] or
+/// [`DaemonEnding::Upgrade`] keeps trying to connect again, without
+/// starting a daemon, in seconds. After [`DaemonEnding::Replace`] it waits
+/// as long, and may then start one. The number belongs to the version of
+/// this crate a client is built with, not to the daemon it talks to.
+//
+// The measurements behind it are at `DAEMON_RESTART_TIMEOUT` in rho's
+// `daemon/client.rs`; docs/protocol.md repeats the number.
+pub const DAEMON_RESTART_TIMEOUT_SECS: u64 = 20;
+
 /// Who is connecting. Logged by the daemon; never used for authorization,
 /// which goes by [`ClientRole`] and [`ClientCapability`].
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
