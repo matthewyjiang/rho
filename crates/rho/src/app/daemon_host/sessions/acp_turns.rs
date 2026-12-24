@@ -398,7 +398,8 @@ impl AcpTurns {
     /// The feed of the session, its turns recorded on `job`: what it
     /// showed before a handoff moved it to the agent, if one did, what the
     /// agent showed in the turns before, from its attach journal, then how
-    /// the job's last turn ended, which a new session has none of.
+    /// the job's last turn ended, which a new session has none of. The
+    /// surfaces the journal shows go to the served `ui` tool too.
     pub(super) fn opening_feed(&mut self, job: &JobRecord) -> Feed {
         let last = job.moved();
         let feed = Feed::new(

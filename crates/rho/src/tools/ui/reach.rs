@@ -78,14 +78,10 @@ pub(super) fn misplaced(
     })
 }
 
-/// The ids of the components `messages` define, but for those of a surface
-/// that a later one of them deletes.
+/// The ids of the components `messages` define.
 fn defined(messages: &[Value]) -> HashSet<&str> {
     messages
-        .rsplit(|message| message.get("deleteSurface").is_some())
-        .next()
-        .into_iter()
-        .flatten()
+        .iter()
         .flat_map(|message| {
             ["createSurface", "updateComponents"]
                 .into_iter()
