@@ -17,7 +17,7 @@ use tokio::io::{AsyncBufReadExt, BufReader};
 use tokio_tungstenite::tungstenite::{client::IntoClientRequest, http::HeaderValue};
 
 use super::{
-    serve_http::{free_port, next_line, status_without_token, took_over, write_newer_rho, Lines},
+    serve_http::{next_line, status_without_token, took_over, write_newer_rho, HeldAddress, Lines},
     sessions::{Sandbox, DEADLINE},
 };
 
@@ -114,10 +114,10 @@ async fn until_listening(lines: &mut Lines, listening: &str, serving: &mut u32) 
 // Owner: rho daemon serve, run from a copy.
 #[tokio::test]
 async fn a_scoop_bridge_runs_from_a_copy_and_moves_onto_the_updated_rho() {
+    let address = HeldAddress::claim();
     let sandbox = Sandbox::new();
     let state = sandbox.isolated.rho_home().join("daemon");
     let install = ScoopInstall::new();
-    let address = format!("127.0.0.1:{}", free_port());
     let mut command = tokio::process::Command::from(sandbox.rho_at(&install.rho(), "fixed"));
     command
         .args(["daemon", "serve", "--http", &address])

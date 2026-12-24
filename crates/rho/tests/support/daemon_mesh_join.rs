@@ -22,7 +22,8 @@ use rho_providers::credentials::{CredentialStore, FileCredentialStore};
 
 use super::{
     auth::rpc_error,
-    devices::{serve_bridge, serve_bridge_at},
+    devices::{serve_bridge_at, serve_restartable_bridge},
+    serve_http::HeldAddress,
     sessions::Sandbox,
 };
 
@@ -33,8 +34,8 @@ pub(super) struct Machine {
     pub(super) sandbox: Sandbox,
     pub(super) client: Client,
     bridge: Option<tokio::process::Child>,
-    /// Where its bridge listens, once it served one.
-    address: Option<String>,
+    /// Where its bridge listens, once it served one; given up last.
+    address: Option<HeldAddress>,
 }
 
 impl Machine {
@@ -60,7 +61,7 @@ impl Machine {
     /// Starts its bridge: machines it links with from now on learn where
     /// it is, and dial it.
     async fn serve(&mut self) {
-        let (bridge, address) = serve_bridge(&self.sandbox).await;
+        let (bridge, address) = serve_restartable_bridge(&self.sandbox).await;
         self.bridge = Some(bridge);
         self.address = Some(address);
     }
@@ -82,8 +83,8 @@ impl Machine {
 
     /// Starts its bridge again where it listened, as when it wakes.
     pub(super) async fn wake(&mut self) {
-        let address = self.address.clone().expect("it served a bridge");
-        self.bridge = Some(serve_bridge_at(&self.sandbox, &address).await.0);
+        let address = self.address.as_deref().expect("it served a bridge");
+        self.bridge = Some(serve_bridge_at(&self.sandbox, address).await.0);
     }
 
     /// Where its bridge listens.
