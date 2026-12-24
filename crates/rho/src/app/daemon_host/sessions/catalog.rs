@@ -244,6 +244,9 @@ impl Sessions {
                 return Err(writing(&job, &id));
             }
         }
+        if let Some(session) = &loaded {
+            session.stop_quiet_compaction(params.work).await;
+        }
         // Each loaded session the delete reaches, those it owns first, is
         // held and checked before any is let go or has its turn cancelled,
         // so a refused delete leaves them all loaded and their turns running.

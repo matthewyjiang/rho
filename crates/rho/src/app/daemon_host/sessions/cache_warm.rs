@@ -60,6 +60,8 @@ pub(super) struct KeepWarm {
     pings: bool,
     /// Whether the daemon marked the session to be compacted when quiet.
     compacts_quiet: AtomicBool,
+    /// Stops the compaction under way, if one is. Set under the turn lock.
+    compacting: Mutex<Option<CancellationToken>>,
     warming: Mutex<Warming>,
     /// Wakes the watcher when a hold may have started.
     changed: Arc<Notify>,
@@ -139,6 +141,7 @@ impl KeepWarm {
             route,
             pings: runtime.cache_is_warmed(),
             compacts_quiet: AtomicBool::new(false),
+            compacting: Mutex::default(),
             changed: Arc::new(Notify::new()),
             dropped: CancellationToken::new(),
         })

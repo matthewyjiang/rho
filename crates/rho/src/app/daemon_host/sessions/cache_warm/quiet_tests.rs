@@ -1,22 +1,33 @@
 use std::{sync::Arc, time::Duration};
 
 use pretty_assertions::assert_eq;
+use rho_protocol::{DeleteWork, SessionDeleteParams};
 use rho_providers::model::{models_dev::ModelCost, ModelMetadata, ModelUsage};
 use rho_sdk::{
-    model::{ContentBlock, ModelEvent, ModelResponse},
-    provider::{ScriptedProvider, ScriptedTurn},
+    model::{ContentBlock, ModelEvent, ModelIdentity, ModelRequest, ModelResponse},
+    provider::{
+        ModelProvider, ProviderFuture, ProviderTurnContext, ScriptedProvider, ScriptedTurn,
+    },
+    ProviderError,
 };
 use tempfile::TempDir;
+use tokio::{sync::Notify, time::timeout};
 
 use super::super::PricedModel;
 use crate::{
-    app::daemon_host::sessions::{
-        handoff_test_support::{answer, failed, history, model, prompt, sessions_in, SUMMARY},
-        hold::Held,
-        test_sessions::{load_on, Load},
-        LoadedSession, Sessions,
+    app::daemon_host::{
+        sessions::{
+            handoff_test_support::{
+                answer, failed, history, model, prompt, sessions_at, sessions_in, SUMMARY,
+            },
+            hold::Held,
+            test_sessions::{isolated_delete_home, load_on, until, Load, TEST_BUDGET},
+            LoadedSession, Sessions,
+        },
+        wire::session_to_wire,
     },
     config::ProviderConfigs,
+    session::SessionMark,
 };
 
 /// How long after its last request a test session's compaction is due, and
@@ -41,10 +52,22 @@ async fn quiet_session(
         model("quiet"),
         [first].into_iter().chain(summary),
     ));
-    let session = load_on(sessions, root, Load::Waking, Arc::clone(&provider) as _).await;
+    let session = priced_session(sessions, root, Arc::clone(&provider) as _).await;
     let keep = session.cache_warm.as_ref().expect("a followed cache");
     keep.compacts_quiet
         .store(true, std::sync::atomic::Ordering::Relaxed);
+    assert_eq!(prompt(sessions, &session, "do the task").await, None);
+    (session, provider)
+}
+
+/// A session on `provider`, at Opus's prices.
+async fn priced_session(
+    sessions: &Sessions,
+    root: &TempDir,
+    provider: Arc<dyn ModelProvider>,
+) -> Arc<LoadedSession> {
+    let session = load_on(sessions, root, Load::Waking, provider).await;
+    let keep = session.cache_warm.as_ref().expect("a followed cache");
     let current = {
         let engine = session.engine.lock().await;
         engine.as_ref().unwrap().as_rho().unwrap().current_model()
@@ -61,8 +84,44 @@ async fn quiet_session(
         model: current.model,
         metadata,
     });
-    assert_eq!(prompt(sessions, &session, "do the task").await, None);
-    (session, provider)
+    session
+}
+
+/// Answers as `script`, but holds each request after the first until
+/// `opened`, telling `asked`.
+struct HoldsLater {
+    script: ScriptedProvider,
+    asked: Notify,
+    opened: Notify,
+}
+
+impl ModelProvider for HoldsLater {
+    fn identity(&self) -> ModelIdentity {
+        self.script.identity()
+    }
+
+    fn send_turn<'a>(&'a self, request: ModelRequest<'a>) -> ProviderFuture<'a> {
+        self.script.send_turn(request)
+    }
+
+    fn send_turn_stream<'a>(
+        &'a self,
+        request: ModelRequest<'a>,
+        context: ProviderTurnContext,
+    ) -> ProviderFuture<'a> {
+        Box::pin(async move {
+            if !self.script.recorded_requests().is_empty() {
+                self.asked.notify_one();
+                tokio::select! {
+                    () = self.opened.notified() => {}
+                    () = request.cancellation.cancelled() => {
+                        return Err(ProviderError::interrupted("cancelled"));
+                    }
+                }
+            }
+            self.script.send_turn_stream(request, context).await
+        })
+    }
 }
 
 async fn advance(by: Duration) {
@@ -185,4 +244,136 @@ async fn a_quiet_compaction_waits_loaded_and_only_runs_idle() {
             true
         )
     );
+}
+
+/// A session marked as the daemon marks it, its compaction under way: its
+/// provider was asked for the summary, and holds it.
+async fn compacting(
+    sessions: &Sessions,
+    root: &TempDir,
+    then: impl IntoIterator<Item = ScriptedTurn>,
+) -> (Arc<LoadedSession>, Arc<HoldsLater>) {
+    let first = ScriptedTurn::streaming(
+        vec![ModelEvent::Usage(used(Some(100_000), None))],
+        ModelResponse::Assistant(vec![ContentBlock::Text("done".into())]),
+    );
+    let provider = Arc::new(HoldsLater {
+        script: ScriptedProvider::new(model("quiet"), [first].into_iter().chain(then)),
+        asked: Notify::new(),
+        opened: Notify::new(),
+    });
+    let session = priced_session(sessions, root, Arc::clone(&provider) as _).await;
+    session.compact_when_quiet();
+    assert_eq!(prompt(sessions, &session, "do the task").await, None);
+    // Finished until later than any time in the test.
+    change_mark(&session, SessionMark::Done { at: LATER });
+    advance(DUE).await;
+    timeout(TEST_BUDGET, provider.asked.notified())
+        .await
+        .expect("the watcher compacts the session");
+    (session, provider)
+}
+
+/// A time no mark of a test's own clock reaches, in unix seconds.
+const LATER: u64 = 1 << 40;
+
+fn change_mark(session: &LoadedSession, mark: SessionMark) {
+    let engine = session.engine.try_lock().unwrap();
+    let runtime = engine.as_ref().unwrap().as_rho().unwrap();
+    let file = runtime.saved_file().unwrap();
+    file.change_mark(|_, _| Some(mark)).unwrap();
+}
+
+fn mark(session: &LoadedSession) -> Option<SessionMark> {
+    let engine = session.engine.try_lock().unwrap();
+    let runtime = engine.as_ref().unwrap().as_rho().unwrap();
+    runtime.saved_file().unwrap().listed_mark().unwrap()
+}
+
+// Covers: a session marked before its first turn is compacted by its
+// watcher; that leaves a finished one finished, as of now; and a prompt that
+// arrives meanwhile waits, then runs on the summary.
+// Owner: daemon quiet compaction
+#[tokio::test]
+async fn a_prompt_during_a_quiet_compaction_runs_on_its_summary() {
+    let (root, home) = (TempDir::new().unwrap(), TempDir::new().unwrap());
+    let sessions = sessions_in(&home);
+    let (session, provider) =
+        compacting(&sessions, &root, [answer(SUMMARY), answer("on it")]).await;
+
+    let prompted = prompt(&sessions, &session, "and this");
+    let opened = async {
+        provider.opened.notify_one();
+        // The prompt's own request.
+        provider.asked.notified().await;
+        provider.opened.notify_one();
+    };
+    let (ended_early, ()) = tokio::join!(prompted, opened);
+
+    assert_eq!(ended_early, None);
+    let SessionMark::Done { at } = mark(&session).unwrap() else {
+        panic!("the compaction changed the mark");
+    };
+    assert_eq!(
+        (at < LATER, history(&session).0),
+        (true, vec!["user", "summary", "user", "assistant"])
+    );
+}
+
+// Covers: a delete of a session whose summary is being written stops that
+// and deletes the session, asked once.
+// Owner: daemon session delete, with the quiet compaction
+#[tokio::test]
+async fn a_delete_stops_a_quiet_compaction() {
+    let Some(home) = isolated_delete_home() else {
+        return;
+    };
+    let root = TempDir::new().unwrap();
+    let sessions = sessions_at(&home);
+    let (session, _provider) = compacting(&sessions, &root, []).await;
+
+    let delete = sessions.delete(SessionDeleteParams {
+        session: session_to_wire(session.id.clone()),
+        unless_attached: false,
+        work: DeleteWork::Refuse,
+    });
+    let deleted = timeout(TEST_BUDGET, delete)
+        .await
+        .expect("the delete stops the compaction");
+
+    assert_eq!(deleted.map(drop), Ok(()));
+}
+
+// Covers: a delete that refuses work under way stopping a prompt that waits
+// for the summary, or one that stops work refused for the summary.
+// Owner: daemon session delete, with the quiet compaction
+#[tokio::test]
+async fn a_delete_stops_a_prompt_behind_a_quiet_compaction_only_if_told_to() {
+    let Some(home) = isolated_delete_home() else {
+        return;
+    };
+    let root = TempDir::new().unwrap();
+    let sessions = sessions_at(&home);
+    let (session, _provider) = compacting(&sessions, &root, []).await;
+
+    let delete = |work| {
+        sessions.delete(SessionDeleteParams {
+            session: session_to_wire(session.id.clone()),
+            unless_attached: false,
+            work,
+        })
+    };
+    let deletes = async {
+        let state = || sessions.jobs.get(&session.job).unwrap().state;
+        until(|| state().in_progress(), "the prompt waits").await;
+        let refused = delete(DeleteWork::Refuse).await;
+        let waits_on = state().in_progress();
+        (refused.is_err(), waits_on, delete(DeleteWork::Stop).await)
+    };
+    let both = async { tokio::join!(prompt(&sessions, &session, "and this"), deletes) };
+    let (_, (refused, waits_on, stopped)) = timeout(TEST_BUDGET, both)
+        .await
+        .expect("the delete stops the compaction and the prompt");
+
+    assert_eq!((refused, waits_on, stopped.map(drop)), (true, true, Ok(())));
 }

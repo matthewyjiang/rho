@@ -10,7 +10,7 @@ use std::time::{Duration, Instant};
 
 use rho_providers::model::ModelMetadata;
 
-use crate::cache_warm::PING_MARGIN;
+use crate::cache_warm::{cache_prices, CachePrices, PING_MARGIN};
 
 #[cfg(test)]
 #[path = "quiet_compaction_tests.rs"]
@@ -84,16 +84,10 @@ pub(crate) fn quiet_step(
 /// Without prices it does not: nothing shows that it saves anything, and a
 /// summary loses detail for good.
 fn pays(cached: u64, metadata: Option<&ModelMetadata>) -> bool {
-    let prices = metadata
+    let output = metadata
         .and_then(|metadata| metadata.cost_default)
-        .and_then(|cost| {
-            Some((
-                cost.cache_read_micros_per_m?,
-                cost.cache_write_micros_per_m.or(cost.input_micros_per_m)?,
-                cost.output_micros_per_m?,
-            ))
-        });
-    let Some((read, write, output)) = prices else {
+        .and_then(|cost| cost.output_micros_per_m);
+    let (Some(CachePrices { read, write }), Some(output)) = (cache_prices(metadata), output) else {
         return false;
     };
     let cost = |tokens: u64, price: u64| u128::from(tokens) * u128::from(price);

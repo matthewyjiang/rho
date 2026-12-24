@@ -15,18 +15,25 @@
 //! conversation uncached, and may cost more than leaving it.
 
 use std::{
-    sync::{atomic::Ordering, Arc},
+    sync::{atomic::Ordering, Arc, MutexGuard, PoisonError},
     time::Instant,
 };
 
+use rho_protocol::DeleteWork;
+use rho_sdk::CancellationToken;
+
 use super::{now, KeepWarm, Warming, HOLD_POLL};
 use crate::{
-    app::daemon_host::sessions::{
-        engine::Engine,
-        handoff::{self, NotHandedOff},
-        hold::Held,
-        queued::Queued,
-        LoadedSession,
+    app::{
+        daemon_host::sessions::{
+            engine::Engine,
+            handoff::{self, NotHandedOff},
+            hold::Held,
+            marks,
+            queued::Queued,
+            LoadedSession,
+        },
+        session_runtime::CancelCause,
     },
     quiet_compaction::{quiet_step, CachedPrefix, QuietStep},
 };
@@ -49,11 +56,39 @@ impl Warming {
     }
 }
 
+impl KeepWarm {
+    fn compacting(&self) -> MutexGuard<'_, Option<CancellationToken>> {
+        // Only ever replaced whole.
+        self.compacting
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+    }
+}
+
+/// A compaction under way, until dropped.
+struct Compacting<'a> {
+    keep: &'a KeepWarm,
+    token: CancellationToken,
+}
+
+impl<'a> Compacting<'a> {
+    fn begin(keep: &'a KeepWarm) -> Self {
+        let token = CancellationToken::new();
+        *keep.compacting() = Some(token.clone());
+        Self { keep, token }
+    }
+}
+
+impl Drop for Compacting<'_> {
+    fn drop(&mut self) {
+        *self.keep.compacting() = None;
+    }
+}
+
 impl LoadedSession {
     /// Has the session compacted when it is quiet, for as long as it is
     /// loaded: whoever opens it marks it again. Does nothing for a session
     /// whose idle turns the daemon does not take, nor when marked already.
-    #[expect(dead_code, reason = "the chat bot's sessions are the first marked")]
     pub(in crate::app::daemon_host::sessions) fn compact_when_quiet(self: &Arc<Self>) {
         let Some(keep) = &self.cache_warm else {
             return;
@@ -66,6 +101,30 @@ impl LoadedSession {
         } else {
             keep.start_watcher(self);
         }
+    }
+
+    /// Stops the session's compaction, if one is under way, and waits until
+    /// it let go of the session, which keeps its conversation. A turn that
+    /// waits behind it is stopped too, so with one it does nothing unless
+    /// `work` says so.
+    pub(in crate::app::daemon_host::sessions) async fn stop_quiet_compaction(
+        &self,
+        work: DeleteWork,
+    ) {
+        {
+            let turn = self.turn();
+            let job = self.jobs.get(&self.job);
+            if work == DeleteWork::Refuse && job.is_some_and(|job| job.state.in_progress()) {
+                return;
+            }
+            let compacting = self.cache_warm.as_ref().map(KeepWarm::compacting);
+            let Some(stop) = compacting.and_then(|compacting| compacting.clone()) else {
+                return;
+            };
+            stop.cancel();
+            self.cancel_turn_for(&turn, CancelCause::Stopped);
+        }
+        drop(self.engine.lock().await);
     }
 
     /// Whether the session waits, loaded, for its compaction's time. Not
@@ -118,7 +177,7 @@ impl LoadedSession {
     async fn compact_quiet(self: &Arc<Self>, keep: &KeepWarm) -> Option<Instant> {
         let look_again = Some(now() + HOLD_POLL);
         // Under the turn lock, as a settings change queues.
-        let (_held, queued) = {
+        let (held, queued, stop) = {
             let mut turn = self.turn();
             if self.at_work(&turn) || self.wake_held() {
                 return look_again;
@@ -126,9 +185,13 @@ impl LoadedSession {
             let Ok(held) = Held::change(self, &mut turn) else {
                 return look_again;
             };
-            (held, Queued::join(&self.engine))
+            let stop = Compacting::begin(keep);
+            (held, Queued::join(&self.engine), stop)
         };
         let mut engine = queued.acquire().await;
+        // Dropped before the engine, so whoever waited for that finds the
+        // session free.
+        let (_held, stop) = (held, stop);
         // `None`: the daemon's stop took it.
         let runtime = engine.as_mut().and_then(Engine::as_rho_mut)?;
         keep.warming().compaction_tried();
@@ -141,7 +204,13 @@ impl LoadedSession {
             .ok()
             .flatten()?;
         let prompt = runtime.begin_change();
+        // From here on, stopping it cancels the prompt.
+        if stop.token.is_cancelled() {
+            return None;
+        }
+        let active_at = marks::active_at(self, runtime);
         let result = handoff::run(self, runtime, &prompt, planned, &config).await;
+        marks::keep_done(self, runtime, active_at);
         if let Err(NotHandedOff::Failed { error, .. }) = result {
             tracing::warn!(
                 session = %self.id,
