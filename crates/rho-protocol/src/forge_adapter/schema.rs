@@ -63,14 +63,14 @@ pub fn document_text() -> String {
 
 /// Says a `u32`'s largest value, in place of the `uint32` format schemars
 /// gives it, which validators don't know.
-fn bound_u32(schema: &mut Schema) {
+pub(crate) fn bound_u32(schema: &mut Schema) {
     if schema.get("format").and_then(Value::as_str) == Some("uint32") {
         schema.remove("format");
         schema.insert("maximum".to_owned(), u32::MAX.into());
     }
 }
 
-fn of<T: JsonSchema>(generator: &mut SchemaGenerator) -> Value {
+pub(crate) fn of<T: JsonSchema>(generator: &mut SchemaGenerator) -> Value {
     generator.subschema_for::<T>().to_value()
 }
 

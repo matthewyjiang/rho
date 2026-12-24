@@ -1,0 +1,1121 @@
+{
+  "$defs": {
+    "AdapterError": {
+      "description": "Why an adapter could not answer.",
+      "properties": {
+        "kind": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/FailureKind"
+            },
+            {
+              "description": "Any other value: one a later rho knows, or a mistake.",
+              "type": "string"
+            }
+          ],
+          "description": "rho reads a kind it does not know as `failed`."
+        },
+        "message": {
+          "description": "What went wrong, for people, on one line. Never include a token.",
+          "type": "string"
+        },
+        "retry_at": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Timestamp"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "When the source answers again, for `rate_limited`. Absent when it\ndoes not say."
+        }
+      },
+      "required": [
+        "kind",
+        "message"
+      ],
+      "type": "object"
+    },
+    "ConfigField": {
+      "description": "One value the person fills in.",
+      "properties": {
+        "example": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Note"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "A value that would do, such as `group/app`."
+        },
+        "label": {
+          "$ref": "#/$defs/Label",
+          "description": "What a client shows beside it, such as `Project`."
+        },
+        "name": {
+          "$ref": "#/$defs/CustomId",
+          "description": "Its key in `config`."
+        },
+        "optional": {
+          "default": false,
+          "description": "Whether it may stay empty. `list` then gets no such key. Absent:\n`false`.",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "name",
+        "label"
+      ],
+      "type": "object"
+    },
+    "Cursor": {
+      "description": "Where the adapter got to, in its own words: 1 to 65536 characters,\nwith no control characters. rho gives it back and never reads it.",
+      "maxLength": 65536,
+      "pattern": "^[^\\u0000-\\u001f\\u007f-\\u009f]+$",
+      "type": "string"
+    },
+    "CustomId": {
+      "description": "The name of a custom action or group: 1 to 64 lowercase ASCII letters,\ndigits, `_`, `-` and `.`, starting with a letter.",
+      "pattern": "^[a-z][a-z0-9_.-]{0,63}$",
+      "type": "string"
+    },
+    "DescribeRequest": {
+      "description": "What `describe` reads: an object with no fields yet.",
+      "type": "object"
+    },
+    "Description": {
+      "description": "What `describe` answers: what the adapter watches, what it asks the\nperson for, and what its items have.",
+      "properties": {
+        "config": {
+          "default": [],
+          "description": "What the person fills in, which `list` gets in `config`. Never ask\nfor a token here: an adapter reads it from its environment. No two\nhave one `name`.",
+          "items": {
+            "$ref": "#/$defs/ConfigField"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        },
+        "fields": {
+          "default": [],
+          "description": "What an item's `fields` hold. No two have one `name`.",
+          "items": {
+            "$ref": "#/$defs/ItemField"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        },
+        "name": {
+          "$ref": "#/$defs/Label",
+          "description": "What it watches, as rho shows it, such as `GitLab pipelines`."
+        },
+        "protocol": {
+          "const": 1,
+          "description": "The version of this format the adapter speaks: `1`.",
+          "maximum": 4294967295,
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "protocol",
+        "name"
+      ],
+      "type": "object"
+    },
+    "Failure": {
+      "description": "What an adapter prints when it exits nonzero.",
+      "properties": {
+        "error": {
+          "$ref": "#/$defs/AdapterError"
+        }
+      },
+      "required": [
+        "error"
+      ],
+      "type": "object"
+    },
+    "FailureKind": {
+      "description": "What kind of failure it is.",
+      "oneOf": [
+        {
+          "const": "signed_out",
+          "description": "The adapter has no sign-in, or the source refused it. Also when the\nsource hides everything from a stranger behind an empty answer.",
+          "type": "string"
+        },
+        {
+          "const": "not_found",
+          "description": "What `config` names is not there, or the account can't see it.",
+          "type": "string"
+        },
+        {
+          "const": "rate_limited",
+          "description": "The source takes no more calls for now.",
+          "type": "string"
+        },
+        {
+          "const": "failed",
+          "description": "Anything else.",
+          "type": "string"
+        }
+      ]
+    },
+    "FieldType": {
+      "description": "What a field holds.",
+      "oneOf": [
+        {
+          "enum": [
+            "string",
+            "number",
+            "boolean"
+          ],
+          "type": "string"
+        },
+        {
+          "const": "time",
+          "description": "A string with an RFC 3339 time.",
+          "type": "string"
+        }
+      ]
+    },
+    "FieldValue": {
+      "anyOf": [
+        {
+          "type": "boolean"
+        },
+        {
+          "type": "number"
+        },
+        {
+          "description": "On one line. Also a time.",
+          "type": "string"
+        }
+      ],
+      "description": "One value of an item's `fields`."
+    },
+    "Flow": {
+      "description": "One pipeline and where everything in it is. Given again, it replaces all\nthat rho knew of it, its nodes too.",
+      "properties": {
+        "at": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Timestamp"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "When something in it last changed."
+        },
+        "id": {
+          "$ref": "#/$defs/Id",
+          "description": "The same for the same pipeline on every read, never a single run."
+        },
+        "nodes": {
+          "description": "Its stages. At most 200, and no two have one `id`. Of a larger one,\nput several that passed, or that still wait for the stages before\nthem, into one with `counts`, never one that failed, is off or waits\nfor a person.",
+          "items": {
+            "$ref": "#/$defs/Node"
+          },
+          "maxItems": 200,
+          "type": "array"
+        },
+        "note": {
+          "description": "What to know about `state`. On one line.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "state": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/NodeState"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Where it is as a whole, for what its nodes can't say, such as a run\nthat failed before any stage began. Absent: rho works it out from\nthem."
+        },
+        "title": {
+          "description": "On one line.",
+          "type": "string"
+        },
+        "url": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/WebUrl"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Its page."
+        },
+        "versions": {
+          "default": [],
+          "description": "What moved through it, such as commits, the newest first. It may\nleave some out, such as commits that never ran: a node's `behind`\nthen says how far back it is. One that a node names and this leaves\nout shows by its id. At most 50, and no two have one `id`.",
+          "items": {
+            "$ref": "#/$defs/Version"
+          },
+          "maxItems": 50,
+          "type": [
+            "array",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "id",
+        "title",
+        "nodes"
+      ],
+      "type": "object"
+    },
+    "Id": {
+      "description": "An id: 1 to 256 characters, with no control characters. A number is\nwritten as a string.",
+      "pattern": "^[^\\u0000-\\u001f\\u007f-\\u009f]{1,256}$",
+      "type": "string"
+    },
+    "Item": {
+      "description": "One thing to look at, such as an issue, a ticket or a failing workflow.\nGiven again, it replaces what rho knew of it.",
+      "properties": {
+        "at": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Timestamp"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "When it was opened, failed or passed."
+        },
+        "failed_at": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Timestamp"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "When it last failed, also when it passes now, and the same on every\nread until it fails again. A `passing` item with a later one than rho\nstored for its `id` failed and passed again between two reads. For an\n`id` rho has no record of, that is one later than the last read that\nfinished, less 10 minutes. The first read only sets the start.\nAbsent when it did not fail, or the source does not say: rho keeps\nthe one it stored."
+        },
+        "fields": {
+          "additionalProperties": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/FieldValue"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "description": "Its values for `describe`'s `fields`. rho ignores one `describe` does\nnot name.",
+          "type": [
+            "object",
+            "null"
+          ]
+        },
+        "id": {
+          "$ref": "#/$defs/Id",
+          "description": "The same for the same thing on every read: an issue's number, or a\nworkflow with its branch and what started it, never a single run."
+        },
+        "node": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/NodeRef"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The stage it is about. Its flow may be in another answer."
+        },
+        "revision": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Id"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Changes when there is news about it, such as a comment or another\nfailed run. Leave out of it what the signed-in account wrote, or an\nagent's own comment is news to it. Absent when there is no news to\ntell of."
+        },
+        "severity": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Severity"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "How bad it is. Absent when the source does not say."
+        },
+        "state": {
+          "$ref": "#/$defs/ItemState"
+        },
+        "text": {
+          "description": "What an agent should read about it, such as the issue's description.\nUp to 4096 characters: rho cuts a longer one.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "title": {
+          "description": "On one line.",
+          "type": "string"
+        },
+        "url": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/WebUrl"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Its page."
+        }
+      },
+      "required": [
+        "id",
+        "title",
+        "state"
+      ],
+      "type": "object"
+    },
+    "ItemField": {
+      "description": "One value the adapter's items have in `fields`.",
+      "properties": {
+        "label": {
+          "$ref": "#/$defs/Label",
+          "description": "What a client shows beside it, such as `Commit`."
+        },
+        "name": {
+          "$ref": "#/$defs/CustomId",
+          "description": "Its key in an item's `fields`."
+        },
+        "type": {
+          "anyOf": [
+            {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/FieldType"
+                },
+                {
+                  "description": "Any other value: one a later rho knows, or a mistake.",
+                  "type": "string"
+                }
+              ],
+              "description": "One of these, or a value a later rho knows."
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "How a client shows and sorts it. rho reads a type it does not know\nas `string`. Absent: `string`."
+        }
+      },
+      "required": [
+        "name",
+        "label"
+      ],
+      "type": "object"
+    },
+    "ItemState": {
+      "description": "Where an item is.",
+      "oneOf": [
+        {
+          "enum": [
+            "open",
+            "closed",
+            "failing",
+            "passing"
+          ],
+          "type": "string"
+        },
+        {
+          "const": "unknown",
+          "description": "It ended without a verdict, as a cancelled run does. rho keeps the\nlast one.",
+          "type": "string"
+        }
+      ]
+    },
+    "Label": {
+      "description": "A button's or a step's text: 1 to 80 characters of plain text, with\nno control characters, newlines included.",
+      "pattern": "^[^\\u0000-\\u001f\\u007f-\\u009f]{1,80}$",
+      "type": "string"
+    },
+    "ListRequest": {
+      "description": "What `list` reads.",
+      "properties": {
+        "config": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "description": "What the person filled in, by the names of `describe`'s `config`.",
+          "type": "object"
+        },
+        "cursor": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Cursor"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The last `cursor` the adapter gave for this `config`. `null` when\nthere is none: list from the start."
+        }
+      },
+      "required": [
+        "config"
+      ],
+      "type": "object"
+    },
+    "Listing": {
+      "allOf": [
+        {
+          "properties": {
+            "error": {
+              "type": "null"
+            }
+          }
+        },
+        {
+          "anyOf": [
+            {
+              "properties": {
+                "items": {
+                  "type": "array"
+                }
+              },
+              "required": [
+                "items"
+              ]
+            },
+            {
+              "properties": {
+                "unchanged": {
+                  "const": true
+                }
+              },
+              "required": [
+                "unchanged"
+              ]
+            }
+          ]
+        },
+        {
+          "if": {
+            "properties": {
+              "more": {
+                "const": true
+              }
+            },
+            "required": [
+              "more"
+            ]
+          },
+          "then": {
+            "properties": {
+              "cursor": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "cursor"
+            ]
+          }
+        }
+      ],
+      "description": "What `list` answers: what is there now. A read is one call, or several\nwhile `more` is true.",
+      "properties": {
+        "complete": {
+          "default": false,
+          "description": "Whether this read lists every item that is open or failing, and\nevery flow. One that rho knew and that is not in it is then no longer\nlisted. The last call of a read says it for all of them. Absent:\n`false`, and rho keeps what it knew.",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "cursor": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Cursor"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "What the next call gets as its `cursor`. Without one it gets `null`,\nexcept after `unchanged`, when it gets the last one again."
+        },
+        "flows": {
+          "description": "Things that move through stages, such as pipelines. Absent when the\nadapter has none. At most 200, and no two have one `id`.",
+          "items": {
+            "$ref": "#/$defs/Flow"
+          },
+          "maxItems": 200,
+          "type": [
+            "array",
+            "null"
+          ]
+        },
+        "items": {
+          "description": "The things to look at, `[]` when there are none. Required unless\n`unchanged` is true. No two have one `id`.",
+          "items": {
+            "$ref": "#/$defs/Item"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        },
+        "more": {
+          "default": false,
+          "description": "Whether this read goes on: rho calls again with `cursor`, which is\nthen required. Absent: `false`.",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "unchanged": {
+          "default": false,
+          "description": "Whether nothing changed since the read that gave the request's\n`cursor`, as an HTTP 304 says. rho then keeps all it knew, so the\nanswer has no items or flows and no `more`. Absent: `false`.",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "warning": {
+          "description": "What the person should know about an answer that is not whole, such\nas a build that was asked for and not found. On one line.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "type": "object"
+    },
+    "Next": {
+      "description": "A version that stands before a stage, while an older one or none is in\nit.",
+      "properties": {
+        "at": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Timestamp"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Since when it is in `state`."
+        },
+        "note": {
+          "description": "What to know about it, such as `16 versions wait here`. On one line.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "state": {
+          "$ref": "#/$defs/NodeState",
+          "description": "Where that version is, such as `approval`."
+        },
+        "version": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Id"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "By its `id` in `versions`. Absent when the source does not say."
+        },
+        "wait": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Wait"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "state"
+      ],
+      "type": "object"
+    },
+    "Node": {
+      "description": "One stage of a flow, such as a CI job or an environment. `state`,\n`version` and the rest are about the version in it now. One that stands\nbefore it is in `next`.",
+      "properties": {
+        "after": {
+          "default": [],
+          "description": "The stages directly before it, each by its `id`, or by a `group` for\nall the nodes of it. A name that is both is the node's. One that\nanother already implies is allowed, and clients leave it out. They\nmake no loop: leave out the one that closes it. Absent when none is\nbefore it.",
+          "items": {
+            "$ref": "#/$defs/Id"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        },
+        "at": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Timestamp"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Since when it is in `state`."
+        },
+        "attempt": {
+          "description": "Which try this is, 1 for the first. Absent when the source does not\nsay.",
+          "maximum": 4294967295,
+          "minimum": 1,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "behind": {
+          "description": "How many versions `version` is behind the newest, 0 for the newest.\nAbsent: clients count the entries before it in `versions`, and when\nit is not there, say only that it is older.",
+          "maximum": 4294967295,
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "counts": {
+          "additionalProperties": {
+            "maximum": 4294967295,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "description": "When it stands for many, such as hosts or regions, how many are in\neach state. `state` is still where it is as a whole.",
+          "propertyNames": {
+            "$ref": "#/$defs/NodeState"
+          },
+          "type": [
+            "object",
+            "null"
+          ]
+        },
+        "group": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Id"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "What it shows together with others. Set it for parallel jobs of one\nkind, such as the legs of a matrix: clients gather many alike under\nit."
+        },
+        "id": {
+          "$ref": "#/$defs/Id",
+          "description": "The same for the same stage on every read."
+        },
+        "last_passed": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Id"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The last version that passed it. The same as `version` when that\npassed before, so what fails now may not be the change."
+        },
+        "name": {
+          "description": "On one line.",
+          "type": "string"
+        },
+        "next": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Next"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The version that stands before it and is not in it yet."
+        },
+        "note": {
+          "description": "What to know about it, such as `3 of 812 tests failed`, without the\nstate's name. On one line.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "optional": {
+          "default": false,
+          "description": "Whether its failure stops nothing. Absent: `false`.",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "progress": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Progress"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "How much of it is done."
+        },
+        "started_at": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Timestamp"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "When it began to work on `version`."
+        },
+        "state": {
+          "$ref": "#/$defs/NodeState"
+        },
+        "url": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/WebUrl"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Its log or page."
+        },
+        "version": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Id"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The version in it now, by its `id` in `versions`, also when `state`\nis `waiting` or `blocked`: the one it waits for is in `next`. Absent\nwhen none is in it, or when the source does not say."
+        },
+        "wait": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Wait"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "What it waits for, when `state` is `waiting` or `approval`. With a\n`next`, it goes there."
+        }
+      },
+      "required": [
+        "id",
+        "name",
+        "state"
+      ],
+      "type": "object"
+    },
+    "NodeRef": {
+      "description": "A stage of a flow.",
+      "properties": {
+        "flow": {
+          "$ref": "#/$defs/Id",
+          "description": "The flow's `id`."
+        },
+        "node": {
+          "$ref": "#/$defs/Id",
+          "description": "The node's `id` in it."
+        }
+      },
+      "required": [
+        "flow",
+        "node"
+      ],
+      "type": "object"
+    },
+    "NodeState": {
+      "description": "Where a stage is.",
+      "oneOf": [
+        {
+          "enum": [
+            "failed",
+            "running",
+            "cancelled",
+            "passed",
+            "unknown"
+          ],
+          "type": "string"
+        },
+        {
+          "const": "approval",
+          "description": "A person has to say yes.",
+          "type": "string"
+        },
+        {
+          "const": "disabled",
+          "description": "Someone switched it off.",
+          "type": "string"
+        },
+        {
+          "const": "waiting",
+          "description": "It will start by itself.",
+          "type": "string"
+        },
+        {
+          "const": "blocked",
+          "description": "It can't start, because a stage before it did not pass.",
+          "type": "string"
+        },
+        {
+          "const": "skipped",
+          "description": "It was not wanted this time.",
+          "type": "string"
+        }
+      ]
+    },
+    "Note": {
+      "description": "A description or a reason: up to 500 characters of plain text, with\nno control characters, newlines included.",
+      "pattern": "^[^\\u0000-\\u001f\\u007f-\\u009f]{0,500}$",
+      "type": "string"
+    },
+    "Progress": {
+      "description": "How much of a stage is done, from 0 to 1.",
+      "format": "double",
+      "maximum": 1,
+      "minimum": 0,
+      "type": "number"
+    },
+    "Severity": {
+      "description": "How bad an item is, the worst first.",
+      "oneOf": [
+        {
+          "enum": [
+            "high",
+            "medium",
+            "low"
+          ],
+          "type": "string"
+        },
+        {
+          "const": "critical",
+          "description": "It would wake someone up.",
+          "type": "string"
+        }
+      ]
+    },
+    "Timestamp": {
+      "description": "A time as forge APIs give it: RFC 3339, such as `2026-12-21T21:22:00Z`.",
+      "format": "date-time",
+      "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}[Tt][0-9]{2}:[0-9]{2}:[0-9]{2}([.][0-9]+)?([Zz]|[+-][0-9]{2}:[0-9]{2})$",
+      "type": "string"
+    },
+    "Version": {
+      "description": "Something that moves through a flow, such as a commit or a release.",
+      "properties": {
+        "at": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Timestamp"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "author": {
+          "description": "Who made it. On one line.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "id": {
+          "$ref": "#/$defs/Id",
+          "description": "Its id, such as the whole commit id."
+        },
+        "label": {
+          "description": "What a client shows for it, such as the short commit id. On one\nline. Absent: `id`.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "title": {
+          "description": "What it is, such as the commit's first line. On one line.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "url": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/WebUrl"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "id"
+      ],
+      "type": "object"
+    },
+    "Wait": {
+      "description": "What a version waits for.",
+      "properties": {
+        "for": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/WaitFor"
+            },
+            {
+              "description": "Any other value: one a later rho knows, or a mistake.",
+              "type": "string"
+            }
+          ],
+          "description": "rho reads a word it does not know as a wait whose reason the source\ndoes not say."
+        },
+        "have": {
+          "description": "How many approvals it has.",
+          "maximum": 4294967295,
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "until": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Timestamp"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "When it ends, if that is known."
+        },
+        "want": {
+          "description": "How many approvals it needs.",
+          "maximum": 4294967295,
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "what": {
+          "description": "The name of the window, the lock or the check. On one line.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "who": {
+          "description": "Who can end it, such as the reviewers. On one line each.",
+          "items": {
+            "type": "string"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "for"
+      ],
+      "type": "object"
+    },
+    "WaitFor": {
+      "description": "What ends a wait.",
+      "oneOf": [
+        {
+          "const": "person",
+          "description": "Someone has to say yes.",
+          "type": "string"
+        },
+        {
+          "const": "time",
+          "description": "A timer.",
+          "type": "string"
+        },
+        {
+          "const": "window",
+          "description": "The hours in which it may deploy.",
+          "type": "string"
+        },
+        {
+          "const": "turn",
+          "description": "Another run that is ahead of it.",
+          "type": "string"
+        },
+        {
+          "const": "machine",
+          "description": "A free machine to run on.",
+          "type": "string"
+        },
+        {
+          "const": "check",
+          "description": "An alarm or a gate.",
+          "type": "string"
+        }
+      ]
+    },
+    "WebUrl": {
+      "description": "A whole `https://` or `http://` URL, with no spaces.",
+      "format": "uri",
+      "pattern": "^https?://\\S+$",
+      "type": "string"
+    },
+    "describe_input": {
+      "$ref": "#/$defs/DescribeRequest"
+    },
+    "describe_output": {
+      "$ref": "#/$defs/Description"
+    },
+    "failure": {
+      "$ref": "#/$defs/Failure"
+    },
+    "list_input": {
+      "$ref": "#/$defs/ListRequest"
+    },
+    "list_output": {
+      "$ref": "#/$defs/Listing"
+    }
+  },
+  "$id": "watch-adapter.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "rho watch adapter format"
+}

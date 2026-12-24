@@ -143,6 +143,7 @@ mod server_worktrees;
 mod subscription;
 mod transport;
 mod version;
+pub mod watch_adapter;
 mod zstd_codec;
 // Only a daemon encodes: leaving the encoder out keeps a browser client
 // about 38 KB gzipped over one without zstd, where both cost 119 KB.

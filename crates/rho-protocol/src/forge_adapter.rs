@@ -41,6 +41,12 @@ mod request;
 mod scalar;
 pub mod schema;
 
+// The watch format reads by the same rules (`crate::watch_adapter`).
+pub(crate) use answer::{null_as_default, this_protocol};
+pub(crate) use custom::plain_text;
+pub(crate) use read::{exited_well, read, read_versioned};
+pub(crate) use schema::{bound_u32, of};
+
 pub use answer::{
     Account, Acted, ActionKind, AdapterError, Description, Failure, FailureKind, OptionalVerb,
     PullRequestState, Rollup, Status, Summary,

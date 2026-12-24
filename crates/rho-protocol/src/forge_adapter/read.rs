@@ -3,7 +3,9 @@
 use serde::{de::DeserializeOwned, Deserialize};
 use serde_json::{Map, Value};
 
-use super::{Acted, AdapterError, Description, Detail, Failure, Resolved, Status, Summary};
+use super::{
+    Acted, AdapterError, Description, Detail, Failure, Resolved, Status, Summary, PROTOCOL,
+};
 
 /// Why an adapter's answer does not read. The message may quote the answer,
 /// so show it to the person and keep it out of logs.
@@ -19,14 +21,21 @@ pub struct AnswerError {
 
 /// Reads what `describe` printed.
 pub fn read_description(stdout: &[u8]) -> Result<Description, AnswerError> {
+    read_versioned::<_, PROTOCOL>(stdout)
+}
+
+/// Reads a `describe` of the format version `OURS`.
+pub(crate) fn read_versioned<T: DeserializeOwned, const OURS: u32>(
+    stdout: &[u8],
+) -> Result<T, AnswerError> {
     #[derive(Deserialize)]
-    struct Spoken {
-        #[serde(deserialize_with = "super::answer::this_protocol")]
+    struct Spoken<const OURS: u32> {
+        #[serde(deserialize_with = "super::answer::this_protocol::<_, OURS>")]
         #[allow(dead_code, reason = "read only to refuse another protocol")]
         protocol: u32,
     }
     // First the protocol alone: another one may shape the rest otherwise.
-    read::<Spoken>(stdout)?;
+    read::<Spoken<OURS>>(stdout)?;
     read(stdout)
 }
 
@@ -63,9 +72,15 @@ pub fn read_status(stdout: &[u8]) -> Result<Status, AnswerError> {
 /// Reads what `act` printed. An error is one whatever the exit status, since
 /// a script that forgets to exit nonzero must not pass for a merge.
 pub fn read_acted(stdout: &[u8]) -> Result<Acted, AnswerError> {
+    exited_well(stdout)?;
+    Ok(Acted {})
+}
+
+/// Refuses an answer that holds an `error` though the adapter exited 0.
+pub(crate) fn exited_well(stdout: &[u8]) -> Result<(), AnswerError> {
     let answer: Map<String, Value> = read(stdout)?;
     match answer.get("error") {
-        None | Some(Value::Null) => Ok(Acted {}),
+        None | Some(Value::Null) => Ok(()),
         Some(error) => Err(AnswerError {
             field: Some("error".to_owned()),
             message: match AdapterError::deserialize(error) {
@@ -81,7 +96,7 @@ pub fn read_failure(stdout: &[u8]) -> Result<Failure, AnswerError> {
     read(stdout)
 }
 
-fn read<T: DeserializeOwned>(stdout: &[u8]) -> Result<T, AnswerError> {
+pub(crate) fn read<T: DeserializeOwned>(stdout: &[u8]) -> Result<T, AnswerError> {
     let mut json = serde_json::Deserializer::from_slice(stdout);
     let answer = serde_path_to_error::deserialize(&mut json).map_err(|error| {
         let field = error.path().to_string();

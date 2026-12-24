@@ -146,9 +146,9 @@ impl From<CustomId> for String {
 /// client shows it as it is, never as Markdown, HTML or a link.
 macro_rules! plain_text {
     ($(#[$doc:meta])* $name:ident, $min:literal, $max:literal, $pattern:literal) => {
-        $(#[$doc])*
         #[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
         #[serde(try_from = "String", into = "String")]
+        $(#[$doc])*
         #[schemars(with = "String", extend("pattern" = $pattern))]
         pub struct $name(String);
 
@@ -183,6 +183,8 @@ macro_rules! plain_text {
         }
     };
 }
+
+pub(crate) use plain_text;
 
 plain_text!(
     /// A button's or a step's text: 1 to 80 characters of plain text, with

@@ -14,7 +14,7 @@ use super::{
 #[non_exhaustive]
 pub struct Description {
     /// The version of this format the adapter speaks: `1`.
-    #[serde(deserialize_with = "this_protocol")]
+    #[serde(deserialize_with = "this_protocol::<_, PROTOCOL>")]
     #[schemars(extend("const" = PROTOCOL))]
     pub protocol: u32,
     /// The forge's name, as rho shows it, such as `Gitea`.
@@ -215,7 +215,7 @@ pub enum FailureKind {
 }
 
 /// Reads an optional field whose absence and `null` both mean its default.
-pub(super) fn null_as_default<'de, D, T>(deserializer: D) -> Result<T, D::Error>
+pub(crate) fn null_as_default<'de, D, T>(deserializer: D) -> Result<T, D::Error>
 where
     D: Deserializer<'de>,
     T: Default + Deserialize<'de>,
@@ -231,13 +231,17 @@ fn null_as_yes<'de, D: Deserializer<'de>>(deserializer: D) -> Result<bool, D::Er
     Option::deserialize(deserializer).map(|active| active.unwrap_or(true))
 }
 
-pub(super) fn this_protocol<'de, D: Deserializer<'de>>(deserializer: D) -> Result<u32, D::Error> {
+/// Reads the version of a format, and refuses any but `OURS`.
+pub(crate) fn this_protocol<'de, D, const OURS: u32>(deserializer: D) -> Result<u32, D::Error>
+where
+    D: Deserializer<'de>,
+{
     let protocol = u32::deserialize(deserializer)?;
-    if protocol == PROTOCOL {
+    if protocol == OURS {
         Ok(protocol)
     } else {
         Err(serde::de::Error::custom(format_args!(
-            "the adapter speaks protocol {protocol}, and this rho speaks {PROTOCOL}"
+            "the adapter speaks protocol {protocol}, and this rho speaks {OURS}"
         )))
     }
 }

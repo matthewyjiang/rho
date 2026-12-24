@@ -52,6 +52,9 @@ daemon and its frontends: the Rho TUI, Rho UI, the `rho acp` adapter, and MCP.
   and compatible with the last release's.
 - `forge_adapter` holds the JSON format a source control forge adapter
   speaks to rho, and `schema/forge-adapter.json` is its JSON Schema.
+- `watch_adapter` holds the JSON format a watch adapter will speak to rho,
+  and `schema/watch-adapter.json` is its JSON Schema. No released rho runs
+  watch adapters yet.
 - No dependency on `rho-sdk`, so an SDK major never breaks a frontend build.
 
 ```rust
