@@ -698,7 +698,7 @@ impl PullRequests {
     pub(crate) async fn show(
         &self,
         session: &SessionId,
-        checkout: Checkout,
+        mut checkout: Checkout,
         target: ShowTarget,
         read: ShowRead,
         now: u64,
@@ -719,14 +719,16 @@ impl PullRequests {
                     Shown::Linked(pr)
                 }
             };
-        let of = match (&shown, checkout.branch()) {
-            (Shown::Linked(pr), _) => Some(ShowOf::Linked(pr)),
-            (Shown::Branch, Some(branch)) => Some(ShowOf::Branch(branch)),
-            // On no branch of a repository on a served host: nothing to
-            // look up.
-            (Shown::Branch, None) => None,
+        let to_read = |checkout: &Checkout| {
+            show_of(&shown, checkout)
+                .is_some_and(|of| due::show_reads(&self.0.state(), of, read, now))
         };
-        let reads = of.is_some_and(|of| due::show_reads(&self.0.state(), of, read, now));
+        let mut reads = to_read(&checkout);
+        if reads && shown == Shown::Branch && checkout.by_commit_on().is_some() {
+            // Without its commit, it may have been looked up already.
+            reads = self.0.settle(&mut checkout, now).await && to_read(&checkout);
+        }
+        let of = show_of(&shown, &checkout);
         let fresh = match of {
             Some(ShowOf::Linked(pr)) if reads => self
                 .0
@@ -775,6 +777,15 @@ impl PullRequests {
                 tracing::warn!(%session, %error, "could not delete the session's pull request record");
             }
         }
+    }
+}
+
+/// What a show of `shown` reads; `None` for the branch of a `checkout` with
+/// nothing to look up, such as one of a repository on no served host.
+fn show_of<'a>(shown: &'a Shown, checkout: &'a Checkout) -> Option<ShowOf<'a>> {
+    match shown {
+        Shown::Linked(pr) => Some(ShowOf::Linked(pr)),
+        Shown::Branch => checkout.branch().map(ShowOf::Branch),
     }
 }
 

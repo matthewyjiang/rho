@@ -147,15 +147,37 @@ impl Shared {
             return;
         }
         // Asked only now: a read this one waited on may have answered it.
-        let Some(Due {
-            plan,
-            mut wants_detail,
-            shown_branches,
-        }) = due::due(&self.state(), now).remove(host)
-        else {
+        let Some(mut due) = due::due(&self.state(), now).remove(host) else {
             return;
         };
         let mut reads = Reads::default();
+        if due.plan.goes_by_commit() {
+            match reader.goes_by_branch().await {
+                Ok(false) => {}
+                // Planned again before anything is asked: the branches are
+                // looked up by name, each once and only if that is due.
+                Ok(true) => {
+                    let by_branch = self.update(|state| {
+                        state.interest.go_by_branch(host);
+                        due::due(state, now).remove(host)
+                    });
+                    let Some(by_branch) = by_branch else {
+                        return;
+                    };
+                    due = by_branch;
+                }
+                // The read would ask `describe` again, and may hang on it.
+                Err(error) => {
+                    reads.fail(host, &due.plan, &error);
+                    due = Due::default();
+                }
+            }
+        }
+        let Due {
+            plan,
+            mut wants_detail,
+            shown_branches,
+        } = due;
         read_into(&mut reader, plan, now, &mut reads).await;
         // The PR a shown branch's lookup found wants its detail as a
         // shown PR does, though the planner may not have known it.
@@ -220,6 +242,32 @@ impl Shared {
         self.keep_unjudged(reads, now);
         drop(reader);
         detail
+    }
+
+    /// Makes `checkout` one to look up at `now` as its host's adapter goes:
+    /// one kept with its commit drops it when the adapter goes by branch,
+    /// which an adapter that hasn't said yet is asked, in the host's turn.
+    /// When it doesn't say, the lookup has failed, which is kept as its
+    /// trouble. Returns whether there is still something to look up.
+    pub(super) async fn settle(&self, checkout: &mut Checkout, now: u64) -> bool {
+        if let Some(host) = checkout.by_commit_on() {
+            let reader = self.readers.turn(host).await;
+            match reader.goes_by_branch().await {
+                Ok(false) => {}
+                Ok(true) => checkout.go_by_branch(),
+                Err(error) => {
+                    let plan = FetchPlan {
+                        branches: checkout.branch().into_iter().cloned().collect(),
+                        ..FetchPlan::default()
+                    };
+                    let mut reads = Reads::default();
+                    reads.fail(reader.host(), &plan, &error);
+                    self.keep_unjudged(reads, now);
+                    return false;
+                }
+            }
+        }
+        checkout.branch().is_some()
     }
 
     /// Looks `branch` up at `now`, with the detail of the PR its last

@@ -179,24 +179,18 @@ impl ExternalForge {
         &self,
         pr: &PrId,
         action: ForgePullRequestAction,
+        seen: Option<String>,
     ) -> Result<(), AdapterFailed> {
         let refused = |why: String| Err(AdapterFailed::new(FailedAs::Failed, why));
         let ready = self.adapter.ready().await?;
         let offers = self.offers(&ready).await?;
-        // What the person saw of every head, for a pull request that changes
-        // several repositories.
-        let mut saw = None;
         let (kind, action) = match action {
             ForgePullRequestAction::Comment { body } => {
                 (PullRequestActionKind::Comment, Action::comment(body))
             }
             ForgePullRequestAction::Ready => (PullRequestActionKind::Ready, Action::Ready),
             ForgePullRequestAction::Draft => (PullRequestActionKind::Draft, Action::Draft),
-            ForgePullRequestAction::Merge {
-                method,
-                head_oid,
-                seen,
-            } => {
+            ForgePullRequestAction::Merge { method, head_oid } => {
                 let method = match method {
                     PullRequestMergeMethod::Merge => MergeMethod::Merge,
                     PullRequestMergeMethod::Squash => MergeMethod::Squash,
@@ -205,13 +199,12 @@ impl ExternalForge {
                 };
                 let head_oid = CommitId::try_from(head_oid)
                     .map_err(|error| AdapterFailed::new(FailedAs::Failed, error.to_string()))?;
-                saw = seen;
                 (
                     PullRequestActionKind::Merge,
                     Action::merge(method, head_oid),
                 )
             }
-            ForgePullRequestAction::Custom { id, head_oid, seen } => {
+            ForgePullRequestAction::Custom { id, head_oid } => {
                 let Some(offered) = offers.custom(&id) else {
                     return refused(format!(
                         "The forge adapter for {} doesn't offer that action.",
@@ -226,7 +219,6 @@ impl ExternalForge {
                         )
                     }
                     (true, Some(head_oid)) => {
-                        saw = seen;
                         Some(CommitId::try_from(head_oid).map_err(|error| {
                             AdapterFailed::new(FailedAs::Failed, error.to_string())
                         })?)
@@ -250,7 +242,7 @@ impl ExternalForge {
         let fresh = match &action {
             Action::Merge { head_oid, .. } => {
                 let (summary, fresh) = self.fresh(&ready, pr, &offers).await?;
-                may_merge(&summary, head_oid.as_str(), saw.as_deref()).or_else(refused)?;
+                may_merge(&summary, head_oid.as_str(), seen.as_deref()).or_else(refused)?;
                 Some(fresh)
             }
             Action::Custom {
@@ -266,7 +258,7 @@ impl ExternalForge {
                         summary.state.word()
                     ));
                 }
-                may_act_at(&summary, head_oid.as_str(), saw.as_deref(), "try again")
+                may_act_at(&summary, head_oid.as_str(), seen.as_deref(), "try again")
                     .or_else(refused)?;
                 Some(fresh)
             }
@@ -307,24 +299,22 @@ impl ExternalForge {
     }
 
     /// Whether a checkout is looked up with its commit ([`Head::Commit`]),
-    /// as what `describe` last said, however long ago. Before it has said
-    /// anything it is asked now, so the first lookup after the daemon
-    /// starts already has the commit: `None` while it doesn't answer, and
-    /// for [`FAILED_FOR`] after without asking again.
-    pub(crate) async fn goes_by_commit(&self) -> Option<bool> {
-        let said = self
-            .described()
-            .last
-            .as_ref()
-            .map(|(_, offers)| offers.by_commit);
-        match said {
-            Some(goes) => Some(goes),
-            None => self
-                .offers_or_recent_failure()
-                .await
-                .ok()
-                .map(|offers| offers.by_commit),
+    /// as what `describe` last said, however long ago; `None` when it has
+    /// said nothing yet. It never runs the adapter.
+    pub(crate) fn goes_by_commit(&self) -> Option<bool> {
+        let described = self.described();
+        let (_, offers) = described.last.as_ref()?;
+        Some(offers.by_commit)
+    }
+
+    /// [`Self::goes_by_commit`], asking `describe` when it has said nothing
+    /// yet. Only a read of its host waits for this.
+    pub(crate) async fn learn_goes_by_commit(&self) -> Result<bool, AdapterFailed> {
+        if let Some(goes) = self.goes_by_commit() {
+            return Ok(goes);
         }
+        let offers = self.offers(&self.adapter.ready().await?).await?;
+        Ok(offers.by_commit)
     }
 
     /// [`Self::offers`], or why it failed when that is less than
@@ -455,9 +445,8 @@ impl ExternalForge {
         let about = format!("{}/{} {head}", in_repo.owner, in_repo.name);
         let request = match head {
             Head::Branch(branch) => BranchRequest::new(host, repo(in_repo), branch),
-            // What it said since the checkout was resolved holds: it no
-            // longer finds pull requests by commit, and the next resolve
-            // asks by branch alone.
+            // It went by commit until this read asked `describe` anew. The
+            // next lookup asks by branch alone.
             Head::Commit { .. } if !offers.by_commit => return Ok(Found::None),
             Head::Commit { oid, branch } => {
                 let oid = CommitId::try_from(oid.clone())

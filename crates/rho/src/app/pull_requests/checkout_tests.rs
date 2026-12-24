@@ -5,6 +5,8 @@ use std::sync::Arc;
 use pretty_assertions::assert_eq;
 #[cfg(unix)]
 use rho_protocol::ClientEnvironment;
+#[cfg(unix)]
+use rho_sdk::SessionId;
 use tempfile::TempDir;
 
 use super::{resolve, ByCommit, Checkout, Worktree};
@@ -14,7 +16,13 @@ use crate::app::pull_requests::{
     test_forge::ScriptedForge,
 };
 #[cfg(unix)]
-use crate::{app::user_login::UserLogin, executable::write_program};
+use crate::{
+    app::{
+        pull_requests::service::{PullRequests, ShowRead, ShowTarget},
+        user_login::UserLogin,
+    },
+    executable::write_program,
+};
 use crate::{config::ForgesConfig, git::test_git::git};
 
 /// How a test's workspace is made.
@@ -378,16 +386,26 @@ async fn a_checkout_is_looked_up_by_commit_when_the_adapter_goes_by_commit() {
     }
 }
 
-// Covers: the first lookup after the daemon starts, before anything asked
-// the adapter `describe`. A branch is looked up with its commit when the
-// adapter, asked `describe` then, goes by commit, so a review known only by
-// its commit is found at once; one that goes by branch gets the branch
-// alone, as before.
+// Covers: the first lookups after the daemon starts, before anything asked
+// the adapter `describe`. Resolving a checkout never runs the adapter, so
+// one that hangs holds up no list. The read then asks `describe` once and
+// looks a checkout up as it says: with its commit from the first request on
+// when the adapter goes by commit; by name alone when it goes by branch, not
+// the same branch again when the next resolve finds it so, nor after a local
+// commit, and the default branch never. An adapter that fails `describe` is
+// asked nothing more in that read. A client's list and its show do the same.
 // Owner: OS/process (git)
 // Unix only: the adapter is a shell script.
 #[cfg(unix)]
 #[tokio::test]
-async fn the_first_lookup_of_a_branch_asks_describe_first() {
+async fn the_first_lookup_goes_as_describe_says_without_holding_up_resolve() {
+    /// How a client looks at a session.
+    #[derive(Clone, Copy, Debug)]
+    enum Look {
+        List,
+        Show,
+    }
+    const NOW: u64 = 1_800_000_000_000;
     let dir = TempDir::new().unwrap();
     let adapter = dir.path().join("adapter");
     let asked = dir.path().join("asked");
@@ -401,58 +419,134 @@ async fn the_first_lookup_of_a_branch_asks_describe_first() {
         .into_iter()
         .map(|(name, value)| (name.to_owned(), value.to_owned()))
         .collect();
-    let repo = RepoId {
-        host: "git.example.com".to_owned(),
-        owner: "group/sub".to_owned(),
-        name: "app".to_owned(),
+    let commit = |workspace: &Path| {
+        let args = ["commit", "--quiet", "--allow-empty", "-m", "own"];
+        git(workspace, &args);
+        git(workspace, &["rev-parse", "HEAD"])
     };
-    let workspace = TempDir::new().unwrap();
-    let workspace = workspace.path();
-    git(workspace, &["init", "--quiet", "--initial-branch=local"]);
-    let origin = "git@git.example.com:group/sub/app.git";
-    git(workspace, &["remote", "add", "origin", origin]);
-    git(
-        workspace,
-        &["commit", "--quiet", "--allow-empty", "-m", "own"],
-    );
-    let oid = git(workspace, &["rev-parse", "HEAD"]);
-    for (described, by_commit) in [(r#","lookup":"commit""#, true), ("", false)] {
+    // Each request the adapter got since the last call: its verb, and for
+    // `branch` the branch and the commit it named.
+    let requests = || {
+        let ran = std::fs::read_to_string(&asked).unwrap_or_default();
         let _ = std::fs::remove_file(&asked);
-        write_program(
-            &adapter,
-            &format!(
-                "#!/bin/sh\necho \"$1\" >> '{}'\necho '{{\"protocol\":1,\"name\":\"Fake\"{described}}}'\n",
-                asked.display()
-            ),
-        );
+        let mut ran: Vec<String> = ran
+            .lines()
+            .map(|line| {
+                let (verb, request) = line.split_once(' ').unwrap();
+                let request: serde_json::Value = serde_json::from_str(request).unwrap();
+                let named = ["branch", "head_oid"].map(|field| request[field].as_str());
+                let named = named.into_iter().flatten().map(|named| format!(" {named}"));
+                format!("{verb}{}", named.collect::<String>())
+            })
+            .collect();
+        ran.sort();
+        ran
+    };
+    let by_commit = r#"echo '{"protocol":1,"name":"Fake","lookup":"commit"}'"#;
+    let by_branch = r#"echo '{"protocol":1,"name":"Fake"}'"#;
+
+    for (describes, look) in [
+        (by_commit, Look::List),
+        (by_commit, Look::Show),
+        (by_branch, Look::List),
+        (by_branch, Look::Show),
+        ("exit 1", Look::List),
+        ("exit 1", Look::Show),
+    ] {
+        let case = format!("{describes}, {look:?}");
+        write_program(&adapter, "#!/bin/sh\nexec sleep 600\n");
         let config = config.clone();
         let forges = ForgeRegistry::for_daemon(Arc::new(UserLogin::given(login.clone())))
             .following(Box::new(move || {
                 Box::pin(std::future::ready(config.clone()))
             }));
-        let head = if by_commit {
-            Head::Commit {
-                oid: oid.clone(),
-                branch: Some("local".to_owned()),
+        let state = TempDir::new().unwrap();
+        let service = PullRequests::open(state.path(), forges);
+        // On `local`, and on the default branch `main` with a commit of its
+        // own.
+        let sessions = ["local", "main"].map(|branch| {
+            let workspace = TempDir::new().unwrap();
+            let initial = format!("--initial-branch={branch}");
+            git(workspace.path(), &["init", "--quiet", &initial]);
+            let origin = "git@git.example.com:group/sub/app.git";
+            git(workspace.path(), &["remote", "add", "origin", origin]);
+            let head = "refs/remotes/origin/HEAD";
+            let args = ["symbolic-ref", head, "refs/remotes/origin/main"];
+            git(workspace.path(), &args);
+            let oid = commit(workspace.path());
+            (SessionId::new(), workspace, oid)
+        });
+        let resolve_each = || async {
+            let mut checkouts = Vec::new();
+            for (_, workspace, _) in &sessions {
+                let workspace = workspace.path();
+                checkouts.push(resolve(service.forges(), workspace, Worktree::Shared).await);
             }
-        } else {
-            Head::Branch("local".to_owned())
+            checkouts
         };
-        let expected = Checkout::Branch {
-            branch: BranchId {
-                repo: repo.clone(),
-                head,
-            },
-            worktree: Worktree::Shared,
-            builds_on: Vec::new(),
+        let look_up = |checkouts: Vec<Checkout>| async {
+            for ((session, ..), checkout) in sessions.iter().zip(checkouts) {
+                match look {
+                    Look::List => service.list(session, checkout, NOW),
+                    Look::Show => {
+                        let (target, read) = (ShowTarget::Branch, ShowRead::Cached);
+                        let shown = service.show(session, checkout, target, read, NOW);
+                        shown.await.unwrap();
+                    }
+                }
+            }
+            service.tick(NOW).await;
         };
 
-        assert_eq!(
-            resolve(&forges, workspace, Worktree::Shared).await,
-            expected,
-            "by commit: {by_commit}"
+        // This would wait for the adapter's `sleep` if it asked it.
+        let first = resolve_each().await;
+        let carried: Vec<_> = first
+            .iter()
+            .map(|checkout| checkout.branch().and_then(|branch| branch.head.oid()))
+            .collect();
+        let heads: Vec<_> = sessions
+            .iter()
+            .map(|(.., oid)| Some(oid.as_str()))
+            .collect();
+        assert_eq!(carried, heads, "{case}: each has its commit");
+
+        write_program(
+            &adapter,
+            &format!(
+                "#!/bin/sh\nprintf '%s %s\\n' \"$1\" \"$(cat)\" >> '{}'\nif [ \"$1\" = describe ]; then {describes}; else echo null; fi\n",
+                asked.display()
+            ),
         );
-        let asked = std::fs::read_to_string(&asked).unwrap();
-        assert_eq!(asked, "describe\n", "by commit: {by_commit}");
+        look_up(first).await;
+        let [(_, local, local_oid), (.., main_oid)] = &sessions;
+        let expected = match (describes, look) {
+            (says, _) if says == by_commit => vec![
+                format!("branch local {local_oid}"),
+                format!("branch main {main_oid}"),
+                "describe".to_owned(),
+            ],
+            (says, _) if says == by_branch => {
+                vec!["branch local".to_owned(), "describe".to_owned()]
+            }
+            // One read of both, and a read of each.
+            (_, Look::List) => vec!["describe".to_owned()],
+            (_, Look::Show) => vec!["describe".to_owned(); 2],
+        };
+        assert_eq!(requests(), expected, "{case}: the first lookups");
+        if describes == "exit 1" {
+            continue;
+        }
+
+        look_up(resolve_each().await).await;
+        assert_eq!(requests(), Vec::<String>::new(), "{case}: resolved again");
+
+        let oid = commit(local.path());
+        look_up(resolve_each().await).await;
+        let expected = if describes == by_commit {
+            vec![format!("branch local {oid}")]
+        } else {
+            Vec::new()
+        };
+        assert_eq!(requests(), expected, "{case}: after a local commit");
     }
 }

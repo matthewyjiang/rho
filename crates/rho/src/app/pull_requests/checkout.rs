@@ -22,7 +22,8 @@ use crate::git::output_within;
 /// The most workspaces [`resolve_each`] asks `git` about at once.
 ///
 /// Receipt: each workspace takes two `git` commands of 3 to 4 ms
-/// (2026-11-23), two more on a host whose adapter goes by commit, so a
+/// (2026-11-23), two more on a host whose adapter goes by commit or hasn't
+/// said yet, so a
 /// sidebar of 30 sessions resolves in about 30 ms at 8 at a time, against
 /// 240 ms one at a time, without starting 60 processes at once. Chosen; a
 /// larger list only takes longer.
@@ -57,8 +58,8 @@ pub(crate) enum Checkout {
     },
     /// A branch of the repository `origin` names, on a host the registry
     /// trusts, checked out in `worktree`. Looked up with its commit too
-    /// when the host's adapter goes by commit, and then `builds_on` is as
-    /// [`ByCommit::builds_on`]; else empty.
+    /// when the host's adapter goes by commit, or hasn't said yet, and then
+    /// `builds_on` is as [`ByCommit::builds_on`]; else empty.
     Branch {
         branch: BranchId,
         worktree: Worktree,
@@ -114,6 +115,33 @@ impl Checkout {
             Self::NotGit | Self::NoForge { .. } => &[],
         }
     }
+
+    /// The host whose adapter it is looked up by commit on, if it is.
+    pub(super) fn by_commit_on(&self) -> Option<&str> {
+        let branch = self.branch()?;
+        branch.head.oid().map(|_| branch.repo.host.as_str())
+    }
+
+    /// Drops its commit, once the adapter said it goes by branch: a branch
+    /// is looked up by name alone, and a detached head and the default
+    /// branch not at all.
+    pub(super) fn go_by_branch(&mut self) {
+        match self {
+            Self::Branch {
+                branch, builds_on, ..
+            } => {
+                if let Head::Commit {
+                    branch: Some(name), ..
+                } = &mut branch.head
+                {
+                    branch.head = Head::Branch(std::mem::take(name));
+                }
+                builds_on.clear();
+            }
+            Self::Detached { lookup, .. } | Self::DefaultBranch { lookup, .. } => *lookup = None,
+            Self::NotGit | Self::NoForge { .. } => {}
+        }
+    }
 }
 
 /// What `workspace`, which is `worktree`, has checked out: `git
@@ -123,7 +151,8 @@ impl Checkout {
 /// On a host whose adapter goes by commit, a branch is looked up with its
 /// commit, and so are a detached head and the default branch, which have
 /// no pull request of their own, when HEAD has commits `origin`'s default
-/// branch doesn't ([`by_commit`]).
+/// branch doesn't ([`by_commit`]). It asks `git` alone, never an adapter, so
+/// one that hangs holds up no list of sessions.
 pub(crate) async fn resolve(
     forges: &ForgeRegistry,
     workspace: &Path,
@@ -187,15 +216,14 @@ async fn default_branch(workspace: &Path) -> Option<String> {
 /// none, when the adapter of `repo`'s host goes by commit
 /// ([`super::adapter::ExternalForge::goes_by_commit`]). Also a branch the
 /// forge doesn't know, such as one never pushed, has a pull request when
-/// its commit does. An adapter that hasn't said how it goes is asked
-/// `describe` first, for a branch too, so the first lookup after the daemon
-/// starts has the commit. With `no_pr`, for a detached head or the default
-/// branch, which have no pull request of their own, it is looked up only
-/// when HEAD is at a commit that `origin`'s default branch doesn't have, as
-/// far as git knows, and then also while the adapter doesn't answer
-/// `describe`, so the lookup says why. A review cut from such a commit, as
-/// some forges make, is found by it. The built-in `gh` is never asked by
-/// commit.
+/// its commit does. While an adapter hasn't said how it goes, the checkout
+/// has its commit too: the read that looks it up asks `describe` first, and
+/// drops the commit if the adapter goes by branch
+/// ([`Checkout::go_by_branch`]). With `no_pr`, for a detached head or the
+/// default branch, which have no pull request of their own, it is looked up
+/// only when HEAD is at a commit that `origin`'s default branch doesn't
+/// have, as far as git knows. A review cut from such a commit, as some
+/// forges make, is found by it. The built-in `gh` is never asked by commit.
 async fn by_commit(
     forges: &ForgeRegistry,
     workspace: &Path,
@@ -203,24 +231,14 @@ async fn by_commit(
     branch: Option<&str>,
     no_pr: bool,
 ) -> Option<ByCommit> {
-    let adapter = forges.adapter(&repo.host).await?;
-    // At `origin`'s commit nothing is asked, `describe` included.
-    let mut commits = None;
-    if no_pr {
-        let (oid, local) = local_commits(workspace).await?;
-        if local.is_empty() {
-            return None;
-        }
-        commits = Some((oid, local));
+    match forges.adapter(&repo.host).await?.goes_by_commit() {
+        Some(true) | None => {}
+        Some(false) => return None,
     }
-    let goes = adapter.goes_by_commit().await;
-    if goes != Some(true) && !(no_pr && goes.is_none()) {
+    let (oid, local) = local_commits(workspace).await?;
+    if no_pr && local.is_empty() {
         return None;
     }
-    let (oid, local) = match commits {
-        Some(commits) => commits,
-        None => local_commits(workspace).await?,
-    };
     let builds_on = local.into_iter().filter(|commit| *commit != oid).collect();
     let head = Head::Commit {
         oid,

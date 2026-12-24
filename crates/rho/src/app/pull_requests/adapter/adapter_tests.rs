@@ -608,7 +608,6 @@ esac"#,
     let merge = || ForgePullRequestAction::Merge {
         method: PullRequestMergeMethod::Squash,
         head_oid: HEAD.to_ascii_uppercase(),
-        seen: None,
     };
 
     let comment = ForgePullRequestAction::Comment { body: "hi".into() };
@@ -618,12 +617,12 @@ esac"#,
         (1, comment, "doesn't do that"),
         (4, ForgePullRequestAction::Ready, "Head changed."),
     ] {
-        let refused = forge.act(&pr(number), action).await.unwrap_err();
+        let refused = forge.act(&pr(number), action, None).await.unwrap_err();
         assert!(refused.message.contains(says), "{}", refused.message);
         assert!(!fake.dir.path().join("acted").exists(), "{says}");
     }
 
-    forge.act(&pr(1), merge()).await.unwrap();
+    forge.act(&pr(1), merge(), None).await.unwrap();
     let acted: Value = serde_json::from_str(&fake.wrote("acted")).unwrap();
     let expected = json!({
         "host": HOST,
@@ -661,7 +660,6 @@ esac"#,
     let custom = |id: &str, head_oid: Option<&str>| ForgePullRequestAction::Custom {
         id: id.to_owned(),
         head_oid: head_oid.map(str::to_owned),
-        seen: None,
     };
 
     for (number, action, says) in [
@@ -670,7 +668,7 @@ esac"#,
         (2, custom("merge_when_green", Some(HEAD)), "0123456"),
         (3, custom("merge_when_green", Some(HEAD)), "draft now"),
     ] {
-        let refused = forge.act(&pr(number), action).await.unwrap_err();
+        let refused = forge.act(&pr(number), action, None).await.unwrap_err();
         assert!(refused.message.contains(says), "{}", refused.message);
         assert!(!fake.dir.path().join("acted").exists(), "{says}");
     }
@@ -687,7 +685,7 @@ esac"#,
             json!({ "kind": "custom", "id": "publish_when_green" }),
         ),
     ] {
-        forge.act(&pr(number), action).await.unwrap();
+        forge.act(&pr(number), action, None).await.unwrap();
         let acted: Value = serde_json::from_str(&fake.wrote("acted")).unwrap();
         assert_eq!(acted["action"], sent);
     }
@@ -938,41 +936,41 @@ esac"#,
     );
     let seen = before.seen.clone().unwrap();
     assert_ne!(after.seen, before.seen, "a push to one repository moves it");
-    let merge = |seen: Option<&str>| ForgePullRequestAction::Merge {
+    let merge = || ForgePullRequestAction::Merge {
         method: PullRequestMergeMethod::Squash,
         head_oid: HEAD.to_owned(),
-        seen: seen.map(str::to_owned),
     };
-    let custom = |seen: Option<&str>| ForgePullRequestAction::Custom {
+    let custom = || ForgePullRequestAction::Custom {
         id: "merge_when_green".to_owned(),
         head_oid: Some(HEAD.to_owned()),
-        seen: seen.map(str::to_owned),
     };
 
-    for (action, says) in [
-        (merge(Some(&seen)), "changed"),
-        (custom(Some(&seen)), "changed"),
-        (merge(None), "seen"),
-        (custom(None), "seen"),
+    for (action, seen, says) in [
+        (merge(), Some(seen.clone()), "changed"),
+        (custom(), Some(seen.clone()), "changed"),
+        (merge(), None, "seen"),
+        (custom(), None, "seen"),
     ] {
-        let refused = forge.act(&pr(1), action).await.unwrap_err();
+        let refused = forge.act(&pr(1), action, seen).await.unwrap_err();
         assert!(refused.message.contains(says), "{}", refused.message);
     }
     assert!(!fake.dir.path().join("acted").exists());
 
     at_web(HEAD);
     let sent_heads = json!([app(Some(HEAD)), web(Some(HEAD))]);
-    for (action, sent) in [
+    for (action, seen, sent) in [
         (
-            merge(Some(&seen.to_ascii_uppercase())),
+            merge(),
+            seen.to_ascii_uppercase(),
             json!({ "kind": "merge", "method": "squash", "head_oid": HEAD, "repos": sent_heads }),
         ),
         (
-            custom(Some(&seen)),
+            custom(),
+            seen.clone(),
             json!({ "kind": "custom", "id": "merge_when_green", "head_oid": HEAD, "repos": sent_heads }),
         ),
     ] {
-        forge.act(&pr(1), action).await.unwrap();
+        forge.act(&pr(1), action, Some(seen)).await.unwrap();
         let acted: Value = serde_json::from_str(&fake.wrote("acted")).unwrap();
         assert_eq!(acted["action"], sent);
     }

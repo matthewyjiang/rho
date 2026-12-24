@@ -75,7 +75,8 @@ pub(crate) enum Head {
     Branch(String),
     /// The commit HEAD is at, by its whole id, on `branch` or on none, for
     /// an adapter whose `describe` says its `branch` finds pull requests by
-    /// commit too. Only such an adapter is asked by one.
+    /// commit too, or that hasn't described itself yet. Only an adapter that
+    /// says so is asked by one.
     Commit { oid: String, branch: Option<String> },
 }
 
@@ -517,6 +518,13 @@ pub(crate) struct FetchPlan {
 impl FetchPlan {
     pub(crate) fn is_empty(&self) -> bool {
         self.branches.is_empty() && self.links.is_empty() && self.details.is_empty()
+    }
+
+    /// Whether it looks any checkout up by its commit.
+    pub(crate) fn goes_by_commit(&self) -> bool {
+        self.branches
+            .iter()
+            .any(|branch| branch.head.oid().is_some())
     }
 }
 

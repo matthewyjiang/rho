@@ -6092,6 +6092,13 @@
         "pull_request": {
           "$ref": "#/$defs/PullRequestId",
           "description": "The pull request, whose host says which forge acts on it."
+        },
+        "seen": {
+          "description": "For a merge or a pinned custom action of a pull request whose summary\nhas `repos`, that summary's [`super::PullRequestSummary::seen`]: it is\ndone only while each of its heads there is still the one the person\nsaw, and refused without `seen`. Other actions ignore it.\n\n# Next major\n\nNEXT_MAJOR(rho-protocol): move ForgeActParams::seen into ForgePullRequestAction::Merge and ForgePullRequestAction::Custom, beside the `head_oid` it completes, and mark both variants #[non_exhaustive].",
+          "type": [
+            "string",
+            "null"
+          ]
         }
       },
       "required": [
@@ -6316,7 +6323,7 @@
           "type": "object"
         },
         {
-          "description": "Merge it by `method`, only if its head is still the commit\n`head_oid` (its whole id, as [`super::PullRequestSummary::head_oid`]\ngives it), so a push the person has not seen is never merged. Its\nbranch stays. A `method` the daemon does not know gets\n[`crate::ErrorCode::InvalidParams`].\n\nFor a pull request whose summary has `repos`, `seen` is that\nsummary's `seen`: it is merged only while each of its heads there is\nstill the one the person saw, and refused without `seen`.",
+          "description": "Merge it by `method`, only if its head is still the commit\n`head_oid` (its whole id, as [`super::PullRequestSummary::head_oid`]\ngives it), so a push the person has not seen is never merged. Its\nbranch stays. A `method` the daemon does not know gets\n[`crate::ErrorCode::InvalidParams`].\n\nOne of a pull request whose summary has `repos` needs\n[`ForgeActParams::seen`] too.",
           "properties": {
             "head_oid": {
               "type": "string"
@@ -6327,12 +6334,6 @@
             },
             "method": {
               "$ref": "#/$defs/PullRequestMergeMethod"
-            },
-            "seen": {
-              "type": [
-                "string",
-                "null"
-              ]
             }
           },
           "required": [
@@ -6343,7 +6344,7 @@
           "type": "object"
         },
         {
-          "description": "Do the forge's own action `id`, one of\n[`super::PullRequestDetail::custom_actions`], with `head_oid` when\nit is `pinned`: then it is done only while the head is still that\ncommit, as a merge is. An `id` the forge does not offer, or one\nsent to `gh`, which offers none, gets\n[`crate::ErrorCode::InvalidParams`] or\n[`crate::ErrorCode::HostCallFailed`] saying so. A pinned one sends\n`seen` as a merge does.",
+          "description": "Do the forge's own action `id`, one of\n[`super::PullRequestDetail::custom_actions`], with `head_oid` when\nit is `pinned`: then it is done only while the head is still that\ncommit, as a merge is. An `id` the forge does not offer, or one\nsent to `gh`, which offers none, gets\n[`crate::ErrorCode::InvalidParams`] or\n[`crate::ErrorCode::HostCallFailed`] saying so. A pinned one needs\n[`ForgeActParams::seen`] as a merge does.",
           "properties": {
             "head_oid": {
               "type": [
@@ -6357,12 +6358,6 @@
             "kind": {
               "const": "custom",
               "type": "string"
-            },
-            "seen": {
-              "type": [
-                "string",
-                "null"
-              ]
             }
           },
           "required": [
@@ -17864,7 +17859,7 @@
           "description": "Its checks, rolled up."
         },
         "seen": {
-          "description": "With `repos`, what the person sees of every head there: one value,\nnot a commit, that moves when any of them does. A merge or a pinned\ncustom action sends it back as `seen`, beside `head_oid`, and is\nrefused without it. Absent without `repos`.",
+          "description": "With `repos`, what the person sees of every head there: one value,\nnot a commit, that moves when any of them does. A merge or a pinned\ncustom action sends it back as [`super::ForgeActParams::seen`], and\nis refused without it. Absent without `repos`.",
           "type": [
             "string",
             "null"
