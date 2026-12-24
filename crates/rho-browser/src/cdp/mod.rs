@@ -15,6 +15,8 @@ pub mod dom_snapshot;
 pub mod emulation;
 pub mod fetch;
 pub mod input;
+pub mod log;
+pub mod network;
 pub mod page;
 pub mod runtime;
 pub mod target;

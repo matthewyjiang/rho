@@ -1778,6 +1778,14 @@ fn provider_outage_shows_the_wait_and_cancels() {
     assert_pass("provider_outage");
 }
 
+// Covers: a reply that was cut off, refused, failed or stopped says so, and
+// a stopped one still does once its session opens again.
+// Owner: interactive TUI
+#[test]
+fn a_turn_says_how_it_ended() {
+    assert_pass("turn_ends");
+}
+
 // Covers: the provider's own web search shows as a finished card with its
 // query.
 // Owner: interactive TUI

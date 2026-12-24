@@ -898,6 +898,7 @@ protocol! {
         FsLook = FS_LOOK: FsLookParams => FsLookResponse,
         FsFiles = FS_FILES: FsFilesParams => FsFilesResponse,
         FsReadMethod = FS_READ: FsReadParams => FsRead,
+        FsWriteMethod = FS_WRITE: FsWriteParams => FsWrite,
         FsIsFile = FS_IS_FILE: FsIsFileParams => FsIsFileResponse,
         FsMakeFolder = FS_MAKE_FOLDER: FsMakeFolderParams => FsMakeFolderResponse,
         FsRemoveEmptyFolder = FS_REMOVE_EMPTY_FOLDER: FsRemoveEmptyFolderParams => FsRemoveEmptyFolderResponse,

@@ -1,8 +1,9 @@
 //! A person's frontend reading and making folders and files on the daemon's
 //! machine ([`FS_LOOK`], [`FS_FILES`], [`FS_READ`], [`FS_IS_FILE`],
 //! [`FS_MAKE_FOLDER`], [`FS_REMOVE_EMPTY_FOLDER`]), as rho-ui's scripts did
-//! over ssh. A daemon that serves them names
-//! [`super::DaemonFeature::HostFs`].
+//! over ssh, and saving a text file there ([`FS_WRITE`]). A daemon that
+//! serves them names [`super::DaemonFeature::HostFs`], and
+//! [`super::DaemonFeature::HostFsWrite`] for [`FS_WRITE`].
 //!
 //! They are host calls ([`super::host`]): each needs
 //! [`super::ClientCapability::Answer`], works with the daemon's own
@@ -25,6 +26,8 @@ pub const FS_LOOK: &str = "rho/fs/look";
 pub const FS_FILES: &str = "rho/fs/files";
 /// Read one file, up to a limit.
 pub const FS_READ: &str = "rho/fs/read";
+/// Save a file's whole text, if what is there is what the client says.
+pub const FS_WRITE: &str = "rho/fs/write";
 /// Which of some paths are files.
 pub const FS_IS_FILE: &str = "rho/fs/is_file";
 /// Make a folder, with a free name.
@@ -288,6 +291,83 @@ pub enum FsReadContent {
     /// More than the answer may carry: read it from this stream.
     Stream { stream: HostStreamId },
     /// A kind a newer daemon names that this crate does not know.
+    #[serde(other)]
+    #[schemars(extend("x-rho-other" = true))]
+    Unknown,
+}
+
+/// Params of [`FS_WRITE`]. A request is one message, so with its JSON
+/// escapes the text is at most [`crate::MAX_LINE_BYTES`].
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[non_exhaustive]
+pub struct FsWriteParams {
+    /// The folder `path` is in, which must be a folder.
+    pub folder: HostPath,
+    /// The file: relative to `folder`, or absolute. A link is written
+    /// through to the file it leads to, and stays a link.
+    pub path: HostPath,
+    /// The file's whole new text, written as these UTF-8 bytes, nothing
+    /// added or changed.
+    pub text: String,
+    /// What the client believes is there now; the daemon writes only over
+    /// that.
+    pub over: FsWriteOver,
+}
+
+impl FsWriteParams {
+    /// Write `text` to `path` in `folder`, over what `over` says is there.
+    pub fn new(
+        folder: HostPath,
+        path: HostPath,
+        text: impl Into<String>,
+        over: FsWriteOver,
+    ) -> Self {
+        Self {
+            folder,
+            path,
+            text: text.into(),
+            over,
+        }
+    }
+}
+
+/// What a client that writes a file believes is there now. Protocol minors
+/// may add kinds.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+#[non_exhaustive]
+pub enum FsWriteOver {
+    /// The file the client read.
+    File {
+        /// The SHA-256 of the bytes it read, all of them, in lowercase hex.
+        sha256: String,
+    },
+    /// No file: make it, with the folders missing between `folder` and it,
+    /// never `folder` itself.
+    Nothing,
+}
+
+/// Result of [`FS_WRITE`]. Protocol minors may add outcomes.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+#[non_exhaustive]
+pub enum FsWrite {
+    /// The file holds the text: written now, or found to hold it already,
+    /// so a write whose answer was lost can be sent again as it was.
+    Written {
+        /// With `modified_ns`, the stamp [`FS_READ`] answers for the file
+        /// as written ([`FsRead::File`]).
+        size: u64,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        modified_ns: Option<u64>,
+    },
+    /// Something other than what the client said is there; nothing was
+    /// written.
+    Changed,
+    /// The client said a file is there, and nothing is, or something other
+    /// than a file; nothing was written.
+    Gone,
+    /// An outcome a newer daemon names that this crate does not know.
     #[serde(other)]
     #[schemars(extend("x-rho-other" = true))]
     Unknown,

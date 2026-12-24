@@ -53,6 +53,12 @@ pub(super) struct EngineOutput {
     pub error: Option<String>,
 }
 
+/// How many tools a script called, from `output`, a serialized
+/// [`EngineOutput`].
+pub(crate) fn script_calls(output: &serde_json::Value) -> Option<u64> {
+    output.get("calls")?.as_u64()
+}
+
 /// One evaluation. Prints survive a failed script so partial work stays visible.
 pub(super) struct Evaluation {
     pub result: starlark::Result<JsonValue>,

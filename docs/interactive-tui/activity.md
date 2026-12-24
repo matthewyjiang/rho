@@ -8,6 +8,8 @@ While a model turn, background `agent` run, or `process` job is live, Rho keeps 
 
 A turn that waits for a slot of the [agent budget](/daemon#subagents) shows `queued`, without a time.
 
+While a turn waits to ask a failing provider again, it counts down, as in `rate limited · retrying in 12s`, when the provider said how long to wait. Otherwise it only says that it retries. Rho may wait longer than the provider asked; the notice in the transcript says how long.
+
 The spinner aggregates parent work and background counts, for example `running tool · 2 agents · 1 job · 1m 12s`. When the parent turn is idle but background work remains, it stays up as `1 job running`, `2 agents working`, or `2 agents · 1 job`, with no time of its own: each row shows how long its work ran. Once nothing runs, the spinner stops, even while a finished row stays. Agents that wait are counted apart from those that work, such as `1 needs input · 2 agents working · 1 queued`. On narrow widths the label drops elapsed time first, then compresses; how many need input goes last.
 
 The rail shows at most two agent rows and two process rows. An agent that needs an answer gets a row before one that doesn't. In a [daemon](/daemon) session, the agents are its subagents and the sessions it started with the `sessions` tool; both count in `N agents`.

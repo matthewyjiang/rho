@@ -12,6 +12,7 @@ mod tool_search;
 mod unknown_tool;
 
 pub(crate) use bridge::CODEMODE_TOOL_NAME;
+pub(crate) use engine::script_calls;
 pub(crate) use exposure::{CodeModeSurface, ContextExposure, ScriptTool};
 pub(crate) use tool_search::TOOL_SEARCH_NAME;
 
