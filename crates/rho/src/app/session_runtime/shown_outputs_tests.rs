@@ -94,7 +94,7 @@ fn an_output_is_written_once_and_never_before_its_result() {
                 unsaved.record(finished(call, diff));
             }
             let written = unsaved.of(&rows);
-            unsaved.mark_written(&rows);
+            unsaved.mark_written(&rows, unsaved.recorded());
             let written: Vec<_> = written
                 .iter()
                 .map(|output| (output.diff.as_deref().unwrap(), output.newer))
@@ -102,6 +102,25 @@ fn an_output_is_written_once_and_never_before_its_result() {
             assert_eq!(written, expected, "{case}");
         }
     }
+}
+
+// Covers: a call that finishes while a save that has its result writes is
+// kept for the next save, not taken for written.
+// Owner: session runtime turn persistence
+#[test]
+fn an_output_recorded_as_a_save_writes_waits_for_the_next() {
+    let mut unsaved = UnsavedOutputs::default();
+    let rows = [result("x")];
+    let (first, recorded) = (unsaved.of(&rows).len(), unsaved.recorded());
+    unsaved.record(finished("x", Some("a")));
+    unsaved.mark_written(&rows, recorded);
+    let next = unsaved.of(&[]);
+
+    let next: Vec<_> = next
+        .iter()
+        .map(|output| (output.diff.as_deref(), output.newer))
+        .collect();
+    assert_eq!((first, next), (0, vec![(Some("a"), 0)]));
 }
 
 // Covers: what a finished call showed is its diff and, for a script alone,

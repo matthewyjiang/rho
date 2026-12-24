@@ -137,14 +137,23 @@ impl UnsavedOutputs {
             .collect()
     }
 
-    /// Records that a save wrote `rows`, with the outputs [`Self::of`] them.
-    pub(super) fn mark_written(&mut self, rows: &[Message]) {
+    /// How many outputs wait for a save, for [`Self::mark_written`].
+    pub(super) fn recorded(&self) -> usize {
+        self.unsaved.len()
+    }
+
+    /// Records that a save wrote `rows`, with the outputs [`Self::of`] them,
+    /// taken when `recorded` waited: calls that finished as the save wrote
+    /// come after those, and wait for the next one.
+    pub(super) fn mark_written(&mut self, rows: &[Message], recorded: usize) {
         for call in rows.iter().filter_map(finished_call) {
             *self.written.entry(call.to_owned()).or_default() += 1;
         }
         let written = &self.written;
-        self.unsaved
-            .retain(|(place, finished)| written.get(&finished.call).is_none_or(|n| n < place));
+        let mut index = 0..;
+        self.unsaved.retain(|(place, finished)| {
+            index.next() >= Some(recorded) || written.get(&finished.call).is_none_or(|n| n < place)
+        });
     }
 }
 

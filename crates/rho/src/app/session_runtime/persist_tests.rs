@@ -1,20 +1,77 @@
-use std::sync::Arc;
+use std::{
+    future::Future,
+    sync::{mpsc, Arc},
+    time::Duration,
+};
 
 use pretty_assertions::assert_eq;
 use rho_protocol::{MessageOrigin, SessionId};
-use rho_sdk::model::{AbortedAssistant, AssistantMessage, ContentBlock, Message, ToolCall};
+use rho_sdk::{
+    model::{AbortedAssistant, AssistantMessage, ContentBlock, Message, ToolCall},
+    SessionStore, UserInput,
+};
 
 use super::{Anchor, SaveScope, SessionStorage, Steered, StoredSession, TurnDisplay};
 use crate::{
     agent::{AgentCapabilities, ToolCapability},
     app::session_runtime::{
-        test_support::idle_built, ChildChoice, ChoiceWrite, SessionRuntime, StartedSessions,
+        test_support::{idle_built, idle_runtime},
+        ChildChoice, ChoiceWrite, SessionRuntime, StartedSessions,
     },
     config::Config,
     diagnostics::RuntimeDiagnostics,
     permission::PermissionMode,
+    session::{settled_turn::TurnEnd, tree::SessionTree},
     tools::sdk_registry::{AppToolSet, ToolSetOptions},
 };
+
+/// Bounds each wait on an explicit signal; never the way a test syncs.
+const TRIPWIRE: Duration = Duration::from_secs(30);
+
+/// The display rows in `stored`'s file, in the order saves wrote them.
+fn shown(stored: &StoredSession) -> Vec<Message> {
+    SessionTree::load(stored.path())
+        .unwrap()
+        .nodes_in_storage_order()
+        .flat_map(|node| node.display_messages())
+        .map(|row| row.message.clone())
+        .collect()
+}
+
+/// A session file no save can write until the test lets it, as on a slow
+/// disk.
+struct SlowDisk {
+    release: mpsc::Sender<()>,
+    held: std::thread::JoinHandle<Result<(), mpsc::RecvTimeoutError>>,
+}
+
+impl SlowDisk {
+    /// Returns once saves to `stored` wait.
+    fn under(stored: StoredSession) -> Self {
+        let (release, released) = mpsc::channel();
+        let (holding, holds) = mpsc::channel();
+        let held = std::thread::spawn(move || {
+            let mut answer = Ok(());
+            stored
+                .with_session_tree(|_| {
+                    holding.send(()).unwrap();
+                    answer = released.recv_timeout(TRIPWIRE);
+                    Ok(())
+                })
+                .unwrap();
+            answer
+        });
+        holds.recv_timeout(TRIPWIRE).unwrap();
+        Self { release, held }
+    }
+
+    /// Lets saves write again; fails when they had stopped the caller for
+    /// so long that the disk gave up.
+    fn answer(self) -> Result<(), mpsc::RecvTimeoutError> {
+        let _ = self.release.send(());
+        self.held.join().unwrap()
+    }
+}
 
 // Covers: a compaction that rewrites history before or during the turn must
 // not make display copy unrelated rows, even once history grows past the
@@ -38,7 +95,7 @@ fn turn_display_follows_only_history_that_extends_the_turn() {
     assert_eq!(pending.rows, vec![shown.clone(), reply.clone()]);
     display.mark_written(pending);
     let compacted = vec![summary.clone(), reply.clone(), later.clone()];
-    assert!(!display.follows(&compacted));
+    assert!(display.appended(&compacted).is_none());
     assert_eq!(
         display.pending_rows(&compacted, SaveScope::Settle).rows,
         Vec::<Message>::new()
@@ -50,7 +107,7 @@ fn turn_display_follows_only_history_that_extends_the_turn() {
         (vec![summary.clone()], vec![shown]),
         (vec![summary, reply, later.clone(), later], Vec::new()),
     ] {
-        assert!(!display.follows(&history));
+        assert!(display.appended(&history).is_none());
         let pending = display.pending_rows(&history, SaveScope::Step);
         assert_eq!(pending.rows, written);
         display.mark_written(pending);
@@ -65,8 +122,10 @@ fn turn_display_follows_only_history_that_extends_the_turn() {
     assert_eq!(pending.rows, vec![reply.clone()]);
     display.mark_written(pending);
     let next = Message::assistant_text("next");
-    assert!(display.follows(&[reply.clone(), next.clone()]));
-    assert!(!display.follows(&[Message::user_text("summary"), next.clone()]));
+    assert!(display.appended(&[reply.clone(), next.clone()]).is_some());
+    assert!(display
+        .appended(&[Message::user_text("summary"), next.clone()])
+        .is_none());
 
     // Its first save stopped at a background result whose row is not
     // recorded yet, then a compaction rewrote history.
@@ -75,7 +134,9 @@ fn turn_display_follows_only_history_that_extends_the_turn() {
     let pending = display.pending_rows(std::slice::from_ref(&result), SaveScope::Step);
     assert_eq!(pending.rows, Vec::<Message>::new());
     display.mark_written(pending);
-    assert!(!display.follows(&[Message::user_text("summary"), next]));
+    assert!(display
+        .appended(&[Message::user_text("summary"), next])
+        .is_none());
 }
 
 // Covers: a turn's saves key its model replies (whole or aborted) and its
@@ -329,4 +390,91 @@ async fn a_fork_first_saved_by_a_child_edit_keeps_what_its_parent_saw() {
         (read, wrote, std::fs::read_to_string(&notes).unwrap()),
         (true, false, "a person's change\n".to_owned())
     );
+}
+
+/// Runs `save` on the runtime's one worker while `disk` holds it up, and
+/// `other` on the same worker once it waits. Fails when `other` could not run
+/// until the disk gave up.
+async fn save_beside<T>(
+    disk: SlowDisk,
+    other: impl FnOnce() + Send + 'static,
+    save: impl Future<Output = T>,
+) -> (T, Result<(), mpsc::RecvTimeoutError>) {
+    // An earlier save may have left this task beside the worker. Back on it,
+    // nothing runs `other` before the save blocks.
+    tokio::task::yield_now().await;
+    let other = tokio::spawn(async move {
+        other();
+        disk.answer()
+    });
+    let saved = save.await;
+    (saved, other.await.unwrap())
+}
+
+// Covers: while the disk holds up a save of a turn's prompt, of a step or of
+// its end, the only async worker still runs other tasks, those that record
+// what the turn shows included, and the turn goes on only once the save is in
+// the file, each after the one before.
+// Owner: session runtime turn persistence
+#[tokio::test(flavor = "multi_thread", worker_threads = 1)]
+async fn a_save_waiting_on_the_disk_leaves_the_worker_free() {
+    let test = async {
+        let home = tempfile::tempdir().unwrap();
+        let config = Config::with_test_model();
+        let mut runtime = idle_runtime(home.path(), &config).await;
+        let prompt = runtime.begin_prompt(&config).await.unwrap();
+        let input = UserInput::text("prompt");
+        let checkpoint = runtime
+            .install_turn_checkpoint(&input, &input, /*origin*/ None)
+            .unwrap();
+        let stored = runtime.storage.file().unwrap().clone();
+        let reads_display = || {
+            let checkpoint = checkpoint.clone();
+            move || drop(checkpoint.keys())
+        };
+        let user = Message::User(input.blocks().into());
+        let reply = Message::assistant_text("reply");
+        let last = Message::assistant_text("last");
+
+        let disk = SlowDisk::under(stored.clone());
+        let (saved, prompt_ran) = save_beside(disk, reads_display(), async {
+            runtime.insert_user_message(&checkpoint, &prompt)
+        })
+        .await;
+        saved.unwrap();
+        let after_prompt = shown(&stored);
+
+        let session = runtime.built.session.clone();
+        session.append_message(user.clone()).unwrap();
+        session.append_message(reply.clone()).unwrap();
+        let disk = SlowDisk::under(stored.clone());
+        let step = checkpoint.0.save(session.snapshot());
+        let (saved, step_ran) = save_beside(disk, reads_display(), step).await;
+        saved.unwrap();
+        let after_step = shown(&stored);
+
+        session.append_message(last.clone()).unwrap();
+        let disk = SlowDisk::under(stored.clone());
+        let (saved, end_ran) = save_beside(disk, reads_display(), async {
+            runtime.persist_turn(
+                &checkpoint,
+                TurnEnd::Completed.into(),
+                /*assistant_text*/ None,
+            )
+        })
+        .await;
+        saved.unwrap();
+
+        assert_eq!([prompt_ran, step_ran, end_ran], [Ok(()); 3]);
+        assert_eq!(
+            [after_prompt, after_step, shown(&stored)],
+            [
+                vec![user.clone()],
+                vec![user.clone(), reply.clone()],
+                vec![user, reply, last],
+            ]
+        );
+    };
+    // The test's own future is polled off the worker.
+    tokio::spawn(test).await.unwrap();
 }

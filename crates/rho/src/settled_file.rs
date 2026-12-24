@@ -444,13 +444,7 @@ mod clock {
     /// Sleeps, letting a runtime worker's other tasks move to another
     /// thread first.
     pub(super) fn pause(step: Duration) {
-        use tokio::runtime::{Handle, RuntimeFlavor};
-        match Handle::try_current().map(|handle| handle.runtime_flavor()) {
-            Ok(RuntimeFlavor::MultiThread) => {
-                tokio::task::block_in_place(|| std::thread::sleep(step));
-            }
-            _ => std::thread::sleep(step),
-        }
+        crate::blocking::in_place(|| std::thread::sleep(step));
     }
 
     pub(super) async fn pause_async(step: Duration) {
