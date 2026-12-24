@@ -501,3 +501,7 @@ pub(super) fn no_store(mut response: Response<Body>) -> Response<Body> {
 #[cfg(test)]
 #[path = "redeem_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "redeem_steps_tests.rs"]
+mod steps_tests;
