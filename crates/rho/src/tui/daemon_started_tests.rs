@@ -187,7 +187,7 @@ fn a_click_on_the_finished_row_opens_attach_on_finished_children() {
     // No workspace, so `/attach` lists no runs from this machine's rho home.
     app.info.runtime.cwd = PathBuf::new();
     let finished = job(JobState::Idle);
-    app.show_started_sessions(&[&finished], NOW);
+    app.show_started_sessions(&[&finished], /*starter*/ None, NOW);
     let mut terminal = Terminal::new(TestBackend::new(80, 24)).unwrap();
     let area = terminal.get_frame().area();
     let row = app.frame_context(area).layout.agents;

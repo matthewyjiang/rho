@@ -74,6 +74,7 @@ mod auth;
 mod commands;
 mod draft;
 mod initial_settings;
+mod leave;
 mod mcp;
 mod models;
 mod relink;
@@ -333,7 +334,7 @@ impl DaemonSession {
     /// Follows `target` in this session's place, on a connection of its
     /// own: with this launch's setup, and a new session as
     /// [`Self::new_session_options`] says. This session keeps running in
-    /// the daemon until the caller drops it, which detaches it.
+    /// the daemon when the caller detaches it.
     pub(in crate::tui) async fn open_sibling(&self, target: DaemonTarget) -> anyhow::Result<Self> {
         match target {
             DaemonTarget::New => {
@@ -699,6 +700,8 @@ impl DaemonSession {
                     return;
                 }
                 Some(Routed::Detached(reason)) => {
+                    // Nothing of a deleted session is left to resume.
+                    attachment.keeps_file &= reason != DetachReason::Deleted;
                     views.extend(self.end(detached(reason)));
                     return;
                 }

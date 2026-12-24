@@ -9,13 +9,13 @@ use std::time::Instant;
 use crate::tui::DefaultTerminal;
 use crossterm::event::{Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
 
-use super::session_attach::AttachPhase;
 use super::{
     activity::LoadingSpinner,
     command_palette::CommandPaletteKeyOutcome,
     commands::{self, CommandId, CommandInvocation},
     composer_buffer::ComposerEditKey,
     daemon_gate::SlashWord,
+    keybindings::RunningKey,
     App, ApprovalKeyOutcome, ComposerMode, InputSubmissionMode, PasteSegment, QueuedPrompt,
     StreamControl,
 };
@@ -81,7 +81,7 @@ impl App {
         if self.handle_secret_ask_key(key) {
             return Ok(());
         }
-        if self.handle_running_model_switch_key(key, terminal).await? {
+        if self.handle_running_choice_key(key, terminal).await? {
             return Ok(());
         }
 
@@ -116,7 +116,7 @@ impl App {
             return Ok(());
         }
         if self.handle_panel_overlay_key(key, terminal) {
-            self.attach_from_jobs_view(AttachPhase::DuringTurn).await;
+            self.attach_from_jobs_view(terminal).await;
             return Ok(());
         }
         if self.handle_side_chat_key(key, terminal) {
@@ -151,8 +151,10 @@ impl App {
         if self.handle_favorite_cycle_key(key)? {
             return Ok(());
         }
-        if self.handle_configurable_running_key(key, terminal)? {
-            return Ok(());
+        match self.handle_configurable_running_key(key, terminal)? {
+            RunningKey::Unbound => {}
+            RunningKey::Handled => return Ok(()),
+            RunningKey::NewSession => return self.execute_new_command(terminal).await,
         }
 
         if let Some(edit) = ComposerEditKey::from_key(key) {
@@ -359,17 +361,17 @@ impl App {
             CommandId::AddDir
             | CommandId::Context
             | CommandId::Hooks
-            | CommandId::New
             | CommandId::Logout
             | CommandId::RefreshModels
             | CommandId::Remember
-            | CommandId::Resume
             | CommandId::Rewind
-            | CommandId::Sessions
             | CommandId::Tree
             | CommandId::Workflow => &invocation.name,
             CommandId::Login
             | CommandId::Mcp
+            | CommandId::New
+            | CommandId::Resume
+            | CommandId::Sessions
             | CommandId::Exit
             | CommandId::Theme
             | CommandId::Config
@@ -428,6 +430,12 @@ impl App {
         }
         match invocation.id {
             CommandId::Exit => self.execute_exit_command(),
+            CommandId::New => self.execute_new_command(terminal).await,
+            CommandId::Resume => self.execute_resume_command(invocation, terminal).await,
+            CommandId::Sessions => {
+                self.execute_sessions_command();
+                Ok(())
+            }
             CommandId::Theme => self.open_theme_picker(),
             CommandId::Config => {
                 self.open_daemon_config();
@@ -479,13 +487,10 @@ impl App {
             CommandId::AddDir
             | CommandId::Context
             | CommandId::Hooks
-            | CommandId::New
             | CommandId::Logout
             | CommandId::RefreshModels
             | CommandId::Remember
-            | CommandId::Resume
             | CommandId::Rewind
-            | CommandId::Sessions
             | CommandId::Tree
             | CommandId::Workflow => {
                 unreachable!("/{} was refused above", invocation.name)

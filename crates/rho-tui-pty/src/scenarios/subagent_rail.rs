@@ -161,6 +161,9 @@ const STARTED_TITLE: &str = "Fixture session title";
 /// A draft the scenario leaves in the composer.
 const DRAFT: &str = "half a thought";
 
+/// A choice the form of `fixture questionnaire` offers.
+const QUESTION: &str = "A cool primary color";
+
 /// Clicks the rail row of the session the turn started.
 fn click_started_session(harness: &mut PtyHarness) -> Result<()> {
     let row = harness
@@ -175,14 +178,6 @@ fn click_started_session(harness: &mut PtyHarness) -> Result<()> {
     Ok(())
 }
 
-/// Deletes the draft the scenario typed.
-fn clear_draft(harness: &mut PtyHarness) -> Result<()> {
-    for _ in 0..DRAFT.len() {
-        harness.inject_key(&Key::Backspace)?;
-    }
-    Ok(())
-}
-
 /// Waits until the rail counts the session the turn started among the
 /// agents working.
 fn wait_for_started_session(harness: &mut PtyHarness) -> Result<()> {
@@ -193,7 +188,9 @@ fn wait_for_started_session(harness: &mut PtyHarness) -> Result<()> {
 // Covers: a session the followed session started with `sessions new` is a
 // row of the agent rail, by its title, and counts in the status line's
 // agents while its turn works; a click on its row follows that session,
-// whose turn this TUI then shows, unless a draft would be lost to it.
+// whose turn this TUI then shows; from there the first row of `/attach` goes
+// back to the starter while that turn runs, where the unsent text waits. A click leaves a question
+// open too, which asks again on return.
 // Owner: daemon agent rail.
 const STARTED_SESSION_RAIL_STEPS: &[Step] = &[
     Step::Phase("startup"),
@@ -211,23 +208,67 @@ const STARTED_SESSION_RAIL_STEPS: &[Step] = &[
         timeout: STREAM,
     },
     Step::Custom(wait_for_started_session),
-    Step::Phase("click_with_a_draft"),
+    Step::Phase("click_its_row_with_a_draft"),
     Step::TypeText(DRAFT),
-    Step::Custom(click_started_session),
     Step::WaitText {
-        text: "send or clear the draft first",
-        timeout: SETTLE,
-    },
-    Step::AssertText(DRAFT),
-    Step::Phase("click_its_row"),
-    Step::Custom(clear_draft),
-    Step::WaitTextGone {
         text: DRAFT,
         timeout: SETTLE,
     },
     Step::Custom(click_started_session),
     Step::WaitText {
         text: "partial assistant before cancellation",
+        timeout: STREAM,
+    },
+    Step::WaitTextGone {
+        text: DRAFT,
+        timeout: SETTLE,
+    },
+    // Its turn runs, and goes on without this TUI.
+    Step::Phase("back_to_the_starter"),
+    Step::SubmitText("/attach"),
+    Step::WaitText {
+        text: "attaching goes back to it",
+        timeout: SETTLE,
+    },
+    Step::Key(Key::Enter),
+    Step::WaitText {
+        text: "sessions calls complete: 1",
+        timeout: STREAM,
+    },
+    Step::WaitText {
+        text: DRAFT,
+        timeout: SETTLE,
+    },
+    Step::Key(Key::Ctrl('c')),
+    Step::WaitTextGone {
+        text: DRAFT,
+        timeout: SETTLE,
+    },
+    Step::Phase("leave_a_question_open"),
+    Step::SubmitText("fixture questionnaire"),
+    Step::WaitText {
+        text: QUESTION,
+        timeout: STREAM,
+    },
+    Step::Custom(click_started_session),
+    Step::WaitText {
+        text: "partial assistant before cancellation",
+        timeout: STREAM,
+    },
+    Step::SubmitText("/attach"),
+    Step::WaitText {
+        text: "attaching goes back to it",
+        timeout: SETTLE,
+    },
+    Step::Key(Key::Enter),
+    // It takes keys once it says so.
+    Step::WaitText {
+        text: "Enter submit",
+        timeout: STREAM,
+    },
+    Step::Key(Key::Enter),
+    Step::WaitText {
+        text: "Type a message",
         timeout: STREAM,
     },
     Step::ExitCommand,

@@ -192,6 +192,13 @@ pub(super) fn own_jobs<'a>(
         .collect()
 }
 
+/// The job of the session that started `session`, while the daemon lists it.
+pub(super) fn starter_job<'a>(jobs: &'a [JobSummary], session: &str) -> Option<&'a JobSummary> {
+    let parent = session_jobs(jobs, session).find_map(|job| job.parent.as_ref())?;
+    jobs.iter()
+        .find(|job| job.kind == JobKind::Session && &job.id == parent)
+}
+
 /// Whether a rail shows `job` at `now` (Unix seconds): while it may still
 /// change, while the session has yet to be given its result, and no longer
 /// than [`ENDED_RETENTION`] after it ended. A session the session started
@@ -275,10 +282,11 @@ impl App {
             Some(session) => own_jobs(&jobs, session, JobKind::Session),
             None => Vec::new(),
         };
+        let starter = session.and_then(|session| starter_job(&jobs, session));
         let asking = session.map_or_else(HashMap::new, |session| asking_runs(&jobs, session));
         self.show_daemon_workflows(&workflows, now);
         self.show_daemon_subagents(&subagents, &asking, now);
-        let shows_sessions = self.show_started_sessions(&sessions, now);
+        let shows_sessions = self.show_started_sessions(&sessions, starter, now);
         self.daemon_rail
             .jobs
             .answered(!workflows.is_empty() || !subagents.is_empty() || shows_sessions);
