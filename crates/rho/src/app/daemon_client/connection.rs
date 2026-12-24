@@ -148,10 +148,9 @@ impl Daemon {
         Self::reaching(daemon_cli::Reach::StartIfNeeded, ConnectAs::Frontend)
     }
 
-    /// The daemon while one runs, never started, for requests that answer
-    /// no session's.
-    pub(crate) fn if_running() -> Self {
-        Self::reaching(daemon_cli::Reach::Running, ConnectAs::Command)
+    /// A daemon for a person's frontend while one runs, never started.
+    pub(crate) fn for_frontend_if_running() -> Self {
+        Self::reaching(daemon_cli::Reach::Running, ConnectAs::Frontend)
     }
 
     /// A daemon reached as `reach` allows, by connections that declare

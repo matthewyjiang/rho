@@ -1723,6 +1723,29 @@ fn daemon_jobs_view_lists_projects_and_answers_a_prompt() {
     assert_pass("daemon_jobs_view");
 }
 
+// Covers: Ctrl+T lists every session beside a turn, answers another
+// project's ask only once Tab was pressed, and opens that session.
+// Owner: interactive TUI as a daemon client
+#[test]
+fn daemon_sessions_list_answers_and_opens_another_project() {
+    assert_pass("daemon_sessions_list");
+}
+
+// Covers: the sessions list starts, stops, renames, messages, opens and
+// deletes a session.
+// Owner: interactive TUI as a daemon client
+#[test]
+fn daemon_sessions_list_acts_on_a_session() {
+    assert_pass("daemon_sessions_list_actions");
+}
+
+// Covers: the list opens no saved session in a TUI under `--no-save`.
+// Owner: interactive TUI as a daemon client
+#[test]
+fn daemon_sessions_list_opens_nothing_under_no_save() {
+    assert_pass("daemon_sessions_list_no_save");
+}
+
 // Covers: `/jobs` starts a session, cancels its turn, messages it, filters
 // the list, and attaches to it (#1668).
 // Owner: interactive TUI as a daemon client

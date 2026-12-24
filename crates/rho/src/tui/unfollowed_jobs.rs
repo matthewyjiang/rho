@@ -1,5 +1,5 @@
-//! Reads the daemon's jobs for `/jobs` once this TUI follows no session any
-//! more, as after the daemon stopped: the rails' reads
+//! Reads the daemon's jobs for an open `/jobs` or list of sessions once this
+//! TUI follows no session any more, as after the daemon stopped: the rails' reads
 //! (`daemon_jobs.rs`) go with the followed session's requests, which ended
 //! with it.
 
@@ -26,7 +26,7 @@ pub(super) struct UnfollowedRead {
 impl Default for UnfollowedRead {
     fn default() -> Self {
         Self {
-            daemon: Arc::new(Daemon::if_running()),
+            daemon: Arc::new(Daemon::for_frontend_if_running()),
             asked: None,
             answer: None,
         }
@@ -34,6 +34,11 @@ impl Default for UnfollowedRead {
 }
 
 impl UnfollowedRead {
+    /// The daemon it asks: whichever runs.
+    pub(super) fn daemon(&self) -> Arc<Daemon> {
+        Arc::clone(&self.daemon)
+    }
+
     /// The answer that arrived since the last call, if one did; asks again
     /// when the next is due.
     pub(super) fn poll(&mut self) -> Option<Answer> {

@@ -13,7 +13,7 @@ use super::{
     login::SecretInput,
     paste_burst::{collapsed_paste_for, normalize_paste},
     App, CommandInvocation, ComposerMode, HistoryDirection, InputDraft, InputSubmissionMode,
-    PasteBurstEnter, PasteBurstKey, PasteSegment,
+    PanelOverlay, PasteBurstEnter, PasteBurstKey, PasteSegment,
 };
 
 impl App {
@@ -538,6 +538,10 @@ impl App {
             }
             ComposerMode::ProxyMonitor(wizard) => {
                 wizard.paste(&text);
+                return;
+            }
+            ComposerMode::Panel(PanelOverlay::Sessions(view)) => {
+                view.paste(&text);
                 return;
             }
             _ => {}

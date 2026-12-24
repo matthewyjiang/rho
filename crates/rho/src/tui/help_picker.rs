@@ -211,6 +211,13 @@ fn help_items(keybindings: &Keybindings) -> Vec<PickerItem> {
             "List the processes, agents and workflows this session runs in the background, and those that ended. Enter opens one; s stops it. Same as /background.",
         ));
     }
+    if let Some(sessions) = &keybindings.open_sessions {
+        items.push(entry(
+            sessions.chrome_label(),
+            "Sessions",
+            "Open or close the list of all sessions with their state. Type to filter; Tab, then a letter acts on the selected session.",
+        ));
+    }
     if let Some(cycle_permission) = &keybindings.cycle_permission_mode {
         items.push(entry(
             cycle_permission.chrome_label(),
