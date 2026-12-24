@@ -160,7 +160,7 @@ rho/mesh/grant/set no: rho/mesh/grant/update does it
 rho/mesh/grant/update tui
 rho/mesh/link tui
 rho/mesh/link/mint no: between machines
-rho/mesh/link_all cli: rho machines link --all
+rho/mesh/link_all tui
 rho/mesh/link_code tui
 rho/mesh/list tui
 rho/mesh/listen tui
@@ -189,7 +189,7 @@ rho/prompt_templates/file/set no: files for your own editor
 rho/prompt_templates/list no: files for your own editor
 rho/provider/list no: built into the TUI
 rho/runtime/install gap: installing a runtime's program
-rho/runtime/list gap: starting a session on Claude Code, Antigravity, Devin or Kiro
+rho/runtime/list gap: picking a runtime and its model for a new session in the TUI
 rho/runtime/login no: /login runs the runtime's own sign-in
 rho/runtime/login_code no: /login runs the runtime's own sign-in
 rho/runtime/sign_in_status no: /login asks the runtime itself
