@@ -168,13 +168,17 @@ impl LoadedSession {
             let metadata = warming.hold_on(runtime, &config);
             let now = now();
             let provider = runtime.current_model().provider;
-            let step = quiet_step(
-                now,
-                warming.cached_prefix(),
-                config.providers.prompt_cache_ttl(&provider),
-                shortest,
-                metadata.as_ref(),
-            );
+            let step = if config.auto_compact {
+                quiet_step(
+                    now,
+                    warming.cached_prefix(),
+                    config.providers.prompt_cache_ttl(&provider),
+                    shortest,
+                    metadata.as_ref(),
+                )
+            } else {
+                QuietStep::Leave
+            };
             warming.quiet_compaction_due = step != QuietStep::Leave;
             // A ping is due when the compaction is, and moves that on.
             let warmed = warming
@@ -183,7 +187,7 @@ impl LoadedSession {
                 .is_some();
             match step {
                 QuietStep::Compact if warmed => QuietStep::LookAgain(now + HOLD_POLL),
-                step => step,
+                QuietStep::Compact | QuietStep::LookAgain(_) | QuietStep::Leave => step,
             }
         };
         match step {
@@ -234,7 +238,7 @@ impl LoadedSession {
             .await
             .ok()
             .flatten()?
-            .as_plain_compaction();
+            .into_plain_compaction();
         let prompt = runtime.begin_change();
         // From here on, stopping it cancels the prompt.
         if stop.token.is_cancelled() {

@@ -147,17 +147,19 @@ fn used(read: Option<u64>, write: Option<u64>) -> ModelUsage {
 
 // Covers: a marked session whose last request read or wrote enough of the
 // cache starts over from a summary once its time comes, once; one with no
-// cache reported is left alone; and a compaction that fails keeps the
-// conversation and is not tried again on the same request.
+// cache reported, or with automatic compaction off, is left alone; and a
+// compaction that fails keeps the conversation and is not tried again on the
+// same request.
 // Owner: daemon quiet compaction
 #[tokio::test]
 async fn a_quiet_compaction_is_tried_once_on_what_a_request_cached() {
     let (kept, compacted) = (vec!["user", "assistant"], vec!["user", "summary"]);
-    // (name, what the last request used, what the provider answers next,
+    // (name, config, what the last request used, what the provider answers next,
     // the history after, requests sent in all)
     let cases = [
         (
             "read",
+            "",
             used(Some(100_000), Some(1_000)),
             vec![answer(SUMMARY)],
             compacted.clone(),
@@ -165,23 +167,34 @@ async fn a_quiet_compaction_is_tried_once_on_what_a_request_cached() {
         ),
         (
             "written after the cache was lost",
+            "",
             used(Some(0), Some(100_000)),
             vec![answer(SUMMARY)],
             compacted,
             2,
         ),
-        ("no cache", used(None, None), vec![], kept.clone(), 1),
+        ("no cache", "", used(None, None), vec![], kept.clone(), 1),
+        (
+            "automatic compaction off",
+            "[compaction]\nauto_compact = false\n",
+            used(Some(100_000), None),
+            vec![],
+            kept.clone(),
+            1,
+        ),
         (
             // The session's model on its own history, then on a transcript.
             "every summary fails",
+            "",
             used(Some(100_000), None),
             vec![failed(), failed(), answer(SUMMARY)],
             kept,
             3,
         ),
     ];
-    for (name, usage, summary, kinds, requests) in cases {
+    for (name, config, usage, summary, kinds, requests) in cases {
         let (root, home) = (TempDir::new().unwrap(), TempDir::new().unwrap());
+        std::fs::write(home.path().join("config.toml"), config).unwrap();
         let sessions = sessions_in(&home);
         let (session, provider) = quiet_session(&sessions, &root, usage, summary).await;
         advance(DUE).await;

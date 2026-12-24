@@ -117,6 +117,7 @@ A lead or orchestrator often waits longer than its provider keeps the prompt cac
 
 It happens only when:
 
+- `auto_compact` is on
 - the daemon runs turns of its own in the session, as for one opened in the TUI or started by another session as an orchestrator
 - Rho knows the provider's cache lifetime, and it is 30 minutes or more: `openai`, `cliproxyapi`, or a custom host that [declares it](/providers/openai-compatible#prompt-cache-lifetime)
 - the model's prices are known, and the summary costs less than writing the conversation to the cache again

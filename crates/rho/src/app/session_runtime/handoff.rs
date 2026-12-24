@@ -94,7 +94,7 @@ impl PlannedHandoff {
 
     /// It, seen by clients and saved as a plain compaction: nobody asked for
     /// a handoff, and it keeps the session on its model.
-    pub(crate) fn as_plain_compaction(self) -> Self {
+    pub(crate) fn into_plain_compaction(self) -> Self {
         Self {
             plain: true,
             ..self

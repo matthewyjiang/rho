@@ -250,7 +250,11 @@ impl Sessions {
             ids.filter_map(|id| loaded.get(id).cloned()).collect()
         };
         // Refused below, so it stops nothing.
-        let refused = params.unless_attached && reached.iter().any(|s| s.feed.followed());
+        let refused = reached.iter().any(|session| {
+            let busy = || matches!(self.jobs.session_job(&session.id), SessionJob::Busy(_));
+            (params.unless_attached && session.feed.followed())
+                || (params.work == wire::DeleteWork::Refuse && busy())
+        });
         for session in reached.iter().filter(|_| !refused) {
             session.stop_quiet_compaction(params.work).await;
         }
