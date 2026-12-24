@@ -150,10 +150,13 @@ impl App {
                 if let Err(reason) = result {
                     let message = format!("could not change child settings: {reason}");
                     if open {
+                        // First, as it closes a page that can't show now,
+                        // and the error with it.
+                        self.refresh_open_config_page();
                         self.show_settings_error(message);
-                    } else {
-                        self.insert_entry(&Entry::Error(message));
+                        return;
                     }
+                    self.insert_entry(&Entry::Error(message));
                 }
             }
         }
