@@ -24,7 +24,7 @@ const MAX_DATA_DEPTH: usize = 50;
 
 /// Applies messages the session's surfaces accepted before. One for the
 /// process, since compiling the catalog costs more than what it reads here;
-/// it holds a surface only while [`whole`] runs.
+/// it holds a surface only while [`whole_surface`] runs.
 static READER: LazyLock<Mutex<MessageProcessor>> = LazyLock::new(|| {
     let mut reader = MessageProcessor::new(Validation::Skip);
     reader
@@ -38,12 +38,14 @@ static READER: LazyLock<Mutex<MessageProcessor>> = LazyLock::new(|| {
 /// that creates it: its `createSurface`, with only the components its root
 /// reaches, then its data, if any. Only its deletion when they leave none.
 /// `None`, logged, when its data nests past [`MAX_DATA_DEPTH`].
-pub(crate) fn whole<'a>(
+pub(crate) fn whole_surface<'a>(
     surface: &str,
     messages: impl IntoIterator<Item = &'a Value>,
 ) -> Option<Vec<Value>> {
     let gone = deletion(surface);
     let mut reader = READER.lock().unwrap_or_else(PoisonError::into_inner);
+    // Empty already, unless a panic ended the call before.
+    let _ = reader.process(&gone);
     let mut created = None;
     let mut written = HashMap::new();
     for message in messages {
@@ -111,12 +113,16 @@ pub(crate) fn deletion(surface: &str) -> Value {
     json!({ "version": PROTOCOL_VERSION, "deleteSurface": { "surfaceId": surface } })
 }
 
-/// Whether `value` holds a value more than `levels` containers deep.
+/// Whether `value` nests more than `levels` objects and lists.
 fn nests_past(value: &Value, levels: usize) -> bool {
-    let inner = |value| levels == 0 || nests_past(value, levels - 1);
     match value {
-        Value::Array(items) => items.iter().any(inner),
-        Value::Object(members) => members.values().any(inner),
+        Value::Array(items) => levels == 0 || items.iter().any(|item| nests_past(item, levels - 1)),
+        Value::Object(members) => {
+            levels == 0
+                || members
+                    .values()
+                    .any(|member| nests_past(member, levels - 1))
+        }
         Value::Null | Value::Bool(_) | Value::Number(_) | Value::String(_) => false,
     }
 }

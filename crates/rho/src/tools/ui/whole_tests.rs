@@ -2,7 +2,7 @@ use pretty_assertions::assert_eq;
 use rho_a2ui::{Catalog, PROTOCOL_VERSION};
 use serde_json::{json, Value};
 
-use super::whole;
+use super::whole_surface;
 
 fn text(id: &str, text: &str) -> Value {
     json!({ "id": id, "component": "Text", "text": text })
@@ -62,7 +62,7 @@ fn a_whole_surface_holds_only_what_its_root_reaches() {
     for (name, messages, components) in cases {
         let mut expected = created.clone();
         expected["createSurface"]["components"] = json!(components);
-        let whole = whole("s", messages).unwrap();
+        let whole = whole_surface("s", messages).unwrap();
         assert_eq!(whole.len(), 1, "{name}");
         assert_eq!(
             whole[0]["createSurface"], expected["createSurface"],

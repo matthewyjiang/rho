@@ -452,12 +452,20 @@ fn after_a_rewind_surfaces_come_from_the_current_branch() {
 // Owner: daemon session feed
 #[test]
 fn a_surface_whose_data_nests_too_deep_is_not_sent_whole() {
-    let deep = |levels: usize| format!("${} = 1", "/a".repeat(levels));
-    for (levels, whole) in [(50, true), (51, false), (200, false)] {
-        let feed = feed_of(&[("a", CREATE), ("a", &deep(levels))]);
+    // An empty object is a level of its own.
+    let cases = [
+        (50, "1", true),
+        (51, "1", false),
+        (49, "{}", true),
+        (50, "{}", false),
+        (200, "1", false),
+    ];
+    for (levels, value, whole) in cases {
+        let deep = format!("${} = {value}", "/a".repeat(levels));
+        let feed = feed_of(&[("a", CREATE), ("a", &deep)]);
         let (window, _) = attached(&feed, Some(1));
         let (_, _, messages) = window.iter().find_map(shown).unwrap();
         let creates = messages[0].get("createSurface").is_some();
-        assert_eq!(creates, whole, "{levels} levels");
+        assert_eq!(creates, whole, "{levels} levels of {value}");
     }
 }

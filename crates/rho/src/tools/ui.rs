@@ -31,7 +31,7 @@ pub(crate) use notation::notation_note;
 pub(crate) use notation::notation_part;
 
 pub(crate) use host::{SurfaceAction, SurfaceContent, SurfaceHost, SurfaceRequest, SurfaceViewer};
-pub(crate) use whole::{deletion, whole};
+pub(crate) use whole::{deletion, whole_surface};
 
 pub(crate) const TOOL_NAME: &str = "ui";
 

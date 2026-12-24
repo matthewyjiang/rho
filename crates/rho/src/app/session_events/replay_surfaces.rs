@@ -19,7 +19,7 @@ use rho_protocol::{
 use serde_json::Value;
 
 use super::{SavedTranscript, SavedTurn};
-use crate::tools::ui::{deletion, whole};
+use crate::tools::ui::{deletion, whole_surface};
 
 /// The surfaces the saved turns' calls showed, to make surfaces whole from.
 #[derive(Clone)]
@@ -224,7 +224,7 @@ impl OwedSurfaces {
 }
 
 impl SavedSurfaces {
-    /// For one replay, which starts anywhere in the transcript or after it.
+    /// For one replay, which starts anywhere in the transcript.
     pub(crate) fn replay(&self) -> WholeSurfaces {
         WholeSurfaces {
             saved: self.clone(),
@@ -235,7 +235,7 @@ impl SavedSurfaces {
     /// The messages that build the surface `shown` as it stood after that
     /// call: only its deletion when the call left none. `None` when the
     /// call's own messages start it anew, nothing before them made it, or it
-    /// does not fit a message, as [`whole`] says.
+    /// does not fit a message, as [`whole_surface`] says.
     fn whole_after(&self, shown: &Shown<'_>) -> Option<Vec<Value>> {
         let call = &shown.update.id;
         if shown
@@ -260,7 +260,7 @@ impl SavedSurfaces {
         for (_, earlier) in calls.skip(before) {
             shaped.push(&earlier.messages);
             if earlier.messages.iter().any(creates) {
-                return whole(shown.surface, shaped.into_iter().rev().flatten());
+                return whole_surface(shown.surface, shaped.into_iter().rev().flatten());
             }
         }
         None
