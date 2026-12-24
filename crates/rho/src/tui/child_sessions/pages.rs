@@ -78,8 +78,6 @@ fn models(catalog: &Catalog<'_>, saved: &StartedSessionDefaults) -> Vec<PickerIt
                 .model
                 .iter()
                 .map(|m| format!("{}/{}", m.provider, m.model))
-                // Several runtimes have a "Default".
-                .chain(section.clone())
                 .collect();
             let edit = Edit::Model {
                 runtime,

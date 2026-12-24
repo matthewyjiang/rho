@@ -40,7 +40,7 @@ impl App {
             match view {
                 DaemonView::Clear => {
                     self.clear_daemon_transcript();
-                    self.reset_child_choice();
+                    self.reset_child_source();
                 }
                 DaemonView::InputsReset => self.drop_daemon_inputs(),
                 DaemonView::User(text) => {

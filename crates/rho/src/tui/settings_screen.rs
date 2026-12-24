@@ -159,15 +159,20 @@ impl App {
         else {
             return stale;
         };
-        let selected = stale.selected_item().map(|item| item.value.clone());
+        let selected = stale
+            .selected_item()
+            .map(|item| item.value.clone())
+            .filter(|value| fresh.items.iter().any(|item| item.value == *value));
         let filter = std::mem::take(&mut stale.filter);
         match selected {
             Some(selected) => Self::restore_picker_position(&mut fresh, &selected, filter),
-            // Clearing a search without a match would make Enter apply a row
-            // the person never saw selected.
+            // Nothing was selected, or its row is gone. Keep the search and the
+            // row in force, so Enter applies nothing the person didn't pick.
             None => {
                 fresh.filter = filter;
-                fresh.select_first_match();
+                if fresh.selected_item().is_none() {
+                    fresh.select_first_match();
+                }
             }
         }
         fresh.keep_error_of(&mut stale);

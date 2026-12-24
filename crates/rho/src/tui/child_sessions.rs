@@ -106,14 +106,12 @@ impl App {
         }
     }
 
-    pub(super) fn reset_child_choice(&mut self) {
-        // Reset replay omits a missing source. Keep any edit awaiting its own reply.
-        self.child_sessions.defaults = Default::default();
+    pub(super) fn reset_child_source(&mut self) {
+        // The replay always brings the defaults, but omits a missing source.
+        // Keep any edit awaiting its own reply.
         self.child_sessions.source = None;
         self.child_sessions.source_title = None;
         if self.showing_child_sessions() {
-            // The replayed defaults refresh the page. Refreshing it before them
-            // would move the cursor off the row in force.
             self.read_child_catalog();
         }
     }
