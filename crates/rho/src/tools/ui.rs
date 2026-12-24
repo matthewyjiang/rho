@@ -284,10 +284,10 @@ fn external_agent_description(idle: IdleDelivery) -> String {
      One call shows or updates one surface. The `surface` argument names the block's default \
      surface; without it a new surface gets an id, which the result returns as `surfaceId`. An \
      update removes the components that `root` no longer reaches, and the result's `removed` names \
-     them. With `wait: true` the result is the user's next action on the surface instead: its `name`, \
-     `sourceComponentId` and resolved `context`. Give each button an event action, so the action \
-     tells you what the user chose. An action taken after the call returned is delivered as a \
-     result naming the surface. \
+     them. With `wait: true` the result is the user's next action on the surface instead: its \
+     `name`, `sourceComponentId` and resolved `context`. Give each button an event action, so the \
+     action tells you what the user chose. An action taken after the call returned is delivered as \
+     a result naming the surface. \
      {delivery} Function calls to the client are not available.\n\n\
      {notation}"
     )
@@ -328,10 +328,10 @@ fn rho_loop_description() -> String {
         "Show the user a confirmation, form or result card in the transcript, written in \
          A2UI Express. One call shows or updates one surface; the result returns its \
          `surfaceId`. An update removes the components that `root` no longer reaches, and \
-         the result's `removed` names them. With `wait: true` it returns the user's next action instead: its \
-         `name`, `sourceComponentId` and `context`. Give each button an event action. An \
-         action taken later reaches you as a message naming the surface. Client function \
-         calls are not available.\n\n\
+         the result's `removed` names them. With `wait: true` it returns the user's next \
+         action instead: its `name`, `sourceComponentId` and `context`. Give each button an \
+         event action. An action taken later reaches you as a message naming the surface. \
+         Client function calls are not available.\n\n\
          Call `ui` with `notation: true` once before your first surface: it returns the \
          notation and shows nothing. Call `ui` directly, not from `codemode`: a reload shows \
          again only the surfaces of direct calls.",

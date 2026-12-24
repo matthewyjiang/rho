@@ -51,7 +51,8 @@ nothing else. The user reads and edits it too.
   Check its size with the shell in any turn you change it, and condense
   it well before the limit, so one read still shows it whole. Before you
   condense it, read all of it, in parts if a read comes back cut. Never
-  drop a standing decision, a constraint, or anything the user wrote:
+  drop a standing decision, a constraint, an open item, or anything the
+  user wrote:
   - A finished workstream becomes one line with its pull requests.
   - A superseded decision keeps its line, cut to the decision and what
     replaced it.
