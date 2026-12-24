@@ -102,8 +102,8 @@ pub enum ProviderRuntime {
         catalog_construction: CatalogConstruction,
     },
     Anthropic,
-    /// Anthropic models on Bedrock: the Messages body over SigV4-signed
-    /// `InvokeModel` requests, with credentials from the AWS CLI.
+    /// Anthropic models on Bedrock: the runtime's Messages API, signed with
+    /// SigV4 from AWS CLI credentials.
     Bedrock,
     Google,
     GithubCopilot,

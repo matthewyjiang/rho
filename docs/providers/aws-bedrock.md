@@ -2,7 +2,7 @@
 title: AWS Bedrock
 ---
 
-Rho can run Anthropic Claude models through AWS Bedrock. It sends the Anthropic Messages body to Bedrock's `InvokeModelWithResponseStream` and `InvokeModel` APIs and signs each request with AWS Signature Version 4, using credentials from the AWS CLI. Rho stores no AWS credentials.
+Rho can run Anthropic Claude models through AWS Bedrock. It uses the Anthropic Messages API that the Bedrock runtime serves at `/anthropic/v1/messages`, and signs each request with AWS Signature Version 4, using credentials from the AWS CLI. Rho stores no AWS credentials.
 
 The provider is off until you add its table to `config.toml`. Until then Rho lists no Bedrock models and contacts no AWS endpoint.
 
@@ -58,7 +58,7 @@ When `AWS_BEARER_TOKEN_BEDROCK` is set, Rho sends that Bedrock API key as a bear
 
 ## Permissions
 
-The caller needs `bedrock:InvokeModelWithResponseStream`, or at least `bedrock:InvokeModel`, on the models it uses, and `bedrock:ListInferenceProfiles` for `/refresh-models`. If streaming is denied with `AccessDeniedException`, Rho sends the turn to `InvokeModel` and stays on it for that session, so replies arrive whole rather than as they are written.
+The caller needs `bedrock:InvokeModel` on the models it uses, which covers streamed replies on the Messages API, and `bedrock:ListInferenceProfiles` for `/refresh-models`.
 
 ## Models and wire shape
 
@@ -66,7 +66,7 @@ The caller needs `bedrock:InvokeModelWithResponseStream`, or at least `bedrock:I
 
 Context window and output limit come from the models.dev `anthropic` row of the Claude model a profile serves. Bedrock has no capabilities API, so reasoning levels follow the Anthropic Models API row for that model when Rho has one cached from an `anthropic` login. Without one, a reasoning level leaves the model's default thinking.
 
-Prompt caching uses the same `cache_control` breakpoints as the [Anthropic provider](/providers/anthropic). Betas go in the body's `anthropic_beta` field.
+Requests and replies are the same as the [Anthropic provider](/providers/anthropic)'s: the same body, with the Bedrock model id as `model`, the same `anthropic-version` and `anthropic-beta` headers, and the same JSON or server-sent-event replies. Prompt caching uses the same `cache_control` breakpoints.
 
 ## Environment and automation
 

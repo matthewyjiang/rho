@@ -1,43 +1,29 @@
 //! Bedrock transport for the Anthropic Messages adapter.
 //!
-//! The request body is the Messages body without `model` and `stream`, with
-//! `anthropic_version` and any beta in `anthropic_beta`. Turns go to
-//! `InvokeModelWithResponseStream`; when the caller's IAM policy denies
-//! streaming (`AccessDeniedException`), the transport falls back to
-//! `InvokeModel` and stays there for the provider's lifetime.
-//!
-//! Requests are signed with SigV4 from the credentials
-//! `aws configure export-credentials` prints, or carry a Bedrock API key
-//! from `AWS_BEARER_TOKEN_BEDROCK` when that is set. A request refused for
-//! expired or invalid credentials is signed again once with a fresh export.
+//! Bedrock's runtime serves the Anthropic Messages API itself at
+//! `/anthropic/v1/messages`: the same body, `model` being the Bedrock id,
+//! and the same JSON or SSE response. So the Anthropic provider builds and
+//! reads every request as usual, and this transport only sends it there,
+//! signed with SigV4 from the credentials `aws configure export-credentials`
+//! prints, or with a Bedrock API key from `AWS_BEARER_TOKEN_BEDROCK` when
+//! that is set. A request refused for expired or invalid credentials is
+//! signed again once with a fresh export.
 
-use std::{
-    sync::atomic::{AtomicBool, Ordering},
-    time::SystemTime,
-};
+use std::time::SystemTime;
 
-use base64::{engine::general_purpose::STANDARD, Engine as _};
-use futures_util::StreamExt;
-use serde_json::Value;
 use url::Url;
 
 use crate::{
     aws::{self, sigv4, AwsCliCredentials, AwsCredentials, AwsEnvironment},
-    model::{ModelError, ProviderReportedErrorKind},
-    protocol::anthropic_messages::{handle_anthropic_stream_event, AnthropicSseState},
-    provider_backend::{
-        stream_timeout::{StreamIdleDeadline, STREAM_IDLE_TIMEOUT},
-        ModelEvent, ModelResponse,
-    },
+    model::ModelError,
 };
 
-mod event_stream;
 mod model_id;
 
 pub(crate) use model_id::anthropic_model_id;
 
-/// The Messages API version Bedrock takes in the request body.
-const BEDROCK_ANTHROPIC_VERSION: &str = "bedrock-2023-05-31";
+/// The Messages API path on the Bedrock runtime.
+const MESSAGES_PATH: &str = "/anthropic/v1/messages";
 const SIGNING_SERVICE: &str = "bedrock";
 
 /// How requests prove the caller's identity.
@@ -153,7 +139,6 @@ pub(crate) struct BedrockTransport {
     runtime_base: Url,
     region: String,
     auth: BedrockAuth,
-    streaming_denied: AtomicBool,
 }
 
 impl BedrockTransport {
@@ -173,7 +158,6 @@ impl BedrockTransport {
             client,
             runtime_base,
             region,
-            streaming_denied: AtomicBool::new(false),
         })
     }
 
@@ -190,60 +174,34 @@ impl BedrockTransport {
             runtime_base,
             region: region.to_owned(),
             auth,
-            streaming_denied: AtomicBool::new(false),
         }
     }
 
-    /// `InvokeModel`: one JSON response.
-    pub(crate) async fn invoke(&self, model: &str, body: Value) -> Result<Value, ModelError> {
-        let response = self.post(model, "invoke", &body).await?;
-        let response = crate::provider_backend::http_error::error_for_status(response).await?;
-        Ok(response.json().await?)
-    }
-
-    /// `InvokeModelWithResponseStream`, or `InvokeModel` once streaming has
-    /// been denied. Returns `None` in that case, and the caller completes
-    /// the turn without streaming.
-    pub(crate) async fn invoke_stream(
+    /// Posts a Messages request `body`, already JSON, with the
+    /// `anthropic-version` header and `beta` as `anthropic-beta`. The
+    /// response is the Messages API's: JSON, or SSE when `body` streams.
+    pub(crate) async fn messages(
         &self,
-        model: &str,
-        body: &Value,
-        on_event: &mut (dyn FnMut(ModelEvent) -> Result<(), ModelError> + Send),
-    ) -> Result<Option<ModelResponse>, ModelError> {
-        if self.streaming_denied.load(Ordering::Relaxed) {
-            return Ok(None);
-        }
-        let response = self
-            .post(model, "invoke-with-response-stream", body)
-            .await?;
-        if streaming_access_denied(&response) {
-            self.streaming_denied.store(true, Ordering::Relaxed);
-            return Ok(None);
-        }
-        let response = crate::provider_backend::http_error::error_for_status(response).await?;
-        collect_event_stream(response, on_event).await.map(Some)
-    }
-
-    async fn post(
-        &self,
-        model: &str,
-        action: &str,
-        body: &Value,
+        body: Vec<u8>,
+        version: &str,
+        beta: Option<&str>,
     ) -> Result<reqwest::Response, ModelError> {
         let mut url = self.runtime_base.clone();
-        url.set_path(&format!(
-            "/model/{}/{action}",
-            sigv4::uri_encode(model, /*keep_slash*/ false)
-        ));
-        let body = serde_json::to_vec(body)
-            .map_err(|error| ModelError::InvalidResponse(error.to_string()))?;
+        url.set_path(MESSAGES_PATH);
+        let mut headers = vec![
+            ("anthropic-version", version),
+            ("content-type", "application/json"),
+        ];
+        if let Some(beta) = beta {
+            headers.insert(0, ("anthropic-beta", beta));
+        }
         self.auth
             .send(
                 &self.client,
                 SignedRequest {
                     method: reqwest::Method::POST,
                     url: &url,
-                    headers: &[("content-type", "application/json")],
+                    headers: &headers,
                     body,
                     region: &self.region,
                 },
@@ -290,113 +248,6 @@ fn region_from_endpoint(endpoint: &Url) -> Option<String> {
     let region = rest.split('.').next()?;
     aws::validate_region(region).ok()?;
     Some(region.to_owned())
-}
-
-/// The Messages body Bedrock takes: no `model` or `stream`, the Bedrock
-/// API version, and `beta` as `anthropic_beta`.
-pub(crate) fn invoke_body(mut body: Value, beta: Option<&str>) -> Value {
-    if let Some(object) = body.as_object_mut() {
-        object.remove("model");
-        object.remove("stream");
-        object.insert(
-            "anthropic_version".into(),
-            Value::String(BEDROCK_ANTHROPIC_VERSION.into()),
-        );
-        if let Some(beta) = beta {
-            object.insert("anthropic_beta".into(), Value::Array(vec![beta.into()]));
-        }
-    }
-    body
-}
-
-/// True for a 403 whose error type is `AccessDeniedException`: the policy
-/// allows `InvokeModel` but not the streaming action. Other 403s, such as a
-/// bad signature, are errors.
-fn streaming_access_denied(response: &reqwest::Response) -> bool {
-    response.status() == reqwest::StatusCode::FORBIDDEN
-        && error_type(response).is_some_and(|kind| kind.starts_with("AccessDeniedException"))
-}
-
-async fn collect_event_stream(
-    response: reqwest::Response,
-    on_event: &mut (dyn FnMut(ModelEvent) -> Result<(), ModelError> + Send),
-) -> Result<ModelResponse, ModelError> {
-    let mut state = AnthropicSseState::default();
-    let mut decoder = event_stream::Decoder::default();
-    let mut stream = response.bytes_stream();
-    let mut idle_deadline = StreamIdleDeadline::with_timeout(STREAM_IDLE_TIMEOUT);
-    while let Some(chunk) = idle_deadline.wait_for(stream.next()).await? {
-        decoder.push(&chunk?);
-        while let Some(message) = decoder.next_message()? {
-            if handle_message(&message, &mut state, on_event)? {
-                idle_deadline.record_activity();
-            }
-        }
-    }
-    if decoder.has_partial_message() {
-        return Err(ModelError::InvalidResponse(
-            "Bedrock event stream ended inside a message".into(),
-        ));
-    }
-    state.into_response()
-}
-
-#[derive(serde::Deserialize)]
-struct Chunk {
-    bytes: String,
-}
-
-fn handle_message(
-    message: &event_stream::Message,
-    state: &mut AnthropicSseState,
-    on_event: &mut (dyn FnMut(ModelEvent) -> Result<(), ModelError> + Send),
-) -> Result<bool, ModelError> {
-    match message.header(":message-type") {
-        Some("event") if message.header(":event-type") == Some("chunk") => {
-            let chunk: Chunk = serde_json::from_slice(&message.payload).map_err(|error| {
-                ModelError::InvalidResponse(format!("invalid Bedrock stream chunk: {error}"))
-            })?;
-            let bytes = STANDARD.decode(chunk.bytes).map_err(|error| {
-                ModelError::InvalidResponse(format!("invalid Bedrock stream chunk: {error}"))
-            })?;
-            let data = std::str::from_utf8(&bytes).map_err(|error| {
-                ModelError::InvalidResponse(format!("invalid Bedrock stream chunk: {error}"))
-            })?;
-            handle_anthropic_stream_event(data, state, on_event)
-        }
-        Some("exception") => Err(stream_exception(message)),
-        _ => Ok(false),
-    }
-}
-
-fn stream_exception(message: &event_stream::Message) -> ModelError {
-    let error_type = message
-        .header(":exception-type")
-        .unwrap_or("exception")
-        .to_owned();
-    let text = serde_json::from_slice::<Value>(&message.payload)
-        .ok()
-        .and_then(|value| {
-            value
-                .get("message")
-                .or_else(|| value.get("Message"))
-                .and_then(Value::as_str)
-                .map(str::to_owned)
-        })
-        .unwrap_or_else(|| "Bedrock stream returned an error".into());
-    let kind = match error_type.as_str() {
-        "throttlingException" => ProviderReportedErrorKind::RateLimit,
-        "modelTimeoutException" => ProviderReportedErrorKind::Timeout,
-        "internalServerException" | "serviceUnavailableException" | "modelStreamErrorException" => {
-            ProviderReportedErrorKind::Unavailable
-        }
-        _ => ProviderReportedErrorKind::InvalidResponse,
-    };
-    ModelError::ProviderReported {
-        kind,
-        error_type,
-        message: text,
-    }
 }
 
 #[cfg(test)]

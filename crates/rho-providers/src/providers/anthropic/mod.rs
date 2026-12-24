@@ -52,8 +52,8 @@ pub struct AnthropicProvider {
     thinking_budget_ceiling: OnceLock<u32>,
     session_headers: super::opencode::SessionHeaders,
     compression: super::request_body::EndpointCompression,
-    /// Set for Bedrock, which takes the same body over a signed AWS
-    /// transport instead of `x-api-key` on `api_base`.
+    /// Set for Bedrock, whose runtime serves the same Messages API over a
+    /// signed AWS transport instead of `x-api-key` on `api_base`.
     bedrock: Option<super::bedrock::BedrockTransport>,
 }
 
@@ -305,17 +305,18 @@ impl AnthropicProvider {
     }
 
     async fn send_messages(&self, request: ModelRequest<'_>) -> Result<ModelResponse, ModelError> {
-        if let Some(bedrock) = &self.bedrock {
-            let body = bedrock_body(self.request_body(request, false)?)?;
-            return bedrock_response(bedrock.invoke(&self.model, body).await?);
-        }
         let headers = self.session_headers.headers(request.prompt_cache_key);
         let body = self.request_body(request, false)?;
-        let response = super::request_body::send(
-            self.messages_request(&body).headers(headers).json(&body),
-            self.compression,
-        )
-        .await?;
+        let response = match &self.bedrock {
+            Some(bedrock) => send_bedrock(bedrock, &body).await?,
+            None => {
+                super::request_body::send(
+                    self.messages_request(&body).headers(headers).json(&body),
+                    self.compression,
+                )
+                .await?
+            }
+        };
         let response = crate::provider_backend::http_error::error_for_status(response).await?;
         let response: AnthropicResponse = response.json().await?;
         convert_anthropic_response(response)
@@ -326,20 +327,18 @@ impl AnthropicProvider {
         request: ModelRequest<'_>,
         on_event: &mut (dyn FnMut(ModelEvent) -> Result<(), ModelError> + Send),
     ) -> Result<ModelResponse, ModelError> {
-        if let Some(bedrock) = &self.bedrock {
-            let body = bedrock_body(self.request_body(request, true)?)?;
-            if let Some(response) = bedrock.invoke_stream(&self.model, &body, on_event).await? {
-                return Ok(response);
-            }
-            return bedrock_response(bedrock.invoke(&self.model, body).await?);
-        }
         let headers = self.session_headers.headers(request.prompt_cache_key);
         let body = self.request_body(request, true)?;
-        let response = super::request_body::send(
-            self.messages_request(&body).headers(headers).json(&body),
-            self.compression,
-        )
-        .await?;
+        let response = match &self.bedrock {
+            Some(bedrock) => send_bedrock(bedrock, &body).await?,
+            None => {
+                super::request_body::send(
+                    self.messages_request(&body).headers(headers).json(&body),
+                    self.compression,
+                )
+                .await?
+            }
+        };
         let response = crate::provider_backend::http_error::error_for_status(response).await?;
         collect_anthropic_sse_response(response, on_event).await
     }
@@ -361,19 +360,20 @@ impl AnthropicProvider {
     }
 }
 
-/// `body` as Bedrock takes it, with the beta its messages need.
-fn bedrock_body(body: AnthropicRequest) -> Result<serde_json::Value, ModelError> {
-    let beta = per_message_effort::beta_header(&body.messages);
-    let value = serde_json::to_value(&body)
-        .map_err(|error| ModelError::InvalidResponse(error.to_string()))?;
-    Ok(super::bedrock::invoke_body(value, beta))
-}
-
-fn bedrock_response(value: serde_json::Value) -> Result<ModelResponse, ModelError> {
-    let response: AnthropicResponse = serde_json::from_value(value).map_err(|error| {
-        ModelError::InvalidResponse(format!("invalid Bedrock Messages response: {error}"))
-    })?;
-    convert_anthropic_response(response)
+/// Sends `body` to Bedrock's Messages API, with the beta its messages need.
+async fn send_bedrock(
+    bedrock: &super::bedrock::BedrockTransport,
+    body: &AnthropicRequest,
+) -> Result<reqwest::Response, ModelError> {
+    let bytes =
+        serde_json::to_vec(body).map_err(|error| ModelError::InvalidResponse(error.to_string()))?;
+    bedrock
+        .messages(
+            bytes,
+            ANTHROPIC_VERSION,
+            per_message_effort::beta_header(&body.messages),
+        )
+        .await
 }
 
 fn provider_context_replay(thinking: Option<&AnthropicThinkingConfig>) -> ProviderContextReplay {
