@@ -315,7 +315,7 @@ async fn a_session_deleted_behind_the_daemon_loses_its_pull_requests() {
         sessions.loaded().remove(&session.id);
     }
 
-    sessions.forget_deleted_pull_requests().await;
+    sessions.forget_deleted().await;
 
     let service = sessions.pull_requests.service();
     let watching = [&saved, &deleted, &unsaved].map(|session| service.watches(&session.id));

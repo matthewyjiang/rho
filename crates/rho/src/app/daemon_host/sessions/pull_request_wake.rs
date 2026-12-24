@@ -33,7 +33,7 @@
 //! A session's pull requests go when it is deleted: at once when the
 //! daemon deletes it, and otherwise at the daemon's next check for sessions
 //! it has not loaded and nothing is saved under (see
-//! [`Sessions::forget_deleted_pull_requests`]).
+//! [`Sessions::forget_deleted`]).
 
 use std::{
     collections::{HashMap, HashSet},
@@ -181,14 +181,14 @@ impl Sessions {
         self.pull_requests.kept().clear();
     }
 
-    /// Runs [`Self::forget_deleted_pull_requests`] at once, which at the
+    /// Runs [`Self::forget_deleted`] at once, which at the
     /// daemon's start is before the poll loop's first period ends, and then
     /// every [`WATCH_POLL`], until the daemon starts stopping. As often as a
     /// watch is read, so a deleted session's watches are read about once
     /// more at most.
     async fn forget_deleted_sessions(&self) {
         loop {
-            self.forget_deleted_pull_requests().await;
+            self.forget_deleted().await;
             tokio::select! {
                 () = self.stopping.cancelled() => return,
                 () = tokio::time::sleep(WATCH_POLL) => {}
@@ -196,8 +196,8 @@ impl Sessions {
         }
     }
 
-    /// Forgets the pull requests and triggers of each session the daemon has
-    /// not loaded and nothing is saved under: one another process deleted, as
+    /// Forgets the pull requests, triggers and queued messages of each session
+    /// the daemon has not loaded and nothing is saved under: one another process deleted, as
     /// `rho sessions rm` does, which refuses only a session the daemon has
     /// loaded; a session deleted with its parent; or one that had saved
     /// nothing when an earlier daemon stopped. Otherwise its watches and
@@ -208,9 +208,10 @@ impl Sessions {
     /// not loaded has saved, else the idle unload discarded it with its
     /// pull requests, and a session gone from the store stays gone: ids
     /// are never reused, so no reopen lock is needed.
-    async fn forget_deleted_pull_requests(&self) {
+    async fn forget_deleted(&self) {
         let mut unloaded = self.pull_requests.service.sessions();
         unloaded.extend(self.sessions_of_triggers());
+        unloaded.extend(self.queues.sessions());
         unloaded.sort();
         unloaded.dedup();
         {
@@ -222,14 +223,15 @@ impl Sessions {
         }
         let ids: Vec<String> = unloaded.iter().map(|id| id.as_str().to_owned()).collect();
         let rho_home = self.rho_home.clone();
-        let saved = store_blocking("look up the sessions that have pull requests", move || {
-            Ok(StoredSession::workspaces_of(&rho_home, &ids))
-        })
+        let saved = store_blocking(
+            "look up the sessions the daemon keeps something for",
+            move || Ok(StoredSession::workspaces_of(&rho_home, &ids)),
+        )
         .await;
         let saved = match saved {
             Ok(saved) => saved,
             Err(error) => {
-                tracing::warn!(%error, "could not check for deleted sessions that have pull requests");
+                tracing::warn!(%error, "could not check for deleted sessions");
                 return;
             }
         };
@@ -237,15 +239,16 @@ impl Sessions {
             match saved {
                 Ok(Some(_)) => {}
                 Ok(None) => {
-                    tracing::info!(session = %id, "forgot the pull requests and triggers of a deleted session");
+                    tracing::info!(session = %id, "forgot the pull requests, triggers and queued messages of a deleted session");
                     self.pull_requests.forget(id);
+                    self.queues.forget(id);
                     self.triggers.forget(&session_to_wire(id.clone()));
                 }
                 // Kept until a later check can tell.
                 Err(error) => tracing::debug!(
                     session = %id,
                     error = format!("{error:#}"),
-                    "could not tell whether a session that has pull requests is saved"
+                    "could not tell whether a session is saved"
                 ),
             }
         }

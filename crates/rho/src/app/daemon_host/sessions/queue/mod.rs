@@ -122,6 +122,15 @@ impl Queues {
         })
     }
 
+    /// The sessions in which messages wait.
+    pub(super) fn sessions(&self) -> Vec<SessionId> {
+        self.lock()
+            .iter()
+            .filter(|(_, queue)| !queue.is_empty())
+            .map(|(id, _)| id.clone())
+            .collect()
+    }
+
     /// The sessions whose queue runs on.
     fn running_on(&self) -> Vec<SessionId> {
         self.lock()

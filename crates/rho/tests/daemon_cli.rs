@@ -30,7 +30,8 @@
 //! [`input_ids`]; a session's ended background work, which a client that
 //! came later lists, is in [`ended_background`]; a secret a person gives a
 //! session's commands is in [`session_secrets`]; a daemon that runs out of
-//! open files is in [`open_files`].
+//! open files is in [`open_files`]; the messages a session keeps while a
+//! turn runs are in [`queue`].
 
 use std::{
     fs::File,
@@ -140,6 +141,9 @@ mod message_origins;
 #[cfg(unix)]
 #[path = "support/daemon_steer_retries.rs"]
 mod steer_retries;
+
+#[path = "support/daemon_queue.rs"]
+mod queue;
 
 #[path = "support/git_repo.rs"]
 mod git_repo;
