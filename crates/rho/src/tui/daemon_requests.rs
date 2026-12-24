@@ -295,11 +295,6 @@ impl SettingsWords {
     ) -> Option<DaemonView> {
         let why = match answer {
             Some(Ok(_)) => return self.saved.map(DaemonView::Status),
-            // Another client's change or a hand edit; this TUI's own writes
-            // conflict only across a daemon restart.
-            Some(Err(error)) if error.error_code() == Some(ErrorCode::ConfigConflict) => {
-                "the settings changed; try again".to_owned()
-            }
             Some(Err(ClientError::Rpc { error, .. })) => {
                 if error.code == ErrorCode::ConfigInvalid.code() {
                     let file = match &params.namespace {
