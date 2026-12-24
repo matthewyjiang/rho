@@ -2,6 +2,7 @@
 description: Investigates and plans one workstream for the session that started it. It writes the shared contract and a brief for each worker, starts the workers, answers them, orders and merges their pull requests, and reports to its starter only when the workstream is done or needs a decision. Started as a session, never delegated.
 starter_hears: reports
 session_model: starter
+compact_when_quiet: true
 tools: [sessions, questionnaire, pull_requests, process, agent, todo, list_dir, read_file, grep, glob, skill, edit, write, shell, fetch_content, get_search_content, web_search]
 ---
 

@@ -21,6 +21,7 @@ fn rho_draft() -> AgentDefinition {
         },
         starter_hears: crate::agent::StarterHears::TurnEnds,
         session_model: crate::agent::SessionModel::StartedSessions,
+        compact_when_quiet: false,
     }
 }
 
@@ -38,6 +39,7 @@ fn claude_draft() -> AgentDefinition {
         }),
         starter_hears: crate::agent::StarterHears::TurnEnds,
         session_model: crate::agent::SessionModel::StartedSessions,
+        compact_when_quiet: false,
     }
 }
 
@@ -65,6 +67,7 @@ fn switching_to_claude_cli_resets_incompatible_fields() {
         },
         starter_hears: crate::agent::StarterHears::TurnEnds,
         session_model: crate::agent::SessionModel::StartedSessions,
+        compact_when_quiet: false,
     };
 
     assert!(draft.switch_runtime_kind("claude-cli"));
@@ -104,6 +107,7 @@ fn switching_to_antigravity_resets_reasoning_and_requires_tools() {
         },
         starter_hears: crate::agent::StarterHears::TurnEnds,
         session_model: crate::agent::SessionModel::StartedSessions,
+        compact_when_quiet: false,
     };
 
     assert!(draft.switch_runtime_kind("antigravity"));
@@ -153,6 +157,7 @@ fn switching_to_rho_keeps_compatible_fields() {
         }),
         starter_hears: crate::agent::StarterHears::TurnEnds,
         session_model: crate::agent::SessionModel::StartedSessions,
+        compact_when_quiet: false,
     };
 
     assert!(draft.switch_runtime_kind("rho"));
@@ -396,6 +401,7 @@ fn save_definition_rejects_empty_replace_without_writing() {
         },
         starter_hears: crate::agent::StarterHears::TurnEnds,
         session_model: crate::agent::SessionModel::StartedSessions,
+        compact_when_quiet: false,
     };
     let error = save_definition(&draft, &path, "").unwrap_err();
     assert!(matches!(error, SaveDefinitionError::Validation(_)));
@@ -508,10 +514,10 @@ enum Edit {
 
 // Covers: an edit to a Rho agent that reports to its starter and opens on
 // its starter's model resets what the edit makes invalid, so the editor's
-// save is not refused: another runtime resets both `starter_hears` and
-// `session_model`, which only Rho takes; a model or reasoning of the
+// save is not refused: another runtime resets `starter_hears`,
+// `session_model` and `compact_when_quiet`, which only Rho takes; a model or reasoning of the
 // agent's own resets `session_model`, which they would replace. An edit
-// that conflicts with neither keeps both.
+// that conflicts with none keeps all.
 // Owner: agent edit
 #[test]
 fn an_edit_that_conflicts_resets_what_only_rho_takes() {
@@ -519,7 +525,7 @@ fn an_edit_that_conflicts_resets_what_only_rho_takes() {
     let orchestrator = parse_definition(
         std::path::Path::new("agent.md"),
         "agent",
-        "---\ndescription: demo\nstarter_hears: reports\nsession_model: starter\n---\nbody\n",
+        "---\ndescription: demo\nstarter_hears: reports\nsession_model: starter\ncompact_when_quiet: true\n---\nbody\n",
     )
     .unwrap();
     let edited = |edit: Edit| {
@@ -536,16 +542,33 @@ fn an_edit_that_conflicts_resets_what_only_rho_takes() {
             &serialize_definition(&draft),
         );
         // A draft may still lack what another field needs, as an
-        // Antigravity agent its tools; only these two fields count here.
+        // Antigravity agent its tools; only these fields count here.
         let refused = saved
             .err()
             .and_then(|error| error.field)
-            .is_some_and(|field| ["starter_hears", "session_model"].contains(&field.as_str()));
-        (draft.starter_hears, draft.session_model, refused)
+            .is_some_and(|field| {
+                ["starter_hears", "session_model", "compact_when_quiet"].contains(&field.as_str())
+            });
+        (
+            draft.starter_hears,
+            draft.session_model,
+            draft.compact_when_quiet,
+            refused,
+        )
     };
-    let kept = (StarterHears::Reports, SessionModel::Starter, false);
-    let no_model = (StarterHears::Reports, SessionModel::StartedSessions, false);
-    let off_rho = (StarterHears::TurnEnds, SessionModel::StartedSessions, false);
+    let kept = (StarterHears::Reports, SessionModel::Starter, true, false);
+    let no_model = (
+        StarterHears::Reports,
+        SessionModel::StartedSessions,
+        true,
+        false,
+    );
+    let off_rho = (
+        StarterHears::TurnEnds,
+        SessionModel::StartedSessions,
+        false,
+        false,
+    );
 
     assert_eq!(
         [

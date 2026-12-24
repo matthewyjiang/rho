@@ -3535,7 +3535,7 @@
         },
         {
           "const": "automatic",
-          "description": "The session, within a model turn: the context reached its threshold,\nor a request overflowed the model's window.",
+          "description": "The session itself. Within a model turn: the context reached its\nthreshold, or a request overflowed the model's window. Or between\nturns, with none under way: the session was quiet, and its provider's\nprompt cache was about to run out. A prompt sent meanwhile waits.",
           "type": "string"
         },
         {

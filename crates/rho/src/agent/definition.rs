@@ -690,6 +690,10 @@ pub struct AgentDefinition {
     pub runtime: AgentRuntimeSpec,
     pub starter_hears: StarterHears,
     pub session_model: SessionModel,
+    /// Whether a session of this agent is compacted when it is quiet, just
+    /// before its provider's prompt cache runs out: front matter
+    /// `compact_when_quiet`. Only a Rho agent sets it.
+    pub compact_when_quiet: bool,
 }
 
 impl AgentDefinition {
@@ -744,8 +748,12 @@ impl AgentDefinition {
     /// created before the runtime axis can resume without treating unchanged
     /// builtins as definition changes. Absent for Claude agents and any
     /// definition that cannot be expressed in the old encoding, such as one
-    /// that reports to its starter or opens on its starter's model.
+    /// that reports to its starter, opens on its starter's model, or is
+    /// compacted when quiet.
     pub fn legacy_v1_fingerprint(&self) -> Option<AgentFingerprint> {
+        if self.compact_when_quiet {
+            return None;
+        }
         match (&self.runtime, self.starter_hears, self.session_model) {
             (
                 AgentRuntimeSpec::Rho { tools, .. },
@@ -876,6 +884,9 @@ impl AgentDefinition {
             match self.session_model {
                 SessionModel::StartedSessions => {}
                 SessionModel::Starter => hash_field(&mut hash, b"session_model:starter"),
+            }
+            if self.compact_when_quiet {
+                hash_field(&mut hash, b"compact_when_quiet:true");
             }
             for (id, value) in self
                 .runtime

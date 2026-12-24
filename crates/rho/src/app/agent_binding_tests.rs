@@ -28,6 +28,7 @@ fn definition(tools: ToolPolicy) -> Arc<AgentDefinition> {
         },
         starter_hears: crate::agent::StarterHears::TurnEnds,
         session_model: crate::agent::SessionModel::StartedSessions,
+        compact_when_quiet: false,
     })
 }
 
@@ -559,6 +560,7 @@ fn claude_definition(model: ModelPolicy) -> Arc<AgentDefinition> {
         }),
         starter_hears: crate::agent::StarterHears::TurnEnds,
         session_model: crate::agent::SessionModel::StartedSessions,
+        compact_when_quiet: false,
     })
 }
 

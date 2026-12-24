@@ -4,19 +4,26 @@
 //! ([`LoadedSession::compact_when_quiet`]).
 //!
 //! It is `/handoff` without a prompt: the session starts over from a full
-//! summary its own model writes on the cached prefix. It holds the session
+//! summary its own model writes on the cached prefix. Clients see an
+//! `automatic` compaction, not a handoff: rho-ui up to 0.30.0 takes one that
+//! stays on its model for `/handoff`, and hides the next reply. It holds the session
 //! as a settings change does, so a prompt that arrives meanwhile waits for
 //! it, then runs on the summary. The session stays loaded until then (see
 //! `unload`). Nothing of this is saved: a daemon that starts again has read
 //! no cache, so it compacts nothing.
+//!
+//! What reaches the session from outside its conversation doesn't hold it
+//! back while it is still to come: a child's result, or the answer to a
+//! question of its own, says what it is about (see
+//! [`LoadedSession::held_back`]).
 //!
 //! The price it is decided on is that of the summary on the cached prefix.
 //! If that request fails, `/handoff`'s other ways to summarize read the
 //! conversation uncached, and may cost more than leaving it.
 
 use std::{
-    sync::{atomic::Ordering, Arc, MutexGuard, PoisonError},
-    time::Instant,
+    sync::{Arc, MutexGuard, PoisonError},
+    time::{Duration, Instant},
 };
 
 use rho_protocol::DeleteWork;
@@ -31,7 +38,7 @@ use crate::{
             hold::Held,
             marks,
             queued::Queued,
-            LoadedSession,
+            LoadedSession, TurnSlot,
         },
         session_runtime::CancelCause,
     },
@@ -87,13 +94,18 @@ impl Drop for Compacting<'_> {
 
 impl LoadedSession {
     /// Has the session compacted when it is quiet, for as long as it is
-    /// loaded: whoever opens it marks it again. Does nothing for a session
-    /// whose idle turns the daemon does not take, nor when marked already.
-    pub(in crate::app::daemon_host::sessions) fn compact_when_quiet(self: &Arc<Self>) {
+    /// loaded, where its provider is known to keep a prefix for `shortest`
+    /// or longer: whoever opens it marks it again. Does nothing for a
+    /// session whose idle turns the daemon does not take, nor when marked
+    /// already.
+    pub(in crate::app::daemon_host::sessions) fn compact_when_quiet(
+        self: &Arc<Self>,
+        shortest: Duration,
+    ) {
         let Some(keep) = &self.cache_warm else {
             return;
         };
-        if keep.compacts_quiet.swap(true, Ordering::Relaxed) {
+        if keep.compacts_quiet.set(shortest).is_err() {
             return;
         }
         if keep.pings {
@@ -140,10 +152,8 @@ impl LoadedSession {
     /// Returns when to look again; `None` when nothing is due before
     /// another turn.
     pub(super) async fn step_quiet_compaction(self: &Arc<Self>) -> Option<Instant> {
-        let keep = self
-            .cache_warm
-            .as_ref()
-            .filter(|keep| keep.compacts_quiet.load(Ordering::Relaxed))?;
+        let keep = self.cache_warm.as_ref()?;
+        let shortest = *keep.compacts_quiet.get()?;
         // The turn's end looks again.
         if self.turn_under_way() {
             return None;
@@ -156,20 +166,41 @@ impl LoadedSession {
             let runtime = engine.as_ref().and_then(Engine::as_rho)?;
             let mut warming = keep.warming();
             let metadata = warming.hold_on(runtime, &config);
+            let now = now();
+            let provider = runtime.current_model().provider;
             let step = quiet_step(
-                now(),
+                now,
                 warming.cached_prefix(),
-                warming.limits.ttl,
+                config.providers.prompt_cache_ttl(&provider),
+                shortest,
                 metadata.as_ref(),
             );
             warming.quiet_compaction_due = step != QuietStep::Leave;
-            step
+            // A ping is due when the compaction is, and moves that on.
+            let warmed = warming
+                .warmer
+                .progress(now, warming.last_prefix_read, warming.limits)
+                .is_some();
+            match step {
+                QuietStep::Compact if warmed => QuietStep::LookAgain(now + HOLD_POLL),
+                step => step,
+            }
         };
         match step {
             QuietStep::Leave => None,
             QuietStep::LookAgain(due) => Some(due),
             QuietStep::Compact => self.compact_quiet(keep).await,
         }
+    }
+
+    /// Whether something has the session, or a result waits for a turn to
+    /// take it, which is about to start. `turn` is its turn lock, held.
+    fn held_back(&self, turn: &TurnSlot) -> bool {
+        self.taken(turn)
+            || self
+                .background
+                .awaited()
+                .is_some_and(|work| work.has_result())
     }
 
     /// Compacts the session now, or returns when to look again if something
@@ -179,7 +210,7 @@ impl LoadedSession {
         // Under the turn lock, as a settings change queues.
         let (held, queued, stop) = {
             let mut turn = self.turn();
-            if self.at_work(&turn) || self.wake_held() {
+            if self.held_back(&turn) {
                 return look_again;
             }
             let Ok(held) = Held::change(self, &mut turn) else {
@@ -202,7 +233,8 @@ impl LoadedSession {
             .restart_handoff(/*instructions*/ None, &config)
             .await
             .ok()
-            .flatten()?;
+            .flatten()?
+            .as_plain_compaction();
         let prompt = runtime.begin_change();
         // From here on, stopping it cancels the prompt.
         if stop.token.is_cancelled() {

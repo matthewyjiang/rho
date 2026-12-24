@@ -1,7 +1,7 @@
 use std::{sync::Arc, time::Duration};
 
 use pretty_assertions::assert_eq;
-use rho_protocol::{DeleteWork, SessionDeleteParams};
+use rho_protocol::{CompactionTrigger, DeleteWork, SessionDeleteParams};
 use rho_providers::model::{models_dev::ModelCost, ModelMetadata, ModelUsage};
 use rho_sdk::{
     model::{ContentBlock, ModelEvent, ModelIdentity, ModelRequest, ModelResponse},
@@ -18,7 +18,8 @@ use crate::{
     app::daemon_host::{
         sessions::{
             handoff_test_support::{
-                answer, failed, history, model, prompt, sessions_at, sessions_in, SUMMARY,
+                answer, compactions, failed, history, prompt, sessions_at, sessions_in, Seen,
+                SUMMARY,
             },
             hold::Held,
             test_sessions::{isolated_delete_home, load_on, until, Load, TEST_BUDGET},
@@ -26,14 +27,21 @@ use crate::{
         },
         wire::session_to_wire,
     },
+    app::peer_sessions::{PeerTurnEnd, Receipt},
     config::ProviderConfigs,
+    quiet_compaction::AGENT_LIFETIME,
     session::SessionMark,
 };
 
 /// How long after its last request a test session's compaction is due, and
 /// a few seconds for the test's own time.
 const DUE: Duration =
-    ProviderConfigs::DEFAULT_PROMPT_CACHE_TTL.saturating_sub(Duration::from_secs(25));
+    ProviderConfigs::OPENAI_PROMPT_CACHE_TTL.saturating_sub(Duration::from_secs(25));
+
+/// A model on a provider with a known cache lifetime.
+fn openai() -> ModelIdentity {
+    ModelIdentity::new("openai", "test", "quiet")
+}
 
 /// A marked session, stepped by the test rather than a watcher, after one
 /// prompt whose request used `usage`, at Opus's prices. `provider` answers
@@ -49,13 +57,12 @@ async fn quiet_session(
         ModelResponse::Assistant(vec![ContentBlock::Text("done".into())]),
     );
     let provider = Arc::new(ScriptedProvider::new(
-        model("quiet"),
+        openai(),
         [first].into_iter().chain(summary),
     ));
     let session = priced_session(sessions, root, Arc::clone(&provider) as _).await;
     let keep = session.cache_warm.as_ref().expect("a followed cache");
-    keep.compacts_quiet
-        .store(true, std::sync::atomic::Ordering::Relaxed);
+    keep.compacts_quiet.set(AGENT_LIFETIME).unwrap();
     assert_eq!(prompt(sessions, &session, "do the task").await, None);
     (session, provider)
 }
@@ -258,12 +265,12 @@ async fn compacting(
         ModelResponse::Assistant(vec![ContentBlock::Text("done".into())]),
     );
     let provider = Arc::new(HoldsLater {
-        script: ScriptedProvider::new(model("quiet"), [first].into_iter().chain(then)),
+        script: ScriptedProvider::new(openai(), [first].into_iter().chain(then)),
         asked: Notify::new(),
         opened: Notify::new(),
     });
     let session = priced_session(sessions, root, Arc::clone(&provider) as _).await;
-    session.compact_when_quiet();
+    session.compact_when_quiet(AGENT_LIFETIME);
     assert_eq!(prompt(sessions, &session, "do the task").await, None);
     // Finished until later than any time in the test.
     change_mark(&session, SessionMark::Done { at: LATER });
@@ -290,9 +297,30 @@ fn mark(session: &LoadedSession) -> Option<SessionMark> {
     runtime.saved_file().unwrap().listed_mark().unwrap()
 }
 
+// Covers: a turn that runs on in a session this one started holds its
+// compaction back, or one whose end waits for a turn here doesn't.
+// Owner: daemon quiet compaction
+#[tokio::test]
+async fn only_a_result_that_waits_holds_a_quiet_compaction_back() {
+    let (root, home) = (TempDir::new().unwrap(), TempDir::new().unwrap());
+    let sessions = sessions_in(&home);
+    let (session, _provider) = quiet_session(&sessions, &root, used(None, None), []).await;
+    let inbox = session.peer_wake.inbox().expect("a waking session");
+    // Held throughout, so no turn takes the notice.
+    let turn = session.turn();
+
+    let child = inbox.expect_for_tests("child");
+    let runs_on = session.held_back(&turn);
+    child.tell_ended(None, PeerTurnEnd::Interrupted, Receipt::new(|| {}));
+    let ended = session.held_back(&turn);
+
+    assert_eq!((runs_on, ended), (false, true));
+}
+
 // Covers: a session marked before its first turn is compacted by its
-// watcher; that leaves a finished one finished, as of now; and a prompt that
-// arrives meanwhile waits, then runs on the summary.
+// watcher, which its clients see as an automatic compaction and no handoff;
+// that leaves a finished one finished, as of now; and a prompt that arrives
+// meanwhile waits, then runs on the summary.
 // Owner: daemon quiet compaction
 #[tokio::test]
 async fn a_prompt_during_a_quiet_compaction_runs_on_its_summary() {
@@ -315,8 +343,22 @@ async fn a_prompt_during_a_quiet_compaction_runs_on_its_summary() {
         panic!("the compaction changed the mark");
     };
     assert_eq!(
-        (at < LATER, history(&session).0),
-        (true, vec!["user", "summary", "user", "assistant"])
+        (
+            at < LATER,
+            history(&session).0,
+            compactions(session.feed.buffered_for_tests()),
+        ),
+        (
+            true,
+            vec!["user", "summary", "user", "assistant"],
+            (
+                vec![
+                    Seen::Started(Some(CompactionTrigger::Automatic)),
+                    Seen::Completed,
+                ],
+                true,
+            ),
+        )
     );
 }
 

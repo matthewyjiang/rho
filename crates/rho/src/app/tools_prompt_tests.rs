@@ -52,6 +52,7 @@ fn bound_agent(config: &Config) -> crate::app::agent_binding::BoundAgent {
             },
             starter_hears: crate::agent::StarterHears::TurnEnds,
             session_model: crate::agent::SessionModel::StartedSessions,
+            compact_when_quiet: false,
         }),
         AgentInvocation {
             role: AgentRole::InteractiveRoot,

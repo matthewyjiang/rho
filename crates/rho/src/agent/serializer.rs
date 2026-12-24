@@ -9,9 +9,9 @@
 //! Field order is fixed so diffs stay small when one field changes:
 //! `id`, `description`, `prompt`, `runtime`, `model-policy`, `model`,
 //! `provider`, `auth`, `fast`, `reasoning`, `inherit_claude_config`,
-//! `starter_hears`, `session_model`, `tools`. A field at its default is
-//! left out where the parser defaults it, as `starter_hears` and
-//! `session_model` are.
+//! `starter_hears`, `session_model`, `compact_when_quiet`, `tools`. A field
+//! at its default is left out where the parser defaults it, as
+//! `starter_hears` and `session_model` are.
 
 use std::fmt::Write;
 
@@ -65,6 +65,9 @@ fn write_frontmatter(out: &mut String, definition: &AgentDefinition) {
         SessionModel::Starter => {
             let _ = writeln!(out, "session_model: {}", SessionModel::Starter.as_str());
         }
+    }
+    if definition.compact_when_quiet {
+        let _ = writeln!(out, "compact_when_quiet: true");
     }
     write_tools(out, &definition.runtime);
     write_options(out, &definition.runtime);

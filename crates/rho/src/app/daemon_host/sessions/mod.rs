@@ -52,9 +52,13 @@ use super::{
     wire::state_event,
 };
 use crate::app::{
-    mesh::addressed::Addressed, pull_requests::ForgeRegistry, session_events::LiveEvents,
-    session_runtime::SessionHandle, triggers::Triggers,
+    mesh::addressed::Addressed,
+    pull_requests::ForgeRegistry,
+    session_events::LiveEvents,
+    session_runtime::{SessionHandle, SessionRuntime},
+    triggers::Triggers,
 };
+use crate::quiet_compaction::AGENT_LIFETIME;
 use engine::Engine;
 use errors::{being_deleted, ended_early, stopping, writing};
 use opening::EngineParts;
@@ -845,6 +849,10 @@ impl Sessions {
         let session = opened.engine.session_id().clone();
         self.keep_added_dirs(opened.engine.added_dirs().as_slice());
         let agent = opened.engine.job_agent();
+        let compacts_quiet = opened
+            .engine
+            .as_rho()
+            .is_some_and(SessionRuntime::agent_compacts_when_quiet);
         // A saved session may need a new job. Only the opening knows
         // whether a refusal must discard a newly created file.
         let fresh = opened.freshness;
@@ -899,6 +907,9 @@ impl Sessions {
                     self.watch_background(&entry);
                     watch_browser(&entry);
                     self.watch_cache_warm(&entry);
+                    if compacts_quiet {
+                        entry.compact_when_quiet(AGENT_LIFETIME);
+                    }
                     self.watch_child_questions(&entry);
                     if let Some(loaded) = tool_sources {
                         tool_sources::attach_when_loaded(&entry, loaded);

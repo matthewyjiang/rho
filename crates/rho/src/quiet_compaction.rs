@@ -28,6 +28,13 @@ const SUMMARY_TOKENS: u64 = 3_000;
 /// ledger that a request followed.
 const RESTARTED_PROMPT_TOKENS: u64 = 30_000;
 
+/// The shortest cache lifetime an agent whose file asks for this is
+/// compacted under.
+///
+/// Receipt: over one usage ledger's leads, compacting before a 5-minute
+/// lifetime ends would run in some 950 pauses, and before an hour's in 102.
+pub(crate) const AGENT_LIFETIME: Duration = Duration::from_secs(30 * 60);
+
 /// The part of the conversation a session's last request left in the
 /// provider's cache. A compaction leaves none until the next request, so a
 /// conversation with nothing new since is never compacted again.
@@ -50,22 +57,24 @@ pub(crate) enum QuietStep {
 }
 
 /// Decides for a session whose last request left `cached`, on a model with
-/// catalog row `metadata` whose provider keeps a prefix for `ttl`.
+/// catalog row `metadata` whose provider is known to keep a prefix for
+/// `lifetime`. One Rho only assumes is `None` and leaves the session alone,
+/// as does one under `shortest`: it ends in pauses too short to interrupt a
+/// conversation for.
 ///
-/// The compaction is due [`PING_MARGIN`] before the cache runs out. A
-/// lifetime of twice that or less leaves no pause to speak of, only a
-/// conversation to interrupt, so such a session is left alone.
+/// The compaction is due [`PING_MARGIN`] before the cache runs out.
 pub(crate) fn quiet_step(
     now: Instant,
     cached: Option<CachedPrefix>,
-    ttl: Duration,
+    lifetime: Option<Duration>,
+    shortest: Duration,
     metadata: Option<&ModelMetadata>,
 ) -> QuietStep {
-    let Some(cached) = cached else {
+    let (Some(cached), Some(lifetime)) = (cached, lifetime) else {
         return QuietStep::Leave;
     };
-    let expires = cached.read_at + ttl;
-    if ttl <= PING_MARGIN * 2 || now >= expires || !pays(cached.tokens, metadata) {
+    let expires = cached.read_at + lifetime;
+    if lifetime < shortest || now >= expires || !pays(cached.tokens, metadata) {
         return QuietStep::Leave;
     }
     let due = expires - PING_MARGIN;

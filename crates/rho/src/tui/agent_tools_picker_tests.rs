@@ -14,6 +14,7 @@ fn draft(runtime: AgentRuntimeSpec) -> AgentDefinition {
         runtime,
         starter_hears: crate::agent::StarterHears::TurnEnds,
         session_model: crate::agent::SessionModel::StartedSessions,
+        compact_when_quiet: false,
     }
 }
 

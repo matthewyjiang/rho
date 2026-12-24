@@ -244,7 +244,14 @@ impl Sessions {
                 return Err(writing(&job, &id));
             }
         }
-        if let Some(session) = &loaded {
+        let reached: Vec<_> = {
+            let loaded = self.loaded();
+            let ids = owned.iter().map(|(child, _)| child).chain([&id]);
+            ids.filter_map(|id| loaded.get(id).cloned()).collect()
+        };
+        // Refused below, so it stops nothing.
+        let refused = params.unless_attached && reached.iter().any(|s| s.feed.followed());
+        for session in reached.iter().filter(|_| !refused) {
             session.stop_quiet_compaction(params.work).await;
         }
         // Each loaded session the delete reaches, those it owns first, is

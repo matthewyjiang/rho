@@ -26,6 +26,8 @@ base_url = "https://gateway.example/team/v1"
 api = "chat-completions"
 ```
 
+Rho counts CLIProxyAPI's prompt cache as lasting one hour, as it does for Claude accounts. If yours is set up otherwise, or signs in to Claude with an API key, [declare the lifetime](#prompt-cache-lifetime).
+
 Use the complete HTTP or HTTPS API base, including any path prefix. Rho appends `/models` for discovery and `/responses` (default, `api = "responses"`) or `/chat/completions` for turns. Use the final URL, not a redirect. Select an advertised ID as-is, for example `/model cliproxyapi/team/pinned/alias`. Use `/refresh-models` to fetch the list again.
 
 Never enter a management key at inference login or put keys in TOML or in the URL. Keys and model lists are specific to the API base, including its path. Changing just the wire API keeps the same key. Changing the base requires a separate login if the new endpoint needs a key.
@@ -114,6 +116,18 @@ request_compression = "zstd"
 ```
 
 This is your claim about the host, and Rho does not check it: a host that cannot decode the body rejects every large turn. Rho also does not retry a rejected turn as plain JSON. Stock CLIProxyAPI decodes `zstd` (not `gzip`) on `/responses` and `/chat/completions`. Leave the setting unset for hosts on the same machine or LAN, where compressing costs more time than it saves. See [request compression](/providers/request-compression).
+
+### Prompt cache lifetime
+
+Set `prompt_cache_ttl` to how long the host keeps a prompt cached after its last use, for a custom host or CLIProxyAPI:
+
+```toml
+[providers.custom.litellm]
+base_url = "http://127.0.0.1:4000/v1"
+prompt_cache_ttl = "1h"
+```
+
+Rho uses it to keep the cache warm, to explain cache misses, and to compact [quiet sessions](/configuration/compaction#quiet-sessions) in time. Without it, Rho assumes 5 minutes for a custom host and compacts no quiet session there. Hosts named `cliproxyapi` count as one hour.
 
 ## Authentication
 

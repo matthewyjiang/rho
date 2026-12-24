@@ -66,6 +66,7 @@ fn an_agent_opens_its_sessions_with_its_definitions_or_plans_options() {
         }),
         starter_hears: StarterHears::TurnEnds,
         session_model: SessionModel::StartedSessions,
+        compact_when_quiet: false,
     });
     let bound = AgentBinder::bind(
         definition,

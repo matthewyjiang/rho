@@ -94,6 +94,7 @@ fn child_task_routes_through_the_child_rebind() {
         },
         starter_hears: crate::agent::StarterHears::TurnEnds,
         session_model: crate::agent::SessionModel::StartedSessions,
+        compact_when_quiet: false,
     };
     let cases = [
         (

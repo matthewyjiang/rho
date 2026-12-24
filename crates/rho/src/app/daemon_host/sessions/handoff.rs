@@ -1,7 +1,8 @@
 //! A loaded Rho session's handoffs as its clients see them (see
 //! `session_runtime/handoff.rs`): a compaction whose start carries the
 //! trigger `handoff`, its `handoff` event, then its end, with the `handoff`
-//! again, now with its summary, before a completion.
+//! again, now with its summary, before a completion. A quiet session's (see
+//! `cache_warm/quiet.rs`) is a plain `automatic` compaction instead.
 //!
 //! A `model` change runs one before it switches (`configure_handoff.rs`),
 //! every turn checks before its first request that the session's model
@@ -53,8 +54,13 @@ pub(super) async fn run(
     planned: PlannedHandoff,
     config: &Config,
 ) -> Result<wire::CompactionCounts, NotHandedOff> {
-    let handoff = planned.handoff().clone();
-    let started = session.live().handoff_started(handoff.clone());
+    let started = if planned.is_plain_compaction() {
+        session
+            .live()
+            .compaction_started(wire::CompactionTrigger::Automatic)
+    } else {
+        session.live().handoff_started(planned.handoff().clone())
+    };
     session.feed.publish(started);
     let result = runtime.hand_off(prompt, planned, config).await;
     // A handoff that did not complete left the prefix as it was.
@@ -68,11 +74,12 @@ pub(super) async fn run(
         .and_then(SavedCompaction::notice);
     let (end, done) = match result {
         Ok(Some(ref saved)) => (
-            CompactionEnd::HandedOff {
-                outcome: &saved.outcome,
-                // `hand_off` always saves its handoff; the planned one, which
-                // lacks the summary, is only a fallback.
-                handoff: saved.handoff.clone().unwrap_or_else(|| handoff.clone()),
+            match saved.handoff.clone() {
+                Some(handoff) => CompactionEnd::HandedOff {
+                    outcome: &saved.outcome,
+                    handoff,
+                },
+                None => CompactionEnd::Completed(&saved.outcome),
             },
             Ok(crate::compaction::outcome_counts(&saved.outcome)),
         ),

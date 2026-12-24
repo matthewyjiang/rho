@@ -16,7 +16,7 @@
 //! just before its cache runs out (see [`quiet`]).
 
 use std::{
-    sync::{atomic::AtomicBool, Arc, Mutex, MutexGuard, PoisonError, Weak},
+    sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError, Weak},
     time::{Duration, Instant},
 };
 
@@ -58,8 +58,9 @@ pub(super) struct KeepWarm {
     route: CacheWarmRoute,
     /// Whether the host pings, and so steps the session from its start.
     pings: bool,
-    /// Whether the daemon marked the session to be compacted when quiet.
-    compacts_quiet: AtomicBool,
+    /// The shortest cache lifetime the session is compacted under when
+    /// quiet, once the daemon marked it for that.
+    compacts_quiet: OnceLock<Duration>,
     /// Stops the compaction under way, if one is. Set under the turn lock.
     compacting: Mutex<Option<CancellationToken>>,
     warming: Mutex<Warming>,
@@ -140,7 +141,7 @@ impl KeepWarm {
             }),
             route,
             pings: runtime.cache_is_warmed(),
-            compacts_quiet: AtomicBool::new(false),
+            compacts_quiet: OnceLock::new(),
             compacting: Mutex::default(),
             changed: Arc::new(Notify::new()),
             dropped: CancellationToken::new(),

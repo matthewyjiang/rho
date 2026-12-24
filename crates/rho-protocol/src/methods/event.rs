@@ -840,8 +840,10 @@ pub enum CompactionTrigger {
     /// A `/compact` prompt: the turn runs the compaction and no model
     /// request, and its reply says again what the compaction did.
     Command,
-    /// The session, within a model turn: the context reached its threshold,
-    /// or a request overflowed the model's window.
+    /// The session itself. Within a model turn: the context reached its
+    /// threshold, or a request overflowed the model's window. Or between
+    /// turns, with none under way: the session was quiet, and its provider's
+    /// prompt cache was about to run out. A prompt sent meanwhile waits.
     Automatic,
     /// A handoff: a change of the session's model or runtime that hands
     /// the conversation over, or a `/handoff` prompt asking to start over

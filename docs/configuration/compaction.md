@@ -111,6 +111,19 @@ That request resends old tool results in full, even when [elision](#tool-result-
 
 Whether the cache hits depends on the provider's caching rules, such as minimum prefix size, cache lifetime, and whether it caches at all.
 
+### Quiet sessions
+
+A lead or orchestrator often waits longer than its provider keeps the prompt cache, and then the whole conversation is written to the cache again. Rho compacts such a session about 30 seconds before the cache runs out, while the summary can still read the conversation from it. An agent asks for this with `compact_when_quiet: true` in [its file](/subagents/definition-schema), as the built-in `lead` and `orchestrator` do.
+
+It happens only when:
+
+- the daemon runs turns of its own in the session, as for one opened in the TUI or started by another session as an orchestrator
+- Rho knows the provider's cache lifetime, and it is 30 minutes or more: `openai`, `cliproxyapi`, or a custom host that [declares it](/providers/openai-compatible#prompt-cache-lifetime)
+- the model's prices are known, and the summary costs less than writing the conversation to the cache again
+- no turn runs, no result waits for one, and no process keeps the cache warm
+
+Work the session waits for, such as a session it started or an answer to its question, doesn't hold it back: the result reaches the session after the compaction. A prompt you send while the summary is written waits for it. The session starts over from a full summary, as after `/handoff`, and moves to its agent's [current instructions](#updated-instructions).
+
 ### Summarizer model
 
 Set a model for the `compaction` internal agent to write summaries on a cheaper model. Run `/agents`, select `compaction`, and pick a model, or edit config. Model aliases work here.

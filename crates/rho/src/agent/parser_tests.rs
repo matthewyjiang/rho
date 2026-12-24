@@ -247,6 +247,48 @@ fn starter_hears_defaults_to_turn_ends_and_only_reports_changes_the_fingerprint(
     );
 }
 
+// Covers: `compact_when_quiet` defaults to false, which keeps the
+// fingerprint of a definition written before the field; true changes it and
+// has no legacy v1 one; another value, or true on another runtime, is
+// refused at the field.
+// Owner: agent definition parser.
+#[test]
+fn compact_when_quiet_defaults_to_false_and_needs_rhos_runtime() {
+    let base = parse("---\ndescription: demo\n---\nbody\n").unwrap();
+    let read = |front_matter: &str| {
+        parse(&format!(
+            "---\ndescription: demo\n{front_matter}---\nbody\n"
+        ))
+        .map(|definition| {
+            (
+                definition.compact_when_quiet,
+                definition.fingerprint() == base.fingerprint(),
+                definition.legacy_v1_fingerprint().is_some(),
+            )
+        })
+        .map_err(|error| error.field)
+    };
+    let refused = Err(Some("compact_when_quiet".to_owned()));
+
+    assert_eq!(
+        [
+            "",
+            "compact_when_quiet: false\n",
+            "compact_when_quiet: true\n",
+            "compact_when_quiet: yes\n",
+            "runtime: claude-cli\ncompact_when_quiet: true\n",
+        ]
+        .map(read),
+        [
+            Ok((false, true, true)),
+            Ok((false, true, true)),
+            Ok((true, false, false)),
+            refused.clone(),
+            refused,
+        ]
+    );
+}
+
 // Covers: `session_model` defaults to started_sessions, which keeps the
 // fingerprint of a definition written before the field; starter changes
 // the fingerprint and has no legacy v1 one; an unknown value, starter on
@@ -520,6 +562,7 @@ fn devin_runtime_frontmatter_rules() {
         ("fast: true\nmodel: devin-swe21-low", "fast"),
         ("starter_hears: reports", "starter_hears"),
         ("session_model: starter", "session_model"),
+        ("compact_when_quiet: true", "compact_when_quiet"),
         ("options: macos", "options"),
         ("options:\n  devin_version: devin-2-5", "options"),
     ] {
