@@ -28,6 +28,7 @@ use rho_protocol::{
 };
 
 use super::{
+    daemon_background::SessionBackground,
     daemon_job,
     daemon_started::StartedSessions,
     daemon_subagents::{asking_runs, SubagentRuns},
@@ -98,6 +99,7 @@ pub(super) struct DaemonRail {
     pub(super) subagents: SubagentRuns,
     pub(super) sessions: StartedSessions,
     pub(super) workflows: WorkflowRuns,
+    pub(super) background: SessionBackground,
 }
 
 impl DaemonRail {

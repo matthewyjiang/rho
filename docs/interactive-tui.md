@@ -92,6 +92,7 @@ Most editing keys work the way they do in a normal terminal input. Run `/help` f
 | `Alt+M` | Cycle permission modes until Rho exits (not saved); during a turn, queue the next mode. Skips Auto without a classifier; configurable as `cycle_permission_mode` |
 | `Alt+U` | Move the keyboard to the latest [surface](/tools-workspace#surfaces-in-the-terminal-ui) the `ui` tool showed: `tab` and the arrow keys move between its controls, `enter` or `space` operates one, and `esc` returns to the composer |
 | `Alt+S` | Cycle output streaming for this TUI, without saving: live → paragraph → off → live. Works during a turn; configurable as `cycle_streaming_mode` |
+| `Alt+J` | List the session's [background work](/interactive-tui/activity#background-work), to read or stop it. Works during a turn; configurable as `open_background` |
 | `enter` | Send a prompt, run a selected slash command, or steer after the current assistant turn while a response is running |
 | `alt-enter` | Queue the composer contents as a follow-up that runs after the current turn ends; while idle, insert a newline. `ctrl-enter` always works as a fallback for terminals that bind `alt-enter` to fullscreen (Windows Terminal, Windows Alacritty, WezTerm). Configurable as `queue_prompt` |
 | `shift-enter` / `ctrl-j` | Insert a newline. `ctrl-j` is configurable as `insert_newline` |
@@ -189,6 +190,7 @@ A message whose first word starts with `/` but is no command, such as `/etc/host
 | `/create-agent [request]` | Alias for `/agents create`. |
 | `/init` | Survey the repository and create or update its root `AGENTS.md` with project-specific instructions. Preserves existing instructions with targeted edits. Start or switch sessions (`/new`, `/resume`) afterward to reload them. Requires skill, write, and file-edit tools; unavailable in Plan mode or during a model turn. See [Project and global instructions](/configuration#project-and-global-instructions). |
 | `/attach` | Open a picker of subagents from this directory and the sessions this one started. A subagent opens read-only in place; a session is followed, as `/jobs` attaches one. See [Activity rail](/interactive-tui/activity). |
+| `/background` | List what the session runs in the background, and what ended. `Enter` opens one, `s` stops it. See [Background work](/interactive-tui/activity#background-work). |
 | `/diff` | Open a popup listing changed files under Staged, Unstaged, and Untracked, with the selected file's patch beside them. `↑↓` or `Tab`/`Shift+Tab` move between files, `→` scrolls the patch, and typing filters by path. Patches load per file on selection, and nothing is added to the transcript. A clean worktree opens the popup with a `worktree clean` notice. |
 | `/doctor` | Open a single-pane diagnostics dashboard. Rows are grouped into Authentication, Providers, Runtimes, Workspace, Extensions, and Daemon, each with a status marker (`✓` ok, `·` info, `!` warning, `✗` failure) and a hint under any issue. The overlay opens immediately with the instant checks; provider endpoints, the Claude Code binary and login, agy, rtk, and the [daemon](/daemon#checking-the-daemon) are probed in the background and fill in as they answer, so it works during a model turn. Authentication lists only signed-in auth modes plus the active one, which warns when its key is missing; unused providers without credentials are omitted. The Antigravity row stays informational when agy is missing or signed out; it runs `agy --version` and `agy models` and warns when agy is older than 1.5.0. No secrets are displayed. Press `Esc` or `Enter` to close. The same checks run headlessly with `rho doctor [--json]`; see [automation CLI](/automation-cli). |
 | `/jobs` | List every job the [daemon](/daemon) runs, grouped by project, with its [state](/daemon#sessions-and-jobs), title, model, run time, and cost. A listed job that failed shows why under its row. Ended runs leave the list, and so does a session once the daemon unloads it. Subagents, sessions a session started, and workflow runs show under the session that started them; a subagent, started session, or workflow node leads with the agent it runs as (unless it's the default agent), and the runtime when that isn't Rho: `Claude Code` for a Claude Code session, `planner (Claude Code)` for a Claude Code agent named `planner`. Keys: `↑`/`↓` select, `Tab` jumps to the next job that needs input, `y`, `a`, or `d` allow once, allow for the session, or deny a waiting permission prompt, `m` sends a message, `c` twice cancels the turn, `n` starts a session, `/` filters the listed jobs, by state too, and `Enter` attaches: a session is followed, and a subagent's run opens read-only in place, as `/attach` opens it. Press `Tab` while starting a session to give it its own [worktree](/daemon#sessions-in-worktrees). Attaching to a session of another project moves the TUI to that session's directory. Answer plan approvals and questions after you attach. |
@@ -276,13 +278,17 @@ Rho 3 removed `/goal` and `/computer`. For `/goal`, state the outcome you want i
 
 A question, an approval, or a request for a secret can open while you write a message. The message stays as it is, attachments and undo included, and keeps the keyboard; the request shows above it. Press `Tab` to go to the request, and `Tab` again to come back to the message. In a form with several questions, `Tab` comes back from the last question and `Shift+Tab` from the first. In a `!` shell command `Tab` completes paths, so press `Esc` to leave shell mode first.
 
+`Esc` on a question or an approval also goes to the message box. It answers nothing: the request stays open above it, with what you chose, and `Tab` goes back. A second `Esc`, in the message box, stops the turn as usual, and the turn's requests close with it. In a request for a secret, `Esc` declines.
+
 With an empty message box, a request takes the keyboard when it opens. It ignores keys for the first moment, and for as long as you go on typing, so an `Enter` meant for something else never answers it. Its key hints show once it takes keys. Text typed in that moment, or text the request has no field for, goes to the message box.
 
 ## Questionnaires
 
-A form with several questions shows one question at a time. Up and Down move among that question's choices. Tab moves to the next question, and Shift+Tab moves to the previous question. Enter confirms the current question and moves forward, or submits on the last question. Esc cancels the form. The footer under the choices lists the keys that apply.
+A form with several questions shows one question at a time. Up and Down move among that question's choices. Tab moves to the next question, and Shift+Tab moves to the previous question. Enter confirms the current question and moves forward, or submits on the last question. Esc goes to the message box and [leaves the form open](#requests-while-you-write). Ctrl+C clears the current answer, and a second Ctrl+C dismisses the form: the agent is told and goes on without an answer. The footer under the choices lists the keys that apply.
 
 You can also use the mouse. Click a question's tab to show it, and click a choice to select it; on a multi-select question, each click toggles the choice. Double-clicking a single-select choice confirms it like Enter.
+
+Afterwards the transcript shows each answer with its question.
 
 Confirmation prompts, such as deleting a session, work the same way: click an option to focus it, and double-click it to confirm.
 
@@ -294,9 +300,9 @@ its assumption; the form then shows a countdown such as `Continuing with nextest
 in 4:32`, with the assumption under it, and expires after the
 [questionnaire timeout](/configuration#questionnaire-timeout) (5 minutes by
 default). A form it truly needs you for has no fallback and waits until you
-submit or cancel it. A preselected default is never a fallback.
+submit or dismiss it. A preselected default is never a fallback.
 
-Any keyboard, paste, or mouse interaction pauses the countdown permanently for
+Any keyboard, paste, or mouse interaction, `Esc` included, pauses the countdown permanently for
 that form. Typing a message under the form does not; going to it with `Tab` does. Nothing automatically submits while you edit. Mouse movement counts
 as interaction, even without a click. Explicit submit still returns your answers
 with `source: "user"`. Expiry returns the fallback with
@@ -311,7 +317,7 @@ another question or an approval then gets its whole timeout.
 
 ## Activity rail
 
-Live turns, background agents, and process jobs hang off a spinner at the bottom of the transcript. Click a row to attach or peek. Details: [Activity rail](/interactive-tui/activity).
+Live turns, background agents, workflows, and processes hang off a spinner at the bottom of the transcript. Click a row to open it, or press `Alt+J` to list, read, and stop them. Details: [Activity rail](/interactive-tui/activity).
 
 ## Attachments
 

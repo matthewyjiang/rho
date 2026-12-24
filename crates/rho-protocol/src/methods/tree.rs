@@ -14,10 +14,22 @@ use serde::{Deserialize, Serialize};
 
 use super::{is_zero, CompactionCounts, MessageId, SessionId};
 
-/// List a loaded session's conversation tree, and the workspace checkpoint
-/// of each turn. An unloaded session is
-/// [`crate::ErrorCode::SessionNotLoaded`]. A daemon that predates it answers
+/// List a session's conversation tree, and the workspace checkpoint of each
+/// turn. A daemon that predates it answers
 /// [`crate::ErrorCode::MethodNotFound`].
+///
+/// A session the daemon has not loaded is read from its saved file, whoever
+/// has it open, without loading it or changing anything: every row's
+/// [`SessionTreeRow::checkpoints`] is left out, as only a loaded session
+/// rewinds. Attach to it, then ask again. A file that does not read is
+/// [`crate::ErrorCode::SessionOpenFailed`]. A daemon before rho 3.32
+/// answers [`crate::ErrorCode::SessionNotLoaded`] for every unloaded
+/// session.
+///
+/// A session that an agent on another runtime than rho's runs has no such
+/// tree, loaded or not, and is [`crate::ErrorCode::EngineUnsupported`]; an
+/// unloaded one on a runtime the daemon does not know, or a run whose
+/// record is gone, is `SessionOpenFailed`, as attaching to it is.
 ///
 /// While a turn runs, or another job writes the session, the answer is the
 /// tree as last saved, without waiting for the turn: every row's
@@ -149,8 +161,8 @@ pub struct SessionTreeRow {
     /// rewinds: a prompt's turn, then any turn that carried it on without
     /// a prompt of its own, such as one delivering background results.
     /// Empty when they took none, or only ones too old to rewind, and on
-    /// every row of a tree answered while a turn runs ([`SESSION_TREE`]):
-    /// ask again once it ends.
+    /// every row of a tree answered while a turn runs or while the session
+    /// is not loaded ([`SESSION_TREE`]): ask again once it ended, or loaded.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub checkpoints: Vec<TurnCheckpoint>,
 }

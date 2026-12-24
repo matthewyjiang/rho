@@ -115,3 +115,19 @@ fn daemon_answers_extend_the_output_held() {
     view.extend(daemon_answer(2, 5, &[3, 4]));
     assert_eq!(held(&view), (vec![2, 3, 4], true, 5));
 }
+
+// Covers: a daemon that restarted while a running process's output is read
+// knows the process no more: what was read must stay, readable and copyable,
+// and the view must neither claim it still runs nor go on asking.
+// Owner: pure unit (peek view of a daemon session's process)
+#[test]
+fn output_read_stays_when_the_daemon_no_longer_has_it() {
+    let mut view = daemon_view();
+    view.extend(daemon_answer(0, 1, &[0]));
+    view.output_gone();
+
+    assert_eq!(view.output_text(), "line");
+    assert!(!view.reads_on());
+    assert!(!view.view.snapshot.state.is_live());
+    assert!(view.listed.is_some());
+}

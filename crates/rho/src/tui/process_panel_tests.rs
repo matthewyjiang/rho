@@ -48,7 +48,7 @@ fn desired_height_caps_at_two_and_overflow_summarizes() {
     let lines = panel.lines(80, 8, /*continues_below*/ false);
     assert_eq!(lines.len(), 2);
     assert!(line_text(&lines[0]).contains("sleep 1"));
-    assert!(line_text(&lines[1]).contains("2 more jobs"));
+    assert!(line_text(&lines[1]).contains("2 more processes"));
 }
 
 // Covers: whole-second snapshots must not force a redraw every poll.

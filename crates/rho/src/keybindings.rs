@@ -24,6 +24,11 @@ pub struct Keybindings {
     pub toggle_tool_output: KeyBinding,
     /// Cycles cosmetic text streaming while idle or during a turn.
     pub cycle_streaming_mode: KeyBinding,
+    /// Opens the session's background work. Unbound when omitted and the
+    /// Alt+J default is already taken by another binding, so existing
+    /// configs keep loading.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub open_background: Option<KeyBinding>,
     /// Cycles permission modes until Rho exits, queueing during a turn.
     /// Unbound when omitted and the Alt+M default is already taken by
     /// another binding, so existing configs keep loading.
@@ -71,6 +76,7 @@ impl Default for Keybindings {
             jump_to_bottom: KeyBinding::control_code(KeyCode::End),
             toggle_tool_output: KeyBinding::control('o'),
             cycle_streaming_mode: KeyBinding::alt(KeyCode::Char('s')),
+            open_background: Some(KeyBinding::alt(KeyCode::Char('j'))),
             cycle_permission_mode: Some(KeyBinding::alt(KeyCode::Char('m'))),
             insert_newline: KeyBinding::control('j'),
             queue_prompt: KeyBinding::alt(KeyCode::Enter),
@@ -105,6 +111,12 @@ impl Keybindings {
             .is_some_and(|binding| binding.matches(event))
     }
 
+    pub fn open_background_matches(&self, event: KeyEvent) -> bool {
+        self.open_background
+            .as_ref()
+            .is_some_and(|binding| binding.matches(event))
+    }
+
     pub fn queue_prompt_matches(&self, event: KeyEvent) -> bool {
         self.queue_prompt.matches(event) || Self::queue_prompt_fallback().matches(event)
     }
@@ -120,6 +132,7 @@ struct PartialKeybindings {
     jump_to_bottom: Option<KeyBinding>,
     toggle_tool_output: Option<KeyBinding>,
     cycle_streaming_mode: Option<KeyBinding>,
+    open_background: Option<KeyBinding>,
     cycle_permission_mode: Option<KeyBinding>,
     insert_newline: Option<KeyBinding>,
     queue_prompt: Option<KeyBinding>,
@@ -149,6 +162,7 @@ impl<'de> Deserialize<'de> for Keybindings {
             && partial.reset_conversation.as_ref() == Some(&legacy_reset_shortcut);
         let defaults = Self::default();
         let explicit_permission_cycle = partial.cycle_permission_mode.is_some();
+        let explicit_background = partial.open_background.is_some();
         let mut keybindings = Self {
             editing_mode: EditingMode::Default,
             reset_conversation: partial.reset_conversation.filter(|_| !migrate_legacy_reset),
@@ -170,6 +184,7 @@ impl<'de> Deserialize<'de> for Keybindings {
             cycle_streaming_mode: partial
                 .cycle_streaming_mode
                 .unwrap_or(defaults.cycle_streaming_mode),
+            open_background: partial.open_background.or(defaults.open_background),
             cycle_permission_mode: partial
                 .cycle_permission_mode
                 .or(defaults.cycle_permission_mode),
@@ -201,72 +216,107 @@ impl<'de> Deserialize<'de> for Keybindings {
                 "reset_conversation and search_prompt_history must use different keys",
             ));
         }
-        for (name, binding) in [
-            (
-                "reset_conversation",
-                keybindings.reset_conversation.as_ref(),
-            ),
-            (
-                "search_prompt_history",
-                Some(&keybindings.search_prompt_history),
-            ),
-            ("search_transcript", Some(&keybindings.search_transcript)),
-            ("open_editor", Some(&keybindings.open_editor)),
-            ("jump_to_bottom", Some(&keybindings.jump_to_bottom)),
-            ("toggle_tool_output", Some(&keybindings.toggle_tool_output)),
-            (
-                "cycle_streaming_mode",
-                Some(&keybindings.cycle_streaming_mode),
-            ),
-            ("insert_newline", Some(&keybindings.insert_newline)),
-            ("queue_prompt", Some(&keybindings.queue_prompt)),
-            ("paste_image", Some(&keybindings.paste_image)),
-            ("edit_pending_input", Some(&keybindings.edit_pending_input)),
-            (
-                "manage_pending_input",
-                Some(&keybindings.manage_pending_input),
-            ),
-            ("cycle_pinned_model", Some(&keybindings.cycle_pinned_model)),
-            (
-                "cycle_pinned_model_back",
-                Some(&keybindings.cycle_pinned_model_back),
-            ),
-            // Undo and redo run after every other chord, so an explicit cycle
-            // key wins over them instead of failing startup. Saved configs
-            // spell out the undo defaults, so explicit undo is no signal.
-            (
-                "undo",
-                (!explicit_permission_cycle).then_some(&keybindings.undo),
-            ),
-            (
-                "redo",
-                (!explicit_permission_cycle).then_some(&keybindings.redo),
-            ),
-        ] {
-            if binding.is_none() || binding != keybindings.cycle_permission_mode.as_ref() {
-                continue;
-            }
-            // Configs written before this binding existed may already use
-            // Alt+M; the implicit default yields instead of failing startup.
-            if !explicit_permission_cycle {
-                keybindings.cycle_permission_mode = None;
-                break;
-            }
-            return Err(serde::de::Error::custom(format!(
-                "cycle_permission_mode and {name} must use different keys"
-            )));
-        }
-        if let Some(binding) = &keybindings.cycle_permission_mode {
-            if let Some(reserved) =
-                ReservedComposerKey::from_key(KeyEvent::new(binding.code, binding.modifiers))
-            {
-                return Err(serde::de::Error::custom(format!(
-                    "cycle_permission_mode conflicts with a reserved composer key: {}",
-                    reserved.reason()
-                )));
-            }
-        }
+        // Undo and redo run after every other chord, so an explicit cycle key
+        // wins over them instead of failing startup. Saved configs spell out
+        // the undo defaults, so explicit undo is no signal.
+        let undo_yields = |name: &str| explicit_permission_cycle && matches!(name, "undo" | "redo");
+        let background = keybindings
+            .open_background
+            .as_ref()
+            .filter(|_| explicit_background)
+            .map(|binding| ("open_background", binding));
+        let cycle_taken_by = keybindings.cycle_permission_mode.as_ref().and_then(|key| {
+            keybindings
+                .required()
+                .into_iter()
+                .chain(background)
+                .find(|(name, binding)| *binding == key && !undo_yields(name))
+                .map(|(name, _)| name)
+        });
+        keybindings.cycle_permission_mode = resolve_optional(
+            "cycle_permission_mode",
+            keybindings.cycle_permission_mode.take(),
+            explicit_permission_cycle,
+            cycle_taken_by,
+        )
+        .map_err(serde::de::Error::custom)?;
+        let cycle = keybindings
+            .cycle_permission_mode
+            .as_ref()
+            .map(|binding| ("cycle_permission_mode", binding));
+        let background_taken_by = keybindings.open_background.as_ref().and_then(|key| {
+            keybindings
+                .required()
+                .into_iter()
+                .chain(cycle)
+                .find(|(_, binding)| *binding == key)
+                .map(|(name, _)| name)
+        });
+        keybindings.open_background = resolve_optional(
+            "open_background",
+            keybindings.open_background.take(),
+            explicit_background,
+            background_taken_by,
+        )
+        .map_err(serde::de::Error::custom)?;
         Ok(keybindings)
+    }
+}
+
+impl Keybindings {
+    /// Every binding with its config name, but the two that yield their
+    /// default to these.
+    fn required(&self) -> Vec<(&'static str, &KeyBinding)> {
+        let mut bindings = vec![
+            ("search_prompt_history", &self.search_prompt_history),
+            ("search_transcript", &self.search_transcript),
+            ("open_editor", &self.open_editor),
+            ("jump_to_bottom", &self.jump_to_bottom),
+            ("toggle_tool_output", &self.toggle_tool_output),
+            ("cycle_streaming_mode", &self.cycle_streaming_mode),
+            ("insert_newline", &self.insert_newline),
+            ("queue_prompt", &self.queue_prompt),
+            ("paste_image", &self.paste_image),
+            ("edit_pending_input", &self.edit_pending_input),
+            ("manage_pending_input", &self.manage_pending_input),
+            ("cycle_pinned_model", &self.cycle_pinned_model),
+            ("cycle_pinned_model_back", &self.cycle_pinned_model_back),
+            ("undo", &self.undo),
+            ("redo", &self.redo),
+        ];
+        if let Some(reset) = &self.reset_conversation {
+            bindings.push(("reset_conversation", reset));
+        }
+        bindings
+    }
+}
+
+/// `binding` of the setting `name`, unless `taken_by` names another setting
+/// with the same key: a default yields to it, so configs written before the
+/// setting existed keep loading, and an `explicit` one is an error, as one
+/// on a key the composer reserves is.
+fn resolve_optional(
+    name: &str,
+    binding: Option<KeyBinding>,
+    explicit: bool,
+    taken_by: Option<&str>,
+) -> Result<Option<KeyBinding>, String> {
+    let Some(binding) = binding else {
+        return Ok(None);
+    };
+    if let Some(other) = taken_by {
+        return if explicit {
+            Err(format!("{name} and {other} must use different keys"))
+        } else {
+            Ok(None)
+        };
+    }
+    match ReservedComposerKey::from_key(KeyEvent::new(binding.code, binding.modifiers)) {
+        Some(reserved) => Err(format!(
+            "{name} conflicts with a reserved composer key: {}",
+            reserved.reason()
+        )),
+        None => Ok(Some(binding)),
     }
 }
 

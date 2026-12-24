@@ -327,6 +327,117 @@ async fn a_context_denies_downloads() {
     );
 }
 
+// Covers: a user who brings a place for downloads gets them saved there by
+// guid, in a directory of the context's that goes when the user lets the
+// context go.
+// Owner: browser manager
+#[tokio::test]
+async fn a_context_saves_downloads_only_for_a_user_who_takes_them() {
+    let (core, fakes) = manager();
+    let root = tempfile::tempdir().unwrap();
+    let dir = root.path().to_path_buf();
+    let prepare: crate::downloads::PrepareDir = Arc::new(move || Ok(dir.clone()));
+    let downloads = Downloads::new(crate::downloads::DownloadOptions::new(
+        Arc::clone(&prepare),
+        prepare,
+    ));
+    let context = within(core.context_saving(&"a", Some(&downloads)))
+        .await
+        .unwrap();
+
+    let sent = fakes.browser(0).sent.lock().unwrap().clone();
+    let set = sent
+        .iter()
+        .find(|request| request["method"] == "Browser.setDownloadBehavior")
+        .map(|request| request["params"].clone())
+        .unwrap();
+    let incoming = PathBuf::from(set["downloadPath"].as_str().unwrap());
+    assert_eq!(
+        (set, incoming.is_dir(), incoming.parent()),
+        (
+            json!({
+                "behavior": "allowAndName",
+                "browserContextId": id(&context),
+                "downloadPath": incoming,
+                "eventsEnabled": true,
+            }),
+            true,
+            Some(root.path())
+        )
+    );
+    drop(context);
+    within(core.release(&"a")).await;
+    within(async {
+        while incoming.exists() {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await;
+}
+
+// Covers: a running download keeps the browser open after the call that
+// started it let its context go, and no longer once it is done. Otherwise
+// one longer than the idle limit is cut off whenever no other call comes.
+// Owner: browser manager
+#[tokio::test]
+async fn a_running_download_holds_the_browser_open() {
+    let (core, fakes) = manager();
+    let root = tempfile::tempdir().unwrap();
+    let dir = |name: &str| -> crate::downloads::PrepareDir {
+        let dir = root.path().join(name);
+        std::fs::create_dir(&dir).unwrap();
+        Arc::new(move || Ok(dir.clone()))
+    };
+    let downloads = Downloads::new(crate::downloads::DownloadOptions::new(
+        dir("incoming"),
+        dir("saved"),
+    ));
+    let context = within(core.context_saving(&"a", Some(&downloads)))
+        .await
+        .unwrap();
+    let generation = core.generation().await.unwrap();
+    let incoming = std::fs::read_dir(root.path().join("incoming"))
+        .unwrap()
+        .next()
+        .unwrap()
+        .unwrap()
+        .path();
+    let send = |message: Value| {
+        let browser = fakes.browser(0);
+        let mut replies = browser.replies.lock().unwrap();
+        let pipe = replies.as_mut().unwrap();
+        pipe.write_all(format!("{message}\0").as_bytes()).unwrap();
+    };
+
+    std::fs::write(incoming.join("g.crdownload"), "x").unwrap();
+    send(json!({ "method": "Browser.downloadWillBegin", "params": {
+        "frameId": "F", "guid": "g", "url": "https://site.test/a", "suggestedFilename": "a",
+    } }));
+    within(async {
+        while downloads.begun() == 0 {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await;
+    drop(context);
+    let past_idle = Instant::now() + 2 * IDLE;
+    let while_running = core.unload_if_idle(generation, past_idle).await;
+
+    std::fs::rename(incoming.join("g.crdownload"), incoming.join("g")).unwrap();
+    send(json!({ "method": "Browser.downloadProgress", "params": {
+        "guid": "g", "totalBytes": 1, "receivedBytes": 1, "state": "completed",
+    } }));
+    within(downloads.settled(1, IDLE)).await;
+    let past_idle = Instant::now() + 2 * IDLE;
+    let once_done = core.unload_if_idle(generation, past_idle).await;
+
+    assert!(
+        matches!(while_running, IdleCheck::Wait(_)),
+        "{while_running:?}"
+    );
+    assert_eq!(once_done, IdleCheck::Unloaded);
+}
+
 // Covers: a context whose downloads could not be denied is disposed of,
 // not handed out or left behind in the browser.
 // Owner: browser manager
