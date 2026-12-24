@@ -694,7 +694,8 @@ impl ServedTools {
     pub(super) fn deliver_into_turn(&mut self) -> TurnBackground {
         let held = self.held.take();
         let delivery = acp_background::bind(self.session.to_string(), self, held);
-        TurnDelivery::start(delivery, self.model_slot.activity().clone())
+        let activity = self.model_slot.activity().clone();
+        TurnDelivery::start(delivery, activity, self.report.clone())
     }
 
     /// Keeps the children's notice binding a turn left, for the next.

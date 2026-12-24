@@ -47,6 +47,7 @@ pub(in crate::session) fn display_through(
             key: row.key,
             subagent: row.subagent,
             message_origin: row.message_origin,
+            output: row.output,
         })
         .collect();
     normalize_loaded_history_by(
@@ -60,6 +61,7 @@ pub(in crate::session) fn display_through(
             turn_end: None,
             subagent: None,
             message_origin: None,
+            output: None,
         },
     );
     Ok(messages)
@@ -93,12 +95,8 @@ pub(crate) fn insert_interrupted_display_placeholders(
     normalize_loaded_history_by(
         &mut messages,
         |stored| &mut stored.message,
-        |source, result| StoredDisplayMessage {
-            timestamp: source.timestamp.clone(),
-            message: Message::ToolResult(result.into()),
-            key: None,
-            subagent: None,
-            message_origin: None,
+        |source, result| {
+            StoredDisplayMessage::new(source.timestamp.clone(), Message::ToolResult(result.into()))
         },
     );
     messages

@@ -1,24 +1,29 @@
-//! Joining once (`docs/mesh.md`, "Vouching for a device"): a machine
-//! vouches for a device paired with it to the machines linked with it, so
-//! the device pairs with each of them without a person pairing it there
-//! again.
+//! Joining once (`docs/mesh.md`, "Vouching for a device"): machine A
+//! vouches for a person's client to the machines linked with A only
+//! while A accepts connections. If A's bridge isn't running before the
+//! request to B or before handing out B's code, a client on A's socket
+//! gets [`crate::ErrorCode::BridgeNotSetUp`].
 //!
-//! The client drives it, one machine at a time. Paired with machine A, it
+//! On A's own socket, including over ssh, the client needs no pairing
+//! with A. Older daemons with a running bridge return
+//! [`VouchRefusal::UnknownClient`] for an unpaired id. Through A's bridge
+//! the client must have paired with A directly, not by vouch.
+//!
+//! The client drives it, one machine at a time. Connected to A, it
 //! calls [`DEVICE_VOUCH`] on A for each machine A's [`super::MESH_LIST`]
 //! lists. A asks that machine, B, over their link with
 //! [`MESH_DEVICE_MINT`]. B checks its own rules and mints an ordinary
 //! one-time pairing code, which A hands the client as B's pairing string
 //! ([`VouchedPairing`]). The client redeems it directly at B's bridge
 //! ([`crate::PairRequest`]) for a token of B's own: no token passes
-//! through A, and A keeps nothing of the join.
+//! through A.
 //!
 //! B accepts a vouch from A only while its setting is on
 //! ([`MESH_ACCEPT_VOUCHED`]), as it is by default, and only while it lets A
 //! do all that a new link may ([`super::LinkGrant::default`]). A device's
 //! token controls B fully, which must not reach past a grant someone on B
-//! lowered. A vouches only for a device paired with it directly, never for
-//! one vouched to it, and B never passes a vouch on, so vouches never
-//! chain. Each refusal is [`crate::ErrorCode::VouchRefused`], whose `data`,
+//! lowered. B never passes a vouch on. Each refusal is
+//! [`crate::ErrorCode::VouchRefused`], whose `data`,
 //! a [`VouchRefusal`], says which.
 //!
 //! A daemon serves these once it names [`super::DaemonFeature::JoinOnce`].
@@ -110,9 +115,9 @@ pub struct DeviceVouchParams {
     /// or its daemon's id. One not linked is
     /// [`crate::ErrorCode::MachineNotLinked`].
     pub machine: String,
-    /// The client's id, which it sent when it redeemed its code here: the
-    /// device vouched for. It must have been paired with this machine
-    /// directly, by a person, not vouched for to it.
+    /// The id the client will send when redeeming the code. Through the
+    /// bridge it must also identify a device paired here directly. On the
+    /// daemon's own socket no local pairing is needed.
     pub client_id: DeviceClientId,
 }
 
@@ -139,7 +144,7 @@ pub struct MeshDeviceMintParams {
 }
 
 impl MeshDeviceMintParams {
-    /// A code for client `client_id`, called `label` where it paired.
+    /// A code for client `client_id`, called `label` by the vouching machine.
     pub fn new(client_id: DeviceClientId, label: impl Into<String>) -> Self {
         Self {
             client_id,
@@ -238,12 +243,11 @@ pub enum VouchRefusal {
     /// The machine lets the vouching machine do less than a new link may,
     /// so a device it vouches for would get more there than its agents.
     GrantLowered,
-    /// No device paired with the vouching machine sent that client id: it
-    /// was paired by a client that sends none, or revoked since.
+    /// Through the bridge, no device paired with the vouching machine sent
+    /// that client id: it was paired by a client that sends none, or revoked since.
     UnknownClient,
-    /// The device was itself vouched for to the vouching machine, by
-    /// `vouched_by`; only a machine a person paired it with vouches for
-    /// it, so vouches never chain.
+    /// Through the bridge, the only devices with this id were themselves
+    /// vouched for here. `vouched_by` names the first one's origin.
     VouchedDevice { vouched_by: DaemonId },
     /// [`MESH_DEVICE_MINT`] came from a connection other than a linked
     /// machine's own, which mints nothing.
