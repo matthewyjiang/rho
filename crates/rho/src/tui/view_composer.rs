@@ -35,7 +35,7 @@ use super::{
     MIN_COMMAND_DESCRIPTION_WIDTH,
 };
 
-/// Rows of a session outside an inline picker that must stay visible: history
+/// Rows of a session outside an inline picker or choice that must stay visible: history
 /// headroom, the composer divider, and the statusline.
 const PICKER_RESERVED_FEED_ROWS: usize = 5;
 
@@ -259,6 +259,9 @@ impl App {
             ComposerMode::InlineChoice(modal) => inline_choice_frame(
                 &modal.choice,
                 width,
+                /*room*/
+                self.viewport_under_rails(viewport_height)
+                    .saturating_sub(PICKER_RESERVED_FEED_ROWS),
                 /*return_to_parent*/ modal.parent_picker.is_some(),
             ),
             request @ (ComposerMode::Questionnaire(_)

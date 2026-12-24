@@ -451,8 +451,7 @@ pub static COMMANDS: &[CommandSpec] = &[
         id: CommandId::Machines,
         name: "machines",
         usage: "/machines",
-        // Syncing settings joins this once the page can do it.
-        description: "link machines and change what each may do",
+        description: "link machines and sync settings between them",
         argument_choices: &[],
     },
     CommandSpec {

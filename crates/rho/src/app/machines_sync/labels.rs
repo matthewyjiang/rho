@@ -16,8 +16,19 @@ use crate::{
 /// The setting that says what agents may do without asking.
 pub(super) const MODE: &str = "behavior.permission_mode";
 
+/// What `value` lets agents do, when `key` is the permission mode: said
+/// wherever a person picks one that goes to several machines.
+pub(crate) fn mode_allows(key: &SettingKey, value: &SettingValue) -> Option<&'static str> {
+    match value {
+        SettingValue::Text(mode) if key.as_str() == MODE => {
+            Some(mode.parse::<PermissionMode>().ok()?.description())
+        }
+        _ => None,
+    }
+}
+
 /// `text` from another machine or the config file, on one line.
-pub(crate) fn plain(text: &str) -> String {
+pub(super) fn plain(text: &str) -> String {
     escape_controls(text, LineBreaks::Escape)
 }
 

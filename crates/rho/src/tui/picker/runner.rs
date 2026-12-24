@@ -96,6 +96,7 @@ pub(super) async fn run(
                 | PickerKeyEffect::Handled
                 | PickerKeyEffect::ToggleFavorite
                 | PickerKeyEffect::ToggleModelScope
+                | PickerKeyEffect::SwitchScope
                 | PickerKeyEffect::DeleteRow => {}
             }
         }

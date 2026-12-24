@@ -547,6 +547,7 @@ impl App {
             | Entry::Assistant(_)
             | Entry::Reasoning(_)
             | Entry::Notice(_)
+            | Entry::Alert(_)
             | Entry::Changelog(_)
             | Entry::Error(_) => rows
                 .entry_code_block_rows(index)

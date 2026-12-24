@@ -24,6 +24,8 @@ use super::{
     config_row::ConfigRow,
     daemon_requests::SettingsWords,
     daemon_settings::{DaemonSettings, SettingsNamespace},
+    sync_config::ConfigScope,
+    sync_state::{SyncRead, SyncReading},
     text_input::TextInput,
     App, ComposerMode, Entry, PickerItem, TuiSettings, UiPicker,
 };
@@ -44,6 +46,8 @@ pub(super) enum ConfigPage {
         namespace: SettingsNamespace,
         key: SettingKey,
     },
+    /// What is left to choose before this machine syncs all its settings.
+    SyncSetup,
     /// The advisor model page `/advisor on` opens: choosing a model also
     /// turns the advisor on.
     AdvisorOn,
@@ -71,7 +75,8 @@ impl ConfigPage {
             | Self::Machine { .. }
             | Self::MachineAccess { .. }
             | Self::LinkMachine
-            | Self::Linking => true,
+            | Self::Linking
+            | Self::SyncSetup => true,
             Self::Root
             | Self::SessionModel
             | Self::SessionPermissionMode
@@ -95,7 +100,16 @@ pub(super) enum SettingsUpdate {
 
 impl App {
     pub(super) fn open_daemon_config(&mut self) {
-        if let Some(picker) = self.config_page_picker(&ConfigPage::Root) {
+        self.config_scope = Some(ConfigScope::AllMachines);
+        if let Some(SyncReading::Failed(_)) =
+            (self.daemon_settings.as_ref()).map(DaemonSettings::sync_reading)
+        {
+            self.read_sync();
+        }
+        if let Some(mut picker) = self.config_page_picker(&ConfigPage::Root) {
+            if let Some(why) = self.sync_trouble() {
+                picker.show_error(why.text());
+            }
             self.input_ui.set_composer(ComposerMode::Picker(picker));
         }
     }
@@ -110,16 +124,20 @@ impl App {
             ConfigPage::SessionPermissionMode => self.daemon_permission_picker()?,
             ConfigPage::Category { namespace, id } => {
                 let settings = self.daemon_settings.as_ref()?;
-                UiPicker::config(
-                    settings.category_label(*namespace, id),
-                    settings.setting_rows(*namespace, id),
-                )
+                let mut rows = settings.setting_rows(*namespace, id);
+                self.sync_setting_rows(&mut rows);
+                UiPicker::config(settings.category_label(*namespace, id), rows)
             }
             ConfigPage::Setting { namespace, key } => {
                 let settings = self.daemon_settings.as_ref()?;
                 let label = settings.spec(*namespace, key)?.label.clone();
-                UiPicker::config(label, settings.value_rows(*namespace, key)?)
+                let rows = match self.sync_value_rows(*namespace, key) {
+                    Some(rows) => rows?,
+                    None => settings.value_rows(*namespace, key)?,
+                };
+                UiPicker::config(label, rows)
             }
+            ConfigPage::SyncSetup => self.sync_setup_picker()?,
             ConfigPage::AdvisorOn => self.advisor_on_picker()?,
             ConfigPage::Machines => self.machines_picker()?,
             ConfigPage::Machine { id } => self.machine_picker(id)?,
@@ -136,6 +154,7 @@ impl App {
             | ConfigPage::MachineAccess { .. } => picker.select_badged(),
             ConfigPage::Root
             | ConfigPage::Category { .. }
+            | ConfigPage::SyncSetup
             | ConfigPage::SessionModel
             | ConfigPage::SessionPermissionMode
             | ConfigPage::Machines
@@ -143,7 +162,10 @@ impl App {
             | ConfigPage::LinkMachine
             | ConfigPage::Linking => {}
         }
-        Some(picker.with_config_page(page.clone()))
+        Some(
+            self.with_config_scope(picker, page)
+                .with_config_page(page.clone()),
+        )
     }
 
     fn daemon_root_picker(&self) -> Option<UiPicker> {
@@ -168,7 +190,9 @@ impl App {
         }
         items.push(session("Permission mode", ConfigRow::SessionPermissionMode));
         if let Some(settings) = &self.daemon_settings {
-            items.extend(settings.category_rows());
+            let mut rows = settings.category_rows();
+            self.sync_root_rows(&mut rows);
+            items.extend(rows);
         }
         let local = |label: &str, row: ConfigRow, detail: &str| PickerItem {
             section: Some("This terminal".into()),
@@ -232,15 +256,23 @@ impl App {
         let Some(page) = picker.config_page() else {
             return;
         };
+        let has_parent = picker.has_parent();
         if self.config_page_picker(&page).is_none() {
-            if page.is_about_machines() {
-                self.close_value_page();
-                // Its parent may be gone with it, as a machine's own page.
-                if self.on_machines_picker() {
+            match page {
+                page if page.is_about_machines() => {
+                    self.close_value_page();
+                    // Its parent may be gone with it, as a machine's own page.
+                    if self.on_machines_picker() {
+                        self.refresh_open_config_page();
+                    }
+                }
+                // The page it opened from shows the setting some other way,
+                // or gives way in turn.
+                ConfigPage::Setting { .. } if has_parent => {
+                    self.close_value_page();
                     self.refresh_open_config_page();
                 }
-            } else {
-                self.reopen_config_root("");
+                _ => self.reopen_config_root(""),
             }
             return;
         }
@@ -280,20 +312,30 @@ impl App {
             }
             ConfigRow::Theme => return self.open_theme_picker_from_config(),
             ConfigRow::ClearPromptHistory => return self.prompt_clear_prompt_history(),
-            ConfigRow::Setting { namespace, key } => self.change_setting(namespace, key),
+            ConfigRow::Setting { namespace, key } => {
+                if !self.open_sync_page(namespace, &key)? {
+                    self.change_setting(namespace, key);
+                }
+            }
+            ConfigRow::EnterValue { key } => self.change_setting(SettingsNamespace::Agent, key),
+            ConfigRow::UseShared { key } => {
+                self.close_value_page();
+                self.use_shared(&key);
+            }
             ConfigRow::Set {
                 namespace,
                 key,
                 value,
             } => {
                 self.close_value_page();
-                self.write_setting(namespace, SettingChange::Set { key, value });
+                self.write_scoped_setting(namespace, SettingChange::Set { key, value });
             }
             ConfigRow::Reset { namespace, key } => {
                 self.close_value_page();
-                self.write_setting(namespace, SettingChange::Reset { key });
+                self.write_scoped_setting(namespace, SettingChange::Reset { key });
             }
             ConfigRow::Machine(row) => return self.commit_machine_row(row),
+            ConfigRow::Sync(row) => return self.commit_sync_row(row),
             ConfigRow::EnableAdvisor { model } => {
                 self.close_value_page();
                 self.enable_advisor(model);
@@ -326,14 +368,14 @@ impl App {
         let Some(spec) = settings.spec(namespace, &key) else {
             return;
         };
-        let current = settings.value(namespace, &key).cloned();
+        let current = self.config_value(namespace, &key);
         match &spec.kind {
             SettingKind::Bool => {
                 let on = matches!(
                     current.or_else(|| spec.default.clone()),
                     Some(SettingValue::Bool(true))
                 );
-                self.write_setting(
+                self.write_scoped_setting(
                     namespace,
                     SettingChange::Set {
                         key,
@@ -361,24 +403,23 @@ impl App {
                 } else {
                     String::new()
                 };
-                let label = format!(
-                    "{} ({range}{unit}{or_unlimited})",
-                    status_label(&spec.label)
-                );
                 let value = match current {
                     Some(SettingValue::Integer(number)) => number.to_string(),
                     Some(SettingValue::Text(text)) => text,
                     _ => String::new(),
                 };
-                self.open_input_over_page(TextInput::setting(namespace, key, label, value));
+                let (scope, label) = self.scoped_label(namespace, &key, status_label(&spec.label));
+                // The range last, as a narrow terminal cuts it off.
+                let label = format!("{label} ({range}{unit}{or_unlimited})");
+                self.open_input_over_page(TextInput::setting(namespace, key, scope, label, value));
             }
             SettingKind::Text => {
-                let label = status_label(&spec.label);
+                let (scope, label) = self.scoped_label(namespace, &key, status_label(&spec.label));
                 let value = match current {
                     Some(SettingValue::Text(text)) => text,
                     _ => String::new(),
                 };
-                self.open_input_over_page(TextInput::setting(namespace, key, label, value));
+                self.open_input_over_page(TextInput::setting(namespace, key, scope, label, value));
             }
             _ => self.set_status(format!(
                 "this rho cannot change {}",
@@ -397,11 +438,14 @@ impl App {
             .set_composer(ComposerMode::TextInput(input.with_return_picker(page)));
     }
 
-    /// Saves what the line editor holds for `key`; empty resets it.
+    /// Saves what the line editor holds for `key`; empty resets it. Nothing
+    /// is saved when it would no longer go to the machines of `scope`, which
+    /// the editor named.
     pub(super) fn commit_setting_input(
         &mut self,
         namespace: SettingsNamespace,
         key: SettingKey,
+        scope: Option<ConfigScope>,
         text: &str,
     ) {
         let Some(settings) = &self.daemon_settings else {
@@ -410,6 +454,13 @@ impl App {
         let Some(spec) = settings.spec(namespace, &key) else {
             return;
         };
+        if self.setting_scope(namespace, &key) != scope {
+            let label = status_label(&spec.label);
+            self.close_setting_input();
+            return self.show_settings_error(format!(
+                "could not change {label}: what syncs changed meanwhile; try again"
+            ));
+        }
         let takes_unlimited = settings.takes_unlimited(namespace, &key);
         let text = text.trim();
         let change = if text.is_empty() {
@@ -443,7 +494,7 @@ impl App {
         match change {
             Ok(change) => {
                 self.close_setting_input();
-                self.write_setting(namespace, change);
+                self.write_scoped_setting(namespace, change);
             }
             Err(problem) => self.insert_entry(&Entry::Error(format!(
                 "could not save {}: {problem}",
@@ -471,7 +522,7 @@ impl App {
     /// Writes `change`, from any page: after a yes when it deletes saved
     /// prompts, and with the advisor off when it resets the advisor's model.
     pub(super) fn write_setting(&mut self, namespace: SettingsNamespace, change: SettingChange) {
-        if self.resets_the_advisor_model(namespace, &change) {
+        if (self.turns_the_advisor_off(namespace, &change)).is_some() {
             self.reset_advisor_model();
             return;
         }
@@ -609,6 +660,10 @@ impl App {
                     ));
                 }
                 self.daemon_settings = Some(*settings);
+                // A read under way was on the connection before.
+                self.sync_read = SyncRead::Settled;
+                self.sync_set_up = Default::default();
+                self.tell_new_approvals();
                 (Some(values), problems)
             }
             SettingsUpdate::Unreadable(error) => {
@@ -755,7 +810,7 @@ fn lowered_prompt_history_limit(
 
 /// `label` as status text names it: lowercase, unless its first word is a
 /// name: a search backend, or a word with an inner capital such as `RTK`.
-fn status_label(label: &str) -> String {
+pub(super) fn status_label(label: &str) -> String {
     let first = label.split_whitespace().next().unwrap_or_default();
     if first.chars().skip(1).any(char::is_uppercase)
         || SearchBackend::ALL
@@ -772,7 +827,7 @@ fn status_label(label: &str) -> String {
 }
 
 /// When a write takes effect, as its status says it.
-fn applies_status(applies: Applies) -> Option<&'static str> {
+pub(super) fn applies_status(applies: Applies) -> Option<&'static str> {
     match applies {
         Applies::NextTurn => Some("applies next turn"),
         Applies::NextSession => Some("applies to new sessions"),

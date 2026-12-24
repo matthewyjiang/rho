@@ -216,6 +216,8 @@ pub(super) enum DaemonView {
     SettingsChanged(Box<rho_protocol::ConfigChangedParams>),
     /// A settings write of this TUI's did not save, and why.
     SettingRefused(String),
+    /// What this machine syncs with others.
+    Sync(super::sync_state::SyncUpdate),
     /// The models the settings' model pages offer changed.
     ModelsChanged(Box<rho_protocol::ModelList>),
     /// One background configure request finished, successfully or otherwise.

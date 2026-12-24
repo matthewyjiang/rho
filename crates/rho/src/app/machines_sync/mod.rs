@@ -22,7 +22,7 @@ mod steps;
 mod view;
 
 pub(crate) use decision::Decision;
-pub(crate) use labels::plain;
+pub(crate) use labels::mode_allows;
 pub(crate) use steps::{
     decide, follow_the_same, read_until, set_up, share, stop, Outcome, Started, Stop, SyncError,
 };

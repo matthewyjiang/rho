@@ -282,6 +282,14 @@ impl View {
         (self.linked().iter()).filter(|machine| full_grant(&machine.may_here).is_err())
     }
 
+    /// The linked machines known to let this one do less than a new link
+    /// may, which take none of its settings.
+    pub(crate) fn restricted_by(&self) -> impl Iterator<Item = &LinkedMachine> {
+        (self.linked().iter()).filter(|machine| {
+            (machine.may_there.as_ref()).is_some_and(|grant| full_grant(grant).is_err())
+        })
+    }
+
     /// The linked machines that don't sync yet, and could: neither they nor
     /// this one restricts the other.
     pub(crate) fn could_join(&self) -> impl Iterator<Item = &LinkedMachine> {
