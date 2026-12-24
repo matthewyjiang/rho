@@ -339,7 +339,8 @@ fn external_agent_description(idle: IdleDelivery) -> String {
      such as a confirmation, a form or a result card, written in A2UI Express, and optionally \
      wait for what they do on it.\n\n\
      One call shows or updates one surface. The `surface` argument names the block's default \
-     surface; without it a new surface gets an id, which the result returns as `surfaceId`. An \
+     surface; without it a new surface gets an id, which the result returns as `surfaceId`. \
+     The result's `waiting` counts the surface's parts marked `waits` that wait for the user. An \
      update removes the components that `root` no longer reaches, and the result's `removed` names \
      them. With `wait: true` the result is the user's next action on the surface instead: its \
      `name`, `sourceComponentId` and resolved `context`. Give each button an event action, so the \
@@ -382,7 +383,8 @@ fn rho_loop_description() -> String {
     String::from(
         "Show the user a confirmation, form or result card in the transcript, written in \
          A2UI Express. One call shows or updates one surface; the result returns its \
-         `surfaceId`. An update removes the components that `root` no longer reaches, and \
+         `surfaceId`, and as `waiting` how many of its parts marked `waits` wait for the \
+         user. An update removes the components that `root` no longer reaches, and \
          the result's `removed` names them. With `wait: true` it returns the user's next \
          action instead: its `name`, `sourceComponentId` and `context`. Give each button an \
          event action. An action taken later reaches you as a message naming the surface. \

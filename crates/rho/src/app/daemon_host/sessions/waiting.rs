@@ -24,8 +24,7 @@ impl Sessions {
     /// Has `session`'s job hear what waits on its surfaces, from now until
     /// it unloads, starting with what they show already. One opened without
     /// surfaces, as by a client that draws none, leaves what its job says
-    /// alone. So does one an agent of another runtime runs until its next
-    /// `ui` call: its surfaces are not rebuilt from what it showed before.
+    /// alone.
     pub(super) fn follow_waiting(&self, session: &LoadedSession) {
         let Some(surfaces) = session.background.surfaces() else {
             return;
@@ -46,9 +45,7 @@ impl Sessions {
                 Grace::No => {}
             }
         });
-        if session.runtime == crate::agent::AgentRuntime::Rho {
-            surfaces.tell_waiting(Found::Again);
-        }
+        surfaces.tell_waiting(Found::Again);
     }
 
     /// Gives each push an earlier daemon stopped before the end of its grace

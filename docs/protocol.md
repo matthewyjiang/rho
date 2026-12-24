@@ -1188,8 +1188,6 @@ An agent can leave a question on a [surface](#surfaces) and end its turn, so the
 
 A client that follows with `finished: omit` hears no change of a session whose turn has ended. One that shows `waiting` follows with `finished: include`.
 
-A session on [another runtime](/daemon#external-agent-sessions) keeps its last `waiting` after it reloads until its next `ui` call, since the daemon doesn't rebuild that session's surfaces.
-
 ### Deleting worktrees
 
 A daemon that names `worktree_delete` lets a person delete the folders in its worktree directory that [`rho/worktree/prune`](#methods) keeps, uncommitted work included, after showing what each would lose. Both methods need the `answer` capability, so only a person's own client has them: an `agent` connection gets `CapabilityRequired`, and a linked machine `NotForLinkedMachines`.

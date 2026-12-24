@@ -446,10 +446,12 @@ fn pressed(shown: &ToolContent) -> Value {
 // draws what the call drew before it reads that message. The call's end
 // shows its result, as a Rho session's does. The session's journal keeps
 // those cards, which a reopen after a daemon restart replays as they went
-// out live, and its surfaces take actions again. A served `ui` call that
-// waits shows its surface to a client
-// that draws surfaces, and that client's action on it is what the agent
-// hears back. The agent's instructions leave out the Express notation:
+// out live, and its surfaces take actions again. A question marked on one
+// counts on the session's job from the turn's end until the user acts on
+// it, and again right after the reopen, which lost the action. A served
+// `ui` call that waits shows its surface to a client that draws surfaces,
+// and that client's action on it is what the agent hears back. The agent's
+// instructions leave out the Express notation:
 // `tools/list` offers `notation`, and a call with it returns the notation
 // whole and shows no surface.
 // Owner: daemon sessions on an external runtime (served calls' cards).
@@ -487,7 +489,7 @@ async fn a_served_call_shows_rhos_card_and_a_waiting_ui_call_takes_the_action() 
         .expect("the waiting call takes the action");
     live.read_until(|event| matches!(event, SessionEvent::TurnEnded { .. }))
         .await;
-    let state = settled_job(&sandbox, &client, &session).await.state;
+    let ended = settled_job(&sandbox, &client, &session).await;
     // No call waits on the surface now: the action waits for the session's
     // next turn, which delivers it.
     let queued = client
@@ -498,6 +500,7 @@ async fn a_served_call_shows_rhos_card_and_a_waiting_ui_call_takes_the_action() 
             data_model: None,
         })
         .await;
+    let acted_on = settled_job(&sandbox, &client, &session).await.waiting;
     let events = live.leave().await;
     let shown_live = updates_of("toolu_rho_ui", &events);
     let fast = updates_of("toolu_rho_rho", &events);
@@ -523,6 +526,7 @@ async fn a_served_call_shows_rhos_card_and_a_waiting_ui_call_takes_the_action() 
     for _ in 0..attached.replay_events {
         reopened.read_until(|_| true).await;
     }
+    let waits_again = settled_job(&sandbox, &client, &session).await.waiting;
     // The replay shows the surface, so an action on it is taken.
     let after_reopen = client
         .request::<SessionSurfaceAction>(&SessionSurfaceActionParams {
@@ -547,6 +551,9 @@ async fn a_served_call_shows_rhos_card_and_a_waiting_ui_call_takes_the_action() 
         .as_str()
         .expect("the session starts with rho's instructions");
 
+    // Counted with the time it had before: nothing is new after a reopen.
+    assert_eq!(ended.waiting.map(|waiting| waiting.count), Some(1));
+    assert_eq!([acted_on, waits_again], [None, ended.waiting]);
     assert_eq!(
         (
             instructions.contains(&notation),
@@ -560,7 +567,7 @@ async fn a_served_call_shows_rhos_card_and_a_waiting_ui_call_takes_the_action() 
     );
     assert_eq!(
         (
-            state,
+            ended.state,
             (serde_json::from_str::<Value>(&heard).ok(), failed),
             // The agent's card is titled with the agent's name for the call.
             shown_live
