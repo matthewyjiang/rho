@@ -208,8 +208,6 @@ pub(crate) struct SessionRuntime {
     continuation: persistent::Continuation,
     built: BuiltSession,
     storage: std::sync::Arc<SessionStorage>,
-    /// A child edit may create the file before the tools can bind it.
-    storage_bound: bool,
     agent: BoundAgent,
     build: SessionBuild,
     host_mcp: McpConfig,
@@ -270,7 +268,7 @@ impl SessionRuntime {
         let OpenedSession {
             build,
             built,
-            storage,
+            mut storage,
             agent,
             auth,
             auth_origin,
@@ -280,7 +278,7 @@ impl SessionRuntime {
             credentials,
             providers,
         } = opened;
-        built.tools.bind_storage(storage.file());
+        storage.bind_tools(&built.tools);
         build.host.cache_warming.bind(built.provider.as_ref());
         let settings = SettingsPolicy::of(storage.file());
         let handle = SessionHandle::new(storage.saved_tree().clone());
@@ -289,7 +287,6 @@ impl SessionRuntime {
             turn_provider: persistent::TurnProvider::bind(&built),
             continuation: persistent::Continuation::load(&built.session.snapshot()),
             built,
-            storage_bound: storage.file().is_some(),
             storage: std::sync::Arc::new(storage),
             agent,
             build,

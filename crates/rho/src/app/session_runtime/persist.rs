@@ -70,7 +70,7 @@ pub(crate) type CreateStoredSession = Box<dyn Fn() -> anyhow::Result<StoredSessi
 pub(crate) struct SessionStorage {
     cwd: PathBuf,
     file: OnceLock<StoredSession>,
-    create: Option<Mutex<CreateStoredSession>>,
+    create: Mutex<Option<CreateStoredSession>>,
     /// Reads the tree of `file` beside the runtime, from its first save on.
     tree: SavedTree,
 }
@@ -98,7 +98,7 @@ impl SessionStorage {
         Self {
             cwd,
             file: OnceLock::new(),
-            create: Some(Mutex::new(create)),
+            create: Mutex::new(Some(create)),
             tree: SavedTree::default(),
         }
     }
@@ -109,7 +109,7 @@ impl SessionStorage {
             cwd: stored.cwd().to_path_buf(),
             tree: SavedTree::of(&stored),
             file: OnceLock::from(stored),
-            create: None,
+            create: Mutex::new(None),
         }
     }
 
@@ -118,7 +118,7 @@ impl SessionStorage {
         Self {
             cwd,
             file: OnceLock::new(),
-            create: None,
+            create: Mutex::new(None),
             tree: SavedTree::default(),
         }
     }
@@ -133,18 +133,41 @@ impl SessionStorage {
         self.file.get()
     }
 
-    pub(super) fn ensure_file(&self) -> anyhow::Result<Option<&StoredSession>> {
-        let (None, Some(create)) = (self.file(), &self.create) else {
-            return Ok(self.file());
-        };
-        // Either the runtime or a child edit can be the first writer.
-        let create = create
-            .lock()
+    /// A child edit can make the first save without holding the runtime.
+    /// Bind the sidecars then too, including files inherited by a fork.
+    pub(super) fn bind_tools(&mut self, tools: &crate::tools::sdk_registry::AppToolSet) {
+        let pending = self
+            .create
+            .get_mut()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if let Some(create) = pending.take() {
+            let bind = tools.storage_binding();
+            *pending = Some(Box::new(move || {
+                let stored = create()?;
+                bind(Some(&stored));
+                Ok(stored)
+            }));
+        } else if let Some(file) = self.file() {
+            tools.bind_storage(Some(file));
+        }
+    }
+
+    fn pending(&self) -> std::sync::MutexGuard<'_, Option<CreateStoredSession>> {
+        self.create
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    pub(super) fn ensure_file(&self) -> anyhow::Result<Option<&StoredSession>> {
         if self.file().is_none() {
-            let stored = create()?;
-            self.tree.saved_as(&stored);
-            let _ = self.file.set(stored);
+            // Release the tool handles on success, but keep them for a retry.
+            let mut pending = self.pending();
+            if let Some(create) = &*pending {
+                let stored = create()?;
+                self.tree.saved_as(&stored);
+                let _ = self.file.set(stored);
+                *pending = None;
+            }
         }
         Ok(self.file())
     }
@@ -157,7 +180,7 @@ impl SessionStorage {
     /// Whether the session is ever written, which the children it starts
     /// follow.
     pub(crate) fn persistence(&self) -> SessionPersistence {
-        if self.create.is_some() || self.file().is_some() {
+        if self.pending().is_some() || self.file().is_some() {
             SessionPersistence::Saved
         } else {
             SessionPersistence::Ephemeral
@@ -169,12 +192,7 @@ impl SessionRuntime {
     /// The session file, created now if this is the session's first save,
     /// or `None` for an ephemeral session, which saves nothing.
     pub(super) fn stored(&mut self) -> anyhow::Result<Option<&StoredSession>> {
-        let file = self.storage.ensure_file()?;
-        if !self.storage_bound && file.is_some() {
-            self.built.tools.bind_storage(file);
-            self.storage_bound = true;
-        }
-        Ok(file)
+        self.storage.ensure_file()
     }
 
     /// Saves the coming turn at every step boundary. Call while idle, with

@@ -713,11 +713,20 @@ impl AppToolSet {
     /// results compaction elides, when recall is available, and what the
     /// agent saw of each file.
     pub(crate) fn bind_storage(&self, storage: Option<&crate::session::Session>) {
-        if let Some(recall) = &self.recall {
-            recall.bind(storage.and_then(crate::session::Session::recall_dir));
-        }
-        if let Some(session) = storage {
-            crate::session::seen_files::keep(&self.seen_files, session);
+        self.storage_binding()(storage);
+    }
+
+    pub(crate) fn storage_binding(
+        &self,
+    ) -> impl Fn(Option<&crate::session::Session>) + Send + Sync + 'static {
+        let (recall, seen) = (self.recall.clone(), self.seen_files.clone());
+        move |storage| {
+            if let Some(recall) = &recall {
+                recall.bind(storage.and_then(crate::session::Session::recall_dir));
+            }
+            if let Some(session) = storage {
+                crate::session::seen_files::keep(&seen, session);
+            }
         }
     }
 
