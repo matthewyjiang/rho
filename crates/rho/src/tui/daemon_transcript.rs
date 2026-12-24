@@ -315,9 +315,9 @@ impl App {
                     self.turn.start_loading_at(since);
                 }
                 DaemonView::TurnSince(_) => {}
-                DaemonView::PastTurnEnd(end) => {
+                DaemonView::PastTurnEnd(past) => {
                     self.finish_streams();
-                    self.show_turn_end(end, /*took*/ None);
+                    self.show_turn_end(past.end, past.took);
                 }
                 DaemonView::Requesting if self.turn.is_provider_turn() => {
                     self.turn

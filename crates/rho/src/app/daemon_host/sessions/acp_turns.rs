@@ -49,6 +49,7 @@ use super::{
     acp_tools::{ServedTools, ToolsSetup, TurnBackground, TurnTools},
     engine_replay::publish_journal,
     feed::Feed,
+    last_turn,
     open::Opening,
     open_failed::ModeUnsupported,
     turn::{spawn_title, DaemonView, Ran},
@@ -419,7 +420,7 @@ impl AcpTurns {
         if journal.exists() {
             match AttachmentReader::new(journal).read_new() {
                 Ok(events) => {
-                    publish_journal(&feed, &events);
+                    publish_journal(&feed, &events, last_turn::of_job(job).as_ref());
                     if let Some(tools) = self.served() {
                         tools.restore_surfaces(&events);
                     }

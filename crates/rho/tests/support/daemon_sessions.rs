@@ -19,8 +19,8 @@ use rho_protocol::{
     ChildRole, Client, ClientEnvironment, ClientError, ClientHello, ClientInfo, CompactionStatus,
     ContentBlock, Cursor, DaemonEnding, DaemonNotification, DaemonStoppingParams, DetachReason,
     ErrorCode, IdempotencyKey, InputAnswer, InputRequest, InputRequestId, JobId, JobKind,
-    JobListParams, JobState, JobSummary, Notifications, Operation, OwnedAs, PathScope, Replay,
-    Resolution, RpcError, Seq, SessionActivity, SessionAnswerParams, SessionAttachParams,
+    JobListParams, JobState, JobSummary, Notifications, Operation, OwnedAs, PastEnd, PathScope,
+    Replay, Resolution, RpcError, Seq, SessionActivity, SessionAnswerParams, SessionAttachParams,
     SessionAttachResponse, SessionCancelParams, SessionDetachParams, SessionDetachedParams,
     SessionEvent, SessionEventParams, SessionHoldParams, SessionId, SessionNewParams,
     SessionOwnedParams, SessionPromptAnswer, SessionPromptParams, SessionSetup, StreamId,
@@ -2905,11 +2905,13 @@ fn conversation(events: &[(Seq, SessionEvent)]) -> Vec<SessionEvent> {
 // Covers: two clients follow one turn; one detaches and leaves mid-turn,
 // the turn goes on, and it comes back with its cursor to the events it
 // missed and no repeats, so both hold the same events under the same seqs.
+// One that first attaches while the turn runs, its prompt already on file,
+// sees the turn as the others do, not as one cut off.
 // A client that first attaches after the turn saved resets to the same
 // conversation, replayed from the saved session, under the same message
-// ids. When the daemon stops, an attached client is told why it was
-// detached (#1657), then, last, that the daemon stops rather than restarts
-// (#1995).
+// ids, plus how the saved turn ended. When the daemon stops, an attached
+// client is told why it was detached (#1657), then, last, that the daemon
+// stops rather than restarts (#1995).
 // Owner: daemon session event feed.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn clients_that_leave_and_come_back_see_the_same_turn() {
@@ -2925,6 +2927,12 @@ async fn clients_that_leave_and_come_back_see_the_same_turn() {
     leaver.read_until(saved_prompt).await;
     let cursor = leaver.cursor();
     let kept = leaver.leave().await;
+    sandbox
+        .poll_until("the turn to save its prompt", async || {
+            sandbox.saved_a_user_message(&session).then_some(())
+        })
+        .await;
+    let (mut joiner, joined) = Follower::attach(&sandbox, &session, Vec::new(), None).await;
     client
         .request::<SessionCancel>(&SessionCancelParams {
             session: session.clone(),
@@ -2932,6 +2940,7 @@ async fn clients_that_leave_and_come_back_see_the_same_turn() {
         .await
         .unwrap();
     watcher.read_until(is_state(JobState::Cancelled)).await;
+    joiner.read_until(is_state(JobState::Cancelled)).await;
 
     let (mut leaver, resumed) = Follower::attach(&sandbox, &session, kept, Some(cursor)).await;
     leaver.read_until(is_state(JobState::Cancelled)).await;
@@ -2995,8 +3004,24 @@ async fn clients_that_leave_and_come_back_see_the_same_turn() {
         sandbox.isolated.daemon_log()
     );
     assert_eq!(
-        conversation(&latecomer.events),
-        conversation(&watcher.events)
+        (joined.state, conversation(&joiner.events)),
+        (JobState::Running, conversation(&watcher.events)),
+        "a turn under way has no end yet"
+    );
+    let (saved_ends, replayed): (Vec<_>, Vec<_>) = conversation(&latecomer.events)
+        .into_iter()
+        .partition(|event| matches!(event, SessionEvent::PastTurnEnd { .. }));
+    assert_eq!(replayed, conversation(&watcher.events));
+    assert!(
+        matches!(
+            saved_ends[..],
+            [SessionEvent::PastTurnEnd {
+                end: PastEnd::Stopped,
+                error: None,
+                ..
+            }]
+        ),
+        "the saved turn's end: {saved_ends:?}"
     );
     assert!(
         conversation(&watcher.events)

@@ -30,7 +30,10 @@ use crate::{
     config::Config,
     diagnostics::RuntimeDiagnostics,
     display_transcript::{DisplayRow, DisplayTranscript, INSTRUCTIONS_UPDATED},
-    session::tree::{DisplayMarks, ProjectedMessage, SubagentLink, TurnEnd},
+    session::{
+        settled_turn::{TurnEnd, TurnMark, TurnSave},
+        tree::{DisplayMarks, ProjectedMessage, SubagentLink},
+    },
     tools::{
         sdk_registry::{AppToolSet, ToolSetOptions},
         todo::{TodoItem, TodoList, TodoStatus},
@@ -50,6 +53,7 @@ fn saved_rows(messages: &[Message]) -> Vec<ProjectedMessage> {
             saved_at: None,
             key: None,
             turn_end: None,
+            settled: None,
             subagent: None,
         })
         .collect()
@@ -758,6 +762,7 @@ fn a_saved_result_replays_how_its_call_ended() {
             &interrupted,
             ToolStatus::Cancelled,
         ),
+        (Some(TurnEnd::TimedOut), &interrupted, ToolStatus::Cancelled),
         (Some(TurnEnd::Failed), &interrupted, ToolStatus::Failed),
         (Some(TurnEnd::Unknown), &interrupted, ToolStatus::Failed),
         (None, &interrupted, ToolStatus::Failed),
@@ -817,6 +822,7 @@ fn replayed_events_carry_their_rows_time_and_closings_none() {
         saved_at: Some(saved_at),
         key: None,
         turn_end: None,
+        settled: None,
         subagent: None,
     })
     .collect();
@@ -1239,7 +1245,12 @@ fn an_agent_call_replays_the_subagent_saved_with_it() {
         ..DisplayMarks::default()
     };
     session
-        .save_settled_turn(&snapshot, &rows, marks, TurnEnd::Completed)
+        .save_turn(
+            &snapshot,
+            &rows,
+            marks,
+            TurnMark::settling(TurnSave::Start, TurnEnd::Completed.into()),
+        )
         .unwrap();
 
     let tool_set = AppToolSet::disabled();

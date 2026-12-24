@@ -95,3 +95,29 @@ pub enum TurnErrorKind {
     #[schemars(extend("x-rho-other" = true))]
     Unknown,
 }
+
+/// How a turn of a saved conversation ended
+/// ([`super::SessionEvent::PastTurnEnd`]): its [`TurnOutcome`] by name.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+#[non_exhaustive]
+pub enum PastEnd {
+    /// It answered.
+    Answered,
+    /// The model refused.
+    Refused,
+    /// The provider cut the answer off at its output token limit.
+    TokenLimit,
+    /// It used its model-step limit before the model answered.
+    StepLimit,
+    /// Someone stopped it, or the daemon stopped under it.
+    Stopped,
+    /// The daemon cancelled it at its prompt's time limit.
+    TimedOut,
+    /// It failed.
+    Failed,
+    /// A value a newer daemon sends that this crate does not know.
+    #[serde(other)]
+    #[schemars(extend("x-rho-other" = true))]
+    Unknown,
+}

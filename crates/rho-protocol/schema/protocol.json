@@ -15553,6 +15553,51 @@
       ],
       "type": "object"
     },
+    "PastEnd": {
+      "anyOf": [
+        {
+          "const": "answered",
+          "description": "It answered.",
+          "type": "string"
+        },
+        {
+          "const": "refused",
+          "description": "The model refused.",
+          "type": "string"
+        },
+        {
+          "const": "token_limit",
+          "description": "The provider cut the answer off at its output token limit.",
+          "type": "string"
+        },
+        {
+          "const": "step_limit",
+          "description": "It used its model-step limit before the model answered.",
+          "type": "string"
+        },
+        {
+          "const": "stopped",
+          "description": "Someone stopped it, or the daemon stopped under it.",
+          "type": "string"
+        },
+        {
+          "const": "timed_out",
+          "description": "The daemon cancelled it at its prompt's time limit.",
+          "type": "string"
+        },
+        {
+          "const": "failed",
+          "description": "It failed.",
+          "type": "string"
+        },
+        {
+          "description": "Any other value: one a later protocol minor adds.",
+          "type": "string",
+          "x-rho-other": true
+        }
+      ],
+      "description": "How a turn of a saved conversation ended\n([`super::SessionEvent::PastTurnEnd`]): its [`TurnOutcome`] by name."
+    },
     "PathScope": {
       "anyOf": [
         {
@@ -21944,6 +21989,43 @@
           "required": [
             "type",
             "browser"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "How a turn of the saved conversation ended, after its last saved row\nand in that row's entry. Only a replay and a\n[`super::SESSION_HISTORY`] page hold it. Take a saved turn's end from\nit alone: once a replay held one, ignore each [`Self::TurnEnded`] of\nthat replay whose turn no [`Self::State`] of the replay started,\nwhich is there for clients that do not know this event. A turn cut\noff before it saved its end, as one the daemon died in, is\n[`super::PastEnd::Stopped`]. One an older rho left without an end has\nnone, and of the turns another runtime ran, only the last has one.",
+          "properties": {
+            "duration_ms": {
+              "description": "How long the turn ran. Absent for one cut off before it saved\nits end, one an older rho saved, and one another runtime ran.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "end": {
+              "$ref": "#/$defs/PastEnd"
+            },
+            "error": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/TurnError"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Why it failed, for one that ended as [`super::PastEnd::Failed`].\nAbsent for one an older rho saved."
+            },
+            "type": {
+              "const": "past_turn_end",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "end"
           ],
           "type": "object"
         },

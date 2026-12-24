@@ -40,9 +40,9 @@ use crate::{
         },
         session_events::{outcome, CompactionEnd},
         session_runtime::{
-            model_scoped_config, CommandRejected, InsertedMessage, PromptScope, SavedCompaction,
-            SessionRuntime, StartedBy, TitleJob, Turn, TurnOutcome, TurnStart, UnsavedCompaction,
-            WorkflowStart,
+            model_scoped_config, turn_error, CancelCause, CommandRejected, InsertedMessage,
+            PromptScope, SavedCompaction, SessionRuntime, StartedBy, TitleJob, Turn, TurnOutcome,
+            TurnStart, UnsavedCompaction, WorkflowStart, REASONING_DEADLINE_REACHED,
         },
         workflow_cli::discover::WorkflowLaunch,
     },
@@ -464,7 +464,7 @@ pub(super) fn client_error(
     // The model the turn ran on, which a configure may have switched from
     // the config's.
     let model = model_scoped_config(&runtime.current_model(), &session.config());
-    outcome::turn_error(error, &model)
+    turn_error(error, &model)
 }
 
 /// Moves what the session saved since the last call, a turn's rows or
@@ -590,19 +590,19 @@ async fn within_reasoning_deadline(
     tokio::pin!(turn);
     if deadline.deadline().remaining().is_zero() {
         session.hold_wake();
-        anyhow::bail!("persistent reasoning deadline reached; send a new prompt to continue");
+        anyhow::bail!(REASONING_DEADLINE_REACHED);
     }
     let ended = tokio::select! {
         biased;
         () = deadline.expired() => {
-            session.cancel_turn();
+            session.cancel_turn_for(&session.turn(), CancelCause::ReasoningDeadline);
             turn.await
         }
         ended = &mut turn => ended,
     };
     if deadline.deadline().remaining().is_zero() {
         session.hold_wake();
-        anyhow::bail!("persistent reasoning deadline reached; send a new prompt to continue");
+        anyhow::bail!(REASONING_DEADLINE_REACHED);
     }
     ended
 }
