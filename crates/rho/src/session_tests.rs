@@ -378,7 +378,7 @@ fn list_backfills_existing_sessions_and_sorts_newest_first() {
     write_session_file(&root, &cwd, older_id, 10, &["older prompt"]);
     write_session_file(&root, &cwd, newer_id, 20, &["newer prompt"]);
 
-    let summaries = Session::list_in_root(&root, &cwd, SessionListing::PersonFacing).unwrap();
+    let summaries = Session::list_in_root(&root, &cwd).unwrap();
 
     assert_eq!(summaries.len(), 2);
     assert_eq!(summaries[0].id, newer_id);
@@ -400,15 +400,10 @@ fn list_removes_stale_index_rows() {
     let root = temp_session_root();
     let cwd = temp_cwd();
     let session = Session::create_in_root(&root, &cwd).unwrap();
-    assert_eq!(
-        Session::list_in_root(&root, &cwd, SessionListing::PersonFacing)
-            .unwrap()
-            .len(),
-        1
-    );
+    assert_eq!(Session::list_in_root(&root, &cwd).unwrap().len(), 1);
     remove_session_storage(session.path());
 
-    let summaries = Session::list_in_root(&root, &cwd, SessionListing::PersonFacing).unwrap();
+    let summaries = Session::list_in_root(&root, &cwd).unwrap();
 
     assert!(summaries.is_empty());
 }
@@ -589,11 +584,9 @@ fn deletes_folder_session_and_cascades_parent_linked_runs() {
     assert!(!session_dir.exists());
     assert!(!linked.exists());
     assert!(other.exists());
-    assert!(
-        Session::list_in_root_for_test(&root, &cwd, SessionListing::PersonFacing)
-            .unwrap()
-            .is_empty()
-    );
+    assert!(Session::list_in_root_for_test(&root, &cwd)
+        .unwrap()
+        .is_empty());
 
     let err = Session::delete_by_id_in_roots(
         &root,
@@ -683,7 +676,7 @@ fn deletes_legacy_flat_session_and_web_companion() {
     fs::create_dir_all(&web).unwrap();
     fs::write(web.join("page.html"), b"<html></html>").unwrap();
     // Ensure the index knows about the legacy file before delete.
-    let _ = Session::list_in_root_for_test(&root, &cwd, SessionListing::PersonFacing).unwrap();
+    let _ = Session::list_in_root_for_test(&root, &cwd).unwrap();
 
     Session::delete_by_id_in_roots(
         &root,
@@ -811,7 +804,7 @@ fn cleans_up_sessions_for_missing_workspaces_only() {
             .collect::<std::collections::HashSet<_>>(),
         stale_ids.iter().map(String::as_str).collect()
     );
-    let remaining = Session::list_all_in_root(&root, SessionListing::PersonFacing).unwrap();
+    let remaining = Session::list_all_in_root(&root).unwrap();
     assert_eq!(remaining.len(), 1);
     assert_eq!(remaining[0].id, kept_id);
 }
@@ -856,7 +849,7 @@ fn missing_workspace_cleanup_deletes_only_reviewed_targets() {
             .collect::<Vec<_>>(),
         vec![reviewed_id.as_str()]
     );
-    let remaining = Session::list_all_in_root(&root, SessionListing::PersonFacing).unwrap();
+    let remaining = Session::list_all_in_root(&root).unwrap();
     assert_eq!(remaining.len(), 1);
     assert_eq!(remaining[0].id, late_id);
 }
@@ -875,7 +868,7 @@ fn list_all_includes_other_workspaces() {
         .append_message(&Message::user_text("project b"))
         .unwrap();
 
-    let all = Session::list_all_in_root(&root, SessionListing::PersonFacing).unwrap();
+    let all = Session::list_all_in_root(&root).unwrap();
     let ids = all
         .iter()
         .map(|summary| summary.id.as_str())
@@ -950,8 +943,7 @@ fn set_title_resolves_across_workspaces() {
     assert_eq!(updated.cwd.as_path(), created_cwd.as_ref());
     assert_eq!(updated.title, "cross project title");
 
-    let listed =
-        Session::list_in_root_for_test(&root, &created_cwd, SessionListing::PersonFacing).unwrap();
+    let listed = Session::list_in_root_for_test(&root, &created_cwd).unwrap();
     let summary = listed
         .into_iter()
         .find(|summary| summary.id == id)
@@ -981,7 +973,7 @@ fn set_generated_title_does_not_overwrite_manual_title() {
         Session::set_generated_title_in_root_for_test(&root, &cwd, &id, "auto name").unwrap();
     assert!(generated.is_none());
 
-    let listed = Session::list_in_root_for_test(&root, &cwd, SessionListing::PersonFacing).unwrap();
+    let listed = Session::list_in_root_for_test(&root, &cwd).unwrap();
     let summary = listed
         .into_iter()
         .find(|summary| summary.id == id)
@@ -1106,25 +1098,27 @@ fn person_facing_listings_leave_out_runs_and_child_sessions() {
                 .collect(),
         )
     };
-    let expected = |listing: SessionListing| {
+    let expected = |hidden: bool| {
         by_id(
             cases
                 .iter()
-                .filter(|case| case.4 || listing == SessionListing::Everything)
+                .filter(|case| case.4 || hidden)
                 .map(|(id, _, _, indexed, _)| (id.to_string(), *indexed))
                 .collect(),
         )
     };
-    for listing in [SessionListing::PersonFacing, SessionListing::Everything] {
-        assert_eq!(
-            [
-                listed(Session::list_in_root_for_test(&root, &cwd, listing)),
-                listed(Session::list_all_in_root(&root, listing)),
-            ],
-            [expected(listing), expected(listing)],
-            "{listing:?}"
-        );
-    }
+    assert_eq!(
+        [
+            listed(Session::list_in_root_for_test(&root, &cwd)),
+            listed(Session::list_all_in_root(&root)),
+            listed(index::list_all_sessions(&root)),
+        ],
+        [
+            expected(/*hidden*/ false),
+            expected(/*hidden*/ false),
+            expected(/*hidden*/ true),
+        ]
+    );
     for (id, ..) in cases {
         Session::open_by_id_in_root(&root, &cwd, id)
             .unwrap_or_else(|error| panic!("{id}: {error:#}"));

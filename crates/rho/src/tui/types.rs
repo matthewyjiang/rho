@@ -272,6 +272,7 @@ pub(super) enum PanelOverlay {
     Todo(super::todo_overlay::TodoOverlay),
     Background(Box<super::background_view::BackgroundView>),
     Sessions(Box<super::sessions_view::SessionsView>),
+    Triggers(Box<super::triggers_view::TriggersView>),
 }
 
 impl ComposerMode {

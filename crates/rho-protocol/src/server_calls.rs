@@ -19,6 +19,7 @@ use crate::{
     server_mesh::MeshCall,
     server_skills::SkillsCall,
     server_sync::SyncCall,
+    server_triggers::TriggerService as _,
     server_worktrees::WorktreeService as _,
     ErrorCode, RpcError,
 };
@@ -114,6 +115,10 @@ pub(crate) enum ServiceCall {
     PruneWorktrees(WorktreePruneParams),
     ListWorktrees(WorktreeListParams),
     DeleteWorktrees(WorktreeDeleteParams),
+    SaveTrigger(TriggersSaveParams),
+    RemoveTrigger(TriggersRemoveParams),
+    PauseTrigger(TriggersPauseParams),
+    RunTrigger(TriggersRunParams),
     ListRuntimes(RuntimeListParams),
     ReadLimits(LimitsReadParams, Option<ClientEnvironment>),
     ReadUsageHistory(UsageHistoryReadParams),
@@ -317,6 +322,10 @@ impl ServiceCall {
             WORKTREE_PRUNE => decode_params::<WorktreePrune>(params).map(Self::PruneWorktrees),
             WORKTREE_LIST => decode_params::<WorktreeList>(params).map(Self::ListWorktrees),
             WORKTREE_DELETE => decode_params::<WorktreeDelete>(params).map(Self::DeleteWorktrees),
+            TRIGGERS_SAVE => decode_params::<TriggersSave>(params).map(Self::SaveTrigger),
+            TRIGGERS_REMOVE => decode_params::<TriggersRemove>(params).map(Self::RemoveTrigger),
+            TRIGGERS_PAUSE => decode_params::<TriggersPause>(params).map(Self::PauseTrigger),
+            TRIGGERS_RUN => decode_params::<TriggersRun>(params).map(Self::RunTrigger),
             RUNTIME_LIST => decode_params::<RuntimeList>(params).map(Self::ListRuntimes),
             PROVIDER_LIST => decode_params::<ProviderList>(params).map(Self::ListProviders),
             LIMITS_CLIPROXYAPI_GET => decode_params::<MonitorGet>(params)
@@ -455,6 +464,10 @@ impl ServiceCall {
             | Self::PruneWorktrees(_)
             | Self::ListWorktrees(_)
             | Self::DeleteWorktrees(_)
+            | Self::SaveTrigger(_)
+            | Self::RemoveTrigger(_)
+            | Self::PauseTrigger(_)
+            | Self::RunTrigger(_)
             | Self::ListRuntimes(_)
             | Self::ReadLimits(..)
             | Self::ReadUsageHistory(_)
@@ -586,6 +599,10 @@ impl ServiceCall {
             | Self::PruneWorktrees(_)
             | Self::ListWorktrees(_)
             | Self::DeleteWorktrees(_)
+            | Self::SaveTrigger(_)
+            | Self::RemoveTrigger(_)
+            | Self::PauseTrigger(_)
+            | Self::RunTrigger(_)
             | Self::ListRuntimes(_)
             | Self::ReadLimits(..)
             | Self::ReadUsageHistory(_)
@@ -819,6 +836,18 @@ impl ServiceCall {
             }
             Self::DeleteWorktrees(params) => {
                 answer::<WorktreeDelete, _>(|| service.host().worktrees().delete(params))
+            }
+            Self::SaveTrigger(params) => {
+                answer::<TriggersSave, _>(|| service.host().triggers().save(params))
+            }
+            Self::RemoveTrigger(params) => {
+                answer::<TriggersRemove, _>(|| service.host().triggers().remove(params))
+            }
+            Self::PauseTrigger(params) => {
+                answer::<TriggersPause, _>(|| service.host().triggers().pause(params))
+            }
+            Self::RunTrigger(params) => {
+                answer::<TriggersRun, _>(|| service.host().triggers().run(params))
             }
             Self::ListRuntimes(params) => {
                 answer::<RuntimeList, _>(|| service.list_runtimes(params))

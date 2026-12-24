@@ -157,6 +157,7 @@ mod tool_card_output;
 #[cfg(unix)]
 mod transcript_keys;
 mod transcript_search;
+mod triggers;
 mod turn_ends;
 mod turn_notifications;
 mod type_during_stream;
@@ -860,6 +861,7 @@ const ALL_SCENARIOS: &[Scenario] = &[
     keep_warm::KEEP_WARM_OFF_SCENARIO,
     PROCESS_RAIL_SCENARIO,
     background_work::BACKGROUND_WORK_SCENARIO,
+    triggers::TRIGGERS_SCENARIO,
     ENDED_SERVICE_RAIL_SCENARIO,
     PROCESS_RAIL_PEEK_SCENARIO,
     PENDING_INPUT_BELOW_ACTIVITY_SCENARIO,

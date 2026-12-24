@@ -21,7 +21,7 @@ The processor runs no function for the agent: it answers a well-formed `callRend
 
 ## Express
 
-`Express::new(catalogs)` reads each catalog's signatures and compiles its validation schema once. Build one per set of catalogs and keep it.
+`Express::new(catalogs)` reads each catalog's signatures and compiles its validation schema, unless a clone of the catalog has it already. Build one per set of catalogs and keep it.
 
 Rho's `ui` tool uses `Express::with_default(Catalog::basic().clone(), vec![Catalog::rho().clone()])`. Names must be unique across the catalogs. The surface names the basic catalog; only a component or call from another catalog needs its own catalog ID, which Express supplies. A renderer should register both catalogs, the basic one with `Functions::basic()` and Rho's with `Functions::new()`.
 
