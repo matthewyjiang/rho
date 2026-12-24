@@ -138,13 +138,13 @@ impl DaemonSession {
     /// Hands the session what the user did on `surface`: `action` is
     /// A2UI's `action` message, and `data_model` the surface's data model
     /// when it was created to send one. Once a refusal fails it, its error
-    /// row waits for [`Self::take_views`].
+    /// row waits for [`Self::take_views`]. Returns whether the session accepted it.
     pub(in crate::tui) async fn surface_action(
         &mut self,
         surface: String,
         action: serde_json::Value,
         data_model: Option<serde_json::Value>,
-    ) {
+    ) -> bool {
         let sent = match (self.live_link(), self.opened_id()) {
             (Ok(link), Ok(session)) => link
                 .request::<SessionSurfaceAction>(&SessionSurfaceActionParams {
@@ -163,7 +163,9 @@ impl DaemonSession {
             self.pending.push(DaemonView::Error(format!(
                 "could not send the surface action: {error}"
             )));
+            return false;
         }
+        true
     }
 }
 

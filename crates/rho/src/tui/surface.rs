@@ -76,25 +76,36 @@ pub(super) struct Surfaces {
     /// live cards. A call that closes takes its surface to the transcript.
     live: Vec<SurfaceEntry>,
     focus: SurfaceFocus,
+    /// Reveal the new stop once, without fighting subsequent manual scrolling.
+    reveal: bool,
 }
 
 impl Surfaces {
     /// The surfaces of calls still running, as the rows under their live
     /// cards, each followed by the blank row a transcript entry ends with.
-    pub(super) fn live_lines(&self, width: usize) -> Vec<ratatui::text::Line<'static>> {
+    pub(super) fn append_live(
+        &self,
+        lines: &mut Vec<ratatui::text::Line<'static>>,
+        width: usize,
+    ) -> Option<std::ops::Range<usize>> {
         use super::render::{pad_line_with_gutter, padded_content_width, styled_blank_line};
         let inner_width = padded_content_width(width);
         let gutter = leading_gutter(inner_width);
-        let mut lines = Vec::new();
+        let mut focus = None;
         for view in self.live.iter().filter_map(|entry| entry.view.as_ref()) {
+            let block = render::surface_layout(view, inner_width);
+            if let Some(range) = block.focus {
+                focus = Some(lines.len() + range.start..lines.len() + range.end);
+            }
             lines.extend(
-                surface_lines(view, inner_width)
+                block
+                    .lines
                     .into_iter()
                     .map(|line| pad_line_with_gutter(line, gutter)),
             );
             lines.push(styled_blank_line(width, ratatui::style::Style::default()));
         }
-        lines
+        focus
     }
 
     /// Whether the keyboard is on a surface, not the composer.
@@ -110,5 +121,49 @@ impl Surfaces {
             matches!(entry, super::Entry::Surface(shown)
                 if shown.surface == surface && shown.view.is_some())
         })
+    }
+}
+
+impl super::App {
+    pub(super) fn reveal_surface_focus(
+        &mut self,
+        live: &super::view::LiveHistory,
+        history_len: usize,
+        height: usize,
+        width: usize,
+    ) {
+        if !std::mem::take(&mut self.surfaces.reveal) {
+            return;
+        }
+        let (top, focus) = if let Some(range) = &live.surface_focus {
+            (history_len - live.lines.len(), range.clone())
+        } else {
+            let Some(index) = self.surfaces.operated_entry(self.history.entries()) else {
+                return;
+            };
+            let Some(rows) = self.history.lines().entry_line_range(index) else {
+                return;
+            };
+            let Some(super::Entry::Surface(SurfaceEntry {
+                view: Some(view), ..
+            })) = self.history.get(index)
+            else {
+                return;
+            };
+            let layout = render::surface_layout(view, super::render::padded_content_width(width));
+            let Some(focus) = layout.focus else { return };
+            (self.visible_session_header_len(width) + rows.start, focus)
+        };
+        // Move just far enough to show the opened part, never past its title.
+        let current = self
+            .history
+            .scroll_chrome()
+            .visible_start(history_len, height);
+        let start = current
+            .max((top + focus.end).saturating_sub(height))
+            .min(top + focus.start);
+        self.history
+            .scroll_chrome_mut()
+            .hold_top_line(history_len, height, start);
     }
 }

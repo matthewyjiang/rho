@@ -199,8 +199,20 @@ const IDLE_STEPS: &[Step] = &[
         text: "Architecture diagram",
         timeout: STREAM,
     },
-    // From the first control, back past the last one, the Apply button.
-    Step::Key(Key::Up),
+    Step::Phase("open_the_section_then_use_its_action"),
+    Step::Key(Key::Tab), // modal
+    Step::Key(Key::Tab), // section title
+    Step::WaitText {
+        text: "▸ Changes due 2026-01-31",
+        timeout: STREAM,
+    },
+    Step::Key(Key::Enter),
+    Step::WaitText {
+        text: "The selected tags will be applied.",
+        timeout: STREAM,
+    },
+    Step::Key(Key::Tab), // Docs
+    Step::Key(Key::Tab), // Apply
     Step::Key(Key::Enter),
     Step::WaitText {
         text: r#"surface action delivered: apply tags=["rust"] when="2026-01-31""#,

@@ -3,6 +3,7 @@
 
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
+use super::tree::{Control, Focusable, SurfaceTree};
 use crate::tui::line_editor::LineEditor;
 
 /// The keyboard's place among the surfaces. `index` counts the surface's
@@ -25,6 +26,28 @@ pub(in crate::tui) enum SurfaceFocus {
 }
 
 impl SurfaceFocus {
+    /// An index only belongs to one tree. Never transfer it to the next
+    /// tree: Enter could approve a different answer after a row vanishes.
+    pub(super) fn follow(&mut self, previous: &Focusable, tree: Option<&SurfaceTree>) {
+        let Some(next) = tree.and_then(|tree| {
+            tree.focusables.iter().position(|candidate| {
+                candidate.target == previous.target
+                    && match (&previous.control, &candidate.control) {
+                        (Control::Collapsible { .. }, Control::Collapsible { .. })
+                        | (Control::Tabs { .. }, Control::Tabs { .. }) => true,
+                        (old, new) => old == new,
+                    }
+            })
+        }) else {
+            *self = Self::Idle;
+            return;
+        };
+        match self {
+            Self::Navigating { index, .. } | Self::Editing { index, .. } => *index = next,
+            Self::Idle => {}
+        }
+    }
+
     /// The surface and control the keyboard is on.
     pub(super) fn place(&self) -> Option<(&str, usize)> {
         match self {

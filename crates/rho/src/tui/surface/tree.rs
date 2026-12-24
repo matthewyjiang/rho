@@ -16,7 +16,7 @@ use serde_json::Value;
 
 /// How many components one surface draws. A template over a long list
 /// draws a component per item, and a surface that large is cut off here.
-const MAX_NODES: usize = 2_000;
+pub(super) const MAX_NODES: usize = 2_000;
 
 /// How deep components nest before the rest is cut off.
 const MAX_DEPTH: usize = 64;
@@ -47,9 +47,9 @@ pub(super) struct Focusable {
 /// What a control does, and what it writes to.
 #[derive(Clone, Debug, PartialEq)]
 pub(super) enum Control {
-    /// Runs its action; `None` while one of its checks fails.
-    Button {
-        action: Option<Action>,
+    Button(Button),
+    Collapsible {
+        open: bool,
     },
     /// Shows or hides a modal's content.
     Modal,
@@ -77,6 +77,14 @@ pub(super) enum Control {
         max: f64,
         step: f64,
     },
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub(super) enum Button {
+    Ready { action: Action, group: Target },
+    Invalid,
+    Sent,
+    Locked,
 }
 
 /// What a text field takes.
@@ -161,6 +169,13 @@ pub(super) enum Node {
         /// The content, while the modal is open.
         content: Option<Box<Node>>,
     },
+    Collapsible {
+        focus: usize,
+        title: String,
+        icon: Option<String>,
+        actions: Vec<Node>,
+        content: Option<Box<Node>>,
+    },
     Button {
         focus: usize,
         label: String,
@@ -201,9 +216,14 @@ pub(super) enum Node {
     Placeholder(String),
 }
 
-/// What the user chose on a surface that its data model does not hold:
-/// the tab showing, and whether a modal is open, by component.
-pub(super) type LocalState = HashMap<Target, usize>;
+/// Reader choices that the surface's data model does not hold.
+#[derive(Default)]
+pub(super) struct LocalState {
+    pub(super) selections: HashMap<Target, usize>,
+    pub(super) sections: HashMap<Target, bool>,
+    /// The button whose answer the session accepted, by group.
+    pub(super) answers: HashMap<Target, Target>,
+}
 
 /// Reads `surface` out of `processor`, or `None` when it has no such
 /// surface or the surface has no `root` yet.
@@ -216,6 +236,8 @@ pub(super) fn build(
         processor,
         surface,
         local,
+        section: None,
+        parent: None,
         focusables: Vec::new(),
         nodes: 0,
     };
@@ -235,6 +257,8 @@ struct Builder<'a> {
     processor: &'a MessageProcessor,
     surface: &'a str,
     local: &'a LocalState,
+    section: Option<Target>,
+    parent: Option<Target>,
     focusables: Vec<Focusable>,
     nodes: usize,
 }
@@ -298,7 +322,8 @@ impl Builder<'_> {
         };
         let properties = Properties(&resolved.properties);
         let failures = failures(&resolved);
-        match resolved.kind.as_str() {
+        let parent = self.parent.replace(target.clone());
+        let node = match resolved.kind.as_str() {
             "Text" => Node::Text {
                 text: properties.text("text"),
                 role: match properties.literal("variant") {
@@ -332,7 +357,11 @@ impl Builder<'_> {
                     .child("trigger")
                     .map(|trigger| self.label(trigger, depth + 1))
                     .unwrap_or_default();
-                let open = self.local.get(&target).is_some_and(|open| *open != 0);
+                let open = self
+                    .local
+                    .selections
+                    .get(&target)
+                    .is_some_and(|open| *open != 0);
                 let focus = self.focusable(target, Control::Modal);
                 let content = properties
                     .child("content")
@@ -344,17 +373,48 @@ impl Builder<'_> {
                     content,
                 }
             }
+            "Collapsible" => {
+                let section = self.section.replace(target.clone());
+                let open = self
+                    .local
+                    .sections
+                    .get(&target)
+                    .copied()
+                    .unwrap_or_else(|| properties.flag("open"));
+                let focus = self.focusable(target, Control::Collapsible { open });
+                let actions = self.nodes_of(properties.children("actions"), depth);
+                let content = properties
+                    .child("content")
+                    .filter(|_| open)
+                    .map(|child| Box::new(self.node(child, depth + 1)));
+                self.section = section;
+                Node::Collapsible {
+                    focus,
+                    title: properties.text("title"),
+                    icon: properties.literal("icon").map(str::to_owned),
+                    actions,
+                    content,
+                }
+            }
             "Button" => {
                 let label = properties
                     .child("child")
                     .map(|child| self.label(child, depth + 1))
                     .unwrap_or_default();
-                let action = match resolved.properties.get("action") {
-                    Some(Resolved::Action(action)) if !blocked(&failures) => Some(action.clone()),
-                    _ => None,
+                let group = self.section.as_ref().or(parent.as_ref()).unwrap_or(&target);
+                let button = match self.local.answers.get(group) {
+                    Some(sent) if sent == &target => Button::Sent,
+                    Some(_) => Button::Locked,
+                    None => match resolved.properties.get("action") {
+                        Some(Resolved::Action(action)) if !blocked(&failures) => Button::Ready {
+                            action: action.clone(),
+                            group: group.clone(),
+                        },
+                        _ => Button::Invalid,
+                    },
                 };
                 Node::Button {
-                    focus: self.focusable(target, Control::Button { action }),
+                    focus: self.focusable(target, Control::Button(button)),
                     label,
                     variant: match properties.literal("variant") {
                         Some("primary") => ButtonVariant::Primary,
@@ -417,7 +477,9 @@ impl Builder<'_> {
                 }
             }
             _ => Node::Placeholder(resolved.kind),
-        }
+        };
+        self.parent = parent;
+        node
     }
 
     fn nodes_of(&mut self, children: &[ChildRef], depth: usize) -> Vec<Node> {
@@ -443,6 +505,7 @@ impl Builder<'_> {
         };
         let active = self
             .local
+            .selections
             .get(&target)
             .copied()
             .unwrap_or(0)

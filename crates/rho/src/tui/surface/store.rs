@@ -8,18 +8,20 @@
 
 use std::{
     collections::{BTreeSet, HashMap},
-    sync::LazyLock,
     time::SystemTime,
 };
 
 use rho_a2ui::{
-    Action, Catalog, Dispatched, Functions, Interaction, MessageProcessor, Pointer, UserActivation,
-    Validation,
+    Action, Catalog, Dispatched, Functions, Interaction, MessageProcessor, Pointer,
+    ResolvedComponent, Scope, UserActivation, Validation,
 };
 use rho_sdk::ToolCallId;
 use serde_json::Value;
 
 use super::tree::{self, LocalState, SurfaceTree, Target};
+use crate::tools::ui::surface_children;
+
+type Reachable = HashMap<Target, ResolvedComponent>;
 
 pub(super) struct SurfaceStore {
     processor: MessageProcessor,
@@ -39,6 +41,9 @@ impl Default for SurfaceStore {
         processor
             .add_catalog(Catalog::basic().clone(), Functions::basic())
             .expect("the basic catalog compiles");
+        processor
+            .add_catalog(Catalog::rho().clone(), Functions::new())
+            .expect("the Rho catalog compiles");
         Self {
             processor,
             applied: BTreeSet::new(),
@@ -55,13 +60,105 @@ impl SurfaceStore {
         if !self.applied.insert(call.clone()) {
             return false;
         }
+        let before = self
+            .local
+            .get(surface)
+            .filter(|local| !local.answers.is_empty())
+            .map(|_| self.reachable(surface));
         let processed = self.processor.process(&Value::Array(messages.to_vec()));
         for error in processed.errors() {
             tracing::debug!(surface, error = error.message(), "a2ui message refused");
         }
+        self.update_local(surface, before.as_ref());
         self.shown.retain(|(shown, _)| shown != surface);
         self.shown.push((surface.to_owned(), call.clone()));
         true
+    }
+
+    /// Reconcile after the whole call: a rewrite may delete and recreate
+    /// the surface without removing the section the reader opened.
+    fn update_local(&mut self, surface: &str, before: Option<&Reachable>) {
+        if self.processor.surface(surface).is_none() {
+            self.local.remove(surface);
+            return;
+        }
+        let after = self.reachable(surface);
+        let local = self.local.entry(surface.to_owned()).or_default();
+        if let Some(before) = before {
+            local.answers.retain(|group, _| {
+                if local.sections.contains_key(group) {
+                    unchanged(group, before, &after)
+                } else {
+                    before == &after
+                }
+            });
+        }
+        local
+            .selections
+            .retain(|target, _| after.contains_key(target));
+        local
+            .sections
+            .retain(|target, _| after.get(target).is_some_and(|c| c.kind == "Collapsible"));
+        for (target, component) in after {
+            if component.kind == "Collapsible" {
+                local.sections.entry(target).or_insert_with(|| {
+                    component
+                        .properties
+                        .get("open")
+                        .and_then(rho_a2ui::Resolved::boolean)
+                        .unwrap_or(false)
+                });
+            }
+        }
+    }
+
+    /// The catalog walk includes closed content and inactive tabs, unlike
+    /// the keyboard tree, and excludes old components no longer under root.
+    fn reachable(&self, surface: &str) -> Reachable {
+        let mut pending = vec![("root".to_owned(), Scope::root())];
+        let mut reached = Reachable::new();
+        while let Some((component, scope)) = pending.pop() {
+            if reached.len() == tree::MAX_NODES {
+                break;
+            }
+            let target = Target { component, scope };
+            if reached.contains_key(&target) {
+                continue;
+            }
+            if let Some(resolved) =
+                self.processor
+                    .resolve(surface, &target.component, &target.scope)
+            {
+                for value in resolved.properties.values() {
+                    surface_children(value, &mut pending);
+                }
+                reached.insert(target, resolved);
+            }
+        }
+        reached
+    }
+
+    pub(super) fn open_section(&mut self, surface: &str, target: &Target, open: bool) {
+        if let Some(local) = self.local.get_mut(surface) {
+            local.sections.insert(target.clone(), open);
+        }
+    }
+
+    pub(super) fn clear_answers(&mut self) -> bool {
+        let mut changed = false;
+        for local in self.local.values_mut() {
+            changed |= !local.answers.is_empty();
+            local.answers.clear();
+        }
+        changed
+    }
+
+    pub(super) fn answered(&mut self, surface: &str, group: Target, button: Target) {
+        self.local
+            .entry(surface.to_owned())
+            .or_default()
+            .answers
+            .insert(group, button);
     }
 
     /// The call whose card `surface` is drawn under, while it exists.
@@ -82,8 +179,7 @@ impl SurfaceStore {
     }
 
     pub(super) fn tree(&self, surface: &str) -> Option<SurfaceTree> {
-        static NONE: LazyLock<LocalState> = LazyLock::new(LocalState::new);
-        let local = self.local.get(surface).unwrap_or(&NONE);
+        let local = self.local.get(surface)?;
         tree::build(&self.processor, surface, local)
     }
 
@@ -108,7 +204,7 @@ impl SurfaceStore {
     pub(super) fn local(&self, surface: &str, target: &Target) -> usize {
         self.local
             .get(surface)
-            .and_then(|local| local.get(target))
+            .and_then(|local| local.selections.get(target))
             .copied()
             .unwrap_or(0)
     }
@@ -117,6 +213,7 @@ impl SurfaceStore {
         self.local
             .entry(surface.to_owned())
             .or_default()
+            .selections
             .insert(target.clone(), value);
     }
 
@@ -139,6 +236,26 @@ impl SurfaceStore {
             action,
         )
     }
+}
+
+fn unchanged(group: &Target, before: &Reachable, after: &Reachable) -> bool {
+    let mut pending = vec![(group.component.clone(), group.scope.clone())];
+    let mut seen = std::collections::HashSet::new();
+    while let Some((component, scope)) = pending.pop() {
+        let target = Target { component, scope };
+        let Some(current) = after.get(&target) else {
+            return false;
+        };
+        if before.get(&target) != Some(current) {
+            return false;
+        }
+        if seen.insert(target) {
+            for value in current.properties.values() {
+                surface_children(value, &mut pending);
+            }
+        }
+    }
+    true
 }
 
 #[cfg(test)]

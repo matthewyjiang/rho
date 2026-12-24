@@ -477,6 +477,7 @@ impl App {
         if !self.turn.is_provider_turn() {
             return;
         }
+        self.release_surface_answers();
         self.daemon_rail.turn_ended();
         self.daemon_turn_rested_for_info();
         // Read before `stop_loading` clears the turn clock.

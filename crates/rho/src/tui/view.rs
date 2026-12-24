@@ -53,6 +53,7 @@ pub(super) struct LiveHistory {
     pub(super) lines: Vec<Line<'static>>,
     /// Ranges are relative to the start of `lines`.
     cards: Vec<(ToolCardTarget, Range<usize>)>,
+    pub(super) surface_focus: Option<Range<usize>>,
 }
 
 impl LiveHistory {
@@ -876,7 +877,7 @@ impl App {
         }
         // After the cards and outside `show_tools`: a surface waits for the
         // user, so zen mode shows it too.
-        lines.extend(self.surfaces.live_lines(width));
+        let surface_focus = self.surfaces.append_live(&mut lines, width);
         if let Some(kind) = self
             .streams
             .live_stream_preview
@@ -906,7 +907,11 @@ impl App {
                 LineFill::Natural,
             )));
         }
-        LiveHistory { lines, cards }
+        LiveHistory {
+            lines,
+            cards,
+            surface_focus,
+        }
     }
 
     fn open_stream_tail_active(&self, require_work_chrome: bool) -> bool {

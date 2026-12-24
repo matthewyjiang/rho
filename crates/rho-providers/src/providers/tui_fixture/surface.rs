@@ -55,7 +55,7 @@ root = Column([
   ]),
   List(_template($/files, Text($name))),
   Modal(Button(Text("Details"), "borderless", Event("details")), Text("Shown once the modal opens.")),
-  Row([
+  Collapsible(formatString("Changes due ${/when}"), Text("The selected tags will be applied."), actions=[
     Button(Text("Docs"), "borderless", openUrl("https://example.com/docs")),
     Button(Text("Apply"), "primary", Event("apply", {when: $/when, tags: $/tags}))
   ])
