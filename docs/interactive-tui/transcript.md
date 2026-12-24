@@ -69,8 +69,10 @@ Each turn closes with a dim line that says how it ended and how long it ran:
 | `Stopped after 12.4s · token limit` | Reached the provider's output token limit, so the reply is cut off |
 | `Stopped after 2m 03s · step limit` | Used all its model steps before it answered |
 
-When you reopen a session, its last turn still says how it ended, without the
-time or the hint, unless it answered. Earlier turns don't.
+When you reopen a session, each turn that did not answer still says so, under
+the reason if it failed, without the hint. One that ran out of time reads
+`Failed after 5m 00s · time limit`. In a session on another runtime, only the
+last turn does.
 
 A subagent's view closes with the same line, without the limits and refusals.
 

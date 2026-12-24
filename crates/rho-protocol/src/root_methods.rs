@@ -504,6 +504,7 @@ pub use crate::methods::NewSessionMark;
 pub use crate::methods::Operation;
 pub use crate::methods::OwnedAs;
 pub use crate::methods::OwnedSession;
+pub use crate::methods::PastEnd;
 pub use crate::methods::PathScope;
 pub use crate::methods::PathStyle;
 pub use crate::methods::PendingRemoval;

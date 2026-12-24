@@ -28,6 +28,7 @@ use super::persistence::{
     parse_timestamp, session_id_from_path, validate_session_version, PersistedSessionState,
     SessionEntry, StoredDisplayMessage, SESSION_VERSION,
 };
+use super::settled_turn::{SettledTurn, TurnEnd, TurnMark};
 use super::snapshot_delta::StoredSnapshotDelta;
 use super::{SessionEngine, SessionIndexRecord, SessionOrigin, SessionSummary, SessionTarget};
 use crate::display_transcript::{DisplayRow, DisplayTranscript, COMPACTION_TITLE};
@@ -69,6 +70,9 @@ pub(crate) struct ProjectedMessage {
     /// saved for it; `None` for one that showed no more, and for one saved
     /// before outputs were.
     pub(crate) output: Option<Arc<ShownOutput>>,
+    /// How the turn the row closes ended; `None` for a row that is not its
+    /// turn's last, and for a turn an older rho left without an end.
+    pub(crate) settled: Option<SettledTurn>,
 }
 
 /// Stable identity for one durable state in a session tree.
@@ -118,23 +122,6 @@ impl fmt::Display for NodeId {
 pub(crate) enum SessionNodeKind {
     Commit,
     Compaction,
-}
-
-/// How a turn ended, recorded on the save that settled it
-/// ([`SessionNode::turn_end`]): the saved, data-free form of the turn's
-/// outcome, which says why the calls that save interrupted stopped. A new
-/// end must stay a plain name, as `Unknown` reads only those; data an end
-/// needs goes in a node field of its own.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub(crate) enum TurnEnd {
-    Completed,
-    Cancelled,
-    Failed,
-    /// An end a later rho records, which reads as no end this one knows,
-    /// so its node still loads. Never written.
-    #[serde(other)]
-    Unknown,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -225,11 +212,9 @@ pub(crate) struct SessionNode<D = StoredDisplayRow> {
     /// rows are projected.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub(crate) display_outputs: DisplayOutputs,
-    /// How the turn ended when this node is its final save; `None` for
-    /// every other save, and in files written before turn ends were
-    /// recorded. Rho before them ignores the field.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub(crate) turn_end: Option<TurnEnd>,
+    /// The save's place in its turn, and how that ended.
+    #[serde(flatten)]
+    pub(crate) turn: TurnMark,
 }
 
 /// A node whose display rows are full messages.
@@ -282,7 +267,7 @@ impl SessionNode {
             display_subagents: DisplaySubagents::new(),
             display_origins: DisplayOrigins::new(),
             display_outputs: self.display_outputs,
-            turn_end: self.turn_end,
+            turn: self.turn,
         })
     }
 }
@@ -336,7 +321,11 @@ impl RestoredNode {
     }
 
     pub(crate) fn turn_end(&self) -> Option<TurnEnd> {
-        self.record.turn_end
+        self.record.turn.turn_end
+    }
+
+    pub(super) fn turn(&self) -> &TurnMark {
+        &self.record.turn
     }
 
     pub(crate) fn revision(&self) -> Revision {
@@ -499,7 +488,7 @@ impl SessionTree {
         })
     }
 
-    #[cfg(test)]
+    /// The nodes saved right after node `id`, on every branch.
     pub(crate) fn children(&self, id: &NodeId) -> &[NodeId] {
         self.children.get(id).map_or(&[], Vec::as_slice)
     }

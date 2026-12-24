@@ -5,7 +5,7 @@ use rho_protocol::{
     display::{Presentation, ToolCard, ToolCardStatus, ToolFamily, ToolHeader},
     AnswerStop, ApprovalAsk, ApprovalSource, Ask, Choice, CompactionId, CompactionStatus,
     CompactionTrigger, ContentBlock, InputAnswer, InputRequest, InputRequestId, InputTimeout,
-    JobState, MessageId, Operation, PathScope, Question, QuestionAsk, Replay, Resolution,
+    JobState, MessageId, Operation, PastEnd, PathScope, Question, QuestionAsk, Replay, Resolution,
     RetryReason, Selection, SessionEvent, SessionId, SteerId, ToolCallId as WireCallId,
     ToolCallUpdate, ToolStatus, TurnError, TurnErrorKind, TurnId, TurnOutcome,
 };
@@ -13,7 +13,10 @@ use rho_sdk::{ProviderErrorKind, ProviderStreamResetReason, SteeringId, ToolCall
 
 use super::{DaemonEvents, DaemonView, Rest, TurnState};
 use crate::tui::{
-    activity::ProviderRetryHint, daemon_inputs::AnswerRefusal, turn_end::TurnEnd, StreamKind,
+    activity::ProviderRetryHint,
+    daemon_inputs::AnswerRefusal,
+    turn_end::{PastTurn, TurnEnd},
+    StreamKind,
 };
 
 // Covers: context tokens and cumulative spend have different meanings; a
@@ -888,7 +891,7 @@ fn a_turn_that_ended_early_says_so_once() {
             "live {name}"
         );
 
-        let past = early.map(DaemonView::PastTurnEnd);
+        let past = early.map(|end| DaemonView::PastTurnEnd(PastTurn { end, took: None }));
         let reopened = map(vec![
             Step::Reset,
             Step::Attached(Vec::new(), job),
@@ -932,10 +935,126 @@ fn a_turn_that_ended_early_says_so_once() {
         interrupted,
         vec![
             DaemonView::Clear,
-            DaemonView::PastTurnEnd(TurnEnd::Stopped),
+            past(TurnEnd::Stopped, /*seconds*/ None),
             rested(Rest::Interrupted, /*end*/ None),
         ]
     );
+}
+
+/// The row of a past turn that ended as `end` after `seconds`.
+fn past(end: TurnEnd, seconds: Option<u64>) -> DaemonView {
+    DaemonView::PastTurnEnd(PastTurn {
+        end,
+        took: seconds.map(Duration::from_secs),
+    })
+}
+
+// Covers: a replay that tells how its saved turns ended shows each end
+// once, a failed one under its own reason, from those alone: the job's last
+// end, which older clients read, may be of a turn that saved nothing, as a
+// failed `/compact`, or come after rows added between turns. A turn the
+// replay holds live, as another runtime's, still ends as its own end says.
+// Owner: daemon event mapping
+#[test]
+fn a_replay_closes_each_saved_turn_once() {
+    let closed = |end, error: Option<&str>| {
+        Step::Event(SessionEvent::PastTurnEnd {
+            end,
+            duration_ms: Some(4000),
+            error: error.map(|message| TurnError {
+                kind: TurnErrorKind::Provider,
+                message: message.into(),
+            }),
+        })
+    };
+    let user_row = |text: &str| DaemonView::User(text.into());
+    let failure = |text: &str| DaemonView::Error(text.into());
+    let rested = |rest| rested(rest, /*end*/ None);
+    let failed = |error: &str| Rest::Failed {
+        error: error.into(),
+    };
+    let cases = [
+        (
+            "each turn, the last told again",
+            JobState::Failed,
+            vec![
+                user("one"),
+                closed(PastEnd::Answered, None),
+                user("two"),
+                closed(PastEnd::Failed, Some("overloaded")),
+                user("three"),
+                closed(PastEnd::TimedOut, None),
+                user("four"),
+                closed(PastEnd::Failed, Some("provider down")),
+                ended(provider_failed("provider down")),
+            ],
+            vec![
+                user_row("one"),
+                user_row("two"),
+                failure("overloaded"),
+                past(TurnEnd::Failed, Some(4)),
+                user_row("three"),
+                past(TurnEnd::TimeLimit, Some(4)),
+                user_row("four"),
+                failure("provider down"),
+                past(TurnEnd::Failed, Some(4)),
+            ],
+            rested(failed("provider down")),
+        ),
+        (
+            "a failed `/compact` after a failed turn",
+            JobState::Failed,
+            vec![
+                user("one"),
+                closed(PastEnd::Failed, Some("provider down")),
+                ended(provider_failed("nothing to compact")),
+            ],
+            vec![
+                user_row("one"),
+                failure("provider down"),
+                past(TurnEnd::Failed, Some(4)),
+            ],
+            rested(failed("nothing to compact")),
+        ),
+        (
+            "a shell command after a turn the daemon's stop cut off",
+            JobState::Interrupted,
+            vec![user("one"), closed(PastEnd::Stopped, None), user("! ls")],
+            vec![
+                user_row("one"),
+                past(TurnEnd::Stopped, Some(4)),
+                user_row("! ls"),
+            ],
+            rested(Rest::Interrupted),
+        ),
+        (
+            "a later turn the replay holds live",
+            JobState::Cancelled,
+            vec![
+                user("one"),
+                closed(PastEnd::Stopped, None),
+                state(JobState::Running),
+                user("two"),
+                ended(TurnOutcome::Cancelled),
+            ],
+            vec![
+                user_row("one"),
+                past(TurnEnd::Stopped, Some(4)),
+                user_row("two"),
+                past(TurnEnd::Stopped, /*seconds*/ None),
+            ],
+            rested(Rest::Interrupted),
+        ),
+    ];
+    for (name, job, replayed, rows, rest) in cases {
+        let mut steps = vec![Step::Reset, Step::Attached(Vec::new(), job)];
+        steps.extend(replayed);
+        steps.push(Step::ReplayEnded);
+        let mut expected = vec![DaemonView::Clear];
+        expected.extend(rows);
+        expected.push(rest);
+        assert_eq!(map(steps), expected, "{name}");
+    }
 }
 
 /// A write approval, request `id`.

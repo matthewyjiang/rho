@@ -32,7 +32,9 @@ use super::{
     Sessions, TurnKind, TurnLimit, TurnSlot, TurnTask,
 };
 use crate::{
-    app::prompt_content::Prompt, session::tree::MessageKey, session_environment::TrustMismatch,
+    app::{prompt_content::Prompt, session_runtime::CancelCause},
+    session::tree::MessageKey,
+    session_environment::TrustMismatch,
 };
 
 /// A turn a prompt started, which its [`TurnTask`] runs.
@@ -446,7 +448,7 @@ impl Sessions {
                     ))
                 }
                 TurnKind::WakeWait => {
-                    session.cancel_turn_under(turn);
+                    session.cancel_turn_for(turn, CancelCause::Stopped);
                     return Ok(Entered::BehindWakeWait);
                 }
             },

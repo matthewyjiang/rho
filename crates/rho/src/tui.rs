@@ -54,6 +54,7 @@ mod daemon_answers;
 mod daemon_asks;
 mod daemon_background;
 mod daemon_compaction;
+mod daemon_content;
 mod daemon_events;
 mod daemon_failure;
 mod daemon_gate;
