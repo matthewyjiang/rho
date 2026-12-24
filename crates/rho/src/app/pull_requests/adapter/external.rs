@@ -566,8 +566,10 @@ fn may_merge(summary: &PrSummary, head: &str, seen: Option<&str>) -> Result<(), 
 
 /// Whether `summary`'s head is still `head`, the commit the person saw, and,
 /// for one that changes several repositories, its heads there still `seen`,
-/// or why not, telling them to look again and then `then`.
-fn may_act_at(
+/// or why not, telling them to look again and then `then`. A `seen` that
+/// `summary` has nothing to compare with, as when it no longer lists the
+/// repositories, is refused too: the person saw heads it can't vouch for.
+pub(super) fn may_act_at(
     summary: &PrSummary,
     head: &str,
     seen: Option<&str>,
@@ -580,16 +582,17 @@ fn may_act_at(
             "The pull request has changed since you saw it: its head is now {short}. Look at it again, then {then}."
         ));
     }
-    let Some(now) = summary.change.seen() else {
-        return Ok(());
-    };
     let repos = summary.change.repos.len();
-    match seen {
-        Some(seen) if now.eq_ignore_ascii_case(seen) => Ok(()),
-        Some(_) => Err(format!(
+    match (summary.change.seen(), seen) {
+        (None, None) => Ok(()),
+        (None, Some(_)) => Err(format!(
+            "The pull request has changed since you saw it: it no longer lists the repositories it changes. Look at it again, then {then}."
+        )),
+        (Some(now), Some(seen)) if now.eq_ignore_ascii_case(seen) => Ok(()),
+        (Some(_), Some(_)) => Err(format!(
             "The pull request has changed since you saw it: one of the {repos} repositories it changes has a new head. Look at it again, then {then}."
         )),
-        None => Err(format!(
+        (Some(_), None) => Err(format!(
             "The pull request changes {repos} repositories, and the request doesn't say which heads you saw there: send `seen` as its summary gives it."
         )),
     }

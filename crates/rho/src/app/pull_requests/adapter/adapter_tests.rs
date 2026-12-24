@@ -881,6 +881,67 @@ esac"#,
     }
 }
 
+// Covers: a merge or a pinned action goes ahead only at the heads the person
+// saw: its own head, and `seen` exactly when the fresh summary lists the
+// repositories; a `seen` the fresh summary has nothing to compare with, as
+// when its adapter no longer lists them, is refused.
+// Owner: forge adapters
+#[test]
+fn an_act_goes_ahead_only_at_the_heads_the_person_saw() {
+    let read = |more: Value| {
+        let read = read_summary(answer(1, more).to_string().as_bytes()).unwrap();
+        summary(
+            About::This(&pr(1)),
+            read,
+            &offers(true, &[PullRequestActionKind::Merge]),
+        )
+        .unwrap()
+    };
+    let one = read(json!({ "head_oid": HEAD }));
+    let across = |web_head: &str| {
+        read(json!({ "head_oid": HEAD, "repos": [app(Some(HEAD)), web(Some(web_head))] }))
+    };
+    let saw = across(HEAD).change.seen().unwrap();
+    let upper = saw.to_ascii_uppercase();
+    for (name, now, head, seen, goes) in [
+        ("one repository", &one, HEAD, None, true),
+        ("one repository, pushed", &one, PUSHED, None, false),
+        (
+            "no longer lists its repositories",
+            &one,
+            HEAD,
+            Some(&*saw),
+            false,
+        ),
+        ("across, as seen", &across(HEAD), HEAD, Some(&*saw), true),
+        (
+            "across, as seen in capitals",
+            &across(HEAD),
+            HEAD,
+            Some(&*upper),
+            true,
+        ),
+        (
+            "across, another pushed",
+            &across(PUSHED),
+            HEAD,
+            Some(&*saw),
+            false,
+        ),
+        ("across, without seen", &across(HEAD), HEAD, None, false),
+        (
+            "across, own pushed",
+            &across(HEAD),
+            PUSHED,
+            Some(&*saw),
+            false,
+        ),
+    ] {
+        let decided = external::may_act_at(now, head, seen, "merge");
+        assert_eq!(decided.is_ok(), goes, "{name}: {decided:?}");
+    }
+}
+
 // Covers: checks agree with the rollup: with none listed, one check stands
 // for all of them; pending checks no list names are still to come, and a
 // failed one no list names is added, so listed ones that all passed are

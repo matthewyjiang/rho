@@ -398,6 +398,7 @@ impl PullRequestInbox {
                     let baseline = watch::evaluate(&WatchState::new(now), &detail, now);
                     link.watch = Some(baseline.next);
                     link.told_head = link.watch.as_ref().and_then(|watch| watch.head_oid.clone());
+                    link.told_seen = link.watch.as_ref().and_then(|watch| watch.seen.clone());
                     // Read open just now. Only the tick keeps an end, so
                     // it finds each merge.
                     link.stood = Some(Stood::Open);

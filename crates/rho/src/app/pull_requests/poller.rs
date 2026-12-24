@@ -581,13 +581,16 @@ fn evaluate(
         };
         changed |= end.is_some() || link.watch.as_ref() != Some(&next);
         let head = next.head_oid.clone();
+        let seen = next.seen.clone();
         link.watch = if end.is_some() { None } else { Some(next) };
         if !changes.is_empty() || end.is_some() {
-            let pushed = link
-                .told_head
-                .as_ref()
-                .is_some_and(|told| head.as_ref().is_some_and(|head| head != told));
+            // A pull request that changes several repositories has new
+            // commits when any of its heads moved, `seen` says.
+            let moved = |told: &Option<String>, now: &Option<String>| matches!((told, now), (Some(told), Some(now)) if told != now);
+            let head_moved = moved(&link.told_head, &head);
+            let seen_moved = moved(&link.told_seen, &seen);
             link.told_head = head.clone().or(link.told_head.take());
+            link.told_seen = seen.or(link.told_seen.take());
             let checks = match read {
                 Read::Detail(detail) => Some(CheckTally::of(detail)),
                 Read::Summary(_) | Read::Refused(_) | Read::Failed(_) => None,
@@ -601,7 +604,8 @@ fn evaluate(
                 changes,
                 end,
                 at: now,
-                pushed,
+                pushed: head_moved || seen_moved,
+                pushed_elsewhere: seen_moved && !head_moved,
                 checks,
             });
         }

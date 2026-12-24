@@ -206,6 +206,11 @@ pub(crate) struct News {
     /// request, so check results it heard of no longer apply.
     #[serde(default)]
     pub(crate) pushed: bool,
+    /// With `pushed`, whether the new commits came only to another
+    /// repository of a pull request that changes several: `head`, its head
+    /// in its own, is the one the agent heard of.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub(crate) pushed_elsewhere: bool,
     /// Where the head's checks stood at the read, for a wake that tells of
     /// failures while others still run.
     #[serde(default)]
