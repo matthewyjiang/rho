@@ -91,6 +91,7 @@ mod feed_image;
 mod file_palette;
 mod file_picker;
 mod first_run;
+mod folded_search;
 mod frame_context;
 mod frame_scheduler;
 mod handled_panic;

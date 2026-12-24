@@ -36,7 +36,11 @@ pub(super) fn shell_card(
         ToolFamily::FileCommand,
         ToolHeader::shell(prompt, command),
     );
-    push_shell_timeout_fact(&mut card, arguments);
+    // The TUI adds a live clock to it while the call runs
+    // (`timeout none · 1.2s`).
+    card.push_fact(ToolFact::Timeout {
+        seconds: shell_timeout(arguments),
+    });
     card
 }
 
@@ -52,7 +56,10 @@ pub(super) fn shell_result_card(
         ToolFamily::FileCommand,
         ToolHeader::shell(prompt, command),
     );
-    push_shell_timeout_fact(&mut card, arguments);
+    // With no clock to carry, a timeout that isn't set says nothing.
+    if let seconds @ Some(_) = shell_timeout(arguments) {
+        card.push_fact(ToolFact::Timeout { seconds });
+    }
 
     let parsed = parse_shell_content(content);
     let notice = parsed.notice.as_deref().map(str::trim);
@@ -739,13 +746,8 @@ pub(super) fn count_nonempty_lines(content: &str) -> Option<u64> {
     (count > 0).then_some(count)
 }
 
-/// Timeout budget fact for shell cards. The TUI decorates it with a live
-/// elapsed clock while the call runs (`timeout none · 1.2s`).
-fn push_shell_timeout_fact(card: &mut ToolCard, arguments: &serde_json::Value) {
-    let seconds = arguments
-        .get("timeout_seconds")
-        .and_then(|value| value.as_u64());
-    card.push_fact(ToolFact::Timeout { seconds });
+fn shell_timeout(arguments: &serde_json::Value) -> Option<u64> {
+    arguments.get("timeout_seconds")?.as_u64()
 }
 
 #[cfg(test)]
