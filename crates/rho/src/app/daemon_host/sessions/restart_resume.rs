@@ -55,6 +55,7 @@ use super::{
     DaemonTurn, LoadedSession, OpenWith, Sessions, TurnSlot,
 };
 use crate::app::{
+    daemon_host::jobs::{JobId, TurnRecord},
     session_events::{RESUME_NOTE, RESUME_NOTICE},
     session_runtime::{Turn, TurnStart},
 };
@@ -115,7 +116,8 @@ impl Sessions {
         }
         let started = self.continue_interrupted(session, turn);
         if started.is_none() {
-            self.tell_starter_it_stays(session);
+            session.hand_over_remote();
+            self.tell_starter_it_stays(&session.job);
         }
         started
     }
@@ -189,24 +191,28 @@ impl Sessions {
 }
 
 impl Sessions {
-    /// Tells the session whose call started `session`'s interrupted turn,
-    /// which no turn continues after all, that it stays interrupted, if
-    /// that session is loaded: it was told nothing as it loaded, since the
-    /// turn waited to continue then (see `peer_wake`). One that loads later
-    /// is told as it loads. One on another machine is handed the end now,
-    /// as the stop that interrupted the turn left it (see `remote_notices`).
-    fn tell_starter_it_stays(&self, session: &LoadedSession) {
-        session.hand_over_remote();
-        let Some(starter) = self.jobs.starter_of(&session.job) else {
+    /// Tells the sessions that wait for the end of job `job`'s interrupted
+    /// turn, which does not go on by itself after all, that it stays so, if
+    /// they are loaded: they were told nothing as they loaded, since the turn
+    /// was to go on then (see `peer_wake`). One that loads later is told as
+    /// it loads. One on another machine is handed the end now, as the stop
+    /// that interrupted the turn left it (see `remote_notices`).
+    pub(super) fn tell_starter_it_stays(&self, job: &JobId) {
+        self.hand_over_end(job);
+        let turn = self.jobs.get(job).and_then(|record| record.turn);
+        let Some(TurnRecord {
+            starter, prompter, ..
+        }) = turn
+        else {
             return;
         };
-        let loaded = self.loaded_at(&starter);
-        if let Some(inbox) = loaded
-            .as_ref()
-            .and_then(|starter| starter.peer_wake.inbox())
-        {
-            if let Some(untold) = self.jobs.untold_end(&session.job, &starter) {
-                self.tell_untold(inbox, &starter, untold);
+        for waiting in starter.into_iter().chain(prompter) {
+            let loaded = self.loaded_at(&waiting);
+            let inbox = loaded
+                .as_ref()
+                .and_then(|waiting| waiting.peer_wake.inbox());
+            if let (Some(inbox), Some(untold)) = (inbox, self.jobs.untold_end(job, &waiting)) {
+                self.tell_untold(inbox, &waiting, untold);
             }
         }
     }

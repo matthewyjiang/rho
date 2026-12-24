@@ -53,6 +53,7 @@ fn message(text: &str, author: rho_protocol::PromptAuthor) -> Arc<Message> {
         timeout_ms: None,
         answers: false,
         kept: false,
+        owed: false,
         brought: None,
         claim: None,
     })
@@ -256,12 +257,16 @@ async fn a_stop_refuses_only_a_prompt_not_accepted_yet() {
             ..Message::clone(&message("hello", rho_protocol::PromptAuthor::Person))
         }));
         if accepted_before {
-            assert!(view.accept());
+            assert!(view.accept().is_ok());
         }
         stopping.cancel();
 
         assert_eq!(
-            (view.accept(), session.queue.holds_any(), told(&start)),
+            (
+                view.accept().is_ok(),
+                session.queue.holds_any(),
+                told(&start)
+            ),
             (
                 accepted_before,
                 accepted_before,

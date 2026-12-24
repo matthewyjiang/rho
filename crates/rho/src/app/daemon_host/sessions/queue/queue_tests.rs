@@ -24,6 +24,7 @@ pub(super) fn message(text: &str, owner: Owner) -> Arc<Message> {
         timeout_ms: None,
         answers: false,
         kept: true,
+        owed: false,
         brought: None,
         claim: None,
     })
@@ -154,4 +155,80 @@ fn each_change_outlives_the_daemon() {
 
     queue.forget_begun(|key| *key == second.key);
     assert_eq!(of_next_daemon(), (waits(&[]), false));
+}
+
+// Covers: a message that could not start stays when a person wrote it, or
+// when only this machine was in trouble, and holds the rest with the reason;
+// any other leaves; and one removed or held meanwhile changes nothing.
+// Owner: the queue's rules.
+#[test]
+fn a_refused_message_leaves_only_for_good() {
+    let not_here = || RpcError::new(ErrorCode::NotForLinkedMachines, "unlinked");
+    let trouble = || RpcError::new(ErrorCode::InternalError, "no store");
+    let as_it_was = |_: &Queue, _: &TurnId| {};
+    let removed = |queue: &Queue, turn: &TurnId| {
+        queue.remove(turn, &Asker::Person).unwrap();
+    };
+    let held = |queue: &Queue, _: &TurnId| queue.hold(/*problem*/ None);
+    type Meanwhile = fn(&Queue, &TurnId);
+    type Left = (bool, &'static [&'static str], bool, Option<&'static str>);
+    let cases: [(Owner, RpcError, Meanwhile, Left); 6] = [
+        (
+            Owner::Person,
+            not_here(),
+            as_it_was,
+            (false, &["a", "b"], true, Some("unlinked")),
+        ),
+        (
+            there('a'),
+            not_here(),
+            as_it_was,
+            (true, &["b"], false, None),
+        ),
+        (
+            Owner::Machine(daemon('a')),
+            not_here(),
+            as_it_was,
+            (true, &["b"], false, None),
+        ),
+        (
+            there('a'),
+            trouble(),
+            as_it_was,
+            (false, &["a", "b"], true, Some("no store")),
+        ),
+        (
+            there('a'),
+            not_here(),
+            removed,
+            (false, &["b"], false, None),
+        ),
+        (
+            there('a'),
+            not_here(),
+            held,
+            (false, &["a", "b"], true, None),
+        ),
+    ];
+    for (owner, error, meanwhile, expected) in cases {
+        let queue = Queue::detached();
+        let refused = message("a", owner);
+        queue.add(&refused, Place::Last).unwrap();
+        queue
+            .add(&message("b", Owner::Person), Place::Last)
+            .unwrap();
+        meanwhile(&queue, &refused.turn);
+
+        let left = queue.refuse(&refused, &error);
+
+        let state = queue.lock();
+        let waits = texts(&state.messages);
+        let waits: Vec<_> = waits.iter().map(String::as_str).collect();
+        assert_eq!(
+            (left, &*waits, state.held, state.problem.as_deref()),
+            expected,
+            "{:?}, {error:?}",
+            refused.owner
+        );
+    }
 }

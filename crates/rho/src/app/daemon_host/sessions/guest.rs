@@ -298,6 +298,7 @@ impl Grant {
                 timeout_ms: None,
                 answers: false,
                 kept: false,
+                owed: false,
                 brought: None,
                 claim: None,
             });
@@ -320,7 +321,6 @@ impl Grant {
             else {
                 return Err(Busy);
             };
-            session.queue_turn_started(&message);
             session.show_until_titled(&content);
             session.feed.person_prompt(&content);
             (started, message)

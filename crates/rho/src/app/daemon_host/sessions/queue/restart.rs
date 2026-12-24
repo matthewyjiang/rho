@@ -31,11 +31,7 @@ impl Sessions {
                 Some(ErrorCode::SessionNotFound) => self.queues.forget(&id),
                 _ => {
                     tracing::warn!(session = %id, %error, "could not open a session to run its queue");
-                    if let Some(queue) = self.queues.existing(&id) {
-                        self.change_queue_of(&id, &queue, |queue| {
-                            queue.hold(Some(error.message.clone()));
-                        });
-                    }
+                    self.hold_queue_of(&id, Some(error.message));
                 }
             }
         }

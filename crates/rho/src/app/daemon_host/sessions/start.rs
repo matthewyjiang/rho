@@ -39,7 +39,10 @@ use super::{
     Sessions, TurnKind, TurnLimit, TurnSlot, TurnTask,
 };
 use crate::{
-    app::{prompt_content::Prompt, session_runtime::CancelCause},
+    app::{
+        mesh::addressed::Addressed, peer_sessions::PeerInbox, prompt_content::Prompt,
+        session_runtime::CancelCause,
+    },
     session::tree::MessageKey,
     session_environment::TrustMismatch,
 };
@@ -224,6 +227,7 @@ impl Sessions {
             timeout_ms: params.timeout_ms,
             answers,
             kept,
+            owed: key.as_ref().is_some_and(PeerInbox::may_claim),
             brought: Some(Brought {
                 environment: with.environment.clone(),
                 hooks: with.hooks,
@@ -385,6 +389,11 @@ impl Sessions {
             }
             session.show_until_titled(&message.content);
             tally.record(&self.jobs, session, &started.id);
+            if let (true, None, Some(prompter @ Addressed::Here(_))) =
+                (message.owed, &message.claim, message.prompter())
+            {
+                self.owe_after_restart(session, &started.id, prompter);
+            }
         }
         Ok(entered)
     }
@@ -492,6 +501,7 @@ impl Sessions {
             .replace(grant::carrying(&grant, &with.environment));
         turn.active = Some(id.clone());
         turn.cancel = CancellationToken::new();
+        turn.stopped = false;
         turn.kind = TurnKind::Prompt;
         turn.prompts += 1;
         let (start, started) = watch::channel(PromptStart::Pending);

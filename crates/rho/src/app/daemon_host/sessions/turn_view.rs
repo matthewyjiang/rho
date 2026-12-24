@@ -28,6 +28,15 @@ use crate::{
     config::Config,
 };
 
+/// Why a turn that must wait did not accept its prompt first
+/// ([`DaemonView::accept`]).
+pub(in crate::app::daemon_host::sessions) enum NotAccepted {
+    /// It was cancelled, or the daemon stops: it ends so.
+    Cancelled,
+    /// Its prompt could not be saved, which fails the turn.
+    Unsaved(anyhow::Error),
+}
+
 /// Shows a session's turn to its clients and its job: the session's input
 /// requests follow the turn's, and the request that sent the prompt learns
 /// how the turn began.
@@ -49,12 +58,15 @@ pub(in crate::app::daemon_host::sessions) struct DaemonView {
     stopping: CancellationToken,
     /// The prompt the turn runs; none for a turn the daemon starts.
     prompt: Option<Arc<Message>>,
+    /// Whether the prompt waited in the queue, so that no request hears how
+    /// its turn began.
+    waited: bool,
     /// Whether the turn's end is recorded.
     ended: bool,
 }
 
 impl DaemonView {
-    pub(super) fn new(
+    pub(in crate::app::daemon_host::sessions) fn new(
         session: Arc<LoadedSession>,
         turn: wire::TurnId,
         start: watch::Sender<PromptStart>,
@@ -68,12 +80,14 @@ impl DaemonView {
             message,
             stopping,
             prompt: None,
+            waited: false,
             ended: false,
         }
     }
 
-    /// The turn runs `prompt`.
-    pub(super) fn runs(&mut self, prompt: Arc<Message>) {
+    /// The turn runs `prompt`. Call before the turn begins it.
+    pub(in crate::app::daemon_host::sessions) fn runs(&mut self, prompt: Arc<Message>) {
+        self.waited = self.session.queue_holds(&prompt.turn);
         self.prompt = Some(prompt);
     }
 
@@ -119,7 +133,11 @@ impl DaemonView {
 
     /// Records that the turn ended as `end`, telling clients `outcome`
     /// when there are clients to tell (`None` while the daemon stops).
-    pub(super) fn end(mut self, outcome: Option<wire::TurnOutcome>, end: TurnEnd) {
+    pub(in crate::app::daemon_host::sessions) fn end(
+        mut self,
+        outcome: Option<wire::TurnOutcome>,
+        end: TurnEnd,
+    ) {
         self.finish(outcome, end);
     }
 
@@ -144,15 +162,17 @@ impl DaemonView {
             turn.active = None;
             // A turn that ends before it began answers its prompt with that
             // end, so the session whose call sent it hears it there alone.
+            // One of a message that waited has no request to answer.
             if matches!(start, Some(PromptStart::Ended(_)))
                 && *self.start.borrow() == PromptStart::Pending
+                && !self.waited
             {
                 self.session.peer_wake.forget();
                 self.session
                     .jobs
                     .forget_prompter(&self.session.job, &self.turn);
             }
-            self.session.queue_turn_ends(&self.turn, &end);
+            self.session.queue_turn_ends(&mut turn, &self.turn, &end);
             self.session.end_turn(self.turn.clone(), outcome, end);
         }
         self.ended = true;
@@ -186,7 +206,7 @@ impl DaemonView {
         self.session
             .jobs
             .turn_began(&self.session.job, &self.turn, message);
-        self.session.queue_turn_began(&self.turn);
+        self.session.leave_queue(&self.turn);
         self.tell_start(PromptStart::Began);
     }
 
@@ -199,45 +219,47 @@ impl DaemonView {
         self.session
             .jobs
             .turn_began(&self.session.job, &self.turn, /*message*/ None);
-        self.session.queue_turn_began(&self.turn);
+        self.session.leave_queue(&self.turn);
     }
 
     /// Tells the request that sent the prompt that the turn began, though
     /// it only waits for capacity: it has run nothing, so the job does not
     /// record it begun until it does ([`Self::began`]), and its prompt waits
-    /// in the session's queue, saved before the request hears yes. Returns
-    /// whether it is accepted: not once the daemon stops, which refuses it,
-    /// nor when it could not be saved. Decided under the watch's lock, so the
-    /// request and the turn always agree on the answer.
-    #[must_use]
-    pub(in crate::app::daemon_host::sessions) fn accept(&mut self) -> bool {
+    /// in the session's queue, saved before the request hears yes. Once
+    /// accepted, it stays so.
+    ///
+    /// Decided under the turn lock, so a stop either came first, and the
+    /// prompt is refused, or finds it in the queue and holds it; and under
+    /// the watch's lock, so the request and the turn agree on the answer.
+    pub(in crate::app::daemon_host::sessions) fn accept(&mut self) -> Result<(), NotAccepted> {
+        let turn = self.session.turn();
+        if *self.start.borrow() == PromptStart::Began {
+            return Ok(());
+        }
+        if turn.cancel.is_cancelled() {
+            return Err(NotAccepted::Cancelled);
+        }
         let joined = match &self.prompt {
-            Some(prompt) => match self.session.queue_accepted(prompt) {
-                Ok(joined) => joined,
-                Err(error) => {
-                    let (outcome, _) = failed(wire::TurnError {
-                        kind: wire::TurnErrorKind::Other,
-                        message: format!("could not save the message: {error}"),
-                    });
-                    self.tell_start(PromptStart::Ended(outcome));
-                    return false;
-                }
-            },
+            Some(prompt) => self.session.queue_accepted(prompt).map_err(|error| {
+                NotAccepted::Unsaved(anyhow::anyhow!("could not save the message: {error}"))
+            })?,
             None => false,
         };
-        self.start.send_if_modified(|told| {
+        let accepted = self.start.send_if_modified(|told| {
             let accepts = *told == PromptStart::Pending && !self.stopping.is_cancelled();
             if accepts {
                 *told = PromptStart::Began;
             }
             accepts
         });
-        let accepted = *self.start.borrow() == PromptStart::Began;
-        if joined && !accepted {
-            // Its request hears no, and its client sends it again.
-            self.session.queue_turn_began(&self.turn);
+        if accepted {
+            return Ok(());
         }
-        accepted
+        if joined {
+            // Its request hears no, and its client sends it again.
+            self.session.leave_queue(&self.turn);
+        }
+        Err(NotAccepted::Cancelled)
     }
 
     /// Takes the model turn's events until it drops its sender, opening

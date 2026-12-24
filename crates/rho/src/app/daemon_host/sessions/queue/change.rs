@@ -9,7 +9,7 @@ use rho_protocol::TurnId;
 use super::{Message, Place, Queue};
 use crate::app::daemon_host::{
     jobs::{JobRecord, JobRegistry, TurnEnd},
-    sessions::LoadedSession,
+    sessions::{LoadedSession, TurnKind, TurnSlot},
 };
 
 impl LoadedSession {
@@ -28,6 +28,12 @@ impl LoadedSession {
             wake.look_again();
         }
         changed
+    }
+
+    /// Tells the session's clients what waits, unless they know: it may have
+    /// changed while the session loaded. Call once the session is added.
+    pub(in crate::app::daemon_host::sessions) fn show_queue(&self) {
+        self.change_queue(|_| ());
     }
 
     /// Adds `message`, sent while the session is busy. Call under the turn
@@ -59,6 +65,11 @@ impl LoadedSession {
         Ok(true)
     }
 
+    /// Whether turn `turn`'s message is here, as until its turn began it.
+    pub(in crate::app::daemon_host::sessions) fn queue_holds(&self, turn: &TurnId) -> bool {
+        self.queue.holds(turn)
+    }
+
     /// The turn of `message` started, which sets a held queue going when
     /// its sender may. Call under the turn lock.
     pub(in crate::app::daemon_host::sessions) fn queue_turn_started(&self, message: &Message) {
@@ -75,16 +86,20 @@ impl LoadedSession {
     }
 
     /// Takes out turn `turn`'s message, if it waited here: the turn began, so
-    /// it is in the conversation. Call once the job records that.
-    pub(in crate::app::daemon_host::sessions) fn queue_turn_began(&self, turn: &TurnId) {
+    /// it is in the conversation, which the job already records, or its
+    /// sender is told it was not taken.
+    pub(in crate::app::daemon_host::sessions) fn leave_queue(&self, turn: &TurnId) {
         if self.queue.holds(turn) {
             self.change_queue(|queue| queue.left(turn));
         }
     }
 
-    /// Turn `turn` is about to end as `end`. Call before its end is told.
+    /// Turn `turn` is about to end as `end`; `slot` is the turn lock. A
+    /// message put back is one its key names as waiting, no more as a turn
+    /// that began. Call before the end is told.
     pub(in crate::app::daemon_host::sessions) fn queue_turn_ends(
         &self,
+        slot: &mut TurnSlot,
         turn: &TurnId,
         end: &TurnEnd,
     ) {
@@ -93,8 +108,22 @@ impl LoadedSession {
             // of it.
             TurnEnd::Completed | TurnEnd::Interrupted => {}
             TurnEnd::Cancelled | TurnEnd::TimedOut { .. } | TurnEnd::Failed(_) => {
-                if !self.queue.is_empty() {
-                    self.change_queue(|queue| queue.ended(turn));
+                if self.queue.is_empty() {
+                    return;
+                }
+                // A stop held what waited then, and a person's message since
+                // may have set it going again. A prompt ends a wake wait to
+                // run after it.
+                let made_way = slot.kind == TurnKind::WakeWait && *end == TurnEnd::Cancelled;
+                let goes_on = slot.stopped || made_way;
+                let put_back = self.change_queue(|queue| {
+                    if !goes_on {
+                        queue.hold(/*problem*/ None);
+                    }
+                    queue.put_back(turn)
+                });
+                if let Some(key) = put_back {
+                    slot.keys.forget(&key);
                 }
             }
         }

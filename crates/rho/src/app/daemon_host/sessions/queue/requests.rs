@@ -9,10 +9,16 @@ use rho_protocol::{
 };
 use rho_sdk::SessionId;
 
-use super::{Asker, Brought, Message, Queue};
-use crate::app::daemon_host::sessions::{
-    errors::being_deleted, mode_cap, reopen::parse_session, start::trust_mismatch, Entered, Hold,
-    LoadedSession, SessionLimit, Sessions, TurnSlot,
+use super::{Asker, Brought, CutOff, Message, Queue};
+use crate::app::{
+    daemon_host::{
+        jobs::{JobId, SessionJob},
+        sessions::{
+            errors::being_deleted, mode_cap, reopen::parse_session, start::trust_mismatch, Entered,
+            Hold, LoadedSession, SessionLimit, Sessions, TurnSlot,
+        },
+    },
+    peer_sessions::PeerTurnEnd,
 };
 
 /// The error a prompt answers in a session with a turn under way, or whose
@@ -53,7 +59,7 @@ impl Sessions {
         if turn.hold == Some(Hold::Deleting) {
             return Err(being_deleted());
         }
-        let started = admitted.and_then(|()| match session.queue.runs_on() {
+        let started = admitted.and_then(|()| match self.queue_due(session) {
             // Those that wait go first.
             true => Err(busy()),
             false => self.start_prompt(session, turn, message, limit),
@@ -141,6 +147,11 @@ impl Sessions {
         let Some(queue) = self.queues.existing(&id) else {
             return Ok(SessionQueueRemoveResponse::new(QueueRemoval::NotFound));
         };
+        let message = queue.read(turn, asker);
+        let ran = |job: &JobId| {
+            let last = self.jobs.get(job).and_then(|record| record.turn);
+            last.is_some_and(|last| last.began && last.id == *turn)
+        };
         let removed = self
             .change_queue_of(&id, &queue, |queue| queue.remove(turn, asker))
             .map_err(|error| {
@@ -149,6 +160,22 @@ impl Sessions {
                     format!("could not save the session's queue: {error}"),
                 )
             })?;
+        // One that removes its own knows.
+        if let (Some(message), Some(QueueRemoval::Removed), Asker::Person) =
+            (message, removed, asker)
+        {
+            self.tell_sender(&id, &message, PeerTurnEnd::Cancelled);
+        }
+        let removed = match (removed, self.jobs.session_job(&id)) {
+            // It left the queue for its turn.
+            (Some(QueueRemoval::NotFound), SessionJob::Busy(job)) if ran(&job) => {
+                Some(QueueRemoval::Started)
+            }
+            (Some(QueueRemoval::NotFound), SessionJob::Last(job)) if ran(&job.id) => {
+                Some(QueueRemoval::Started)
+            }
+            (removed, _) => removed,
+        };
         removed.map(SessionQueueRemoveResponse::new).ok_or_else(|| {
             RpcError::new(
                 ErrorCode::InvalidParams,
@@ -157,18 +184,61 @@ impl Sessions {
         })
     }
 
+    /// Whether the daemon starts a turn for a message that waits in
+    /// `session` by itself, as soon as it may: not while the turn a restart
+    /// interrupted waits for its client, which a prompt goes before.
+    pub(in crate::app::daemon_host::sessions) fn queue_due(&self, session: &LoadedSession) -> bool {
+        session.queue.runs_on() && !self.restart_resumes.waits(&session.id)
+    }
+
+    /// Holds what waits in session `id`, for `problem` if there is one.
+    pub(in crate::app::daemon_host::sessions) fn hold_queue_of(
+        &self,
+        id: &SessionId,
+        problem: Option<String>,
+    ) {
+        let Some(queue) = self.queues.existing(id) else {
+            return;
+        };
+        self.may_hold(id, || {
+            self.change_queue_of(id, &queue, |queue| queue.hold(problem));
+        });
+    }
+
+    /// Runs `change`, which may hold what waits in session `id`: a session
+    /// that waited for the turn the last daemon's end cut off, which was to
+    /// run on, hears it if so.
+    pub(super) fn may_hold<T>(&self, id: &SessionId, change: impl FnOnce() -> T) -> T {
+        let ran_on = self.queues.cut_off(id) == Some(CutOff::RunsOn);
+        let changed = change();
+        if ran_on && self.queues.cut_off(id) == Some(CutOff::Held) {
+            if let SessionJob::Last(job) = self.jobs.session_job(id) {
+                self.tell_starter_it_stays(&job.id);
+            }
+        }
+        changed
+    }
+
     /// Changes session `id`'s `queue`, telling its clients when it is
-    /// loaded.
+    /// loaded. No turn starts meanwhile.
     pub(super) fn change_queue_of<T>(
         &self,
         id: &SessionId,
         queue: &Queue,
         change: impl FnOnce(&Queue) -> T,
     ) -> T {
-        let loaded = self.loaded().get(id).cloned();
-        match loaded {
-            Some(session) => session.change_queue(change),
-            None => change(queue),
+        loop {
+            let loaded = self.loaded();
+            let Some(session) = loaded.get(id).cloned() else {
+                // With `loaded` held, so nothing adds the session.
+                return change(queue);
+            };
+            drop(loaded);
+            // `None` once an unload took it: it is not loaded any more.
+            let turn = session.enter();
+            if turn.is_some() {
+                return session.change_queue(change);
+            }
         }
     }
 }

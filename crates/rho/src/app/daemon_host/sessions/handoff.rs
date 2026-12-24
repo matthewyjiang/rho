@@ -12,7 +12,10 @@
 use rho_protocol as wire;
 use rho_sdk::UserInput;
 
-use super::{turn::DaemonView, LoadedSession};
+use super::{
+    turn::{DaemonView, NotAccepted},
+    LoadedSession,
+};
 use crate::app::{
     session_events::CompactionEnd,
     session_runtime::{
@@ -154,8 +157,10 @@ pub(super) async fn before_turn(
         // `begin_prompt` refuses first; kept for a turn that skipped it.
         Err(UnsavedCompaction) => anyhow::bail!(super::turn::UNSAVED_COMPACTION),
     };
-    if !view.accept() {
-        return Ok(Gate::Cancelled);
+    match view.accept() {
+        Ok(()) => {}
+        Err(NotAccepted::Cancelled) => return Ok(Gate::Cancelled),
+        Err(NotAccepted::Unsaved(error)) => return Err(error),
     }
     let to = side_label(&planned.handoff().to);
     match run(&view.session, runtime, prompt, planned, config).await {

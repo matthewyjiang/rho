@@ -14,6 +14,7 @@ use crate::app::daemon_host::jobs::TurnRecord;
 /// `saved` as this daemon goes on with it, `last` being the session's last
 /// turn.
 pub(super) fn loaded(saved: Saved, last: Option<&TurnRecord>) -> State {
+    let mut cut_off = None;
     let messages: Vec<_> = saved
         .messages
         .into_iter()
@@ -23,7 +24,10 @@ pub(super) fn loaded(saved: Saved, last: Option<&TurnRecord>) -> State {
         .map(|message| match last {
             // Its turn started and ended with the daemon, which clients were
             // told, so it runs as another.
-            Some(last) if last.id == message.turn => Arc::new(new_turn(&message)),
+            Some(last) if last.id == message.turn => {
+                cut_off = Some(message.key.clone());
+                Arc::new(new_turn(&message))
+            }
             _ => message,
         })
         .collect();
@@ -32,6 +36,7 @@ pub(super) fn loaded(saved: Saved, last: Option<&TurnRecord>) -> State {
         messages,
         starting: None,
         problem: None,
+        cut_off,
     }
 }
 

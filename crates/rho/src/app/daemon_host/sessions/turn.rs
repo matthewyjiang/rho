@@ -222,9 +222,15 @@ impl TurnTask {
             Some(_) if stopping.is_cancelled() => (Ok(Ran::Cancelled), None),
             Some(Engine::Acp(turns)) => {
                 let turn = async {
-                    let Ok(slot) = budget::admit(&mut view, budget, &cancel, &stopping).await
-                    else {
-                        return Ok(Ran::Cancelled);
+                    let slot = match budget::admit(&mut view, budget, &cancel, &stopping).await {
+                        Ok(slot) => slot,
+                        Err(NotAccepted::Cancelled) => return Ok(Ran::Cancelled),
+                        Err(NotAccepted::Unsaved(error)) => {
+                            return Err(wire::TurnError {
+                                kind: wire::TurnErrorKind::Other,
+                                message: format!("{error:#}"),
+                            })
+                        }
                     };
                     let environment = session.environment.current();
                     let run = async {
@@ -301,9 +307,11 @@ impl TurnTask {
                     let deadline = reasoning.as_ref().ok().cloned().flatten();
                     let turn = async {
                         let reasoning = reasoning?;
-                        let Ok(slot) = budget::admit(&mut view, budget, &cancel, &stopping).await
-                        else {
-                            return Ok(Ran::Cancelled);
+                        let admitted = budget::admit(&mut view, budget, &cancel, &stopping);
+                        let slot = match admitted.await {
+                            Ok(slot) => slot,
+                            Err(NotAccepted::Cancelled) => return Ok(Ran::Cancelled),
+                            Err(NotAccepted::Unsaved(error)) => return Err(error),
                         };
                         // Global settings that changed since the last turn,
                         // or while this one waited for its slot, reach the
@@ -934,7 +942,7 @@ pub(super) use limit::TurnLimit;
 
 #[path = "turn_view.rs"]
 mod view;
-pub(super) use view::DaemonView;
+pub(super) use view::{DaemonView, NotAccepted};
 
 #[path = "turn_wake.rs"]
 mod wake;

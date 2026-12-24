@@ -42,6 +42,7 @@ impl PeerNotice {
             | PeerEvent::WaitingForInput { .. }
             | PeerEvent::Unreported { .. }
             | PeerEvent::StoppedAsking { .. }
+            | PeerEvent::Held
             | PeerEvent::Restarted { .. }
             | PeerEvent::Detached { .. } => None,
         }
@@ -52,7 +53,7 @@ impl PeerNotice {
         use NotificationOutcome as Outcome;
         use NotificationTone::{Accent, Error, Success, Warning};
         use PeerEvent::{
-            Detached, Restarted, StoppedAsking, TurnEnded, Unreported, WaitingForInput,
+            Detached, Held, Restarted, StoppedAsking, TurnEnded, Unreported, WaitingForInput,
         };
         match &self.event {
             WaitingForInput {
@@ -207,6 +208,15 @@ impl PeerNotice {
                 label: "Stopped waiting for an answer",
                 tone: Warning,
                 outcome: Outcome::Unreported,
+            },
+            Held => Reading {
+                state: "interrupted",
+                said: ", as the daemon stopped before the turn began; the message is not lost: \
+                       it waits in that session's queue and runs after the next one it gets"
+                    .into(),
+                label: "Message waits",
+                tone: Warning,
+                outcome: Outcome::Interrupted,
             },
             Restarted { pull_requests } => Reading {
                 state: "completed",

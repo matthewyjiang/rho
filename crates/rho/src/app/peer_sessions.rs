@@ -158,6 +158,9 @@ pub(crate) enum PeerEvent {
     /// with nothing left to wake it; its last turn ended with `answer` (see
     /// `app::starter_report`).
     Unreported { answer: String },
+    /// A daemon's end stopped it before it began this session's message,
+    /// which waits in its queue (see [`Stop::Held`]).
+    Held,
     /// A session that reports to its starter stopped, a daemon's end
     /// having unloaded it, while it waited for the answer to the question
     /// it asked without waiting, which asks `ask` (see
@@ -185,6 +188,9 @@ pub(crate) enum Stop {
     /// A daemon's end stopped it while it waited for the answer to its
     /// question, which asks `ask`.
     Asking { ask: String },
+    /// A daemon's end stopped it before it began the starter's message,
+    /// which waits in its queue.
+    Held,
 }
 
 /// How a started session's turn ended.
@@ -572,6 +578,7 @@ impl PeerInbox {
             Stop::Unreported { answer } => PeerEvent::Unreported { answer },
             Stop::Interrupted => PeerEvent::TurnEnded(PeerTurnEnd::Interrupted),
             Stop::Asking { ask } => PeerEvent::StoppedAsking { ask },
+            Stop::Held => PeerEvent::Held,
         };
         self.queue(
             PeerNotice {
@@ -887,6 +894,7 @@ impl PeerNotice {
                 passed_up: None, ..
             }
             | PeerEvent::StoppedAsking { .. }
+            | PeerEvent::Held
             | PeerEvent::Restarted { .. }
             | PeerEvent::Detached { .. } => None,
         }
@@ -906,6 +914,7 @@ impl PeerNotice {
             }
             | PeerEvent::Unreported { .. }
             | PeerEvent::StoppedAsking { .. }
+            | PeerEvent::Held
             | PeerEvent::Restarted { .. }
             | PeerEvent::Detached { .. } => self.shown(),
         }

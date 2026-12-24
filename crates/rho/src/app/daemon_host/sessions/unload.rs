@@ -137,6 +137,7 @@ impl Sessions {
             {
                 let mut turn = session.turn();
                 let busy = session.at_work(&turn)
+                    || self.queue_due(session)
                     || session.feed.followed()
                     || session.quiet_compaction_due();
                 let now = Instant::now();
@@ -260,7 +261,9 @@ impl Sessions {
             .iter()
             .filter(|(id, session)| {
                 !matches!(self.jobs.session_job(id), SessionJob::Busy(_))
-                    && (session.keeps_upgrade_waiting() || self.has_active_upload(session))
+                    && (session.keeps_upgrade_waiting()
+                        || self.queue_due(session)
+                        || self.has_active_upload(session))
             })
             .count()
     }
@@ -270,7 +273,7 @@ impl LoadedSession {
     /// Whether restarting the daemon would cut short work of the session's
     /// own; see [`Sessions::upgrade_blockers`].
     fn keeps_upgrade_waiting(&self) -> bool {
-        if self.turn().hold.is_some() || self.queue.runs_on() {
+        if self.turn().hold.is_some() {
             return true;
         }
         match self.engine.try_lock() {
@@ -290,9 +293,6 @@ impl LoadedSession {
             || turn.guest.as_ref().is_some_and(|end| !end.is_cancelled())
             || self.runtime_keeps_loaded()
             || self.waits_on_word()
-            // Its messages carry their client's environment, which only
-            // memory holds.
-            || self.queue.runs_on()
     }
 
     /// Whether the session waits on word only it, loaded, takes or gives,

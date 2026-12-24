@@ -240,6 +240,12 @@ impl PromptKeys {
             .cloned()
     }
 
+    /// The turn the prompt naming `digest` started ran nothing, though its
+    /// prompt was answered, and the prompt waits in the session's queue.
+    pub(super) fn forget(&mut self, digest: &KeyDigest) {
+        self.0.remove(digest);
+    }
+
     /// The prompt naming `digest` started the turn `sent`.
     pub(super) fn turn_started(&mut self, digest: KeyDigest, sent: SentBefore) {
         self.0.insert(digest, sent);

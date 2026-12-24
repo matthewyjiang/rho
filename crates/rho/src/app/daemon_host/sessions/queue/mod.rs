@@ -18,7 +18,7 @@ use std::{
     sync::{Arc, Mutex, MutexGuard, PoisonError, Weak},
 };
 
-use rho_protocol::{QueueRemoval, SessionQueue, TurnId};
+use rho_protocol::{ErrorCode, QueueRemoval, RpcError, SessionQueue, TurnId};
 use rho_sdk::SessionId;
 
 use super::{prompt_keys::KeyDigest, Sessions};
@@ -109,6 +109,19 @@ impl Queues {
         }
     }
 
+    /// What becomes of the message whose turn the last daemon's end cut off
+    /// in session `id`, while it waits.
+    pub(super) fn cut_off(&self, id: &SessionId) -> Option<CutOff> {
+        let queue = self.existing(id)?;
+        let state = queue.lock();
+        let cut_off = state.cut_off.as_ref()?;
+        let waits = state.waiting().any(|message| message.key == *cut_off);
+        waits.then_some(match state.held {
+            true => CutOff::Held,
+            false => CutOff::RunsOn,
+        })
+    }
+
     /// The sessions whose queue runs on.
     fn running_on(&self) -> Vec<SessionId> {
         self.lock()
@@ -150,6 +163,17 @@ struct State {
     held: bool,
     /// Why the first could not run.
     problem: Option<String>,
+    /// The key of the message whose turn the last daemon's end cut off
+    /// before it began, that turn being the session's last until the
+    /// message runs as another.
+    cut_off: Option<KeyDigest>,
+}
+
+/// What becomes of the message whose turn the last daemon's end cut off.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum CutOff {
+    RunsOn,
+    Held,
 }
 
 impl State {
@@ -176,6 +200,21 @@ impl State {
             self.starting = None;
         }
         position.is_some()
+    }
+
+    /// The message whose turn is next, if one may start now.
+    fn next(&self) -> Option<&Arc<Message>> {
+        match self.held || self.starting.is_some() {
+            true => None,
+            false => self.messages.first(),
+        }
+    }
+
+    /// Holds the messages, for `problem` if there is one: a reason they were
+    /// held for before stays until they are released.
+    fn hold(&mut self, problem: Option<String>) {
+        self.held = true;
+        self.problem = problem.or(self.problem.take());
     }
 
     fn release(&mut self) {
@@ -235,11 +274,7 @@ impl Queue {
 
     /// The message whose turn is next, if one may start now.
     fn next(&self) -> Option<Arc<Message>> {
-        let state = self.lock();
-        if state.held || state.starting.is_some() {
-            return None;
-        }
-        state.messages.first().cloned()
+        self.lock().next().cloned()
     }
 
     /// The turn of the message named by `key`, if it waits.
@@ -266,9 +301,9 @@ impl Queue {
         self.try_edit(|state| match place {
             Place::Last => state.messages.push(Arc::clone(message)),
             Place::FirstReleasing => {
-                let first = usize::from(state.starting.is_some());
-                let first = first.min(state.messages.len());
-                state.messages.insert(first, Arc::clone(message));
+                // Also before one whose turn a stop cancels before it began,
+                // which waits again once that turn ended.
+                state.messages.insert(0, Arc::clone(message));
                 state.release();
             }
         })
@@ -291,34 +326,53 @@ impl Queue {
         });
     }
 
-    /// Message `turn` is in the conversation, or was refused for good.
+    /// Message `turn` waits here no more.
     fn left(&self, turn: &TurnId) -> bool {
         self.edit(|state| state.take(turn))
     }
 
-    /// Turn `turn` ended with nobody to go on after it: its message, when
-    /// the turn never began it, waits again if its client asked to keep it,
-    /// and all are held.
-    fn ended(&self, turn: &TurnId) {
+    /// Turn `turn` ended. Its message, when the turn never began it, waits
+    /// again as another turn if its client asked to keep it: returns its key
+    /// then.
+    fn put_back(&self, turn: &TurnId) -> Option<KeyDigest> {
         self.edit(|state| {
-            if let Some(at) = state.position(turn) {
-                if state.messages[at].kept {
-                    let again = new_turn(&state.messages[at]);
-                    state.messages[at] = Arc::new(again);
-                    state.starting = None;
-                } else {
-                    state.take(turn);
-                }
+            let at = state.position(turn)?;
+            if !state.messages[at].kept {
+                state.take(turn);
+                return None;
             }
-            state.held = true;
-        });
+            let again = Arc::new(new_turn(&state.messages[at]));
+            let key = again.key.clone();
+            state.messages[at] = again;
+            state.starting = None;
+            Some(key)
+        })
     }
 
     fn hold(&self, problem: Option<String>) {
+        self.edit(|state| state.hold(problem));
+    }
+
+    /// `message` could not start for `error`. Returns whether it left the
+    /// queue for good, which a person's never does, so nothing they wrote is
+    /// lost, nor any when only this machine is in trouble: such a one stays
+    /// and holds the rest. Changes nothing when the message is no longer
+    /// next, as when it was removed or held meanwhile.
+    fn refuse(&self, message: &Arc<Message>, error: &RpcError) -> bool {
+        let may_pass = matches!(
+            error.error_code(),
+            Some(ErrorCode::InternalError | ErrorCode::CredentialStoreUnavailable)
+        );
         self.edit(|state| {
-            state.held = true;
-            state.problem = problem;
-        });
+            if !state.next().is_some_and(|next| Arc::ptr_eq(next, message)) {
+                return false;
+            }
+            if may_pass || message.owner == Owner::Person {
+                state.hold(Some(error.message.clone()));
+                return false;
+            }
+            state.take(&message.turn)
+        })
     }
 
     fn release(&self) {
@@ -429,10 +483,12 @@ impl State {
 }
 
 /// `message`, to run as another turn than the one that ended before it
-/// began, which clients saw end.
+/// began, which clients saw end. Whoever sent it heard that end, and is owed
+/// the new turn's as after a restart.
 fn new_turn(message: &Message) -> Message {
     Message {
         turn: TurnId::new(uuid::Uuid::new_v4().hyphenated().to_string()),
+        claim: None,
         ..message.clone()
     }
 }

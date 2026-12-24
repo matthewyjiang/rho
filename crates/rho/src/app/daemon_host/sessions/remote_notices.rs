@@ -129,7 +129,7 @@ impl Sessions {
             return;
         };
         let loaded: Vec<rho_sdk::SessionId> = self.loaded().keys().cloned().collect();
-        let continues = |session: &rho_sdk::SessionId| self.restart_resumes.waits(session);
+        let continues = |session: &rho_sdk::SessionId| self.goes_on(session);
         let elsewhere = |to: &Addressed| to.local().is_none();
         let reports = self.jobs.all_untold_reports(elsewhere);
         hand_over_reports(&self.jobs, &reach.outbox, reports);
@@ -346,7 +346,8 @@ fn hand_over_stop(
 ) {
     let event = match stopped.stop {
         Stop::Unreported { answer } => MeshNoticeEvent::Unreported { answer },
-        Stop::Interrupted => MeshNoticeEvent::Interrupted,
+        // An older machine knows no other word for the second.
+        Stop::Interrupted | Stop::Held => MeshNoticeEvent::Interrupted,
         Stop::Asking { ask } => MeshNoticeEvent::StoppedAsking { ask },
     };
     let owed = Owed {

@@ -507,7 +507,12 @@ impl AcpTurns {
         cancel: &CancellationToken,
     ) -> Result<Ran, wire::TurnError> {
         let TurnPrompt { save, sent, record } = asked;
+        let saved = self.history.len();
         if let Err(error) = self.prepare(&save, &sent) {
+            if self.history.len() > saved {
+                // In the conversation, so no later turn runs it again.
+                view.began();
+            }
             if let (Some(tools), Some(background)) = (&mut self.tools, background) {
                 tools.put_back(background);
             }

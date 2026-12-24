@@ -43,7 +43,7 @@ use std::{
     time::Duration,
 };
 
-use rho_protocol::{RpcError, SessionCancelParams, SessionCancelResponse, TurnOutcome};
+use rho_protocol::{RpcError, TurnOutcome};
 use rho_sdk::{CancellationToken, SessionId};
 
 use super::{
@@ -438,6 +438,9 @@ struct TurnSlot {
     /// turn that arms a T3 wake watcher replaces it once more as its run
     /// ends, so a later cancel still reaches its host calls.
     cancel: CancellationToken,
+    /// Whether a client stopped the session's current or last turn, which
+    /// held the queue as it was then (see [`queue`]).
+    stopped: bool,
     /// What the session's current or last turn runs, which decides what a
     /// prompt sent while it runs does. A prompt sets it as its turn starts.
     kind: TurnKind,
@@ -597,6 +600,7 @@ impl LoadedSession {
                 guest: None,
                 active: None,
                 cancel: CancellationToken::new(),
+                stopped: false,
                 kind: TurnKind::Prompt,
                 keys,
                 residency: Residency::InUse,
@@ -920,6 +924,7 @@ impl Sessions {
                     // Once `loaded` is free: it takes other sessions' turn
                     // locks.
                     self.tell_untold_ends(&entry);
+                    entry.show_queue();
                     entry.look_at_queue();
                     return Ok(entry);
                 }
@@ -936,19 +941,6 @@ impl Sessions {
             }
         }
         Err(refused)
-    }
-
-    /// Cancels a session's turn, if one is under way, even one that has not
-    /// begun its prompt yet.
-    pub(super) async fn cancel(
-        &self,
-        params: SessionCancelParams,
-    ) -> Result<SessionCancelResponse, RpcError> {
-        if let Some(session) = self.loaded_session(&params.session).await? {
-            session.hold_queue();
-            session.cancel_turn();
-        }
-        Ok(SessionCancelResponse {})
     }
 
     /// Takes each session, loaded as its id, out of `loaded` and marks it

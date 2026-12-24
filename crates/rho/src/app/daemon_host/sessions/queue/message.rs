@@ -58,6 +58,9 @@ pub(in crate::app::daemon_host) struct Message {
     /// Whether its client asked to keep it while the session is busy
     /// ([`rho_protocol::SessionPromptQuery::queue`]).
     pub(in crate::app::daemon_host::sessions) kept: bool,
+    /// Whether the session that sent it registered for the notice of its
+    /// turn's end, which the turn owes it after a restart too.
+    pub(in crate::app::daemon_host::sessions) owed: bool,
     /// What its client sent along: gone once the daemon ends, when the turn
     /// runs in what the session opened with.
     #[serde(skip)]

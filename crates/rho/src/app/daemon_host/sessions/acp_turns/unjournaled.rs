@@ -4,6 +4,7 @@
 
 use std::path::Path;
 
+use rho_protocol::ContentBlock;
 use rho_sdk::{model::Message, UserInput};
 
 use super::{prompt_of, AcpTurns, ATTACHMENT_FILE_NAME, RESULT_FILE_NAME};
@@ -50,31 +51,39 @@ impl AcpTurns {
     }
 }
 
-/// Ends the journal in `artifacts` with `prompt`, unless the turn it left
-/// open has a prompt, which is this one, perhaps with context before it.
+/// Ends the journal in `artifacts` with `prompt`, unless its last prompt is
+/// this one, perhaps with context before it, in a turn it left open.
 fn add(artifacts: &Path, prompt: &AttachmentEvent) -> anyhow::Result<()> {
     let journal = artifacts.join(ATTACHMENT_FILE_NAME);
     let start = match journal.exists() {
         true => JournalStart::Continue,
         false => JournalStart::New,
     };
-    let has_prompt = AttachmentReader::new(journal)
+    let last = AttachmentReader::new(journal)
         .read_new()?
         .iter()
         .rev()
         .take_while(|event| !ends_turn(event))
-        .any(is_prompt);
-    if has_prompt {
+        .find_map(text_of);
+    if last.is_some_and(|last| last.ends_with(&text_of(prompt).unwrap_or_default())) {
         return Ok(());
     }
     AttachmentWriter::open(&artifacts.join(RESULT_FILE_NAME), start)?.write_event(prompt)
 }
 
-fn is_prompt(event: &AttachmentEvent) -> bool {
-    matches!(
-        event,
-        AttachmentEvent::Prompt(_) | AttachmentEvent::PromptContent(_)
-    )
+/// The text of `event`, if it is a prompt.
+fn text_of(event: &AttachmentEvent) -> Option<String> {
+    match event {
+        AttachmentEvent::Prompt(text) => Some(text.clone()),
+        AttachmentEvent::PromptContent(blocks) => {
+            let texts = blocks.iter().filter_map(|block| match block {
+                ContentBlock::Text { text } => Some(text.as_str()),
+                _ => None,
+            });
+            Some(texts.collect::<Vec<_>>().join("\n"))
+        }
+        _ => None,
+    }
 }
 
 fn ends_turn(event: &AttachmentEvent) -> bool {

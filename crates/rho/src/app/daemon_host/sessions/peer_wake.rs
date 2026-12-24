@@ -82,6 +82,7 @@ use super::{
         UntoldReport, WordChange,
     },
     held_questions::Kept,
+    queue::CutOff,
     LoadedSession, Sessions,
 };
 use crate::app::{
@@ -595,7 +596,7 @@ impl Sessions {
         for session in &others {
             let _turn = session.turn();
             // It tells of its own end once it continues.
-            if self.restart_resumes.waits(&session.id) {
+            if self.goes_on(&session.id) {
                 continue;
             }
             let ended = match self.jobs.owing(&session.job, &starter_address) {
@@ -632,7 +633,7 @@ impl Sessions {
         // may have lost other work or an open question with it, so it
         // stopped though news may open it too.
         let skip = |session: &SessionId| {
-            others.iter().any(|other| other.id == *session) || self.restart_resumes.waits(session)
+            others.iter().any(|other| other.id == *session) || self.goes_on(session)
         };
         let news_reopens = self.news_reopens();
         let wakes = |session: &SessionId| skip(session) || news_reopens(session);
@@ -686,13 +687,54 @@ impl Sessions {
             starter: starter.clone(),
         };
         let receipt = receipt_on(&self.jobs, end.job, delivered);
+        let held = self.queues.cut_off(&end.session) == Some(CutOff::Held);
         let session = Addressed::Here(end.session);
         match (peer_end, end.asking) {
+            (PeerTurnEnd::Interrupted, _) if held => {
+                inbox.tell_stopped(session, end.title, Stop::Held, receipt);
+            }
             (PeerTurnEnd::Interrupted, Some(ask)) => {
                 inbox.tell_stopped(session, end.title, Stop::Asking { ask }, receipt);
             }
             (peer_end, _) => inbox.tell_ended(session, end.title, peer_end, receipt),
         }
+    }
+
+    /// Whether the turn a daemon's end cut short in session `id` goes on by
+    /// itself: as one a restart continues, or as another of its message.
+    pub(super) fn goes_on(&self, id: &SessionId) -> bool {
+        self.restart_resumes.waits(id) || self.queues.cut_off(id) == Some(CutOff::RunsOn)
+    }
+
+    /// Makes `session`'s turn `turn` owe its end to `prompter`, whose call
+    /// sent the message it runs before the daemon restarted, as
+    /// [`Self::owe_for_turn`] would have then. Call under `session`'s turn
+    /// lock, right after the turn started.
+    pub(super) fn owe_after_restart(
+        &self,
+        session: &LoadedSession,
+        turn: &wire::TurnId,
+        prompter: &Addressed,
+    ) {
+        match session.peer_wake.reports_to() {
+            Some(starter) if starter == prompter => self.jobs.owe_word(&session.job, starter),
+            Some(_) => {
+                self.jobs.owe_prompter(&session.job, turn, prompter);
+                *session.peer_wake.prompter() = self.owed_to(session, prompter);
+            }
+            None => self.carry_starter(session, turn, prompter.clone()),
+        }
+    }
+
+    /// The notice `session` owes `starter`, when that one is loaded and
+    /// hears of its starts.
+    fn owed_to(&self, session: &LoadedSession, starter: &Addressed) -> Option<Owed> {
+        let loaded = self.loaded_at(starter)?;
+        Some(Owed {
+            notice: loaded.peer_wake.inbox()?.expect(session.address()),
+            starter: starter.clone(),
+            session: Arc::downgrade(&loaded),
+        })
     }
 
     /// Makes `session`'s turn `turn`, which continues one a restart
@@ -707,13 +749,7 @@ impl Sessions {
         turn: &wire::TurnId,
         starter: Addressed,
     ) {
-        let owed = self.loaded_at(&starter).and_then(|loaded| {
-            Some(Owed {
-                notice: loaded.peer_wake.inbox()?.expect(session.address()),
-                starter: starter.clone(),
-                session: Arc::downgrade(&loaded),
-            })
-        });
+        let owed = self.owed_to(session, &starter);
         self.jobs.owe_starter(&session.job, turn, &starter);
         if owed.is_some() {
             *session.peer_wake.owed() = owed;
@@ -772,7 +808,7 @@ impl LoadedSession {
 }
 
 /// What runs once the notice `delivered` of job `job` reaches its starter.
-fn receipt_on(jobs: &Arc<JobRegistry>, job: JobId, delivered: Delivered) -> Receipt {
+pub(super) fn receipt_on(jobs: &Arc<JobRegistry>, job: JobId, delivered: Delivered) -> Receipt {
     let jobs = Arc::downgrade(jobs);
     Receipt::new(move || {
         if let Some(jobs) = jobs.upgrade() {

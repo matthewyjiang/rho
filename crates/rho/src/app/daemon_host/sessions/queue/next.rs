@@ -6,14 +6,20 @@
 use std::sync::Arc;
 
 use rho_protocol::{methods::SESSION_PROMPT, ErrorCode, RpcError};
+use rho_sdk::SessionId;
 
 use super::{Message, Owner};
 use crate::app::{
     daemon_host::{
+        jobs::{Delivered, SessionJob},
         mesh::limit_now,
-        sessions::{Entered, LoadedSession, SessionLimit, Sessions, TurnSlot, TurnTask},
+        sessions::{
+            peer_wake::receipt_on, Entered, LoadedSession, SessionLimit, Sessions, TurnSlot,
+            TurnTask,
+        },
     },
     mesh::addressed::Addressed,
+    peer_sessions::{PeerTurnEnd, Receipt},
     prompt_content::Prompt,
 };
 
@@ -119,23 +125,57 @@ impl Sessions {
         }
     }
 
-    /// `message` may not run any more, as `error` says. A person's stays, so
-    /// nothing they wrote is lost, and holds the rest; a session's leaves.
-    fn refuse(&self, session: &LoadedSession, message: &Message, error: &RpcError) {
+    /// `message` could not start for `error`: it stays and holds the rest, or
+    /// leaves and its sender hears so (see [`super::Queue::refuse`]).
+    fn refuse(&self, session: &LoadedSession, message: &Arc<Message>, error: &RpcError) {
         tracing::warn!(
             session = %session.id,
             turn = %message.turn,
             %error,
             "could not start a queued message"
         );
-        session.change_queue(|queue| match &message.owner {
-            Owner::Session(_) => {
-                queue.left(&message.turn);
+        let refuse = || session.change_queue(|queue| queue.refuse(message, error));
+        if self.may_hold(&session.id, refuse) {
+            let error = error.message.clone();
+            self.tell_sender(&session.id, message, PeerTurnEnd::Failed { error });
+        }
+    }
+}
+
+impl Sessions {
+    /// Tells the session here that sent `message`, if it waits to hear of
+    /// its turn, that it never runs, ended as `end`.
+    pub(super) fn tell_sender(&self, id: &SessionId, message: &Message, end: PeerTurnEnd) {
+        let Some(sender) = message.prompter().filter(|_| message.owed) else {
+            return;
+        };
+        let loaded = self.loaded_at(sender);
+        let inbox = loaded.as_ref().and_then(|sender| sender.peer_wake.inbox());
+        if let Some(inbox) = inbox {
+            // The turn the last daemon's end cut off owes its end too, which
+            // this tells in its place. Nothing else keeps the notice: a
+            // sender that is not loaded finds the message gone.
+            let cut_off = match self.jobs.session_job(id) {
+                SessionJob::Last(job) => Some((job.id, job.turn)),
+                SessionJob::Busy(_) | SessionJob::New => None,
             }
-            Owner::Person | Owner::Machine(_) | Owner::Agent => {
-                queue.hold(Some(error.message.clone()));
-            }
-        });
+            .and_then(|(job, turn)| Some((job, turn?)))
+            .filter(|(_, turn)| turn.key_digest.as_ref() == Some(&message.key));
+            let receipt = match cut_off {
+                Some((job, turn)) => {
+                    let starter = sender.clone();
+                    let turn = turn.id;
+                    receipt_on(&self.jobs, job, Delivered::End { turn, starter })
+                }
+                None => Receipt::new(|| {}),
+            };
+            inbox.tell_ended(
+                Addressed::Here(id.clone()),
+                /*name*/ None,
+                end,
+                receipt,
+            );
+        }
     }
 }
 
@@ -151,3 +191,7 @@ async fn limit_of(message: &Message) -> Result<Option<SessionLimit>, RpcError> {
     limit.sender = message.prompter().cloned();
     Ok(Some(limit))
 }
+
+#[cfg(test)]
+#[path = "next_tests.rs"]
+mod tests;

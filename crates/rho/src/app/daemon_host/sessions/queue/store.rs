@@ -54,8 +54,8 @@ impl QueueFile {
     }
 }
 
-/// Every queue saved in `dir`. A file that does not read is logged and left
-/// as it is.
+/// Every queue saved in `dir`. A file that does not read is logged and set
+/// aside under another name, so the session's next queue does not replace it.
 pub(super) fn read_all(dir: &Path) -> Vec<(SessionId, Saved)> {
     let entries = match fs::read_dir(dir) {
         Ok(entries) => entries,
@@ -78,7 +78,9 @@ pub(super) fn read_all(dir: &Path) -> Vec<(SessionId, Saved)> {
         match saved {
             Ok(saved) => queues.push((session, saved)),
             Err(error) => {
-                tracing::warn!(path = %path.display(), %error, "skipping an unreadable queue");
+                let aside = path.with_extension("unreadable");
+                let kept = fs::rename(&path, &aside).is_ok();
+                tracing::error!(path = %path.display(), aside = %aside.display(), kept, %error, "could not read a session's queue");
             }
         }
     }

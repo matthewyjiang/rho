@@ -120,7 +120,7 @@ impl LoadedSession {
         // Under the turn lock, as a settings change queues.
         let (_held, queued) = {
             let mut turn = self.turn();
-            if self.at_work(&turn) || self.wake_held() {
+            if self.at_work(&turn) || self.queue.runs_on() || self.wake_held() {
                 return look_again;
             }
             let Ok(held) = Held::change(self, &mut turn) else {
