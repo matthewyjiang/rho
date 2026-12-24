@@ -14,6 +14,7 @@
 //! approval's mode switch included. A session no host recorded settings for
 //! follows the config each time it opens.
 
+use anyhow::Context;
 use rho_providers::model::catalog::ModelSelection;
 use rho_sdk::{model::ServiceTier, ReasoningLevel, SessionSnapshot};
 use serde::{Deserialize, Serialize};
@@ -264,7 +265,8 @@ pub(crate) fn saved_model(stored: &StoredSession) -> Option<CurrentModel> {
 /// delegated call's model override; `None` when it keeps neither. An error
 /// when it keeps settings that do not read, so nothing says on which model.
 pub(crate) fn kept_model(stored: &StoredSession) -> anyhow::Result<Option<CurrentModel>> {
-    Ok(match saved_settings(stored)? {
+    let saved = saved_settings(stored).context("could not read the session's saved settings")?;
+    Ok(match saved {
         Some(saved) => Some(CurrentModel {
             provider: saved.provider,
             model: saved.model,
