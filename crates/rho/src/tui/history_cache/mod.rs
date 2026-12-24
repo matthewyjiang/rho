@@ -42,6 +42,7 @@ pub(super) fn incremental_entry_source(entry: &Entry) -> Option<(&str, EntryCont
         | Entry::Tool(_)
         | Entry::Surface(_)
         | Entry::Notice(_)
+        | Entry::Alert(_)
         | Entry::Changelog(_)
         | Entry::Error(_) => None,
     }
@@ -112,6 +113,7 @@ impl HistoryRenderSettings {
             Entry::User(_)
             | Entry::Assistant(_)
             | Entry::Notice(_)
+            | Entry::Alert(_)
             | Entry::Changelog(_)
             | Entry::Error(_) => false,
         }
@@ -931,6 +933,7 @@ fn render_cache_entry(
         | Entry::Reasoning(_)
         | Entry::Surface(_)
         | Entry::Notice(_)
+        | Entry::Alert(_)
         | Entry::Changelog(_)
         | Entry::Error(_) => rendered.image_placement.is_some(),
     };

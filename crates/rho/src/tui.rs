@@ -240,6 +240,10 @@ mod side_chat;
 mod spend_overlay;
 mod spend_view;
 mod stacked_rail;
+mod sync_config;
+mod sync_machines;
+mod sync_setup;
+mod sync_state;
 mod syntax;
 mod syntax_warmup;
 mod todo_overlay;
@@ -693,6 +697,13 @@ struct App {
     daemon_login: Option<daemon_login::DaemonLogin>,
     /// The daemon's settings, once read.
     daemon_settings: Option<daemon_settings::DaemonSettings>,
+    /// Which machines the open `/config` changes, when this one syncs; `None`
+    /// for a page a command opened alone.
+    config_scope: Option<sync_config::ConfigScope>,
+    sync_read: sync_state::SyncRead,
+    /// The approvals last said to wait here.
+    told_approvals: Vec<crate::app::machines_sync::Setting>,
+    sync_set_up: sync_setup::SetUp,
     /// Latest native checklist, mirrored for commands while a turn is running.
     todo_list: Option<crate::tools::todo::TodoList>,
     clipboard: Box<dyn Clipboard + Send>,

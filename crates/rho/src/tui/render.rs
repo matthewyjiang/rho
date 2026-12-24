@@ -512,6 +512,9 @@ fn render_non_assistant_entry(
         Entry::Notice(text) => {
             push_wrapped_text(lines, text, width, Theme::dim_italic(), LineFill::Natural)
         }
+        Entry::Alert(text) => {
+            push_wrapped_text(lines, text, width, Theme::warning(), LineFill::Natural)
+        }
         Entry::Changelog(display) => lines.extend(changelog_lines(display, width)),
         Entry::Error(text) => {
             // Text marker keeps severity readable when color is flattened

@@ -560,6 +560,8 @@ pub(super) enum Entry {
     /// An A2UI surface, under the card of the `ui` call that showed it.
     Surface(super::surface::SurfaceEntry),
     Notice(String),
+    /// Like a notice, about something that waits for the person.
+    Alert(String),
     Changelog(Box<crate::changelog::ChangelogDisplay>),
     Error(String),
 }

@@ -15,7 +15,7 @@ use crate::app::mesh::vouch::full_grant;
 
 /// The shared setup as this machine's daemon last told it, with the
 /// machines linked with this one, their names safe to write to a terminal.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub(crate) struct View {
     pub(super) setup: SharedSetup,
     pub(super) labels: Labels,
@@ -280,6 +280,14 @@ impl View {
     /// is taken here.
     pub(crate) fn restricted(&self) -> impl Iterator<Item = &LinkedMachine> {
         (self.linked().iter()).filter(|machine| full_grant(&machine.may_here).is_err())
+    }
+
+    /// The linked machines known to let this one do less than a new link
+    /// may, which take none of its settings.
+    pub(crate) fn restricted_by(&self) -> impl Iterator<Item = &LinkedMachine> {
+        (self.linked().iter()).filter(|machine| {
+            (machine.may_there.as_ref()).is_some_and(|grant| full_grant(grant).is_err())
+        })
     }
 
     /// The linked machines that don't sync yet, and could: neither they nor

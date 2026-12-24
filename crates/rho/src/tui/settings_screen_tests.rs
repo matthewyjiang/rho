@@ -1,9 +1,11 @@
 use pretty_assertions::assert_eq;
+use rho_protocol::SettingKey;
 
 use super::{ConfigPage, SettingsUpdate};
 use crate::tui::{
     advisor_status::AdvisorStatus, daemon_settings::tests::settings,
-    model_names::tests::with_catalog_names, streaming_mode::StreamingMode, tests::test_app,
+    model_names::tests::with_catalog_names, streaming_mode::StreamingMode,
+    sync_config::ConfigScope, tests::test_app, text_input::TextInput,
 };
 use crate::tui::{daemon_settings::SettingsNamespace, ComposerMode};
 
@@ -89,4 +91,42 @@ fn a_failed_settings_read_leaves_an_open_settings_page() {
             None
         )
     );
+}
+
+// Covers: a number typed for all machines isn't saved once this machine no
+// longer syncs, where it would go to this machine's file alone. The page says
+// so.
+// Owner: interactive TUI settings screen (pure state).
+#[test]
+fn a_change_typed_for_other_machines_than_it_would_reach_is_not_saved() {
+    let mut app = test_app();
+    app.show_daemon_settings(SettingsUpdate::Loaded(Box::new(settings())));
+    let category = app
+        .config_page_picker(&ConfigPage::Category {
+            namespace: SettingsNamespace::Agent,
+            id: "context".into(),
+        })
+        .expect("a category of the settings read");
+    let key = SettingKey::new("compaction.compact_threshold_percent");
+    let input = TextInput::setting(
+        SettingsNamespace::Agent,
+        key.clone(),
+        Some(ConfigScope::AllMachines),
+        "compact threshold on all machines".into(),
+        "60".into(),
+    );
+    app.input_ui
+        .set_composer(ComposerMode::TextInput(input.with_return_picker(category)));
+    // A save would panic, as no session takes it.
+    app.commit_setting_input(
+        SettingsNamespace::Agent,
+        key,
+        Some(ConfigScope::AllMachines),
+        "60",
+    );
+
+    let ComposerMode::Picker(page) = app.input_ui.composer() else {
+        panic!("the page the editor opened over");
+    };
+    assert!(page.shows_error());
 }

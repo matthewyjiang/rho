@@ -259,16 +259,17 @@ impl Outcome {
     pub(super) fn of(decision: &Decision, after: &Standing) -> Self {
         match (after, decision) {
             (Standing::Waiting { why, .. }, _) => Self::Waits(why.clone()),
-            (Standing::Override { here, .. }, Decision::Pick(_)) => {
+            (Standing::Override { here, .. }, Decision::Pick(_) | Decision::ForAll(_)) => {
                 Self::KeptHere { here: here.clone() }
             }
             (Standing::Override { .. }, Decision::UseShared | Decision::ShareMine) => {
                 Self::Moved(SharedMoved::Local)
             }
             // A conflict stays open for the machines, whatever one keeps.
-            (Standing::Conflict { .. } | Standing::Override { .. }, Decision::KeepMine) => {
-                Self::Done
-            }
+            (
+                Standing::Conflict { .. } | Standing::Override { .. },
+                Decision::KeepMine | Decision::OnlyHere(_),
+            ) => Self::Done,
             (Standing::Conflict { .. }, _) => Self::Moved(SharedMoved::Shared),
             (Standing::Undecided { .. } | Standing::Approval { .. }, _) => Self::NeedsAnswer,
             (Standing::Same | Standing::NotShared, _) => Self::Done,
