@@ -127,6 +127,7 @@ impl App {
             hooks_refusal_shown: None,
             daemon_rail: Default::default(),
             pull_requests: PullRequests::launched(Instant::now()),
+            pull_request_acts: Default::default(),
             daemon_login: None,
             daemon_settings: None,
             machines: Default::default(),

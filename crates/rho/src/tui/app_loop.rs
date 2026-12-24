@@ -350,6 +350,9 @@ impl App {
         let now = Instant::now();
         let timeout = self.input_ui.paste_burst().poll_timeout(now, idle_timeout);
         let timeout = self
+            .pull_request_view_due_in(now)
+            .map_or(timeout, |due| due.min(timeout));
+        let timeout = self
             .pull_requests_due_in(now)
             .map_or(timeout, |due| due.min(timeout));
         let timeout = self
@@ -675,6 +678,7 @@ impl App {
         changed |= self.refresh_triggers_view(terminal);
         self.refresh_pull_requests();
         self.tell_session_calls();
+        changed |= self.refresh_pull_request_view();
         changed |= self.apply_finished_ui_tasks();
         self.restore_tool_sources_hold_activity_if_needed();
         if self.activity_status().is_some() {
