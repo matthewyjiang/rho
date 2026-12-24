@@ -8,6 +8,8 @@ While a model turn, background `agent` run, or `process` job is live, Rho keeps 
 
 A turn that waits for a slot of the [agent budget](/daemon#subagents) shows `queued`, without a time.
 
+While a turn waits to ask a failing provider again, it counts down, as in `rate limited · retrying in 12s`, when the provider said how long to wait. Otherwise it only says that it retries. Rho may wait longer than the provider asked; the notice in the transcript says how long.
+
 The spinner aggregates parent work and background counts, for example `running tool · 2 agents · 1 job · 1m 12s`. When the parent turn is idle but background work remains, it stays up as `1 job running`, `2 agents working`, or `2 agents · 1 job`, with no time of its own: each row shows how long its work ran. Once nothing runs, the spinner stops, even while a finished row stays. Agents that wait are counted apart from those that work, such as `1 needs input · 2 agents working · 1 queued`. On narrow widths the label drops elapsed time first, then compresses; how many need input goes last.
 
 The rail shows at most two agent rows and two process rows. An agent that needs an answer gets a row before one that doesn't. In a [daemon](/daemon) session, the agents are its subagents and the sessions it started with the `sessions` tool; both count in `N agents`.
@@ -35,3 +37,14 @@ Finished rows show until their result reaches the transcript. The row leaves in 
 In the in-place view, Up, Down, Page Up, Page Down, Home, and End scroll. Tab, Shift-Tab, Left, and Right cycle other running subagents. Click a truncated tool card, or press Ctrl+O, to expand or collapse it. `q` or Escape returns to the composer. Ctrl-C quits Rho. If the parent hits an approval, questionnaire, or turn completion while you are attached, the footer notes it. The view does not yank you back.
 
 For external runtime runs, attach also shows `runtime_session_id` when present; for `claude-cli` runs you can open the Claude transcript with `claude-agent-acp --cli --resume <session-id>`. Storage and lifecycle: [Attachment and artifacts](/subagents/attachment-and-artifacts).
+
+## Other sessions
+
+The left end of the message box's top rule counts the daemon's other sessions that want you, the strongest reason only: `3 need you`, else `1 failed`, else `2 done`. `/jobs` and `/sessions` open them.
+
+- A session needs you while an approval or a question of its waits for a person.
+- It has failed or is done from the end of its turn until you open it, here, in another Rho terminal or in Rho UI. Watching it in `rho attach` or an ACP editor does not count as seen. A turn you stop is neither.
+- A session another session started counts only while it needs you: its starter reads how its turns end.
+- While the open session asks you something, the rule carries that request's keys instead.
+
+An unfocused terminal is [notified](/configuration) of the same, and the window's title carries the number that need you. Nothing is counted in a `--no-save` session, or with a daemon that is stopped or from before 3.14.

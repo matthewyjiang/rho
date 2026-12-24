@@ -180,7 +180,7 @@ impl App {
             })
             .await;
         self.terminal_session = Some(terminal_session);
-        self.program_status.invalidate();
+        self.terminal_returned();
         self.ctrl_c_streak = 0;
         self.input_ui.clear_paste_burst();
         if let Err(resume_error) = suspended_run.resume_result {

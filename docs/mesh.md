@@ -139,7 +139,7 @@ The daemon takes what a caller on its own socket says it may do: any process of 
 
 A session on the other machine tells a session here how its turn ended, as a session on this machine would ([Sessions other sessions start](/daemon#sessions-other-sessions-start)):
 
-- the session whose `new` or `prompt` started the turn hears how it ended, and a session that reports to its starter tells the session here that started it what it reported, or that it stopped without a report;
+- the session whose `new` or `prompt` started the turn hears how it ended, and a session that reports to its starter tells the session here that started it each report it made, or that it stopped without a report;
 - a question the session there asks reaches the session here that started it, which may answer it with `sessions answer mac:<id>`, unless a person answers first;
 - a session here that prompted the other machine's session without starting it hears how that turn ended, never a report.
 
@@ -232,7 +232,9 @@ unpaired iPad
 
 ## Vouching for a device
 
-A device paired with one machine can join each machine linked with it without being paired again: the machine it paired with **vouches** for it, and each linked machine that accepts the vouch gives the device a pairing code of its own. A client asks for each machine in turn, then redeems that machine's code directly at that machine's bridge, so each machine makes its own token for the device, and no token passes through the machine that vouched. Each code pairs once, within 10 minutes; a machine that's asleep mints none until it's online again.
+If your app connects to workstation on its own socket, locally or over ssh, workstation can **vouch** for it to a linked machine like mac. This works only while workstation accepts connections itself: its bridge must be running when it asks mac for a code, and still when it hands the code to the app. The app doesn't have to pair with workstation or reach its bridge. If the app connects through workstation's bridge instead, it must first pair directly with workstation.
+
+The app asks workstation for each linked machine in turn. Each machine that accepts the vouch gives the app a pairing code of its own. The app must reach that machine's bridge to redeem the code, so each machine makes its own token for the device, and no token passes through workstation. Each code pairs once, within 10 minutes; a machine that's asleep mints none until it's online again.
 
 Each machine decides for itself, with **Accept devices vouched for by linked machines**, which is on until you turn it off (`rho/mesh/accept_vouched`). Its device list shows which devices came vouched for, and by which machine.
 
@@ -266,11 +268,11 @@ Error: could not add Tablet to mac, as said above
 
 The device's app must send a client id when it pairs, which older apps don't; for one that doesn't, `--all` says so and you pair it on each machine.
 
-**What vouching trusts, honestly.** A device's token has no scopes: it controls the machine it's on fully. A device that controls workstation can already reach mac through workstation's agents, which start sessions on mac up to what mac lets workstation do, by default Bypass in any folder. So while mac gives workstation that whole default, a vouched device gets nothing on mac it couldn't already reach; vouching only skips pairing it a second time. Where that stops being true, mac says no:
+**What vouching trusts.** A device's token gives full control of mac, not just permission to start sessions there. Leave vouching on only if you trust the accounts that run Rho on your linked machines.
 
+- **The socket trusts the OS account.** An agent's connection can't ask for a vouch. But Rho can't tell a person's app from another program running as the same user, including one an agent starts. A program that can open workstation's socket can declare itself a frontend. While workstation accepts connections, such a program can get a vouch without pairing with workstation, so no device row there shows it.
 - **A lowered link.** If someone on mac lowered what workstation may do there, to fewer folders, a lower mode, or no sessions, a device workstation vouches for would get more on mac than workstation's agents. mac then refuses every vouch from workstation, even a code it minted before and the device hasn't redeemed yet, and says to pair directly on mac. So does turning **Accept devices vouched for by linked machines** off, or unlinking.
-- **No chains.** workstation vouches only for a device a person paired with it directly, never for one vouched for to it, and mac never passes a vouch on. Only workstation's own link to mac can ask mac for a code. This keeps the ordinary path one hop; it doesn't fence in a device that already controls workstation, which could pair itself again there, as any device could.
-- **One person, once.** Someone still pairs the device with one machine, as a person, and vouching is a person's call there: an agent's session can't ask for it.
+- **No chains.** Through workstation's bridge, the client id must belong to a device paired there directly. A device vouched for to workstation can't use that pairing to get another vouch. A linked machine can't request one either: only workstation's own link can ask mac to mint a code. This keeps the ordinary path one hop. It doesn't fence in a device that already controls workstation and can pair again there.
 
 ## Revoking a device everywhere
 
@@ -289,9 +291,11 @@ Any linked machine takes a revoke from any other, whichever paired or vouched fo
 
 The machines tell it's the same device by the **client id** its app sends when it pairs. A device whose app sends none, as an older app, can't be revoked everywhere: its row says so, and you revoke it on each machine by itself. A device's row also says where else it is, as far as this machine can tell: "also on mac" for the machine that vouched for it here, and for each machine this one vouched for it to. A machine you paired it with directly isn't known here, but a revoke everywhere reaches it anyway.
 
+An app using workstation's socket need not have a device row there. You can still revoke its client id everywhere from workstation with `rho/device/revoke_everywhere`. Once mac receives the revoke, both the app's tokens and its unredeemed vouched codes there stop working. Revocation doesn't take away access to workstation's socket or prevent a fresh vouch.
+
 Revoking on one machine only (`rho/device/revoke`) still works as before.
 
-From the command line, `rho machines unpair <device> --everywhere` revokes it, by the name `rho machines` lists or its client id, after asking (`--yes` doesn't ask). `rho machines` then lists the machines that haven't revoked it yet:
+From the command line, run `rho machines unpair <device> --everywhere` on a machine that lists the device, such as mac. The command needs a local device row even if you give its client id instead of its name. It asks first (`--yes` doesn't ask). `rho machines` then lists the machines that haven't revoked it yet:
 
 ```console
 workstation$ rho machines unpair Phone --everywhere --yes

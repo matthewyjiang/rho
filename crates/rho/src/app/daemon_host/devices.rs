@@ -16,15 +16,15 @@
 //! device everywhere, which acts on the store the last bridge to start
 //! read, so a stopped bridge holds no revoke back (`mesh::revoke`).
 //!
-//! Each call is logged with who made it, never with the code it mints, and
-//! a failure is logged with why, as a pairing that did not happen leaves
-//! nothing else behind.
+//! Each call but listing is logged with who made it, never with the code it
+//! mints, and a failure is logged with why, as a pairing that did not
+//! happen leaves nothing else behind.
 
 use std::{collections::HashMap, sync::Mutex};
 
 use super::{
     auth::off_workers,
-    bridge_calls::{log_call, log_failure, mint_code, open_bridge_store},
+    bridge_calls::{log_call, log_failure, log_polled, mint_code, open_bridge_store},
     mcp_secrets::{open_store, store_error},
     mesh::{revoke, vouch, Reach},
 };
@@ -129,13 +129,14 @@ impl DeviceService for Devices {
         caller: Caller,
         _: DeviceListParams,
     ) -> Result<DeviceListResponse, RpcError> {
-        log_call(&caller, "listed the paired devices");
+        // `rho machines pair` and `pair --all` ask each second while they wait.
+        tracing::debug!(connection = ?caller.connection, "listed the paired devices");
         let connected = self.connected();
         let listed = off_workers(move || {
             devices::list(open_bridge_store(NO_DEVICES)?.as_ref(), &connected).map_err(store_error)
         })
         .await?;
-        let listed = log_failure(&caller, "list the paired devices", listed)?;
+        let listed = log_polled(&caller, "list the paired devices", listed)?;
         Ok(DeviceListResponse::listing(listed)
             .with_this_device(caller.bridge_device().map(str::to_owned)))
     }

@@ -149,6 +149,7 @@ mod todo_card;
 mod todo_progress;
 mod tool_card_hover;
 mod transcript_search;
+mod turn_ends;
 mod turn_notifications;
 mod type_during_stream;
 mod workflow;
@@ -192,7 +193,7 @@ use first_run::{
 };
 #[cfg(unix)]
 use header_hints::HEADER_HINTS_SCENARIO;
-use hooks::HOOKS_CONTRACT_SCENARIO;
+use hooks::{HOOKS_CONTRACT_SCENARIO, HOOK_FAILURE_SCENARIO};
 use init_command::{INIT_COMMAND_SCENARIO, INIT_EXISTING_SCENARIO, INIT_PLAN_SCENARIO};
 use limits::LIMITS_OVERLAY_SCENARIO;
 use login::{
@@ -532,6 +533,7 @@ const ALL_SCENARIOS: &[Scenario] = &[
     diff_viewer::DIFF_VIEWER_SCENARIO,
     copy_output::COPY_OUTPUT_SCENARIO,
     HOOKS_CONTRACT_SCENARIO,
+    HOOK_FAILURE_SCENARIO,
     MCP_INVENTORY_SCENARIO,
     MCP_RELOAD_SCENARIO,
     mcp_composer::MCP_COMPOSER_SCENARIO,
@@ -572,6 +574,7 @@ const ALL_SCENARIOS: &[Scenario] = &[
     #[cfg(unix)]
     pre_tree_session::SCENARIO,
     daemon_detach::SCENARIO,
+    turn_ends::SCENARIO,
     #[cfg(unix)]
     daemon_context::SCENARIO,
     #[cfg(unix)]

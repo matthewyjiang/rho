@@ -7,7 +7,7 @@
 //!
 //! It runs after each of the person's mouse inputs, while the tab takes no
 //! other input. Merged, the moves reach the tab about once a frame (16.5
-//! ms, see `browser/service_moves.rs`), and a read took p50 1.7 ms, p90
+//! ms, see `browser/service_input.rs`), and a read took p50 1.7 ms, p90
 //! 4.9 ms, max 13 ms (n = 305 moves over the `CURSORS` page of
 //! `person_live_tests.rs`, chrome-headless-shell 158, Linux). Not after
 //! the wheel: the page scrolls after the browser answers it, so a read
