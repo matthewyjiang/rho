@@ -151,6 +151,7 @@ mod text_selection;
 mod todo_card;
 mod todo_progress;
 mod tool_card_hover;
+mod tool_card_output;
 mod transcript_search;
 mod turn_ends;
 mod turn_notifications;
@@ -666,6 +667,7 @@ const ALL_SCENARIOS: &[Scenario] = &[
     .with_setup(setup_sessions_hub),
     sessions_tool::SESSIONS_TOOL_SCENARIO,
     sessions_control::SESSIONS_CONTROL_SCENARIO,
+    tool_card_output::TOOL_CARD_OUTPUT_SCENARIO,
     Scenario::new(
         "open_model_picker",
         "Open and dismiss the model picker",

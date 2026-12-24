@@ -14,7 +14,10 @@ use super::{
     agent_format::child_card,
     format::{push_error_output, split_body_lines, string_arg, truncate},
 };
-use crate::tools::sessions::{result, Route};
+use crate::{
+    app::mesh::addressed,
+    tools::sessions::{result, Route},
+};
 
 #[path = "interactive_presenter_sessions/control.rs"]
 mod control;
@@ -104,9 +107,14 @@ fn body(lines: Vec<String>) -> ToolBody {
     }
 }
 
-/// The short form of a session id or handle, as `rho sessions` shows it.
+/// The short form of a session id or handle, as `rho sessions` shows it,
+/// after its machine's name for another machine's session: `laptop:1a2b3c4d`.
 fn short_id(id: &str) -> String {
-    id.chars().take(8).collect()
+    let short = |id: &str| id.chars().take(8).collect::<String>();
+    match addressed::split_qualified(id) {
+        Some((machine, id)) => addressed::qualified(machine, &short(id)),
+        None => short(id),
+    }
 }
 
 /// `text`, a message a call sends, as its card quotes it: its first line
