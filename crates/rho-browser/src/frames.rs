@@ -57,7 +57,8 @@ pub struct Frame {
 }
 
 /// Whose document a frame shows, as its scripts see it: a sandboxed frame has
-/// no origin of its own, whatever its URL, and an `about:` one its parent's.
+/// no origin of its own, whatever its URL, an `about:srcdoc` one its parent's,
+/// and an `about:blank` one that of whoever sent it there, maybe itself.
 #[derive(Debug, Clone)]
 pub enum Origin {
     /// Such as `https://example.com`.
@@ -235,17 +236,18 @@ impl Frame {
 
     async fn focus(&self) -> Result<Focus, CdpError> {
         let mut focus: Focus = self.read(&format!("({FOCUS})({ACTIVE})")).await?;
-        if focus.holder == Holder::Host && !self.has_closed_root().await? {
-            focus.holder = Holder::Element;
+        if focus.holder == Holder::Host {
+            focus.holder = self.host().await?;
         }
         Ok(focus)
     }
 
-    /// Whether [`ACTIVE`] has a closed shadow root, which no script can tell.
-    async fn has_closed_root(&self) -> Result<bool, CdpError> {
+    /// What [`ACTIVE`] is, when it can have a closed shadow root: no script can
+    /// tell whether it does.
+    async fn host(&self) -> Result<Holder, CdpError> {
         let active = self.run(ACTIVE, /*return_by_value*/ false).await?;
         let Some(object_id) = active.object_id else {
-            return Ok(false);
+            return Ok(Holder::Element);
         };
         let described = DescribeNode::Object {
             object_id: object_id.clone(),
@@ -254,8 +256,15 @@ impl Frame {
         // Best effort: the handle goes with the document anyway.
         let (described, _) =
             tokio::join!(self.session.call(&described), self.session.call(&release));
-        let roots = described?.node.shadow_roots;
-        Ok(roots.iter().any(|root| root.kind == "closed"))
+        let node = described?.node;
+        Ok(if node.frame_id.is_some() {
+            // A frame took the focus since the script that found a host.
+            Holder::Frame
+        } else if node.shadow_roots.iter().any(|root| root.kind == "closed") {
+            Holder::Host
+        } else {
+            Holder::Element
+        })
     }
 }
 
@@ -372,18 +381,31 @@ impl Tab {
                 .await?
                 .model
                 .content;
-            let (right, down) = share(&drawn, x, y).ok_or(FrameError::Unsettled)?;
             frames = served(inner, Some(parent)).await?;
             view = frames[0].read(VIEW).await?;
-            (x, y) = (right * view.width, down * view.height);
-            let inside = x.min(view.width - x).min(y).min(view.height - y);
-            if inside <= -1.0 {
+            // In the inner frame's viewport.
+            let within = |x, y| {
+                share(&drawn, x, y)
+                    .map(|(right, down)| (right * view.width, down * view.height))
+                    .ok_or(FrameError::Unsettled)
+            };
+            let depth = |(x, y): (f64, f64)| x.min(view.width - x).min(y).min(view.height - y);
+            let inner = within(x, y)?;
+            let deep = depth(inner);
+            // The browser rounds the frame's edge to a pixel, its own or a
+            // drawn one, which differ in a scaled frame.
+            let mut near = deep.abs() < 1.0;
+            for (right, down) in [(-1.0, -1.0), (1.0, -1.0), (-1.0, 1.0), (1.0, 1.0)] {
+                near |= (depth(within(x + right, y + down)?) < 0.0) != (deep < 0.0);
+            }
+            if near {
+                return Err(FrameError::Edge);
+            }
+            if deep < 0.0 {
                 // On its border or padding, which the document around it gets.
                 return Ok(FramePath(path));
             }
-            if inside < 1.0 {
-                return Err(FrameError::Edge);
-            }
+            (x, y) = inner;
         }
     }
 

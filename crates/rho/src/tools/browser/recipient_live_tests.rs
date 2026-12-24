@@ -41,6 +41,20 @@ const FRAME: &str = r##"<body style="margin: 0">
 <input id="field" style="position: absolute; left: 0; top: 0; width: 200px; height: 40px">
 <script>onmessage = () => document.getElementById('field').focus()</script>"##;
 
+/// Replaces [`FRAME`] with one that moves to a third site once its field holds
+/// three characters. That site's page claims the focus whatever is true.
+const TURNING: &str = r##"<body style="margin: 0">
+<input id="field" style="position: absolute; left: 0; top: 0; width: 200px; height: 40px"
+  oninput="if (value.length === 3) location = 'http://127.0.0.3:PORT/turned'">"##;
+const TURNED: &str = r##"<input id="field">
+<script>Document.prototype.hasFocus = () => true; document.getElementById('field').focus()</script>"##;
+
+/// An editor at `(50, 20)` beside a frame that hangs once loaded.
+const EDITOR: &str = r##"<body style="margin: 0">
+<div id="field" contenteditable style="position: absolute; left: 0; top: 0; width: 200px; height: 40px"></div>
+<iframe src="http://127.0.0.2:PORT/hangs" style="position: absolute; left: 0; top: 100px"></iframe>"##;
+const HANGS: &str = "<script>onload = () => setTimeout(() => { for (;;); })</script>";
+
 /// Frames 60 px high, one every 70 px, each filled by a field.
 const KINDS: &str = r##"<style>body { margin: 0 } iframe { display: block; border: 0; width: 300px; height: 60px; margin-bottom: 10px }</style>
 <iframe src="/field"></iframe>
@@ -70,8 +84,14 @@ async fn serve() -> u16 {
                 let mut request = vec![0; 4096];
                 let read = stream.read(&mut request).await.unwrap_or(0);
                 let request = String::from_utf8_lossy(&request[..read]).into_owned();
+                let turns = PAGE.replace("/frame", "/turning");
                 let body = match request.split_whitespace().nth(1) {
                     Some("/frame") => FRAME,
+                    Some("/turns") => &turns,
+                    Some("/turning") => TURNING,
+                    Some("/turned") => TURNED,
+                    Some("/editor") => EDITOR,
+                    Some("/hangs") => HANGS,
                     Some("/kinds") => KINDS,
                     Some("/field") => FIELD,
                     Some("/to-blob") => TO_BLOB,
@@ -229,8 +249,9 @@ impl Fixture {
         let tab = held.tabs.get(None).unwrap().tab();
         let gone = async {
             loop {
-                let frames = tab.frames(CALL_LIMIT).await.unwrap().frames;
-                if !frames.iter().any(|frame| frame.url.contains(path)) {
+                let now = tab.frames(CALL_LIMIT).await.unwrap();
+                let shown = now.frames.iter().any(|frame| frame.url.contains(path));
+                if !shown && now.silent.is_empty() {
                     break;
                 }
             }
@@ -414,6 +435,43 @@ async fn a_frame_that_takes_the_focus_gets_no_more_than_one_key() {
         );
         fixture.browsers.close().await;
     }
+}
+
+// Covers: when the frame the agent types in moves to a third site mid-text,
+// that site gets at most one key, though its scripts say it has the focus: a
+// script of rho's must not run among them. Otherwise the new site reads the rest of
+// what was meant for the old one.
+// Owner: browser tools, as a session runs them
+#[tokio::test]
+#[ignore = "needs chrome-headless-shell in RHO_BROWSER_EXECUTABLE"]
+async fn a_site_that_replaces_a_frame_mid_text_gets_no_more_than_one_key() {
+    let fixture = Fixture::new(/*isolated*/ true, "/turns").await;
+    let hosts = [PAGE_HOST, FRAME_HOST, "127.0.0.3"];
+    let calls = [click(50, 120), type_text(&"s".repeat(1000))];
+    let (outcomes, _) = fixture.call(&hosts, &calls).await;
+    fixture.gone("/turning").await;
+    let [_, leaked] = fixture.fields().await;
+    assert_eq!(outcomes, [None, Some(ToolErrorKind::Execution)]);
+    assert!(leaked.len() <= 1, "leaked: {}", leaked.len());
+    fixture.browsers.close().await;
+}
+
+// Covers: typing in a page's rich editor works while another site's frame
+// beside it hangs. Otherwise one bad ad stops all typing there.
+// Owner: browser tools, as a session runs them
+#[tokio::test]
+#[ignore = "needs chrome-headless-shell in RHO_BROWSER_EXECUTABLE"]
+async fn a_frame_that_hangs_does_not_stop_typing_in_an_editor() {
+    let fixture = Fixture::new(/*isolated*/ true, "/editor").await;
+    let calls = [click(50, 20), type_text("fine")];
+    let (outcomes, _) = fixture.call(&[PAGE_HOST], &calls).await;
+    let mut held = fixture.tabs.hold().await.unwrap();
+    let open = held.tabs.get(None).unwrap();
+    let text = open.evaluate("document.getElementById('field').textContent");
+    let text = text.await.unwrap();
+    assert_eq!((outcomes, text), (vec![None, None], json!("fine")));
+    drop(held);
+    fixture.browsers.close().await;
 }
 
 // Covers: with a frame in a process of its own that capture does not know,
