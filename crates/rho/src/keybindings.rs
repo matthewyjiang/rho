@@ -34,6 +34,11 @@ pub struct Keybindings {
     /// another binding, so existing configs keep loading.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub cycle_permission_mode: Option<KeyBinding>,
+    /// Opens the list of all sessions, and closes it again. Unbound when
+    /// omitted and the Ctrl+T default is already taken by another binding,
+    /// so existing configs keep loading.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub open_sessions: Option<KeyBinding>,
     pub insert_newline: KeyBinding,
     /// Queues the composer contents as a follow-up while a turn is running.
     /// Ctrl+Enter is always accepted as a fallback because Windows Terminal,
@@ -78,6 +83,7 @@ impl Default for Keybindings {
             cycle_streaming_mode: KeyBinding::alt(KeyCode::Char('s')),
             open_background: Some(KeyBinding::alt(KeyCode::Char('j'))),
             cycle_permission_mode: Some(KeyBinding::alt(KeyCode::Char('m'))),
+            open_sessions: Some(KeyBinding::control('t')),
             insert_newline: KeyBinding::control('j'),
             queue_prompt: KeyBinding::alt(KeyCode::Enter),
             paste_image: KeyBinding::control('v'),
@@ -117,10 +123,18 @@ impl Keybindings {
             .is_some_and(|binding| binding.matches(event))
     }
 
+    pub fn open_sessions_matches(&self, event: KeyEvent) -> bool {
+        self.open_sessions
+            .as_ref()
+            .is_some_and(|binding| binding.matches(event))
+    }
+
     pub fn queue_prompt_matches(&self, event: KeyEvent) -> bool {
         self.queue_prompt.matches(event) || Self::queue_prompt_fallback().matches(event)
     }
 }
+
+const CYCLE_PERMISSION_MODE: &str = "cycle_permission_mode";
 
 #[derive(Deserialize, Default)]
 #[serde(deny_unknown_fields)]
@@ -134,6 +148,7 @@ struct PartialKeybindings {
     cycle_streaming_mode: Option<KeyBinding>,
     open_background: Option<KeyBinding>,
     cycle_permission_mode: Option<KeyBinding>,
+    open_sessions: Option<KeyBinding>,
     insert_newline: Option<KeyBinding>,
     queue_prompt: Option<KeyBinding>,
     paste_image: Option<KeyBinding>,
@@ -161,8 +176,27 @@ impl<'de> Deserialize<'de> for Keybindings {
         let migrate_legacy_reset = partial.search_prompt_history.is_none()
             && partial.reset_conversation.as_ref() == Some(&legacy_reset_shortcut);
         let defaults = Self::default();
-        let explicit_permission_cycle = partial.cycle_permission_mode.is_some();
-        let explicit_background = partial.open_background.is_some();
+        // Newer than configs that may already use their defaults, each with
+        // whether the config sets it.
+        let mut newer = [
+            (
+                CYCLE_PERMISSION_MODE,
+                partial.cycle_permission_mode.is_some(),
+                partial
+                    .cycle_permission_mode
+                    .or(defaults.cycle_permission_mode),
+            ),
+            (
+                "open_background",
+                partial.open_background.is_some(),
+                partial.open_background.or(defaults.open_background),
+            ),
+            (
+                "open_sessions",
+                partial.open_sessions.is_some(),
+                partial.open_sessions.or(defaults.open_sessions),
+            ),
+        ];
         let mut keybindings = Self {
             editing_mode: EditingMode::Default,
             reset_conversation: partial.reset_conversation.filter(|_| !migrate_legacy_reset),
@@ -184,10 +218,9 @@ impl<'de> Deserialize<'de> for Keybindings {
             cycle_streaming_mode: partial
                 .cycle_streaming_mode
                 .unwrap_or(defaults.cycle_streaming_mode),
-            open_background: partial.open_background.or(defaults.open_background),
-            cycle_permission_mode: partial
-                .cycle_permission_mode
-                .or(defaults.cycle_permission_mode),
+            open_background: None,
+            cycle_permission_mode: None,
+            open_sessions: None,
             insert_newline: partial.insert_newline.unwrap_or(defaults.insert_newline),
             queue_prompt: partial.queue_prompt.unwrap_or(defaults.queue_prompt),
             paste_image: partial.paste_image.unwrap_or(defaults.paste_image),
@@ -216,55 +249,40 @@ impl<'de> Deserialize<'de> for Keybindings {
                 "reset_conversation and search_prompt_history must use different keys",
             ));
         }
-        // Undo and redo run after every other chord, so an explicit cycle key
-        // wins over them instead of failing startup. Saved configs spell out
-        // the undo defaults, so explicit undo is no signal.
-        let undo_yields = |name: &str| explicit_permission_cycle && matches!(name, "undo" | "redo");
-        let background = keybindings
-            .open_background
-            .as_ref()
-            .filter(|_| explicit_background)
-            .map(|binding| ("open_background", binding));
-        let cycle_taken_by = keybindings.cycle_permission_mode.as_ref().and_then(|key| {
-            keybindings
-                .required()
-                .into_iter()
-                .chain(background)
-                .find(|(name, binding)| *binding == key && !undo_yields(name))
-                .map(|(name, _)| name)
-        });
-        keybindings.cycle_permission_mode = resolve_optional(
-            "cycle_permission_mode",
-            keybindings.cycle_permission_mode.take(),
-            explicit_permission_cycle,
-            cycle_taken_by,
-        )
-        .map_err(serde::de::Error::custom)?;
-        let cycle = keybindings
-            .cycle_permission_mode
-            .as_ref()
-            .map(|binding| ("cycle_permission_mode", binding));
-        let background_taken_by = keybindings.open_background.as_ref().and_then(|key| {
-            keybindings
-                .required()
-                .into_iter()
-                .chain(cycle)
-                .find(|(_, binding)| *binding == key)
-                .map(|(name, _)| name)
-        });
-        keybindings.open_background = resolve_optional(
-            "open_background",
-            keybindings.open_background.take(),
-            explicit_background,
-            background_taken_by,
-        )
-        .map_err(serde::de::Error::custom)?;
+        for at in 0..newer.len() {
+            let (name, explicit, ref binding) = newer[at];
+            // Undo and redo run after every other chord, so an explicit cycle
+            // key wins over them instead of failing startup. Saved configs
+            // spell out the undo defaults, so explicit undo is no signal.
+            let undo_yields = name == CYCLE_PERMISSION_MODE && explicit;
+            // A default yields to a key the config sets, and to one before it.
+            let others = newer
+                .iter()
+                .enumerate()
+                .filter(|(other, (_, explicit, _))| *other < at || (*other > at && *explicit))
+                .filter_map(|(_, (name, _, binding))| Some((*name, binding.as_ref()?)));
+            let taken_by = binding.as_ref().and_then(|key| {
+                keybindings
+                    .required()
+                    .into_iter()
+                    .filter(|(name, _)| !(undo_yields && matches!(*name, "undo" | "redo")))
+                    .chain(others)
+                    .find(|(_, binding)| *binding == key)
+                    .map(|(name, _)| name)
+            });
+            newer[at].2 = resolve_optional(name, binding.clone(), explicit, taken_by)
+                .map_err(serde::de::Error::custom)?;
+        }
+        let [(.., cycle), (.., background), (.., sessions)] = newer;
+        keybindings.cycle_permission_mode = cycle;
+        keybindings.open_background = background;
+        keybindings.open_sessions = sessions;
         Ok(keybindings)
     }
 }
 
 impl Keybindings {
-    /// Every binding with its config name, but the two that yield their
+    /// Every binding with its config name, but those that yield their
     /// default to these.
     fn required(&self) -> Vec<(&'static str, &KeyBinding)> {
         let mut bindings = vec![

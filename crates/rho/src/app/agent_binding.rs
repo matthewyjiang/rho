@@ -106,7 +106,10 @@ pub(crate) fn root_host_tools(config: &Config, launch: LaunchTools) -> AgentCapa
 
 #[derive(Clone, Debug)]
 pub(crate) struct BoundAgent {
+    /// Where the catalog entry of its id came from as it was bound, whatever
+    /// instructions a saved session keeps; `None` when no catalog was read.
     pub(super) origin: Option<crate::agent::AgentOrigin>,
+    role: AgentRole,
     definition: Arc<AgentDefinition>,
     fingerprint: AgentFingerprint,
     runtime: BoundRuntime,
@@ -141,6 +144,25 @@ impl BoundAgent {
             fingerprint: self.fingerprint.to_string(),
             prompt: Some(self.definition.prompt.clone()),
         }
+    }
+
+    /// This agent with `prompt` as its instructions; its tools, model and
+    /// runtime stay as they were bound.
+    pub(super) fn with_prompt(&self, prompt: PromptPolicy) -> Self {
+        let definition = AgentDefinition {
+            prompt,
+            ..(*self.definition).clone()
+        };
+        Self {
+            fingerprint: definition.fingerprint(),
+            definition: Arc::new(definition),
+            ..self.clone()
+        }
+    }
+
+    /// What it was bound to run as.
+    pub(super) fn role(&self) -> AgentRole {
+        self.role
     }
 
     pub(crate) fn runtime(&self) -> &BoundRuntime {
@@ -405,6 +427,7 @@ impl AgentBinder {
         };
         Ok(BoundAgent {
             origin: None,
+            role: invocation.role,
             definition,
             fingerprint,
             runtime,
@@ -439,6 +462,7 @@ impl AgentBinder {
             ),
             OnRuntime::ClaudeCode { config, listed } => Ok(BoundAgent {
                 origin: None,
+                role: invocation.role,
                 fingerprint: definition.fingerprint(),
                 runtime: bind_claude_runtime(
                     &definition,

@@ -296,8 +296,8 @@ pub(super) struct OpenedSession {
     /// replaces with its client's.
     pub(super) environment: SessionEnvironment,
     /// The setup the opening request brought, but its system prompt, which
-    /// the session's file keeps: what the session reopens with when pull
-    /// request news wakes it unloaded (see `pull_request_wake.rs`).
+    /// the session's file keeps: what the session reopens with when the
+    /// daemon opens it with no client (see `unattended.rs`).
     pub(super) setup: SessionSetup,
     /// The session whose delete takes it: the one it forks, for a fork, new
     /// or reopened, or the one that started it, for a subagent's.
@@ -846,8 +846,8 @@ async fn open_runtime(
 /// agent it was saved as, refused when that agent is gone, so a reopen never
 /// runs a session as another agent (#1661), on the runtime that runs its
 /// turns. It runs the agent's current
-/// tools and model with the instructions the session was created
-/// with (see [`agent_reopen::reopened`]). A session `/agent:` rebound binds
+/// tools and model with the instructions its conversation runs
+/// on (see [`agent_reopen::reopened`]). A session `/agent:` rebound binds
 /// the root it was rebound from; the runtime then binds the child again
 /// under that root's tools, with the child's own instructions. A runtime's
 /// session agent runs its current definition, as it does a session a
@@ -989,7 +989,7 @@ fn bind_agent(
         config,
         environment.credentials().as_ref(),
     )?;
-    bound.origin = (bound.definition() == &entry.definition).then_some(entry.metadata.origin);
+    bound.origin = Some(entry.metadata.origin);
     Ok(bound)
 }
 

@@ -25,6 +25,7 @@ mod engine;
 mod engine_change;
 mod id_match;
 mod index;
+mod instructions;
 mod layout;
 mod lease;
 mod loaded_history;
@@ -96,6 +97,7 @@ pub struct Session {
     cwd: PathBuf,
     workspace_key: String,
     write_lock: Arc<Mutex<AppendCursor>>,
+    prepared_instructions: instructions::Prepared,
     lease: SessionLease,
 }
 
@@ -938,6 +940,7 @@ impl Session {
             session_root: session_root.to_path_buf(),
             cwd,
             write_lock: Arc::new(Mutex::new(AppendCursor::default())),
+            prepared_instructions: Default::default(),
             lease,
         }
     }

@@ -7,38 +7,36 @@
 //! Tool images then move to user messages after their result run (see
 //! [`super::tool_images`]).
 
-use std::{
-    borrow::Cow,
-    collections::{BTreeMap, BTreeSet},
-};
+use std::collections::{BTreeMap, BTreeSet};
 
-use super::tool_images::{defer_tool_result_images, tool_images_message};
+use super::shared_content::{UserContent, WireEntry};
+use super::tool_images::{defer_tool_result_images, tool_images};
 use crate::model::{ContentBlock, Message, ToolResult};
 
 const LATE_PLACEHOLDER: &str = "result delivered later in this conversation";
 
 /// Returns history where every completed assistant tool call is followed by an
-/// adjacent image-free `ToolResult`, rewriting delayed results into user text.
-pub(crate) fn normalize_late_tool_results(messages: &[Message]) -> Vec<Cow<'_, Message>> {
+/// adjacent `ToolResult`, rewriting delayed results into user text. Tool images
+/// are entries of their own; converters must not send them from the result.
+pub(crate) fn normalize_late_tool_results(messages: &[Message]) -> Vec<WireEntry<'_>> {
     let mut out = Vec::with_capacity(messages.len());
     let mut late_names = BTreeMap::<String, String>::new();
     let mut index = 0;
     while index < messages.len() {
         if let Message::ToolResult(result) = &messages[index] {
             if let Some(name) = late_names.remove(&result.id) {
-                out.push(Cow::Owned(late_result_user_message(
-                    &result.id,
-                    &name,
-                    &result.content,
+                let text = late_result_text(&result.id, &name, &result.content);
+                out.push(WireEntry::User(UserContent::Blocks(
+                    vec![ContentBlock::Text(text)].into(),
                 )));
-                out.extend(tool_images_message(result).map(Cow::Owned));
+                out.extend(tool_images(result).map(WireEntry::User));
                 index += 1;
                 continue;
             }
         }
 
         let calls = assistant_tool_calls(&messages[index]);
-        out.push(Cow::Borrowed(&messages[index]));
+        out.push(WireEntry::from(&messages[index]));
         index += 1;
         if calls.is_empty() {
             continue;
@@ -53,7 +51,7 @@ pub(crate) fn normalize_late_tool_results(messages: &[Message]) -> Vec<Cow<'_, M
                 break;
             }
             adjacent_ids.insert(result.id.as_str());
-            out.push(Cow::Borrowed(&messages[index]));
+            out.push(WireEntry::from(&messages[index]));
             index += 1;
         }
 
@@ -61,9 +59,9 @@ pub(crate) fn normalize_late_tool_results(messages: &[Message]) -> Vec<Cow<'_, M
             if adjacent_ids.contains(id) {
                 continue;
             }
-            out.push(Cow::Owned(Message::ToolResult(
+            out.push(WireEntry::ToolResult(
                 ToolResult::succeeded(id, LATE_PLACEHOLDER).into(),
-            )));
+            ));
             late_names.insert(id.to_owned(), name.to_owned());
         }
     }
@@ -93,8 +91,8 @@ fn assistant_tool_calls(message: &Message) -> Vec<(&str, &str)> {
         .collect()
 }
 
-fn late_result_user_message(id: &str, name: &str, content: &str) -> Message {
-    Message::user_text(format!("Result for tool call {id} ({name}): {content}"))
+fn late_result_text(id: &str, name: &str, content: &str) -> String {
+    format!("Result for tool call {id} ({name}): {content}")
 }
 
 #[cfg(test)]

@@ -2,7 +2,7 @@
 //! credential store.
 
 use std::{
-    path::PathBuf,
+    path::{Path, PathBuf},
     sync::{
         atomic::{AtomicBool, Ordering},
         Arc, Mutex,
@@ -24,7 +24,7 @@ use tempfile::TempDir;
 use super::*;
 use crate::{
     app::daemon_host::sync::{journal::JOURNAL_ACCOUNT, seal_values, test_stores, SUITE},
-    config_writer::edit_lock::acquire_edit_lock,
+    config_writer::{edit_lock::acquire_edit_lock, stranding::strand_next},
 };
 
 const TOKEN: &str = "mcp-secret:docs:Token";
@@ -378,6 +378,58 @@ async fn a_server_that_cannot_be_saved_keeps_its_old_secret() {
 
     let stored = target.store.inner.get_secret(TOKEN).unwrap();
     assert_eq!((stored.as_deref(), target.journal()), (Some("t-old"), None));
+}
+
+/// Adds `text` to the file at `path`, as an editor would.
+fn append(path: &Path, text: &str) {
+    let file = std::fs::read_to_string(path).unwrap();
+    std::fs::write(path, file + text).unwrap();
+}
+
+// Covers: a save that fails once the new server is in the file takes that
+// server out again before the old secret goes back, and keeps a server
+// someone else wrote there meanwhile.
+// Owner: stored MCP secrets (`sync/stored.rs`).
+#[tokio::test]
+async fn a_save_that_fails_late_takes_its_server_out_again() {
+    const MINE: &str =
+        "\n[mcp.servers.mine]\ntransport = \"streamable_http\"\nurl = \"https://mine.example/mcp\"\n";
+    let target = Target::new();
+    strand_next(|path| append(path, MINE));
+
+    target.sync_docs("t-new").await.unwrap_err();
+
+    assert_eq!((target.holds(), target.journal()), (old(), None));
+    assert_eq!(
+        target.take_seen(),
+        [
+            "delete beside old, locked",
+            "store t-old beside old, locked"
+        ]
+    );
+    let file = std::fs::read_to_string(&target.store.config).unwrap();
+    assert!(file.ends_with(MINE), "{file}");
+}
+
+// Covers: when that server cannot be taken out either, the old secret does
+// not go back beside it, and the journal keeps it, so that a revert puts
+// both back once the file loads again.
+// Owner: stored MCP secrets (`sync/stored.rs`).
+#[tokio::test]
+async fn an_old_secret_stays_away_from_a_server_that_cannot_be_taken_out() {
+    const BROKEN: &str = "\n[mcp";
+    let target = Target::new();
+    strand_next(|path| append(path, BROKEN));
+
+    target.sync_docs("t-new").await.unwrap_err();
+
+    assert_eq!(target.holds(), (NEW_URL, None));
+    assert_eq!(target.take_seen(), ["delete beside old, locked"]);
+
+    let file = std::fs::read_to_string(&target.store.config).unwrap();
+    std::fs::write(&target.store.config, file.strip_suffix(BROKEN).unwrap()).unwrap();
+    assert_eq!(target.revert(true).await, RevertOutcome::Restored);
+    assert_eq!(target.holds(), old());
 }
 
 // Covers: a sync that writes a server twice, its secret only the first

@@ -195,6 +195,28 @@ impl SessionRuntime {
         self.storage.ensure_file()
     }
 
+    /// The session's file and the node the conversation goes on from, which
+    /// this saves first when nothing has, as for a new session or a fork.
+    /// `None` for an ephemeral session.
+    pub(super) fn saved_start(&mut self) -> anyhow::Result<Option<(StoredSession, NodeId)>> {
+        let Some(stored) = self.stored()?.cloned() else {
+            return Ok(None);
+        };
+        let active_leaf = || stored.with_session_tree(|tree| Ok(tree.active_leaf_id().cloned()));
+        let start = match active_leaf()? {
+            Some(leaf) => leaf,
+            None => {
+                self.started_sessions
+                    .commit(self.durable_snapshot(), |snapshot| {
+                        stored.save_snapshot(snapshot, &[])
+                    })?;
+                active_leaf()?
+                    .ok_or_else(|| anyhow::anyhow!("session start was saved without a leaf"))?
+            }
+        };
+        Ok(Some((stored, start)))
+    }
+
     /// Saves the coming turn at every step boundary. Call while idle, with
     /// the message as shown (`display`), as the run sends it (`model`), and
     /// who wrote it when the person did not (`origin`); the returned
@@ -205,13 +227,18 @@ impl SessionRuntime {
         model: &UserInput,
         origin: Option<MessageOrigin>,
     ) -> anyhow::Result<TurnCheckpoint> {
-        let stored = self.stored()?.cloned();
-        let rollback = match &stored {
-            Some(stored) => Rollback::ToNode {
-                base: turn_base(stored, self)?,
-                stored: stored.clone(),
-            },
-            None => Rollback::LiveHistory,
+        let (stored, rollback) = match self.saved_start()? {
+            Some((stored, base)) => {
+                let rolled_back = Box::new(stored.clone());
+                (
+                    Some(stored),
+                    Rollback::ToNode {
+                        stored: rolled_back,
+                        base,
+                    },
+                )
+            }
+            None => (None, Rollback::LiveHistory),
         };
         let display = TurnDisplay::new(
             Message::User(display.blocks().into()),
@@ -497,21 +524,6 @@ impl DurableState {
     }
 }
 
-/// The node a refused turn rolls back to: the active leaf, or for a session's
-/// first turn a new session-start node holding the state before the prompt.
-fn turn_base(stored: &StoredSession, runtime: &SessionRuntime) -> anyhow::Result<NodeId> {
-    let active_leaf = || stored.with_session_tree(|tree| Ok(tree.active_leaf_id().cloned()));
-    if let Some(leaf) = active_leaf()? {
-        return Ok(leaf);
-    }
-    runtime
-        .started_sessions
-        .commit(runtime.durable_snapshot(), |snapshot| {
-            stored.save_snapshot(snapshot, &[])
-        })?;
-    active_leaf()?.ok_or_else(|| anyhow::anyhow!("session start was saved without a leaf"))
-}
-
 /// One turn's SDK checkpoint store, installed by
 /// [`SessionRuntime::install_turn_checkpoint`].
 #[derive(Clone)]
@@ -563,8 +575,12 @@ impl TurnCheckpoint {
 
 /// What a refusal of one turn rolls back to.
 enum Rollback {
-    /// `stored`'s node before the turn; see [`turn_base`].
-    ToNode { stored: StoredSession, base: NodeId },
+    /// `stored`'s node before the turn; see
+    /// [`SessionRuntime::saved_start`].
+    ToNode {
+        stored: Box<StoredSession>,
+        base: NodeId,
+    },
     /// The live history before the prompt, for an ephemeral session.
     LiveHistory,
     /// Nothing: a continuation added no prompt.
@@ -589,8 +605,11 @@ struct CheckpointStore {
     /// The session file, or `None` for an ephemeral session.
     stored: Option<StoredSession>,
     rollback: Rollback,
-    /// The session state as the turn began; only the host changes it, such
-    /// as its settings, between turns.
+    /// The session state as the turn began. Only the host changes it, such
+    /// as its settings, between turns, but for where the parts of its prompt
+    /// came from: a compaction of this turn may change its agent's, which
+    /// the save that settles the turn writes. The choice for the sessions
+    /// it starts is shared, and may change during the turn.
     state: DurableState,
     /// The session's subagents, whose runs saves link the rows of the
     /// `agent` calls that started them to.

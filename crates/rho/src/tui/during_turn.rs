@@ -64,6 +64,7 @@ impl App {
             return Ok(());
         }
         if self.ignores_stale_press(key, std::time::Instant::now())
+            || self.handle_sessions_key(key)
             || self.handle_paste_burst_key(key)
         {
             return Ok(());

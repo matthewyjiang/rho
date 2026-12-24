@@ -63,7 +63,7 @@ impl LoadedSession {
         if let Some(listing) = listing.as_mut() {
             listing.relisted(menu);
         }
-        self.feed.update_options(options);
+        self.update_options(options);
         self.feed
             .update_persistent_reasoning(runtime.persistent_reasoning());
         drop(listing);

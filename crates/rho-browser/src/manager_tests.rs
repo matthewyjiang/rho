@@ -340,6 +340,7 @@ async fn a_context_saves_downloads_only_for_a_user_who_takes_them() {
     let downloads = Downloads::new(crate::downloads::DownloadOptions::new(
         Arc::clone(&prepare),
         prepare,
+        crate::downloads::Space::unlimited(),
     ));
     let context = within(core.context_saving(&"a", Some(&downloads)))
         .await
@@ -391,6 +392,7 @@ async fn a_running_download_holds_the_browser_open() {
     let downloads = Downloads::new(crate::downloads::DownloadOptions::new(
         dir("incoming"),
         dir("saved"),
+        crate::downloads::Space::unlimited(),
     ));
     let context = within(core.context_saving(&"a", Some(&downloads)))
         .await

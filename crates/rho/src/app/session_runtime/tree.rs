@@ -231,12 +231,20 @@ impl SessionRuntime {
             .map_err(read)?;
         let continuation = super::persistent::Continuation::load(&conversation);
         let previous = self.built.session.snapshot();
-        self.rebuild_onto(conversation, process_config)
-            .await
-            .map_err(SelectNodeError::Change)?;
+        // Each point runs on the instructions it had, not those a later
+        // compaction moved the session to.
+        let previous_instructions = self
+            .instructions_at(&stored, node, &conversation)
+            .map_err(read)?
+            .map(|instructions| self.replace_instructions(instructions));
+        if let Err(error) = self.rebuild_onto(conversation, process_config).await {
+            previous_instructions.map(|previous| self.replace_instructions(previous));
+            return Err(SelectNodeError::Change(error));
+        }
         if let Err(error) = stored.set_leaf(node) {
             // The file still continues from the old leaf; so must the
             // runtime.
+            previous_instructions.map(|previous| self.replace_instructions(previous));
             let error = match self.rebuild_onto(previous, process_config).await {
                 Ok(()) => error,
                 Err(rollback) => error.context(format!("rollback failed: {rollback}")),

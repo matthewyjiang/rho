@@ -567,6 +567,15 @@ fn compact_completes() {
     assert_pass("compact_completes");
 }
 
+// Covers: a compaction that moves the session to its agent's edited
+// instructions says so below its card, and the next one, with nothing to
+// move to, does not.
+// Owner: interactive TUI
+#[test]
+fn compact_updates_instructions() {
+    assert_pass("compact_updates_instructions");
+}
+
 // Covers: idle usage calibration must survive into the next prompt's visible
 // auto-compaction, including fresh provider usage after a real session resume.
 // Owner: interactive TUI lifecycle, not SDK estimation policy.
@@ -1724,6 +1733,29 @@ fn daemon_build_skew_shows_at_launch() {
 #[test]
 fn daemon_jobs_view_lists_projects_and_answers_a_prompt() {
     assert_pass("daemon_jobs_view");
+}
+
+// Covers: Ctrl+T lists every session beside a turn, answers another
+// project's ask only once Tab was pressed, and opens that session.
+// Owner: interactive TUI as a daemon client
+#[test]
+fn daemon_sessions_list_answers_and_opens_another_project() {
+    assert_pass("daemon_sessions_list");
+}
+
+// Covers: the sessions list starts, stops, renames, messages, opens and
+// deletes a session.
+// Owner: interactive TUI as a daemon client
+#[test]
+fn daemon_sessions_list_acts_on_a_session() {
+    assert_pass("daemon_sessions_list_actions");
+}
+
+// Covers: the list opens no saved session in a TUI under `--no-save`.
+// Owner: interactive TUI as a daemon client
+#[test]
+fn daemon_sessions_list_opens_nothing_under_no_save() {
+    assert_pass("daemon_sessions_list_no_save");
 }
 
 // Covers: `/jobs` starts a session, cancels its turn, messages it, filters

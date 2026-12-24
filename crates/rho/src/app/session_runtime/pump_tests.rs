@@ -119,6 +119,7 @@ impl Harness {
                     plan_approvals: Some(&mut plan_rx),
                     secret_asks: Some(&mut secret_rx),
                     recorder: None,
+                    instructions: None,
                     hooks: dispatcher,
                     session: &session,
                     diagnostics: &diagnostics,
