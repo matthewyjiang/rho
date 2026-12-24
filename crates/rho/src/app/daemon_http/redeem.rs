@@ -24,7 +24,7 @@ use serde::de::DeserializeOwned;
 use tokio::sync::Semaphore;
 
 use super::{
-    device_origins::{DeviceOrigins, Origin},
+    device_origins::{DeviceOrigins, Origin, Vouch},
     pairing_codes::{CodeRefused, DeviceName, PairingCodeSet, TakenCode},
     refusals::RefusalLog,
     server::{refusal, Body},
@@ -69,7 +69,7 @@ enum RedeemRefused {
     Code(CodeRefused),
     /// The code was minted for a vouched device this redeem may not pair.
     Vouch(VouchNotTaken),
-    /// Reading or saving the codes or the tokens failed.
+    /// Reading or saving the codes, the tokens or the origins failed.
     Failed(anyhow::Error),
 }
 
@@ -126,10 +126,12 @@ struct Pairing {
 /// token, and records where it came from: what each `POST /pair` runs, off
 /// the async workers, holding its permit and its call.
 ///
-/// A code a linked machine vouched for pairs only the client it was
-/// vouched for, and only while the daemon whose state is in `state_dir`
-/// still takes that machine's vouches, as when it minted the code; its
-/// device is recorded as vouched for by that machine.
+/// The whole pairing is one change of the tokens, under their lock, with
+/// the change of the origins inside it. So the device's origin is saved
+/// before its token is, and no one who reads the tokens finds the device
+/// without it; two pairings, or a pairing and a revoke, never run between
+/// each other's steps; and when either can't be saved, no token is, and
+/// the device is told it did not pair.
 fn redeem(
     accounts: &Accounts,
     state_dir: &Path,
@@ -141,62 +143,67 @@ fn redeem(
         .update(|codes: &mut PairingCodeSet| Ok(codes.take(code, now)))
         .map_err(RedeemRefused::Failed)?
         .map_err(RedeemRefused::Code)?;
-    let vouch = accounts
-        .update(|origins: &mut DeviceOrigins| Ok(origins.take_vouch(code, now)))
-        .map_err(RedeemRefused::Failed)?;
+    accounts
+        .update(|tokens: &mut DaemonTokenSet| {
+            accounts.update(|origins: &mut DeviceOrigins| {
+                let vouch = origins.take_vouch(code, now);
+                let admitted = admit(accounts, state_dir, taken, vouch, pairing.client_id)?;
+                let (name, origin) = match admitted {
+                    Ok(admitted) => admitted,
+                    // The vouch is spent as the code is; no token changed.
+                    Err(why) => return Ok(Err(why)),
+                };
+                // Before the token is minted: a device this one replaces
+                // keeps its origin while its token is still the saved one.
+                origins.prune(tokens);
+                let paired = pair_device(tokens, name, &pairing.device_name, pairing.platform)?;
+                if let Some(origin) = origin {
+                    origins.record(&paired.name, sha256_hex(&paired.token), origin, now);
+                }
+                Ok(Ok(paired))
+            })
+        })
+        .map_err(RedeemRefused::Failed)?
+        .map_err(RedeemRefused::Vouch)
+}
+
+/// How the device that sent `client_id` with a code `taken`, minted with
+/// `vouch` if a linked machine vouched for it, is named, and where it comes
+/// from, if it says; or why the code does not pair it.
+///
+/// A code a linked machine vouched for pairs only the client it was
+/// vouched for, and only while the daemon whose state is in `state_dir`
+/// still takes that machine's vouches, as when it minted the code; its
+/// device is recorded as vouched for by that machine.
+fn admit(
+    accounts: &Accounts,
+    state_dir: &Path,
+    taken: TakenCode,
+    vouch: Option<Vouch>,
+    client_id: Option<DeviceClientId>,
+) -> anyhow::Result<Result<(DeviceName, Option<Origin>), VouchNotTaken>> {
     // A code minted vouched pairs nothing once its vouch is gone, never a
     // device paired directly. One an earlier rho saved again lost that it
     // was, but its vouch still says so.
     let name = match (taken, &vouch) {
-        (TakenCode::Vouched, None) => {
-            return Err(RedeemRefused::Vouch(VouchNotTaken::Forgotten));
-        }
+        (TakenCode::Vouched, None) => return Ok(Err(VouchNotTaken::Forgotten)),
         (TakenCode::Vouched, Some(_)) => DeviceName::FromDevice,
         (TakenCode::Direct(name), _) => name,
     };
-    let origin = match (vouch, pairing.client_id) {
-        (Some(vouch), sent) if sent.as_ref() != Some(&vouch.client_id) => {
-            return Err(RedeemRefused::Vouch(VouchNotTaken::ForAnotherClient));
-        }
-        (Some(vouch), _) => {
-            let links: LinkSet = accounts.load().map_err(RedeemRefused::Failed)?;
-            let still = links.find(vouch.vouched_by.as_str()).is_ok_and(|link| {
-                vouch_setting::admits(vouch_setting::accepted(state_dir), &link.may_here).is_ok()
-            });
-            if !still {
-                return Err(RedeemRefused::Vouch(VouchNotTaken::Withdrawn));
-            }
-            Some(Origin::from(vouch))
-        }
-        (None, sent) => sent.map(Origin::direct),
+    let Some(vouch) = vouch else {
+        return Ok(Ok((name, client_id.map(Origin::direct))));
     };
-    let paired = accounts
-        .update(|tokens: &mut DaemonTokenSet| {
-            pair_device(tokens, name, &pairing.device_name, pairing.platform)
-        })
-        .map_err(RedeemRefused::Failed)?;
-    if let Some(origin) = origin {
-        // The device is paired whatever follows: one whose origin is not
-        // kept is listed without it, and vouches for no other machine.
-        let recorded = accounts.update(|origins: &mut DeviceOrigins| {
-            let tokens: DaemonTokenSet = accounts.load()?;
-            origins.record(
-                &tokens,
-                &paired.name,
-                sha256_hex(&paired.token),
-                origin,
-                now,
-            );
-            Ok(())
-        });
-        if let Err(error) = recorded {
-            eprintln!(
-                "rho daemon serve: paired device {:?} without keeping where it came from: {error:#}",
-                paired.name
-            );
-        }
+    if client_id.as_ref() != Some(&vouch.client_id) {
+        return Ok(Err(VouchNotTaken::ForAnotherClient));
     }
-    Ok(paired)
+    let links: LinkSet = accounts.load()?;
+    let still = links.find(vouch.vouched_by.as_str()).is_ok_and(|link| {
+        vouch_setting::admits(vouch_setting::accepted(state_dir), &link.may_here).is_ok()
+    });
+    if !still {
+        return Ok(Err(VouchNotTaken::Withdrawn));
+    }
+    Ok(Ok((name, Some(Origin::from(vouch)))))
 }
 
 /// Mints the token of the device a code pairs, as `rho daemon token rotate`

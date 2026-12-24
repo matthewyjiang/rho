@@ -9,8 +9,10 @@
 //! Each origin is bound to the hash of its device's token secret when it
 //! paired. An origin whose device no longer holds that secret, revoked or
 //! rotated by any rho since, is no one's: [`DeviceOrigins::live`] leaves it
-//! out, and the next change prunes it. So a name a later pairing takes
-//! never inherits another device's origin.
+//! out, and the next pairing prunes it. So a name a later pairing takes
+//! never inherits another device's origin, and a pairing saves a device's
+//! origin before its token: until the token is saved too, the origin is no
+//! one's, and from then on no one finds the device without it.
 //!
 //! A code minted for a vouched device ([`DeviceOrigins::vouched`]) is kept
 //! here too, as its SHA-256, until it is redeemed or expires, so the bridge
@@ -39,8 +41,10 @@ use crate::app::{
 const ACCOUNT: &str = "device-origins";
 
 /// Cross-process lock file for origin updates. Its own, as push's is: a
-/// change reads the tokens without their lock, and an origin bound to a
-/// secret rotated meanwhile is simply not live.
+/// vouch's change reads the tokens without their lock, and an origin bound
+/// to a secret rotated meanwhile is simply not live. A pairing takes this
+/// lock while it holds the tokens' (`redeem::redeem`), so nothing takes the
+/// tokens' while it holds this one.
 const LOCK_FILE: &str = ".rho-device-origins.lock";
 
 /// Every device's origin, and the vouched codes not yet redeemed.
@@ -249,23 +253,13 @@ impl DeviceOrigins {
     }
 
     /// Records that device `device`, which paired at `now` with token
-    /// secret hash `token_sha256`, came from `origin`, in place of what was
-    /// kept of a device of that name, pruning each origin no longer live
-    /// in `tokens`.
-    pub(crate) fn record(
-        &mut self,
-        tokens: &DaemonTokenSet,
-        device: &str,
-        token_sha256: String,
-        origin: Origin,
-        now: u64,
-    ) {
+    /// secret hash `token_sha256`, came from `origin`. That of a device
+    /// that held the name before stays, no one's once the token is saved.
+    pub(crate) fn record(&mut self, device: &str, token_sha256: String, origin: Origin, now: u64) {
         let Origin {
             client_id,
             vouched_by,
         } = origin;
-        self.origins
-            .retain(|origin| origin.device != device && holds(origin, tokens));
         self.origins.push(DeviceOrigin {
             device: device.to_owned(),
             token_sha256,
@@ -274,6 +268,13 @@ impl DeviceOrigins {
             vouched_to: Vec::new(),
             at: now,
         });
+    }
+
+    /// Drops each origin not live in `tokens`, as they are saved: only
+    /// under the tokens' lock, or it could drop the origin of a device
+    /// whose token is about to be.
+    pub(crate) fn prune(&mut self, tokens: &DaemonTokenSet) {
+        self.origins.retain(|origin| holds(origin, tokens));
     }
 
     fn prune_vouched(&mut self, now: u64) {
