@@ -223,7 +223,7 @@ async fn a_new_record_or_local_edit_revokes_consent_while_signed_out() {
 #[tokio::test]
 async fn changing_only_the_effective_classifier_revokes_consent_during_sign_in() {
     let home = tempfile::tempdir().unwrap();
-    let config = format!("{SUPERVISED}[{MODEL}]\nprovider = 'openai'\nmodel = 'gpt-5.4'\nkind = 'text'\nallow_threshold_percent = 80\n");
+    let config = format!("{SUPERVISED}[{MODEL}]\nprovider = 'openai'\nmodel = 'gpt-5.4'\nauth = 'api-key'\nkind = 'text'\nallow_threshold_percent = 80\n");
     let (mut store, writer, base) = following(home.path(), &config).await;
     let waiting = linked(&store, &base, "gpt-5.5").await;
     let pending = store.follow(follow(&writer, &waiting)).await.unwrap();
