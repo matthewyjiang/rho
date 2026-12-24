@@ -406,6 +406,7 @@ const ALL_SCENARIOS: &[Scenario] = &[
     DOCUMENT_ATTACHMENT_SCENARIO,
     surface::FORM,
     surface::ESCAPE,
+    surface::ABORT,
     surface::IDLE,
     surface::IDLE_MINIMAL,
     surface::RESET,

@@ -63,10 +63,7 @@ impl App {
         if self.monitor_key(key, terminal).await? {
             return Ok(());
         }
-        if self.ignores_stale_press(key, std::time::Instant::now())
-            || self.handle_sessions_key(key)
-            || self.handle_paste_burst_key(key)
-        {
+        if self.handle_sessions_key(key) || self.handle_paste_burst_key(key) {
             return Ok(());
         }
 
@@ -576,6 +573,11 @@ impl App {
                         self.clear_selections();
                         self.clear_rail_pointer_state();
                         if self.settle_request_key(key, Instant::now()) {
+                            break 'event;
+                        }
+                        // Before Esc aborts the turn: like any other key, it
+                        // says that one meant for a surface was let go.
+                        if self.ignores_stale_press(key, Instant::now()) {
                             break 'event;
                         }
                         if key.code == KeyCode::Esc {
