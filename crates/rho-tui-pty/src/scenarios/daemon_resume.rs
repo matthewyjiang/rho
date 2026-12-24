@@ -26,18 +26,24 @@ const SIZE: PtySize = PtySize {
     rows: 28,
     cols: 100,
 };
-const SEED_PROMPT: &str = "fixture tool";
-/// The fixture's answer once its `write` call returns.
-const ANSWER: &str = "tool lifecycle complete with one result";
-/// The file the fixture's `write` call names, which its card shows.
-const WRITTEN_FILE: &str = ".rho-tui-fixture-output.txt";
+/// Writes a file, then runs a script that calls one tool.
+const SEED_PROMPT: &str = r#"fixture tools call [{"tool":"write","arguments":{"path":"resumed.txt","content":"first\nsecond\n"}},{"tool":"codemode","arguments":{"script":"call_tool('read_file', {'path': 'resumed.txt'})"}}]"#;
+/// How the prompt starts, before its row wraps.
+const PROMPT_START: &str = "fixture tools call";
+/// The fixture's answer once its calls return.
+const ANSWER: &str = "tools calls complete: 2";
+/// How the first call's card starts.
+const FIRST_CARD: &str = "write(resumed.txt)";
+/// What the script's card shows once it ended.
+const SCRIPT_CARD: &str = "codemode(1 call)";
 
 pub(super) fn is_daemon_resume_scenario(name: &str) -> bool {
     name == DAEMON_RESUME_ID
 }
 
-// Covers: the TUI resuming a saved session shows its prompt, the tool card
-// as the session's first run drew it, and the answer;
+// Covers: the TUI resuming a saved session shows its prompt, the tool cards
+// as the session's first run drew them, with a write's diff and a script's
+// call count, and the answer;
 // `--agent` may name the agent the session was saved as, and any other is
 // refused before the TUI opens.
 // Owner: interactive TUI as a daemon client
@@ -57,21 +63,22 @@ pub(super) fn run_daemon_resume(runner: &ScenarioRunner) -> Result<ScenarioOutco
         Ok(harness)
     };
 
-    // The seed run draws the card the resume's replay must match.
+    // The seed run draws the cards the resume's replay must match.
     let mut harness = spawn(&plan)?;
-    let seeded = (|| -> Result<String> {
+    let seeded = (|| -> Result<Vec<String>> {
         harness.set_phase("seed");
         harness.wait_for_text("gpt-5.5", STARTUP)?;
         harness.submit_text(SEED_PROMPT)?;
         harness.wait_for_text(ANSWER, STREAM)?;
-        let card = card_header(&harness.screen().contents())
+        harness.wait_for_text(SCRIPT_CARD, STREAM)?;
+        let cards = card_rows(&harness.screen().contents())
             .context("the seed transcript shows no write card")?;
         let code = harness.quit_with_exit_command()?;
         anyhow::ensure!(code == 0, "seed session exited with code {code}");
-        Ok(card)
+        Ok(cards)
     })();
 
-    let result = seeded.and_then(|card| {
+    let result = seeded.and_then(|cards| {
         let (session_id, _) = config::find_latest_session(&home)?;
         harness = spawn(
             &plan
@@ -85,8 +92,10 @@ pub(super) fn run_daemon_resume(runner: &ScenarioRunner) -> Result<ScenarioOutco
         harness.wait_for_text(ANSWER, STARTUP)?;
         // The replay arrives in one batch, so the answer's frame holds the
         // rows before it too.
-        harness.wait_for_text(&card, STREAM)?;
-        harness.wait_for_text(SEED_PROMPT, STREAM)?;
+        for row in &cards {
+            harness.wait_for_text(row, STREAM)?;
+        }
+        harness.wait_for_text(PROMPT_START, STREAM)?;
         let code = harness.quit_with_exit_command()?;
         anyhow::ensure!(code == 0, "daemon session exited with code {code}");
 
@@ -151,16 +160,15 @@ credential_store = "file"
     Ok(())
 }
 
-/// The write card's header, through the file it names: the first row naming
-/// the written file that is not the answer, which quotes the tool's result.
-/// Cut there so facts after the path cannot make the two renders differ.
-fn card_header(screen: &str) -> Option<String> {
-    screen
-        .lines()
-        .map(str::trim)
-        .filter(|row| !row.contains(ANSWER))
-        .find_map(|row| {
-            let end = row.find(WRITTEN_FILE)? + WRITTEN_FILE.len();
-            Some(row[..end].to_owned())
-        })
+/// The rows of the calls' cards, from the first card to the answer.
+fn card_rows(screen: &str) -> Option<Vec<String>> {
+    let cards = &screen[screen.find(FIRST_CARD)?..screen.find(ANSWER)?];
+    Some(
+        cards
+            .lines()
+            .map(str::trim)
+            .filter(|row| !row.is_empty())
+            .map(str::to_owned)
+            .collect(),
+    )
 }

@@ -384,6 +384,7 @@ impl Session {
                     display_keys: Default::default(),
                     display_subagents: Default::default(),
                     display_origins: Default::default(),
+                    display_outputs: Default::default(),
                     turn_end: None,
                 },
             };
