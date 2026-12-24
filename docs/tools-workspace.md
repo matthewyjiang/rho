@@ -150,7 +150,7 @@ One call shows or updates one surface. An action the user takes after the call r
 
 The notation is long, so the tool's description leaves it out: the model reads it once from a `ui` call with `notation: true`, which shows nothing. An agent on [another runtime](/daemon#external-agent-sessions) that gets `ui` reads it the same way. The error of a block that does not compile says how to get it. Only a daemon session whose client asked for surfaces when it opened the session has the tool. Rho's terminal UI draws them ([below](#surfaces-in-the-terminal-ui)). `rho run`, `rho attach`, the ACP server, sessions an agent starts, and subagents do not have the tool yet. Writing a client that draws them: [Protocol](/protocol#surfaces).
 
-`Collapsible` expands in place, so you can read an item's details without losing the list. Its title is text, not a button. Actions stay beside the title whether the item is open or closed. Use `Modal` for a separate step. Rho supplies the catalog IDs.
+`Collapsible` expands in place, so you can read an item's details without losing the list. Its title is text, not a button. Its actions work whether the item is open or closed. Use `Modal` for a separate step. Rho supplies the catalog IDs.
 
 ```text
 root = Collapsible("Merge **#482**?", Text("All checks passed."), icon="help", actions=[merge, hold], waits=true)
@@ -166,7 +166,7 @@ The terminal UI centers a surface in the transcript under the card of the `ui` c
 
 The surface stays there and stays usable after the call returns. A later call that updates the surface moves it under that call's card, and a deleted surface leaves its card alone. Zen mode keeps surfaces, and they are never truncated.
 
-A call that waits for you gives its surface the keyboard, unless you are typing in the composer or a picker is open. Otherwise press `Alt+U` to move the keyboard to the latest surface. The line under the surface names the keys that apply. The control the keyboard is on has its label in bold and underlined.
+A call that waits for you gives its surface the keyboard, unless you are typing in the composer or a picker is open. Otherwise press `Alt+U` to move the keyboard to the latest surface. The line under the surface names the keys that apply. The control the keyboard is on has its label in bold and underlined, and a button is filled.
 
 | Key | Action |
 | --- | --- |
@@ -181,7 +181,7 @@ Typing on a focused field starts editing it, and a paste goes into the field bei
 
 Pressing a button whose action is an event sends it to the session and returns the keyboard to the composer. A waiting `ui` call returns the action; otherwise an idle session starts a turn to read it. A button that opens a link does not start a browser: the terminal UI prints the link as a notice.
 
-After the session accepts an answer, `✓` marks the button you pressed. Its section's buttons lock until that section changes or the turn ends. Outside a section, buttons with the same parent lock until the surface changes or the turn ends. Updates keep the keyboard on the same control. If it disappears, Enter cannot answer the item that took its place.
+After the session accepts an answer, `✓` marks the button you pressed. Its section's buttons lock until that section changes or the turn ends. Outside a section, buttons with the same parent lock until the surface changes or the turn ends. Updates keep the keyboard on the same control. If it disappears, Enter cannot answer the item that took its place. A key you still hold after an answer does not send the composer's draft.
 
 The terminal draws these components:
 
@@ -190,7 +190,7 @@ The terminal draws these components:
 | `Text` | Markdown, as assistant text is. A heading (`h1` to `h5`) is bold in the accent color, and a caption is dimmed |
 | `Row`, `Column`, `List` | Layout. A row puts its children side by side when they fit, in equal columns when those are at least 12 columns wide, and stacks them otherwise. A column leaves a blank line between its children, except between lines of text, between checkboxes, and beside a divider |
 | `Card` | A rounded border. A card at the root is the surface's own frame. A line of bold text that opens a card is its title, drawn as a heading |
-| `Button` | Its label on a filled block: the accent color for a primary button, a muted wash for a default one. A borderless button is its label in the accent color. `▸` leads the label of the filled button the keyboard is on |
+| `Button` | `[ Label ]`, and `[[Label]]` in the accent color for a primary button. A borderless button is its label underlined. Only the button the keyboard is on is filled |
 | `CheckBox` | `■ label` when checked, `□ label` when not |
 | `TextField` | Its label, then the value on a muted wash at most 48 columns wide, with `▌` at its left edge while the keyboard is on it. A placeholder is dimmed and italic. Long text wraps, and an obscured value shows as bullets |
 | `DateTimeInput` | A field that takes ISO 8601 text, such as `2026-01-31` or `2026-01-31T09:30`, and keeps anything else out of the data model |
@@ -198,7 +198,7 @@ The terminal draws these components:
 | `Slider` | `━━━━●──── 3` |
 | `Tabs` | A tab bar with the active tab bold in the accent color over a heavy rule, then that tab's content |
 | `Modal` | Its trigger as `▸ label`, and `▾ label` once opened, with the content in a border below it |
-| `Collapsible` | Enter or Space on `▸ title` expands the content below it. Tab visits its actions, then its content if open. |
+| `Collapsible` | Enter or Space on `▸ title` expands the content below it. Tab visits its actions, then its content if open. The actions of neighboring items line up in columns beside the titles. They go below the titles where columns would take more than half the width, and an item with a long action has its own below its title |
 | `Icon` | One glyph for each icon name, `◆` for a name without one |
 | `Divider` | A rule |
 | `Image`, `Video`, `AudioPlayer` | One line with the description and the URL |

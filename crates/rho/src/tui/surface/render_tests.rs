@@ -148,6 +148,25 @@ fn surface_stays_within_its_width() {
                 max: 10.0,
                 failures: Vec::new(),
             },
+            Node::Collapsible {
+                focus: 0,
+                title: "Agree to the terms?".to_owned(),
+                icon: Some("help".to_owned()),
+                actions: vec![
+                    Node::Button {
+                        focus: 1,
+                        // A label from bound data can hold a control character.
+                        label: "Read\tthem".to_owned(),
+                        variant: ButtonVariant::Default,
+                        failures: vec![Failure {
+                            message: "Open them first".to_owned(),
+                            blocks: true,
+                        }],
+                    },
+                    checkbox("Agreed"),
+                ],
+                content: Some(Box::new(field("Name", "Ada"))),
+            },
             Node::Row(vec![
                 Node::Button {
                     focus: 1,
@@ -219,6 +238,9 @@ fn neighbouring_collapsibles_line_up_their_actions() {
                 vec![button("Only invited people"), button("All")],
             ),
             item("Nothing to decide", None, Vec::new()),
+            // Draws nothing, and still starts another list.
+            Node::Column(Vec::new()),
+            item("Ship?", None, vec![button("Go"), button("Wait")]),
         ]);
         let controls = [Control::Modal, Control::Button(Button::Sent)];
         let focusables = controls.map(|control| Focusable {
@@ -242,6 +264,7 @@ fn neighbouring_collapsibles_line_up_their_actions() {
                 "▸   Access?",
                 "    [ Only invited people ]  [ All ]",
                 "▸   Nothing to decide",
+                "▸ Ship?                                         [ Go ]  [ Wait ]",
             ],
         ),
         (
@@ -259,6 +282,7 @@ fn neighbouring_collapsibles_line_up_their_actions() {
                 "▸   Access?",
                 "    [ Only invited people ]  [ All ]",
                 "▸   Nothing to decide",
+                "▸ Ship?                 [ Go ]  [ Wait ]",
             ],
         ),
     ];

@@ -19,6 +19,7 @@ use serde_json::Value;
 
 use super::reconcile::{self, Snapshot};
 use super::tree::{self, LocalState, SurfaceTree, Target};
+use super::StandsFor;
 use crate::tools::ui::surface_processor;
 
 pub(super) struct SurfaceStore {
@@ -111,18 +112,22 @@ impl SurfaceStore {
         true
     }
 
-    pub(super) fn event_context(&self, surface: &str, control: &tree::Focusable) -> Option<Value> {
-        let tree::Control::Button(tree::Button::Ready { action, .. }) = &control.control else {
-            return None;
+    /// The data that `control` of `surface` stands for.
+    pub(super) fn stands_for(&self, surface: &str, control: &tree::Focusable) -> StandsFor {
+        let Some(surface) = self.processor.surface(surface) else {
+            return StandsFor::default();
         };
-        reconcile::payload(
-            self.processor.surface(surface)?,
-            &control.target.scope,
-            action,
-        )
-    }
-    pub(super) fn template_list(&self, surface: &str, scope: &Scope) -> Option<&Value> {
-        reconcile::template_list(self.processor.surface(surface)?, scope).map(|(_, list)| list)
+        let scope = &control.target.scope;
+        let context = match &control.control {
+            tree::Control::Button(tree::Button::Ready { action, .. }) => {
+                reconcile::payload(surface, scope, action)
+            }
+            _ => None,
+        };
+        StandsFor {
+            list: reconcile::template_list(surface, scope).map(|(_, list)| list.clone()),
+            context,
+        }
     }
 
     pub(super) fn open_section(&mut self, surface: &str, target: &Target, open: bool) {

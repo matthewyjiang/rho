@@ -75,3 +75,30 @@ async fn esc_leaves_a_request_that_interrupted_a_surface() {
     assert!(!app.surfaces.has_keyboard());
     assert!(app.input_ui.request_or_composer().is_request());
 }
+
+// Covers: a held Enter must not send the draft once its button took the
+// answer or is gone, and a later press must, or Enter looks broken.
+// Owner: keyboard focus policy
+#[test]
+fn a_press_meant_for_a_lost_control_is_ignored_until_the_key_is_let_go() {
+    let start = Instant::now();
+    let answered = SurfaceFocus::Disarmed {
+        pressed: Some(start),
+    };
+    // Each press, by its time in milliseconds, and whether it is ignored.
+    let cases: [(&str, SurfaceFocus, &[(u64, bool)]); 3] = [
+        (
+            "held",
+            answered.clone(),
+            &[(660, true), (690, true), (1_689, true)],
+        ),
+        ("pressed again", answered, &[(1_000, false)]),
+        ("gone", SurfaceFocus::LOST, &[(5_000, true), (6_000, false)]),
+    ];
+    for (name, mut focus, presses) in cases {
+        for &(millis, ignored) in presses {
+            let now = start + std::time::Duration::from_millis(millis);
+            assert_eq!(focus.ignores_press(now), ignored, "{name} at {millis}");
+        }
+    }
+}

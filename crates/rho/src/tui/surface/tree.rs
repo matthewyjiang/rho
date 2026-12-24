@@ -216,6 +216,30 @@ pub(super) enum Node {
     Placeholder(String),
 }
 
+impl Node {
+    /// The checks of its own that failed.
+    pub(super) fn failures(&self) -> &[Failure] {
+        match self {
+            Self::Button { failures, .. }
+            | Self::CheckBox { failures, .. }
+            | Self::Field { failures, .. }
+            | Self::Choices { failures, .. }
+            | Self::Slider { failures, .. } => failures,
+            Self::Text { .. }
+            | Self::Icon(_)
+            | Self::Media { .. }
+            | Self::Divider
+            | Self::Row(_)
+            | Self::Column(_)
+            | Self::Card(_)
+            | Self::Tabs { .. }
+            | Self::Modal { .. }
+            | Self::Collapsible { .. }
+            | Self::Placeholder(_) => &[],
+        }
+    }
+}
+
 /// Reader choices that the surface's data model does not hold.
 #[derive(Default)]
 pub(super) struct LocalState {

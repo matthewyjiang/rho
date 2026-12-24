@@ -1,10 +1,17 @@
 //! Where the keyboard is: the composer, a control of a surface, or the
 //! text of one of its fields.
 
+use std::time::{Duration, Instant};
+
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
 use super::tree::{Control, Focusable, SurfaceTree};
 use crate::tui::line_editor::LineEditor;
+
+/// A pause this long between two presses says the key was let go. Desktops
+/// wait at most a second before a held key repeats (Windows' longest delay;
+/// X11 starts with 660 ms), and repeat it far faster from then on.
+const LET_GO: Duration = Duration::from_secs(1);
 
 /// The keyboard's place among the surfaces. `index` counts the surface's
 /// focusable controls, in the order they are drawn.
@@ -13,9 +20,10 @@ pub(in crate::tui) enum SurfaceFocus {
     /// On the composer.
     #[default]
     Idle,
-    /// The answer was sent or its target disappeared. A repeating key
-    /// cannot submit a draft or answer a newly arrived question.
-    Disarmed,
+    /// Back on the composer, but Enter and Space do nothing yet: the
+    /// control they were meant for took an answer, or is gone. Holds the
+    /// last such press, or `None` when even the first is still to come.
+    Disarmed { pressed: Option<Instant> },
     /// On a control: keys move among controls and operate them.
     Navigating { surface: String, index: usize },
     /// In a field: keys edit its text.
@@ -29,32 +37,55 @@ pub(in crate::tui) enum SurfaceFocus {
 }
 
 impl SurfaceFocus {
+    /// The control the keyboard was on is gone, or stands for something else.
+    pub(super) const LOST: Self = Self::Disarmed { pressed: None };
+
+    /// Whether Enter or Space at `now` is still meant for a control that is
+    /// gone, and so must not send the composer's draft.
+    pub(super) fn ignores_press(&mut self, now: Instant) -> bool {
+        let Self::Disarmed { pressed } = self else {
+            return false;
+        };
+        pressed
+            .replace(now)
+            .is_none_or(|last| now.duration_since(last) < LET_GO)
+    }
+
     /// An index only belongs to one tree. Never transfer it to the next
     /// tree: Enter could approve a different answer after a row vanishes.
     pub(super) fn follow(&mut self, previous: &Focusable, tree: Option<&SurfaceTree>) {
-        let Some(next) = tree.and_then(|tree| {
-            tree.focusables.iter().position(|candidate| {
-                candidate.target == previous.target
-                    && match (&previous.control, &candidate.control) {
-                        (Control::Collapsible { .. }, Control::Collapsible { .. })
-                        | (Control::Tabs { .. }, Control::Tabs { .. }) => true,
-                        (old, new) => old == new,
-                    }
-            })
-        }) else {
-            *self = Self::Disarmed;
+        let same = |candidate: &Focusable| {
+            candidate.target == previous.target
+                && match (&previous.control, &candidate.control) {
+                    (Control::Collapsible { .. }, Control::Collapsible { .. })
+                    | (Control::Tabs { .. }, Control::Tabs { .. }) => true,
+                    (old, new) => old == new,
+                }
+        };
+        let Some((_, index)) = self.place() else {
+            return;
+        };
+        // A component drawn in two places has two stops: stay on this one.
+        let next = tree.and_then(|tree| {
+            let stays = tree.focusables.get(index).is_some_and(same);
+            stays
+                .then_some(index)
+                .or_else(|| tree.focusables.iter().position(same))
+        });
+        let Some(next) = next else {
+            *self = Self::LOST;
             return;
         };
         match self {
             Self::Navigating { index, .. } | Self::Editing { index, .. } => *index = next,
-            Self::Idle | Self::Disarmed => {}
+            Self::Idle | Self::Disarmed { .. } => {}
         }
     }
 
     /// The surface and control the keyboard is on.
     pub(super) fn place(&self) -> Option<(&str, usize)> {
         match self {
-            Self::Idle | Self::Disarmed => None,
+            Self::Idle | Self::Disarmed { .. } => None,
             Self::Navigating { surface, index } | Self::Editing { surface, index, .. } => {
                 Some((surface, *index))
             }

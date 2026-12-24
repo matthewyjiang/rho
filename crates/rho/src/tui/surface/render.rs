@@ -8,6 +8,7 @@ use ratatui::{
 use unicode_width::UnicodeWidthChar;
 
 mod buttons;
+mod collapsible;
 mod layout;
 use super::{
     tree::{
@@ -159,8 +160,7 @@ impl Painter<'_> {
     }
 
     /// `style` as the control at `focus` draws its label: bold and
-    /// underlined under the keyboard, so focus reads without color and is
-    /// never taken for a filled button.
+    /// underlined under the keyboard, so focus reads without color.
     fn label(&self, focus: Option<usize>, style: Style) -> Style {
         if self.is_focused(focus) {
             style.add_modifier(Modifier::BOLD | Modifier::UNDERLINED)
@@ -253,46 +253,27 @@ impl Painter<'_> {
     fn column(&self, children: &[Node], width: usize, titled: Titled) -> Block {
         let mut column = Block::default();
         let mut above: Option<&Node> = None;
-        let mut columns = None;
-        for (index, child) in children.iter().enumerate() {
-            let block = match child {
-                Node::Text {
+        let listed = |node: &Node| matches!(node, Node::Collapsible { .. });
+        let runs = children.chunk_by(|above, below| listed(above) && listed(below));
+        for (index, run) in runs.enumerate() {
+            let block = match run {
+                [Node::Text {
                     text,
                     role: TextRole::Body,
-                } if titled == Titled::Yes && index == 0 && is_bold_line(text) => {
+                }] if titled == Titled::Yes && index == 0 && is_bold_line(text) => {
                     Block::plain(self.text(text, TextRole::Heading, width))
                 }
-                Node::Collapsible {
-                    focus,
-                    title,
-                    icon,
-                    actions,
-                    content,
-                } => {
-                    if !matches!(above, Some(Node::Collapsible { .. })) {
-                        columns = None;
-                    }
-                    let columns = columns
-                        .get_or_insert_with(|| self.action_columns(&children[index..], width));
-                    self.collapsible(
-                        *focus,
-                        title,
-                        icon.as_deref(),
-                        actions,
-                        content.as_deref(),
-                        columns,
-                    )
-                }
-                child => self.block(child, width),
+                [child] => self.block(child, width),
+                run => self.collapsibles(run, width),
             };
             if block.lines.is_empty() {
                 continue;
             }
-            if above.is_some_and(|above| !sits_tight(above, child)) {
+            if above.is_some_and(|above| !sits_tight(above, &run[0])) {
                 column.lines.push(Line::default());
             }
             column.append(block);
-            above = Some(child);
+            above = run.last();
         }
         column
     }
@@ -311,6 +292,13 @@ impl Painter<'_> {
     }
 
     fn block(&self, node: &Node, width: usize) -> Block {
+        let mut block = self.unchecked(node, width);
+        block.push_failures(node.failures(), width);
+        block
+    }
+
+    /// `node` without what its own checks say.
+    fn unchecked(&self, node: &Node, width: usize) -> Block {
         let mut active = None;
         let lines = match node {
             Node::Text { text, role } => self.text(text, *role, width),
@@ -401,37 +389,32 @@ impl Painter<'_> {
                 }
                 return modal;
             }
-            // A list of one, where no column measured its neighbours.
             Node::Collapsible { .. } => {
-                return self.column(std::slice::from_ref(node), width, Titled::No);
+                return self.collapsibles(std::slice::from_ref(node), width);
             }
             Node::Button {
                 focus,
                 label,
                 variant,
-                failures,
+                ..
             } => {
                 active = Some(*focus);
-                let mut lines = self.button(*focus, label, *variant, /*least*/ 0, width);
-                push_failures(&mut lines, failures, width);
-                lines
+                self.button(*focus, label, *variant, /*least*/ 0, width)
             }
             Node::CheckBox {
                 focus,
                 label,
                 checked,
-                failures,
+                ..
             } => {
                 active = *focus;
                 let mark = if *checked { "■" } else { "□" };
-                let mut lines = hanging(
+                hanging(
                     self.option_mark(*focus, mark, *checked),
                     label,
                     width,
                     self.option_label(*focus),
-                );
-                push_failures(&mut lines, failures, width);
-                lines
+                )
             }
             Node::Field {
                 focus,
@@ -439,7 +422,7 @@ impl Painter<'_> {
                 value,
                 placeholder,
                 kind,
-                failures,
+                ..
             } => {
                 let mut lines = Vec::new();
                 if !label.is_empty() {
@@ -480,7 +463,6 @@ impl Painter<'_> {
                 if let Some(invalid) = editing.and_then(|editing| editing.invalid) {
                     lines.extend(wrapped(&format!("! {invalid}"), width, Theme::error()));
                 }
-                push_failures(&mut lines, failures, width);
                 lines
             }
             Node::Choices {
@@ -488,35 +470,35 @@ impl Painter<'_> {
                 options,
                 multiple,
                 chips,
-                failures,
+                ..
             } => {
-                let mut lines = Vec::new();
+                let mut picker = Block::default();
                 if !label.is_empty() {
-                    lines.extend(wrapped(label, width, Theme::dim()));
+                    picker.lines = wrapped(label, width, Theme::dim());
                 }
-                active = options
-                    .iter()
-                    .find_map(|o| o.focus.filter(|index| Some(*index) == self.focused));
                 if *chips {
-                    lines.extend(flow(self.chips(options), width));
-                } else {
-                    for option in options {
-                        let mark = match (multiple, option.selected) {
-                            (true, true) => "■",
-                            (true, false) => "□",
-                            (false, true) => "●",
-                            (false, false) => "○",
-                        };
-                        lines.extend(hanging(
-                            self.option_mark(option.focus, mark, option.selected),
-                            &option.label,
-                            width,
-                            self.option_label(option.focus),
-                        ));
-                    }
+                    let active = options.iter().find_map(|option| {
+                        option.focus.filter(|index| Some(*index) == self.focused)
+                    });
+                    picker.append(self.control(flow(self.chips(options), width), active));
+                    return picker;
                 }
-                push_failures(&mut lines, failures, width);
-                lines
+                for option in options {
+                    let mark = match (multiple, option.selected) {
+                        (true, true) => "■",
+                        (true, false) => "□",
+                        (false, true) => "●",
+                        (false, false) => "○",
+                    };
+                    let lines = hanging(
+                        self.option_mark(option.focus, mark, option.selected),
+                        &option.label,
+                        width,
+                        self.option_label(option.focus),
+                    );
+                    picker.append(self.control(lines, option.focus));
+                }
+                return picker;
             }
             Node::Slider {
                 focus,
@@ -524,7 +506,7 @@ impl Painter<'_> {
                 value,
                 min,
                 max,
-                failures,
+                ..
             } => {
                 let mut lines = Vec::new();
                 if !label.is_empty() {
@@ -550,7 +532,6 @@ impl Painter<'_> {
                     Span::raw(" "),
                     Span::styled(number_text(*value), number),
                 ]));
-                push_failures(&mut lines, failures, width);
                 lines
             }
             Node::Placeholder(kind) => wrapped(&format!("[{kind}]"), width, Theme::dim()),
@@ -757,17 +738,6 @@ fn hanging(mark: Span<'static>, text: &str, width: usize, style: Style) -> Vec<L
             Line::from(spans)
         })
         .collect()
-}
-
-fn push_failures(lines: &mut Vec<Line<'static>>, failures: &[Failure], width: usize) {
-    for failure in failures {
-        let style = if failure.blocks {
-            Theme::error()
-        } else {
-            Theme::warning()
-        };
-        lines.extend(wrapped(&format!("! {}", failure.message), width, style));
-    }
 }
 
 /// A field's text on rows of at most `width` columns, breaking at its own
