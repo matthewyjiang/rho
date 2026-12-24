@@ -460,9 +460,9 @@ left as it is
 
 A value you keep becomes this machine's **override**: it stays when the shared one changes. In a conflict you can keep yours too; the conflict stays open until a value is chosen for all machines. Using a value on all machines leaves the overrides of the others alone, and a machine asks for approval first if the value lets agents do more there. Leaving, also with Ctrl+C, changes nothing you didn't answer: this machine syncs, and `rho machines sync review` asks about the rest. `rho machines sync stop --restore` stops syncing and restores the values it replaced.
 
-`--keep-separate` asks nothing, and keeps every setting that differs as this machine's override. If a machine that syncs is asleep, `join` and `start` say that its settings aren't here yet, and `start` offers to share this machine's without it. Settings that differ there become conflicts once it's back. A linked machine you restricted is named before you confirm, as it receives the settings too once sync is turned on there. This machine takes no setting that comes by way of a machine it restricts or isn't linked with, not even through a third.
+`--keep-separate` asks nothing, and keeps every setting that differs as this machine's override. Run again, it does so for those still to choose or in conflict. A connected machine whose rho is too old to sync is named with `Rho update required on mac`, here and in `rho machines sync`; the others sync without it until you update it. If a machine that syncs is asleep, `join` and `start` say that its settings aren't here yet, and `start` offers to share this machine's without it. Settings that differ there become conflicts once it's back. A linked machine you restricted is named before you confirm, as it receives the settings too once sync is turned on there. So is one that restricts this machine, as it doesn't take this one's settings. This machine takes no setting that comes by way of a machine it restricts or isn't linked with, not even through a third.
 
-`rho machines sync` says who syncs and what waits on this machine, and `rho machines` adds a line under each machine that syncs:
+`rho machines sync` says who syncs and what waits on this machine, and `rho machines` adds a line under each machine that syncs, also while this one doesn't:
 
 ```console
 workstation$ rho machines sync
@@ -509,6 +509,27 @@ A setting listed as **pending** can't be used here yet: this machine isn't signe
 | `rho machines sync join` | Joins the linked machines that sync, and asks about each setting that differs. `--keep-separate` asks nothing. |
 | `rho machines sync review` | Settles what waits here, one question each. If a machine's settings aren't here, it offers to share the rest without them. |
 | `rho machines sync stop` | Stops on this machine, which stays linked and keeps its settings, also while `config.toml` can't be read. `--everywhere` asks the others to stop too, each as soon as it is connected. `--restore` puts back the values that syncing replaced here, for 7 days; values given to other machines stay there. `--yes` doesn't ask. |
+
+### Syncing settings from the terminal
+
+`/machines` does the same in the interactive TUI. **Set up…** says which linked machines sync already and asks once; `Enter` turns syncing on. No setting that differs changes then: the next page lists each one with both values, and each answer takes effect at once. Keep this machine's value as its override, use the shared one here, or use this machine's on all machines. You can leave at any point. **Finish sync setup** in `/machines` goes on with what is left, and also shares the settings no machine shared yet.
+
+While a machine syncs, each group of settings in `/config` shows `● All machines   ○ workstation only` above its rows. `Tab` switches which of the two a change applies to:
+
+| Row | What it means | What `Enter` does on All machines |
+| --- | --- | --- |
+| **Override** | This machine has a value of its own | Offers **Remove override** above the values for all machines |
+| **To choose** | It differs since this machine began to sync, and stays as it is until you choose | Asks which value to use |
+| **Conflict** | Two machines chose different values, and each keeps its own until you pick one | Asks whether to keep this machine's value, or which one to use on all machines. A value you keep is an override here, and the conflict stays open until one is picked for all |
+| **Approval required** | Another machine's change that only a person here can let in, such as a looser permission mode | Asks, with keeping the current value first |
+| A reason, such as **Not signed in to openai on node0** | The shared value can't be used here yet | Asks whether to try again, keep this machine's value, or use it on all machines |
+| **Per machine** | Never synced | Changes this machine |
+
+A change that needs your approval is also announced in the conversation, and listed first in `/machines`. The session's own options and the settings under **This terminal** never sync. `/advisor`, `/codemode` and edits of `config.toml` change this machine only, so they show as overrides.
+
+**Stop syncing…** in `/machines` stops here or on every machine, and for 7 days can also put back the values that syncing replaced here, a change made in `/config` for all machines included. Values given to other machines stay there.
+
+While rho can't read what syncs, `/config` says **Saves on this machine only**, and does. On a machine known to sync, it refuses to change settings that sync until its own can be read again.
 
 ## Renaming this machine
 

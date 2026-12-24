@@ -6,7 +6,7 @@
 use anyhow::Context as _;
 use rho_protocol::{methods::SessionSeenMethod, DaemonFeature, SessionSeenParams};
 
-use crate::tui::daemon_requests::{DaemonRequests, SessionCallsRecheck, SettingsWords};
+use crate::tui::daemon_requests::{DaemonRequests, SessionCallsRecheck, SettingsWords, SyncChange};
 
 use super::{DaemonSession, Target, ToolSources, LOST, NOT_OPENED};
 
@@ -202,6 +202,25 @@ impl DaemonSession {
             .as_ref()
             .expect("attached session has requests")
             .set_config(params, words)
+    }
+
+    /// Asks what this machine syncs, which arrives as `DaemonView::Sync`.
+    pub(in crate::tui) fn request_sync(&self) -> anyhow::Result<()> {
+        self.ensure_not_ended()?;
+        self.requests
+            .as_ref()
+            .expect("attached session has requests")
+            .request_sync()
+    }
+
+    /// Carries out what a person decided about syncing; what came of it
+    /// arrives as a view, and the change itself as `DaemonView::Sync`.
+    pub(in crate::tui) fn change_sync(&self, change: SyncChange) -> anyhow::Result<()> {
+        self.ensure_not_ended()?;
+        self.requests
+            .as_ref()
+            .expect("attached session has requests")
+            .change_sync(change)
     }
 
     /// Queue a rewind of `checkpoint` held to `tip`, the node its preview

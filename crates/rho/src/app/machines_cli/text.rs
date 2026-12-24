@@ -122,7 +122,7 @@ pub(super) fn listing(listing: &Listing, reader: &Reader) -> String {
     let vouches = listing.vouch_accepted.map(vouch_setting);
     // Off is news only once there is a machine to sync with.
     let syncs = (listing.sync.as_ref())
-        .filter(|sync| **sync != SyncState::Off || !listing.machines.is_empty())
+        .filter(|sync| matches!(sync, SyncState::On { .. }) || !listing.machines.is_empty())
         .map(SyncState::here);
     let here = vouches.into_iter().chain(syncs).collect();
     let mut rows = vec![(format!("{this} (this machine)"), listens, here)];
@@ -358,6 +358,14 @@ pub(crate) fn and_list(items: impl Iterator<Item = String>) -> String {
         [] => String::new(),
         [only] => only.clone(),
         [rest @ .., last] => format!("{} and {last}", rest.join(", ")),
+    }
+}
+
+/// Whose value it is that `machines` hold, as `mac's value`.
+pub(crate) fn whose_value(machines: &[String]) -> String {
+    match machines {
+        [one] => format!("{one}'s value"),
+        several => format!("the value of {}", and_list(several.iter().cloned())),
     }
 }
 

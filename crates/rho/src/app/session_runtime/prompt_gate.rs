@@ -35,10 +35,23 @@ pub(super) struct PromptGate {
     slot: Mutex<Slot>,
 }
 
+/// Why a prompt was cancelled, as the turn's save keeps it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum CancelCause {
+    /// Someone stopped it, or its host stopped under it.
+    Stopped,
+    /// Its time limit passed.
+    TimeLimit,
+    /// Its persistent reasoning's deadline passed.
+    ReasoningDeadline,
+}
+
 struct Slot {
     state: PromptGateState,
     /// The prompt `begin` opened last.
     generation: PromptGeneration,
+    /// What cancelled that prompt first.
+    cancelled: Option<CancelCause>,
 }
 
 #[derive(Debug)]
@@ -108,6 +121,7 @@ impl PromptGate {
             slot: Mutex::new(Slot {
                 state: PromptGateState::Idle,
                 generation: PromptGeneration(0),
+                cancelled: None,
             }),
         }
     }
@@ -130,6 +144,7 @@ impl PromptGate {
         }
         let generation = PromptGeneration(slot.generation.0.wrapping_add(1));
         slot.generation = generation;
+        slot.cancelled = None;
         if matches!(slot.state, PromptGateState::Closed) {
             token.cancel();
         } else {
@@ -170,10 +185,18 @@ impl PromptGate {
         }
     }
 
-    pub(super) fn cancel(&self) {
-        if let Some(token) = self.slot().state.current_token() {
+    pub(super) fn cancel(&self, cause: CancelCause) {
+        let mut slot = self.slot();
+        if let Some(token) = slot.state.current_token() {
             token.cancel();
+            slot.cancelled.get_or_insert(cause);
         }
+    }
+
+    /// What first cancelled prompt `generation`, if [`Self::cancel`] did.
+    pub(super) fn cancel_cause(&self, generation: PromptGeneration) -> Option<CancelCause> {
+        let slot = self.slot();
+        slot.cancelled.filter(|_| slot.generation == generation)
     }
 
     /// Stages `input` into the current prompt's model run, under the same

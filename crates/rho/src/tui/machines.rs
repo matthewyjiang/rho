@@ -35,7 +35,8 @@ use crate::{
 };
 
 /// How soon the page reads the machines again while one is connecting: a
-/// person watches it, and each read is one of the daemon's own files.
+/// person watches it, and each read, with the one of what syncs, asks only
+/// this machine's daemon.
 const CONNECTING_POLL: Duration = Duration::from_secs(2);
 
 /// What the `/machines` pages show.
@@ -253,6 +254,10 @@ impl App {
 
     /// Applies what a task came to. Returns whether the screen changed.
     pub(super) fn apply_machines(&mut self, output: MachinesOutput) -> bool {
+        if let MachinesOutput::Listed(_) = output {
+            // What syncs depends on the links too: who may, and who is away.
+            self.read_sync();
+        }
         match output {
             MachinesOutput::Listed(Ok(listed)) => {
                 let connecting = (listed.machines.iter())
@@ -317,15 +322,24 @@ impl App {
         )
     }
 
-    /// Whether any page of `/machines` is open.
+    /// Whether any page of `/machines` is open, or one that goes back there,
+    /// as a question about syncing or `/config` may.
     pub(super) fn on_machines_page(&self) -> bool {
+        let goes_back = |picker: &UiPicker| {
+            (picker.with_parents()).any(|page| {
+                page.config_page()
+                    .is_some_and(|page| page.is_about_machines())
+            })
+        };
         match self.input_ui.composer() {
-            ComposerMode::Picker(_) => self.on_machines_picker(),
+            ComposerMode::Picker(picker) => goes_back(picker),
             ComposerMode::InlineChoice(modal) => {
                 matches!(modal.pending, InlineChoicePending::Machines(_))
+                    || modal.parent_picker.as_deref().is_some_and(goes_back)
             }
             ComposerMode::TextInput(input) => {
                 matches!(input.target, TextInputTarget::Machines { .. })
+                    || input.return_picker().is_some_and(goes_back)
             }
             _ => false,
         }

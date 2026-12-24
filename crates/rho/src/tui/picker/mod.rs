@@ -21,6 +21,7 @@ mod overlay_layout;
 mod overlay_state;
 mod rows;
 mod runner;
+mod scope;
 pub(in crate::tui) mod standalone;
 
 use action::PickerFilterMode;
@@ -43,6 +44,7 @@ pub(in crate::tui) use overlay_state::{OverlayFocus, OverlayScrollbarDrag};
 pub(in crate::tui) use rows::{
     align_badges, label_column_width, picker_item_rows, LabelOverflow, RowLayout, RowWidthMode,
 };
+pub(in crate::tui) use scope::PickerScope;
 
 #[derive(Debug)]
 pub(super) struct PickerMatches<'a>(Ref<'a, Vec<usize>>);
@@ -88,6 +90,8 @@ pub(in crate::tui) enum TabKey {
     CompleteFilter,
     /// Tab / Shift+Tab step to the next / previous item from either pane.
     CycleItems,
+    /// Switch what the page applies to, as its [`PickerScope`] says.
+    SwitchScope,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -121,6 +125,9 @@ pub(super) struct UiPicker {
     pub(super) title: String,
     pub(super) key_hints: PickerKeyHints,
     pub(super) items: Vec<PickerItem>,
+    /// What the page applies to, when it says so. Boxed, like
+    /// `overlay_chrome`.
+    scope: Option<Box<PickerScope>>,
     pub(super) selected: usize,
     pub(super) filter: String,
     pub(in crate::tui::picker) action: PickerAction,
@@ -201,6 +208,9 @@ pub(super) struct PickerItem {
     /// Whether the inline list wraps this row's detail instead of cutting it
     /// to one line, as for values the row itself may cut.
     pub(super) detail_wraps: bool,
+    /// Whether the detail only says the row again. The inline list then shows
+    /// it only where the row is cut off.
+    pub(super) detail_repeats_row: bool,
 }
 
 impl PickerItem {
@@ -228,6 +238,7 @@ impl PickerItem {
             space_confirms: false,
             search_terms: Vec::new(),
             detail_wraps: false,
+            detail_repeats_row: false,
         }
     }
 }
@@ -324,6 +335,7 @@ impl UiPicker {
             title: title.into(),
             key_hints: PickerKeyHints::default(),
             items,
+            scope: None,
             selected: 0,
             filter: String::new(),
             action,
@@ -723,6 +735,11 @@ impl UiPicker {
             TabKey::None => {}
             TabKey::CompleteFilter => parts.push("Tab complete".into()),
             TabKey::CycleItems => parts.push("Tab next".into()),
+            TabKey::SwitchScope => {
+                if let Some(PickerScope::Either { other, .. }) = self.scope() {
+                    parts.push(format!("Tab {other}"));
+                }
+            }
         }
         if self.key_hints.row_delete {
             parts.push("Del delete".into());
@@ -808,6 +825,11 @@ impl UiPicker {
 
     pub(super) fn has_parent(&self) -> bool {
         self.parent.is_some()
+    }
+
+    /// This page, and those `Esc` goes back to from it.
+    pub(super) fn with_parents(&self) -> impl Iterator<Item = &UiPicker> {
+        std::iter::successors(Some(self), |picker| picker.parent.as_deref())
     }
 
     pub(super) fn take_parent(&mut self) -> Option<UiPicker> {

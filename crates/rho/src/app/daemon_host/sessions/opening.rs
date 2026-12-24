@@ -116,6 +116,7 @@ pub(super) fn opening_feed(
         ));
     }
     // An outcome is recorded with the turn it is of.
+    // NEXT_MAJOR(rho-protocol): stop replaying SessionEvent::TurnEnded for a saved turn, whose end SessionEvent::PastTurnEnd tells; it is there for clients that do not know that event.
     if let (Some(outcome), Some(turn)) = (job.outcome.clone(), last.turn.clone()) {
         feed.publish([
             rho_protocol::SessionEvent::TurnEnded { turn, outcome },

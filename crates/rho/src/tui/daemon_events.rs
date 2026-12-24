@@ -27,9 +27,9 @@ use std::time::{Duration, Instant};
 
 use rho_protocol::{
     display::{Presentation, ToolCard},
-    ContentBlock, InputRequest, InputRequestId, JobState, LoginId, LoginOutcome, LoginPrompt,
-    MessageId, MessageOrigin, PlanEntry, PlanStatus, Replay, SessionEvent, SessionId, SteerId,
-    ToolCallUpdate, ToolContent, TurnId, TurnOutcome,
+    InputRequest, InputRequestId, JobState, LoginId, LoginOutcome, LoginPrompt, MessageId,
+    MessageOrigin, Replay, SessionEvent, SessionId, SteerId, ToolCallUpdate, ToolContent, TurnId,
+    TurnOutcome,
 };
 use rho_sdk::{SteeringId, ToolCallId};
 
@@ -42,19 +42,20 @@ use super::{
     compaction_display::CompactionUiOutcome,
     daemon_background::BackgroundUpdate,
     daemon_compaction::DaemonCompactions,
+    daemon_content::{card_text, todo_list, user_text},
     daemon_inputs::{AnswerRefusal, OpenInputs},
     handoff_display::HandoffUiEnd,
     handoff_need::HandoffNeed,
     model_switch::LaunchSwitch,
     sent_message::user_view,
-    turn_end::{TurnEnd, TurnEnds},
+    turn_end::{PastTurn, TurnEnd, TurnEnds},
     StreamKind,
 };
 use crate::{
     app::streamed_reply::{MissingReply, StreamedReply},
     cache_warm::WarmProgress,
     commands::SessionEngine,
-    tools::todo::{TodoItem, TodoList, TodoStatus},
+    tools::todo::TodoList,
 };
 
 /// Why the TUI asked the daemon for a rewind preview, which decides what
@@ -217,6 +218,8 @@ pub(super) enum DaemonView {
     SettingsChanged(Box<rho_protocol::ConfigChangedParams>),
     /// A settings write of this TUI's did not save, and why.
     SettingRefused(String),
+    /// What this machine syncs with others.
+    Sync(super::sync_state::SyncUpdate),
     /// The models the settings' model pages offer changed.
     ModelsChanged(Box<rho_protocol::ModelList>),
     /// One background configure request finished, successfully or otherwise.
@@ -270,8 +273,8 @@ pub(super) enum DaemonView {
     /// The turn under way started at this instant, before the TUI followed
     /// it: its clock counts from there.
     TurnSince(Instant),
-    /// A turn of the history a reset replays ended short of its answer so.
-    PastTurnEnd(TurnEnd),
+    /// A turn of the history a reset replays ended so.
+    PastTurnEnd(PastTurn),
     /// The turn sent the provider a model request and waits for its
     /// response, as an in-process step start shows.
     Requesting,
@@ -441,7 +444,7 @@ impl DaemonEvents {
             .replay_end
             .take()
             .map(|(state, turn)| {
-                let cut = (self.reset && self.compact_turn == CompactTurn::None)
+                let past = (self.reset && self.compact_turn == CompactTurn::None)
                     .then(|| self.ends.replayed(state, turn.as_ref()))
                     .flatten()
                     .map(DaemonView::PastTurnEnd);
@@ -456,7 +459,7 @@ impl DaemonEvents {
                     .take()
                     .filter(|_| state.in_progress())
                     .map(DaemonView::TurnSince);
-                cut.into_iter().chain([rest]).chain(over).chain(since)
+                past.into_iter().chain([rest]).chain(over).chain(since)
             })
             .into_iter()
             .flatten()
@@ -604,12 +607,28 @@ impl DaemonEvents {
                 }]
             }
             SessionEvent::Notice { text } => vec![DaemonView::Notice(text)],
+            SessionEvent::PastTurnEnd {
+                end,
+                duration_ms,
+                error,
+            } => {
+                self.end_messages();
+                let row = self.ends.saved(end, duration_ms);
+                error
+                    .map(|error| DaemonView::Error(error.message))
+                    .into_iter()
+                    .chain(row.map(DaemonView::PastTurnEnd))
+                    .collect()
+            }
             SessionEvent::TurnEnded { turn, outcome } => {
                 self.compactions.turn_ended();
                 let history = self.reset && self.replay_end.is_some();
                 let shows = history && self.compact_turn == CompactTurn::None;
                 let past = self.ends.ended(&turn, &outcome, shows);
+                let told = history && self.ends.told();
                 let mut views = self.turn_ended(turn, outcome, missing_reply);
+                // The saved turns' own ends told their reasons.
+                views.retain(|view| !(told && matches!(view, DaemonView::Error(_))));
                 views.extend(past.map(DaemonView::PastTurnEnd));
                 self.end_messages();
                 views
@@ -632,6 +651,9 @@ impl DaemonEvents {
                 vec![title_notice(&title), DaemonView::Title(title)]
             }
             SessionEvent::State { state, turn } => {
+                if state.in_progress() {
+                    self.ends.started();
+                }
                 let mut views = match &self.replay_end {
                     // A reset's is history, unless it is of the turn the
                     // replay ends under way, which shows busy from where its
@@ -882,58 +904,9 @@ fn steering_id(id: &SteerId) -> Option<SteeringId> {
     id.ok()
 }
 
-/// A user message's blocks as the transcript shows them, one per line.
-fn user_text(content: &[ContentBlock]) -> String {
-    content
-        .iter()
-        .filter_map(|block| match block {
-            ContentBlock::Text { text } => Some(text.clone()),
-            ContentBlock::Image { mime_type, .. } => Some(format!("[image: {mime_type}]")),
-            // As saved: the resource fenced in the text the model saw.
-            ContentBlock::Resource { text, .. } => Some(text.clone()),
-            ContentBlock::ResourceLink { name, uri, .. } => Some(format!("[{name}: {uri}]")),
-            // Only a prompt carries context; a user message never holds it.
-            ContentBlock::Context { .. } => None,
-            // `Unknown`, or a block a newer daemon sends.
-            _ => None,
-        })
-        .filter(|text| !text.is_empty())
-        .collect::<Vec<_>>()
-        .join("\n")
-}
-
-/// The plan as the TUI's checklist; `None` while it is empty.
-fn todo_list(entries: &[PlanEntry]) -> Option<TodoList> {
-    let todos: Vec<_> = entries
-        .iter()
-        .map(|entry| TodoItem {
-            content: entry.content.clone(),
-            status: match entry.status {
-                PlanStatus::Pending => TodoStatus::Pending,
-                PlanStatus::InProgress => TodoStatus::InProgress,
-                PlanStatus::Completed => TodoStatus::Completed,
-                // `Unknown`, or a status a newer daemon sends.
-                _ => TodoStatus::Pending,
-            },
-        })
-        .collect();
-    (!todos.is_empty()).then_some(TodoList { todos })
-}
-
 /// Says the session's live title changed.
 fn title_notice(title: &str) -> DaemonView {
     DaemonView::Notice(format!("session titled: {title}"))
-}
-
-/// A card shown outside the conversation, as a notice: its title, then its
-/// body.
-fn card_text(title: String, plain: &str) -> String {
-    let body = plain.trim();
-    if body.is_empty() {
-        title
-    } else {
-        format!("{title}\n{body}")
-    }
 }
 
 #[cfg(test)]

@@ -6,6 +6,7 @@ use rho_sdk::CancellationToken;
 use tokio::time::Instant;
 
 use super::super::LoadedSession;
+use crate::app::session_runtime::CancelCause;
 
 /// A turn's time limit (#1669), counted from when the daemon took its
 /// prompt, waiting for the session included: the limit is the caller's
@@ -41,7 +42,9 @@ pub(super) async fn within_limit<T>(
         biased;
         timeout_ms = expired(limit) => {
             let timed_out = (!cancel.is_cancelled()).then_some(timeout_ms);
-            session.cancel_turn();
+            if timed_out.is_some() {
+                session.cancel_turn_for(&session.turn(), CancelCause::TimeLimit);
+            }
             (turn.await, timed_out)
         }
         ended = &mut turn => (ended, None),

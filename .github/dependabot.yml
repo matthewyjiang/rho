@@ -57,6 +57,20 @@ updates:
         patterns:
           - "*"
 
+  # The Rust version CI and releases build with (.github/rust-toolchain.toml).
+  # In no group: a new Rust can bring new Clippy lints, so it needs its own PR.
+  # Dependabot doesn't apply a cooldown to Rust yet (dependabot-core#16940).
+  - package-ecosystem: rust-toolchain
+    directory: /.github
+    schedule:
+      interval: weekly
+      day: monday
+    cooldown:
+      default-days: 7
+    commit-message:
+      prefix: ci
+      include: scope
+
   # Workflow actions under .github/workflows.
   - package-ecosystem: github-actions
     directory: /

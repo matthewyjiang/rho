@@ -259,6 +259,7 @@ impl App {
                 }
                 DaemonView::Jobs(jobs) => {
                     self.show_sessions_view(&jobs);
+                    self.show_pull_request_list(&jobs);
                     if let Ok(jobs) = &jobs {
                         self.ask_for_returned_question(jobs).await;
                     }
@@ -280,6 +281,7 @@ impl App {
                     self.show_daemon_settings(SettingsUpdate::Changed(changed));
                 }
                 DaemonView::SettingRefused(error) => self.show_settings_error(error),
+                DaemonView::Sync(update) => self.show_sync_update(update),
                 DaemonView::ModelsChanged(models) => {
                     self.show_daemon_settings(SettingsUpdate::ModelsChanged(models));
                 }
@@ -319,9 +321,9 @@ impl App {
                     self.turn.start_loading_at(since);
                 }
                 DaemonView::TurnSince(_) => {}
-                DaemonView::PastTurnEnd(end) => {
+                DaemonView::PastTurnEnd(past) => {
                     self.finish_streams();
-                    self.show_turn_end(end, /*took*/ None);
+                    self.show_turn_end(past.end, past.took);
                 }
                 DaemonView::Requesting if self.turn.is_provider_turn() => {
                     self.turn
@@ -463,6 +465,11 @@ impl App {
         self.drop_daemon_inputs();
         self.turn.set_current_turn_start(None);
         self.daemon_compact_turn = None;
+        // An approval said to wait went with the rows, so it is told again
+        // after them.
+        if !std::mem::take(&mut self.told_approvals).is_empty() {
+            self.read_sync();
+        }
     }
 
     /// The busy chrome of a turn that started, unless it shows already. A

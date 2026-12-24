@@ -9,8 +9,8 @@ use rho_protocol::{SettingKey, SettingValue};
 use serde::{Deserialize, Serialize};
 
 use super::{
-    child_sessions, daemon_settings::SettingsNamespace, machines::MachineRow, PickerBadge,
-    PickerBadgeTone, PickerItem, UiPicker,
+    child_sessions, daemon_settings::SettingsNamespace, machines::MachineRow,
+    sync_machines::SyncRow, PickerBadge, PickerBadgeTone, PickerItem, UiPicker,
 };
 use crate::permission::PermissionMode;
 
@@ -60,6 +60,12 @@ pub(super) enum ConfigRow {
     },
     /// A row of `/machines`.
     Machine(MachineRow),
+    /// Opens the line editor on `key`'s value for all machines.
+    EnterValue { key: SettingKey },
+    /// Takes the value all machines share for the setting `key` is part of.
+    UseShared { key: SettingKey },
+    /// A row about syncing in `/machines`.
+    Sync(SyncRow),
     /// Turns the advisor on with `model`, in one write.
     EnableAdvisor { model: SettingValue },
 }

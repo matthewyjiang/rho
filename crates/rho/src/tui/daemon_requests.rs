@@ -65,10 +65,12 @@ use crate::app::{
     SettingOrigins,
 };
 use crate::config::Config;
+pub(super) use settle::{Settle, SyncChange};
 
 mod calling_sessions;
 mod jobs_follow;
 mod reads;
+mod settle;
 
 enum Request {
     Configure(SessionChange, Asked, Option<Arc<Link>>, Unanswered),
@@ -279,6 +281,8 @@ enum Change {
         params: ConfigSetParams,
         words: SettingsWords,
     },
+    /// What a person decided about syncing.
+    Sync(SyncChange),
 }
 
 /// What the TUI says of a settings write once the daemon answered it.
@@ -382,6 +386,11 @@ impl DaemonRequests {
                 .await
             {
                 match change {
+                    Change::Sync(change) => {
+                        change
+                            .carry_out(&mut control_target, &daemon, &control_views)
+                            .await;
+                    }
                     // Starting servers can take minutes, so the reload runs
                     // beside the other control requests rather than ahead of
                     // them.
@@ -786,6 +795,21 @@ impl DaemonRequests {
     ) -> anyhow::Result<()> {
         self.control
             .send(Control::Change(Change::SetConfig { params, words }))
+            .map_err(|_| anyhow::anyhow!(LOST))
+    }
+
+    /// Reads what this machine syncs; it arrives as [`DaemonView::Sync`].
+    pub(super) fn request_sync(&self) -> anyhow::Result<()> {
+        self.control
+            .send(Control::Read(Read::Sync))
+            .map_err(|_| anyhow::anyhow!(LOST))
+    }
+
+    /// Carries out what a person decided about syncing, without waiting for
+    /// the active turn; what came of it arrives as a view.
+    pub(super) fn change_sync(&self, change: SyncChange) -> anyhow::Result<()> {
+        self.control
+            .send(Control::Change(Change::Sync(change)))
             .map_err(|_| anyhow::anyhow!(LOST))
     }
 

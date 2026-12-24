@@ -244,9 +244,11 @@ impl App {
             return;
         }
         // A run starts only in a turn, and changes only while it shows. An
-        // open list of sessions shows every session's jobs, which
-        // change whatever this one is doing.
-        let may_change = self.turn.is_provider_turn() || self.sessions_view_open();
+        // open list of sessions shows every session's jobs, and one of pull
+        // requests goes by them, which change whatever this one is doing.
+        let may_change = self.turn.is_provider_turn()
+            || self.sessions_view_open()
+            || self.pull_request_list_open();
         let jobs = &mut self.daemon_rail.jobs;
         if jobs.due(may_change) && session.request_jobs().is_ok() {
             jobs.asked();
