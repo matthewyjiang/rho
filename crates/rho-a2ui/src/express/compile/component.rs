@@ -138,6 +138,21 @@ impl<'a> Compiler<'_, 'a> {
     ) -> Result<Value, ExpressError> {
         let schema = sig.schema(prop);
         let kind = schema.and_then(signature::slot_kind);
+        // A child lowered to its id would also pass a string schema. Keep
+        // that distinction for extension properties before lowering them.
+        if catalog != 0 && self.express.default_catalog().is_some() && kind.is_none() {
+            if let NodeKind::Call(call) = &self.resolve_variables(node)?.kind {
+                if self
+                    .express
+                    .defines_component(&call.name, call.kwarg("catalogId"))
+                {
+                    return Err(ExpressError::validation(format!(
+                        "property {prop} of {component} takes a value, not a {} component",
+                        call.name
+                    )));
+                }
+            }
+        }
         let slot = Slot {
             action: schema.is_some_and(signature::is_action),
             parent: Some((id, prop)),
