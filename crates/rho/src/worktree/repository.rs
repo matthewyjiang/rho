@@ -51,7 +51,8 @@ pub(crate) fn holds_repositories(folder: &Path) -> bool {
         let entries = std::fs::read_dir(at).into_iter().flatten().flatten();
         entries.map(|entry| entry.path()).filter(|at| at.is_dir())
     };
-    let checkout = |at: PathBuf| at.join(".git").exists();
+    // Not a submodule, whose `.git` is a file.
+    let checkout = |at: PathBuf| at.join(".git").is_dir();
     folders(folder).any(|at| folders(&at).any(checkout) || checkout(at))
 }
 

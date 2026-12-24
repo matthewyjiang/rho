@@ -19,12 +19,14 @@ fn a_folder_set_aside_says_what_it_was() {
         [
             parsed(&Aside::checking(root, name)),
             parsed(&Aside::deleted(root, name)),
+            parsed(&Aside::forgotten(&Aside::deleted(root, name)).unwrap()),
             parsed(&root.join(name)),
             parsed(&root.join(".rho-something")),
         ],
         [
             Some(Aside::Checking { name: name.into() }),
             Some(Aside::Deleted { name: name.into() }),
+            Some(Aside::Forgotten),
             None,
             None,
         ]

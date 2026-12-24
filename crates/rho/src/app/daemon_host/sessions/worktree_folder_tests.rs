@@ -684,7 +684,8 @@ fn half_added(shop: &Shop) {
 
 // Covers: a git a killed daemon left at work on a checkout, which deletes
 // what is at its place if it fails, keeps the next reopen from putting
-// another there; once it ended the reopen goes through.
+// another there; once it ended the reopen goes through, and runs the
+// repository's own hook.
 // Owner: adding back a folder of worktrees.
 #[cfg(any(target_os = "linux", target_os = "android", target_os = "macos"))]
 #[tokio::test]
@@ -692,6 +693,16 @@ async fn a_checkout_still_being_made_is_left_alone() {
     let shop = Shop::new();
     let (_, seen) = allowed(&shop.sessions).await;
     delete(&shop.sessions, seen).await;
+    // Where husky has them: git finds those from the repository alone.
+    let hook = shop.repository("web").join(".husky/post-checkout");
+    std::fs::create_dir(hook.parent().unwrap()).unwrap();
+    std::fs::write(&hook, "#!/bin/sh\ntouch ../../hooked\n").unwrap();
+    let runs = std::os::unix::fs::PermissionsExt::from_mode(0o755);
+    std::fs::set_permissions(&hook, runs).unwrap();
+    git(
+        &shop.repository("web"),
+        &["config", "core.hooksPath", ".husky"],
+    );
     half_added(&shop);
     // Stands for that git, which works in the checkout.
     let mut process = std::process::Command::new("cat")
@@ -710,6 +721,7 @@ async fn a_checkout_still_being_made_is_left_alone() {
     assert!(refused.is_err(), "{refused:?}");
     assert_eq!(during, before);
     assert_eq!(reopen(&shop.sessions).await, Ok(Restored::OnBranch));
+    assert!(shop.root.join("worktrees/hooked").exists());
 }
 
 // Covers: a worktree whose repository is away is named in what a delete
@@ -759,6 +771,37 @@ async fn a_worktree_whose_repository_is_away_is_not_dropped_unsaid() {
     let restarted = shop.restarted().await;
     assert_eq!(files(&shop.folder), before);
     assert_eq!(job(&restarted).removed_worktree(), None);
+}
+
+// Covers: files a finished delete left are only ever deleted by a later
+// daemon, never put back in the folder's place, also when they look like a
+// folder whose delete had not begun: no removal is recorded, and the
+// repositories they name are gone.
+// Owner: deleting a folder of worktrees (recovery at the daemon's start).
+#[tokio::test]
+async fn what_a_finished_delete_left_never_comes_back() {
+    let shop = Shop::new();
+    for place in PLACES {
+        let kept = shop.repository(place).join(".git/worktrees");
+        std::fs::remove_dir_all(kept).unwrap();
+    }
+    let (loss, seen) = allowed(&shop.sessions).await;
+    assert!(matches!(loss, WorktreeLoss::Leftover { .. }), "{loss:?}");
+    // The daemon ends before it deletes any file.
+    shop.sessions.stopping.cancel();
+    let folder = shop.sessions.check_folder(&shop.folder, None).await.folder;
+    let owner = job(&shop.sessions);
+    let taken = shop
+        .sessions
+        .take_folder(&shop.folder, &folder.unwrap(), &seen, Some(&owner))
+        .await;
+    assert!(taken.is_ok());
+    assert_eq!(shop.folders().len(), 1);
+
+    let restarted = shop.restarted().await;
+
+    assert_eq!(job(&restarted).removed_worktree(), None);
+    assert_eq!(shop.folders(), Vec::<String>::new());
 }
 
 // Covers: a session whose worktrees can't all come back doesn't open, and

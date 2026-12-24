@@ -14,9 +14,11 @@ use std::{
 };
 
 use super::{
-    add_back,
+    add_back, answered,
     folder::{admin_named_by, in_git_dir, lacks_only, Linked},
-    present, succeeded, supervised, Aside, Checkout, Unfit, WorktreeError,
+    present, succeeded, supervised,
+    unowned::main_checkout,
+    Aside, Checkout, Unfit, WorktreeError,
 };
 
 /// Why git keeps a worktree locked while rho adds it back.
@@ -51,13 +53,18 @@ impl ToBringBack<'_> {
         if let Some(linked) = kept.as_ref().filter(|linked| !is_adding(linked)) {
             let named = admin_named_by(&at).ok().flatten();
             let there = named.as_ref() == Some(&linked.admin);
-            return match there && linked.admin.join("index").is_file() {
-                true => Ok(()),
-                false => Err(self.failed(&format!(
-                    "git has a worktree at {at}, but it isn't there whole; if you moved it, run `git worktree repair` where it is now, else run `git worktree remove --force --force {at}` in the repository",
-                    at = at.display()
-                ))),
+            if there && linked.admin.join("index").is_file() {
+                return Ok(());
+            }
+            // The command deletes whatever is there.
+            let first = match present(&at)? {
+                true => "move away what is there, then run",
+                false => "run",
             };
+            return Err(self.failed(&format!(
+                "git has a worktree at {at}, but it isn't there whole; if you moved it, move it back, else {first} `git worktree remove --force --force {at}` in the repository",
+                at = at.display()
+            )));
         }
         let checkout = match self.branch {
             Some(_) => Checkout::Branch,
@@ -117,13 +124,38 @@ impl ToBringBack<'_> {
             error,
         })?;
         let locked = ["worktree", "add", "--lock", "--reason", ADDING];
-        let args = locked.into_iter().map(OsString::from).chain(args);
-        // From the folder, where a later daemon sees it at work. Where rho
-        // can't see that, on Windows, it ends with this daemon.
+        let hooks = self.hooks().await?;
+        let args = hooks
+            .into_iter()
+            .chain(locked.map(OsString::from))
+            .chain(args);
         let args = in_git_dir(self.git_dir, args);
-        supervised(self.folder, "worktree add", args).await?;
+        // From the folder, where a later daemon sees it at work. Where rho
+        // can't see that, on Windows, git and what its hook started end with
+        // this daemon.
+        match cfg!(windows) {
+            true => supervised(self.folder, "worktree add", args).await?,
+            false => succeeded(self.folder, "worktree add", args).await?,
+        };
         let unlock = ["worktree".as_ref(), "unlock".as_ref(), at.as_os_str()];
         self.git("worktree unlock", unlock).await
+    }
+
+    /// The setting for git to find the repository's hooks from elsewhere: it
+    /// takes a relative `core.hooksPath`, as husky sets, from where it runs.
+    async fn hooks(&self) -> Result<Vec<OsString>, WorktreeError> {
+        let get = ["config", "--type=path", "--get", "core.hooksPath"];
+        let get = in_git_dir(self.git_dir, get);
+        let Some(hooks) = answered(self.git_dir, "config", get).await? else {
+            return Ok(Vec::new());
+        };
+        if Path::new(&hooks).is_absolute() {
+            return Ok(Vec::new());
+        }
+        let hooks = main_checkout(self.git_dir).await?.join(hooks);
+        let mut setting = OsString::from("core.hooksPath=");
+        setting.push(hooks);
+        Ok(vec!["-c".into(), setting])
     }
 
     /// What git keeps of a worktree in this one's place, whether that is

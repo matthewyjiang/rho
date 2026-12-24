@@ -13,14 +13,20 @@ use std::fs::{remove_dir as remove_empty, remove_file as remove_entry};
 
 const CHECKING: &str = ".rho-checking-";
 const DELETED: &str = ".rho-deleted-";
+/// What the id after [`DELETED`] starts with once git forgot the folder; no
+/// other id has an underscore. An older daemon reads it as deleted.
+const FORGOTTEN: &str = "forgotten_";
 
 /// A folder set aside, by its name in the worktree directory.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum Aside {
     /// Being checked: it goes back to `name`.
     Checking { name: String },
-    /// Checked, and deleted from `name`: only its files are left to go.
+    /// Checked, and deleted from `name`: git is to forget it, and its files
+    /// are to go.
     Deleted { name: String },
+    /// Forgotten by git too: only files are left, perhaps not all of them.
+    Forgotten,
 }
 
 impl Aside {
@@ -32,7 +38,10 @@ impl Aside {
                 name: name.to_owned(),
             });
         }
-        let (_, name) = file_name.strip_prefix(DELETED)?.split_once('-')?;
+        let (id, name) = file_name.strip_prefix(DELETED)?.split_once('-')?;
+        if id.starts_with(FORGOTTEN) {
+            return Some(Self::Forgotten);
+        }
         Some(Self::Deleted {
             name: name.to_owned(),
         })
@@ -56,6 +65,13 @@ impl Aside {
         let id = &uuid::Uuid::new_v4().simple().to_string()[..8];
         root.join(format!("{DELETED}{id}-{name}"))
     }
+
+    /// Where the folder that waits at `deleted`, a [`Self::deleted`] place,
+    /// goes once git forgot it.
+    pub(crate) fn forgotten(deleted: &Path) -> Option<PathBuf> {
+        let id_and_name = deleted.file_name()?.to_str()?.strip_prefix(DELETED)?;
+        Some(deleted.with_file_name(format!("{DELETED}{FORGOTTEN}{id_and_name}")))
+    }
 }
 
 /// Whether Windows refused to rename a folder because something has it, or
@@ -76,8 +92,8 @@ pub(super) fn is_folder(path: &Path) -> bool {
 }
 
 /// Deletes the folder `dir` and everything in it, never following a
-/// symlink, nor `dir` itself when it is one, and making read-only folders writable first, as Go's module
-/// cache is. It deletes all it can and returns the first failure. Once
+/// symlink, nor `dir` itself when it is one, and making read-only folders
+/// writable first, as Go's module cache is. It deletes all it can and returns the first failure. Once
 /// `stop` says so it returns [`io::ErrorKind::Interrupted`], leaving the
 /// rest. Blocking.
 pub(crate) fn remove_tree(dir: &Path, stop: &dyn Fn() -> bool) -> io::Result<()> {

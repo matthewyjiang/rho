@@ -17,9 +17,12 @@ pub(crate) struct Left {
     /// Whether a worktree of it is in its place again, so that what git and
     /// a job say is of that one.
     pub(crate) back: bool,
-    /// Whether git no longer has all of its worktrees: it forgot some
-    /// already, unless their repository went away.
+    /// Whether git no longer has all of its worktrees, so that it can't go
+    /// back to its place, unless [`Self::away`] is all there is to it.
     pub(crate) begun: bool,
+    /// Whether what a worktree's `.git` file names is gone: git forgot it, or
+    /// its repository went away.
+    pub(crate) away: bool,
 }
 
 /// What is left at `deleted` of the folder deleted from `path`.
@@ -33,6 +36,7 @@ pub(crate) async fn left_of(deleted: &Path, path: &Path) -> Result<Left, Unfit> 
         folder: Folder::Leftover,
         back: is_back(Path::new("")),
         begun: false,
+        away: false,
     };
     if present(&deleted.join(".git"))? {
         if !left.back {
@@ -44,8 +48,7 @@ pub(crate) async fn left_of(deleted: &Path, path: &Path) -> Result<Left, Unfit> 
         return Ok(left);
     }
     let found = scan(deleted, HashSet::new()).await;
-    // It held nothing that is refused when it was deleted: this is what git
-    // forgot of a worktree, put back in part.
+    // As what git forgot of a worktree is, once put back only in part.
     left.begun = found.refused.is_some();
     let mut worktrees = Vec::new();
     for (place, _) in found.worktrees {
@@ -63,7 +66,7 @@ pub(crate) async fn left_of(deleted: &Path, path: &Path) -> Result<Left, Unfit> 
     for place in found.lost {
         match is_back(&place) {
             true => left.back = true,
-            false => left.begun = true,
+            false => (left.begun, left.away) = (true, true),
         }
     }
     if !worktrees.is_empty() {

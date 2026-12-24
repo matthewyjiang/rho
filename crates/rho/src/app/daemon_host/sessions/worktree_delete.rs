@@ -16,7 +16,8 @@
 //! 3. renames it to where it is as good as deleted ([`Aside::Deleted`]);
 //! 4. records the removal in the session's job, which then adds the
 //!    worktree back when it reopens;
-//! 5. has git forget the worktree, which keeps its branch;
+//! 5. has git forget the worktree, which keeps its branch, and renames the
+//!    folder to say so ([`Aside::Forgotten`]);
 //! 6. deletes the files.
 //!
 //! A folder of several worktrees takes each step once, whole: one rename, one
@@ -28,7 +29,8 @@
 //!
 //! A daemon that finds a folder set aside as it starts
 //! ([`Sessions::recover_worktree_deletes`]) puts back one from step 2 and
-//! goes on with one from step 3, before any session can open.
+//! goes on with one from step 3, before any session can open. Of one from step
+//! 5 it only deletes the files left.
 
 use std::{
     io,
@@ -303,12 +305,12 @@ impl Sessions {
         let before = job.and_then(JobRecord::removed_worktree);
         self.forget_folder(path, &deleted, found, job, Unforgotten::PutBack(before))
             .await
-            .map_err(NotTaken::Failed)?;
-        Ok(deleted)
+            .map_err(NotTaken::Failed)
     }
 
     /// Steps 4 and 5: records that the folder deleted from `path`, now at
-    /// `deleted`, is gone, and has git forget it. When either fails it says
+    /// `deleted`, is gone, and has git forget it; then says where its files
+    /// are. When either fails it says
     /// why, and does with the folder what `unforgotten` says, or leaves it
     /// waiting when what git forgot of it can't be put back.
     async fn forget_folder(
@@ -318,7 +320,7 @@ impl Sessions {
         found: &Folder,
         job: Option<&JobRecord>,
         unforgotten: Unforgotten,
-    ) -> Result<(), String> {
+    ) -> Result<PathBuf, String> {
         let whole = |error: String| NotForgotten {
             error,
             undone: true,
@@ -380,7 +382,16 @@ impl Sessions {
                 _ => {}
             }
         }
-        Ok(())
+        let forgotten = Aside::forgotten(deleted).unwrap_or_else(|| deleted.to_owned());
+        Ok(match std::fs::rename(deleted, &forgotten) {
+            Ok(()) => forgotten,
+            // As on Windows, while something reads in it. The next daemon
+            // finds nothing left for git to forget.
+            Err(error) => {
+                tracing::warn!(path = %deleted.display(), %error, "could not mark a deleted worktree as forgotten");
+                deleted.to_owned()
+            }
+        })
     }
 
     async fn delete_files(&self, deleted: &Path) -> io::Result<()> {
@@ -406,13 +417,17 @@ impl Sessions {
         let mut aside = set_aside(&root);
         // Those to put back first: files left of an earlier delete of the
         // same worktree must not pass for it.
-        aside.sort_by_key(|(aside, _)| matches!(aside, Aside::Deleted { .. }));
+        aside.sort_by_key(|(aside, _)| !matches!(aside, Aside::Checking { .. }));
         for (aside, at) in aside {
             let recovered = match &aside {
                 Aside::Checking { name } => {
                     put_back(&at, &root.join(name)).map_err(|error| error.to_string())
                 }
                 Aside::Deleted { name } => self.recover_deleted(&root.join(name), &at).await,
+                Aside::Forgotten => {
+                    self.sweep_later(at.clone());
+                    Ok(())
+                }
             };
             match recovered {
                 Ok(()) => {
@@ -437,7 +452,7 @@ impl Sessions {
         let recorded = job.as_ref().and_then(JobRecord::removed_worktree);
         // Recorded before git forgets any, so none was forgotten: the
         // repository of one is away, and the session would never get it back.
-        if left.begun && job.is_some() && recorded.is_none() {
+        if left.away && job.is_some() && recorded.is_none() && !path.exists() {
             return keep_undeleted(deleted, path).map_err(|error| error.to_string());
         }
         let unforgotten = match left.begun || left.back {
@@ -445,9 +460,10 @@ impl Sessions {
             false => Unforgotten::PutBack(still_removed(recorded, &left.folder)),
             true => Unforgotten::Waits,
         };
-        self.forget_folder(path, deleted, &left.folder, job.as_ref(), unforgotten)
+        let files = self
+            .forget_folder(path, deleted, &left.folder, job.as_ref(), unforgotten)
             .await?;
-        self.sweep_later(deleted.to_owned());
+        self.sweep_later(files);
         Ok(())
     }
 
