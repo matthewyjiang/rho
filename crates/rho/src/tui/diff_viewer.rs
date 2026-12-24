@@ -17,7 +17,7 @@ use rho_protocol::display::DiffRow;
 
 use super::{
     background_tasks::{TaskId, UiOutput},
-    diff_pane::{patch_rows, row_stats},
+    diff_pane::patch_rows,
     local_diff::{self, ChangedFile, DiffSection, FileChange, WorktreeStatus},
     picker::{
         DetailBlock, DetailSheet, DiffDetail, LabelOverflow, OverlayChrome, OverlayShape,
@@ -26,6 +26,7 @@ use super::{
     App, ComposerMode, Entry, PickerBadge, PickerBadgeTone, PickerItem, PickerKeyHints,
     PickerLayout, TabKey, UiPicker,
 };
+use crate::presentation::diff::row_stats;
 
 /// Open viewer state kept beside its picker.
 #[derive(Debug)]

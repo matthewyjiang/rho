@@ -26,14 +26,15 @@ use std::{
 use crossterm::event::{Event, MouseEvent, MouseEventKind};
 use rho_protocol::{
     methods::{SessionPullRequestList, SessionPullRequestShow},
-    BranchLookup, ClientError, ErrorCode, LinkedPullRequest, PullRequestDetail,
-    PullRequestMergeable, PullRequestRead, PullRequestReview, PullRequestRollup, PullRequestState,
-    PullRequestSummary, PullRequestTarget, PullRequestTrouble, SessionId,
-    SessionPullRequestListParams, SessionPullRequestShowParams, SessionPullRequests,
+    BranchLookup, ErrorCode, LinkedPullRequest, PullRequestDetail, PullRequestMergeable,
+    PullRequestRead, PullRequestReview, PullRequestRollup, PullRequestState, PullRequestSummary,
+    PullRequestTarget, PullRequestTrouble, SessionId, SessionPullRequestListParams,
+    SessionPullRequestShowParams, SessionPullRequests,
 };
 
 use super::{
     background_tasks::{TaskId, UiOutput},
+    daemon_failure::DaemonFailure,
     statusline::{CwdExtra, CwdExtraTone},
     App,
 };
@@ -451,7 +452,7 @@ async fn request(
     ask: Ask,
     read: PullRequestRead,
     branch: Option<&str>,
-) -> Result<Option<Answer>, ClientError> {
+) -> Result<Option<Answer>, DaemonFailure> {
     let (session, followed) = match ask.subject {
         Subject::Session(session) => (session, true),
         Subject::Folder(folder) => {
@@ -465,7 +466,7 @@ async fn request(
     let mut answer = match ask.interest {
         Interest::Listed => {
             let params = SessionPullRequestListParams::new(vec![session.clone()]);
-            let answer = link.request::<SessionPullRequestList>(&params).await?;
+            let answer = link.ask::<SessionPullRequestList>(&params).await?;
             let Some(listed) = answer.sessions.into_iter().next() else {
                 return Ok(None);
             };
@@ -497,10 +498,10 @@ async fn show(
     session: &SessionId,
     target: PullRequestTarget,
     read: PullRequestRead,
-) -> Result<Answer, ClientError> {
+) -> Result<Answer, DaemonFailure> {
     let mut params = SessionPullRequestShowParams::new(session.clone(), target);
     params.read = read;
-    let answer = link.request::<SessionPullRequestShow>(&params).await?;
+    let answer = link.ask::<SessionPullRequestShow>(&params).await?;
     Ok(Answer {
         set: answer.pull_requests,
         detail: answer.detail,

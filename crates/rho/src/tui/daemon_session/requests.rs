@@ -42,7 +42,7 @@ impl DaemonSession {
         }
         tokio::spawn(async move {
             let _ = link
-                .request::<SessionSeenMethod>(&SessionSeenParams::new(session))
+                .ask::<SessionSeenMethod>(&SessionSeenParams::new(session))
                 .await;
         });
     }
@@ -153,19 +153,6 @@ impl DaemonSession {
             .as_ref()
             .expect("attached session has requests")
             .stop_background(item)
-    }
-
-    /// A blocking delete of saved sessions through the daemon, which can
-    /// let go of one it holds open: one answer per id, in order. For the
-    /// blocking pool only, never a runtime thread.
-    pub(in crate::tui) fn deleter(&self) -> crate::tui::sessions_hub_tasks::DeleteHeld {
-        let deleter = self
-            .requests
-            .as_ref()
-            .expect("attached session has requests")
-            .deleter();
-        let runtime = tokio::runtime::Handle::current();
-        Box::new(move |sessions| runtime.block_on(deleter.delete(sessions)))
     }
 
     /// Rename the session without waiting for the active turn; its

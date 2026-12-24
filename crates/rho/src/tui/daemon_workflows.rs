@@ -71,8 +71,8 @@ impl App {
             return Ok(());
         };
         let ended = error
-            .downcast_ref::<rho_protocol::ClientError>()
-            .and_then(rho_protocol::ClientError::turn_ended);
+            .downcast_ref::<super::daemon_failure::DaemonFailure>()
+            .and_then(super::daemon_failure::DaemonFailure::turn_ended);
         match ended {
             // The daemon's rows say how the start ended.
             Some(

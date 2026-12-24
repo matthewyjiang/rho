@@ -6,6 +6,23 @@ use super::*;
 const CONFIRM: &str = r#"root = Column([question, Button(Text("Merge"), action=Event("merge", {branch: "fix"}))])
 question = Text("Merge?")"#;
 
+#[test]
+fn basic_surfaces_keep_their_wire_bytes() {
+    let basic = Express::new(vec![Catalog::basic().clone()]).unwrap();
+    let host = SurfaceHost::default();
+    for (call, source) in [
+        ("show", CONFIRM),
+        ("update", r#"question = Text(formatString("Ready?"))"#),
+    ] {
+        let expected = basic.compile(source, "review").unwrap();
+        let shown = host.show(call, &request(source, "review")).unwrap();
+        assert_eq!(
+            serde_json::to_string(&shown.messages).unwrap(),
+            serde_json::to_string(&expected).unwrap()
+        );
+    }
+}
+
 fn request(express: &str, surface: &str) -> SurfaceRequest {
     SurfaceRequest {
         express: express.to_owned(),

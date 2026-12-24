@@ -125,6 +125,13 @@
             },
             "method": {
               "$ref": "#/$defs/MergeMethod"
+            },
+            "repos": {
+              "description": "For a pull request whose summary lists `repos`, each of them with\nthe head the person saw there. Pass each to the forge as\n`head_oid`.",
+              "items": {
+                "$ref": "#/$defs/RepoHead"
+              },
+              "type": "array"
             }
           },
           "required": [
@@ -154,6 +161,13 @@
             "kind": {
               "const": "custom",
               "type": "string"
+            },
+            "repos": {
+              "description": "For a pinned action, as for a merge.",
+              "items": {
+                "$ref": "#/$defs/RepoHead"
+              },
+              "type": "array"
             }
           },
           "required": [
@@ -741,6 +755,17 @@
           "$ref": "#/$defs/Repo",
           "description": "The repository the pull request is in. Answering `summary` or\n`detail`, the one rho asked for, spelled as rho spelled it. Answering\n`branch`, it may be another on the same host, such as the one a fork\nwas made from."
         },
+        "repos": {
+          "default": [],
+          "description": "Each repository the pull request changes, each once, with its head\nthere, when it changes more than one. Each `head_oid` is required\nwhen `head_oid` is. rho reads the detail again when any of them\nchanges, and a pinned action is refused when any has moved.",
+          "items": {
+            "$ref": "#/$defs/RepoHead"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        },
         "review": {
           "anyOf": [
             {
@@ -1075,6 +1100,29 @@
       ],
       "type": "object"
     },
+    "RepoHead": {
+      "description": "One of the repositories a pull request changes, and its head there.",
+      "properties": {
+        "head_oid": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/CommitId"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The commit the pull request's branch is at in `repo`."
+        },
+        "repo": {
+          "$ref": "#/$defs/Repo"
+        }
+      },
+      "required": [
+        "repo"
+      ],
+      "type": "object"
+    },
     "ResolveRequest": {
       "description": "What `resolve` reads: a reference the adapter claims, as the person or\nthe agent gave it, trimmed. A URL keeps its query and fragment.",
       "properties": {
@@ -1277,6 +1325,17 @@
         "repo": {
           "$ref": "#/$defs/Repo",
           "description": "The repository the pull request is in. Answering `summary` or\n`detail`, the one rho asked for, spelled as rho spelled it. Answering\n`branch`, it may be another on the same host, such as the one a fork\nwas made from."
+        },
+        "repos": {
+          "default": [],
+          "description": "Each repository the pull request changes, each once, with its head\nthere, when it changes more than one. Each `head_oid` is required\nwhen `head_oid` is. rho reads the detail again when any of them\nchanges, and a pinned action is refused when any has moved.",
+          "items": {
+            "$ref": "#/$defs/RepoHead"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
         },
         "review": {
           "anyOf": [

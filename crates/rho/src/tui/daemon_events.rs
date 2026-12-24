@@ -52,6 +52,7 @@ use super::{
 use crate::{
     app::streamed_reply::{MissingReply, StreamedReply},
     cache_warm::WarmProgress,
+    commands::SessionEngine,
     tools::todo::{TodoItem, TodoList, TodoStatus},
 };
 
@@ -189,6 +190,8 @@ pub(super) enum DaemonView {
     Title(String),
     Options(Box<rho_protocol::SessionOptions>),
     PersistentReasoning(Option<bool>),
+    /// What runs the session's turns, and what it cannot do.
+    Engine(SessionEngine),
     /// On-demand inventory response; ignored if the person closed the picker.
     McpInventory(Result<Box<rho_protocol::SessionMcpInventory>, String>),
     /// What `/mcp reload` did, with the inventory afterwards.
@@ -308,17 +311,6 @@ pub(super) enum LoginUpdate {
     },
     /// The connection it belonged to closed, which cancelled it.
     Lost,
-}
-
-impl DaemonView {
-    /// The view of what the settings route carried.
-    pub(super) fn of_settings(change: crate::app::daemon_client::SettingsChange) -> Self {
-        use crate::app::daemon_client::SettingsChange;
-        match change {
-            SettingsChange::Config(changed) => Self::SettingsChanged(Box::new(changed)),
-            SettingsChange::Models(list) => Self::ModelsChanged(Box::new(list)),
-        }
-    }
 }
 
 /// Whether the session runs a turn.
@@ -728,9 +720,13 @@ impl DaemonEvents {
             // The TUI offers no control for what the sessions this one
             // starts open with.
             SessionEvent::StartedSessionDefaults(_) => Vec::new(),
-            // The TUI runs sessions on rho's own loop, and offers what that
-            // does.
-            SessionEvent::Engine { .. } => Vec::new(),
+            SessionEvent::Engine {
+                engine: runtime,
+                capabilities,
+            } => vec![DaemonView::Engine(SessionEngine::new(
+                runtime,
+                capabilities,
+            ))],
             SessionEvent::PullRequests { pull_requests } => {
                 vec![DaemonView::PullRequests(pull_requests)]
             }

@@ -51,6 +51,11 @@ pub(crate) struct Link {
     /// each news since. News on another head says new commits came.
     #[serde(default)]
     pub(crate) told_head: Option<String>,
+    /// For a pull request that changes several repositories, what the
+    /// agent last heard of every head ([`super::model::ChangeKey::seen`]):
+    /// news after a push to another of them says new commits came there.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) told_seen: Option<String>,
     /// How the pull request stood at the last read of it made since it was
     /// linked; `None` until one is kept. Saved, so a merge that came while
     /// the daemon was down still reads as one.
@@ -140,6 +145,7 @@ impl SessionRecord {
             linked_at: now,
             watch: None,
             told_head: None,
+            told_seen: None,
             stood: None,
         });
         true

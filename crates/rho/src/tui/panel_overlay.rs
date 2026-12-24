@@ -22,6 +22,7 @@ use super::{
         PanelScrollTarget,
     },
     panel_pointer::{PanelPointer, PanelPointerEffect, PanelPointerEvent},
+    sessions_view::Leftovers,
     App, ComposerMode, PanelOverlay,
 };
 
@@ -36,7 +37,6 @@ impl PanelOverlay {
             Self::Context(overlay) => overlay.as_ref(),
             Self::Spend(overlay) => overlay.as_ref(),
             Self::Todo(overlay) => overlay,
-            Self::Jobs(overlay) => overlay.as_ref(),
             Self::Background(overlay) => overlay.as_ref(),
             Self::Sessions(overlay) => overlay.as_ref(),
         }
@@ -52,7 +52,6 @@ impl PanelOverlay {
             Self::Context(overlay) => overlay.as_mut(),
             Self::Spend(overlay) => overlay.as_mut(),
             Self::Todo(overlay) => overlay,
-            Self::Jobs(overlay) => overlay.as_mut(),
             Self::Background(overlay) => overlay.as_mut(),
             Self::Sessions(overlay) => overlay.as_mut(),
         }
@@ -69,7 +68,6 @@ impl PanelOverlay {
             Self::Context(overlay) => overlay,
             Self::Spend(overlay) => overlay,
             Self::Todo(overlay) => Box::new(overlay),
-            Self::Jobs(overlay) => overlay,
             Self::Background(overlay) => overlay,
             Self::Sessions(overlay) => overlay,
         }
@@ -83,11 +81,17 @@ impl PanelOverlay {
 
 /// Lets the open view take what its own background work has to say. Both
 /// event loops wait on it beside the terminal, and closing the view drops
-/// what it still waits for.
-pub(super) async fn advance(composer: &mut ComposerMode) {
-    match composer {
-        ComposerMode::Panel(PanelOverlay::Sessions(view)) => view.update().await,
-        composer => super::proxy_monitor::advance(composer).await,
+/// what it still waits for, but `leftovers`.
+pub(super) async fn advance(composer: &mut ComposerMode, leftovers: &mut Leftovers) {
+    let view = async {
+        match composer {
+            ComposerMode::Panel(PanelOverlay::Sessions(view)) => view.update().await,
+            composer => super::proxy_monitor::advance(composer).await,
+        }
+    };
+    tokio::select! {
+        () = view => {}
+        () = leftovers.arrive() => {}
     }
 }
 
@@ -213,7 +217,7 @@ impl App {
                 self.close_panel_overlay();
                 // Opening a session switches sessions, which only the event
                 // loop can do.
-                if let Some(child) = self.jobs_view_attach.take() {
+                if let Some(child) = self.sessions_view_opens.take() {
                     self.input_ui
                         .request_pointer_action(PointerAction::AttachChild(child));
                 }

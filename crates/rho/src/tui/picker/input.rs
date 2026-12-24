@@ -520,7 +520,7 @@ impl App {
     pub(in crate::tui) async fn handle_running_picker_key(
         &mut self,
         key: KeyEvent,
-        terminal: &DefaultTerminal,
+        terminal: &mut DefaultTerminal,
     ) -> anyhow::Result<bool> {
         if !matches!(self.input_ui.composer(), ComposerMode::Picker(_)) {
             return Ok(false);
@@ -546,7 +546,7 @@ impl App {
                 Ok(true)
             }
             PickerKeyEffect::Submit => {
-                self.submit_picker_selection_during_turn().await?;
+                self.submit_picker_selection_during_turn(terminal).await?;
                 Ok(true)
             }
             PickerKeyEffect::Escape => {

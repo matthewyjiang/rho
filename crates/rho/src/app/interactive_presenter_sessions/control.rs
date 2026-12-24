@@ -398,6 +398,7 @@ fn push_input(card: &mut ToolCard, body: &mut Vec<String>, input: &InputRequest)
                 input.id
             )
         }
+        Ask::Approval(ask) if ask.reason.is_empty() => "waits for a person to approve".to_owned(),
         Ask::Approval(ask) => format!("waits for a person to approve: {}", ask.reason),
         Ask::PlanApproval(_) => "waits for a person to approve its plan".to_owned(),
         Ask::Secret(ask) => format!(

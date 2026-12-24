@@ -132,7 +132,7 @@ impl DaemonSession {
         // The setup names it while `config.toml` names none, and when it is
         // carried, so a broken prompt file for it fails the open rather
         // than leave the session on the config's model.
-        let link = self.daemon.link().await.context(LOST)?;
+        let link = self.daemon.reach().await.context(LOST)?;
         let picked = link
             .applies_setup_models()
             .then(|| draft.options.picked_model())

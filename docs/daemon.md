@@ -39,27 +39,27 @@ Stopping the daemon also ends the commands and background processes your session
 `rho` opens the TUI as a client of the daemon. Things that work differently from Rho 2:
 
 - Quitting the TUI leaves a running turn going. The exit message shows `rho --resume <id>`. Run it later to see the reply, even one that finished while the TUI was closed.
+- You can open another session while a turn runs. The turn goes on, and [your unsent text waits](/sessions#leave-a-session) for you.
 - A new session reaches the daemon with its first prompt. If you open `rho` and quit without typing, nothing is left behind.
 - `/model`, `/permissions`, and the other settings commands change the current session. A change you make during a turn applies when the turn ends.
 - A workflow or background process that a turn started keeps running after the turn ends. When it finishes, the daemon starts a new turn that gives the model the result, whether or not a TUI is open. A process started as a service, such as a dev server, starts no turn: its result waits for your next message.
-- `Ctrl+T` lists every session with its [state](/interactive-tui#all-sessions).
-- `/jobs` lists everything the daemon runs, in every project. From there you can answer questions, send messages, cancel work, and open sessions ([Interactive TUI](/interactive-tui)).
+- `Ctrl+T` lists every session with its state, in every project. From there you can answer approvals, send messages, stop turns, and open sessions ([Interactive TUI](/interactive-tui#all-sessions)).
 - `/login` opens the browser on the machine where the TUI runs. Sessions use the new sign-in from their next prompt.
-- You can't delete a session from a picker while the daemon has it loaded.
+- You can't delete a session from the list while a client has it open, or while its turn or background work runs.
 - After `rho daemon restart`, or an update the daemon picks up on its own, the TUI reconnects by itself, and a turn the restart interrupted continues. If the daemon stops instead, after `rho daemon stop` or a mise or Windows update, reopen the session with `rho --resume <id>`.
 
 Launch flags work as follows:
 
-- `--provider`, `--model`, `--auth`, `--reasoning`, and `--permission-mode` apply to a new session at its first prompt, and to a resumed session once it opens. The bare `--resume` picker refuses them.
+- `--provider`, `--model`, `--auth`, `--reasoning`, and `--permission-mode` apply to a new session at its first prompt, and to a resumed session once it opens. A bare `--resume` refuses them.
 - `--agent` with `--resume` or `--continue` must name the agent the session was saved as.
 - `--config` is refused. Every session uses the config in your Rho home. Set `RHO_HOME` to use another one.
 - A `--no-save` session exists only in the daemon's memory. Quitting the TUI cancels its turn, and a daemon restart loses it.
 
-With [`behavior.keep_cache_warm`](/configuration) on, the daemon keeps the provider's prompt cache warm whether or not a TUI is open.
+With [`behavior.keep_cache_warm`](/configuration) on, the daemon keeps the provider's prompt cache warm whether or not a TUI is open, while a process started with `keep_warm` runs. The `process` tool offers `keep_warm` only on models Rho can warm: those of `openai` and of custom hosts with `api = "responses"`, for example, but not of [`openai-codex`](/providers/openai-codex), `xai` or `anthropic`.
 
 ## Sessions and jobs
 
-The daemon tracks each piece of work as a job: a session's turns, a subagent run, or a workflow run. `/jobs` and `rho daemon status` list them. A job is in one of these states:
+The daemon tracks each piece of work as a job: a session's turns, a subagent run, or a workflow run. `rho daemon status` shows them, and the [list of sessions](/interactive-tui#all-sessions) those that matter now, by its own states. A job is in one of these states:
 
 | State | Meaning |
 | --- | --- |
@@ -73,7 +73,7 @@ The daemon tracks each piece of work as a job: a session's turns, a subagent run
 | `timed_out` | The last turn hit its time limit, such as `rho run --detach --timeout`. |
 | `interrupted` | The daemon stopped before the last turn ended. After `rho daemon restart`, a TUI session's turn continues once the TUI attaches again ([Updates](#upgrading-in-place)). |
 
-The daemon keeps every session's job, and the newest 1000 ended subagent and workflow runs. When it forgets an older ended run, it deletes the record and logs `forgot the oldest ended subagent and workflow runs beyond the newest 1000` with how many it forgot. A run that a kept job belongs to stays too. A run it forgot no longer shows in `/jobs`, but its session stays saved.
+The daemon keeps every session's job, and the newest 1000 ended subagent and workflow runs. When it forgets an older ended run, it deletes the record and logs `forgot the oldest ended subagent and workflow runs beyond the newest 1000` with how many it forgot. A run that a kept job belongs to stays too. A run it forgot no longer shows in `rho daemon status`, but its session stays saved.
 
 A turn that waits for an approval or an answer waits until someone answers or cancels it. Rho never denies it because no client is attached. Any connected client can answer, and the first answer wins. The exception is a question whose model gave a fallback answer for every required question, unless you set [`[questionnaire] timeout_seconds`](/configuration#questionnaire-timeout) to `0`. Rho answers it with the fallback once the timeout passes (5 minutes by default), counted from when it becomes the session's oldest open request, which clients show first. The TUI does not open a subagent's question while no turn runs and you have a draft or a picker open, so such a question can still expire before you see it.
 
@@ -90,7 +90,7 @@ A finished subagent's session reopens like any other, so you can prompt it, for 
 
 ### Sessions in worktrees
 
-A session can work in its own git worktree, so several sessions in one repository don't overwrite each other's edits. Ask for one with [`rho run --worktree`](/automation-cli#running-in-a-worktree), with `Tab` when you start a session from `/jobs`, or with the `worktree` option of the [MCP server](/mcp-server)'s `new` tool.
+A session can work in its own git worktree, so several sessions in one repository don't overwrite each other's edits. Ask for one with [`rho run --worktree`](/automation-cli#running-in-a-worktree), with `Tab` when you start a session from the [list of sessions](/interactive-tui#all-sessions), or with the `worktree` option of the [MCP server](/mcp-server)'s `new` tool.
 
 The daemon creates a branch `rho/<repository>-<id>` and checks it out at `~/.rho/worktrees/<repository>-<id>`. The branch starts from your `origin` remote's default branch, fetched first, so it has the latest work even when your checkout is behind. Without an `origin`, or when the fetch fails or takes over 30 seconds, it starts from your current `HEAD`. Turn off [`git.worktree_from_remote`](/configuration#git) to always start from `HEAD`. The new branch doesn't track the remote branch, so a push never lands on it. The session's commands, edits, and project instructions use the worktree. The workspace must be inside a git repository.
 
@@ -103,7 +103,7 @@ The daemon creates a branch `rho/<repository>-<id>` and checks it out at `~/.rho
 
 The daemon removes a worktree once its session has sat unused for a day, the worktree has no uncommitted changes, ones hidden from `git status` included, and your checkout or the remote's default branch already has its commits. It keeps the branch, and it recreates the worktree if you reopen the session. It cleans up other worktrees under `~/.rho/worktrees` the same way, such as one from a foreground `rho run --worktree`, once no process works in it. Worktrees it can't remove are marked stale after 14 days. `rho worktrees status` shows what each one takes on disk. [Cleaning up worktrees](/automation-cli#cleaning-up-worktrees) covers the rules and `rho worktrees prune`, and [`rho worktrees delete`](/automation-cli#deleting-worktrees) deletes one a prune keeps, uncommitted changes included. If the daemon ends partway through removing or deleting one, the next one finishes it or puts the worktree back.
 
-To open a worktree session from a TUI started anywhere, select it in `/jobs` and press `Enter`. The TUI moves into the worktree. You can also run `rho attach <id>`.
+To open a worktree session from a TUI started anywhere, select it in the list of sessions (`Ctrl+T`) and press `Enter`. The TUI moves into the worktree. You can also run `rho attach <id>`.
 
 ### Forks {#forks}
 
@@ -111,7 +111,7 @@ A client can fork a saved session to ask about it on the side, with [`rho/sessio
 
 The session may still be working in the same workspace, so a fork opens in `supervised` mode: it reads freely, and asks before it edits a file or runs a command. A session in `plan` mode forks in `plan` mode, which edits nothing either and keeps the session's tools the same. The fork's first turn also tells the model it's a side chat that must leave the workspace alone. Switch the fork to another mode if you want it to act.
 
-Forks don't show in `rho sessions` or `/resume`, and deleting a session deletes its forks. A fork can't be forked again, and neither can a subagent's session, a workflow node's, or one switched to another agent with `/agent:`. A session whose worktree the daemon removed forks again once you reopen it, which restores the worktree; the same goes for reopening a fork of it.
+Forks don't show in `rho sessions` or the list of sessions, and deleting a session deletes its forks. A fork can't be forked again, and neither can a subagent's session, a workflow node's, or one switched to another agent with `/agent:`. A session whose worktree the daemon removed forks again once you reopen it, which restores the worktree; the same goes for reopening a fork of it.
 
 ### Subagents {#subagents}
 
@@ -193,7 +193,7 @@ Two sessions that did not start each other, such as two leads you opened, can ta
 
 ### Workflow runs
 
-A workflow run started from a session runs in the daemon and shows in `/jobs`. It follows its permission mode and never stops to ask you for approval. A node's `timeout_seconds` includes time spent waiting for an agent slot.
+A workflow run started from a session runs in the daemon and shows in the list of sessions, under the session that started it. It follows its permission mode and never stops to ask you for approval. A node's `timeout_seconds` includes time spent waiting for an agent slot.
 
 If the daemon stops during a run, the run shows as `interrupted`. The daemon doesn't resume it on its own. Resume it with the session's `workflow` tool, or with `rho workflow resume --recover-uncertain` once you have checked that no process the interrupted node started is still running.
 

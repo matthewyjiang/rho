@@ -345,7 +345,9 @@ impl App {
             };
         }
         // Rows above the mark are in scrollback; in-app scrolling is off.
-        self.scroll_history_to_bottom();
+        if !self.surfaces.has_keyboard() {
+            self.scroll_history_to_bottom();
+        }
         let mut ctx = self.frame_context(area);
         let settings = ctx.settings;
         let settled = self.settle_feed_mark(settings, size);

@@ -447,7 +447,14 @@ impl Check<'_> {
     fn judge(&self, call: &mut Call, about: About<'_>, answer: &Summary, offers: &Offers) {
         match answer::summary(about, answer.clone(), offers) {
             Ok(summary) => {
-                call.said = format!("{}, {}", summary.id, summary.state.word());
+                call.said = match answer.repos.len() {
+                    0 => format!("{}, {}", summary.id, summary.state.word()),
+                    repos => format!(
+                        "{}, {}, in {repos} repositories",
+                        summary.id,
+                        summary.state.word()
+                    ),
+                };
             }
             Err(why) => call.findings.wrong.push(why),
         }

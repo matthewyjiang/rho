@@ -92,6 +92,18 @@
       "reason": "ratatui's default terminal skips synchronized output, so the caret jumps across each redraw; use tui::synced_backend::{init, try_init, DefaultTerminal}"
     },
     {
+      "roots": ["crates/rho/src/tui"],
+      "sequences": [
+        ["request", "::", "<"],
+        ["daemon", ".", "link", "("],
+        ["ClientError"],
+        ["DaemonError"]
+      ],
+      "allow": ["crates/rho/src/tui/daemon_failure.rs"],
+      "production_only": true,
+      "reason": "a daemon client's error names the protocol method and error code; ask with Link::ask, Daemon::ask and Daemon::reach, whose DaemonFailure a person can read"
+    },
+    {
       "roots": ["crates/rho/src"],
       "sequences": [["stdin", "is_terminal"]],
       "allow": ["crates/rho/src/stdio.rs"],

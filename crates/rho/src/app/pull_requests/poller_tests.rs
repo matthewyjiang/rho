@@ -18,7 +18,7 @@ use crate::app::pull_requests::{
     interest::{LISTED_POLL, SHOWN_POLL},
     model::{
         BranchId, Budget, ChangeKey, CheckRun, CheckStatus, CustomOffers, FetchPlan, MergeMethod,
-        Mergeable, PrDetail, PrId, PrState, PrSummary, RepoId, Review, Rollup,
+        Mergeable, PrDetail, PrId, PrState, PrSummary, RepoHead, RepoId, Review, Rollup,
     },
     record::LinkOrigin,
     service::{AllMerged, Detailed, PullRequests, ShowRead, ShowTarget},
@@ -107,6 +107,7 @@ fn open(number: u32, ci: CheckStatus) -> PrDetail {
             change: ChangeKey {
                 updated_at: "2026-11-22T00:00:00Z".into(),
                 head_oid: HEAD.into(),
+                repos: Vec::new(),
                 rollup,
             },
             opened_at: None,
@@ -179,6 +180,7 @@ fn ci_failed(number: u32, seq: u64) -> News {
         end: None,
         at: TICK,
         pushed: false,
+        pushed_elsewhere: false,
         checks: Some(CheckTally {
             failed: 1,
             ..CheckTally::default()
@@ -472,37 +474,82 @@ async fn a_tick_wakes_each_session_once_with_all_its_news() {
 
 // Covers: news on a head the agent hasn't heard of says new commits came,
 // so it doesn't take earlier check results for the new head's; news on the
-// head it knows doesn't.
+// heads it knows doesn't. For a pull request that changes several
+// repositories, a push to another of them is new commits too, and says
+// they came there, its own head being the one the agent heard of.
 // Owner: PR service
 #[tokio::test]
 async fn news_on_a_new_head_says_new_commits_came() {
-    let fixture = Fixture::new();
-    let session = SessionId::new();
-    let inbox = fixture.inbox(&session);
-    fixture.forge.set(open(12, CheckStatus::Running));
-    inbox.watch(&target(12), NOW).await.unwrap();
-    fixture.forge.set(open(12, CheckStatus::Failed));
-    fixture.service.tick(TICK).await;
-    let mut pushed = open(12, CheckStatus::Failed);
-    pushed.summary.change.head_oid = "9f8e7d6c5b4a".into();
-    pushed.summary.change.updated_at = "2026-11-22T00:05:00Z".into();
-    fixture.forge.set(pushed);
+    const NEW: &str = "9f8e7d6c5b4a";
+    // `detail` at `own` in its own repository, and, when `other` is given,
+    // changing a second one too, at `other` there.
+    let at = |own: &str, other: Option<&str>, ci| {
+        let mut detail = open(12, ci);
+        detail.summary.change.head_oid = own.into();
+        detail.summary.change.repos = other.map_or_else(Vec::new, |other| {
+            [("widgets", own), ("gears", other)]
+                .map(|(name, head_oid)| RepoHead {
+                    owner: "acme".into(),
+                    name: name.into(),
+                    head_oid: head_oid.into(),
+                })
+                .into()
+        });
+        detail
+    };
+    for (name, other, own_after, other_after, told) in [
+        ("one repository", None, NEW, None, (NEW, true, false)),
+        (
+            "across, its own pushed",
+            Some(HEAD),
+            NEW,
+            Some(HEAD),
+            (NEW, true, false),
+        ),
+        (
+            "across, another pushed",
+            Some(HEAD),
+            HEAD,
+            Some(NEW),
+            (HEAD, true, true),
+        ),
+        (
+            "across, both pushed",
+            Some(HEAD),
+            NEW,
+            Some(NEW),
+            (NEW, true, false),
+        ),
+    ] {
+        let fixture = Fixture::new();
+        let session = SessionId::new();
+        let inbox = fixture.inbox(&session);
+        fixture.forge.set(at(HEAD, other, CheckStatus::Running));
+        inbox.watch(&target(12), NOW).await.unwrap();
+        fixture.forge.set(at(HEAD, other, CheckStatus::Failed));
+        fixture.service.tick(TICK).await;
+        let mut pushed = at(own_after, other_after, CheckStatus::Failed);
+        pushed.summary.change.updated_at = "2026-11-22T00:05:00Z".into();
+        fixture.forge.set(pushed);
 
-    fixture.service.tick(TICK + MINUTE).await;
+        fixture.service.tick(TICK + MINUTE).await;
 
-    let told: Vec<(Option<String>, bool)> = inbox
-        .take_news()
-        .news
-        .into_iter()
-        .map(|news| (news.head, news.pushed))
-        .collect();
-    assert_eq!(
-        told,
-        vec![
-            (Some(HEAD.into()), false),
-            (Some("9f8e7d6c5b4a".into()), true)
-        ]
-    );
+        let told_now: Vec<(Option<String>, bool, bool)> = inbox
+            .take_news()
+            .news
+            .into_iter()
+            .map(|news| (news.head, news.pushed, news.pushed_elsewhere))
+            .collect();
+        let (head, pushed, elsewhere) = told;
+        assert_eq!(
+            told_now,
+            vec![
+                (Some(HEAD.into()), false, false),
+                (Some(head.into()), pushed, elsewhere)
+            ],
+            "{name}"
+        );
+    }
 }
 
 // Covers: news survives a daemon restart until a turn that carried it was
@@ -676,6 +723,7 @@ async fn an_end_drops_the_watch_and_keeps_the_link() {
                 }),
                 at: TICK,
                 pushed: false,
+                pushed_elsewhere: false,
                 checks: Some(CheckTally {
                     passed: 1,
                     ..CheckTally::default()

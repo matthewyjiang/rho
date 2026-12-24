@@ -74,6 +74,7 @@ mod auth;
 mod commands;
 mod draft;
 mod initial_settings;
+mod leave;
 mod mcp;
 mod models;
 mod relink;
@@ -232,7 +233,7 @@ impl DaemonSession {
             queued,
         } = attached?;
         // `/new` opens in the followed session's workspace, where the TUI
-        // moves to follow a session found elsewhere (`/jobs`, `--resume`).
+        // moves to follow a session found elsewhere (`Ctrl+T`, `--resume`).
         let launch = DaemonLaunch {
             cwd: attachment.workspace.clone(),
             ..launch
@@ -333,7 +334,7 @@ impl DaemonSession {
     /// Follows `target` in this session's place, on a connection of its
     /// own: with this launch's setup, and a new session as
     /// [`Self::new_session_options`] says. This session keeps running in
-    /// the daemon until the caller drops it, which detaches it.
+    /// the daemon when the caller detaches it.
     pub(in crate::tui) async fn open_sibling(&self, target: DaemonTarget) -> anyhow::Result<Self> {
         match target {
             DaemonTarget::New => {
@@ -655,7 +656,7 @@ impl DaemonSession {
                         // A lost connection still ends following, never sends
                         // prompts or answers on a new unseen attachment.
                         let link = daemon.current().await.context(LOST)?;
-                        let response = link.request::<SessionAttach>(&params).await?;
+                        let response = link.ask::<SessionAttach>(&params).await?;
                         Ok(Reattached {
                             response,
                             relinked: None,
@@ -699,6 +700,8 @@ impl DaemonSession {
                     return;
                 }
                 Some(Routed::Detached(reason)) => {
+                    // Nothing of a deleted session is left to resume.
+                    attachment.keeps_file &= reason != DetachReason::Deleted;
                     views.extend(self.end(detached(reason)));
                     return;
                 }
@@ -767,7 +770,7 @@ impl DaemonSession {
     /// daemon's, connecting again when it closed.
     pub(super) async fn connected_link(&self) -> anyhow::Result<Arc<Link>> {
         if matches!(*self.target.borrow(), Target::Unopened) {
-            return Ok(self.daemon.link().await?);
+            return Ok(self.daemon.reach().await?);
         }
         self.live_link()
     }

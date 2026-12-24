@@ -89,6 +89,7 @@ mod runtimes;
 mod sessions;
 mod settings;
 mod settings_service;
+pub(super) mod shared_setup;
 mod skills;
 mod store;
 mod subagents;
@@ -115,6 +116,7 @@ const HISTORY_READS: usize = 2;
 
 /// The daemon's protocol service.
 pub(super) struct DaemonHost {
+    shared_setup: Arc<shared_setup::SharedStore>,
     socket: PathBuf,
     started_at: u64,
     started: Instant,
@@ -182,6 +184,11 @@ impl DaemonHost {
         let login = Arc::new(UserLogin::of_this_account());
         let forges = ForgeRegistry::for_daemon(Arc::clone(&login));
         let sessions = Sessions::new(Arc::clone(&jobs), rho_home, forges);
+        let shared_setup = Arc::new(shared_setup::SharedStore::new(
+            this_machine.state_dir(),
+            this_machine.identity().id,
+            Arc::clone(sessions.settings()),
+        ));
         let uploads = sessions::uploads::Service::start(&sessions);
         machine_fs::lead_folders::serve(rho_home, sessions.made_folders());
         sessions.resume_after_restart(interrupted_by_restart);
@@ -208,6 +215,7 @@ impl DaemonHost {
             shutdown: shutdown.clone(),
         };
         Self {
+            shared_setup,
             socket,
             started_at,
             started: Instant::now(),

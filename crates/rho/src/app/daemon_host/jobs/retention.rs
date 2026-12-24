@@ -16,9 +16,9 @@ use super::{JobId, JobRecord, JobSubject};
 /// Measured on a heavy user's daemon (2026-11-30): 508 ended subagent runs
 /// over 8 days, 74 a day at the median and 100 on the busiest day, with
 /// record files of 358 bytes at the median and 10 KB at most. 1000 keeps at
-/// least ten days of runs at that busiest rate, so `/jobs` history and the
-/// runs a session reads back stay listed, while a `rho/job/list` of every
-/// job stays near its measured 2.3 ms for 786 jobs.
+/// least ten days of runs at that busiest rate, so the runs a
+/// session reads back stay listed, while a `rho/job/list` of every job stays
+/// near its measured 2.3 ms for 786 jobs.
 pub(super) const ENDED_RUNS_KEPT: usize = 1000;
 
 /// The ended subagent and workflow runs in `jobs` beyond the newest

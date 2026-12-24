@@ -144,7 +144,7 @@ impl TurnUi {
 
     /// Notes the retry the turn waits for from `now` on.
     pub(in crate::tui) fn set_provider_retry(&mut self, retry: ProviderRetryHint, now: Instant) {
-        self.provider_retry = Some((retry, retry.wait().and_then(|wait| now.checked_add(wait))));
+        self.provider_retry = Some((retry, retry.wait.and_then(|wait| now.checked_add(wait))));
     }
 
     pub(in crate::tui) fn elapsed_at(&self, now: Instant) -> Option<Duration> {

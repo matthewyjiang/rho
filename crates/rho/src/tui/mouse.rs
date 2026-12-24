@@ -8,6 +8,7 @@ use ratatui::{
 };
 
 use super::{
+    agent_rail::{AgentRailTarget, ChildTarget},
     copy_interaction::{selection_position, selection_position_clamped, CopyHit},
     frame_context::FrameContext,
     picker::PickerMouseEvent,
@@ -35,7 +36,7 @@ impl App {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum SessionRailPointer {
-    Agent(super::agent_rail::AgentRailTarget),
+    Agent(AgentRailTarget),
     Process(super::process_panel::ProcessPeekTarget),
     Workflow(String),
 }
@@ -443,18 +444,16 @@ impl App {
                     self.input_ui.clear_selection();
                     self.history.clear_text_selection();
                     match target {
-                        SessionRailPointer::Agent(super::agent_rail::AgentRailTarget::Child(
-                            child,
-                        )) => {
+                        SessionRailPointer::Agent(AgentRailTarget::Child(child)) => {
                             // Following a session switches sessions, which
                             // only the event loop can do.
                             self.input_ui.request_pointer_action(
                                 super::app_state::PointerAction::AttachChild(child),
                             );
                         }
-                        SessionRailPointer::Agent(
-                            super::agent_rail::AgentRailTarget::OpenAttachPicker(filter),
-                        ) => self.open_attach_picker_on(filter),
+                        SessionRailPointer::Agent(AgentRailTarget::OpenAttachPicker(filter)) => {
+                            self.open_attach_picker_on(filter)
+                        }
                         SessionRailPointer::Process(target) => {
                             self.activate_process_row(&target);
                         }
@@ -582,10 +581,21 @@ impl App {
         column: u16,
         row: u16,
     ) -> Option<SessionRailPointer> {
-        if !matches!(self.input_ui.composer(), ComposerMode::Input) {
-            return None;
+        let agent = || self.agent_rail.attach_target_at(agents, column, row);
+        match self.input_ui.composer() {
+            ComposerMode::Input => {}
+            // The session asks again on return, so its request does not hold
+            // the person here.
+            ComposerMode::Questionnaire(_) | ComposerMode::Approval(_) => {
+                return agent()
+                    .filter(|target| {
+                        matches!(target, AgentRailTarget::Child(ChildTarget::Session(_)))
+                    })
+                    .map(SessionRailPointer::Agent);
+            }
+            _ => return None,
         }
-        if let Some(target) = self.agent_rail.attach_target_at(agents, column, row) {
+        if let Some(target) = agent() {
             return Some(SessionRailPointer::Agent(target));
         }
         self.process_panel

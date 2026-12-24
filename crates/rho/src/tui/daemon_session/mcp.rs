@@ -5,7 +5,7 @@
 
 use rho_protocol::{
     methods::{SessionMcpCatalogRead, SessionMcpComplete, SessionMcpResourceRead},
-    ClientError, SessionMcpCatalogParams, SessionMcpCompleteParams, SessionMcpResourceContent,
+    SessionMcpCatalogParams, SessionMcpCompleteParams, SessionMcpResourceContent,
     SessionMcpResourceParams,
 };
 use tokio::sync::watch;
@@ -39,7 +39,7 @@ impl DaemonMcp {
     /// What the servers offer now; `None` when the daemon did not say.
     pub(in crate::tui) async fn offers(mut self) -> Option<McpOffers> {
         let (_, answer) = on_attachment(&mut self.target, |link, session| async move {
-            link.request::<SessionMcpCatalogRead>(&SessionMcpCatalogParams { session })
+            link.ask::<SessionMcpCatalogRead>(&SessionMcpCatalogParams { session })
                 .await
         })
         .await?;
@@ -104,7 +104,7 @@ impl DaemonMcp {
                 uri: uri.clone(),
                 max_text_bytes: Some(max_text_bytes as u64),
             };
-            async move { link.request::<SessionMcpResourceRead>(&params).await }
+            async move { link.ask::<SessionMcpResourceRead>(&params).await }
         })
         .await;
         match answer {
@@ -134,7 +134,6 @@ impl DaemonMcp {
                     _ => McpResourceContent::Unsupported,
                 })
                 .collect()),
-            Some((_, Err(ClientError::Rpc { error, .. }))) => Err(error.message),
             Some((_, Err(error))) => Err(error.to_string()),
             None => Err(LOST.to_owned()),
         }
@@ -157,7 +156,7 @@ impl DaemonMcp {
                 argument: argument.clone(),
                 value: typed.clone(),
             };
-            async move { link.request::<SessionMcpComplete>(&params).await }
+            async move { link.ask::<SessionMcpComplete>(&params).await }
         })
         .await;
         match answer {

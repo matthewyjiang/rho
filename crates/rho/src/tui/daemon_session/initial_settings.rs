@@ -5,11 +5,11 @@
 
 use rho_protocol::{
     methods::{SessionConfigure, SessionNew},
-    ClientError, ErrorCode, SessionChange, SessionConfigureParams, SessionId, SessionNewParams,
+    ErrorCode, SessionChange, SessionConfigureParams, SessionId, SessionNewParams,
     SessionNewResponse, SessionOptions, SetupModel,
 };
 
-use crate::app::daemon_client::Link;
+use crate::{app::daemon_client::Link, tui::daemon_failure::DaemonFailure};
 
 /// Opens a new session with `params`, for one that runs on `model`, if that
 /// was picked. The model `params` opens it on, such as the config's, may be
@@ -20,8 +20,8 @@ pub(super) async fn open_new(
     link: &Link,
     params: &mut SessionNewParams,
     model: Option<SetupModel>,
-) -> Result<SessionNewResponse, ClientError> {
-    let error = match link.request::<SessionNew>(params).await {
+) -> Result<SessionNewResponse, DaemonFailure> {
+    let error = match link.ask::<SessionNew>(params).await {
         Ok(created) => return Ok(created),
         Err(error) => error,
     };
@@ -34,9 +34,12 @@ pub(super) async fn open_new(
     {
         return Err(error);
     }
-    tracing::warn!(%error, "could not open the session on its first model; opening it on the picked one");
+    tracing::warn!(
+        ?error,
+        "could not open the session on its first model; opening it on the picked one"
+    );
     params.setup.model = model;
-    link.request::<SessionNew>(params).await
+    link.ask::<SessionNew>(params).await
 }
 
 /// How a session reports a change of model it takes as it opens.
@@ -89,7 +92,7 @@ pub(super) fn changes_between(
 /// A change the daemon refused, and why.
 pub(super) struct Refused {
     pub(super) change: SessionChange,
-    pub(super) error: ClientError,
+    pub(super) error: DaemonFailure,
 }
 
 /// Applies `changes` to `session` in order, returning its options
@@ -105,7 +108,7 @@ pub(super) async fn configure_all(
             session: session.clone(),
             change,
         };
-        match link.request::<SessionConfigure>(&params).await {
+        match link.ask::<SessionConfigure>(&params).await {
             Ok(response) => options = Some(response.options),
             Err(error) => {
                 return Err(Box::new(Refused {
@@ -128,7 +131,7 @@ pub(super) async fn carry(
     let mut kept_default = Vec::new();
     for change in changes {
         if let Err(refused) = configure_all(link, session, vec![change]).await {
-            tracing::warn!(error = %refused.error, "could not carry a setting to the new daemon session");
+            tracing::warn!(error = ?refused.error, "could not carry a setting to the new daemon session");
             kept_default.push(*refused);
         }
     }

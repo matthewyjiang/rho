@@ -207,7 +207,7 @@ fn may_declare(role: ClientRole, capability: ClientCapability) -> bool {
 /// tune the sessions they run. A role is declared, not authenticated, so a
 /// gate keeps a client to its part; it stops no process that opens the
 /// socket or reads the credential store or `config.toml` itself. Custom
-/// per-method permissions may come after the beta (#1810).
+/// per-method permissions may come later (#1810).
 ///
 /// Every host call needs `answer` too ([`HostCall::handles`]): host calls
 /// read and write the user's files and read their environment, which may
@@ -313,6 +313,13 @@ const NEEDS_ANSWER: &[&str] = &[
     // Following a starter can loosen the mode of future children.
     SESSION_STARTED_INHERIT,
     SESSION_SURFACE_ACTION,
+    // Only a person's client may inspect, follow or change shared settings.
+    SHARED_FOLLOW,
+    SHARED_GET,
+    SHARED_ONLY_HERE,
+    SHARED_SET,
+    SHARED_START,
+    SHARED_STOP,
     // A skill tells every later session what to do, so a model must not write
     // one for itself, and deleting one cannot be undone.
     SKILLS_DELETE,

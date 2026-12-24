@@ -1,10 +1,10 @@
-//! What the TUI reads off a daemon job wherever it lists one, `/jobs` and
-//! the agent rail: its title, whether it waits on a person, the agent a
-//! child job runs as, and the run a subagent's job follows.
+//! What the TUI reads off a daemon job wherever it lists one, the list of
+//! sessions and the agent rail: its title, whether it waits on a person, the
+//! agent a child job runs as, and the run a subagent's job follows.
 
 use rho_protocol::{AgentRuntime as WireRuntime, ChildInfo, ChildRole, JobKind, JobSummary};
 
-use super::{agent_rail::SubagentAttachTarget, session_picker::short_session_id};
+use super::{agent_rail::SubagentAttachTarget, session_labels::short_session_id};
 use crate::agent::{
     agent_display_name, agent_display_name_on, session_agent_runtime, AgentRuntime,
 };

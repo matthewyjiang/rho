@@ -38,7 +38,8 @@ mod daemon;
 /// Session an interactive launch starts in, chosen from `--resume` / `--continue`.
 enum StartupSession<'a> {
     Fresh,
-    Picker,
+    /// `--resume`: a new session under the list of sessions.
+    List,
     /// `--resume <ID>`: local-then-global id prefix resolution.
     ById(&'a str),
     /// `--continue`: the newest session in the current workspace.
@@ -56,7 +57,7 @@ impl<'a> StartupSession<'a> {
         }
         Ok(match &cli.resume {
             Some(Some(id)) => Self::ById(id),
-            Some(None) => Self::Picker,
+            Some(None) => Self::List,
             None => Self::Fresh,
         })
     }
@@ -164,7 +165,7 @@ async fn run_inner(startup: Startup<'_>) -> anyhow::Result<()> {
         session: SessionBootstrap {
             no_save: cli.no_save,
             session_id: daemon.saved_id().map(str::to_owned),
-            open_resume_picker: matches!(startup_session, StartupSession::Picker),
+            open_sessions_at_start: matches!(startup_session, StartupSession::List),
             resume_launch,
             startup_prompt: cli.prompt.clone(),
             daemon,

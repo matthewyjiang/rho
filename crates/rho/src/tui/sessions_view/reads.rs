@@ -12,7 +12,7 @@ use rho_protocol::{
 use rho_providers::model::{ContentBlock, Message};
 use tokio::sync::mpsc;
 
-use crate::app::daemon_client::{Daemon, DaemonError};
+use crate::{app::daemon_client::Daemon, tui::daemon_failure::DaemonFailure};
 
 use super::keys::NewSession;
 
@@ -78,7 +78,7 @@ pub(super) fn read_saved(daemon: Arc<Daemon>, first: bool, updates: Updates) {
                 sessions,
                 all: true,
             },
-            Err(error) => Update::SavedUnreadable(error.to_string()),
+            Err(error) => Update::SavedUnreadable(error.brief()),
         };
         let _ = updates.send(update);
     });
@@ -88,7 +88,7 @@ async fn saved(
     daemon: &Daemon,
     first: bool,
     updates: &Updates,
-) -> Result<Vec<DetailedSessionSummary>, DaemonError> {
+) -> Result<Vec<DetailedSessionSummary>, DaemonFailure> {
     let mut sessions = Vec::new();
     let mut params = SessionListParams {
         cwd: None,
@@ -96,7 +96,7 @@ async fn saved(
         limit: (!first).then_some(PAGE),
     };
     loop {
-        let page = daemon.request::<SessionListDetailed>(&params).await?;
+        let page = daemon.ask::<SessionListDetailed>(&params).await?;
         sessions.extend(page.sessions);
         let Some(cursor) = page.next_cursor else {
             return Ok(sessions);
@@ -120,7 +120,7 @@ pub(super) fn read_pull_requests(daemon: Arc<Daemon>, sessions: Vec<SessionId>, 
         for sessions in sessions.chunks(SessionPullRequestListParams::MAX_SESSIONS) {
             let params = SessionPullRequestListParams::new(sessions.to_vec());
             // A list without pull requests is still a list.
-            let Ok(listed) = daemon.request::<SessionPullRequestList>(&params).await else {
+            let Ok(listed) = daemon.ask::<SessionPullRequestList>(&params).await else {
                 let _ = updates.send(Update::PullRequestsUnread(sessions.to_vec()));
                 continue;
             };

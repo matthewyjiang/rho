@@ -101,6 +101,8 @@ impl Tool for CodeModeTool {
                 error,
             };
             let failed = output.error.is_some();
+            let failures = bridge.failures().await;
+            let failures = failures.as_deref();
             let limit = rho_tools::DEFAULT_MAX_OUTPUT_BYTES;
             let asked = rho_tools::json_len(&output)
                 .map_err(|error| ToolError::new(ToolErrorKind::Execution, error.to_string()))?;
@@ -110,10 +112,10 @@ impl Tool for CodeModeTool {
                 );
                 // Reserve the omission notice before formatting, so trimming
                 // prints never cuts the failure diagnostic off the end.
-                let text = format_engine_output(&output, limit - notice.len() - 1);
+                let text = format_engine_output(&output, failures, limit - notice.len() - 1);
                 rho_tools::Rendered::text_only(format!("{notice}\n{text}"))
             } else {
-                rho_tools::Rendered::new(format_engine_output(&output, limit), output)
+                rho_tools::Rendered::new(format_engine_output(&output, failures, limit), output)
             };
             let (shown, images) = bridge.take_shown().await;
             rendered

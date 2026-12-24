@@ -54,6 +54,7 @@ fn absent_and_null_fields_take_their_defaults() {
         merged_at: None,
         mergeable: None,
         review: None,
+        repos: Vec::new(),
     };
     let detail = Detail {
         summary: summary.clone(),
@@ -89,7 +90,7 @@ fn absent_and_null_fields_take_their_defaults() {
             "mergeable": null, "merge_methods": null, "checks": null, "checks_total": null,
             "posts": null, "older_posts": null, "threads": null, "older_threads": null,
             "viewer": null, "merged_by": null, "merge_commit": null,
-            "custom_actions": null, "scheduled": null,
+            "custom_actions": null, "scheduled": null, "repos": null,
         }),
     );
     for answer in [absent, null] {
@@ -212,6 +213,13 @@ fn a_wrong_value_names_its_field() {
         (
             "head_oid",
             field(read_summary(&wrong(json!({ "head_oid": "2204966717dd" })))),
+        ),
+        (
+            "repos[1].head_oid",
+            field(read_detail(&wrong(json!({ "repos": [
+                { "repo": { "owner": "team", "name": "app" } },
+                { "repo": { "owner": "team", "name": "web" }, "head_oid": "2204966717dd" },
+            ] })))),
         ),
     ];
     for (index, (expected, found)) in cases.into_iter().enumerate() {

@@ -19,7 +19,7 @@ use crate::{
 use super::{
     daemon_events::{Moved, PreviewAsked},
     picker::{DetailBlock, DetailField, DetailSheet, DetailTone, OverlayChrome},
-    sessions_hub_tasks::plural,
+    session_labels::plural,
     App, ComposerMode, Entry, PickerBadge, PickerBadgeTone, PickerItem, PickerLayout, UiPicker,
 };
 
