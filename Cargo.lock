@@ -5054,7 +5054,7 @@ dependencies = [
 
 [[package]]
 name = "rho-coding-agent"
-version = "3.32.0"
+version = "3.33.0"
 dependencies = [
  "agent-client-protocol",
  "anstream",
@@ -5170,7 +5170,7 @@ dependencies = [
 
 [[package]]
 name = "rho-providers"
-version = "3.19.0"
+version = "3.20.0"
 dependencies = [
  "anyhow",
  "async-io",
@@ -5212,7 +5212,7 @@ dependencies = [
 
 [[package]]
 name = "rho-sdk"
-version = "6.10.0"
+version = "6.10.1"
 dependencies = [
  "chrono",
  "pretty_assertions",

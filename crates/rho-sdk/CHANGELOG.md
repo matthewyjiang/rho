@@ -1,5 +1,13 @@
 # Changelog
 
+## [6.10.1](https://github.com/matthewyjiang/rho/compare/rho-sdk-v6.10.0...rho-sdk-v6.10.1) (2026-12-24)
+
+
+### Bug Fixes
+
+* **providers:** say when a content filter stopped the answer ([#2841](https://github.com/matthewyjiang/rho/issues/2841)) ([d5be836](https://github.com/matthewyjiang/rho/commit/d5be8367d246e6c7ccd56a5e31e8b98dfc21e1cc))
+* **sdk:** keep a steer the model took when its response fails ([#2837](https://github.com/matthewyjiang/rho/issues/2837)) ([50da5c5](https://github.com/matthewyjiang/rho/commit/50da5c50d6a5d260d06daeec3eca399d4abcf53b))
+
 ## [6.10.0](https://github.com/matthewyjiang/rho/compare/rho-sdk-v6.9.1...rho-sdk-v6.10.0) (2026-12-24)
 
 
