@@ -195,7 +195,7 @@ impl SessionRuntime {
 
     /// What installing `provider` on `config` takes, its model's prompt
     /// file read, which may fail, before anything changes.
-    fn next_provider(
+    pub(super) fn next_provider(
         &self,
         provider: Arc<dyn rho_sdk::provider::ModelProvider>,
         config: Config,

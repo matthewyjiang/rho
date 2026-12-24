@@ -23,6 +23,18 @@ While background tool jobs run, automatic compaction and overflow recovery summa
 
 Changes saved through the daemon, from `/config` or a hand edit of `config.toml`, reach every loaded session before its next model turn. Edits during a model turn or compaction wait for that operation to finish. Applying settings keeps the current provider-calibrated context estimate.
 
+## Updated instructions
+
+A session keeps its agent's instructions while its conversation goes on, which keeps the provider's prompt cache. When you edit the agent, or a Rho release ships a new text of a built-in one, the session moves to the current text the next time its conversation is compacted: by a compaction of any kind, `/handoff`, or a handoff to another model. `/compact` does it right away. The transcript then shows `Instructions updated`.
+
+Only the agent's instructions change. The rest of the system prompt, the tools, the model and the permission mode stay as they are. An earlier point of the session's tree still runs on the instructions it had.
+
+These keep their instructions:
+
+- Subagents, workflow agents, and a session you switched with `/agent:`.
+- Sessions on Claude Code, Antigravity or Devin, whose agents compact their conversations themselves. To move a lead there to a new text, start a new session.
+- A session whose agent is gone, invalid, in a project you have not trusted, or now set to another runtime.
+
 ## What the status line counts
 
 The status line and the checks before prompts and provider steps use the same accounting. After a successful response, Rho uses that request's provider-reported prompt tokens, including cache hits, as a baseline, then estimates messages added since. It does not add prompt usage across requests.

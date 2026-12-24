@@ -35,6 +35,19 @@ impl Session {
             .unwrap_or_else(PoisonError::into_inner) = Some((instructions, system_prompt));
     }
 
+    /// A new session in `cwd` of `agent`, kept whole as a real one keeps it,
+    /// that came from `origin`.
+    #[cfg(test)]
+    pub(crate) fn create_in_root_as(
+        session_root: &std::path::Path,
+        cwd: &std::path::Path,
+        agent: &super::SavedAgent,
+        origin: super::SessionOrigin,
+    ) -> anyhow::Result<Self> {
+        let id = uuid::Uuid::new_v4().to_string();
+        Self::create_with_id_in_root(session_root, cwd, &id, Some(agent), origin.into())
+    }
+
     /// The prepared instructions, when `snapshot`, saved after the active
     /// leaf of `tree`, runs on them and nothing on its branch says so yet.
     pub(super) fn instructions_moved_to(

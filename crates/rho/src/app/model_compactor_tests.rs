@@ -648,3 +648,107 @@ async fn escalation_elides_only_the_transcript_summary() {
         );
     }
 }
+
+// Covers: the request that writes a summary sends the prompt the session ran
+// on, whose prefix is cached, and the replacement leads with its next one,
+// whichever tier made it; a compaction nobody asked for that changed nothing
+// keeps the prompt, and with it the cached prefix.
+// Owner: ModelCompactor output.
+#[tokio::test]
+async fn a_replacement_leads_with_the_next_prompt() {
+    use rho_sdk::CompactionTrigger::{Automatic, ContextOverflow, Manual};
+
+    let irreducible = vec![Message::System("system".into())];
+    let (_, elidable) = elision_history();
+    let native = || {
+        summary_provider().with_native_compactions([Ok(rho_sdk::CompactionOutput::new(vec![
+            Message::System("system".into()),
+            Message::user_text("native"),
+        ])
+        .unwrap())])
+    };
+    for (history, provider, can_recall, trigger, tier, prompt) in [
+        (
+            &elidable,
+            summary_provider(),
+            false,
+            Automatic,
+            CompactionTier::TextSummary,
+            "next",
+        ),
+        (
+            &elidable,
+            summary_provider(),
+            false,
+            ContextOverflow,
+            CompactionTier::TextSummary,
+            "next",
+        ),
+        (
+            &elidable,
+            native(),
+            false,
+            Automatic,
+            CompactionTier::Native,
+            "next",
+        ),
+        (
+            &elidable,
+            summary_provider(),
+            true,
+            Automatic,
+            CompactionTier::Elision,
+            "next",
+        ),
+        (
+            &irreducible,
+            summary_provider(),
+            false,
+            Manual,
+            CompactionTier::Unchanged,
+            "next",
+        ),
+        (
+            &irreducible,
+            summary_provider(),
+            false,
+            Automatic,
+            CompactionTier::Unchanged,
+            "system",
+        ),
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        let recall = crate::session::recall::RecallStore::default();
+        recall.bind(Some(dir.path().join("recall")));
+        let (mut compactor, diagnostics) = tiered_compactor(
+            provider.clone(),
+            RecordingUsage::default(),
+            can_recall.then_some(recall),
+        );
+        // Small enough for the tool result alone to miss the target.
+        compactor.context_window = Some(2_000);
+        compactor.next_prompt.set(Some("next".into()));
+
+        let output = compactor
+            .compact(
+                CompactionRequest::new(history.clone(), Default::default()).with_trigger(trigger),
+            )
+            .await
+            .unwrap();
+
+        assert_eq!(
+            (last_tier(&diagnostics), output.messages().first()),
+            (Some(tier), Some(&Message::System(prompt.into()))),
+            "{tier:?} {trigger:?}"
+        );
+        for request in provider.recorded_requests() {
+            assert!(
+                !request
+                    .messages
+                    .iter()
+                    .any(|message| *message == Message::System("next".into())),
+                "{tier:?} {trigger:?}: the summary request sent the next prompt"
+            );
+        }
+    }
+}

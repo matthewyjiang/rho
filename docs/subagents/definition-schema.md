@@ -251,6 +251,8 @@ Names from the earlier `agy_acp_server` runtime (`view_file`, `create_file`, `re
 | `extend` (default) | keep base coding prompt only | append body to base coding prompt |
 | `replace` | parse error | body becomes the full system prompt. Rejected on `runtime: antigravity`, `runtime: devin`, and `runtime: kiro` |
 
+An edited body, or a changed `prompt`, applies to new sessions at once and to a session already running as the agent at its [next compaction](/configuration/compaction#updated-instructions).
+
 ## JSON Schema (frontmatter)
 
 Machine-readable shape for the frontmatter object after parse. Runtime-specific exclusions (`provider` on Claude, Antigravity, Devin, and Kiro, `tools: all` on Claude and Antigravity, `reasoning` on Antigravity, Devin, and Kiro, `reasoning: off|minimal` on Claude, `prompt: replace` on Antigravity, Devin, and Kiro, and model-policy combinations) are enforced in prose and by the Rho parser beyond plain JSON Schema.
