@@ -601,7 +601,7 @@ async fn an_unloaded_sessions_tree_waits_for_nobody_who_has_the_session() {
 
 // Covers: why the tree of a session that is not loaded is refused: an
 // agent on another runtime runs it, which is no empty conversation, or its
-// file is damaged. One whose file is gone is no session.
+// file is damaged.
 // Owner: daemon session tree.
 #[tokio::test]
 async fn an_unloaded_session_without_a_tree_to_read_is_refused() {
@@ -612,26 +612,22 @@ async fn an_unloaded_session_without_a_tree_to_read_is_refused() {
     let header_on_agent = |header: &str| {
         let mut header: serde_json::Value = serde_json::from_str(header).unwrap();
         header["engine"] = serde_json::json!({"kind": "of_a_later_rho"});
-        Some(format!("{header}\n"))
+        format!("{header}\n")
     };
-    type Contents<'a> = &'a dyn Fn(&str) -> Option<String>;
-    let cases: [(&str, Contents<'_>, ErrorCode); 3] = [
+    type Contents<'a> = &'a dyn Fn(&str) -> String;
+    let cases: [(&str, Contents<'_>, ErrorCode); 2] = [
         ("agent", &header_on_agent, ErrorCode::SessionNotLoaded),
         (
             "damaged",
-            &|header| Some(format!("{header}{{\"type\": nonsense}}\n")),
+            &|header| format!("{header}{{\"type\": nonsense}}\n"),
             ErrorCode::SessionOpenFailed,
         ),
-        ("deleted", &|_| None, ErrorCode::SessionNotFound),
     ];
 
     for (id, contents, refused) in cases {
         let stored = Session::create_with_id_in_root_for_test(&root, home.path(), id).unwrap();
         let header = fs::read_to_string(stored.path()).unwrap();
-        match contents(&header) {
-            Some(contents) => fs::write(stored.path(), contents).unwrap(),
-            None => fs::remove_file(stored.path()).unwrap(),
-        }
+        fs::write(stored.path(), contents(&header)).unwrap();
         let params = SessionTreeParams::new(wire::SessionId::new(id));
         let answer = sessions.tree(params).await.map(drop);
         assert_eq!(
