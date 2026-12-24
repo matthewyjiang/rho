@@ -102,20 +102,37 @@ fn a_change_lands_on_what_someone_else_saved_meanwhile() {
 }
 
 // Covers: undoing a change when the file is gone leaves it gone, instead of
-// making one that holds only the entries the change had removed.
+// making one that holds only the entries the change had removed; but a file
+// that an editor only moved away while it saves has the change undone.
 // Owner: settings file saves
 #[test]
-fn undoing_a_change_does_not_bring_back_a_file_that_is_gone() {
-    let home = tempfile::tempdir().unwrap();
-    let path = home.path().join("config.toml");
-    let read = "[behavior]\npermission_mode = \"plan\"\n\n[mcp.servers.docs]\ncommand = \"docs\"\n";
-    std::fs::write(&path, read).unwrap();
-    let mut doc = ConfigDocument::parse(read).unwrap();
-    doc.set_item_at(&["mcp"], None);
-    doc.save(&path, |_| Ok(())).unwrap();
-    std::fs::remove_file(&path).unwrap();
+fn undoing_a_change_tells_a_file_that_is_gone_from_one_being_saved() {
+    const SERVER: &str = "\n[mcp.servers.docs]\ncommand = \"docs\"\n";
+    let read = format!("{READ}{SERVER}");
+    for (name, saved_back, left) in [
+        ("gone", None, None),
+        (
+            "being saved",
+            Some(format!("# theirs\n{READ}")),
+            Some(format!("# theirs\n{READ}{SERVER}")),
+        ),
+    ] {
+        let home = tempfile::tempdir().unwrap();
+        let path = home.path().join("config.toml");
+        std::fs::write(&path, &read).unwrap();
+        let mut doc = ConfigDocument::parse(&read).unwrap();
+        doc.set_item_at(&["mcp"], None);
+        doc.save(&path, |_| Ok(())).unwrap();
+        std::fs::remove_file(&path).unwrap();
+        let mut saves = saved_back.map(|text| (path.clone(), text));
+        crate::settled_file::clock::on_pause(move |_| {
+            if let Some((path, text)) = saves.take() {
+                std::fs::write(path, text).unwrap();
+            }
+        });
 
-    doc.take_back(&path).unwrap();
+        doc.take_back(&path).unwrap();
 
-    assert!(!path.exists());
+        assert_eq!(std::fs::read_to_string(&path).ok(), left, "{name}");
+    }
 }

@@ -14,8 +14,8 @@ use crate::toml_text::{self, TomlProblem};
 
 #[path = "config_save.rs"]
 mod save;
-use save::save_change;
 pub(crate) use save::SaveError;
+use save::{save_change, IfGone};
 
 /// A parsed TOML file that keeps everything the user wrote.
 #[derive(Clone, Debug, Default)]
@@ -131,16 +131,13 @@ impl ConfigDocument {
         if !self.is_edited() {
             return Ok(self.clone());
         }
-        save_change(path, self.source(), &self.text(), check)
+        save_change(path, self.source(), &self.text(), IfGone::Create, check)
     }
 
     /// Takes back at `path` what [`Self::save`] saved there, keeping what
     /// anyone else saved since. A file that is gone stays gone.
     pub(crate) fn take_back(&self, path: &Path) -> Result<(), SaveError> {
-        if !path.try_exists().map_err(SaveError::Read)? {
-            return Ok(());
-        }
-        save_change(path, &self.text(), self.source(), |_| Ok(())).map(drop)
+        save_change(path, &self.text(), self.source(), IfGone::Leave, |_| Ok(())).map(drop)
     }
 
     /// The item at `key`, if the file sets it.

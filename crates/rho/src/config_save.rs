@@ -38,6 +38,14 @@ impl SaveError {
     }
 }
 
+/// What a change does when there is no file, once a save under way is over.
+#[derive(Clone, Copy)]
+pub(super) enum IfGone {
+    Create,
+    /// Leaves it gone, since nothing is left to change.
+    Leave,
+}
+
 /// Makes at `path` the change from the text `from` to the text `to`.
 ///
 /// Usually the file still holds `from`, and `to` replaces it. Otherwise the
@@ -50,6 +58,7 @@ pub(super) fn save_change(
     path: &Path,
     from: &str,
     to: &str,
+    if_gone: IfGone,
     check: impl Fn(&ConfigDocument) -> Result<(), String>,
 ) -> Result<ConfigDocument, SaveError> {
     loop {
@@ -57,7 +66,11 @@ pub(super) fn save_change(
             io::ErrorKind::ResourceBusy => SaveError::Saving,
             _ => SaveError::Read(error),
         })?;
-        let now = found.as_deref().unwrap_or_default();
+        let now = match (&found, if_gone) {
+            (Some(text), _) => text,
+            (None, IfGone::Create) => "",
+            (None, IfGone::Leave) => return parse(""),
+        };
         let next = if now == from {
             to.to_owned()
         } else {
