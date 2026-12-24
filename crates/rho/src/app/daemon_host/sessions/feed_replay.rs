@@ -106,23 +106,20 @@ impl FeedState {
                     Some((entry, start)) => (ReplayedFrom::Entry(entry.clone()), start),
                     None => (ReplayedFrom::Reset { earlier }, window_start),
                 };
-                let (mut events, stamps) = self.saved_events(start);
-                if resume.window.is_some() && matches!(from, ReplayedFrom::Reset { .. }) {
-                    let saved = self.transcript.surfaces();
-                    owed = self.transcript.owed_surfaces(start);
-                    let tail = self.buffer.iter().map(|buffered| &buffered.event);
-                    for event in tail.filter(|event| event.seq > self.turn_start) {
-                        owed.replayed(&event.event, &saved);
+                let (events, stamps) = match &from {
+                    ReplayedFrom::Reset { earlier: Some(_) } => {
+                        let (events, stamps, left_out) = self.cut_events(start);
+                        owed = left_out;
+                        (events, stamps)
                     }
-                    let mut surfaces = saved.replay();
-                    events.events = Box::new(events.events.map(move |mut event| {
-                        let whole = surfaces.complete(&event.event).and_then(within_message);
-                        if let Some(whole) = whole {
-                            event.event = whole;
-                        }
-                        event
-                    }));
-                }
+                    ReplayedFrom::Reset { earlier: None }
+                    | ReplayedFrom::Entry(_)
+                    | ReplayedFrom::Cursor => self.saved_events(
+                        start,
+                        self.transcript.events_from(start),
+                        self.buffered_after(self.turn_start),
+                    ),
+                };
                 (from, events, self.turn_start, stamps)
             };
         // A replay whose last event is the activity event says the level
@@ -184,19 +181,50 @@ impl FeedState {
             .collect()
     }
 
+    /// [`Self::saved_events`] for a client a window cuts off from the
+    /// transcript's events before `from`: the first call that shows it a
+    /// surface carries the surface whole. Also the surfaces no call here
+    /// shows, for the live events to bring.
+    fn cut_events(&self, from: usize) -> (ReplayEvents, Vec<Boundary>, OwedSurfaces) {
+        let saved = self.transcript.surfaces();
+        let mut owed = self.transcript.owed_surfaces(from);
+        let mut tail = self.buffered_after(self.turn_start);
+        for event in &mut tail {
+            let whole = owed.replayed(&event.event, &saved);
+            if let Some(whole) = whole.and_then(within_message) {
+                event.event = whole;
+            }
+        }
+        let mut surfaces = saved.replay();
+        let transcript = self.transcript.events_from(from).map(move |mut event| {
+            let whole = surfaces.complete(&event.event).and_then(within_message);
+            if let Some(whole) = whole {
+                event.event = whole;
+            }
+            event
+        });
+        let (events, stamps) = self.saved_events(from, transcript, tail);
+        (events, stamps, owed)
+    }
+
     /// The agent, what the sessions this one starts open with, what runs
     /// the session and what it can do, if the feed knows, the options its
     /// runtime's agent opens it with, for another runtime than rho's, the
-    /// saved transcript from its `from`th event, and the usage as of the last
+    /// saved `transcript` from its `from`th event, and the usage as of the last
     /// save, at seq 0 but the last event, which carries the point the turn
-    /// in progress began after, then the turn's buffered events; and the
+    /// in progress began after, then `tail`, the turn's buffered events; and the
     /// transcript's boundaries from `from` on, counted from the replay's
     /// first event. No saved row holds the agent, that choice, or usage, so
     /// without them a client that resets would not know the agent or the
     /// choice, and would show no context or spend until the next turn. The
     /// transcript renders as the client takes it, so a replay never holds a
     /// long session's events at once.
-    fn saved_events(&self, from: usize) -> (ReplayEvents, Vec<Boundary>) {
+    fn saved_events(
+        &self,
+        from: usize,
+        transcript: impl Iterator<Item = FeedEvent> + Send + Sync + 'static,
+        tail: Vec<StreamEvent>,
+    ) -> (ReplayEvents, Vec<Boundary>) {
         let agent = wire::SessionEvent::Agent {
             id: self.agent.clone(),
         };
@@ -227,7 +255,6 @@ impl FeedState {
             + usize::from(evicted.is_some())
             + usize::from(usage.is_some());
         let turn_start = self.turn_start;
-        let tail = self.buffered_after(turn_start);
         let len = numbered + tail.len();
         let events = [agent, started]
             .into_iter()
@@ -235,7 +262,7 @@ impl FeedState {
             .chain(runtime_options)
             .chain(persistent)
             .map(FeedEvent::from)
-            .chain(self.transcript.events_from(from))
+            .chain(transcript)
             .chain(evicted.map(FeedEvent::from))
             .chain(usage.map(FeedEvent::from))
             .enumerate()

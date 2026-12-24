@@ -8,6 +8,11 @@
 use rho_a2ui::{DataModel, Pointer, PROTOCOL_VERSION};
 use serde_json::{json, Map, Value};
 
+/// How deep data may nest in a message, as the A2UI processor limits a
+/// write's value. Writes by path can nest a data model deeper, and one deep
+/// enough would be a line that no client parses.
+const MAX_DATA_DEPTH: usize = 50;
+
 /// A surface as some messages left it.
 pub(crate) struct WholeSurface {
     /// The body of its `createSurface` but its components and data: its id,
@@ -85,25 +90,43 @@ impl WholeSurface {
     /// The messages that build the surface as it stands: its
     /// `createSurface`, then its data, if any. The data is a write of its
     /// own, since `createSurface` refuses keys that a write to the root
-    /// takes, as `constructor`.
-    pub(crate) fn into_messages(self) -> Vec<Value> {
+    /// takes, as `constructor`. `None`, logged, when the data nests past
+    /// [`MAX_DATA_DEPTH`].
+    pub(crate) fn into_messages(self) -> Option<Vec<Value>> {
         let surface = self.create.get("surfaceId").cloned();
         let mut create = self.create;
         let components = self.components.into_iter().map(|(_, component)| component);
         create.insert("components".to_owned(), components.collect());
         let mut messages = vec![json!({ "version": PROTOCOL_VERSION, "createSurface": create })];
         let data = self.data.get(&Pointer::root());
+        if data.is_some_and(|data| nests_past(data, MAX_DATA_DEPTH)) {
+            tracing::warn!(
+                limit = MAX_DATA_DEPTH,
+                "a client gets a surface's update alone: its data nests past MAX_DATA_DEPTH"
+            );
+            return None;
+        }
         if let Some(data) = data.filter(|data| data.as_object().is_none_or(|map| !map.is_empty())) {
             messages.push(json!({
                 "version": PROTOCOL_VERSION,
                 "updateDataModel": { "surfaceId": surface, "path": "/", "value": data },
             }));
         }
-        messages
+        Some(messages)
     }
 }
 
 /// The message that deletes `surface`; for a client without it, no change.
 pub(crate) fn deletion(surface: &str) -> Value {
     json!({ "version": PROTOCOL_VERSION, "deleteSurface": { "surfaceId": surface } })
+}
+
+/// Whether `value` holds a value more than `levels` containers deep.
+fn nests_past(value: &Value, levels: usize) -> bool {
+    let inner = |value| levels == 0 || nests_past(value, levels - 1);
+    match value {
+        Value::Array(items) => items.iter().any(inner),
+        Value::Object(members) => members.values().any(inner),
+        Value::Null | Value::Bool(_) | Value::Number(_) | Value::String(_) => false,
+    }
 }

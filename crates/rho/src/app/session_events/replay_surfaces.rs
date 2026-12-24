@@ -25,7 +25,7 @@ use crate::tools::ui::{deletion, WholeSurface};
 #[derive(Clone)]
 pub(crate) struct SavedSurfaces(Arc<[Arc<SavedTurn>]>);
 
-/// Makes the surfaces of one replay whole, given its events in order.
+/// Makes the surfaces of one replay's saved events whole, in order.
 pub(crate) struct WholeSurfaces {
     saved: SavedSurfaces,
     /// The first call the replay showed each surface in, by surface.
@@ -164,10 +164,14 @@ impl WholeSurfaces {
 }
 
 impl OwedSurfaces {
-    /// Notes that the client's replay ends with `event`, of the turn under
-    /// way, whose surface [`WholeSurfaces`] makes whole there.
-    pub(crate) fn replayed(&mut self, event: &WireEvent, saved: &SavedSurfaces) {
-        self.take(event, |shown| saved.whole_after(shown));
+    /// `event`, the next of the turn under way that the client's replay
+    /// ends with, as [`WholeSurfaces::complete`] sends a saved one.
+    pub(crate) fn replayed(
+        &mut self,
+        event: &WireEvent,
+        saved: &SavedSurfaces,
+    ) -> Option<WireEvent> {
+        self.take(event, |shown| saved.whole_after(shown))
     }
 
     /// `event`, the next live one, with its surface whole if the client is
@@ -230,7 +234,8 @@ impl SavedSurfaces {
 
     /// The messages that build the surface `shown` as it stood after that
     /// call: only its deletion when the call left none. `None` when the
-    /// call's own messages start it anew, or nothing before them made it.
+    /// call's own messages start it anew, nothing before them made it, or it
+    /// does not fit messages ([`WholeSurface::into_messages`]).
     fn whole_after(&self, shown: &Shown<'_>) -> Option<Vec<Value>> {
         let call = &shown.update.id;
         if shown
@@ -249,19 +254,17 @@ impl SavedSurfaces {
             .filter_map(|call| Some((&call.id, call.surface.as_deref()?)))
             .filter(|(_, earlier)| earlier.surface == shown.surface);
         // A call of the turn under way comes after every saved one.
-        let saved = calls.clone().any(|(id, _)| id == call);
+        let saved = calls.clone().position(|(id, _)| id == call);
+        let before = saved.map_or(0, |at| at + 1);
         let mut shaped = vec![shown.messages];
-        for (_, earlier) in calls
-            .skip_while(|(id, _)| saved && *id != call)
-            .skip(usize::from(saved))
-        {
+        for (_, earlier) in calls.skip(before) {
             shaped.push(&earlier.messages);
             if earlier.messages.iter().any(creates) {
                 let left = WholeSurface::folded(shaped.into_iter().rev().flatten());
-                return Some(match left {
+                return match left {
                     Some(whole) => whole.into_messages(),
-                    None => vec![deletion(shown.surface)],
-                });
+                    None => Some(vec![deletion(shown.surface)]),
+                };
             }
         }
         None

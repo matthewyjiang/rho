@@ -445,3 +445,19 @@ fn after_a_rewind_surfaces_come_from_the_current_branch() {
         format!("{:?}", OwedSurfaces::default())
     );
 }
+
+// Covers: data written by path can nest deeper than a client parses, and a
+// message with it would end the client's connection: such a surface must
+// not be sent whole.
+// Owner: daemon session feed
+#[test]
+fn a_surface_whose_data_nests_too_deep_is_not_sent_whole() {
+    let deep = |levels: usize| format!("${} = 1", "/a".repeat(levels));
+    for (levels, whole) in [(50, true), (51, false), (200, false)] {
+        let feed = feed_of(&[("a", CREATE), ("a", &deep(levels))]);
+        let (window, _) = attached(&feed, Some(1));
+        let (_, _, messages) = window.iter().find_map(shown).unwrap();
+        let creates = messages[0].get("createSurface").is_some();
+        assert_eq!(creates, whole, "{levels} levels");
+    }
+}
