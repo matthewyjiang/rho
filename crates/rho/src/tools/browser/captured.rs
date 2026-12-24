@@ -441,7 +441,8 @@ fn request_line(request: &Request) -> String {
     )
 }
 
-/// A request's status and, when it failed, why.
+/// A request's status, with `status_text` unless that is empty, and why it
+/// failed, if it did. Prints `status_text` as given: pass it through [`shown`].
 fn outcome(request: &Request, status_text: &str) -> String {
     let status = request
         .status
