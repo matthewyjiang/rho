@@ -33,7 +33,8 @@ use crate::{
         },
     },
     session::{
-        tree::{NodeId, RowPrompt, SessionTreeItemContent, TurnEnd},
+        settled_turn::TurnEnd,
+        tree::{NodeId, RowPrompt, SessionTreeItemContent},
         workspace_checkpoint::{
             AuditResult, CheckpointFileBudgetExceeded, RestoreClassification, RestorePlanEntry,
             UntrackedEffect, UntrackedEffectKind, WorkspaceCheckpointSummary,
@@ -285,9 +286,11 @@ fn prompt_to_wire(prompt: &RowPrompt) -> wire::TreePrompt {
 
 fn turn_end_to_wire(end: TurnEnd) -> wire::TreeTurnEnd {
     match end {
-        TurnEnd::Completed => wire::TreeTurnEnd::Completed,
-        TurnEnd::Cancelled => wire::TreeTurnEnd::Cancelled,
-        TurnEnd::Failed => wire::TreeTurnEnd::Failed,
+        TurnEnd::Completed | TurnEnd::Refused | TurnEnd::TokenLimit | TurnEnd::StepLimit => {
+            wire::TreeTurnEnd::Completed
+        }
+        TurnEnd::Cancelled | TurnEnd::TimedOut => wire::TreeTurnEnd::Cancelled,
+        TurnEnd::Failed | TurnEnd::ReasoningDeadline => wire::TreeTurnEnd::Failed,
         TurnEnd::Unknown => wire::TreeTurnEnd::Unknown,
     }
 }

@@ -197,10 +197,11 @@ A message whose first word starts with `/` but is no command, such as `/etc/host
 | `/background` | List what the session runs in the background, and what ended. `Enter` opens one, `s` stops it. See [Background work](/interactive-tui/activity#background-work). |
 | `/diff` | Open a popup listing changed files under Staged, Unstaged, and Untracked, with the selected file's patch beside them. `↑↓` or `Tab`/`Shift+Tab` move between files, `→` scrolls the patch, and typing filters by path. Patches load per file on selection, and nothing is added to the transcript. A clean worktree opens the popup with a `worktree clean` notice. |
 | `/doctor` | Open a single-pane diagnostics dashboard. Rows are grouped into Authentication, Providers, Runtimes, Workspace, Extensions, and Daemon, each with a status marker (`✓` ok, `·` info, `!` warning, `✗` failure) and a hint under any issue. The overlay opens immediately with the instant checks; provider endpoints, the Claude Code binary and login, agy, rtk, and the [daemon](/daemon#checking-the-daemon) are probed in the background and fill in as they answer, so it works during a model turn. Authentication lists only signed-in auth modes plus the active one, which warns when its key is missing; unused providers without credentials are omitted. The Antigravity row stays informational when agy is missing or signed out; it runs `agy --version` and `agy models` and warns when agy is older than 1.5.0. No secrets are displayed. Press `Esc` or `Enter` to close. The same checks run headlessly with `rho doctor [--json]`; see [automation CLI](/automation-cli). |
+| `/pr [url or number]` | Open the session's [pull requests](#pull-requests): checks, review, unresolved threads, comments and description. With a URL or a number, link that pull request to the session first. |
 | `/mcp [reload \| login <server>]` | List configured MCP servers for this session, including in-flight connects. Connecting servers are not treated as failures. `reload` brings the servers in line with config; `login <server>` signs a server that needs it in with OAuth, in your browser. `/doctor` includes the same MCP health row. See [Model Context Protocol](/integrations/mcp). |
 | `/limits` | Open a single-pane overlay with the usage windows reported by connected providers. Codex OAuth, Kimi Code OAuth, SpaceXSI OAuth, and OpenCode Go are supported when logged in; absent windows are omitted. The overlay opens immediately, reads cached or last-observed values from the daemon, then fills in live windows as each provider responds. When Claude Code is signed in, Rho reads `/usage` in print mode (`claude-agent-acp --cli -p /usage`; the token stays in Claude) and shows those windows live. Last-observed windows remain as fallback if the read fails. When `agy` 1.5.22 or later is on the daemon’s `PATH`, Rho runs `agy usage --json` and shows each Antigravity model group's 5-hour and weekly quota. Press `esc` or `enter` to close. |
 | `/usage` | Alias for `/limits`. |
-| `/machines` | List the [machines](/mesh#in-the-terminal) linked with this one, whether each is online and what it may do here, and link another one over ssh or with a link code. Available during a turn too. |
+| `/machines` | List the [machines](/mesh#in-the-terminal) linked with this one, whether each is online and what it may do here, and link another one over ssh or with a link code. It also [keeps settings the same](/mesh#syncing-settings-from-the-terminal) on them, and settles what waits here. Available during a turn too. |
 | `/todo` | Open the latest task checklist without a model request, including while the agent is working. The overlay updates live, highlights the in-progress item, and opens with it in view. Use `↑↓`, `PgUp`/`PgDn`, `Home`/`End`, or the mouse to scroll; `Enter`/`Esc` closes without moving the conversation. The checklist survives compaction and resume; `/new` clears it. |
 | `/spend` | Open a single-pane overlay that summarizes every model request in the [usage ledger](/usage-ledger) on this machine: the equivalent API cost, a spend chart, and cost and token tables for models, providers, and purpose. `Tab`/`Shift+Tab` (or `←`/`→`) switch between Today, 7 days, 30 days, and All time. It opens on Today, which charts spend per hour. Spend is split into **actual** (the cost the provider reported) and **computed** (tokens priced at today's cached models.dev rates when the provider reported none), so subscription usage shows its API equivalent rather than your bill. Models merge across routing prefixes (`x-ai/grok-4.6` and `grok-4.6` are one row). Prices come from the same models.dev lookup as the statusline (including a custom host's `catalog_mode`); a route with no price of its own borrows the same model's price from another provider. Each table shows its top five rows and folds the rest into one `N more` row. Built-in Ollama models show as `local`, rows with no price show `—`, and the summary counts unpriced requests. Reopening shows the last result at once while a fresh read runs. Press `c` to copy the visible range, or `Enter` or `Esc` to close. The ledger is opened read-only. |
 | `/export [path]` | Export the current session transcript. Formats: HTML (default), Markdown (`.md`), JSON (`.json`). Omit the path to write a timestamped file under `~/.rho/exports/` (or `$RHO_HOME/exports/`). A directory argument receives that default file name. The path extension selects the format. Existing files are not overwritten; choose a new path. HTML exports render assistant Markdown math (inline `$...$` or `\(...\)`, display `$$...$$` or `\[...\]`) with KaTeX. Live TUI math uses a narrower TXM path; see [Math rendering](/interactive-tui/math). |
@@ -273,6 +274,36 @@ While the terminal has the focus, the daemon reads the pull request every 30 sec
 While Rho keeps an idle session's prompt cache warm for a long process, the status line shows `warming cache · n/max`: the pings sent so far, of the most it sends before it lets the cache expire. A terminal too narrow for every field drops this one first.
 
 While [advisor mode](/configuration/advisor-mode) is on, the top composer divider names the reviewing model, for example `advisor: anthropic/claude-fable-5`. It reads `advisor: no model` when the mode is on but no model is set. Nothing reviews the session in that state. Advice arrives as an `advisor` tool card.
+
+## Pull requests
+
+`/pr` shows the pull request of the branch and those linked to the session, one at a time. It opens on the one the status line shows. Checks that failed come first. When the [daemon](/daemon#pull-requests) can't read a pull request, `/pr` says why: you are signed out, for example, or its GitHub API budget is nearly used up.
+
+| Key | Action |
+| --- | --- |
+| `Tab`, `Shift+Tab` | Next or previous pull request |
+| `m` | Merge |
+| `c` | Write a comment; `Enter` sends it, `Shift+Enter` starts a new line, and `Esc` keeps it for later, until you leave Rho |
+| `r` | Mark a draft ready, or turn a ready one into a draft |
+| `o` | Open in the browser |
+| `u` | Unlink from the session |
+| `Esc` | Close |
+
+`/pr` offers what the forge lets Rho do, so on a forge whose [adapter](/integrations/forge-adapters) lists no actions, only the keys that need none show.
+
+A merge asks first. The question names the method, the commit, the checks that aren't green, and a review or a conflict that stands against it, and `Tab` changes the method where the repository allows several. `Enter` works once the question has been on screen for a moment, so one typed too early merges nothing. Only the commit in the question is merged: after a new push, Rho refuses and shows the new commit. For a pull request that changes [several repositories](/integrations/forge-adapters#pull-requests-across-repositories), the question names the commit in each, and a push to any of them counts.
+
+In a session that started others, `/pr` opens on a list of the pull requests of all of them, at any depth: failing ones first, then those with conflicts, those ready to merge, and those that passed, are open or still running. A pull request is `ready` when its checks passed, nothing conflicts and no review is missing; `passed` speaks of its checks alone. Other drafts are folded into one row, and merged and closed ones by the session that led to them. A pull request several sessions link shows once. The work of another lead the session started isn't listed; the last line names it, along with sessions the daemon can't find.
+
+| Key | Action |
+| --- | --- |
+| Type | Search numbers, titles, repositories, states and sessions, folded rows included |
+| `Enter` | Open the pull request, with the keys above except `Tab`, or unfold the row |
+| `Esc` | Clear the search, or close the list; from a pull request, go back to the list |
+
+A pull request opened from the list says which sessions link it. `u` names the session it unlinks from, and `Tab` picks another where several link it.
+
+`/pr 15` links pull request 15 of the workspace's repository, and `/pr <url>` one of any repository the daemon can read. Linking needs a session, so send a message first in a new one.
 
 ## Removed commands
 

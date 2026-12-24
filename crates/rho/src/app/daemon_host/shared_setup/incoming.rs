@@ -1,6 +1,8 @@
 //! What linked machines are offered, and what is taken from them. The mesh
 //! supplies the authenticated sender, never a claim from the message.
 
+use std::sync::{MutexGuard, PoisonError};
+
 use super::{super::mesh, apply::Source, *};
 use crate::app::mesh::{store::NotLinked, vouch::full_grant};
 
@@ -42,6 +44,24 @@ pub(super) struct Told {
     shares: Option<bool>,
     /// How many calls of its own this machine took.
     calls: u64,
+}
+
+/// Lists a machine as one whose rho can't share, until dropped
+/// ([`SharedStore::outdated`]).
+pub(in crate::app) struct Outdated<'a> {
+    store: &'a SharedStore,
+    machine: DaemonId,
+}
+
+impl Drop for Outdated<'_> {
+    fn drop(&mut self) {
+        let mut listed = self.store.outdated_connections();
+        if let Some(at) = listed.iter().position(|id| *id == self.machine) {
+            listed.swap_remove(at);
+        }
+        drop(listed);
+        self.store.config.shared_changed.send_replace(());
+    }
 }
 
 /// What this machine has for a linked one ([`SharedStore::offer_to`]).
@@ -108,6 +128,26 @@ impl SharedStore {
             told.entry(machine.clone()).or_default(),
             /*shares*/ None,
         );
+    }
+
+    /// Lists `machine` as one whose rho can't share, for as long as the
+    /// connection that showed it holds what this returns. Another connection
+    /// to it lists it by itself, as one may replace the other.
+    pub(in crate::app) fn outdated(&self, machine: &DaemonId) -> Outdated<'_> {
+        self.outdated_connections().push(machine.clone());
+        self.config.shared_changed.send_replace(());
+        Outdated {
+            store: self,
+            machine: machine.clone(),
+        }
+    }
+
+    pub(super) fn outdated_now(&self) -> BTreeSet<DaemonId> {
+        self.outdated_connections().iter().cloned().collect()
+    }
+
+    fn outdated_connections(&self) -> MutexGuard<'_, Vec<DaemonId>> {
+        self.outdated.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
     /// Takes a machine's word on whether it shares, `None` to forget it.

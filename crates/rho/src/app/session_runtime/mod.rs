@@ -6,7 +6,8 @@
 //! it reports, holding it exclusively for each prompt or setting change.
 //! Nothing here knows a wire protocol or a client: hosts parse their own
 //! requests and map the runtime's results, events, and errors back to
-//! theirs.
+//! theirs. Only why a turn failed is named here (see `failure.rs`), as the
+//! session's file keeps it.
 //!
 //! Between prompts a host calls the runtime's settings cores directly:
 //! permission mode, model and provider switches, reasoning level, and fast
@@ -57,6 +58,7 @@ mod credentials;
 mod current_mcp;
 mod delegation;
 mod events;
+mod failure;
 mod handle;
 mod handoff;
 mod host_prompt;
@@ -110,6 +112,7 @@ pub(crate) use events::{
     cancelled_approval, ApprovalId, InsertedMessage, PlanApprovalId, PlanApprovalRequest,
     SecretAskId, SessionEvent, TurnControl, TurnKeys,
 };
+pub(crate) use failure::{failure_kind, turn_error};
 pub(crate) use handle::{SessionHandle, SteerError};
 pub(crate) use handoff::{PlannedHandoff, UnplannedHandoff};
 pub(crate) use host_prompt::saved as saved_host_prompt;
@@ -118,7 +121,8 @@ pub(crate) use mode::{config_in_mode, ModeMove, SameMode, SessionPermission};
 pub(crate) use open::{subagent_session, NodeSession, SavedHistory, SessionOpening};
 pub(crate) use origin_stamp::stamp_origin;
 pub(crate) use persist::SessionStorage;
-pub(crate) use prompt::PromptScope;
+pub(crate) use prompt::{PromptScope, REASONING_DEADLINE_REACHED};
+pub(crate) use prompt_gate::CancelCause;
 pub(crate) use prompt_turn::{PlanReport, TurnView};
 use saved_settings::SettingsPolicy;
 pub(crate) use saved_settings::{kept_model, saved_model};

@@ -13,15 +13,15 @@ use crate::{
 
 pub(super) const SCENARIO: Scenario = Scenario::new(
     "turn_ends",
-    "Say how a cut, refused, failed and stopped turn ended, and reopen the last",
+    "Say how a cut, refused, failed and stopped turn ended, also once reopened",
     DEFAULT_SIZE,
     &[],
     /*smoke*/ false,
 );
 
 // Covers: a reply that was cut off, refused, failed or stopped must not look
-// finished; Up brings a failed turn's prompt back; and a stopped reply still
-// says so once its session opens again.
+// finished; Up brings a failed turn's prompt back; and each saved turn
+// still says how it ended once its session opens again.
 // Owner: interactive TUI
 pub(super) fn run(runner: &ScenarioRunner) -> Result<ScenarioOutcome> {
     let home = IsolatedHome::new()?;
@@ -73,13 +73,15 @@ pub(super) fn run(runner: &ScenarioRunner) -> Result<ScenarioOutcome> {
 
         harness = spawn(&plan.clone().with_arg("--resume").with_arg(&session_id))?;
         harness.set_phase("reopened");
-        harness.wait_for_screen("the stopped reply, marked", STREAM, |screen| {
+        harness.wait_for_screen("each saved turn's end, in order", STREAM, |screen| {
             let rows = screen.rows_text();
-            let at = |text: &str| rows.iter().position(|row| row.trim() == text);
-            matches!(
-                (at("partial assistant before cancellation"), at("Stopped")),
-                (Some(reply), Some(end)) if reply < end
-            )
+            let at = |shows: fn(&str) -> bool| rows.iter().position(|row| shows(row.trim()));
+            let cut = at(|row| row.starts_with("Stopped after ") && row.ends_with("· token limit"));
+            let failed = at(|row| row.starts_with("Failed after ") && !row.contains('·'));
+            let reply = at(|row| row == "partial assistant before cancellation");
+            let stopped = at(|row| row.starts_with("Stopped after ") && !row.contains('·'));
+            let order = [cut, failed, reply, stopped];
+            order.iter().all(Option::is_some) && order.is_sorted()
         })?;
         let code = harness.quit_with_exit_command()?;
         ensure!(code == 0, "reopened session exited with code {code}");

@@ -2,7 +2,7 @@
 
 use std::time::Duration;
 
-use rho_protocol::{AnswerStop, JobState, TurnId, TurnOutcome};
+use rho_protocol::{AnswerStop, JobState, PastEnd, TurnId, TurnOutcome};
 
 use super::{
     daemon_events::Rest,
@@ -21,6 +21,8 @@ pub(super) enum TurnEnd {
     Stopped,
     /// It failed, or ran out of time; an error row above says why.
     Failed,
+    /// It ran out of time, with no error row above, once read back.
+    TimeLimit,
     /// The provider's content filter stopped its answer.
     Refused,
     /// Its answer was cut off at the provider's output token limit.
@@ -46,6 +48,20 @@ impl TurnEnd {
         }
     }
 
+    /// The end a saved turn had, when it is one to show: not for one that
+    /// answered, nor for one this rho does not know.
+    fn of_past(end: PastEnd) -> Option<Self> {
+        match end {
+            PastEnd::Refused => Some(Self::Refused),
+            PastEnd::TokenLimit => Some(Self::TokenLimit),
+            PastEnd::StepLimit => Some(Self::StepLimit),
+            PastEnd::Stopped => Some(Self::Stopped),
+            PastEnd::TimedOut => Some(Self::TimeLimit),
+            PastEnd::Failed => Some(Self::Failed),
+            _ => None,
+        }
+    }
+
     /// The end a turn at rest `rest` had, when the daemon told no more.
     pub(super) fn of_rest(rest: &Rest) -> Option<Self> {
         match rest {
@@ -61,8 +77,16 @@ impl TurnEnd {
 struct ToldEnd {
     turn: TurnId,
     end: TurnEnd,
-    /// Its receipt shows already, under the rows a replay brought back.
+    /// The rows a replay brought back show its receipt, if it has one.
     shown: bool,
+}
+
+/// How a turn a replay brought back ended, for the row that says so.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct PastTurn {
+    pub(super) end: TurnEnd,
+    /// `None` when the replay does not say how long it ran.
+    pub(super) took: Option<Duration>,
 }
 
 /// How the turns of a followed session ended, so each closes with one
@@ -70,10 +94,33 @@ struct ToldEnd {
 #[derive(Default)]
 pub(super) struct TurnEnds {
     last: Option<ToldEnd>,
+    /// Whether the replay told how a saved turn ended, and so tells of them
+    /// all, and no turn started since: a turn's end that comes now is told.
+    saved_told: bool,
 }
 
 impl TurnEnds {
-    /// Notes that `turn` ended with `outcome`. Returns the end to show at
+    /// Notes that a turn is under way.
+    pub(super) fn started(&mut self) {
+        self.saved_told = false;
+    }
+
+    /// Notes that the saved turn replayed so far ended as `end`, and returns
+    /// the row to show, if any.
+    pub(super) fn saved(&mut self, end: PastEnd, duration_ms: Option<u64>) -> Option<PastTurn> {
+        self.saved_told = true;
+        Some(PastTurn {
+            end: TurnEnd::of_past(end)?,
+            took: duration_ms.map(Duration::from_millis),
+        })
+    }
+
+    /// Whether an end the replay tells now says nothing new.
+    pub(super) fn told(&self) -> bool {
+        self.saved_told
+    }
+
+    /// Notes that `turn` ended with `outcome`. Returns the row to show at
     /// once when `past`, as it is history a reset replays: the replay does
     /// not say how long the turn ran, so one that answered shows nothing.
     pub(super) fn ended(
@@ -81,28 +128,32 @@ impl TurnEnds {
         turn: &TurnId,
         outcome: &TurnOutcome,
         past: bool,
-    ) -> Option<TurnEnd> {
+    ) -> Option<PastTurn> {
         let end = TurnEnd::of(outcome)?;
-        let shown = past && end != TurnEnd::Worked;
+        let told = past && self.saved_told;
+        let shows = past && !told && end != TurnEnd::Worked;
         self.last = Some(ToldEnd {
             turn: turn.clone(),
             end,
-            shown,
+            shown: shows || told,
         });
-        shown.then_some(end)
+        shows.then_some(PastTurn { end, took: None })
     }
 
-    /// The end to show where a reset's replay ends, with the job of `turn`
+    /// The row to show where a reset's replay ends, with the job of `turn`
     /// in `state`: that of a turn the daemon's own stop cut off, which it
     /// tells no outcome of.
-    pub(super) fn replayed(&mut self, state: JobState, turn: Option<&TurnId>) -> Option<TurnEnd> {
+    pub(super) fn replayed(&mut self, state: JobState, turn: Option<&TurnId>) -> Option<PastTurn> {
         let turn = turn.filter(|_| state == JobState::Interrupted)?;
         self.last = Some(ToldEnd {
             turn: turn.clone(),
             end: TurnEnd::Stopped,
             shown: true,
         });
-        Some(TurnEnd::Stopped)
+        (!self.saved_told).then_some(PastTurn {
+            end: TurnEnd::Stopped,
+            took: None,
+        })
     }
 
     /// The end `turn`'s receipt says as it rests `rest`; `None` when it
@@ -119,8 +170,8 @@ impl TurnEnds {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) struct TurnReceipt {
     pub(super) end: TurnEnd,
-    /// How long the turn ran; `None` for one a replay brought back, which
-    /// does not say.
+    /// How long the turn ran; `None` for one a replay brought back without
+    /// saying.
     pub(super) took: Option<Duration>,
     /// Whether Up brought the turn's prompt back as it ended.
     pub(super) up_recalls_prompt: bool,
@@ -160,6 +211,7 @@ impl TurnReceipt {
             TurnEnd::Worked => ("Worked", None),
             TurnEnd::Stopped => ("Stopped", None),
             TurnEnd::Failed => ("Failed", self.up_recalls_prompt.then_some("↑ to try again")),
+            TurnEnd::TimeLimit => ("Failed", Some("time limit")),
             TurnEnd::Refused => ("Stopped", Some("content filter")),
             TurnEnd::TokenLimit => ("Stopped", Some("token limit")),
             TurnEnd::StepLimit => ("Stopped", Some("step limit")),
@@ -170,6 +222,7 @@ impl TurnReceipt {
                 TurnEnd::Worked => " for ",
                 TurnEnd::Stopped
                 | TurnEnd::Failed
+                | TurnEnd::TimeLimit
                 | TurnEnd::Refused
                 | TurnEnd::TokenLimit
                 | TurnEnd::StepLimit => " after ",
@@ -203,7 +256,7 @@ impl App {
             TurnEnd::Worked | TurnEnd::Refused | TurnEnd::TokenLimit => {
                 self.attach_turn_receipt(receipt);
             }
-            TurnEnd::Stopped | TurnEnd::Failed | TurnEnd::StepLimit => {
+            TurnEnd::Stopped | TurnEnd::Failed | TurnEnd::TimeLimit | TurnEnd::StepLimit => {
                 self.insert_entry(&Entry::Assistant(AssistantEntry::receipt_only(receipt)));
             }
         }

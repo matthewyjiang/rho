@@ -473,6 +473,13 @@ credential, and terminal-native Mermaid rendering dependencies require a newer
 compiler. Both values are declared as `package.rust-version` in Cargo metadata
 and tested in CI.
 
+Every other CI job, and the release builds, use the one Rust version named in
+`.github/rust-toolchain.toml`. Dependabot raises it in a pull request of its own,
+so fix a new version's Clippy lints there, and run the
+[macOS checks](#macos-checks) on its branch, because pull requests run none. The
+file does not change the toolchain your own builds use. The Arch and Fedora
+packages build with their distribution's Rust.
+
 rustc 1.92.0's default compilation-thread stack is 8 MiB. Type-checking this
 workspace's dependency graph (and some individual crates such as `hashbrown`,
 `syn`, `toml_edit`, and `num-traits`) overflows that stack. rustc reports it

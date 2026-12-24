@@ -160,8 +160,13 @@ impl App {
         let target = input.target.clone();
         let value = input.editor.value.clone();
         match target {
-            TextInputTarget::Setting { namespace, key, .. } => {
-                self.commit_setting_input(namespace, key, &value);
+            TextInputTarget::Setting {
+                namespace,
+                key,
+                scope,
+                ..
+            } => {
+                self.commit_setting_input(namespace, key, scope, &value);
             }
             TextInputTarget::AgentField(field) => self.commit_agent_text_input(field, value)?,
             TextInputTarget::CustomHost(step) => {

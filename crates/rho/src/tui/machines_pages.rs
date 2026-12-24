@@ -8,6 +8,7 @@ use super::{
     machines_failures::{failure_page, is_changed_key, not_linked, offered},
     machines_linking::{is_full, links_others, OthersStage, Stage},
     picker::{align_badges, DetailBlock, DetailSheet, PickerDetail},
+    sync_machines::SyncRows,
     App, PickerBadge, PickerBadgeTone, PickerItem, UiPicker,
 };
 use crate::{
@@ -86,6 +87,8 @@ impl App {
         for item in &mut items {
             item.section.clone_from(&section);
         }
+        let SyncRows { waiting, settings } = self.sync_machine_rows();
+        let items = [waiting, items, settings].concat();
         Some(picker("Machines", items))
     }
 

@@ -97,7 +97,9 @@ fn typed_keys_answer_only_a_choice_with_letters_and_the_key_line_agrees() {
         );
         assert_eq!(press(KeyCode::Enter), selected("keep"));
 
-        let frame = inline_choice_frame(&choice, 80, /*return_to_parent*/ false);
+        let frame = inline_choice_frame(
+            &choice, 80, /*room*/ 24, /*return_to_parent*/ false,
+        );
         let key_line = frame.lines.last().unwrap().to_string();
         assert_eq!(
             ["Space", "k/d"].map(|keys| key_line.contains(keys)),
@@ -135,7 +137,9 @@ fn option_hits_tile_each_available_option_group() {
     };
     // (width, whether some option group wraps past label + detail rows)
     for (width, wraps) in [(80, false), (24, true)] {
-        let frame = inline_choice_frame(&choice, width, /*return_to_parent*/ false);
+        let frame = inline_choice_frame(
+            &choice, width, /*room*/ 24, /*return_to_parent*/ false,
+        );
         let rows: Vec<String> = frame
             .lines
             .iter()
@@ -202,5 +206,39 @@ fn option_hits_tile_each_available_option_group() {
                 .collect();
             assert_eq!(painted, expected, "width {width}: option {index}");
         }
+    }
+}
+
+// Covers: a yes-or-no question taller than its room, as one that lists what
+// joining changes, always shows its keys, and every line by scrolling.
+// Owner: the inline choice's layout.
+#[test]
+fn a_question_taller_than_its_room_shows_every_line() {
+    let text: Vec<String> = (0..60).map(|line| format!("line {line}")).collect();
+    for room in [4, 11, 18] {
+        let mut choice = InlineChoice::confirm("Sync?", text.join("\n"), "sync", Vec::new());
+        let mut seen = Vec::new();
+        let mut top = None;
+        for _ in 0..text.len() {
+            let frame = inline_choice_frame(&choice, 60, room, /*return_to_parent*/ true);
+            let rows: Vec<String> = frame.lines.iter().map(ToString::to_string).collect();
+            assert!(rows.len() <= room, "room {room}: {rows:?}");
+            assert!(
+                rows.iter().any(|row| row.contains("Enter sync")),
+                "{rows:?}"
+            );
+            for row in rows.iter().filter(|row| row.starts_with("line")) {
+                if !seen.contains(row) {
+                    seen.push(row.clone());
+                }
+            }
+            top.get_or_insert(rows);
+            choice.handle_key(key(KeyCode::Down));
+        }
+        assert_eq!(seen, text, "room {room}");
+        choice.handle_key(key(KeyCode::Up));
+        let frame = inline_choice_frame(&choice, 60, room, /*return_to_parent*/ true);
+        let rows = frame.lines.iter().map(ToString::to_string).collect();
+        assert_eq!(Some(rows), top, "room {room}");
     }
 }

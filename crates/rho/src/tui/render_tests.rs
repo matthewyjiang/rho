@@ -1,5 +1,8 @@
 use super::*;
-use crate::tui::{PickerItem, UiPicker};
+use crate::tui::{
+    picker::{align_badges, PickerDetail},
+    PickerBadge, PickerBadgeTone, PickerItem, UiPicker,
+};
 use pretty_assertions::assert_eq;
 use ratatui::style::{Modifier, Style};
 use ratatui::text::Span;
@@ -350,6 +353,34 @@ fn picker_lists_more_items_on_a_taller_viewport() {
     assert_eq!(item_rows(35), 30);
     // A viewport with no room left still shows the selected item.
     assert_eq!(item_rows(1), 1);
+}
+
+// Covers: a detail that only says its row again shows where the row is cut
+// off, and nowhere else, so nothing is lost and nothing is said twice.
+// Owner: pure unit (picker line generation)
+#[test]
+fn a_detail_that_repeats_its_row_shows_only_when_the_row_is_cut_off() {
+    let values = "node0: Medium · shared: High";
+    let row = |badge: &str, preview: &str| PickerItem {
+        badge: Some(PickerBadge {
+            text: badge.into(),
+            tone: PickerBadgeTone::Warning,
+        }),
+        preview: Some(preview.into()),
+        detail: Some(PickerDetail::Text(preview.into())),
+        detail_wraps: true,
+        detail_repeats_row: true,
+        ..PickerItem::new("Reasoning".into(), preview.into())
+    };
+    // The longer badge below pushes the values of the first row further out.
+    let mut rows = vec![row("Conflict", values), row("Approval required", "High")];
+    align_badges(&mut rows);
+    let picker = UiPicker::config("Sync node0", rows);
+    for width in 40..=100 {
+        let lines = list_picker_frame(&picker, width, 13, /*root_escape*/ None).lines;
+        let whole = lines.iter().filter(|line| line_text(line).contains(values));
+        assert_eq!(whole.count(), 1, "at {width} columns");
+    }
 }
 
 // Covers: wrapped key-hint rows must reduce the item viewport so the extra

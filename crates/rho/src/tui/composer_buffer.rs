@@ -246,8 +246,8 @@ impl ComposerBuffer {
         self.view_start
     }
 
-    /// Retain the painted row window and wrap width. Only the paint path
-    /// calls this, so speculative layouts never move the window.
+    /// Retain the painted row window and wrap width, as they were painted and
+    /// never as a speculative layout has them, which would move the window.
     pub(super) fn retain_paint(&mut self, view_start: usize, wrap_width: usize) {
         self.view_start = view_start;
         self.wrap_width = Some(wrap_width.max(1));

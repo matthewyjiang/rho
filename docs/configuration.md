@@ -134,7 +134,7 @@ If the file changes during those two seconds, Rho then needs only a quarter of a
 
 ## Changing settings
 
-`/config` saves settings through the [daemon](/daemon#configuration-changes), and every open client sees the change. The root page starts with the current session's model, reasoning, fast mode, and permission mode, then lists these categories:
+`/config` saves settings through the [daemon](/daemon#configuration-changes), and every open client sees the change. On a machine that [syncs settings](/mesh#syncing-settings-from-the-terminal), a line above them says whether a change applies to all machines or only this one. The root page starts with the current session's model, reasoning, fast mode, and permission mode, then lists these categories:
 
 | Category | Contains |
 | --- | --- |

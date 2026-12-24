@@ -7,11 +7,11 @@ use rho_protocol::{
         SharedLocal, SharedMachine, SharedOnlyHereParams, SharedRecord, SharedSetParams,
         SharedSettings, SharedSetup, SharedStatus, SharedUnavailable, SharedValue, SharedWriter,
     },
-    DaemonId, DaemonIdentity, LinkGrant, LinkedMachine, ModelSelection, SettingChange, SettingKey,
-    SettingValue,
+    DaemonId, DaemonIdentity, LinkGrant, LinkState, LinkedMachine, ModelSelection, SettingChange,
+    SettingKey, SettingValue,
 };
 
-use super::{decision::Request, view::Side, *};
+use super::{decision::Request, steps::may_yet_tell, view::Side, *};
 use crate::permission::PermissionMode;
 
 const HERE: &str = "67e55044-10b1-426f-9247-bb680e5fe0c8";
@@ -333,7 +333,11 @@ fn a_value_says_what_it_allows_beyond_itself() {
 fn what_is_missing_is_never_shown_as_nothing() {
     let mut view = view(vec![]);
     let of = |id, received| SharedMachine::new(writer(id), received);
-    view.setup.machines = vec![of(HERE, true), of(MAC, false), of(FAR, true)];
+    view.setup.machines = vec![
+        of(HERE, /*received*/ true),
+        of(MAC, /*received*/ false),
+        of(FAR, /*received*/ true),
+    ];
     assert_eq!(view.others(), ["mac", FAR]);
     assert_eq!(view.missing(), ["mac"]);
     view.setup.machines[1].received = true;
@@ -427,6 +431,34 @@ fn each_decision_asks_for_exactly_what_the_person_saw() {
             conflict,
             Decision::Pick(sides[0].clone()),
             Some(publish(&shared, counts(&[&from_mac, &from_far]), None)),
+        ),
+        (
+            setting(one(SharedStatus::Following)),
+            Decision::ForAll(set(TIMEOUT, 8)),
+            Some(publish(&vec![set(TIMEOUT, 8)], counts(&[&from_mac]), None)),
+        ),
+        (setting(approval()), Decision::ForAll(set(TIMEOUT, 8)), None),
+        // The daemon would take a local value for the one to publish.
+        (
+            setting(item(
+                TIMEOUT,
+                Some(here.clone()),
+                Vec::new(),
+                SharedStatus::Separate,
+            )),
+            Decision::ForAll(set(TIMEOUT, 8)),
+            Some(publish(&vec![set(TIMEOUT, 8)], Vec::new(), None)),
+        ),
+        (
+            setting(one(SharedStatus::Following)),
+            Decision::OnlyHere(set(TIMEOUT, 8)),
+            Some(Request::OnlyHere(SharedOnlyHereParams::new(
+                writer(HERE),
+                SettingKey::new(TIMEOUT),
+                counts(&[&from_mac]),
+                local(here.clone()),
+                vec![set(TIMEOUT, 8)],
+            ))),
         ),
     ];
     for (setting, decision, expected) in cases {
@@ -603,4 +635,92 @@ fn the_same_value_is_a_question_when_it_allows_something() {
         effects.map(stands),
         [(true, false), (false, true), (false, true), (false, true)]
     );
+}
+
+// Covers: a setting changed for all machines is used here in the same step
+// only when it is all that changes here and allows nothing the person didn't
+// choose: the rest of its group may still wait for them.
+// Owner: a person's decisions.
+#[test]
+fn a_change_for_all_machines_brings_nothing_else_along() {
+    let group = |threshold, target, shared: SharedValue, status| {
+        item(
+            THRESHOLD,
+            Some(compaction(threshold, target)),
+            vec![record(THRESHOLD, HERE, shared)],
+            status,
+        )
+    };
+    let change = Decision::ForAll(set(THRESHOLD, 60));
+    let waits = |target| {
+        unanswered(group(
+            80,
+            50,
+            compaction(60, target),
+            SharedStatus::Override,
+        ))
+    };
+    let follows = |seen: SharedItem, now: SharedItem| {
+        let now = setting(now);
+        change
+            .follow_up(&setting(seen), &now, &writer(HERE))
+            .is_some()
+    };
+    let seen = |target| {
+        unanswered(group(
+            80,
+            50,
+            compaction(70, target),
+            SharedStatus::Override,
+        ))
+    };
+    assert!(follows(seen(50), waits(50)));
+    assert!(!follows(seen(40), waits(40)), "the target waits too");
+    let looser = Some(vec![mode("supervised", "bypass")]);
+    assert!(!follows(seen(50), allowing(waits(50), looser)));
+    let kept = group(80, 50, compaction(60, 50), SharedStatus::Override);
+    assert!(!follows(seen(50), kept), "an override stays");
+}
+
+// Covers: a person who sets a looser mode on all machines isn't asked about
+// it once more here.
+// Owner: a person's decisions.
+#[test]
+fn a_mode_chosen_for_all_machines_is_agreed_to_here() {
+    const MODE: &str = "behavior.permission_mode";
+    let value = |mode: &str| {
+        vec![SettingChange::Set {
+            key: SettingKey::new(MODE),
+            value: SettingValue::Text(mode.to_owned()),
+        }]
+    };
+    let one = |shared: &str, status| {
+        let records = vec![record(MODE, HERE, value(shared))];
+        item(MODE, Some(value("supervised")), records, status)
+    };
+    let seen = setting(one("supervised", SharedStatus::Following));
+    let now = setting(allowing(
+        one("bypass", SharedStatus::ApprovalRequired),
+        Some(vec![mode("supervised", "bypass")]),
+    ));
+    let chosen = Decision::ForAll(value("bypass").remove(0));
+    assert!(chosen.follow_up(&seen, &now, &writer(HERE)).is_some());
+}
+
+// Covers: turning syncing on waits for a connected machine that hasn't said
+// whether it syncs, not for one whose rho can't, which isn't one to set up
+// next either.
+// Owner: who may sync, as every client reads it.
+#[test]
+fn a_connected_machine_whose_rho_cannot_sync_is_not_waited_for() {
+    let mut view = view(Vec::new());
+    let mac = &mut view.machines.as_mut().unwrap()[0];
+    mac.state = LinkState::Online {
+        since: 0,
+        rtt_ms: None,
+    };
+    let next = |view: &View| view.could_join().count();
+    assert_eq!((may_yet_tell(&view, false), next(&view)), (true, 1));
+    view.setup.needs_update = vec![DaemonId::new(MAC).unwrap()];
+    assert_eq!((may_yet_tell(&view, false), next(&view)), (false, 0));
 }

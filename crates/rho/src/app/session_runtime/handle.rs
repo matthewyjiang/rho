@@ -7,7 +7,10 @@ use std::{future::Future, sync::Arc};
 use rho_protocol::MessageOrigin;
 use rho_sdk::{SteeringId, SteeringRetraction, UserInput};
 
-use super::{prompt_gate::PromptGate, tree::SavedTree};
+use super::{
+    prompt_gate::{CancelCause, PromptGate},
+    tree::SavedTree,
+};
 
 /// Why [`SessionHandle::steer`] staged nothing, or
 /// [`SessionHandle::retract`] asked nothing.
@@ -79,7 +82,12 @@ impl SessionHandle {
 
     /// Cancels the running prompt; a no-op while none runs.
     pub(crate) fn cancel(&self) {
-        self.gate.cancel();
+        self.cancel_for(CancelCause::Stopped);
+    }
+
+    /// [`Self::cancel`], for `cause`, which the turn's save keeps.
+    pub(crate) fn cancel_for(&self, cause: CancelCause) {
+        self.gate.cancel(cause);
     }
 
     /// Stages `input`, written by `origin` when the person did not, for the

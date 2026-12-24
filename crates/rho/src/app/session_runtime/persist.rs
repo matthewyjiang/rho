@@ -55,8 +55,10 @@ use crate::{
         active_prompt::ActivePrompt, starter_report::StarterReport,
         subagent_manager::SubagentManager,
     },
+    config::Config,
     session::{
-        tree::{DisplayMarks, DisplayRowOrigin, MessageKey, NodeId, TurnEnd},
+        settled_turn::{SettledTurn, TurnEnd, TurnMark, TurnSave, UserRow},
+        tree::{DisplayMarks, NodeId},
         Session as StoredSession, SessionPersistence, SessionProvenance,
     },
     tools::todo::TodoState,
@@ -300,64 +302,20 @@ impl SessionRuntime {
             return Ok(InsertedMessage::Unreplayed);
         };
         let origin = display.user_origin.clone();
-        let (inserted, []) = self.save_prompt_rows(user, origin, prompt.take_user_key(), [])?;
+        let (inserted, []) =
+            self.save_user_rows(UserRow::Prompt, user, origin, prompt.take_user_key(), [])?;
         display.mark_user_written();
         Ok(inserted)
     }
 
-    /// Saves the prompt's `user` message, written by `origin` when the
-    /// person did not, under `user_key` when the host named one (see
-    /// [`PromptScope::key_user_message`]), with the display rows `following`
-    /// it as one node, and returns the rows a reload replays each message
-    /// as, in order. An ephemeral runtime saves nothing, so its messages are
-    /// unreplayed.
-    pub(crate) fn save_prompt_rows<const N: usize>(
-        &mut self,
-        user: Message,
-        origin: Option<MessageOrigin>,
-        user_key: Option<MessageKey>,
-        following: [Message; N],
-    ) -> anyhow::Result<(InsertedMessage, [InsertedMessage; N])> {
-        let unreplayed = || {
-            (
-                InsertedMessage::Unreplayed,
-                [(); N].map(|()| InsertedMessage::Unreplayed),
-            )
-        };
-        let rows: Vec<Message> = std::iter::once(user).chain(following).collect();
-        let Some(stored) = self.stored()?.cloned() else {
-            return Ok(unreplayed());
-        };
-        // The display save precedes the SDK's next message. After a rewind
-        // or rebind, its session-wide metadata can differ from the leaf's.
-        self.built.session.advance_revision()?;
-        let snapshot = self.durable_snapshot();
-        let marks = DisplayMarks {
-            keys: user_key.iter().map(|key| (0, key.clone())).collect(),
-            origins: origin.into_iter().map(|origin| (0, origin)).collect(),
-            ..DisplayMarks::default()
-        };
-        let node = self.started_sessions.commit(snapshot, |snapshot| {
-            stored.save_snapshot_node(snapshot, &rows, marks)
-        })?;
-        let row = |row| {
-            InsertedMessage::Saved(DisplayRowOrigin {
-                node: node.clone(),
-                row,
-            })
-        };
-        let user = user_key.map_or_else(|| row(0), InsertedMessage::Keyed);
-        Ok((user, std::array::from_fn(|index| row(index + 1))))
-    }
-
     /// Saves the settled turn with the display rows its step checkpoints
-    /// have not written yet, recording that it ended as `ended`.
+    /// have not written yet, recording how it ended.
     /// `assistant_text` is the reply to show when the turn's history rows
     /// could not be followed.
     pub(super) fn persist_turn(
         &mut self,
         checkpoint: &TurnCheckpoint,
-        ended: TurnEnd,
+        settled: SettledTurn,
         assistant_text: Option<&str>,
     ) -> anyhow::Result<()> {
         let snapshot = self.durable_snapshot();
@@ -375,9 +333,10 @@ impl SessionRuntime {
                     .map(Message::assistant_text),
             );
         }
+        let turn = TurnMark::settling(display.next_save, settled);
         let marks = std::mem::take(&mut pending.marks);
         self.started_sessions.commit(snapshot, |snapshot| {
-            stored.save_settled_turn(snapshot, &pending.rows, marks, ended)
+            stored.save_turn(snapshot, &pending.rows, marks, turn)
         })?;
         display.mark_written(pending);
         Ok(())
@@ -388,10 +347,20 @@ impl SessionRuntime {
     /// stays, since its effects are already real.
     pub(super) fn settle_turn(
         &mut self,
+        prompt: &PromptScope,
         checkpoint: &TurnCheckpoint,
         outcome: &RunOutcome,
     ) -> anyhow::Result<()> {
-        self.persist_turn(checkpoint, TurnEnd::Completed, Some(outcome.text()))?;
+        let end = match outcome.stop_reason() {
+            rho_sdk::StopReason::Refusal => TurnEnd::Refused,
+            rho_sdk::StopReason::MaxTokens => TurnEnd::TokenLimit,
+            rho_sdk::StopReason::MaxSteps => TurnEnd::StepLimit,
+            // `StopReason` is non-exhaustive; a reason a newer SDK adds
+            // still answered.
+            _ => TurnEnd::Completed,
+        };
+        let settled = prompt.settle(end);
+        self.persist_turn(checkpoint, settled, Some(outcome.text()))?;
         if outcome.stop_reason() != rho_sdk::StopReason::Refusal {
             return Ok(());
         }
@@ -438,10 +407,18 @@ impl SessionRuntime {
     /// Saves what a failed turn already showed, such as background results
     /// delivered before the failure. The turn's own error is the one to
     /// report, so a failed save is only logged.
-    pub(super) fn persist_failed_turn(&mut self, checkpoint: &TurnCheckpoint) {
-        if let Err(error) =
-            self.persist_turn(checkpoint, TurnEnd::Failed, /*assistant_text*/ None)
-        {
+    pub(super) fn persist_failed_turn(
+        &mut self,
+        prompt: &PromptScope,
+        checkpoint: &TurnCheckpoint,
+        error: &anyhow::Error,
+        process_config: &Config,
+    ) {
+        let settled = SettledTurn {
+            failure: Some(self.saved_failure(error, process_config)),
+            ..prompt.settle(TurnEnd::Failed)
+        };
+        if let Err(error) = self.persist_turn(checkpoint, settled, /*assistant_text*/ None) {
             tracing::warn!(%error, "could not save failed turn");
         }
     }
@@ -639,9 +616,10 @@ impl CheckpointStore {
         if let Some(stored) = &self.stored {
             let mut display = self.lock_display();
             let mut pending = self.pending_rows(&display, snapshot.history(), SaveScope::Step);
+            let turn = display.next_save.into();
             let marks = std::mem::take(&mut pending.marks);
             self.state.started_sessions.commit(snapshot, |snapshot| {
-                stored.save_snapshot_keyed(snapshot, &pending.rows, marks)
+                stored.save_turn(snapshot, &pending.rows, marks, turn)
             })?;
             display.mark_written(pending);
         }
@@ -695,6 +673,8 @@ impl SessionStore for CheckpointStore {
 /// its recorded results and final reply.
 #[derive(Debug)]
 struct TurnDisplay {
+    /// Where in the turn its next save is.
+    next_save: TurnSave,
     /// The user's message as sent, until a save writes it.
     unsaved_user: Option<Message>,
     /// Who wrote the user's message, when the person did not.
@@ -791,6 +771,7 @@ impl TurnDisplay {
         user_origin: Option<MessageOrigin>,
     ) -> Self {
         Self {
+            next_save: TurnSave::Start,
             unsaved_user: Some(user),
             user_origin,
             anchor: Anchor::Input {
@@ -894,6 +875,7 @@ impl TurnDisplay {
     /// turn's.
     fn continuing(anchor: Anchor) -> Self {
         Self {
+            next_save: TurnSave::Start,
             unsaved_user: None,
             user_origin: None,
             anchor,
@@ -910,11 +892,13 @@ impl TurnDisplay {
 
     /// Records that the user's message was saved ahead of the turn's rows.
     fn mark_user_written(&mut self) {
+        self.next_save = TurnSave::Step;
         self.unsaved_user = None;
     }
 
     /// Records that a save wrote `pending`'s rows.
     fn mark_written(&mut self, pending: PendingRows) {
+        self.next_save = TurnSave::Step;
         self.unsaved_user = None;
         self.outputs.mark_written(&pending.rows);
         self.applied.drain(..pending.applied_written);

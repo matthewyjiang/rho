@@ -7,7 +7,7 @@ use std::time::Duration;
 use rho_protocol::{AnswerStop, TurnError, TurnErrorKind, TurnOutcome};
 
 use super::{AutomationExit, TerminalReason};
-use crate::{app::session_events::outcome, config::Config, usage::CONTENT_FILTERED};
+use crate::{app::session_runtime, config::Config, usage::CONTENT_FILTERED};
 
 /// How a turn that failed with `error` failed, in a session whose model
 /// runs as `model` selects: as the daemon tells its clients, unless
@@ -15,7 +15,7 @@ use crate::{app::session_events::outcome, config::Config, usage::CONTENT_FILTERE
 /// reason and message say it.
 pub(super) fn turn_error(error: &anyhow::Error, model: &Config) -> TurnError {
     let Some(exit) = error.downcast_ref::<AutomationExit>() else {
-        return outcome::turn_error(error, model);
+        return session_runtime::turn_error(error, model);
     };
     let kind = match exit.end.reason {
         TerminalReason::Authentication => TurnErrorKind::Authentication,

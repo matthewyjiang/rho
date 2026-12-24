@@ -49,8 +49,9 @@ runs. Public provider and tool futures are `Send`, and the SDK does not
 initialize a runtime, terminal, logger, credential store, network client, or
 global configuration for the host.
 
-CI compiles and tests the workspace on the current GitHub-hosted stable Rust
-toolchain for Linux, macOS, and Windows. The release binary matrix additionally
+CI compiles and tests the workspace on one named stable Rust version
+([development](/development#rust-toolchain-and-msrv)) for Linux, macOS, and
+Windows. The release binary matrix additionally
 builds Linux x86_64 GNU, macOS arm64, and Windows x86_64 MSVC
 artifacts. Other Rust targets may work, but are not part of the supported CI
 platform contract.

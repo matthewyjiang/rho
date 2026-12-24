@@ -18,10 +18,12 @@ use crate::tui::{
 };
 
 /// Choice rows plus one click target per available option, spanning its
-/// label and detail rows but not the blank rows between groups.
+/// label and detail rows but not the blank rows between groups. A description
+/// of a yes-or-no question that doesn't fit in `room` rows is shown by page.
 pub(in crate::tui) fn inline_choice_frame(
     choice: &InlineChoice,
     width: usize,
+    room: usize,
     return_to_parent: bool,
 ) -> ComposerFrame {
     let width = width.max(1);
@@ -31,14 +33,12 @@ pub(in crate::tui) fn inline_choice_frame(
         width,
         Theme::text().add_modifier(Modifier::BOLD),
     );
-    for line in choice.description.lines() {
-        lines.extend(indented_wrapped_lines(
-            line,
-            /*indent*/ 0,
-            width,
-            Theme::dim(),
-        ));
-    }
+    let title_rows = lines.len();
+    // Each line keeps the spaces it begins with, as a list under a heading does.
+    lines.extend(choice.description.lines().flat_map(|line| {
+        let indent = line.len() - line.trim_start_matches(' ').len();
+        indented_wrapped_lines(line, indent, width, Theme::dim())
+    }));
     lines.push(Line::default());
     let esc = if return_to_parent {
         "Esc back"
@@ -47,12 +47,30 @@ pub(in crate::tui) fn inline_choice_frame(
     };
     match &choice.layout {
         ChoiceLayout::Options => {}
-        ChoiceLayout::Confirm { verb, hints } => {
+        ChoiceLayout::Confirm { verb, hints, page } => {
             let enter = format!("Enter {verb}");
-            let keys = std::iter::once(enter.as_str())
-                .chain(hints.iter().map(String::as_str))
-                .chain([esc]);
-            push_footer(&mut lines, keys, width);
+            let footer = |scroll: &[&'static str]| {
+                let mut footer = vec![Line::default()];
+                let keys = std::iter::once(enter.as_str())
+                    .chain(hints.iter().map(String::as_str))
+                    .chain(scroll.iter().copied())
+                    .chain([esc]);
+                push_footer(&mut footer, keys, width);
+                footer
+            };
+            // The blank row above the keys comes with them.
+            lines.pop();
+            let mut keys = footer(&[]);
+            if lines.len() + keys.len() > room {
+                keys = footer(&["↓ more", "↑ top"]);
+                let text = lines.split_off(title_rows);
+                let rows = room.saturating_sub(title_rows + keys.len()).max(1);
+                let start = page
+                    .saturating_mul(rows)
+                    .min(text.len().saturating_sub(rows));
+                lines.extend(text.into_iter().skip(start).take(rows));
+            }
+            lines.extend(keys);
             return ComposerFrame::new(lines, Position { x: 0, y: 0 });
         }
         ChoiceLayout::Notice => {

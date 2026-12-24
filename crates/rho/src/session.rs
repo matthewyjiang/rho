@@ -40,6 +40,7 @@ pub(crate) mod search_page;
 mod search_scope;
 mod search_window;
 pub(crate) mod seen_files;
+pub(crate) mod settled_turn;
 mod snapshot_delta;
 mod snapshot_store;
 #[cfg(test)]
