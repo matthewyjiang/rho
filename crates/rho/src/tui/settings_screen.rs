@@ -230,8 +230,8 @@ impl App {
             .selected_item()
             .map(|item| item.value.clone())
             .filter(|value| fresh.items.iter().any(|item| item.value == *value));
-        // Without it the page opens on the row in force, so Enter applies
-        // nothing the person didn't pick.
+        // Without it the page opens as it does at first: on the value in force,
+        // if it has one.
         if let Some(selected) = selected {
             Self::restore_picker_position(&mut fresh, &selected, std::mem::take(&mut stale.filter));
         }
