@@ -894,24 +894,6 @@ impl JobRegistry {
     }
 }
 
-/// The job of each session's turns in `jobs`, the last one of a session
-/// that has several.
-fn latest_session_jobs(
-    jobs: &BTreeMap<JobId, JobRecord>,
-) -> HashMap<&rho_sdk::SessionId, &JobRecord> {
-    let mut latest: HashMap<&rho_sdk::SessionId, &JobRecord> = HashMap::new();
-    for record in jobs.values() {
-        let JobSubject::Session { session } = &record.subject else {
-            continue;
-        };
-        let last = latest.entry(session).or_insert(record);
-        if last.order() < record.order() {
-            *last = record;
-        }
-    }
-    latest
-}
-
 /// Moves `record` on by `event`. An ended turn forgets the last one's
 /// outcome; [`JobRegistry::end_turn`] then records its own. A session's
 /// turn that starts or ends moves when it last ended ([`seen::turn_moved`]).

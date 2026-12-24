@@ -6,7 +6,7 @@ use std::collections::HashSet;
 use rho_protocol::{PromptedBy, TurnError, TurnErrorKind, TurnOutcome};
 use rho_sdk::SessionId;
 
-use super::{latest_session_jobs, persist, prompted, JobRegistry, WorkLeft};
+use super::{persist, prompted, starter::latest_session_jobs, JobRegistry, WorkLeft};
 use crate::{
     app::daemon_host::{
         jobs::{JobEvent, JobId, JobState, TurnEnd, TurnRecord},

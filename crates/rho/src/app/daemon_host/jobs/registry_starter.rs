@@ -13,7 +13,9 @@ use serde::{Deserialize, Serialize};
 
 use crate::app::{mesh::addressed::Addressed, peer_sessions::Stop, starter_report::ReportId};
 
-use super::{latest_session_jobs, persist, reports, JobRegistry};
+use std::collections::{BTreeMap, HashMap};
+
+use super::{persist, reports, JobRegistry};
 use crate::app::daemon_host::jobs::{
     JobId, JobRecord, JobState, JobStore, JobSubject, TurnEnd, TurnRecord,
 };
@@ -511,6 +513,24 @@ fn owed_as(turn: &TurnRecord, session: &Addressed) -> Option<OwedAs> {
     } else {
         None
     }
+}
+
+/// The job of each session's turns in `jobs`, the last one of a session
+/// that has several.
+pub(super) fn latest_session_jobs(
+    jobs: &BTreeMap<JobId, JobRecord>,
+) -> HashMap<&rho_sdk::SessionId, &JobRecord> {
+    let mut latest: HashMap<&rho_sdk::SessionId, &JobRecord> = HashMap::new();
+    for record in jobs.values() {
+        let JobSubject::Session { session } = &record.subject else {
+            continue;
+        };
+        let last = latest.entry(session).or_insert(record);
+        if last.order() < record.order() {
+            *last = record;
+        }
+    }
+    latest
 }
 
 /// Job `id`'s last turn's end, `record`'s, if `starter` has yet to take

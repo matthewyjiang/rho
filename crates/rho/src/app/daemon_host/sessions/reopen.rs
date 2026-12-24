@@ -40,7 +40,7 @@ use crate::{
             wire::session_from_wire,
         },
         mesh::addressed::Addressed,
-        session_runtime::saved_model,
+        session_runtime::kept_model,
     },
     caller_context::ModeCap,
     session::{InUseBy, Session as StoredSession, SessionEngine, SessionInUse, SessionOrigin},
@@ -160,7 +160,10 @@ impl Sessions {
             ..record
         });
         let job = record.job().id.clone();
-        let own_model = saved_model(&stored);
+        let hold = match within {
+            Some(cap) => Some((kept_model(&stored).map_err(open_failed)?, cap)),
+            None => None,
+        };
         let opened = open_session(
             Opening::Saved(stored),
             with,
@@ -178,8 +181,8 @@ impl Sessions {
         )
         .await?;
         // Before it is added, which may start a turn.
-        let opened = match within {
-            Some(cap) => opened.held_to(own_model.as_ref(), cap).await?,
+        let opened = match hold {
+            Some((own_model, cap)) => opened.held_to(own_model.as_ref(), cap).await?,
             None => opened,
         };
         let session = self.add(record, opened, first).await?;
