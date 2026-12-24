@@ -146,10 +146,9 @@ struct FeedState {
     /// The id of the agent the session runs as: the one it opened as,
     /// then the last agent event sent.
     agent: String,
-    /// What the sessions this one starts open with: what it opened with
-    /// (see [`Feed::seed_started_session_defaults`]), then the last
-    /// [`wire::SessionEvent::StartedSessionDefaults`] sent.
+    /// Projected together for resets and live changes.
     started_session_defaults: wire::StartedSessionDefaults,
+    started_source: wire::StartedSessionsSource,
     persistent_reasoning: Option<bool>,
     /// What runs the session, whose [`wire::SessionEvent::Engine`] every
     /// reset replays. `None` for a feed never told, as a subagent run's.
@@ -316,6 +315,7 @@ impl Feed {
                 options,
                 agent,
                 started_session_defaults: wire::StartedSessionDefaults::default(),
+                started_source: wire::StartedSessionsSource::new(None, /*overridden*/ false),
                 persistent_reasoning: None,
                 engine: None,
                 runtime_options: None,
@@ -415,10 +415,15 @@ impl Feed {
 
     /// Tells attached clients the sessions this one starts open with
     /// `defaults` now, unless they already do.
-    pub(super) fn update_started_session_defaults(&self, defaults: wire::StartedSessionDefaults) {
+    pub(super) fn update_started_session_defaults(
+        &self,
+        defaults: wire::StartedSessionDefaults,
+        source: wire::StartedSessionsSource,
+    ) {
         let mut state = self.state();
-        if state.started_session_defaults != defaults {
+        if state.started_session_defaults != defaults || state.started_source != source {
             state.push(wire::SessionEvent::StartedSessionDefaults(defaults));
+            state.push(wire::SessionEvent::StartedSessionsSource(source));
         }
     }
 
@@ -431,11 +436,6 @@ impl Feed {
         if state.persistent_reasoning != enabled {
             state.push(wire::SessionEvent::PersistentReasoning { enabled });
         }
-    }
-
-    /// What the sessions this one starts open with.
-    pub(super) fn started_session_defaults(&self) -> wire::StartedSessionDefaults {
-        self.state().started_session_defaults.clone()
     }
 
     /// Tells attached clients the session's background work is now what
@@ -660,11 +660,13 @@ impl Feed {
         state.saved_usage = state.usage;
     }
 
-    /// Starts the session with `defaults`, what the sessions it starts
-    /// open with as it opened with them. Sent to no live client; a reset
-    /// replays it.
-    pub(super) fn seed_started_session_defaults(&self, defaults: wire::StartedSessionDefaults) {
-        self.state().started_session_defaults = defaults;
+    pub(super) fn seed_choices(
+        &self,
+        (defaults, source): (wire::StartedSessionDefaults, wire::StartedSessionsSource),
+    ) {
+        let mut state = self.state();
+        state.started_session_defaults = defaults;
+        state.started_source = source;
     }
 
     /// Starts a session of another runtime than rho's with `options`, the
@@ -871,6 +873,9 @@ impl FeedState {
             }
             wire::SessionEvent::StartedSessionDefaults(defaults) => {
                 self.started_session_defaults.clone_from(defaults);
+            }
+            wire::SessionEvent::StartedSessionsSource(source) => {
+                self.started_source.clone_from(source)
             }
             wire::SessionEvent::RuntimeOptions { options } => {
                 self.runtime_options = Some(options.clone());

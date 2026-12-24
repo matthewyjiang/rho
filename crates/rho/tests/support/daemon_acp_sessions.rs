@@ -889,6 +889,14 @@ async fn a_refused_agent_session_leaves_nothing_saved() {
         .await
         .unwrap();
 
+    // The parent's child choice is durable before its first prompt.
+    let transcripts = || {
+        let mut paths = walkdir(&sandbox.isolated.rho_home().join("sessions"));
+        paths.retain(|path| path.file_name().is_some_and(|name| name == "session.jsonl"));
+        paths.sort();
+        paths
+    };
+    let before = transcripts();
     let opened = client
         .request::<SessionNewQueried>(&on_antigravity(&sandbox, environment, Some(parent.clone())))
         .await
@@ -897,15 +905,9 @@ async fn a_refused_agent_session_leaves_nothing_saved() {
             ClientError::Rpc { error, .. } => error.error_code(),
             error => panic!("the open failed outside the protocol: {error}"),
         });
-    // The parent saved nothing either: it was never prompted.
-    let saved: Vec<_> = walkdir(&sandbox.isolated.rho_home().join("sessions"))
-        .into_iter()
-        .filter(|path| path.file_name().is_some_and(|name| name == "session.jsonl"))
-        .collect();
-
     assert_eq!(
-        (opened, saved),
-        (Err(Some(ErrorCode::SessionOpenFailed)), Vec::new()),
+        (opened, transcripts()),
+        (Err(Some(ErrorCode::SessionOpenFailed)), before),
         "log:\n{}",
         sandbox.isolated.daemon_log()
     );

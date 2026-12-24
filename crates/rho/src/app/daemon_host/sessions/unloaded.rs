@@ -91,6 +91,7 @@ impl Sessions {
             &available_auths(runtime.credentials()).await,
             &command_menu(&runtime, &opened.config),
         );
+        self.seed_unloaded(id, &feed).await?;
         // Unloaded, so nothing of it runs or wakes it: it is settled.
         feed.update_activity(|| false);
         feed.close(DetachReason::NotLoaded);

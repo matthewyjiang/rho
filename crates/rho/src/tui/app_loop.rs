@@ -186,6 +186,7 @@ impl App {
                 || self.jobs_view_open()
                 // Its times pass with nothing running.
                 || self.background_view_open()
+                || self.sessions_view_open()
                 || self.process_panel.is_active()
                 || self.questionnaire_timeout_running()
             {
@@ -220,7 +221,7 @@ impl App {
                     self.show_daemon_views(views, terminal).await?;
                     needs_redraw = true;
                 }
-                () = super::proxy_monitor::advance(self.input_ui.composer_mut()) => {
+                () = super::panel_overlay::advance(self.input_ui.composer_mut()) => {
                     needs_redraw = true;
                 }
                 outcome = media_attach::next_media_attach_completion(&mut self.media_attach_tasks), if media_attach_pending => {

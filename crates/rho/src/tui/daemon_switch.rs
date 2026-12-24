@@ -16,8 +16,8 @@
 use std::path::PathBuf;
 
 use super::{
-    daemon_launch::DaemonTarget, palette::PaletteCaches, App, ComposerMode, DefaultTerminal,
-    InputSubmissionMode,
+    daemon_launch::DaemonTarget, palette::PaletteCaches, request_focus::RequestFocus, App,
+    ComposerMode, DefaultTerminal, InputSubmissionMode,
 };
 use crate::session::{Session, SessionTarget};
 
@@ -29,6 +29,7 @@ impl App {
         terminal: &mut DefaultTerminal,
     ) -> anyhow::Result<()> {
         self.input_ui.set_composer(ComposerMode::Input);
+        *self.input_ui.request_focus_mut() = RequestFocus::default();
         self.input_ui.clear_text();
         self.input_ui.clear_paste_segments();
         self.input_ui.set_shell_mode(None);

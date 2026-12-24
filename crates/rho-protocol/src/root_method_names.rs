@@ -154,6 +154,7 @@ pub use crate::methods::SESSION_REWIND;
 pub use crate::methods::SESSION_REWIND_PREVIEW;
 pub use crate::methods::SESSION_SEARCH;
 pub use crate::methods::SESSION_SEEN;
+pub use crate::methods::SESSION_STARTED_INHERIT;
 pub use crate::methods::SESSION_SURFACE_ACTION;
 pub use crate::methods::SESSION_TOOL_OUTPUT;
 pub use crate::methods::SESSION_TREE;

@@ -228,3 +228,64 @@ fn a_first_ctrl_c_does_not_follow_the_keyboard() {
     app.go_to_message();
     assert_eq!(app.ctrl_c_streak, 0, "into the message box");
 }
+
+// Covers: a request that comes while the list of sessions is open waits under
+// it; once the list closes it takes the keyboard, but not from a draft, which
+// stays as it was.
+// Owner: pure focus policy; a PTY cannot time a request against the open list.
+#[tokio::test]
+async fn a_request_under_the_list_of_sessions_never_takes_a_drafts_keyboard() {
+    let ctrl_t = KeyEvent::new(KeyCode::Char('t'), KeyModifiers::CONTROL);
+    for (draft, request_has_keyboard) in [("", true), ("half a thought", false)] {
+        let mut app = test_app();
+        app.input_ui.set_text(draft.into());
+        assert!(app.handle_sessions_key(ctrl_t));
+        app.open_request(confirm_form());
+        assert!(app.sessions_view_open(), "{draft:?}");
+
+        assert!(app.handle_sessions_key(ctrl_t));
+
+        assert!(app.input_ui.request_or_composer().is_request(), "{draft:?}");
+        assert_eq!(
+            app.input_ui.composer().is_request(),
+            request_has_keyboard,
+            "{draft:?}"
+        );
+        assert_eq!(app.input_ui.text(), draft);
+    }
+}
+
+// Covers: looking at the list of sessions over a request that interrupted
+// `/side` still ends in `/side`, whether the request closes under the list,
+// where another may follow it, or after it; a draft in the message box, which
+// the person was not at, changes nothing.
+// Owner: pure focus policy across three owners of the keyboard.
+#[tokio::test]
+async fn a_look_at_the_list_of_sessions_still_leads_back_to_side() {
+    let ctrl_t = KeyEvent::new(KeyCode::Char('t'), KeyModifiers::CONTROL);
+    for (closes_under_list, another_follows) in [(true, false), (true, true), (false, false)] {
+        let mut app = test_app();
+        app.input_ui.set_text("half a thought".into());
+        app.open_side_chat();
+        app.open_request(confirm_form());
+        assert!(app.handle_sessions_key(ctrl_t));
+        assert!(app.sessions_view_open());
+
+        if closes_under_list {
+            app.close_request();
+        }
+        if another_follows {
+            app.open_request(confirm_form());
+        }
+        assert!(app.handle_sessions_key(ctrl_t));
+        if another_follows || !closes_under_list {
+            assert!(app.input_ui.composer().is_request());
+            app.close_request();
+        }
+
+        assert!(
+            app.side_overlay_open(),
+            "under list: {closes_under_list}, another: {another_follows}"
+        );
+    }
+}

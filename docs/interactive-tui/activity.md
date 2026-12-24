@@ -50,7 +50,7 @@ For external runtime runs, attach also shows `runtime_session_id` when present; 
 
 ## Other sessions
 
-The left end of the message box's top rule counts the daemon's other sessions that want you, the strongest reason only: `3 need you`, else `1 failed`, else `2 done`. `/jobs` and `/sessions` open them.
+The left end of the message box's top rule counts the daemon's other sessions that want you, the strongest reason only: `3 need you`, else `1 failed`, else `2 done`. `Ctrl+T` [lists them](/interactive-tui#all-sessions).
 
 - A session needs you while an approval or a question of its waits for a person.
 - It has failed or is done from the end of its turn until you open it, here, in another Rho terminal or in Rho UI. Watching it in `rho attach` or an ACP editor does not count as seen. A turn you stop is neither.

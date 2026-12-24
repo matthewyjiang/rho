@@ -8,8 +8,9 @@
 use crate::model::ModelError;
 
 mod encoding;
+mod json_size;
 
-pub(crate) use encoding::encode_request;
+pub(crate) use encoding::{encode_request, json_text};
 
 /// A `Content-Encoding` an endpoint decodes on large JSON request bodies.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -70,6 +71,19 @@ impl EndpointCompression {
             Self::Configured(encoding) => Some(encoding),
         }
     }
+}
+
+/// Sets `body` as the JSON body of `builder`.
+///
+/// Use this instead of [`reqwest::RequestBuilder::json`]: it allocates the
+/// encoded body once.
+pub(crate) fn json(
+    builder: reqwest::RequestBuilder,
+    body: &(impl serde::Serialize + ?Sized),
+) -> Result<reqwest::RequestBuilder, ModelError> {
+    Ok(builder
+        .header(reqwest::header::CONTENT_TYPE, "application/json")
+        .body(encoding::json_bytes(body)?))
 }
 
 /// Sends the serialized request without changing response/SSE negotiation.

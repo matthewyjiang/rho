@@ -8,14 +8,15 @@ use crate::cdp::target::{AttachedToTarget, DetachedFromTarget};
 use crate::cdp::{EventKind, SessionId};
 use crate::CloseReason;
 use serde::Deserialize;
-use serde_json::Value;
+use serde_json::value::RawValue;
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use tokio::sync::{mpsc, oneshot};
 
 /// What a waiting call receives.
 pub(super) enum Reply {
-    Result(Value),
+    /// The result as text, which the caller decodes into its type.
+    Result(Box<RawValue>),
     Error {
         code: i64,
         message: String,

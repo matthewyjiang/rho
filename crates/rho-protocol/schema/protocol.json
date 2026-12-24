@@ -4867,6 +4867,11 @@
           "type": "string"
         },
         {
+          "const": "started_sessions_inherit",
+          "description": "Child sessions follow their starter's choice live. Changes apply\nimmediately, including [`super::SESSION_STARTED_INHERIT`].\n\n# Next major\n\nNEXT_MAJOR(rho-protocol): drop the StartedSessionsInherit feature gate.\n\nEarlier daemons copy the choice and defer changes until turn end.",
+          "type": "string"
+        },
+        {
           "const": "join_once",
           "description": "It vouches for a person's client to the machines linked with\nit, and takes such a vouch: it serves [`super::DEVICE_VOUCH`],\n[`super::MESH_DEVICE_MINT`] and [`super::MESH_ACCEPT_VOUCHED`],\nlinks a machine with every machine one is linked with and removes one\nfrom every machine ([`super::MESH_LINK_ALL`],\n[`super::MESH_VOUCH_LINK`], [`super::MESH_LINK_MINT`],\n[`super::MESH_REMOVE_EVERYWHERE`], [`super::MESH_UNLINK_PEER`]),\nkeeps the client id a device sends when it redeems its code\n([`crate::PairRequest::client_id`]), and reports\n[`super::LinkedMachine::vouch_accepted`]. It revokes a client's\ndevices everywhere, and takes such a revoke: it serves\n[`super::DEVICE_REVOKE_EVERYWHERE`], [`super::DEVICE_REVOKES`],\n[`super::DEVICE_REVOKES_DISMISS`] and [`super::MESH_DEVICE_REVOKE`],\nand lists [`super::Device::also_on`]. A machine asks a linked\nmachine to mint or revoke only once that machine's link hello names\nthis; an earlier one would refuse the call with\n[`crate::ErrorCode::NotForLinkedMachines`].\n\n# Next major\n\nNEXT_MAJOR(rho-protocol): drop the JoinOnce feature gate with the Mesh one; every daemon vouches for devices.\n\nA daemon of an earlier minor does not serve the methods, so a client\nand a linked machine tell one that does by this name until then.",
           "type": "string"
@@ -20405,7 +20410,7 @@
       "type": "object"
     },
     "SessionChange": {
-      "description": "One change to a loaded session, applied between its turns: a setting, or\nan edit to its context or to where its conversation continues from. A setting's value must be one the session's\n[`SessionOptions`] offers; any other is [`crate::ErrorCode::InvalidParams`].",
+      "description": "One change to a loaded session: a setting, or\nan edit to its context or to where its conversation continues from. A setting's value must be one the session's\n[`SessionOptions`] offers; any other is [`crate::ErrorCode::InvalidParams`].",
       "oneOf": [
         {
           "description": "Switch to `model`, one of [`ModelOptions::available`]. The session\nkeeps its reasoning level, or refuses a model that cannot.\n\nA switch to another model of a Rho session with a reply since its\nfirst turn or its last handoff hands the conversation off first, as a\ncompaction with the trigger [`super::CompactionTrigger::Handoff`] and\nits [`super::SessionEvent::Handoff`]; one that keeps the model, as on\nanother auth, keeps the history. A handoff that does not complete\nanswers [`crate::ErrorCode::HandoffFailed`], the session still on its\nmodel.",
@@ -20528,7 +20533,7 @@
           "type": "object"
         },
         {
-          "description": "Open the sessions this session starts through session control (the\n`sessions` tool's `new`, which names it as\n[`super::SessionNewParams::parent`]) in `mode`, as if a person had\nset it on each before its first turn; absent, they take the\nconfig's. A person's client sets it; no tool rho gives the model\ndoes. The sessions this session's subagents and workflow nodes start\ntake it too, and each session started under it keeps a copy as its\nown choice, so the sessions that one starts open in `mode` as well,\nuntil a person changes it there: changing it here later does not\nchange what sessions already started hand to the sessions they\nstart. `Unknown`, or `auto` while the config has\nno permission-classifier model, is\n[`crate::ErrorCode::InvalidParams`]. The session reports its choice as\n[`super::SessionEvent::StartedSessionDefaults`]. It is kept with the\nsession apart from the session's own settings: setting it leaves the\nsession following the config, or keeping its settings, as before.\nSent while the session's turn runs, it waits for that turn's end, as\nevery change does, so the sessions that turn starts meanwhile open\nwith the choice as it was.",
+          "description": "Open the sessions this session starts through session control (the\n`sessions` tool's `new`, which names it as\n[`super::SessionNewParams::parent`]) in `mode`, as if a person had\nset it on each before its first turn; absent, they take the\nconfig's. A person's client sets it; no tool rho gives the model\ndoes. The sessions this session's subagents and workflow nodes start\ntake it too. With [`super::DaemonFeature::StartedSessionsInherit`],\nthe whole choice follows the starter until a person changes any\npart here. [`SESSION_STARTED_INHERIT`] removes that override.\n`Unknown`, or `auto` while the config has\nno permission-classifier model, is\n[`crate::ErrorCode::InvalidParams`]. The session reports its choice as\n[`super::SessionEvent::StartedSessionDefaults`]. It is kept with the\nsession apart from the session's own settings: setting it leaves the\nsession following the config, or keeping its settings, as before.",
           "properties": {
             "kind": {
               "const": "started_session_permission_mode",
@@ -20551,7 +20556,7 @@
           "type": "object"
         },
         {
-          "description": "Open the sessions this session starts through session control on\n`model`, one of [`ModelOptions::available`], as\n[`Self::StartedSessionPermissionMode`] sets their mode, and carried\ndown and kept as that one is; absent, they take the config's. A\nmodel the `new` call names itself still wins for that session, and\na session whose agent names its own model, preferred or required,\nruns that one, and does not need `model` to resolve. Each\nstarted session runs `model` on an auth that has credentials, as a\n[`Self::Model`] with no `auth` picks; one it no longer resolves to\nfails the `new`. While the session keeps a saved choice this daemon\ncannot read, it is [`crate::ErrorCode::InvalidParams`]: a\n[`Self::StartedSessionPermissionMode`] replaces that choice first.\nSent while the session's turn runs, it waits for that turn's end, as\n[`Self::StartedSessionPermissionMode`] does. They run on rho's own\nloop: it replaces a runtime [`Self::StartedSessionRuntime`] chose.",
+          "description": "Open the sessions this session starts through session control on\n`model`, one of [`ModelOptions::available`], as\n[`Self::StartedSessionPermissionMode`] sets their mode, and carried\ndown and kept as that one is; absent, they take the config's. A\nmodel the `new` call names itself still wins for that session, and\na session whose agent names its own model, preferred or required,\nruns that one, and does not need `model` to resolve. Each\nstarted session runs `model` on an auth that has credentials, as a\n[`Self::Model`] with no `auth` picks; one it no longer resolves to\nfails the `new`. While the session keeps a saved choice this daemon\ncannot read, it is [`crate::ErrorCode::InvalidParams`]: a\n[`Self::StartedSessionPermissionMode`] replaces that choice first.\nThey run on rho's own\nloop: it replaces a runtime [`Self::StartedSessionRuntime`] chose.",
           "properties": {
             "kind": {
               "const": "started_session_model",
@@ -20574,7 +20579,7 @@
           "type": "object"
         },
         {
-          "description": "Open the sessions this session starts through session control on\n`runtime`, as its built-in agent when the `new` names no agent, and\non `model`, one of the models [`super::RUNTIME_LIST`] lists for it:\nfor rho's own loop one of [`ModelOptions::available`], for a\n[`super::RuntimeModels::Static`]\nor [`super::RuntimeModels::LastSeen`] list one that list carries,\nthough the runtime may take others, and for an\n[`super::RuntimeModels::Unlisted`] runtime none. Absent, they open on\nthe runtime's own default, which for rho's loop is the config's\nmodel. One change sets both, so no change leaves the runtime of one\nchoice with the model of another, and it is otherwise as\n[`Self::StartedSessionModel`], which `runtime` `rho` is the same as:\ncarried down and kept with the session, reported as\n[`StartedSessionDefaults`], and waiting for the turn under way.\n`Unknown`, a model whose provider is not the runtime's, or one the\nruntime does not list, is [`crate::ErrorCode::InvalidParams`].\n\nThe `new` call's own choices still win for its session: a `runtime`\nit names decides the runtime, and a chosen model of another runtime\nthen does not apply; a `model` it names, which is rho's, replaces\nthe chosen model and runtime. Of a `new` that names only an `agent`,\nan agent on its starter's model (`session_model: starter`) runs on\nits starter's runtime where that is rho's loop or Claude Code, one\nthat reports to its starter (`starter_hears: reports`) on `runtime`,\nand any other on rho's loop. An agent the runtime so decided cannot\nrun fails that `new` with [`crate::ErrorCode::SessionOpenFailed`],\nsaying who decided it and why it cannot. A chosen runtime the\nclient starting a session cannot run it on\n([`super::RuntimeInfo::unavailable`]) fails that `new` with\n[`crate::ErrorCode::SessionOpenFailed`] and the reason, rather than\nopen it on rho's loop. A daemon that does not name\n[`super::DaemonFeature::StartedSessionRuntimes`] refuses the change\nas [`crate::ErrorCode::InvalidParams`].\n\n# Next major\n\nNEXT_MAJOR(rho-protocol): add an optional `runtime` to SessionChange::StartedSessionModel, absent meaning rho's loop, and remove SessionChange::StartedSessionRuntime.\n\nA shipped variant cannot take a field in a minor, and a daemon that\npredates the field would ignore it and take the model alone, on rho's\nloop, where a new change fails to decode. Until then send this\nchange, and [`Self::StartedSessionModel`] to a daemon that predates\nit.",
+          "description": "Open the sessions this session starts through session control on\n`runtime`, as its built-in agent when the `new` names no agent, and\non `model`, one of the models [`super::RUNTIME_LIST`] lists for it:\nfor rho's own loop one of [`ModelOptions::available`], for a\n[`super::RuntimeModels::Static`]\nor [`super::RuntimeModels::LastSeen`] list one that list carries,\nthough the runtime may take others, and for an\n[`super::RuntimeModels::Unlisted`] runtime none. Absent, they open on\nthe runtime's own default, which for rho's loop is the config's\nmodel. One change sets both, so no change leaves the runtime of one\nchoice with the model of another, and it is otherwise as\n[`Self::StartedSessionModel`], which `runtime` `rho` is the same as:\ncarried down and kept with the session, reported as\n[`StartedSessionDefaults`].\n`Unknown`, a model whose provider is not the runtime's, or one the\nruntime does not list, is [`crate::ErrorCode::InvalidParams`].\n\nThe `new` call's own choices still win for its session: a `runtime`\nit names decides the runtime, and a chosen model of another runtime\nthen does not apply; a `model` it names, which is rho's, replaces\nthe chosen model and runtime. Of a `new` that names only an `agent`,\nan agent on its starter's model (`session_model: starter`) runs on\nits starter's runtime where that is rho's loop or Claude Code, one\nthat reports to its starter (`starter_hears: reports`) on `runtime`,\nand any other on rho's loop. An agent the runtime so decided cannot\nrun fails that `new` with [`crate::ErrorCode::SessionOpenFailed`],\nsaying who decided it and why it cannot. A chosen runtime the\nclient starting a session cannot run it on\n([`super::RuntimeInfo::unavailable`]) fails that `new` with\n[`crate::ErrorCode::SessionOpenFailed`] and the reason, rather than\nopen it on rho's loop. A daemon that does not name\n[`super::DaemonFeature::StartedSessionRuntimes`] refuses the change\nas [`crate::ErrorCode::InvalidParams`].\n\n# Next major\n\nNEXT_MAJOR(rho-protocol): add an optional `runtime` to SessionChange::StartedSessionModel, absent meaning rho's loop, and remove SessionChange::StartedSessionRuntime.\n\nA shipped variant cannot take a field in a minor, and a daemon that\npredates the field would ignore it and take the model alone, on rho's\nloop, where a new change fails to decode. Until then send this\nchange, and [`Self::StartedSessionModel`] to a daemon that predates\nit.",
           "properties": {
             "kind": {
               "const": "started_session_runtime",
@@ -20601,7 +20606,7 @@
           "type": "object"
         },
         {
-          "description": "Open the sessions this session starts through session control at\nreasoning `level`, as [`Self::StartedSessionPermissionMode`] sets\ntheir mode, and carried down and kept as that one is; absent, they\ntake the config's. Each started session on rho's loop runs at the\nlevel its model takes nearest to `level`, as a model switch keeps\nthe session's level, and one whose model has no reasoning to set\nignores it. A session whose agent names its own reasoning level, one\non its starter's model (`session_model: starter`), which reasons as\nits starter does, and one that runs on another runtime keep the\nchoice only for the sessions they start. `Unknown` is [`crate::ErrorCode::InvalidParams`], and so\nis any level while the session keeps a saved choice this daemon\ncannot read: a [`Self::StartedSessionPermissionMode`] replaces that\nchoice first. Sent while the session's turn runs, it waits for that\nturn's end, as [`Self::StartedSessionPermissionMode`] does. A daemon\nthat does not name [`super::DaemonFeature::StartedSessionReasoning`]\nrefuses it as an unknown change.\n\nThe choice is saved with the session. A rho that predates the level\ncannot read a saved choice that holds one, and refuses to start\nsessions under it until a person sets their permission mode again,\nas with a chosen runtime; a choice with no level reads as before.",
+          "description": "Open the sessions this session starts through session control at\nreasoning `level`, as [`Self::StartedSessionPermissionMode`] sets\ntheir mode, and carried down and kept as that one is; absent, they\ntake the config's. Each started session on rho's loop runs at the\nlevel its model takes nearest to `level`, as a model switch keeps\nthe session's level, and one whose model has no reasoning to set\nignores it. A session whose agent names its own reasoning level, one\non its starter's model (`session_model: starter`), which reasons as\nits starter does, and one that runs on another runtime keep the\nchoice only for the sessions they start. `Unknown` is [`crate::ErrorCode::InvalidParams`], and so\nis any level while the session keeps a saved choice this daemon\ncannot read: a [`Self::StartedSessionPermissionMode`] replaces that\nchoice first. A daemon\nthat does not name [`super::DaemonFeature::StartedSessionReasoning`]\nrefuses it as an unknown change.\n\nThe choice is saved with the session. A rho that predates the level\ncannot read a saved choice that holds one, and refuses to start\nsessions under it until a person sets their permission mode again,\nas with a chosen runtime; a choice with no level reads as before.",
           "properties": {
             "kind": {
               "const": "started_session_reasoning",
@@ -20902,7 +20907,7 @@
       "type": "object"
     },
     "SessionConfigureResponse": {
-      "description": "Result of [`SESSION_CONFIGURE`], once the change applied, after the turn\nunder way, if any, ended: the change applies from the next turn, and\nthese are the session's options with it. Every attached client also\nreceives them as [`super::SessionEvent::OptionsChanged`] when they\nchanged.",
+      "description": "Result of [`SESSION_CONFIGURE`]: the session's options once the\nchange applies. Every attached client also\nreceives them as [`super::SessionEvent::OptionsChanged`] when they\nchanged.",
       "properties": {
         "options": {
           "$ref": "#/$defs/SessionOptions"
@@ -21735,6 +21740,20 @@
           "properties": {
             "type": {
               "const": "started_session_defaults",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type"
+          ],
+          "type": "object"
+        },
+        {
+          "$ref": "#/$defs/StartedSessionsSource",
+          "description": "Sent after [`Self::Engine`] on reset when there is a source, and\nwith [`Self::StartedSessionDefaults`] whenever either changes.\n\n# Next major\n\nNEXT_MAJOR(rho-protocol): fold StartedSessionsSource into StartedSessionDefaults.\n\nA new field would break Rust struct literals. Read both events until then.",
+          "properties": {
+            "type": {
+              "const": "started_sessions_source",
               "type": "string"
             }
           },
@@ -24453,6 +24472,22 @@
       },
       "type": "object"
     },
+    "SessionStartedInheritParams": {
+      "description": "Params of [`SESSION_STARTED_INHERIT`].",
+      "properties": {
+        "session": {
+          "$ref": "#/$defs/SessionId"
+        }
+      },
+      "required": [
+        "session"
+      ],
+      "type": "object"
+    },
+    "SessionStartedInheritResponse": {
+      "description": "Result of [`SESSION_STARTED_INHERIT`].",
+      "type": "object"
+    },
     "SessionSteerQuery": {
       "description": "What [`SESSION_STEER`](super::SESSION_STEER)'s params carry: [`SessionSteerParams`], flat,\nand what that struct cannot take in a protocol minor. A client that\nsends only [`SessionSteerParams`] steers with text alone, as the person;\none that sends this type asks with [`crate::methods::SessionSteerQueried`].\n\n# Next major\n\nNEXT_MAJOR(rho-protocol): replace SessionSteerParams::text with content: Vec<ContentBlock>, as a prompt carries, add from, idempotency_key and expected_turn to SessionSteerParams, and remove SessionSteerQuery, SessionSteerQueried and Service::steer_session_query.\n\n`SessionSteerParams` has only public fields and is not\n`#[non_exhaustive]`, so a field is a major change. Until then the schema\npublishes [`SESSION_STEER`](super::SESSION_STEER)'s params as this type.",
       "properties": {
@@ -25758,6 +25793,28 @@
           "description": "The runtime they run on, as its built-in agent or the agent that\nreports to its starter their `new` names; absent for rho's own\nloop, which the daemon never reports as `rho`, as from a daemon that\ndoes not name [`super::DaemonFeature::StartedSessionRuntimes`]. A\nclient reads `rho` as absent, and shows `Unknown`, a runtime a newer\ndaemon knows, as chosen but not one it can offer."
         }
       },
+      "type": "object"
+    },
+    "StartedSessionsSource": {
+      "description": "Whose choice the session follows or overrides. No `session` clears\nthe source, for example when the starter is deleted.",
+      "properties": {
+        "overridden": {
+          "type": "boolean"
+        },
+        "session": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/SessionId"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "overridden"
+      ],
       "type": "object"
     },
     "StatusParams": {
@@ -31285,6 +31342,14 @@
       },
       "result": {
         "$ref": "#/$defs/SessionSeenResponse"
+      }
+    },
+    "rho/session/started/inherit": {
+      "params": {
+        "$ref": "#/$defs/SessionStartedInheritParams"
+      },
+      "result": {
+        "$ref": "#/$defs/SessionStartedInheritResponse"
       }
     },
     "rho/session/steer": {

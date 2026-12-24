@@ -349,6 +349,11 @@ mod memory;
 #[path = "support/daemon_pull_requests.rs"]
 mod pull_requests;
 
+// Unix: the `gh` it reads pull requests with is a shell script.
+#[cfg(unix)]
+#[path = "support/daemon_unattended.rs"]
+mod unattended;
+
 #[path = "support/key_checking_provider.rs"]
 mod key_checking_provider;
 

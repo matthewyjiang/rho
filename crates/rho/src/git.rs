@@ -55,8 +55,11 @@ pub(crate) const GIT_DEADLINE: Duration = Duration::from_secs(5);
 /// `environment`, so it is the git the user's shell finds, configured as
 /// there, less [`LOCATION_ENV`]; never asking for a password, with no
 /// input, and killed when dropped, as when the stream it feeds closes.
+/// git is found on the client's `PATH` here, so the daemon starts it with
+/// `posix_spawn` rather than forking itself
+/// ([`rho_tools::process_session::program_on_path`]).
 pub(crate) fn host_command(dir: &Path, environment: &ClientEnvironment) -> tokio::process::Command {
-    let mut command = tokio::process::Command::new("git");
+    let mut command = on_client_path("git", dir, environment);
     command.env_clear().envs(environment.iter());
     // After `env_clear`, which forgets the removals made before it.
     for name in LOCATION_ENV {
@@ -68,4 +71,31 @@ pub(crate) fn host_command(dir: &Path, environment: &ClientEnvironment) -> tokio
         .stdin(Stdio::null())
         .kill_on_drop(true);
     command
+}
+
+/// A command for `program` as a child with only `environment` finds it,
+/// working in `dir`.
+fn on_client_path(
+    program: &str,
+    dir: &Path,
+    environment: &ClientEnvironment,
+) -> tokio::process::Command {
+    #[cfg(unix)]
+    {
+        let path = crate::client_variables::find(environment.iter(), "PATH");
+        let found = rho_tools::process_session::program_on_path(
+            program.as_ref(),
+            path.map(std::ffi::OsStr::new),
+            dir,
+        );
+        if let Some(found) = found {
+            use std::os::unix::process::CommandExt;
+            let mut command = tokio::process::Command::new(found);
+            command.as_std_mut().arg0(program);
+            return command;
+        }
+    }
+    #[cfg(not(unix))]
+    let _ = (dir, environment);
+    tokio::process::Command::new(program)
 }

@@ -7,6 +7,7 @@ use super::{json, Event};
 use crate::cdp::SessionId;
 use crate::CloseReason;
 use serde::Deserialize;
+use serde_json::value::RawValue;
 use serde_json::Value;
 use std::io::{BufRead, BufReader, ErrorKind, Read, Write};
 use std::sync::{mpsc, Arc};
@@ -17,7 +18,9 @@ use std::sync::{mpsc, Arc};
 #[serde(rename_all = "camelCase")]
 struct RawMessage {
     id: Option<u64>,
-    result: Option<Value>,
+    /// Kept as text: a large page's answer, such as its accessibility tree,
+    /// takes several times its size as a [`Value`].
+    result: Option<Box<RawValue>>,
     error: Option<RawError>,
     method: Option<String>,
     #[serde(default)]
@@ -31,8 +34,10 @@ struct RawError {
     message: String,
 }
 
-fn parse(frame: &[u8]) -> Result<Incoming, String> {
-    let raw: RawMessage = json::decode(frame).map_err(|error| error.to_string())?;
+/// Takes the frame, so that its bytes are freed before a caller decodes the
+/// result.
+fn parse(frame: Vec<u8>) -> Result<Incoming, String> {
+    let raw: RawMessage = json::decode(&frame).map_err(|error| error.to_string())?;
     match (raw.id, raw.method) {
         (Some(id), _) => {
             let reply = match (raw.error, raw.result) {
@@ -63,7 +68,7 @@ pub(super) fn read_loop(reader: impl Read, shared: Arc<Shared>) {
                     // The pipe ended in the middle of a message.
                     break CloseReason::PipeClosed;
                 }
-                match parse(&frame) {
+                match parse(frame) {
                     Ok(message) => shared.dispatch(message),
                     Err(detail) => break CloseReason::Malformed(detail.into()),
                 }

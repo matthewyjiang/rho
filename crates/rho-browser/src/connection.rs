@@ -1,6 +1,8 @@
 use crate::capture::Capture;
 use crate::cdp::{self, Command, EventKind, SessionId, TargetId};
 use crate::{CdpError, CloseReason};
+use serde::de::DeserializeOwned;
+use serde_json::value::RawValue;
 use serde_json::{json, Value};
 use shared::{Answer, Reply, Shared};
 use std::io::{Read, Write};
@@ -164,8 +166,10 @@ impl Connection {
 
     /// Sends a browser-level command outside the typed subset in [`cdp`].
     pub async fn call_raw(&self, method: &str, params: Value) -> Result<Value, CdpError> {
-        self.request(&Scope::Browser, method, params, Answer::ToCaller)
-            .await
+        let result = self
+            .request(&Scope::Browser, method, params, Answer::ToCaller)
+            .await?;
+        decode(method, &result)
     }
 
     /// Why the connection closed, such as the browser exiting, or `None`
@@ -236,10 +240,7 @@ impl Connection {
             detail: error.to_string(),
         })?;
         let result = self.request(scope, C::METHOD, params, answer).await?;
-        serde_json::from_value(result).map_err(|error| CdpError::Decode {
-            method: C::METHOD.to_owned(),
-            detail: error.to_string(),
-        })
+        decode(C::METHOD, &result)
     }
 
     async fn request(
@@ -248,7 +249,7 @@ impl Connection {
         method: &str,
         params: Value,
         answer: Answer,
-    ) -> Result<Value, CdpError> {
+    ) -> Result<Box<RawValue>, CdpError> {
         let id = self.inner.next_id.fetch_add(1, Ordering::Relaxed);
         let mut message = json!({ "id": id, "method": method, "params": params });
         if let Scope::Session(session) = scope {
@@ -291,6 +292,15 @@ impl Connection {
             Err(_) => Err(closed(CloseReason::PipeClosed)),
         }
     }
+}
+
+/// Decodes the result of `method`. An answer that does not fit its type fails
+/// that call alone.
+fn decode<T: DeserializeOwned>(method: &str, result: &RawValue) -> Result<T, CdpError> {
+    json::decode(result.get().as_bytes()).map_err(|error| CdpError::Decode {
+        method: method.to_owned(),
+        detail: error.to_string(),
+    })
 }
 
 /// Removes a call from the waiting calls when dropped. After the reply has
@@ -367,14 +377,16 @@ impl PageSession {
 
     /// Sends a command to this target outside the typed subset in [`cdp`].
     pub async fn call_raw(&self, method: &str, params: Value) -> Result<Value, CdpError> {
-        self.connection
+        let result = self
+            .connection
             .request(
                 &Scope::Session(self.session_id.clone()),
                 method,
                 params,
                 Answer::ToCaller,
             )
-            .await
+            .await?;
+        decode(method, &result)
     }
 
     /// This target's events from now on, with the same lag rule as

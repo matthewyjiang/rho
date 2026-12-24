@@ -59,7 +59,7 @@ const LIST_EVERY: Duration = Duration::from_secs(60);
 /// looked up for the first time: no event says when that ends, as the TUI
 /// does not follow that session. A lookup that fails has a trouble, which
 /// ends this.
-const LOOKING_EVERY: Duration = Duration::from_secs(5);
+pub(super) const LOOKING_EVERY: Duration = Duration::from_secs(5);
 
 /// How long a terminal that never reported its focus counts as looked at
 /// after launch and after each key or click. As long as the daemon goes on

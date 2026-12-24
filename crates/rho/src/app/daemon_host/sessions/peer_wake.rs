@@ -621,7 +621,10 @@ impl Sessions {
         }
         // The rest are not loaded, so none ends a turn meanwhile. A turn
         // that will continue tells of its own end instead, and a session
-        // pull request news reopens may still report.
+        // pull request news reopens may still report: one the idle unload
+        // took, which had nothing else to wait for. One a daemon's end took
+        // may have lost other work or an open question with it, so it
+        // stopped though news may open it too.
         let skip = |session: &SessionId| {
             others.iter().any(|other| other.id == *session) || self.restart_resumes.waits(session)
         };
@@ -657,6 +660,8 @@ impl Sessions {
             self.tell_untold(inbox, &starter_address, end);
         }
         // Last: a session told anything else here is told that instead.
+        let news_opens = self.opened_by_news();
+        let wakes = |session: &SessionId| wakes(session) || news_opens.contains(session);
         self.tell_restarted(&starter_address, inbox, wakes);
         // And what other machines told it of theirs (see `remote_notices`).
         self.tell_kept_for(starter, inbox);
