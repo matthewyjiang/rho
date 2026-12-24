@@ -284,7 +284,6 @@ mod tool_output_ui;
 mod tool_search;
 mod tree_actions;
 mod turn_prompt;
-mod unfollowed_jobs;
 mod usage_cost;
 mod view;
 mod view_composer;

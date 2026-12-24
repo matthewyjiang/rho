@@ -195,7 +195,7 @@ pub(super) fn run_daemon_gone(runner: &ScenarioRunner) -> Result<ScenarioOutcome
     let result = (|| -> Result<()> {
         for (command, told) in [
             ("restart", "reconnected to rho daemon"),
-            ("stop", "could not follow the daemon session"),
+            ("stop", "the rho daemon stopped"),
         ] {
             harness.set_phase(command);
             harness.wait_for_text(MODEL, STARTUP)?;

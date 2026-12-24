@@ -12,6 +12,7 @@ use tokio::sync::mpsc;
 
 use super::{
     begin_replay,
+    follow::Follow,
     initial_settings::{configure_all, Refused},
     tool_sources::{self, ToolSources},
     Attachment, DaemonSession, LOST,
@@ -160,8 +161,7 @@ impl DaemonSession {
             options: Some(response.options),
             origins: SettingOrigins::default(),
             events,
-            ended: false,
-            reattach: None,
+            follow: Follow::Live,
             tool_sources,
             tool_source_watch,
         };
