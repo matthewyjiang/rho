@@ -78,43 +78,6 @@ auth = "api-key"
 }
 
 #[test]
-fn saved_policy_backend_reads_legacy_without_deleting() {
-    let _guard = env_lock();
-    let rho_dir = tempfile::tempdir().unwrap();
-    let config_path = rho_dir.path().join("config.toml");
-    fs::write(
-        &config_path,
-        r#"
-[model]
-provider = "openai"
-model = "gpt-5.5"
-auth = "api-key"
-"#,
-    )
-    .unwrap();
-    let legacy_path = rho_dir.path().join(LEGACY_POLICY_FILE);
-    fs::write(&legacy_path, "file\n").unwrap();
-
-    let previous = std::env::var_os("RHO_HOME");
-    std::env::set_var("RHO_HOME", rho_dir.path());
-
-    let result = std::panic::catch_unwind(|| {
-        let backend = saved_policy_backend(Some(&config_path)).unwrap();
-        assert_eq!(backend, Some(CredentialStoreBackend::File));
-        assert!(
-            legacy_path.exists(),
-            "status/read must not delete legacy policy"
-        );
-    });
-
-    match previous {
-        Some(value) => std::env::set_var("RHO_HOME", value),
-        None => std::env::remove_var("RHO_HOME"),
-    }
-    result.unwrap();
-}
-
-#[test]
 fn configured_provider_rebuild_uses_selected_auth_mode() {
     let store = Arc::new(MemoryCredentialStore::default());
     save_openrouter_oauth_key(store.as_ref(), "oauth-secret").unwrap();
@@ -126,41 +89,45 @@ fn configured_provider_rebuild_uses_selected_auth_mode() {
     assert_eq!(provider.identity().model, "openai/gpt-4o");
 }
 
+// Covers: the legacy choice is used by each start, and its file goes only once
+// the default config holds a choice: not when the save fails, and not for
+// another config. A choice in config wins over the file.
+// Owner: credential store backend resolution
 #[test]
-fn initialize_from_config_migrates_legacy_policy_into_config() {
+fn a_legacy_choice_stays_until_the_default_config_has_one() {
+    use CredentialStoreBackend::{File, Os};
     let _guard = env_lock();
-    let rho_dir = tempfile::tempdir().unwrap();
-    let config_path = rho_dir.path().join("config.toml");
-    fs::write(
-        &config_path,
-        r#"
-[model]
-provider = "openai"
-model = "gpt-5.5"
-auth = "api-key"
-"#,
-    )
-    .unwrap();
+    // A relative `RHO_HOME`, while a start makes its config's path absolute.
+    let rho_dir = tempfile::tempdir_in(std::env::current_dir().unwrap()).unwrap();
     let legacy_path = rho_dir.path().join(LEGACY_POLICY_FILE);
-    fs::write(&legacy_path, "file\n").unwrap();
-
     let previous = std::env::var_os("RHO_HOME");
-    std::env::set_var("RHO_HOME", rho_dir.path());
+    std::env::set_var("RHO_HOME", rho_dir.path().file_name().unwrap());
 
     let result = std::panic::catch_unwind(|| {
-        let mut config = Config::load(Some(config_path.clone())).unwrap();
-        assert!(config.credential_store.is_none());
-        initialize_from_config(&mut config, &config_path).unwrap();
-        assert_eq!(config.credential_store, Some(CredentialStoreBackend::File));
-        assert!(
-            !legacy_path.exists(),
-            "startup migration removes legacy file"
-        );
-        let reloaded = Config::load(Some(config_path.clone())).unwrap();
-        assert_eq!(
-            reloaded.credential_store,
-            Some(CredentialStoreBackend::File)
-        );
+        let default = rho_dir.path().join("config.toml");
+        let other = rho_dir.path().join("other.toml");
+        // What the start uses, what config then says, and whether the file stays.
+        let start = |path: &Path| {
+            let mut config = Config::load(Some(path.to_path_buf())).unwrap();
+            initialize_from_config(&mut config, path).unwrap();
+            let saved = Config::load(Some(path.to_path_buf())).unwrap();
+            (
+                config.credential_store,
+                saved.credential_store,
+                legacy_path.exists(),
+            )
+        };
+        fs::write(&legacy_path, "file\n").unwrap();
+        let locked = crate::config_writer::edit_lock::acquire_edit_lock(&default).unwrap();
+        assert_eq!(start(&default), (Some(File), None, true));
+        assert_eq!(saved_policy_backend(None).unwrap(), Some(File));
+        drop(locked);
+        assert_eq!(start(&other), (Some(File), Some(File), true));
+        assert_eq!(start(&default), (Some(File), Some(File), false));
+
+        fs::write(&default, "[behavior]\ncredential_store = \"os\"\n").unwrap();
+        fs::write(&legacy_path, "file\n").unwrap();
+        assert_eq!(start(&default), (Some(Os), Some(Os), false));
     });
 
     match previous {
