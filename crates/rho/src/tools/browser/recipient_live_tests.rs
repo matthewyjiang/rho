@@ -49,8 +49,15 @@ const KINDS: &str = r##"<style>body { margin: 0 } iframe { display: block; borde
 <iframe srcdoc="<body style='margin: 0'><input style='width: 300px; height: 50px'>"></iframe>
 <iframe srcdoc="<body style='margin: 0'><input style='width: 300px; height: 50px'>" sandbox></iframe>
 <iframe src="http://127.0.0.2:PORT/around-page"></iframe>
-<iframe src="http://127.0.0.2:PORT/around-srcdoc"></iframe>"##;
+<iframe src="http://127.0.0.2:PORT/around-srcdoc"></iframe>
+<iframe src="http://127.0.0.2:PORT/to-blob"></iframe>
+<iframe src="http://127.0.0.2:PORT/to-blank"></iframe>
+<iframe src="http://127.0.0.2:PORT/to-data"></iframe>"##;
 const FIELD: &str = r##"<body style="margin: 0"><input style="width: 300px; height: 50px">"##;
+const TO_BLOB: &str =
+    "<script>location = URL.createObjectURL(new Blob(['<input>'], { type: 'text/html' }))</script>";
+const TO_BLANK: &str = "<script>location = 'about:blank'</script>";
+const TO_DATA: &str = "<script>location = 'data:text/html,<input>'</script>";
 const AROUND_PAGE: &str = r##"<body style="margin: 0"><iframe src="http://127.0.0.1:PORT/field" style="border: 0; width: 300px; height: 60px"></iframe>"##;
 const AROUND_SRCDOC: &str = r##"<body style="margin: 0"><iframe srcdoc="<body style='margin: 0'><input style='width: 300px; height: 50px'>" style="border: 0; width: 300px; height: 60px"></iframe>"##;
 
@@ -67,6 +74,9 @@ async fn serve() -> u16 {
                     Some("/frame") => FRAME,
                     Some("/kinds") => KINDS,
                     Some("/field") => FIELD,
+                    Some("/to-blob") => TO_BLOB,
+                    Some("/to-blank") => TO_BLANK,
+                    Some("/to-data") => TO_DATA,
                     Some("/around-page") => AROUND_PAGE,
                     Some("/around-srcdoc") => AROUND_SRCDOC,
                     _ => PAGE,
@@ -213,6 +223,21 @@ impl Fixture {
         values.try_into().expect("a page with one frame")
     }
 
+    /// Waits until no frame shows an address with `path` in it.
+    async fn gone(&self, path: &str) {
+        let mut held = self.tabs.hold().await.unwrap();
+        let tab = held.tabs.get(None).unwrap().tab();
+        let gone = async {
+            loop {
+                let frames = tab.frames(CALL_LIMIT).await.unwrap().frames;
+                if !frames.iter().any(|frame| frame.url.contains(path)) {
+                    break;
+                }
+            }
+        };
+        tokio::time::timeout(CALL_LIMIT, gone).await.unwrap();
+    }
+
     fn address(&self, host: &str, path: &str) -> String {
         format!("http://{host}:{}{path}", self.port)
     }
@@ -276,15 +301,17 @@ async fn an_action_in_another_sites_frame_needs_both_sites_allowed() {
 
 // Covers: which address the policy is asked about for each kind of frame, on
 // a click and on typing after it: a frame of the page's origin adds none, a
-// sandboxed one counts as another site, and one without a web address counts
-// as the nearest frame around it with one. A wrong one has a host allow a site
-// it never sees.
+// sandboxed one counts as another site, a srcdoc one as the frame that wrote
+// it, and one that moved itself to an address without a site as its origin, or
+// as that address when it has none. A wrong one has a host allow a site it
+// never sees.
 // Owner: browser tools, as a session runs them
 #[tokio::test]
 #[ignore = "needs chrome-headless-shell in RHO_BROWSER_EXECUTABLE"]
 async fn the_policy_hears_the_address_of_each_kind_of_frame() {
     for isolated in [false, true] {
         let fixture = Fixture::new(isolated, "/kinds").await;
+        fixture.gone("/to-").await;
         let page = fixture.address(PAGE_HOST, "/kinds");
         let cases = [
             ("same origin", None),
@@ -296,6 +323,11 @@ async fn the_policy_hears_the_address_of_each_kind_of_frame() {
             (
                 "srcdoc in another",
                 Some(fixture.address(FRAME_HOST, "/around-srcdoc")),
+            ),
+            ("moved to blob", Some(fixture.address(FRAME_HOST, ""))),
+            (
+                "moved to about:blank",
+                Some(fixture.address(FRAME_HOST, "")),
             ),
         ];
         let mut asked = Vec::new();
@@ -311,8 +343,42 @@ async fn the_policy_hears_the_address_of_each_kind_of_frame() {
             })
             .collect();
         assert_eq!(asked, expected, "isolated: {isolated}");
+        let moved_to_data = [click(50, 70 * 9 + 20)];
+        assert_eq!(
+            fixture.call(&[PAGE_HOST, FRAME_HOST], &moved_to_data).await,
+            (
+                vec![Some(ToolErrorKind::PolicyDenied)],
+                vec![page, "data:".to_owned()]
+            ),
+            "isolated: {isolated}"
+        );
         fixture.browsers.close().await;
     }
+}
+
+// Covers: when the tab moved to another site than the one the policy was asked
+// about, as it can while a person decides, the click is refused. Otherwise it
+// lands on a page nobody allowed.
+// Owner: browser tools, which frame gets an action
+#[tokio::test]
+#[ignore = "needs chrome-headless-shell in RHO_BROWSER_EXECUTABLE"]
+async fn an_action_stops_when_the_tab_moved_to_another_site() {
+    let fixture = Fixture::new(/*isolated*/ false, "/").await;
+    let mut held = fixture.tabs.hold().await.unwrap();
+    let open = held.tabs.get(None).unwrap();
+    let context = denying();
+    let allowed = fixture.address(FRAME_HOST, "/");
+    let asks = Asks::allowed(allowed, &context, Action::LeftClick);
+    let act = Act::Point {
+        pointer: Pointer::Left,
+        target: Target::Point { x: 50, y: 20 },
+        modifiers: Modifiers::NONE,
+    };
+    assert!(actions::run(open, &act, &asks).await.is_err());
+    let focused = open.evaluate("document.activeElement.id").await.unwrap();
+    assert_eq!(focused, json!(""));
+    drop(held);
+    fixture.browsers.close().await;
 }
 
 // Covers: when another site's frame takes the focus by script while the agent
@@ -375,6 +441,7 @@ async fn an_action_in_a_frame_rho_cannot_reach_is_refused() {
         .await
         .unwrap();
     let denying = denying();
+    let asks = asks(&open, &denying).await;
     let at = |y| Act::Point {
         pointer: Pointer::Left,
         target: Target::Point { x: 50, y },
@@ -383,17 +450,13 @@ async fn an_action_in_a_frame_rho_cannot_reach_is_refused() {
     let typed = Act::Type("s".to_owned());
     let mut acted = Vec::new();
     for act in [&at(20), &typed, &at(120)] {
-        acted.push(actions::run(&mut open, act, asks(&denying)).await.is_ok());
+        acted.push(actions::run(&mut open, act, &asks).await.is_ok());
     }
     // As a page can: the frame's element takes the focus.
     open.evaluate("document.querySelector('iframe').focus()")
         .await
         .unwrap();
-    acted.push(
-        actions::run(&mut open, &typed, asks(&denying))
-            .await
-            .is_ok(),
-    );
+    acted.push(actions::run(&mut open, &typed, &asks).await.is_ok());
     let field = open
         .evaluate("document.getElementById('field').value")
         .await

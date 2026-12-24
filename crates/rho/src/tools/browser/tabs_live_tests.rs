@@ -93,9 +93,9 @@ async fn click(tabs: &mut Tabs, pointer: Pointer, y: u32) {
         modifiers: Modifiers::NONE,
     };
     let context = denying();
-    actions::run(tabs.get(None).unwrap(), &act, asks(&context))
-        .await
-        .unwrap();
+    let open = tabs.get(None).unwrap();
+    let asks = asks(open, &context).await;
+    actions::run(open, &act, &asks).await.unwrap();
 }
 
 // Covers: a tab a page opens, by a target="_blank" link, a middle click or

@@ -1,6 +1,6 @@
 //! The `DOM` domain.
 
-use super::runtime::{ExecutionContextId, RemoteObject};
+use super::runtime::{ExecutionContextId, RemoteObject, RemoteObjectId};
 use super::{BackendNodeId, Command, Empty, FrameId};
 use serde::{Deserialize, Serialize};
 
@@ -101,9 +101,10 @@ impl Command for GetNodeForLocation {
 
 /// `DOM.describeNode`.
 #[derive(Debug, Clone, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct DescribeNode {
-    pub backend_node_id: BackendNodeId,
+#[serde(untagged, rename_all_fields = "camelCase")]
+pub enum DescribeNode {
+    Node { backend_node_id: BackendNodeId },
+    Object { object_id: RemoteObjectId },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
@@ -118,6 +119,15 @@ pub struct NodeDescription {
     /// element, the document's own.
     #[serde(default)]
     pub frame_id: Option<FrameId>,
+    #[serde(default)]
+    pub shadow_roots: Vec<ShadowRoot>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct ShadowRoot {
+    /// `open`, `closed` or the browser's own `user-agent`.
+    #[serde(rename = "shadowRootType", default)]
+    pub kind: String,
 }
 
 impl Command for DescribeNode {

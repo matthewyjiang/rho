@@ -13,10 +13,14 @@
 //! Scripts here run in rho's isolated world, where the page's scripts change
 //! nothing. Elements still can: `<img name=hasFocus>` hides
 //! `document.hasFocus`, so scripts take what they need from the prototypes.
+//! The browser names a world by a number that a frame's next process uses
+//! again, for one of the page's own worlds, which could then answer as it
+//! likes. So each script gets its world anew, and its answer counts only if
+//! the frame still shows the same document after it.
 
 use crate::cdp::dom::{DescribeNode, GetBoxModel, GetNodeForLocation, Quad};
 use crate::cdp::page::{CreateIsolatedWorld, FrameTree, GetFrameTree};
-use crate::cdp::runtime::{Evaluate, ExecutionContextId};
+use crate::cdp::runtime::{Evaluate, ReleaseObject, RemoteObject};
 use crate::cdp::{Command, FrameId};
 use crate::tab::Tab;
 use crate::{CdpError, PageSession};
@@ -25,12 +29,11 @@ use serde::Deserialize;
 use serde_json::Value;
 use std::sync::Arc;
 use std::time::Duration;
-use tokio::sync::OnceCell;
 use tokio::task::JoinSet;
 
 /// How long the frames beside each other have to say which one has the
-/// keyboard focus, when the document around them cannot. 19 frames took
-/// 1.3 ms, 400 up to 290 (chrome-headless-shell 158, Linux). Only a frame
+/// keyboard focus, once the document around them says that one may. 19 frames
+/// took 1.3 ms, 400 up to 290 (chrome-headless-shell 158, Linux). Only a frame
 /// stuck in a script takes longer, and the focus is then likely elsewhere.
 const FOCUS_LIMIT: Duration = Duration::from_secs(1);
 
@@ -51,7 +54,6 @@ pub struct Frame {
     /// Such as `about:srcdoc` for one whose document its parent wrote.
     pub url: String,
     session: PageSession,
-    world: Arc<OnceCell<ExecutionContextId>>,
 }
 
 /// Whose document a frame shows, as its scripts see it: a sandboxed frame has
@@ -76,8 +78,9 @@ pub struct Frames {
     /// The page first, and each frame after the one around it when both share
     /// a process.
     pub frames: Vec<Frame>,
-    /// Frames with a process of their own that did not answer in time. What is
-    /// inside them, and in the same process, is not known.
+    /// Frames with a process of their own that did not answer in time, or not
+    /// as they should. What is inside them, and in the same process, is not
+    /// known.
     pub silent: Vec<FrameId>,
 }
 
@@ -109,28 +112,37 @@ pub enum FrameError {
     /// Such as a frame that is moving to another process.
     #[error("the page's frames are changing, or one of them cannot be reached")]
     Unsettled,
-    #[error("a frame did not say within {} s whether it has the keyboard focus", FOCUS_LIMIT.as_secs())]
+    /// Within a pixel of it, where the browser's rounding decides.
+    #[error("the point is on the edge of a frame")]
+    Edge,
+    #[error("a frame did not say whether it has the keyboard focus")]
     Silent,
 }
 
-/// Where a document has the keyboard focus. The active element may be a
-/// shadow host whose root is closed, which hides what in it has the focus,
-/// such as a frame.
-const FOCUS: &str = r##"(() => {
-  const own = (name) => Object.getOwnPropertyDescriptor(Document.prototype, name).get.call(document);
-  let at = own("activeElement");
+/// The element that has a document's keyboard focus, inside open shadow roots
+/// too. For what is inside a closed one, or a frame, it is the element that
+/// holds that.
+const ACTIVE: &str = r##"(() => {
+  const active = Object.getOwnPropertyDescriptor(Document.prototype, "activeElement");
+  let at = active.get.call(document);
   while (at?.shadowRoot?.activeElement) at = at.shadowRoot.activeElement;
-  const holder =
-    at === null || at === own("body") || at === own("documentElement") ? "nothing"
-    : ["a", "button", "input", "select", "textarea"].includes(at.localName) ? "element"
-    : ["embed", "fencedframe", "frame", "iframe", "object"].includes(at.localName) ? "frame"
-    : "unclear";
-  return { focused: Document.prototype.hasFocus.call(document), holder };
+  return at;
 })()"##;
+
+/// What [`ACTIVE`] is, and whether the document, or a frame in it, has the
+/// focus. The names are the elements that can have a shadow root.
+const FOCUS: &str = r##"(at) => ({
+  focused: Document.prototype.hasFocus.call(document),
+  holder:
+    ["embed", "fencedframe", "frame", "iframe", "object"].includes(at?.localName) ? "frame"
+    : at?.localName.includes("-") || ["article", "aside", "blockquote", "body", "div", "footer",
+        "h1", "h2", "h3", "h4", "h5", "h6", "header", "main", "nav", "p", "section", "span"]
+        .includes(at?.localName) ? "host"
+    : "element",
+})"##;
 
 #[derive(Debug, Clone, Copy, Deserialize)]
 struct Focus {
-    /// Whether the document, or a frame in it, has the focus.
     focused: bool,
     holder: Holder,
 }
@@ -138,26 +150,12 @@ struct Focus {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "snake_case")]
 enum Holder {
-    /// An element with nothing inside it that could have the focus instead.
+    /// The document's own element, or none.
     Element,
-    /// No element.
-    Nothing,
     /// The element of a frame, so what is inside it has the focus.
     Frame,
-    /// An element that may have a frame in a closed shadow root.
-    Unclear,
-}
-
-impl Focus {
-    /// Whether the focus may be in a frame although no known one has it.
-    /// `covered` says whether capture covers the tab.
-    fn may_hide_frame(self, covered: bool) -> bool {
-        match self.holder {
-            Holder::Frame => true,
-            Holder::Unclear => !covered,
-            Holder::Element | Holder::Nothing => false,
-        }
-    }
+    /// An element with a closed shadow root, which may have a frame in it.
+    Host,
 }
 
 /// How far a document is scrolled, and the size of its viewport.
@@ -178,33 +176,38 @@ impl Frame {
     }
 
     /// Runs `expression` in rho's isolated world of the frame and returns its
-    /// value, once a promise it returns resolves. A frame the browser does not
-    /// draw may never answer, so bound the wait.
+    /// value, once a promise it returns resolves. Fails if the frame showed
+    /// another document when it ran. A frame the browser does not draw may
+    /// never answer, so bound the wait.
     pub async fn evaluate(&self, expression: &str) -> Result<Value, CdpError> {
+        let result = self.run(expression, /*return_by_value*/ true).await?;
+        Ok(result.value.unwrap_or(Value::Null))
+    }
+
+    async fn run(&self, expression: &str, return_by_value: bool) -> Result<RemoteObject, CdpError> {
         let world = CreateIsolatedWorld {
             frame_id: self.document.frame.clone(),
             world_name: "rho".to_owned(),
         };
-        let world = self
-            .world
-            .get_or_try_init(|| async {
-                let created = self.session.call(&world).await?;
-                Ok::<_, CdpError>(created.execution_context_id)
-            })
-            .await?;
-        let evaluated = self
-            .session
-            .call(&Evaluate {
-                expression: expression.to_owned(),
-                context_id: Some(*world),
-                return_by_value: true,
-                await_promise: true,
-                timeout: None,
-            })
-            .await?;
+        let world = self.session.call(&world).await?.execution_context_id;
+        let evaluate = Evaluate {
+            expression: expression.to_owned(),
+            context_id: Some(world),
+            return_by_value,
+            await_promise: true,
+            timeout: None,
+        };
+        // Sent in this order, so the frame is looked at after the script ran.
+        let (evaluated, now) = tokio::try_join!(
+            self.session.call(&evaluate),
+            self.session.call(&GetFrameTree {})
+        )?;
+        if !shows(&now.frame_tree, &self.document) {
+            return Err(unexpected("the frame shows another document".to_owned()));
+        }
         match evaluated.exception_details {
             Some(thrown) => Err(unexpected(thrown.text)),
-            None => Ok(evaluated.result.value.unwrap_or(Value::Null)),
+            None => Ok(evaluated.result),
         }
     }
 
@@ -221,9 +224,9 @@ impl Frame {
         })
     }
 
-    /// Whether an element of this very document has the keyboard focus. Costs
-    /// one call where [`Tab::focused_frame`] costs several, and says no when
-    /// only that can tell.
+    /// Whether an element of this very document has the keyboard focus, and
+    /// the frame still shows it. Costs less than [`Tab::focused_frame`], and
+    /// says no when only that can tell.
     pub async fn holds_focus(&self) -> bool {
         self.focus()
             .await
@@ -231,7 +234,28 @@ impl Frame {
     }
 
     async fn focus(&self) -> Result<Focus, CdpError> {
-        self.read(FOCUS).await
+        let mut focus: Focus = self.read(&format!("({FOCUS})({ACTIVE})")).await?;
+        if focus.holder == Holder::Host && !self.has_closed_root().await? {
+            focus.holder = Holder::Element;
+        }
+        Ok(focus)
+    }
+
+    /// Whether [`ACTIVE`] has a closed shadow root, which no script can tell.
+    async fn has_closed_root(&self) -> Result<bool, CdpError> {
+        let active = self.run(ACTIVE, /*return_by_value*/ false).await?;
+        let Some(object_id) = active.object_id else {
+            return Ok(false);
+        };
+        let described = DescribeNode::Object {
+            object_id: object_id.clone(),
+        };
+        let release = ReleaseObject { object_id };
+        // Best effort: the handle goes with the document anyway.
+        let (described, _) =
+            tokio::join!(self.session.call(&described), self.session.call(&release));
+        let roots = described?.node.shadow_roots;
+        Ok(roots.iter().any(|root| root.kind == "closed"))
     }
 }
 
@@ -240,6 +264,12 @@ fn unexpected(detail: String) -> CdpError {
         method: Evaluate::METHOD.to_owned(),
         detail,
     }
+}
+
+/// Whether `tree` has `document`.
+fn shows(tree: &FrameTree, document: &DocumentId) -> bool {
+    (tree.frame.id == document.frame && tree.frame.loader_id == document.loader)
+        || tree.child_frames.iter().any(|child| shows(child, document))
 }
 
 /// The frames `session` serves, its outermost first, which is in `parent`.
@@ -254,7 +284,6 @@ async fn served(session: PageSession, parent: Option<FrameId>) -> Result<Vec<Fra
             parent,
             url: tree.frame.url,
             session: session.clone(),
-            world: Arc::default(),
         });
         for child in tree.child_frames {
             add(child, Some(id.clone()), session, to);
@@ -288,16 +317,14 @@ impl Tab {
             match answer {
                 Ok(Ok(served)) => frames.extend(served),
                 // It went away meanwhile.
-                Ok(Err(_)) => {}
-                Err(_) => silent.push(id),
+                Ok(Err(CdpError::Detached { .. })) => {}
+                Ok(Err(_)) | Err(_) => silent.push(id),
             }
         }
         Ok(Frames { frames, silent })
     }
 
-    /// The frame that gets a pointer at `(x, y)` of the viewport. On the
-    /// border of a frame with a process of its own, which its parent gets, it
-    /// says the frame.
+    /// The frame that gets a pointer at `(x, y)` of the viewport.
     pub async fn frame_at(&self, x: f64, y: f64) -> Result<FramePath, FrameError> {
         let mut path: Vec<Frame> = Vec::new();
         let mut frames = served(self.page().clone(), None).await?;
@@ -323,7 +350,7 @@ impl Tab {
                 return Err(FrameError::Unsettled);
             }
             path.extend(outward.into_iter().rev());
-            let node = DescribeNode {
+            let node = DescribeNode::Node {
                 backend_node_id: hit.backend_node_id,
             };
             // The browser names a frame's own frame for its root element, and
@@ -348,8 +375,15 @@ impl Tab {
             let (right, down) = share(&drawn, x, y).ok_or(FrameError::Unsettled)?;
             frames = served(inner, Some(parent)).await?;
             view = frames[0].read(VIEW).await?;
-            x = (right * view.width).clamp(0.0, (view.width - 1.0).max(0.0));
-            y = (down * view.height).clamp(0.0, (view.height - 1.0).max(0.0));
+            (x, y) = (right * view.width, down * view.height);
+            let inside = x.min(view.width - x).min(y).min(view.height - y);
+            if inside <= -1.0 {
+                // On its border or padding, which the document around it gets.
+                return Ok(FramePath(path));
+            }
+            if inside < 1.0 {
+                return Err(FrameError::Edge);
+            }
         }
     }
 
@@ -383,11 +417,9 @@ impl Tab {
                     (focus, frames) = (inner, served);
                     path.push(child);
                 }
-                // On an element of the document after all, unless a frame has
-                // it that is not known here.
-                Asked::None if focus.focused && !focus.may_hide_frame(covered) => break,
+                // On an element in the closed shadow root after all.
+                Asked::None if focus.focused && focus.holder == Holder::Host && covered => break,
                 Asked::None => return Err(FrameError::Unsettled),
-                Asked::Silent if focus.holder == Holder::Nothing => break,
                 Asked::Silent => return Err(FrameError::Silent),
             }
         }
@@ -401,7 +433,7 @@ type FocusOf = (Focus, Frame, Arc<Vec<Frame>>);
 enum Asked {
     Focused(Focus, Frame, Arc<Vec<Frame>>),
     None,
-    /// None that answered.
+    /// None that answered, and not all did.
     Silent,
 }
 

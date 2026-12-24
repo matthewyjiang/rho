@@ -419,14 +419,18 @@ impl TabCapture {
     }
 
     /// The tab's frames with sessions of their own, each with the frame around
-    /// it. One that moves to another process has two for a moment: the newer
-    /// comes first.
+    /// it.
     pub(crate) fn isolated_frames(&self) -> Vec<(FrameId, PageSession)> {
         let held = self.lock();
-        let frames = held.sessions.iter().rev().filter_map(|attached| {
-            Some((attached.parent_frame.clone()?, attached.session.clone()))
+        let mut seen = HashSet::new();
+        // One that moves to another process has two for a moment, the newer
+        // one last.
+        let newest = held.sessions.iter().rev().filter_map(|attached| {
+            let parent = attached.parent_frame.clone()?;
+            seen.insert(attached.session.target_id())
+                .then(|| (parent, attached.session.clone()))
         });
-        frames.collect()
+        newest.collect()
     }
 
     /// What the tab logged after `after`, a number an earlier read gave.

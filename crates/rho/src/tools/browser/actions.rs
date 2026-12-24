@@ -111,11 +111,7 @@ pub(super) struct Done {
 
 /// Does `act` on `open`'s page, which the policy allowed, and says what it
 /// did. `asks` is for a frame from another site that gets it.
-pub(super) async fn run(open: &mut OpenTab, act: &Act, asks: Asks<'_>) -> Result<Done, ToolError> {
-    // The others act by a ref or a script, both in the page itself.
-    if !matches!(act, Act::Point { .. } | Act::Type(_) | Act::Key { .. }) {
-        open.acted_in = None;
-    }
+pub(super) async fn run(open: &mut OpenTab, act: &Act, asks: &Asks<'_>) -> Result<Done, ToolError> {
     match act {
         Act::Point {
             pointer,
@@ -128,13 +124,18 @@ pub(super) async fn run(open: &mut OpenTab, act: &Act, asks: Asks<'_>) -> Result
             chords,
             repeat,
         } => press_keys(open, text, chords, *repeat, asks).await,
-        Act::FormInput { element, value } => form_input(open, element, value).await,
+        Act::FormInput { element, value } => {
+            open.acted_in.clear();
+            form_input(open, element, value).await
+        }
         Act::Script(script) => {
+            open.acted_in.clear();
             let watch = open.watch();
             let value = opt_in::run_script(open, script).await?;
             settle(open, watch, value, /*frame*/ None).await
         }
         Act::Upload { element, files } => {
+            open.acted_in.clear();
             let node = open.node(element).await?;
             let watch = open.watch();
             let done = opt_in::upload(open, &node, files).await?;
@@ -323,7 +324,7 @@ async fn point(
     pointer: Pointer,
     target: &Target,
     modifiers: Modifiers,
-    asks: Asks<'_>,
+    asks: &Asks<'_>,
 ) -> Result<Done, ToolError> {
     let ((x, y), placed) = match target {
         Target::Point { x, y } => ((f64::from(*x), f64::from(*y)), None),
@@ -337,11 +338,11 @@ async fn point(
             (drawn.center(), Some(placed))
         }
     };
-    let allowed = open.recipient_at(x, y).await?;
-    allowed.ask(&asks).await?;
+    let allowed = asks.recipient_at(open, x, y).await?;
     if allowed.is_foreign() {
+        allowed.ask(asks).await?;
         // A person may have taken long to answer, and a hover is an action too.
-        open.recipient_at(x, y).await?.still(&allowed)?;
+        asks.recipient_at(open, x, y).await?.still(&allowed)?;
     }
     let mut frame = allowed.frame.clone();
     let watch = open.watch();
@@ -362,16 +363,26 @@ async fn point(
     ))
     .await?;
     match pointer.clicks() {
-        // Not a reason to type into the frame it is over.
-        None if open.acted_in.as_ref() != Some(&frame.document) => open.acted_in = None,
-        None => {}
+        None => open.acted_in.hovers(&allowed),
         Some((button, count)) => {
             for click in 1..=count {
                 // A page can put a frame under the pointer when it moves or
                 // clicks.
-                let now = open.recipient_at(x, y).await?;
-                now.still(&allowed)?;
-                open.acts_in(&now);
+                let now = asks.recipient_at(open, x, y).await;
+                let now = now
+                    .and_then(|now| now.still(&allowed).map(|()| now))
+                    .map_err(|error| match click {
+                        1 => error,
+                        _ => ToolError::new(
+                            error.kind(),
+                            format!(
+                                "Clicked {} of {count} times, then stopped. {}",
+                                click - 1,
+                                error.message()
+                            ),
+                        ),
+                    })?;
+                open.acted_in.acts(&now);
                 frame = now.frame;
                 for kind in [MouseEventKind::Pressed, MouseEventKind::Released] {
                     open.call(&mouse(kind, Some(button), Some(click))).await?;

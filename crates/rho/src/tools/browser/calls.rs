@@ -189,12 +189,8 @@ impl BrowserTool {
                 let open = tabs.get(tab_id.as_deref())?;
                 // Asked of each action, so a mode that only reads, such as
                 // plan mode, can refuse it.
-                let asks = Asks {
-                    context,
-                    action: self.action,
-                };
-                asks.act_on(open.url().await).await?;
-                let done = actions::run(open, &act, asks).await;
+                let asks = Asks::about(open.url().await, context, self.action).await?;
+                let done = actions::run(open, &act, &asks).await;
                 if done.as_ref().is_ok_and(|done| done.may_download) {
                     downloads.expected().await;
                 }

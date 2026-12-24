@@ -8,7 +8,7 @@
 
 mod sizing;
 
-use super::recipient::Recipient;
+use super::recipient::ActedIn;
 use super::redact;
 use super::refs::{Refs, StaleRef};
 use super::schema::NAVIGATION_LIMIT;
@@ -25,7 +25,7 @@ use rho_browser::cdp::target::{CloseTarget, GetTargets, TargetInfo};
 use rho_browser::cdp::{page::CreateIsolatedWorld, Command};
 use rho_browser::cdp::{BackendNodeId, BrowserContextId, TargetId};
 use rho_browser::downloads::Downloads;
-use rho_browser::frames::{DocumentId, Frame};
+use rho_browser::frames::Frame;
 use rho_browser::manager::Context;
 use rho_browser::tab::{Dialogs, LoadError, Step, Tab, Viewport, Watch};
 use rho_browser::CdpError;
@@ -107,10 +107,8 @@ pub(super) struct OpenTab {
     loads: Arc<AtomicUsize>,
     /// The viewport the tab was last asked to render at.
     size: Viewport,
-    /// The document of the frame from another site that the agent's last
-    /// action in the tab was in, if it was in one: only there may its keys go
-    /// (see [`recipient`](super::recipient)).
-    pub(super) acted_in: Option<DocumentId>,
+    /// Where the agent's keys may go besides the page.
+    pub(super) acted_in: ActedIn,
     /// What its pages log and request, once found. Kept, so that it can
     /// still be read when a page closed the tab.
     capture: Option<TabCapture>,
@@ -318,7 +316,7 @@ impl SessionTabs {
         });
         if person_drove {
             for open in &mut tabs.open {
-                open.acted_in = None;
+                open.acted_in.clear();
             }
         }
         // A new context has none of the tabs the session had, which went
@@ -613,7 +611,7 @@ impl OpenTab {
             world: None,
             loads: Arc::default(),
             size,
-            acted_in: None,
+            acted_in: ActedIn::default(),
             capture: None,
         }
     }
@@ -659,13 +657,6 @@ impl OpenTab {
         page_drawn.map(drop)
     }
 
-    /// Records that the agent acts in `recipient`.
-    pub(super) fn acts_in(&mut self, recipient: &Recipient) {
-        self.acted_in = recipient
-            .is_foreign()
-            .then(|| recipient.frame.document.clone());
-    }
-
     /// Starts watching for a navigation an input sets off.
     pub(super) fn watch(&self) -> Watch {
         self.tab.watch()
@@ -678,13 +669,13 @@ impl OpenTab {
 
     /// Loads `url`; [`NAVIGATION_LIMIT`] bounds it.
     pub(super) async fn load(&mut self, url: &str) -> Result<(), LoadError> {
-        self.acted_in = None;
+        self.acted_in.clear();
         self.tab.load(url, NAVIGATION_LIMIT).await
     }
 
     /// Takes `step` through the tab's history; [`NAVIGATION_LIMIT`] bounds it.
     pub(super) async fn go(&mut self, step: Step) -> Result<(), LoadError> {
-        self.acted_in = None;
+        self.acted_in.clear();
         self.tab.go(step, NAVIGATION_LIMIT).await
     }
 

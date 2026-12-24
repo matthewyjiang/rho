@@ -185,7 +185,8 @@ coordinates there.
   focus in the middle of a text gets at most one character of it. The reply then
   says how many characters were typed, never which.
 - **When rho can't tell** which frame would get an action, because the page's
-  frames are just changing or one doesn't answer, it stops and says so.
+  frames are just changing, one doesn't answer, or a click is within a pixel of a
+  frame's edge, it stops and says so.
 
 A page can put a frame under the pointer, or move the focus, in the moment
 between rho's check and the click or key.
@@ -321,9 +322,12 @@ as `fetch_content` does. Every tool but `wait` declares network access. Each
 page action (a click, `hover`, `type`, `key` or `form_input`) asks the policy
 too, naming the page it acts on. When a [frame](#frames) of another origin gets
 the action, the policy is asked a second time, naming that frame's address, and
-both must be allowed. For a frame without an `http` or `https` address, such as
-`about:srcdoc` or `data:`, that is the address of the nearest frame around it with
-one. Plan mode refuses page actions, since one can
+both must be allowed. For an `about:srcdoc` frame, that is the address of the
+frame around it, which wrote it. Any other frame without an `http` or `https`
+address goes by its origin, so a `blob:` one by the site that made it, or, with
+no origin either, by its scheme alone, such as `data:`. If the tab has moved to
+another site than the one the policy was asked about, a click or key stops. Plan
+mode refuses page actions, since one can
 submit a form, and still lets the agent load, read and look at pages. Only
 `http` and `https` URLs load. A URL without a scheme is `https`, except
 `localhost`, `*.localhost` and private network addresses, which are `http`.
