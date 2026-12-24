@@ -19,8 +19,8 @@ use super::{
 };
 use crate::{
     app::{
-        machines_cli::and_list,
-        machines_sync::{is_near, Setting, Standing, View},
+        machines_cli::{and_list, may_conflict, restrictions},
+        machines_sync::{is_near, Setting, Standing, Syncs, View},
     },
     presentation::label::plural,
 };
@@ -457,7 +457,7 @@ fn question_text(view: &View) -> Result<String, String> {
             ));
         }
         let unknown: Vec<_> = (machines.iter())
-            .filter(|machine| view.syncs(&machine.identity.id).is_none())
+            .filter(|machine| may_conflict(view, machine))
             .map(|machine| machine.name.as_str())
             .collect();
         if !unknown.is_empty() {
@@ -470,23 +470,7 @@ fn question_text(view: &View) -> Result<String, String> {
     } else {
         lines.push("Settings that differ stay as they are until you choose.".to_owned());
     }
-    lines.extend((view.restricted()).map(|machine| {
-        let when = match view.syncs(&machine.identity.id) {
-            Some(true) => "",
-            Some(false) | None => " once it syncs",
-        };
-        format!(
-            "{} is a restricted link: it receives these settings too{when}, but its own \
-             aren't taken here.",
-            machine.name
-        )
-    }));
-    lines.extend((view.restricted_by()).map(|machine| {
-        format!(
-            "{} restricts {this}, so it doesn't take {this}'s settings.",
-            machine.name
-        )
-    }));
+    lines.extend(restrictions(view).into_iter().map(|said| said + "."));
     Ok(lines.join("\n"))
 }
 
@@ -496,10 +480,11 @@ fn unknown_links(why: &str) -> String {
 
 fn machine_state(view: &View, machine: &LinkedMachine) -> &'static str {
     match view.syncs(&machine.identity.id) {
-        Some(true) => "Syncing",
-        Some(false) => "Not syncing",
-        None if is_near(machine) => "Not known",
-        None if matches!(machine.state, LinkState::Asleep { .. }) => "Not known, asleep",
-        None => "Not known, not connected",
+        Syncs::Yes => "Syncing",
+        Syncs::No => "Not syncing",
+        Syncs::NeedsUpdate => "Rho update required",
+        Syncs::Unknown if is_near(machine) => "Not known",
+        Syncs::Unknown if matches!(machine.state, LinkState::Asleep { .. }) => "Not known, asleep",
+        Syncs::Unknown => "Not known, not connected",
     }
 }

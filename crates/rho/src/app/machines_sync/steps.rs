@@ -19,11 +19,12 @@ use super::{
     view::{Setting, Standing, Unreadable, View, Waiting},
 };
 
-/// How often [`read_until`] reads again: a person watches it wait, and each
+/// How often [`read_until`] and [`keep_all`] read again: a person watches it wait, and each
 /// read is one of this machine's config and state files.
 const READ_AGAIN: Duration = Duration::from_millis(250);
 
-/// How long [`set_up`] waits for the settings of an online machine.
+/// How long [`set_up`] waits for the settings of an online machine, and
+/// [`keep_all`] for settings to stop changing.
 //
 // Tripwire: two daemons took 0.56 s at most for a whole first exchange with
 // 26 writes (#2744), and one that failed tries again after 2 s, then 4 s.
@@ -148,6 +149,19 @@ pub(crate) enum Started {
     Alone(View),
 }
 
+/// Whether a machine this one is linked with may still tell whether it syncs,
+/// or send its settings; one that isn't connected may while `connecting`.
+pub(super) fn may_yet_tell(view: &View, connecting: bool) -> bool {
+    view.linked().iter().any(|machine| {
+        let may_answer = match machine.state {
+            LinkState::Online { .. } => true,
+            LinkState::Connecting => connecting,
+            _ => false,
+        };
+        may_answer && !view.told(&machine.identity.id)
+    })
+}
+
 /// Turns syncing on after the person's yes and waits for the settings of
 /// the others. A setting that differs stays as it is until the person
 /// chooses.
@@ -157,15 +171,7 @@ pub(crate) async fn set_up(client: &Client) -> Result<Started, SyncError> {
         .await?;
     let started = Instant::now();
     let view = read_until(client, SETTINGS_WAIT, |view| {
-        let connecting = started.elapsed() < CONNECT_WAIT;
-        !view.linked().iter().any(|machine| {
-            let may_answer = match machine.state {
-                LinkState::Online { .. } => true,
-                LinkState::Connecting => connecting,
-                _ => false,
-            };
-            may_answer && !view.told(&machine.identity.id)
-        })
+        !may_yet_tell(view, started.elapsed() < CONNECT_WAIT)
     })
     .await?;
     if !view.is_syncing() {
@@ -216,19 +222,14 @@ pub(crate) async fn share(
 ) -> Result<View, SyncError> {
     let mut failed = None;
     for setting in shown {
-        match decide(client, view, setting, &Decision::ShareMine).await {
-            Ok(Outcome::Moved(_)) => {
-                failed.get_or_insert(SyncError::Changed);
-            }
-            Ok(_) => {}
-            Err(error) if error.may_retry() => {
-                failed.get_or_insert(SyncError::Changed);
-            }
-            Err(error @ (SyncError::Changed | SyncError::Daemon(ClientError::Rpc { .. }))) => {
-                failed.get_or_insert(error);
-            }
+        let error = match decide(client, view, setting, &Decision::ShareMine).await {
+            Ok(Outcome::Moved(_)) => SyncError::Changed,
+            Ok(_) => continue,
+            Err(error) if error.may_retry() => SyncError::Changed,
+            Err(error @ SyncError::Daemon(ClientError::Rpc { .. })) => error,
             Err(error) => return Err(error),
-        }
+        };
+        failed.get_or_insert(error);
     }
     let now = View::read(client).await?;
     match failed {
@@ -236,6 +237,46 @@ pub(crate) async fn share(
         Some(error) if !now.unshared()?.is_empty() => Err(error),
         _ => Ok(now),
     }
+}
+
+/// Keeps this machine's value of every setting that waits for a choice, and
+/// of every one in conflict, as an override. One that changes meanwhile is
+/// kept as it is then.
+pub(crate) async fn keep_all(client: &Client) -> Result<(), SyncError> {
+    let started = Instant::now();
+    loop {
+        match keep_each(client).await {
+            Err(error) if error.may_retry() && started.elapsed() < SETTINGS_WAIT => {
+                tokio::time::sleep(READ_AGAIN).await;
+            }
+            done => return done,
+        }
+    }
+}
+
+/// [`keep_all`], once: fails after the last setting if one changed.
+async fn keep_each(client: &Client) -> Result<(), SyncError> {
+    let view = View::read(client).await?;
+    if !view.is_syncing() {
+        return Err(SyncError::NotSyncing);
+    }
+    let mut kept = Ok(());
+    for setting in view.settings()? {
+        let differs = matches!(
+            setting.standing,
+            Standing::Undecided { .. } | Standing::Conflict { here: Some(_), .. }
+        );
+        if !differs {
+            continue;
+        }
+        match decide(client, &view, &setting, &Decision::KeepMine).await {
+            Ok(Outcome::Moved(_)) => kept = Err(SyncError::Changed),
+            Ok(_) => {}
+            Err(error) if error.may_retry() => kept = Err(error),
+            Err(error) => return Err(error),
+        }
+    }
+    kept
 }
 
 /// What came of a [`Decision`].
