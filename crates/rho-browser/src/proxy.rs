@@ -261,7 +261,21 @@ async fn serve(mut client: TcpStream, connect: Connect) {
         }
     };
     if send_reply(&mut client, Reply::Succeeded).await.is_ok() {
+        send_at_once(&client, "browser");
+        send_at_once(&upstream, "site");
         let _ = tokio::io::copy_bidirectional(&mut client, &mut upstream).await;
+    }
+}
+
+/// Turns Nagle's algorithm off for one side of a tunnel. With it, the last
+/// short piece of a response waits until the browser acknowledges what came
+/// before, which it delays by about 40 ms on Linux; the end of a request can
+/// wait for the site in the same way. That costs more than the few packets
+/// it could save. The handshakes before the tunnel take turns, so nothing
+/// waits there.
+fn send_at_once(stream: &TcpStream, side: &'static str) {
+    if let Err(error) = stream.set_nodelay(true) {
+        tracing::debug!(%error, side, "could not turn Nagle's algorithm off for a connection of the browser's proxy");
     }
 }
 
