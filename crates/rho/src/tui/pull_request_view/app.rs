@@ -16,12 +16,14 @@ use super::{
         App, ComposerMode, Entry, PanelOverlay,
     },
     act::{Act, Ended},
-    CommentDrafts, PullRequestView,
+    CommentDrafts, PullRequestView, Scope,
 };
 
 /// A finished show.
 #[derive(Debug)]
 pub(in crate::tui) struct Shown {
+    /// Whose pull requests `answer` has.
+    subject: Subject,
     /// The one asked for; none for the branch's before one was known.
     asked: Option<PullRequestId>,
     /// `PullRequests::changes` when it was sent.
@@ -45,6 +47,12 @@ impl App {
         if let Some(detail) = known.detail() {
             view.show_detail(Box::new(detail.clone()));
         }
+        if matches!(self.pull_request_subject(), Some(Subject::Session(_))) {
+            view.scope = Scope::Deciding { unread: None };
+            // One for a list closed since is not all of this one's.
+            self.tasks.abort(|id| *id == TaskId::PullRequestList);
+            self.owe_daemon_jobs();
+        }
         let text = args.trim();
         if !text.is_empty() {
             // `12` alone is the repository's #12.
@@ -61,7 +69,19 @@ impl App {
         Ok(())
     }
 
-    fn pull_request_view_mut(&mut self) -> Option<&mut PullRequestView> {
+    /// Whose the pull request on screen is: the session's it was opened of
+    /// over the list, else the followed one's.
+    fn pull_request_view_subject(&self) -> Option<Subject> {
+        let opened = match self.input_ui.composer() {
+            ComposerMode::Panel(PanelOverlay::PullRequest(view)) => view.opened().cloned(),
+            _ => None,
+        };
+        opened
+            .map(Subject::Session)
+            .or_else(|| self.pull_request_subject())
+    }
+
+    pub(super) fn pull_request_view_mut(&mut self) -> Option<&mut PullRequestView> {
         match self.input_ui.composer_mut() {
             ComposerMode::Panel(PanelOverlay::PullRequest(view)) => Some(view),
             _ => None,
@@ -74,22 +94,22 @@ impl App {
             return None;
         };
         let asking = self.tasks.contains(|id| *id == TaskId::PullRequestShow)
-            || self.pull_request_subject().is_none();
+            || self.pull_request_view_subject().is_none();
+        let looked_at = self.pull_requests.is_looked_at(now);
         let show = (!asking)
-            .then(|| view.show_due_in(self.pull_requests.is_looked_at(now), now))
+            .then(|| view.show_due_in(looked_at, now))
             .flatten();
-        [show, view.question_opens_in(now)]
-            .into_iter()
-            .flatten()
-            .min()
+        show.into_iter().chain(view.keys_work_in(now)).min()
     }
 
     /// Sends what an open `/pr` wants. Returns whether the screen changed.
     pub(in crate::tui) fn refresh_pull_request_view(&mut self) -> bool {
         let now = Instant::now();
         let looked_at = self.pull_requests.is_looked_at(now);
+        self.refresh_pull_request_list(now);
         let asking = self.tasks.contains(|id| *id == TaskId::PullRequestShow);
-        let subject = self.pull_request_subject();
+        let followed = self.pull_request_subject();
+        let subject = self.pull_request_view_subject();
         let changes = self.pull_requests.changes();
         let told = self.pull_requests.told();
         let daemon = self.info.session.daemon.daemon();
@@ -97,6 +117,10 @@ impl App {
             return false;
         };
         let mut changed = view.tick(now);
+        if followed.is_none() && matches!(view.scope, Scope::Deciding { .. }) {
+            view.scope = Scope::Own;
+            changed = true;
+        }
         if subject.is_none() && view.unread.is_none() {
             view.unread = Some("the session ended".to_owned());
             changed = true;
@@ -119,6 +143,7 @@ impl App {
                 TaskId::PullRequestShow,
                 async move {
                     Shown {
+                        subject: subject.clone(),
                         asked,
                         changes,
                         answer: subject.show(&daemon, target, read).await,
@@ -128,6 +153,14 @@ impl App {
             );
         }
         if let Some(act) = wanted {
+            let subject = match &act {
+                Act::Unlink {
+                    from: Some(session),
+                    ..
+                } => Some(Subject::Session(session.clone())),
+                Act::Link(_) => followed,
+                Act::Unlink { from: None, .. } | Act::Forge { .. } => subject,
+            };
             // A session that ended is linked to nothing more, and its forge
             // still acts.
             let subject = subject.unwrap_or_else(|| {
@@ -153,8 +186,16 @@ impl App {
         }
         let set = self.pull_requests.set().clone();
         let detail = self.pull_requests.detail().cloned();
+        let followed = match self.pull_request_subject() {
+            Some(Subject::Session(session)) => Some(session),
+            Some(Subject::Folder(_)) | None => None,
+        };
         if let Some(view) = self.pull_request_view_mut() {
-            view.show_set(set);
+            match (&view.scope, followed) {
+                (Scope::Deciding { .. } | Scope::Own, _) => view.show_set(set),
+                (Scope::Family(_), Some(session)) => view.show_set_of(&session, set),
+                (Scope::Family(_), None) => {}
+            }
             if let Some(detail) = detail {
                 view.show_detail(Box::new(detail));
             }
@@ -171,12 +212,20 @@ impl App {
         }
     }
 
+    /// Takes what `subject` answered, a session under the followed one.
+    fn show_listed_set(&mut self, subject: &Subject, answer: Answer) {
+        if let (Subject::Session(session), Some(view)) = (subject, self.pull_request_view_mut()) {
+            view.show_set_of(session, answer.set);
+        }
+    }
+
     /// Returns whether the screen changed.
     pub(in crate::tui) fn apply_pull_request_show(
         &mut self,
         result: Result<Shown, JoinError>,
     ) -> bool {
         let Ok(Shown {
+            subject,
             asked,
             changes,
             answer,
@@ -191,9 +240,14 @@ impl App {
             Err(why) => (None, Some(why)),
         };
         let detail = answer.as_ref().and_then(|answer| answer.detail.clone());
-        let missed_changes = changes != self.pull_requests.changes();
+        let is_followed = self.pull_request_subject().as_ref() == Some(&subject);
+        let missed_changes = is_followed && changes != self.pull_requests.changes();
         if let Some(answer) = answer {
-            self.take_pull_requests(answer, Sent::Ask { changes });
+            if is_followed {
+                self.take_pull_requests(answer, Sent::Ask { changes });
+            } else {
+                self.show_listed_set(&subject, answer);
+            }
         }
         let Some(view) = self.pull_request_view_mut() else {
             return true;
@@ -236,33 +290,29 @@ impl App {
                 // Another session may be followed by now, with its own, or
                 // none any more.
                 let subject = self.pull_request_subject();
+                self.restart_pull_request_list();
+                if self.pull_request_view_subject().as_ref() == Some(&ended.subject) {
+                    self.follow_act(&ended);
+                }
                 if subject.as_ref() != Some(&ended.subject) {
-                    if let Some(detail) = ended.answer.and_then(|answer| answer.detail) {
-                        if subject.is_none() {
-                            self.take_pull_request_of_ended(detail.clone());
-                        }
-                        if let Some(view) = self.pull_request_view_mut() {
-                            view.show_detail(detail);
+                    if let Some(answer) = ended.answer {
+                        let detail = answer.detail.clone();
+                        self.show_listed_set(&ended.subject, answer);
+                        if let Some(detail) = detail {
+                            if subject.is_none() {
+                                self.take_pull_request_of_ended(detail.clone());
+                            }
+                            if let Some(view) = self.pull_request_view_mut() {
+                                view.show_detail(detail);
+                            }
                         }
                     }
                     return self.say_act_ended(ended.said, /*linked*/ None);
-                }
-                // Read after the act, so nothing read before it may follow.
-                if self.tasks.contains(|id| *id == TaskId::PullRequestShow) {
-                    self.tasks.abort(|id| *id == TaskId::PullRequestShow);
-                    if let Some(view) = self.pull_request_view_mut() {
-                        view.asked = None;
-                    }
                 }
                 let detail = ended
                     .answer
                     .as_ref()
                     .and_then(|answer| answer.detail.clone());
-                if let (Act::Forge { .. }, None, Some(view)) =
-                    (&ended.act, &detail, self.pull_request_view_mut())
-                {
-                    view.owed = Some(PullRequestRead::Fresh);
-                }
                 if let Some(answer) = ended.answer {
                     self.take_pull_requests(answer, Sent::Act { told: ended.told });
                 }
@@ -274,6 +324,26 @@ impl App {
             Err(error) => (Err(format!("could not finish: {error}")), None),
         };
         self.say_act_ended(said, linked)
+    }
+
+    /// Has the view read what the act it sent left behind.
+    fn follow_act(&mut self, ended: &Ended) {
+        // Read after the act, so nothing read before it may follow.
+        let stale = self.tasks.contains(|id| *id == TaskId::PullRequestShow);
+        self.tasks.abort(|id| *id == TaskId::PullRequestShow);
+        let Some(view) = self.pull_request_view_mut() else {
+            return;
+        };
+        if stale {
+            view.asked = None;
+        }
+        let detail = ended
+            .answer
+            .as_ref()
+            .and_then(|answer| answer.detail.as_ref());
+        if let (Act::Forge { .. }, None) = (&ended.act, detail) {
+            view.owed = Some(PullRequestRead::Fresh);
+        }
     }
 
     /// Returns whether the screen changed.

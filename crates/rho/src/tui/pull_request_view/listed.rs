@@ -93,3 +93,12 @@ pub(super) fn trouble_text(trouble: &PullRequestTrouble, now: i64) -> String {
         _ => "the daemon did not say why".to_owned(),
     }
 }
+
+/// `set` with nothing but what it says of pull request `id`.
+pub(super) fn only(set: &SessionPullRequests, id: &PullRequestId) -> SessionPullRequests {
+    let branch = set
+        .branch_pull_request()
+        .filter(|pr| pr.id == *id)
+        .and(set.branch.clone());
+    SessionPullRequests::new(branch, set.link(id).cloned().into_iter().collect())
+}

@@ -13,7 +13,7 @@ use std::{
     collections::{HashMap, HashSet},
     hash::{DefaultHasher, Hash, Hasher},
     sync::Arc,
-    time::Instant,
+    time::{Duration, Instant},
 };
 
 use crossterm::event::KeyEvent;
@@ -22,8 +22,9 @@ use tokio::sync::mpsc;
 
 use super::{
     agent_rail::ChildTarget, click_sequence::ClickSequence, daemon_launch::DaemonLaunch,
-    daemon_requests::SessionCallsRecheck, request_focus::KeyHold, session_states::SessionState,
-    App, ComposerMode, DefaultTerminal, PanelOverlay,
+    daemon_requests::SessionCallsRecheck, listed_pull_requests::ListedPullRequests,
+    request_focus::KeyHold, session_states::SessionState, App, ComposerMode, DefaultTerminal,
+    PanelOverlay,
 };
 use crate::app::daemon_client::Daemon;
 
@@ -32,7 +33,6 @@ mod keys;
 mod leftovers;
 mod nodes;
 mod pane;
-mod pull_requests;
 mod reads;
 mod requests;
 mod rows;
@@ -43,10 +43,14 @@ use keys::{Dialog, Letters, NewSession};
 pub(super) use leftovers::Leftovers;
 use leftovers::Outlet;
 use nodes::{Node, Sources};
-use pull_requests::ListedPullRequests;
 use reads::{Preview, Update, Updates};
 use rows::Row;
 pub(super) use scope::Scope;
+
+/// How often the list asks for a session's pull requests: half of the ten
+/// minutes the daemon keeps reading them for, so one late request does not
+/// stop the reads (`rho-protocol`, `methods/pull_request.rs`).
+const PULL_REQUESTS_EVERY: Duration = Duration::from_secs(300);
 
 /// How the last read of something the list shows ended.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -179,7 +183,7 @@ impl SessionsView {
             jobs_reading: Reading::default(),
             jobs_mark: None,
             saved: Saved::default(),
-            pull_requests: ListedPullRequests::default(),
+            pull_requests: ListedPullRequests::new(PULL_REQUESTS_EVERY),
             nodes: Vec::new(),
             rows: Vec::new(),
             selected: None,
@@ -305,8 +309,7 @@ impl SessionsView {
                 self.saved.under_way = false;
                 self.saved.outdated = true;
             }
-            Update::PullRequests(pull_requests) => self.pull_requests.answered(pull_requests),
-            Update::PullRequestsUnread(sessions) => self.pull_requests.owe(sessions),
+            Update::PullRequests(answered) => self.pull_requests.answered(answered),
             Update::Preview { session, preview } => {
                 self.previews.insert(session, preview);
                 self.preview_under_way = false;

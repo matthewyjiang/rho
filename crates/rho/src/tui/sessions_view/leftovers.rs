@@ -58,7 +58,6 @@ impl Leftover {
             Update::Saved { .. }
             | Update::SavedUnreadable(_)
             | Update::PullRequests(_)
-            | Update::PullRequestsUnread(_)
             | Update::Preview { .. }
             | Update::Changed
             | Update::Deleted(_) => return Self::default(),
