@@ -118,7 +118,7 @@ fn catalog_toggle_and_explicit_effort_shape_chat_requests() {
                 });
                 if let Some(effort) = effort {
                     if dialect == OpenAiCompatibleDialect::OpenRouter {
-                        expected["reasoning"] = json!({"effort": effort});
+                        expected["reasoning"] = json!({ "effort": effort });
                     } else {
                         expected["reasoning_effort"] = json!(effort);
                     }

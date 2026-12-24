@@ -122,7 +122,7 @@ async fn an_agent_starts_a_session_elsewhere_and_reads_its_answer() {
     )
     .await
     .unwrap();
-    let listed = call(&host, "list", json!({"workspace": workspace}))
+    let listed = call(&host, "list", json!({ "workspace": workspace }))
         .await
         .unwrap();
     let (agent_job, child_job) = (job_of(&client, &agent).await, job_of(&client, &child).await);

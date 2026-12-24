@@ -301,7 +301,7 @@ fn v2_resume_replays_and_refused_prompts_send_nothing() {
     let mut held = BTreeMap::new();
     hold_messages(&mut held, &live);
     server
-        .request("session/close", json!({"sessionId": session_id}))
+        .request("session/close", json!({ "sessionId": session_id }))
         .0
         .unwrap();
 

@@ -102,7 +102,7 @@ pub(super) fn intercept(
             } else {
                 "# Fixture plan\n\n1. Inspect the workspace.\n2. Implement the approved change.\n3. Verify the result.".into()
             };
-            completed_tool_call(CALL_ID, "exit_plan_mode", json!({"plan": plan}))
+            completed_tool_call(CALL_ID, "exit_plan_mode", json!({ "plan": plan }))
         });
     }
     let approval_result = request.messages.iter().find_map(|message| match message {

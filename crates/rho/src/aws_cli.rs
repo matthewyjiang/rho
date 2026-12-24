@@ -6,13 +6,16 @@
 //! credential command: which profile, config files, proxy and credential
 //! helper it uses all come from there.
 
-use std::sync::Arc;
+use std::sync::{Arc, LazyLock};
 
 use futures_util::future::BoxFuture;
 use rho_providers::auth::aws_cli::{
     register_aws_cli, AwsCli, AwsCliError, AwsCliOutput, AwsCliRun,
 };
-use tokio::{process::Command, sync::mpsc};
+use tokio::{
+    process::Command,
+    sync::{mpsc, watch},
+};
 
 use crate::{
     client_variables::ClientVariables,
@@ -32,12 +35,76 @@ pub(crate) fn register() {
     register_aws_cli(Arc::new(InstalledAwsCli));
 }
 
+static RUNS: LazyLock<Runs> = LazyLock::new(Runs::default);
+
+/// Ends every run, waits until what they started is killed, and refuses new
+/// ones. For a daemon about to re-execute itself: that drops no task still
+/// under way, such as a session's title, so its `aws` would outlive it.
+pub(crate) async fn stop_all() {
+    RUNS.stop().await;
+}
+
+/// The runs under way, so all of them can be ended at once.
+#[derive(Default)]
+struct Runs(watch::Sender<RunsState>);
+
+#[derive(Default)]
+struct RunsState {
+    under_way: usize,
+    stopping: bool,
+}
+
+impl Runs {
+    /// Counts a run until the answer is dropped. `None` once stopping.
+    fn begin(&self) -> Option<UnderWay<'_>> {
+        self.0
+            .send_if_modified(|state| {
+                state.under_way += usize::from(!state.stopping);
+                !state.stopping
+            })
+            .then(|| UnderWay(self))
+    }
+
+    async fn stop(&self) {
+        self.0.send_modify(|state| state.stopping = true);
+        // Never fails: `self` holds the sender.
+        let _ = self
+            .0
+            .subscribe()
+            .wait_for(|state| state.under_way == 0)
+            .await;
+    }
+
+    async fn stopping(&self) {
+        let _ = self.0.subscribe().wait_for(|state| state.stopping).await;
+    }
+}
+
+struct UnderWay<'a>(&'a Runs);
+
+impl Drop for UnderWay<'_> {
+    fn drop(&mut self) {
+        self.0 .0.send_modify(|state| state.under_way -= 1);
+    }
+}
+
 /// The `aws` on the `PATH` of whoever signs in.
 struct InstalledAwsCli;
 
 impl AwsCli for InstalledAwsCli {
     fn run(&self, run: AwsCliRun) -> BoxFuture<'static, Result<AwsCliOutput, AwsCliError>> {
-        Box::pin(run_once(run))
+        Box::pin(run_among(run, &RUNS))
+    }
+}
+
+/// [`run_once`] as one of `runs`, which can end it.
+async fn run_among(run: AwsCliRun, runs: &Runs) -> Result<AwsCliOutput, AwsCliError> {
+    let stopped = || AwsCliError::NotRun("rho is restarting".into());
+    // Held until the run is dropped, which kills what it started.
+    let _under_way = runs.begin().ok_or_else(stopped)?;
+    tokio::select! {
+        ended = run_once(run) => ended,
+        () = runs.stopping() => Err(stopped()),
     }
 }
 

@@ -255,7 +255,7 @@ fn generation_output_tokens_match_generation_window_accounting() {
         ),
         (
             "null usage placeholder chunks report nothing",
-            json!({"usage": null}),
+            json!({ "usage": null }),
             HIDDEN_POSSIBLE,
             None,
             None,

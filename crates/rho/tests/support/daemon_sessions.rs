@@ -3458,7 +3458,7 @@ async fn ask_color_with_fallback(
             "choices": ["S", "L"],
         }));
     }
-    let mut arguments = serde_json::json!({"questions": questions});
+    let mut arguments = serde_json::json!({ "questions": questions });
     if let Some(assumption) = assumption {
         arguments["assumption"] = assumption.into();
     }

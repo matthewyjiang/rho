@@ -124,7 +124,7 @@ async fn a_token_drives_a_session_a_person_opened_within_its_workspaces() {
     let hidden = call(&outsider, "list", json!({})).await;
     let refused = call(&outsider, "steer", steer.clone()).await;
     let steered = call(&bot, "steer", steer).await;
-    let cancelled = call(&bot, "cancel", json!({"session": session})).await;
+    let cancelled = call(&bot, "cancel", json!({ "session": session })).await;
     let settled = call(
         &bot,
         "wait",

@@ -278,7 +278,7 @@ fn every_typed_report_round_trips_through_its_wire_form() {
     ];
     for (typed, wire) in cases {
         let response = SessionReportResponse::new(typed);
-        let expected = json!({"report": wire});
+        let expected = json!({ "report": wire });
         assert_eq!(serde_json::to_value(&response).unwrap(), expected);
         assert_eq!(
             serde_json::from_value::<SessionReportResponse>(expected).unwrap(),

@@ -52,7 +52,7 @@ fn an_unknown_grant_field_is_refused_where_set_and_ignored_where_shown() {
             serde_json::from_value::<MeshGrantSetParams>(json!({"machine": "mac", "grant": newer}))
                 .is_err(),
             LinkGrant::from_value_strictly(newer.clone()).is_err(),
-            serde_json::from_value::<MeshGrantResponse>(json!({"grant": newer}))
+            serde_json::from_value::<MeshGrantResponse>(json!({ "grant": newer }))
                 .map(|response| response.grant)
                 .ok(),
         ),

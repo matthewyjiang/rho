@@ -46,7 +46,7 @@ async fn respond(
     } else if parts.method == "POST" && path == format!("{PREFIX}/plugins/private-plugin/quota") {
         let request: Value = serde_json::from_slice(&data)?;
         let index = request["auth_index"].as_str().unwrap();
-        assert_eq!(request, json!({"auth_index":index}));
+        assert_eq!(request, json!({ "auth_index": index }));
         proxy.calls.push(index.into());
         match index {
             "private-redirect" => {
@@ -55,8 +55,8 @@ async fn respond(
                     .header("location", "/unexpected")
                     .body(Full::default())?)
             }
-            "private-error" => (502, json!({"error": KEY})),
-            "private-limit" => (429, json!({"error": KEY})),
+            "private-error" => (502, json!({ "error": KEY })),
+            "private-limit" => (429, json!({ "error": KEY })),
             "private-big" => (200, json!({"description": "x".repeat(70000)})),
             _ => (
                 200,

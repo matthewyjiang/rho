@@ -259,7 +259,7 @@ fn deleted_watcher_drops_its_record() {
     let recorded = watcher.record().exists();
     let session_id = watcher.session_id.clone();
 
-    let reply = watcher.request_beside_wake("session/delete", json!({"sessionId": session_id}));
+    let reply = watcher.request_beside_wake("session/delete", json!({ "sessionId": session_id }));
 
     assert_eq!(
         (recorded, reply.get("error"), watcher.record().exists()),

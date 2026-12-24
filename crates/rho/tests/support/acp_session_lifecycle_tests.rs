@@ -76,11 +76,11 @@ fn delete_converges_whatever_the_session_state() {
             }
         };
         if matches!(target, DeleteTarget::AlreadyDeleted) {
-            let (deleted, _) = server.request("session/delete", json!({"sessionId": session_id}));
+            let (deleted, _) = server.request("session/delete", json!({ "sessionId": session_id }));
             deleted.unwrap();
         }
 
-        let (deleted, _) = server.request("session/delete", json!({"sessionId": session_id}));
+        let (deleted, _) = server.request("session/delete", json!({ "sessionId": session_id }));
         assert_eq!(deleted, Ok(json!({})), "{target:?}");
         let (prompted, _) = server.request(
             "session/prompt",
@@ -211,7 +211,7 @@ fn a_session_open_in_one_process_loads_in_another() {
         .count();
     assert_eq!(replayed_prompts, 1, "{replay:#?}");
 
-    let (closed, _) = first.request("session/close", json!({"sessionId": session_id}));
+    let (closed, _) = first.request("session/close", json!({ "sessionId": session_id }));
     closed.unwrap();
     first.quit();
     // `prompt` panics unless the turn ends; a deleted or unloaded session

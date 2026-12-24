@@ -579,6 +579,7 @@ async fn run_foreground(
     let _ = signal_task.await;
     match (served, shutdown.ending(), executable) {
         (Served::Restarting(restarting), Ending::Restart, Some(executable)) if drained => {
+            crate::aws_cli::stop_all().await;
             let args = |handoff| rerun_args(unload_idle_after, handoff);
             restarting
                 .relaunch(&executable, args)

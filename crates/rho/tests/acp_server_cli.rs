@@ -462,7 +462,7 @@ fn load_replays_tool_calls_and_results() {
             expected.push(json!({"name": call["name"], "rawInput": call["rawInput"],
                 "status": status, "content": result["content"]}));
             server
-                .request("session/close", json!({"sessionId": session_id}))
+                .request("session/close", json!({ "sessionId": session_id }))
                 .0
                 .unwrap();
             drop(server);

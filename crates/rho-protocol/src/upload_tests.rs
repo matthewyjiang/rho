@@ -432,11 +432,11 @@ async fn invalid_upload_request_id_releases_the_callers_batch() {
     let finish = json!({"upload":batch(),"sha256":[UploadDigest::from([0;32])]});
     reject(&mut other, HOST_UPLOAD_WRITE, write.clone()).await;
     for (method, params) in [
-        (HOST_UPLOAD_BEGIN, json!({"upload":batch()})),
-        (HOST_UPLOAD_ABORT, json!({"upload":batch()})),
+        (HOST_UPLOAD_BEGIN, json!({ "upload": batch() })),
+        (HOST_UPLOAD_ABORT, json!({ "upload": batch() })),
         (
             HOST_UPLOAD_WRITE,
-            json!({"upload":format!("{}x", batch().as_str())}),
+            json!({ "upload": format!("{}x", batch().as_str()) }),
         ),
     ] {
         reject(&mut owner, method, params).await;

@@ -85,7 +85,7 @@ pub(super) async fn intercept(
                     } else {
                         tool
                     },
-                    serde_json::json!({"message": message}),
+                    serde_json::json!({ "message": message }),
                 ));
             }
         }

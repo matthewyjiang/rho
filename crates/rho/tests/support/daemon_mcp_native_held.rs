@@ -281,7 +281,7 @@ async fn a_question_its_orchestrator_leaves_goes_up_to_the_lead_which_answers() 
     let wait_for_gate = tool_call(
         "gate",
         "bash",
-        json!({"command": format!("while [ ! -e '{}' ]; do sleep 0.02; done", gate.display())}),
+        json!({ "command": format!("while [ ! -e '{}' ]; do sleep 0.02; done", gate.display()) }),
     );
     let Tree {
         lead,

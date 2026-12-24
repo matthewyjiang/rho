@@ -1,6 +1,6 @@
 //! Bedrock through a daemon, with a stand-in `aws` on the client's `PATH`:
-//! what the AWS CLI prints as an error reaches nobody, and a first API key
-//! that no request could use is refused.
+//! what the AWS CLI prints as an error reaches nobody, a first API key that
+//! no request could use is refused, and a restart leaves no `aws` behind.
 
 use std::{
     os::unix::fs::PermissionsExt,
@@ -10,11 +10,15 @@ use std::{
 use pretty_assertions::assert_eq;
 use rho_protocol::{
     methods::{AuthKey, AuthLogin, JobList, SessionPrompt},
-    AuthKeyParams, AuthLoginParams, ClientEnvironment, ClientError, ContentBlock,
-    DaemonNotification, ErrorCode, JobListParams, JobState, LoginOutcome, SessionPromptParams,
+    AuthKeyParams, AuthLoginParams, Client, ClientEnvironment, ClientError, ContentBlock,
+    DaemonNotification, ErrorCode, JobListParams, JobState, LoginOutcome, SessionId,
+    SessionPromptParams,
 };
 
-use super::sessions::Sandbox;
+use super::{
+    sessions::Sandbox,
+    tools::{running, Sleepers},
+};
 
 /// What the stand-in prints as an error, as a `credential_process` might.
 const PRINTED: &str = "hunter2-session-token";
@@ -34,6 +38,50 @@ fn client_with_aws(sandbox: &Sandbox, body: &str) -> ClientEnvironment {
         .filter(|(name, _)| !name.starts_with("AWS_"))
         .chain([("PATH".to_owned(), path)])
         .collect()
+}
+
+/// Starts a daemon whose sessions are on Bedrock with the AWS login.
+async fn start_bedrock_daemon(sandbox: &Sandbox) {
+    std::fs::write(
+        &sandbox.isolated.config_path,
+        r#"[model]
+provider = "aws-bedrock"
+model = "us.anthropic.claude-haiku-4-5-20251001-v1:0"
+
+[providers.aws-bedrock]
+region = "us-west-2"
+profile = "work"
+
+[behavior]
+credential_store = "file"
+permission_mode = "bypass"
+
+[web_search]
+mode = "off"
+"#,
+    )
+    .unwrap();
+    let mut command = sandbox.rho("fixed");
+    // A session must reach Bedrock's provider, not the fixture one.
+    command.env_remove("RHO_AUTOMATION_TEST_MODE");
+    sandbox.spawn_daemon(command, &[]).await;
+}
+
+async fn prompt(client: &Client, session: &SessionId, environment: ClientEnvironment) {
+    client
+        .request::<SessionPrompt>(&SessionPromptParams {
+            author: rho_protocol::PromptAuthor::Person,
+            session: session.clone(),
+            content: vec![ContentBlock::Text {
+                text: "hello".into(),
+            }],
+            timeout_ms: None,
+            environment,
+            idempotency_key: None,
+            grant: None,
+        })
+        .await
+        .unwrap();
 }
 
 /// The files under `folder` that hold `text`.
@@ -61,30 +109,8 @@ fn files_holding(folder: &Path, text: &str) -> Vec<PathBuf> {
 #[tokio::test]
 async fn what_the_aws_cli_prints_as_an_error_reaches_nobody() {
     let sandbox = Sandbox::new();
-    std::fs::write(
-        &sandbox.isolated.config_path,
-        r#"[model]
-provider = "aws-bedrock"
-model = "us.anthropic.claude-haiku-4-5-20251001-v1:0"
-
-[providers.aws-bedrock]
-region = "us-west-2"
-profile = "work"
-
-[behavior]
-credential_store = "file"
-permission_mode = "bypass"
-
-[web_search]
-mode = "off"
-"#,
-    )
-    .unwrap();
     let environment = client_with_aws(&sandbox, &format!("echo 'refused {PRINTED}' >&2; exit 255"));
-    let mut command = sandbox.rho("fixed");
-    // The session must reach Bedrock's provider, not the fixture one.
-    command.env_remove("RHO_AUTOMATION_TEST_MODE");
-    sandbox.spawn_daemon(command, &[]).await;
+    start_bedrock_daemon(&sandbox).await;
     let (client, mut notifications) = sandbox.connect_following().await;
 
     client
@@ -111,20 +137,7 @@ mode = "off"
     let session = sandbox
         .new_session_with_environment(&client, environment.clone())
         .await;
-    client
-        .request::<SessionPrompt>(&SessionPromptParams {
-            author: rho_protocol::PromptAuthor::Person,
-            session: session.clone(),
-            content: vec![ContentBlock::Text {
-                text: "hello".into(),
-            }],
-            timeout_ms: None,
-            environment,
-            idempotency_key: None,
-            grant: None,
-        })
-        .await
-        .unwrap();
+    prompt(&client, &session, environment).await;
     let job = sandbox
         .poll_until("the turn to end", async || {
             let jobs = client.request::<JobList>(&JobListParams {}).await.unwrap();
@@ -177,5 +190,51 @@ async fn a_first_bedrock_key_without_a_region_saves_nothing() {
     assert_eq!(
         files_holding(&sandbox.isolated.rho_home(), "stand-in-bedrock-key"),
         Vec::<PathBuf>::new()
+    );
+}
+
+// Covers: `rho daemon restart` ends the `aws` of the turn under way and the
+// one of the session's title, which no turn waits for.
+// Owner: daemon restart
+#[tokio::test]
+async fn a_restart_leaves_no_aws_behind() {
+    let sandbox = Sandbox::new();
+    let pids = sandbox.workspace.join("pids");
+    let environment = client_with_aws(
+        &sandbox,
+        &format!("sleep 300 &\necho $$ $! >> '{}'\nwait", pids.display()),
+    );
+    start_bedrock_daemon(&sandbox).await;
+    let client = sandbox.connect().await;
+    let session = sandbox
+        .new_session_with_environment(&client, environment.clone())
+        .await;
+    prompt(&client, &session, environment).await;
+    let started = sandbox
+        .poll_until("the turn and the title to run `aws`", async || {
+            let written = std::fs::read_to_string(&pids).ok()?;
+            (written.ends_with('\n') && written.lines().count() == 2).then(|| {
+                written
+                    .split_whitespace()
+                    .map(|pid| pid.parse::<i32>().unwrap())
+                    .collect::<Vec<_>>()
+            })
+        })
+        .await;
+    let _killed_on_failure = Sleepers(started.clone());
+
+    let restarted = sandbox
+        .rho("fixed")
+        .args(["daemon", "restart"])
+        .status()
+        .unwrap();
+
+    assert!(restarted.success());
+    let left: Vec<i32> = started.into_iter().filter(|pid| running(*pid)).collect();
+    assert_eq!(
+        left,
+        Vec::<i32>::new(),
+        "daemon log:\n{}",
+        sandbox.isolated.daemon_log()
     );
 }

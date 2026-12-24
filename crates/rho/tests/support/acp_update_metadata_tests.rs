@@ -62,7 +62,7 @@ fn message_chunks_carry_ids_live_and_across_loads() {
     let mut loads = Vec::new();
     for _ in 0..2 {
         server
-            .request("session/close", json!({"sessionId": session_id}))
+            .request("session/close", json!({ "sessionId": session_id }))
             .0
             .unwrap();
         drop(server);
