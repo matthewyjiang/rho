@@ -14,6 +14,9 @@ pub(super) mod saving_tests;
 #[cfg(test)]
 #[path = "shared_setup_tests.rs"]
 mod tests;
+#[cfg(test)]
+#[path = "undo_tests.rs"]
+mod undo_tests;
 
 use std::{
     collections::{BTreeMap, BTreeSet},
