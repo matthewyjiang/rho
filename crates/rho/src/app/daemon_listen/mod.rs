@@ -207,6 +207,7 @@ impl Network {
         });
         // One for all, so more addresses hold no more connections open.
         let newcomers = Newcomers::new(ServerLog::Daemon);
+        let asked: Vec<_> = record.addresses.iter().map(|entry| entry.address).collect();
         let mut serving = JoinSet::new();
         for (entry, state) in record.addresses.into_iter().zip(&state.addresses) {
             if !entry.serves.bridge() {
@@ -221,10 +222,7 @@ impl Network {
                     continue;
                 }
             };
-            let handed = handed
-                .iter()
-                .position(|socket| is_on(socket, address))
-                .map(|at| handed.swap_remove(at));
+            let handed = take_over(&mut handed, address, &asked);
             let address = Address {
                 served,
                 state: Arc::clone(state),
@@ -267,11 +265,23 @@ fn host(bridge: &HostedBridge, entry: ListenAddress) -> anyhow::Result<HostedAdd
         })
 }
 
-/// Whether `socket` listens on `address`, whose port 0 is any.
-fn is_on(socket: &TcpListener, address: SocketAddr) -> bool {
-    socket.local_addr().is_ok_and(|local| {
-        local.ip() == address.ip() && (address.port() == 0 || local.port() == address.port())
-    })
+/// The socket of `handed` for `address`, one of those `asked` for: the one
+/// on it, or for port 0, which is any, one that no other of them names.
+fn take_over(
+    handed: &mut Vec<TcpListener>,
+    address: SocketAddr,
+    asked: &[SocketAddr],
+) -> Option<TcpListener> {
+    let same = |a: SocketAddr, b: SocketAddr| (a.ip(), a.port()) == (b.ip(), b.port());
+    let at = handed.iter().position(|socket| {
+        socket.local_addr().is_ok_and(|local| {
+            same(local, address)
+                || address.port() == 0
+                    && local.ip() == address.ip()
+                    && !asked.iter().any(|other| same(local, *other))
+        })
+    })?;
+    Some(handed.swap_remove(at))
 }
 
 /// One address's task.

@@ -23,7 +23,7 @@ use tokio_tungstenite::{
     MaybeTlsStream, WebSocketStream,
 };
 
-use super::{AddressState, NetworkState, Now};
+use super::{take_over, AddressState, NetworkState, Now};
 use crate::{
     app::{
         daemon_http::{hosted::HostedBridge, tokens::DaemonTokenSet},
@@ -321,4 +321,23 @@ async fn a_credential_store_that_does_not_answer_is_a_problem_until_it_does() {
     go.send(()).unwrap();
     problem.wait_for(Option::is_none).await.unwrap();
     watching.abort();
+}
+
+// Covers: an address set to any port, listed first, leaves a socket handed
+// on to the address that names its port, whose settings it was served with,
+// and takes over one that none names.
+// Owner: daemon_listen's `take_over`.
+#[test]
+fn an_address_of_any_port_leaves_a_socket_to_the_one_that_names_it() {
+    let bind = || std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let (named, unnamed) = (bind(), bind());
+    let on = [&named, &unnamed].map(|socket| socket.local_addr().unwrap());
+    let asked = [SocketAddr::from(([127, 0, 0, 1], 0)), on[0]];
+    let mut handed = vec![named, unnamed];
+
+    let taken = asked.map(|address| {
+        take_over(&mut handed, address, &asked).map(|socket| socket.local_addr().unwrap())
+    });
+
+    assert_eq!(taken, [Some(on[1]), Some(on[0])]);
 }
