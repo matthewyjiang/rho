@@ -80,6 +80,28 @@ pub trait LinkedService: Send + Sync {
         refused(peer, SESSION_CANCEL)
     }
 
+    /// [`crate::QueueService::read`], for `peer`, which reaches only the
+    /// messages its own sessions sent.
+    fn read_queued(
+        &self,
+        peer: &DaemonIdentity,
+        params: SessionQueueMessageParams,
+    ) -> impl Future<Output = Result<SessionQueueReadResponse, RpcError>> + Send {
+        let _ = params;
+        refused(peer, SESSION_QUEUE_READ)
+    }
+
+    /// [`crate::QueueService::remove`], for `peer`, which reaches only the
+    /// messages its own sessions sent.
+    fn remove_queued(
+        &self,
+        peer: &DaemonIdentity,
+        params: SessionQueueMessageParams,
+    ) -> impl Future<Output = Result<SessionQueueRemoveResponse, RpcError>> + Send {
+        let _ = params;
+        refused(peer, SESSION_QUEUE_REMOVE)
+    }
+
     /// [`crate::Service::answer_question`], for `peer`.
     fn answer_question(
         &self,
@@ -120,6 +142,7 @@ impl ServiceCall {
             Self::CancelSession(params) => {
                 answer::<SessionCancel, _>(|| linked.cancel(peer, params))
             }
+            Self::Queue(call) => call.run_linked(linked, peer),
             Self::AnswerQuestion(params) => {
                 answer::<SessionAnswerQuestion, _>(|| linked.answer_question(peer, params))
             }

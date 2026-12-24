@@ -736,6 +736,19 @@ pub enum DaemonFeature {
     /// A daemon of an earlier minor does not serve the methods, so a client
     /// tells one that does by this name until then.
     Triggers,
+    /// It keeps a session's queue: it takes [`super::SessionPromptQuery::queue`],
+    /// serves `rho/session/queue/*` and reports the queue
+    /// ([`super::SessionEvent::Queue`]). An earlier daemon answers a prompt
+    /// sent during a turn with [`crate::ErrorCode::SessionBusy`], whatever
+    /// it carries.
+    ///
+    /// # Next major
+    ///
+    /// NEXT_MAJOR(rho-protocol): drop the PromptQueue feature gate; every daemon keeps sessions' queues.
+    ///
+    /// A daemon of an earlier minor keeps no queue, so a client tells one
+    /// that does by this name until then.
+    PromptQueue,
     /// A feature a newer daemon names that this crate does not know.
     #[serde(other)]
     #[schemars(extend("x-rho-other" = true))]

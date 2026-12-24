@@ -443,6 +443,7 @@ fn enums_marked_open_read_unknown_values_as_unknown() {
             "PushEnvironment",
             reads_as(unseen(), PushEnvironment::Unknown),
         ),
+        ("QueueRemoval", reads_as(unseen(), QueueRemoval::Unknown)),
         (
             "ReasoningLevel",
             reads_as(unseen(), ReasoningLevel::Unknown),

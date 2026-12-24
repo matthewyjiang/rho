@@ -51,6 +51,22 @@ impl LinkedService for Named {
         named(SESSION_CANCEL)
     }
 
+    fn read_queued(
+        &self,
+        _: &DaemonIdentity,
+        _: SessionQueueMessageParams,
+    ) -> impl Future<Output = Result<SessionQueueReadResponse, RpcError>> + Send {
+        named(SESSION_QUEUE_READ)
+    }
+
+    fn remove_queued(
+        &self,
+        _: &DaemonIdentity,
+        _: SessionQueueMessageParams,
+    ) -> impl Future<Output = Result<SessionQueueRemoveResponse, RpcError>> + Send {
+        named(SESSION_QUEUE_REMOVE)
+    }
+
     fn answer_question(
         &self,
         _: &DaemonIdentity,
@@ -91,7 +107,7 @@ async fn a_linked_machines_session_calls_reach_the_linked_service_alone() {
         "mac",
     );
     let answer = json!({"kind": "answers", "answers": {"q": ["yes"]}});
-    let calls: [(&str, Value, Went); 10] = [
+    let calls: [(&str, Value, Went); 12] = [
         (
             SESSION_NEW,
             json!({"cwd": "/", "environment": {}}),
@@ -111,6 +127,16 @@ async fn a_linked_machines_session_calls_reach_the_linked_service_alone() {
             SESSION_CANCEL,
             json!({"session": "s"}),
             Went::Linked(SESSION_CANCEL.to_owned()),
+        ),
+        (
+            SESSION_QUEUE_READ,
+            json!({"session": "s", "turn": "t"}),
+            Went::Linked(SESSION_QUEUE_READ.to_owned()),
+        ),
+        (
+            SESSION_QUEUE_REMOVE,
+            json!({"session": "s", "turn": "t"}),
+            Went::Linked(SESSION_QUEUE_REMOVE.to_owned()),
         ),
         (
             SESSION_ANSWER_QUESTION,

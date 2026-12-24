@@ -639,6 +639,12 @@ pub struct SessionPromptAnswer {
     /// earlier prompt's.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub sent_again: bool,
+    /// Whether the prompt waits in the session's queue
+    /// ([`super::SessionPromptQuery::queue`]), so its turn has not started.
+    ///
+    /// NEXT_MAJOR(rho-protocol): move SessionPromptAnswer::queued into SessionPromptResponse.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub queued: bool,
 }
 
 impl SessionPromptAnswer {
@@ -649,6 +655,7 @@ impl SessionPromptAnswer {
             response,
             message,
             sent_again: false,
+            queued: false,
         }
     }
 
@@ -658,6 +665,16 @@ impl SessionPromptAnswer {
         Self {
             sent_again: true,
             ..Self::new(response, message)
+        }
+    }
+
+    /// The answer, of a prompt that waits in the session's queue
+    /// ([`Self::queued`]).
+    #[must_use]
+    pub fn waiting(self) -> Self {
+        Self {
+            queued: true,
+            ..self
         }
     }
 }
