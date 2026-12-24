@@ -1,7 +1,7 @@
 //! The thread that owns the drafts file, so no key waits for the disk.
 
 use std::{
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     path::{Path, PathBuf},
     sync::{
         mpsc::{self, Receiver, Sender},
@@ -73,9 +73,16 @@ impl DraftWriter {
 struct DraftFile {
     path: Option<PathBuf>,
     store: Option<DraftStore>,
-    /// The drafts the file does not have: all of them without a path, else
-    /// those it could not take.
+    /// The drafts on screen that the file does not have: all of them without
+    /// a path, else those it could not take.
     unsaved: HashMap<DraftOwner, Draft>,
+    /// Drafts to leave beside the one on screen that the file could not take,
+    /// oldest first. Not in `unsaved`, whose retry writes over that one.
+    unleft: HashMap<DraftOwner, Vec<Draft>>,
+    /// Whose draft on screen the file may have, though it could not be read:
+    /// it is set aside before another is written there, unless it is one of
+    /// these, which memory had.
+    unread: HashMap<DraftOwner, Vec<Draft>>,
     /// The attachments last written for each owner, and the revision that
     /// names them in the file.
     attachments: HashMap<DraftOwner, (String, Arc<Vec<DraftAttachment>>)>,
@@ -89,6 +96,8 @@ impl DraftFile {
             path,
             store: None,
             unsaved: HashMap::new(),
+            unleft: HashMap::new(),
+            unread: HashMap::new(),
             attachments: HashMap::new(),
             failed: Some(failed),
         }
@@ -118,10 +127,11 @@ impl DraftFile {
                     let _ = reply.send(self.take(&owner));
                 }
                 Op::Flush(reply) => {
-                    for (owner, draft) in std::mem::take(&mut self.unsaved) {
-                        self.save(owner, draft);
+                    let waiting = self.unsaved.keys().chain(self.unleft.keys());
+                    for owner in waiting.cloned().collect::<HashSet<_>>() {
+                        self.retry(&owner);
                     }
-                    let _ = reply.send(self.unsaved.is_empty());
+                    let _ = reply.send(self.unsaved.is_empty() && self.unleft.is_empty());
                 }
             }
             if next.is_none() {
@@ -147,18 +157,27 @@ impl DraftFile {
 
     /// Whether the file has `draft` now: not without a path.
     fn write(&mut self, owner: &DraftOwner, draft: &Draft) -> Result<bool, DraftError> {
+        let Some(path) = &self.path else {
+            return Ok(draft.is_empty());
+        };
+        if draft.is_empty() {
+            // No file is made to say there is nothing.
+            self.existing()?;
+        } else {
+            open(&mut self.store, path)?;
+        }
+        let Some(store) = &self.store else {
+            return Ok(true);
+        };
+        if let Some(known) = self.unread.get(owner) {
+            store.set_aside(owner, known)?;
+            self.unread.remove(owner);
+        }
         if draft.is_empty() {
             self.attachments.remove(owner);
-            // No file is made to say there is nothing.
-            if let Some(store) = self.existing()? {
-                store.clear(owner)?;
-            }
+            store.clear(owner)?;
             return Ok(true);
         }
-        let Some(path) = &self.path else {
-            return Ok(false);
-        };
-        let store = open(&mut self.store, path)?;
         let written = self.attachments.get(owner);
         let revision = match written {
             Some((revision, same)) if Arc::ptr_eq(same, &draft.attachments) => revision.clone(),
@@ -171,56 +190,96 @@ impl DraftFile {
     }
 
     fn leave(&mut self, owner: DraftOwner, draft: Draft) {
-        if self.unsaved.contains_key(&owner) {
-            // The file may still have an older one on screen.
-            self.save(owner.clone(), draft.clone());
+        // The file may still have an older one on screen: that goes first.
+        if let Some(unsaved) = self.unsaved.get_mut(&owner) {
+            *unsaved = draft.clone();
         }
-        let (false, Some(store)) = (self.unsaved.contains_key(&owner), &self.store) else {
-            // In memory alone, where no other rho writes.
-            return;
+        self.add(owner, draft);
+    }
+
+    fn add(&mut self, owner: DraftOwner, draft: Draft) {
+        self.unleft.entry(owner.clone()).or_default().push(draft);
+        self.retry(&owner);
+    }
+
+    /// Saves what waits of `owner`'s, up to the first the file cannot take:
+    /// each try may wait for a lock. Returns whether the file has it all.
+    fn retry(&mut self, owner: &DraftOwner) -> bool {
+        if let Some(draft) = self.unsaved.remove(owner) {
+            self.save(owner.clone(), draft);
+        }
+        let mut unleft = self.unleft.remove(owner).unwrap_or_default();
+        if !self.unsaved.contains_key(owner) {
+            let left = unleft
+                .iter()
+                .take_while(|draft| self.write_left(owner, draft))
+                .count();
+            unleft.drain(..left);
+        }
+        if !unleft.is_empty() {
+            self.unleft.insert(owner.clone(), unleft);
+        }
+        !self.unsaved.contains_key(owner) && !self.unleft.contains_key(owner)
+    }
+
+    /// Whether the file has `draft` now as one `owner` was left with.
+    fn write_left(&mut self, owner: &DraftOwner, draft: &Draft) -> bool {
+        let Some(path) = &self.path else {
+            return false;
         };
-        match store.leave(&owner, &draft) {
+        match open(&mut self.store, path).and_then(|store| store.leave(owner, draft)) {
             Ok(()) => {
-                self.attachments.remove(&owner);
+                self.attachments.remove(owner);
+                true
             }
             Err(error) => {
                 self.report("save drafts; they last until you quit", &error);
-                self.unsaved.insert(owner, draft);
+                false
             }
-        }
-    }
-
-    /// Unlike [`Self::leave`], of a draft that was never on screen, so
-    /// nothing saved it before.
-    fn add(&mut self, owner: DraftOwner, draft: Draft) {
-        if let Some(waiting) = self.unsaved.get(&owner) {
-            // The whole draft is here, not in the file.
-            let whole = stacked(waiting.clone(), draft);
-            return self.save(owner, whole);
-        }
-        let Some(path) = &self.path else {
-            self.unsaved.insert(owner, draft);
-            return;
-        };
-        let added = open(&mut self.store, path).and_then(|store| store.leave(&owner, &draft));
-        if let Err(error) = added {
-            self.report("save drafts; they last until you quit", &error);
-            self.unsaved.insert(owner, draft);
         }
     }
 
     fn take(&mut self, owner: &DraftOwner) -> Option<Draft> {
-        if let Some(draft) = self.unsaved.get(owner) {
-            return Some(draft.clone());
+        let in_file = self.retry(owner);
+        if in_file {
+            let taken = self
+                .existing()
+                .and_then(|store| store.map_or(Ok(None), |store| store.take(owner, stacked)));
+            match taken {
+                Ok(draft) => {
+                    self.unread.remove(owner);
+                    return draft;
+                }
+                Err(error) => self.report("read the draft", &error),
+            }
         }
-        let taken = self
-            .existing()
-            .and_then(|store| store.map_or(Ok(None), |store| store.take(owner, stacked)));
-        taken.unwrap_or_else(|error| {
-            self.report("read the draft", &error);
-            let store = self.store.as_ref()?;
-            store.shown(owner).ok().flatten()
-        })
+        let mut left = self.unleft.remove(owner).unwrap_or_default();
+        let unsaved = self.unsaved.remove(owner);
+        let shown = unsaved.or_else(|| self.shown(owner, &left));
+        // One it was left with may also be there as the one on screen.
+        left.retain(|left| shown.as_ref() != Some(left));
+        let whole = left.into_iter().chain(shown).reduce(stacked)?;
+        if !in_file {
+            // On screen from here on, as one.
+            self.unsaved.insert(owner.clone(), whole.clone());
+        }
+        Some(whole)
+    }
+
+    /// `owner`'s draft on screen last, as the file has it. `owner` is `unread`
+    /// when the file cannot say, though that one may be among those `left`.
+    fn shown(&mut self, owner: &DraftOwner, left: &[Draft]) -> Option<Draft> {
+        match self.store.as_ref().map(|store| store.shown(owner)) {
+            Some(Ok(shown)) => {
+                self.unread.remove(owner);
+                shown
+            }
+            Some(Err(_)) | None => {
+                let known = self.unread.entry(owner.clone()).or_default();
+                known.extend_from_slice(left);
+                None
+            }
+        }
     }
 
     fn existing(&mut self) -> Result<Option<&DraftStore>, DraftError> {

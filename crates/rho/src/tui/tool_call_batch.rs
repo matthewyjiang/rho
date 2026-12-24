@@ -3,7 +3,7 @@ use std::time::Instant;
 
 use rho_sdk::ToolCallId;
 
-use rho_protocol::display::{ToolCard, ToolCardStatus};
+use rho_protocol::display::{ToolCard, ToolCardStatus, ToolFact};
 
 use super::{live_started_at, ToolEntry};
 
@@ -86,20 +86,24 @@ impl ToolCallBatch {
         }
     }
 
-    pub(super) fn interrupted_entries(&self) -> Vec<ToolEntry> {
-        self.live_entries()
-            .cloned()
-            .map(|mut entry| {
+    /// The live cards as the transcript keeps them, by where they were.
+    pub(super) fn interrupted_entries(&self) -> Vec<(LiveToolKey, ToolEntry)> {
+        self.live_cards()
+            .map(|(key, entry)| {
+                let mut entry = entry.clone();
                 if let rho_protocol::display::Presentation::Card(card)
                 | rho_protocol::display::Presentation::SummaryCard(card) =
                     &mut entry.presentation
                 {
                     card.status = ToolCardStatus::Interrupted;
+                    // It was there for the clock.
+                    card.facts
+                        .retain(|fact| !matches!(fact, ToolFact::Timeout { seconds: None }));
                 }
                 // The clock stops with the call; interrupted rows are retained
                 // in the feed and must not keep counting on every repaint.
                 entry.started_at = None;
-                entry
+                (key, entry)
             })
             .collect()
     }
@@ -246,6 +250,11 @@ impl ToolCallBatch {
             self.model_order.remove(&index);
         }
         expanded
+    }
+
+    /// The preview that shows `call_id` until it starts.
+    pub(super) fn preview_of(&self, call_id: &ToolCallId) -> Option<usize> {
+        self.preview_call_ids.get(call_id).copied()
     }
 
     fn bind_call_id(&mut self, call_id: ToolCallId, slot: usize) {

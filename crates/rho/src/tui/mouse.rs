@@ -11,12 +11,12 @@ use super::{
     agent_rail::{AgentRailTarget, ChildTarget},
     copy_interaction::{selection_position, selection_position_clamped, CopyHit},
     frame_context::FrameContext,
+    live_history::LiveHistory,
     picker::PickerMouseEvent,
     render::TRANSCRIPT_LEADING_GUTTER,
     text_selection::{screen_lines, CopyNotice, TextSelection},
     tool_card_hover::{ToolCardHit, ToolCardTarget},
     tool_output_ui::expandable_tool_entry,
-    view::LiveHistory,
     App, ComposerMode,
 };
 
@@ -107,6 +107,7 @@ impl App {
             | ComposerMode::SecretAsk(_)
             | ComposerMode::TextInput(_)
             | ComposerMode::TranscriptSearch(_)
+            | ComposerMode::Cards(_)
             | ComposerMode::InteractivePending(_) => false,
         };
         // One layout snapshot serves both the choice hit test and the screen
@@ -123,7 +124,7 @@ impl App {
             return Ok(());
         }
         let request_beside_message =
-            ctx.request.is_some() && matches!(self.input_ui.composer(), ComposerMode::Input);
+            ctx.request.is_some() && !self.input_ui.composer().is_request();
         if (composer_owns_choices || request_beside_message)
             && self.handle_choice_composer_mouse(kind, &ctx, column, row, now)
         {
@@ -677,45 +678,9 @@ impl App {
         else {
             return Ok(false);
         };
-        match hit.target {
-            ToolCardTarget::Transcript(index) => {
-                self.toggle_transcript_tool_output(index);
-            }
-            ToolCardTarget::Preview(index) => {
-                let expanded = self
-                    .turn
-                    .tool_calls_mut()
-                    .previews
-                    .get_mut(&index)
-                    .is_some_and(|pending| {
-                        pending.expanded = !pending.expanded;
-                        pending.expanded
-                    });
-                self.set_tool_expand_status(expanded);
-            }
-            ToolCardTarget::Running(call_id) => {
-                let expanded = self
-                    .turn
-                    .tool_calls_mut()
-                    .running
-                    .get_mut(&call_id)
-                    .is_some_and(|pending| {
-                        pending.expanded = !pending.expanded;
-                        pending.expanded
-                    });
-                self.set_tool_expand_status(expanded);
-            }
-        }
+        self.toggle_tool_card(hit.target);
         self.clamp_history_scroll_for_terminal(terminal)?;
         Ok(true)
-    }
-
-    fn set_tool_expand_status(&mut self, expanded: bool) {
-        self.set_status(if expanded {
-            "tool output expanded"
-        } else {
-            "tool output collapsed"
-        });
     }
 
     /// The toggleable tool card covering absolute history `line`, if any.

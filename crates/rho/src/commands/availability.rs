@@ -131,7 +131,9 @@ impl Need {
             | CommandId::Diff
             | CommandId::Doctor
             | CommandId::Jobs
+            | CommandId::Triggers
             | CommandId::Limits
+            | CommandId::Machines
             | CommandId::Export
             | CommandId::Title
             | CommandId::Workflow

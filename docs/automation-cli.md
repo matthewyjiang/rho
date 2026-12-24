@@ -174,8 +174,8 @@ Exit codes are part of the automation contract:
 
 | Code | Meaning |
 | ---: | --- |
-| `0` | Normal model completion |
-| `1` | Authentication, provider, tool-host, output, or another run failure |
+| `0` | Normal model completion, including an answer cut off at the provider's output token limit, which `rho run` notes on stderr |
+| `1` | Authentication, provider, tool-host, output, or another run failure, including an answer the provider's content filter stopped |
 | `2` | Invalid invocation or configuration, including no model set up |
 | `124` | Timeout or model-step limit reached (default budget or `--max-steps`) |
 | `130` | SIGINT, after cleanup |
@@ -558,6 +558,10 @@ Rho accepts global options before an optional subcommand. Provider, model, auth,
 | `rho worktrees prune [--dry-run]` | Remove the worktrees under `~/.rho/worktrees/` that are clean and merged, keep their branches, and say why each other one stays. `--dry-run` changes nothing. See [Cleaning up worktrees](#cleaning-up-worktrees). |
 | `rho worktrees status` | List each worktree under `~/.rho/worktrees/`, and each folder left there that is no longer one, largest first, with its size and whether a prune removes it, then the total and what a prune frees. Changes nothing. |
 | `rho worktrees delete <WORKTREE>... [--yes]` | Delete the worktrees named, by folder name or path, with their uncommitted changes, after saying what each loses and asking. Their branches stay. See [Deleting worktrees](#deleting-worktrees). |
+| `rho triggers [--json]` | List the [triggers](/tools-workspace/triggers) and where each stands. |
+| `rho triggers add <NAME> <PROMPT>... [--every TIME\|--at HH:MM] [--check COMMAND] [--session ID]` | Add a trigger, or replace the one of its name. Each run gets a new session in the current folder, or goes to the one `--session` names. |
+| `rho triggers run <NAME> [--stdin]` | Run a trigger now. `--stdin` sends the text on stdin with the prompt and skips the check. |
+| `rho triggers pause\|resume\|rm <NAME>` | Stop a trigger from running by itself, let it run again, or remove it. |
 | `rho forge check [--host HOST] [--env NAME[=SOURCE]]... <PULL REQUEST> -- <COMMAND>...` | Check a [forge adapter](/integrations/forge-adapters#checking-an-adapter) against a pull request and name every field that doesn't match the format. Never changes the pull request. Exits 1 when anything is wrong. |
 | `rho browser install` | Download the pinned chrome-headless-shell into `~/.rho/browser/`, verify it, and start it once to check that it runs here; with `[browser] executable` set, check that browser instead. When it cannot start, the error names the cause and the fix. See [Browser](/configuration#browser). |
 | `rho doctor [--json]` | Run the same setup diagnostics as the interactive `/doctor` overlay and print a text report (or one JSON document). Root `--provider`, `--model`, `--auth`, and `--reasoning` apply to this invocation the same way they do for `rho run`. It also checks the [daemon](/daemon#checking-the-daemon) without starting one. Exits with status 1 when any check fails; warnings exit 0. |

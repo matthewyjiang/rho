@@ -1,13 +1,11 @@
 //! Shared settings need the document as it is now and a write that
 //! refuses any intervening change, even outside the named settings.
 
-use rho_protocol::{ErrorCode, RpcError, SettingChange};
+use rho_protocol::{ErrorCode, RpcError};
 
-use super::{
-    being_saved, change_error, file, AgentFile, ConfigStore, ConfigUnloaded, Contents, WriterRun,
-};
+use super::{being_saved, file, AgentFile, ConfigStore, ConfigUnloaded, Contents, WriterRun};
 use crate::{
-    config::{apply_agent_changes, ConfigDocument},
+    config::ConfigDocument,
     config_writer::{ReplaceError, Replacement},
     settled_file,
 };
@@ -96,13 +94,14 @@ impl ConfigStore {
         doc.map_err(|_| RpcError::new(ErrorCode::ConfigInvalid, "invalid config.toml").into())
     }
 
-    /// A decision made against a snapshot can depend on more than the
-    /// settings revision (e.g. an alias or provider table). Compare the
+    /// Writes `next`, a checked edit of `expected`. A decision made against
+    /// a snapshot can depend on more than the settings revision (e.g. an
+    /// alias or provider table). Compare the
     /// entire document under both locks, with no writer-run exemption.
     pub(in crate::app::daemon_host) async fn set_agent_if_unchanged(
         &self,
         expected: &ConfigDocument,
-        changes: &[SettingChange],
+        next: &ConfigDocument,
         recovery: Option<&str>,
     ) -> Result<WriteOutcome, SnapshotError> {
         let changed = || {
@@ -118,11 +117,9 @@ impl ConfigStore {
         if read.as_deref().unwrap_or_default() != expected.source() {
             return Err(changed().into());
         }
-        let mut doc = expected.clone();
-        apply_agent_changes(&mut doc, changes).map_err(change_error)?;
         // Even a disjoint hand edit can change what requires approval.
         // Never merge this decision into a document we didn't check.
-        let text = doc.text();
+        let text = next.text();
         let outcome = match replace(path, read.as_deref(), &text) {
             Ok(Replacement::Changed) => return Err(changed().into()),
             Ok(Replacement::Done) => {

@@ -17,17 +17,20 @@ mod forge;
 mod machines;
 #[path = "cli_mcp.rs"]
 mod mcp;
+#[path = "cli_triggers.rs"]
+mod triggers;
 
 pub use daemon::{
     BridgeSetupArgs, DaemonBridgeCommand, DaemonCommand, DaemonPushCommand, DaemonServeArgs,
     DaemonTokenCommand, ProxyMonitorCommand,
 };
 pub use forge::ForgeCommand;
-pub use machines::{MachinesCommand, VouchSetting};
+pub use machines::{MachinesCommand, SyncCommand, VouchSetting};
 pub use mcp::{
     McpCommand, McpRemoteCommand, McpSecretCommand, McpServeArgs, McpTokenCommand, McpTokenScope,
     McpWebhookCommand,
 };
+pub use triggers::TriggersCommand;
 
 fn parse_permission_mode(value: &str) -> Result<PermissionMode, PermissionModeParseError> {
     value.parse()
@@ -404,6 +407,18 @@ Run rho model-prompt edit --help for editor setup, saving, and reload behavior."
     Machines {
         #[command(subcommand)]
         command: Option<MachinesCommand>,
+        /// Print the list as one JSON document instead of text.
+        #[arg(long)]
+        json: bool,
+    },
+    /// Send a prompt to a session on a schedule, or when a command prints
+    /// something new.
+    ///
+    /// Without a subcommand, lists the triggers. They run while Rho runs.
+    #[command(alias = "trigger", args_conflicts_with_subcommands = true)]
+    Triggers {
+        #[command(subcommand)]
+        command: Option<TriggersCommand>,
         /// Print the list as one JSON document instead of text.
         #[arg(long)]
         json: bool,

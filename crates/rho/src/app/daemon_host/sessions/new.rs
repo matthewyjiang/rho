@@ -174,6 +174,8 @@ pub(in crate::app::daemon_host) enum Opener {
     Client,
     /// A linked machine, naming what on it starts the session.
     LinkedMachine(RemoteStarter),
+    /// A trigger, with nobody there to wait for it.
+    Trigger,
 }
 
 impl Opener {
@@ -184,7 +186,7 @@ impl Opener {
     /// would.
     fn admission(&self, parented: bool) -> Admission {
         match self {
-            Self::LinkedMachine(_) => Admission::SharedBudget,
+            Self::LinkedMachine(_) | Self::Trigger => Admission::SharedBudget,
             // A session started from one no daemon job writes still shares
             // the budget, with no parent to show.
             Self::Client if parented => Admission::SharedBudget,
@@ -274,7 +276,9 @@ impl Sessions {
         let (started_by, started_by_machine) = match &opener {
             Opener::LinkedMachine(RemoteStarter::Session(session)) => (Some(session.clone()), None),
             Opener::LinkedMachine(RemoteStarter::Machine(machine)) => (None, Some(machine.clone())),
-            Opener::LinkedMachine(RemoteStarter::Unnamed) | Opener::Client => (None, None),
+            Opener::LinkedMachine(RemoteStarter::Unnamed) | Opener::Client | Opener::Trigger => {
+                (None, None)
+            }
         };
         let SessionNewQuery {
             params:
@@ -296,7 +300,7 @@ impl Sessions {
         let permission_mode = permission_mode.map(parse_permission_mode).transpose()?;
         let asked = match (permission_mode, &opener) {
             (None, _) => AskedMode::Unasked,
-            (Some(mode), Opener::Client) => AskedMode::OpensIn(mode),
+            (Some(mode), Opener::Client | Opener::Trigger) => AskedMode::OpensIn(mode),
             (Some(mode), Opener::LinkedMachine(_)) => AskedMode::HeldTo(mode),
         };
         let opens_in = match asked {
@@ -317,7 +321,7 @@ impl Sessions {
         };
         // One value for preflight, binding and setup, even across awaits.
         let chosen = match &choosing {
-            Some(choosing) => Some(self.chosen_by(choosing).await?),
+            Some(choosing) => Some(self.chosen_by(choosing).await?.unwrap_or_default()),
             None => None,
         };
         // The running job limits what this start can grant. The starter
@@ -512,7 +516,8 @@ impl Sessions {
                     match (&opener, with.grant.is_root()) {
                         // A person's own session, which nothing started.
                         (Opener::Client, true) => keep_own_runtime(turns, engine),
-                        (Opener::Client, false) | (Opener::LinkedMachine(_), _) => Ok(()),
+                        (Opener::Client, false)
+                        | (Opener::LinkedMachine(_) | Opener::Trigger, _) => Ok(()),
                     }
                 })
             }
@@ -620,10 +625,34 @@ impl Sessions {
         })
     }
 
+    /// A linked start must have a real starter. Its choice, unlike the
+    /// starter itself, may be empty.
+    pub(in crate::app::daemon_host) async fn linked_child_mode(
+        &self,
+        starter: &wire::SessionId,
+    ) -> Result<Option<PermissionMode>, RpcError> {
+        let parent = reopen::parse_session(starter)?;
+        let writer = self.job_writing(&parent);
+        let choosing = self.choosing_session(&parent, writer.as_ref()).await?;
+        let chosen = self.chosen_by(&choosing).await?.ok_or_else(|| {
+            RpcError::new(
+                ErrorCode::SessionOpenFailed,
+                format!(
+                    "could not find session {} to read its child settings",
+                    choosing.id
+                ),
+            )
+        })?;
+        chosen
+            .permission_mode
+            .map(|mode| readable_mode(&choosing.id, mode))
+            .transpose()
+    }
+
     async fn chosen_by(
         &self,
         choosing: &Choosing,
-    ) -> Result<wire::StartedSessionDefaults, RpcError> {
+    ) -> Result<Option<wire::StartedSessionDefaults>, RpcError> {
         let cwd = match &choosing.owner {
             Owner::Saved(cwd) => Some(cwd.clone()),
             Owner::Job | Owner::Missing => None,

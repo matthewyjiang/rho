@@ -6,7 +6,17 @@ use std::{
 
 use pretty_assertions::assert_eq;
 
-use super::{remote_command, ssh_failure, FIND_RHO};
+use super::{classify, find_rho, Asks, Remote};
+
+const LINK: &str = "machines link --json";
+
+fn lab(rho: Option<&str>) -> Remote<'_> {
+    Remote {
+        host: "lab",
+        rho,
+        asks: Asks::Terminal,
+    }
+}
 
 fn exited(code: i32, stderr: &str) -> Output {
     Output {
@@ -37,7 +47,7 @@ fn a_failed_ssh_link_says_which_side_failed_and_what_to_do() {
         (
             exited(
                 2,
-                "error: unrecognized subcommand 'machines'\n\nUsage: rho [OPTIONS] [COMMAND]\n\nFor more information, try '--help'.\n",
+                "bash: warning: setlocale: LC_ALL: cannot change locale (C.UTF-8)\nerror: unrecognized subcommand 'machines'\n\nUsage: rho [OPTIONS] [COMMAND]\n\nFor more information, try '--help'.\n",
             ),
             "Rho on lab is too old to link machines; run `rho update` there",
         ),
@@ -47,7 +57,7 @@ fn a_failed_ssh_link_says_which_side_failed_and_what_to_do() {
         ),
     ];
     for (output, expected) in cases {
-        assert_eq!(ssh_failure("lab", None, &output), expected);
+        assert_eq!(classify(&output).0.said(&lab(None), LINK), expected);
     }
 }
 
@@ -75,7 +85,7 @@ fn the_far_shell_finds_rho_unless_given_a_path() {
             String::from_utf8(result.stdout).unwrap(),
         )
     };
-    assert_eq!(run(FIND_RHO), (Some(127), String::new()));
+    assert_eq!(run(&find_rho(LINK)), (Some(127), String::new()));
     for dir in [".local/share/mise/shims", ".local/bin"] {
         let path = home.path().join(dir);
         fs::create_dir_all(&path).unwrap();
@@ -83,23 +93,23 @@ fn the_far_shell_finds_rho_unless_given_a_path() {
         fs::write(&rho, "#!/bin/sh\necho \"$0 $*\"\n").unwrap();
         fs::set_permissions(&rho, fs::Permissions::from_mode(0o755)).unwrap();
         assert_eq!(
-            run(FIND_RHO),
+            run(&find_rho(LINK)),
             (Some(0), format!("{} machines link --json\n", rho.display()))
         );
     }
     let explicit = home.path().join("my rho");
     fs::copy(home.path().join(".local/bin/rho"), &explicit).unwrap();
     assert_eq!(
-        run(&remote_command("~/my rho")),
+        run(&lab(Some("~/my rho")).command(LINK)),
         (
             Some(0),
             format!("{} machines link --json\n", explicit.display())
         )
     );
     assert_eq!(
-        run(&remote_command("~/missing")),
+        run(&lab(Some("~/missing")).command(LINK)),
         (Some(127), String::new())
     );
     symlink(explicit, bin.join("rho")).unwrap();
-    assert_eq!(run(FIND_RHO), (Some(127), String::new()));
+    assert_eq!(run(&find_rho(LINK)), (Some(127), String::new()));
 }

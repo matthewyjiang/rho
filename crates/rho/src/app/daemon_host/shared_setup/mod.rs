@@ -14,9 +14,12 @@ pub(super) mod saving_tests;
 #[cfg(test)]
 #[path = "shared_setup_tests.rs"]
 mod tests;
+#[cfg(test)]
+#[path = "undo_tests.rs"]
+mod undo_tests;
 
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, BTreeSet},
     path::{Path, PathBuf},
     sync::Arc,
     time::{SystemTime, UNIX_EPOCH},
@@ -32,7 +35,8 @@ use super::{
     settings::{ConfigStore, SnapshotError as ReadError, WriteOutcome},
 };
 use crate::app::mesh::state_file;
-use registry::Snapshot;
+pub(in crate::app) use incoming::{Came, Offer};
+use registry::{Before, Lines, Snapshot};
 
 pub(in crate::app) struct SharedStore {
     machine: DaemonId,
@@ -41,16 +45,23 @@ pub(in crate::app) struct SharedStore {
     // A byte-for-byte copy of a home also copies the enrollment. Two
     // daemon runs must not advance the same sequence of counts.
     incarnation: Uuid,
-    authorize: incoming::Authorize,
+    linked: incoming::AskLinks,
+    authorize: incoming::AskLinks,
     #[cfg(test)]
     test_auths: Option<Vec<String>>,
-    lock: Mutex<()>,
+    /// Orders every step below, and holds what each linked machine told of
+    /// itself.
+    lock: Mutex<BTreeMap<DaemonId, incoming::Told>>,
 }
 
 #[derive(Default, Deserialize, Serialize)]
 struct State {
     machine: Option<DaemonId>,
     active: Option<Active>,
+    /// The linked machines that last said they share, whether or not this
+    /// one does, and whether their settings arrived since this one last
+    /// started to share.
+    peers: BTreeMap<DaemonId, SharedMachine>,
     stops: Vec<SharedStopRequest>,
 }
 
@@ -58,8 +69,6 @@ struct State {
 struct Active {
     writer: SharedWriter,
     started: u64,
-    #[serde(default)]
-    peers: BTreeMap<DaemonId, SharedWriter>,
     items: BTreeMap<SettingKey, Item>,
 }
 
@@ -95,7 +104,7 @@ impl Active {
 struct Item {
     records: Vec<SharedRecord>,
     applied: Option<Applied>,
-    before: Option<SharedValue>,
+    before: Option<Before>,
     intent: Option<Applied>,
     pending: Option<SharedStatus>,
     // Cleared whenever the set of records changes, but not for a shorter route.
@@ -109,6 +118,8 @@ struct Item {
 #[derive(Deserialize, Serialize)]
 struct Applied {
     value: SharedValue,
+    /// What writing it leaves in config.toml.
+    lines: Lines,
     revision: String,
     pinned: bool,
 }
@@ -146,11 +157,35 @@ impl State {
             .ok_or_else(conflict)
     }
 
-    async fn view(
+    /// What a person sees of this, with config.toml as it was `read` and
+    /// what each linked machine `told` of itself.
+    fn view(
         &self,
-        snapshot: &Snapshot,
-        store: &SharedStore,
-    ) -> Result<SharedSetup, RpcError> {
+        read: &Result<Snapshot, ReadError>,
+        told: &BTreeMap<DaemonId, incoming::Told>,
+    ) -> SharedSetup {
+        let mut view = SharedSetup::new(self.active.as_ref().map(|a| a.writer.clone()), Vec::new());
+        view.settings = match read {
+            Ok(snapshot) => SharedSettings::Available {
+                items: self.items(snapshot),
+            },
+            Err(error) => SharedSettings::Unavailable {
+                reason: self.unavailable(error),
+            },
+        };
+        view.can_undo = self.active.as_ref().is_some_and(Active::can_undo);
+        view.machines.extend(self.peers.values().map(|peer| {
+            let received = peer.received && self.active.is_some();
+            SharedMachine::new(peer.writer.clone(), received)
+        }));
+        view.not_syncing = (told.iter())
+            .filter(|(_, told)| told.said_no())
+            .map(|(id, _)| id.clone())
+            .collect();
+        view
+    }
+
+    fn items(&self, snapshot: &Snapshot) -> Vec<SharedItem> {
         let mut items: BTreeMap<_, _> = snapshot
             .values
             .iter()
@@ -167,26 +202,23 @@ impl State {
                 items.insert(key.clone(), item.view(key, Some(snapshot)));
             }
         }
-        let mut view = SharedSetup::new(
-            self.active.as_ref().map(|a| a.writer.clone()),
-            items.into_values().collect(),
-        );
-        if let Some(active) = &self.active {
-            view.can_undo = active.can_undo();
-            if !active.peers.is_empty() {
-                let trusted = store
-                    .trusted(active.peers.keys().cloned().collect())
-                    .await?;
-                view.machines.extend(
-                    active
-                        .peers
-                        .values()
-                        .filter(|p| trusted.contains(&p.machine))
-                        .map(|p| SharedMachine::new(p.clone(), /*received*/ false)),
-                );
-            }
+        items.into_values().collect()
+    }
+
+    /// Why a read of config.toml that failed with `error` shows no settings.
+    fn unavailable(&self, error: &ReadError) -> SharedUnavailable {
+        let error = match error {
+            ReadError::StillSaving(_) => return SharedUnavailable::Saving,
+            ReadError::Other(error) => error,
+        };
+        let message = error.message.clone();
+        let displaced = error.error_code() == Some(ErrorCode::ConfigConflict)
+            && self.active.as_ref().and_then(Active::recovery).is_some();
+        if displaced {
+            SharedUnavailable::Displaced { message }
+        } else {
+            SharedUnavailable::Unreadable { message }
         }
-        Ok(view)
     }
 }
 
@@ -197,7 +229,8 @@ impl SharedStore {
             machine,
             config,
             incarnation: Uuid::new_v4(),
-            lock: Mutex::new(()),
+            lock: Mutex::default(),
+            linked: incoming::linked,
             authorize: incoming::authorize,
             #[cfg(test)]
             test_auths: None,
@@ -227,12 +260,18 @@ impl SharedStore {
     }
 
     async fn read(&self) -> Result<(State, Snapshot), ReadError> {
+        let (state, snapshot) = self.look().await?;
+        Ok((state, snapshot?))
+    }
+
+    /// What is held here, and config.toml or why it can't be read now.
+    async fn look(&self) -> Result<(State, Result<Snapshot, ReadError>), RpcError> {
         let mut state = self.load()?;
-        let snapshot = registry::read(
-            &self.config,
-            state.active.as_ref().and_then(Active::recovery).as_deref(),
-        )
-        .await?;
+        let recovery = state.active.as_ref().and_then(Active::recovery);
+        let snapshot = match registry::read(&self.config, recovery.as_deref()).await {
+            Ok(snapshot) => snapshot,
+            Err(error) => return Ok((state, Err(error))),
+        };
         #[cfg(test)]
         if let Some(auths) = &self.test_auths {
             snapshot.auths.set(auths.clone()).unwrap();
@@ -249,43 +288,53 @@ impl SharedStore {
         if recovered {
             self.save(&state)?;
         }
-        Ok((state, snapshot))
+        Ok((state, Ok(snapshot)))
     }
 
+    /// Answers without config.toml too: a person must be able to see that
+    /// this machine shares, and stop it, while that file can't be read.
     pub(super) async fn get(&self) -> Result<SharedSetup, RpcError> {
-        let _guard = self.lock.lock().await;
-        let (state, snapshot) = self.read().await?;
-        let retry: Vec<_> = state
-            .active
-            .iter()
-            .flat_map(|a| &a.items)
-            .filter(|(key, item)| item.should_reconsider(snapshot.values.get(*key)))
-            .map(|(key, _)| key.clone())
-            .collect();
-        if retry.is_empty() {
-            return state.view(&snapshot, self).await;
-        }
+        let told = self.lock.lock().await;
+        let (mut state, mut read) = self.look().await?;
+        let retry: Vec<_> = match &read {
+            Ok(snapshot) => (state.active.iter())
+                .flat_map(|a| &a.items)
+                .filter(|(key, item)| item.should_reconsider(snapshot.values.get(*key)))
+                .map(|(key, _)| key.clone())
+                .collect(),
+            Err(_) => Vec::new(),
+        };
         for key in retry {
-            let (state, snapshot) = self.read().await?;
-            self.reconsider(state, snapshot, key).await?;
+            // Each look can wait for a file being saved, so the first that
+            // can't read it is the last.
+            if read.is_err() {
+                break;
+            }
+            let tried = self.reconsider(state, read?, key.clone()).await;
+            (state, read) = self.look().await?;
+            if let Err(why) = tried {
+                tracing::warn!(item = key.as_str(), why = %why.message, "could not apply a shared setting that waits here");
+                break;
+            }
         }
-        let (state, snapshot) = self.read().await?;
-        state.view(&snapshot, self).await
+        Ok(state.view(&read, &told))
     }
 
     pub(super) async fn start(&self) -> Result<SharedSetup, RpcError> {
-        let _guard = self.lock.lock().await;
+        let told = self.lock.lock().await;
         let (mut state, snapshot) = self.read().await?;
         if state.active.is_none() {
+            for peer in state.peers.values_mut() {
+                peer.received = false;
+            }
             state.active = Some(Active {
                 writer: SharedWriter::new(self.machine.clone(), Uuid::new_v4().to_string()),
                 started: now(),
-                peers: BTreeMap::new(),
                 items: BTreeMap::new(),
             });
             self.save(&state)?;
         }
-        state.view(&snapshot, self).await
+        Ok(state.view(&Ok(snapshot), &told))
     }
 
     pub(super) async fn stop(
@@ -303,34 +352,34 @@ impl SharedStore {
             // One snapshot and one write: a save in progress refuses the
             // whole undo, leaving sharing on and the restoration retryable.
             let snapshot = registry::read(&self.config, active.recovery().as_deref()).await?;
-            let mut restore = Vec::new();
+            let mut next = snapshot.setup();
             let mut restoring = Vec::new();
-            for (key, item) in &active.items {
+            let mut items: Vec<_> = active.items.iter().collect();
+            // A classifier may take what it leaves out from this one.
+            items.sort_by_key(|(key, _)| key.as_str() != CONVERSATION_MODEL);
+            for (key, item) in items {
                 if item.blocked() {
                     response.skipped.push(key.clone());
                     continue;
                 }
                 let Some(before) = &item.before else { continue };
-                let current = snapshot.values.get(key);
-                if current == Some(before) {
+                let current = snapshot.lines_now(before);
+                if current == before.lines {
                     continue;
                 }
-                let unchanged = item
-                    .intent
-                    .as_ref()
-                    .filter(|i| Some(&i.value) == current)
-                    .or(item.applied.as_ref())
-                    .is_some_and(|last| !last.pinned && Some(&last.value) == current);
-                if unchanged && snapshot.check(key, before).is_ok() {
-                    restore.extend_from_slice(before);
+                let restored = (item.untouched(&current))
+                    .then(|| snapshot.restore(&next, before))
+                    .flatten();
+                if let Some(setup) = restored {
+                    next = setup;
                     restoring.push(key.clone());
                 } else {
                     response.skipped.push(key.clone());
                 }
             }
-            if !restore.is_empty() {
+            if !restoring.is_empty() {
                 match snapshot
-                    .write_checked(&self.config, &restore, active.recovery().as_deref())
+                    .write(&self.config, &next.0, active.recovery().as_deref())
                     .await?
                 {
                     WriteOutcome::Saved => {}

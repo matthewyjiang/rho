@@ -27,6 +27,7 @@ mod background_tasks;
 mod background_view;
 mod cache_stats;
 mod cache_warm;
+mod card_selection;
 mod click_sequence;
 mod client_settings;
 mod clipboard;
@@ -90,6 +91,7 @@ mod feed_image;
 mod file_palette;
 mod file_picker;
 mod first_run;
+mod folded_search;
 mod frame_context;
 mod frame_scheduler;
 mod handled_panic;
@@ -97,6 +99,7 @@ mod handoff_display;
 mod handoff_need;
 mod line_editor;
 mod line_editor_view;
+mod live_history;
 mod panel_overlay;
 mod text_input;
 mod text_links;
@@ -131,6 +134,7 @@ mod exit_receipt;
 mod help_picker;
 mod herdr_resume;
 mod history_cache;
+mod history_jump;
 mod history_soft_settings;
 mod hook_actions;
 mod hooks_overlay;
@@ -139,6 +143,10 @@ mod info_overlay;
 mod inline_choice;
 mod inline_prompt_input;
 mod kiro_login;
+mod machines;
+mod machines_failures;
+mod machines_linking;
+mod machines_pages;
 mod proxy_monitor;
 mod request_band;
 mod request_focus;
@@ -220,7 +228,6 @@ mod session_actions;
 mod session_attach;
 mod session_calls;
 mod session_engine;
-mod session_labels;
 mod session_requests;
 mod session_states;
 mod session_title;
@@ -279,8 +286,8 @@ mod tool_diff;
 mod tool_output_ui;
 mod tool_search;
 mod tree_actions;
+mod triggers_view;
 mod turn_prompt;
-mod unfollowed_jobs;
 mod usage_cost;
 mod view;
 mod view_composer;
@@ -290,6 +297,7 @@ mod workflow_hub;
 mod workflow_panel;
 // Separate full-screen mode for an active workflow run. The chat hub hands off
 // through terminal suspend when starting or resuming a run.
+mod setting_command;
 mod settings_screen;
 pub(crate) mod workflow;
 mod workspace;
@@ -652,6 +660,8 @@ struct App {
     /// What the list of sessions that just closed asked to open.
     sessions_view_opens: Option<agent_rail::ChildTarget>,
     sessions_leftovers: sessions_view::Leftovers,
+    /// What the `/machines` pages show.
+    machines: machines::MachinesUi,
     daemon_options: Option<rho_protocol::SessionOptions>,
     persistent_reasoning: Option<bool>,
     /// What runs the session's turns, and what it cannot do; see
@@ -670,6 +680,8 @@ struct App {
     /// The report the person last asked the daemon for and still waits on;
     /// see `daemon_reports`.
     awaited_daemon_report: Option<rho_protocol::SessionReport>,
+    /// Why the session's hooks did not reload, as the transcript last said.
+    hooks_refusal_shown: Option<String>,
     /// The rails' job-list polling for the daemon session.
     daemon_rail: daemon_jobs::DaemonRail,
     /// The session's pull requests, and when to ask for them again.

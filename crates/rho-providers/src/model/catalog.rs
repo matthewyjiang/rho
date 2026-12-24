@@ -227,6 +227,7 @@ fn login_method_prompt(auth_kind: ProviderAuthKind) -> &'static str {
         ProviderAuthKind::None => "None",
         ProviderAuthKind::ApiKey { .. } => "API Key",
         ProviderAuthKind::OllamaDeviceKey { .. } => "Device Key",
+        ProviderAuthKind::Command { .. } => "Command",
         ProviderAuthKind::CodexOAuth { .. }
         | ProviderAuthKind::GithubCopilotDevice { .. }
         | ProviderAuthKind::XaiOAuth { .. }

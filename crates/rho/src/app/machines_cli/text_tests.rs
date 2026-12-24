@@ -8,7 +8,8 @@ use rho_protocol::{
     PushEnvironment, RevokePendingOn,
 };
 
-use super::{listing, Clock, Listing, Reader};
+use super::{listing, Clock, Listing, Reader, SyncState};
+use crate::app::machines_sync::Counts;
 
 /// 2026-12-07 02:00 UTC.
 const NOW: u64 = 1_796_608_800;
@@ -41,7 +42,8 @@ fn device(name: &str, platform: &str) -> Device {
 // machine knows no bridge of it, then each device with what
 // it runs, whether it is connected, push, and the linked machines it is
 // on too, aligned in one column; under this machine, whether it takes
-// the others' vouches.
+// the others' vouches and what of its synced settings needs a person;
+// under each machine that syncs, that it does.
 // Owner: the machines CLI's text, whose format is its contract.
 #[test]
 fn the_listing_is_a_tree_of_machines_with_both_grants_then_devices() {
@@ -90,10 +92,20 @@ fn the_listing_is_a_tree_of_machines_with_both_grants_then_devices() {
     phone.also_on = vec![mac.identity.id.clone(), lab.identity.id.clone()];
     let mut tablet = device("iPad", "ios");
     tablet.last_seen = Some(NOW - 3 * 86_400);
+    let this = identity("67e55044-10b1-426f-9247-bb680e5fe0c8", "workstation");
+    let sync = SyncState::On {
+        machines: vec![this.id.clone(), mac.identity.id.clone()],
+        counts: Some(Counts {
+            approvals: 1,
+            conflicts: 2,
+            ..Counts::default()
+        }),
+    };
     let listed = Listing {
-        this_machine: identity("67e55044-10b1-426f-9247-bb680e5fe0c8", "workstation"),
+        this_machine: this,
         url: Some("ws://100.75.54.239:8766/ws".to_owned()),
         vouch_accepted: Some(true),
+        sync: Some(sync),
         machines: vec![lab, mac, vps],
         devices: Some(vec![phone, tablet]),
         revokes: Vec::new(),
@@ -106,12 +118,14 @@ fn the_listing_is_a_tree_of_machines_with_both_grants_then_devices() {
         "\
 workstation (this machine)   reached at ws://100.75.54.239:8766/ws
   accepts devices vouched for by linked machines
+  syncing settings: 1 approval required, 2 conflicts
 ├─ lab                       rho stopped there since 01:12 · direct
 │    lab may start sessions here, up to bypass, in any folder
 │    what workstation may do on lab is set on lab, which has not said yet
 ├─ mac                       asleep since 01:12 · relayed
 │    mac may start sessions here, up to allow_edits, in ~/src, ~/work and /srv/data
 │    workstation may start sessions on mac, up to bypass, in /Users/m/src (set on mac)
+│    syncing settings
 ├─ vps-2                     connecting · vps-2 dials
 │    vps-2 may only list, read and wait for sessions here
 │    what workstation may do on vps-2 is set on vps-2, which has not said yet
@@ -179,6 +193,7 @@ fn what_is_still_pending_everywhere_is_listed_with_what_to_do() {
         this_machine: identity("67e55044-10b1-426f-9247-bb680e5fe0c8", "workstation"),
         url: Some("ws://100.75.54.239:8766/ws".to_owned()),
         vouch_accepted: Some(false),
+        sync: None,
         machines: vec![linked(&lab, online), linked(&mac, asleep)],
         devices: Some(Vec::new()),
         revokes: vec![phone, tablet],

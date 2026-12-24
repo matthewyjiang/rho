@@ -627,6 +627,45 @@ async fn response_failed_after_delta_returns_immediately_without_replay() {
     assert_eq!(frames.lock().unwrap().len(), 1);
 }
 
+// Covers: an answer the provider ended early is never sent again: not over SSE,
+// nor by the SDK, which retries a stream that broke after output
+// Owner: codex websocket transport
+#[tokio::test]
+async fn an_answer_ended_early_is_not_sent_again() {
+    for (reason, text) in [
+        ("content_filter", Some("partial")),
+        ("content_filter", None),
+        ("new_reason", Some("partial")),
+    ] {
+        let mut events = Vec::from_iter(
+            text.map(|text| json!({"type":"response.output_text.delta","delta":text})),
+        );
+        events.push(json!({"type":"response.incomplete","response":{
+            "id":"resp","status":"incomplete","incomplete_details":{"reason":reason}}}));
+        let (url, frames) = ws_server_stalls_after_event(events).await;
+        let transport = CodexWsTransport::new_with_url(url);
+        let mut ignore = |_| Ok(());
+        let mut on_event =
+            Some(&mut ignore as &mut (dyn FnMut(ModelEvent) -> Result<(), ModelError> + Send));
+
+        let ended = immediate(transport.send_responses_turn(
+            body(vec![json!({"role":"user","content":"one"})]),
+            &tokens(),
+            &mut on_event,
+        ))
+        .await;
+
+        if (reason, text) == ("content_filter", Some("partial")) {
+            assert!(matches!(ended, Ok(CodexWsTurn::Completed(_))), "{ended:?}");
+        } else {
+            let error =
+                crate::providers::sdk_contract::provider_error_from_model_error(ended.unwrap_err());
+            assert!(!error.is_retryable(), "{reason} {text:?}: {error:?}");
+        }
+        assert_eq!(frames.lock().unwrap().len(), 1, "{reason} {text:?}");
+    }
+}
+
 #[tokio::test]
 async fn silent_response_incomplete_returns_immediate_model_error() {
     let (url, frames) = ws_server_stalls_after_event(vec![json!({

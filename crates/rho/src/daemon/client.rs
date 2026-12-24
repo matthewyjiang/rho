@@ -48,6 +48,11 @@ impl ConnectError {
         }
     }
 
+    /// As [`is_incompatible_handshake`].
+    pub(crate) fn is_incompatible(&self) -> bool {
+        matches!(self, Self::Handshake(error) if is_incompatible_handshake(error))
+    }
+
     /// The handshake's failure, if that is what this is.
     pub(crate) fn into_handshake(self) -> Option<ClientError> {
         match self {
@@ -55,6 +60,16 @@ impl ConnectError {
             Self::NotRunning | Self::Io { .. } => None,
         }
     }
+}
+
+/// Whether a handshake failed as `error` because the daemon is a build this
+/// client cannot talk to: its protocol is incompatible, or its hello
+/// unreadable.
+pub(crate) fn is_incompatible_handshake(error: &ClientError) -> bool {
+    matches!(
+        error,
+        ClientError::VersionMismatch(_) | ClientError::UnreadableHello(_)
+    )
 }
 
 /// What a `rho` process connects to the daemon as, which decides what its

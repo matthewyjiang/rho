@@ -9,6 +9,7 @@ use crate::tui::{daemon_requests::REWIND_FAILED, DefaultTerminal};
 
 use crate::{
     commands::CommandInvocation,
+    presentation::label::plural,
     session::{
         tree::NodeId,
         workspace_checkpoint::{WorkspaceCheckpointStore, WorkspaceCheckpointSummary},
@@ -19,7 +20,6 @@ use crate::{
 use super::{
     daemon_events::{Moved, PreviewAsked},
     picker::{DetailBlock, DetailField, DetailSheet, DetailTone, OverlayChrome},
-    session_labels::plural,
     App, ComposerMode, Entry, PickerBadge, PickerBadgeTone, PickerItem, PickerLayout, UiPicker,
 };
 

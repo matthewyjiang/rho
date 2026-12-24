@@ -41,7 +41,10 @@ use super::{
 use crate::{
     app::{
         background_delivery::CountedWork,
-        daemon_host::jobs::{JobListing, SessionJob},
+        daemon_host::{
+            jobs::{JobListing, SessionJob},
+            wire::session_to_wire,
+        },
         mesh::children::RemoteChildren,
     },
     session::{
@@ -350,6 +353,7 @@ impl Sessions {
         for gone in &gone {
             WakeSignal::forget(&self.wakes, gone.as_str());
             self.pull_requests.forget(gone);
+            self.triggers.forget(&session_to_wire(gone.clone()));
             self.background_history.forget(gone);
         }
         tracing::info!(session = %id, child_sessions, "deleted session");

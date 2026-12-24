@@ -33,6 +33,11 @@ impl Daemon {
     pub(super) async fn reach(&self) -> Result<Arc<Link>, DaemonFailure> {
         Ok(self.link().await.map_err(DaemonError::from)?)
     }
+
+    /// As [`Self::reach`], but never starts a daemon.
+    pub(super) async fn reach_running(&self) -> Result<Arc<Link>, DaemonFailure> {
+        Ok(self.running_link().await.map_err(DaemonError::from)?)
+    }
 }
 
 /// Why a request to the daemon failed; its `Display` is for a person, and
@@ -62,6 +67,16 @@ impl DaemonFailure {
     /// turn ended before it began.
     pub(super) fn turn_ended(&self) -> Option<TurnOutcome> {
         self.request()?.turn_ended()
+    }
+
+    /// Whether a daemon runs and answered, other than that it stops, or is
+    /// incompatible, rather than one gone or going.
+    pub(super) fn is_final(&self) -> bool {
+        match &self.0 {
+            DaemonError::Request(ClientError::Frame(_) | ClientError::Closed) => false,
+            DaemonError::Request(error) => error.error_code() != Some(ErrorCode::DaemonStopping),
+            DaemonError::Unreachable(unreachable) => unreachable.is_incompatible(),
+        }
     }
 
     /// What failed, without how to look into it.

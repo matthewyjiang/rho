@@ -15,11 +15,25 @@ pub(super) fn id() -> DaemonId {
 pub(super) fn store(home: &Path) -> SharedStore {
     let config = ConfigStore::new(home, AgentConcurrency::from_config(None));
     let mut store = SharedStore::new(home, id(), Arc::new(config));
+    store.linked = Ok;
     store.authorize = Ok;
     store
 }
 
-fn change(key: &str, n: u64) -> SettingChange {
+/// `store` as a daemon started again on the same home has it.
+pub(super) fn restarted(store: &SharedStore) -> SharedStore {
+    let mut again = self::store(store.path.parent().unwrap());
+    again.machine = store.machine.clone();
+    again.authorize = store.authorize;
+    again
+}
+
+/// Another machine that shares.
+pub(super) fn writer() -> SharedWriter {
+    SharedWriter::new(id(), Uuid::new_v4().to_string())
+}
+
+pub(super) fn change(key: &str, n: u64) -> SettingChange {
     SettingChange::Set {
         key: SettingKey::new(key),
         value: SettingValue::Integer(n),
@@ -30,10 +44,61 @@ pub(super) fn timeout(seconds: u64) -> SharedValue {
     vec![change(TIMEOUT, seconds)]
 }
 
-fn reset(key: &str) -> SettingChange {
+pub(super) fn reset(key: &str) -> SettingChange {
     SettingChange::Reset {
         key: SettingKey::new(key),
     }
+}
+
+/// Has `store` take a call of `sender`'s that brings this.
+pub(super) async fn call(
+    store: &SharedStore,
+    sender: &DaemonId,
+    brought: SharedExchange,
+) -> Result<incoming::Exchanged, RpcError> {
+    store.exchange(sender, Came::AsCall, brought).await
+}
+
+/// Has `store` take `records` from `sender`: how many it refused.
+pub(super) async fn bring(
+    store: &SharedStore,
+    sender: &DaemonId,
+    records: Vec<SharedRecord>,
+) -> usize {
+    let mut brought = SharedExchange::default();
+    brought.records = records;
+    call(store, sender, brought).await.unwrap().refused
+}
+
+/// What `writer` brings to say it shares, and nothing else.
+pub(super) fn sharing(writer: &SharedWriter) -> SharedExchange {
+    let mut brought = SharedExchange::default();
+    brought.writer = Some(writer.clone());
+    brought
+}
+
+pub(super) fn stopping(target: SharedWriter) -> SharedExchange {
+    let mut brought = SharedExchange::default();
+    brought.stops = vec![SharedStopRequest::new(target)];
+    brought
+}
+
+/// Every change `store` holds.
+pub(super) fn held(store: &SharedStore) -> Vec<SharedRecord> {
+    let items = store.load().unwrap().active.unwrap().items;
+    items.into_values().flat_map(|item| item.records).collect()
+}
+
+/// A linked machine that [`all_but_limited`] gives less than full access.
+pub(super) fn limited() -> DaemonId {
+    DaemonId::new("00000000-0000-4000-8000-000000000000").unwrap()
+}
+
+pub(super) fn all_but_limited(
+    mut machines: BTreeSet<DaemonId>,
+) -> Result<BTreeSet<DaemonId>, RpcError> {
+    machines.remove(&limited());
+    Ok(machines)
 }
 
 pub(super) async fn get(store: &SharedStore, key: &str) -> SharedItem {
@@ -63,7 +128,7 @@ pub(super) fn edit(
     }
 }
 
-async fn start(store: &SharedStore) -> SharedWriter {
+pub(super) async fn start(store: &SharedStore) -> SharedWriter {
     let writer = store.start().await.unwrap().writer.unwrap();
     let initial = get(store, TIMEOUT).await;
     let current = initial.local.as_ref().unwrap().value.clone();
@@ -91,7 +156,7 @@ async fn a_hand_edit_survives_a_shared_change_and_a_stale_apply_to_all() {
         store.set(params).await.unwrap_err().error_code(),
         Some(ErrorCode::ConfigConflict)
     );
-    assert_eq!(store.offer().await.unwrap().records, previous.records);
+    assert_eq!(held(&store), previous.records);
     let result = store
         .set(edit(&writer, &previous, timeout(90)))
         .await
@@ -122,25 +187,22 @@ async fn independent_edits_are_kept_even_when_one_resets_to_not_set() {
         vec![reset(TIMEOUT)],
     )
     .unwrap();
-    store
-        .receive(&peer.machine, vec![reset.clone()])
-        .await
-        .unwrap();
+    assert_eq!(bring(&store, &peer.machine, vec![reset.clone()]).await, 0);
     let conflict = get(&store, TIMEOUT).await;
     assert_eq!(conflict.status, SharedStatus::Conflict);
     assert_eq!(conflict.local, changed.local);
     let changes = store.changed();
-    store.receive(&peer.machine, vec![reset]).await.unwrap();
+    assert_eq!(bring(&store, &peer.machine, vec![reset]).await, 0);
     assert!(!changes.has_changed().unwrap());
-    assert_eq!(store.offer().await.unwrap().records.len(), 2);
+    assert_eq!(held(&store).len(), 2);
     let resolve = edit(&writer, &conflict, vec![self::reset(TIMEOUT)]);
     let result = store.set(resolve).await.unwrap();
     assert_eq!(result.status, SharedStatus::Following);
     assert_eq!(result.local.unwrap().value, vec![self::reset(TIMEOUT)]);
-    store
-        .receive(&id(), vec![changed.records[0].clone()])
-        .await
-        .unwrap();
+    assert_eq!(
+        bring(&store, &id(), vec![changed.records[0].clone()]).await,
+        0
+    );
     assert_eq!(get(&store, TIMEOUT).await.records, result.records);
 }
 
@@ -165,56 +227,61 @@ async fn pinning_the_shared_value_keeps_it_local_even_when_the_next_change_arriv
 }
 
 #[tokio::test]
-async fn offline_peers_stay_listed_until_they_stop_or_lose_access() {
+async fn a_linked_machine_that_shares_stays_listed_until_it_stops_or_is_unlinked() {
     let dir = TempDir::new().unwrap();
     let mut store = store(dir.path());
-    let peer = SharedWriter::new(id(), "peer".into());
-    store
-        .note_peer(&peer.machine, Some(peer.clone()))
-        .await
-        .unwrap();
+    let peer = writer();
+    let says = async |store: &SharedStore, brought| {
+        let taken = call(store, &peer.machine, brought).await;
+        taken.unwrap();
+    };
+    // Before this machine shares, so that a person sees who does.
+    says(&store, sharing(&peer)).await;
+    let listed = SharedMachine::new(peer.clone(), /*received*/ false);
+    assert_eq!(store.get().await.unwrap().machines, vec![listed.clone()]);
     let joined = store.start().await.unwrap();
-    let local = joined.writer.unwrap();
-    assert_eq!(
-        joined.machines,
-        vec![SharedMachine::new(local.clone(), true)]
-    );
+    let this = SharedMachine::new(joined.writer.unwrap(), /*received*/ true);
+    let both = vec![this.clone(), listed.clone()];
+    assert_eq!(joined.machines, both);
     assert!(joined.can_undo);
-    store
-        .note_peer(&peer.machine, Some(peer.clone()))
-        .await
-        .unwrap();
     let changes = store.changed();
-    store
-        .note_peer(&peer.machine, Some(peer.clone()))
-        .await
-        .unwrap();
+    says(&store, sharing(&peer)).await;
     assert!(!changes.has_changed().unwrap());
-    assert_eq!(
-        store.get().await.unwrap().machines,
-        vec![
-            SharedMachine::new(local.clone(), true),
-            SharedMachine::new(peer.clone(), false)
-        ]
-    );
+    // Whatever the links say, or if they can't be read.
     store.authorize = |_| Err(invalid("links unavailable"));
-    assert!(store.get().await.is_err());
-    store.authorize = |_| Ok(Default::default());
-    assert_eq!(
-        store.get().await.unwrap().machines,
-        vec![SharedMachine::new(local.clone(), true)]
-    );
-    store.note_peer(&peer.machine, None).await.unwrap();
+    store.linked = store.authorize;
+    assert_eq!(store.get().await.unwrap().machines, both);
+    let mut store = restarted(&store);
     store.authorize = Ok;
+    assert_eq!(store.get().await.unwrap().machines, both);
+
+    says(&store, SharedExchange::default()).await;
+    let view = store.get().await.unwrap();
+    assert_eq!(view.machines, vec![this.clone()]);
+    assert_eq!(view.not_syncing, vec![peer.machine.clone()]);
+    // What it said before the two connected anew may be over.
+    store.connected(&peer.machine).await;
+    assert!(store.get().await.unwrap().not_syncing.is_empty());
+
+    says(&store, sharing(&peer)).await;
+    store.unlinked(&peer.machine).await.unwrap();
+    assert_eq!(store.get().await.unwrap().machines, vec![this.clone()]);
+    says(&store, sharing(&peer)).await;
+    // Unlinked while no daemon ran to note it.
+    store.linked = |_| Ok(BTreeSet::new());
+    store.keep_linked().await.unwrap();
+    assert_eq!(store.get().await.unwrap().machines, vec![this]);
+}
+
+#[tokio::test]
+async fn undo_ends_after_seven_days() {
+    let dir = TempDir::new().unwrap();
+    let store = store(dir.path());
+    let local = store.start().await.unwrap().writer.unwrap();
     let mut state = store.load().unwrap();
     state.active(&local).unwrap().started = 0;
     store.save(&state).unwrap();
-    let after = store.get().await.unwrap();
-    assert_eq!(
-        after.machines,
-        vec![SharedMachine::new(local.clone(), true)]
-    );
-    assert!(!after.can_undo);
+    assert!(!store.get().await.unwrap().can_undo);
     let mut undo = SharedStopParams::new(local);
     undo.undo = true;
     assert!(store.stop(undo).await.is_err());
@@ -232,10 +299,7 @@ async fn an_old_stop_and_a_copied_home_cannot_act_for_the_current_writer() {
         .unwrap();
     let current = start(&original).await;
     assert_ne!(current, first);
-    original
-        .receive_stop(&id(), SharedStopRequest::new(first))
-        .await
-        .unwrap();
+    call(&original, &id(), stopping(first)).await.unwrap();
     assert_eq!(original.get().await.unwrap().writer, Some(current));
 }
 
@@ -255,10 +319,7 @@ async fn a_full_copy_cannot_supersede_the_original_or_apply_one_side_of_a_confli
         .unwrap();
     let right = copy.set(edit(&writer, &old, timeout(50))).await.unwrap();
     let right = copy.set(edit(&writer, &right, timeout(60))).await.unwrap();
-    original
-        .receive(&id(), right.records.clone())
-        .await
-        .unwrap();
+    assert_eq!(bring(&original, &id(), right.records.clone()).await, 0);
     let conflict = get(&original, TIMEOUT).await;
     assert_eq!(conflict.status, SharedStatus::Conflict);
     assert_eq!(conflict.local, left.local);
@@ -267,8 +328,8 @@ async fn a_full_copy_cannot_supersede_the_original_or_apply_one_side_of_a_confli
         let other = TempDir::new().unwrap();
         let receiver = store(other.path());
         receiver.start().await.unwrap();
-        receiver.receive(&id(), old.records.clone()).await.unwrap();
-        receiver.receive(&id(), batch.clone()).await.unwrap();
+        assert_eq!(bring(&receiver, &id(), old.records.clone()).await, 0);
+        assert_eq!(bring(&receiver, &id(), batch.clone()).await, 0);
         let result = get(&receiver, TIMEOUT).await;
         assert_eq!(result.status, SharedStatus::Conflict);
         assert_eq!(result.local.unwrap().value, vec![reset(TIMEOUT)]);
@@ -282,18 +343,12 @@ async fn a_per_machine_key_is_never_shared_even_under_a_different_leader() {
     let store = store(dir.path());
     let writer = store.start().await.unwrap().writer.unwrap();
     let key = "behavior.inline_shell";
-    let mut record = records::stamp(
-        &[],
-        writer.clone(),
-        SettingKey::new(key),
-        vec![],
-        vec![reset(key)],
-    )
-    .unwrap();
-    assert!(store.receive(&id(), vec![record.clone()]).await.is_err());
+    let mut record =
+        records::stamp(&[], writer, SettingKey::new(key), vec![], vec![reset(key)]).unwrap();
+    assert_eq!(bring(&store, &id(), vec![record.clone()]).await, 1);
     record.item = SettingKey::new(TIMEOUT);
-    assert!(store.receive(&id(), vec![record]).await.is_err());
-    assert!(store.offer().await.unwrap().records.is_empty());
+    assert_eq!(bring(&store, &id(), vec![record]).await, 1);
+    assert!(held(&store).is_empty());
 }
 
 #[tokio::test]
@@ -365,11 +420,13 @@ async fn impossible_edits_never_leave_the_machine() {
             seen: vec![],
             local: None,
         };
-        assert_eq!(
-            store.set(params).await.unwrap_err().error_code(),
-            Some(ErrorCode::InvalidParams)
-        );
-        assert!(store.offer().await.unwrap().records.is_empty());
+        let error = store.set(params).await.unwrap_err();
+        assert_eq!(error.error_code(), Some(ErrorCode::InvalidParams));
+        assert!(matches!(
+            serde_json::from_value(error.data.unwrap()).unwrap(),
+            SharedStatus::Invalid { .. }
+        ));
+        assert!(held(&store).is_empty());
     }
     assert!(!dir.path().join("config.toml").exists());
 }
@@ -378,13 +435,7 @@ async fn impossible_edits_never_leave_the_machine() {
 async fn a_restricted_route_cannot_block_a_trusted_change_in_the_same_exchange() {
     let dir = TempDir::new().unwrap();
     let mut store = store(dir.path());
-    store.authorize = |route| {
-        if route.len() == 1 {
-            Ok(route)
-        } else {
-            Err(invalid("untrusted route"))
-        }
-    };
+    store.authorize = all_but_limited;
     start(&store).await;
     let base = get(&store, TIMEOUT).await;
     let remote = |seconds| {
@@ -398,11 +449,8 @@ async fn a_restricted_route_cannot_block_a_trusted_change_in_the_same_exchange()
         .unwrap()
     };
     let mut restricted = remote(20);
-    restricted.through.insert(id());
-    assert!(store
-        .receive(&id(), vec![restricted, remote(30)])
-        .await
-        .is_err());
+    restricted.through.insert(limited());
+    assert_eq!(bring(&store, &id(), vec![restricted, remote(30)]).await, 1);
     let item = get(&store, TIMEOUT).await;
     assert_eq!(item.status, SharedStatus::Following);
     assert_eq!(item.local.unwrap().value, timeout(30));
@@ -414,38 +462,23 @@ async fn a_link_cannot_skip_a_restricted_hop_or_loosen_permissions() {
     let file = dir.path().join("config.toml");
     fs::write(&file, "[behavior]\npermission_mode = \"supervised\"\n").unwrap();
     let mut store = store(dir.path());
-    store.authorize = |route| {
-        if route.len() == 1 {
-            Ok(route)
-        } else {
-            Err(invalid("untrusted route"))
-        }
-    };
+    store.authorize = all_but_limited;
     let writer = store.start().await.unwrap().writer.unwrap();
     let policy = "behavior.permission_mode";
     let initial = get(&store, policy).await;
     let current = initial.local.unwrap().value;
     let peer = SharedWriter::new(id(), "other".into());
     let mut record = records::stamp(&[], peer.clone(), initial.item, Vec::new(), current).unwrap();
-    record.through.insert(id());
-    assert!(store
-        .receive(&peer.machine, vec![record.clone()])
-        .await
-        .is_err());
-    assert!(store.offer().await.unwrap().records.is_empty());
+    record.through.insert(limited());
+    assert_eq!(bring(&store, &peer.machine, vec![record.clone()]).await, 1);
+    assert!(held(&store).is_empty());
     record.through.clear();
-    store
-        .receive(&peer.machine, vec![record.clone()])
-        .await
-        .unwrap();
+    assert_eq!(bring(&store, &peer.machine, vec![record.clone()]).await, 0);
     // Resetting the mode restores Bypass, also a loosening.
     record.counts[0].count = std::num::NonZeroU64::new(2).unwrap();
     record.value[0] = reset(policy);
     let before = fs::read(&file).unwrap();
-    store
-        .receive(&peer.machine, vec![record.clone()])
-        .await
-        .unwrap();
+    assert_eq!(bring(&store, &peer.machine, vec![record.clone()]).await, 0);
     assert_eq!(
         get(&store, policy).await.status,
         SharedStatus::ApprovalRequired
@@ -501,7 +534,7 @@ async fn an_edit_racing_the_write_is_reported_as_pending_not_rejected() {
             .unwrap();
         assert!(matches!(result.status, SharedStatus::Invalid { .. }));
         assert_eq!(result.local.map(|l| l.value), expected);
-        assert_eq!(result.records, store.offer().await.unwrap().records);
+        assert_eq!(result.records, held(&store));
     }
 }
 
@@ -520,6 +553,7 @@ async fn recovery_recognizes_only_the_intended_write() {
     item.records[0].value = timeout(30);
     item.intent = Some(Applied {
         value: timeout(30),
+        lines: Lines::default(),
         revision: "after".into(),
         pinned: false,
     });
@@ -553,7 +587,7 @@ async fn equal_independent_changes_apply_once_and_keep_both_histories() {
         .unwrap()
     };
     let batch = vec![next(), next()];
-    receiver.receive(&id(), batch.clone()).await.unwrap();
+    assert_eq!(bring(&receiver, &id(), batch.clone()).await, 0);
     let item = get(&receiver, TIMEOUT).await;
     assert_eq!(item.status, SharedStatus::Following);
     assert_eq!(item.local.as_ref().unwrap().value, timeout(70));
@@ -576,8 +610,7 @@ async fn a_difference_is_not_resolved_by_the_shared_value_passing_through_it() {
     .unwrap();
     let first = store(home.path());
     let writer = first.start().await.unwrap().writer.unwrap();
-    let mut restarted = store(home.path());
-    restarted.machine = first.machine.clone();
+    let restarted = restarted(&first);
     let peer = SharedWriter::new(id(), "other".into());
     for (daemon, seconds) in [(&first, 60), (&restarted, 40), (&restarted, 80)] {
         let view = get(daemon, TIMEOUT).await;
@@ -590,7 +623,7 @@ async fn a_difference_is_not_resolved_by_the_shared_value_passing_through_it() {
             timeout(seconds),
         )
         .unwrap();
-        daemon.receive(&peer.machine, vec![record]).await.unwrap();
+        assert_eq!(bring(daemon, &peer.machine, vec![record]).await, 0);
         let held = get(daemon, TIMEOUT).await;
         assert!(held.unanswered);
         assert_eq!(held.local.unwrap().value, timeout(40));
@@ -708,7 +741,7 @@ async fn a_setting_that_becomes_readable_with_the_shared_value_follows() {
     ];
     let record =
         records::stamp(&[], peer.clone(), SettingKey::new(advisor), vec![], value).unwrap();
-    store.receive(&peer.machine, vec![record]).await.unwrap();
+    assert_eq!(bring(&store, &peer.machine, vec![record]).await, 0);
     let unknown = get(&store, advisor).await;
     assert_eq!(unknown.status, SharedStatus::UpdateRequired);
     assert!(!unknown.unanswered);
@@ -720,4 +753,30 @@ async fn a_setting_that_becomes_readable_with_the_shared_value_follows() {
     let known = get(&store, advisor).await;
     assert_eq!(known.status, SharedStatus::Following);
     assert!(!known.unanswered);
+}
+
+// Covers: Auto without a classifier loads from a file but may not be shared,
+// so the refusal must name the setting that is missing.
+// Owner: validation of a published group.
+#[tokio::test]
+async fn sharing_auto_without_a_classifier_names_the_missing_setting() {
+    let home = TempDir::new().unwrap();
+    let file = home.path().join("config.toml");
+    let text = "[behavior]\npermission_mode = 'auto'\n";
+    fs::write(&file, text).unwrap();
+    let store = store(home.path());
+    let writer = store.start().await.unwrap().writer.unwrap();
+    let own = get(&store, "behavior.permission_mode").await;
+    let value = own.local.clone().unwrap().value;
+    let error = store.set(edit(&writer, &own, value)).await.unwrap_err();
+    let reason = serde_json::from_value(error.data.unwrap()).unwrap();
+    let SharedStatus::Invalid { message } = reason else {
+        panic!("expected a reason, got {reason:?}");
+    };
+    assert!(
+        message.contains("internal_agents.permission-classifier"),
+        "{message}"
+    );
+    assert!(held(&store).is_empty());
+    assert_eq!(fs::read_to_string(file).unwrap(), text);
 }

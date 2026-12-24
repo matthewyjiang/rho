@@ -90,7 +90,7 @@ impl App {
             // first prompt would. It saves nothing until prompted, so the
             // daemon discards it once this TUI no longer follows it.
             CommandId::Context | CommandId::Hooks | CommandId::Mcp
-                if !self.open_daemon_draft(terminal).await? =>
+                if self.ensure_daemon_session(terminal).await?.is_none() =>
             {
                 Ok(())
             }
@@ -127,6 +127,7 @@ impl App {
                 self.open_sessions_view(super::sessions_view::Scope::All);
                 Ok(())
             }
+            CommandId::Triggers => self.execute_triggers_command(),
             CommandId::Export => self.execute_export_command(&invocation),
             CommandId::Mcp => {
                 let command = super::mcp_actions::McpCommand::parse(&invocation.args);
@@ -134,6 +135,10 @@ impl App {
             }
             CommandId::Title => self.execute_title_command(&invocation),
             CommandId::Limits => self.execute_limits_command(terminal),
+            CommandId::Machines => {
+                self.execute_machines_command();
+                Ok(())
+            }
             CommandId::Spend => self.execute_spend_command(),
             CommandId::Todo => self.execute_todo_command(terminal),
             CommandId::RefreshModels => self.execute_refresh_models_command(terminal).await,

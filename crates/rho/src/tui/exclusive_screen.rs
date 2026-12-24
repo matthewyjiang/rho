@@ -13,7 +13,7 @@ use super::{
     attachment::AttachmentApp,
     process_peek::ProcessPeekView,
     setup_screen::{SetupScreen, SetupStep},
-    App,
+    App, ComposerMode,
 };
 
 /// Foreground occupant of the interactive TUI.
@@ -118,6 +118,19 @@ impl App {
                 Err(event)
             }
             ExclusiveOccupant::Session => Err(event),
+        }
+    }
+
+    /// Ctrl+C closed `view`. That is the first of the two presses that quit
+    /// only when the message box has the keyboard now: an open prompt has
+    /// its own use for Ctrl+C, as a form that the second one dismisses.
+    pub(super) fn left_view_by_ctrl_c(&mut self, view: &str) {
+        if matches!(self.input_ui.composer(), ComposerMode::Input) {
+            self.notify_status(format!("left {view}; press Ctrl+C again to quit"));
+            self.ctrl_c_streak = 1;
+        } else {
+            self.notify_status(format!("left {view}"));
+            self.ctrl_c_streak = 0;
         }
     }
 

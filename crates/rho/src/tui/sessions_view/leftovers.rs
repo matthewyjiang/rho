@@ -232,24 +232,23 @@ impl Drop for SessionsView {
 impl App {
     /// Says what the daemon refused after a list closed, and keeps the text
     /// closed lists left: in the message box when its session is the one
-    /// followed, else as that session's draft.
-    pub(in crate::tui) fn keep_leftovers(&mut self) {
+    /// followed, else as that session's draft. Returns how many became
+    /// drafts, for the caller to say.
+    pub(in crate::tui) fn keep_leftovers(&mut self) -> usize {
+        let mut unsent = 0;
         for Leftover { why, typed } in self.sessions_leftovers.take() {
             let typed = typed.filter(|(_, text)| !text.trim().is_empty());
             let as_draft = typed.is_some_and(|(recipient, text)| {
                 let owner = self.leftover_owner(&recipient);
                 self.keep_unsent(owner, &text)
             });
-            match (why, as_draft) {
-                // Notices, which wait for a reply that streams.
-                (Some(why), true) => {
-                    self.insert_entry(&Entry::Notice(format!("{why}; kept as draft")));
-                }
-                (Some(why), false) => self.insert_entry(&Entry::Notice(why)),
-                (None, true) => self.set_status("unsent message kept as draft"),
-                (None, false) => {}
+            unsent += usize::from(as_draft);
+            if let Some(why) = why {
+                // A notice waits for a reply that streams.
+                self.insert_entry(&Entry::Notice(why));
             }
         }
+        unsent
     }
 
     /// Whose draft text for `recipient` becomes; `None` for the message box,
