@@ -8,6 +8,7 @@ mod approval_tests;
 mod incoming;
 mod records;
 mod registry;
+mod restore;
 #[cfg(test)]
 #[path = "saving_tests.rs"]
 pub(super) mod saving_tests;
@@ -37,6 +38,7 @@ use super::{
 use crate::app::mesh::state_file;
 pub(in crate::app) use incoming::{Came, Offer};
 use registry::{Before, Lines, Snapshot};
+use restore::planned_restore;
 
 pub(in crate::app) struct SharedStore {
     machine: DaemonId,
@@ -362,39 +364,16 @@ impl SharedStore {
             // One snapshot and one write: a save in progress refuses the
             // whole undo, leaving sharing on and the restoration retryable.
             let snapshot = registry::read(&self.config, active.recovery().as_deref()).await?;
-            let mut next = snapshot.setup();
-            let mut restoring = Vec::new();
-            let mut items: Vec<_> = active.items.iter().collect();
-            // A classifier may take what it leaves out from this one.
-            items.sort_by_key(|(key, _)| key.as_str() != CONVERSATION_MODEL);
-            for (key, item) in items {
-                if item.blocked() {
-                    response.skipped.push(key.clone());
-                    continue;
-                }
-                let Some(before) = &item.before else { continue };
-                let current = snapshot.lines_now(before);
-                if current == before.lines {
-                    continue;
-                }
-                let restored = (item.untouched(&current))
-                    .then(|| snapshot.restore(&next, before))
-                    .flatten();
-                if let Some(setup) = restored {
-                    next = setup;
-                    restoring.push(key.clone());
-                } else {
-                    response.skipped.push(key.clone());
-                }
-            }
-            if !restoring.is_empty() {
+            let plan = planned_restore(active, &snapshot);
+            response.skipped = plan.skipped;
+            if !plan.restored.is_empty() {
                 match snapshot
-                    .write(&self.config, &next.0, active.recovery().as_deref())
+                    .write(&self.config, &plan.next.0, active.recovery().as_deref())
                     .await?
                 {
                     WriteOutcome::Saved => {}
                     WriteOutcome::Stranded(error) => {
-                        for key in restoring {
+                        for key in plan.restored {
                             active
                                 .items
                                 .get_mut(&key)
