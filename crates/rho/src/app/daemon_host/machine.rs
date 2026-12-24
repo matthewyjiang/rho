@@ -102,13 +102,15 @@ impl Machine {
     }
 
     /// The machine of the daemon `this_machine`, which its links name,
-    /// whose sessions a linked machine controls are `sessions`.
+    /// whose sessions a linked machine controls are `sessions`, and which
+    /// passes the settings `shared` holds on to linked machines.
     pub(super) fn with_mesh(
         mut self,
         this_machine: ThisMachine,
         sessions: std::sync::Arc<super::sessions::Sessions>,
+        shared: std::sync::Arc<super::shared_setup::SharedStore>,
     ) -> Self {
-        self.mesh = Mesh::of(this_machine, sessions);
+        self.mesh = Mesh::of(this_machine, sessions, shared);
         self.devices.reach_mesh(self.mesh.reach());
         self
     }

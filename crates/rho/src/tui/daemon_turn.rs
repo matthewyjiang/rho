@@ -15,6 +15,7 @@ use std::time::Instant;
 use rho_protocol::{PromptAuthor, TurnErrorKind, TurnOutcome};
 
 use super::{
+    daemon_failure::DaemonFailure,
     daemon_prompt, drafts,
     during_turn::RunningTerminalError,
     pending_input::{AcceptedSteering, PendingInputAction},
@@ -113,8 +114,8 @@ impl App {
             // after a daemon restart, shows first.
             self.show_taken_daemon_views(terminal).await?;
             let ended = error
-                .downcast_ref::<rho_protocol::ClientError>()
-                .and_then(rho_protocol::ClientError::turn_ended);
+                .downcast_ref::<DaemonFailure>()
+                .and_then(DaemonFailure::turn_ended);
             match ended {
                 // The daemon refused the command itself, and its row says
                 // why: sent, as far as the composer goes.
@@ -235,7 +236,6 @@ impl App {
         while self.daemon_turn_runs() && !self.should_quit {
             let mut needs_redraw = self.update_activity_panels(terminal)?;
             needs_redraw |= self.reconcile_overlays().await?;
-            needs_redraw |= self.poll_sessions_task()?;
             needs_redraw |= self.finish_completed_inline_shells().await?;
             needs_redraw |= self.poll_command_refresh(terminal).await?;
             if needs_redraw {
@@ -280,7 +280,7 @@ impl App {
                         self.draw_running_frame(terminal, &mut frame_scheduler)?;
                     }
                 }
-                () = super::panel_overlay::advance(self.input_ui.composer_mut()) => {
+                () = super::panel_overlay::advance(self.input_ui.composer_mut(), &mut self.sessions_leftovers) => {
                     self.draw_running_frame(terminal, &mut frame_scheduler)?;
                 }
                 // An attachment pasted during the turn, which a steer carries.

@@ -1,13 +1,13 @@
-//! Following another daemon session in this TUI: `/new`, `/resume`, a
-//! `/sessions` pick, and those of `session_attach`.
+//! Following another daemon session in this TUI: `/new`, `/resume <id>`, and
+//! one opened from the list of sessions.
 //!
 //! The session to follow opens on a connection of its own before anything
 //! here changes, so a refusal leaves the TUI on the session it had; a new
 //! one only connects there, as its first prompt opens it. Then the TUI
 //! detaches from the old session, which cancels nothing, and the screen
 //! resets. A resumed session's attach replays its conversation as a first
-//! attach does. A session of another workspace, as `/jobs` attaches to,
-//! moves the TUI to that workspace before its replay shows.
+//! attach does. A session of another workspace moves the TUI to that
+//! workspace before its replay shows.
 //!
 //! A turn under way goes on in the daemon, its open approvals and questions
 //! with it, which show again on return. What only this TUI holds comes back
@@ -20,7 +20,7 @@ use std::path::PathBuf;
 
 use super::{
     app_state::TurnUi, daemon_launch::DaemonTarget, idle_input::HeldOrigin, palette::PaletteCaches,
-    program_status::ProgramStatus, request_focus::RequestFocus, sessions_hub_tasks::plural, App,
+    program_status::ProgramStatus, request_focus::RequestFocus, session_labels::plural, App,
     ComposerMode, DaemonSession, DefaultTerminal, InputSubmissionMode,
 };
 use crate::{
@@ -196,7 +196,6 @@ impl App {
             self.move_to_workspace(workspace);
         }
         self.reset_pull_requests();
-        self.sessions_hub_state.clear();
         self.daemon_option_requests = Default::default();
         self.persistent_reasoning = None;
         self.launch_switch = None;
@@ -237,17 +236,14 @@ impl App {
         self.palette_caches = PaletteCaches::default();
     }
 
-    /// Follows the saved session `id` names, resolved as `--resume` does,
-    /// when it is of this TUI's workspace.
+    /// Follows the saved session `id` names, resolved as `--resume` does, in
+    /// whichever workspace it was saved.
     pub(super) async fn resume_daemon_session(
         &mut self,
         id: &str,
         terminal: &mut DefaultTerminal,
     ) -> anyhow::Result<()> {
         let target = Session::resolve_target(&self.info.runtime.cwd, id)?;
-        // An id lookup can find a session saved under another project;
-        // refused before the daemon opens it.
-        self.ensure_this_project(&target.cwd)?;
         self.resume_daemon_target(target, terminal).await
     }
 
@@ -263,7 +259,7 @@ impl App {
         if let Some(definition) = &self.info.session.resume_launch.definition {
             Session::validate_launch_agent_of(&target, definition)?;
         }
-        let short = super::session_picker::short_session_id(&target.id);
+        let short = super::session_labels::short_session_id(&target.id);
         self.switch_daemon_session(
             DaemonTarget::Resume(rho_protocol::SessionId::new(target.id)),
             &format!("resumed session {short}"),

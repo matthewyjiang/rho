@@ -58,7 +58,7 @@ pub(crate) use self::{
         PullRequestInbox, Unlinked, Unwatched, Watched,
     },
     interest::LISTED_LEASE,
-    model::{BranchId, Mergeable, PrId, PrState, RepoId, Rollup, GITHUB},
+    model::{Mergeable, PrId, PrState, RepoId, Rollup, GITHUB},
     poller::WATCH_POLL,
     record::LinkOrigin,
     registry::{no_forge, ForgeRegistry, ReadForges, Runs, Served},
@@ -67,4 +67,7 @@ pub(crate) use self::{
     target::adapter_url as url_on_adapter,
 };
 #[cfg(test)]
-pub(crate) use test_forge::ScriptedForge;
+pub(crate) use self::{
+    model::{BranchId, Head},
+    test_forge::ScriptedForge,
+};

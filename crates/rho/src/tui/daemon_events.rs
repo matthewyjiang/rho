@@ -52,26 +52,9 @@ use super::{
 use crate::{
     app::streamed_reply::{MissingReply, StreamedReply},
     cache_warm::WarmProgress,
+    commands::SessionEngine,
     tools::todo::{TodoItem, TodoList, TodoStatus},
 };
-
-/// Why the daemon did not answer a report.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(super) struct ReportRefusal {
-    pub(super) message: String,
-    /// The session was in a turn or a change: the report can be read once
-    /// that ends.
-    pub(super) busy: bool,
-}
-
-impl From<String> for ReportRefusal {
-    fn from(message: String) -> Self {
-        Self {
-            message,
-            busy: false,
-        }
-    }
-}
 
 /// Why the TUI asked the daemon for a rewind preview, which decides what
 /// its answer tells the person.
@@ -189,6 +172,8 @@ pub(super) enum DaemonView {
     Title(String),
     Options(Box<rho_protocol::SessionOptions>),
     PersistentReasoning(Option<bool>),
+    /// What runs the session's turns, and what it cannot do.
+    Engine(SessionEngine),
     /// On-demand inventory response; ignored if the person closed the picker.
     McpInventory(Result<Box<rho_protocol::SessionMcpInventory>, String>),
     /// What `/mcp reload` did, with the inventory afterwards.
@@ -199,11 +184,13 @@ pub(super) enum DaemonView {
     /// A report the person asked for, as the daemon presents it.
     Report {
         report: rho_protocol::SessionReport,
-        result: Result<serde_json::Value, ReportRefusal>,
+        result: Result<serde_json::Value, super::daemon_reports::ReportRefusal>,
     },
-    /// `/hooks` could not reload the session's hooks, which it keeps, and
-    /// why; the hooks report follows.
-    HooksNotReloaded(String),
+    /// The daemon answered `/hooks`' reload: `refused` says why the session
+    /// keeps the hooks it had. The hooks report follows.
+    HooksReloaded {
+        refused: Option<String>,
+    },
     /// What the interactive login the TUI started in the daemon did.
     Login(LoginUpdate),
     /// A push added a subagent to this session's followed job list.
@@ -308,17 +295,6 @@ pub(super) enum LoginUpdate {
     },
     /// The connection it belonged to closed, which cancelled it.
     Lost,
-}
-
-impl DaemonView {
-    /// The view of what the settings route carried.
-    pub(super) fn of_settings(change: crate::app::daemon_client::SettingsChange) -> Self {
-        use crate::app::daemon_client::SettingsChange;
-        match change {
-            SettingsChange::Config(changed) => Self::SettingsChanged(Box::new(changed)),
-            SettingsChange::Models(list) => Self::ModelsChanged(Box::new(list)),
-        }
-    }
 }
 
 /// Whether the session runs a turn.
@@ -728,9 +704,13 @@ impl DaemonEvents {
             // The TUI offers no control for what the sessions this one
             // starts open with.
             SessionEvent::StartedSessionDefaults(_) => Vec::new(),
-            // The TUI runs sessions on rho's own loop, and offers what that
-            // does.
-            SessionEvent::Engine { .. } => Vec::new(),
+            SessionEvent::Engine {
+                engine: runtime,
+                capabilities,
+            } => vec![DaemonView::Engine(SessionEngine::new(
+                runtime,
+                capabilities,
+            ))],
             SessionEvent::PullRequests { pull_requests } => {
                 vec![DaemonView::PullRequests(pull_requests)]
             }

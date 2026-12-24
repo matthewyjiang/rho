@@ -8,7 +8,7 @@ use tempfile::TempDir;
 
 use super::{BUDGET_FLOOR, LINKED_POLL, WATCHES_PER_SESSION};
 use crate::app::pull_requests::{
-    checkout::{Checkout, HeldRepo, Worktree},
+    checkout::{ByCommit, Checkout, HeldRepo, Worktree},
     due::QUIET_REREAD,
     gh::ReadError,
     inbox::{
@@ -17,8 +17,9 @@ use crate::app::pull_requests::{
     },
     interest::{LISTED_POLL, SHOWN_POLL},
     model::{
-        BranchId, Budget, ChangeKey, CheckRun, CheckStatus, CustomOffers, FetchPlan, MergeMethod,
-        Mergeable, PrDetail, PrId, PrState, PrSummary, RepoHead, RepoId, Review, Rollup,
+        BranchId, Budget, ChangeKey, CheckRun, CheckStatus, CustomOffers, FetchPlan, Head,
+        MergeMethod, Mergeable, PrDetail, PrId, PrState, PrSummary, RepoHead, RepoId, Review,
+        Rollup,
     },
     record::LinkOrigin,
     service::{AllMerged, Detailed, PullRequests, ShowRead, ShowTarget},
@@ -968,13 +969,14 @@ async fn a_listed_branch_is_looked_up_and_kept_after_its_lease() {
     let session = SessionId::new();
     let feature = BranchId {
         repo: pr(12).repo,
-        branch: "feature".into(),
+        head: Head::Branch("feature".into()),
     };
     fixture.forge.set(open(12, CheckStatus::Passed));
     fixture.forge.set_branch(&target(12), "feature");
     let on_feature = || Checkout::Branch {
         branch: feature.clone(),
         worktree: Worktree::Shared,
+        builds_on: Vec::new(),
     };
 
     fixture.service.list(&session, on_feature(), NOW);
@@ -1016,6 +1018,69 @@ async fn a_listed_branch_is_looked_up_and_kept_after_its_lease() {
             (vec![lookup], found.clone()),
             (Vec::new(), found.clone()),
             (Vec::new(), found),
+        )
+    );
+}
+
+// Covers: a checkout looked up by commit keeps the pull request found for a
+// commit below HEAD, through ticks, while HEAD's own lookup finds none, as
+// after another local commit on a review; once HEAD no longer builds on that
+// commit, as after a rebase, it shows none. Owner: PR service
+#[tokio::test]
+async fn a_pull_request_found_below_head_is_kept_while_head_builds_on_it() {
+    const FIRST: &str = "1111111111111111111111111111111111111111";
+    const SECOND: &str = "2222222222222222222222222222222222222222";
+    const REBASED: &str = "3333333333333333333333333333333333333333";
+    let fixture = Fixture::new();
+    let session = SessionId::new();
+    let at = |oid: &str| BranchId {
+        repo: pr(12).repo,
+        head: Head::Commit {
+            oid: oid.into(),
+            branch: None,
+        },
+    };
+    let detached = |oid: &str, builds_on: &[&str]| Checkout::Detached {
+        commit: oid[..7].into(),
+        lookup: Some(ByCommit {
+            branch: at(oid),
+            builds_on: builds_on.iter().map(|&below| below.to_owned()).collect(),
+        }),
+    };
+    fixture.forge.set(open(12, CheckStatus::Passed));
+    fixture.forge.set_lookup(&target(12), at(FIRST));
+    let lookup = |now| {
+        let view = fixture.service.view(&session, now);
+        view.branch.map(|branch| branch.lookup)
+    };
+
+    fixture.service.list(&session, detached(FIRST, &[]), NOW);
+    fixture.service.tick(NOW).await;
+    let found = lookup(NOW);
+    let second = NOW + millis(LISTED_POLL);
+    fixture
+        .service
+        .list(&session, detached(SECOND, &[FIRST]), second);
+    fixture.service.tick(second).await;
+    let kept = lookup(second);
+    let rebased = second + millis(LISTED_POLL);
+    fixture
+        .service
+        .list(&session, detached(REBASED, &[]), rebased);
+    fixture.service.tick(rebased).await;
+    let gone = lookup(rebased);
+
+    let pr_12 = wire::BranchLookup::Found {
+        pull_request: Box::new((&open(12, CheckStatus::Passed).summary).into()),
+    };
+    assert_eq!(
+        (found, kept, gone),
+        (
+            Some(pr_12.clone()),
+            Some(pr_12),
+            Some(wire::BranchLookup::Detached {
+                commit: "3333333".into(),
+            }),
         )
     );
 }
@@ -1089,11 +1154,12 @@ async fn a_link_or_a_new_watch_looks_the_branch_up_again() {
         let inbox = fixture.inbox(&session);
         let feature = BranchId {
             repo: pr(12).repo,
-            branch: "feature".into(),
+            head: Head::Branch("feature".into()),
         };
         let on_feature = || Checkout::Branch {
             branch: feature.clone(),
             worktree: Worktree::Shared,
+            builds_on: Vec::new(),
         };
         fixture.forge.set(open(12, CheckStatus::Passed));
         match adds {
@@ -1428,11 +1494,12 @@ async fn a_shown_branch_that_finds_a_pull_request_reads_its_detail() {
     let session = SessionId::new();
     let feature = BranchId {
         repo: pr(12).repo,
-        branch: "feature".into(),
+        head: Head::Branch("feature".into()),
     };
     let on_feature = || Checkout::Branch {
         branch: feature.clone(),
         worktree: Worktree::Shared,
+        builds_on: Vec::new(),
     };
     fixture.forge.set(open(12, CheckStatus::Passed));
     let before = fixture
@@ -1503,9 +1570,10 @@ async fn each_open_pull_request_of_a_listed_branch_counts_until_it_merges_or_clo
     let checkout = |branch: &str| Checkout::Branch {
         branch: BranchId {
             repo: pr(0).repo,
-            branch: branch.into(),
+            head: Head::Branch(branch.into()),
         },
         worktree: Worktree::Own { added_at },
+        builds_on: Vec::new(),
     };
     let opened = |mut detail: PrDetail, at: u64| {
         detail.summary.opened_at = Some(i64::try_from(at).unwrap());
@@ -1624,9 +1692,13 @@ fn holding(held: &[(&str, &str)], left_out: usize) -> Checkout {
         .iter()
         .map(|(folder, branch)| HeldRepo {
             folder: (*folder).into(),
-            branch: BranchId {
-                repo: pr(0).repo,
-                branch: (*branch).into(),
+            checkout: Checkout::Branch {
+                branch: BranchId {
+                    repo: pr(0).repo,
+                    head: Head::Branch((*branch).into()),
+                },
+                worktree: Worktree::Shared,
+                builds_on: Vec::new(),
             },
         })
         .collect();
@@ -1725,7 +1797,7 @@ async fn each_repository_a_folder_holds_is_looked_up_and_shown_but_never_linked(
 // Covers: a list whose search of the workspace was cut short, as on a disk
 // that stopped answering, says so and forgets nothing: the session keeps
 // its link, a client that shows the PR still gets its detail without a
-// read, and once a search ends again the branch shows the PR its last
+// read, and sees it change, and once a search ends again the branch shows the PR its last
 // lookup found, for a session in a repository and for one in a folder of
 // them. Otherwise a disk away for a moment closes the PR on screen, and
 // drops every one listed until the forge is read again.
@@ -1735,9 +1807,10 @@ async fn a_search_cut_short_forgets_no_pull_request() {
     let in_repo = Checkout::Branch {
         branch: BranchId {
             repo: pr(0).repo,
-            branch: "app-work".into(),
+            head: Head::Branch("app-work".into()),
         },
         worktree: Worktree::Own { added_at: 0 },
+        builds_on: Vec::new(),
     };
     let in_folder = holding(&[("/work/app", "app-work")], /*left_out*/ 0);
     let app = ShowTarget::Repo("/work/app".into());
@@ -1782,6 +1855,12 @@ async fn a_search_cut_short_forgets_no_pull_request() {
             .count();
         assert_eq!((after.linked.len(), found), (links, 1));
         assert_eq!(after, before);
+
+        let later = NOW + millis(SHOWN_POLL);
+        fixture.service.list(&session, cut_short.clone(), later);
+        fixture.forge.set(open(12, CheckStatus::Failed));
+        fixture.service.tick(later).await;
+        assert_eq!(show(&cut_short, later).await, Some((12, later)));
     }
 }
 
@@ -1819,7 +1898,7 @@ async fn a_link_looks_up_each_clone_of_its_repository_again() {
         .take_asked()
         .into_iter()
         .flat_map(|plan| plan.branches)
-        .map(|branch| branch.branch)
+        .filter_map(|branch| branch.head.branch().map(str::to_owned))
         .collect();
     asked.sort();
     let lookups: Vec<bool> = fixture

@@ -91,7 +91,7 @@ fn resume_and_check_message(harness: &mut PtyHarness, message: &str) -> Result<(
     harness.submit_text("/new")?;
     harness.wait_for_text("new session", STREAM)?;
     harness.submit_text("/resume")?;
-    harness.wait_for_text("Resume session", STREAM)?;
+    harness.wait_for_text("Enter open", STREAM)?;
     harness.inject_key(&crate::keys::Key::Enter)?;
     harness.wait_for_text(message, STREAM)?;
     let rows = harness.screen().rows_text();

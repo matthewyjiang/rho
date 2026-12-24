@@ -54,6 +54,7 @@ mod daemon_asks;
 mod daemon_background;
 mod daemon_compaction;
 mod daemon_events;
+mod daemon_failure;
 mod daemon_gate;
 mod daemon_inputs;
 mod daemon_job;
@@ -138,13 +139,16 @@ mod info_overlay;
 mod inline_choice;
 mod inline_prompt_input;
 mod kiro_login;
+mod machines;
+mod machines_failures;
+mod machines_linking;
+mod machines_pages;
 mod proxy_monitor;
 mod request_band;
 mod request_focus;
 pub(crate) use inline_prompt_input::InlinePromptInput;
 mod inline_shell;
 mod inline_shell_config;
-mod jobs_view;
 mod key_hints;
 mod keybindings;
 mod keyboard_modes;
@@ -219,13 +223,11 @@ mod sent_message;
 mod session_actions;
 mod session_attach;
 mod session_calls;
-mod session_picker;
+mod session_engine;
+mod session_labels;
 mod session_requests;
 mod session_states;
 mod session_title;
-mod sessions_hub;
-mod sessions_hub_groups;
-mod sessions_hub_tasks;
 mod sessions_view;
 mod setup_screen;
 mod shell_palette;
@@ -292,6 +294,7 @@ mod workflow_hub;
 mod workflow_panel;
 // Separate full-screen mode for an active workflow run. The chat hub hands off
 // through terminal suspend when starting or resuming a run.
+mod setting_command;
 mod settings_screen;
 pub(crate) mod workflow;
 mod workspace;
@@ -494,7 +497,7 @@ pub struct SessionBootstrap {
     /// Invocation-wide policy, retained when starting a new conversation.
     pub no_save: bool,
     pub session_id: Option<String>,
-    pub open_resume_picker: bool,
+    pub open_sessions_at_start: bool,
     /// Launch options the Herdr resume command repeats.
     pub resume_launch: ResumeLaunchOptions,
     /// Take-once CLI prompt. After the first frame, the TUI submits it as the
@@ -651,13 +654,16 @@ struct App {
     /// needs an optional runtime handle on shared picker Esc paths.
     pending_auto_classifier_demote: bool,
     agent_editor_session: Option<agent_editor::AgentEditSession>,
-    sessions_hub_state: sessions_hub::SessionsHubState,
-    /// Session list or delete running off the event loop.
-    pending_sessions_task: Option<sessions_hub_tasks::PendingSessionsTask>,
-    /// The child a `/jobs` that just closed asked to attach.
-    jobs_view_attach: Option<agent_rail::ChildTarget>,
+    /// What the list of sessions that just closed asked to open.
+    sessions_view_opens: Option<agent_rail::ChildTarget>,
+    sessions_leftovers: sessions_view::Leftovers,
+    /// What the `/machines` pages show.
+    machines: machines::MachinesUi,
     daemon_options: Option<rho_protocol::SessionOptions>,
     persistent_reasoning: Option<bool>,
+    /// What runs the session's turns, and what it cannot do; see
+    /// `session_engine`.
+    session_engine: Arc<crate::commands::SessionEngine>,
     daemon_option_requests: daemon_options::OptionRequests,
     /// The launch's `--model` on a saved session, until the person answers
     /// whether it may hand the conversation off.
@@ -671,6 +677,8 @@ struct App {
     /// The report the person last asked the daemon for and still waits on;
     /// see `daemon_reports`.
     awaited_daemon_report: Option<rho_protocol::SessionReport>,
+    /// Why the session's hooks did not reload, as the transcript last said.
+    hooks_refusal_shown: Option<String>,
     /// The rails' job-list polling for the daemon session.
     daemon_rail: daemon_jobs::DaemonRail,
     /// The session's pull requests, and when to ask for them again.

@@ -36,17 +36,15 @@ use std::{
 
 use rho_protocol::{
     methods::{
-        ConfigSet, SessionBackgroundStop, SessionConfigure, SessionDelete, SessionHooksReload,
-        SessionInspect, SessionMcpReload, SessionPrompt, SessionRename, SessionRewind,
-        SessionRewindPreview,
+        ConfigSet, SessionBackgroundStop, SessionConfigure, SessionHooksReload, SessionInspect,
+        SessionMcpReload, SessionPrompt, SessionRename, SessionRewind, SessionRewindPreview,
     },
-    BackgroundItem, ClientEnvironment, ClientError, ConfigNamespace, ConfigSetParams,
-    ConfigSetResponse, ConfigWriter, ContentBlock, ErrorCode, HooksReloadOutcome, IdempotencyKey,
-    ProcessOutputParams, PromptAuthor, SessionBackgroundStopParams, SessionChange,
-    SessionConfigureParams, SessionDeleteParams, SessionHooksReloadParams, SessionId,
-    SessionInspectParams, SessionInspectResponse, SessionMcpReloadParams, SessionPromptParams,
-    SessionRenameParams, SessionReport, SessionRewindParams, SessionRewindPreviewParams,
-    SessionRewindResponse, TreeNodeId,
+    BackgroundItem, ClientEnvironment, ConfigNamespace, ConfigSetParams, ConfigSetResponse,
+    ConfigWriter, ContentBlock, ErrorCode, HooksReloadOutcome, IdempotencyKey, ProcessOutputParams,
+    PromptAuthor, SessionBackgroundStopParams, SessionChange, SessionConfigureParams,
+    SessionHooksReloadParams, SessionId, SessionInspectParams, SessionInspectResponse,
+    SessionMcpReloadParams, SessionPromptParams, SessionRenameParams, SessionReport,
+    SessionRewindParams, SessionRewindPreviewParams, SessionRewindResponse, TreeNodeId,
 };
 use tokio::sync::{mpsc, oneshot, watch};
 
@@ -56,8 +54,10 @@ use self::{
 };
 use super::{
     daemon_background::BackgroundUpdate,
-    daemon_events::{DaemonView, PreviewAsked, ReportRefusal},
+    daemon_events::{DaemonView, PreviewAsked},
+    daemon_failure::DaemonFailure,
     daemon_options::change_failure,
+    daemon_reports::ReportRefusal,
 };
 use crate::app::{
     daemon_client::{Daemon, Link},
@@ -149,13 +149,13 @@ async fn on_connection<T, F, Fut>(
     target: &mut watch::Receiver<Target>,
     daemon: &Daemon,
     mut send: F,
-) -> Option<Result<T, ClientError>>
+) -> Option<Result<T, DaemonFailure>>
 where
     F: FnMut(Arc<Link>) -> Fut,
-    Fut: Future<Output = Result<T, ClientError>>,
+    Fut: Future<Output = Result<T, DaemonFailure>>,
 {
     if matches!(*target.borrow(), Target::Unopened) {
-        let link = daemon.link().await.ok()?;
+        let link = daemon.reach().await.ok()?;
         return Some(send(link).await);
     }
     on_attachment(target, |link, _| send(link))
@@ -173,10 +173,10 @@ where
 pub(super) async fn on_attachment<T, F, Fut>(
     target: &mut watch::Receiver<Target>,
     mut send: F,
-) -> Option<(Arc<Link>, Result<T, ClientError>)>
+) -> Option<(Arc<Link>, Result<T, DaemonFailure>)>
 where
     F: FnMut(Arc<Link>, SessionId) -> Fut,
-    Fut: Future<Output = Result<T, ClientError>>,
+    Fut: Future<Output = Result<T, DaemonFailure>>,
 {
     loop {
         let (link, session) = attached(target).await?;
@@ -202,10 +202,10 @@ async fn send_request<T, F, Fut>(
     target: &mut watch::Receiver<Target>,
     pinned: Option<Arc<Link>>,
     mut send: F,
-) -> Option<(Arc<Link>, Result<T, ClientError>)>
+) -> Option<(Arc<Link>, Result<T, DaemonFailure>)>
 where
     F: FnMut(Arc<Link>, SessionId) -> Fut,
-    Fut: Future<Output = Result<T, ClientError>>,
+    Fut: Future<Output = Result<T, DaemonFailure>>,
 {
     let Some(pinned) = pinned else {
         return on_attachment(target, send).await;
@@ -223,7 +223,7 @@ where
 /// applied, as the daemon's notice says what it did; a preview again once
 /// the conversation moved on since the last one; else why it failed.
 fn rewind_view(
-    answer: Option<Result<SessionRewindResponse, ClientError>>,
+    answer: Option<Result<SessionRewindResponse, DaemonFailure>>,
     checkpoint: TreeNodeId,
 ) -> Option<DaemonView> {
     match answer {
@@ -238,7 +238,7 @@ fn rewind_view(
 
 /// What the TUI shows of a report the daemon answered `answer` with.
 fn report_answer(
-    answer: Option<(Arc<Link>, Result<SessionInspectResponse, ClientError>)>,
+    answer: Option<(Arc<Link>, Result<SessionInspectResponse, DaemonFailure>)>,
 ) -> Result<serde_json::Value, ReportRefusal> {
     match answer {
         Some((_, answer)) => answer
@@ -271,11 +271,6 @@ enum Change {
     /// Reloads the session's hooks, then reads its hooks report, for
     /// `/hooks`.
     ReloadHooks,
-    /// Deletes saved sessions, in order; `result` takes each one's refusal.
-    Delete {
-        sessions: Vec<String>,
-        result: oneshot::Sender<Vec<Result<(), String>>>,
-    },
     /// A settings write, whose end `words` says.
     SetConfig {
         params: ConfigSetParams,
@@ -299,59 +294,36 @@ impl SettingsWords {
     fn view(
         self,
         params: &ConfigSetParams,
-        answer: Option<Result<ConfigSetResponse, ClientError>>,
+        answer: Option<Result<ConfigSetResponse, DaemonFailure>>,
     ) -> Option<DaemonView> {
         let why = match answer {
             Some(Ok(_)) => return self.saved.map(DaemonView::Status),
-            Some(Err(ClientError::Rpc { error, .. })) => {
-                if error.code == ErrorCode::ConfigInvalid.code() {
-                    let file = match &params.namespace {
-                        ConfigNamespace::Client { name } => format!("clients/{name}.toml"),
-                        ConfigNamespace::Agent => "config.toml".to_owned(),
-                        // Non-exhaustive, and the TUI writes no other.
-                        _ => "the settings file".to_owned(),
-                    };
-                    format!("{file}: {}", error.message)
-                } else {
-                    // The label names the setting of a single change; of
-                    // several, the message says which was refused.
-                    match params.changes.as_slice() {
-                        [change] => error.message.strip_prefix(&format!("`{}`: ", change.key())),
-                        _ => None,
-                    }
-                    .unwrap_or(&error.message)
-                    .to_owned()
-                }
+            Some(Err(error)) if error.error_code() == Some(ErrorCode::ConfigInvalid) => {
+                let file = match &params.namespace {
+                    ConfigNamespace::Client { name } => format!("clients/{name}.toml"),
+                    ConfigNamespace::Agent => "config.toml".to_owned(),
+                    // Non-exhaustive, and the TUI writes no other.
+                    _ => "the settings file".to_owned(),
+                };
+                format!("{file}: {error}")
             }
-            Some(Err(error)) => error.to_string(),
+            Some(Err(error)) => {
+                let message = error.to_string();
+                // The label names the setting of a single change; of
+                // several, the message says which was refused.
+                match params.changes.as_slice() {
+                    [change] => message.strip_prefix(&format!("`{}`: ", change.key())),
+                    _ => None,
+                }
+                .unwrap_or(&message)
+                .to_owned()
+            }
             None => LOST.to_owned(),
         };
         Some(DaemonView::SettingRefused(format!(
             "could not save {}: {why}",
             self.label
         )))
-    }
-}
-
-/// Deletes saved sessions through the daemon, which can let go of one it
-/// holds open: see [`DaemonRequests::deleter`].
-#[derive(Clone)]
-pub(super) struct SessionDeleter(mpsc::UnboundedSender<Control>);
-
-impl SessionDeleter {
-    /// Asks the daemon to delete each of `sessions`; one answer each, in
-    /// order, a refusal as the daemon worded it.
-    pub(super) async fn delete(&self, sessions: Vec<String>) -> Vec<Result<(), String>> {
-        let lost = vec![Err(LOST.to_owned()); sessions.len()];
-        let (result, answers) = oneshot::channel();
-        if self
-            .0
-            .send(Control::Change(Change::Delete { sessions, result }))
-            .is_err()
-        {
-            return lost;
-        }
-        answers.await.unwrap_or(lost)
     }
 }
 
@@ -414,10 +386,8 @@ impl DaemonRequests {
                         let views = control_views.clone();
                         tokio::spawn(async move {
                             let answer = on_attachment(&mut target, |link, session| async move {
-                                link.request::<SessionMcpReload>(&SessionMcpReloadParams::new(
-                                    session,
-                                ))
-                                .await
+                                link.ask::<SessionMcpReload>(&SessionMcpReloadParams::new(session))
+                                    .await
                             })
                             .await;
                             let result = match answer {
@@ -438,7 +408,7 @@ impl DaemonRequests {
                             let answer = on_attachment(&mut target, |link, session| {
                                 let work = item.clone();
                                 async move {
-                                    link.request::<SessionBackgroundStop>(
+                                    link.ask::<SessionBackgroundStop>(
                                         &SessionBackgroundStopParams { session, work },
                                     )
                                     .await
@@ -448,13 +418,10 @@ impl DaemonRequests {
                             let error = match answer {
                                 Some((_, Ok(_))) => return,
                                 // The daemon's refusal of a stop says so itself.
-                                Some((_, Err(ClientError::Rpc { error, .. })))
+                                Some((_, Err(error)))
                                     if error.error_code() == Some(ErrorCode::InvalidParams) =>
                                 {
-                                    error.message
-                                }
-                                Some((_, Err(ClientError::Rpc { error, .. }))) => {
-                                    format!("could not stop background work: {}", error.message)
+                                    error.to_string()
                                 }
                                 Some((_, Err(error))) => {
                                     format!("could not stop background work: {error}")
@@ -472,7 +439,7 @@ impl DaemonRequests {
                         let answer =
                             on_attachment(&mut control_target, |link, session| async move {
                                 let reload = link
-                                    .request::<SessionHooksReload>(&SessionHooksReloadParams::new(
+                                    .ask::<SessionHooksReload>(&SessionHooksReloadParams::new(
                                         session.clone(),
                                     ))
                                     .await;
@@ -489,7 +456,7 @@ impl DaemonRequests {
                                     Err(error) => return Err(error),
                                 };
                                 let report = link
-                                    .request::<SessionInspect>(&SessionInspectParams {
+                                    .ask::<SessionInspect>(&SessionInspectParams {
                                         session,
                                         report: SessionReport::Hooks,
                                     })
@@ -497,8 +464,8 @@ impl DaemonRequests {
                                 Ok((outcome, report))
                             })
                             .await;
-                        let (refused, answer) = match answer {
-                            Some((link, Ok((outcome, report)))) => {
+                        let answer = answer.map(|(link, reloaded)| {
+                            let report = reloaded.and_then(|(outcome, report)| {
                                 let refused = match outcome {
                                     Some(HooksReloadOutcome::Refused { reason }) => Some(reason),
                                     Some(HooksReloadOutcome::Reloaded) | None => None,
@@ -506,14 +473,11 @@ impl DaemonRequests {
                                         "this rho does not know the daemon's answer".to_owned(),
                                     ),
                                 };
-                                (refused, Some((link, report)))
-                            }
-                            Some((link, Err(error))) => (None, Some((link, Err(error)))),
-                            None => (None, None),
-                        };
-                        if let Some(reason) = refused {
-                            let _ = control_views.send(DaemonView::HooksNotReloaded(reason));
-                        }
+                                let _ = control_views.send(DaemonView::HooksReloaded { refused });
+                                report
+                            });
+                            (link, report)
+                        });
                         let _ = control_views.send(DaemonView::Report {
                             report: SessionReport::Hooks,
                             result: report_answer(answer),
@@ -523,11 +487,8 @@ impl DaemonRequests {
                         let answer = on_attachment(&mut control_target, |link, session| {
                             let title = title.clone();
                             async move {
-                                link.request::<SessionRename>(&SessionRenameParams {
-                                    session,
-                                    title,
-                                })
-                                .await
+                                link.ask::<SessionRename>(&SessionRenameParams { session, title })
+                                    .await
                             }
                         })
                         .await;
@@ -541,38 +502,11 @@ impl DaemonRequests {
                             "could not rename session: {error}"
                         )));
                     }
-                    Change::Delete { sessions, result } => {
-                        let mut answers = Vec::with_capacity(sessions.len());
-                        for session in sessions {
-                            // A session this TUI left is no longer attached;
-                            // one a client still shows, this TUI's own
-                            // included, is not this delete's to take.
-                            let params = SessionDeleteParams {
-                                session: SessionId::new(session),
-                                unless_attached: true,
-                                work: rho_protocol::DeleteWork::Refuse,
-                            };
-                            let answer = on_connection(&mut control_target, &daemon, |link| {
-                                let params = params.clone();
-                                async move { link.request::<SessionDelete>(&params).await }
-                            })
-                            .await;
-                            answers.push(match answer {
-                                Some(Ok(_)) => Ok(()),
-                                // The daemon's own words name the session
-                                // and what holds it.
-                                Some(Err(ClientError::Rpc { error, .. })) => Err(error.message),
-                                Some(Err(error)) => Err(error.to_string()),
-                                None => Err(LOST.to_owned()),
-                            });
-                        }
-                        let _ = result.send(answers);
-                    }
                     Change::SetConfig { mut params, words } => {
                         params.writer = Some(writer.clone());
                         let answer = on_connection(&mut control_target, &daemon, |link| {
                             let params = params.clone();
-                            async move { link.request::<ConfigSet>(&params).await }
+                            async move { link.ask::<ConfigSet>(&params).await }
                         })
                         .await;
                         // `rho/config/changed`, not this response, updates
@@ -603,7 +537,7 @@ impl DaemonRequests {
                         let answer = send_request(&mut target, pinned, |link, session| {
                             let change = change.clone();
                             async move {
-                                link.request::<SessionConfigure>(&SessionConfigureParams {
+                                link.ask::<SessionConfigure>(&SessionConfigureParams {
                                     session,
                                     change,
                                 })
@@ -645,7 +579,7 @@ impl DaemonRequests {
                         let answer = on_attachment(&mut target, |link, session| {
                             let params =
                                 SessionRewindParams::new(session, checkpoint.clone(), tip.clone());
-                            async move { link.request::<SessionRewind>(&params).await }
+                            async move { link.ask::<SessionRewind>(&params).await }
                         })
                         .await;
                         let answer = match answer {
@@ -663,7 +597,7 @@ impl DaemonRequests {
                         let answer = on_attachment(&mut target, |link, session| {
                             let params =
                                 SessionRewindPreviewParams::new(session, checkpoint.clone());
-                            async move { link.request::<SessionRewindPreview>(&params).await }
+                            async move { link.ask::<SessionRewindPreview>(&params).await }
                         })
                         .await;
                         // Fenced as a rewind is, so a turn's end read before
@@ -704,7 +638,7 @@ impl DaemonRequests {
                                 author,
                             };
                             async move {
-                                let answer = link.request::<SessionPrompt>(&params).await;
+                                let answer = link.ask::<SessionPrompt>(&params).await;
                                 link.fence().await;
                                 answer
                             }
@@ -810,12 +744,6 @@ impl DaemonRequests {
         self.control
             .send(Control::Change(Change::Rename(title)))
             .map_err(|_| anyhow::anyhow!(LOST))
-    }
-
-    /// A handle that deletes sessions through the daemon, for work that
-    /// outlives a borrow of the session.
-    pub(super) fn deleter(&self) -> SessionDeleter {
-        SessionDeleter(self.control.clone())
     }
 
     /// Writes settings without waiting for the active turn.

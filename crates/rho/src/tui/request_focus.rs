@@ -311,8 +311,9 @@ impl InputUi {
 impl App {
     /// The list of all sessions closed: the keyboard goes back to the request
     /// that waited, or to the `/side` that a request answered meanwhile had
-    /// interrupted.
+    /// interrupted. A first Ctrl+C from before the list does not count there.
     pub(super) fn resume_after_sessions(&mut self) {
+        self.ctrl_c_streak = 0;
         let focus = self.input_ui.request_focus_mut();
         if focus.beside.is_some() {
             self.input_ui.resume_request();

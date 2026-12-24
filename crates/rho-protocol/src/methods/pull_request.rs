@@ -288,8 +288,8 @@ pub struct SessionPullRequests {
     pub linked: Vec<LinkedPullRequest>,
     /// When the workspace is in no repository but holds some, up to two
     /// folders below it, those on a branch other than their `origin`'s
-    /// default, most recently used first, as many as the daemon follows;
-    /// `branch` is then [`BranchLookup::NotGit`]. Their pull requests are
+    /// default, or that a forge adapter looks up by commit, most recently
+    /// used first, as many as the daemon follows; `branch` is then [`BranchLookup::NotGit`]. Their pull requests are
     /// shown, never linked by the daemon. Each folder is as
     /// [`super::GitFolder::repos`] names it. Absent otherwise, and from a
     /// daemon before it.
@@ -573,8 +573,8 @@ pub struct PullRequestSummary {
     pub repos: Vec<PullRequestRepoHead>,
     /// With `repos`, what the person sees of every head there: one value,
     /// not a commit, that moves when any of them does. A merge or a pinned
-    /// custom action sends it back as `seen`, beside `head_oid`, and is
-    /// refused without it. Absent without `repos`.
+    /// custom action sends it back as [`super::ForgeActParams::seen`], and
+    /// is refused without it. Absent without `repos`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub seen: Option<String>,
 }

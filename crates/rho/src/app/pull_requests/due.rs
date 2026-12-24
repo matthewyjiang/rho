@@ -118,12 +118,14 @@ pub(super) fn due(state: &State, now: u64) -> BTreeMap<String, Due> {
     }
     let mut branches: HashMap<&BranchId, Cadence> = HashMap::new();
     let looked_up = state.interest.sessions().flat_map(|(session, interest)| {
-        let looked_up = interest.looked_up();
-        looked_up
-            .into_iter()
-            .map(move |(shown, branch)| (session, shown, branch))
+        interest
+            .looked_up()
+            .map(move |(shown, checkout)| (session, shown, checkout))
     });
-    for (session, shown, branch) in looked_up {
+    for (session, shown, checkout) in looked_up {
+        let Some(branch) = checkout.branch() else {
+            continue;
+        };
         let Some(cadence) = state.interest.cadence(session, &shown, now) else {
             continue;
         };
@@ -138,8 +140,9 @@ pub(super) fn due(state: &State, now: u64) -> BTreeMap<String, Due> {
         }
         let fastest = branches.entry(branch).or_insert(cadence);
         *fastest = (*fastest).min(cadence);
-        // The PR its last lookup found is read at its cadence too.
-        if let Some(pr) = state.found(branch) {
+        // The PR its last lookup found, or the one it keeps, is read at its
+        // cadence too.
+        if let Some(pr) = state.found_for(checkout) {
             prs.entry(pr).or_default().at(cadence);
         }
     }
@@ -213,7 +216,7 @@ pub(super) fn due(state: &State, now: u64) -> BTreeMap<String, Due> {
             details,
         } = &mut due.plan;
         branches.sort_by(|a, b| {
-            (&a.repo.owner, &a.repo.name, &a.branch).cmp(&(&b.repo.owner, &b.repo.name, &b.branch))
+            (&a.repo.owner, &a.repo.name, &a.head).cmp(&(&b.repo.owner, &b.repo.name, &b.head))
         });
         links.sort_by(by_number);
         details.sort_by(by_number);
@@ -255,8 +258,8 @@ pub(super) fn shown(state: &State, now: u64) -> HashSet<PrId> {
                     shown.insert(pr.clone());
                 }
                 Shown::Branch | Shown::Repo(_) => {
-                    let branch = interest.shown_branch(target);
-                    shown.extend(branch.and_then(|branch| state.found(branch)).cloned());
+                    let checkout = interest.shown_checkout(target);
+                    shown.extend(checkout.and_then(|on| state.found_for(on)).cloned());
                 }
             }
         }

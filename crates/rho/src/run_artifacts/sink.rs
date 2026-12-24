@@ -398,6 +398,11 @@ impl RunArtifactSink {
         }
     }
 
+    /// Keeps `result` as the run's answer, cut to the status's text limit.
+    pub(crate) fn set_result(&mut self, result: String) {
+        self.status.result = Some(bound_text(result));
+    }
+
     /// Finish successfully. Idempotent once terminal.
     pub(crate) fn finish_ok(&mut self, result: Option<String>) {
         if self.status.state.is_terminal() {
@@ -405,7 +410,7 @@ impl RunArtifactSink {
         }
         self.status.state = RunState::Ok;
         if let Some(result) = result {
-            self.status.result = Some(bound_text(result));
+            self.set_result(result);
         }
         self.status.last_activity = Some("completed".into());
         self.status.mark_finished_now();

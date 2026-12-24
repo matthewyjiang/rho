@@ -9,16 +9,29 @@ use std::{
 
 use pretty_assertions::assert_eq;
 use rho_protocol::methods::{GitHead, GitRepo};
+#[cfg(unix)]
+use rho_protocol::ClientEnvironment;
+#[cfg(unix)]
+use rho_sdk::SessionId;
 use tempfile::TempDir;
 use tokio::sync::mpsc::UnboundedSender;
 
 use super::{super::dot_git::Held, followed, walk, FolderRepos, Found, Repo, Walked, MAX_REPOS};
 use crate::{
     app::pull_requests::{
-        checkout::{Checkout, HeldRepo},
-        BranchId, ForgeRegistry, RepoId, ScriptedForge,
+        checkout::{Checkout, HeldRepo, Worktree},
+        BranchId, ForgeRegistry, Head, RepoId, ScriptedForge,
     },
     git::test_git::git,
+};
+#[cfg(unix)]
+use crate::{
+    app::{
+        pull_requests::{checkout::resolve, PullRequests},
+        user_login::UserLogin,
+    },
+    config::ForgesConfig,
+    executable::write_program,
 };
 
 /// A repository at `folder` on `branch`, with `origin` at `origin` if any
@@ -62,7 +75,7 @@ async fn find(forges: &Arc<ForgeRegistry>, folder: &Path) -> Found {
 fn held(folder: PathBuf) -> Repo {
     Repo {
         folder,
-        branch: None,
+        checkout: None,
     }
 }
 
@@ -76,9 +89,13 @@ fn on_branch(folder: PathBuf, name: &str, branch: &str) -> Repo {
     };
     Repo {
         folder,
-        branch: Some(BranchId {
-            repo,
-            branch: branch.to_owned(),
+        checkout: Some(Checkout::Branch {
+            branch: BranchId {
+                repo,
+                head: Head::Branch(branch.to_owned()),
+            },
+            worktree: Worktree::Shared,
+            builds_on: Vec::new(),
         }),
     }
 }
@@ -227,9 +244,9 @@ fn a_folder_follows_at_most_the_most_recent_and_counts_the_rest() {
     let following = |count, left_out, cut_short| Checkout::Repos {
         repos: repos(count)
             .into_iter()
-            .map(|Repo { folder, branch }| HeldRepo {
+            .map(|Repo { folder, checkout }| HeldRepo {
                 folder,
-                branch: branch.unwrap(),
+                checkout: checkout.unwrap(),
             })
             .collect(),
         left_out,
@@ -299,6 +316,113 @@ async fn each_look_searches_the_folder_anew() {
             ]),
         )
     );
+}
+
+// Covers: on the host of an adapter, a folder's repositories are looked up
+// as a single checkout is: with the commit each is at, a detached head with
+// a commit of its own too, one at `origin`'s commit not at all; and an
+// adapter that hangs holds up no look at the folder. Once it says it goes
+// by commit, that commit is asked about; once it says it goes by branch,
+// the branch is, and the detached head goes. Otherwise a change pushed from
+// a detached head never shows in a folder, or one dead adapter stalls every
+// list.
+// Owner: daemon host (`folder_repos`), OS/process (git)
+// Unix only: the adapter is a shell script.
+#[cfg(unix)]
+#[tokio::test]
+async fn a_folders_repositories_are_looked_up_by_commit_as_a_single_one_is() {
+    const NOW: u64 = 1_800_000_000_000;
+    let dir = TempDir::new().unwrap();
+    let (root, adapter) = (dir.path().join("work"), dir.path().join("adapter"));
+    let asked = dir.path().join("asked");
+    for (name, own_commit, on) in [
+        ("behind", false, "--detach"),
+        ("detached", true, "--detach"),
+        ("feature", true, "-bfeature"),
+    ] {
+        let folder = root.join(name);
+        let origin = format!("git@git.example.com:acme/{name}.git");
+        repo(&folder, "main", Some(&origin), Some("main"), 0);
+        let commit = ["commit", "--quiet", "--allow-empty", "-m", "commit"];
+        git(&folder, &commit);
+        git(&folder, &["update-ref", "refs/remotes/origin/main", "HEAD"]);
+        git(&folder, &["checkout", "--quiet", on]);
+        if own_commit {
+            git(&folder, &commit);
+        }
+    }
+    let config: ForgesConfig = toml_edit::de::from_str(&format!(
+        r#""git.example.com".command = ["{}"]"#,
+        adapter.display()
+    ))
+    .unwrap();
+    let home = dir.path().to_str().unwrap();
+    let login: ClientEnvironment = [("HOME", home), ("PATH", "/usr/bin:/bin")]
+        .into_iter()
+        .map(|(name, value)| (name.to_owned(), value.to_owned()))
+        .collect();
+    let oid = |name: &str| git(&root.join(name), &["rev-parse", "HEAD"]);
+    let both = vec!["detached", "feature"];
+
+    for (says, asks, left) in [
+        (
+            r#","lookup":"commit""#,
+            vec![oid("detached"), oid("feature")],
+            both.clone(),
+        ),
+        ("", vec!["feature".to_owned()], vec!["feature"]),
+    ] {
+        write_program(&adapter, "#!/bin/sh\nexec sleep 600\n");
+        let config = config.clone();
+        let forges = ForgeRegistry::for_daemon(Arc::new(UserLogin::given(login.clone())))
+            .following(Box::new(move || {
+                Box::pin(std::future::ready(config.clone()))
+            }));
+        let state = TempDir::new().unwrap();
+        let service = PullRequests::open(state.path(), forges);
+        let session = SessionId::new();
+        let folders = |now| -> Vec<String> {
+            let repos = service.view(&session, now).repos.into_iter();
+            let mut names: Vec<String> = repos
+                .map(|repo| repo.folder.as_str().rsplit('/').next().unwrap().to_owned())
+                .collect();
+            names.sort();
+            names
+        };
+
+        // Either would wait for the adapter's `sleep` if it asked it.
+        let found = find(service.forges(), &root).await;
+        let Found::Folder { repos, cut_short } = found.clone() else {
+            panic!("{found:?}");
+        };
+        assert!(!cut_short, "{says}");
+        for repo in repos {
+            let single = resolve(service.forges(), &repo.folder, Worktree::Shared).await;
+            let looked_up = !repo.folder.ends_with("behind");
+            assert_eq!(repo.checkout, looked_up.then_some(single), "{says}");
+        }
+        let checkout = found
+            .checkout(service.forges(), &root, Worktree::Shared)
+            .await;
+        service.list(&session, checkout, NOW);
+        assert_eq!(folders(NOW), both, "{says}: before it described itself");
+
+        write_program(
+            &adapter,
+            &format!(
+                "#!/bin/sh\nif [ \"$1\" = describe ]; then cat > /dev/null; echo '{{\"protocol\":1,\"name\":\"Fake\"{says}}}'; else cat >> '{}'; echo null; fi\n",
+                asked.display()
+            ),
+        );
+        service.tick(NOW).await;
+        let requests = std::fs::read_to_string(&asked).unwrap();
+        std::fs::remove_file(&asked).unwrap();
+        assert_eq!(requests.matches("acme").count(), asks.len(), "{requests}");
+        for ask in asks {
+            assert!(requests.contains(&ask), "{says}: {ask} in {requests}");
+        }
+        assert_eq!(folders(NOW), left, "{says}: once it did");
+    }
 }
 
 /// How many times [`tell_then_hang`] started, and whether one returned.

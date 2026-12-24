@@ -4,7 +4,7 @@
 //! in-process turn shows, which here follows the job's state. Input
 //! requests open and close their prompts through `daemon_answers`.
 
-use std::time::Instant;
+use std::{sync::Arc, time::Instant};
 
 use super::{
     activity::ActivityPhase,
@@ -229,12 +229,17 @@ impl App {
                 } => self.show_daemon_cache_warm(warming, cost_usd_micros),
                 DaemonView::Title(title) => self.daemon_title = Some(title),
                 DaemonView::PersistentReasoning(enabled) => self.show_persistent_reasoning(enabled),
+                DaemonView::Engine(engine) => {
+                    self.session_engine = Arc::new(engine);
+                    // A replay says the options, which open pages follow, first.
+                    self.refresh_open_config_page();
+                }
                 DaemonView::Options(options) => self.show_daemon_options(*options),
                 DaemonView::McpInventory(result) => self.show_daemon_mcp(result),
                 DaemonView::McpReloaded(result) => self.show_daemon_mcp_reloaded(result),
                 DaemonView::ToolSourcesLoaded => self.show_daemon_tool_sources_loaded(),
                 DaemonView::Report { report, result } => self.show_daemon_report(report, result),
-                DaemonView::HooksNotReloaded(reason) => self.show_hooks_not_reloaded(&reason),
+                DaemonView::HooksReloaded { refused } => self.show_hooks_reload(refused),
                 DaemonView::Login(update) => self.show_daemon_login(update, terminal).await?,
                 DaemonView::SubagentAdded(parent) => {
                     if self.info.session.daemon.id() == Some(parent.as_str()) {
@@ -244,7 +249,6 @@ impl App {
                 DaemonView::Jobs(jobs) => {
                     self.show_sessions_view(&jobs);
                     if let Ok(jobs) = &jobs {
-                        self.show_jobs_view(jobs, terminal);
                         self.ask_for_returned_question(jobs).await;
                     }
                     self.show_daemon_jobs(jobs);
@@ -437,7 +441,11 @@ impl App {
         // A live counter is replayed too, but a restarted daemon that warms
         // nothing never says so.
         self.usage.daemon_cache_warm = None;
+        // Nor does a session not opened yet, or an older daemon, say what
+        // runs the session.
+        self.session_engine = Arc::default();
         self.set_history_entries(Vec::new());
+        self.hooks_refusal_shown = None;
         self.turn.clear_tool_calls();
         self.clear_surfaces();
         self.set_todo_list(None);

@@ -59,7 +59,8 @@ pub enum MachinesCommand {
         target: Option<String>,
         /// Print one JSON document instead of text. Without HOST or STRING,
         /// prints the link string and when it expires, and does not wait.
-        #[arg(long, conflicts_with = "all")]
+        /// With --all, says what came of each machine.
+        #[arg(long)]
         json: bool,
         /// Then link with the other machine's direct links only. Exits
         /// with an error unless every one of them is linked with this one.

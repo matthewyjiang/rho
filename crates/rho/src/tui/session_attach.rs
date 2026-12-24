@@ -1,5 +1,5 @@
-//! Opening a session or a run that a row of the sessions list, `/jobs`, the
-//! agent rail or `/attach` names, beside any turn: a subagent run opens
+//! Opening a session or a run that a row of the list of sessions, of the
+//! agent rail, or of `/attach` names, beside any turn: a subagent run opens
 //! read-only in place, and a session is followed (`daemon_switch.rs`).
 
 use rho_protocol::SessionId;
@@ -32,10 +32,9 @@ impl App {
             self.insert_entry(&Entry::Notice(error.to_string()));
             return;
         }
-        // A saved session opens as `/resume` does, with its checks, but
-        // from any workspace. One the daemon has open and has not saved
-        // yet, as a session just started, has no file to find: it is
-        // followed by its id.
+        // A saved session opens as `/resume <id>` does. One the daemon
+        // has open and has not saved yet, as a session just started, has no
+        // file to find: it is followed by its id.
         let opened = match Session::workspace_of(session.as_str()) {
             Ok(Some(workspace)) => {
                 let target = SessionTarget::new(session.as_str(), workspace);
@@ -46,7 +45,14 @@ impl App {
             Err(error) => Err(error),
         };
         if let Err(error) = opened {
-            self.set_status(format!("could not attach session: {error:#}"));
+            let refusal = format!("could not attach session: {error:#}");
+            if self.info.session.daemon.id().is_some() {
+                self.set_status(refusal);
+            } else {
+                // What the gate says would take the status line's place.
+                self.insert_entry(&Entry::Error(refusal));
+                self.gate_unstarted_session();
+            }
         }
     }
 
@@ -64,7 +70,7 @@ impl App {
             "the session has saved nothing yet, so its agent cannot be checked against --agent; \
              attach once its first turn saves"
         );
-        let short = super::session_picker::short_session_id(session.as_str());
+        let short = super::session_labels::short_session_id(session.as_str());
         self.switch_daemon_session(
             DaemonTarget::Resume(session),
             &format!("attached session {short}"),

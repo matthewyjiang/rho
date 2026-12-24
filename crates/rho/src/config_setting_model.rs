@@ -31,7 +31,8 @@ pub(crate) enum ModelSetting {
     },
 }
 
-const MODEL_LEAVES: [&str; 4] = ["runtime", "provider", "model", "auth"];
+/// The keys of a model table that hold the model itself.
+pub(crate) const MODEL_LEAVES: [&str; 4] = ["runtime", "provider", "model", "auth"];
 
 fn read_model(
     doc: &ConfigDocument,

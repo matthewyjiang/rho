@@ -17,9 +17,10 @@
 //! a `git init`, a clone or a branch switched in a terminal shows on the
 //! next one. Each repository's branch, `origin` and default branch are read
 //! from its `.git` files ([`dot_git::Files::held`]), and by git only where
-//! those could read otherwise. Only one on a branch other than its
-//! `origin`'s default is followed, so a folder of clones on their default
-//! branches looks up nothing.
+//! those could read otherwise, or where a forge adapter may go by commit.
+//! Only one on a branch other than its `origin`'s default is followed, or
+//! with commits of its own such an adapter is asked by, so a folder of
+//! clones on their default branches looks up nothing.
 //!
 //! A search has [`SEARCH_LIMIT`], git included: what it found by then is
 //! the answer, marked cut short, and git still running is ended. Its
@@ -47,7 +48,7 @@ use super::dot_git;
 use crate::{
     app::pull_requests::{
         checkout::{self, Checkout, HeldRepo, Worktree, RESOLVES_AT_ONCE},
-        BranchId, ForgeRegistry,
+        ForgeRegistry,
     },
     git::is_missing,
 };
@@ -103,10 +104,11 @@ pub(in crate::app::daemon_host) enum Found {
 pub(in crate::app::daemon_host) struct Repo {
     /// Its folder, absolute.
     pub(super) folder: PathBuf,
-    /// The branch it is on, when that is followed: one other than its
-    /// `origin`'s default, on a host the registry trusts. `None` too when
-    /// the search was cut short before it was read.
-    branch: Option<BranchId>,
+    /// What it has checked out, when that is followed: a branch other than
+    /// its `origin`'s default, or a commit its host's adapter is asked by,
+    /// on a host the registry trusts. `None` too when the search was cut
+    /// short before it was read.
+    checkout: Option<Checkout>,
 }
 
 /// What a search's thread tells it of the folder, as it reads it.
@@ -224,7 +226,8 @@ fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
 fn followed(repos: Vec<Repo>, cut_short: bool) -> Checkout {
     let mut repos: Vec<HeldRepo> = repos
         .into_iter()
-        .filter_map(|Repo { folder, branch }| branch.map(|branch| HeldRepo { folder, branch }))
+        .filter_map(|Repo { folder, checkout }| Some((folder, checkout?)))
+        .map(|(folder, checkout)| HeldRepo { folder, checkout })
         .collect();
     if repos.is_empty() && !cut_short {
         return Checkout::NotGit;
@@ -239,7 +242,7 @@ fn followed(repos: Vec<Repo>, cut_short: bool) -> Checkout {
 }
 
 /// What a folder's thread tells of it through `walked`, with each
-/// repository's branch: read from its files at once, or by git,
+/// repository's checkout: read from its files at once, or by git,
 /// [`RESOLVES_AT_ONCE`] at a time in this folder, so one full of hanging
 /// gits holds up no other folder's. Past [`SEARCH_LIMIT`], what was found
 /// and read by then; git still running is ended.
@@ -248,7 +251,7 @@ async fn read(forges: &ForgeRegistry, walked: &mut mpsc::UnboundedReceiver<Walke
     let (mut in_repo, mut ended) = (false, false);
     let mut repos: Vec<(Option<SystemTime>, Repo)> = Vec::new();
     let reading = async {
-        let mut branches = FuturesUnordered::new();
+        let mut checkouts = FuturesUnordered::new();
         loop {
             tokio::select! {
                 Some(walked) = walked.recv() => match walked {
@@ -256,21 +259,25 @@ async fn read(forges: &ForgeRegistry, walked: &mut mpsc::UnboundedReceiver<Walke
                     Walked::End => ended = true,
                     Walked::Repo { folder, used, held } => {
                         let (ix, gits, at) = (repos.len(), &gits, folder.clone());
-                        branches.push(async move {
-                            let branch = match held {
-                                Some(held) => files_branch(forges, held).await,
-                                None => {
+                        checkouts.push(async move {
+                            let by_files = match held {
+                                Some(held) => by_files(forges, held).await,
+                                None => Err(checkout::AskGit),
+                            };
+                            let checkout = match by_files {
+                                Ok(checkout) => checkout,
+                                Err(checkout::AskGit) => {
                                     let _turn = gits.acquire().await;
-                                    checkout::held_branch_by_git(forges, &at).await
+                                    checkout::held_by_git(forges, &at).await
                                 }
                             };
-                            (ix, branch)
+                            (ix, checkout)
                         });
-                        repos.push((used, Repo { folder, branch: None }));
+                        repos.push((used, Repo { folder, checkout: None }));
                     }
                 },
-                Some((ix, branch)) = branches.next() => repos[ix].1.branch = branch,
-                // The thread ended and every branch is read.
+                Some((ix, checkout)) = checkouts.next() => repos[ix].1.checkout = checkout,
+                // The thread ended and every checkout is read.
                 else => break,
             }
         }
@@ -289,20 +296,18 @@ async fn read(forges: &ForgeRegistry, walked: &mut mpsc::UnboundedReceiver<Walke
     }
 }
 
-/// The branch to follow in a repository whose `.git` files read as `held`.
-async fn files_branch(forges: &ForgeRegistry, held: dot_git::Held) -> Option<BranchId> {
+/// What is followed in a repository whose `.git` files read as `held`.
+async fn by_files(
+    forges: &ForgeRegistry,
+    held: dot_git::Held,
+) -> Result<Option<Checkout>, checkout::AskGit> {
     let on = match &held.repo.head {
-        Some(GitHead::Branch { reference }) => reference.strip_prefix("refs/heads/")?,
+        Some(GitHead::Branch { reference }) => reference.strip_prefix("refs/heads/"),
         // Detached, or a kind this daemon does not know.
-        _ => return None,
+        _ => None,
     };
-    checkout::held_branch(
-        forges,
-        on.to_owned(),
-        held.repo.origin_url.as_deref(),
-        held.origin_head.as_deref(),
-    )
-    .await
+    let origin = held.repo.origin_url.as_deref();
+    checkout::held_by_files(forges, on, origin, held.origin_head.as_deref()).await
 }
 
 /// Tells `tell` of the repositories `folder` holds, read from their files

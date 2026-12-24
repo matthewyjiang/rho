@@ -3,7 +3,7 @@
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
-use super::{CommitId, CustomId};
+use super::{answer::null_as_default, CommitId, CustomId};
 
 /// What `describe` and `status` read.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -28,8 +28,28 @@ pub struct BranchRequest {
     pub host: String,
     /// The repository the branch is in.
     pub repo: Repo,
-    /// The branch, such as `fix/login`.
+    /// The branch, such as `fix/login`. Empty for a detached head, which only
+    /// an adapter whose `describe` gives `lookup` `commit` is asked about:
+    /// the JSON then has no `branch`.
+    ///
+    /// # Next major
+    ///
+    /// NEXT_MAJOR(rho-protocol): make forge_adapter::BranchRequest::branch an `Option<String>`, `None` for a detached head.
+    #[serde(
+        default,
+        skip_serializing_if = "String::is_empty",
+        deserialize_with = "null_as_default"
+    )]
+    // The schema says what the JSON holds, which is never an empty branch.
+    #[schemars(
+        with = "Option<String>",
+        description = "The branch, such as `fix/login`. Absent only for an adapter whose\n`describe` gives `lookup` `commit`, when the head is detached."
+    )]
     pub branch: String,
+    /// The commit the checkout's head is at, whole. Sent only to an adapter
+    /// whose `describe` gives `lookup` `commit`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub head_oid: Option<CommitId>,
 }
 
 impl BranchRequest {
@@ -38,6 +58,26 @@ impl BranchRequest {
             host: host.into(),
             repo,
             branch: branch.into(),
+            head_oid: None,
+        }
+    }
+
+    /// The request of a head at `head_oid` on no branch.
+    pub fn detached(host: impl Into<String>, repo: Repo, head_oid: CommitId) -> Self {
+        Self {
+            host: host.into(),
+            repo,
+            branch: String::new(),
+            head_oid: Some(head_oid),
+        }
+    }
+
+    /// This request, with the commit the head is at.
+    #[must_use]
+    pub fn at(self, head_oid: CommitId) -> Self {
+        Self {
+            head_oid: Some(head_oid),
+            ..self
         }
     }
 }

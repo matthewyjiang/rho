@@ -45,7 +45,7 @@ pub(super) fn run(runner: &ScenarioRunner) -> Result<ScenarioOutcome> {
 
         harness.set_phase("refused");
         harness.submit_text("fixture refusal")?;
-        harness.wait_for_text("Refused after ", STREAM)?;
+        harness.wait_for_text(" · content filter", STREAM)?;
 
         harness.set_phase("failed");
         harness.submit_text("fixture provider diagnostic")?;

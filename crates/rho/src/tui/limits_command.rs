@@ -9,13 +9,14 @@ use ratatui::{
     text::{Line, Span},
 };
 use rho_protocol::{
-    methods::LimitsRead, ClientError, ErrorCode, LimitsFailure, LimitsOrigin, LimitsReadParams,
+    methods::LimitsRead, ErrorCode, LimitsFailure, LimitsOrigin, LimitsReadParams,
     LimitsReadResponse, LimitsScope, LimitsSection, LimitsSectionId, LimitsWindow,
 };
 
 use super::{
     activity::LoadingSpinner,
     background_tasks::{TaskId, UiOutput},
+    daemon_failure::DaemonFailure,
     overlay_panel::{PanelBody, PanelState},
     panel_text::{heading_with_status, indented_wrapped_lines, truncate_to},
     render::display_width,
@@ -33,10 +34,10 @@ const UNAVAILABLE: &str = "could not read usage limits from the rho daemon";
 
 pub(super) type LimitsFetchResult = Result<LimitsReadResponse, &'static str>;
 
-fn read_error(error: ClientError) -> &'static str {
-    let ClientError::Rpc { error, .. } = error else {
+fn read_error(error: DaemonFailure) -> &'static str {
+    if !error.was_refused() {
         return DISCONNECTED;
-    };
+    }
     match error.error_code() {
         Some(ErrorCode::MethodNotFound) => "update and restart the rho daemon to see usage limits",
         Some(ErrorCode::CapabilityRequired) => "this client cannot read usage limits",
@@ -222,11 +223,7 @@ impl App {
         let id = params.refresh.clone();
         self.tasks.spawn(
             TaskId::UsageLimits(id.clone()),
-            async move {
-                link.request::<LimitsRead>(&params)
-                    .await
-                    .map_err(read_error)
-            },
+            async move { link.ask::<LimitsRead>(&params).await.map_err(read_error) },
             move |result| UiOutput::UsageLimits(id, result.unwrap_or(Err(UNAVAILABLE))).into(),
         );
     }

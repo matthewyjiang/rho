@@ -95,6 +95,7 @@ base_url = "http://127.0.0.1:8787/v1"
 # catalog_mode = "model-id" # look up unsplit slug/model ids in models.dev
 # edit_tool = "apply_patch" # auto preference: str_replace or apply_patch
 # request_compression = "zstd" # or "gzip"; only if the host decodes that request encoding
+# auth = { command = ["~/bin/composer-token"] } # prints {"token": "...", "expires_at": "..."}
 
 [codemode]
 mode = "on" # "on": natives and codemode declared; "only": tools reached only through codemode

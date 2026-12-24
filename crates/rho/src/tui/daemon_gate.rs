@@ -4,7 +4,7 @@
 
 use crate::commands::CommandId;
 
-use super::{App, Entry};
+use super::App;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum CommandRoute {
@@ -41,6 +41,8 @@ pub(super) fn command_route(command: CommandId) -> CommandRoute {
         | CommandId::Mcp
         // Quota is a daemon read on the frontend link, not a session prompt.
         | CommandId::Limits
+        // Asked of the daemon beside the session, as `/config`'s settings.
+        | CommandId::Machines
         // Read from this process's disk and config, which the daemon
         // shares, written through the session (`/title`, `/remember`), or
         // run beside it on a copy of its transcript (`/side`).
@@ -178,17 +180,16 @@ impl App {
     }
 
     /// Says why the message in the composer was not sent; it stays there.
+    /// The status said that its command was looked for, so it changes too.
     pub(super) fn refuse_slash_word(&mut self, notice: String) {
-        self.insert_entry(&Entry::Notice(notice.clone()));
-        self.set_status(notice);
+        self.set_status(&notice);
+        self.say_refused(notice);
     }
 
     /// Says that the daemon's session does not offer the built-in prompt
     /// command `/name`.
     pub(super) fn daemon_command_unavailable(&mut self, name: &str) {
-        let notice = format!("/{name} is not available in a daemon session yet");
-        self.insert_entry(&Entry::Notice(notice.clone()));
-        self.set_status(notice);
+        self.say_refused(format!("/{name} is not available in a daemon session yet"));
     }
 
     /// Whether the daemon's session offers the built-in prompt command `id`

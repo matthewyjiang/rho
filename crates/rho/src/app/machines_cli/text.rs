@@ -43,14 +43,14 @@ pub(super) struct Listing {
 /// When the words are written, for times: now, in Unix seconds, and the
 /// zone a person reads them in.
 #[derive(Clone, Copy, Debug)]
-pub(super) struct Clock {
-    pub(super) now: u64,
-    pub(super) zone: FixedOffset,
+pub(crate) struct Clock {
+    pub(crate) now: u64,
+    pub(crate) zone: FixedOffset,
 }
 
 impl Clock {
     /// Now, in this machine's zone.
-    pub(super) fn local() -> Self {
+    pub(crate) fn local() -> Self {
         let now = chrono::Local::now();
         Self {
             now: u64::try_from(now.timestamp()).unwrap_or_default(),
@@ -66,12 +66,12 @@ impl Clock {
     }
 
     /// The day of `secs`: `Dec 7, 2026`.
-    pub(super) fn date(&self, secs: u64) -> String {
+    pub(crate) fn date(&self, secs: u64) -> String {
         self.at(secs).format("%b %-d, %Y").to_string()
     }
 
     /// The moment `secs`: `01:12` today, else `Dec 6, 18:40`.
-    pub(super) fn moment(&self, secs: u64) -> String {
+    pub(crate) fn moment(&self, secs: u64) -> String {
         let at = self.at(secs);
         if at.date_naive() == self.at(self.now).date_naive() {
             at.format("%H:%M").to_string()
@@ -97,9 +97,9 @@ impl Clock {
 /// What the text is written for: the clock, and this machine's home
 /// folder, which folders under it are written from as `~`.
 #[derive(Clone, Debug)]
-pub(super) struct Reader {
-    pub(super) clock: Clock,
-    pub(super) home: Option<PathBuf>,
+pub(crate) struct Reader {
+    pub(crate) clock: Clock,
+    pub(crate) home: Option<PathBuf>,
 }
 
 /// The tree `rho machines` prints: this machine, then each linked machine
@@ -275,7 +275,7 @@ pub(super) fn linked(machine: &LinkedMachine, this: &str, reader: &Reader) -> St
 }
 
 /// What `machine` may do on this machine, as one sentence.
-pub(super) fn may_here(machine: &LinkedMachine, reader: &Reader) -> String {
+pub(crate) fn may_here(machine: &LinkedMachine, reader: &Reader) -> String {
     grant_sentence(
         &machine.name,
         "here",
@@ -286,7 +286,7 @@ pub(super) fn may_here(machine: &LinkedMachine, reader: &Reader) -> String {
 
 /// What this machine, `this`, may do on `machine`, as it last reported,
 /// as one sentence.
-fn may_there(machine: &LinkedMachine, this: &str) -> String {
+pub(crate) fn may_there(machine: &LinkedMachine, this: &str) -> String {
     let place = format!("on {}", machine.name);
     match &machine.may_there {
         // Folders there are the other machine's, so its home is unknown.
@@ -331,7 +331,7 @@ pub(super) fn mode(mode: PermissionMode) -> &'static str {
 }
 
 /// `folder`, from `~` when it is under `home`.
-fn shown_folder(folder: &Path, home: Option<&Path>) -> String {
+pub(crate) fn shown_folder(folder: &Path, home: Option<&Path>) -> String {
     match home.and_then(|home| folder.strip_prefix(home).ok()) {
         Some(under) if under.as_os_str().is_empty() => "~".to_owned(),
         Some(under) => format!("~/{}", under.display()),
@@ -340,7 +340,7 @@ fn shown_folder(folder: &Path, home: Option<&Path>) -> String {
 }
 
 /// `a`, `a and b`, `a, b and c`; empty for no items.
-pub(super) fn and_list(items: impl Iterator<Item = String>) -> String {
+pub(crate) fn and_list(items: impl Iterator<Item = String>) -> String {
     let items: Vec<String> = items.collect();
     match items.as_slice() {
         [] => String::new(),
@@ -367,7 +367,7 @@ pub(super) fn state(machine: &LinkedMachine, reader: &Reader) -> String {
 
 /// Whether the linked machine this machine calls `name` and this one are
 /// connected, as `state` says, as words.
-pub(super) fn link_state(state: &LinkState, name: &str, clock: &Clock) -> String {
+pub(crate) fn link_state(state: &LinkState, name: &str, clock: &Clock) -> String {
     match state {
         LinkState::Online {
             rtt_ms: Some(rtt_ms),

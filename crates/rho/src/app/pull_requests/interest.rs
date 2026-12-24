@@ -18,7 +18,7 @@ use rho_sdk::SessionId;
 
 use super::{
     checkout::Checkout,
-    model::{BranchId, PrId},
+    model::PrId,
     poller::{LINKED_POLL, WATCH_POLL},
 };
 
@@ -101,6 +101,20 @@ pub(super) enum Shown {
     Repo(PathBuf),
 }
 
+impl Shown {
+    /// The checkout in `checkout` whose pull request this shows; `None` for
+    /// a linked one, or with nothing to look up, such as one of a repository
+    /// on no served host.
+    pub(super) fn of<'a>(&self, checkout: &'a Checkout) -> Option<&'a Checkout> {
+        let shown = match self {
+            Self::Branch => Some(checkout),
+            Self::Repo(folder) => checkout.repo(folder),
+            Self::Linked(_) => None,
+        };
+        shown.filter(|checkout| checkout.branch().is_some())
+    }
+}
+
 /// Whether a lease was taken anew. A renewal changes nothing the poller
 /// reads, so only a new lease wakes it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -126,7 +140,8 @@ pub(super) struct SessionInterest {
     /// milliseconds; those run out are dropped when the next is shown.
     shown: Vec<(Shown, u64)>,
     /// What its workspace had checked out when a client last listed or
-    /// showed it.
+    /// showed it, less its commit once the host's adapter said it goes by
+    /// branch.
     checkout: Checkout,
     /// The last of those whose search was not cut short
     /// ([`Checkout::cut_short`]), which `checkout` may miss branches of.
@@ -139,21 +154,11 @@ impl SessionInterest {
         &self.checkout
     }
 
-    /// Every branch whose last lookup is still this session's: those of its
-    /// checkout, and, while a disk that stopped answering cuts its search
-    /// short, those it had before, which it most likely still has.
-    pub(super) fn remembered(&self) -> impl Iterator<Item = &BranchId> + '_ {
-        self.known().flat_map(Checkout::branches)
-    }
-
-    /// The branch whose pull request `shown` shows, of those
-    /// [`Self::remembered`]; `None` for a linked one, or on none.
-    pub(super) fn shown_branch(&self, shown: &Shown) -> Option<&BranchId> {
-        self.known().find_map(|checkout| match shown {
-            Shown::Branch => checkout.branch(),
-            Shown::Repo(folder) => checkout.repo(folder),
-            Shown::Linked(_) => None,
-        })
+    /// The checkout whose pull request `shown` shows, of those
+    /// [`Self::remembered`]; `None` for a linked one, or with nothing to
+    /// look up.
+    pub(super) fn shown_checkout(&self, shown: &Shown) -> Option<&Checkout> {
+        self.known().find_map(|checkout| shown.of(checkout))
     }
 
     /// Its checkout, and the last whole one while that is cut short.
@@ -162,25 +167,29 @@ impl SessionInterest {
         std::iter::once(&self.checkout).chain(whole)
     }
 
-    /// Each branch its checkout has looked up, with the target that shows
-    /// it: the workspace's own, or each of the repositories it holds.
-    pub(super) fn looked_up(&self) -> Vec<(Shown, &BranchId)> {
-        match &self.checkout {
+    /// Each checkout that is looked up, of those [`Self::remembered`], with
+    /// the target that shows it: the workspace's own, or each of the
+    /// repositories it holds.
+    pub(super) fn looked_up(&self) -> impl Iterator<Item = (Shown, &Checkout)> + '_ {
+        self.known().flat_map(|checkout| match checkout {
             Checkout::Repos { repos, .. } => repos
                 .iter()
-                .map(|repo| (Shown::Repo(repo.folder.clone()), &repo.branch))
+                .map(|repo| (Shown::Repo(repo.folder.clone()), &repo.checkout))
                 .collect(),
             Checkout::NotGit
             | Checkout::Detached { .. }
             | Checkout::NoForge { .. }
             | Checkout::DefaultBranch { .. }
-            | Checkout::Branch { .. } => self
-                .checkout
-                .branch()
-                .map(|branch| (Shown::Branch, branch))
-                .into_iter()
-                .collect(),
-        }
+            | Checkout::Branch { .. } => vec![(Shown::Branch, checkout)],
+        })
+    }
+
+    /// Every checkout whose last lookup is still this session's: its own, or
+    /// those of the repositories its workspace holds, and, while a disk that
+    /// stopped answering cuts the search of that short, those it had
+    /// before, which it most likely still has.
+    pub(super) fn remembered(&self) -> impl Iterator<Item = &Checkout> + '_ {
+        self.looked_up().map(|(_, checkout)| checkout)
     }
 
     /// The targets a client shows at `now`.
@@ -268,6 +277,15 @@ impl Interest {
 
     pub(super) fn sessions(&self) -> impl Iterator<Item = (&SessionId, &SessionInterest)> + '_ {
         self.sessions.iter()
+    }
+
+    /// `host`'s adapter said it goes by branch: every checkout kept to look
+    /// up by commit on it drops the commit ([`Checkout::go_by_branch`]).
+    pub(super) fn go_by_branch(&mut self, host: &str) {
+        for interest in self.sessions.values_mut() {
+            interest.checkout.go_by_branch(host);
+            interest.whole.go_by_branch(host);
+        }
     }
 
     /// `session` was deleted.

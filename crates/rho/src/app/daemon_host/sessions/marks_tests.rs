@@ -171,6 +171,10 @@ fn a_turn_ends_by_marking_again_as_its_origin_and_news_say() {
         text: "the report".into(),
         stop: wire::AnswerStop::EndTurn,
     };
+    let filtered = wire::TurnOutcome::Answered {
+        text: "the rep".into(),
+        stop: wire::AnswerStop::Refusal,
+    };
     let cancelled = wire::TurnOutcome::Cancelled;
     let (done_report, other) = (Some(ReportKind::Done), Some(Said::Other));
     let said = [
@@ -196,6 +200,7 @@ fn a_turn_ends_by_marking_again_as_its_origin_and_news_say() {
             true,
             other,
         ),
+        (TurnEnd::Completed, Some(&filtered), None, true, other),
         (TurnEnd::Cancelled, Some(&cancelled), None, true, other),
         (
             TurnEnd::Cancelled,

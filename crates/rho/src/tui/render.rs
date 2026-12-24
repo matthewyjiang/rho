@@ -109,7 +109,7 @@ pub(super) fn session_header_lines(
     lines.push(Line::raw(""));
     let hints = setup.hints(header_hints);
     if !hints.is_empty() {
-        push_session_header_hints(&mut lines, hints, width);
+        push_session_header_hints(&mut lines, &hints, width);
         lines.push(Line::raw(""));
     }
     lines

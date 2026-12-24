@@ -213,13 +213,7 @@ fn delete_sessions(cwd: &Path, ids: &[String], force: bool, yes: bool) -> anyhow
         targets.push(session.target());
     }
 
-    let outcome = Session::delete_targets(
-        &targets,
-        DeleteOptions {
-            force,
-            protected_session: None,
-        },
-    )?;
+    let outcome = Session::delete_targets(&targets, DeleteOptions { force })?;
 
     let counted = |count: usize, noun: &str| match count {
         0 => String::new(),
@@ -279,13 +273,7 @@ fn cleanup_missing_workspaces(force: bool, yes: bool) -> anyhow::Result<()> {
         .into_iter()
         .map(|session| session.target())
         .collect::<Vec<_>>();
-    let outcome = Session::cleanup_missing_targets(
-        &targets,
-        DeleteOptions {
-            force,
-            protected_session: None,
-        },
-    )?;
+    let outcome = Session::cleanup_missing_targets(&targets, DeleteOptions { force })?;
     for deleted in &outcome.deleted {
         if !deleted.forced_run_ids.is_empty() {
             eprintln!(

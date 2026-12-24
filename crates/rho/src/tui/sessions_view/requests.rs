@@ -9,7 +9,7 @@ use rho_protocol::{
     SessionId, SessionRenameParams,
 };
 
-use super::{keys::NewSession, reads::Update, SessionsView};
+use super::{keys::NewSession, leftovers::Leftover, reads::Update, SessionsView};
 use crate::{
     app::daemon_client::Daemon,
     tui::session_requests::{message, new_session, open, prompt},
@@ -21,10 +21,11 @@ impl SessionsView {
         F: Future<Output = Option<Update>> + Send + 'static,
     {
         let updates = self.updates.clone();
+        let outlet = self.outlet.clone();
         let work = work(Arc::clone(&self.daemon));
-        tokio::spawn(async move {
+        self.outlet.spawn(async move {
             if let Some(update) = work.await {
-                let _ = updates.send(update);
+                outlet.deliver(update, &updates);
             }
         });
     }
@@ -44,7 +45,7 @@ impl SessionsView {
             answer,
         };
         self.request(|daemon| async move {
-            let refused = daemon.request::<SessionAnswer>(&params).await.err()?;
+            let refused = daemon.ask::<SessionAnswer>(&params).await.err()?;
             Some(Update::NotAnswered {
                 ask,
                 why: format!("could not answer: {refused}"),
@@ -55,7 +56,7 @@ impl SessionsView {
     pub(super) fn stop(&self, session: SessionId) {
         self.request(|daemon| async move {
             let params = SessionCancelParams { session };
-            let refused = daemon.request::<SessionCancel>(&params).await.err()?;
+            let refused = daemon.ask::<SessionCancel>(&params).await.err()?;
             Some(Update::Refused(format!("could not stop: {refused}")))
         });
     }
@@ -68,7 +69,7 @@ impl SessionsView {
                 unless_attached: true,
                 work: DeleteWork::Refuse,
             };
-            Some(match daemon.request::<SessionDelete>(&params).await {
+            Some(match daemon.ask::<SessionDelete>(&params).await {
                 Ok(_) => {
                     // It calls no more, also when the list closed meanwhile.
                     if let Some(recheck) = calls_recheck {
@@ -84,7 +85,7 @@ impl SessionsView {
     pub(super) fn rename(&self, session: SessionId, title: String) {
         self.request(|daemon| async move {
             let params = SessionRenameParams { session, title };
-            Some(match daemon.request::<SessionRename>(&params).await {
+            Some(match daemon.ask::<SessionRename>(&params).await {
                 Ok(_) => Update::Changed,
                 Err(refused) => Update::Refused(format!("could not rename: {refused}")),
             })
@@ -96,8 +97,11 @@ impl SessionsView {
             .nodes
             .iter()
             .any(|node| node.session.as_ref() == Some(&session) && node.in_progress);
+        let typed = Leftover::message(session.clone(), text.clone());
+        let typed = self.outlet.under_way(typed);
         self.request(|daemon| async move {
             let sent = message(daemon, session.clone(), text.clone(), under_way).await;
+            typed.answered();
             Some(Update::NotSent {
                 session,
                 text,
@@ -112,18 +116,23 @@ impl SessionsView {
             Path::new(new.folder.value.trim()),
             new.worktree,
         );
+        let mut typed = self.outlet.under_way(Leftover::start(new.clone()));
         self.request(|daemon| async move {
             let session = match open(&daemon, &params).await {
                 Ok(session) => session,
                 Err(refused) => {
+                    typed.answered();
                     return Some(Update::NotStarted {
                         new,
                         why: format!("could not start the session: {refused:#}"),
-                    })
+                    });
                 }
             };
             let text = new.prompt.value;
-            Some(match prompt(daemon, session.clone(), text.clone()).await {
+            typed.becomes(Leftover::message(session.clone(), text.clone()));
+            let sent = prompt(daemon, session.clone(), text.clone()).await;
+            typed.answered();
+            Some(match sent {
                 Ok(()) => Update::Changed,
                 // The session is there, so its own message key tries again,
                 // not the one that would start another.

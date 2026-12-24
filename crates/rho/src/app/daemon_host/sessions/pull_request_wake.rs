@@ -184,12 +184,11 @@ impl Sessions {
     }
 
     /// Forgets the pull requests of each session the daemon has not loaded
-    /// and nothing is saved under: one another process deleted, such as
-    /// `rho sessions rm` or the terminal UI's session manager, which refuse
-    /// only a session the daemon has loaded; a session deleted with its
-    /// parent; or one that had saved nothing when an earlier daemon
-    /// stopped. Otherwise its watches and links would be read, and its news
-    /// would try to wake it, for good.
+    /// and nothing is saved under: one another process deleted, as
+    /// `rho sessions rm` does, which refuses only a session the daemon has
+    /// loaded; a session deleted with its parent; or one that had saved
+    /// nothing when an earlier daemon stopped. Otherwise its watches and
+    /// links would be read, and its news would try to wake it, for good.
     ///
     /// A loaded session keeps them though it saved nothing yet, as a new
     /// one a client linked a pull request to before its first prompt. One

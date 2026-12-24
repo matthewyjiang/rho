@@ -22,17 +22,7 @@ impl App {
         } else {
             "no cached provider models. Run /refresh-models."
         };
-        let last_notice =
-            self.streams
-                .pending_notices
-                .last()
-                .or_else(|| match self.history.last() {
-                    Some(Entry::Notice(text)) => Some(text),
-                    _ => None,
-                });
-        if last_notice.is_none_or(|text| text != notice) {
-            self.insert_entry(&Entry::Notice(notice.into()));
-        }
+        self.insert_notice_once(notice);
         self.set_status(notice);
     }
 

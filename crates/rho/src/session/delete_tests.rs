@@ -233,15 +233,13 @@ fn refused_child_session_keeps_its_parent() {
             .to_path_buf()
     });
     let refused = SessionTarget::new("child-b", workspace.path());
+    write_linked_run_for_tests(subagents.path(), "ab12cd", "child-b", RunState::Running);
 
     let error = delete_target_in_roots(
         sessions.path(),
         subagents.path(),
         &parent,
-        &DeleteOptions {
-            force: false,
-            protected_session: Some(refused.clone()),
-        },
+        &DeleteOptions::default(),
     )
     .unwrap_err();
 
@@ -408,50 +406,6 @@ fn exact_target_delete_preserves_same_id_in_other_workspace() {
     .unwrap();
 
     assert_eq!(outcome.cwd, workspace_b.path());
-    assert!(kept.path().exists());
-    assert!(!deleted_path.exists());
-}
-
-// Covers: workspace batch deletion owns current-session protection and deletes
-// every other persisted session.
-// Owner: session deletion
-#[test]
-fn workspace_delete_keeps_exact_protected_session() {
-    let sessions = tempfile::tempdir().unwrap();
-    let subagents = tempfile::tempdir().unwrap();
-    let workspace = tempfile::tempdir().unwrap();
-    let kept_id = "00000000-0000-0000-0000-000000000124";
-    let deleted_id = "00000000-0000-0000-0000-000000000125";
-    let kept = create_session(sessions.path(), workspace.path(), kept_id);
-    let deleted = create_session(sessions.path(), workspace.path(), deleted_id);
-    let deleted_path = deleted.path().to_path_buf();
-    drop(deleted);
-    let protected = SessionTarget::new(kept_id, workspace.path());
-
-    let outcome = delete_targets_in_roots(
-        sessions.path(),
-        subagents.path(),
-        &[
-            protected.clone(),
-            SessionTarget::new(deleted_id, workspace.path()),
-        ],
-        &DeleteOptions {
-            force: false,
-            protected_session: Some(protected.clone()),
-        },
-    )
-    .unwrap();
-
-    assert_eq!(outcome.kept_protected, vec![protected]);
-    assert_eq!(
-        outcome
-            .deleted
-            .iter()
-            .map(|item| item.id.as_str())
-            .collect::<Vec<_>>(),
-        vec![deleted_id]
-    );
-    assert!(outcome.failures.is_empty());
     assert!(kept.path().exists());
     assert!(!deleted_path.exists());
 }

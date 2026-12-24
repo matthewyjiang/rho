@@ -41,7 +41,7 @@ pub(in crate::tui) use overlay_layout::{
 };
 pub(in crate::tui) use overlay_state::{OverlayFocus, OverlayScrollbarDrag};
 pub(in crate::tui) use rows::{
-    label_column_width, picker_item_rows, LabelOverflow, RowLayout, RowWidthMode,
+    align_badges, label_column_width, picker_item_rows, LabelOverflow, RowLayout, RowWidthMode,
 };
 
 #[derive(Debug)]
@@ -146,8 +146,8 @@ pub(super) struct UiPicker {
     empty_message: Option<String>,
     /// Status set when this picker is restored as a parent.
     restore_status: &'static str,
-    /// When set, overrides [`PickerAction::filter_mode`] with fuzzy matching.
-    pub(super) force_fuzzy_filter: bool,
+    /// When set, overrides [`PickerAction::filter_mode`].
+    own_filter_mode: Option<PickerFilterMode>,
     /// When set, Space confirms the row like Enter (toggle-style pickers).
     space_confirms: bool,
     /// Boxed: few pickers set it, and `ComposerMode::Picker` holds this
@@ -190,6 +190,9 @@ pub(super) struct PickerItem {
     /// Hidden terms the filter also matches, such as the labels and values of
     /// choices nested under this row. Never rendered.
     pub(super) search_terms: Vec<String>,
+    /// Whether the inline list wraps this row's detail instead of cutting it
+    /// to one line, as for values the row itself may cut.
+    pub(super) detail_wraps: bool,
 }
 
 impl PickerItem {
@@ -216,6 +219,7 @@ impl PickerItem {
             allow_filter_completion: true,
             space_confirms: false,
             search_terms: Vec::new(),
+            detail_wraps: false,
         }
     }
 }
@@ -324,7 +328,7 @@ impl UiPicker {
             confirm_verb: None,
             empty_message: None,
             restore_status: "ready",
-            force_fuzzy_filter: false,
+            own_filter_mode: None,
             space_confirms: false,
             overlay_chrome: None,
             overlay_shape: OverlayShape::Compact,
@@ -347,8 +351,6 @@ impl UiPicker {
         prompt_history => RecallPrompt,
         view_agent => ViewAgent,
         view_mcp => ViewMcpServers,
-        resume_session => ResumeSession,
-        manage_sessions => ManageSessions,
         tree => SelectTreeNode,
         copy_output => CopyOutput,
         rewind_checkpoint => SelectRewindCheckpoint,
@@ -370,8 +372,6 @@ impl UiPicker {
         is_attach_agent => AttachAgent,
         is_conversation_model => SelectModel,
         is_internal_agent_model => SelectInternalAgentModel,
-        is_manage_sessions => ManageSessions,
-        is_resume_session => ResumeSession,
         is_workflow => Workflow,
         is_view_diff => ViewDiff,
         is_confirm_rewind => ConfirmRewindCheckpoint,
@@ -414,7 +414,13 @@ impl UiPicker {
     }
 
     pub(super) fn with_fuzzy_filter(mut self) -> Self {
-        self.force_fuzzy_filter = true;
+        self.own_filter_mode = Some(PickerFilterMode::Fuzzy);
+        self
+    }
+
+    /// Finds rows by their label alone, and by their search terms.
+    pub(super) fn with_literal_filter(mut self) -> Self {
+        self.own_filter_mode = Some(PickerFilterMode::Literal);
         self
     }
 
@@ -424,11 +430,8 @@ impl UiPicker {
     }
 
     pub(super) fn filter_mode(&self) -> PickerFilterMode {
-        if self.force_fuzzy_filter {
-            PickerFilterMode::Fuzzy
-        } else {
-            self.action.filter_mode()
-        }
+        self.own_filter_mode
+            .unwrap_or_else(|| self.action.filter_mode())
     }
 
     pub(super) fn with_badge_placement(mut self, placement: PickerBadgePlacement) -> Self {

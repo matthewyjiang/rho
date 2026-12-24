@@ -340,13 +340,16 @@ fn one_agent_at_a_time(home: &IsolatedHome) -> Result<()> {
 }
 
 /// Clicks the rail row of the started session that waits for a slot, once
-/// the rail lists it.
+/// the other one works. Until then either may say `queued`, also the one
+/// that is about to get the slot.
 fn click_queued_session(harness: &mut PtyHarness) -> Result<()> {
     let row_of = |screen: &ScreenModel| {
-        screen
-            .rows_text()
-            .iter()
-            .position(|line| line.contains("◉") && line.contains("queued"))
+        let rows = screen.rows_text();
+        let row_in = |state: &str| {
+            rows.iter()
+                .position(|line| line.contains("◉") && line.contains(state))
+        };
+        row_in("working").and(row_in("queued"))
     };
     harness.wait_for_screen("the queued session's rail row", STREAM, |screen| {
         row_of(screen).is_some()

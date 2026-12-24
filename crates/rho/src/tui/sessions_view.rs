@@ -1,5 +1,6 @@
-//! The list of every session with its state (Ctrl+T), and beside it what
-//! the selected one wants or last said.
+//! The list of every session, or of one folder's, with its state (Ctrl+T,
+//! `/sessions`, `/jobs` and `/resume`), and beside it what the selected one
+//! wants or last said.
 //!
 //! It joins the saved sessions, the daemon's jobs, which the rails read
 //! too, and the pull requests ([`nodes`]), orders them ([`rows`]), and
@@ -22,25 +23,30 @@ use tokio::sync::mpsc;
 use super::{
     agent_rail::ChildTarget, click_sequence::ClickSequence, daemon_launch::DaemonLaunch,
     daemon_requests::SessionCallsRecheck, request_focus::KeyHold, session_states::SessionState,
-    unfollowed_jobs::UnfollowedRead, App, ComposerMode, PanelOverlay,
+    unfollowed_jobs::UnfollowedRead, App, ComposerMode, DefaultTerminal, PanelOverlay,
 };
 use crate::app::daemon_client::Daemon;
 
 mod draw;
 mod keys;
+mod leftovers;
 mod nodes;
 mod pane;
 mod pull_requests;
 mod reads;
 mod requests;
 mod rows;
+mod scope;
 mod state;
 
 use keys::{Dialog, Letters, NewSession};
+pub(super) use leftovers::Leftovers;
+use leftovers::Outlet;
 use nodes::{Node, Sources};
 use pull_requests::ListedPullRequests;
 use reads::{Preview, Update, Updates};
 use rows::Row;
+pub(super) use scope::Scope;
 
 /// How the last read of something the list shows ended.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -77,6 +83,8 @@ struct Scroll {
 }
 
 pub(super) struct SessionsView {
+    scope: Scope,
+    title: String,
     daemon: Arc<Daemon>,
     /// Asked once a session was deleted: it may have called the person.
     calls_recheck: Option<SessionCallsRecheck>,
@@ -111,7 +119,8 @@ pub(super) struct SessionsView {
     answered: HashSet<Ask>,
     previews: HashMap<SessionId, Preview>,
     preview_under_way: bool,
-    /// Messages not sent, by the session each was for.
+    /// Messages not sent, by the session each was for. Closing the list
+    /// makes them, and `new_draft`, unsent text there ([`leftovers`]).
     drafts: HashMap<SessionId, String>,
     new_draft: Option<NewSession>,
     /// What the last key could not do, until the next.
@@ -122,6 +131,7 @@ pub(super) struct SessionsView {
     opens: Option<ChildTarget>,
     updates: Updates,
     arrived: mpsc::UnboundedReceiver<Update>,
+    outlet: Outlet,
     unfollowed: UnfollowedRead,
     panel: super::overlay_panel::PanelState,
 }
@@ -151,13 +161,17 @@ impl std::fmt::Debug for SessionsView {
 
 impl SessionsView {
     fn new(
+        scope: Scope,
         daemon: Arc<Daemon>,
         calls_recheck: Option<SessionCallsRecheck>,
         followed: Option<SessionId>,
         launch: DaemonLaunch,
+        outlet: Outlet,
     ) -> Self {
         let (updates, arrived) = mpsc::unbounded_channel();
         let mut view = Self {
+            title: scope.title(),
+            scope,
             daemon,
             calls_recheck,
             followed,
@@ -188,6 +202,7 @@ impl SessionsView {
             opens: None,
             updates,
             arrived,
+            outlet,
             unfollowed: UnfollowedRead::default(),
             panel: super::overlay_panel::PanelState::default(),
         };
@@ -300,6 +315,7 @@ impl SessionsView {
             }
             Update::Changed => self.read_saved(),
             Update::Deleted(session) => {
+                self.drafts.remove(&session);
                 self.saved
                     .sessions
                     .retain(|saved| saved.summary.session != session);
@@ -313,11 +329,11 @@ impl SessionsView {
                 self.say(why);
             }
             Update::NotSent { session, text, why } => {
-                self.drafts.insert(session, text);
+                self.put_aside(session, text);
                 self.say(why);
             }
             Update::NotStarted { new, why } => {
-                self.new_draft = Some(new);
+                self.put_new_aside(new);
                 self.say(why);
             }
         }
@@ -400,6 +416,7 @@ impl SessionsView {
     /// Joins and orders everything again, keeping the selection.
     fn rebuild(&mut self) {
         self.nodes = nodes::nodes(&Sources {
+            scope: &self.scope,
             jobs: &self.jobs,
             saved: &self.saved.sessions,
             pull_requests: &self.pull_requests.sets,
@@ -660,7 +677,7 @@ fn sessions_mark(jobs: &[JobSummary]) -> u64 {
 }
 
 impl App {
-    pub(super) fn open_sessions_view(&mut self) {
+    pub(super) fn open_sessions_view(&mut self, scope: Scope) {
         let session = &self.info.session.daemon;
         // One that was stopped stays so: only opening a session starts it.
         let daemon = if session.ended() {
@@ -669,10 +686,12 @@ impl App {
             session.daemon()
         };
         let view = SessionsView::new(
+            scope,
             daemon,
             session.session_calls_recheck(),
             session.id().map(SessionId::new),
             session.launch().clone(),
+            self.sessions_leftovers.outlet(),
         );
         self.input_ui
             .set_composer(ComposerMode::Panel(PanelOverlay::Sessions(Box::new(view))));
@@ -705,7 +724,7 @@ impl App {
                     return false;
                 }
                 self.flush_pending_paste_burst();
-                self.open_sessions_view();
+                self.open_sessions_view(Scope::All);
             }
         }
         true
@@ -719,6 +738,26 @@ impl App {
                 Ok(jobs) => view.show_jobs(jobs),
                 Err(error) => view.show_jobs_unreadable(error),
             }
+        }
+    }
+
+    /// Reads the jobs for an open list once this TUI's session ended with
+    /// its daemon, so it says that none runs and lists the jobs of the next
+    /// one. Returns whether the list changed.
+    pub(super) fn read_unfollowed_jobs(&mut self) -> bool {
+        if !self.info.session.daemon.ended() {
+            return false;
+        }
+        match self.input_ui.composer_mut() {
+            ComposerMode::Panel(PanelOverlay::Sessions(view)) => view.read_unfollowed(),
+            _ => false,
+        }
+    }
+
+    /// Opens what the list that just closed asked for.
+    pub(super) async fn open_from_sessions_view(&mut self, terminal: &mut DefaultTerminal) {
+        if let Some(opens) = self.sessions_view_opens.take() {
+            self.attach_child(opens, terminal).await;
         }
     }
 }

@@ -61,7 +61,7 @@ fn live(turn_ms: Option<u64>) -> JobLive {
 // resting idle (it changed since it opened, or opened long ago), or how its
 // turn ended; it keeps the time its
 // turn ran once the turn ends, and a queued turn's time is how long it has
-// waited. It is named as `/jobs` names it: by its agent unless that is the
+// waited. It is named as the list of sessions names it: by its agent unless that is the
 // default, then its title, else its id; a job with no session has no row.
 // Owner: daemon agent rail (pure row).
 #[test]

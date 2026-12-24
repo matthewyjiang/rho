@@ -15,18 +15,11 @@ impl App {
         })
     }
 
-    pub(super) fn set_persistent_reasoning(&mut self, args: &str) -> anyhow::Result<()> {
+    /// Turns persistent reasoning on or off, or over with `None`.
+    pub(super) fn set_persistent_reasoning(&mut self, on: Option<bool>) -> anyhow::Result<()> {
         let pending = self.pending_persistent_reasoning();
         let requested = pending.or(self.persistent_reasoning);
-        let enabled = match args.to_ascii_lowercase().as_str() {
-            "" => requested != Some(true),
-            "on" => true,
-            "off" => false,
-            _ => {
-                self.insert_entry(&Entry::Error("usage: /persistent [on|off]".into()));
-                return Ok(());
-            }
-        };
+        let enabled = on.unwrap_or(requested != Some(true));
         if self.persistent_reasoning.is_none() {
             if enabled {
                 self.insert_entry(&Entry::Error(
