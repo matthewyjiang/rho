@@ -80,8 +80,9 @@ struct DraftFile {
     /// oldest first. Not in `unsaved`, whose retry writes over that one.
     unleft: HashMap<DraftOwner, Vec<Draft>>,
     /// Whose draft on screen the file may have, though it could not be read:
-    /// it is set aside before another is written there.
-    unread: HashSet<DraftOwner>,
+    /// it is set aside before another is written there, unless it is one of
+    /// these, which memory had.
+    unread: HashMap<DraftOwner, Vec<Draft>>,
     /// The attachments last written for each owner, and the revision that
     /// names them in the file.
     attachments: HashMap<DraftOwner, (String, Arc<Vec<DraftAttachment>>)>,
@@ -96,7 +97,7 @@ impl DraftFile {
             store: None,
             unsaved: HashMap::new(),
             unleft: HashMap::new(),
-            unread: HashSet::new(),
+            unread: HashMap::new(),
             attachments: HashMap::new(),
             failed: Some(failed),
         }
@@ -168,8 +169,8 @@ impl DraftFile {
         let Some(store) = &self.store else {
             return Ok(true);
         };
-        if self.unread.contains(owner) {
-            store.set_aside(owner)?;
+        if let Some(known) = self.unread.get(owner) {
+            store.set_aside(owner, known)?;
             self.unread.remove(owner);
         }
         if draft.is_empty() {
@@ -253,7 +254,8 @@ impl DraftFile {
             }
         }
         let mut left = self.unleft.remove(owner).unwrap_or_default();
-        let shown = self.unsaved.remove(owner).or_else(|| self.shown(owner));
+        let unsaved = self.unsaved.remove(owner);
+        let shown = unsaved.or_else(|| self.shown(owner, &left));
         // One it was left with may also be there as the one on screen.
         left.retain(|left| shown.as_ref() != Some(left));
         let whole = left.into_iter().chain(shown).reduce(stacked)?;
@@ -265,15 +267,16 @@ impl DraftFile {
     }
 
     /// `owner`'s draft on screen last, as the file has it. `owner` is `unread`
-    /// when the file cannot say.
-    fn shown(&mut self, owner: &DraftOwner) -> Option<Draft> {
+    /// when the file cannot say, though that one may be among those `left`.
+    fn shown(&mut self, owner: &DraftOwner, left: &[Draft]) -> Option<Draft> {
         match self.store.as_ref().map(|store| store.shown(owner)) {
             Some(Ok(shown)) => {
                 self.unread.remove(owner);
                 shown
             }
             Some(Err(_)) | None => {
-                self.unread.insert(owner.clone());
+                let known = self.unread.entry(owner.clone()).or_default();
+                known.extend_from_slice(left);
                 None
             }
         }
