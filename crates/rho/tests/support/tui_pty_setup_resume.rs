@@ -74,6 +74,10 @@ fn setup_leaves_a_resumed_sessions_approval_on_screen() {
             .wait_for_text("make the file", WaitTimeout::secs(10, "the conversation"))
             .unwrap();
 
+        // The key hints show once the prompt takes keys.
+        harness
+            .wait_for_text("Enter confirm", WaitTimeout::secs(10, "the prompt's keys"))
+            .unwrap();
         // Choices stop at the first, "Allow once".
         harness.inject_key(&Key::Up).unwrap();
         harness.inject_key(&Key::Up).unwrap();

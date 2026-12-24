@@ -400,7 +400,9 @@ impl App {
         width: usize,
         composer_start: usize,
     ) {
-        if composer_area.height == 0 || !matches!(self.input_ui.composer(), ComposerMode::Input) {
+        let message_shown = matches!(self.input_ui.composer(), ComposerMode::Input)
+            || self.input_ui.message_below_request();
+        if composer_area.height == 0 || !message_shown {
             return;
         }
         let layout = self.composer_attachment_layout(width);

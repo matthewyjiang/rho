@@ -396,7 +396,8 @@ fn refuse_retired_runtimes(graph: &FrozenWorkflow) -> anyhow::Result<()> {
             AgentRuntime::Rho
             | AgentRuntime::ClaudeCli
             | AgentRuntime::Antigravity
-            | AgentRuntime::Devin => {}
+            | AgentRuntime::Devin
+            | AgentRuntime::Kiro => {}
         }
     }
     Ok(())

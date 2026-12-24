@@ -140,19 +140,19 @@ fn normalize_late_tool_results_pairs_or_borrows() {
 
 // Covers: result images must not break provider pairing, and each result and
 // image reaches every protocol once, both before and after a late completion.
+// A failed result's images do too, outside the result: Anthropic takes only
+// text inside one marked `is_error`.
 // Owner: provider wire conversion, not SDK scheduling.
 #[test]
 fn tool_result_images_allow_late_results_in_every_provider_protocol() {
     use crate::protocol::{anthropic_messages, gemini_generate_content, openai_shared::convert};
 
-    let with_image = |id: &str, content: &str, data: &str| {
-        Message::ToolResult(
-            (ToolResult::succeeded(id, content).with_images(vec![ImageContent {
-                data: data.into(),
-                mime_type: "image/png".into(),
-            }]))
-            .into(),
-        )
+    let with_image = |result: ToolResult, data: &str| {
+        let image = ImageContent {
+            data: data.into(),
+            mime_type: "image/png".into(),
+        };
+        Message::ToolResult(result.with_images(vec![image]).into())
     };
     let label = |id: &str| {
         format!(
@@ -175,17 +175,20 @@ fn tool_result_images_allow_late_results_in_every_provider_protocol() {
     for delivered in [false, true] {
         let mut history = vec![
             calls(&[("a", "capture"), ("b", "background")]),
-            with_image("a", "captured", "aW1hZ2U="),
+            with_image(ToolResult::failed("a", "captured"), "aW1hZ2U="),
         ];
         let mut paired = vec![
             history[0].clone(),
-            result("a", "captured"),
+            Message::ToolResult(ToolResult::failed("a", "captured").into()),
             placeholder("b"),
             images("a", "aW1hZ2U="),
         ];
         if delivered {
             history.push(Message::user_text("steer"));
-            history.push(with_image("b", "finished", "bGF0ZQ=="));
+            history.push(with_image(
+                ToolResult::succeeded("b", "finished"),
+                "bGF0ZQ==",
+            ));
             paired.push(Message::user_text("steer"));
             paired.push(late_user("b", "background", "finished"));
             paired.push(images("b", "bGF0ZQ=="));
@@ -208,7 +211,7 @@ fn tool_result_images_allow_late_results_in_every_provider_protocol() {
         .messages;
         let anthropic = serde_json::to_value(anthropic).unwrap();
         let mut expected = vec![
-            json!({"type":"tool_result", "tool_use_id":"a", "content":"captured"}),
+            json!({"type":"tool_result", "tool_use_id":"a", "content":"captured", "is_error":true}),
             json!({"type":"tool_result", "tool_use_id":"b", "content":LATE_PLACEHOLDER}),
             json!({"type":"text", "text":label("a")}),
             json!({"type":"image", "source":{"type":"base64", "media_type":"image/png", "data":"aW1hZ2U="}}),
@@ -227,7 +230,7 @@ fn tool_result_images_allow_late_results_in_every_provider_protocol() {
         let gemini = gemini_generate_content::build_request(&history, &[], &target, None).unwrap();
         let gemini = serde_json::to_value(gemini).unwrap();
         let mut expected = vec![
-            json!({"functionResponse":{"id":"a", "name":"capture", "response":{"output":"captured", "ok":true}}}),
+            json!({"functionResponse":{"id":"a", "name":"capture", "response":{"output":"captured", "ok":false}}}),
             json!({"functionResponse":{"id":"b", "name":"background", "response":{"output":LATE_PLACEHOLDER, "ok":true}}}),
             json!({"text":label("a")}),
             json!({"inlineData":{"mimeType":"image/png", "data":"aW1hZ2U="}}),

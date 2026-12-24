@@ -28,6 +28,11 @@ const QUESTIONNAIRE_STEPS: &[Step] = &[
         text: "A warm primary color",
         timeout: STREAM,
     },
+    // The key hints show once the form takes keys.
+    Step::WaitText {
+        text: "Enter submit",
+        timeout: STREAM,
+    },
     Step::Key(Key::Down),
     Step::Key(Key::Enter),
     Step::WaitText {
@@ -130,8 +135,8 @@ fn setup_supervised(home: &IsolatedHome) -> Result<()> {
     std::fs::write(
         &home.config_path,
         config.replacen(
-            "[behavior]\n",
-            "[behavior]\npermission_mode = \"supervised\"\n",
+            "permission_mode = \"bypass\"\n",
+            "permission_mode = \"supervised\"\n",
             1,
         ),
     )?;

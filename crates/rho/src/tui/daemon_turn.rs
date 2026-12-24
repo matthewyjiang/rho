@@ -237,7 +237,7 @@ impl App {
         let mut frame_scheduler = FrameScheduler::new(Instant::now());
         self.draw_running_frame(terminal, &mut frame_scheduler)?;
         while self.daemon_turn_runs() && !self.should_quit {
-            let mut needs_redraw = self.update_activity_panels()?;
+            let mut needs_redraw = self.update_activity_panels(terminal)?;
             needs_redraw |= self.reconcile_overlays().await?;
             needs_redraw |= self.poll_sessions_task()?;
             needs_redraw |= self.finish_completed_inline_shells().await?;
@@ -254,10 +254,7 @@ impl App {
                     let control = self
                         .handle_running_terminal_events(event?, terminal)
                         .await;
-                    // Before any cancel: Esc at an approval denies it, then
-                    // cancels the turn, in that order.
-                    let cancelling = matches!(control, Ok(StreamControl::Interrupt));
-                    self.answer_daemon_input(terminal, cancelling).await?;
+                    self.answer_daemon_input(terminal).await?;
                     match control {
                         // Quitting leaves the turn to the daemon, unless
                         // nothing could follow it again: a session with no

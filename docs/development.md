@@ -97,18 +97,16 @@ Development and test profiles use reduced debug information to keep artifacts an
 
 ### Changing the daemon protocol
 
-While `PROTOCOL_VERSION` in `crates/rho-protocol/src/version.rs` is 0.x, a change to the wire (anything in `crates/rho-protocol/schema/protocol.json` other than descriptions and names) does not raise its minor: nothing of the protocol is released while 3.0 is built, so the version stays as it is and is set once, at the beta. Do not raise it in a pull request. Until then a frontend and a daemon of different builds may report the same version and still differ, so run both from one build ([Versions](/daemon#versions)). Regenerate the schema after a change:
+While `PROTOCOL_VERSION` in `crates/rho-protocol/src/version.rs` is 0.x, a change to the wire (anything in `crates/rho-protocol/schema/protocol.json` other than descriptions and names) does not raise its minor: a client and daemon need equal versions there, so another version would part every released client from newer daemons. Do not raise it in a pull request. A frontend and a daemon of different builds may report the same version while only the newer has an addition ([Versions](/daemon#versions)). Regenerate the schema after a change:
 
 ```bash
 cargo run -p rho-protocol --example protocol_schema > crates/rho-protocol/schema/protocol.json
 ```
 
-The version a hello names and the data of the error that refuses it are the exception: clients and daemons of every version read them, so they only ever gain optional fields.
-
-CI still holds that exception, and that the version never goes down, comparing each pull request with its base and each push with the commit before it. To run the same check against your base:
+A change may only add to what the last rho release shipped: [Versions and compatibility](/protocol#versions-and-compatibility) says what counts as an addition. Instead of changing or removing something released, add a new field, method or value and keep the old one. What only `main` has may still change or go. CI compares each change with the last release. To run the same check, first merge `main` into a branch older than that release, or what the release added counts as removed:
 
 ```bash
-python3 scripts/check_protocol_compat.py --baseline-ref origin/daemon-v3 --unstable-only
+python3 scripts/check_protocol_compat.py
 ```
 
 #### Keeping protocol changes mergeable
@@ -138,7 +136,7 @@ crates/rho-a2ui/scripts/vendor-a2ui.sh <upstream-checkout>
 
 ```bash
 RHO_BROWSER_EXECUTABLE=/path/to/chrome-headless-shell \
-  cargo test -p rho-browser --test live_browser -- --ignored
+  cargo test -p rho-browser --test live_browser --test live_downloads -- --ignored
 ```
 
 The tools have live tests of their own in `rho-coding-agent`, for the page actions and for a session's permission mode, ignored the same way:

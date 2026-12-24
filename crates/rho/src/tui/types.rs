@@ -269,6 +269,7 @@ pub(super) enum PanelOverlay {
     Spend(Box<super::spend_overlay::SpendOverlay>),
     Todo(super::todo_overlay::TodoOverlay),
     Jobs(Box<super::jobs_view::JobsView>),
+    Background(Box<super::background_view::BackgroundView>),
 }
 
 impl ComposerMode {
@@ -294,19 +295,18 @@ impl ComposerMode {
         }
     }
 
-    /// Esc on the setup picker (or the empty setup composer) leaves setup.
-    /// Esc on a login overlay restores that step's picker instead.
-    pub(super) fn setup_escape_leaves_setup(&self) -> bool {
+    /// Whether this asks the person something for a session: see
+    /// [`super::request_focus`].
+    pub(super) fn is_request(&self) -> bool {
         match self {
-            Self::Input | Self::Picker(_) => true,
-            Self::SecretInput(_)
+            Self::Approval(_) | Self::Questionnaire(_) | Self::SecretAsk(_) => true,
+            Self::Input
+            | Self::Picker(_)
+            | Self::SecretInput(_)
             | Self::ProxyMonitor(_)
-            | Self::SecretAsk(_)
             | Self::TextInput(_)
             | Self::InteractivePending(_)
             | Self::InlineChoice(_)
-            | Self::Questionnaire(_)
-            | Self::Approval(_)
             | Self::Panel(_)
             | Self::TranscriptSearch(_)
             | Self::Side => false,
@@ -535,25 +535,25 @@ pub(super) enum Entry {
     Error(String),
 }
 
-/// Streamed assistant text plus optional post-turn duration receipt.
+/// Streamed assistant text plus the receipt that closes its turn, if it did.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct AssistantEntry {
     pub(in crate::tui) text: String,
-    pub(in crate::tui) worked_for: Option<Duration>,
+    pub(in crate::tui) receipt: Option<super::turn_end::TurnReceipt>,
 }
 
 impl AssistantEntry {
     pub(super) fn new(text: impl Into<String>) -> Self {
         Self {
             text: text.into(),
-            worked_for: None,
+            receipt: None,
         }
     }
 
-    pub(super) fn summary_only(worked_for: Duration) -> Self {
+    pub(super) fn receipt_only(receipt: super::turn_end::TurnReceipt) -> Self {
         Self {
             text: String::new(),
-            worked_for: Some(worked_for),
+            receipt: Some(receipt),
         }
     }
 

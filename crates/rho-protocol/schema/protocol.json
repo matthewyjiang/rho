@@ -358,6 +358,11 @@
           "type": "string"
         },
         {
+          "const": "kiro",
+          "description": "Kiro, through `kiro-cli acp`.",
+          "type": "string"
+        },
+        {
           "description": "Any other value: one a later protocol minor adds.",
           "type": "string",
           "x-rho-other": true
@@ -4868,7 +4873,7 @@
         },
         {
           "const": "join_once",
-          "description": "It vouches for a device paired with it to the machines linked with\nit, and takes such a vouch: it serves [`super::DEVICE_VOUCH`],\n[`super::MESH_DEVICE_MINT`] and [`super::MESH_ACCEPT_VOUCHED`],\nlinks a machine with every machine one is linked with and removes one\nfrom every machine ([`super::MESH_LINK_ALL`],\n[`super::MESH_VOUCH_LINK`], [`super::MESH_LINK_MINT`],\n[`super::MESH_REMOVE_EVERYWHERE`], [`super::MESH_UNLINK_PEER`]),\nkeeps the client id a device sends when it redeems its code\n([`crate::PairRequest::client_id`]), and reports\n[`super::LinkedMachine::vouch_accepted`]. It revokes a client's\ndevices everywhere, and takes such a revoke: it serves\n[`super::DEVICE_REVOKE_EVERYWHERE`], [`super::DEVICE_REVOKES`],\n[`super::DEVICE_REVOKES_DISMISS`] and [`super::MESH_DEVICE_REVOKE`],\nand lists [`super::Device::also_on`]. A machine asks a linked\nmachine to mint or revoke only once that machine's link hello names\nthis; an earlier one would refuse the call with\n[`crate::ErrorCode::NotForLinkedMachines`].\n\n# Next major\n\nNEXT_MAJOR(rho-protocol): drop the JoinOnce feature gate with the Mesh one; every daemon vouches for devices.\n\nA daemon of an earlier minor does not serve the methods, so a client\nand a linked machine tell one that does by this name until then.",
+          "description": "It vouches for a person's client to the machines linked with\nit, and takes such a vouch: it serves [`super::DEVICE_VOUCH`],\n[`super::MESH_DEVICE_MINT`] and [`super::MESH_ACCEPT_VOUCHED`],\nlinks a machine with every machine one is linked with and removes one\nfrom every machine ([`super::MESH_LINK_ALL`],\n[`super::MESH_VOUCH_LINK`], [`super::MESH_LINK_MINT`],\n[`super::MESH_REMOVE_EVERYWHERE`], [`super::MESH_UNLINK_PEER`]),\nkeeps the client id a device sends when it redeems its code\n([`crate::PairRequest::client_id`]), and reports\n[`super::LinkedMachine::vouch_accepted`]. It revokes a client's\ndevices everywhere, and takes such a revoke: it serves\n[`super::DEVICE_REVOKE_EVERYWHERE`], [`super::DEVICE_REVOKES`],\n[`super::DEVICE_REVOKES_DISMISS`] and [`super::MESH_DEVICE_REVOKE`],\nand lists [`super::Device::also_on`]. A machine asks a linked\nmachine to mint or revoke only once that machine's link hello names\nthis; an earlier one would refuse the call with\n[`crate::ErrorCode::NotForLinkedMachines`].\n\n# Next major\n\nNEXT_MAJOR(rho-protocol): drop the JoinOnce feature gate with the Mesh one; every daemon vouches for devices.\n\nA daemon of an earlier minor does not serve the methods, so a client\nand a linked machine tell one that does by this name until then.",
           "type": "string"
         },
         {
@@ -4919,6 +4924,11 @@
         {
           "const": "worktree_delete",
           "description": "It serves [`super::WORKTREE_LIST`] and [`super::WORKTREE_DELETE`] to\na connection that declared [`ClientCapability::Answer`]. An earlier\ndaemon answers them with [`crate::ErrorCode::MethodNotFound`], so a\nclient offers to delete a worktree only once the daemon names this.\n\n# Next major\n\nNEXT_MAJOR(rho-protocol): drop the WorktreeDelete feature gate; every daemon lists and deletes worktrees.\n\nA daemon of an earlier minor does not serve the methods, so a client\ntells one that does by this name until then.",
+          "type": "string"
+        },
+        {
+          "const": "host_fs_write",
+          "description": "It serves [`super::FS_WRITE`], which saves a text file on its\nmachine. A daemon that names [`Self::HostFs`] but not this answers it\nwith [`crate::ErrorCode::MethodNotFound`], so a client opens files\nthere read-only.\n\n# Next major\n\nNEXT_MAJOR(rho-protocol): drop the HostFsWrite feature gate; every daemon serves rho/fs/write.\n\nA daemon of an earlier minor does not serve the method, so a client\ntells one that does by this name until then.",
           "type": "string"
         },
         {
@@ -5814,7 +5824,7 @@
       "properties": {
         "client_id": {
           "$ref": "#/$defs/DeviceClientId",
-          "description": "The client's id, which it sent when it redeemed its code here: the\ndevice vouched for. It must have been paired with this machine\ndirectly, by a person, not vouched for to it."
+          "description": "The id the client will send when redeeming the code. Through the\nbridge it must also identify a device paired here directly. On the\ndaemon's own socket no local pairing is needed."
         },
         "machine": {
           "description": "The linked machine to pair with, by [`super::LinkedMachine::name`]\nor its daemon's id. One not linked is\n[`crate::ErrorCode::MachineNotLinked`].",
@@ -6986,6 +6996,142 @@
       },
       "required": [
         "name"
+      ],
+      "type": "object"
+    },
+    "FsWrite": {
+      "anyOf": [
+        {
+          "description": "The file holds the text: written now, or found to hold it already,\nso a write whose answer was lost can be sent again as it was.",
+          "properties": {
+            "kind": {
+              "const": "written",
+              "type": "string"
+            },
+            "modified_ns": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "size": {
+              "description": "With `modified_ns`, the stamp [`FS_READ`] answers for the file\nas written ([`FsRead::File`]).",
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "kind",
+            "size"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Something other than what the client said is there; nothing was\nwritten.",
+          "properties": {
+            "kind": {
+              "const": "changed",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "The client said a file is there, and nothing is, or something other\nthan a file; nothing was written.",
+          "properties": {
+            "kind": {
+              "const": "gone",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Any other value: one a later protocol minor adds.",
+          "properties": {
+            "kind": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object",
+          "x-rho-other": true
+        }
+      ],
+      "description": "Result of [`FS_WRITE`]. Protocol minors may add outcomes."
+    },
+    "FsWriteOver": {
+      "description": "What a client that writes a file believes is there now. Protocol minors\nmay add kinds.",
+      "oneOf": [
+        {
+          "description": "The file the client read.",
+          "properties": {
+            "kind": {
+              "const": "file",
+              "type": "string"
+            },
+            "sha256": {
+              "description": "The SHA-256 of the bytes it read, all of them, in lowercase hex.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "sha256"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "No file: make it, with the folders missing between `folder` and it,\nnever `folder` itself.",
+          "properties": {
+            "kind": {
+              "const": "nothing",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "FsWriteParams": {
+      "description": "Params of [`FS_WRITE`]. A request is one message, so with its JSON\nescapes the text is at most [`crate::MAX_LINE_BYTES`].",
+      "properties": {
+        "folder": {
+          "$ref": "#/$defs/HostPath",
+          "description": "The folder `path` is in, which must be a folder."
+        },
+        "over": {
+          "$ref": "#/$defs/FsWriteOver",
+          "description": "What the client believes is there now; the daemon writes only over\nthat."
+        },
+        "path": {
+          "$ref": "#/$defs/HostPath",
+          "description": "The file: relative to `folder`, or absolute. A link is written\nthrough to the file it leads to, and stays a link."
+        },
+        "text": {
+          "description": "The file's whole new text, written as these UTF-8 bytes, nothing\nadded or changed.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "folder",
+        "path",
+        "text",
+        "over"
       ],
       "type": "object"
     },
@@ -16962,7 +17108,7 @@
       "description": "Who is behind a session's turn, as [`JobSummary::prompted_by`] says: who\nwaits on what it answers. Protocol minors may add kinds."
     },
     "ProtocolVersion": {
-      "description": "A protocol version. Major 0 is the unstable protocol: every minor may\nchange anything. From major 1 on, minors add optional fields, methods,\nand error codes, and only majors may change anything.",
+      "description": "A protocol version. Within a major, 0 included, each rho release only\nadds to the protocol of the one before: optional fields, methods, error\ncodes, and values of open enums. From major 1 on, additions raise the\nminor.",
       "properties": {
         "major": {
           "format": "uint16",
@@ -17645,6 +17791,28 @@
         "id": {
           "$ref": "#/$defs/PullRequestId"
         },
+        "mergeable": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PullRequestMergeable"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Whether it merges into its base. `undetermined` while the forge\nworks that out, as for a moment after a push to the base: show\nnothing then. Absent once it merged or closed, when a forge adapter\ndoes not say, and from a daemon that does not send it."
+        },
+        "review": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PullRequestReview"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Where its review is. Absent as `mergeable` is."
+        },
         "rollup": {
           "$ref": "#/$defs/PullRequestRollup",
           "description": "Its checks, rolled up."
@@ -17656,7 +17824,7 @@
           "type": "string"
         },
         "updated_at": {
-          "description": "The forge's timestamp of its last update. When it, `head_oid`, or\n`rollup` moved, a [`SESSION_PULL_REQUEST_SHOW`] returns a newer\ndetail.",
+          "description": "The forge's timestamp of its last update. When it, `head_oid`, or\n`rollup` moved, a [`SESSION_PULL_REQUEST_SHOW`] returns a newer\ndetail; so it does when `mergeable` says something else than the last\ndetail did, other than `undetermined`.",
           "type": "string"
         },
         "url": {
@@ -18788,7 +18956,7 @@
           "description": "The options a person chooses for a session on it\n([`super::SessionNewQuery::runtime_options`]), as its agent offered\nthem to the last new session rho opened on it; a session may still\nname the agent's others. A daemon that\ndoes not name [`super::DaemonFeature::PersonRuntimeOptions`] lists\nevery option its agent offered. Absent for rho's own\nloop, which takes none, and for a runtime no session has shown them\nyet, whose sessions then take any option, which their first turn\nchecks."
         },
         "permission_modes": {
-          "description": "The permission modes a session a person opens on it takes, with no\n`parent` and no grant that limits it, strictest first, in the order\n[`super::PermissionModeChange`] ranks them: every mode for rho's own\nloop, and for another runtime those its built-in agent takes. A\nsession nobody attends, one another session starts or one opened\nunder such a grant, may take fewer: Claude Code's takes no\nSupervised. A [`super::SESSION_NEW`] in a mode its runtime does not\ntake is refused with\n[`crate::ErrorCode::PermissionModeUnsupported`]. Empty for a runtime\nthat takes none. Absent for a runtime the daemon cannot tell, as\nwhen its config does not load, and from a daemon of an earlier\nminor.",
+          "description": "The permission modes a session a person opens on it takes, with no\n`parent` and no grant that limits it, strictest first, in the order\n[`super::PermissionModeChange`] ranks them: every mode for rho's own\nloop, and for another runtime those its built-in agent takes. Rho's\nleaves out `Auto` while the config names no permission classifier\nmodel: a [`super::SESSION_NEW`] that asks for it is then refused with\n[`crate::ErrorCode::SessionOpenFailed`], though one that asks for no\nmode still opens in the config's `Auto`. A\nsession nobody attends, one another session starts or one opened\nunder such a grant, may take fewer: Claude Code's takes no\nSupervised. A [`super::SESSION_NEW`] in a mode its runtime does not\ntake is refused with\n[`crate::ErrorCode::PermissionModeUnsupported`]. Empty for a runtime\nthat takes none. Absent for a runtime the daemon cannot tell, as\nwhen its config does not load, and from a daemon of an earlier\nminor.",
           "items": {
             "$ref": "#/$defs/PermissionMode"
           },
@@ -18862,7 +19030,7 @@
           "description": "The asking client's environment, whose `PATH` the daemon looks for\neach runtime's program on, as a session that client opens runs it."
         },
         "probe_sign_in": {
-          "description": "Allow the daemon to run `devin auth status` from this environment\nin the background and report its last result in [`RuntimeInfo::signed_out`].\nRequires [`ClientCapability::Answer`](super::ClientCapability::Answer).",
+          "description": "Allow the daemon to run `devin auth status` and `kiro-cli whoami`\nfrom this environment in the background and report their last results\nin [`RuntimeInfo::signed_out`].\nRequires [`ClientCapability::Answer`](super::ClientCapability::Answer).",
           "type": "boolean"
         }
       },
@@ -24493,7 +24661,7 @@
               "type": "null"
             }
           ],
-          "description": "The row the conversation continues from; absent for a session that\nhas saved nothing."
+          "description": "The row the conversation continues from; absent for a session that\nhas saved nothing. While a turn runs, the row it last saved to."
         },
         "rows": {
           "description": "Depth first: each row before the rows that follow it, and rows that\nfollow the same one oldest first. Empty for a session that has saved\nnothing.",
@@ -24512,7 +24680,7 @@
       "description": "One row of a session's tree: a prompt and all its turn saved, a\ncompaction, or where the session started.\n\nA turn may save several nodes, one for each step, and a save that shows\nno new message, such as a settings change, joins the row before it while\nnothing branches between them. The row is named after its last node, the\nconversation as it then stood, so selecting it continues after that\nturn's reply.",
       "properties": {
         "checkpoints": {
-          "description": "The workspace checkpoints of the turns that started on this row,\noldest first, which [`super::SessionChange::RewindWorkspace`]\nrewinds: a prompt's turn, then any turn that carried it on without\na prompt of its own, such as one delivering background results.\nEmpty when they took none, or only ones too old to rewind.",
+          "description": "The workspace checkpoints of the turns that started on this row,\noldest first, which [`super::SessionChange::RewindWorkspace`]\nrewinds: a prompt's turn, then any turn that carried it on without\na prompt of its own, such as one delivering background results.\nEmpty when they took none, or only ones too old to rewind, and on\nevery row of a tree answered while a turn runs or while the session\nis not loaded ([`SESSION_TREE`]): ask again once it ended, or loaded.",
           "items": {
             "$ref": "#/$defs/TurnCheckpoint"
           },
@@ -26977,7 +27145,7 @@
       "type": "object"
     },
     "ToolOutputRef": {
-      "description": "Names one deferred tool output item of a session's conversation\n([`super::DeferredItem::item`]) for [`super::SESSION_TOOL_OUTPUT`].\nOpaque: the daemon makes it. Equal refs name the same item, and an\nitem the session's saved conversation keeps has the same ref on\nevery replay, so a client keeps what it fetched across a reattach;\nrefs have no order.\n\nA ref to an item the saved conversation keeps stays good while the\nconversation holds its call, a ref a live event carried before the\ncall's turn saved included: across the daemon unloading and\nreloading the session, restarting, and an attach resuming after an\nentry. A ref to an item it does not keep, such as a `diff`'s whole\nfiles or an image of a call that failed, which only live events\nshow, stays good while the session's stream still buffers the event\nthat carried it.",
+      "description": "Names one deferred tool output item of a session's conversation\n([`super::DeferredItem::item`]) for [`super::SESSION_TOOL_OUTPUT`].\nOpaque: the daemon makes it. Equal refs name the same item, and an\nitem the session's saved conversation keeps has the same ref on\nevery replay, so a client keeps what it fetched across a reattach;\nrefs have no order.\n\nA ref to an item the saved conversation keeps stays good while the\nconversation holds its call, a ref a live event carried before the\ncall's turn saved included: across the daemon unloading and\nreloading the session, restarting, and an attach resuming after an\nentry. A ref to an item it does not keep, such as a `diff`'s whole\nfiles, which only live events show, stays good while the session's\nstream still buffers the event that carried it.",
       "type": "string"
     },
     "ToolSchemaOrigin": {
@@ -28413,7 +28581,7 @@
           "type": "object"
         },
         {
-          "description": "No device paired with the vouching machine sent that client id: it\nwas paired by a client that sends none, or revoked since.",
+          "description": "Through the bridge, no device paired with the vouching machine sent\nthat client id: it was paired by a client that sends none, or revoked since.",
           "properties": {
             "kind": {
               "const": "unknown_client",
@@ -28426,7 +28594,7 @@
           "type": "object"
         },
         {
-          "description": "The device was itself vouched for to the vouching machine, by\n`vouched_by`; only a machine a person paired it with vouches for\nit, so vouches never chain.",
+          "description": "Through the bridge, the only devices with this id were themselves\nvouched for here. `vouched_by` names the first one's origin.",
           "properties": {
             "kind": {
               "const": "vouched_device",
@@ -30118,6 +30286,14 @@
       },
       "result": {
         "$ref": "#/$defs/FsRemoveEmptyFolderResponse"
+      }
+    },
+    "rho/fs/write": {
+      "params": {
+        "$ref": "#/$defs/FsWriteParams"
+      },
+      "result": {
+        "$ref": "#/$defs/FsWrite"
       }
     },
     "rho/git/clone": {

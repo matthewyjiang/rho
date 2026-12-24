@@ -1,8 +1,9 @@
 use std::{
-    collections::{BTreeMap, HashMap, HashSet},
+    collections::{BTreeMap, HashMap},
     fmt, fs,
     io::{BufRead, BufReader},
     path::{Path, PathBuf},
+    sync::Arc,
 };
 
 use rho_protocol::MessageOrigin;
@@ -17,6 +18,11 @@ mod restore;
 
 pub(crate) use items::{RowPrompt, SessionTreeItem, SessionTreeItemContent};
 
+use super::display_marks::attach_outputs;
+pub(crate) use super::display_marks::{
+    finished_call, DisplayKeys, DisplayMarks, DisplayOrigins, DisplayOutputs, DisplaySubagents,
+    MessageKey, ShownOutput, SubagentLink,
+};
 use super::display_rows::{DisplayRowFormat, StoredDisplayRow};
 use super::persistence::{
     parse_timestamp, session_id_from_path, validate_session_version, PersistedSessionState,
@@ -33,66 +39,6 @@ use crate::display_transcript::{DisplayRow, DisplayTranscript, COMPACTION_TITLE}
 pub(crate) struct DisplayRowOrigin {
     pub(crate) node: NodeId,
     pub(crate) row: usize,
-}
-
-/// The key a live turn showed a display row's messages under, saved with
-/// the row so its replay gives them the same ids (`session_events`). Opaque
-/// to the store.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(transparent)]
-pub(crate) struct MessageKey(String);
-
-impl MessageKey {
-    pub(crate) fn new(key: impl Into<String>) -> Self {
-        Self(key.into())
-    }
-
-    pub(crate) fn as_str(&self) -> &str {
-        &self.0
-    }
-}
-
-/// Display rows' [`MessageKey`]s, by the rows' place among those a save
-/// adds, in row order. Pairs rather than a map: a node reads through a
-/// tagged entry, whose map keys would stay strings.
-pub(crate) type DisplayKeys = Vec<(usize, MessageKey)>;
-
-/// The run an `agent` call started, as the session's subagents answer for
-/// the call (`SubagentManager::run_started_by`). A save writes it with the
-/// call's result, so a replay links the run after they forget it. Opaque
-/// to the store.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub(crate) struct SubagentLink {
-    pub(crate) run: String,
-    /// The run's own session, when it has one. Kept as text, so an id that
-    /// does not parse never fails a load.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub(crate) session: Option<String>,
-    /// What the run showed as when the call finished: its title, or until
-    /// it had one its task's placeholder (`title::placeholder`); `None` for
-    /// a task with no text.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub(crate) title: Option<String>,
-}
-
-/// The [`SubagentLink`] of each display row that is a result of an `agent`
-/// call, by the row's place among those a save adds, in row order.
-pub(crate) type DisplaySubagents = Vec<(usize, SubagentLink)>;
-
-/// Who wrote each display row that is a user message the person did not,
-/// by the row's place among those a save adds, in row order.
-pub(crate) type DisplayOrigins = Vec<(usize, MessageOrigin)>;
-
-/// What a save marks some of the display rows it adds with, by their place
-/// among them.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub(crate) struct DisplayMarks {
-    /// The key each row a live turn showed under one has.
-    pub(crate) keys: DisplayKeys,
-    /// The run each `agent` call result links.
-    pub(crate) subagents: DisplaySubagents,
-    /// Who wrote each user message the person did not.
-    pub(crate) origins: DisplayOrigins,
 }
 
 /// A display message a load replays, with where and when it was saved;
@@ -119,6 +65,10 @@ pub(crate) struct ProjectedMessage {
     /// saved with it; `None` for any other row, and for one saved before
     /// origins were.
     pub(crate) message_origin: Option<MessageOrigin>,
+    /// What the row, a tool result, showed that the model did not get, as
+    /// saved for it; `None` for one that showed no more, and for one saved
+    /// before outputs were.
+    pub(crate) output: Option<Arc<ShownOutput>>,
 }
 
 /// Stable identity for one durable state in a session tree.
@@ -264,6 +214,12 @@ pub(crate) struct SessionNode<D = StoredDisplayRow> {
     /// loads.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub(crate) display_origins: DisplayOrigins,
+    /// What tool results in this node's display rows, or in an earlier
+    /// node's, showed that the model did not get. Rho before them ignores
+    /// the field. Read into [`StoredDisplayMessage::output`] when a branch's
+    /// rows are projected.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(crate) display_outputs: DisplayOutputs,
     /// How the turn ended when this node is its final save; `None` for
     /// every other save, and in files written before turn ends were
     /// recorded. Rho before them ignores the field.
@@ -320,6 +276,7 @@ impl SessionNode {
             display_keys: DisplayKeys::new(),
             display_subagents: DisplaySubagents::new(),
             display_origins: DisplayOrigins::new(),
+            display_outputs: self.display_outputs,
             turn_end: self.turn_end,
         })
     }
@@ -458,18 +415,19 @@ impl SessionTree {
         mut visit: impl FnMut(&SessionEntry) -> anyhow::Result<()>,
     ) -> anyhow::Result<Self> {
         let mut tree = Self::default();
-        let mut line = String::new();
+        // Bytes: a save cut off within a character is no text yet.
+        let mut line = Vec::new();
 
         loop {
             line.clear();
-            if reader.read_line(&mut line)? == 0 {
+            if reader.read_until(b'\n', &mut line)? == 0 {
                 break;
             }
-            if line.trim().is_empty() {
+            if line.trim_ascii().is_empty() {
                 continue;
             }
-            let terminated = line.ends_with('\n');
-            let entry = match serde_json::from_str::<SessionEntry>(&line) {
+            let terminated = line.ends_with(b"\n");
+            let entry = match serde_json::from_slice::<SessionEntry>(&line) {
                 Ok(entry) => entry,
                 Err(error) if !terminated && error.is_eof() => break,
                 Err(error) => return Err(error.into()),
@@ -564,15 +522,15 @@ impl SessionTree {
     pub(crate) fn path_to(&self, target_id: &NodeId) -> anyhow::Result<Vec<&RestoredNode>> {
         let mut id = target_id;
         let mut path = Vec::new();
-        let mut seen = HashSet::new();
         loop {
-            if !seen.insert(id.clone()) {
-                anyhow::bail!("session tree contains a cycle at node '{id}'");
-            }
             let node = self
                 .nodes
                 .get(id)
                 .ok_or_else(|| anyhow::anyhow!("session tree is missing node '{id}'"))?;
+            // The path has every node already, so this one is a repeat.
+            if path.len() == self.nodes.len() {
+                anyhow::bail!("session tree contains a cycle at node '{id}'");
+            }
             path.push(node);
             let Some(parent_id) = node.parent_id() else {
                 break;
@@ -611,6 +569,7 @@ impl SessionTree {
                     .enumerate()
                     .map(|(row, message)| (origin(row), message.clone())),
             );
+            attach_outputs(&mut display, &node.record.display_outputs);
             if node.kind() == SessionNodeKind::Compaction {
                 let row = match node.compaction_facts() {
                     Some(facts) => match &facts.handoff {
@@ -637,13 +596,10 @@ impl SessionTree {
                 };
                 display.push((
                     origin(node.display_messages().len()),
-                    StoredDisplayMessage {
-                        timestamp: node.record.timestamp.clone(),
-                        message: DisplayTranscript(vec![row]).display_message(),
-                        key: None,
-                        subagent: None,
-                        message_origin: None,
-                    },
+                    StoredDisplayMessage::new(
+                        node.record.timestamp.clone(),
+                        DisplayTranscript(vec![row]).display_message(),
+                    ),
                 ));
             }
         }
@@ -672,6 +628,21 @@ impl SessionTree {
     /// session's turns from it on; `None` when no handoff there.
     pub(super) fn latest_handoff(&self) -> anyhow::Result<Option<&rho_protocol::ContextHandoff>> {
         Ok(latest_handoff_on(self.active_path()?))
+    }
+
+    /// The runtime the file names for the session's turns: the one the
+    /// latest handoff moved them to, else the header's.
+    fn named_runtime(&self) -> anyhow::Result<Option<rho_protocol::AgentRuntime>> {
+        let moved = self.latest_handoff()?.map(|handoff| handoff.to.runtime);
+        Ok(moved.or(self.runtime))
+    }
+
+    /// The runtime that runs the session's turns: the one its file names,
+    /// else its agent's. Not for a single run's file, whose status names it
+    /// ([`SessionEngine::Acp`]).
+    pub(super) fn runtime(&self) -> anyhow::Result<rho_protocol::AgentRuntime> {
+        let agent = || crate::agent::session_engine(self.agent.as_deref()).into();
+        Ok(self.named_runtime()?.unwrap_or_else(agent))
     }
 
     /// As [`Self::latest_handoff`], for the conversation at `target_id`.
@@ -811,10 +782,7 @@ impl SessionTree {
                 origin: self.origin,
                 agent: self.agent.clone(),
                 started_by: self.started_by.clone(),
-                runs_on: self
-                    .latest_handoff()?
-                    .map(|handoff| handoff.to.runtime)
-                    .or(self.runtime),
+                runs_on: self.named_runtime()?,
                 mark: None,
             },
             file_size,

@@ -15,7 +15,8 @@ use super::super::{
     feed_image::DEFAULT_IMAGE_HEIGHT,
     render::{entry_lines, tool_entry_lines},
     tool_output_ui::tool_output_toggleable,
-    Entry, ToolEntry,
+    turn_end::TurnReceipt,
+    AssistantEntry, Entry, ToolEntry,
 };
 
 /// A tool card the user can expand or collapse.
@@ -80,7 +81,8 @@ impl HistoryItem<'_> {
     }
 }
 
-/// Status-only assistant/error rows that paint after the journal.
+/// Status-only assistant and error rows, and how a finished run ended, which
+/// paint after the journal.
 pub(super) fn status_fallback_items(
     status: Option<&RunStatus>,
     has_assistant: bool,
@@ -105,6 +107,11 @@ pub(super) fn status_fallback_items(
     }
     if let Some(error) = status.and_then(|status| status.attachment_error.as_deref()) {
         items.push(HistoryItem::Ephemeral(Entry::Error(error.to_string())));
+    }
+    if let Some(receipt) = status.and_then(TurnReceipt::of_run) {
+        items.push(HistoryItem::Ephemeral(Entry::Assistant(
+            AssistantEntry::receipt_only(receipt),
+        )));
     }
     items
 }

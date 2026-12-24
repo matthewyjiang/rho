@@ -133,7 +133,8 @@ fn update_selection_does_not_alter_bound_claude_runtime() {
         }
         BoundRuntime::Rho { .. }
         | BoundRuntime::Antigravity { .. }
-        | BoundRuntime::Devin { .. } => {
+        | BoundRuntime::Devin { .. }
+        | BoundRuntime::Kiro { .. } => {
             panic!("expected Claude bound runtime")
         }
     }
@@ -161,7 +162,8 @@ fn update_selection_does_not_alter_bound_claude_runtime() {
         }
         BoundRuntime::Rho { .. }
         | BoundRuntime::Antigravity { .. }
-        | BoundRuntime::Devin { .. } => {
+        | BoundRuntime::Devin { .. }
+        | BoundRuntime::Kiro { .. } => {
             panic!("expected Claude bound runtime")
         }
     }

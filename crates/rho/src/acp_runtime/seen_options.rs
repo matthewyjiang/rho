@@ -4,8 +4,9 @@
 //! with (`crate::runtime_options`).
 //!
 //! Every new session Rho opens on such an agent, by any Rho process,
-//! records the options it offered before Rho set any
-//! (`AcpAgentPolicy::config_seen`) into the runtime's
+//! records the options it offered, each as it was before Rho set it
+//! (`AcpAgentPolicy::config_seen`, or `AcpAgentPolicy::new_session_told` for
+//! an agent that offers some late), into the runtime's
 //! [`SeenOptionsCache`].
 
 use std::path::PathBuf;

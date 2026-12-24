@@ -19,6 +19,7 @@ mod append_cursor;
 pub(crate) mod catalog;
 pub(crate) mod child_choice;
 mod delete;
+mod display_marks;
 mod display_rows;
 mod engine;
 mod engine_change;
@@ -37,6 +38,7 @@ mod search_journal;
 pub(crate) mod search_page;
 mod search_scope;
 mod search_window;
+pub(crate) mod seen_files;
 mod snapshot_delta;
 mod snapshot_store;
 #[cfg(test)]
@@ -48,6 +50,7 @@ mod tests;
 mod title;
 mod transcript;
 pub(crate) mod tree;
+mod tree_reader;
 #[cfg(test)]
 #[path = "session_tree_tests.rs"]
 mod tree_tests;
@@ -82,6 +85,7 @@ pub(crate) use mark::{MarkChange, NewMark, SessionMark};
 pub(crate) use persistence::NoSessionFound;
 pub(crate) use title::TitleRejected;
 pub(crate) use transcript::SnapshotError;
+pub(crate) use tree_reader::{read_saved_tree, KeptByAgent, TreeReader};
 pub(crate) use workspace_scope::Workspace;
 
 #[derive(Clone, Debug)]
@@ -962,6 +966,12 @@ impl Session {
     /// Elided tool-result originals owned by this folder-layout session.
     pub(crate) fn recall_dir(&self) -> Option<PathBuf> {
         persistence::SessionUnit::from_path(&self.path)?.recall_dir()
+    }
+
+    /// Where this folder-layout session keeps what its agent saw of files
+    /// (see [`rho_tools::SeenFiles`]).
+    fn seen_files_log(&self) -> Option<PathBuf> {
+        persistence::SessionUnit::from_path(&self.path)?.seen_files_log()
     }
 
     pub fn id(&self) -> &str {

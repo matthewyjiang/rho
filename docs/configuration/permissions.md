@@ -28,7 +28,7 @@ The status line shows **Bypass** in warning style. The other modes appear dim.
 
 ## Plan → execute handoff {#plan-execute-handoff}
 
-In the interactive TUI, Plan mode offers `exit_plan_mode` when questionnaire input is available. Rho submits its complete markdown plan and asks how to continue. Choose **Approve → allow edits**, **Approve → supervised**, or **Approve → bypass**. **Approve → auto** is offered only when a permission classifier model is configured. Choose **Keep planning** to revise the plan without changing mode. A separate optional **Feedback** question accepts free text under **Other**; feedback never grants permission.
+In the interactive TUI, Plan mode offers `exit_plan_mode` when questionnaire input is available. Rho shows its complete plan and asks how to continue under it. `PgUp`, `PgDn`, or the mouse wheel scroll a long plan while the choices stay in place. Choose **Approve → allow edits**, **Approve → supervised**, or **Approve → bypass**. **Approve → auto** is offered only when a permission classifier model is configured. Choose **Keep planning** to revise the plan without changing mode. A separate optional **Feedback** question accepts free text under **Other**; feedback never grants permission.
 
 Approval switches the permission mode **until Rho exits**, including across `/new` and `/resume`. It does not write `permission_mode` to your config, and the next launch starts in your saved mode; `/permissions` and the config picker still save their selections. The current model turn remains under Plan policy until it completes successfully. Then Rho applies the chosen mode, shows a notice, and automatically sends a follow-up asking the model to implement the approved plan. A failed, cancelled, or interrupted turn discards the pending approval instead of executing it.
 
@@ -117,9 +117,9 @@ An interactive change applies before the next turn. The session ID and history s
 
 ## Approval prompt
 
-When a checked mode needs a person, the composer opens an approval prompt. It leads with the path or command and focuses **Deny**. Choose **Allow once**, **Allow for session**, or **Deny**, then press Enter. You can also click a choice to focus it, or double-click it to confirm.
+When a checked mode needs a person, the composer opens an approval prompt. It leads with the path or command and focuses **Deny**. Choose **Allow once**, **Allow for session**, or **Deny**, then press Enter. You can also click a choice to focus it, or double-click it to confirm. If you are writing a message, the prompt opens above it and `Tab` [goes to it](/interactive-tui#requests-while-you-write).
 
-**Allow for session** remembers only that exact capability request for the current session. Page Up and Page Down scroll long details without hiding the choices. **Deny** rejects that operation and lets the run continue. Escape denies it and cancels the run.
+**Allow for session** remembers only that exact capability request for the current session. Page Up and Page Down scroll long details without hiding the choices. **Deny** rejects that operation and lets the run continue. Escape decides nothing: it goes to the message box and leaves the prompt open, `Tab` goes back, and a second Escape stops the run.
 
 ## Not a sandbox
 

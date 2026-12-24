@@ -75,6 +75,7 @@ mod pump;
 mod saved_settings;
 mod session_tools;
 mod settings;
+mod shown_outputs;
 mod started_sessions;
 mod subagent_links;
 mod switch;
@@ -122,7 +123,8 @@ use saved_settings::SettingsPolicy;
 pub(crate) use session_tools::{NoTools, SessionTools};
 pub(crate) use settings::SettingChangeError;
 pub(crate) use started_sessions::{
-    ChildChoice, ChoiceEditor, StartedMode, StartedModel, StartedSessionDefaults, StartedSessions,
+    ChildChoice, ChoiceEditor, ChoiceWrite, StartedMode, StartedModel, StartedSessionDefaults,
+    StartedSessions,
 };
 pub(crate) use switch::{resolve_switch_reasoning, ModelSwitch};
 #[cfg(test)]
@@ -131,7 +133,7 @@ pub(in crate::app) use test_support::{
     unsaved_unattended_runtime_on, HangUntilCancel,
 };
 pub(crate) use title::{first_user_message, TitleJob, TitleState};
-pub(crate) use tree::{SelectNodeError, TreeRow};
+pub(crate) use tree::{rows_in_file, ListCheckpoints, SelectNodeError, TreeRow};
 pub(crate) use turn::{Turn, TurnIo, TurnOutcome, TurnStart};
 pub(crate) use workflow::{StartedBy, WorkflowStart};
 pub(crate) use workspace_rewind::{
@@ -266,7 +268,7 @@ impl SessionRuntime {
         let OpenedSession {
             build,
             built,
-            storage,
+            mut storage,
             agent,
             auth,
             auth_origin,
@@ -276,9 +278,10 @@ impl SessionRuntime {
             credentials,
             providers,
         } = opened;
-        built.tools.bind_recall(storage.file());
+        storage.bind_tools(&built.tools);
         build.host.cache_warming.bind(built.provider.as_ref());
         let settings = SettingsPolicy::of(storage.file());
+        let handle = SessionHandle::new(storage.saved_tree().clone());
         let mut runtime = Self {
             persistent_enabled: false,
             turn_provider: persistent::TurnProvider::bind(&built),
@@ -294,7 +297,7 @@ impl SessionRuntime {
             auth_origin,
             credentials,
             providers,
-            handle: SessionHandle::new(),
+            handle,
             completed_runs: 0,
             title: TitleState::Unasked,
             unsaved_compaction: false,

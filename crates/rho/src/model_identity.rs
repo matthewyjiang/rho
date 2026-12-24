@@ -92,7 +92,8 @@ impl PromptModel {
             Some(RecordedRuntime::Known(
                 runtime @ (AgentRuntime::ClaudeCli
                 | AgentRuntime::Antigravity
-                | AgentRuntime::Devin),
+                | AgentRuntime::Devin
+                | AgentRuntime::Kiro),
             )) => Some(Self::ExternalCli {
                 runtime,
                 requested: non_empty(status.model.as_deref()),
@@ -128,7 +129,7 @@ impl PromptModel {
                 AgentRuntime::ClaudeCli => {
                     describe_claude_cli(requested.as_deref(), resolved.as_deref())
                 }
-                AgentRuntime::Antigravity | AgentRuntime::Devin => {
+                AgentRuntime::Antigravity | AgentRuntime::Devin | AgentRuntime::Kiro => {
                     describe_pass_through(*runtime, requested.as_deref())
                 }
                 AgentRuntime::Rho => {
@@ -175,7 +176,8 @@ fn one_line(text: String) -> String {
 /// shows as the source.
 const CLAUDE_CATALOG_PROVIDER: &str = "anthropic";
 
-/// A runtime whose run reports no resolved model id (Antigravity, Devin):
+/// A runtime whose run reports no resolved model id (Antigravity, Devin,
+/// Kiro):
 /// the pin is what runs.
 fn describe_pass_through(runtime: AgentRuntime, requested: Option<&str>) -> String {
     let provider = runtime

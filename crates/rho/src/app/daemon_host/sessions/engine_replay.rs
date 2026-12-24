@@ -12,7 +12,7 @@
 use std::path::{Path, PathBuf};
 
 use rho_protocol::{
-    self as wire, Cursor, DetachReason, ErrorCode, RpcError, SessionAttachAnswer, Subscription,
+    self as wire, Cursor, DetachReason, RpcError, SessionAttachAnswer, Subscription,
 };
 use rho_sdk::SessionId;
 
@@ -21,6 +21,7 @@ use super::{
     attach_response,
     child_feeds::turn_end,
     feed::Feed,
+    reopen::unknown_engine,
     store::{store_blocking, store_failed},
 };
 use crate::{
@@ -153,10 +154,7 @@ pub(super) async fn read(
             }
         }
         SessionEngine::Unknown => {
-            return Err(RpcError::new(
-                ErrorCode::SessionOpenFailed,
-                format!("session {id} ran on an engine this daemon does not know"),
-            ));
+            return Err(unknown_engine(id));
         }
     };
     sessions.seed_unloaded(id, &feed).await?;

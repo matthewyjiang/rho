@@ -32,7 +32,7 @@ struct Machine {
     client: Client,
     /// Where its bridge listens.
     address: String,
-    _bridge: tokio::process::Child,
+    bridge: tokio::process::Child,
 }
 
 impl Machine {
@@ -44,7 +44,7 @@ impl Machine {
             sandbox,
             client,
             address,
-            _bridge: bridge,
+            bridge,
         }
     }
 
@@ -236,9 +236,29 @@ async fn a_client_paired_with_one_machine_pairs_with_a_linked_one_through_it() {
     );
 }
 
+// Covers: while machine A isn't accepting connections, an app on A's
+// socket gets no code, and B isn't asked to mint one.
+// Owner: daemon mesh vouching, before the linked machine mints.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_socket_vouch_requires_a_running_local_bridge_before_minting() {
+    let (mut a, b) = linked().await;
+    a.bridge.kill().await.unwrap();
+    let app = App::new("laptop-ui");
+    let error = a
+        .client
+        .request::<DeviceVouch>(&app.vouch(&b.identity()))
+        .await
+        .unwrap_err();
+    assert_eq!(
+        (error.error_code(), b.codes_kept()),
+        (Some(ErrorCode::BridgeNotSetUp), 0)
+    );
+}
+
 // Covers: each rule a vouch is held to refuses it with its typed reason,
 // and the machine vouched to mints nothing for a refused one: a client id
-// no device paired with A sent; B's setting turned off, which only a
+// no device paired with A sent, through A's bridge; for the same id on
+// A's socket, B's setting turned off, which only a
 // person may do and A then lists; B's grant to A lowered, which A then
 // lists; and a mint asked of B by a connection other than a linked
 // machine's own, as one forwarded would be. Turning the setting back on
@@ -273,7 +293,10 @@ async fn a_vouch_is_refused_as_each_rule_says() {
         .await
         .unwrap();
     a.wait_for_vouches(&b_id, false).await;
-    let setting_off = on_a.request::<DeviceVouch>(&app.vouch(&b_id)).await;
+    let setting_off = a
+        .client
+        .request::<DeviceVouch>(&stranger.vouch(&b_id))
+        .await;
     b.client
         .request::<MeshAcceptVouched>(&MeshAcceptVouchedParams::new(true))
         .await
@@ -284,7 +307,10 @@ async fn a_vouch_is_refused_as_each_rule_says() {
         MeshGrantUpdateParams::new(a_id.id.as_str()).with_max_permission_mode(PermissionMode::Auto);
     b.client.request::<MeshGrantUpdate>(&lower).await.unwrap();
     a.wait_for_vouches(&b_id, false).await;
-    let lowered = on_a.request::<DeviceVouch>(&app.vouch(&b_id)).await;
+    let lowered = a
+        .client
+        .request::<DeviceVouch>(&stranger.vouch(&b_id))
+        .await;
 
     let forwarded = b
         .client
@@ -296,15 +322,16 @@ async fn a_vouch_is_refused_as_each_rule_says() {
         .with_max_permission_mode(PermissionMode::Bypass);
     b.client.request::<MeshGrantUpdate>(&raise).await.unwrap();
     a.wait_for_vouches(&b_id, true).await;
-    let through = on_a
-        .request::<DeviceVouch>(&app.vouch(&b_id))
+    let through = a
+        .client
+        .request::<DeviceVouch>(&stranger.vouch(&b_id))
         .await
         .unwrap();
     b.client
         .request::<MeshAcceptVouched>(&MeshAcceptVouchedParams::new(false))
         .await
         .unwrap();
-    let withdrawn = app
+    let withdrawn = stranger
         .redeem(&code_pairing(&through.pairing))
         .await
         .status()

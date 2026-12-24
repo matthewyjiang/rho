@@ -9,7 +9,7 @@
 //! runs, once something was said since the session opened or its last
 //! handoff ([`super::handoff_need`]). A reasoning level, fast mode, an auth
 //! on the same model, a session on an agent runtime (Claude Code,
-//! Antigravity, Devin), whose agent keeps its own conversation, and
+//! Antigravity, Devin, Kiro), whose agent keeps its own conversation, and
 //! `/handoff`, which is the ask, never do.
 
 use crossterm::event::KeyEvent;

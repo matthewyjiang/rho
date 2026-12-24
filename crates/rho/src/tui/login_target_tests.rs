@@ -12,6 +12,7 @@ fn sign_in_target_routes_external_runtimes_case_insensitively() {
             SignInTarget::ClaudeCode => "claude-code".into(),
             SignInTarget::Antigravity => "antigravity".into(),
             SignInTarget::Devin => "devin".into(),
+            SignInTarget::Kiro => "kiro".into(),
             SignInTarget::NewCustomHost { .. } => "new-custom-host".into(),
             SignInTarget::Provider(provider) => format!("provider:{provider}"),
         }
@@ -21,6 +22,7 @@ fn sign_in_target_routes_external_runtimes_case_insensitively() {
         (" Claude-Code ", "claude-code"),
         (" Antigravity ", "antigravity"),
         ("DEVIN", "devin"),
+        ("Kiro", "kiro"),
         (" anthropic ", "provider:anthropic"),
     ] {
         assert_eq!(route(SignInTarget::parse(value)), expected, "{value:?}");

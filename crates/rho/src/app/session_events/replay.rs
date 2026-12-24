@@ -8,7 +8,7 @@ use std::{
 };
 
 use rho_protocol::{
-    display::Presentation, CompactionId, MessageId, MessageOrigin, PlanEntry, SearchLocation,
+    display::Presentation, MessageId, MessageOrigin, PlanEntry, SearchLocation,
     SessionEvent as WireEvent, ToolCallId, ToolCallUpdate, ToolStatus,
 };
 use rho_sdk::{
@@ -18,22 +18,24 @@ use rho_sdk::{
 
 pub(crate) use self::entries::{newest_fitting, Boundary};
 pub(crate) use self::newest::NewestTurns;
+pub(crate) use self::surfaces::{OwedSurfaces, SavedSurfaces, WholeSurfaces};
 use self::{
     entries::TurnEntries,
     finished::{FinishedCalls, JoinedEvents},
+    ids::MessageIds,
+    surfaces::ShownSurfaces,
 };
 use super::{
-    deferred::DeferrableIndex,
-    message_ids::{keyed_message_id, KeyedPart},
-    opened_call,
-    origins::replayed_origin,
+    deferred::DeferrableIndex, message_ids::KeyedPart, opened_call, origins::replayed_origin,
     plan_entries, result_content, status_update, tools, user_content, CallIds, FeedEvent,
     UNNAMED_TOOL_TITLE,
 };
 use crate::{
     app::{interactive_presenter::InteractiveToolPresenter, session_runtime::SessionTools},
     display_transcript::DisplayTranscript,
-    session::tree::{DisplayRowOrigin, MessageKey, ProjectedMessage, SubagentLink, TurnEnd},
+    session::tree::{
+        DisplayRowOrigin, MessageKey, ProjectedMessage, ShownOutput, SubagentLink, TurnEnd,
+    },
     tools::{
         agent::starts_subagent,
         mcp::exported_name::McpToolNames,
@@ -100,6 +102,9 @@ pub(crate) struct SavedTurn {
     /// What a deferral may leave out of the events sent, until the
     /// transcript takes it.
     deferrable: DeferrableIndex,
+    /// Where the events sent last show each surface, until the transcript
+    /// takes it.
+    surfaces: ShownSurfaces,
     /// Where its events pass each saved row.
     entries: TurnEntries,
 }
@@ -180,6 +185,7 @@ impl SavedTurn {
             sent: count.sent,
             sizes: count.sizes,
             deferrable: count.deferrable,
+            surfaces: count.surfaces,
             unencodable: count.unencodable,
             entries,
         }
@@ -198,6 +204,8 @@ struct Count {
     sizes: Vec<u32>,
     /// What a deferral may leave out of those.
     deferrable: DeferrableIndex,
+    /// Where those last show each surface.
+    surfaces: ShownSurfaces,
     finished_calls: FinishedCalls,
     ready: VecDeque<FeedEvent>,
 }
@@ -226,6 +234,7 @@ impl Count {
             let size = event.encoded_len().unwrap_or_default();
             self.sizes.push(u32::try_from(size).unwrap_or(u32::MAX));
             self.deferrable.record(index, &event.event);
+            self.surfaces.record(index, &event.event);
         }
     }
 
@@ -322,6 +331,8 @@ pub(crate) struct SavedTranscript {
     totals: Vec<u64>,
     /// What a deferral may leave out of the replay's events.
     deferrable: DeferrableIndex,
+    /// Where the replay's events last show each surface.
+    surfaces: ShownSurfaces,
 }
 
 impl SavedTranscript {
@@ -341,6 +352,8 @@ impl SavedTranscript {
             }));
         self.deferrable
             .append(offset, std::mem::take(&mut turn.deferrable));
+        self.surfaces
+            .append(offset, std::mem::take(&mut turn.surfaces));
         self.sent += turn.sent;
         self.turns.push(Arc::new(turn));
     }
@@ -532,6 +545,9 @@ struct Replay {
     /// Who wrote the row being rendered, a user message, when the person
     /// did not, as saved with it.
     message_origin: Option<MessageOrigin>,
+    /// What the row being rendered, a tool result, showed that the model
+    /// did not get, as saved for it.
+    output: Option<Arc<ShownOutput>>,
     /// The id of the first event that showed the row being rendered, for
     /// [`row_locations`].
     shown: Option<SearchLocation>,
@@ -607,6 +623,7 @@ impl Replay {
             turn_end: None,
             subagent: None,
             message_origin: None,
+            output: None,
             shown: None,
             events: Vec::new(),
         }
@@ -620,6 +637,7 @@ impl Replay {
         self.turn_end = row.turn_end;
         self.subagent = row.subagent.clone();
         self.message_origin = row.message_origin.clone();
+        self.output = row.output.clone();
         self.shown = None;
         self.message(&row.message, calls);
     }
@@ -790,6 +808,7 @@ impl Replay {
     fn result(&mut self, result: &Arc<ToolResult>, calls: &mut dyn CallSource) {
         let status = result_status(result, self.turn_end);
         let ok = status == ToolStatus::Completed;
+        let output = self.output.as_deref();
         if let Some(call) = self.calls.get_mut(&result.id) {
             call.status = status;
             call.results.push(Arc::clone(result));
@@ -800,7 +819,9 @@ impl Replay {
                     call.subagent = Some(tools::subagent_ref(link));
                 }
             }
-            let shown = self.presenter.historical(&call.call, ok, &result.content);
+            let shown = self
+                .presenter
+                .historical(&call.call, ok, &result.content, output);
             let update = WireEvent::tool_call(ToolCallUpdate {
                 content: Some(call.content()),
                 display: Some(shown.presentation),
@@ -817,7 +838,9 @@ impl Replay {
             "tool".into(),
             serde_json::Value::Object(Default::default()),
         );
-        let shown = self.presenter.historical(&call, ok, &result.content);
+        let shown = self
+            .presenter
+            .historical(&call, ok, &result.content, output);
         let orphan = ToolCallUpdate {
             title: Some(UNNAMED_TOOL_TITLE.to_owned()),
             kind: Some(rho_protocol::ToolKind::Other),
@@ -901,94 +924,18 @@ fn location(event: &WireEvent) -> Option<SearchLocation> {
     }
 }
 
-/// Ids for replayed messages that stay the same each time a session loads.
-///
-/// A message of a row a live turn keyed takes the id it was shown under
-/// live, from the key. Any other is named after the display row it was
-/// saved in, so an id is unique to one insertion, even of text saved twice.
-/// One saved row can replay as several messages (text after a tool call, a
-/// reasoning summary), which are numbered in order.
-#[derive(Default)]
-struct MessageIds {
-    /// Where the current row was saved, `{node}-{row}`.
-    saved: String,
-    row: RowIds,
-}
-
-/// How the current row's messages are named.
-enum RowIds {
-    /// After where it was saved, its messages numbered in order.
-    Saved { part: u32 },
-    /// From the key a live turn saved it with, as live names them.
-    Keyed { key: MessageKey, stretches: u32 },
-}
-
-impl Default for RowIds {
-    fn default() -> Self {
-        Self::Saved { part: 0 }
-    }
-}
-
-impl MessageIds {
-    /// Moves on to the row saved at `origin` with `key`. A row the load
-    /// added has neither and names no message of its own, so it continues
-    /// the previous row.
-    fn enter(&mut self, origin: Option<&DisplayRowOrigin>, key: Option<&MessageKey>) {
-        if let Some(DisplayRowOrigin { node, row }) = origin {
-            self.saved = format!("{node}-{row}");
-            self.row = match key {
-                Some(key) => RowIds::Keyed {
-                    key: key.clone(),
-                    stretches: 0,
-                },
-                None => RowIds::default(),
-            };
-        }
-    }
-
-    /// The id of the current row's next message, which is `part` of it.
-    fn next(&mut self, part: KeyedPart) -> MessageId {
-        match &mut self.row {
-            RowIds::Keyed { key, .. } => keyed_message_id(key, part),
-            RowIds::Saved { part: next } => {
-                *next += 1;
-                saved_id(&self.saved, *next - 1)
-            }
-        }
-    }
-
-    /// The id of the current row's next stretch of agent text.
-    fn agent(&mut self) -> MessageId {
-        match &mut self.row {
-            RowIds::Keyed { key, stretches } => {
-                *stretches += 1;
-                keyed_message_id(key, KeyedPart::Agent(*stretches - 1))
-            }
-            RowIds::Saved { part } => {
-                *part += 1;
-                saved_id(&self.saved, *part - 1)
-            }
-        }
-    }
-
-    /// The id of the compaction the current saved row shows. A compaction
-    /// row is its node's own, so the id is unique to that compaction, across
-    /// sessions too, and the same on every load: a client that keeps its
-    /// transcript across reconnects updates the card it has rather than
-    /// adding one.
-    fn compaction(&self) -> CompactionId {
-        CompactionId::new(format!("saved-compaction-{}", self.saved))
-    }
-}
-
 #[path = "replay_entries.rs"]
 mod entries;
 #[path = "replay_finished.rs"]
 mod finished;
+#[path = "replay_ids.rs"]
+mod ids;
 #[path = "replay_newest.rs"]
 mod newest;
 #[path = "replay_rows.rs"]
 mod rows;
+#[path = "replay_surfaces.rs"]
+mod surfaces;
 
 #[cfg(test)]
 #[path = "replay_tests.rs"]

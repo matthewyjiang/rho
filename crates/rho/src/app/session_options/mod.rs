@@ -119,9 +119,7 @@ fn build(
                 .filter(|mode| {
                     *mode != PermissionMode::Auto
                         || permission_mode == PermissionMode::Auto
-                        || process_config
-                            .internal_agent_model(crate::agent::PERMISSION_CLASSIFIER_AGENT_ID)
-                            .is_some()
+                        || crate::permission_classifier::model_configured(process_config)
                 })
                 .map(Into::into)
                 .collect(),

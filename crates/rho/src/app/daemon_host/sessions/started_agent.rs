@@ -241,7 +241,7 @@ impl StartersModel {
                 }),
             })),
             AgentRuntime::ClaudeCli => starter.claude_model().map(Self::ClaudeCode),
-            AgentRuntime::Antigravity | AgentRuntime::Devin => None,
+            AgentRuntime::Antigravity | AgentRuntime::Devin | AgentRuntime::Kiro => None,
         }
     }
 }

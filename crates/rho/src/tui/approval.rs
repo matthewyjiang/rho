@@ -10,8 +10,6 @@ mod render;
 use render::{approval_detail_line_count, approval_detail_page_lines};
 pub(in crate::tui) use render::{approval_frame, ApprovalPrompt};
 
-const CANCELLED_BY_USER_REASON: &str = "cancelled by user";
-
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum ApprovalKeyOutcome {
     Ignored,
@@ -74,22 +72,15 @@ pub(super) struct ApprovalComposer {
     active: ApprovalChoice,
     /// First visible detail line, measured from the start of the request.
     detail_offset: usize,
-    /// Reopen `/side` after this prompt if it was on screen when approval opened.
-    restore_side: bool,
 }
 
 impl ApprovalComposer {
-    fn new(
-        prompt: ApprovalPrompt,
-        reply: oneshot::Sender<ApprovalDecision>,
-        restore_side: bool,
-    ) -> Self {
+    fn new(prompt: ApprovalPrompt, reply: oneshot::Sender<ApprovalDecision>) -> Self {
         Self {
             prompt,
             reply: Some(reply),
             active: ApprovalChoice::Deny,
             detail_offset: 0,
-            restore_side,
         }
     }
 
@@ -145,27 +136,19 @@ impl App {
         prompt: ApprovalPrompt,
         reply: oneshot::Sender<ApprovalDecision>,
     ) {
-        let restore_side = self.side_overlay_open();
-        self.input_ui
-            .set_composer(ComposerMode::Approval(ApprovalComposer::new(
-                prompt,
-                reply,
-                restore_side,
-            )));
+        self.open_request(ComposerMode::Approval(ApprovalComposer::new(prompt, reply)));
         self.set_status("approval requested");
         self.wait_for_user(UserWait::Approval).await;
     }
 
     /// Closes the approval prompt undecided, as when its request closed
-    /// elsewhere; `/side` comes back if the prompt replaced it.
+    /// elsewhere.
     pub(super) fn withdraw_approval(&mut self) {
-        match self.input_ui.take_composer() {
-            ComposerMode::Approval(approval) => {
-                if approval.restore_side && self.side_chat.is_some() {
-                    self.input_ui.set_composer(ComposerMode::Side);
-                }
-            }
-            composer => self.input_ui.set_composer(composer),
+        if matches!(
+            self.input_ui.request_or_composer(),
+            ComposerMode::Approval(_)
+        ) {
+            self.close_request();
         }
     }
 
@@ -205,13 +188,7 @@ impl App {
                 ApprovalKeyOutcome::Handled
             }
             KeyCode::Enter => {
-                self.finish_approval(None);
-                ApprovalKeyOutcome::Handled
-            }
-            KeyCode::Esc => {
-                self.finish_approval(Some(ApprovalDecision::Deny {
-                    reason: CANCELLED_BY_USER_REASON.into(),
-                }));
+                self.finish_approval();
                 ApprovalKeyOutcome::Handled
             }
             _ => ApprovalKeyOutcome::Handled,
@@ -228,23 +205,16 @@ impl App {
         };
         approval.set_active(choice);
         if click == ChoiceClick::Double {
-            self.finish_approval(None);
+            self.finish_approval();
         }
     }
 
-    fn finish_approval(&mut self, decision: Option<ApprovalDecision>) {
-        let composer = self.input_ui.take_composer();
-        let restore_side = if let ComposerMode::Approval(mut approval) = composer {
-            let decision = decision.unwrap_or_else(|| approval.active.decision());
-            approval.respond(decision);
+    /// Answers with the highlighted choice.
+    fn finish_approval(&mut self) {
+        if let Some(ComposerMode::Approval(mut approval)) = self.close_request() {
+            approval.respond(approval.active.decision());
             self.turn.mark_approval_resolved();
             self.set_status("running");
-            approval.restore_side
-        } else {
-            false
-        };
-        if restore_side && self.side_chat.is_some() {
-            self.input_ui.set_composer(ComposerMode::Side);
         }
     }
 }

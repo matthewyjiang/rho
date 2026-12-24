@@ -63,6 +63,7 @@ use crate::{
         prompt_content::Prompt,
         session_events::{runtime_model, ExternalEvents},
         session_runtime::{first_user_message, stamp_origin, TitleJob, TitleState},
+        starter_report::StarterReport,
         subagent_pool::ChildObserver,
         title_agent::TitleRequest,
     },
@@ -162,7 +163,7 @@ pub(super) struct AcpTurns {
     id: SessionId,
     workspace: PathBuf,
     agent: ExternalAgent,
-    file: StoredSession,
+    file: Arc<StoredSession>,
     /// The directories the session added beside its workspace, which the
     /// agent gets each time its conversation opens.
     added_dirs: AddedDirs,
@@ -216,7 +217,7 @@ impl AcpTurns {
             id,
             workspace,
             agent,
-            file,
+            file: Arc::new(file),
             added_dirs: AddedDirs::default(),
             artifacts,
             history: Vec::new(),
@@ -289,7 +290,7 @@ impl AcpTurns {
             workspace: file.cwd().to_path_buf(),
             model: model_of(&agent),
             agent,
-            file,
+            file: Arc::new(file),
             added_dirs: AddedDirs::default(),
             artifacts,
             history,
@@ -342,7 +343,7 @@ impl AcpTurns {
     }
 
     /// The session's file.
-    pub(super) fn file(&self) -> &StoredSession {
+    pub(super) fn file(&self) -> &Arc<StoredSession> {
         &self.file
     }
 
@@ -675,6 +676,7 @@ impl AcpTurns {
             news,
             mapped: ExternalEvents::default(),
             unsent: UnsentPrompt::in_folder(&self.artifacts),
+            report: self.tools.as_ref().and_then(ServedTools::report).cloned(),
         });
         let inputs = CliRunInputs {
             prompt,
@@ -922,6 +924,8 @@ struct TurnObserver {
     /// Cleared as the run sends its prompt, on the run's task, so a daemon
     /// stopped right after still finds it cleared.
     unsent: UnsentPrompt,
+    /// Where the turn makes its reports (see `app::starter_report`).
+    report: Option<StarterReport>,
 }
 
 impl RunObserver for TurnObserver {
@@ -939,6 +943,9 @@ impl RunObserver for TurnObserver {
     }
 
     fn replied(&mut self, reply: &str) {
+        if let Some(report) = &self.report {
+            report.replied(reply);
+        }
         let _ = self.news.send(TurnNews::Replied(reply.to_owned()));
     }
 

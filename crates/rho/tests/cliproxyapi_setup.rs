@@ -30,8 +30,31 @@ enum Reversal {
     AfterPrompt,
 }
 
+/// Prints what tells apart why a turn ran on another endpoint than the file
+/// names, when the test fails: `config.toml` as it ended, and the daemon's
+/// log, which says when it loaded the file and when the session took it.
+/// Every key here is a fixture.
+struct FailureEvidence<'a> {
+    home: &'a IsolatedHome,
+    passed: bool,
+}
+
+impl Drop for FailureEvidence<'_> {
+    fn drop(&mut self) {
+        if !self.passed {
+            let config = std::fs::read_to_string(&self.home.config_path);
+            eprintln!("--- config.toml\n{}", config.unwrap_or_default());
+            eprintln!("--- daemon log\n{}", self.home.daemon_log());
+        }
+    }
+}
+
 async fn exercise(reversal: Reversal) -> anyhow::Result<()> {
     let home = IsolatedHome::new()?;
+    let mut evidence = FailureEvidence {
+        home: &home,
+        passed: false,
+    };
     std::fs::write(&home.config_path, "behavior.credential_store = 'file'\n")?;
     let mut plan = RhoLaunchPlan::matrix(
         env!("CARGO_BIN_EXE_rho"),
@@ -41,7 +64,8 @@ async fn exercise(reversal: Reversal) -> anyhow::Result<()> {
             cols: 100,
         },
     )
-    .with_env("RHO_FIRST_RUN", "signin");
+    .with_env("RHO_FIRST_RUN", "signin")
+    .with_env("RHO_LOG", "info,rho_coding_agent=debug");
     plan.env.retain(|(key, _)| key != "RHO_TUI_TEST_MODE");
     let mut tui = PtyHarness::spawn_named(&plan, "cliproxyapi_setup")?;
     let settle = WaitTimeout::secs(10, "login step");
@@ -107,7 +131,7 @@ async fn exercise(reversal: Reversal) -> anyhow::Result<()> {
         let slow = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
         let address = format!("http://{}/v8/management", slow.local_addr()?);
         preview(&mut tui, &address, settle)?;
-        tui.resize_and_wait_repaint(12, 100)?;
+        tui.resize_and_wait_repaint(8, 100)?;
         tui.wait_for_text("Resize for setup", settle)?;
         tui.resize_and_wait_repaint(48, 100)?;
         tui.wait_for_text("Dedicated management key", settle)?;
@@ -224,6 +248,7 @@ async fn exercise(reversal: Reversal) -> anyhow::Result<()> {
     tui.wait_for_text_gone("blank: no key", settle)?;
     assert_eq!(tui.quit_with_exit_command()?, 0);
     assert!(!String::from_utf8_lossy(tui.raw_output()).contains(KEY));
+    evidence.passed = true;
     Ok(())
 }
 

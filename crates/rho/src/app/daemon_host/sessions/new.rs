@@ -320,13 +320,9 @@ impl Sessions {
             Some(choosing) => Some(self.chosen_by(choosing).await?.unwrap_or_default()),
             None => None,
         };
-        // The session job whose turn runs the parent: the parent's own, or,
-        // when a subagent run or workflow node writes the parent, that of
-        // the session that started it. The new session opens with no more
-        // than that turn could give, and its file records that session as
-        // the one that started it, which a client can list, as it cannot a
-        // run's own session. A parent no job of this daemon writes records
-        // none.
+        // The running job limits what this start can grant. The starter
+        // recorded for inheritance can also come from a completed run
+        // or a saved session, even when no job is writing it now.
         let starter = parent_job
             .as_ref()
             .and_then(|job| self.jobs.runs_under(job));

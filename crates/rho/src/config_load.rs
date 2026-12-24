@@ -169,7 +169,7 @@ pub(super) fn file_only_tables() -> Vec<rho_protocol::FileOnlyTable> {
 
 pub(super) fn emit_warnings(path_display: &str, warnings: &[ConfigWarning]) {
     for warning in warnings {
-        eprintln!("warning: {path_display}: {}", warning.message());
+        crate::stdio::warn(&format!("{path_display}: {}", warning.message()));
     }
 }
 
@@ -180,6 +180,14 @@ pub(super) fn errors_error(errors: &[ConfigError]) -> anyhow::Error {
         .map(ToString::to_string)
         .collect::<Vec<_>>()
         .join("\n"))
+}
+
+/// Whether `doc` loads, or every problem that keeps it from loading, one
+/// per line.
+pub(crate) fn check_loads(doc: &ConfigDocument) -> Result<(), String> {
+    resolve(doc)
+        .map(drop)
+        .map_err(|errors| errors_error(&errors).to_string())
 }
 
 /// The config `doc` describes, or every problem that keeps it from loading.

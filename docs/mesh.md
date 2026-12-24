@@ -18,14 +18,14 @@ From the machine you're on, link another you can ssh to, once:
 
 ```console
 mac$ rho machines link workstation
-over ssh to workstation, once
+over ssh to workstation
 linked mac and workstation
   workstation may start sessions here, up to bypass, in any folder
   mac may start sessions on workstation, up to bypass, in any folder (set on workstation)
 change what workstation may do here with `rho machines allow workstation`
 ```
 
-ssh is used only for this: rho on the other machine prints a one-time **link string**, which this machine redeems. Give `--rho ~/.local/bin/rho` when `rho` isn't on the other machine's `PATH` over ssh, as a non-interactive ssh shell often lacks `~/.local/bin` and mise's shims.
+ssh is used only for this: rho on the other machine prints a one-time **link string**, which this machine redeems. If the shell can't find `rho` on its `PATH`, Rho makes a second ssh call to look in `~/.local/bin` and mise's shims. To skip the search, give the path there, for example `--rho /opt/rho/bin/rho`.
 
 Without ssh between the two, print a link string on one and paste it on the other. It works once, within 10 minutes:
 
@@ -50,7 +50,7 @@ Either machine reaches the other on its [bridge](/bridge), so linking turns the 
 
 ```console
 mac$ rho machines link workstation
-Error: could not link workstation: no Tailscale or NetBird address found on mac (Tailscale: not installed; NetBird: state Disconnected); connect mac to Tailscale or NetBird, or set its bridge up on an address of your choosing with `rho daemon bridge setup --http <address>`
+Error: could not link workstation: connect mac to Tailscale or NetBird (Tailscale: not installed; NetBird: state Disconnected), or run `rho daemon bridge setup --http <address>`
 ```
 
 The other reasons are another program on the bridge's port, a bridge service file you saved by hand, a bridge set up by a rho before 3.12, which did not record where it listens (run `rho daemon bridge setup` again, with the flags you set it up with), a bridge set up on an address the machine no longer has, as when Tailscale is down or gave it another address, and, on an OS rho can't run a service on, one with none of systemd, launchd and Task Scheduler, no bridge serving other machines. Rho never replaces a bridge it can't read. A bridge you set up yourself with `rho daemon bridge setup`, on any address, counts as listening. On Windows the bridge is a scheduled task that starts at your login, so a Windows machine listens once you've logged in ([On Windows](/bridge#on-windows)). On an OS rho can't run a service on, run the bridge [by hand](/bridge#by-hand) on the machine's Tailscale or NetBird address: once it serves there, it counts as listening too, and one on loopback alone doesn't, since other machines can't reach it.
@@ -76,13 +76,13 @@ Linking, unlinking, changing what a machine may do, turning its bridge on and re
 
 ### When linking hangs
 
-Linking never waits on the other machine for long. Each step of reaching its bridge has a limit: connecting waits at most 10 seconds (`CONNECT_TIMEOUT`), and each step after it, the WebSocket handshake and the first answer, at most 30 seconds (`ANSWER_TIMEOUT`). The ssh step of `rho machines link HOST` gives ssh the same 10 seconds to connect, over any `ConnectTimeout` in your ssh config, and stops ssh after 222 seconds (`SSH_TIMEOUT`), long enough for a password prompt. A step that runs out says which step it was, its limit and how long it waited, and the two machines dial each other with the same limits once linked.
+Each machine waits up to 10 seconds to connect and up to 30 seconds for each answer. `rho machines link HOST` also gives ssh 10 seconds to connect, overriding `ConnectTimeout` in your ssh config, and stops ssh after 222 seconds to allow time for a password prompt. If a step times out, the message says what to check. The two machines use the same limits once linked.
 
 When the other machine takes no connection, it's off, asleep, or not on the network this one reaches it on:
 
 ```console
 mac$ rho machines link rho_pair_2_eyJ1cmwiOi…
-Error: could not link workstation: workstation's bridge at ws://100.75.54.239:8766/ws: it took no connection within CONNECT_TIMEOUT (10s; waited 10.0s); check that the machine is on, awake and on this network
+Error: could not link workstation: can't connect; check that the other machine is awake and online
 ```
 
 A Windows machine whose firewall blocks its bridge looks the same, because Windows Firewall drops the connection without a word. `rho machines link` on that machine says whether it does, and what to allow ([Windows Firewall](/bridge#windows-firewall)). The two can still link if the Windows machine is the one that dials: run `rho machines link` there, with this machine's name or a string this machine prints.
@@ -91,7 +91,7 @@ When it takes the connection and then answers nothing, something on that machine
 
 ```console
 mac$ rho machines link rho_pair_2_eyJ1cmwiOi…
-Error: could not link workstation: workstation's bridge at ws://100.75.54.239:8766/ws: it accepted the connection, then didn't answer the first request within ANSWER_TIMEOUT (30s; waited 30.0s); a firewall on that machine may be dropping what reaches its bridge; on a Mac, `rho machines link` there says whether the macOS firewall blocks it, and `sudo /usr/libexec/ApplicationFirewall/socketfilterfw --add "$(command -v rho)"` and `sudo /usr/libexec/ApplicationFirewall/socketfilterfw --unblockapp "$(command -v rho)"` allow the rho on its PATH
+Error: could not link workstation: it connected but didn't answer the first request; check its firewall with `rho machines link` there; on a Mac, `sudo /usr/libexec/ApplicationFirewall/socketfilterfw --add "$(command -v rho)"` and `sudo /usr/libexec/ApplicationFirewall/socketfilterfw --unblockapp "$(command -v rho)"` allow Rho
 ```
 
 Allow it, then link again with a new string.
@@ -143,7 +143,7 @@ The daemon takes what a caller on its own socket says it may do: any process of 
 
 A session on the other machine tells a session here how its turn ended, as a session on this machine would ([Sessions other sessions start](/daemon#sessions-other-sessions-start)):
 
-- the session whose `new` or `prompt` started the turn hears how it ended, and a session that reports to its starter tells the session here that started it what it reported, or that it stopped without a report;
+- the session whose `new` or `prompt` started the turn hears how it ended, and a session that reports to its starter tells the session here that started it each report it made, or that it stopped without a report;
 - a question the session there asks reaches the session here that started it, which may answer it with `sessions answer mac:<id>`, unless a person answers first;
 - a session here that prompted the other machine's session without starting it hears how that turn ended, never a report.
 
@@ -236,7 +236,9 @@ unpaired iPad
 
 ## Vouching for a device
 
-A device paired with one machine can join each machine linked with it without being paired again: the machine it paired with **vouches** for it, and each linked machine that accepts the vouch gives the device a pairing code of its own. A client asks for each machine in turn, then redeems that machine's code directly at that machine's bridge, so each machine makes its own token for the device, and no token passes through the machine that vouched. Each code pairs once, within 10 minutes; a machine that's asleep mints none until it's online again.
+If your app connects to workstation on its own socket, locally or over ssh, workstation can **vouch** for it to a linked machine like mac. This works only while workstation accepts connections itself: its bridge must be running when it asks mac for a code, and still when it hands the code to the app. The app doesn't have to pair with workstation or reach its bridge. If the app connects through workstation's bridge instead, it must first pair directly with workstation.
+
+The app asks workstation for each linked machine in turn. Each machine that accepts the vouch gives the app a pairing code of its own. The app must reach that machine's bridge to redeem the code, so each machine makes its own token for the device, and no token passes through workstation. Each code pairs once, within 10 minutes; a machine that's asleep mints none until it's online again.
 
 Each machine decides for itself, with **Accept devices vouched for by linked machines**, which is on until you turn it off (`rho/mesh/accept_vouched`). Its device list shows which devices came vouched for, and by which machine.
 
@@ -270,11 +272,11 @@ Error: could not add Tablet to mac, as said above
 
 The device's app must send a client id when it pairs, which older apps don't; for one that doesn't, `--all` says so and you pair it on each machine.
 
-**What vouching trusts, honestly.** A device's token has no scopes: it controls the machine it's on fully. A device that controls workstation can already reach mac through workstation's agents, which start sessions on mac up to what mac lets workstation do, by default Bypass in any folder. So while mac gives workstation that whole default, a vouched device gets nothing on mac it couldn't already reach; vouching only skips pairing it a second time. Where that stops being true, mac says no:
+**What vouching trusts.** A device's token gives full control of mac, not just permission to start sessions there. Leave vouching on only if you trust the accounts that run Rho on your linked machines.
 
+- **The socket trusts the OS account.** An agent's connection can't ask for a vouch. But Rho can't tell a person's app from another program running as the same user, including one an agent starts. A program that can open workstation's socket can declare itself a frontend. While workstation accepts connections, such a program can get a vouch without pairing with workstation, so no device row there shows it.
 - **A lowered link.** If someone on mac lowered what workstation may do there, to fewer folders, a lower mode, or no sessions, a device workstation vouches for would get more on mac than workstation's agents. mac then refuses every vouch from workstation, even a code it minted before and the device hasn't redeemed yet, and says to pair directly on mac. So does turning **Accept devices vouched for by linked machines** off, or unlinking.
-- **No chains.** workstation vouches only for a device a person paired with it directly, never for one vouched for to it, and mac never passes a vouch on. Only workstation's own link to mac can ask mac for a code. This keeps the ordinary path one hop; it doesn't fence in a device that already controls workstation, which could pair itself again there, as any device could.
-- **One person, once.** Someone still pairs the device with one machine, as a person, and vouching is a person's call there: an agent's session can't ask for it.
+- **No chains.** Through workstation's bridge, the client id must belong to a device paired there directly. A device vouched for to workstation can't use that pairing to get another vouch. A linked machine can't request one either: only workstation's own link can ask mac to mint a code. This keeps the ordinary path one hop. It doesn't fence in a device that already controls workstation and can pair again there.
 
 ## Revoking a device everywhere
 
@@ -293,9 +295,11 @@ Any linked machine takes a revoke from any other, whichever paired or vouched fo
 
 The machines tell it's the same device by the **client id** its app sends when it pairs. A device whose app sends none, as an older app, can't be revoked everywhere: its row says so, and you revoke it on each machine by itself. A device's row also says where else it is, as far as this machine can tell: "also on mac" for the machine that vouched for it here, and for each machine this one vouched for it to. A machine you paired it with directly isn't known here, but a revoke everywhere reaches it anyway.
 
+An app using workstation's socket need not have a device row there. You can still revoke its client id everywhere from workstation with `rho/device/revoke_everywhere`. Once mac receives the revoke, both the app's tokens and its unredeemed vouched codes there stop working. Revocation doesn't take away access to workstation's socket or prevent a fresh vouch.
+
 Revoking on one machine only (`rho/device/revoke`) still works as before.
 
-From the command line, `rho machines unpair <device> --everywhere` revokes it, by the name `rho machines` lists or its client id, after asking (`--yes` doesn't ask). `rho machines` then lists the machines that haven't revoked it yet:
+From the command line, run `rho machines unpair <device> --everywhere` on a machine that lists the device, such as mac. The command needs a local device row even if you give its client id instead of its name. It asks first (`--yes` doesn't ask). `rho machines` then lists the machines that haven't revoked it yet:
 
 ```console
 workstation$ rho machines unpair Phone --everywhere --yes
@@ -328,7 +332,7 @@ nas lists what came of each machine:
 - **Needs update**: that machine runs a rho from before machines could vouch; update rho there, then try again.
 - **Asleep** or **not connected**: workstation couldn't reach it; try again once it's online.
 
-From the command line, on the new machine, `rho machines link <host or string> --all` links with workstation as `rho machines link` does, waits for the two to connect, then links with the rest. When the machine it names, or whose string it's given, is already linked with this one, it only links with the rest, so you can run the same command again once a machine that was asleep is online. It exits with an error unless every machine ended up linked with this one. Here lab joins with workstation's link string:
+From the command line, on the new machine, `rho machines link <host or string> --all` links with workstation as `rho machines link` does, waits for the two to connect, then links with the rest. When the machine it names, or whose string it's given, is already linked with this one, it only links with the rest, so you can run the same command again once a machine that was asleep is online. It names each direct link that failed, says why and exits with an error if any failed. Here lab joins with workstation's link string:
 
 ```console
 lab$ rho machines link rho_pair_2_eyJ1cmwiOiJ3czovLzEwMC43NS41NC4yMzk6ODc2Ni93cyIsImNvZGUiOiJyaG9f… --all
@@ -336,11 +340,14 @@ linked lab and workstation
   workstation may start sessions here, up to bypass, in any folder
   lab may start sessions on workstation, up to bypass, in any folder (set on workstation)
 change what workstation may do here with `rho machines allow workstation`
+--all only checks workstation's direct links; for another machine's links, run `rho machines link <machine> --all`
 linked lab and mac
 each new link may start sessions both ways, up to bypass, in any folder; change what one may do here with `rho machines allow <machine>`
 ```
 
-It waits for workstation to connect at most 60 seconds (`JOIN_WAIT`), as long as one failed connection to it takes and a second try; if workstation isn't online by then, or is asleep, it says so and what to run once it's online.
+If mac is linked with nas but workstation isn't, workstation can't tell lab about nas. Running `rho machines link mac --all` on lab asks mac instead.
+
+It waits for workstation to connect at most 60 seconds, as long as one failed connection to it takes and a second try; if workstation isn't online by then, or is asleep, it says so and what to run once it's online.
 
 The vouch has limits of its own:
 

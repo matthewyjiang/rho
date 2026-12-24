@@ -539,7 +539,7 @@ pub enum DaemonFeature {
     ///
     /// Earlier daemons copy the choice and defer changes until turn end.
     StartedSessionsInherit,
-    /// It vouches for a device paired with it to the machines linked with
+    /// It vouches for a person's client to the machines linked with
     /// it, and takes such a vouch: it serves [`super::DEVICE_VOUCH`],
     /// [`super::MESH_DEVICE_MINT`] and [`super::MESH_ACCEPT_VOUCHED`],
     /// links a machine with every machine one is linked with and removes one
@@ -697,6 +697,18 @@ pub enum DaemonFeature {
     /// A daemon of an earlier minor does not serve the methods, so a client
     /// tells one that does by this name until then.
     WorktreeDelete,
+    /// It serves [`super::FS_WRITE`], which saves a text file on its
+    /// machine. A daemon that names [`Self::HostFs`] but not this answers it
+    /// with [`crate::ErrorCode::MethodNotFound`], so a client opens files
+    /// there read-only.
+    ///
+    /// # Next major
+    ///
+    /// NEXT_MAJOR(rho-protocol): drop the HostFsWrite feature gate; every daemon serves rho/fs/write.
+    ///
+    /// A daemon of an earlier minor does not serve the method, so a client
+    /// tells one that does by this name until then.
+    HostFsWrite,
     /// A feature a newer daemon names that this crate does not know.
     #[serde(other)]
     #[schemars(extend("x-rho-other" = true))]

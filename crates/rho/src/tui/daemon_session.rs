@@ -52,6 +52,7 @@ use tokio::sync::{mpsc, oneshot, watch};
 
 use super::daemon_launch::{DaemonLaunch, DaemonTarget, InitialSettings};
 use super::{
+    daemon_background::BackgroundUpdate,
     daemon_events::{DaemonEvents, DaemonView, LoginUpdate, Rest, TurnState},
     daemon_requests::{DaemonRequests, Target},
     daemon_settings::DaemonSettings,
@@ -452,7 +453,7 @@ impl DaemonSession {
     }
 
     /// Whether the followed attachment ended; one not opened yet never has.
-    fn ended(&self) -> bool {
+    pub(in crate::tui) fn ended(&self) -> bool {
         self.attachment().is_some_and(|attachment| attachment.ended)
     }
 
@@ -725,7 +726,9 @@ impl DaemonSession {
         self.target.send_replace(Target::Ended);
         let mut views = vec![
             error,
-            DaemonView::Turn(TurnState::Resting(Rest::Unfollowed)),
+            DaemonView::Turn(TurnState::Resting(Rest::Unfollowed, /*end*/ None)),
+            // The job reads' own word of it is not read any more.
+            DaemonView::SessionCalls(None),
         ];
         // Its connection is gone, and nothing reads its events now.
         // What it already sent still counts: a login that finished
@@ -939,6 +942,9 @@ fn begin_replay(
     if let Some(title) = &response.title {
         views.push(DaemonView::Title(title.clone()));
     }
+    views.push(DaemonView::Background(BackgroundUpdate::Work(
+        response.background.clone(),
+    )));
     let turn_since = response
         .turn_elapsed_ms
         .and_then(|elapsed| Instant::now().checked_sub(Duration::from_millis(elapsed)));

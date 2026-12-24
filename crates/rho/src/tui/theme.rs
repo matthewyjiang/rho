@@ -461,6 +461,15 @@ impl Theme {
         apply_theme_id(id, /*commit*/ true);
     }
 
+    /// Why theme `id` cannot be drawn, when its file does not load.
+    pub(super) fn problem(id: &str) -> Option<String> {
+        if picker_catalog_scheme(id).is_some() {
+            return None;
+        }
+        let error = resolve_fixed_scheme(id).err()?;
+        Some(format!("could not load theme {id}: {error:#}"))
+    }
+
     /// Live preview while browsing the theme picker. Does not change commit.
     /// Prefers schemes retained in the picker catalog.
     pub(super) fn preview(id: &str) {
@@ -879,21 +888,21 @@ impl Theme {
     }
 }
 
+/// Theme `id`'s scheme as the open picker loaded it.
+fn picker_catalog_scheme(id: &str) -> Option<ColorScheme> {
+    with_theme_state(|state| state.picker_catalog.as_ref()?.get(id).cloned())
+}
+
 fn apply_theme_id(id: &str, commit: bool) {
     let id = normalize_theme_id(id);
     let scheme = if is_terminal_theme_id(&id) {
         None
     } else {
         // Prefer the scheme already loaded into the open picker catalog.
-        let cached = with_theme_state(|state| {
-            state
-                .picker_catalog
-                .as_ref()
-                .and_then(|catalog| catalog.get(&id).cloned())
-        });
-        // Unknown id falls back to terminal so a bad config never blanks the
+        let cached = picker_catalog_scheme(&id);
+        // An unknown or broken id falls back to terminal so a bad config never blanks the
         // UI. Resolve from disk without holding the state lock.
-        cached.or_else(|| resolve_fixed_scheme(&id))
+        cached.or_else(|| resolve_fixed_scheme(&id).ok().flatten())
     };
     let resolved_id = if scheme.is_none() {
         TERMINAL_THEME_ID.to_string()

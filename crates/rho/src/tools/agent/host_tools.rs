@@ -89,7 +89,8 @@ impl HostAgentTool {
                 AgentRuntimeSpec::Rho { .. } => {}
                 AgentRuntimeSpec::ClaudeCli(_)
                 | AgentRuntimeSpec::Antigravity(_)
-                | AgentRuntimeSpec::Devin(_) => {
+                | AgentRuntimeSpec::Devin(_)
+                | AgentRuntimeSpec::Kiro(_) => {
                     advertised.apply(&AdvertisedChange::Unavailable {
                         agent_id: entry.definition.id.to_string(),
                     });
@@ -140,7 +141,8 @@ impl HostAgentTool {
             AgentRuntimeSpec::Rho { .. } => {}
             AgentRuntimeSpec::ClaudeCli(_)
             | AgentRuntimeSpec::Antigravity(_)
-            | AgentRuntimeSpec::Devin(_) => {
+            | AgentRuntimeSpec::Devin(_)
+            | AgentRuntimeSpec::Kiro(_) => {
                 return Err(ToolError::new(
                     ToolErrorKind::InvalidArguments,
                     format!(
