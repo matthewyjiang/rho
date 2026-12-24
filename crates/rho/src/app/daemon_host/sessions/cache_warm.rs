@@ -11,9 +11,12 @@
 //! The watcher holds the session weakly: a process that holds the cache
 //! keeps the session loaded (see `unload`), and the watcher ends once the
 //! session is dropped.
+//!
+//! The same watcher compacts a quiet session the daemon marked for that,
+//! just before its cache runs out (see [`quiet`]).
 
 use std::{
-    sync::{Arc, Mutex, MutexGuard, PoisonError, Weak},
+    sync::{atomic::AtomicBool, Arc, Mutex, MutexGuard, PoisonError, Weak},
     time::{Duration, Instant},
 };
 
@@ -36,6 +39,7 @@ use crate::{
 };
 
 mod clock;
+mod quiet;
 
 use clock::now;
 
@@ -52,6 +56,10 @@ pub(super) struct KeepWarm {
     /// Whether the session's model can be pinged, and whether it still
     /// holds the cached prefix; the session's runtime keeps it up to date.
     route: CacheWarmRoute,
+    /// Whether the host pings, and so steps the session from its start.
+    pings: bool,
+    /// Whether the daemon marked the session to be compacted when quiet.
+    compacts_quiet: AtomicBool,
     warming: Mutex<Warming>,
     /// Wakes the watcher when a hold may have started.
     changed: Arc<Notify>,
@@ -64,6 +72,11 @@ struct Warming {
     /// When a request of the session, or a ping, last read the cached
     /// prefix on the current route.
     last_prefix_read: Option<Instant>,
+    /// How many prompt tokens the last request left in the cache: those it
+    /// read there and those it wrote. Zero once a compaction was tried on it.
+    cached_tokens: u64,
+    /// Whether a compaction of the quiet session waits for its time.
+    quiet_compaction_due: bool,
     /// The route's [`CacheWarmRoute::prefix_epoch`] the fields above are of.
     prefix_epoch: u64,
     /// The limits of the model the warmer last held on.
@@ -102,13 +115,16 @@ impl Report {
 }
 
 impl KeepWarm {
-    /// The warmer of the session `runtime` runs, when its host warms it.
+    /// The warmer of the session `runtime` runs, when its host follows its
+    /// cache.
     pub(super) fn of(runtime: &SessionRuntime) -> Option<Self> {
         let route = runtime.cache_warm_route()?.clone();
         Some(Self {
             warming: Mutex::new(Warming {
                 warmer: CacheWarmer::default(),
                 last_prefix_read: None,
+                cached_tokens: 0,
+                quiet_compaction_due: false,
                 prefix_epoch: route.prefix_epoch(),
                 // Replaced before the warmer first holds.
                 limits: WarmLimits {
@@ -121,6 +137,8 @@ impl KeepWarm {
                 reported: Report::default(),
             }),
             route,
+            pings: runtime.cache_is_warmed(),
+            compacts_quiet: AtomicBool::new(false),
             changed: Arc::new(Notify::new()),
             dropped: CancellationToken::new(),
         })
@@ -138,13 +156,18 @@ impl KeepWarm {
         self.changed.notify_one();
     }
 
-    /// A model call of the session's turn completed with `metrics`: it read
-    /// the prefix when it was sent, and a new idle stretch starts after it.
-    pub(super) fn model_call_completed(&self, metrics: &ModelCallMetrics) {
+    /// A model call of the session's turn completed with `metrics`, having
+    /// used `usage`: it read the prefix when it was sent, and a new idle
+    /// stretch starts after it.
+    pub(super) fn model_call_completed(&self, metrics: &ModelCallMetrics, usage: &ModelUsage) {
         let now = now();
         let sent_at = now.checked_sub(metrics.total_latency).unwrap_or(now);
         let mut warming = self.warming();
         warming.record_prefix_read(sent_at);
+        warming.cached_tokens = usage
+            .cache_read_tokens
+            .unwrap_or_default()
+            .saturating_add(usage.cache_write_tokens.unwrap_or_default());
         warming.warmer.record_request();
         drop(warming);
         // The call may have followed a `process start` that holds the cache.
@@ -157,6 +180,18 @@ impl KeepWarm {
         let mut warming = self.warming();
         warming.last_prefix_read = None;
         warming.warmer.prefix_rewritten();
+    }
+
+    /// Starts `session`'s watcher, whose [`Self`] this is. Call once.
+    fn start_watcher(&self, session: &Arc<LoadedSession>) {
+        let watcher = watch(Arc::downgrade(session), Arc::clone(&self.changed));
+        let dropped = self.dropped.clone();
+        tokio::spawn(async move {
+            tokio::select! {
+                () = dropped.cancelled() => {}
+                () = watcher => {}
+            }
+        });
     }
 
     /// The warming state, brought up to date with the route: a route that
@@ -231,30 +266,24 @@ impl Sessions {
     /// Starts `session`'s cache warmer, if its host warms it. Call once, as
     /// the session is added.
     pub(super) fn watch_cache_warm(&self, session: &Arc<LoadedSession>) {
-        let Some(keep) = &session.cache_warm else {
-            return;
-        };
-        let watcher = watch(Arc::downgrade(session), Arc::clone(&keep.changed));
-        let dropped = keep.dropped.clone();
-        tokio::spawn(async move {
-            tokio::select! {
-                () = dropped.cancelled() => {}
-                () = watcher => {}
-            }
-        });
+        if let Some(keep) = session.cache_warm.as_ref().filter(|keep| keep.pings) {
+            keep.start_watcher(session);
+        }
     }
 }
 
 /// Steps `session`'s warmer whenever a hold may have started, and, while a
 /// process holds the cache, at each ping's due time and every [`HOLD_POLL`],
-/// until the session is gone.
+/// and its quiet compaction as it comes due, until the session is gone.
 async fn watch(session: Weak<LoadedSession>, changed: Arc<Notify>) {
     loop {
         let next = {
             let Some(session) = session.upgrade() else {
                 return;
             };
-            session.step_cache_warm().await
+            let ping = session.step_cache_warm().await;
+            let compaction = session.step_quiet_compaction().await;
+            ping.into_iter().chain(compaction).min()
         };
         match next {
             Some(next) => {
@@ -265,7 +294,7 @@ async fn watch(session: Weak<LoadedSession>, changed: Arc<Notify>) {
                     () = tokio::time::sleep(next.saturating_duration_since(now())) => {}
                 }
             }
-            // Nothing holds the cache; only a turn starts a process.
+            // Nothing holds the cache or is due; only a turn changes that.
             None => changed.notified().await,
         }
     }
