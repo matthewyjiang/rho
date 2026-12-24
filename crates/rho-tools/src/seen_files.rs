@@ -38,6 +38,15 @@ impl Memory {
             self.versions.entry(path).or_insert(version);
         }
     }
+
+    /// Adds one record to the log, if there is one.
+    fn keep(&self, path: &Path, version: FileVersion) {
+        if let Some(log) = &self.log {
+            if let Err(error) = append(&log.path, path, version) {
+                (log.on_error)(&log.path, error);
+            }
+        }
+    }
 }
 
 /// Where a memory is kept, and what to do when it can't be.
@@ -67,17 +76,17 @@ impl SeenFiles {
     /// Loads the log at `path`, then keeps the memory there: a later process
     /// that loads it knows what this one saw. A record that can't be added is
     /// passed to `on_error` with the log's path, and lives in this process
-    /// only.
+    /// only. Fails if the log can't be read, and then keeps nothing there.
     pub fn keep_in(&self, path: PathBuf, on_error: fn(&Path, io::Error)) -> io::Result<()> {
         let logged = read_log(&path)?;
         let mut memory = self.lock();
+        memory.log = Some(Log { path, on_error });
         for (file, version) in &memory.versions {
             if logged.get(file) != Some(version) {
-                append(&path, file, *version)?;
+                memory.keep(file, *version);
             }
         }
         memory.add(logged);
-        memory.log = Some(Log { path, on_error });
         Ok(())
     }
 
@@ -91,11 +100,7 @@ impl SeenFiles {
         if memory.versions.insert(path.to_path_buf(), version) == Some(version) {
             return;
         }
-        if let Some(log) = &memory.log {
-            if let Err(error) = append(&log.path, path, version) {
-                (log.on_error)(&log.path, error);
-            }
-        }
+        memory.keep(path, version);
     }
 
     /// Records the edits an edit tool made. An edit shows the agent only the
