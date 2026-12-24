@@ -338,9 +338,7 @@ impl Said {
             return Self::Nothing;
         }
         match super::peer_wake::turn_end(close.end, close.outcome, report) {
-            PeerTurnEnd::Answered { answer, report, .. } => match report {
-                // Its starter is told that the report is missing.
-                Some(ReportKind::Done) if answer.trim().is_empty() => Self::Other,
+            PeerTurnEnd::Answered { report, .. } => match report {
                 Some(ReportKind::Done) => Self::Done { at },
                 None => Self::Nothing,
                 Some(ReportKind::NeedsDecision | ReportKind::Blocked) => Self::Other,
@@ -385,9 +383,15 @@ pub(super) fn turn_ended(
     let told = marked
         .pull_requests
         .and_then(PullRequestInbox::take_merge_told);
-    let said = marked
-        .report
-        .map(|report| Said::of(close, report.last(), unix_ms() / 1000));
+    let said = marked.report.map(|report| match close.outcome {
+        // Its starter is told that the report it called for is missing.
+        Some(wire::TurnOutcome::Answered { text, .. })
+            if report.is_writing() && text.trim().is_empty() =>
+        {
+            Said::Other
+        }
+        _ => Said::of(close, report.last(), unix_ms() / 1000),
+    });
     let over = match said {
         Some(_) => WorkOver::Reported,
         None => WorkOver::Merged,

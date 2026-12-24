@@ -180,9 +180,14 @@ async fn each_report_reaches_a_busy_starter_with_its_own_text() {
         let notices = session_notifications(&sandbox, &lead);
         let text = notices.join("\n");
         let said = [question, result].map(|said| text.matches(said).count());
+        // A missing report has no text to come after the first's.
+        let in_order = match second {
+            Second::Text => text.find(question) < text.find(result),
+            Second::Blank => true,
+        };
         let heard = |state: &str| (reporter.to_string(), state.to_owned());
         assert_eq!(
-            (told(&notices), said, text.find(question) < text.find(last)),
+            (told(&notices), said, in_order),
             (
                 vec![heard("completed, reporting needs_decision"), heard(state)],
                 [1, results],
