@@ -610,3 +610,112 @@ async fn a_difference_is_not_resolved_by_the_shared_value_passing_through_it() {
     assert_eq!(answered.status, SharedStatus::Following);
     assert_eq!(answered.local.unwrap().value, timeout(80));
 }
+
+// Covers: a host only some machines have must not stop a value from being
+// shared. Owner: validation of a published group.
+#[tokio::test]
+async fn a_model_on_a_custom_host_can_be_published() {
+    let home = TempDir::new().unwrap();
+    let host = "provider = 'shared-setup-host'\nmodel = 'own'\nauth = 'none'\n";
+    fs::write(
+        home.path().join("config.toml"),
+        format!("[providers.custom.shared-setup-host]\nbase_url = 'http://127.0.0.1:9/v1'\n[model]\n{host}[internal_agents.permission-classifier]\n{host}"),
+    )
+    .unwrap();
+    let store = store(home.path());
+    let writer = store.start().await.unwrap().writer.unwrap();
+    for key in [CONVERSATION_MODEL, "behavior.permission_mode"] {
+        let item = get(&store, key).await;
+        let value = item.local.clone().unwrap().value;
+        let shared = store
+            .set(edit(&writer, &item, value.clone()))
+            .await
+            .unwrap();
+        assert_eq!(shared.status, SharedStatus::Following);
+        assert_eq!(shared.records[0].value, value);
+    }
+}
+
+// Covers: a machine must take later changes to the value it shared itself,
+// and undo must restore that value, not an older one. Owner: publication.
+#[tokio::test]
+async fn publishing_a_hand_edit_follows_it_unless_it_is_pinned() {
+    for pin in [false, true] {
+        let home = TempDir::new().unwrap();
+        let file = home.path().join("config.toml");
+        let write = |n| fs::write(&file, format!("[questionnaire]\ntimeout_seconds = {n}\n"));
+        write(40).unwrap();
+        let store = store(home.path());
+        let writer = start(&store).await;
+        let base = get(&store, TIMEOUT).await;
+        store.set(edit(&writer, &base, timeout(60))).await.unwrap();
+        write(70).unwrap();
+        let mut own = get(&store, TIMEOUT).await;
+        assert_eq!(own.status, SharedStatus::Override);
+        if pin {
+            own = store
+                .only_here(SharedOnlyHereParams::new(
+                    writer.clone(),
+                    own.item.clone(),
+                    own.records[0].counts.clone(),
+                    own.local.clone().unwrap(),
+                    timeout(70),
+                ))
+                .await
+                .unwrap();
+        }
+        let shared = store.set(edit(&writer, &own, timeout(70))).await.unwrap();
+        let next = store
+            .set(edit(&writer, &shared, timeout(80)))
+            .await
+            .unwrap();
+        let (status, value) = if pin {
+            (SharedStatus::Override, 70)
+        } else {
+            (SharedStatus::Following, 80)
+        };
+        assert_eq!((shared.status, next.status), (status.clone(), status));
+        assert_eq!(next.local.unwrap().value, timeout(value));
+        let mut undo = SharedStopParams::new(writer);
+        undo.undo = true;
+        store.stop(undo).await.unwrap();
+        assert_eq!(get(&store, TIMEOUT).await.local.unwrap().value, timeout(70));
+    }
+}
+
+// Covers: a value that arrives before this machine can read its own is not a
+// difference to ask about. Owner: joining.
+#[tokio::test]
+async fn a_setting_that_becomes_readable_with_the_shared_value_follows() {
+    let home = TempDir::new().unwrap();
+    let file = home.path().join("config.toml");
+    let advisor = "internal_agents.advisor";
+    fs::write(&file, format!("[{advisor}]\nreasoning = 'high'\n")).unwrap();
+    let store = store(home.path());
+    store.start().await.unwrap();
+    let peer = SharedWriter::new(id(), "peer".into());
+    let value = vec![
+        SettingChange::Set {
+            key: SettingKey::new(advisor),
+            value: SettingValue::Model(ModelSelection::Rho {
+                provider: "openai".into(),
+                model: "gpt-5.5".into(),
+            }),
+        },
+        reset(&format!("{advisor}.reasoning")),
+    ];
+    let record =
+        records::stamp(&[], peer.clone(), SettingKey::new(advisor), vec![], value).unwrap();
+    store.receive(&peer.machine, vec![record]).await.unwrap();
+    let unknown = get(&store, advisor).await;
+    assert_eq!(unknown.status, SharedStatus::UpdateRequired);
+    assert!(!unknown.unanswered);
+    fs::write(
+        &file,
+        format!("[{advisor}]\nprovider = 'openai'\nmodel = 'gpt-5.5'\nauth = 'api-key'\n"),
+    )
+    .unwrap();
+    let known = get(&store, advisor).await;
+    assert_eq!(known.status, SharedStatus::Following);
+    assert!(!known.unanswered);
+}

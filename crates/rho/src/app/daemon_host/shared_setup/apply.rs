@@ -1,5 +1,5 @@
-//! Both delivery paths use the same comparison and write. Only an explicit
-//! change from a person can approve a sensitive setting.
+//! Both delivery paths use the same comparison and write. Only a person's
+//! `follow` can approve a sensitive setting.
 
 use super::*;
 use records::Merge;
@@ -130,7 +130,7 @@ impl Item {
             self.records.clone(),
             status,
         );
-        view.unanswered = self.unanswered;
+        view.unanswered = self.unanswered && self.approved.is_none();
         for record in &self.records {
             if !view
                 .choices
@@ -227,14 +227,6 @@ impl SharedStore {
         }
         if changed {
             item.approved = None;
-            if item.applied.is_none() {
-                let matches = item
-                    .candidate()
-                    .is_some_and(|r| snapshot.values.get(&key) == Some(&r.value));
-                if !matches || source == Source::Edit {
-                    item.unanswered = !matches;
-                }
-            }
         }
         if !changed || item.blocked() {
             let view = item.view(&key, Some(&snapshot));
@@ -242,6 +234,15 @@ impl SharedStore {
                 self.save(&state)?;
             }
             return Ok(view);
+        }
+        // Publishing the value in use here joins it, unless it is pinned.
+        let local = snapshot.values.get(&key);
+        let matches = item.candidate().map(|r| &r.value) == local;
+        let follows = local.is_some_and(|v| item.follows(v));
+        let pinned = item.applied.as_ref().is_some_and(|a| a.pinned);
+        if source == Source::Edit && matches && !follows && !pinned {
+            item.applied = None;
+            item.unanswered = false;
         }
         self.decide(&mut state, snapshot, key, /*record_changed*/ true)
             .await
@@ -279,11 +280,10 @@ impl SharedStore {
         let effects = snapshot
             .allows(&params.item, &candidate.value)
             .map_err(unusable)?;
-        if effects != params.allows || effects.contains(&SharedEffect::Unknown) {
+        if effects != params.allows {
             return Err(moved(SharedMoved::Allows));
         }
         item.approved = Some((params.local, params.allows));
-        item.unanswered = false;
         self.decide(
             &mut state,
             snapshot,
@@ -326,6 +326,9 @@ impl SharedStore {
         let active = state.active.as_mut().ok_or_else(conflict)?;
         let item = active.items.get_mut(&key).ok_or_else(conflict)?;
         let current = snapshot.values.get(&key);
+        // Until answered, even if the shared value passes through this one.
+        item.unanswered |= item.applied.is_none()
+            && current.is_some_and(|v| item.candidate().is_none_or(|r| r.value != *v));
         let pending = match (item.candidate(), current) {
             (Some(_), None) => Some(SharedStatus::UpdateRequired),
             (Some(record), Some(local))
@@ -398,12 +401,11 @@ impl SharedStore {
         if item.local(current) != params.local {
             return Err(conflict());
         }
-        if current != &params.value {
-            snapshot
-                .usable(&key, &params.value)
-                .await
-                .map_err(unusable)?;
-        }
+        snapshot
+            .usable(&key, &params.value)
+            .await
+            .map_err(unusable)?;
+        item.approved = None;
         self.commit(&mut state, snapshot, key, Write::Pin(params.value))
             .await
     }
@@ -425,6 +427,10 @@ impl SharedStore {
             revision: Uuid::new_v4().to_string(),
         };
         if *current == value {
+            if !pinned && !item.follows(current) {
+                // Nothing replaced since the person's own choice of it.
+                item.before = None;
+            }
             item.applied = Some(next);
             item.set_pending(None);
         } else {

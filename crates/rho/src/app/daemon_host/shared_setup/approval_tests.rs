@@ -244,7 +244,7 @@ async fn changing_only_the_effective_classifier_revokes_consent_during_sign_in()
 async fn a_conversation_model_approval_cannot_survive_changed_classifier_inheritance() {
     let home = tempfile::tempdir().unwrap();
     let file = home.path().join("config.toml");
-    let text = format!("[model]\nprovider = 'openai'\nmodel = 'gpt-5.4'\nauth = 'api-key'\n[{MODEL}]\nreasoning = 'high'\n");
+    let text = format!("[model]\nprovider = 'openai'\nmodel = 'gpt-5.4'\nauth = 'api-key'\n[{MODEL}]\nreasoning = 'high'\n[{MODEL}-screen]\nallow_threshold_percent = 80\n");
     std::fs::write(&file, &text).unwrap();
     let mut daemon = store(home.path());
     daemon.test_auths = Some(Vec::new());
@@ -259,19 +259,42 @@ async fn a_conversation_model_approval_cannot_survive_changed_classifier_inherit
     }];
     let proposal = daemon.set(edit(&writer, &current, value)).await.unwrap();
     let yes = follow(&writer, &proposal);
-    assert!(matches!(
-        yes.allows.as_slice(),
-        [SharedEffect::Classifier { .. }]
-    ));
+    let changed: Vec<_> = yes
+        .allows
+        .iter()
+        .map(|effect| match effect {
+            SharedEffect::Classifier { key, .. } => key.as_str(),
+            other => panic!("unexpected effect {other:?}"),
+        })
+        .collect();
+    assert_eq!(changed, [MODEL, &format!("{MODEL}-screen")]);
     let pending = daemon.follow(yes).await.unwrap();
     assert!(matches!(
         pending.status,
         SharedStatus::SignInRequired { .. }
     ));
+    assert!(!pending.unanswered);
     std::fs::write(&file, text.replace("high", "low")).unwrap();
     daemon.test_auths = Some(vec!["api-key".into()]);
     let changed = get(&daemon, CONVERSATION_MODEL).await;
     assert_eq!(changed.local, proposal.local);
     assert_ne!(changed.choices, proposal.choices);
     assert_eq!(changed.status, SharedStatus::Override);
+    assert!(changed.unanswered);
+
+    // The yes lapsed, so the shared value may still pass through the local
+    // one without taking this machine along.
+    let peer = SharedWriter::new(id(), "peer".into());
+    let mut held = changed;
+    for value in [
+        held.local.clone().unwrap().value,
+        held.records[0].value.clone(),
+    ] {
+        let counts = held.records[0].counts.clone();
+        let record = records::stamp(&held.records, peer.clone(), held.item, counts, value).unwrap();
+        daemon.receive(&peer.machine, vec![record]).await.unwrap();
+        held = get(&daemon, CONVERSATION_MODEL).await;
+        assert!(held.unanswered);
+        assert_eq!(held.local, proposal.local);
+    }
 }

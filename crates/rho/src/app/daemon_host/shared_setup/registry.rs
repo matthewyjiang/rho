@@ -22,6 +22,7 @@ use crate::{
         ModelKind,
     },
     permission::PermissionMode,
+    permission_classifier::DECISION_SCREEN_ID,
 };
 
 const PERMISSION: &str = "behavior.permission_mode";
@@ -201,30 +202,25 @@ impl Snapshot {
         {
             return Err(refused());
         }
-        let mut doc = ConfigDocument::default();
-        // Alias definitions are local. Supply a neutral target for each name.
-        for member in value {
-            let SettingChange::Set {
-                value: SettingValue::Model(selection),
+        // Hosts and aliases are each machine's own, so check the group with a
+        // neutral model. Each machine checks the real one before using it.
+        let mut neutral = value.clone();
+        for member in &mut neutral {
+            if let SettingChange::Set {
+                value: SettingValue::Model(ModelSelection::Rho { provider, model }),
                 ..
             } = member
-            else {
-                continue;
-            };
-            if let ModelSelection::Rho { provider, model } = selection {
+            {
                 if provider.trim().is_empty() || model.trim().is_empty() {
                     return Err(refused());
                 }
-                if let Some(name) = model.strip_prefix('@') {
-                    doc.set_item_at(
-                        &["model", "aliases", name],
-                        Some(toml_edit::value("target")),
-                    );
-                }
+                *provider = "openai".into();
+                *model = "target".into();
             }
         }
-        let (config, _) = apply_agent_changes(&mut doc, value).map_err(|_| refused())?;
-        Self::check_stored(&doc, &config, value).map_err(|_| refused())
+        let mut doc = ConfigDocument::default();
+        let (config, _) = apply_agent_changes(&mut doc, &neutral).map_err(|_| refused())?;
+        Self::check_stored(&doc, &config, &neutral).map_err(|_| refused())
     }
 
     fn preview(&self, item: &SettingKey, value: &SharedValue) -> Result<Config, SharedStatus> {
@@ -332,6 +328,10 @@ impl Snapshot {
         key: &SettingKey,
         value: &SharedValue,
     ) -> Result<(), SharedStatus> {
+        // A value already in use is not written, so it needs no sign-in.
+        if self.values.get(key) == Some(value) {
+            return Ok(());
+        }
         let mut after = self.preview(key, value)?;
         let conversation = after
             .conversation_model
@@ -349,8 +349,7 @@ impl Snapshot {
             (selected || self.config.internal_agent_model(id) != Some(agent)).then_some(model)
         });
         let agents: Vec<_> = agents.collect();
-        // A value already in use is not written, so it needs no sign-in.
-        if self.values.get(key) == Some(value) || (conversation.is_none() && agents.is_empty()) {
+        if conversation.is_none() && agents.is_empty() {
             return Ok(());
         }
 
@@ -393,9 +392,7 @@ impl Snapshot {
     ) -> Result<Vec<SharedEffect>, SharedStatus> {
         let current = self.values.get(item).ok_or(SharedStatus::UpdateRequired)?;
         let mut effects = Vec::new();
-        let sensitive =
-            matches!(item.as_str(), PERMISSION | CONVERSATION_MODEL) || endpoint(item.as_str());
-        if current == value || !sensitive {
+        if current == value {
             return Ok(effects);
         }
         let after = self.preview(item, value)?;
@@ -422,18 +419,18 @@ impl Snapshot {
                 to: after.permission_mode.to_string(),
             });
         }
-        // A partial classifier can inherit its model, provider or auth from
-        // the conversation model. Its own TOML need not have changed.
-        let from = self
-            .config
-            .internal_agent_model(PERMISSION_CLASSIFIER_AGENT_ID);
-        let to = after.internal_agent_model(PERMISSION_CLASSIFIER_AGENT_ID);
-        if from != to {
-            effects.push(SharedEffect::Classifier {
-                key: SettingKey::new("internal_agents.permission-classifier"),
-                from: from.map(classifier).map(Box::new),
-                to: to.map(classifier).map(Box::new),
-            });
+        // A partial classifier or screen can inherit its model, provider or
+        // auth from the conversation model. Its own TOML need not have changed.
+        for id in [PERMISSION_CLASSIFIER_AGENT_ID, DECISION_SCREEN_ID] {
+            let from = self.config.internal_agent_model(id).map(classifier);
+            let to = after.internal_agent_model(id).map(classifier);
+            if from != to {
+                effects.push(SharedEffect::Classifier {
+                    key: SettingKey::new(format!("internal_agents.{id}")),
+                    from: from.map(Box::new),
+                    to: to.map(Box::new),
+                });
+            }
         }
         Ok(effects)
     }
