@@ -10,8 +10,16 @@
 //! `config.toml`, where loading names them. Besides the stderr notice, the
 //! upgrade leaves a note the next TUI shows once
 //! ([`super::upgrade_2x_note`]).
+//!
+//! Where the files cannot be written, as when `config.toml` links into a
+//! read-only folder, it stays as it is and the process reads it as upgraded
+//! ([`unsaved`]). The next start tries again.
 
-use std::path::{Path, PathBuf};
+use std::{
+    collections::HashMap,
+    path::{Path, PathBuf},
+    sync::{LazyLock, Mutex, MutexGuard, PoisonError},
+};
 
 use anyhow::Context;
 use rho_providers::credentials::{CredentialStoreBackend, WebSearchCredential};
@@ -21,20 +29,23 @@ use super::{
     document::{shown, ConfigDocument},
     migrate_2x::{migrate_2x, Change, MigratedFile},
 };
-use crate::config_writer::{write_bytes_atomically, Replacement};
+use crate::config_writer::{write_bytes_atomically, ReplaceError, Replacement};
 
 /// What one upgrade did, for the startup notice and the TUI's note.
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) struct Upgraded {
-    /// The 2.x `config.toml`, as it was.
-    pub(crate) backup: PathBuf,
+    /// The 2.x `config.toml`, as it was: the backup, or the file itself when
+    /// [`Self::unsaved`].
+    pub(crate) original: PathBuf,
+    /// Why the upgrade is only in this process's memory.
+    pub(crate) unsaved: Option<String>,
     /// What [`migrate_2x`] changed, in order.
     pub(crate) report: Vec<Change>,
     /// 2.x keys, as the file named them, whose 3.0 file or credential
     /// store already held a different value, which was kept.
     pub(crate) already_set: Vec<String>,
     /// Why the plaintext web-search keys did not reach the credential
-    /// store. They are in [`Self::backup`] only.
+    /// store. They are in [`Self::original`] only.
     pub(crate) secrets_error: Option<String>,
 }
 
@@ -88,7 +99,14 @@ pub(crate) fn upgrade_2x(
         return Ok(None);
     };
 
-    let backup = back_up(config_path, &original)?;
+    // The first reason a file could not be written. `config.toml` then stays
+    // as it is, so that the next start does the whole upgrade.
+    let mut unsaved = None;
+    let mut original_at = config_path.to_owned();
+    match back_up(config_path, &original) {
+        Ok(backup) => original_at = backup,
+        Err(error) => unsaved = Some(error),
+    }
     let mut already_set = Vec::new();
     for (file, path, moved) in [
         (
@@ -122,10 +140,16 @@ pub(crate) fn upgrade_2x(
         if text == existing.clone().unwrap_or_default() {
             continue;
         }
-        if let Some(existing) = &existing {
-            back_up(&path, existing)?;
+        let backed_up = existing
+            .as_deref()
+            .map_or(Ok(()), |existing| back_up(&path, existing).map(drop));
+        let written = match backed_up {
+            Ok(()) => replace(&path, existing.as_deref(), &text)?,
+            Err(error) => Written::No(error),
+        };
+        if let Written::No(error) = written {
+            unsaved.get_or_insert(error);
         }
-        replace(&path, existing.as_deref(), &text)?;
     }
 
     let agent = ConfigDocument::from(migrated.agent);
@@ -157,13 +181,25 @@ pub(crate) fn upgrade_2x(
             Err(error) => secrets_error = Some(format!("{error:#}")),
         }
     }
+    if unsaved.is_none() {
+        if let Written::No(error) = replace(config_path, Some(&original), &agent.text())? {
+            unsaved = Some(error);
+        }
+    }
     let upgraded = Upgraded {
-        backup,
+        original: match unsaved {
+            Some(_) => config_path.to_owned(),
+            None => original_at,
+        },
+        unsaved: unsaved.map(|error| format!("{error:#}")),
         report: migrated.report,
         already_set,
         secrets_error,
     };
-    replace(config_path, Some(&original), &agent.text())?;
+    if upgraded.unsaved.is_some() {
+        in_memory().insert(original, agent.into());
+        return Ok(Some(upgraded));
+    }
     // After `config.toml`, so the note tells only of an upgrade that was
     // done. A note that cannot be written costs only the TUI's copy of the
     // notice.
@@ -171,6 +207,18 @@ pub(crate) fn upgrade_2x(
         tracing::warn!("could not leave the config upgrade note: {error:#}");
     }
     Ok(Some(upgraded))
+}
+
+/// The 3.0 document for `text`, a 2.x `config.toml` this process could not
+/// upgrade on disk. Whatever edits and saves it saves the upgrade too.
+pub(super) fn unsaved(text: &str) -> Option<DocumentMut> {
+    in_memory().get(text).cloned()
+}
+
+/// The upgrades that could not be saved, by the text they are of.
+fn in_memory() -> MutexGuard<'static, HashMap<String, DocumentMut>> {
+    static IN_MEMORY: LazyLock<Mutex<HashMap<String, DocumentMut>>> = LazyLock::new(Mutex::default);
+    IN_MEMORY.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
 /// Whether a line of an upgrade's report needs the user to act.
@@ -182,12 +230,19 @@ pub(crate) enum Severity {
 
 impl Upgraded {
     /// The lines startup prints: where the original is, what moved where,
-    /// and one warning for everything that was not carried over.
+    /// and one warning for everything that was not carried over. An upgrade
+    /// that was not saved runs at every start, so it is one line.
     pub(crate) fn notice(&self, config_path: &Path) -> Vec<String> {
+        if let Some(error) = &self.unsaved {
+            return vec![format!(
+                "warning: could not update {} from the rho 2.x layout ({error}); using its settings without saving them",
+                config_path.display()
+            )];
+        }
         let header = format!(
             "note: updated {} from the rho 2.x layout; the original is at {}",
             config_path.display(),
-            self.backup.display()
+            self.original.display()
         );
         std::iter::once(header)
             .chain(self.changes().into_iter().map(|(severity, line)| {
@@ -261,7 +316,7 @@ impl Upgraded {
                 format!(
                     "could not move {} to the credential store ({error}); set them again from the copy in {}",
                     stored.join(", "),
-                    self.backup.display()
+                    self.original.display()
                 ),
             )),
         }
@@ -307,17 +362,27 @@ fn read(path: &Path) -> anyhow::Result<Option<String>> {
     }
 }
 
+/// Whether [`replace`] wrote the file.
+enum Written {
+    Yes,
+    /// It cannot be, for this reason, and is as it was.
+    No(anyhow::Error),
+}
+
 /// Replaces `path`, which was read as `read`, with `text`. An edit someone
 /// saved since stays, and fails the upgrade: the next start runs it again
 /// on what the file then holds. Another rho upgrading the file at the same
 /// time leaves the same text, which is as good.
-fn replace(path: &Path, read: Option<&str>, text: &str) -> anyhow::Result<()> {
-    let replaced = crate::settled_file::replace(path, read, text)
-        .with_context(|| format!("failed to write {}", path.display()))?;
-    match replaced {
-        Replacement::Done => Ok(()),
-        Replacement::Changed if self::read(path)?.as_deref() == Some(text) => Ok(()),
-        Replacement::Changed => anyhow::bail!(
+fn replace(path: &Path, read: Option<&str>, text: &str) -> anyhow::Result<Written> {
+    let context = || format!("failed to write {}", path.display());
+    match crate::settled_file::replace(path, read, text) {
+        Ok(Replacement::Done) => Ok(Written::Yes),
+        Ok(Replacement::Changed) if self::read(path)?.as_deref() == Some(text) => Ok(Written::Yes),
+        Err(error @ ReplaceError::Io(_)) => {
+            Ok(Written::No(anyhow::Error::from(error).context(context())))
+        }
+        Err(error @ ReplaceError::Stranded { .. }) => Err(error).with_context(context),
+        Ok(Replacement::Changed) => anyhow::bail!(
             "{} was edited while rho updated it from the 2.x layout; start rho again",
             path.display()
         ),

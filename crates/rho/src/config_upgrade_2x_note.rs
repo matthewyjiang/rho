@@ -80,7 +80,7 @@ fn text(config_path: &Path, upgraded: &Upgraded) -> String {
     let footer = [
         format!(
             "the original is saved at {}",
-            crate::paths::display(&upgraded.backup)
+            crate::paths::display(&upgraded.original)
         ),
         format!("what changed in rho 3: {UPGRADE_GUIDE}"),
     ];

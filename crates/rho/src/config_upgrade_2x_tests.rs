@@ -119,8 +119,8 @@ fn a_home_saved_by_2x_loads_with_its_settings() {
             TuiSettings::load(dir.path()).unwrap(),
             config.permission_mode,
             config.credential_store,
-            std::fs::read_to_string(&upgraded.backup).unwrap(),
-            upgraded.backup,
+            std::fs::read_to_string(&upgraded.original).unwrap(),
+            upgraded.original,
         ),
         (
             TuiSettings {
@@ -178,7 +178,7 @@ fn values_in_the_3_0_files_win_and_rewritten_files_are_backed_up() {
     assert_eq!(
         (
             upgraded.already_set,
-            upgraded.backup,
+            upgraded.original,
             read(dir.path(), "config.toml.2x.bak.1"),
             read(dir.path(), "config.toml.2x.bak"),
             read(dir.path(), "tui.toml"),
@@ -375,4 +375,54 @@ fn an_upgrade_finished_by_another_rho_is_as_good() {
     });
 
     assert!(upgraded.unwrap().is_some());
+}
+
+// Covers: a 2.x config that links into a read-only folder does not stop rho:
+// every start uses its settings, the permission mode first, and says in one
+// line that they were not saved, without a note for the TUI. The file stays
+// as it is until rho can write it, and the next save of a setting then
+// saves the upgrade with it.
+// Owner: config upgrade
+#[cfg(unix)]
+#[test]
+fn a_config_that_cannot_be_written_is_upgraded_in_memory() {
+    use std::{fs::Permissions, os::unix::fs::PermissionsExt};
+
+    let (home, store) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let original = format!("# kept in a read-only folder\n{SAVED_BY_2X}");
+    write(store.path(), "config.toml", &original);
+    let path = home.path().join("config.toml");
+    std::os::unix::fs::symlink(store.path().join("config.toml"), &path).unwrap();
+    let mode = |mode| std::fs::set_permissions(store.path(), Permissions::from_mode(mode)).unwrap();
+    mode(0o555);
+
+    for _ in 0..2 {
+        let upgraded = upgrade(home.path()).expect("the file still holds 2.x keys");
+        assert_eq!(
+            (upgraded.original.as_path(), upgraded.notice(&path).len()),
+            (path.as_path(), 1)
+        );
+    }
+    let config = Config::load(Some(path.clone())).unwrap();
+    let unsaved = Config::edit(&path, |config| config.rtk = false).is_err();
+    let unchanged = Config::edit(&path, |_| ()).is_ok();
+    mode(0o755);
+    assert_eq!(
+        (config.permission_mode, unsaved, unchanged),
+        (PermissionMode::Plan, true, true)
+    );
+    assert!(TuiSettings::load(home.path()).unwrap().zen_mode);
+    assert_eq!(crate::config::take_upgrade_note(home.path()), None);
+    assert_eq!(
+        read(store.path(), "config.toml").as_deref(),
+        Some(original.as_str())
+    );
+
+    Config::edit(&path, |config| config.rtk = false).unwrap();
+    assert!(upgrade(home.path()).is_none());
+    let config = Config::load(Some(path)).unwrap();
+    assert_eq!(
+        (config.permission_mode, config.rtk),
+        (PermissionMode::Plan, false)
+    );
 }
