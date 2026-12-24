@@ -575,6 +575,44 @@ fn mcp_identity(server: &str, tool: &str) -> McpToolIdentity {
     }
 }
 
+// Covers: a patch of two files, one of them added empty, has lines for the
+// other alone; its card's header only counts the files, so without a File row
+// nothing said which file the lines belong to
+// Owner: interactive presenter
+#[test]
+fn a_diff_card_of_two_files_names_the_only_one_with_lines() {
+    use rho_protocol::display::{
+        DiffRow, DiffRowKind, ToolBody, ToolCard, ToolCardStatus, ToolFamily, ToolHeader,
+    };
+
+    let dir = tempfile::TempDir::new().unwrap();
+    let view = ToolView {
+        kind: ToolKind::Edit(rho_tools::EditFormat::ApplyPatch),
+        name: "apply_patch".into(),
+        arguments: serde_json::json!({}),
+        metadata: ToolMetadata::default()
+            .affected_path("empty.txt")
+            .affected_path("notes.txt")
+            .diff(
+                "No changes.\n\n--- a/notes.txt\n+++ b/notes.txt\n@@ -1,2 +1,2 @@\n one\n-two\n+TWO\n",
+            ),
+    };
+    assert_eq!(
+        finished_card(&view, "", true, dir.path(), /*data*/ None),
+        ToolCard::new(
+            ToolCardStatus::Ok,
+            ToolFamily::FileDiff,
+            ToolHeader::call("apply_patch", Some("2 files".into())),
+        )
+        .with_body(ToolBody::Diff(vec![
+            DiffRow::file_header("notes.txt", Some((1, 1))),
+            DiffRow::new(DiffRowKind::Context, Some(1), "one"),
+            DiffRow::new(DiffRowKind::Removed, Some(2), "two"),
+            DiffRow::new(DiffRowKind::Added, Some(2), "TWO"),
+        ]))
+    );
+}
+
 // Covers: successful MCP results keep provenance/args and add a line count
 // plus the output body
 // Owner: interactive presenter

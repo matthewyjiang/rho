@@ -536,11 +536,6 @@ fn render_child_groups(
                 // stats). Still feed DiffSyntax so language paint tracks path.
                 if row.kind == DiffRowKind::File {
                     let _ = syntax.paint_row(row);
-                    if paint_remaining == 0 {
-                        total_rows =
-                            total_rows.saturating_add(estimate_diff_row_rows(row, gutter, width));
-                        continue;
-                    }
                     let spans = file_section_spans(row);
                     take_group(
                         &mut body_groups,
@@ -656,10 +651,14 @@ fn estimate_diff_rows(rows: &[DiffRow], gutter: usize, width: usize) -> usize {
 }
 
 fn estimate_diff_row_rows(row: &DiffRow, gutter: usize, width: usize) -> usize {
-    if row.kind == DiffRowKind::File || row.kind == DiffRowKind::Meta {
-        let prefix_width = display_width(CHILD_CONTENT_INDENT);
-        let content_width = width.saturating_sub(prefix_width).max(1);
-        return wrap_line_hard(&row.text, content_width).len().max(1);
+    match row.kind {
+        DiffRowKind::File => {
+            return push_wrapped_tree_fact(file_section_spans(row), width).len();
+        }
+        DiffRowKind::Context | DiffRowKind::Added | DiffRowKind::Removed | DiffRowKind::Skip => {}
+        // `Meta`, `Unknown`, or a kind a newer protocol adds, as
+        // `push_diff_row` draws them.
+        _ => return estimate_plain_body_rows(&row.text, width),
     }
     let number = match (gutter, row.line) {
         (0, _) => 0,

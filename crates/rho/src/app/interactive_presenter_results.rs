@@ -208,9 +208,10 @@ pub(super) fn diff_card(
         return card;
     }
 
-    // Path appears once: multi-file File section headers own path + counts;
-    // single-file headers already name the path, so DiffStat is counts only.
-    let include_file_headers = files.len() > 1;
+    // Path appears once: a header that only counts the files leaves path and
+    // counts to File section rows, even when one file alone has lines to show;
+    // a header that names its file needs only a DiffStat of counts.
+    let include_file_headers = header_paths.len() > 1;
     for file in &files {
         match file.change {
             DiffCardChange::Delete => {

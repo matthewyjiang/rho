@@ -144,6 +144,37 @@ fn multi_file_diff_connects_body_under_section_headers() {
     );
 }
 
+// Covers: a diff's file heading was measured without its counts, and a note
+// without its word wrap, so a card they made one row too tall could not expand
+// Owner: pure TUI layout
+#[test]
+fn a_card_cut_by_a_wrapped_heading_or_note_can_expand() {
+    let width = 40;
+    for first in [
+        DiffRow::file_header("a/path/of/thirty/columns/x.txt", Some((1, 0))),
+        // 36 columns fit: cut at the width this takes 2 rows, by words 3.
+        DiffRow::new(
+            DiffRowKind::Meta,
+            None,
+            format!("{} {} {}", "a".repeat(20), "b".repeat(20), "c".repeat(20)),
+        ),
+    ] {
+        let card = ToolCard::new(
+            ToolCardStatus::Ok,
+            ToolFamily::FileDiff,
+            ToolHeader::call("apply_patch", Some("2 files".into())),
+        )
+        .with_body(ToolBody::Diff(vec![
+            first,
+            DiffRow::new(DiffRowKind::Added, Some(1), "A"),
+        ]));
+
+        let children = render(&card, width).len() - 1;
+        assert!(card_is_toggleable(&card, width, children - 1), "{card:?}");
+        assert!(!card_is_toggleable(&card, width, children), "{card:?}");
+    }
+}
+
 // Covers: fact wrap prefers whitespace over hard mid-word cuts (same as headers).
 // Owner: pure TUI layout
 #[test]

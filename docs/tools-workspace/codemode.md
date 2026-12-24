@@ -246,8 +246,8 @@ received so far. Earlier rows remain available rather than being discarded.
 
 The card keeps its source shape during execution and after it finishes, when
 the header gains the nested-call count. Completed and resumed cards use the
-normal collapsed view from the beginning of the script; resumed sessions omit
-the count.
+normal collapsed view from the beginning of the script. Sessions saved by older
+Rho versions resume without the count.
 
 Scripts use Python-style highlighting. Source lines up to 4 KiB keep their colors
 when wrapped across terminal rows. Longer lines remain readable as plain text,
