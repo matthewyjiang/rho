@@ -54,6 +54,7 @@ mod cliproxyapi;
 mod compression;
 mod configured;
 mod devices;
+mod ending;
 mod features;
 mod global_files;
 mod hooks_config;
@@ -215,7 +216,6 @@ impl DaemonHost {
             shutdown: shutdown.clone(),
         };
         Self {
-            shared_setup,
             socket,
             started_at,
             started: Instant::now(),
@@ -227,7 +227,12 @@ impl DaemonHost {
                 .with_runtime_installs(Arc::clone(&work.installs))
                 .with_logins(Arc::clone(&logins))
                 .with_push(Arc::clone(&push))
-                .with_mesh(this_machine.clone(), Arc::clone(&sessions)),
+                .with_mesh(
+                    this_machine.clone(),
+                    Arc::clone(&sessions),
+                    Arc::clone(&shared_setup),
+                ),
+            shared_setup,
             work,
             sessions,
             logins,
@@ -252,42 +257,6 @@ impl DaemonHost {
         self.machine
             .links()
             .expect("a daemon's machine keeps its links")
-    }
-
-    /// Starts the daemon's stop: refuses new sessions and prompts, detaches
-    /// every attached client as `daemon_stopping`, then requests the
-    /// transport's `shutdown`, which closes the connections, each told how
-    /// the daemon ends (`rho/daemon/stopping`). How every stop begins, from
-    /// `rho/daemon/stop` or a signal.
-    pub(super) fn begin_stop(&self) {
-        self.begin(Ending::Stop);
-    }
-
-    /// Starts the daemon's restart, as [`Self::begin_stop`] starts its stop
-    /// but telling clients `restarting`; the caller re-executes the daemon
-    /// once its turns are stopped. The session turns it interrupts that may
-    /// continue are marked for the re-executed daemon to continue (see
-    /// `sessions/restart_resume.rs`).
-    pub(super) fn begin_restart(&self) {
-        self.begin(Ending::Restart);
-    }
-
-    /// Starts the daemon's stop for a client that has another daemon take
-    /// its place, as [`Self::begin_stop`] does but telling clients so.
-    fn begin_replace(&self) {
-        self.begin(Ending::Replace);
-    }
-
-    fn begin(&self, ending: Ending) {
-        self.shutdown.request(ending, |ending| {
-            // Before any turn stops, so the registry records each turn the
-            // stop interrupts as this ending leaves it.
-            self.jobs.stopping_for(ending);
-            self.sessions.begin_stop(match ending {
-                Ending::Stop | Ending::Replace => DetachReason::DaemonStopping,
-                Ending::Restart => DetachReason::Restarting,
-            });
-        });
     }
 
     /// Everything a restart would cut short, which an upgrade waits for.

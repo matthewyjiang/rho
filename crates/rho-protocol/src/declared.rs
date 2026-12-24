@@ -339,10 +339,12 @@ const NEEDS_ANSWER: &[&str] = &[
 /// The methods a linked machine's connection may call, in name order: session
 /// control, as the `sessions` tool makes it, what it reads, what keeps
 /// the link itself, vouched devices' and machines' codes, the removal of a
-/// machine and a device's revoke. No terminal, file, setting, secret,
-/// pairing of its own choosing or sync: a link lets another machine run
-/// and talk to sessions here, vouch for a device or a machine as this
-/// machine allows, and take a link or a device away, nothing more. The
+/// machine and a device's revoke, and the settings a person shares. No
+/// terminal, file, secret, pairing of its own choosing or sync, and no
+/// setting but a shared one: a link lets another machine run and talk to
+/// sessions here, vouch for a device or a machine as this machine allows,
+/// take a link or a device away, and pass on what a person set for all
+/// their machines, nothing more. The
 /// calls that start or drive a session run through
 /// [`crate::LinkedService`], which holds each to the link's grant here;
 /// the mints are held to this machine's vouch rules
@@ -367,6 +369,11 @@ const FOR_LINKED_MACHINES: &[&str] = &[
     // The rest of what two linked machines say over their live link.
     MESH_NOTICES,
     MESH_PING,
+    // The settings a person shares between machines, which this machine
+    // takes only while a person has sharing on here, whom a person asked to
+    // stop, both only by way of machines it lets do all a new link may, and
+    // whether the caller shares, which gives it no rights.
+    MESH_SHARED_EXCHANGE,
     // A machine the caller removed from every machine, which this one
     // unlinks: taking access away only narrows what any machine may do.
     MESH_UNLINK_PEER,

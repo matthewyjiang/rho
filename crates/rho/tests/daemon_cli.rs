@@ -263,6 +263,10 @@ mod mesh_join;
 #[cfg(unix)]
 #[path = "support/daemon_mesh_revoke.rs"]
 mod mesh_revoke;
+// Unix: its machines have the bridges `devices` sets up.
+#[cfg(unix)]
+#[path = "support/daemon_mesh_shared.rs"]
+mod mesh_shared;
 // Unix: its machines' bridges are the ones `devices` sets up, and its
 // stand-ins are shell scripts.
 #[cfg(unix)]

@@ -24,7 +24,8 @@
 //! linked machine vouches for, are in [`vouch`]; linking a new machine
 //! with every machine one is linked with, in [`join`]; removing a machine
 //! from every machine, in [`remove`]; revoking a device everywhere, and on
-//! a linked machine's word, in [`revoke`].
+//! a linked machine's word, in [`revoke`]; passing on the settings a
+//! person shares, in [`shared`].
 //! An unlink on either side, or a token the other side refuses, tells the
 //! sessions here that nothing more will be heard of theirs there.
 
@@ -32,23 +33,24 @@ mod join;
 mod linked;
 mod remove;
 pub(super) mod revoke;
+mod shared;
 pub(super) mod vouch;
 mod vouching;
 
 use std::sync::{Arc, Weak};
 
 use rho_protocol::{
-    Caller, DaemonIdentity, ErrorCode, LinkedMachine, ListenRefusal, MeshAcceptVouchedParams,
-    MeshAcceptVouchedResponse, MeshAwayParams, MeshAwayResponse, MeshDeviceMintParams,
-    MeshDeviceRevokeParams, MeshDeviceRevokeResponse, MeshGrantGetParams, MeshGrantReportParams,
-    MeshGrantReportResponse, MeshGrantResponse, MeshGrantSetParams, MeshGrantUpdateParams,
-    MeshLinkAllParams, MeshLinkAllResponse, MeshLinkCodeParams, MeshLinkCodeResponse,
-    MeshLinkMintParams, MeshLinkParams, MeshLinkResponse, MeshListParams, MeshListResponse,
-    MeshListenParams, MeshListenResponse, MeshNoticesParams, MeshNoticesResponse, MeshPingParams,
-    MeshPingResponse, MeshRemoveEverywhereParams, MeshRemoveEverywhereResponse, MeshRenameParams,
-    MeshRenameResponse, MeshService, MeshUnlinkParams, MeshUnlinkPeerParams, MeshUnlinkResponse,
-    MeshUnlinkedParams, MeshUnlinkedResponse, MeshVouchLinkParams, MeshVouchLinkResponse, RpcError,
-    SessionAddress, SessionId, VouchedPairing,
+    methods::SharedExchange, Caller, DaemonIdentity, ErrorCode, LinkedMachine, ListenRefusal,
+    MeshAcceptVouchedParams, MeshAcceptVouchedResponse, MeshAwayParams, MeshAwayResponse,
+    MeshDeviceMintParams, MeshDeviceRevokeParams, MeshDeviceRevokeResponse, MeshGrantGetParams,
+    MeshGrantReportParams, MeshGrantReportResponse, MeshGrantResponse, MeshGrantSetParams,
+    MeshGrantUpdateParams, MeshLinkAllParams, MeshLinkAllResponse, MeshLinkCodeParams,
+    MeshLinkCodeResponse, MeshLinkMintParams, MeshLinkParams, MeshLinkResponse, MeshListParams,
+    MeshListResponse, MeshListenParams, MeshListenResponse, MeshNoticesParams, MeshNoticesResponse,
+    MeshPingParams, MeshPingResponse, MeshRemoveEverywhereParams, MeshRemoveEverywhereResponse,
+    MeshRenameParams, MeshRenameResponse, MeshService, MeshUnlinkParams, MeshUnlinkPeerParams,
+    MeshUnlinkResponse, MeshUnlinkedParams, MeshUnlinkedResponse, MeshVouchLinkParams,
+    MeshVouchLinkResponse, RpcError, SessionAddress, SessionId, VouchedPairing,
 };
 use rho_providers::credentials::CredentialStore;
 
@@ -58,6 +60,7 @@ use super::{
     jobs::unix_now,
     mcp_secrets::{open_store, store_error},
     sessions::Sessions,
+    shared_setup::SharedStore,
 };
 use crate::{
     app::{
@@ -105,6 +108,9 @@ struct ThisDaemon {
     /// What it owes each linked machine: notices, and commands, such as
     /// the removals and revokes it has yet to take there.
     outbox: Outbox,
+    /// The settings a person shares between machines, as this one holds
+    /// them.
+    shared: Arc<SharedStore>,
 }
 
 /// What vouching for and revoking a device reach the linked machines
@@ -117,17 +123,24 @@ pub(super) struct Reach {
 
 impl Mesh {
     /// The mesh of the daemon `this_machine`, whose sessions are
-    /// `sessions`, keeping its links up, and handing session control its
-    /// reach into them ([`MeshReach`]).
+    /// `sessions`, keeping its links up, passing on the settings `shared`
+    /// holds over them, and handing session control its reach into them
+    /// ([`MeshReach`]).
     /// Hands over, too, what the sessions' jobs owe other machines'
     /// sessions, as a restart left it.
-    pub(super) fn of(this_machine: ThisMachine, sessions: Arc<Sessions>) -> Self {
+    pub(super) fn of(
+        this_machine: ThisMachine,
+        sessions: Arc<Sessions>,
+        shared: Arc<SharedStore>,
+    ) -> Self {
         let state_dir = this_machine.state_dir();
         let outbox = Outbox::load(state_dir);
         let received = Received::load(state_dir);
         let gone: Gone = {
             let sessions = Arc::downgrade(&sessions);
+            let shared = Arc::clone(&shared);
             Arc::new(move |machine, by| {
+                shared::unlinked(&shared, &machine);
                 if let Some(sessions) = sessions.upgrade() {
                     sessions.machine_gone(&machine, by);
                 }
@@ -144,12 +157,14 @@ impl Mesh {
                 })
             })
         };
+        shared::keep_linked(&shared);
         let links = Links::new(
             this_machine.clone(),
             load,
             outbox.clone(),
             received.clone(),
             gone,
+            shared::exchange(Arc::clone(&shared)),
         );
         let children = RemoteChildren::load(state_dir);
         sessions.list_remote_children(children.clone());
@@ -170,6 +185,7 @@ impl Mesh {
                 sessions,
                 links,
                 outbox,
+                shared,
             }),
         }
     }
@@ -196,6 +212,16 @@ impl Mesh {
             RpcError::new(
                 ErrorCode::InternalError,
                 "this daemon keeps nothing for linked machines",
+            )
+        })
+    }
+
+    /// The settings a person shares, for a linked machine's exchange.
+    fn shared(&self) -> Result<&Arc<SharedStore>, RpcError> {
+        self.this.as_ref().map(|this| &this.shared).ok_or_else(|| {
+            RpcError::new(
+                ErrorCode::InternalError,
+                "this daemon shares no settings with linked machines",
             )
         })
     }
@@ -673,6 +699,14 @@ impl MeshService for Mesh {
     ) -> Result<MeshDeviceRevokeResponse, RpcError> {
         self.revoke_for_peer(caller, params).await
     }
+
+    async fn shared_exchange(
+        &self,
+        caller: Caller,
+        offered: SharedExchange,
+    ) -> Result<SharedExchange, RpcError> {
+        self.exchange_with_peer(caller, offered).await
+    }
 }
 
 /// The daemon's sessions, as the tripwire on their peer conversations
@@ -760,7 +794,7 @@ fn link_error(failed: LinkFailed) -> RpcError {
     }
 }
 
-fn not_linked(not: NotLinked) -> RpcError {
+pub(super) fn not_linked(not: NotLinked) -> RpcError {
     RpcError::new(ErrorCode::MachineNotLinked, not.to_string())
 }
 
