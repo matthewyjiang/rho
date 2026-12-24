@@ -125,14 +125,11 @@ async fn a_tab_loads_pages_and_steps_through_history() {
     tab.go(Step::Forward, LIMIT).await.unwrap();
     tab.go(Step::Reload, LIMIT).await.unwrap();
     assert_eq!(url().await, second);
-    // A port just bound and released has nothing listening on it. Chrome
-    // refuses low ports such as 1 before connecting.
-    let closed = std::net::TcpListener::bind("127.0.0.1:0")
-        .unwrap()
-        .local_addr()
-        .unwrap();
+    // Port 4, which is assigned to nothing. The system could hand a port
+    // just given up to another program before Chrome connects, and Chrome
+    // refuses some low ports, such as 1, without connecting.
     assert_eq!(
-        tab.load(&format!("http://{closed}/"), LIMIT).await,
+        tab.load("http://127.0.0.1:4/", LIMIT).await,
         Err(LoadError::Failed("net::ERR_CONNECTION_REFUSED".to_owned()))
     );
     // A server that takes the connection and never answers: the limit
