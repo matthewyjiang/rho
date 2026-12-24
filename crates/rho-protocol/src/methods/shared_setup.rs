@@ -216,6 +216,11 @@ pub enum SharedEffect {
         from: Option<String>,
         to: Option<String>,
     },
+    /// An app that cannot show an effect must ask for an update, never
+    /// offer approval. Follow refuses an unknown effect.
+    #[serde(other)]
+    #[schemars(extend("x-rho-other" = true))]
+    Unknown,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -417,6 +422,9 @@ pub enum SharedMoved {
     Shared,
     Local,
     Allows,
+    #[serde(other)]
+    #[schemars(extend("x-rho-other" = true))]
+    Unknown,
 }
 
 /// Pin `value` here only if both the shared counts and local value still match.
