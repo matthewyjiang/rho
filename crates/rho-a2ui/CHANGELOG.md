@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.2.0](https://github.com/matthewyjiang/rho/compare/rho-a2ui-v0.1.1...rho-a2ui-v0.2.0) (2026-12-24)
+
+
+### Features
+
+* **ui:** expand details in place and keep answers on the right item ([#2808](https://github.com/matthewyjiang/rho/issues/2808)) ([52428f0](https://github.com/matthewyjiang/rho/commit/52428f0d0f25e39c1579b60cdd7f051014996b9a))
+
+
+### Performance Improvements
+
+* **a2ui:** compile a catalog's schemas once for all its clones ([#2862](https://github.com/matthewyjiang/rho/issues/2862)) ([e2b69c5](https://github.com/matthewyjiang/rho/commit/e2b69c5eb66b53633b2ff13f9069fc2766354669))
+
 ## [0.1.1](https://github.com/matthewyjiang/rho/compare/rho-a2ui-v0.1.0...rho-a2ui-v0.1.1) (2026-12-07)
 
 
