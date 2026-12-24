@@ -35,6 +35,7 @@ fn checkbox(label: &str) -> Node {
 fn rows(root: Node, width: usize) -> Vec<String> {
     let view = SurfaceView {
         focused_item: None,
+        focused_context: None,
         tree: Arc::new(SurfaceTree {
             root,
             focusables: Vec::new(),

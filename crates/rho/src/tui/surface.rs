@@ -13,6 +13,7 @@ use rho_sdk::ToolCallId;
 
 mod app;
 mod focus;
+mod reconcile;
 mod render;
 mod store;
 mod tree;
@@ -46,6 +47,7 @@ pub(super) struct SurfaceView {
     keyboard: Keyboard,
     /// A template's index can survive replacement of the item at it.
     focused_item: Option<serde_json::Value>,
+    focused_context: Option<serde_json::Value>,
 }
 
 /// What the keyboard does to a surface, as its view shows it.

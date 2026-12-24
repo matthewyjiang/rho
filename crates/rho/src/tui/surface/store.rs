@@ -12,16 +12,14 @@ use std::{
 };
 
 use rho_a2ui::{
-    Action, Dispatched, Interaction, MessageProcessor, Pointer, ResolvedComponent, Scope,
-    UserActivation, Validation,
+    Action, Dispatched, Interaction, MessageProcessor, Pointer, Scope, UserActivation, Validation,
 };
 use rho_sdk::ToolCallId;
 use serde_json::Value;
 
+use super::reconcile::{self, Snapshot};
 use super::tree::{self, LocalState, SurfaceTree, Target};
-use crate::tools::ui::{surface_children, surface_processor};
-
-type Reachable = HashMap<Target, ResolvedComponent>;
+use crate::tools::ui::surface_processor;
 
 pub(super) struct SurfaceStore {
     processor: MessageProcessor,
@@ -35,7 +33,7 @@ pub(super) struct SurfaceStore {
     local: HashMap<String, LocalState>,
     /// A same-session replay rebuilds the graph one call at a time. Only
     /// the final graph says which of the reader's sections survived.
-    replay: HashMap<String, HashMap<Target, bool>>,
+    replay: HashMap<String, (LocalState, Option<Snapshot>)>,
 }
 
 impl Default for SurfaceStore {
@@ -52,27 +50,32 @@ impl Default for SurfaceStore {
 
 impl SurfaceStore {
     pub(super) fn begin_replay(&mut self) {
-        let previous = std::mem::take(self);
+        let mut previous = std::mem::take(self);
         self.replay = previous
             .local
-            .into_iter()
-            .filter_map(|(id, state)| (!state.sections.is_empty()).then_some((id, state.sections)))
+            .drain()
+            .filter_map(|(id, state)| {
+                if state.sections.is_empty() && state.answers.is_empty() {
+                    return None;
+                }
+                let snapshot = Snapshot::read(&previous.processor, &id);
+                Some((id, (state, snapshot)))
+            })
             .collect();
     }
 
     pub(super) fn finish_replay(&mut self) -> bool {
-        let mut changed = false;
-        for (id, sections) in self.replay.drain() {
+        let mut restored = false;
+        for (id, (mut state, before)) in self.replay.drain() {
             if let Some(local) = self.local.get_mut(&id) {
-                for (target, open) in sections {
-                    if let Some(current) = local.sections.get_mut(&target) {
-                        changed |= *current != open;
-                        *current = open;
-                    }
+                if let Some(after) = Snapshot::read(&self.processor, &id) {
+                    after.reconcile(before, &mut state);
                 }
+                *local = state;
+                restored = true;
             }
         }
-        changed
+        restored
     }
 
     /// Applies the `messages` call `call` carries about `surface`, unless
@@ -81,109 +84,42 @@ impl SurfaceStore {
         if !self.applied.insert(call.clone()) {
             return false;
         }
-        let mut items = HashMap::new();
-        if let Some(local) = self.local.get(surface) {
-            for target in local.sections.keys().chain(local.selections.keys()) {
-                if target.scope.index().is_some() {
-                    items
-                        .entry(target.scope.clone())
-                        .or_insert_with(|| self.item(surface, &target.scope).cloned());
-                }
-            }
-        }
         let before = self
             .local
             .get(surface)
-            .filter(|local| !local.answers.is_empty())
-            .and_then(|_| self.reachable(surface));
+            .filter(|local| {
+                !local.answers.is_empty()
+                    || local.sections.keys().any(|t| t.scope.index().is_some())
+            })
+            .and_then(|_| Snapshot::read(&self.processor, surface));
         let processed = self.processor.process(&Value::Array(messages.to_vec()));
         for error in processed.errors() {
             tracing::debug!(surface, error = error.message(), "a2ui message refused");
         }
-        items.retain(|scope, item| self.item(surface, scope) != item.as_ref());
-        if let Some(local) = self.local.get_mut(surface) {
-            local
-                .sections
-                .retain(|target, _| !items.contains_key(&target.scope));
-            local
-                .selections
-                .retain(|target, _| !items.contains_key(&target.scope));
-            local
-                .answers
-                .retain(|target, _| !items.contains_key(&target.scope));
+        // Reconcile only after the complete call, including delete + create.
+        if self.processor.surface(surface).is_none() {
+            self.local.remove(surface);
+        } else {
+            let local = self.local.entry(surface.to_owned()).or_default();
+            if let Some(after) = Snapshot::read(&self.processor, surface) {
+                after.reconcile(before, local);
+            }
         }
-        self.update_local(surface, before.as_ref());
         self.shown.retain(|(shown, _)| shown != surface);
         self.shown.push((surface.to_owned(), call.clone()));
         true
     }
 
-    /// Reconcile after the whole call: a rewrite may delete and recreate
-    /// the surface without removing the section the reader opened.
-    fn update_local(&mut self, surface: &str, before: Option<&Reachable>) {
-        if self.processor.surface(surface).is_none() {
-            self.local.remove(surface);
-            return;
-        }
-        let after = self.reachable(surface);
-        let local = self.local.entry(surface.to_owned()).or_default();
-        // An incomplete walk cannot prove a component gone or its answer
-        // obsolete. Keep those choices until a complete walk or turn end.
-        let Some(after) = after else { return };
-        if let Some(before) = before {
-            local.answers.retain(|group, _| {
-                if local.sections.contains_key(group) {
-                    unchanged(group, before, &after)
-                } else {
-                    before == &after
-                }
-            });
-        }
-        local
-            .selections
-            .retain(|target, _| after.contains_key(target));
-        local
-            .sections
-            .retain(|target, _| after.get(target).is_some_and(|c| c.kind == "Collapsible"));
-        for (target, component) in after {
-            if component.kind == "Collapsible" {
-                local.sections.entry(target).or_insert_with(|| {
-                    component
-                        .properties
-                        .get("open")
-                        .and_then(rho_a2ui::Resolved::boolean)
-                        .unwrap_or(false)
-                });
-            }
-        }
+    pub(super) fn event_context(&self, surface: &str, control: &tree::Focusable) -> Option<Value> {
+        let tree::Control::Button(tree::Button::Ready { action, .. }) = &control.control else {
+            return None;
+        };
+        reconcile::payload(
+            self.processor.surface(surface)?,
+            &control.target.scope,
+            action,
+        )
     }
-
-    /// The catalog walk includes closed content and inactive tabs, unlike
-    /// the keyboard tree, and excludes old components no longer under root.
-    fn reachable(&self, surface: &str) -> Option<Reachable> {
-        let mut pending = vec![("root".to_owned(), Scope::root())];
-        let mut reached = Reachable::new();
-        while let Some((component, scope)) = pending.pop() {
-            if reached.len() == tree::MAX_NODES {
-                return None;
-            }
-            let target = Target { component, scope };
-            if reached.contains_key(&target) {
-                continue;
-            }
-            if let Some(resolved) =
-                self.processor
-                    .resolve(surface, &target.component, &target.scope)
-            {
-                for value in resolved.properties.values() {
-                    surface_children(value, &mut pending);
-                }
-                reached.insert(target, resolved);
-            }
-        }
-        Some(reached)
-    }
-
     pub(super) fn item(&self, surface: &str, scope: &Scope) -> Option<&Value> {
         scope.index()?;
         self.read(surface, &Pointer::parse(scope.path()).ok()?)
@@ -287,26 +223,6 @@ impl SurfaceStore {
             action,
         )
     }
-}
-
-fn unchanged(group: &Target, before: &Reachable, after: &Reachable) -> bool {
-    let mut pending = vec![(group.component.clone(), group.scope.clone())];
-    let mut seen = std::collections::HashSet::new();
-    while let Some((component, scope)) = pending.pop() {
-        let target = Target { component, scope };
-        let Some(current) = after.get(&target) else {
-            return false;
-        };
-        if before.get(&target) != Some(current) {
-            return false;
-        }
-        if seen.insert(target) {
-            for value in current.properties.values() {
-                surface_children(value, &mut pending);
-            }
-        }
-    }
-    true
 }
 
 #[cfg(test)]

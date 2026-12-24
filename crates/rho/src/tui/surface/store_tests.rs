@@ -41,3 +41,60 @@ fn surface_is_drawn_under_the_latest_call_that_showed_it() {
         );
     }
 }
+
+// Covers: an unrelated update, list shift or same-session reset must not
+// free an answer before the turn returns to rest.
+// Owner: surface store reconciliation, independent of keyboard navigation.
+#[test]
+fn a_pending_answer_follows_its_section_until_the_section_changes() {
+    use super::tree::{Button, Control};
+    use rho_a2ui::{Catalog, Express};
+
+    let mut store = SurfaceStore::default();
+    let notation =
+        Express::with_default(Catalog::basic().clone(), vec![Catalog::rho().clone()]).unwrap();
+    let create = notation
+        .compile(
+            r#"$/items = [{pr: "A"}, {pr: "B"}]
+root = List(_template($/items, item))
+item = Collapsible($pr, Text("Ready"), actions=[answer])
+answer = Button(Text("Merge"), action=Event("merge", {pr: $pr}))"#,
+            "s",
+        )
+        .unwrap();
+    store.apply(&call("start"), "s", &create);
+    let mut stops = store.tree("s").unwrap().focusables;
+    let answer = stops.pop().unwrap().target;
+    let group = stops.pop().unwrap().target;
+    store.open_section("s", &group, true);
+    store.answered("s", group, answer);
+    let check = |store: &SurfaceStore, sent: bool| {
+        let tree = store.tree("s").unwrap();
+        assert_eq!(
+            tree.focusables[0].control,
+            Control::Collapsible { open: true }
+        );
+        assert_eq!(
+            matches!(tree.focusables[1].control, Control::Button(Button::Sent)),
+            sent
+        );
+    };
+    let shift = notation.compile(r#"$/items = [{pr: "B"}]"#, "s").unwrap();
+    store.apply(&call("shift"), "s", &shift);
+    check(&store, /*sent*/ true);
+    store.begin_replay();
+    store.apply(&call("start"), "s", &create);
+    store.apply(&call("shift"), "s", &shift);
+    store.finish_replay();
+    check(&store, /*sent*/ true);
+    let changed = notation
+        .compile(r#"$/items = [{pr: "B", extra: 1}]"#, "s")
+        .unwrap();
+    store.apply(&call("extra"), "s", &changed);
+    check(&store, /*sent*/ true);
+    let body = notation
+        .compile(r#"item_content = Text("Needs review")"#, "s")
+        .unwrap();
+    store.apply(&call("details"), "s", &body);
+    check(&store, /*sent*/ false);
+}

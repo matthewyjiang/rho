@@ -135,16 +135,24 @@ impl App {
                             _ => None,
                         }),
                 )
-                .find_map(|entry| entry.view.as_ref().filter(|_| entry.surface == surface));
+                .find(|entry| entry.surface == surface && entry.view.is_some());
             let next = tree_of(surface);
+            let incoming = old.is_some_and(|entry| store.drawn_under(surface) != Some(&entry.call));
             if let Some((view, previous)) =
-                old.and_then(|view| Some((view, view.tree.focusables.get(index)?)))
+                old.and_then(|entry| entry.view.as_ref()).and_then(|view| {
+                    view.tree
+                        .focusables
+                        .get(index)
+                        .map(|previous| (view, previous))
+                })
             {
                 let same_stop =
                     matches!(view.keyboard, Keyboard::On { index: old, .. } if old == index);
                 if same_stop
-                    && matches!(previous.control, Control::Button(_))
-                    && view.focused_item.as_ref() != store.item(surface, &previous.target.scope)
+                    && ((incoming
+                        && view.focused_item.as_ref()
+                            != store.item(surface, &previous.target.scope))
+                        || view.focused_context != store.event_context(surface, previous))
                 {
                     self.surfaces.focus = SurfaceFocus::Disarmed;
                 } else {
@@ -194,15 +202,16 @@ impl App {
                 },
             };
             let tree = tree_of(&entry.surface)?;
-            let focused_item = match keyboard {
-                Keyboard::On { index, .. } => store
-                    .item(&entry.surface, &tree.focusables.get(index)?.target.scope)
-                    .cloned(),
+            let focused = match keyboard {
+                Keyboard::On { index, .. } => tree.focusables.get(index),
                 Keyboard::Away { .. } => None,
             };
             Some(SurfaceView {
+                focused_item: focused
+                    .and_then(|f| store.item(&entry.surface, &f.target.scope))
+                    .cloned(),
+                focused_context: focused.and_then(|f| store.event_context(&entry.surface, f)),
                 tree,
-                focused_item,
                 keyboard,
             })
         };
