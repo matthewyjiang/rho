@@ -565,8 +565,8 @@ impl App {
                         if self.settle_request_key(key, Instant::now()) {
                             break 'event;
                         }
-                        // Before Esc aborts the turn: it says the key that
-                        // answered a surface was let go, as any other key.
+                        // Before Esc aborts the turn: like any other key, it
+                        // says that one meant for a surface was let go.
                         if self.ignores_stale_press(key, Instant::now()) {
                             break 'event;
                         }
