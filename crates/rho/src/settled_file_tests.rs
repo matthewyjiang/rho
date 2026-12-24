@@ -281,6 +281,22 @@ fn a_file_first_read_broken_may_still_miss_its_mode() {
     assert_eq!(read, (Ok(Some(SUPERVISED.to_owned())), late + STEP + QUIET));
 }
 
+// Covers: a file repaired long ago is read at once though it sets no mode: the
+// broken text read before is no sign that it lost one.
+// Owner: settled file reads
+#[test]
+fn a_file_repaired_long_ago_is_not_waited_for() {
+    let file = File::holding("[mod");
+    an_hour_later();
+    file.read_alone().0.unwrap();
+    fs::write(&file.path, CUT).unwrap();
+    clock::set_now(written(&file.path) + Duration::from_secs(3600));
+    assert_eq!(
+        file.read_alone(),
+        (Ok(Some(CUT.to_owned())), Duration::ZERO)
+    );
+}
+
 // Covers: a file read before that changed without losing anything is waited
 // for from the look at it, not from the change, so a pause in a save that
 // began before the look is not cut short.
