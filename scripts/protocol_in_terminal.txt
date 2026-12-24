@@ -8,17 +8,18 @@
 #   no: <reason>       the terminal needs none of it, or does it another way
 #   gap: <what>        what a person can't do or see in the terminal
 #
-# The gaps are the backlog: grep ' gap:' scripts/protocol_in_terminal.txt
+# A gap is fine to merge, also when the terminal follows later. The gaps are the
+# backlog: grep ' gap:' scripts/protocol_in_terminal.txt
 
 event/activity no: the turn's state and the process rail say it
 event/agent gap: seeing which agent the open session runs as
 event/agent_message_chunk tui
-event/background no: the process rail reads rho/session/processes
+event/background tui
 event/browser no: a terminal can't show the browser
 event/cache_warm tui
 event/card tui
 event/compaction tui
-event/engine gap: seeing what a session on another runtime can't do
+event/engine tui
 event/handoff tui
 event/input_held tui
 event/input_holder_changed tui
@@ -28,14 +29,16 @@ event/input_timeout_started tui
 event/mark_changed gap: seeing a session was pinned, snoozed or settled
 event/notice tui
 event/options_changed tui
+event/past_turn_end tui
 event/persistent_reasoning tui
 event/plan tui
 event/provider_request tui
 event/provider_retry tui
-event/pull_requests gap: seeing all of a session's pull requests, not just the branch's
+event/pull_requests tui
 event/response_discarded tui
 event/runtime_options gap: seeing and changing a runtime's own options
 event/started_session_defaults gap: choosing what a session's child sessions run with
+event/started_sessions_source gap: choosing what a session's child sessions run with
 event/state tui
 event/steering_delivered tui
 event/thought_chunk tui
@@ -95,7 +98,7 @@ rho/device/revoke_everywhere cli: rho machines unpair --everywhere
 rho/device/revokes cli: rho machines
 rho/device/revokes/dismiss cli: rho machines dismiss
 rho/device/vouch cli: rho machines pair --all
-rho/forge/act gap: commenting on and merging a pull request
+rho/forge/act tui
 rho/forge/fetch no: pictures from a forge
 rho/forge/list gap: seeing which forges and accounts rho uses
 rho/forge/pull_request/act no: rho/forge/act replaced it
@@ -106,6 +109,7 @@ rho/fs/look no: the TUI runs on the machine itself
 rho/fs/make_folder no: the TUI runs on the machine itself
 rho/fs/read no: the TUI runs on the machine itself
 rho/fs/remove_empty_folder no: the TUI runs on the machine itself
+rho/fs/write no: the TUI runs on the machine itself
 rho/git/clone no: run git clone in your shell
 rho/git/diff no: the TUI runs git itself
 rho/git/repos no: the TUI runs git itself
@@ -153,18 +157,19 @@ rho/mesh/device/revoke no: between machines
 rho/mesh/grant/get no: rho/mesh/list carries it
 rho/mesh/grant/report no: between machines
 rho/mesh/grant/set no: rho/mesh/grant/update does it
-rho/mesh/grant/update cli: rho machines allow
-rho/mesh/link cli: rho machines link
+rho/mesh/grant/update tui
+rho/mesh/link tui
 rho/mesh/link/mint no: between machines
 rho/mesh/link_all cli: rho machines link --all
-rho/mesh/link_code cli: rho machines link
-rho/mesh/list cli: rho machines
-rho/mesh/listen cli: rho machines link
+rho/mesh/link_code tui
+rho/mesh/list tui
+rho/mesh/listen tui
 rho/mesh/notices no: between machines
 rho/mesh/ping no: between machines
 rho/mesh/remove_everywhere cli: rho machines unlink --everywhere
 rho/mesh/rename cli: rho machines rename
-rho/mesh/unlink cli: rho machines unlink
+rho/mesh/shared/exchange no: between machines
+rho/mesh/unlink tui
 rho/mesh/unlink_peer no: between machines
 rho/mesh/unlinked no: between machines
 rho/mesh/vouch_link no: between machines
@@ -184,7 +189,7 @@ rho/prompt_templates/file/set no: files for your own editor
 rho/prompt_templates/list no: files for your own editor
 rho/provider/list no: built into the TUI
 rho/runtime/install gap: installing a runtime's program
-rho/runtime/list gap: starting a session on Claude Code, Antigravity or Devin
+rho/runtime/list gap: starting a session on Claude Code, Antigravity, Devin or Kiro
 rho/runtime/login no: /login runs the runtime's own sign-in
 rho/runtime/login_code no: /login runs the runtime's own sign-in
 rho/runtime/sign_in_status no: /login asks the runtime itself
@@ -192,15 +197,15 @@ rho/session/answer tui
 rho/session/answer_question no: for agents
 rho/session/answer_question_by_agent no: for agents
 rho/session/attach tui
-rho/session/background/ended gap: listing a session's past background work
+rho/session/background/ended tui
 rho/session/background/hold no: for ACP
-rho/session/background/list no: the process rail reads rho/session/processes
-rho/session/background/stop gap: stopping one process or subagent
+rho/session/background/list no: attaching and event/background tell it
+rho/session/background/stop tui
 rho/session/cancel tui
 rho/session/commands/refresh tui
 rho/session/configure tui
 rho/session/delete tui
-rho/session/detach no: the TUI closes its connection
+rho/session/detach tui
 rho/session/detached tui
 rho/session/event tui
 rho/session/export/begin no: /export reads the session file
@@ -211,8 +216,8 @@ rho/session/history no: attaching replays the whole session
 rho/session/hold tui
 rho/session/hooks/reload tui
 rho/session/inspect tui
-rho/session/list no: /sessions and /resume read the session files
-rho/session/list_detailed gap: seeing marks and unseen turns in /sessions and /resume
+rho/session/list no: /sessions reads rho/session/list_detailed
+rho/session/list_detailed tui
 rho/session/mark gap: pinning, snoozing and settling a session
 rho/session/mcp tui
 rho/session/mcp/catalog tui
@@ -225,22 +230,30 @@ rho/session/owned no: /attach and the agent rail list a session's subagents
 rho/session/processes tui
 rho/session/prompt tui
 rho/session/prompt_sent no: the TUI sends the prompt again with its key
-rho/session/pull_request/link gap: linking a pull request by hand
-rho/session/pull_request/list gap: seeing all of a session's pull requests, not just the branch's
-rho/session/pull_request/show gap: reading a pull request, its checks and comments
-rho/session/pull_request/unlink gap: unlinking a pull request
+rho/session/pull_request/link tui
+rho/session/pull_request/list tui
+rho/session/pull_request/show tui
+rho/session/pull_request/unlink tui
 rho/session/rename tui
 rho/session/report no: the TUI reads rho/session/inspect
 rho/session/rewind tui
 rho/session/rewind/preview tui
 rho/session/search gap: searching in every conversation
-rho/session/seen gap: a session read here still counts as unseen elsewhere
+rho/session/seen tui
+rho/session/started/inherit gap: having child sessions follow their starter's settings again
 rho/session/steer tui
 rho/session/surface_action tui
 rho/session/tool_output no: the TUI gets output whole
 rho/session/tree no: /tree reads the session file
 rho/session/unsteer tui
 rho/session_control/act no: for agents
+rho/shared/changed tui
+rho/shared/follow tui
+rho/shared/get tui
+rho/shared/only_here tui
+rho/shared/set tui
+rho/shared/start tui
+rho/shared/stop tui
 rho/skills/delete no: files for your own editor; /skills lists them
 rho/skills/file/get no: files for your own editor; /skills lists them
 rho/skills/file/set no: files for your own editor; /skills lists them
@@ -252,6 +265,12 @@ rho/sync/import_keys gap: copying keys and MCP servers to another machine
 rho/sync/recipient gap: copying keys and MCP servers to another machine
 rho/sync/revert gap: undoing a copy of keys and MCP servers
 rho/sync/status gap: undoing a copy of keys and MCP servers
+rho/triggers/changed no: /triggers asks for the list again
+rho/triggers/list tui
+rho/triggers/pause tui
+rho/triggers/remove tui
+rho/triggers/run tui
+rho/triggers/save cli: rho triggers add
 rho/usage/history/read no: /spend reads the usage files
 rho/worktree/delete cli: rho worktrees delete
 rho/worktree/list cli: rho worktrees status
