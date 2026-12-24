@@ -143,11 +143,13 @@ async fn live_summaries_reports_quiet_seconds_only_after_output() {
         .unwrap();
 
     tokio::time::timeout(EXIT_TRIPWIRE, async {
+        let mut cursor = 0;
         loop {
             let snapshot = manager
-                .poll(&noisy.process_id, Some(0), Duration::from_secs(2))
+                .poll(&noisy.process_id, Some(cursor), Duration::from_secs(2))
                 .await
                 .unwrap();
+            cursor = snapshot.next_cursor;
             if snapshot
                 .chunks
                 .iter()
