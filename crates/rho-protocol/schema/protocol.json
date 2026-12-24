@@ -17814,7 +17814,7 @@
           "type": "string"
         },
         "updated_at": {
-          "description": "The forge's timestamp of its last update. When it, `head_oid`, or\n`rollup` moved, a [`SESSION_PULL_REQUEST_SHOW`] returns a newer\ndetail; so it does when `mergeable` or `review` says something else\nthan the last detail did.",
+          "description": "The forge's timestamp of its last update. When it, `head_oid`, or\n`rollup` moved, a [`SESSION_PULL_REQUEST_SHOW`] returns a newer\ndetail; so it does when `mergeable` says something else than the last\ndetail did, other than `undetermined`.",
           "type": "string"
         },
         "url": {

@@ -670,7 +670,7 @@
             }
           ],
           "default": "undetermined",
-          "description": "Absent: `undetermined`. The summary's says whether it was absent."
+          "description": "Absent when the adapter does not say, which is not the same as\n`undetermined`: after that, rho reads the detail again once the\nsummary says."
         },
         "merged_at": {
           "anyOf": [
@@ -800,7 +800,7 @@
               "type": "null"
             }
           ],
-          "description": "When it last changed, which a new comment does too. rho reads the\ndetail again when this, `head_oid` or `rollup` changes, or when\n`mergeable` or `review` says something else than the detail did."
+          "description": "When it last changed, which a new comment does too. rho reads the\ndetail again when this, `head_oid` or `rollup` changes, or when\n`mergeable` says something else than the detail did, other than\n`undetermined`."
         },
         "url": {
           "$ref": "#/$defs/WebUrl",
@@ -910,7 +910,7 @@
         },
         {
           "const": "undetermined",
-          "description": "The forge does not say, has not worked it out yet, or the pull\nrequest is closed.",
+          "description": "The forge has not worked it out yet, or the pull request is closed.",
           "type": "string"
         }
       ]
@@ -1315,7 +1315,7 @@
               "type": "null"
             }
           ],
-          "description": "When it last changed, which a new comment does too. rho reads the\ndetail again when this, `head_oid` or `rollup` changes, or when\n`mergeable` or `review` says something else than the detail did."
+          "description": "When it last changed, which a new comment does too. rho reads the\ndetail again when this, `head_oid` or `rollup` changes, or when\n`mergeable` says something else than the detail did, other than\n`undetermined`."
         },
         "url": {
           "$ref": "#/$defs/WebUrl",
