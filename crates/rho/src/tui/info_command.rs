@@ -41,7 +41,11 @@ impl BillingInfo {
         match AgentRuntime::try_from(engine.runtime) {
             Ok(AgentRuntime::Rho) => Self::from_provider_auth(provider, auth),
             Ok(AgentRuntime::Kiro) => Self::KiroCredits,
-            Ok(runtime) => Self::RuntimeSubscription(runtime),
+            Ok(
+                runtime @ (AgentRuntime::ClaudeCli
+                | AgentRuntime::Antigravity
+                | AgentRuntime::Devin),
+            ) => Self::RuntimeSubscription(runtime),
             // A runtime this rho does not know by name.
             Err(_) => Self::Subscription,
         }

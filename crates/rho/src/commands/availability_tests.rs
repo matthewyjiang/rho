@@ -37,7 +37,7 @@ fn a_command_the_runtime_cannot_run_is_refused_with_its_reason() {
         engine: Arc::new(SessionEngine {
             runtime: AgentRuntime::Unknown,
             capabilities: vec![
-                SessionCapabilityStatus::new(SessionCapability::Hooks, None),
+                SessionCapabilityStatus::new(SessionCapability::Hooks, /*unavailable*/ None),
                 SessionCapabilityStatus::new(SessionCapability::Compact, Some(reason.into())),
             ],
         }),
