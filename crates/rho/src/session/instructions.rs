@@ -1,0 +1,92 @@
+//! The agent's instructions a compaction moved a session to: which of its
+//! compactions records them, and what a point of its tree ran on.
+//!
+//! The header keeps the instructions a session was created with. A
+//! compaction that moves it to its agent's current ones records them on its
+//! own node, in the one append that saves the compacted conversation, so a
+//! crash leaves the file wholly on the old ones or wholly on the new.
+
+use std::sync::{Arc, Mutex, PoisonError};
+
+use rho_sdk::{model::Message, SessionSnapshot};
+
+use super::{
+    tree::{NodeId, SessionTree},
+    Session,
+};
+use crate::agent::PromptPolicy;
+
+/// The instructions a compaction may move the session to, with the system
+/// prompt that renders them. Clones of a session share it, as a turn's step
+/// saves go through one. Never cleared: a node records them only when its
+/// conversation starts with that prompt, so ones no compaction took are
+/// never saved.
+#[derive(Clone, Debug, Default)]
+pub(super) struct Prepared(Arc<Mutex<Option<(PromptPolicy, String)>>>);
+
+impl Session {
+    /// Has the save of a compacted conversation that starts with
+    /// `system_prompt` record `instructions`, which it renders.
+    pub(crate) fn prepare_instructions(&self, instructions: PromptPolicy, system_prompt: String) {
+        *self
+            .prepared_instructions
+            .0
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner) = Some((instructions, system_prompt));
+    }
+
+    /// The prepared instructions, when `snapshot`, saved after the active
+    /// leaf of `tree`, runs on them and nothing on its branch says so yet.
+    pub(super) fn instructions_moved_to(
+        &self,
+        tree: &SessionTree,
+        snapshot: &SessionSnapshot,
+    ) -> anyhow::Result<Option<PromptPolicy>> {
+        let prepared = self
+            .prepared_instructions
+            .0
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        let Some((instructions, system_prompt)) = prepared.as_ref() else {
+            return Ok(None);
+        };
+        let runs_on_them = matches!(
+            snapshot.history().first(),
+            Some(Message::System(text)) if text == system_prompt
+        );
+        if !runs_on_them || tree.active_instructions()? == Some(instructions) {
+            return Ok(None);
+        }
+        Ok(Some(instructions.clone()))
+    }
+
+    /// The instructions the latest compaction on the active branch that
+    /// moved the session to others moved it to; `None` when none did.
+    pub(super) fn active_instructions(&self) -> anyhow::Result<Option<PromptPolicy>> {
+        self.with_session_tree(|tree| Ok(tree.active_instructions()?.cloned()))
+    }
+}
+
+impl SessionTree {
+    /// See [`Session::active_instructions`].
+    pub(crate) fn active_instructions(&self) -> anyhow::Result<Option<&PromptPolicy>> {
+        match self.active_leaf_id() {
+            Some(leaf) => self.instructions_at(leaf),
+            None => Ok(None),
+        }
+    }
+
+    /// The instructions a compaction moved the conversation at `node` to;
+    /// `None` where it runs on those it was created with.
+    pub(crate) fn instructions_at(&self, node: &NodeId) -> anyhow::Result<Option<&PromptPolicy>> {
+        Ok(self
+            .path_to(node)?
+            .into_iter()
+            .rev()
+            .find_map(|node| node.compaction_facts()?.instructions.as_ref()))
+    }
+}
+
+#[cfg(test)]
+#[path = "instructions_tests.rs"]
+mod tests;

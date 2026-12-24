@@ -42,8 +42,9 @@ use crate::{
         },
         session_events::{outcome, CompactionEnd},
         session_runtime::{
-            model_scoped_config, CommandRejected, InsertedMessage, PromptScope, SessionRuntime,
-            StartedBy, TitleJob, Turn, TurnOutcome, TurnStart, UnsavedCompaction, WorkflowStart,
+            model_scoped_config, CommandRejected, InsertedMessage, PromptScope, SavedCompaction,
+            SessionRuntime, StartedBy, TitleJob, Turn, TurnOutcome, TurnStart, UnsavedCompaction,
+            WorkflowStart,
         },
         workflow_cli::discover::WorkflowLaunch,
     },
@@ -863,27 +864,25 @@ async fn compact(
     if let (Ok(Some(_)), Some(keep)) = (&compacted, &view.session.cache_warm) {
         keep.prefix_rewritten();
     }
-    if compacted.as_ref().is_ok_and(|outcome| {
-        outcome
+    if compacted.as_ref().is_ok_and(|saved| {
+        saved
             .as_ref()
-            .is_some_and(crate::compaction::outcome_reduced_context)
+            .is_some_and(|saved| crate::compaction::outcome_reduced_context(&saved.outcome))
     }) {
         let mut turn = view.session.turn();
         turn.compacted_prompt = Some(turn.prompts);
     }
     let end = match &compacted {
-        Ok(Some(outcome)) => CompactionEnd::Completed(outcome),
+        Ok(Some(saved)) => CompactionEnd::Completed(&saved.outcome),
         Ok(None) => CompactionEnd::Cancelled,
         Err(error) => CompactionEnd::Failed(client_error(&view.session, runtime, error).message),
     };
-    let summary = compacted
-        .as_ref()
-        .ok()
-        .and_then(Option::as_ref)
-        .map(crate::compaction::outcome_summary);
+    let saved = compacted.as_ref().ok().and_then(Option::as_ref);
+    let summary = saved.map(|saved| crate::compaction::outcome_summary(&saved.outcome));
     let ended = {
         let mut live = view.session.live();
         let mut ended = live.compaction_ended(end);
+        ended.extend(saved.and_then(SavedCompaction::notice));
         ended.extend(
             summary
                 .clone()

@@ -16,8 +16,8 @@ use super::{turn::DaemonView, LoadedSession};
 use crate::app::{
     session_events::CompactionEnd,
     session_runtime::{
-        CommandRejected, InsertedMessage, PlannedHandoff, PromptScope, SessionRuntime,
-        UnsavedCompaction,
+        CommandRejected, InsertedMessage, PlannedHandoff, PromptScope, SavedCompaction,
+        SessionRuntime, UnsavedCompaction,
     },
 };
 use crate::{config::Config, display_transcript::side_label};
@@ -61,6 +61,11 @@ pub(super) async fn run(
     if let (Ok(Some(_)), Some(keep)) = (&result, &session.cache_warm) {
         keep.prefix_rewritten();
     }
+    let notice = result
+        .as_ref()
+        .ok()
+        .and_then(Option::as_ref)
+        .and_then(SavedCompaction::notice);
     let (end, done) = match result {
         Ok(Some(ref saved)) => (
             CompactionEnd::HandedOff {
@@ -80,7 +85,8 @@ pub(super) async fn run(
             )
         }
     };
-    let ended = session.live().compaction_ended(end);
+    let mut ended = session.live().compaction_ended(end);
+    ended.extend(notice);
     let ended = super::cost::priced(ended, &session.id).await;
     session.feed.publish(ended);
     if done.is_ok() {

@@ -30,6 +30,7 @@ use super::{
         cancelled_approval, ApprovalId, PlanApprovalId, PlanApprovalRequest, SecretAskId,
         SessionEvent, TurnControl,
     },
+    instructions::InstructionSwitch,
     persist::TurnCheckpoint,
     shown_outputs::CallWatcher,
     turn::TurnIo,
@@ -37,7 +38,7 @@ use super::{
 };
 use crate::{
     diagnostics::RuntimeDiagnostics,
-    display_transcript::DisplayTranscript,
+    display_transcript::{DisplayTranscript, INSTRUCTIONS_UPDATED},
     tools::{
         plan_exit::{PlanExitDecision, PlanPermissionReceiver, PlanPermissionRequest},
         request_secret::{PendingSecret, SecretOutcome, SecretRequestReceiver},
@@ -121,6 +122,9 @@ pub(super) struct PumpSources<'a> {
     /// Records what the turn's saves write; tests of the event and approval
     /// plumbing pass `None`.
     pub(super) recorder: Option<TurnRecorder<'a>>,
+    /// Moves the session to its agent's current instructions once the run
+    /// compacted to them; tests of the plumbing pass `None`.
+    pub(super) instructions: Option<InstructionSwitch<'a>>,
     /// The session's hooks, told whenever the turn waits for a person, so a
     /// user away from every client can learn of it (#1660). They are told
     /// after the host has the request, so a hook that reacts by attaching a
@@ -194,6 +198,7 @@ pub(super) async fn pump(sources: PumpSources<'_>, io: &mut TurnIo) -> anyhow::R
         mut plan_approvals,
         mut secret_asks,
         mut recorder,
+        mut instructions,
         hooks,
         session,
         diagnostics,
@@ -255,7 +260,18 @@ pub(super) async fn pump(sources: PumpSources<'_>, io: &mut TurnIo) -> anyhow::R
                     }
                     _ => None,
                 };
+                let moved = match (&event, instructions.as_mut()) {
+                    (RunEvent::CompactionCompleted { outcome, .. }, Some(instructions)) => outcome
+                        .committed_snapshot()
+                        .is_some_and(|committed| instructions.compacted(committed.history())),
+                    _ => false,
+                };
                 io.emit(SessionEvent::Run(event));
+                if moved {
+                    io.emit(SessionEvent::Notice {
+                        text: INSTRUCTIONS_UPDATED.to_owned(),
+                    });
+                }
                 if let Some((request, call_id)) = asked {
                     match (questions, cancelled) {
                         (QuestionSupport::Available, false) => {

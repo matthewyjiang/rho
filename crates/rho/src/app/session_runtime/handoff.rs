@@ -400,6 +400,11 @@ impl SessionRuntime {
             settings,
             instructions,
         } = planned;
+        let next = match handoff.to.runtime {
+            AgentRuntime::Rho => self.prepare_instructions(),
+            // Another runtime's agent goes on with the conversation.
+            _ => self.keep_instructions(),
+        };
         let node = HandoffNode { handoff, settings };
         let config = model_scoped_config(&self.current_model(), process_config);
         let session = self.built.session.clone();
@@ -429,7 +434,7 @@ impl SessionRuntime {
             policy.clone(),
         )?;
         let result = self
-            .compact_and_save(prompt, instructions, Some(node))
+            .compact_and_save(prompt, instructions, Some(node), next)
             .await;
         self.note_credential_failure(&result);
         // The session's own compactor again; a switch replaces it with the

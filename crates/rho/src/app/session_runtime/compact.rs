@@ -7,11 +7,15 @@ use std::sync::Arc;
 use rho_sdk::{CancellationToken, CompactionOutcome};
 
 use super::{
+    instructions::NextInstructions,
     prompt_gate::ActiveWork,
     saved_settings::{SavedSettings, SettingsRecord},
     PromptScope, SessionRuntime,
 };
-use crate::{app::runtime_builder::CompactionSetup, compaction::CompactionConfig, config::Config};
+use crate::{
+    app::runtime_builder::CompactionSetup, compaction::CompactionConfig, config::Config,
+    display_transcript::INSTRUCTIONS_UPDATED,
+};
 
 impl SessionRuntime {
     /// Compacts within `prompt`, with optional `instructions` on what to
@@ -21,11 +25,11 @@ impl SessionRuntime {
         &mut self,
         prompt: &PromptScope,
         instructions: Option<String>,
-    ) -> anyhow::Result<Option<CompactionOutcome>> {
+    ) -> anyhow::Result<Option<SavedCompaction>> {
+        let next = self.prepare_instructions();
         let result = self
-            .compact_and_save(prompt, instructions, /*handoff*/ None)
-            .await
-            .map(|saved| saved.map(|saved| saved.outcome));
+            .compact_and_save(prompt, instructions, /*handoff*/ None, next)
+            .await;
         self.note_credential_failure(&result);
         result
     }
@@ -46,6 +50,7 @@ impl SessionRuntime {
             usage_recording: self.built.runtime.usage_recording(),
             diagnostics: self.built.diagnostics.clone(),
             recall: self.built.tools.recall_store(),
+            next_prompt: self.built.next_prompt.clone(),
             todo: Some(self.built.tools.todo_state()),
             credentials: self.built.tools.credentials(),
         }
@@ -69,12 +74,14 @@ impl SessionRuntime {
     /// A task that already finished has committed, and its outcome is saved
     /// like any other, as the TUI's abort does. The node saved is marked as
     /// the `handoff` when the compaction is one, and records the settings
-    /// the session switches to in place of its current ones.
+    /// the session switches to in place of its current ones. A committed
+    /// one moves the session to `next`, which its caller prepared.
     pub(super) async fn compact_and_save(
         &mut self,
         prompt: &PromptScope,
         instructions: Option<String>,
         handoff: Option<HandoffNode>,
+        mut next: NextInstructions,
     ) -> anyhow::Result<Option<SavedCompaction>> {
         let cancel = CancellationToken::new();
         prompt.activate(ActiveWork::command(cancel.clone()));
@@ -103,6 +110,7 @@ impl SessionRuntime {
             Err(error) if error.is_cancelled() => return Ok(None),
             Err(error) => return Err(anyhow::anyhow!("could not compact context: {error}")),
         };
+        let instructions_updated = self.adopt_instructions(&mut next);
         let mut state = self.durable_state();
         let handoff = match handoff {
             Some(HandoffNode { handoff, settings }) => {
@@ -141,7 +149,11 @@ impl SessionRuntime {
         // Saved, so the follow-up starts. A failed save refuses later
         // prompts above, so nothing would follow it.
         self.built.diagnostics.compaction_committed();
-        Ok(Some(SavedCompaction { outcome, handoff }))
+        Ok(Some(SavedCompaction {
+            outcome,
+            handoff,
+            instructions_updated,
+        }))
     }
 }
 
@@ -171,4 +183,16 @@ pub(super) enum NodeSettings {
 pub(crate) struct SavedCompaction {
     pub(crate) outcome: CompactionOutcome,
     pub(crate) handoff: Option<rho_protocol::ContextHandoff>,
+    /// Whether it moved the session to its agent's current instructions.
+    pub(crate) instructions_updated: bool,
+}
+
+impl SavedCompaction {
+    /// The line its clients see after it, if any.
+    pub(crate) fn notice(&self) -> Option<rho_protocol::SessionEvent> {
+        self.instructions_updated
+            .then(|| rho_protocol::SessionEvent::Notice {
+                text: INSTRUCTIONS_UPDATED.to_owned(),
+            })
+    }
 }

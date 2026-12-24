@@ -70,6 +70,7 @@ pub(super) fn compactor(
         usage_recording: ProviderRequestUsageRecording::new(usage),
         diagnostics: crate::diagnostics::test_diagnostics("test", "test"),
         recall: None,
+        next_prompt: Default::default(),
         todo: None,
         credentials: Arc::new(crate::credential_store::AppCredentialStore),
     })
@@ -409,6 +410,7 @@ fn tiered_compactor(
         usage_recording: ProviderRequestUsageRecording::new(usage),
         diagnostics: diagnostics.clone(),
         recall,
+        next_prompt: Default::default(),
         todo: None,
         credentials: Arc::new(crate::credential_store::AppCredentialStore),
     })

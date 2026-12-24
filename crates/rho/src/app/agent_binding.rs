@@ -106,6 +106,8 @@ pub(crate) fn root_host_tools(config: &Config, launch: LaunchTools) -> AgentCapa
 
 #[derive(Clone, Debug)]
 pub(crate) struct BoundAgent {
+    /// Where the catalog entry of its id came from as it was bound, whatever
+    /// instructions a saved session keeps; `None` when no catalog was read.
     pub(super) origin: Option<crate::agent::AgentOrigin>,
     definition: Arc<AgentDefinition>,
     fingerprint: AgentFingerprint,
@@ -141,6 +143,26 @@ impl BoundAgent {
             fingerprint: self.fingerprint.to_string(),
             prompt: Some(self.definition.prompt.clone()),
         }
+    }
+
+    /// This agent with `prompt` as its instructions; its tools, model and
+    /// runtime stay as they were bound.
+    pub(super) fn with_prompt(&self, prompt: PromptPolicy) -> Self {
+        let definition = AgentDefinition {
+            prompt,
+            ..(*self.definition).clone()
+        };
+        Self {
+            fingerprint: definition.fingerprint(),
+            definition: Arc::new(definition),
+            ..self.clone()
+        }
+    }
+
+    /// Whether `other` is a copy of this binding, not one made anew, even
+    /// from the same definition.
+    pub(super) fn is_copy_of(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.definition, &other.definition)
     }
 
     pub(crate) fn runtime(&self) -> &BoundRuntime {

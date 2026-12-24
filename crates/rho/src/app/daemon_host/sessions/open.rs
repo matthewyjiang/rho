@@ -989,7 +989,7 @@ fn bind_agent(
         config,
         environment.credentials().as_ref(),
     )?;
-    bound.origin = (bound.definition() == &entry.definition).then_some(entry.metadata.origin);
+    bound.origin = Some(entry.metadata.origin);
     Ok(bound)
 }
 

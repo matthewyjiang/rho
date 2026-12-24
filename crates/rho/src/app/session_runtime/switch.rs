@@ -193,9 +193,8 @@ impl SessionRuntime {
         self.install_provider(next)
     }
 
-    /// What installing `provider` on `config` takes, its system prompt
-    /// built, which reads prompt files and so may fail, before anything
-    /// changes.
+    /// What installing `provider` on `config` takes, its model's prompt
+    /// file read, which may fail, before anything changes.
     fn next_provider(
         &self,
         provider: Arc<dyn rho_sdk::provider::ModelProvider>,
@@ -215,19 +214,19 @@ impl SessionRuntime {
             != crate::model_identity::PromptModel::from_sdk_identity(
                 &self.built.provider.identity(),
             );
-        let prompt = self
+        let model_prompt = self
             .built
             .prompt_template
             .as_ref()
             .filter(|_| model_changed)
-            .map(|template| template.build(&prompt_model))
+            .map(|template| template.select(&prompt_model))
             .transpose()?;
         Ok(NextProvider {
             provider,
             config,
             model,
             read,
-            prompt,
+            model_prompt,
         })
     }
 
@@ -237,9 +236,21 @@ impl SessionRuntime {
             provider,
             config,
             read,
-            prompt: prepared_prompt,
+            model_prompt,
             ..
         } = next;
+        // Rendered now: a handoff since the switch was prepared may have moved
+        // the session to its agent's current instructions.
+        let prepared_prompt =
+            self.built
+                .prompt_template
+                .as_ref()
+                .zip(model_prompt)
+                .map(|(template, selected)| {
+                    let running =
+                        crate::model_identity::PromptModel::from_sdk_identity(&provider.identity());
+                    template.render_selected(&running, selected)
+                });
         let previous_context_window = self.configured_context_window();
         let next = config.require_conversation_model()?;
         let context_window = model_context_window(&next.provider, &next.model);
@@ -256,6 +267,7 @@ impl SessionRuntime {
             previous_context_window,
             usage_recording: self.built.runtime.usage_recording(),
             diagnostics: self.built.diagnostics.clone(),
+            next_prompt: self.built.next_prompt.clone(),
         });
         if let Err(error) = switched {
             self.provider_changed();
@@ -309,7 +321,8 @@ pub(crate) struct NextProvider {
     /// The model it runs, as the config names it.
     pub(super) model: rho_protocol::ModelRef,
     read: CredentialGeneration,
-    prompt: Option<crate::prompt::SystemPrompt>,
+    /// Its model's prompt file; `None` when the switch keeps the prompt.
+    model_prompt: Option<crate::prompt::model_prompts::SelectedModelPrompt>,
 }
 
 impl ModelSwitch {
@@ -347,7 +360,7 @@ impl SessionRuntime {
                 model: identity.model,
             },
             read: AppCredentialStore::generation(),
-            prompt: None,
+            model_prompt: None,
         };
         if same_model {
             ModelSwitch::Auth(next)

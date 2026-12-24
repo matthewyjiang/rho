@@ -17,6 +17,7 @@ use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender};
 use super::{
     delegation::{Delegation, OfferedDisplays},
     events::{SessionEvent, TurnControl},
+    instructions::{InstructionSwitch, NextInstructions, Running},
     origin_stamp::stamp_origin,
     persist::TurnCheckpoint,
     prompt_gate::ActiveWork,
@@ -229,6 +230,8 @@ impl SessionRuntime {
             ),
         };
         let checkpoint = checkpoint?;
+        // After the checkpoint, which saved the point the turn starts from.
+        let next_instructions = self.prepare_instructions();
         let result = async {
             // The workspace checkpoint opens first, while the conversation's
             // leaf is still the one a rewind of this turn returns to.
@@ -247,7 +250,7 @@ impl SessionRuntime {
             for text in self.opening_notices.drain(..).chain(paused) {
                 io.emit(SessionEvent::Notice { text });
             }
-            self.drive_run(prompt, &checkpoint, input, displays, io)
+            self.drive_run(prompt, &checkpoint, input, displays, next_instructions, io)
                 .await
         }
         .await;
@@ -272,6 +275,7 @@ impl SessionRuntime {
         checkpoint: &TurnCheckpoint,
         input: RunInput,
         displays: OfferedDisplays,
+        mut next_instructions: NextInstructions,
         io: &mut TurnIo,
     ) -> anyhow::Result<TurnOutcome> {
         let started = match input {
@@ -315,6 +319,17 @@ impl SessionRuntime {
                     watcher: CallWatcher::default(),
                     checkpoint,
                 }),
+                instructions: Some(InstructionSwitch {
+                    next: &mut next_instructions,
+                    running: Running {
+                        agent: &mut self.agent,
+                        launch: &mut self.build.launch.agent,
+                        template: &mut self.built.prompt_template,
+                        prompt: &mut self.built.prompt,
+                        diagnostics: &self.built.diagnostics,
+                        advisor: self.built.tools.advisor(),
+                    },
+                }),
                 hooks: self.built.runtime.hooks(),
                 session: self.built.session.id(),
                 diagnostics: &self.built.diagnostics,
@@ -330,6 +345,10 @@ impl SessionRuntime {
         if let Err(error) = pumped {
             run.cancel();
             let _ = run.outcome().await;
+            // It may have compacted without the pump there to hear of it.
+            if let NextInstructions::Move(_) = &next_instructions {
+                self.adopt_instructions(&mut next_instructions);
+            }
             io.emit(SessionEvent::RunClosed);
             self.persist_failed_turn(checkpoint);
             self.dispatch_failed(&error.to_string());

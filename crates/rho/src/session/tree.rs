@@ -33,7 +33,7 @@ use super::{SessionEngine, SessionIndexRecord, SessionOrigin, SessionSummary, Se
 use crate::display_transcript::{DisplayRow, DisplayTranscript, COMPACTION_TITLE};
 
 /// Where a projected display row was saved: row `row` of node `node`, a
-/// compaction node's row following its saved rows. Unique to one insertion
+/// compaction node's rows following its saved rows. Unique to one insertion
 /// even when the same text is saved twice, and the same on every load.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct DisplayRowOrigin {
@@ -166,6 +166,11 @@ pub(crate) struct StoredCompactionFacts {
     /// that kept the model. An older rho ignores it and shows a compaction.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) handoff: Option<rho_protocol::ContextHandoff>,
+    /// The agent's instructions the session runs on from here, when this
+    /// compaction moved it to them (see `session/instructions.rs`). An older
+    /// rho ignores them and runs on the header's.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) instructions: Option<crate::agent::PromptPolicy>,
 }
 
 impl StoredCompactionFacts {
@@ -594,13 +599,26 @@ impl SessionTree {
                         },
                     ),
                 };
-                display.push((
-                    origin(node.display_messages().len()),
-                    StoredDisplayMessage::new(
-                        node.record.timestamp.clone(),
-                        DisplayTranscript(vec![row]).display_message(),
-                    ),
-                ));
+                let updated = node
+                    .compaction_facts()
+                    .and_then(|facts| facts.instructions.as_ref())
+                    .map(|_| DisplayRow::InstructionsUpdated);
+                let first = node.display_messages().len();
+                display.extend(
+                    [row]
+                        .into_iter()
+                        .chain(updated)
+                        .enumerate()
+                        .map(|(index, row)| {
+                            (
+                                origin(first + index),
+                                StoredDisplayMessage::new(
+                                    node.record.timestamp.clone(),
+                                    DisplayTranscript(vec![row]).display_message(),
+                                ),
+                            )
+                        }),
+                );
             }
         }
         Ok(display)
