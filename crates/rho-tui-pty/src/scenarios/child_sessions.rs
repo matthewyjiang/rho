@@ -25,6 +25,13 @@ pub(super) const SCENARIO: Scenario = Scenario::new(
 
 const INHERITED: &str = "Inherited from Fixture session title";
 
+const CLASSIFIER: &str = r#"
+[internal_agents.permission-classifier]
+provider = "openai"
+model = "gpt-5.5"
+auth = "api-key"
+"#;
+
 pub(super) fn run(runner: &ScenarioRunner) -> Result<ScenarioOutcome> {
     let home = IsolatedHome::new()?;
     write_daemon_config(&home)?;
@@ -48,7 +55,18 @@ pub(super) fn run(runner: &ScenarioRunner) -> Result<ScenarioOutcome> {
         follower.submit_text("/child-sessions")?;
         follower.wait_for_text(INHERITED, SETTLE)?;
         row(&mut follower, "Model", "Default")?;
+        // Without a classifier model the daemon lists no Auto.
+        follower.inject_key(&Key::Up)?;
+        follower.inject_key(&Key::Enter)?;
+        follower.wait_for_text("Child sessions · Permission mode", SETTLE)?;
+        follower.wait_for_screen("modes without Auto", SETTLE, |screen| {
+            auto_line(&screen.contents()).is_none()
+        })?;
+        follower.inject_key(&Key::Esc)?;
+        follower.wait_for_text(INHERITED, SETTLE)?;
 
+        let config = std::fs::read_to_string(&home.config_path)?;
+        std::fs::write(&home.config_path, format!("{config}{CLASSIFIER}"))?;
         lead.submit_text("fixture gated reply")?;
         lead.wait_for_text("reply waiting for release", STREAM)?;
         lead.submit_text("/child-sessions")?;
@@ -59,13 +77,24 @@ pub(super) fn run(runner: &ScenarioRunner) -> Result<ScenarioOutcome> {
         pick(&mut lead, "Reasoning", "High")?;
         row(&mut follower, "Reasoning", "High")?;
 
-        follower.inject_key(&Key::Down)?;
+        lead.inject_key(&Key::Down)?;
+        pick(&mut lead, "Permission mode", "Auto")?;
+        row(&mut follower, "Permission mode", "Auto")?;
+        // The follower's list still lacks Auto, but the saved one shows.
+        follower.inject_key(&Key::Enter)?;
+        follower.wait_for_screen("saved Auto", SETTLE, |screen| {
+            auto_line(&screen.contents()).is_some_and(|line| line.contains("selected"))
+        })?;
+        follower.inject_key(&Key::Esc)?;
+        follower.wait_for_text(INHERITED, SETTLE)?;
+
+        follower.inject_key(&Key::Up)?;
         pick(&mut follower, "Reasoning", "Low")?;
         follower.wait_for_text("Overridden", SETTLE)?;
         follower.assert_screen_contains("Remove override")?;
-        lead.inject_key(&Key::Down)?;
-        // No classifier is configured. A refusal leaves the old value in place
+        // The classifier is gone again. A refusal leaves the old value in place
         // and must not leave the page looking like a write is still pending.
+        std::fs::write(&home.config_path, &config)?;
         lead.inject_key(&Key::Enter)?;
         lead.wait_for_text("Child sessions · Permission mode", SETTLE)?;
         lead.type_into_field("Auto")?;
@@ -75,7 +104,7 @@ pub(super) fn run(runner: &ScenarioRunner) -> Result<ScenarioOutcome> {
         lead.inject_key(&Key::Up)?;
         lead.wait_for_text_gone("could not change child settings", SETTLE)?;
         lead.inject_key(&Key::Down)?;
-        row(&mut lead, "Permission mode", "Default")?;
+        row(&mut lead, "Permission mode", "Auto")?;
         pick(&mut lead, "Permission mode", "Supervised")?;
         follower.inject_key(&Key::Down)?;
         follower.inject_key(&Key::Down)?;
@@ -91,7 +120,6 @@ pub(super) fn run(runner: &ScenarioRunner) -> Result<ScenarioOutcome> {
 
         // The offline catalog has one model. Make the config fallback different
         // from that pick before the next worker starts.
-        let config = std::fs::read_to_string(&home.config_path)?;
         std::fs::write(
             &home.config_path,
             config.replace("gpt-5.5", "gpt-6.3-astra"),
@@ -149,6 +177,12 @@ fn completed_id(screen: &str) -> Option<&str> {
             .split_whitespace()
             .next()
     })
+}
+
+fn auto_line(screen: &str) -> Option<&str> {
+    screen
+        .lines()
+        .find(|line| line.split_whitespace().any(|word| word == "Auto"))
 }
 
 fn pick(tui: &mut PtyHarness, field: &str, value: &str) -> Result<()> {

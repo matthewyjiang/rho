@@ -373,6 +373,7 @@ impl App {
             | CommandId::Exit
             | CommandId::Theme
             | CommandId::Config
+            | CommandId::ChildSessions
             | CommandId::Info
             | CommandId::Help
             | CommandId::Skills

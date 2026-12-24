@@ -1,7 +1,11 @@
+use std::borrow::Cow;
+
 use rho_protocol::methods::{
-    AgentRuntime, ModelChoice, ModelRef, ReasoningLevel, RuntimeInfo, RuntimeModels,
-    StartedSessionDefaults,
+    AgentRuntime, ModelChoice, ModelRef, PermissionMode, ReasoningLevel, RuntimeInfo,
+    RuntimeModels, StartedSessionDefaults,
 };
+
+use crate::{agent::AgentRuntime as Runtime, app::reasoning_from_wire};
 
 pub(super) struct Catalog<'a> {
     pub(super) models: Option<&'a [ModelChoice]>,
@@ -24,30 +28,12 @@ pub(super) struct Active {
     pub(super) levels: Vec<ReasoningLevel>,
 }
 
-fn runtime_label(runtime: AgentRuntime) -> &'static str {
-    match runtime {
-        AgentRuntime::Rho => "Rho",
-        AgentRuntime::ClaudeCli => "Claude Code",
-        AgentRuntime::Antigravity => "Antigravity",
-        AgentRuntime::Devin => "Devin",
-        _ => "Unknown runtime",
-    }
+/// The runtime's name for a person, marked while it's a preview.
+pub(super) fn runtime_label(runtime: AgentRuntime) -> Cow<'static, str> {
+    Runtime::try_from(runtime).map_or("Unknown runtime".into(), Runtime::display_label)
 }
 
 impl Catalog<'_> {
-    pub(super) fn runtime_label(&self, runtime: AgentRuntime) -> String {
-        let label = runtime_label(runtime);
-        if self
-            .runtimes
-            .iter()
-            .any(|r| r.runtime == runtime && r.preview)
-        {
-            format!("{label} (preview)")
-        } else {
-            label.into()
-        }
-    }
-
     /// Default first, then rho's models, then each other runnable runtime.
     pub(super) fn options(&self) -> Vec<ModelOption> {
         let mut options = vec![ModelOption {
@@ -55,22 +41,17 @@ impl Catalog<'_> {
             model: None,
             label: "Default".into(),
         }];
-        let rho = self
-            .runtimes
-            .iter()
-            .find(|r| r.runtime == AgentRuntime::Rho);
-        if rho.is_none_or(|r| r.unavailable.is_none()) {
-            options.extend(
-                self.models
-                    .unwrap_or_default()
-                    .iter()
-                    .map(|choice| ModelOption {
-                        runtime: None,
-                        model: Some(choice.model.clone()),
-                        label: choice.label.clone(),
-                    }),
-            );
-        }
+        // Rho's own loop runs wherever its daemon does.
+        options.extend(
+            self.models
+                .unwrap_or_default()
+                .iter()
+                .map(|choice| ModelOption {
+                    runtime: None,
+                    model: Some(choice.model.clone()),
+                    label: choice.label.clone(),
+                }),
+        );
         for info in self.runtimes {
             if info.unavailable.is_some()
                 || matches!(info.runtime, AgentRuntime::Rho | AgentRuntime::Unknown)
@@ -92,6 +73,16 @@ impl Catalog<'_> {
             }
         }
         options
+    }
+
+    /// Whether the chosen runtime takes `mode`, as far as the daemon tells.
+    pub(super) fn takes(&self, saved: &StartedSessionDefaults, mode: PermissionMode) -> bool {
+        let runtime = saved.runtime.unwrap_or(AgentRuntime::Rho);
+        self.runtimes
+            .iter()
+            .find(|r| r.runtime == runtime)
+            .and_then(|r| r.permission_modes.as_ref())
+            .is_none_or(|modes| modes.contains(&mode))
     }
 
     fn offered<'a>(&'a self, info: &'a RuntimeInfo) -> Option<&'a [ModelChoice]> {
@@ -171,7 +162,7 @@ impl Catalog<'_> {
             ])
             .iter()
             .copied()
-            .filter(|level| *level != ReasoningLevel::Unknown)
+            .filter(|level| reasoning_from_wire(*level).is_some())
             .collect();
         Active {
             label,

@@ -3,8 +3,13 @@ use rho_protocol::{
     SettingKey, SettingValue, StartedSessionDefaults,
 };
 
-use super::{catalog::Catalog, Edit, Field};
+use super::{
+    catalog::{runtime_label, Catalog},
+    Edit, Field,
+};
 use crate::{
+    app::reasoning_from_wire,
+    config::Choice,
     permission::PermissionMode as Mode,
     tui::{
         config_row::ConfigRow, daemon_settings::SettingsNamespace, picker::OverlayChrome, App,
@@ -55,14 +60,7 @@ fn mode_label(mode: Option<PermissionMode>) -> &'static str {
 fn level_label(level: Option<ReasoningLevel>) -> &'static str {
     match level {
         None => "Default",
-        Some(ReasoningLevel::Off) => "Off",
-        Some(ReasoningLevel::Minimal) => "Minimal",
-        Some(ReasoningLevel::Low) => "Low",
-        Some(ReasoningLevel::Medium) => "Medium",
-        Some(ReasoningLevel::High) => "High",
-        Some(ReasoningLevel::Xhigh) => "Extra high",
-        Some(ReasoningLevel::Max) => "Max",
-        Some(_) => "Unknown",
+        Some(level) => reasoning_from_wire(level).map_or("Unknown", Choice::choice_label),
     }
 }
 
@@ -78,7 +76,7 @@ fn models(catalog: &Catalog<'_>, saved: &StartedSessionDefaults) -> Vec<PickerIt
         .map(|option| {
             let runtime = option.runtime;
             let section = (runtime.is_some() || option.model.is_some())
-                .then(|| catalog.runtime_label(runtime.unwrap_or(AgentRuntime::Rho)));
+                .then(|| runtime_label(runtime.unwrap_or(AgentRuntime::Rho)).into_owned());
             let selected = current == runtime
                 && match (runtime, &ids, &option.model) {
                     (None, Some(ids), Some(model)) => ids.is(&model.provider, &model.model),
@@ -177,7 +175,16 @@ impl App {
                     })
                     .collect(),
                 Field::Mode => std::iter::once(None)
-                    .chain(Mode::ALL.into_iter().map(|m| Some(m.into())))
+                    .chain(
+                        Mode::ALL
+                            .into_iter()
+                            .map(PermissionMode::from)
+                            // A saved mode shows even when it can't run.
+                            .filter(|m| {
+                                saved.permission_mode == Some(*m) || catalog.takes(saved, *m)
+                            })
+                            .map(Some),
+                    )
                     .map(|mode| {
                         choice(
                             mode_label(mode).into(),
@@ -207,7 +214,7 @@ impl App {
         if !unreadable {
             let runtime = saved.runtime.filter(|r| *r != AgentRuntime::Rho);
             items.push(PickerItem {
-                preview: runtime.map(|r| catalog.runtime_label(r)),
+                preview: runtime.map(|r| runtime_label(r).into_owned()),
                 ..Field::Model.row(active.label)
             });
         }
