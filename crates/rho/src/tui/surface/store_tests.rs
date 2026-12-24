@@ -79,7 +79,9 @@ answer = Button(Text("Merge"), action=Event("merge", {pr: $pr}))"#,
             sent
         );
     };
-    let shift = notation.compile(r#"$/items = [{pr: "B"}]"#, "s").unwrap();
+    let shift = notation
+        .compile(r#"$/items = [{pr: "B", extra: 1}]"#, "s")
+        .unwrap();
     store.apply(&call("shift"), "s", &shift);
     check(&store, /*sent*/ true);
     store.begin_replay();
@@ -88,7 +90,7 @@ answer = Button(Text("Merge"), action=Event("merge", {pr: $pr}))"#,
     store.finish_replay();
     check(&store, /*sent*/ true);
     let changed = notation
-        .compile(r#"$/items = [{pr: "B", extra: 1}]"#, "s")
+        .compile(r#"$/items = [{pr: "B", extra: 2}]"#, "s")
         .unwrap();
     store.apply(&call("extra"), "s", &changed);
     check(&store, /*sent*/ true);

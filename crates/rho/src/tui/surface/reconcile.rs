@@ -3,19 +3,19 @@
 //! tree does not. An incomplete walk cannot prove an item gone.
 
 use rho_a2ui::{
-    Action, DataContext, Expr, Functions, MessageProcessor, Pointer, Resolved, ResolvedComponent,
-    Scope, Surface,
+    Action, DataContext, Expr, Functions, MessageProcessor, Resolved, ResolvedComponent, Scope,
+    Surface,
 };
 use serde_json::Value;
 use std::{
-    collections::{HashMap, HashSet},
+    collections::{BTreeMap, HashMap, HashSet},
     sync::LazyLock,
 };
 
 use super::tree::{self, LocalState, Target};
 use crate::tools::ui::surface_children;
 
-/// The event context as it stands, evaluated without dispatching it.
+/// Both dynamic parts of an event, evaluated without dispatching it.
 pub(super) fn payload(surface: &Surface, scope: &Scope, action: &Action) -> Option<Value> {
     static FUNCTIONS: LazyLock<Functions> = LazyLock::new(Functions::basic);
     let Action::Event(event) = action else {
@@ -25,13 +25,23 @@ pub(super) fn payload(surface: &Surface, scope: &Scope, action: &Action) -> Opti
     if let Some(index) = scope.index() {
         context = context.with_index(index);
     }
-    context.evaluate(&event.context).ok()
+    let args = context.evaluate(&event.context).ok()?;
+    let message = event
+        .user_message
+        .as_ref()
+        .map(|expr| context.evaluate(expr))
+        .transpose()
+        .ok()?;
+    Some(serde_json::json!([args, message]))
 }
+
+/// Only the properties the row uses distinguish it from its siblings.
+type Item = BTreeMap<(String, String), Value>;
 
 #[derive(Default)]
 pub(super) struct Snapshot {
     nodes: HashMap<Target, ResolvedComponent>,
-    items: HashMap<Scope, Value>,
+    items: HashMap<Scope, Item>,
 }
 
 impl Snapshot {
@@ -48,7 +58,7 @@ impl Snapshot {
                 continue;
             }
             let mut node = processor.resolve(id, &target.component, &target.scope)?;
-            for value in node.properties.values_mut() {
+            for (name, value) in &mut node.properties {
                 surface_children(value, &mut pending);
                 if let Resolved::Action(action) = value {
                     if let (Some(context), Action::Event(event)) =
@@ -57,12 +67,23 @@ impl Snapshot {
                         event.context = Expr::Literal(context);
                     }
                 }
-            }
-            if target.scope.index().is_some() && !graph.items.contains_key(&target.scope) {
-                let item = surface
-                    .data()
-                    .get(&Pointer::parse(target.scope.path()).ok()?)?;
-                graph.items.insert(target.scope.clone(), item.clone());
+                if target.scope.index().is_some() {
+                    let observed = match value {
+                        Resolved::Value(value) => value.clone(),
+                        Resolved::Action(Action::Event(event)) => {
+                            let Expr::Literal(context) = &event.context else {
+                                continue;
+                            };
+                            serde_json::json!([event.name, context])
+                        }
+                        _ => continue,
+                    };
+                    graph
+                        .items
+                        .entry(target.scope.clone())
+                        .or_default()
+                        .insert((target.component.clone(), name.clone()), observed);
+                }
             }
             graph.nodes.insert(target, node);
         }
@@ -188,7 +209,7 @@ fn list_path(scope: &Scope) -> &str {
     scope.path().rsplit_once('/').map_or("", |(list, _)| list)
 }
 
-fn positions(items: &HashMap<Scope, Value>) -> HashMap<(&str, &Value), Option<&Scope>> {
+fn positions(items: &HashMap<Scope, Item>) -> HashMap<(&str, &Item), Option<&Scope>> {
     let mut positions = HashMap::new();
     for (scope, item) in items {
         positions
