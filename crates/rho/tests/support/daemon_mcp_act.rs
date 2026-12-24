@@ -5,6 +5,10 @@
 //! already running.
 
 use pretty_assertions::assert_eq;
+use rho_protocol::{
+    methods::{DeleteWork, SessionDelete, SessionDeleteParams},
+    Client, ErrorCode, SessionId,
+};
 use rmcp::{
     model::{
         CallToolRequest, CallToolRequestParams, ClientRequest, RequestMetaObject, ServerResult,
@@ -104,4 +108,71 @@ async fn a_watchs_call_never_starts_the_daemon() {
         "log:\n{}",
         sandbox.isolated.daemon_log()
     );
+}
+
+/// Whether a client follows `session`, whose turn is under way: a delete
+/// that spares both is refused for the client before it is for the turn.
+async fn followed(client: &Client, session: &SessionId) -> bool {
+    let refused = client
+        .request::<SessionDelete>(&SessionDeleteParams {
+            session: session.clone(),
+            unless_attached: true,
+            work: DeleteWork::Refuse,
+        })
+        .await
+        .unwrap_err();
+    refused.error_code() == Some(ErrorCode::SessionInUse)
+}
+
+// Covers: a daemon that restarts while a host waits on its session answers
+// the `wait` and comes back, though it looks the session's title up over
+// its own socket once the wait ends.
+// Owner: the daemon's session-control core at a restart.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_wait_does_not_hold_up_a_restart() {
+    let sandbox = Sandbox::new();
+    sandbox.set_permission_mode("bypass");
+    let host = stdio_server(&sandbox, "tool-call", &[], &[]).await;
+    let started = call(
+        &host,
+        "new",
+        json!({
+            "workspace": sandbox.workspace,
+            "prompt": bash(&format!("touch started; {BLOCKED}")),
+        }),
+    )
+    .await
+    .unwrap();
+    let session = SessionId::new(started["session"].as_str().unwrap());
+    let client = sandbox.connect().await;
+    sandbox
+        .poll_until("only the turn to use the session", async || {
+            let runs = sandbox.workspace.join("started").exists();
+            (runs && !followed(&client, &session).await).then_some(())
+        })
+        .await;
+
+    let waiting = call(
+        &host,
+        "wait",
+        json!({"session": session, "timeout_secs": 50}),
+    );
+    let restarting = async {
+        sandbox
+            .poll_until("the wait to follow the session", async || {
+                followed(&client, &session).await.then_some(())
+            })
+            .await;
+        let mut restart = tokio::process::Command::from(sandbox.rho("tool-call"));
+        restart.args(["daemon", "restart"]).output().await.unwrap()
+    };
+    let (waited, restarted) = tokio::join!(waiting, restarting);
+
+    assert!(
+        restarted.status.success(),
+        "{}\nlog:\n{}",
+        String::from_utf8_lossy(&restarted.stderr),
+        sandbox.isolated.daemon_log()
+    );
+    assert_eq!(waited.unwrap()["session"], json!(session));
 }

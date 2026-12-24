@@ -31,6 +31,7 @@ mod login_session;
 mod paths;
 mod platform;
 pub(crate) mod reverse;
+mod served_here;
 mod server;
 mod service;
 mod shutdown;
