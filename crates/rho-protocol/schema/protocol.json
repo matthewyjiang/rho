@@ -4863,7 +4863,7 @@
         },
         {
           "const": "join_once",
-          "description": "It vouches for a device paired with it to the machines linked with\nit, and takes such a vouch: it serves [`super::DEVICE_VOUCH`],\n[`super::MESH_DEVICE_MINT`] and [`super::MESH_ACCEPT_VOUCHED`],\nlinks a machine with every machine one is linked with and removes one\nfrom every machine ([`super::MESH_LINK_ALL`],\n[`super::MESH_VOUCH_LINK`], [`super::MESH_LINK_MINT`],\n[`super::MESH_REMOVE_EVERYWHERE`], [`super::MESH_UNLINK_PEER`]),\nkeeps the client id a device sends when it redeems its code\n([`crate::PairRequest::client_id`]), and reports\n[`super::LinkedMachine::vouch_accepted`]. It revokes a client's\ndevices everywhere, and takes such a revoke: it serves\n[`super::DEVICE_REVOKE_EVERYWHERE`], [`super::DEVICE_REVOKES`],\n[`super::DEVICE_REVOKES_DISMISS`] and [`super::MESH_DEVICE_REVOKE`],\nand lists [`super::Device::also_on`]. A machine asks a linked\nmachine to mint or revoke only once that machine's link hello names\nthis; an earlier one would refuse the call with\n[`crate::ErrorCode::NotForLinkedMachines`].\n\n# Next major\n\nNEXT_MAJOR(rho-protocol): drop the JoinOnce feature gate with the Mesh one; every daemon vouches for devices.\n\nA daemon of an earlier minor does not serve the methods, so a client\nand a linked machine tell one that does by this name until then.",
+          "description": "It vouches for a person's client to the machines linked with\nit, and takes such a vouch: it serves [`super::DEVICE_VOUCH`],\n[`super::MESH_DEVICE_MINT`] and [`super::MESH_ACCEPT_VOUCHED`],\nlinks a machine with every machine one is linked with and removes one\nfrom every machine ([`super::MESH_LINK_ALL`],\n[`super::MESH_VOUCH_LINK`], [`super::MESH_LINK_MINT`],\n[`super::MESH_REMOVE_EVERYWHERE`], [`super::MESH_UNLINK_PEER`]),\nkeeps the client id a device sends when it redeems its code\n([`crate::PairRequest::client_id`]), and reports\n[`super::LinkedMachine::vouch_accepted`]. It revokes a client's\ndevices everywhere, and takes such a revoke: it serves\n[`super::DEVICE_REVOKE_EVERYWHERE`], [`super::DEVICE_REVOKES`],\n[`super::DEVICE_REVOKES_DISMISS`] and [`super::MESH_DEVICE_REVOKE`],\nand lists [`super::Device::also_on`]. A machine asks a linked\nmachine to mint or revoke only once that machine's link hello names\nthis; an earlier one would refuse the call with\n[`crate::ErrorCode::NotForLinkedMachines`].\n\n# Next major\n\nNEXT_MAJOR(rho-protocol): drop the JoinOnce feature gate with the Mesh one; every daemon vouches for devices.\n\nA daemon of an earlier minor does not serve the methods, so a client\nand a linked machine tell one that does by this name until then.",
           "type": "string"
         },
         {
@@ -5814,7 +5814,7 @@
       "properties": {
         "client_id": {
           "$ref": "#/$defs/DeviceClientId",
-          "description": "The client's id, which it sent when it redeemed its code here: the\ndevice vouched for. It must have been paired with this machine\ndirectly, by a person, not vouched for to it."
+          "description": "The id the client will send when redeeming the code. Through the\nbridge it must also identify a device paired here directly. On the\ndaemon's own socket no local pairing is needed."
         },
         "machine": {
           "description": "The linked machine to pair with, by [`super::LinkedMachine::name`]\nor its daemon's id. One not linked is\n[`crate::ErrorCode::MachineNotLinked`].",
@@ -28519,7 +28519,7 @@
           "type": "object"
         },
         {
-          "description": "No device paired with the vouching machine sent that client id: it\nwas paired by a client that sends none, or revoked since.",
+          "description": "Through the bridge, no device paired with the vouching machine sent\nthat client id: it was paired by a client that sends none, or revoked since.",
           "properties": {
             "kind": {
               "const": "unknown_client",
@@ -28532,7 +28532,7 @@
           "type": "object"
         },
         {
-          "description": "The device was itself vouched for to the vouching machine, by\n`vouched_by`; only a machine a person paired it with vouches for\nit, so vouches never chain.",
+          "description": "Through the bridge, the only devices with this id were themselves\nvouched for here. `vouched_by` names the first one's origin.",
           "properties": {
             "kind": {
               "const": "vouched_device",

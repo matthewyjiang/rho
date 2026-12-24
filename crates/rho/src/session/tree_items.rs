@@ -42,15 +42,12 @@ pub(crate) struct SessionTreeItem {
     pub(crate) parent: Option<NodeId>,
     /// The row's nodes, first to last.
     pub(crate) run: Vec<NodeId>,
-    pub(crate) depth: usize,
     pub(crate) content: SessionTreeItemContent,
     /// When the row's last node was saved, in unix milliseconds, to the
     /// second.
     pub(crate) saved_at: Option<u64>,
     pub(crate) active: bool,
     pub(crate) on_active_path: bool,
-    pub(crate) ancestor_has_next_sibling: Vec<bool>,
-    pub(crate) is_last_sibling: bool,
 }
 
 impl SessionTree {
@@ -157,32 +154,15 @@ impl SessionTree {
             .map(|node| node.id().clone())
             .collect();
         let mut traversal = Vec::new();
-        let roots = self
+        // Each row to visit, by its first node, with the row before it.
+        let mut stack = self
             .order
             .iter()
-            .filter(|id| self.node(id).is_some_and(|node| node.parent_id().is_none()))
-            .cloned()
-            .collect::<Vec<_>>();
-        let mut stack = roots
-            .iter()
-            .enumerate()
             .rev()
-            .map(|(index, id)| Pending {
-                id: id.clone(),
-                parent: None,
-                depth: 0,
-                ancestor_has_next_sibling: Vec::new(),
-                is_last_sibling: index + 1 == roots.len(),
-            })
+            .filter(|id| self.node(id).is_some_and(|node| node.parent_id().is_none()))
+            .map(|id| (id.clone(), None))
             .collect::<Vec<_>>();
-        while let Some(Pending {
-            id,
-            parent,
-            depth,
-            ancestor_has_next_sibling,
-            is_last_sibling,
-        }) = stack.pop()
-        {
+        while let Some((id, parent)) = stack.pop() {
             let node = self
                 .node(&id)
                 .ok_or_else(|| anyhow::anyhow!("session tree is missing node '{id}'"))?;
@@ -240,7 +220,6 @@ impl SessionTree {
                 id: id.clone(),
                 parent,
                 run: run.iter().map(|node| node.id().clone()).collect(),
-                depth,
                 content,
                 saved_at: super::super::layout::parse_timestamp(last.timestamp())
                     .map(|secs| secs.saturating_mul(1000)),
@@ -248,33 +227,15 @@ impl SessionTree {
                     .iter()
                     .any(|node| self.active_leaf_id() == Some(node.id())),
                 on_active_path: active_path.contains(node.id()),
-                ancestor_has_next_sibling: ancestor_has_next_sibling.clone(),
-                is_last_sibling,
             });
             let children = self.children.get(&id).map_or(&[][..], Vec::as_slice);
-            for (index, child_id) in children.iter().enumerate().rev() {
-                let mut child_ancestors = ancestor_has_next_sibling.clone();
-                if depth > 0 {
-                    child_ancestors.push(!is_last_sibling);
-                }
-                stack.push(Pending {
-                    id: child_id.clone(),
-                    parent: Some(id.clone()),
-                    depth: depth + 1,
-                    ancestor_has_next_sibling: child_ancestors,
-                    is_last_sibling: index + 1 == children.len(),
-                });
-            }
+            stack.extend(
+                children
+                    .iter()
+                    .rev()
+                    .map(|child| (child.clone(), Some(id.clone()))),
+            );
         }
         Ok(traversal)
     }
-}
-
-/// A row [`SessionTree::turn_items`] has yet to visit, from its first node.
-struct Pending {
-    id: NodeId,
-    parent: Option<NodeId>,
-    depth: usize,
-    ancestor_has_next_sibling: Vec<bool>,
-    is_last_sibling: bool,
 }

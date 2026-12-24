@@ -13,7 +13,7 @@ use super::view::{BrowserState, BrowserView, Driver};
 use super::watch::{Pointer, Watches};
 use super::{start, ReadConfig, VIEWPORT};
 use crate::daemon::DaemonPaths;
-use moves::Moves;
+use input::PersonInput;
 use rho_browser::cdp::{BrowserContextId, TargetId};
 use rho_browser::manager::{Context, Manager, ManagerOptions};
 use rho_browser::screencast::Fit;
@@ -90,7 +90,7 @@ impl Browsers {
             control: Arc::default(),
             person_tabs: Arc::default(),
             following: Arc::default(),
-            moves: Arc::default(),
+            input: Arc::default(),
             pointer: Arc::new(watch::Sender::new(None)),
         })
     }
@@ -174,8 +174,9 @@ pub(crate) struct SessionBrowser {
     /// Whether the view follows a person's driving
     /// ([`PersonTabs::follow`]).
     following: Arc<AtomicBool>,
-    /// A person's input on its way to the tabs, their moves merged.
-    moves: Arc<Moves>,
+    /// A person's input on its way to the tabs, their moves and wheel
+    /// events merged.
+    input: Arc<PersonInput>,
     /// The page's cursor under the person's pointer, which the watches of
     /// its tab send: none until the person's mouse input of their turn to
     /// drive, so every turn sends its first cursor.
@@ -319,34 +320,37 @@ impl SessionBrowser {
         lock(&self.person_tabs).iter().rev().find_map(Weak::upgrade)
     }
 
-    /// Starts tab `tab` loading `to` for a person.
+    /// Starts tab `tab` loading `to` for a person, once the page it leaves
+    /// has the input that came before.
     pub(crate) async fn person_navigate(
         &self,
         tab: String,
         to: BrowserDestination,
     ) -> Result<(), Refused> {
-        let tabs = self.driven_by_person()?;
+        // Not keeping the guard: a slow name lookup holds up no other client.
+        let (_, tabs) = self.after_input().await?;
         tabs.navigate(tab, to).await?;
         self.follow_person();
         Ok(())
     }
 
-    /// Opens, closes or switches to a tab for a person, answering the id of
-    /// a tab it opened.
+    /// Opens, closes or switches to a tab for a person, once the tabs have
+    /// the input that came before, answering the id of a tab it opened.
     pub(crate) async fn person_tab(
         &self,
         action: BrowserTabAction,
     ) -> Result<Option<String>, Refused> {
-        let tabs = self.driven_by_person()?;
+        let (_, tabs) = self.after_input().await?;
         let opened = tabs.tab(action).await?;
         self.follow_person();
         Ok(opened)
     }
 
     /// Closes the session's tabs and their browser context, whoever
-    /// drives.
+    /// drives, dropping the person's input that still waits.
     pub(crate) async fn close_tabs(&self) -> Result<(), Refused> {
-        self.person_tabs().ok_or(Refused::Closing)?.close().await;
+        let tabs = self.person_tabs().ok_or(Refused::Closing)?;
+        self.close_dropping_input(tabs.as_ref()).await;
         Ok(())
     }
 
@@ -693,5 +697,5 @@ mod tests;
 #[path = "service_hold_tests.rs"]
 mod hold_tests;
 
-#[path = "service_moves.rs"]
-mod moves;
+#[path = "service_input.rs"]
+mod input;
