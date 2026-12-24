@@ -654,7 +654,10 @@ fn estimate_diff_rows(rows: &[DiffRow], gutter: usize, width: usize) -> usize {
 }
 
 fn estimate_diff_row_rows(row: &DiffRow, gutter: usize, width: usize) -> usize {
-    if row.kind == DiffRowKind::File || row.kind == DiffRowKind::Meta {
+    if row.kind == DiffRowKind::File {
+        return push_wrapped_tree_fact(file_section_spans(row), width).len();
+    }
+    if row.kind == DiffRowKind::Meta {
         let prefix_width = display_width(CHILD_CONTENT_INDENT);
         let content_width = width.saturating_sub(prefix_width).max(1);
         return wrap_line_hard(&row.text, content_width).len().max(1);

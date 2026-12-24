@@ -1,4 +1,4 @@
-//! Unified diffs parsed into the compact rows of a tool card's diff body.
+//! Unified diffs read into the rows that tool cards and the `/diff` pane draw.
 
 use rho_protocol::display::{DiffRow, DiffRowKind};
 use similar::DiffableStr;
@@ -57,7 +57,7 @@ impl From<ParsedDiffFile> for DiffCardFile {
 /// The hunk a unified diff's reader is in. It takes as many lines as the
 /// hunk's `@@` header counts, so a removed `-- comment` or an added `++x`
 /// line is never mistaken for a file header.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Debug, Default)]
 pub(crate) struct Hunk {
     next_old: u32,
     old_left: u32,
