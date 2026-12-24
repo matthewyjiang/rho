@@ -21578,7 +21578,7 @@
           "type": "object"
         },
         {
-          "description": "The provider already took steer `id` mid-request: it can no longer\nbe withdrawn ([`super::SESSION_UNSTEER`]), and still applies, as a\n[`Self::UserMessage`] carrying `id`, at the turn's next model request.",
+          "description": "The provider already took steer `id` mid-request: it can no longer\nbe withdrawn ([`super::SESSION_UNSTEER`]), and still applies, as a\n[`Self::UserMessage`] carrying `id`, at the turn's next model request,\nor before the turn's end when it fails or is cancelled first.",
           "properties": {
             "id": {
               "$ref": "#/$defs/SteerId"

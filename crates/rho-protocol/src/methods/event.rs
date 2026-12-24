@@ -328,7 +328,8 @@ pub enum SessionEvent {
     },
     /// The provider already took steer `id` mid-request: it can no longer
     /// be withdrawn ([`super::SESSION_UNSTEER`]), and still applies, as a
-    /// [`Self::UserMessage`] carrying `id`, at the turn's next model request.
+    /// [`Self::UserMessage`] carrying `id`, at the turn's next model request,
+    /// or before the turn's end when it fails or is cancelled first.
     SteeringDelivered { id: SteerId },
     /// The daemon's keep-warm of the session's provider prompt cache
     /// changed: it started or stopped warming, sent a ping, or a ping

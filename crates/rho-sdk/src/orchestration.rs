@@ -60,11 +60,8 @@ pub(in crate::orchestration) use steering_control::{
     handle_outcome as handle_steering_outcome,
 };
 use stream_capture::{capture_provider_event, StreamCapture};
-use terminal::{commit_terminal, commit_terminal_history, TerminalKind};
-use tool_turn::{
-    final_assistant_content, resolve_tool_turn_result, run_staged_tool_turn, split_tool_calls,
-    StagedToolTurn,
-};
+use terminal::{commit_terminal_history, send_terminal, TerminalKind};
+use tool_turn::{final_assistant_content, run_staged_tool_turn, split_tool_calls, StagedToolTurn};
 
 /// Runs one turn loop and reports its terminal outcome to lifecycle hooks.
 ///
@@ -174,15 +171,11 @@ async fn execute_turn_loop(
                 return control.terminate(core, history, error).await;
             }
         }
-        let initial_result =
-            run_staged_tool_turn(&core, &runtime, &mut tool_turn, &mut history, &mut control).await;
-        history =
-            match resolve_tool_turn_result(Arc::clone(&core), history, initial_result, &events)
-                .await
-            {
-                Ok(history) => history,
-                Err(terminal) => return *terminal,
-            };
+        if let Err(error) =
+            run_staged_tool_turn(&core, &runtime, &mut tool_turn, &mut history, &mut control).await
+        {
+            return control.terminate(core, history, error).await;
+        }
     }
     // The registry is immutable for the duration of a run, so build the specs
     // (which deep-clone every tool's JSON schema) once. The advertised subset
@@ -417,11 +410,7 @@ async fn execute_turn_loop(
             } else {
                 TerminalKind::Failed(Error::from(error.error))
             };
-            control
-                .async_jobs
-                .interrupt(control.pending_outputs, &mut history, hooks, &events)
-                .await;
-            return commit_terminal(core, history, error.capture, kind, &events).await;
+            return control.end(core, history, error.capture, kind).await;
         };
         accumulated_usage = accumulated_usage.saturating_add(capture.usage());
         // Delivered steering can change the physical request outside this
@@ -499,30 +488,12 @@ async fn execute_turn_loop(
                 sync_turn = Some(history.len() - 1);
             }
             let mut tool_turn = StagedToolTurn::model_requested(sync_calls);
-            let model_tool_result =
+            if let Err(error) =
                 run_staged_tool_turn(&core, &runtime, &mut tool_turn, &mut history, &mut control)
-                    .await;
-            let should_interrupt_jobs = match &model_tool_result {
-                Ok(status) => status.is_cancelled(),
-                Err(_) => true,
-            };
-            if should_interrupt_jobs {
-                control
-                    .async_jobs
-                    .interrupt(control.pending_outputs, &mut history, hooks, &events)
-                    .await;
-            }
-            history = match resolve_tool_turn_result(
-                Arc::clone(&core),
-                history,
-                model_tool_result,
-                &events,
-            )
-            .await
+                    .await
             {
-                Ok(history) => history,
-                Err(terminal) => return *terminal,
-            };
+                return control.terminate(core, history, error).await;
+            }
             continue;
         }
         if spawned_async {
@@ -643,33 +614,50 @@ pub(super) struct RunControl<'a> {
 }
 
 impl RunControl<'_> {
-    /// Settle detached jobs before committing a terminal error. Event-consumer
-    /// interrupts stay uncommitted; cancellation and failures preserve text pairing.
+    /// Ends the run on `error`, between model responses. Event-consumer
+    /// interrupts settle detached jobs but stay uncommitted.
     async fn terminate(
         &mut self,
         core: Arc<SessionCore>,
         mut history: Vec<Message>,
         error: Error,
     ) -> Result<RunOutcome, Error> {
+        let kind = match error {
+            Error::Cancelled => TerminalKind::Cancelled,
+            Error::Interrupted { .. } => {
+                self.async_jobs
+                    .interrupt(self.pending_outputs, &mut history, self.hooks, self.events)
+                    .await;
+                return Err(error);
+            }
+            error => TerminalKind::Failed(error),
+        };
+        self.end(core, history, StreamCapture::default(), kind)
+            .await
+    }
+
+    /// Commits a cancelled or failed run: the user turn and any completed
+    /// steps, results for detached jobs, what streamed of an unfinished
+    /// response as `AbortedAssistant`, and then the steers the provider took,
+    /// which no later request of the run applies.
+    async fn end(
+        &mut self,
+        core: Arc<SessionCore>,
+        mut history: Vec<Message>,
+        capture: StreamCapture,
+        kind: TerminalKind,
+    ) -> Result<RunOutcome, Error> {
         self.async_jobs
             .interrupt(self.pending_outputs, &mut history, self.hooks, self.events)
             .await;
-        match error {
-            Error::Cancelled => {
-                commit_terminal_history(core, history, TerminalKind::Cancelled, self.events).await
-            }
-            Error::Interrupted { .. } => Err(error),
-            error => {
-                commit_terminal(
-                    core,
-                    history,
-                    StreamCapture::default(),
-                    TerminalKind::Failed(error),
-                    self.events,
-                )
-                .await
-            }
+        if let Some(aborted) = capture.into_aborted_assistant() {
+            history.push(Message::AbortedAssistant(Arc::new(aborted)));
         }
+        let ids = self.steering.apply_taken(&mut history);
+        if !ids.is_empty() {
+            send_terminal(self.events, RunEvent::SteeringApplied { ids }).await;
+        }
+        commit_terminal_history(core, history, kind, self.events).await
     }
 }
 
@@ -965,3 +953,7 @@ mod tests;
 #[cfg(test)]
 #[path = "orchestration/context_estimate_tests.rs"]
 mod context_estimate_tests;
+
+#[cfg(test)]
+#[path = "orchestration/steering_end_tests.rs"]
+mod steering_end_tests;
