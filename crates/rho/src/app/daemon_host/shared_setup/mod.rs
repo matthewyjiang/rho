@@ -36,7 +36,7 @@ use super::{
 };
 use crate::app::mesh::state_file;
 pub(in crate::app) use incoming::{Came, Offer};
-use registry::Snapshot;
+use registry::{Before, Lines, Snapshot};
 
 pub(in crate::app) struct SharedStore {
     machine: DaemonId,
@@ -104,7 +104,7 @@ impl Active {
 struct Item {
     records: Vec<SharedRecord>,
     applied: Option<Applied>,
-    before: Option<SharedValue>,
+    before: Option<Before>,
     intent: Option<Applied>,
     pending: Option<SharedStatus>,
     // Cleared whenever the set of records changes, but not for a shorter route.
@@ -118,6 +118,8 @@ struct Item {
 #[derive(Deserialize, Serialize)]
 struct Applied {
     value: SharedValue,
+    /// What writing it leaves in config.toml.
+    lines: Lines,
     revision: String,
     pinned: bool,
 }
@@ -350,34 +352,34 @@ impl SharedStore {
             // One snapshot and one write: a save in progress refuses the
             // whole undo, leaving sharing on and the restoration retryable.
             let snapshot = registry::read(&self.config, active.recovery().as_deref()).await?;
-            let mut restore = Vec::new();
+            let mut next = snapshot.setup();
             let mut restoring = Vec::new();
-            for (key, item) in &active.items {
+            let mut items: Vec<_> = active.items.iter().collect();
+            // A classifier may take what it leaves out from this one.
+            items.sort_by_key(|(key, _)| key.as_str() != CONVERSATION_MODEL);
+            for (key, item) in items {
                 if item.blocked() {
                     response.skipped.push(key.clone());
                     continue;
                 }
                 let Some(before) = &item.before else { continue };
-                let current = snapshot.values.get(key);
-                if current == Some(before) {
+                let current = snapshot.lines_now(before);
+                if current == before.lines {
                     continue;
                 }
-                let unchanged = item
-                    .intent
-                    .as_ref()
-                    .filter(|i| Some(&i.value) == current)
-                    .or(item.applied.as_ref())
-                    .is_some_and(|last| !last.pinned && Some(&last.value) == current);
-                if unchanged && snapshot.check(key, before).is_ok() {
-                    restore.extend_from_slice(before);
+                let restored = (item.untouched(&current))
+                    .then(|| snapshot.restore(&next, before))
+                    .flatten();
+                if let Some(setup) = restored {
+                    next = setup;
                     restoring.push(key.clone());
                 } else {
                     response.skipped.push(key.clone());
                 }
             }
-            if !restore.is_empty() {
+            if !restoring.is_empty() {
                 match snapshot
-                    .write_checked(&self.config, &restore, active.recovery().as_deref())
+                    .write(&self.config, &next.0, active.recovery().as_deref())
                     .await?
                 {
                     WriteOutcome::Saved => {}

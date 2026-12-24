@@ -553,6 +553,7 @@ async fn recovery_recognizes_only_the_intended_write() {
     item.records[0].value = timeout(30);
     item.intent = Some(Applied {
         value: timeout(30),
+        lines: Lines::default(),
         revision: "after".into(),
         pinned: false,
     });

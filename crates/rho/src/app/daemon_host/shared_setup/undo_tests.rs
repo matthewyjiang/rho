@@ -75,12 +75,37 @@ async fn deliver(store: &SharedStore, base: &SharedItem, value: SharedValue) -> 
         .unwrap()
 }
 
+/// Has this machine take `value` from another, agreeing where it must.
+async fn take(store: &SharedStore, key: &str, value: SharedValue) {
+    let item = get(store, key).await;
+    let mut taken = deliver(store, &item, value).await;
+    if taken.status != SharedStatus::Following {
+        taken = store.follow(yes(store, taken).await).await.unwrap();
+    }
+    assert_eq!(taken.status, SharedStatus::Following);
+}
+
+async fn yes(store: &SharedStore, item: SharedItem) -> SharedFollowParams {
+    let writer = store.get().await.unwrap().writer.unwrap();
+    let allows = item.choices[0].allows.clone().unwrap();
+    SharedFollowParams::new(writer, item.item, item.records, item.local.unwrap(), allows)
+}
+
 /// Undoes on a daemon started again: what stayed as it is, and the file.
+/// The same must come of it if that daemon ends before it notes it is done.
 async fn undo(store: &SharedStore) -> (Vec<SettingKey>, toml::Table) {
-    let mut params = SharedStopParams::new(store.get().await.unwrap().writer.unwrap());
+    let state = fs::read(&store.path).unwrap();
+    let writer = store.load().unwrap().active.unwrap().writer;
+    let mut params = SharedStopParams::new(writer);
     params.undo = true;
-    let skipped = restarted(store).stop(params).await.unwrap().skipped;
-    (skipped, file(store))
+    let stop = || async {
+        let skipped = restarted(store).stop(params.clone()).await.unwrap();
+        (skipped.skipped, file(store))
+    };
+    let undone = stop().await;
+    fs::write(&store.path, state).unwrap();
+    assert_eq!(stop().await, undone);
+    undone
 }
 
 fn file(store: &SharedStore) -> toml::Table {
@@ -180,6 +205,62 @@ async fn undo_restores_a_sign_in_after_the_shared_model_came_back() {
     assert_eq!(undo(&store).await, (vec![], before));
 }
 
+// Covers: undo leaving a machine in Auto because its own classifier takes its
+// provider from a conversation model that moved, or that undo has to skip.
+// Owner: shared setup's undo.
+#[tokio::test]
+async fn undo_restores_an_agent_that_takes_its_provider_from_the_conversation() {
+    for signed_in_since in [false, true] {
+        let home = TempDir::new().unwrap();
+        let text = format!("[behavior]\npermission_mode = 'supervised'\n[model]\n{OWN}[{CLASSIFIER}]\nmodel = 'grok-4-mini'\n");
+        let (store, _) = following(&home, &text, CONVERSATION_MODEL).await;
+        let mut expected = file(&store);
+        let auto = policy("auto", model(CLASSIFIER, "openai", "gpt-5.5"));
+        let mut skipped = vec![];
+        if signed_in_since {
+            take(&store, MODE, auto).await;
+            take(&store, CONVERSATION_MODEL, claude(CONVERSATION_MODEL)).await;
+            let mut newer = file(&store);
+            let own = newer["model"].as_table_mut().unwrap();
+            own.insert("auth".into(), "anthropic-api-key".into());
+            expected["model"] = own.clone().into();
+            fs::write(home.path().join("config.toml"), newer.to_string()).unwrap();
+            skipped.push(SettingKey::new(CONVERSATION_MODEL));
+        } else {
+            take(&store, CONVERSATION_MODEL, claude(CONVERSATION_MODEL)).await;
+            take(&store, MODE, auto).await;
+        }
+        assert_eq!(undo(&store).await, (skipped, expected));
+    }
+}
+
+// Covers: undo handing Auto to a model that another machine picked and a
+// person here only took for conversations. Owner: shared setup's undo.
+#[tokio::test]
+async fn undo_never_gives_auto_a_classifier_nobody_agreed_to() {
+    for later_change in [false, true] {
+        let home = TempDir::new().unwrap();
+        let text = format!("[behavior]\npermission_mode = 'auto'\n[model]\n{OWN}[{CLASSIFIER}]\nreasoning = 'low'\n");
+        let (store, base) = following(&home, &text, CONVERSATION_MODEL).await;
+        let auto = policy("auto", model(CLASSIFIER, "openai", "gpt-5.5"));
+        take(&store, MODE, auto).await;
+        let moved = deliver(&store, &base, claude(CONVERSATION_MODEL)).await;
+        assert_eq!(moved.status, SharedStatus::Following);
+        let mut signed_in = file(&store);
+        let own = signed_in["model"].as_table_mut().unwrap();
+        own.insert("auth".into(), "anthropic-api-key".into());
+        fs::write(home.path().join("config.toml"), signed_in.to_string()).unwrap();
+        let mut skipped = vec![SettingKey::new(CONVERSATION_MODEL)];
+        if later_change {
+            let next = vec![model(CONVERSATION_MODEL, "openai", "gpt-5.4")];
+            take(&store, CONVERSATION_MODEL, next).await;
+            skipped.clear();
+        }
+        skipped.push(SettingKey::new(MODE));
+        assert_eq!(undo(&store).await, (skipped, signed_in));
+    }
+}
+
 // Covers: a daemon that ends around the write of config.toml leaves a state
 // that can't be undone. Owner: shared setup's undo.
 #[tokio::test]
@@ -190,7 +271,8 @@ async fn undo_works_after_a_crash_on_either_side_of_the_write() {
         let (store, base) = following(&home, &text, CONVERSATION_MODEL).await;
         let before = file(&store);
         let first = fs::read(&store.path).unwrap();
-        deliver(&store, &base, claude(CONVERSATION_MODEL)).await;
+        let moved = deliver(&store, &base, claude(CONVERSATION_MODEL)).await;
+        assert_eq!(moved.status, SharedStatus::Following);
         // The state as it is saved before config.toml is written.
         let applied = serde_json::from_slice::<State>(&first).unwrap();
         let applied = applied.active.unwrap().items.remove(&base.item).unwrap();
@@ -202,10 +284,7 @@ async fn undo_works_after_a_crash_on_either_side_of_the_write() {
         if !written {
             fs::write(home.path().join("config.toml"), &text).unwrap();
         }
-        let mut params = SharedStopParams::new(state.active.unwrap().writer);
-        params.undo = true;
-        let stopped = restarted(&store).stop(params).await.unwrap();
-        assert_eq!((stopped.skipped, file(&store)), (vec![], before));
+        assert_eq!(undo(&store).await, (vec![], before));
     }
 }
 
@@ -230,10 +309,7 @@ async fn moving_the_classifier_to_another_sign_in_needs_a_yes() {
         [auth(from), auth(to)],
         [Some("xai-oauth".into()), Some("anthropic-api-key".into())]
     );
-    let writer = store.get().await.unwrap().writer.unwrap();
-    let local = waiting.local.unwrap();
-    let yes = SharedFollowParams::new(writer, waiting.item, waiting.records, local, allows);
-    let agreed = store.follow(yes).await.unwrap();
+    let agreed = store.follow(yes(&store, waiting).await).await.unwrap();
     assert_eq!(agreed.status, SharedStatus::Following);
     assert_eq!(undo(&store).await, (vec![], before));
 }
