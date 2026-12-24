@@ -65,10 +65,30 @@ pub(super) const SUPERVISED_APPROVAL_STEPS: &[Step] = &[
         timeout: SETTLE,
     },
     Step::Key(Key::Esc),
-    // Esc always denies the pending call, but whether the turn is also
-    // interrupted races the instant fixture response. Each outcome renders
-    // different text, so accept either durable form.
-    Step::Custom(wait_for_denied_or_interrupted),
+    // Esc answers nothing: the approval waits above the message box, where
+    // a second Esc stops the turn as it does without an approval.
+    Step::WaitText {
+        text: "esc abort",
+        timeout: SETTLE,
+    },
+    Step::AssertText("→ Deny"),
+    Step::Key(Key::Tab),
+    // The message box stays below, so this short screen has no row for the
+    // approval's own key hints.
+    Step::WaitText {
+        text: "Tab message",
+        timeout: SETTLE,
+    },
+    Step::Key(Key::Esc),
+    Step::WaitText {
+        text: "esc abort",
+        timeout: SETTLE,
+    },
+    Step::Key(Key::Esc),
+    Step::WaitText {
+        text: "model interrupted",
+        timeout: STREAM,
+    },
     // Abort teardown can restore composer text after Esc; submit only once
     // the turn ended and the composer is empty.
     Step::WaitText {
@@ -87,13 +107,6 @@ pub(super) const SUPERVISED_APPROVAL_STEPS: &[Step] = &[
     },
     Step::ExitCommand,
 ];
-
-fn wait_for_denied_or_interrupted(harness: &mut PtyHarness) -> Result<()> {
-    harness.wait_for_screen("approval Esc denial or interrupt", STREAM, |screen| {
-        screen.contains_text("model interrupted")
-            || screen.contains_text("capability denied: cancelled by user")
-    })
-}
 
 /// Pages the approval detail down until the suffix shows. Each PageDown waits
 /// for its repaint, so a page that never scrolls fails at the budget.

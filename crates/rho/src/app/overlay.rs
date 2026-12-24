@@ -43,9 +43,10 @@ pub(crate) async fn status_json(program: &str) -> Result<Option<Vec<u8>>, String
         .kill_on_drop(true)
         .output();
     match tokio::time::timeout(OVERLAY_TIMEOUT, child).await {
-        Err(_) => Err(format!(
-            "`{program} status --json` did not answer within OVERLAY_TIMEOUT ({OVERLAY_TIMEOUT:?})"
-        )),
+        Err(_) => {
+            tracing::debug!(program, limit = ?OVERLAY_TIMEOUT, "timed out reading network status");
+            Err("didn't answer; check that it's running".to_owned())
+        }
         Ok(Err(error)) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
         Ok(Err(error)) => Err(format!("could not run `{program}`: {error}")),
         Ok(Ok(output)) if output.status.success() => Ok(Some(output.stdout)),

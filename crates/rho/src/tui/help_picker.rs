@@ -46,6 +46,11 @@ fn help_items(keybindings: &Keybindings) -> Vec<PickerItem> {
             "Type @ to open workspace file path autocomplete. Keep typing to fuzzy-search, then tab or enter to insert an @path reference.",
         ),
         entry(
+            "$",
+            "Use skill",
+            "Type $ to open skill autocomplete. Tab or Enter inserts the skill; sending the prompt loads it.",
+        ),
+        entry(
             "!",
             "Run shell",
             "Prefix a command with ! to run it in the configured inline shell. Output is shown in the transcript and included in model context. Press tab to complete a workspace path.",
@@ -152,7 +157,7 @@ fn help_items(keybindings: &Keybindings) -> Vec<PickerItem> {
         entry(
             manage_pending,
             "Manage queue",
-            "Open the pending-input panel to inspect, reorder, or remove queued prompts.",
+            "Open the pending-input panel to edit or remove queued prompts.",
         ),
         entry(
             undo,
@@ -197,6 +202,13 @@ fn help_items(keybindings: &Keybindings) -> Vec<PickerItem> {
             "Esc",
             "Vim normal mode",
             "Leave insert mode. Normal mode moves with h j k l, w b e, 0 ^ $, f t, gg G; edits with x, d c y plus a motion or iw/aw, dd cc yy, p P, r; and returns to insert with i a I A o O. u undoes. Enter still sends, and Esc again cancels or aborts as usual.",
+        ));
+    }
+    if let Some(background) = &keybindings.open_background {
+        items.push(entry(
+            background.chrome_label(),
+            "Background",
+            "List the processes, agents and workflows this session runs in the background, and those that ended. Enter opens one; s stops it. Same as /background.",
         ));
     }
     if let Some(cycle_permission) = &keybindings.cycle_permission_mode {

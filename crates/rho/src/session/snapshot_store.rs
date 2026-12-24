@@ -208,6 +208,7 @@ impl Session {
             display_keys: marks.display.keys,
             display_subagents: marks.display.subagents,
             display_origins: marks.display.origins,
+            display_outputs: marks.display.outputs,
             turn_end: marks.turn_end,
         };
 
@@ -301,14 +302,7 @@ impl Session {
         &self,
         visit: impl FnOnce(&SessionTree) -> anyhow::Result<R>,
     ) -> anyhow::Result<R> {
-        let mut cursor = self
-            .write_lock
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
-        let tree = load_cached_tree(&mut cursor, &self.path)?;
-        let result = visit(&tree);
-        cursor.store_tree(tree, &self.path);
-        result
+        read_cached_tree(&self.write_lock, &self.path, visit)
     }
 
     /// The [`MessageKey`] of every keyed display row the session saved, on
@@ -561,6 +555,22 @@ fn persistence_error(error: impl std::fmt::Display) -> rho_sdk::Error {
         message: error.to_string(),
         source: None,
     }
+}
+
+/// [`Session::with_session_tree`], for the session at `path` whose saves
+/// take `cursor`.
+pub(super) fn read_cached_tree<R>(
+    cursor: &std::sync::Mutex<AppendCursor>,
+    path: &std::path::Path,
+    visit: impl FnOnce(&SessionTree) -> anyhow::Result<R>,
+) -> anyhow::Result<R> {
+    let mut cursor = cursor
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    let tree = load_cached_tree(&mut cursor, path)?;
+    let result = visit(&tree);
+    cursor.store_tree(tree, path);
+    result
 }
 
 fn load_cached_tree(

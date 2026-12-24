@@ -713,7 +713,10 @@ fn started_model(
                 model: selection.model,
             }))
         }
-        AgentRuntime::ClaudeCli | AgentRuntime::Antigravity | AgentRuntime::Devin => {
+        AgentRuntime::ClaudeCli
+        | AgentRuntime::Antigravity
+        | AgentRuntime::Devin
+        | AgentRuntime::Kiro => {
             runtimes::check_listed_model(on, &model).map_err(invalid)?;
             Ok(Some(model.into()))
         }

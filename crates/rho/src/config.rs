@@ -44,7 +44,7 @@ pub use internal_agent::{
 
 #[path = "config_document.rs"]
 mod document;
-pub(crate) use document::ConfigDocument;
+pub(crate) use document::{ConfigDocument, SaveError, SavedChange};
 
 #[path = "config_entries.rs"]
 pub(crate) mod entries;
@@ -161,9 +161,9 @@ pub use web_search::{
 
 #[path = "config_load.rs"]
 mod load;
-pub(crate) use load::resolve as resolve_document;
+pub(crate) use load::{check_loads, resolve as resolve_document};
 
-pub(crate) use provider_config::{ProviderConfigs, ProxySetup};
+pub(crate) use provider_config::{ProviderConfigs, ProviderEndpointConfig, ProxySetup};
 
 /// Keep in lockstep with [`rho_tools::DEFAULT_MAX_OUTPUT_BYTES`].
 pub(crate) const DEFAULT_MAX_OUTPUT_BYTES: usize = rho_tools::DEFAULT_MAX_OUTPUT_BYTES;
@@ -648,14 +648,14 @@ impl Config {
     ///
     /// Holds the file's edit lock throughout and fails without waiting when
     /// another writer holds it. Nothing is written when the file does not
-    /// load before the edit, or would not load after it.
+    /// load before the edit, or would not load after it. What an editor
+    /// saves meanwhile, which takes no lock, stays beside the change.
     pub(crate) fn edit<T>(path: &Path, edit: impl FnOnce(&mut Config) -> T) -> anyhow::Result<T> {
         // Waits out a save under way before the lock, which refuses others.
         ConfigDocument::read(path)?;
         let _lock = crate::config_writer::edit_lock::acquire_edit_lock(path)
             .with_context(|| format!("could not save config file {}", path.display()))?;
         let mut doc = ConfigDocument::read(path)?;
-        let original = doc.text();
         let (value, _) = apply_config_edit(&mut doc, edit).map_err(|error| match error {
             ChangeError::FileInvalid(errors) => load::errors_error(&errors)
                 .context(format!("invalid config file {}", path.display())),
@@ -663,9 +663,8 @@ impl Config {
                 load::errors_error(&errors).context("the change was not saved")
             }
         })?;
-        if doc.text() != original {
-            doc.write(path)?;
-        }
+        doc.save(path, check_loads)
+            .with_context(|| format!("could not write config file {}", path.display()))?;
         Ok(value)
     }
 

@@ -71,6 +71,13 @@ pub(super) fn change_failure(change: &SessionChange) -> String {
     }
 }
 
+/// Whether offering Auto needs the classifier `config.toml` names: only
+/// Rho's own loop has one, and a session in Auto keeps it.
+fn auto_needs_a_classifier(options: &SessionOptions) -> bool {
+    AgentRuntime::of_model_provider(&options.model.current.provider) == AgentRuntime::Rho
+        && options.permission_mode.current != rho_protocol::PermissionMode::Auto
+}
+
 fn next_choice<T: Copy + PartialEq>(current: T, available: &[T]) -> Option<T> {
     let index = available.iter().position(|value| *value == current)?;
     available.get((index + 1) % available.len()).copied()
@@ -571,14 +578,13 @@ impl App {
 
     /// Only Rho's own loop gates Auto on the saved classifier. Keep restricted
     /// offers intact: a full native list can be missing only Auto for this reason.
-    /// A config that does not load leaves Auto in: the session judges it.
+    /// A config that does not load leaves Auto in: picking it reads the
+    /// config again.
     fn permission_choices(&mut self) -> Option<PermissionChoices> {
         let options = self.daemon_options.as_ref()?;
         let mut modes = options.permission_mode.clone();
         let mut classifier_unknown = None;
-        if AgentRuntime::of_model_provider(&options.model.current.provider) == AgentRuntime::Rho
-            && modes.current != rho_protocol::PermissionMode::Auto
-        {
+        if auto_needs_a_classifier(options) {
             let auto = rho_protocol::PermissionMode::Auto;
             let loaded = self.load_permission_classifier_models();
             if !self.permission_classifier_model_configured() {
@@ -606,17 +612,34 @@ impl App {
             }
             Ok(None) => Ok(()),
             Err(error) => {
-                self.insert_entry(&Entry::Error(format!(
-                    "could not change the permission mode: {error:#}"
-                )));
+                self.show_permission_mode_error(&error);
                 Ok(())
             }
         }
     }
 
+    fn show_permission_mode_error(&mut self, error: &anyhow::Error) {
+        self.insert_entry(&Entry::Error(format!(
+            "could not change the permission mode: {error:#}"
+        )));
+    }
+
     /// The mode cycling goes to, or why it cannot tell whether that is Auto:
     /// skipping Auto would go from Allow edits to Bypass.
+    ///
+    /// Fails rather than wait for a config being saved: keys pressed during
+    /// a wait would each move a mode after it, unseen.
     fn next_permission_mode(&mut self) -> anyhow::Result<Option<PermissionMode>> {
+        if self
+            .daemon_options
+            .as_ref()
+            .is_some_and(auto_needs_a_classifier)
+        {
+            let path = self.info.services.config_repository.configured_path()?;
+            if crate::settled_file::is_being_saved(&path) {
+                anyhow::bail!("{} is still being saved; try again", path.display());
+            }
+        }
         let Some(PermissionChoices {
             modes,
             classifier_unknown,
@@ -700,8 +723,12 @@ impl App {
         // while the Auto its options offer follows the config it opened
         // with, so one saved since is judged by the session, not them.
         if mode == PermissionMode::Auto {
-            if !self.refresh_permission_classifier_models() {
-                self.offer_auto_classifier_setup();
+            let loaded = self.load_permission_classifier_models();
+            if !self.permission_classifier_model_configured() {
+                match loaded {
+                    Ok(()) => self.offer_auto_classifier_setup(),
+                    Err(error) => self.show_permission_mode_error(&error),
+                }
                 return Ok(());
             }
             return self.configure_daemon(SessionChange::PermissionMode { mode: mode.into() });

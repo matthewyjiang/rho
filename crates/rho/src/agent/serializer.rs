@@ -127,7 +127,8 @@ fn write_model(out: &mut String, runtime: &AgentRuntimeSpec) {
         },
         AgentRuntimeSpec::ClaudeCli(_)
         | AgentRuntimeSpec::Antigravity(_)
-        | AgentRuntimeSpec::Devin(_) => {
+        | AgentRuntimeSpec::Devin(_)
+        | AgentRuntimeSpec::Kiro(_) => {
             unreachable!("external CLI runtimes expose a pass-through model")
         }
     }
@@ -137,7 +138,9 @@ fn write_reasoning(out: &mut String, runtime: &AgentRuntimeSpec) {
     let reasoning = match runtime {
         AgentRuntimeSpec::Rho { reasoning, .. } => *reasoning,
         AgentRuntimeSpec::ClaudeCli(config) => config.reasoning,
-        AgentRuntimeSpec::Antigravity(_) | AgentRuntimeSpec::Devin(_) => None,
+        AgentRuntimeSpec::Antigravity(_)
+        | AgentRuntimeSpec::Devin(_)
+        | AgentRuntimeSpec::Kiro(_) => None,
     };
     if let Some(level) = reasoning {
         let _ = writeln!(out, "reasoning: {level}");
@@ -178,8 +181,8 @@ fn write_tools(out: &mut String, runtime: &AgentRuntimeSpec) {
         AgentRuntimeSpec::Antigravity(config) => {
             write_tool_list(out, config.tools.iter().map(|tool| tool.as_name()));
         }
-        // Devin's definitions list no tools.
-        AgentRuntimeSpec::Devin(_) => {}
+        // Devin's and Kiro's definitions list no tools.
+        AgentRuntimeSpec::Devin(_) | AgentRuntimeSpec::Kiro(_) => {}
     }
 }
 

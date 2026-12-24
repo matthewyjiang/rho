@@ -56,86 +56,176 @@ platform() {
   esac
 }
 
-github_api() {
-  api="$1"
+# wget that tries once and waits at most 10 s for an answer, where this wget has
+# -T: BusyBox can be built without it.
+wget_once() {
+  case "$(wget --help 2>&1)" in
+    *-T*) wget -t 1 -T 10 "$@" ;;
+    *) wget -t 1 "$@" ;;
+  esac
+}
+
+# Where GitHub's website redirects $1 to; nothing without a redirect. The website
+# does not count against the API's limit of 60 requests an hour per address. It
+# gets 10 s, as in rho; then the API is asked.
+redirect_target() {
   if command -v curl >/dev/null 2>&1; then
-    curl --fail --location --proto '=https' --tlsv1.2 --silent --show-error \
-      -H 'User-Agent: rho-installer' "$api"
+    curl --head --max-time 10 --proto '=https' --tlsv1.2 --silent --output /dev/null \
+      --write-out '%{redirect_url}' "$1"
   else
-    wget -q --header='User-Agent: rho-installer' "$api" -O -
+    # It follows the redirect; the first one it prints is the answer.
+    wget_once --spider --server-response "$1" 2>&1 |
+      sed -n 's/^ *[Ll]ocation: *\([^ ]*\).*/\1/p' | sed -n 1p
   fi
 }
 
-compact_json() {
-  tr -d '[:space:]'
+# Whether the release file $1 can be downloaded.
+file_exists() {
+  if command -v curl >/dev/null 2>&1; then
+    curl --head --fail --max-time 10 --location --proto '=https' --tlsv1.2 --silent --output /dev/null "$1"
+  else
+    wget_once -q --spider "$1"
+  fi
 }
 
-release_has_assets() {
-  archive="$1"
-  checksum="$2"
-  json="$(compact_json)"
-  printf '%s' "$json" | grep -Fq "\"name\":\"$archive\"" &&
-    printf '%s' "$json" | grep -Fq "\"name\":\"$checksum\""
+# Prints the API's answer to $1, or says why there is none and fails.
+github_api() {
+  api_headers="$(mktemp)"
+  api_errors="$(mktemp)"
+  if command -v curl >/dev/null 2>&1; then
+    curl --fail --location --proto '=https' --tlsv1.2 --silent --show-error \
+      --connect-timeout 10 --speed-limit 1 --speed-time 10 --suppress-connect-headers --dump-header "$api_headers" \
+      -H 'User-Agent: rho-installer' "$1" 2>"$api_errors" && api_status=0 || api_status=$?
+  else
+    # wget prints the headers among its messages.
+    wget_once --server-response --header='User-Agent: rho-installer' "$1" -O - \
+      2>"$api_errors" && api_status=0 || api_status=$?
+    cat "$api_errors" >"$api_headers"
+  fi
+  if [ "$api_status" -ne 0 ]; then
+    lookup_failure "$api_headers" "$(transfer_error "$api_errors")" >&2
+  fi
+  rm -f "$api_headers" "$api_errors"
+  return "$api_status"
 }
 
+# What curl or wget says went wrong in its messages, file $1. Both put the cause
+# of a certificate failure before general advice.
+transfer_error() {
+  cause="$(sed -n -e 's/^curl: ([0-9]*) //p' -e 's/^ERROR: \(.*[^:]\):*$/\1/p' "$1" | sed -n 1p)"
+  [ -n "$cause" ] || cause="$(sed -e '/^ *$/d' -e '/^Giving up\.$/d' "$1" | tail -n 1)"
+  printf '%s' "$cause"
+}
+
+# The value of header $2 in the headers file $1.
+header() {
+  tr -d '\r' <"$1" | tr 'A-Z' 'a-z' | sed -n "s/^ *$2: *//p" | tail -n 1
+}
+
+# Says why GitHub gave no release, as `rho update` does: from the answer's
+# headers in file $1, and curl's or wget's own error $2.
+lookup_failure() {
+  status="$(tr -d '\r' <"$1" | sed -n 's/^ *HTTP\/[0-9.]* \([0-9][0-9]*\).*/\1/p' | tail -n 1)"
+  retry_after="$(header "$1" retry-after)"
+  limited=no
+  until=""
+  case "$status" in
+    403 | 429)
+      if [ "$(header "$1" x-ratelimit-remaining)" = 0 ]; then
+        limited=yes
+        until="$(header "$1" x-ratelimit-reset)"
+      elif [ -n "$retry_after" ]; then
+        limited=yes
+      fi
+      ;;
+  esac
+  if [ "$limited" = yes ]; then
+    case "$until$retry_after" in
+      '' | *[!0-9]*) ;;
+      *) [ -n "$until" ] || until="$(expr "$(date +%s)" + "$retry_after")" ;;
+    esac
+    echo "error: GitHub's hourly limit for this network address is used up. Try again $(try_again "$until")"
+    return
+  fi
+  case "$status" in
+    '') echo "error: Can't reach GitHub ($2). Check this machine's internet connection, proxy or firewall, then try again" ;;
+    2*) echo "error: GitHub's answer could not be read ($2). Try again later" ;;
+    *) echo "error: GitHub answered $status. Try again later" ;;
+  esac
+}
+
+# The Unix time $1 as a local time of day, rounded up to the minute.
+try_again() {
+  case "$1" in
+    '' | *[!0-9]*) echo "in an hour"; return ;;
+  esac
+  minute="$(($1 + 59))"
+  # GNU and BusyBox take -d, macOS -r.
+  { date -d "@$minute" '+after %H:%M (UTC%z)' 2>/dev/null ||
+    date -r "$minute" '+after %H:%M (UTC%z)' 2>/dev/null ||
+    echo "in an hour"; } | sed 's/\([0-9][0-9]\))$/:\1)/'
+}
+
+# The first published rho release in the API's list on stdin, newest first,
+# that has the files $1 and $2.
+first_complete_release() {
+  tr -d ' \t\r\n' |
+    sed 's/"tag_name":/\
+"tag_name":/g' |
+    while IFS= read -r release || [ -n "$release" ]; do
+      case "$release" in
+        *'"draft":true'* | *'"prerelease":true'*) continue ;;
+        '"tag_name":"rho-coding-agent-v'*"\"name\":\"$1\""*) ;;
+        *) continue ;;
+      esac
+      case "$release" in
+        *"\"name\":\"$2\""*)
+          printf '%s\n' "$release" | sed -n 's/^"tag_name":"\([^"]*\)".*/\1/p'
+          break
+          ;;
+      esac
+    done
+}
+
+# The tag of the release to install, which has $1 and its checksum. For the
+# latest, GitHub's website is asked first and the API only when that names no
+# complete rho release, as crates/rho/src/update_lookup.rs does.
 release_tag() {
   asset="$1"
-  checksum="$asset.sha256"
+  downloads="https://github.com/$REPO/releases/download"
   case "$VERSION" in
     latest)
-      latest_api="https://api.github.com/repos/$REPO/releases/latest"
-      latest_json="$(github_api "$latest_api")"
-      tag="$(printf '%s' "$latest_json" | compact_json | sed -n 's/.*"tag_name":"\([^"]*\)".*/\1/p')"
-      if printf '%s\n' "$latest_json" | release_has_assets "$asset" "$checksum"; then
-        printf '%s' "$tag"
-        return
-      fi
-
-      releases_api="https://api.github.com/repos/$REPO/releases?per_page=100"
-      fallback="$(
-        github_api "$releases_api" |
-          compact_json |
-          sed 's/"tag_name":/\
-"tag_name":/g' |
-          while IFS= read -r release; do
-            if printf '%s' "$release" | release_has_assets "$asset" "$checksum"; then
-              printf '%s' "$release" |
-                sed -n 's/^"tag_name":"\([^"]*\)".*/\1/p'
-              break
-            fi
-          done
-      )"
-      if [ -z "$fallback" ]; then
-        echo "error: $tag is tagged but required assets $asset and $checksum are not both published yet, and no earlier compatible release was found" >&2
+      location="$(redirect_target "https://github.com/$REPO/releases/latest")" || location=""
+      tag="${location##*/}"
+      case "$tag" in
+        rho-coding-agent-v*)
+          if file_exists "$downloads/$tag/$asset" && file_exists "$downloads/$tag/$asset.sha256"; then
+            printf '%s' "$tag"
+            return
+          fi
+          ;;
+      esac
+      releases="$(github_api "https://api.github.com/repos/$REPO/releases?per_page=100")" || return 1
+      tag="$(printf '%s' "$releases" | first_complete_release "$asset" "$asset.sha256")"
+      if [ -z "$tag" ]; then
+        echo "error: GitHub lists no rho-coding-agent release with the files this machine needs, $asset and $asset.sha256" >&2
         echo "       install from source instead: cargo install rho-coding-agent" >&2
-        exit 1
+        return 1
       fi
-      echo "warning: $tag is tagged but required assets are not both published yet; installing $fallback instead" >&2
-      printf '%s' "$fallback"
+      printf '%s' "$tag"
       return
       ;;
     rho-coding-agent-*) tag="$VERSION" ;;
     [0-9]*.[0-9]*.[0-9]*) tag="rho-coding-agent-v$VERSION" ;;
     *) tag="rho-coding-agent-$VERSION" ;;
   esac
-
-  release_api="https://api.github.com/repos/$REPO/releases/tags/$tag"
-  if ! github_api "$release_api" | release_has_assets "$asset" "$checksum"; then
-    echo "error: release $tag does not include both $asset and $checksum" >&2
-    echo "       install from source instead: cargo install rho-coding-agent" >&2
-    exit 1
-  fi
+  # A pinned release is not looked up: its download says what is wrong.
   printf '%s' "$tag"
 }
 
 asset_url() {
-  target="$1"
-  asset="rho-$target.tar.gz"
-  tag="$(release_tag "$asset")"
-  if [ -z "$tag" ]; then
-    echo "error: could not determine latest release tag from GitHub API" >&2
-    exit 1
-  fi
+  asset="rho-$1.tar.gz"
+  tag="$(release_tag "$asset")" || return 1
   printf 'https://github.com/%s/releases/download/%s/%s' "$REPO" "$tag" "$asset"
 }
 
@@ -205,8 +295,12 @@ tmp="$(mktemp -d)"
 trap 'rm -rf "$tmp"' EXIT INT TERM
 
 archive="$tmp/rho.tar.gz"
-echo "downloading rho for $target..."
-download_archive "$url" "$archive"
+echo "downloading $url..."
+download_archive "$url" "$archive" || {
+  echo "error: failed to download $url" >&2
+  echo "       check that the release exists and has a file for $target, or install from source: cargo install rho-coding-agent" >&2
+  exit 1
+}
 
 checksum="$tmp/rho.tar.gz.sha256"
 download "$url.sha256" "$checksum" || {

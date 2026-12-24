@@ -196,7 +196,7 @@ fn a_reporting_sessions_word_is_kept_until_its_notice_is_delivered() {
                     registry.owe_starter(&id, &started, &starter);
                 }
                 Step::End(end, word) => {
-                    let notice = StarterNotice::Owed { report: None };
+                    let notice = StarterNotice::Owed;
                     registry
                         .end_turn(&id, end, None, notice, word, WorkLeft::Nothing)
                         .unwrap();
@@ -246,57 +246,45 @@ fn a_reporting_sessions_word_is_kept_until_its_notice_is_delivered() {
 
 // Covers: a turn of a session that reports to its starter, which another
 // session prompted, owes that prompter the notice of its end beside its
-// starter's: the starter's reads as the report the turn made, the
-// prompter's never does, a turn that answered without a report still owes
-// the prompter, each is kept across daemons until its own notice is
-// delivered, and a delivery to one leaves the other owed. A miss loses the
-// prompter's notice across a restart, shows it a report meant for the
-// starter, or tells one of them twice.
+// starter's: a turn that tells its starter no end still owes the prompter,
+// each is kept across daemons until its own notice is delivered, and a
+// delivery to one leaves the other owed. A miss loses the prompter's notice
+// across a restart, or tells one of them twice.
 // Owner: daemon job registry, what a turn owes its prompter.
 #[test]
 fn a_prompters_notice_is_kept_beside_the_starters_until_each_is_delivered() {
-    use crate::app::starter_report::ReportKind;
     #[derive(Clone, Copy, Debug)]
     enum To {
         Starter,
         Prompter,
     }
     // What the turn's end owes its starter, which notices are delivered,
-    // and then what the starter and the prompter still have to be told:
-    // the report each would read, or `None` for nothing owed.
-    let reported = StarterNotice::Owed {
-        report: Some(ReportKind::Done),
-    };
+    // and then whether the starter and the prompter still have to be told.
     let cases = [
+        ("an end", StarterNotice::Owed, vec![], (true, true)),
         (
-            "a report",
-            reported,
-            vec![],
-            (Some(Some(ReportKind::Done)), Some(None)),
-        ),
-        (
-            "an answer without one",
+            "an answer, which tells its reports alone",
             StarterNotice::Nothing,
             vec![],
-            (None, Some(None)),
+            (false, true),
         ),
         (
             "the prompter's delivered",
-            reported,
+            StarterNotice::Owed,
             vec![To::Prompter],
-            (Some(Some(ReportKind::Done)), None),
+            (true, false),
         ),
         (
             "the starter's delivered",
-            reported,
+            StarterNotice::Owed,
             vec![To::Starter],
-            (None, Some(None)),
+            (false, true),
         ),
         (
             "both delivered",
-            reported,
+            StarterNotice::Owed,
             vec![To::Starter, To::Prompter],
-            (None, None),
+            (false, false),
         ),
     ];
 
@@ -342,7 +330,7 @@ fn a_prompters_notice_is_kept_beside_the_starters_until_each_is_delivered() {
         }
         drop(registry);
         let registry = open();
-        let owed = |session: &Addressed| registry.untold_end(&id, session).map(|end| end.report);
+        let owed = |session: &Addressed| registry.untold_end(&id, session).is_some();
 
         assert_eq!((owed(&starter), owed(&prompter)), expected, "{name}");
     }

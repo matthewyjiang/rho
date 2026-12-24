@@ -429,6 +429,7 @@ fn model_provider_names_its_runtime() {
         ("claude-code", AgentRuntime::ClaudeCli),
         ("antigravity", AgentRuntime::Antigravity),
         ("devin", AgentRuntime::Devin),
+        ("kiro", AgentRuntime::Kiro),
     ] {
         pretty_assertions::assert_eq!(
             AgentRuntime::of_model_provider(provider),

@@ -8,7 +8,10 @@ use rho_sdk::{
 
 use rho_protocol::display::ToolCard;
 
-use crate::tools::mcp::exported_name::{McpToolIdentity, McpToolNames};
+use crate::{
+    session::tree::ShownOutput,
+    tools::mcp::exported_name::{McpToolIdentity, McpToolNames},
+};
 
 #[path = "interactive_presenter_script_stream.rs"]
 mod script_stream;
@@ -342,19 +345,30 @@ impl InteractiveToolPresenter {
         })
     }
 
+    /// The card of a saved result of `call`, with the `shown` output saved
+    /// for it, if any.
     pub(crate) fn historical(
         &self,
         call: &ToolCall,
         ok: bool,
         content: &str,
+        shown: Option<&ShownOutput>,
     ) -> FinishedToolPresentation {
+        let metadata = match shown.and_then(|shown| shown.diff.as_ref()) {
+            Some(diff) => ToolMetadata::default().diff(diff),
+            None => ToolMetadata::default(),
+        };
+        // As a script's live structured output names its count.
+        let data = shown
+            .and_then(|shown| shown.script_calls)
+            .map(|calls| serde_json::json!({ "calls": calls }));
         let view = ToolView {
             kind: ToolKind::from_name(&call.name, &self.mcp_tools),
             name: call.name.clone(),
             arguments: call.arguments.clone(),
-            metadata: ToolMetadata::default(),
+            metadata,
         };
-        self.finished_presentation(&view, content, ok, /*data*/ None)
+        self.finished_presentation(&view, content, ok, data.as_ref())
     }
 
     pub(crate) fn proposed(&mut self, call: ToolCall) -> ToolPresentation {
@@ -450,7 +464,8 @@ impl InteractiveToolPresenter {
         (ok, self.finished_presentation(&view, content, ok, data))
     }
 
-    /// `data` is the live structured output; replayed history has none.
+    /// `data` is the live structured output; replayed history has only a
+    /// script's call count.
     fn finished_presentation(
         &self,
         view: &ToolView,
@@ -468,10 +483,13 @@ impl InteractiveToolPresenter {
         FinishedToolPresentation {
             // Workflow receipts keep diagnostics and artifacts behind expansion,
             // with errors promoted to facts, and so do sessions calls. Skills
-            // and plan approvals also collapse to receipts, except failures
-            // use ordinary error cards.
+            // and plan approvals also collapse to receipts, and questions
+            // keep every answer, except failures use ordinary error cards.
             presentation: if matches!(view.kind, ToolKind::Workflow | ToolKind::Sessions)
-                || (matches!(view.kind, ToolKind::Skill | ToolKind::ExitPlanMode) && ok)
+                || (matches!(
+                    view.kind,
+                    ToolKind::Skill | ToolKind::ExitPlanMode | ToolKind::Questionnaire
+                ) && ok)
             {
                 rho_protocol::display::Presentation::SummaryCard(presented.card)
             } else {

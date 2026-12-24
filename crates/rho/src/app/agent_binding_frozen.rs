@@ -3,7 +3,7 @@
 use std::sync::Arc;
 
 use super::{
-    acp::{frozen_antigravity_runtime, frozen_devin_runtime},
+    acp::{frozen_antigravity_runtime, frozen_devin_runtime, frozen_kiro_runtime},
     AgentBinder, BoundAgent, BoundRuntime,
 };
 use crate::{
@@ -64,6 +64,7 @@ impl AgentBinder {
                 frozen_antigravity_runtime(frozen, permission_mode)?
             }
             crate::workflow::AgentRuntime::Devin => frozen_devin_runtime(frozen, permission_mode)?,
+            crate::workflow::AgentRuntime::Kiro => frozen_kiro_runtime(frozen, permission_mode)?,
             crate::workflow::AgentRuntime::RetiredCursor => {
                 return Err(retired_runtime_refusal(frozen))
             }

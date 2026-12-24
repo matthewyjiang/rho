@@ -24,11 +24,16 @@ use crate::presentation::number::grouped as format_number;
 enum BillingInfo {
     Metered,
     Subscription,
+    /// Kiro's: it reports no dollars, so any in its session were spent
+    /// elsewhere, as by a subagent on a metered API.
+    KiroCredits,
 }
 
 impl BillingInfo {
     fn from_provider_auth(provider: &str, auth: &str) -> Self {
-        if provider == "openai-codex"
+        if AgentRuntime::of_model_provider(provider) == AgentRuntime::Kiro {
+            Self::KiroCredits
+        } else if provider == "openai-codex"
             || auth == "codex"
             || auth == "xai-oauth"
             || auth == "meta-muse"
@@ -43,6 +48,7 @@ impl BillingInfo {
         match self {
             Self::Metered => "metered API",
             Self::Subscription => "subscription",
+            Self::KiroCredits => "Kiro credits",
         }
     }
 }
@@ -81,7 +87,7 @@ pub(super) struct RuntimeInfo {
     /// Session tree is read off the open path so a large file cannot delay the overlay.
     tree_loading: bool,
     /// Probed auth summaries for runtimes outside provider credentials
-    /// (Claude, Antigravity, Devin).
+    /// (Claude, Antigravity, Devin, Kiro).
     external_runtimes: Vec<String>,
     /// Non-main spend for this conversation.
     extra: super::types::ExtraCosts,
@@ -211,21 +217,23 @@ impl App {
     }
 }
 
-/// Placeholder rows painted before the Claude, Antigravity and Devin
-/// probes return.
+/// Placeholder rows painted before the Claude, Antigravity, Devin and
+/// Kiro probes return.
 pub(super) fn checking_external_runtimes() -> Vec<String> {
     vec![
         "claude code: checking…".into(),
         format!("{}: checking…", AgentRuntime::Antigravity.as_str()),
         format!("{}: checking…", AgentRuntime::Devin.label()),
+        format!("{}: checking…", AgentRuntime::Kiro.label()),
     ]
 }
 
 pub(super) async fn load_external_runtimes() -> Vec<String> {
-    let (claude, antigravity, devin) = tokio::join!(
+    let (claude, antigravity, devin, kiro) = tokio::join!(
         auth::probe_snapshot(),
         crate::antigravity_runtime::auth::query(),
         crate::devin_runtime::auth::query(),
+        crate::kiro_runtime::auth::query(),
     );
     vec![
         claude.auth_description(),
@@ -244,6 +252,14 @@ pub(super) async fn load_external_runtimes() -> Vec<String> {
                 // The error names `devin` itself; the row says it is a preview.
                 let detail = detail.strip_prefix("devin: ").unwrap_or(&detail);
                 format!("{}: {detail}", AgentRuntime::Devin.label())
+            }
+        },
+        match kiro {
+            Ok(status) => format!("{}: {}", AgentRuntime::Kiro.label(), status.description()),
+            Err(error) => {
+                let detail = error.to_string();
+                let detail = detail.strip_prefix("kiro: ").unwrap_or(&detail);
+                format!("{}: {detail}", AgentRuntime::Kiro.label())
             }
         },
     ]
@@ -462,10 +478,9 @@ fn cost_field_rows(
 }
 
 fn cost_equivalent_suffix(billing: BillingInfo) -> &'static str {
-    if billing == BillingInfo::Subscription {
-        " API equivalent"
-    } else {
-        ""
+    match billing {
+        BillingInfo::Subscription => " API equivalent",
+        BillingInfo::Metered | BillingInfo::KiroCredits => "",
     }
 }
 

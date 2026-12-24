@@ -41,7 +41,7 @@ fn only_a_device_paired_here_directly_is_vouched_for() {
     let mut origins = DeviceOrigins::default();
     let mut pair = |origins: &mut DeviceOrigins, device: &str, origin: Origin| {
         let token = tokens.rotate(device).unwrap();
-        origins.record(&tokens, device, sha256_hex(token.secret()), origin, NOW);
+        origins.record(device, sha256_hex(token.secret()), origin, NOW);
     };
     let here = |id: &str| Origin::direct(client(id));
     let vouched = |id: &str| {
@@ -125,7 +125,7 @@ fn a_client_is_vouched_to_through_its_direct_devices_and_its_codes_forgotten() {
         ("old", Origin::direct(client("old-ui"))),
     ] {
         let token = tokens.rotate(device).unwrap();
-        origins.record(&tokens, device, sha256_hex(token.secret()), origin, NOW);
+        origins.record(device, sha256_hex(token.secret()), origin, NOW);
     }
     tokens.rotate("old").unwrap();
     let vouched_to = [

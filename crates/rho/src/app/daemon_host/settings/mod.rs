@@ -2,9 +2,10 @@
 //! client's `clients/<name>.toml`, read, changed, and watched over
 //! `rho/config/*`.
 //!
-//! The store reads a file again whenever its `stat` moved since the last
-//! read, checked on every touch: each config request, each session open,
-//! and each turn start. A file that stops loading publishes its errors and
+//! The store reads a file on every touch: each config request, each session
+//! open, and each turn start. Its `stat` alone can miss an edit, so the text
+//! is compared, and only text that differs from the last read is loaded and
+//! published. A file that stops loading publishes its errors and
 //! leaves its last good values in force for turns and for sessions opened
 //! only to read; the next touch reads it again. Nothing polls, so a client
 //! sitting on a settings screen sees a hand edit on its next request.
@@ -24,6 +25,7 @@
 
 mod clients;
 mod file;
+pub(super) use file::save_error_code;
 mod mcp;
 pub(super) use mcp::AppliedMcpEdit;
 mod tables;
@@ -44,14 +46,14 @@ use tokio::sync::watch;
 
 use self::{
     clients::Clients,
-    file::{Edit, ReadError, Stat},
+    file::{Contents, Edit},
     writer_run::WriterRun,
 };
 use crate::{
     app::agent_concurrency::AgentConcurrency,
     config::{
         agent_revision, agent_schema, agent_values, apply_agent_changes, apply_config_edit,
-        resolve_document, ChangeError, Config, ConfigDocument, ConfigError, ConfigWarning,
+        check_loads, resolve_document, ChangeError, Config, ConfigDocument, ConfigError,
     },
 };
 
@@ -73,8 +75,9 @@ pub(super) struct ConfigStore {
 /// What the store knows of `config.toml` past its published state.
 #[derive(Default)]
 struct AgentFile {
-    /// Its `stat` at the last read, `None` before the first.
-    seen: Option<Stat>,
+    /// What it held at the last read; `None` before the first, and after
+    /// one that found it still being saved.
+    seen: Option<Contents>,
     /// When a read last gave up on a file still being saved; `None` once
     /// one did not.
     saving_at: Option<Instant>,
@@ -110,7 +113,7 @@ impl ConfigStore {
             concurrency,
             clients: Clients::new(rho_home.join("clients")),
         };
-        store.reread_agent(
+        store.refresh_agent_blocking(
             &mut store
                 .agent
                 .try_lock()
@@ -219,13 +222,12 @@ impl ConfigStore {
         // Locked before the revision check, so the file the client read is
         // the one changed.
         let mut edit = Edit::open(path)?;
-        self.refresh_agent(&mut file.seen)
-            .await
+        self.take_read(&mut file.seen, Contents::of(&edit.doc))
             .map_err(being_saved)?;
         let current = self.agent_state.borrow().revision.clone();
         let admitted = file.run.admit(current, &revision, writer)?;
-        let loaded = apply_agent_changes(&mut edit.doc, &changes).map_err(change_error)?;
-        let revision = self.save_agent(&mut file, &edit, loaded)?;
+        apply_agent_changes(&mut edit.doc, &changes).map_err(change_error)?;
+        let revision = self.save_agent(&mut file, &mut edit)?;
         file.run.landed(admitted, revision.clone());
         Ok(ConfigSetResponse { revision })
     }
@@ -243,31 +245,31 @@ impl ConfigStore {
         let mut file = self.agent_to_edit().await?;
         // Locked before the read, so the change lands on the file as it is.
         let mut opened = Edit::open(&self.agent_path)?;
-        let ((), loaded) = apply_config_edit(&mut opened.doc, edit).map_err(change_error)?;
-        self.save_agent(&mut file, &opened, loaded)?;
+        apply_config_edit(&mut opened.doc, edit).map_err(change_error)?;
+        self.save_agent(&mut file, &mut opened)?;
         Ok(self
             .config()
             .clone()
             .expect("a saved config was just published"))
     }
 
-    /// Saves a change to `config.toml` that loads as `loaded`, under the
-    /// agent lock `file`, and publishes the agent namespace's new state.
-    /// Returns the namespace's revision. The file stays locked until `edit`
-    /// is dropped.
+    /// Saves a change to `config.toml`, under the agent lock `file`, and
+    /// publishes the agent namespace's new state, with what someone else
+    /// saved meanwhile. The file stays locked until `edit` is dropped.
+    ///
+    /// Returns the revision of the settings `edit` meant to leave. When the
+    /// other edit changed settings too, that is not the one in force, so the
+    /// client's next change conflicts until it has read them.
     fn save_agent(
         &self,
         file: &mut AgentFile,
-        edit: &Edit,
-        (config, warnings): (Config, Vec<ConfigWarning>),
+        edit: &mut Edit,
     ) -> Result<ConfigRevision, RpcError> {
-        file.seen = Some(edit.write()?);
-        log_warnings(&self.agent_path, &warnings);
-        // An MCP server that does not load says its place in the file, which
-        // the edit may have moved.
-        let doc = edit.doc.saved();
-        let config = resolve_document(&doc).map_or(config, |(config, _)| config);
-        Ok(self.publish_loaded(&doc, config))
+        let meant = agent_revision(&edit.doc);
+        edit.write(check_loads)?;
+        self.take_read(&mut file.seen, Contents::of(&edit.doc))
+            .map_err(being_saved)?;
+        Ok(meant)
     }
 
     /// The agent lock, once `config.toml` was read again if it changed. A
@@ -290,35 +292,26 @@ impl ConfigStore {
         self.touch_agent().await.map_err(being_saved)
     }
 
-    /// Reads `config.toml` again if it changed since `seen`, the agent
-    /// lock's state, and publishes what it holds. A file someone is still
-    /// saving publishes nothing and fails with [`ConfigUnloaded::Saving`];
-    /// the next touch reads it again.
-    async fn refresh_agent(&self, seen: &mut Option<Stat>) -> Result<(), ConfigUnloaded> {
-        let stat = Stat::of(&self.agent_path);
-        if *seen == Some(stat) {
-            return Ok(());
-        }
-        *seen = None;
-        self.take_read(file::read_async(&self.agent_path).await)?;
-        *seen = Some(stat);
-        Ok(())
+    /// Reads `config.toml`, and publishes what it holds if that is not what
+    /// it held at `seen`, the agent lock's state. A file someone is still
+    /// saving publishes nothing and fails with [`ConfigUnloaded::Saving`].
+    async fn refresh_agent(&self, seen: &mut Option<Contents>) -> Result<(), ConfigUnloaded> {
+        self.take_read(seen, Contents::read_async(&self.agent_path).await)
     }
 
-    /// Reads `config.toml` whether or not it changed since `seen`, and
-    /// publishes what it holds. Blocks; one still being saved is read again
-    /// at the next touch.
-    fn reread_agent(&self, seen: &mut Option<Stat>) {
-        let stat = Stat::of(&self.agent_path);
-        let read = self.take_read(file::read(&self.agent_path));
-        *seen = read.is_ok().then_some(stat);
+    /// [`Self::refresh_agent`], blocking the thread. One still being saved
+    /// is left to the next touch.
+    fn refresh_agent_blocking(&self, seen: &mut Option<Contents>) {
+        let _ = self.take_read(seen, Contents::read(&self.agent_path));
     }
 
-    /// Publishes what `read`, a read of `config.toml`, gave. One still being
-    /// saved changes nothing, unless no config loaded yet: the defaults
-    /// published until then must not pass for the file's.
-    fn take_read(&self, read: Result<ConfigDocument, ReadError>) -> Result<(), ConfigUnloaded> {
-        if matches!(read, Err(ReadError::Saving)) {
+    /// Publishes `now`, what `config.toml` holds, unless it held that at
+    /// `seen`. One still being saved changes nothing, unless no config
+    /// loaded yet: the defaults published until then must not pass for the
+    /// file's.
+    fn take_read(&self, seen: &mut Option<Contents>, now: Contents) -> Result<(), ConfigUnloaded> {
+        if now == Contents::Saving {
+            *seen = None;
             if self.config().is_none() {
                 self.publish_errors(vec![WireError {
                     key: None,
@@ -327,12 +320,17 @@ impl ConfigStore {
             }
             return Err(self.saving());
         }
-        match load_agent(&self.agent_path, read) {
+        if seen.as_ref() == Some(&now) {
+            return Ok(());
+        }
+        tracing::debug!(path = %self.agent_path.display(), "config file changed; loading it");
+        match load_agent(&self.agent_path, &now) {
             Ok((doc, config)) => {
                 self.publish_loaded(&doc, config);
             }
             Err(errors) => self.publish_broken(errors),
         }
+        *seen = Some(now);
         Ok(())
     }
 
@@ -396,13 +394,13 @@ impl ConfigStore {
     }
 }
 
-/// What `read` of the file at `path` gave and the config it loads as, or
-/// every error that keeps it from loading.
+/// The document `contents` of the file at `path` holds and the config it
+/// loads as, or every error that keeps it from loading.
 fn load_agent(
     path: &Path,
-    read: Result<ConfigDocument, ReadError>,
+    contents: &Contents,
 ) -> Result<(ConfigDocument, Config), Vec<WireError>> {
-    let doc = read.map_err(|error| {
+    let doc = contents.document().map_err(|error| {
         vec![WireError {
             key: None,
             message: error.message(path),
@@ -478,3 +476,7 @@ fn unknown_namespace() -> RpcError {
 #[cfg(test)]
 #[path = "saving_tests.rs"]
 mod saving_tests;
+
+#[cfg(test)]
+#[path = "outside_edits_tests.rs"]
+mod outside_edits_tests;

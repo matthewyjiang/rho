@@ -168,6 +168,11 @@ impl Unreachable {
         }
     }
 
+    /// What failed, without how to look into it.
+    pub(crate) fn reason(&self) -> &str {
+        &self.reason
+    }
+
     /// What the daemon said when it refused the handshake over its
     /// protocol version, if that is why it was not reached.
     pub(super) fn mismatch(&self) -> Option<VersionMismatch> {
@@ -394,9 +399,8 @@ async fn run_foreground(
     // Listen before the socket exists so an early request to stop still
     // shuts down cleanly.
     let mut stops = StopRequests::listen(paths)?;
-    // Everything the host needs is open before the socket is published, so
-    // a client never reaches a daemon that cannot serve it.
-    open_credential_store();
+    // Everything the host cannot do without is open before the socket is
+    // published, so a client never reaches a daemon that cannot serve it.
     let jobs = JobRecords::open(&lock, &paths.state_dir, startup).with_context(|| {
         format!(
             "could not open the daemon's job records in {}",
@@ -411,6 +415,11 @@ async fn run_foreground(
         None => daemon::bind(paths, lock)?,
         Some(socket) => daemon::rebind(paths, lock, socket)?,
     };
+    // Reads the config, which can wait for seconds while someone saves it.
+    // So the daemon listens first: the client that started it gives up on
+    // one that does not listen in time, but waits for the answer of one that
+    // does, and no one is answered before this and the host's own read.
+    open_credential_store();
     if !journald {
         eprintln!(
             "rho daemon running (pid {}); logs: {}",

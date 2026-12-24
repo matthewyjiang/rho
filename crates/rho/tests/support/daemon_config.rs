@@ -274,7 +274,7 @@ async fn a_provider_added_later_reaches_each_internal_agent_of_a_loaded_session(
     std::fs::write(
         &sandbox.isolated.config_path,
         format!(
-            "{config}\n[behavior]\nadvisor_mode = true\n\n{}\n{}\n{}\n{}\n{}",
+            "{config}advisor_mode = true\n\n{}\n{}\n{}\n{}\n{}",
             agent("advisor", "advisor"),
             agent("permission-classifier", "classifier"),
             agent("compaction", "compaction"),
@@ -842,7 +842,7 @@ async fn a_stale_or_refused_change_writes_nothing() {
         [
             Err(RpcError::new(
                 ErrorCode::ConfigConflict,
-                "the settings changed since that revision; read them again",
+                "the settings changed meanwhile; try again",
             )),
             Err(RpcError::new(
                 ErrorCode::InvalidParams,
@@ -916,7 +916,7 @@ async fn a_writers_quick_changes_do_not_conflict_with_each_other() {
                 Ok(()),
                 Err(RpcError::new(
                     ErrorCode::ConfigConflict,
-                    "the settings changed since that revision; read them again",
+                    "the settings changed meanwhile; try again",
                 )),
                 Ok(()),
                 Ok(()),

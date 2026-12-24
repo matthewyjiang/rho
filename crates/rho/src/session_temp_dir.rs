@@ -10,6 +10,9 @@
 //! temp dir: rho removes none, since a session that sat idle is unloaded
 //! within minutes and its next turn may still need what an earlier one
 //! wrote. Each prompt makes it again if a cleaner removed it meanwhile.
+//! Only its `downloads`, what the session's browser saved, go with the
+//! session as it is deleted: nobody asked for each of those files, they can
+//! be large, and Windows clears no temp dir on its own.
 //!
 //! The path is kept short: a Unix socket made under it, such as one a test
 //! harness or `ssh-agent` binds in a `mktemp -d` directory, must fit the
@@ -58,6 +61,42 @@ impl SessionTempDir {
         Ok(())
     }
 
+    /// The directory for what session `session`'s browser downloads, made
+    /// private to this user, with the session's own, as they are needed.
+    pub(crate) fn downloads(root: &Path, session: &SessionId) -> anyhow::Result<PathBuf> {
+        let downloads = Path::new(&*Self::prepare(root, session)?.dir).join(DOWNLOADS);
+        crate::daemon::prepare_private_dir(&downloads)?;
+        Ok(downloads)
+    }
+
+    /// Deletes what the browser of session `session` downloaded, if
+    /// anything, as the session is deleted.
+    pub(crate) fn delete_downloads(root: &Path, session: &SessionId) -> anyhow::Result<()> {
+        let dir = root.join(parent_name()).join(session_key(session));
+        if std::fs::symlink_metadata(dir.join(DOWNLOADS)).is_err() {
+            return Ok(());
+        }
+        // Checked as for a use, so nothing is deleted through a directory
+        // somebody else put here.
+        std::fs::remove_dir_all(Self::downloads(root, session)?)?;
+        Ok(())
+    }
+
+    /// The directory where the browser of the daemon of `rho_home` keeps
+    /// unfinished downloads, on the file system they are saved to. Its name
+    /// is no session's.
+    #[cfg(feature = "browser")]
+    pub(crate) fn unfinished_downloads(root: &Path, rho_home: &Path) -> anyhow::Result<PathBuf> {
+        let parent = root.join(parent_name());
+        crate::daemon::prepare_private_dir(&parent)?;
+        let dir = parent.join(format!(
+            "browser-{}",
+            key(rho_home.as_os_str().as_encoded_bytes())
+        ));
+        crate::daemon::prepare_private_dir(&dir)?;
+        Ok(dir)
+    }
+
     #[cfg(test)]
     pub(crate) fn path(&self) -> &Path {
         Path::new(&*self.dir)
@@ -82,11 +121,35 @@ pub(crate) fn temp_root() -> PathBuf {
     }
 }
 
+/// The temp roots the daemon may use, as this process can tell: its own,
+/// and for a command a session runs, whose temp dir is the session's own,
+/// the one that is in. A process given yet another temp dir cannot tell.
+pub(crate) fn possible_roots() -> Vec<PathBuf> {
+    roots_from(temp_root())
+}
+
+fn roots_from(root: PathBuf) -> Vec<PathBuf> {
+    let outer = root
+        .parent()
+        .filter(|parent| parent.ends_with(parent_name()))
+        .and_then(Path::parent)
+        .map(Path::to_path_buf);
+    std::iter::once(root).chain(outer).collect()
+}
+
 /// The name of `session`'s directory: the first 16 hex digits of the
 /// SHA-256 of its id. Short, and a plain file name whatever the id holds.
 fn session_key(session: &SessionId) -> String {
-    hex::encode(&Sha256::digest(session.as_str().as_bytes())[..8])
+    key(session.as_str().as_bytes())
 }
+
+/// The first 16 hex digits of the SHA-256 of `name`.
+fn key(name: &[u8]) -> String {
+    hex::encode(&Sha256::digest(name)[..8])
+}
+
+/// What a session's browser downloads, in the session's directory.
+const DOWNLOADS: &str = "downloads";
 
 /// The variables a process finds its temp directory by: `TMPDIR` for
 /// `mktemp` and every Unix tool, `TMP` and `TEMP` for Windows'

@@ -1,5 +1,12 @@
 # Changelog
 
+## [3.31.1](https://github.com/matthewyjiang/rho/compare/rho-coding-agent-v3.31.0...rho-coding-agent-v3.31.1) (2026-12-23)
+
+
+### Bug Fixes
+
+* **config:** wait for a config.toml save to finish before using it ([#2755](https://github.com/matthewyjiang/rho/issues/2755)) ([384654b](https://github.com/matthewyjiang/rho/commit/384654ba1e369c822c7865d600d906e7d7ec2b22))
+
 ## [3.31.0](https://github.com/matthewyjiang/rho/compare/rho-coding-agent-v3.30.0...rho-coding-agent-v3.31.0) (2026-12-23)
 
 

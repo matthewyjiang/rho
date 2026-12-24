@@ -47,6 +47,11 @@ pub(super) const PERMISSION_MODE: Scenario = Scenario::new(
             text: "→ Deny",
             timeout: SETTLE,
         },
+        // The key hints show once the prompt takes keys.
+        Step::WaitText {
+            text: "Enter confirm",
+            timeout: SETTLE,
+        },
         Step::Key(Key::Enter),
         Step::WaitText {
             text: "denied by user",

@@ -65,6 +65,7 @@ use crate::{
         session_runtime::{
             first_user_message, stamp_origin, StartedSessions, TitleJob, TitleState,
         },
+        starter_report::StarterReport,
         subagent_pool::ChildObserver,
         title_agent::TitleRequest,
     },
@@ -685,6 +686,7 @@ impl AcpTurns {
             news,
             mapped: ExternalEvents::default(),
             unsent: UnsentPrompt::in_folder(&self.artifacts),
+            report: self.tools.as_ref().and_then(ServedTools::report).cloned(),
         });
         let inputs = CliRunInputs {
             prompt,
@@ -932,6 +934,8 @@ struct TurnObserver {
     /// Cleared as the run sends its prompt, on the run's task, so a daemon
     /// stopped right after still finds it cleared.
     unsent: UnsentPrompt,
+    /// Where the turn makes its reports (see `app::starter_report`).
+    report: Option<StarterReport>,
 }
 
 impl RunObserver for TurnObserver {
@@ -949,6 +953,9 @@ impl RunObserver for TurnObserver {
     }
 
     fn replied(&mut self, reply: &str) {
+        if let Some(report) = &self.report {
+            report.replied(reply);
+        }
         let _ = self.news.send(TurnNews::Replied(reply.to_owned()));
     }
 

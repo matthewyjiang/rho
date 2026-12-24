@@ -28,11 +28,11 @@
 //! (`agent_concurrency::RunSlot`), so the session that would answer it
 //! through `sessions answer` can take the slot to do so.
 //!
-//! A Claude Code or Antigravity turn's agent makes its own model requests,
+//! The agent of a turn on another runtime makes its own model requests,
 //! which rho cannot hold back, so such a turn lends its slot only while it
 //! does not run alone and the agent waits on rho's served tools or a person
 //! alone ([`Lending::WhileAgentBlocked`], `agent_activity`): blocked on one
-//! of its requests to the tools, a `tools/call` or, for Antigravity, an
+//! of its requests to the tools, a `tools/call` or, over the stdio bridge, an
 //! `await` of a call still running, or on a person's answer to what it
 //! asked them, with no tool call of its own in progress but those that wait
 //! for that answer, since a Claude Code Task subagent makes model requests
@@ -46,8 +46,8 @@
 //! looks for a lent slot to take back ([`ModelSlot::give_back_if`]). Each
 //! request takes a slot back for the turn, in line, its job requeued while
 //! it waits, before its answer goes back to the agent
-//! ([`ModelSlot::retake`]), an Antigravity call's answer that it is still
-//! running included, since agy goes on while that call runs; the turn then
+//! ([`ModelSlot::retake`]), a bridged call's answer that it is still
+//! running included, since the agent goes on while that call runs; the turn then
 //! keeps the slot until it lends again, at once if the agent still waits on
 //! another request.
 //!
@@ -58,7 +58,7 @@
 //! - after the budget ended a wait without a slot ([`in_line`]'s `None`),
 //!   which it should never do;
 //! - after an answer its transport sent before the slot came back, past the
-//!   transport's deadline, as each Antigravity answer goes back ahead of
+//!   transport's deadline, as each bridged answer goes back ahead of
 //!   agy's limit on an MCP call ([`ModelSlot::overdue`]): the turn runs over
 //!   the budget, logged and shown in its transcript once, until a later
 //!   answer finds a slot free, its answers waiting in no line meanwhile;
@@ -158,9 +158,9 @@ pub(super) enum Lending {
     /// model request ([`ModelSlot`] as its [`ModelRequestGate`]).
     WhileWaiting,
     /// Only while the session's agent waits on the served tools or a person
-    /// alone ([`super::agent_activity::Activity::waits`]): a Claude Code or
-    /// Antigravity turn, whose agent makes its own model requests. Each
-    /// request, and each ask, takes a slot back before its answer goes back
+    /// alone ([`super::agent_activity::Activity::waits`]): a turn on another
+    /// runtime, whose agent makes its own model requests. Each request, and
+    /// each ask, takes a slot back before its answer goes back
     /// ([`ModelSlot::retake`]).
     WhileAgentBlocked,
 }

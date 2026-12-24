@@ -17,7 +17,7 @@ use std::fmt;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
-use super::{PullRequestDetail, SessionId};
+use super::{PullRequestDetail, PullRequestMergeable, PullRequestReview, SessionId};
 
 /// List the pull requests of each session named, as the daemon last read
 /// them, and keep reading them every 5 minutes: the request leases each
@@ -482,12 +482,23 @@ pub struct PullRequestSummary {
     pub head_oid: String,
     /// The forge's timestamp of its last update. When it, `head_oid`, or
     /// `rollup` moved, a [`SESSION_PULL_REQUEST_SHOW`] returns a newer
-    /// detail.
+    /// detail; so it does when `mergeable` says something else than the last
+    /// detail did, other than `undetermined`.
     pub updated_at: String,
+    /// Whether it merges into its base. `undetermined` while the forge
+    /// works that out, as for a moment after a push to the base: show
+    /// nothing then. Absent once it merged or closed, when a forge adapter
+    /// does not say, and from a daemon that does not send it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mergeable: Option<PullRequestMergeable>,
+    /// Where its review is. Absent as `mergeable` is.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub review: Option<PullRequestReview>,
 }
 
 impl PullRequestSummary {
-    /// Builds it from each of its fields.
+    /// Builds it from each of its fields but `mergeable` and `review`,
+    /// which it leaves absent.
     pub fn new(
         id: PullRequestId,
         title: impl Into<String>,
@@ -505,6 +516,8 @@ impl PullRequestSummary {
             rollup,
             head_oid: head_oid.into(),
             updated_at: updated_at.into(),
+            mergeable: None,
+            review: None,
         }
     }
 }

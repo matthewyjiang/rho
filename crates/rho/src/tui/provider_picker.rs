@@ -61,14 +61,15 @@ pub(super) fn login_group_picker(purpose: LoginPurpose) -> UiPicker {
 
 /// What a user might type to reach a group through a method nested under it.
 ///
-/// A catalog method contributes the distinctive words of its login label: the
+/// The group's own id, as `config.toml` names the provider, is one. A
+/// catalog method contributes the distinctive words of its login label: the
 /// label minus its generic auth prompt, so "Gemini API key" under "API Key"
 /// yields `gemini`, and "OpenCode Zen API key" shown as "Zen pay-as-you-go"
 /// still yields `opencode zen`. An agent runtime contributes its label,
 /// value, and aliases. Auth ids stay out, since their `api-key` and `oauth`
 /// stems would match nearly every group.
 fn login_group_search_terms(group: &catalog::LoginGroup) -> Vec<String> {
-    let mut terms = Vec::new();
+    let mut terms = vec![group.id.clone()];
     for method in &group.methods {
         let generic = catalog::generic_login_method_prompt(&method.target.auth)
             .unwrap_or(&method.prompt)
@@ -306,7 +307,8 @@ mod tests {
             ("muse", vec!["meta"]),
             ("zen", vec!["opencode"]),
             ("devin", vec!["devin"]),
-            ("runtime", vec!["anthropic", "devin", "google"]),
+            ("kiro", vec!["kiro"]),
+            ("runtime", vec!["anthropic", "devin", "google", "kiro"]),
             ("api", [vec!["cliproxyapi"], custom_hosts.clone()].concat()),
             ("key", custom_hosts.clone()),
             ("oauth", vec![]),

@@ -91,6 +91,8 @@ impl ScriptedForge {
                 },
                 opened_at: None,
                 merged_at: None,
+                mergeable: Some(Mergeable::Yes),
+                review: Some(Review::None),
             },
             author: "me".into(),
             head: "feature".into(),
@@ -99,7 +101,6 @@ impl ScriptedForge {
             additions: Some(1),
             deletions: Some(1),
             changed_files: Some(1),
-            review: Review::None,
             checks_total: u32::try_from(checks.len()).expect("a few checks"),
             queued_workflows: 0,
             unread_suites: 0,
@@ -108,7 +109,6 @@ impl ScriptedForge {
             older_posts: 0,
             threads: Vec::new(),
             older_threads: 0,
-            mergeable: Mergeable::Yes,
             merge_methods: vec![MergeMethod::Squash],
             viewer: Some("me".into()),
             merged_by: None,
@@ -129,7 +129,7 @@ impl ScriptedForge {
             .expect("the pull request was set open");
         detail.summary.state = PrState::Merged;
         detail.summary.change.updated_at = "2026-11-22T01:00:00Z".into();
-        detail.mergeable = Mergeable::Unknown;
+        detail.summary.mergeable = Some(Mergeable::Unknown);
     }
 
     /// Branch `branch` of pull request `target`'s (`owner/name#N`)

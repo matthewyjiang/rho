@@ -211,6 +211,19 @@ pub(super) async fn saved_workspace(id: &SessionId) -> Result<PathBuf, RpcError>
     found.ok_or_else(|| not_found(id))
 }
 
+/// The file of the session saved under `id` in `rho_home`; `SessionNotFound`
+/// when nothing is.
+pub(super) async fn saved_file(rho_home: &Path, id: &SessionId) -> Result<PathBuf, RpcError> {
+    let found = {
+        let (rho_home, id) = (rho_home.to_path_buf(), id.clone());
+        store_blocking(LOOK_UP, move || {
+            StoredSession::file_of(&rho_home, id.as_str())
+        })
+        .await?
+    };
+    found.ok_or_else(|| not_found(id))
+}
+
 /// What a saved session is opened for, besides reading it
 /// ([`saved_to_read`]), which any session allows.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -298,10 +311,7 @@ fn open_saved(cwd: &Path, id: &SessionId, purpose: SavedFor) -> Result<StoredSes
                 ));
             }
             Ok(Some(SessionEngine::Unknown)) => {
-                return Err(RpcError::new(
-                    ErrorCode::SessionOpenFailed,
-                    format!("session {id} ran on an engine this daemon does not know"),
-                ));
+                return Err(unknown_engine(id));
             }
             Ok(
                 None | Some(SessionEngine::AcpSession { .. } | SessionEngine::AgentSession { .. }),
@@ -350,6 +360,15 @@ fn open_saved(cwd: &Path, id: &SessionId, purpose: SavedFor) -> Result<StoredSes
         ) => {}
     }
     Ok(stored)
+}
+
+/// The refusal of session `id`, which an agent runtime ran that this rho
+/// does not know, or whose record is gone.
+pub(super) fn unknown_engine(id: &SessionId) -> RpcError {
+    RpcError::new(
+        ErrorCode::SessionOpenFailed,
+        format!("session {id} ran on an agent runtime this daemon cannot name"),
+    )
 }
 
 fn in_use_error(in_use: &SessionInUse) -> RpcError {
