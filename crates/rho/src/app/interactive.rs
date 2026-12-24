@@ -130,7 +130,6 @@ async fn run_inner(startup: Startup<'_>) -> anyhow::Result<()> {
         .map_or_else(Default::default, |chosen| {
             (chosen.provider, chosen.model, chosen.auth)
         });
-    let prompt_cache_ttl = config.providers.resolved_prompt_cache_ttl(&provider);
     let result = tui::run(TuiBootstrap {
         runtime: RuntimeModelView {
             cwd,
@@ -147,8 +146,6 @@ async fn run_inner(startup: Startup<'_>) -> anyhow::Result<()> {
             show_reasoning_output: settings.show_reasoning_output,
             zen_mode: settings.zen_mode,
             advisor_mode: config.advisor_mode,
-            cache_miss_notices: settings.cache_miss_notices,
-            prompt_cache_ttl,
             show_header_hints: settings.show_header_hints,
             notifications: settings.notifications,
             auth,

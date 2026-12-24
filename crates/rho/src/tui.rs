@@ -405,10 +405,6 @@ pub struct RuntimeModelView {
     pub zen_mode: bool,
     /// Offer the advisor tool, backed by the `advisor` internal agent's model.
     pub advisor_mode: bool,
-    /// Show a transcript notice after a turn that re-billed a large uncached prompt.
-    pub cache_miss_notices: bool,
-    /// Resolved cache lifetime for the active provider, shared by scheduling and notices.
-    pub prompt_cache_ttl: Duration,
     /// Show the keyboard hint block in the session header.
     pub show_header_hints: bool,
     /// Notify through the terminal when a turn finishes or needs the user

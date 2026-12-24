@@ -73,7 +73,6 @@ output_streaming = "live"
 show_header_hints = true
 notifications = true
 window_title = true
-cache_miss_notices = false
 max_tool_output_lines = 10
 prompt_history_limit = 1000
 editing_mode = "default"
@@ -144,7 +143,7 @@ If the file changes during those two seconds, Rho then needs only a quarter of a
 | Tools | Inline shell, edit tool, RTK, codemode, web search, SpaceXSI image generation |
 | Git | Where session worktrees start |
 | Notifications | How long a request waits before its push notification goes |
-| Display | The TUI's own settings in `clients/tui.toml`: zen mode, reasoning display, output streaming, header hints, notifications, window title, cache miss notices, collapsed tool-output lines, prompt history, editing mode, update check |
+| Display | The TUI's own settings in `clients/tui.toml`: zen mode, reasoning display, output streaming, header hints, notifications, window title, collapsed tool-output lines, prompt history, editing mode, update check |
 
 A change the daemon refuses shows why under the list, and nothing is saved.
 
@@ -161,7 +160,7 @@ When a change applies:
 
 `/advisor` turns the advisor on or off, and `/advisor model` picks its model. See [Advisor mode](/configuration/advisor-mode).
 
-When `cache_miss_notices` is on, a completed turn that re-billed a large uncached prompt, over 20K tokens or $0.10, inserts a transcript notice. `/info` always shows session and latest-request cache hit rates, plus re-billed totals once misses were counted.
+`/info` always shows session and latest-request cache hit rates, plus re-billed totals once misses were counted.
 
 `show_header_hints` controls the keyboard hint block under the session header. It defaults to on. Turning it off hides the shortcut list; a signed-out session still shows its `/login` hints.
 
