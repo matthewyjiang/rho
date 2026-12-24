@@ -106,6 +106,17 @@ pub(super) fn matching_session_paths(
     }))
 }
 
+/// Matches the rows whose `id` starts with `?1`, through `sessions_id_idx`.
+/// The range finds them in the index, and the `substr` keeps only true
+/// prefixes; without the range, SQLite cannot use an index for the `substr`
+/// and reads every row, title and messages too, for each lookup. The daemon
+/// looks a saved session's workspace up this way for every request about a
+/// session it has not loaded, as each row of a client's pull request list.
+/// The range holds every id that starts with `?1` and goes on with a
+/// character before U+10FFFF, which Rho's ids, all ASCII, always do.
+pub(super) const ID_PREFIX_MATCH: &str =
+    "id >= ?1 and id < ?1 || char(1114111) and substr(id, 1, length(?1)) = ?1";
+
 /// Resolves a session by id prefix across every workspace, returning each
 /// match's file path and the workspace it belongs to, so a session can be
 /// recovered by id from any directory and resumed under its own workspace.
@@ -121,7 +132,7 @@ pub(super) fn matching_sessions_any_workspace(
     let connection = index.db.lock().expect("session index connection poisoned");
     // One row per path: `distinct path, cwd` still returns multiple rows when
     // the same file was indexed under different workspaces with different cwds.
-    let mut statement = connection.prepare(
+    let mut statement = connection.prepare(&format!(
         "select path, cwd
          from (
              select path,
@@ -131,11 +142,11 @@ pub(super) fn matching_sessions_any_workspace(
                         order by updated_at desc, cwd asc
                     ) as rn
              from sessions
-             where substr(id, 1, length(?1)) = ?1
+             where {ID_PREFIX_MATCH}
          )
          where rn = 1
-         order by path asc",
-    )?;
+         order by path asc"
+    ))?;
     let rows = statement.query_map(params![id_prefix], |row| {
         let path: String = row.get(0)?;
         let cwd: String = row.get(1)?;
