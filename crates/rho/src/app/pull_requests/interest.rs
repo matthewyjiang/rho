@@ -143,10 +143,23 @@ impl SessionInterest {
     /// checkout, and, while a disk that stopped answering cuts its search
     /// short, those it had before, which it most likely still has.
     pub(super) fn remembered(&self) -> impl Iterator<Item = &BranchId> + '_ {
+        self.known().flat_map(Checkout::branches)
+    }
+
+    /// The branch whose pull request `shown` shows, of those
+    /// [`Self::remembered`]; `None` for a linked one, or on none.
+    pub(super) fn shown_branch(&self, shown: &Shown) -> Option<&BranchId> {
+        self.known().find_map(|checkout| match shown {
+            Shown::Branch => checkout.branch(),
+            Shown::Repo(folder) => checkout.repo(folder),
+            Shown::Linked(_) => None,
+        })
+    }
+
+    /// Its checkout, and the last whole one while that is cut short.
+    fn known(&self) -> impl Iterator<Item = &Checkout> + '_ {
         let whole = self.checkout.cut_short().then_some(&self.whole);
-        std::iter::once(&self.checkout)
-            .chain(whole)
-            .flat_map(Checkout::branches)
+        std::iter::once(&self.checkout).chain(whole)
     }
 
     /// Each branch its checkout has looked up, with the target that shows

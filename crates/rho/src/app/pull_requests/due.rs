@@ -254,19 +254,9 @@ pub(super) fn shown(state: &State, now: u64) -> HashSet<PrId> {
                 Shown::Linked(pr) => {
                     shown.insert(pr.clone());
                 }
-                Shown::Branch => {
-                    let found = interest
-                        .checkout()
-                        .branch()
-                        .and_then(|branch| state.found(branch));
-                    shown.extend(found.cloned());
-                }
-                Shown::Repo(folder) => {
-                    let found = interest
-                        .checkout()
-                        .repo(folder)
-                        .and_then(|branch| state.found(branch));
-                    shown.extend(found.cloned());
+                Shown::Branch | Shown::Repo(_) => {
+                    let branch = interest.shown_branch(target);
+                    shown.extend(branch.and_then(|branch| state.found(branch)).cloned());
                 }
             }
         }

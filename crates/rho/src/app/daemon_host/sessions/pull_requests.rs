@@ -6,7 +6,7 @@
 //!
 //! The session need not be loaded: its workspace is the loaded session's,
 //! else the saved one's. A `list` or `show` looks at what that workspace has
-//! checked out (`FolderRepos::checkout`), a `list` at
+//! checked out (`FolderRepos::look`), asking git about
 //! `checkout::RESOLVES_AT_ONCE` of them at a time, and asks the jobs whether
 //! it is the worktree the daemon added for the session, whose branch's pull
 //! request is then the session's own; it leases what it names, so the
@@ -29,7 +29,7 @@ use std::{
     sync::Arc,
 };
 
-use futures_util::{stream, StreamExt as _};
+use futures_util::{future, stream, StreamExt as _};
 use rho_protocol::{self as wire, ErrorCode, RpcError};
 use rho_sdk::SessionId;
 
@@ -134,11 +134,17 @@ impl Sessions {
             })
             .unzip();
         let service = self.pull_requests.service();
-        let checkouts: Vec<Checkout> = stream::iter(workspaces)
-            .map(|(workspace, worktree)| async move {
-                self.folder_repos
-                    .checkout(service.forges(), &workspace, worktree)
-                    .await
+        let forges = service.forges();
+        // All at once, so sessions in one folder share its search and ones
+        // on a dead disk wait its limit side by side; git then a few at a
+        // time.
+        let looks = workspaces
+            .iter()
+            .map(|(workspace, _)| self.folder_repos.look(forges, workspace));
+        let looked = future::join_all(looks).await;
+        let checkouts: Vec<Checkout> = stream::iter(looked.into_iter().zip(workspaces))
+            .map(|(looked, (workspace, worktree))| async move {
+                looked.checkout(forges, &workspace, worktree).await
             })
             .buffered(RESOLVES_AT_ONCE)
             .collect()
@@ -196,6 +202,8 @@ impl Sessions {
         let worktree = worktree_of(&workspace, own.as_ref());
         let checkout = self
             .folder_repos
+            .look(service.forges(), &workspace)
+            .await
             .checkout(service.forges(), &workspace, worktree)
             .await;
         let detail = service

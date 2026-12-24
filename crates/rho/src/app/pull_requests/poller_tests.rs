@@ -1724,10 +1724,11 @@ async fn each_repository_a_folder_holds_is_looked_up_and_shown_but_never_linked(
 
 // Covers: a list whose search of the workspace was cut short, as on a disk
 // that stopped answering, says so and forgets nothing: the session keeps
-// its link and is not told merged, and once a search ends again the branch
-// shows the PR its last lookup found, for a session in a repository and for
-// one in a folder of them. Otherwise a disk away for a moment drops every
-// PR shown until the forge is read again.
+// its link, a client that shows the PR still gets its detail without a
+// read, and once a search ends again the branch shows the PR its last
+// lookup found, for a session in a repository and for one in a folder of
+// them. Otherwise a disk away for a moment closes the PR on screen, and
+// drops every one listed until the forge is read again.
 // Owner: PR service
 #[tokio::test]
 async fn a_search_cut_short_forgets_no_pull_request() {
@@ -1739,13 +1740,22 @@ async fn a_search_cut_short_forgets_no_pull_request() {
         worktree: Worktree::Own { added_at: 0 },
     };
     let in_folder = holding(&[("/work/app", "app-work")], /*left_out*/ 0);
-    for (checkout, links) in [(in_repo, 1), (in_folder, 0)] {
+    let app = ShowTarget::Repo("/work/app".into());
+    for (checkout, target_shown, links) in [(in_repo, ShowTarget::Branch, 1), (in_folder, app, 0)] {
         let fixture = Fixture::new();
         let session = SessionId::new();
         fixture.forge.set(open(12, CheckStatus::Passed));
         fixture.forge.set_branch(&target(12), "app-work");
         fixture.service.list(&session, checkout.clone(), NOW);
         fixture.service.tick(NOW).await;
+        let show = async |checkout: &Checkout, at| {
+            let (target, read) = (target_shown.clone(), ShowRead::Cached);
+            let service = &fixture.service;
+            let shown = service.show(&session, checkout.clone(), target, read, at);
+            let shown = shown.await.unwrap();
+            shown.map(|shown| (shown.detail.summary.id.number, shown.at))
+        };
+        assert_eq!(show(&checkout, NOW).await, Some((12, NOW)));
         let before = fixture.service.view(&session, NOW);
         let cut_short = Checkout::Repos {
             repos: Vec::new(),
@@ -1757,6 +1767,7 @@ async fn a_search_cut_short_forgets_no_pull_request() {
         for at in [NOW + 1, NOW + 2] {
             fixture.service.list(&session, cut_short.clone(), at);
             fixture.service.tick(at).await;
+            assert_eq!(show(&cut_short, at).await, Some((12, NOW)));
         }
         let meanwhile = fixture.service.view(&session, NOW + 2);
         fixture.service.list(&session, checkout, NOW + 3);

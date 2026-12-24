@@ -120,23 +120,28 @@ enum Walked {
         used: Option<SystemTime>,
         held: Option<dot_git::Held>,
     },
+    /// It read all it reads. A thread that can't start never says so.
+    End,
 }
 
-impl FolderRepos {
-    /// What `workspace`, which is `worktree`, has checked out: the
-    /// repositories it holds, when it is in none; else what git says.
+impl Found {
+    /// What `workspace`, which is `worktree` and where a look found this,
+    /// has checked out: the repositories it holds, when it is in none;
+    /// else what git says.
     pub(in crate::app::daemon_host) async fn checkout(
-        &self,
-        forges: &Arc<ForgeRegistry>,
+        self,
+        forges: &ForgeRegistry,
         workspace: &Path,
         worktree: Worktree,
     ) -> Checkout {
-        match self.look(forges, workspace).await {
-            Found::InRepo => checkout::resolve(forges, workspace, worktree).await,
-            Found::Folder { repos, cut_short } => followed(repos, cut_short),
+        match self {
+            Self::InRepo => checkout::resolve(forges, workspace, worktree).await,
+            Self::Folder { repos, cut_short } => followed(repos, cut_short),
         }
     }
+}
 
+impl FolderRepos {
     /// What `folder` holds now, as its search answers within
     /// [`SEARCH_LIMIT`].
     pub(in crate::app::daemon_host) async fn look(
@@ -175,17 +180,18 @@ impl FolderRepos {
         // Not a blocking task of the runtime, which its stop would wait for.
         let started = std::thread::Builder::new()
             .name("folder-repos".into())
-            .spawn(move || walk(&at, &tell));
-        if let Err(error) = &started {
+            .spawn(move || {
+                walk(&at, &tell);
+                // Nobody waits any more when this fails.
+                let _ = tell.send(Walked::End);
+            });
+        if let Err(error) = started {
             tracing::warn!(%error, "could not start looking for the repositories in a folder");
         }
         let (searching, forges) = (Arc::clone(&self.searching), Arc::clone(forges));
         let at = folder.to_path_buf();
         tokio::spawn(async move {
-            let mut found = read(&forges, &mut walked).await;
-            if let (Err(_), Found::Folder { cut_short, .. }) = (&started, &mut found) {
-                *cut_short = true;
-            }
+            let found = read(&forges, &mut walked).await;
             if !walked.is_closed() {
                 // The thread still reads: every look until it ends gets this.
                 answer.send_replace(Some(found.clone()));
@@ -234,11 +240,12 @@ fn followed(repos: Vec<Repo>, cut_short: bool) -> Checkout {
 
 /// What a folder's thread tells of it through `walked`, with each
 /// repository's branch: read from its files at once, or by git,
-/// [`RESOLVES_AT_ONCE`] at a time. Past [`SEARCH_LIMIT`], what was found
+/// [`RESOLVES_AT_ONCE`] at a time in this folder, so one full of hanging
+/// gits holds up no other folder's. Past [`SEARCH_LIMIT`], what was found
 /// and read by then; git still running is ended.
 async fn read(forges: &ForgeRegistry, walked: &mut mpsc::UnboundedReceiver<Walked>) -> Found {
     let gits = Semaphore::new(RESOLVES_AT_ONCE);
-    let mut in_repo = false;
+    let (mut in_repo, mut ended) = (false, false);
     let mut repos: Vec<(Option<SystemTime>, Repo)> = Vec::new();
     let reading = async {
         let mut branches = FuturesUnordered::new();
@@ -246,6 +253,7 @@ async fn read(forges: &ForgeRegistry, walked: &mut mpsc::UnboundedReceiver<Walke
             tokio::select! {
                 Some(walked) = walked.recv() => match walked {
                     Walked::InRepo => in_repo = true,
+                    Walked::End => ended = true,
                     Walked::Repo { folder, used, held } => {
                         let (ix, gits, at) = (repos.len(), &gits, folder.clone());
                         branches.push(async move {
@@ -267,7 +275,7 @@ async fn read(forges: &ForgeRegistry, walked: &mut mpsc::UnboundedReceiver<Walke
             }
         }
     };
-    let cut_short = tokio::time::timeout(SEARCH_LIMIT, reading).await.is_err();
+    let in_time = tokio::time::timeout(SEARCH_LIMIT, reading).await.is_ok();
     if in_repo {
         return Found::InRepo;
     }
@@ -277,7 +285,7 @@ async fn read(forges: &ForgeRegistry, walked: &mut mpsc::UnboundedReceiver<Walke
     });
     Found::Folder {
         repos: repos.into_iter().map(|(_, repo)| repo).collect(),
-        cut_short,
+        cut_short: !(in_time && ended),
     }
 }
 
@@ -305,7 +313,7 @@ fn walk(folder: &Path, tell: &mpsc::UnboundedSender<Walked>) {
         .ancestors()
         .any(|dir| may_have(dir, ".git") || may_be_git_dir(dir))
     {
-        // Nobody waits any more when this fails, as below.
+        // Nobody waits any more when this fails, as in `search`.
         let _ = tell.send(Walked::InRepo);
         return;
     }

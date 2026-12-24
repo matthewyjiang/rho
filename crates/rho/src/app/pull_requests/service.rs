@@ -665,7 +665,7 @@ impl PullRequests {
     /// # Errors
     ///
     /// [`PullRequestError::InvalidTarget`] when `target` is a PR not linked
-    /// to `session`.
+    /// to `session`, or a folder its workspace follows no repository at.
     pub(crate) async fn show(
         &self,
         session: &SessionId,
@@ -689,22 +689,37 @@ impl PullRequests {
                     }
                     Shown::Linked(pr)
                 }
-                ShowTarget::Repo(folder) => {
-                    if checkout.repo(&folder).is_none() {
-                        return Err(PullRequestError::InvalidTarget(format!(
-                            "{} is not a repository on a branch in this session's folder",
-                            folder.display()
-                        )));
-                    }
-                    Shown::Repo(folder)
-                }
+                ShowTarget::Repo(folder) => Shown::Repo(folder),
             };
+        let branch = match &shown {
+            Shown::Linked(_) => None,
+            Shown::Branch => checkout.branch().cloned(),
+            Shown::Repo(folder) => checkout.repo(folder).cloned(),
+        };
+        // A search cut short says nothing of what it did not reach: that is
+        // as it was.
+        let branch = branch.or_else(|| {
+            let state = self.0.state();
+            let before = state.interest.session(session);
+            let before = before.filter(|_| checkout.cut_short())?;
+            before.shown_branch(&shown).cloned()
+        });
+        if let (Shown::Repo(folder), None) = (&shown, &branch) {
+            return Err(PullRequestError::InvalidTarget(format!(
+                "{} is not a repository on a branch in this session's folder{}",
+                folder.display(),
+                if checkout.cut_short() {
+                    ", as far as its search got before its time limit"
+                } else {
+                    ""
+                }
+            )));
+        }
         let of = match &shown {
             Shown::Linked(pr) => Some(ShowOf::Linked(pr)),
             // On no branch of a repository on a served host: nothing to
             // look up.
-            Shown::Branch => checkout.branch().map(ShowOf::Branch),
-            Shown::Repo(folder) => checkout.repo(folder).map(ShowOf::Branch),
+            Shown::Branch | Shown::Repo(_) => branch.as_ref().map(ShowOf::Branch),
         };
         let reads = of.is_some_and(|of| due::show_reads(&self.0.state(), of, read, now));
         let fresh = match of {
