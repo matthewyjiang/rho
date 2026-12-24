@@ -251,7 +251,9 @@ queries do not walk session directories or read transcript contents. Changed
 sessions are reindexed individually. Imports, manual edits/deletes, or writes
 from an older Rho that does not update the catalog require `"refresh":true` to
 reconcile the filesystem. The response reports reconciliation, files checked,
-bytes read, skipped files and incomplete/malformed records.
+bytes read, skipped files and incomplete/malformed records. When another search
+keeps the index busy for more than 5 seconds, the call answers from what the
+index holds and reports `may_miss_recent`.
 
 Older caches with position-only anchors rebuild automatically on first use.
 

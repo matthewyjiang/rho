@@ -8,10 +8,11 @@ use serde::Deserialize;
 
 pub(crate) use super::search_scope::Scope;
 use super::{
-    search_index::{self, Locate},
+    search_index::{self, Locate, Refresh},
     search_window::window,
     workspace_scope::Workspace,
 };
+use crate::sqlite_support::is_lock_contention;
 
 /// Model-facing name of the tool serving this module. Search excludes that
 /// tool's own calls and results from evidence, so the name lives here.
@@ -111,7 +112,13 @@ pub(crate) fn execute(
     };
     let workspace = Workspace::resolve(cwd);
     let mut connection = search_index::open(root)?;
-    let refresh = search_index::refresh(&mut connection, root, reconcile, locate, cancellation)?;
+    let refresh = or_behind(search_index::refresh(
+        &mut connection,
+        root,
+        reconcile,
+        locate,
+        cancellation,
+    ))?;
     let transaction = connection.transaction()?;
     let context = Context::new(refresh);
     let output = match request {
@@ -173,6 +180,18 @@ pub(crate) fn execute(
     transaction.commit()?;
     anyhow::ensure!(!cancellation.is_cancelled(), "sessions lookup cancelled");
     Ok(output)
+}
+
+/// A refresh that gave up waiting for another leaves the lookup to answer from
+/// what the index holds, saying so: many agents search at once.
+fn or_behind(refreshed: anyhow::Result<Refresh>) -> anyhow::Result<Refresh> {
+    match refreshed {
+        Err(error) if is_lock_contention(error.as_ref()) => Ok(Refresh {
+            may_miss_recent: true,
+            ..Refresh::default()
+        }),
+        refreshed => refreshed,
+    }
 }
 
 /// SQL predicate over `files f` binding ?2 to the scope value and ?3 to the
@@ -345,6 +364,8 @@ fn search(
     page.finish()
 }
 
+pub(super) const CURRENT_KEY_SQL: &str = "select key from files where id=?1 order by key limit 1";
+
 /// Pages the current session's matching messages rather than session groups:
 /// there is only one session, so a two-excerpt group would hide the rest.
 /// Each saved display message is one hit; repeated text is a repeated turn.
@@ -365,11 +386,7 @@ fn search_current(
     let query = fts_query(query, LastTerm::Whole);
     // Unsaved or not yet indexed sessions have no handle and no matches.
     let session: Option<String> = connection
-        .query_row(
-            "select key from files where id=?1 order by key limit 1",
-            [current],
-            |row| row.get(0),
-        )
+        .query_row(CURRENT_KEY_SQL, [current], |row| row.get(0))
         .optional()?;
     // Materialized so SQLite cannot flatten bm25() into the window query.
     let matches = "with matches as materialized (
