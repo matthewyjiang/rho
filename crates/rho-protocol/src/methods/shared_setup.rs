@@ -83,6 +83,8 @@ impl SharedLocal {
 /// A setting of [`crate::ConfigSchemaAnswer::automatic`] has no default to
 /// compare a reset with, so there the two always differ.
 ///
+/// # Next major
+///
 /// NEXT_MAJOR(rho-protocol): remove same_shared_effect; only the machine knows what a reset leaves an automatic setting at.
 pub fn same_shared_effect(a: &SharedValue, b: &SharedValue, specs: &[SettingSpec]) -> bool {
     a.len() == b.len()
