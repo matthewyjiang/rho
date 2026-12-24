@@ -34,6 +34,8 @@ pub(crate) struct ProviderEndpointConfig {
     /// Encoding the user asserts this host decodes on large request bodies.
     /// `None` sends plain JSON; Rho cannot probe this without a billed turn.
     pub(crate) request_compression: Option<rho_providers::providers::RequestCompression>,
+    /// A command that prints this custom host's credential.
+    pub(crate) auth: Option<crate::credential_command::CredentialCommandConfig>,
 }
 
 impl ProviderEndpointConfig {
@@ -112,6 +114,8 @@ impl ProviderEndpointConfig {
             })
             .transpose()?;
 
+        let auth = crate::credential_command::AuthTable::parse_for(provider, endpoint.auth)?;
+
         Ok(Self {
             base_url,
             catalog,
@@ -120,6 +124,7 @@ impl ProviderEndpointConfig {
             edit_tool,
             prompt_cache_ttl,
             request_compression,
+            auth,
         })
     }
 }
@@ -144,6 +149,14 @@ impl ProviderConfigs {
     /// warming.
     pub(crate) const OPENAI_PROMPT_CACHE_TTL: std::time::Duration =
         std::time::Duration::from_secs(30 * 60);
+
+    /// Prompt-cache TTL on the ChatGPT sign-in (`openai-codex`).
+    ///
+    /// An observation, not a promise by the provider: OpenAI documents cache
+    /// lifetimes for its API only, and the open-source Codex CLI names none for
+    /// the requests it sends by default.
+    pub(crate) const OPENAI_CODEX_PROMPT_CACHE_TTL: std::time::Duration =
+        std::time::Duration::from_secs(60);
 
     fn endpoint(&self, provider: &str) -> Option<&Url> {
         self.host(provider).map(|endpoint| &endpoint.base_url)
@@ -279,6 +292,7 @@ impl ProviderConfigs {
                     edit_tool: None,
                     prompt_cache_ttl: None,
                     request_compression: None,
+                    auth: None,
                 });
             }
         };
@@ -301,6 +315,7 @@ impl ProviderConfigs {
                     "request_compression",
                     endpoint.request_compression.is_some(),
                 ),
+                ("auth", endpoint.auth.is_some()),
             ];
             if let Some((field, _)) = foreign.iter().find(|(_, set)| *set) {
                 return Err(ConfigError::at(
@@ -397,11 +412,13 @@ impl ProviderConfigs {
             rho_providers::provider::CustomProviderSpec::new(name, endpoint.catalog.as_deref())
                 .with_catalog_lookup(endpoint.catalog_lookup)
                 .with_api(endpoint.api)
+                .with_auth(crate::credential_command::host_auth(endpoint.auth.as_ref()))
         })
     }
 
     /// Interns config-defined hosts without changing the process-wide picker set.
     pub(crate) fn intern_names(&self) -> anyhow::Result<std::sync::Arc<[String]>> {
+        crate::credential_command::register_all(&self.custom);
         match self.proxy() {
             Some(proxy) => proxy.intern_with(self.specs()),
             None => {
@@ -412,6 +429,7 @@ impl ProviderConfigs {
 
     /// Publishes config-defined hosts as the process-wide named provider set.
     pub(crate) fn activate(&self) -> anyhow::Result<()> {
+        crate::credential_command::register_all(&self.custom);
         match self.proxy() {
             Some(proxy) => proxy.install_with(self.specs()),
             None => {
@@ -453,10 +471,11 @@ impl ProviderConfigs {
     }
 
     /// Prompt-cache TTL for `provider`: a custom host's configured value, else
-    /// the built-in provider's documented lifetime.
+    /// the built-in provider's documented or observed lifetime.
     pub(crate) fn resolved_prompt_cache_ttl(&self, provider: &str) -> std::time::Duration {
         self.prompt_cache_ttl(provider).unwrap_or(match provider {
             "openai" => Self::OPENAI_PROMPT_CACHE_TTL,
+            "openai-codex" => Self::OPENAI_CODEX_PROMPT_CACHE_TTL,
             _ => Self::DEFAULT_PROMPT_CACHE_TTL,
         })
     }
@@ -471,6 +490,7 @@ fn ollama_endpoint(base_url: &str) -> Result<ProviderEndpointConfig, ConfigError
         edit_tool: None,
         prompt_cache_ttl: None,
         request_compression: None,
+        auth: None,
     })
 }
 
@@ -687,10 +707,13 @@ fn normalize_selection(
     table: &str,
 ) -> Result<(), ConfigError> {
     if providers.host(provider).is_some() && provider != "ollama" {
-        let accepted = rho_providers::provider::interned_custom_provider(provider)
-            .is_some_and(|descriptor| descriptor.auth_mode(auth).is_some());
-        if !accepted {
-            *auth = "none".into();
+        // A host that takes only its credential command defaults to it.
+        match rho_providers::provider::interned_custom_provider(provider) {
+            Some(descriptor) if descriptor.auth_mode(auth).is_none() => {
+                *auth = descriptor.default_auth().id.into();
+            }
+            Some(_) => {}
+            None => *auth = "none".into(),
         }
         return Ok(());
     }
@@ -744,6 +767,8 @@ struct PersistedEndpointConfig<'a> {
     prompt_cache_ttl: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     request_compression: Option<&'static str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    auth: Option<&'a crate::credential_command::CredentialCommandConfig>,
 }
 
 impl<'a> From<&'a ProviderConfigs> for PersistedProviderConfigs<'a> {
@@ -757,6 +782,7 @@ impl<'a> From<&'a ProviderConfigs> for PersistedProviderConfigs<'a> {
                 edit_tool: None,
                 prompt_cache_ttl: None,
                 request_compression: None,
+                auth: None,
             }),
             ollama: config
                 .ollama
@@ -769,6 +795,7 @@ impl<'a> From<&'a ProviderConfigs> for PersistedProviderConfigs<'a> {
                     edit_tool: None,
                     prompt_cache_ttl: None,
                     request_compression: None,
+                    auth: None,
                 }),
             custom: config
                 .custom
@@ -788,6 +815,7 @@ impl<'a> From<&'a ProviderConfigs> for PersistedProviderConfigs<'a> {
                             request_compression: endpoint
                                 .request_compression
                                 .map(rho_providers::providers::RequestCompression::as_str),
+                            auth: endpoint.auth.as_ref(),
                         },
                     )
                 })
@@ -932,6 +960,7 @@ impl ProxyConfig {
             edit_tool: None,
             prompt_cache_ttl: None,
             request_compression: None,
+            auth: None,
         })
     }
 }
@@ -956,6 +985,7 @@ pub(super) struct PartialEndpointConfig {
     pub(super) edit_tool: Option<String>,
     pub(super) prompt_cache_ttl: Option<String>,
     pub(super) request_compression: Option<String>,
+    pub(super) auth: Option<crate::credential_command::AuthTable>,
 }
 
 #[cfg(test)]

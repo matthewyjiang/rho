@@ -78,7 +78,8 @@ impl Shortage {
     fn of(error: &io::Error) -> Option<Self> {
         match error.raw_os_error()? {
             libc::EMFILE => Some(Self::ProcessFiles {
-                limit: open_file_limit(),
+                limit: open_file_limit()
+                    .map_or_else(|| "unknown".to_owned(), |limit| limit.to_string()),
             }),
             libc::ENFILE => Some(Self::MachineFiles),
             libc::ENOBUFS | libc::ENOMEM => Some(Self::SystemResources),
@@ -117,18 +118,27 @@ impl Shortage {
     }
 }
 
-/// The files this process may have open, for people.
+/// How many files this process may have open now, where the system limits
+/// that and says so.
 #[cfg(unix)]
-fn open_file_limit() -> String {
+pub(crate) fn open_file_limit() -> Option<u64> {
     let mut limit = libc::rlimit {
         rlim_cur: 0,
         rlim_max: 0,
     };
     // SAFETY: `limit` is a valid rlimit for the call to fill in.
     if unsafe { libc::getrlimit(libc::RLIMIT_NOFILE, &mut limit) } != 0 {
-        return "unknown".to_owned();
+        return None;
     }
-    limit.rlim_cur.to_string()
+    // `rlim_t` is signed on some BSDs.
+    #[allow(clippy::unnecessary_cast)]
+    Some(limit.rlim_cur as u64)
+}
+
+/// Windows sets no such limit on a process's handles.
+#[cfg(windows)]
+pub(crate) fn open_file_limit() -> Option<u64> {
+    None
 }
 
 /// Accept errors caused by one connection rather than by the listener.

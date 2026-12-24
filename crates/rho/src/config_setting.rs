@@ -18,7 +18,7 @@ use super::document::ConfigDocument;
 
 #[path = "config_setting_model.rs"]
 mod model;
-pub(crate) use model::{ConversationModelSetting, ModelSetting, ModelSpec};
+pub(crate) use model::{ConversationModelSetting, ModelSetting, ModelSpec, MODEL_LEAVES};
 
 /// When a changed setting takes effect. The protocol's [`Applies`] is
 /// derived from it.

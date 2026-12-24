@@ -14,6 +14,8 @@ use rho_protocol::{
 };
 use serde::Serialize;
 
+use super::sync_text::SyncState;
+
 /// What `rho machines` lists, and `--json` prints: this machine and where
 /// it listens, whether it takes vouches, the machines linked with it, its
 /// devices, and what it revoked or removed everywhere that some machines
@@ -28,6 +30,9 @@ pub(super) struct Listing {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(super) vouch_accepted: Option<bool>,
     pub(super) machines: Vec<LinkedMachine>,
+    /// Whether settings sync; `None` when the daemon can't say.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(super) sync: Option<SyncState>,
     /// The devices paired with it; `None` while its bridge, which keeps
     /// them, is not running, so they can't be read.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -43,14 +48,14 @@ pub(super) struct Listing {
 /// When the words are written, for times: now, in Unix seconds, and the
 /// zone a person reads them in.
 #[derive(Clone, Copy, Debug)]
-pub(super) struct Clock {
-    pub(super) now: u64,
-    pub(super) zone: FixedOffset,
+pub(crate) struct Clock {
+    pub(crate) now: u64,
+    pub(crate) zone: FixedOffset,
 }
 
 impl Clock {
     /// Now, in this machine's zone.
-    pub(super) fn local() -> Self {
+    pub(crate) fn local() -> Self {
         let now = chrono::Local::now();
         Self {
             now: u64::try_from(now.timestamp()).unwrap_or_default(),
@@ -66,12 +71,12 @@ impl Clock {
     }
 
     /// The day of `secs`: `Dec 7, 2026`.
-    pub(super) fn date(&self, secs: u64) -> String {
+    pub(crate) fn date(&self, secs: u64) -> String {
         self.at(secs).format("%b %-d, %Y").to_string()
     }
 
     /// The moment `secs`: `01:12` today, else `Dec 6, 18:40`.
-    pub(super) fn moment(&self, secs: u64) -> String {
+    pub(crate) fn moment(&self, secs: u64) -> String {
         let at = self.at(secs);
         if at.date_naive() == self.at(self.now).date_naive() {
             at.format("%H:%M").to_string()
@@ -97,9 +102,9 @@ impl Clock {
 /// What the text is written for: the clock, and this machine's home
 /// folder, which folders under it are written from as `~`.
 #[derive(Clone, Debug)]
-pub(super) struct Reader {
-    pub(super) clock: Clock,
-    pub(super) home: Option<PathBuf>,
+pub(crate) struct Reader {
+    pub(crate) clock: Clock,
+    pub(crate) home: Option<PathBuf>,
 }
 
 /// The tree `rho machines` prints: this machine, then each linked machine
@@ -114,11 +119,18 @@ pub(super) fn listing(listing: &Listing, reader: &Reader) -> String {
         (None, Some(_)) => "bridge running, where rho has no record of".to_owned(),
         (None, None) => "no bridge for other machines to reach it".to_owned(),
     };
-    let vouches = listing.vouch_accepted.map(vouch_setting).into_iter();
-    let mut rows = vec![(format!("{this} (this machine)"), listens, vouches.collect())];
+    let vouches = listing.vouch_accepted.map(vouch_setting);
+    // Off is news only once there is a machine to sync with.
+    let syncs = (listing.sync.as_ref())
+        .filter(|sync| **sync != SyncState::Off || !listing.machines.is_empty())
+        .map(SyncState::here);
+    let here = vouches.into_iter().chain(syncs).collect();
+    let mut rows = vec![(format!("{this} (this machine)"), listens, here)];
     for machine in &listing.machines {
-        let grants = vec![may_here(machine, reader), may_there(machine, this)];
-        rows.push((machine.name.clone(), state(machine, reader), grants));
+        let mut said = vec![may_here(machine, reader), may_there(machine, this)];
+        let sync = listing.sync.as_ref();
+        said.extend(sync.and_then(|sync| sync.there(&machine.identity.id)));
+        rows.push((machine.name.clone(), state(machine, reader), said));
     }
     for device in listing.devices.iter().flatten() {
         rows.push((
@@ -275,7 +287,7 @@ pub(super) fn linked(machine: &LinkedMachine, this: &str, reader: &Reader) -> St
 }
 
 /// What `machine` may do on this machine, as one sentence.
-pub(super) fn may_here(machine: &LinkedMachine, reader: &Reader) -> String {
+pub(crate) fn may_here(machine: &LinkedMachine, reader: &Reader) -> String {
     grant_sentence(
         &machine.name,
         "here",
@@ -286,7 +298,7 @@ pub(super) fn may_here(machine: &LinkedMachine, reader: &Reader) -> String {
 
 /// What this machine, `this`, may do on `machine`, as it last reported,
 /// as one sentence.
-fn may_there(machine: &LinkedMachine, this: &str) -> String {
+pub(crate) fn may_there(machine: &LinkedMachine, this: &str) -> String {
     let place = format!("on {}", machine.name);
     match &machine.may_there {
         // Folders there are the other machine's, so its home is unknown.
@@ -331,7 +343,7 @@ pub(super) fn mode(mode: PermissionMode) -> &'static str {
 }
 
 /// `folder`, from `~` when it is under `home`.
-fn shown_folder(folder: &Path, home: Option<&Path>) -> String {
+pub(crate) fn shown_folder(folder: &Path, home: Option<&Path>) -> String {
     match home.and_then(|home| folder.strip_prefix(home).ok()) {
         Some(under) if under.as_os_str().is_empty() => "~".to_owned(),
         Some(under) => format!("~/{}", under.display()),
@@ -340,7 +352,7 @@ fn shown_folder(folder: &Path, home: Option<&Path>) -> String {
 }
 
 /// `a`, `a and b`, `a, b and c`; empty for no items.
-pub(super) fn and_list(items: impl Iterator<Item = String>) -> String {
+pub(crate) fn and_list(items: impl Iterator<Item = String>) -> String {
     let items: Vec<String> = items.collect();
     match items.as_slice() {
         [] => String::new(),
@@ -367,7 +379,7 @@ pub(super) fn state(machine: &LinkedMachine, reader: &Reader) -> String {
 
 /// Whether the linked machine this machine calls `name` and this one are
 /// connected, as `state` says, as words.
-pub(super) fn link_state(state: &LinkState, name: &str, clock: &Clock) -> String {
+pub(crate) fn link_state(state: &LinkState, name: &str, clock: &Clock) -> String {
     match state {
         LinkState::Online {
             rtt_ms: Some(rtt_ms),

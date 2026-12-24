@@ -132,6 +132,10 @@ fn every_tool(root: &std::path::Path, edit_tool: crate::config::EditTool) -> (Co
             crate::app::subagent_pool::SubagentPool::Own,
         ))
         .workflow(Arc::new(RegistryWorkflowService))
+        .triggers(Some(
+            crate::app::triggers::test_support::triggers_in(root)
+                .inbox(rho_protocol::SessionId::new("home")),
+        ))
         // A daemon's browser, which starts nothing until a tool runs.
         .browser(crate::browser::Browsers::session(
             crate::browser::Browsers::for_daemon(

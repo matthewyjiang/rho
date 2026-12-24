@@ -3,9 +3,11 @@
 //! changes. A settings namespace read with `rho/config/get` sends
 //! `rho/config/changed`; the models read with `rho/model/list` send
 //! `rho/model/changed`; the jobs listed with `rho/job/list` and `follow`
-//! send `rho/job/changed`.
+//! send `rho/job/changed`; the triggers read with `rho/triggers/list` send
+//! `rho/triggers/changed`. Shared settings send only an invalidation,
+//! `rho/shared/changed`, after `rho/shared/get`.
 //!
-//! The daemon publishes each state whole into a watch. A forwarder compares
+//! For whole states published into a watch, a forwarder compares
 //! each state it sees with the last one it sent and sends what differs, so
 //! coalescing two quick writes never loses a change, and there is no
 //! backlog to size: whatever changed since the last notification is in the
@@ -29,9 +31,11 @@ use crate::{
     methods::{
         ConfigChangedNotification, ConfigChangedParams, ConfigGetResponse, ConfigNamespace,
         FinishedJobs, JobChangedNotification, JobChangedParams, JobListResponse,
-        ModelChangedNotification, ModelList,
+        ModelChangedNotification, ModelList, SharedChangedNotification, SharedChangedParams,
+        TriggerList, TriggersChangedNotification,
     },
     server_outbox::{Outbox, Outgoing},
+    server_triggers::TriggerWatch,
 };
 
 /// The daemon's state of one settings namespace, published whole each time
@@ -75,7 +79,9 @@ impl JobWatch {
 pub(super) enum Watched {
     Config(ConfigNamespace),
     Models,
+    Shared,
     Jobs,
+    Triggers,
 }
 
 /// A watched state's current forwarder.
@@ -92,6 +98,28 @@ struct Slot {
 }
 
 impl Forwarders {
+    /// The snapshot was read separately. Leave any change since the
+    /// subscription unseen so it is forwarded after the answer.
+    pub(crate) fn watch_shared(
+        self: &Arc<Self>,
+        receiver: watch::Receiver<()>,
+        outbox: Outbox,
+        answer: impl FnOnce(),
+    ) {
+        self.install_watch(
+            Watched::Shared,
+            receiver,
+            outbox,
+            |_| answer(),
+            |_, _| {
+                Some(
+                    notification::<SharedChangedNotification>(&SharedChangedParams::default())
+                        .expect("shared change notifications are empty"),
+                )
+            },
+        );
+    }
+
     /// Answers a `rho/config/get` with `watch`'s current state through
     /// `answer`, then forwards its later states' changed entries, replacing
     /// the namespace's earlier forwarder. Once the connection has ended, it
@@ -135,6 +163,27 @@ impl Forwarders {
         });
     }
 
+    /// Answers a `rho/triggers/list` with `watch`'s current list through
+    /// `answer`, then forwards each later list that differs, as
+    /// [`Self::watch_models`] does.
+    ///
+    /// # Panics
+    ///
+    /// Outside a Tokio runtime.
+    pub(crate) fn watch_triggers(
+        self: &Arc<Self>,
+        TriggerWatch(receiver): TriggerWatch,
+        outbox: Outbox,
+        answer: impl FnOnce(&TriggerList),
+    ) {
+        self.watch(Watched::Triggers, receiver, outbox, answer, |sent, next| {
+            (sent != next).then(|| {
+                notification::<TriggersChangedNotification>(next)
+                    .expect("trigger notifications hold only JSON data")
+            })
+        });
+    }
+
     /// Answers a followed `rho/job/list` with `watch`'s current jobs
     /// through `answer`, then forwards what changed of the jobs `finished`
     /// lists, replacing the connection's earlier job forwarder. Once the
@@ -171,14 +220,34 @@ impl Forwarders {
     fn watch<T: Send + Sync + 'static>(
         self: &Arc<Self>,
         watched: Watched,
-        mut receiver: watch::Receiver<Arc<T>>,
+        receiver: watch::Receiver<Arc<T>>,
         outbox: Outbox,
         answer: impl FnOnce(&T),
         changes: impl Fn(&T, &T) -> Option<jsonrpc::Notification> + Send + 'static,
     ) {
+        self.install_watch(
+            watched,
+            receiver,
+            outbox,
+            |receiver| {
+                let sent = Arc::clone(&receiver.borrow_and_update());
+                answer(&sent);
+                sent
+            },
+            move |sent, next| changes(sent, next),
+        );
+    }
+
+    fn install_watch<T: Clone + Send + Sync + 'static>(
+        self: &Arc<Self>,
+        watched: Watched,
+        mut receiver: watch::Receiver<T>,
+        outbox: Outbox,
+        answer: impl FnOnce(&mut watch::Receiver<T>) -> T,
+        changes: impl Fn(&T, &T) -> Option<jsonrpc::Notification> + Send + 'static,
+    ) {
         let mut table = self.lock();
-        let sent = Arc::clone(&receiver.borrow_and_update());
-        answer(&sent);
+        let sent = answer(&mut receiver);
         if !table.open {
             return;
         }
@@ -239,12 +308,12 @@ impl super::Table {
 
 /// Sends what `changes` makes of each state `receiver` publishes after
 /// `sent`, until the publisher is gone or the connection ends.
-async fn forward_watched<T>(
+async fn forward_watched<T: Clone>(
     forwarders: Arc<Forwarders>,
     outbox: Outbox,
     slot: Slot,
-    mut receiver: watch::Receiver<Arc<T>>,
-    mut sent: Arc<T>,
+    mut receiver: watch::Receiver<T>,
+    mut sent: T,
     changes: impl Fn(&T, &T) -> Option<jsonrpc::Notification>,
     mut ending: watch::Receiver<bool>,
 ) {
@@ -258,7 +327,7 @@ async fn forward_watched<T>(
             // Never fails: the sender lives as long as `forwarders`.
             _ = ending.wait_for(|ending| *ending) => break,
         }
-        let next = Arc::clone(&receiver.borrow_and_update());
+        let next = receiver.borrow_and_update().clone();
         if let Some(message) = changes(&sent, &next) {
             if !forwarders.send_watched(&slot, message, &outbox).await {
                 return;

@@ -5,6 +5,7 @@ use std::sync::Arc;
 use rho_protocol::MessageOrigin;
 use rho_providers::model::Message;
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
 
 use super::{persistence::StoredDisplayMessage, tree::DisplayRowOrigin};
 
@@ -89,6 +90,21 @@ pub(crate) struct ShownOutput {
     /// How many tools a `codemode` script called.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) script_calls: Option<u64>,
+    /// What the `ui` calls of a `codemode` script showed, in the order shown.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(crate) surfaces: Vec<Arc<ShownSurface>>,
+}
+
+/// What one `ui` call showed: checked A2UI messages, as clients got them.
+/// The history holds a script but not the calls it made, so a replay shows
+/// these again rather than run it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) struct ShownSurface {
+    /// The call's id, unique within the session.
+    pub(crate) call: String,
+    /// The surface every message is about.
+    pub(crate) surface: String,
+    pub(crate) messages: Vec<Value>,
 }
 
 fn is_zero(count: &usize) -> bool {

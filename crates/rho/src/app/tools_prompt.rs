@@ -42,6 +42,8 @@ pub(crate) struct ToolsAndPromptOptions<'a> {
     pub(crate) surfaces: Option<crate::tools::ui::SurfaceHost>,
     /// The session's side of the daemon's pull request service.
     pub(crate) pull_requests: Option<crate::app::pull_requests::PullRequestInbox>,
+    /// The session's side of the daemon's triggers.
+    pub(crate) triggers: Option<crate::app::triggers::TriggerInbox>,
     /// The session's way to the daemon's browser.
     pub(crate) browser: Option<crate::browser::SessionBrowser>,
     /// Whether this run can put an MCP server's question in front of a person.
@@ -236,6 +238,9 @@ pub(crate) async fn assemble_tools_and_prompt(
     if options.pull_requests.is_none() {
         capabilities.remove(&ToolCapability::PullRequests);
     }
+    if options.triggers.is_none() {
+        capabilities.remove(&ToolCapability::Triggers);
+    }
     if options.browser.is_none() {
         capabilities.remove(&ToolCapability::Browser);
     }
@@ -368,6 +373,7 @@ pub(crate) async fn assemble_tools_and_prompt(
             .environment(options.environment.clone())
             .surfaces(options.surfaces.clone())
             .pull_requests(options.pull_requests.clone())
+            .triggers(options.triggers.clone())
             .browser(options.browser.clone());
         let workflow_tracker = crate::tools::workflow_tracker::WorkflowRunTracker::new();
         tool_options = tool_options.workflow_tracker(workflow_tracker.clone());
@@ -440,13 +446,11 @@ pub(crate) async fn assemble_tools_and_prompt(
             if !launch_delegation_enabled {
                 prompt::append_subagents_disabled_instruction(&mut retained);
             }
-            if !extra.is_empty() {
-                retained.push_str(&prompt::agent_instructions::section(extra));
-            }
-            if let Some(suffix) = suffix {
-                retained.push_str(&format!("\n\n{suffix}"));
-            }
             template.append_retained(&retained);
+            template.append_agent_instructions(extra);
+            if let Some(suffix) = suffix {
+                template.append_retained(&format!("\n\n{suffix}"));
+            }
             template.set_host_prompt(options.host_prompt.cloned());
             let built = match (options.model_settles, template.build(&running)) {
                 (_, Ok(built)) => Ok(ActivePrompt::from_prepared(built)),

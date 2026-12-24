@@ -2,7 +2,10 @@ use std::sync::{Arc, Mutex};
 
 use pretty_assertions::assert_eq;
 use rho_sdk::{
-    model::{ContentBlock, Message, ModelIdentity, ModelResponse, ModelUsage, ServiceTier},
+    model::{
+        ContentBlock, Message, ModelEvent, ModelIdentity, ModelResponse, ModelStopReason,
+        ModelUsage, ServiceTier,
+    },
     provider::{ModelProvider, ScriptedProvider, ScriptedTurn},
     CompactionRequest, Compactor, ProviderError, ProviderErrorKind, ProviderRequestUsageEvent,
     ProviderRequestUsageRecorder, ProviderRequestUsageRecorderFuture,
@@ -70,6 +73,7 @@ pub(super) fn compactor(
         usage_recording: ProviderRequestUsageRecording::new(usage),
         diagnostics: crate::diagnostics::test_diagnostics("test", "test"),
         recall: None,
+        next_prompt: Default::default(),
         todo: None,
         credentials: Arc::new(crate::credential_store::AppCredentialStore),
     })
@@ -181,6 +185,57 @@ async fn native_compaction_failure_falls_back_to_summary_path() {
     // First request is native compact with empty tools and no invented cache key.
     assert!(provider.recorded_requests()[0].tools.is_empty());
     assert!(provider.recorded_requests()[0].prompt_cache_key.is_none());
+}
+
+// Covers: once a content filter stops a compaction request, native or summary,
+// no other request with the same conversation follows
+// Owner: ModelCompactor runtime.
+#[tokio::test]
+async fn a_content_filter_stops_compaction_after_one_request() {
+    let text = || ModelResponse::Assistant(vec![ContentBlock::Text("half a summary".into())]);
+    let refusal = ModelEvent::Stopped(ModelStopReason::Refusal);
+    let scripted = |turns: Vec<ScriptedTurn>| {
+        ScriptedProvider::new(
+            ModelIdentity::new("openai", "openai-responses", "gpt-test"),
+            turns,
+        )
+    };
+    let unused = || ScriptedTurn::completed(text());
+    let cases = [
+        (
+            "native",
+            scripted(vec![unused()])
+                .with_native_compactions([Err(crate::usage::content_filtered())]),
+        ),
+        (
+            "summary",
+            scripted(vec![
+                ScriptedTurn::streaming(vec![refusal], text()),
+                unused(),
+            ]),
+        ),
+    ];
+    for (name, provider) in cases {
+        let compactor = compactor(provider.clone(), RecordingUsage::default(), Some(10_000));
+        let history = vec![
+            Message::System("system".into()),
+            Message::user_text("x".repeat(8_000)),
+            Message::assistant_text("y".repeat(8_000)),
+            Message::user_text("recent"),
+        ];
+
+        let error = compactor
+            .compact(CompactionRequest::new(history, Default::default()))
+            .await
+            .unwrap_err();
+
+        assert!(
+            matches!(&error, rho_sdk::Error::Provider(error)
+                if error.message() == super::SUMMARY_FILTERED && !error.is_retryable()),
+            "{name}: {error:?}"
+        );
+        assert_eq!(provider.recorded_requests().len(), 1, "{name}");
+    }
 }
 
 // Covers: `/compact <instructions>` is silently ignored because native
@@ -409,6 +464,7 @@ fn tiered_compactor(
         usage_recording: ProviderRequestUsageRecording::new(usage),
         diagnostics: diagnostics.clone(),
         recall,
+        next_prompt: Default::default(),
         todo: None,
         credentials: Arc::new(crate::credential_store::AppCredentialStore),
     })
@@ -644,5 +700,109 @@ async fn escalation_elides_only_the_transcript_summary() {
             (sees_stub, !sees_stub),
             "{case}"
         );
+    }
+}
+
+// Covers: the request that writes a summary sends the prompt the session ran
+// on, whose prefix is cached, and the replacement leads with its next one,
+// whichever tier made it; a compaction nobody asked for that changed nothing
+// keeps the prompt, and with it the cached prefix.
+// Owner: ModelCompactor output.
+#[tokio::test]
+async fn a_replacement_leads_with_the_next_prompt() {
+    use rho_sdk::CompactionTrigger::{Automatic, ContextOverflow, Manual};
+
+    let irreducible = vec![Message::System("system".into())];
+    let (_, elidable) = elision_history();
+    let native = || {
+        summary_provider().with_native_compactions([Ok(rho_sdk::CompactionOutput::new(vec![
+            Message::System("system".into()),
+            Message::user_text("native"),
+        ])
+        .unwrap())])
+    };
+    for (history, provider, can_recall, trigger, tier, prompt) in [
+        (
+            &elidable,
+            summary_provider(),
+            false,
+            Automatic,
+            CompactionTier::TextSummary,
+            "next",
+        ),
+        (
+            &elidable,
+            summary_provider(),
+            false,
+            ContextOverflow,
+            CompactionTier::TextSummary,
+            "next",
+        ),
+        (
+            &elidable,
+            native(),
+            false,
+            Automatic,
+            CompactionTier::Native,
+            "next",
+        ),
+        (
+            &elidable,
+            summary_provider(),
+            true,
+            Automatic,
+            CompactionTier::Elision,
+            "next",
+        ),
+        (
+            &irreducible,
+            summary_provider(),
+            false,
+            Manual,
+            CompactionTier::Unchanged,
+            "next",
+        ),
+        (
+            &irreducible,
+            summary_provider(),
+            false,
+            Automatic,
+            CompactionTier::Unchanged,
+            "system",
+        ),
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        let recall = crate::session::recall::RecallStore::default();
+        recall.bind(Some(dir.path().join("recall")));
+        let (mut compactor, diagnostics) = tiered_compactor(
+            provider.clone(),
+            RecordingUsage::default(),
+            can_recall.then_some(recall),
+        );
+        // Small enough for the tool result alone to miss the target.
+        compactor.context_window = Some(2_000);
+        compactor.next_prompt.set(Some("next".into()));
+
+        let output = compactor
+            .compact(
+                CompactionRequest::new(history.clone(), Default::default()).with_trigger(trigger),
+            )
+            .await
+            .unwrap();
+
+        assert_eq!(
+            (last_tier(&diagnostics), output.messages().first()),
+            (Some(tier), Some(&Message::System(prompt.into()))),
+            "{tier:?} {trigger:?}"
+        );
+        for request in provider.recorded_requests() {
+            assert!(
+                !request
+                    .messages
+                    .iter()
+                    .any(|message| *message == Message::System("next".into())),
+                "{tier:?} {trigger:?}: the summary request sent the next prompt"
+            );
+        }
     }
 }

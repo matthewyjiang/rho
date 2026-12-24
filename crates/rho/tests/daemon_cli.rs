@@ -263,6 +263,10 @@ mod mesh_join;
 #[cfg(unix)]
 #[path = "support/daemon_mesh_revoke.rs"]
 mod mesh_revoke;
+// Unix: its machines have the bridges `devices` sets up.
+#[cfg(unix)]
+#[path = "support/daemon_mesh_shared.rs"]
+mod mesh_shared;
 // Unix: its machines' bridges are the ones `devices` sets up, and its
 // stand-ins are shell scripts.
 #[cfg(unix)]
@@ -272,6 +276,14 @@ mod machines;
 #[cfg(unix)]
 #[path = "support/daemon_machines_join.rs"]
 mod machines_join;
+// Unix: it runs on the machines of `machines`.
+#[cfg(unix)]
+#[path = "support/daemon_machines_tui.rs"]
+mod machines_tui;
+// Unix: its machines have the bridges `devices` sets up.
+#[cfg(unix)]
+#[path = "support/daemon_machines_sync.rs"]
+mod machines_sync;
 // Windows: setup registers the bridge as a task there, through the real
 // Task Scheduler; `machines` covers systemd's and launchd's stand-ins.
 #[cfg(windows)]

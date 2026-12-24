@@ -25,7 +25,7 @@ use crate::{
         },
         pull_requests::{unix_ms, LinkOrigin, PullRequestInbox, ScriptedForge},
     },
-    session::{Session as StoredSession, SessionListing, SessionMark, SessionSummary},
+    session::{Session as StoredSession, SessionMark, SessionSummary},
 };
 
 /// Bounds each wait on the daemon's own tasks; never the way a test syncs.
@@ -171,6 +171,10 @@ fn a_turn_ends_by_marking_again_as_its_origin_and_news_say() {
         text: "the report".into(),
         stop: wire::AnswerStop::EndTurn,
     };
+    let filtered = wire::TurnOutcome::Answered {
+        text: "the rep".into(),
+        stop: wire::AnswerStop::Refusal,
+    };
     let cancelled = wire::TurnOutcome::Cancelled;
     let (done_report, other) = (Some(ReportKind::Done), Some(Said::Other));
     let said = [
@@ -196,6 +200,7 @@ fn a_turn_ends_by_marking_again_as_its_origin_and_news_say() {
             true,
             other,
         ),
+        (TurnEnd::Completed, Some(&filtered), None, true, other),
         (TurnEnd::Cancelled, Some(&cancelled), None, true, other),
         (
             TurnEnd::Cancelled,
@@ -416,8 +421,7 @@ impl Fixture {
     /// The session as a list reports it.
     fn listed(&self) -> SessionSummary {
         let root = self.root.path();
-        let sessions =
-            StoredSession::list_in_root_for_test(root, root, SessionListing::Everything).unwrap();
+        let sessions = StoredSession::list_in_root_for_test(root, root).unwrap();
         let [session] = <[_; 1]>::try_from(sessions).expect("one session is saved");
         session
     }

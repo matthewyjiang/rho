@@ -17,10 +17,10 @@ fn the_methods_that_need_answer_are_in_name_order() {
 }
 
 // Covers: only a person's frontend may inspect or commit inference setup, vouch for a device,
-// manage guest links or change plugins, while an agent may still list plugins.
+// manage guest links or change plugins or triggers, while an agent may still list those.
 // Owner: daemon protocol admission, before params are decoded.
 #[test]
-fn only_a_persons_frontend_may_set_up_inference_vouch_manage_guests_or_change_plugins() {
+fn only_a_persons_frontend_may_do_what_acts_for_the_person() {
     for (opener, role, capabilities, expected) in [
         (
             Opener::Device,
@@ -80,6 +80,10 @@ fn only_a_persons_frontend_may_set_up_inference_vouch_manage_guests_or_change_pl
             PLUGINS_REMOVE,
             PLUGINS_SET_ENABLED,
             PLUGINS_UPDATE,
+            TRIGGERS_PAUSE,
+            TRIGGERS_REMOVE,
+            TRIGGERS_RUN,
+            TRIGGERS_SAVE,
         ] {
             assert_eq!(
                 client
@@ -93,12 +97,14 @@ fn only_a_persons_frontend_may_set_up_inference_vouch_manage_guests_or_change_pl
             Opener::LinkedMachine => Err(ErrorCode::NotForLinkedMachines),
             Opener::Device | Opener::Client => Ok(()),
         };
-        assert_eq!(
-            client
-                .permit(PLUGINS_LIST)
-                .map_err(|error| error.error_code().unwrap()),
-            list,
-            "{PLUGINS_LIST} for {client:?}"
-        );
+        for method in [PLUGINS_LIST, TRIGGERS_LIST] {
+            assert_eq!(
+                client
+                    .permit(method)
+                    .map_err(|error| error.error_code().unwrap()),
+                list,
+                "{method} for {client:?}"
+            );
+        }
     }
 }

@@ -1,8 +1,9 @@
 //! The definition a saved session reopens as: its agent's current
 //! definition, whose tools and model it runs with, and the
-//! instructions the session was created with, which its conversation was
-//! had under. The session's header keeps them (`SavedAgent::prompt`); a
-//! session saved before it did reads them back from its saved system
+//! instructions its conversation runs on: those a compaction last moved it
+//! to (see `session/instructions.rs`), else those the session was created
+//! with, which its header keeps. `SavedAgent::prompt` holds either; a session
+//! saved before the header kept them reads them back from its saved system
 //! prompt.
 
 use crate::{

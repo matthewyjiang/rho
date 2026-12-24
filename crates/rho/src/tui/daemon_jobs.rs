@@ -192,6 +192,13 @@ pub(super) fn own_jobs<'a>(
         .collect()
 }
 
+/// The job of the session that started `session`, while the daemon lists it.
+pub(super) fn starter_job<'a>(jobs: &'a [JobSummary], session: &str) -> Option<&'a JobSummary> {
+    let parent = session_jobs(jobs, session).find_map(|job| job.parent.as_ref())?;
+    jobs.iter()
+        .find(|job| job.kind == JobKind::Session && &job.id == parent)
+}
+
 /// Whether a rail shows `job` at `now` (Unix seconds): while it may still
 /// change, while the session has yet to be given its result, and no longer
 /// than [`ENDED_RETENTION`] after it ended. A session the session started
@@ -231,11 +238,15 @@ impl App {
     pub(super) fn refresh_daemon_rail(&mut self) {
         self.refresh_daemon_processes();
         let session = &self.info.session.daemon;
+        // The rails wait for the session to come back; an open list shows
+        // the other sessions meanwhile.
+        if session.ended() && !self.sessions_view_open() {
+            return;
+        }
         // A run starts only in a turn, and changes only while it shows. An
-        // open `/jobs` or sessions list shows every session's jobs, which
+        // open list of sessions shows every session's jobs, which
         // change whatever this one is doing.
-        let may_change =
-            self.turn.is_provider_turn() || self.jobs_view_open() || self.sessions_view_open();
+        let may_change = self.turn.is_provider_turn() || self.sessions_view_open();
         let jobs = &mut self.daemon_rail.jobs;
         if jobs.due(may_change) && session.request_jobs().is_ok() {
             jobs.asked();
@@ -248,14 +259,13 @@ impl App {
     }
 
     /// Puts the followed session's runs among `jobs` on the subagent and
-    /// workflow rails. A failed list keeps the rows the rails have, says why
-    /// in an open `/jobs`, and is asked for again; the next one replaces
-    /// them.
+    /// workflow rails. A failed list keeps the rows the rails have, and is
+    /// asked for again; the next one replaces them.
     pub(super) fn show_daemon_jobs(&mut self, jobs: Result<Vec<JobSummary>, String>) {
         let jobs = match jobs {
             Ok(jobs) => jobs,
-            Err(error) => {
-                self.show_jobs_unreadable(error);
+            // An open list of sessions says why.
+            Err(_) => {
                 // Whether a run shows is unknown, such as one the turn that
                 // just ended started.
                 self.daemon_rail.jobs.answered(/*shows*/ true);
@@ -275,10 +285,11 @@ impl App {
             Some(session) => own_jobs(&jobs, session, JobKind::Session),
             None => Vec::new(),
         };
+        let starter = session.and_then(|session| starter_job(&jobs, session));
         let asking = session.map_or_else(HashMap::new, |session| asking_runs(&jobs, session));
         self.show_daemon_workflows(&workflows, now);
         self.show_daemon_subagents(&subagents, &asking, now);
-        let shows_sessions = self.show_started_sessions(&sessions, now);
+        let shows_sessions = self.show_started_sessions(&sessions, starter, now);
         self.daemon_rail
             .jobs
             .answered(!workflows.is_empty() || !subagents.is_empty() || shows_sessions);

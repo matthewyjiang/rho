@@ -124,6 +124,7 @@ pub(super) async fn built_with(
         approval_receiver: None,
         prompt_template: None,
         prompt: Default::default(),
+        next_prompt: Default::default(),
         diagnostics: RuntimeDiagnostics::new(config),
         tool_sources: None,
         provider_credentials: crate::app::session_assembly::ProviderCredentials::Found,
@@ -162,6 +163,7 @@ pub(in crate::app) async fn unattended_runtime_on(
     let host = HostCapabilities {
         surfaces: None,
         pull_requests: None,
+        triggers: None,
         browser: None,
         questions,
         ..HostCapabilities::unattended(UnattendedApprovals::Alone)
@@ -181,6 +183,7 @@ pub(in crate::app) async fn host_woken_runtime_on(
     let host = HostCapabilities {
         surfaces: None,
         pull_requests: None,
+        triggers: None,
         browser: None,
         children: ChildAgents::HostThreads,
         ..HostCapabilities::unattended(UnattendedApprovals::Alone)
@@ -203,10 +206,12 @@ pub(in crate::app) async fn idle_woken_runtime_on(
     let host = HostCapabilities {
         surfaces: None,
         pull_requests: None,
+        triggers: None,
         browser: None,
         peer_sessions: Some(crate::app::peer_sessions::PeerInbox::default()),
         starter_report: None,
         idle_turns: super::IdleTurns::Host,
+        cache_warming: super::CacheWarming::Followed(Default::default()),
         ..HostCapabilities::unattended(UnattendedApprovals::Alone)
     };
     saved_runtime_on(root, config, host, runtime, provider, pull_requests).await
@@ -225,6 +230,7 @@ pub(in crate::app) async fn reporting_runtime_on(
     let host = HostCapabilities {
         surfaces: None,
         pull_requests: None,
+        triggers: None,
         browser: None,
         peer_sessions: Some(crate::app::peer_sessions::PeerInbox::default()),
         starter_report: Some(crate::app::starter_report::StarterReport::to(
@@ -297,6 +303,7 @@ pub(in crate::app) fn test_build(config: &Config, workspace_root: &Path) -> Sess
         host: HostCapabilities {
             surfaces: None,
             pull_requests: None,
+            triggers: None,
             browser: None,
             peer_sessions: None,
             starter_report: None,

@@ -51,7 +51,7 @@ fn a_definitions_tools_bound_what_its_agent_is_served() {
     use ToolCapability::*;
 
     let available = every_served();
-    let always = [Questionnaire, Ui, Rho, Skill, PullRequests];
+    let always = [Questionnaire, Ui, Rho, Skill, PullRequests, Triggers];
     let commands = [Process, Agent, Agents, Sessions, Workflow, Browser];
     let shown = (QuestionSupport::Available, SurfaceSupport::Available);
     let cases: [(&str, Vec<Reach>, _, Vec<ToolCapability>); 11] = [
@@ -84,13 +84,13 @@ fn a_definitions_tools_bound_what_its_agent_is_served() {
             "Read, no questions",
             claude(&["Read"]),
             (QuestionSupport::Unavailable, SurfaceSupport::Available),
-            vec![Ui, Rho, Skill, PullRequests],
+            vec![Ui, Rho, Skill, PullRequests, Triggers],
         ),
         (
             "Read, no surfaces",
             claude(&["Read"]),
             (QuestionSupport::Available, SurfaceSupport::Unavailable),
-            vec![Questionnaire, Rho, Skill, PullRequests],
+            vec![Questionnaire, Rho, Skill, PullRequests, Triggers],
         ),
         (
             "agy run_command search_web",

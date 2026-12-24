@@ -5,8 +5,8 @@ use super::*;
 use crate::app::pull_requests::{
     gh::GH_ACTIONS,
     model::{
-        BranchId, ChangeKey, CheckRun, CheckStatus, CustomOffers, MergeMethod, Mergeable, Post,
-        PrDetail, PrId, PrState, PrSummary, Review, Rollup, Thread, ThreadState, Verdict,
+        BranchId, ChangeKey, CheckRun, CheckStatus, CustomOffers, Head, MergeMethod, Mergeable,
+        Post, PrDetail, PrId, PrState, PrSummary, Review, Rollup, Thread, ThreadState, Verdict,
     },
 };
 
@@ -24,7 +24,7 @@ fn repo(name: &str) -> RepoId {
 fn branch(name: &str, branch: &str) -> BranchId {
     BranchId {
         repo: repo(name),
-        branch: branch.to_owned(),
+        head: Head::Branch(branch.to_owned()),
     }
 }
 
@@ -475,6 +475,7 @@ fn a_full_read_takes_what_the_watch_needs() {
             change: ChangeKey {
                 updated_at: "2026-11-22T06:00:00Z".to_owned(),
                 head_oid: "1a2b3c4".to_owned(),
+                repos: Vec::new(),
                 rollup: Rollup::Passing,
             },
             opened_at: None,

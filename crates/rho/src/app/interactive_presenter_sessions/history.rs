@@ -6,8 +6,11 @@ use rho_protocol::display::{ToolCard, ToolCardStatus, ToolFact, ToolFamily, Tool
 use serde::Deserialize;
 use serde_json::Value;
 
-use super::{body, counted, plural, result, short_id, string_arg, Verb};
-use crate::tools::sessions::HistoryAction as Action;
+use super::{body, result, short_id, string_arg, Verb};
+use crate::{
+    presentation::{label::plural, tool_output::strip_escapes},
+    tools::sessions::HistoryAction as Action,
+};
 
 fn verb(action: Action) -> Verb {
     match action {
@@ -66,7 +69,7 @@ pub(super) fn finished_card(action: Action, arguments: &Value, content: &str) ->
             });
             lines.push(format!("anchor: {}", excerpt.anchor));
             lines.push(String::new());
-            lines.extend(excerpt.text.lines().map(str::to_owned));
+            lines.extend(strip_escapes(&excerpt.text).lines().map(str::to_owned));
             if let Some(start) = read.next_start {
                 lines.push(format!("passage continues at char {start}"));
             }
@@ -91,7 +94,7 @@ pub(super) fn finished_card(action: Action, arguments: &Value, content: &str) ->
             if !recall.ok {
                 summary.push_str(" · the original call failed");
             }
-            lines.extend(recall.text.lines().map(str::to_owned));
+            lines.extend(strip_escapes(&recall.text).lines().map(str::to_owned));
             (header, summary, None)
         }
     };
@@ -125,7 +128,7 @@ fn search_receipt(page: SearchResult, lines: &mut Vec<String>) -> (String, Optio
                 body.push(format!("handle: {}", group.session));
                 body.push(format!(
                     "{} matching",
-                    counted(group.matching_messages, "message")
+                    plural(group.matching_messages, "message")
                 ));
                 for excerpt in group.excerpts {
                     push_excerpt(&mut body, excerpt);
@@ -137,7 +140,7 @@ fn search_receipt(page: SearchResult, lines: &mut Vec<String>) -> (String, Optio
                     ));
                 }
             }
-            (count, total_sessions, "session")
+            (count, total_sessions, "matching session")
         }
         SearchListing::Matches {
             session,
@@ -152,16 +155,16 @@ fn search_receipt(page: SearchResult, lines: &mut Vec<String>) -> (String, Optio
             for excerpt in matches {
                 push_excerpt(&mut body, excerpt);
             }
-            (count, total_matches, "message")
+            (count, total_matches, "matching message")
         }
     };
-    let noun = plural(total, noun);
+    let found = plural(total, noun);
     let mut summary = if total == 0 {
-        format!("no matching {noun} · {}", page.scope)
+        format!("no {noun}s · {}", page.scope)
     } else if count == total {
-        format!("{count} matching {noun} · {}", page.scope)
+        format!("{found} · {}", page.scope)
     } else {
-        format!("{count} of {total} matching {noun} · {}", page.scope)
+        format!("{count} of {found} · {}", page.scope)
     };
     if let Some(offset) = page.next_offset {
         summary.push_str(" · more results available");
@@ -182,7 +185,7 @@ fn push_excerpt(lines: &mut Vec<String>, excerpt: Excerpt) {
         "{} · {} · chars {}–{} of {}",
         excerpt.role, excerpt.anchor, excerpt.start, excerpt.end, excerpt.total_chars
     ));
-    lines.extend(excerpt.text.lines().map(str::to_owned));
+    lines.extend(strip_escapes(&excerpt.text).lines().map(str::to_owned));
     if excerpt.omitted_blocks > 0 {
         lines.push(format!("{} blocks omitted", excerpt.omitted_blocks));
     }

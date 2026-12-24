@@ -39,6 +39,7 @@ pub(super) async fn act_by_host(
     let ForgeActParams {
         mut pull_request,
         action,
+        seen,
         ..
     } = params;
     pull_request.host.make_ascii_lowercase();
@@ -78,7 +79,7 @@ pub(super) async fn act_by_host(
                     },
                     number: pull_request.number,
                 };
-                let acted = adapter.act(&id, action).await;
+                let acted = adapter.act(&id, action, seen).await;
                 return acted.map_err(|error| failed(error.message));
             }
         };

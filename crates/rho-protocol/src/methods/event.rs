@@ -183,9 +183,10 @@ pub enum SessionEvent {
         message: MessageId,
         content: Vec<ContentBlock>,
         /// Present when the message is a steer that just applied: it crossed
-        /// into the conversation for the turn's next model request, under
-        /// the id [`super::SESSION_STEER`] answered with. Replayed history
-        /// carries none.
+        /// into the conversation, for the turn's next model request or as
+        /// [`Self::SteeringDelivered`] says, under the id
+        /// [`super::SESSION_STEER`] answered with. Replayed history carries
+        /// none.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         steer: Option<SteerId>,
     },
@@ -262,7 +263,8 @@ pub enum SessionEvent {
     /// output sends [`Self::ResponseDiscarded`] first.
     ProviderRetry {
         reason: RetryReason,
-        /// How long the provider said to wait before the next request.
+        /// How long the turn waits, from this event, before it asks again.
+        /// Absent when no wait is scheduled.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         retry_after_ms: Option<u64>,
     },
@@ -328,12 +330,14 @@ pub enum SessionEvent {
     },
     /// The provider already took steer `id` mid-request: it can no longer
     /// be withdrawn ([`super::SESSION_UNSTEER`]), and still applies, as a
-    /// [`Self::UserMessage`] carrying `id`, at the turn's next model request.
+    /// [`Self::UserMessage`] carrying `id`, at the turn's next model request,
+    /// or before the turn's end when it fails or is cancelled first.
     SteeringDelivered { id: SteerId },
     /// The daemon's keep-warm of the session's provider prompt cache
     /// changed: it started or stopped warming, sent a ping, or a ping
-    /// cost something. Sent only for a session whose `process` tool offers
-    /// `keep_warm`. Why warming stopped early is a [`Self::Notice`].
+    /// cost something. Sent only for a session the daemon can keep warm, also
+    /// after a switch to a model it cannot. Why warming stopped early is a
+    /// [`Self::Notice`].
     CacheWarm {
         /// The pings sent, while the daemon warms the cache: a process
         /// holds it and no turn runs. Absent otherwise.

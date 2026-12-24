@@ -24,10 +24,11 @@ use rho_sdk::{
     },
     provider::{ModelProvider, ModelRequestOptions},
     CompactionFuture, CompactionOutput, CompactionRequest, Compactor, ContextEstimate, Error,
-    ProviderRequestOutcome, ProviderRequestUsageContext, ProviderRequestUsageEvent,
+    ProviderError, ProviderRequestOutcome, ProviderRequestUsageContext, ProviderRequestUsageEvent,
     ProviderRequestUsageRecording,
 };
 
+use super::next_system_prompt::NextSystemPrompt;
 use crate::{
     agent::ResolvedRhoModel,
     compaction::{
@@ -43,6 +44,12 @@ use crate::{
     tools::todo::TodoCheckpoint,
 };
 
+/// What a compaction or handoff a content filter stopped says. A session too
+/// full to go on needs one of these ways out, in words that fit any client.
+const SUMMARY_FILTERED: &str = "the provider's content filter stopped the summary of \
+     this conversation; switch to another model, go back to an earlier point, or start a new \
+     session";
+
 pub(crate) struct ModelCompactor {
     pub(super) provider: Arc<dyn ModelProvider>,
     pub(super) usage_recording: ProviderRequestUsageRecording,
@@ -53,6 +60,8 @@ pub(crate) struct ModelCompactor {
     pub(super) diagnostics: RuntimeDiagnostics,
     pub(super) recall: Option<RecallStore>,
     pub(super) todo: Option<crate::tools::todo::TodoState>,
+    /// The system prompt a compaction moves the session to, if any.
+    pub(super) next_prompt: NextSystemPrompt,
     /// Built from `config.summarizer`; `None` summarizes with the session model.
     pub(super) summarizer: Option<Summarizer>,
 }
@@ -268,8 +277,8 @@ impl ModelCompactor {
         self.run(request, Goal::HandOff(incoming, outgoing))
     }
 
-    /// Runs `goal` on `request`, then restates the checklist and records the
-    /// run.
+    /// Runs `goal` on `request`, then moves the replacement to the session's
+    /// next system prompt, restates the checklist, and records the run.
     fn run<'a>(&'a self, request: CompactionRequest, goal: Goal<'a>) -> CompactionFuture<'a> {
         Box::pin(async move {
             let started = std::time::Instant::now();
@@ -297,6 +306,15 @@ impl ModelCompactor {
                         .await
                 }
             }
+            .and_then(|output| {
+                // A compaction nobody asked for that changed nothing keeps the
+                // prefix its provider still has cached.
+                let unasked = !matches!(request.trigger(), rho_sdk::CompactionTrigger::Manual);
+                if unasked && trace.tier == Some(CompactionTier::Unchanged) {
+                    return Ok(output);
+                }
+                self.next_prompt.lead(output)
+            })
             .and_then(|output| match todo {
                 Some(todo) => {
                     // Irreducible history can leave no room for the
@@ -314,6 +332,17 @@ impl ModelCompactor {
                     todo.retain(request.messages(), output)
                 }
                 None => Ok(output),
+            });
+            let result = result.map_err(|error| match error {
+                Error::Provider(error) if crate::usage::is_content_filtered(&error) => {
+                    ProviderError::new(
+                        error.kind(),
+                        SUMMARY_FILTERED,
+                        rho_sdk::Retryability::Permanent,
+                    )
+                    .into()
+                }
+                error => error,
             });
             let removed = match &result {
                 Ok(output) => removed_tool_calls(request.messages(), output.messages()),
@@ -354,6 +383,8 @@ struct Trace {
     model: Option<String>,
     elided_tool_results: usize,
     context_tokens: u64,
+    /// The models whose content filter stopped a summary, not asked again.
+    filtered: Vec<ModelIdentity>,
     /// Usage from every compaction request whose usage came back.
     usage: ModelUsage,
 }
@@ -374,7 +405,9 @@ enum NativeCompactionResult {
     Failed,
     Unavailable,
     SkippedForInstructions,
-    Cancelled,
+    /// Cancelled, or stopped by the provider's content filter: no summary is
+    /// asked for either.
+    Stopped(Error),
 }
 
 /// Context accounting a text summary is sized against.
@@ -396,7 +429,7 @@ struct Summary {
 
 /// One way to ask for a text summary. [`ModelCompactor::summarize`] tries
 /// plans in order and falls through to the next on any failure other than
-/// cancellation.
+/// cancellation or, except in a handoff, a content filter's stop.
 struct SummaryPlan<'a> {
     path: SummaryRequestPath,
     /// `None` means the configured summarizer, built on first use.
@@ -523,9 +556,9 @@ impl ModelCompactor {
                 // restatement is not usable; the summary gets the reduced budget.
                 rejected_native_usage = output.usage().clone();
             }
-            NativeCompactionResult::Cancelled => {
+            NativeCompactionResult::Stopped(error) => {
                 trace.tier = Some(CompactionTier::Native);
-                return Err(Error::Cancelled);
+                return Err(error);
             }
             // Explicit fallback to portable text-summary compaction.
             NativeCompactionResult::Unavailable
@@ -618,9 +651,12 @@ impl ModelCompactor {
     /// or cache key: they share no prefix with the session. The
     /// session-history plan resends the unelided history instead.
     ///
-    /// Any failure except cancellation moves on to the next plan, so a broken
-    /// summarizer or a provider that rejects the cache-shaped request still
-    /// compacts. A tool call in a reply is a failed summary and never runs.
+    /// Any failure except cancellation and a content filter's stop moves on to
+    /// the next plan, so a broken summarizer or a provider that rejects the
+    /// cache-shaped request still compacts. A handoff also moves on after a
+    /// content filter, or no one could switch away from the model it stops, but
+    /// never asks that model again. A tool call in a reply is a failed summary
+    /// and never runs.
     async fn summarize<'a>(
         &'a self,
         request: &'a CompactionRequest,
@@ -638,13 +674,18 @@ impl ModelCompactor {
                 continue;
             };
             let path = plan.path;
-            trace.request_path = Some(path);
             match self
                 .try_plan(request, plan, &mut spent, next_attempt_index, trace)
                 .await
             {
                 Ok(summary) => return Ok(summary),
                 Err(Error::Cancelled) => return Err(Error::Cancelled),
+                Err(error)
+                    if !trace.filtered.is_empty()
+                        && matches!(order.last, TranscriptWriter::Session) =>
+                {
+                    return Err(error);
+                }
                 Err(error) => {
                     tracing::warn!(%error, plan = path.label(), "compaction summary failed; trying the next request");
                 }
@@ -665,7 +706,6 @@ impl ModelCompactor {
             request,
             partition,
         );
-        trace.request_path = Some(plan.path);
         self.try_plan(request, plan, &mut spent, next_attempt_index, trace)
             .await
     }
@@ -694,7 +734,8 @@ impl ModelCompactor {
         }
     }
 
-    /// Runs one plan, adding every response's usage to `spent`.
+    /// Runs one plan, adding every response's usage to `spent`. A model
+    /// whose content filter stopped an earlier plan is not asked.
     async fn try_plan(
         &self,
         request: &CompactionRequest,
@@ -713,6 +754,11 @@ impl ModelCompactor {
                 .await?
                 .as_ref(),
         };
+        let identity = provider.identity();
+        if trace.filtered.contains(&identity) {
+            return Err(crate::usage::content_filtered().into());
+        }
+        trace.request_path = Some(plan.path);
         let cancellation = request.cancellation().clone();
         let options = match plan.service_tier {
             Some(tier) => ModelRequestOptions::default().with_service_tier(tier),
@@ -730,7 +776,7 @@ impl ModelCompactor {
                     prompt_cache_key: plan.prompt_cache_key,
                 },
                 options,
-                context: usage_context(request, provider.identity()),
+                context: usage_context(request, identity.clone()),
                 recording: self.usage_recording.clone(),
             },
             next_attempt_index,
@@ -740,11 +786,16 @@ impl ModelCompactor {
         .await;
         // Every attempt, including failed ones and internal retries, is
         // compaction cost even when the plan fails.
-        trace.charge(&provider.identity(), &reported);
+        trace.charge(&identity, &reported);
         let (ModelResponse::Assistant(blocks), usage) = match result {
             Ok(result) => result,
             Err(_) if cancellation.is_cancelled() => return Err(Error::Cancelled),
-            Err(error) => return Err(error.into()),
+            Err(error) => {
+                if crate::usage::is_content_filtered(&error) {
+                    trace.filtered.push(identity);
+                }
+                return Err(error.into());
+            }
         };
         *spent = spent.saturating_add(&usage);
         Ok(Summary {
@@ -850,7 +901,12 @@ impl ModelCompactor {
         *next_attempt_index += 1;
         match result {
             Ok(output) => NativeCompactionResult::Success(output),
-            Err(_) if cancellation.is_cancelled() => NativeCompactionResult::Cancelled,
+            Err(_) if cancellation.is_cancelled() => {
+                NativeCompactionResult::Stopped(Error::Cancelled)
+            }
+            Err(error) if crate::usage::is_content_filtered(&error) => {
+                NativeCompactionResult::Stopped(error.into())
+            }
             Err(_) => NativeCompactionResult::Failed,
         }
     }

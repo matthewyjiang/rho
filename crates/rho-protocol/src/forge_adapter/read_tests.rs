@@ -3,8 +3,8 @@ use serde_json::{json, Value};
 
 use super::*;
 use crate::forge_adapter::{
-    ActionKind, AdapterError, FailureKind, LinkHost, MergeMethod, Mergeable, OptionalVerb, OrLater,
-    PullRequestState, Repo,
+    ActionKind, AdapterError, FailureKind, LinkHost, Lookup, MergeMethod, Mergeable, OptionalVerb,
+    OrLater, PullRequestState, Repo,
 };
 
 fn smallest_summary() -> Value {
@@ -54,6 +54,7 @@ fn absent_and_null_fields_take_their_defaults() {
         merged_at: None,
         mergeable: None,
         review: None,
+        repos: Vec::new(),
     };
     let detail = Detail {
         summary: summary.clone(),
@@ -89,7 +90,7 @@ fn absent_and_null_fields_take_their_defaults() {
             "mergeable": null, "merge_methods": null, "checks": null, "checks_total": null,
             "posts": null, "older_posts": null, "threads": null, "older_threads": null,
             "viewer": null, "merged_by": null, "merge_commit": null,
-            "custom_actions": null, "scheduled": null,
+            "custom_actions": null, "scheduled": null, "repos": null,
         }),
     );
     for answer in [absent, null] {
@@ -213,6 +214,13 @@ fn a_wrong_value_names_its_field() {
             "head_oid",
             field(read_summary(&wrong(json!({ "head_oid": "2204966717dd" })))),
         ),
+        (
+            "repos[1].head_oid",
+            field(read_detail(&wrong(json!({ "repos": [
+                { "repo": { "owner": "team", "name": "app" } },
+                { "repo": { "owner": "team", "name": "web" }, "head_oid": "2204966717dd" },
+            ] })))),
+        ),
     ];
     for (index, (expected, found)) in cases.into_iter().enumerate() {
         assert_eq!(found.as_deref(), Some(expected), "case {index}");
@@ -258,6 +266,7 @@ fn an_offer_from_a_later_rho_is_not_an_error() {
             groups: Vec::new(),
             link_hosts: Vec::new(),
             reference_pattern: None,
+            lookup: Lookup::Branch,
         })
     );
     let methods = json!({ "merge_methods": ["squash", "fast_forward"] });

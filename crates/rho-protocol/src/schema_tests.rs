@@ -527,6 +527,22 @@ fn enums_marked_open_read_unknown_values_as_unknown() {
             reads_as(unseen_tag(), SessionReportData::Unknown),
         ),
         ("SettingKind", reads_as(unseen_kind(), SettingKind::Unknown)),
+        (
+            "SharedEffect",
+            reads_as(unseen_kind(), SharedEffect::Unknown),
+        ),
+        (
+            "SharedSettings",
+            reads_as(unseen_kind(), SharedSettings::Unknown),
+        ),
+        (
+            "SharedStatus",
+            reads_as(unseen_kind(), SharedStatus::Unknown),
+        ),
+        (
+            "SharedUnavailable",
+            reads_as(unseen_kind(), SharedUnavailable::Unknown),
+        ),
         ("SkillAccess", reads_as(unseen(), SkillAccess::Unknown)),
         ("SkillFolder", reads_as(unseen(), SkillFolder::Unknown)),
         ("SkillSource", reads_as(unseen_tag(), SkillSource::Unknown)),
@@ -568,6 +584,16 @@ fn enums_marked_open_read_unknown_values_as_unknown() {
             reads_as(unseen_kind(), TreeRowContent::Unknown),
         ),
         ("TreeTurnEnd", reads_as(unseen(), TreeTurnEnd::Unknown)),
+        ("TriggerHold", reads_as(unseen_kind(), TriggerHold::Unknown)),
+        (
+            "TriggerRunAnswer",
+            reads_as(unseen_kind(), TriggerRunAnswer::Unknown),
+        ),
+        (
+            "TriggerTarget",
+            reads_as(unseen_kind(), TriggerTarget::Unknown),
+        ),
+        ("TriggerTime", reads_as(unseen_kind(), TriggerTime::Unknown)),
         ("TurnErrorKind", reads_as(unseen(), TurnErrorKind::Unknown)),
         ("TurnOutcome", reads_as(unseen_tag(), TurnOutcome::Unknown)),
         (

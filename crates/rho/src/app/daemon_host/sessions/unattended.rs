@@ -101,7 +101,11 @@ impl SavedOpening {
         )
     }
 
-    fn of_setup(setup: &SessionSetup, project_trust: ProjectTrusts, mode: PermissionMode) -> Self {
+    pub(super) fn of_setup(
+        setup: &SessionSetup,
+        project_trust: ProjectTrusts,
+        mode: PermissionMode,
+    ) -> Self {
         // Destructured so that a new part of a setup is decided here.
         let SessionSetup {
             // The session's file keeps these.

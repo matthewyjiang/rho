@@ -105,6 +105,7 @@ const docsSidebar: Group[] = [
       { label: 'Web access', link: '/tools-workspace/web-access' },
       { label: 'Browser', link: '/tools-workspace/browser' },
       { label: 'Background processes', link: '/tools-workspace/background-processes' },
+      { label: 'Triggers', link: '/tools-workspace/triggers' },
       { label: 'Codemode', link: '/tools-workspace/codemode' },
     ],
   },

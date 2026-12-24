@@ -51,7 +51,10 @@ pub(crate) struct Report {
 pub(crate) fn evaluate(watch: &WatchState, read: &PrDetail, _now: u64) -> Report {
     // An adapter may not say; what the watch knew of the head stands then.
     let head = Some(&read.summary.change.head_oid).filter(|head| !head.is_empty());
-    let head_moved = matches!((&watch.head_oid, head), (Some(last), Some(head)) if last != head);
+    let seen = read.summary.change.seen();
+    let moved = |last: Option<&String>, now: Option<&String>| matches!((last, now), (Some(last), Some(now)) if last != now);
+    let head_moved =
+        moved(watch.head_oid.as_ref(), head) || moved(watch.seen.as_ref(), seen.as_ref());
     let baseline = watch.baseline == Baseline::Pending;
     let mut next = if head_moved {
         new_head(watch)
@@ -60,6 +63,7 @@ pub(crate) fn evaluate(watch: &WatchState, read: &PrDetail, _now: u64) -> Report
     };
     next.baseline = Baseline::Taken;
     next.head_oid = head.cloned().or(next.head_oid);
+    next.seen = seen.or(next.seen);
     next.read_failures = 0;
 
     let mut changes = checks(&mut next, &read.checks, read.checks_to_come(), baseline);

@@ -17,6 +17,7 @@ use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender};
 use super::{
     delegation::{Delegation, OfferedDisplays},
     events::{SessionEvent, TurnControl},
+    instructions::{InstructionSwitch, NextInstructions, Running},
     origin_stamp::stamp_origin,
     persist::TurnCheckpoint,
     prompt_gate::ActiveWork,
@@ -274,6 +275,7 @@ impl SessionRuntime {
         displays: OfferedDisplays,
         io: &mut TurnIo,
     ) -> anyhow::Result<TurnOutcome> {
+        let mut next_instructions = self.prepare_instructions().await;
         let started = match input {
             RunInput::Prompt { model, calls } if calls.is_empty() => {
                 self.built.session.start(model).await
@@ -315,6 +317,16 @@ impl SessionRuntime {
                     watcher: CallWatcher::default(),
                     checkpoint,
                 }),
+                instructions: Some(InstructionSwitch {
+                    next: &mut next_instructions,
+                    running: Running {
+                        agent: &mut self.agent,
+                        template: &mut self.built.prompt_template,
+                        prompt: &mut self.built.prompt,
+                        diagnostics: &self.built.diagnostics,
+                        advisor: self.built.tools.advisor(),
+                    },
+                }),
                 hooks: self.built.runtime.hooks(),
                 session: self.built.session.id(),
                 diagnostics: &self.built.diagnostics,
@@ -330,6 +342,10 @@ impl SessionRuntime {
         if let Err(error) = pumped {
             run.cancel();
             let _ = run.outcome().await;
+            // It may have compacted without the pump there to hear of it.
+            if let NextInstructions::Move(_) = &next_instructions {
+                self.adopt_instructions(&mut next_instructions);
+            }
             io.emit(SessionEvent::RunClosed);
             self.persist_failed_turn(checkpoint);
             self.dispatch_failed(&error.to_string());

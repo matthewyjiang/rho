@@ -1,5 +1,5 @@
-//! The job list the rails and `/jobs` read (`Read::Jobs`), followed where
-//! the daemon can: one `rho/job/list` with `follow`, then each
+//! The job list the rails and the list of sessions read (`Read::Jobs`),
+//! followed where the daemon can: one `rho/job/list` with `follow`, then each
 //! `rho/job/changed` applied as it arrives, so a read is answered here
 //! without asking the daemon. A daemon without
 //! [`rho_protocol::DaemonFeature::JobChanges`] answers once, and each read
@@ -15,7 +15,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 
 use rho_protocol::{
     methods::{JobList, JobListQueried},
-    ClientError, DaemonFeature, FinishedJobs, JobListParams, JobListQuery, JobListResponse,
+    DaemonFeature, FinishedJobs, JobListParams, JobListQuery, JobListResponse,
 };
 use tokio::{
     sync::{mpsc, watch},
@@ -24,11 +24,13 @@ use tokio::{
 
 use super::{
     calling_sessions::{CallingSessions, Wake},
-    on_connection, Target, LOST,
+    on_attachment, Target, LOST,
 };
 use crate::{
     app::daemon_client::{Daemon, Link},
-    tui::{daemon_events::DaemonView, daemon_jobs::apply_job_change},
+    tui::{
+        daemon_events::DaemonView, daemon_failure::DaemonFailure, daemon_jobs::apply_job_change,
+    },
 };
 
 /// The control worker's job reads: the list a follow keeps current, while
@@ -58,7 +60,8 @@ enum Listed {
 
 impl JobsFollow {
     /// The daemon's jobs: the followed list while a follow keeps it current,
-    /// else a list asked where `target` says, followed when the daemon can.
+    /// else a list asked where `target` says, or of whichever daemon runs
+    /// while no session is followed, and followed when the daemon can.
     pub(super) async fn read(
         &self,
         mut target: watch::Receiver<Target>,
@@ -70,19 +73,24 @@ impl JobsFollow {
             return view;
         }
         *followed = None;
-        // No session follows the daemon yet, so nothing else says why it
-        // cannot be reached.
-        if matches!(*target.borrow(), Target::Unopened) {
-            if let Err(error) = daemon.link().await {
-                return DaemonView::Jobs(Err(error.reason().to_owned()));
-            }
-        }
-        let answer = {
-            let open = target.clone();
-            on_connection(&mut target, daemon, |link| {
+        let open = target.clone();
+        let followed_session = match &*target.borrow() {
+            Target::Attached { .. } | Target::Reconnecting => true,
+            Target::Unopened | Target::Ended => false,
+        };
+        let answer = if followed_session {
+            on_attachment(&mut target, |link, _| {
                 ask(daemon, link, open.clone(), views)
             })
             .await
+            .map(|(_, answer)| answer)
+        } else {
+            // Whichever daemon runs. This starts none: the person may have
+            // just stopped it.
+            match daemon.reach_running().await {
+                Ok(link) => Some(ask(daemon, link, open, views).await),
+                Err(error) => return DaemonView::Jobs(Err(error.brief())),
+            }
         };
         DaemonView::Jobs(match answer {
             Some(Ok(Listed::Followed(follow))) => {
@@ -119,23 +127,24 @@ impl Drop for Followed {
     }
 }
 
-/// Lists the daemon's jobs on `link`, following them when it can. `/jobs`
-/// shows finished jobs too, so the follow keeps them.
+/// Lists the daemon's jobs on `link`, following them when it can. The
+/// list of sessions says how the last turn ended, so the follow keeps
+/// finished jobs.
 async fn ask(
     daemon: &Daemon,
     link: Arc<Link>,
     target: watch::Receiver<Target>,
     views: &mpsc::UnboundedSender<DaemonView>,
-) -> Result<Listed, ClientError> {
+) -> Result<Listed, DaemonFailure> {
     if !link.follows_jobs() {
-        let list = link.request::<JobList>(&JobListParams {}).await?;
+        let list = link.ask::<JobList>(&JobListParams {}).await?;
         return Ok(Listed::Once(list));
     }
     // Routed before asking, so no change sent after the answer is lost.
     let (sender, mut changes) = mpsc::unbounded_channel();
     daemon.route_jobs(sender);
     let answer = link
-        .request::<JobListQueried>(&JobListQuery::following(FinishedJobs::Include))
+        .ask::<JobListQueried>(&JobListQuery::following(FinishedJobs::Include))
         .await?;
     let list = Arc::new(Mutex::new(answer));
     let wake = Arc::new(Wake::default());

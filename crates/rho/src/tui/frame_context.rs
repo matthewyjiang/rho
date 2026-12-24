@@ -7,12 +7,12 @@ use ratatui::layout::Rect;
 
 use super::{
     history_cache::HistoryRenderSettings,
+    live_history::LiveHistory,
     palette::PaletteFrame,
     request_band::desired_rows,
     screen_layout::{interactive_chrome, ChromeRails, ScreenLayout},
-    view::LiveHistory,
     view_composer::ComposerFrame,
-    App, ComposerMode,
+    App,
 };
 
 /// Chrome, history settings, and layout for one terminal size.
@@ -25,6 +25,8 @@ pub(super) struct FrameContext {
     pub(super) palette: PaletteFrame,
     pub(super) settings: HistoryRenderSettings,
     pub(super) live_history: LiveHistory,
+    /// Rows of the session header, which starts the scrolled document.
+    pub(super) header_len: usize,
     pub(super) history_len: usize,
     pub(super) layout: ScreenLayout,
 }
@@ -46,7 +48,7 @@ impl App {
             desired_statusline_height: self.statusline.height(),
             composer_line_count: composer.lines.len(),
             command_line_count: palette.lines.len(),
-            message_rows_kept: usize::from(matches!(self.input_ui.composer(), ComposerMode::Input)),
+            message_rows_kept: usize::from(self.input_ui.composer().lets_request_wait()),
             desired_request: desired_rows(request.as_ref()),
             desired_pending: self.pending_input_height(),
             desired_agents: self.agent_rail.desired_height(),
@@ -63,9 +65,11 @@ impl App {
         let settings = self.info.runtime.history_render_settings(width, budget);
         let live_history = self.live_history_layout(width, settings.max_image_height);
         self.ensure_measured_history_suffix(settings, content_height);
+        let header_len = self.visible_session_header_len(width);
         let history_len = self
             .history_static_len(width, settings)
             .saturating_add(live_history.lines.len());
+        self.reveal_surface_focus(&live_history, history_len, content_height, width);
         let layout =
             self.build_screen_layout(area, history_len, &composer, request.as_ref(), chrome);
         FrameContext {
@@ -75,6 +79,7 @@ impl App {
             palette,
             settings,
             live_history,
+            header_len,
             history_len,
             layout,
         }

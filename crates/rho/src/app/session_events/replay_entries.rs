@@ -8,8 +8,9 @@
 //! of a later row. Capture records them as it renders a turn
 //! ([`TurnEntries`]): after each saved row once no call open of it or an
 //! earlier row is held for its result, since a held open goes out later, and
-//! after the turn's last saved row at the turn's end, once the replay closed
-//! what it left open. A row the load added, which was never saved, names no
+//! no script that showed surfaces waits for its own, which does not repeat
+//! them; and after the turn's last saved row at the turn's end, once the
+//! replay closed what it left open. A row the load added, which was never saved, names no
 //! entry: the next saved row's boundary covers it, or, when it is what
 //! settles a held call, as the interrupted result a load adds for a call
 //! that never got one, the boundary after it is the saved row's before it.

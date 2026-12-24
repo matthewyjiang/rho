@@ -5,14 +5,14 @@
 use std::collections::HashSet;
 
 use rho_protocol::{
-    forge_adapter::{self as format, ActionKind, Description, OptionalVerb, OrLater},
+    forge_adapter::{self as format, ActionKind, Description, Lookup, OptionalVerb, OrLater},
     methods::PullRequestActionKind,
 };
 
 use super::{custom, links::Links};
 use crate::app::pull_requests::model::{
     ChangeKey, CheckRun, CheckStatus, MergeMethod, Mergeable, Post, PrDetail, PrId, PrState,
-    PrSummary, RepoId, Review, Rollup, Thread, ThreadState, Verdict,
+    PrSummary, RepoHead, RepoId, Review, Rollup, Thread, ThreadState, Verdict,
 };
 
 /// The login rho shows for a deleted account, as GitHub does.
@@ -29,6 +29,10 @@ pub(crate) struct Offers {
     pub(crate) name: String,
     pub(crate) detail: bool,
     pub(crate) status: bool,
+    /// Whether its `branch` finds a pull request by commit too
+    /// ([`Lookup::Commit`]): it gets `head_oid`, and is asked for a
+    /// checkout with no branch of its own to look up.
+    pub(crate) by_commit: bool,
     /// Without `merge` when there is no `detail`, which says how a
     /// repository lets one merge.
     pub(crate) actions: Vec<PullRequestActionKind>,
@@ -76,6 +80,7 @@ impl TryFrom<Description> for Offers {
         Ok(Self {
             detail,
             status: has(OptionalVerb::Status),
+            by_commit: description.lookup == Lookup::Commit,
             actions,
             custom,
             groups,
@@ -150,12 +155,37 @@ pub(crate) fn summary(
         format::PullRequestState::Closed => PrState::Closed,
         _ => return Err("`state`: rho doesn't know that state".to_owned()),
     };
-    if offers.pins(state) && answer.head_oid.is_none() {
-        return Err(format!(
-            "`head_oid`: missing, and the adapter can merge a pull request that is {}, or offers a pinned action for it",
+    let pins = offers.pins(state);
+    let unpinned = |field: &str| {
+        format!(
+            "`{field}`: missing, and the adapter can merge a pull request that is {}, or offers a pinned action for it",
             state.word()
-        ));
+        )
+    };
+    if pins && answer.head_oid.is_none() {
+        return Err(unpinned("head_oid"));
     }
+    let mut listed = HashSet::new();
+    for (at, format::RepoHead { repo, head_oid, .. }) in answer.repos.iter().enumerate() {
+        if !listed.insert((&repo.owner, &repo.name)) {
+            return Err(format!(
+                "`repos[{at}]`: {}/{} is listed twice",
+                repo.owner, repo.name
+            ));
+        }
+        if pins && head_oid.is_none() {
+            return Err(unpinned(&format!("repos[{at}].head_oid")));
+        }
+    }
+    let repos = answer
+        .repos
+        .into_iter()
+        .map(|format::RepoHead { repo, head_oid, .. }| RepoHead {
+            owner: repo.owner,
+            name: repo.name,
+            head_oid: head_oid.map(String::from).unwrap_or_default(),
+        })
+        .collect();
     Ok(PrSummary {
         id,
         title: answer.title,
@@ -164,6 +194,7 @@ pub(crate) fn summary(
         change: ChangeKey {
             updated_at: answer.updated_at.map(String::from).unwrap_or_default(),
             head_oid: answer.head_oid.map(String::from).unwrap_or_default(),
+            repos,
             rollup: rollup(answer.rollup),
         },
         opened_at: answer.opened_at.map(|at| at.unix_seconds()),

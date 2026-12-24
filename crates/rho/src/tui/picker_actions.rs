@@ -12,21 +12,25 @@ use super::{
     model_picker,
     model_switch::{SwitchOutcome, SwitchTrigger},
     picker::{ConfigParentRow, DuringTurnSelect, PickerAction, PickerTurn},
-    provider_picker,
-    session_attach::AttachPhase,
-    App, ComposerMode, Entry, UiPicker,
+    provider_picker, App, ComposerMode, Entry, UiPicker,
 };
 
 enum PickerCommit<'a> {
     Idle { terminal: &'a mut DefaultTerminal },
-    DuringTurn,
+    DuringTurn { terminal: &'a mut DefaultTerminal },
 }
 
 impl PickerCommit<'_> {
+    fn terminal(&mut self) -> &mut DefaultTerminal {
+        match self {
+            Self::Idle { terminal } | Self::DuringTurn { terminal } => terminal,
+        }
+    }
+
     fn turn(&self) -> PickerTurn {
         match self {
             Self::Idle { .. } => PickerTurn::Idle,
-            Self::DuringTurn => PickerTurn::DuringTurn,
+            Self::DuringTurn { .. } => PickerTurn::DuringTurn,
         }
     }
 }
@@ -41,8 +45,10 @@ impl App {
 
     pub(in crate::tui) async fn submit_picker_selection_during_turn(
         &mut self,
+        terminal: &mut DefaultTerminal,
     ) -> anyhow::Result<()> {
-        self.commit_picker(PickerCommit::DuringTurn).await
+        self.commit_picker(PickerCommit::DuringTurn { terminal })
+            .await
     }
 
     async fn commit_picker(&mut self, mut commit: PickerCommit<'_>) -> anyhow::Result<()> {
@@ -166,18 +172,6 @@ impl App {
                 self.recall_searched_prompt(value);
                 Ok(())
             }
-            PickerAction::ResumeSession => {
-                let PickerCommit::Idle { terminal } = commit else {
-                    unreachable!("resume commit is idle-only");
-                };
-                self.submit_resume_selection(value, terminal).await
-            }
-            PickerAction::ManageSessions => {
-                let PickerCommit::Idle { terminal } = commit else {
-                    unreachable!("sessions commit is idle-only");
-                };
-                self.submit_sessions_selection(value, terminal).await
-            }
             PickerAction::SelectTreeNode => {
                 let PickerCommit::Idle { terminal } = commit else {
                     unreachable!("tree commit is idle-only");
@@ -210,11 +204,7 @@ impl App {
                 self.submit_workflow_selection(value, terminal).await
             }
             PickerAction::AttachAgent => {
-                let phase = match commit {
-                    PickerCommit::Idle { terminal } => AttachPhase::Idle { terminal },
-                    PickerCommit::DuringTurn => AttachPhase::DuringTurn,
-                };
-                self.submit_attach_selection(value, phase).await;
+                self.submit_attach_selection(value, commit.terminal()).await;
                 Ok(())
             }
             PickerAction::Dismiss | PickerAction::ViewMcpServers | PickerAction::ViewDiff => Ok(()),
@@ -350,8 +340,6 @@ impl App {
             return Ok(());
         };
         match action {
-            PickerAction::ResumeSession => self.prompt_delete_selected_session(),
-            PickerAction::ManageSessions => self.prompt_delete_selected_sessions_item(),
             PickerAction::Workflow => self.prompt_delete_selected_workflow_item(),
             PickerAction::ViewAgent => self.prompt_delete_selected_agent(),
             PickerAction::SelectModel
@@ -393,27 +381,17 @@ impl App {
             self.cancel_theme_preview();
         }
 
-        let sessions_picker = matches!(
-            self.input_ui.composer(),
-            ComposerMode::Picker(picker) if picker.is_manage_sessions()
-        );
         let internal_agent_model_picker = matches!(
             self.input_ui.composer(),
             ComposerMode::Picker(picker) if picker.is_internal_agent_model()
         );
         if self.pop_picker_level() {
-            if sessions_picker {
-                self.sessions_hub_state.navigate_back();
-            }
             if internal_agent_model_picker
                 && !self.cancel_permission_classifier_model_prompt(/*restore_input*/ false)
             {
                 self.cancel_screen_model_prompt(/*restore_input*/ false);
             }
         } else {
-            if sessions_picker {
-                self.sessions_hub_state.clear();
-            }
             self.input_ui.set_composer(ComposerMode::Input);
             if !self.cancel_permission_classifier_model_prompt(/*restore_input*/ true)
                 && !self.cancel_screen_model_prompt(/*restore_input*/ true)

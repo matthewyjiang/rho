@@ -161,6 +161,7 @@ impl App {
             }
             TextInputTarget::AgentField(field) => self.commit_agent_text_input(field, value)?,
             TextInputTarget::CustomHost(step) => self.submit_custom_host_step(step, value)?,
+            TextInputTarget::Machines { input, .. } => self.commit_machines_input(input, &value)?,
         }
         Ok(true)
     }
@@ -170,7 +171,9 @@ impl App {
             return Ok(true);
         };
         match input.target.clone() {
-            TextInputTarget::Setting { .. } => self.close_setting_input(),
+            TextInputTarget::Setting { .. } | TextInputTarget::Machines { .. } => {
+                self.close_setting_input();
+            }
             TextInputTarget::AgentField(field) => self.reopen_agent_field_picker(field.value()),
             TextInputTarget::CustomHost(_) => self.cancel_custom_host_step(),
         }

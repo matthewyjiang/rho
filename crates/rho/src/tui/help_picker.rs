@@ -132,6 +132,36 @@ fn help_items(keybindings: &Keybindings) -> Vec<PickerItem> {
             "Jump to bottom",
             "Jump the transcript viewport back to the live bottom and resume following new output. Also available from the on-screen jump control when scrolled up.",
         ),
+    ];
+    items.extend(
+        [
+            (
+                &keybindings.jump_to_top,
+                "Jump to top",
+                "Go to the start of the session.",
+            ),
+            (
+                &keybindings.previous_message,
+                "Previous message",
+                "Go to the message you sent before the one at the top of the screen.",
+            ),
+            (
+                &keybindings.next_message,
+                "Next message",
+                "Go to the next message you sent. After the last one, go to the end.",
+            ),
+            (
+                &keybindings.select_card,
+                "Select card",
+                "Move the keyboard to the tool cards and code blocks. Up/Down go to another one, Enter opens or closes it, c copies all of it, and Esc returns to the message box.",
+            ),
+        ]
+        .into_iter()
+        .filter_map(|(binding, label, help)| {
+            Some(entry(binding.as_ref()?.chrome_label(), label, help))
+        }),
+    );
+    items.extend([
         entry(
             toggle_tools.clone(),
             "Toggle tools",
@@ -196,7 +226,7 @@ fn help_items(keybindings: &Keybindings) -> Vec<PickerItem> {
             "Paste text",
             "Paste clipboard text into the composer.",
         ),
-    ];
+    ]);
     if keybindings.editing_mode == EditingMode::Vim {
         items.push(entry(
             "Esc",
@@ -229,7 +259,7 @@ fn help_items(keybindings: &Keybindings) -> Vec<PickerItem> {
         items.push(entry(
             reset.chrome_label(),
             "New session",
-            "Start a new session, like /new. Unavailable while a model turn is running.",
+            "Start a new session, like /new. A running turn goes on in the session you leave.",
         ));
     }
     items

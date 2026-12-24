@@ -26,6 +26,16 @@ pub const DAEMON_REPLACE: &str = "rho/daemon/replace";
 /// hello it accepted.
 pub const DAEMON_STOPPING: &str = "rho/daemon/stopping";
 
+/// How long a client told [`DaemonEnding::Restart`] or
+/// [`DaemonEnding::Upgrade`] keeps trying to connect again, without
+/// starting a daemon, in seconds. After [`DaemonEnding::Replace`] it waits
+/// as long, and may then start one. The number belongs to the version of
+/// this crate a client is built with, not to the daemon it talks to.
+//
+// The measurements behind it are at `DAEMON_RESTART_TIMEOUT` in rho's
+// `daemon/client.rs`; docs/protocol.md repeats the number.
+pub const DAEMON_RESTART_TIMEOUT_SECS: u64 = 20;
+
 /// Who is connecting. Logged by the daemon; never used for authorization,
 /// which goes by [`ClientRole`] and [`ClientCapability`].
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -175,7 +185,7 @@ pub struct HelloResponse {
 pub struct HelloAnswer {
     #[serde(flatten)]
     pub response: HelloResponse,
-    /// What the daemon does that a daemon of an earlier minor may not; a
+    /// What the daemon does that one of an earlier release may not; a
     /// client relies on one only once the daemon names it.
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
     pub features: BTreeSet<DaemonFeature>,
@@ -224,9 +234,8 @@ impl HelloAnswer {
     }
 }
 
-/// Something a daemon does that a daemon of an earlier protocol minor may
-/// not, which it names in [`HelloAnswer::features`]. Protocol minors may
-/// add features.
+/// Something a daemon does that one of an earlier release may not, which it
+/// names in [`HelloAnswer::features`]. Later releases may add features.
 #[derive(
     Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize, JsonSchema,
 )]
@@ -709,6 +718,24 @@ pub enum DaemonFeature {
     /// A daemon of an earlier minor does not serve the method, so a client
     /// tells one that does by this name until then.
     HostFsWrite,
+    /// A frontend with [`ClientCapability::Answer`] can manage shared
+    /// settings with `rho/shared/*`. This feature also gates
+    /// [`super::MESH_SHARED_EXCHANGE`] between linked machines.
+    /// It does not mean sharing is on.
+    ///
+    /// # Next major
+    ///
+    /// NEXT_MAJOR(rho-protocol): drop the SharedSetup gate once every daemon serves rho/shared/* and rho/mesh/shared/exchange.
+    SharedSetup,
+    /// It keeps triggers and serves `rho/triggers/*`.
+    ///
+    /// # Next major
+    ///
+    /// NEXT_MAJOR(rho-protocol): drop the Triggers feature gate; every daemon keeps triggers.
+    ///
+    /// A daemon of an earlier minor does not serve the methods, so a client
+    /// tells one that does by this name until then.
+    Triggers,
     /// A feature a newer daemon names that this crate does not know.
     #[serde(other)]
     #[schemars(extend("x-rho-other" = true))]

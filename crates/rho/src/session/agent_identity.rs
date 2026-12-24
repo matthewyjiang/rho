@@ -269,9 +269,17 @@ impl Session {
     /// The root agent the session reopens under: its own agent, or the
     /// root `/agent:` rebound it from. `None` for a delegated session
     /// written before launch identities were saved; an error for a root
-    /// session whose header names no agent.
+    /// session whose header names no agent. Its own agent has the
+    /// instructions the conversation runs on, which a compaction may have
+    /// moved it to since the header was written.
     pub(crate) fn root_agent(&self) -> anyhow::Result<Option<SavedRoot>> {
-        read_root_agent(&self.path)
+        let mut root = read_root_agent(&self.path)?;
+        if let Some(SavedRoot::Own(agent)) = &mut root {
+            if let Some(moved_to) = self.active_instructions()? {
+                agent.prompt = Some(moved_to);
+            }
+        }
+        Ok(root)
     }
 
     /// Rebinds the session to a delegated child agent, only before any

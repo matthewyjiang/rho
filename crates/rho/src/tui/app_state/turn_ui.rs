@@ -9,7 +9,7 @@ use crate::tui::{
     activity::{ActivityPhase, LoadingSpinner, PendingRetry, ProviderRetryHint},
     provider_attempt::ProviderAttempt,
     reasoning_phase::ReasoningPhase,
-    tool_call_batch::ToolCallBatch,
+    tool_call_batch::{LiveToolKey, ToolCallBatch},
     ToolEntry,
 };
 
@@ -144,7 +144,7 @@ impl TurnUi {
 
     /// Notes the retry the turn waits for from `now` on.
     pub(in crate::tui) fn set_provider_retry(&mut self, retry: ProviderRetryHint, now: Instant) {
-        self.provider_retry = Some((retry, retry.wait().and_then(|wait| now.checked_add(wait))));
+        self.provider_retry = Some((retry, retry.wait.and_then(|wait| now.checked_add(wait))));
     }
 
     pub(in crate::tui) fn elapsed_at(&self, now: Instant) -> Option<Duration> {
@@ -186,7 +186,7 @@ impl TurnUi {
         self.tool_calls.clear();
     }
 
-    pub(in crate::tui) fn interrupted_tool_entries(&self) -> Vec<ToolEntry> {
+    pub(in crate::tui) fn interrupted_tool_entries(&self) -> Vec<(LiveToolKey, ToolEntry)> {
         self.tool_calls.interrupted_entries()
     }
 

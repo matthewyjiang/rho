@@ -1,5 +1,6 @@
-//! The list of every session with its state (Ctrl+T), and beside it what
-//! the selected one wants or last said.
+//! The list of every session, or of one folder's, with its state (Ctrl+T,
+//! `/sessions`, `/jobs` and `/resume`), and beside it what the selected one
+//! wants or last said.
 //!
 //! It joins the saved sessions, the daemon's jobs, which the rails read
 //! too, and the pull requests ([`nodes`]), orders them ([`rows`]), and
@@ -22,25 +23,30 @@ use tokio::sync::mpsc;
 use super::{
     agent_rail::ChildTarget, click_sequence::ClickSequence, daemon_launch::DaemonLaunch,
     daemon_requests::SessionCallsRecheck, request_focus::KeyHold, session_states::SessionState,
-    unfollowed_jobs::UnfollowedRead, App, ComposerMode, PanelOverlay,
+    App, ComposerMode, DefaultTerminal, PanelOverlay,
 };
 use crate::app::daemon_client::Daemon;
 
 mod draw;
 mod keys;
+mod leftovers;
 mod nodes;
 mod pane;
 mod pull_requests;
 mod reads;
 mod requests;
 mod rows;
+mod scope;
 mod state;
 
 use keys::{Dialog, Letters, NewSession};
+pub(super) use leftovers::Leftovers;
+use leftovers::Outlet;
 use nodes::{Node, Sources};
 use pull_requests::ListedPullRequests;
 use reads::{Preview, Update, Updates};
 use rows::Row;
+pub(super) use scope::Scope;
 
 /// How the last read of something the list shows ended.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -77,6 +83,8 @@ struct Scroll {
 }
 
 pub(super) struct SessionsView {
+    scope: Scope,
+    title: String,
     daemon: Arc<Daemon>,
     /// Asked once a session was deleted: it may have called the person.
     calls_recheck: Option<SessionCallsRecheck>,
@@ -111,7 +119,8 @@ pub(super) struct SessionsView {
     answered: HashSet<Ask>,
     previews: HashMap<SessionId, Preview>,
     preview_under_way: bool,
-    /// Messages not sent, by the session each was for.
+    /// Messages not sent, by the session each was for. Closing the list
+    /// makes them, and `new_draft`, unsent text there ([`leftovers`]).
     drafts: HashMap<SessionId, String>,
     new_draft: Option<NewSession>,
     /// What the last key could not do, until the next.
@@ -122,7 +131,7 @@ pub(super) struct SessionsView {
     opens: Option<ChildTarget>,
     updates: Updates,
     arrived: mpsc::UnboundedReceiver<Update>,
-    unfollowed: UnfollowedRead,
+    outlet: Outlet,
     panel: super::overlay_panel::PanelState,
 }
 
@@ -151,13 +160,17 @@ impl std::fmt::Debug for SessionsView {
 
 impl SessionsView {
     fn new(
+        scope: Scope,
         daemon: Arc<Daemon>,
         calls_recheck: Option<SessionCallsRecheck>,
         followed: Option<SessionId>,
         launch: DaemonLaunch,
+        outlet: Outlet,
     ) -> Self {
         let (updates, arrived) = mpsc::unbounded_channel();
         let mut view = Self {
+            title: scope.title(),
+            scope,
             daemon,
             calls_recheck,
             followed,
@@ -188,7 +201,7 @@ impl SessionsView {
             opens: None,
             updates,
             arrived,
-            unfollowed: UnfollowedRead::default(),
+            outlet,
             panel: super::overlay_panel::PanelState::default(),
         };
         view.scroll.follows.set(true);
@@ -300,6 +313,7 @@ impl SessionsView {
             }
             Update::Changed => self.read_saved(),
             Update::Deleted(session) => {
+                self.drafts.remove(&session);
                 self.saved
                     .sessions
                     .retain(|saved| saved.summary.session != session);
@@ -313,11 +327,11 @@ impl SessionsView {
                 self.say(why);
             }
             Update::NotSent { session, text, why } => {
-                self.drafts.insert(session, text);
+                self.put_aside(session, text);
                 self.say(why);
             }
             Update::NotStarted { new, why } => {
-                self.new_draft = Some(new);
+                self.put_new_aside(new);
                 self.say(why);
             }
         }
@@ -365,22 +379,6 @@ impl SessionsView {
         self.rebuild();
     }
 
-    /// Reads the jobs itself once this TUI's session ended with its daemon.
-    /// Returns whether that changed the list.
-    pub(super) fn read_unfollowed(&mut self) -> bool {
-        // The one the session ran in is gone, and a request to it would
-        // start another.
-        self.daemon = self.unfollowed.daemon();
-        let Some(jobs) = self.unfollowed.poll() else {
-            return false;
-        };
-        match jobs {
-            Ok(jobs) => self.show_jobs(&jobs),
-            Err(error) => self.show_jobs_unreadable(&error),
-        }
-        true
-    }
-
     // What it shows.
 
     /// Why the list may lack sessions, or what they do now.
@@ -400,6 +398,7 @@ impl SessionsView {
     /// Joins and orders everything again, keeping the selection.
     fn rebuild(&mut self) {
         self.nodes = nodes::nodes(&Sources {
+            scope: &self.scope,
             jobs: &self.jobs,
             saved: &self.saved.sessions,
             pull_requests: &self.pull_requests.sets,
@@ -660,19 +659,17 @@ fn sessions_mark(jobs: &[JobSummary]) -> u64 {
 }
 
 impl App {
-    pub(super) fn open_sessions_view(&mut self) {
+    pub(super) fn open_sessions_view(&mut self, scope: Scope) {
         let session = &self.info.session.daemon;
         // One that was stopped stays so: only opening a session starts it.
-        let daemon = if session.ended() {
-            Arc::new(Daemon::for_frontend_if_running())
-        } else {
-            session.daemon()
-        };
+        let daemon = Arc::new(Daemon::for_frontend_if_running());
         let view = SessionsView::new(
+            scope,
             daemon,
             session.session_calls_recheck(),
             session.id().map(SessionId::new),
             session.launch().clone(),
+            self.sessions_leftovers.outlet(),
         );
         self.input_ui
             .set_composer(ComposerMode::Panel(PanelOverlay::Sessions(Box::new(view))));
@@ -687,7 +684,8 @@ impl App {
         )
     }
 
-    /// The key that opens the list from the message box, and closes it.
+    /// The key that opens the list from the message box or the cards, and
+    /// closes it.
     pub(super) fn handle_sessions_key(&mut self, key: KeyEvent) -> bool {
         if !self.info.runtime.keybindings.open_sessions_matches(key) {
             return false;
@@ -701,11 +699,12 @@ impl App {
                 if composer.is_request() {
                     self.put_request_aside();
                 }
+                self.leave_cards();
                 if !matches!(self.input_ui.composer(), ComposerMode::Input) {
                     return false;
                 }
                 self.flush_pending_paste_burst();
-                self.open_sessions_view();
+                self.open_sessions_view(Scope::All);
             }
         }
         true
@@ -719,6 +718,13 @@ impl App {
                 Ok(jobs) => view.show_jobs(jobs),
                 Err(error) => view.show_jobs_unreadable(error),
             }
+        }
+    }
+
+    /// Opens what the list that just closed asked for.
+    pub(super) async fn open_from_sessions_view(&mut self, terminal: &mut DefaultTerminal) {
+        if let Some(opens) = self.sessions_view_opens.take() {
+            self.attach_child(opens, terminal).await;
         }
     }
 }

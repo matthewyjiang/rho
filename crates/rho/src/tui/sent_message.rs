@@ -10,7 +10,8 @@ use rho_protocol::{
     MessageOrigin, RhoNotice,
 };
 
-use super::{daemon_events::DaemonView, session_picker::short_session_id};
+use super::daemon_events::DaemonView;
+use crate::presentation::label::short_id;
 use crate::{app::RESUME_NOTICE, title::placeholder};
 
 /// Who wrote a message the person did not, as its card names them.
@@ -40,7 +41,7 @@ pub(super) fn user_view(text: String, origin: Option<&MessageOrigin>) -> DaemonV
             name: title
                 .as_deref()
                 .and_then(placeholder)
-                .unwrap_or_else(|| format!("session {}", short_session_id(id.as_str()))),
+                .unwrap_or_else(|| format!("session {}", short_id(id.as_str()))),
             // Another machine's session by its qualified id, as the
             // model's copy of the message names it.
             from: match machine {

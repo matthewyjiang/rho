@@ -125,6 +125,13 @@
             },
             "method": {
               "$ref": "#/$defs/MergeMethod"
+            },
+            "repos": {
+              "description": "For a pull request whose summary lists `repos`, each of them with\nthe head the person saw there. Pass each to the forge as\n`head_oid`.",
+              "items": {
+                "$ref": "#/$defs/RepoHead"
+              },
+              "type": "array"
             }
           },
           "required": [
@@ -154,6 +161,13 @@
             "kind": {
               "const": "custom",
               "type": "string"
+            },
+            "repos": {
+              "description": "For a pinned action, as for a merge.",
+              "items": {
+                "$ref": "#/$defs/RepoHead"
+              },
+              "type": "array"
             }
           },
           "required": [
@@ -204,8 +218,22 @@
       "description": "What `branch` reads.",
       "properties": {
         "branch": {
-          "description": "The branch, such as `fix/login`.",
-          "type": "string"
+          "description": "The branch, such as `fix/login`. Absent only for an adapter whose\n`describe` gives `lookup` `commit`, when the head is detached.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "head_oid": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/CommitId"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The commit the checkout's head is at, whole. Sent only to an adapter\nwhose `describe` gives `lookup` `commit`."
         },
         "host": {
           "description": "The forge's host.",
@@ -218,8 +246,7 @@
       },
       "required": [
         "host",
-        "repo",
-        "branch"
+        "repo"
       ],
       "type": "object"
     },
@@ -484,6 +511,18 @@
             "null"
           ]
         },
+        "lookup": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Lookup"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": "branch",
+          "description": "What `branch` finds a pull request by. Absent: `branch`."
+        },
         "name": {
           "description": "The forge's name, as rho shows it, such as `Gitea`.",
           "type": "string"
@@ -741,6 +780,17 @@
           "$ref": "#/$defs/Repo",
           "description": "The repository the pull request is in. Answering `summary` or\n`detail`, the one rho asked for, spelled as rho spelled it. Answering\n`branch`, it may be another on the same host, such as the one a fork\nwas made from."
         },
+        "repos": {
+          "default": [],
+          "description": "Each repository the pull request changes, each once, with its head\nthere, when it changes more than one. Each `head_oid` is required\nwhen `head_oid` is. rho reads the detail again when any of them\nchanges, and a pinned action is refused when any has moved.",
+          "items": {
+            "$ref": "#/$defs/RepoHead"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        },
         "review": {
           "anyOf": [
             {
@@ -877,6 +927,21 @@
       "description": "A host an adapter's links are on: `review.example.com`, or\n`*.review.example.com` for each of its subdomains and not itself. In\nlowercase, with no scheme, port or path.",
       "pattern": "^(\\*\\.)?[a-z0-9]([a-z0-9-]*[a-z0-9])?(\\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)*$",
       "type": "string"
+    },
+    "Lookup": {
+      "description": "What an adapter's `branch` finds a pull request by.",
+      "oneOf": [
+        {
+          "const": "branch",
+          "description": "The branch's name. rho asks `branch` only for a branch other than\n`origin`'s default.",
+          "type": "string"
+        },
+        {
+          "const": "commit",
+          "description": "The branch's name or the commit, `head_oid`, for a forge whose\nreviews come from commits rather than branches. rho sends `head_oid`\neach time, and also asks for a detached head, without `branch`, and\nfor the default branch, when the head has a commit `origin`'s\ndefault branch doesn't.",
+          "type": "string"
+        }
+      ]
     },
     "MergeMethod": {
       "description": "A way to merge a pull request.",
@@ -1072,6 +1137,29 @@
       "required": [
         "owner",
         "name"
+      ],
+      "type": "object"
+    },
+    "RepoHead": {
+      "description": "One of the repositories a pull request changes, and its head there.",
+      "properties": {
+        "head_oid": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/CommitId"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The commit the pull request's branch is at in `repo`."
+        },
+        "repo": {
+          "$ref": "#/$defs/Repo"
+        }
+      },
+      "required": [
+        "repo"
       ],
       "type": "object"
     },
@@ -1277,6 +1365,17 @@
         "repo": {
           "$ref": "#/$defs/Repo",
           "description": "The repository the pull request is in. Answering `summary` or\n`detail`, the one rho asked for, spelled as rho spelled it. Answering\n`branch`, it may be another on the same host, such as the one a fork\nwas made from."
+        },
+        "repos": {
+          "default": [],
+          "description": "Each repository the pull request changes, each once, with its head\nthere, when it changes more than one. Each `head_oid` is required\nwhen `head_oid` is. rho reads the detail again when any of them\nchanges, and a pinned action is refused when any has moved.",
+          "items": {
+            "$ref": "#/$defs/RepoHead"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
         },
         "review": {
           "anyOf": [

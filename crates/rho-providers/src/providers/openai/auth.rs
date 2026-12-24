@@ -8,6 +8,14 @@ use crate::{
     provider::CODEX_TOKENS_ACCOUNT,
 };
 
+/// What an OpenAI client signs its requests with.
+///
+/// # Next major
+///
+/// NEXT_MAJOR(rho-providers): mark providers::openai::Auth #[non_exhaustive].
+///
+/// Without it, a variant added in a minor breaks a `match` that names every
+/// variant; keep a wildcard arm until then.
 #[allow(
     clippy::large_enum_variant,
     reason = "one Auth per OpenAI client; Codex is 225+ bytes on macOS, over the lint's threshold only there"
@@ -20,6 +28,8 @@ pub enum Auth {
         refresh_store: Arc<dyn CredentialStore>,
         refreshed_tokens: Mutex<Option<CodexTokens>>,
     },
+    /// A custom Responses host's credential command.
+    Command(crate::auth::credential_command::CommandAuth),
 }
 
 impl Auth {

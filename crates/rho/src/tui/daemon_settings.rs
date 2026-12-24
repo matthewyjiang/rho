@@ -13,8 +13,8 @@ use std::collections::BTreeMap;
 
 use rho_protocol::{
     Applies, ClientName, ConfigChangedParams, ConfigError, ConfigGetResponse, ConfigNamespace,
-    ConfigRevision, ConfigSchema, ConfigSchemaAnswer, IntegerUnit, ModelChoice, ModelList,
-    ModelRuntime, ModelSelection, SettingEntry, SettingKey, SettingKind, SettingSpec, SettingValue,
+    ConfigRevision, ConfigSchema, ConfigSchemaAnswer, ModelChoice, ModelList, ModelRuntime,
+    ModelSelection, SettingEntry, SettingKey, SettingKind, SettingSpec, SettingValue,
 };
 
 use super::{
@@ -478,38 +478,7 @@ impl DaemonSettings {
 
     /// `value` as a row's badge says it.
     pub(super) fn display_value(&self, spec: &SettingSpec, value: Option<&SettingValue>) -> String {
-        let Some(value) = value else {
-            return "not set".into();
-        };
-        match (&spec.kind, value) {
-            (SettingKind::Bool, SettingValue::Bool(on)) => if *on { "on" } else { "off" }.into(),
-            (SettingKind::Choice { choices }, SettingValue::Text(text)) => choices
-                .iter()
-                .find(|choice| &choice.value == text)
-                .map_or_else(|| text.clone(), |choice| choice.label.clone()),
-            (SettingKind::Integer { unit, .. }, SettingValue::Integer(number)) => match unit {
-                Some(IntegerUnit::Percent) => format!("{number}%"),
-                Some(IntegerUnit::Seconds) => format!("{number}s"),
-                Some(IntegerUnit::Lines) => format!("{number} lines"),
-                Some(IntegerUnit::Bytes) => format!("{number} bytes"),
-                // `Unknown`, or a unit a newer daemon sends.
-                _ => number.to_string(),
-            },
-            (_, SettingValue::Model(ModelSelection::Rho { provider, model })) => self
-                .models()
-                .iter()
-                .find(|choice| &choice.model.provider == provider && &choice.model.model == model)
-                .map_or_else(
-                    || format!("{provider}/{model}"),
-                    |choice| choice.label.clone(),
-                ),
-            (_, SettingValue::Model(ModelSelection::ClaudeCli { model })) => {
-                format!("claude-code/{}", model.as_deref().unwrap_or("default"))
-            }
-            (_, SettingValue::Text(text)) => text.clone(),
-            (_, SettingValue::Integer(number)) => number.to_string(),
-            (_, SettingValue::Bool(on)) => on.to_string(),
-        }
+        crate::config::setting_value_text(spec, value, self.models())
     }
 }
 

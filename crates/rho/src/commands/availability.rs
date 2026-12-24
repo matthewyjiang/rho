@@ -1,42 +1,127 @@
+use std::sync::Arc;
+
+use rho_protocol::{AgentRuntime, SessionCapability, SessionCapabilityStatus};
+
 use super::CommandId;
 
-/// Current session facts used to advertise built-in commands. These do not
-/// authorize execution: a hidden command can still accept useful actions,
-/// such as disabling a saved preference on an unsupported model.
+/// What runs a session's turns, and what that keeps the session from doing,
+/// as the daemon last said (`SessionEvent::Engine`). The default is Rho's
+/// own loop, which can do everything: a session not opened yet, or one of a
+/// daemon that says nothing.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct SessionEngine {
+    pub(crate) runtime: AgentRuntime,
+    pub(crate) capabilities: Vec<SessionCapabilityStatus>,
+}
+
+impl Default for SessionEngine {
+    fn default() -> Self {
+        Self {
+            runtime: AgentRuntime::Rho,
+            capabilities: Vec::new(),
+        }
+    }
+}
+
+impl SessionEngine {
+    pub(crate) fn new(runtime: AgentRuntime, capabilities: Vec<SessionCapabilityStatus>) -> Self {
+        Self {
+            runtime,
+            capabilities,
+        }
+    }
+
+    /// Whether Rho's own loop runs the session, not another runtime's agent.
+    pub(crate) fn is_rho(&self) -> bool {
+        self.runtime == AgentRuntime::Rho
+    }
+
+    /// Why the session cannot do `capability`, in the daemon's words for a
+    /// person; `None` when it can.
+    pub(crate) fn unavailable(&self, capability: SessionCapability) -> Option<&str> {
+        self.capabilities
+            .iter()
+            .find(|status| status.capability == capability)?
+            .unavailable
+            .as_deref()
+    }
+}
+
+/// Current session facts used to advertise built-in commands, and to refuse
+/// those its runtime cannot run. A command hidden for its model's sake can
+/// still accept useful actions, such as disabling a saved preference on an
+/// unsupported model.
 pub(crate) struct CommandContext {
     pub fast_mode_supported: bool,
     pub persistent_reasoning_supported: bool,
+    pub engine: Arc<SessionEngine>,
 }
 
 impl CommandContext {
     pub(crate) fn is_discoverable(&self, command: CommandId) -> bool {
+        self.refusal(command).is_none()
+            && match Need::of(command) {
+                Need::FastMode => self.fast_mode_supported,
+                Need::PersistentReasoning => self.persistent_reasoning_supported,
+                Need::Nothing | Need::Session(_) => true,
+            }
+    }
+
+    /// Why the session's runtime cannot run `command`, in the daemon's
+    /// words; `None` when it can.
+    pub(crate) fn refusal(&self, command: CommandId) -> Option<&str> {
+        let capability = match Need::of(command) {
+            Need::Nothing => return None,
+            Need::FastMode | Need::PersistentReasoning => SessionCapability::ModelSettings,
+            Need::Session(capability) => capability,
+        };
+        self.engine.unavailable(capability)
+    }
+}
+
+/// What a command needs to do anything in a session.
+enum Need {
+    Nothing,
+    /// A session that can do this.
+    Session(SessionCapability),
+    /// A model with fast mode, in a session that sets its model's settings.
+    FastMode,
+    /// A model with persistent reasoning, in such a session.
+    PersistentReasoning,
+}
+
+impl Need {
+    fn of(command: CommandId) -> Self {
         match command {
-            CommandId::Fast => self.fast_mode_supported,
-            CommandId::Persistent => self.persistent_reasoning_supported,
-            CommandId::AddDir
+            CommandId::Fast => Self::FastMode,
+            CommandId::Persistent => Self::PersistentReasoning,
+            CommandId::AddDir => Self::Session(SessionCapability::AddDirectory),
+            // A handoff starts over from a summary Rho's compaction writes.
+            CommandId::Compact | CommandId::Handoff => Self::Session(SessionCapability::Compact),
+            CommandId::Context => Self::Session(SessionCapability::ContextReports),
+            CommandId::Hooks => Self::Session(SessionCapability::Hooks),
+            // A session that cannot reload Rho's MCP servers has none to list.
+            CommandId::Mcp => Self::Session(SessionCapability::McpReload),
+            CommandId::Model => Self::Session(SessionCapability::SwitchModel),
+            CommandId::Permissions => Self::Session(SessionCapability::PermissionMode),
+            CommandId::Rewind | CommandId::Tree => Self::Session(SessionCapability::Rewind),
+            CommandId::Side => Self::Session(SessionCapability::SideChat),
+            // `/remember` still writes the file later sessions read.
+            CommandId::Remember
             | CommandId::Advisor
             | CommandId::New
             | CommandId::Login
             | CommandId::Logout
-            | CommandId::Model
             | CommandId::RefreshModels
-            | CommandId::Remember
             | CommandId::Resume
-            | CommandId::Rewind
             | CommandId::Sessions
-            | CommandId::Tree
             | CommandId::Config
-            | CommandId::Context
-            | CommandId::Permissions
             | CommandId::Info
             | CommandId::Init
             | CommandId::Help
-            | CommandId::Compact
-            | CommandId::Handoff
             | CommandId::Copy
             | CommandId::Skills
             | CommandId::Theme
-            | CommandId::Hooks
             | CommandId::Agents
             | CommandId::CreateAgent
             | CommandId::Attach
@@ -46,15 +131,15 @@ impl CommandContext {
             | CommandId::Diff
             | CommandId::Doctor
             | CommandId::Jobs
+            | CommandId::Triggers
             | CommandId::Limits
+            | CommandId::Machines
             | CommandId::Export
-            | CommandId::Mcp
             | CommandId::Title
             | CommandId::Workflow
-            | CommandId::Side
             | CommandId::Spend
             | CommandId::Todo
-            | CommandId::Exit => true,
+            | CommandId::Exit => Self::Nothing,
         }
     }
 }

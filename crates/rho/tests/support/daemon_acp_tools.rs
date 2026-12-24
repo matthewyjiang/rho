@@ -378,8 +378,8 @@ pub(super) async fn new_drawn_claude_session(
 
 /// The Express notation for the surfaces a `ui` call can show.
 fn express_notation() -> String {
-    Express::new(vec![Catalog::basic().clone()])
-        .expect("the basic catalog compiles")
+    Express::with_default(Catalog::basic().clone(), vec![Catalog::rho().clone()])
+        .expect("the catalogs compile")
         .prompt(&PromptOptions {
             framing: Framing::Bare,
             allowed: Some(vec![

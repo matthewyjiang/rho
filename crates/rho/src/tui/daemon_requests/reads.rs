@@ -45,8 +45,7 @@ impl Read {
         let view = match self {
             Self::Mcp => {
                 let answer = on_attachment(&mut target, |link, session| async move {
-                    link.request::<SessionMcp>(&SessionMcpParams { session })
-                        .await
+                    link.ask::<SessionMcp>(&SessionMcpParams { session }).await
                 })
                 .await;
                 DaemonView::McpInventory(match answer {
@@ -62,11 +61,8 @@ impl Read {
                 let answer = on_attachment(&mut target, |link, session| {
                     let output = output.clone();
                     async move {
-                        link.request::<SessionProcesses>(&SessionProcessesParams {
-                            session,
-                            output,
-                        })
-                        .await
+                        link.ask::<SessionProcesses>(&SessionProcessesParams { session, output })
+                            .await
                     }
                 })
                 .await;
@@ -80,10 +76,8 @@ impl Read {
             }
             Self::BackgroundEnded => {
                 let answer = on_attachment(&mut target, |link, session| async move {
-                    link.request::<SessionBackgroundEnded>(&SessionBackgroundEndedParams::new(
-                        session,
-                    ))
-                    .await
+                    link.ask::<SessionBackgroundEnded>(&SessionBackgroundEndedParams::new(session))
+                        .await
                 })
                 .await;
                 DaemonView::Background(BackgroundUpdate::Ended(match answer {
@@ -93,7 +87,7 @@ impl Read {
             }
             Self::Inspect(report) => {
                 let answer = on_attachment(&mut target, |link, session| async move {
-                    link.request::<SessionInspect>(&SessionInspectParams { session, report })
+                    link.ask::<SessionInspect>(&SessionInspectParams { session, report })
                         .await
                 })
                 .await;

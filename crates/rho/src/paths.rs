@@ -490,6 +490,11 @@ pub(crate) fn prompt_history_database_path() -> anyhow::Result<PathBuf> {
     Ok(rho_dir()?.join("prompt-history.sqlite3"))
 }
 
+/// The unsent composer text of each session, in `rho_dir`.
+pub(crate) fn drafts_database_path(rho_dir: &Path) -> PathBuf {
+    rho_dir.join("tui-drafts.sqlite3")
+}
+
 /// Process-wide lock for tests that read or mutate `RHO_HOME` / related env.
 ///
 /// Hold this for the entire critical section. Concurrent tests that only set the

@@ -1,7 +1,7 @@
 //! The surfaces in the running TUI: showing what `ui` calls carry, moving
 //! each surface from its live card to the transcript, and the keyboard.
 
-use std::{collections::HashMap, sync::Arc};
+use std::{collections::HashMap, sync::Arc, time::Instant};
 
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use rho_a2ui::{Action, Effect, Pointer, RendererMessage};
@@ -10,7 +10,7 @@ use serde_json::Value;
 
 use super::{
     focus::{is_focus_chord, EditKey, NavKey},
-    tree::{Control, FieldKind, Focusable, SurfaceTree, Target},
+    tree::{Button, Control, FieldKind, Focusable, SurfaceTree, Target},
     Editing, Keyboard, SurfaceEntry, SurfaceFocus, SurfaceView, Surfaces,
 };
 use crate::tui::{line_editor::LineEditor, tool_call_batch::LiveToolKey, App, ComposerMode, Entry};
@@ -25,9 +25,11 @@ impl App {
         messages: &[Value],
         replayed: bool,
     ) {
+        let first = self.surfaces.store.drawn_under(&surface).is_none();
         if !self.surfaces.store.apply(&call, &surface, messages) {
             return;
         }
+        self.surfaces.session = self.info.session.daemon.id().map(str::to_owned);
         let entry = SurfaceEntry {
             call,
             surface,
@@ -40,7 +42,7 @@ impl App {
             // first, whether or not it waited.
             let composer_free = matches!(self.input_ui.composer(), ComposerMode::Input)
                 && !self.input_ui.has_pending_draft();
-            if !replayed && composer_free && !self.surfaces.has_keyboard() {
+            if first && !replayed && composer_free && self.surfaces.focus.is_free(Instant::now()) {
                 self.surfaces.focus = SurfaceFocus::Navigating {
                     surface: entry.surface.clone(),
                     index: 0,
@@ -66,9 +68,30 @@ impl App {
         }
     }
 
-    /// Forgets every surface, as a reset replay starts the session over.
+    /// Start the processor over, keeping expansion choices only within
+    /// the same followed session.
     pub(in crate::tui) fn clear_surfaces(&mut self) {
-        self.surfaces = Surfaces::default();
+        if self.surfaces.session.is_some()
+            && self.surfaces.session.as_deref() == self.info.session.daemon.id()
+        {
+            self.surfaces.store.begin_replay();
+            self.surfaces.live.clear();
+            self.surfaces.focus = SurfaceFocus::Idle;
+        } else {
+            self.surfaces = Surfaces::default();
+        }
+    }
+
+    pub(in crate::tui) fn finish_surface_replay(&mut self) {
+        if self.surfaces.store.finish_replay() {
+            self.sync_surfaces();
+        }
+    }
+
+    pub(in crate::tui) fn release_surface_answers(&mut self) {
+        if self.surfaces.store.clear_answers() {
+            self.sync_surfaces();
+        }
     }
 
     fn is_live_call(&self, call: &ToolCallId) -> bool {
@@ -82,6 +105,7 @@ impl App {
     /// after anything that changes one: messages, an edit, the keyboard
     /// moving. Entries whose snapshot is unchanged keep their lines.
     fn sync_surfaces(&mut self) {
+        self.surfaces.reveal = self.surfaces.has_keyboard();
         let mut trees: HashMap<String, Option<Arc<SurfaceTree>>> = HashMap::new();
         let store = &self.surfaces.store;
         let mut tree_of = |surface: &str| {
@@ -90,11 +114,53 @@ impl App {
                 .or_insert_with(|| store.tree(surface).map(Arc::new))
                 .clone()
         };
-        // The keyboard stays on a surface only while it has that control.
+        // The index belongs to the last painted tree, even when a local
+        // edit (not an incoming call) reorders a templated list.
         if let Some((surface, index)) = self.surfaces.focus.place() {
-            let controls = tree_of(surface).map_or(0, |tree| tree.focusables.len());
-            if index >= controls {
-                self.surfaces.focus = SurfaceFocus::Idle;
+            let old = self
+                .surfaces
+                .live
+                .iter()
+                .chain(
+                    self.history
+                        .entries()
+                        .iter()
+                        .rev()
+                        .filter_map(|entry| match entry {
+                            Entry::Surface(shown) => Some(shown),
+                            _ => None,
+                        }),
+                )
+                .find(|entry| entry.surface == surface && entry.view.is_some());
+            let next = tree_of(surface);
+            let incoming = old.is_some_and(|entry| store.drawn_under(surface) != Some(&entry.call));
+            if let Some((view, previous)) =
+                old.and_then(|entry| entry.view.as_ref()).and_then(|view| {
+                    view.tree
+                        .focusables
+                        .get(index)
+                        .map(|previous| (view, previous))
+                })
+            {
+                let same_stop =
+                    matches!(view.keyboard, Keyboard::On { index: old, .. } if old == index);
+                // Typing into a template's field changes the list it is in.
+                let typing =
+                    !incoming && matches!(self.surfaces.focus, SurfaceFocus::Editing { .. });
+                let now = store.stands_for(surface, previous);
+                if same_stop
+                    && (view.stands_for.context != now.context
+                        || !typing && view.stands_for.list != now.list)
+                {
+                    self.surfaces.focus = SurfaceFocus::LOST;
+                } else {
+                    self.surfaces.focus.follow(previous, next.as_deref());
+                }
+            } else if next
+                .as_ref()
+                .is_none_or(|tree| index >= tree.focusables.len())
+            {
+                self.surfaces.focus = SurfaceFocus::LOST;
             }
         }
         let reachable = store
@@ -127,13 +193,24 @@ impl App {
                     }),
                 },
                 SurfaceFocus::Idle
+                | SurfaceFocus::Disarmed { .. }
                 | SurfaceFocus::Navigating { .. }
                 | SurfaceFocus::Editing { .. } => Keyboard::Away {
                     reachable: reachable.as_deref() == Some(entry.surface.as_str()),
                 },
             };
+            let tree = tree_of(&entry.surface)?;
+            let focused = match keyboard {
+                Keyboard::On { index, .. } => tree.focusables.get(index),
+                Keyboard::Away { .. } => None,
+            };
             Some(SurfaceView {
-                tree: tree_of(&entry.surface)?,
+                stands_for: Box::new(
+                    focused
+                        .map(|control| store.stands_for(&entry.surface, control))
+                        .unwrap_or_default(),
+                ),
+                tree,
                 keyboard,
             })
         };
@@ -184,7 +261,6 @@ impl App {
             Some(surface) => {
                 self.surfaces.focus = SurfaceFocus::Navigating { surface, index: 0 };
                 self.sync_surfaces();
-                // The latest surface is near the end of the transcript.
                 self.scroll_history_to_bottom();
             }
             None => self.notify_status("no surface to interact with"),
@@ -208,6 +284,8 @@ impl App {
             return false;
         }
         let Some((surface, index)) = self.surfaces.focus.place() else {
+            // Whoever pastes a prompt means the next Enter for it.
+            self.surfaces.focus = SurfaceFocus::Idle;
             return false;
         };
         let kind = self.surfaces.store.tree(surface).and_then(|tree| {
@@ -233,6 +311,22 @@ impl App {
         true
     }
 
+    /// Whether `key` is an Enter or Space still meant for a control that took
+    /// an answer or is gone. Any other key is the composer's, and so is what
+    /// follows it. Comes before the composer collects typed text.
+    pub(in crate::tui) fn ignores_stale_press(&mut self, key: KeyEvent, now: Instant) -> bool {
+        if !matches!(self.input_ui.composer(), ComposerMode::Input)
+            || !matches!(self.surfaces.focus, SurfaceFocus::Disarmed { .. })
+        {
+            return false;
+        }
+        if NavKey::of(key) == Some(NavKey::Activate) && self.surfaces.focus.ignores_press(now) {
+            return true;
+        }
+        self.surfaces.focus = SurfaceFocus::Idle;
+        false
+    }
+
     /// Handles `key` while the keyboard is on a surface. Of the keys the
     /// surface has no use for, chords such as Ctrl+C go on to the rest
     /// of the TUI, and the others are dropped, so none edits the
@@ -250,9 +344,9 @@ impl App {
                 (index < tree.focusables.len()).then(|| tree.focusables.remove(index))
             })
         else {
-            self.surfaces.focus = SurfaceFocus::Idle;
+            self.surfaces.focus = SurfaceFocus::LOST;
             self.sync_surfaces();
-            return false;
+            return true;
         };
         let handled = if matches!(self.surfaces.focus, SurfaceFocus::Editing { .. }) {
             self.edit_field(key, &control)
@@ -266,6 +360,9 @@ impl App {
             }
         };
         if handled {
+            if !self.surfaces.has_keyboard() {
+                self.scroll_history_to_bottom();
+            }
             self.input_ui.clear_paste_burst();
             self.ctrl_c_streak = 0;
             self.sync_surfaces();
@@ -414,16 +511,18 @@ impl App {
             }
             (NavKey::Left, _) => self.move_focus(surface, index, /*forward*/ false),
             (NavKey::Right, _) => self.move_focus(surface, index, /*forward*/ true),
-            (
-                NavKey::Activate,
-                Control::Button {
-                    action: Some(action),
-                },
-            ) => {
-                self.run_surface_action(surface, target, &action).await;
+            (NavKey::Activate, Control::Button(Button::Ready { action, group })) => {
+                self.run_surface_action(surface, target, &action, &group)
+                    .await;
             }
-            (NavKey::Activate, Control::Button { action: None }) => {
+            (NavKey::Activate, Control::Button(Button::Invalid)) => {
                 self.notify_status("the button is disabled until its checks pass");
+            }
+            (NavKey::Activate, Control::Button(Button::Locked | Button::Sent)) => {
+                self.notify_status("answer already sent");
+            }
+            (NavKey::Activate, Control::Collapsible { open }) => {
+                self.surfaces.store.open_section(surface, target, !open);
             }
             (NavKey::Activate, Control::Modal) => {
                 let open = self.surfaces.store.local(surface, target) != 0;
@@ -531,14 +630,21 @@ impl App {
     /// Runs the action of the button the user pressed: an event goes to
     /// the session, and the keyboard returns to the composer, where the
     /// model's reply is followed; a function runs here.
-    async fn run_surface_action(&mut self, surface: &str, target: &Target, action: &Action) {
+    async fn run_surface_action(
+        &mut self,
+        surface: &str,
+        target: &Target,
+        action: &Action,
+        group: &Target,
+    ) {
         let Some(dispatched) = self.surfaces.store.dispatch(surface, target, action) else {
             return;
         };
         for message in &dispatched.outbound {
             match message {
                 RendererMessage::Action(_) => {
-                    self.info
+                    let accepted = self
+                        .info
                         .session
                         .daemon
                         .surface_action(
@@ -547,7 +653,14 @@ impl App {
                             dispatched.data_model.clone(),
                         )
                         .await;
-                    self.surfaces.focus = SurfaceFocus::Idle;
+                    if accepted {
+                        self.surfaces
+                            .store
+                            .answered(surface, group.clone(), target.clone());
+                        self.surfaces.focus = SurfaceFocus::Disarmed {
+                            pressed: Some(Instant::now()),
+                        };
+                    }
                 }
                 RendererMessage::Error(error) => self.insert_entry(&Entry::Error(format!(
                     "could not run the surface action: {}",

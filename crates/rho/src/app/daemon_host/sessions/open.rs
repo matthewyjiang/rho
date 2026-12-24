@@ -45,7 +45,7 @@ use super::{
     budget::ModelSlot,
     engine::Engine,
     open_failed::open_failed,
-    pull_request_wake::PullRequestWake,
+    run_services::RunServices,
     setup::{Base, Setup},
     Owner,
 };
@@ -71,7 +71,6 @@ use crate::{
         subagent_pool::SubagentPool,
         tools_prompt::{ModelSettles, ToolSourceLoad},
     },
-    browser::Browsers,
     browser::SessionBrowser,
     caller_context::CallerContext,
     config::Config,
@@ -332,15 +331,6 @@ enum Purpose<'a> {
     },
     /// Only reading what it saved.
     Read,
-}
-
-/// The daemon's services that a session it runs serves its tools from.
-#[derive(Clone, Copy)]
-pub(super) struct RunServices<'a> {
-    pub(super) rho_home: &'a Path,
-    pub(super) pull_requests: &'a PullRequestWake,
-    /// `None` in a build without the browser.
-    pub(super) browsers: Option<&'a Arc<Browsers>>,
 }
 
 /// The environment a client's `environment` gives a session's children:
@@ -678,7 +668,8 @@ async fn open_runtime(
     // warming, not the offer.
     let cache_warming = match idle_turns {
         IdleTurns::Host if config.keep_cache_warm => CacheWarming::Host(Default::default()),
-        IdleTurns::Host | IdleTurns::Never => CacheWarming::None,
+        IdleTurns::Host => CacheWarming::Followed(Default::default()),
+        IdleTurns::Never => CacheWarming::None,
     };
     // Bound before the tools are built, so the session's pull request inbox
     // is keyed by the id it opens with, and its processes' temp dir named
@@ -707,13 +698,14 @@ async fn open_runtime(
     // session an agent of another runtime runs is gated by the same wait,
     // above (`acp_background::idle_delivery`). Likewise, only such a session
     // hears of the turns it starts in other sessions through session
-    // control (see `peer_wake`).
-    let (pull_requests, peer_sessions) = match background_wait {
+    // control (see `peer_wake`), and takes triggers' runs.
+    let (pull_requests, triggers, peer_sessions) = match background_wait {
         BackgroundWait::HostTurns => (
             services.map(|services| services.pull_requests.inbox(&id, cwd)),
+            services.map(|services| services.trigger_inbox(&id)),
             Some(PeerInbox::default()),
         ),
-        BackgroundWait::HostWakes | BackgroundWait::HoldPrompt => (None, None),
+        BackgroundWait::HostWakes | BackgroundWait::HoldPrompt => (None, None, None),
     };
     // Every session the daemon runs may browse, whoever starts its turns:
     // the browser needs nothing to wake it.
@@ -734,6 +726,7 @@ async fn open_runtime(
             questions,
             surfaces,
             pull_requests,
+            triggers,
             browser: browser.clone(),
             peer_sessions,
             starter_report,
@@ -846,8 +839,8 @@ async fn open_runtime(
 /// agent it was saved as, refused when that agent is gone, so a reopen never
 /// runs a session as another agent (#1661), on the runtime that runs its
 /// turns. It runs the agent's current
-/// tools and model with the instructions the session was created
-/// with (see [`agent_reopen::reopened`]). A session `/agent:` rebound binds
+/// tools and model with the instructions its conversation runs
+/// on (see [`agent_reopen::reopened`]). A session `/agent:` rebound binds
 /// the root it was rebound from; the runtime then binds the child again
 /// under that root's tools, with the child's own instructions. A runtime's
 /// session agent runs its current definition, as it does a session a
@@ -989,7 +982,7 @@ fn bind_agent(
         config,
         environment.credentials().as_ref(),
     )?;
-    bound.origin = (bound.definition() == &entry.definition).then_some(entry.metadata.origin);
+    bound.origin = Some(entry.metadata.origin);
     Ok(bound)
 }
 

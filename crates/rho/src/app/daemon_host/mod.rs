@@ -54,6 +54,7 @@ mod cliproxyapi;
 mod compression;
 mod configured;
 mod devices;
+mod ending;
 mod features;
 mod global_files;
 mod hooks_config;
@@ -79,6 +80,7 @@ mod mcp_status;
 mod mesh;
 mod models;
 mod monitor;
+mod outside_wakes;
 mod plugins;
 mod providers;
 mod push;
@@ -89,6 +91,7 @@ mod runtimes;
 mod sessions;
 mod settings;
 mod settings_service;
+pub(super) mod shared_setup;
 mod skills;
 mod store;
 mod subagents;
@@ -115,6 +118,7 @@ const HISTORY_READS: usize = 2;
 
 /// The daemon's protocol service.
 pub(super) struct DaemonHost {
+    shared_setup: Arc<shared_setup::SharedStore>,
     socket: PathBuf,
     started_at: u64,
     started: Instant,
@@ -182,6 +186,11 @@ impl DaemonHost {
         let login = Arc::new(UserLogin::of_this_account());
         let forges = ForgeRegistry::for_daemon(Arc::clone(&login));
         let sessions = Sessions::new(Arc::clone(&jobs), rho_home, forges);
+        let shared_setup = Arc::new(shared_setup::SharedStore::new(
+            this_machine.state_dir(),
+            this_machine.identity().id,
+            Arc::clone(sessions.settings()),
+        ));
         let uploads = sessions::uploads::Service::start(&sessions);
         machine_fs::lead_folders::serve(rho_home, sessions.made_folders());
         sessions.resume_after_restart(interrupted_by_restart);
@@ -219,7 +228,12 @@ impl DaemonHost {
                 .with_runtime_installs(Arc::clone(&work.installs))
                 .with_logins(Arc::clone(&logins))
                 .with_push(Arc::clone(&push))
-                .with_mesh(this_machine.clone(), Arc::clone(&sessions)),
+                .with_mesh(
+                    this_machine.clone(),
+                    Arc::clone(&sessions),
+                    Arc::clone(&shared_setup),
+                ),
+            shared_setup,
             work,
             sessions,
             logins,
@@ -244,42 +258,6 @@ impl DaemonHost {
         self.machine
             .links()
             .expect("a daemon's machine keeps its links")
-    }
-
-    /// Starts the daemon's stop: refuses new sessions and prompts, detaches
-    /// every attached client as `daemon_stopping`, then requests the
-    /// transport's `shutdown`, which closes the connections, each told how
-    /// the daemon ends (`rho/daemon/stopping`). How every stop begins, from
-    /// `rho/daemon/stop` or a signal.
-    pub(super) fn begin_stop(&self) {
-        self.begin(Ending::Stop);
-    }
-
-    /// Starts the daemon's restart, as [`Self::begin_stop`] starts its stop
-    /// but telling clients `restarting`; the caller re-executes the daemon
-    /// once its turns are stopped. The session turns it interrupts that may
-    /// continue are marked for the re-executed daemon to continue (see
-    /// `sessions/restart_resume.rs`).
-    pub(super) fn begin_restart(&self) {
-        self.begin(Ending::Restart);
-    }
-
-    /// Starts the daemon's stop for a client that has another daemon take
-    /// its place, as [`Self::begin_stop`] does but telling clients so.
-    fn begin_replace(&self) {
-        self.begin(Ending::Replace);
-    }
-
-    fn begin(&self, ending: Ending) {
-        self.shutdown.request(ending, |ending| {
-            // Before any turn stops, so the registry records each turn the
-            // stop interrupts as this ending leaves it.
-            self.jobs.stopping_for(ending);
-            self.sessions.begin_stop(match ending {
-                Ending::Stop | Ending::Replace => DetachReason::DaemonStopping,
-                Ending::Restart => DetachReason::Restarting,
-            });
-        });
     }
 
     /// Everything a restart would cut short, which an upgrade waits for.
@@ -311,14 +289,6 @@ impl DaemonHost {
     /// Deletes the sync journal if it expired while the daemon was down.
     pub(super) async fn sweep_sync_journal(&self) {
         self.sync.sweep_journal().await;
-    }
-
-    /// Polls the sessions' pull requests, tells their clients when they
-    /// change, and marks a session done when the last of those linked to it
-    /// merges, until the daemon starts stopping. News opens no session until
-    /// clients had `reconnect` to come back after the daemon's start.
-    pub(super) async fn poll_pull_requests(&self, reconnect: Duration) {
-        self.sessions.poll_pull_requests(reconnect).await;
     }
 
     /// Finishes or undoes the deletes of worktrees the last daemon left

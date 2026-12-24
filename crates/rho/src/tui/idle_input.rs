@@ -1,7 +1,6 @@
 use crate::tui::DefaultTerminal;
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
-use super::session_attach::AttachPhase;
 use super::{
     command_actions::CommandSubmission,
     command_palette::{slash_command_args, CommandPaletteKeyOutcome},
@@ -90,12 +89,12 @@ impl App {
             ComposerMode::Picker(_) => self.handle_picker_key(key, terminal).await,
             ComposerMode::Panel(_) => {
                 let handled = self.handle_panel_overlay_key(key, terminal);
-                self.attach_from_jobs_view(AttachPhase::Idle { terminal })
-                    .await;
+                self.open_from_sessions_view(terminal).await;
                 Ok(handled)
             }
             ComposerMode::Side => Ok(self.handle_side_chat_key(key, terminal)),
             ComposerMode::TranscriptSearch(_) => Ok(self.handle_transcript_search_key(key)),
+            ComposerMode::Cards(_) => Ok(self.handle_card_key(key, terminal)?),
             // Approvals are handled on the during-turn path, not idle input.
             ComposerMode::Approval(_) => Ok(false),
         }
@@ -106,7 +105,10 @@ impl App {
         key: KeyEvent,
         terminal: &mut DefaultTerminal,
     ) -> anyhow::Result<()> {
-        if self.handle_sessions_key(key) || self.handle_paste_burst_key(key) {
+        if self.ignores_stale_press(key, std::time::Instant::now())
+            || self.handle_sessions_key(key)
+            || self.handle_paste_burst_key(key)
+        {
             return Ok(());
         }
 
@@ -189,7 +191,7 @@ impl App {
                     self.clear_submitted_input();
                     self.input_ui
                         .set_submission_mode(InputSubmissionMode::ParseCommands);
-                    self.notify_status("input cleared; press ctrl-c again to quit");
+                    self.notify_status("input cleared; press Ctrl+C again to quit");
                     self.ctrl_c_streak = 1;
                 } else {
                     self.should_quit = true;
@@ -252,10 +254,13 @@ impl App {
 
         match self.parse_input_command() {
             Ok(Some(invocation)) => {
+                // The composer keeps what is not sent.
+                if self.refuse_command(&invocation) {
+                    return Ok(());
+                }
                 if super::daemon_gate::command_route(invocation.id)
                     == super::daemon_gate::CommandRoute::Prompt
                 {
-                    // The composer keeps what is not sent.
                     if !self.daemon_offers_built_in(invocation.id) {
                         self.daemon_command_unavailable(&invocation.name);
                         return Ok(());

@@ -48,6 +48,13 @@ impl App {
             info.services.settings.prompt_history_limit,
             info.services.pending_prompt_history.take(),
         );
+        // A `--no-save` launch writes nothing it would have to forget.
+        let drafts = super::drafts::Drafts::new(
+            (!info.session.no_save)
+                .then(crate::paths::rho_dir)
+                .and_then(Result::ok)
+                .map(|rho_dir| crate::paths::drafts_database_path(&rho_dir)),
+        );
         let notifier = super::notifications::TerminalNotifier::new(
             super::notifications::NotificationChannel::detect(|key| std::env::var(key).ok()),
         );
@@ -98,27 +105,31 @@ impl App {
             usage: UsageUi::default(),
             model_metadata: None,
             prompt_history,
+            drafts,
+            left_side_chats: Default::default(),
             held_turns: std::collections::VecDeque::new(),
             start_follow_ups: false,
             model_picker_scope_override: None,
             internal_agent_model_target: None,
             pending_auto_classifier_demote: false,
             agent_editor_session: None,
-            sessions_hub_state: super::sessions_hub::SessionsHubState::default(),
-            pending_sessions_task: None,
-            jobs_view_attach: None,
+            sessions_view_opens: None,
+            sessions_leftovers: Default::default(),
             daemon_options: None,
             persistent_reasoning: None,
+            session_engine: Default::default(),
             daemon_option_requests: Default::default(),
             launch_switch: None,
             daemon_title: None,
             daemon_compact_turn: None,
             info_compaction_read: Default::default(),
             awaited_daemon_report: None,
+            hooks_refusal_shown: None,
             daemon_rail: Default::default(),
             pull_requests: PullRequests::launched(Instant::now()),
             daemon_login: None,
             daemon_settings: None,
+            machines: Default::default(),
             todo_list: None,
             clipboard: Box::new(SystemClipboard::default()),
             media_attach_tasks: Vec::new(),

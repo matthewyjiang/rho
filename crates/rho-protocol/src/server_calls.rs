@@ -19,6 +19,7 @@ use crate::{
     server_mesh::MeshCall,
     server_skills::SkillsCall,
     server_sync::SyncCall,
+    server_triggers::TriggerService as _,
     server_worktrees::WorktreeService as _,
     ErrorCode, RpcError,
 };
@@ -114,6 +115,10 @@ pub(crate) enum ServiceCall {
     PruneWorktrees(WorktreePruneParams),
     ListWorktrees(WorktreeListParams),
     DeleteWorktrees(WorktreeDeleteParams),
+    SaveTrigger(TriggersSaveParams),
+    RemoveTrigger(TriggersRemoveParams),
+    PauseTrigger(TriggersPauseParams),
+    RunTrigger(TriggersRunParams),
     ListRuntimes(RuntimeListParams),
     ReadLimits(LimitsReadParams, Option<ClientEnvironment>),
     ReadUsageHistory(UsageHistoryReadParams),
@@ -159,6 +164,11 @@ pub(crate) enum ServiceCall {
     RefreshModels(ModelRefreshParams),
     GlobalFiles(GlobalFilesCall),
     Skills(SkillsCall),
+    SharedStart(SharedStartParams),
+    SharedStop(SharedStopParams),
+    SharedSet(SharedSetParams),
+    SharedOnlyHere(SharedOnlyHereParams),
+    SharedFollow(SharedFollowParams),
     Sync(SyncCall),
     Browser(BrowserCall),
     Mesh(MeshCall),
@@ -192,6 +202,11 @@ impl ServiceCall {
             method if method.starts_with(SkillsCall::PREFIX) => {
                 SkillsCall::decode(method, params).map(Self::Skills)
             }
+            SHARED_START => decode_params::<SharedStart>(params).map(Self::SharedStart),
+            SHARED_STOP => decode_params::<SharedStop>(params).map(Self::SharedStop),
+            SHARED_SET => decode_params::<SharedSet>(params).map(Self::SharedSet),
+            SHARED_ONLY_HERE => decode_params::<SharedOnlyHere>(params).map(Self::SharedOnlyHere),
+            SHARED_FOLLOW => decode_params::<SharedFollow>(params).map(Self::SharedFollow),
             method if method.starts_with(SyncCall::PREFIX) => {
                 SyncCall::decode(method, params).map(Self::Sync)
             }
@@ -307,6 +322,10 @@ impl ServiceCall {
             WORKTREE_PRUNE => decode_params::<WorktreePrune>(params).map(Self::PruneWorktrees),
             WORKTREE_LIST => decode_params::<WorktreeList>(params).map(Self::ListWorktrees),
             WORKTREE_DELETE => decode_params::<WorktreeDelete>(params).map(Self::DeleteWorktrees),
+            TRIGGERS_SAVE => decode_params::<TriggersSave>(params).map(Self::SaveTrigger),
+            TRIGGERS_REMOVE => decode_params::<TriggersRemove>(params).map(Self::RemoveTrigger),
+            TRIGGERS_PAUSE => decode_params::<TriggersPause>(params).map(Self::PauseTrigger),
+            TRIGGERS_RUN => decode_params::<TriggersRun>(params).map(Self::RunTrigger),
             RUNTIME_LIST => decode_params::<RuntimeList>(params).map(Self::ListRuntimes),
             PROVIDER_LIST => decode_params::<ProviderList>(params).map(Self::ListProviders),
             LIMITS_CLIPROXYAPI_GET => decode_params::<MonitorGet>(params)
@@ -445,6 +464,10 @@ impl ServiceCall {
             | Self::PruneWorktrees(_)
             | Self::ListWorktrees(_)
             | Self::DeleteWorktrees(_)
+            | Self::SaveTrigger(_)
+            | Self::RemoveTrigger(_)
+            | Self::PauseTrigger(_)
+            | Self::RunTrigger(_)
             | Self::ListRuntimes(_)
             | Self::ReadLimits(..)
             | Self::ReadUsageHistory(_)
@@ -492,6 +515,11 @@ impl ServiceCall {
             | Self::SeeSession(_)
             | Self::GlobalFiles(_)
             | Self::Skills(_)
+            | Self::SharedStart(_)
+            | Self::SharedStop(_)
+            | Self::SharedSet(_)
+            | Self::SharedOnlyHere(_)
+            | Self::SharedFollow(_)
             | Self::Sync(_) => None,
         }
     }
@@ -571,6 +599,10 @@ impl ServiceCall {
             | Self::PruneWorktrees(_)
             | Self::ListWorktrees(_)
             | Self::DeleteWorktrees(_)
+            | Self::SaveTrigger(_)
+            | Self::RemoveTrigger(_)
+            | Self::PauseTrigger(_)
+            | Self::RunTrigger(_)
             | Self::ListRuntimes(_)
             | Self::ReadLimits(..)
             | Self::ReadUsageHistory(_)
@@ -616,6 +648,11 @@ impl ServiceCall {
             | Self::RefreshModels(_)
             | Self::GlobalFiles(_)
             | Self::Skills(_)
+            | Self::SharedStart(_)
+            | Self::SharedStop(_)
+            | Self::SharedSet(_)
+            | Self::SharedOnlyHere(_)
+            | Self::SharedFollow(_)
             | Self::Sync(_)
             | Self::Mesh(_) => Schedule::OwnTask,
             Self::Host(call) if call.in_place() => Schedule::InPlace,
@@ -800,6 +837,18 @@ impl ServiceCall {
             Self::DeleteWorktrees(params) => {
                 answer::<WorktreeDelete, _>(|| service.host().worktrees().delete(params))
             }
+            Self::SaveTrigger(params) => {
+                answer::<TriggersSave, _>(|| service.host().triggers().save(params))
+            }
+            Self::RemoveTrigger(params) => {
+                answer::<TriggersRemove, _>(|| service.host().triggers().remove(params))
+            }
+            Self::PauseTrigger(params) => {
+                answer::<TriggersPause, _>(|| service.host().triggers().pause(params))
+            }
+            Self::RunTrigger(params) => {
+                answer::<TriggersRun, _>(|| service.host().triggers().run(params))
+            }
             Self::ListRuntimes(params) => {
                 answer::<RuntimeList, _>(|| service.list_runtimes(params))
             }
@@ -924,6 +973,15 @@ impl ServiceCall {
             }
             Self::GlobalFiles(call) => call.run(service),
             Self::Skills(call) => call.run(service),
+            Self::SharedStart(params) => answer::<SharedStart, _>(|| service.shared_start(params)),
+            Self::SharedStop(params) => answer::<SharedStop, _>(|| service.shared_stop(params)),
+            Self::SharedSet(params) => answer::<SharedSet, _>(|| service.shared_set(params)),
+            Self::SharedOnlyHere(params) => {
+                answer::<SharedOnlyHere, _>(|| service.shared_only_here(params))
+            }
+            Self::SharedFollow(params) => {
+                answer::<SharedFollow, _>(|| service.shared_follow(params))
+            }
             Self::Sync(call) => call.run(service),
             Self::Mesh(call) => boxed(|| call.run(service.host().mesh(), caller.clone())),
             Self::Browser(call) => boxed(|| call.run(service, caller.connection)),

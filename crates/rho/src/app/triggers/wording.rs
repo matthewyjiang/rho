@@ -1,0 +1,238 @@
+//! A trigger in words: when it runs, how it stands, and what came of what
+//! was asked of it. The tool, `rho triggers` and `/triggers` all say it so.
+
+use std::time::Duration;
+
+use chrono::{DateTime, TimeZone};
+use rho_protocol::{
+    ClientError, JobState, ListedTrigger, SessionId, Trigger, TriggerHold, TriggerRunAnswer,
+    TriggerTarget, TriggerTime,
+};
+
+use super::limits::LimitReached;
+
+/// The time `every` or `at` names: `30m` or `1 day`, or `09:00`. Neither is
+/// a trigger that runs only by hand.
+///
+/// # Errors
+///
+/// When both are given, or `every` is no duration in whole seconds. The
+/// service checks the rest, as for a time any client sends.
+pub(crate) fn time_of(
+    every: Option<&str>,
+    at: Option<&str>,
+) -> Result<Option<TriggerTime>, String> {
+    match (every, at) {
+        (None, None) => Ok(None),
+        (None, Some(at)) => Ok(Some(TriggerTime::Daily {
+            at: at.trim().to_owned(),
+        })),
+        (Some(every), None) => humantime::parse_duration(every.trim())
+            .map(|every| {
+                Some(TriggerTime::Every {
+                    seconds: every.as_secs(),
+                })
+            })
+            .map_err(|_| format!("`{every}` is not a time like 30m, 2h or 1day")),
+        (Some(_), Some(_)) => {
+            Err("a trigger runs either every so often or at a time of day".into())
+        }
+    }
+}
+
+/// `Every hour`, `Every 5 minutes`, `Every day at 09:00` or `By hand`.
+pub(crate) fn when(time: Option<&TriggerTime>) -> String {
+    match time {
+        None => "By hand".into(),
+        Some(TriggerTime::Every { seconds }) => every(*seconds),
+        Some(TriggerTime::Daily { at }) => format!("Every day at {at}"),
+        Some(_) => "At a time this Rho does not know".into(),
+    }
+}
+
+fn every(seconds: u64) -> String {
+    for (unit, name) in [(24 * 60 * 60, "day"), (60 * 60, "hour"), (60, "minute")] {
+        if seconds == unit {
+            return format!("Every {name}");
+        }
+        if seconds != 0 && seconds.is_multiple_of(unit) {
+            return format!("Every {} {name}s", seconds / unit);
+        }
+    }
+    format!(
+        "Every {}",
+        humantime::format_duration(Duration::from_secs(seconds))
+    )
+}
+
+/// When a run was, seen at `now`: `15:20`, or `15:20 · due 09:00` for a late
+/// one. A time of another day than the one it is read beside has its date.
+pub(super) fn ran_at<Z: TimeZone>(at: u64, due: Option<u64>, now: u64, zone: &Z) -> String {
+    let ran = clock(at, now, zone);
+    match due {
+        None => ran,
+        Some(due) => format!("{ran} · due {}", clock(due, at, zone)),
+    }
+}
+
+/// How a trigger stands, the most pressing first.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Standing<'a> {
+    /// Its last run waits for a person's answer.
+    NeedsYou,
+    CheckFailed(&'a str),
+    NotOpened(&'a str),
+    Running,
+    /// A run waits for its busy session.
+    Waiting,
+    /// The last turn in its last run's session failed.
+    Failed,
+    Paused,
+    /// Until this unix second.
+    LimitReached(u64),
+    Ready,
+}
+
+impl<'a> Standing<'a> {
+    pub(crate) fn of(listed: &'a ListedTrigger) -> Self {
+        let last = listed.last_run.as_ref().map(|run| run.state);
+        match &listed.held {
+            _ if last == Some(JobState::WaitingForInput) => Self::NeedsYou,
+            Some(TriggerHold::CheckFailed { message }) => Self::CheckFailed(message),
+            Some(TriggerHold::NotOpened { message }) => Self::NotOpened(message),
+            _ if last.is_some_and(JobState::in_progress) => Self::Running,
+            Some(TriggerHold::Waiting) => Self::Waiting,
+            _ if matches!(last, Some(JobState::Failed | JobState::TimedOut)) => Self::Failed,
+            _ if listed.trigger.paused => Self::Paused,
+            Some(TriggerHold::Limit { until }) => Self::LimitReached(*until),
+            None | Some(_) => Self::Ready,
+        }
+    }
+
+    pub(crate) fn label(self) -> &'static str {
+        match self {
+            Self::NeedsYou => "Needs you",
+            Self::CheckFailed(_) => "Check failed",
+            Self::NotOpened(_) => "Not opened",
+            Self::Running => "Running",
+            Self::Waiting => "Waiting",
+            Self::Failed => "Turn failed",
+            Self::Paused => "Paused",
+            Self::LimitReached(_) => "Limit reached",
+            Self::Ready => "Ready",
+        }
+    }
+
+    /// What went wrong, if anything did.
+    pub(crate) fn why<Z: TimeZone>(self, now: u64, zone: &Z) -> Option<String> {
+        match self {
+            Self::CheckFailed(message) | Self::NotOpened(message) => Some(message.to_owned()),
+            Self::LimitReached(until) => Some(format!(
+                "{}; it may run again from {}",
+                LimitReached::Runs { until },
+                clock(until, now, zone)
+            )),
+            Self::NeedsYou
+            | Self::Running
+            | Self::Waiting
+            | Self::Failed
+            | Self::Paused
+            | Self::Ready => None,
+        }
+    }
+}
+
+/// When a trigger runs next and did last, and where. The place comes last,
+/// for a narrow list to cut.
+pub(crate) fn facts<Z: TimeZone>(listed: &ListedTrigger, now: u64, zone: &Z) -> Vec<String> {
+    let place = match &listed.trigger.target {
+        TriggerTarget::Session { session } => format!("session {}", short(session)),
+        TriggerTarget::Workspace { path } => {
+            format!("new sessions in {}", crate::paths::display(path))
+        }
+        _ => "elsewhere".to_owned(),
+    };
+    let next = listed
+        .next_run
+        .map(|next| format!("next {}", clock(next, now, zone)));
+    let last = listed
+        .last_run
+        .as_ref()
+        .map(|run| format!("last {}", ran_at(run.at, run.due, now, zone)));
+    [next, last, Some(place)].into_iter().flatten().collect()
+}
+
+fn short(session: &SessionId) -> String {
+    session.as_str().chars().take(8).collect()
+}
+
+/// `Added trigger ci-main · Every hour`.
+pub(crate) fn added_line(trigger: &Trigger) -> String {
+    let time = when(trigger.when.as_ref());
+    let paused = if trigger.paused { " · Paused" } else { "" };
+    format!("Added trigger {} · {time}{paused}", trigger.name)
+}
+
+/// That `trigger` was added, with what its new check `printed`.
+pub(crate) fn added(trigger: &Trigger, printed: Option<&str>) -> String {
+    let added = added_line(trigger);
+    match printed.map(str::trim_end) {
+        None => added,
+        Some("") => format!("{added}\nIts check printed nothing."),
+        Some(printed) => {
+            format!("{added}\nIts check printed this, which counts as seen:\n{printed}")
+        }
+    }
+}
+
+/// Why a request failed: a refusal in its own words, without the method and
+/// code a person has no use for.
+pub(crate) fn why_failed(error: ClientError) -> String {
+    match error {
+        ClientError::Rpc { error, .. } => error.message,
+        error => error.to_string(),
+    }
+}
+
+/// What came of running a trigger by hand.
+pub(crate) fn ran(answer: &TriggerRunAnswer) -> String {
+    match answer {
+        TriggerRunAnswer::Started { session } => {
+            format!("Session {} takes the run.", session.as_str())
+        }
+        TriggerRunAnswer::Waiting {
+            session: Some(session),
+        } => format!("The run waits for session {}.", session.as_str()),
+        TriggerRunAnswer::Waiting { session: None } => {
+            "The run waits for a new session.".to_owned()
+        }
+        TriggerRunAnswer::NothingNew => {
+            "Its check printed nothing new, so nothing was sent.".to_owned()
+        }
+        _ => "It ran.".to_owned(),
+    }
+}
+
+/// `at` as `zone`'s clocks show it, with its date unless `beside` has it too.
+fn clock<Z: TimeZone>(at: u64, beside: u64, zone: &Z) -> String {
+    let local = |at: u64| {
+        let at = i64::try_from(at).ok()?;
+        Some(
+            DateTime::from_timestamp(at, 0)?
+                .with_timezone(zone)
+                .naive_local(),
+        )
+    };
+    let Some(shown) = local(at) else {
+        return "at an unknown time".into();
+    };
+    match local(beside).is_some_and(|beside| beside.date() == shown.date()) {
+        true => shown.format("%H:%M"),
+        false => shown.format("%b %-d %H:%M"),
+    }
+    .to_string()
+}
+
+#[cfg(test)]
+#[path = "wording_tests.rs"]
+mod tests;

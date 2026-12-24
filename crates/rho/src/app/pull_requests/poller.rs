@@ -31,12 +31,12 @@ use rho_sdk::SessionId;
 
 use super::{
     checkout::{Checkout, Worktree},
-    due::{self, Due},
+    due::{self, Due, ShowOf},
     gh::ReadError,
     model::{BranchId, Budget, FetchPlan, Found, PrDetail, PrId},
     reads::{keep, read_into, Read, Reads},
     record::{LinkOrigin, SessionRecord, Stood, NEWS_PER_SESSION},
-    service::{AllMerged, Applied, Detailed, Shared, State, Told, Trouble},
+    service::{AllMerged, Applied, Detailed, Shared, ShowRead, State, Told, Trouble},
     state::{CheckTally, News},
     watch::{self, Report},
 };
@@ -147,15 +147,37 @@ impl Shared {
             return;
         }
         // Asked only now: a read this one waited on may have answered it.
-        let Some(Due {
-            plan,
-            mut wants_detail,
-            shown_branches,
-        }) = due::due(&self.state(), now).remove(host)
-        else {
+        let Some(mut due) = due::due(&self.state(), now).remove(host) else {
             return;
         };
         let mut reads = Reads::default();
+        if due.plan.goes_by_commit() {
+            match reader.goes_by_branch().await {
+                Ok(false) => {}
+                // Planned again before anything is asked: the branches are
+                // looked up by name, each once and only if that is due.
+                Ok(true) => {
+                    let by_branch = self.update(|state| {
+                        state.interest.go_by_branch(host);
+                        due::due(state, now).remove(host)
+                    });
+                    let Some(by_branch) = by_branch else {
+                        return;
+                    };
+                    due = by_branch;
+                }
+                // The read would ask `describe` again, and may hang on it.
+                Err(error) => {
+                    reads.fail(host, &due.plan, &error);
+                    due = Due::default();
+                }
+            }
+        }
+        let Due {
+            plan,
+            mut wants_detail,
+            shown_branches,
+        } = due;
         read_into(&mut reader, plan, now, &mut reads).await;
         // The PR a shown branch's lookup found wants its detail as a
         // shown PR does, though the planner may not have known it.
@@ -222,16 +244,48 @@ impl Shared {
         detail
     }
 
-    /// Looks `branch` up at `now`, with the detail of the PR its last
-    /// lookup found, in one query, and the detail of a PR it finds anew in
-    /// a second: a client's show of a session's branch. Returns the detail
-    /// it read of the PR the lookup found; what it could not read is kept
-    /// as trouble, and a paused host reads nothing.
-    pub(super) async fn read_branch(&self, branch: &BranchId, now: u64) -> Option<Detailed> {
-        let mut reader = self.readers.turn(&branch.repo.host).await;
+    /// Looks the branch of `checkout` up at `now`, with the detail of the PR
+    /// its last lookup found, in one query, and the detail of a PR it finds
+    /// anew in a second: a client's show of a session's branch, which `read`
+    /// made due. Returns the detail it read of the PR the lookup found; what
+    /// it could not read is kept as trouble, and a paused host reads nothing.
+    ///
+    /// A `checkout` with a commit drops it when its host's adapter goes by
+    /// branch. It is then read only if that branch is due for `read` too,
+    /// as it may have been looked up already.
+    pub(super) async fn read_branch(
+        &self,
+        checkout: &mut Checkout,
+        read: ShowRead,
+        now: u64,
+    ) -> Option<Detailed> {
+        let mut reader = self.readers.turn(&checkout.branch()?.repo.host).await;
         if reader.paused(now).is_some() {
             return None;
         }
+        if checkout.by_commit_on().is_some() {
+            match reader.goes_by_branch().await {
+                Ok(false) => {}
+                Ok(true) => {
+                    checkout.go_by_branch();
+                    let of = ShowOf::Branch(checkout.branch()?);
+                    if !due::show_reads(&self.state(), of, read, now) {
+                        return None;
+                    }
+                }
+                Err(error) => {
+                    let plan = FetchPlan {
+                        branches: checkout.branch().into_iter().cloned().collect(),
+                        ..FetchPlan::default()
+                    };
+                    let mut reads = Reads::default();
+                    reads.fail(reader.host(), &plan, &error);
+                    self.keep_unjudged(reads, now);
+                    return None;
+                }
+            }
+        }
+        let branch = checkout.branch()?;
         let known = self.state().found(branch).cloned();
         let plan = FetchPlan {
             branches: vec![branch.clone()],
@@ -290,7 +344,7 @@ impl Shared {
                 };
                 let snapshot = state.snapshots.entry(pr).or_default();
                 match read {
-                    Read::Summary(summary) => snapshot.saw_summary(summary, now),
+                    Read::Summary(summary) => snapshot.saw_summary(*summary, now),
                     Read::Detail(detail) => snapshot.saw_unjudged(*detail, now),
                     Read::Refused(why) => snapshot.show_failed(Trouble::Refused(why), now),
                     Read::Failed(error) => snapshot.show_failed(Trouble::Failed(error), now),
@@ -311,6 +365,11 @@ impl Shared {
             link_branch_pull_requests(state, host, now)
         });
         let shown = due::shown(state, now);
+        let kept: HashSet<BranchId> = state
+            .interest
+            .sessions()
+            .filter_map(|(_, looked)| state.kept(looked.checkout()).cloned())
+            .collect();
         let State {
             sessions,
             snapshots,
@@ -364,13 +423,15 @@ impl Shared {
             }
         }
         // Forget the sessions that only ever asked for news, the branches
-        // no session has checked out, what no session links and no lookup
-        // found, and the details no session watches and no client shows.
+        // no session has checked out or keeps the PR of, what no session
+        // links and no lookup found, and the details no session watches and no client shows.
         sessions.retain(|_, entry| !entry.disposable());
         branches.retain(|branch, _| {
-            interest
-                .sessions()
-                .any(|(_, looked)| looked.checkout().branch() == Some(branch))
+            kept.contains(branch)
+                || interest.sessions().any(|(_, looked)| {
+                    let checked_out = looked.checkout().branch();
+                    checked_out.is_some_and(|own| own.is_or_becomes(branch))
+                })
         });
         let found: HashSet<&PrId> = branches
             .values()
@@ -426,6 +487,7 @@ fn link_branch_pull_requests(state: &mut State, host: &str, now: u64) -> HashMap
             let Checkout::Branch {
                 branch,
                 worktree: Worktree::Own { added_at },
+                ..
             } = interest.checkout()
             else {
                 return None;
@@ -517,10 +579,10 @@ impl BranchPr {
 }
 
 impl Shared {
-    /// Looks `branch`, that of a session's own worktree added at `added_at`
-    /// (unix seconds), up at `now`, and links the pull request it finds to
-    /// `session` as a tick's lookup would ([`link_branch_pull_requests`]),
-    /// saving the record when that linked one: as a session-control turn
+    /// Looks the branch of `checkout`, a session's own worktree added at
+    /// `added_at` (unix seconds), up at `now`, and links the pull request it
+    /// finds to `session` as a tick's lookup would
+    /// ([`link_branch_pull_requests`]), saving the record when that linked one: as a session-control turn
     /// ends, so a pull request the turn opened counts before the session is
     /// marked done again, though no client lists it. One found open is kept
     /// as read open, so its merge settles the session even when no tick
@@ -528,11 +590,14 @@ impl Shared {
     pub(super) async fn look_up_own_branch(
         &self,
         session: &SessionId,
-        branch: &BranchId,
+        mut checkout: Checkout,
         added_at: u64,
         now: u64,
     ) {
-        self.read_branch(branch, now).await;
+        self.read_branch(&mut checkout, ShowRead::Fresh, now).await;
+        let Some(branch) = checkout.branch() else {
+            return;
+        };
         self.update(|state| {
             let Some(found) = own_branch_pr(state, branch, added_at, now) else {
                 return;
@@ -581,13 +646,16 @@ fn evaluate(
         };
         changed |= end.is_some() || link.watch.as_ref() != Some(&next);
         let head = next.head_oid.clone();
+        let seen = next.seen.clone();
         link.watch = if end.is_some() { None } else { Some(next) };
         if !changes.is_empty() || end.is_some() {
-            let pushed = link
-                .told_head
-                .as_ref()
-                .is_some_and(|told| head.as_ref().is_some_and(|head| head != told));
+            // A pull request that changes several repositories has new
+            // commits when any of its heads moved, `seen` says.
+            let moved = |told: &Option<String>, now: &Option<String>| matches!((told, now), (Some(told), Some(now)) if told != now);
+            let head_moved = moved(&link.told_head, &head);
+            let seen_moved = moved(&link.told_seen, &seen);
             link.told_head = head.clone().or(link.told_head.take());
+            link.told_seen = seen.or(link.told_seen.take());
             let checks = match read {
                 Read::Detail(detail) => Some(CheckTally::of(detail)),
                 Read::Summary(_) | Read::Refused(_) | Read::Failed(_) => None,
@@ -601,7 +669,8 @@ fn evaluate(
                 changes,
                 end,
                 at: now,
-                pushed,
+                pushed: head_moved || seen_moved,
+                pushed_elsewhere: seen_moved && !head_moved,
                 checks,
             });
         }

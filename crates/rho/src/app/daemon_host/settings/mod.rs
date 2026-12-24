@@ -27,7 +27,10 @@ mod clients;
 mod file;
 pub(super) use file::save_error_code;
 mod mcp;
+mod shared;
+
 pub(super) use mcp::AppliedMcpEdit;
+pub(super) use shared::{SnapshotError, WriteOutcome};
 mod tables;
 mod writer_run;
 
@@ -64,6 +67,7 @@ pub(super) struct ConfigStore {
     /// Serializes reads and writes of `config.toml`.
     agent: tokio::sync::Mutex<AgentFile>,
     agent_state: watch::Sender<Arc<ConfigGetResponse>>,
+    pub(super) shared_changed: watch::Sender<()>,
     /// The last config that loaded, which turns read and sessions open to
     /// read with; `None` until one has.
     agent_config: Mutex<Option<Arc<Config>>>,
@@ -103,6 +107,7 @@ impl ConfigStore {
             agent_path: rho_home.join("config.toml"),
             schema: agent_schema(),
             agent: tokio::sync::Mutex::default(),
+            shared_changed: watch::Sender::new(()),
             // The defaults, which a file broken from the start keeps.
             agent_state: watch::Sender::new(Arc::new(ConfigGetResponse {
                 revision: agent_revision(&ConfigDocument::default()),
@@ -133,6 +138,14 @@ impl ConfigStore {
         }
         read?;
         Err(self.unloaded(&self.agent_state.borrow().errors))
+    }
+
+    /// `output.max_output_bytes` of the last config that loaded.
+    pub(super) fn max_output_bytes(&self) -> usize {
+        self.config().as_ref().map_or_else(
+            || Config::default().max_output_bytes,
+            |config| config.max_output_bytes,
+        )
     }
 
     /// The config a session opens to run with: `config.toml` as it is now,
@@ -272,16 +285,21 @@ impl ConfigStore {
         Ok(meant)
     }
 
-    /// The agent lock, once `config.toml` was read again if it changed. A
-    /// caller that waited for the lock while another read found the file
+    /// A caller that waited for the lock while another read found the file
     /// still being saved takes that answer, so any number of them wait as
     /// long as one.
-    async fn touch_agent(&self) -> Result<tokio::sync::MutexGuard<'_, AgentFile>, ConfigUnloaded> {
+    async fn lock_agent(&self) -> Result<tokio::sync::MutexGuard<'_, AgentFile>, ConfigUnloaded> {
         let asked = Instant::now();
-        let mut file = self.agent.lock().await;
+        let file = self.agent.lock().await;
         if file.saving_at.is_some_and(|saving_at| saving_at >= asked) {
             return Err(self.saving());
         }
+        Ok(file)
+    }
+
+    /// The agent lock, once `config.toml` was read again if it changed.
+    async fn touch_agent(&self) -> Result<tokio::sync::MutexGuard<'_, AgentFile>, ConfigUnloaded> {
+        let mut file = self.lock_agent().await?;
         let read = self.refresh_agent(&mut file.seen).await;
         file.saving_at = read.is_err().then(Instant::now);
         read.map(|()| file)
@@ -376,13 +394,15 @@ impl ConfigStore {
     }
 
     fn publish(&self, state: ConfigGetResponse) {
-        self.agent_state.send_if_modified(|current| {
+        if self.agent_state.send_if_modified(|current| {
             let changed = **current != state;
             if changed {
                 *current = Arc::new(state);
             }
             changed
-        });
+        }) {
+            self.shared_changed.send_replace(());
+        }
     }
 
     /// Nothing panics while holding the lock, so a poisoned one is still

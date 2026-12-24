@@ -13,7 +13,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use rho_protocol::{ClientHello, VersionMismatch};
+use rho_protocol::{ClientError, ClientHello};
 
 use super::{
     client::{connect, ConnectError, Connection, DAEMON_RESTART_TIMEOUT},
@@ -231,12 +231,13 @@ pub(crate) enum SpawnError {
 }
 
 impl SpawnError {
-    /// What the daemon said when its protocol version and this client's
-    /// are incompatible: a daemon newer than this client, or an older one
-    /// someone uses. An unused older one is replaced, not reported.
-    pub(crate) fn version_mismatch(&self) -> Option<VersionMismatch> {
+    /// The failure of the handshake with the daemon, if that is what this
+    /// is, such as a version mismatch with a daemon newer than this client
+    /// or an older one someone uses. An unused older one is replaced, not
+    /// reported.
+    pub(crate) fn into_handshake(self) -> Option<ClientError> {
         match self {
-            Self::Connect(error) => error.version_mismatch(),
+            Self::Connect(error) => error.into_handshake(),
             _ => None,
         }
     }

@@ -226,7 +226,8 @@ you watch. A person who has taken it over counts as using it too, and so does a
 [download](#downloads) that is still running. Each session gets a browser context of its own, so
 sessions share no cookies or storage with each other, and the browser's
 profile is fresh and empty, so nothing is shared with your own browser.
-Closing the session closes its tabs.
+Closing the session closes its tabs. Once no loaded session has a browser
+context left, the browser closes right away.
 
 When the browser closed since a session's last call, because it went idle or
 crashed, the next call starts it again and tells the model that the session's

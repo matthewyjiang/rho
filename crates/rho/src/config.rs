@@ -73,7 +73,7 @@ pub(crate) use tables::{apply_table_changes, read_table, table_revision, Editabl
 mod setting;
 pub(crate) use setting::{
     any_value, load_settings, unknown_keys, AnySetting, Apply, ConfigError, IntegerSpec, Setting,
-    SettingMeta,
+    SettingMeta, MODEL_LEAVES,
 };
 
 #[path = "config_registry.rs"]
@@ -88,6 +88,10 @@ pub(crate) use wire::{
     client_specs_problem, internal_agent_selection, set_internal_agent_override, spec_values,
     write_changes,
 };
+
+#[path = "config_value_text.rs"]
+mod value_text;
+pub(crate) use value_text::setting_value_text;
 
 #[path = "config_migrate_2x.rs"]
 mod migrate_2x;

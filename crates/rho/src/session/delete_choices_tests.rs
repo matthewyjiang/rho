@@ -168,7 +168,10 @@ fn held_follower_can_only_keep_a_current_readable_copy() {
             &DeleteOptions::default(),
             &[],
         );
-        assert_eq!(preflight.is_err(), refused);
+        assert_eq!(
+            preflight.is_err_and(|error| super::super::is_in_use(&error)),
+            refused
+        );
         assert_eq!(std::fs::read(child.path()).unwrap(), before);
         let batch = delete_targets_in_roots(
             &root,
@@ -177,10 +180,7 @@ fn held_follower_can_only_keep_a_current_readable_copy() {
             &DeleteOptions::default(),
         )
         .unwrap();
-        assert_eq!(
-            batch.failures.first().is_some_and(|failure| failure.in_use),
-            refused
-        );
+        assert_eq!(!batch.failures.is_empty(), refused);
         assert_eq!(path.exists(), refused);
         assert_eq!(std::fs::read(child.path()).unwrap(), before);
     }

@@ -5,9 +5,11 @@
 //!
 //! A loaded session's idle watcher hears its inbox (see `idle_wake`). An
 //! unloaded one has no watcher, so the idle unload keeps the opening of a
-//! session that watches a pull request and that the daemon takes turns for
-//! (`idle_wake: turn`, or started as an agent that reports to its starter): the environment and grant of its last prompt
-//! and the setup it opened with. News reopens it with that, or, after a
+//! session that watches a pull request, or that a trigger runs in (see
+//! `triggers`), and that the daemon takes turns for (`idle_wake: turn`, or
+//! started as an agent that reports to its starter): the environment and
+//! grant of its last prompt and the setup it opened with. News, or a
+//! trigger's run, reopens it with that, or, after a
 //! daemon restart, with what its job saved (see `unattended`): adding it
 //! starts its idle watcher, which finds the news and starts the delivery
 //! turn.
@@ -19,11 +21,11 @@
 //! session's next turn of any origin rather than loop.
 //!
 //! An opening goes once used, when any request reopens the session, when
-//! its last watch ended, when the session is deleted, and when the daemon
-//! stops. It holds the client's environment, credentials included, so it
+//! its last watch ended and no trigger runs in it, when the session is
+//! deleted, and when the daemon stops. It holds the client's environment, credentials included, so it
 //! lives only here, in memory, is never logged, and has no `Debug`.
 //!
-//! After the daemon starts, news opens no session until clients had time to
+//! After the daemon starts, news opens no closed session until clients had time to
 //! come back: one that attaches first opens its session with its own
 //! environment and MCP servers. News an earlier daemon left undelivered is
 //! tried then too.
@@ -46,19 +48,22 @@ use super::{open::OpenWith, store::store_blocking, LoadedSession, Sessions};
 #[cfg(test)]
 use crate::app::pull_requests::ScriptedForge;
 use crate::{
-    app::pull_requests::{unix_ms, ForgeRegistry, PullRequestInbox, PullRequests, WATCH_POLL},
+    app::{
+        daemon_host::wire::session_to_wire,
+        pull_requests::{unix_ms, ForgeRegistry, PullRequestInbox, PullRequests, WATCH_POLL},
+    },
     session::Session as StoredSession,
 };
 
 /// The daemon's pull request service, owned by [`Sessions`], and what it
-/// keeps to wake the unloaded sessions its news is for.
+/// keeps to wake the unloaded sessions its news, or a trigger's run, is for.
 pub(super) struct PullRequestWake {
     service: PullRequests,
     /// By session; see [`Kept`].
     kept: Mutex<HashMap<SessionId, Kept>>,
 }
 
-/// What the daemon keeps to reopen one unloaded session for news.
+/// What the daemon keeps to reopen one unloaded session for news or a run.
 #[derive(Default)]
 struct Kept {
     /// The opening the idle unload kept, until a reopen uses it or it goes.
@@ -109,27 +114,17 @@ impl PullRequestWake {
     }
 
     /// Whether session `id` has news no reopen was for yet, which counts as
-    /// tried from now on, whatever comes of it. The opening of a session
-    /// that has no news and watches nothing goes: no news can come to use
-    /// it.
+    /// tried from now on, whatever comes of it.
     fn try_news(&self, id: &SessionId) -> bool {
-        let service = &self.service;
-        let (news, watching) = (service.has_news(id), service.watches(id));
-        let generation = service.news_generation(id);
-        let mut kept = self.kept();
-        match (news, watching) {
-            (true, _) => {
-                let tried = &mut kept.entry(id.clone()).or_default().reopened_for;
-                let untried = generation > *tried;
-                *tried = generation;
-                untried
-            }
-            (false, true) => false,
-            (false, false) => {
-                kept.remove(id);
-                false
-            }
+        if !self.service.has_news(id) {
+            return false;
         }
+        let generation = self.service.news_generation(id);
+        let mut kept = self.kept();
+        let tried = &mut kept.entry(id.clone()).or_default().reopened_for;
+        let untried = generation > *tried;
+        *tried = generation;
+        untried
     }
 
     /// Whether the idle unload's opening of session `id` is kept, so pull
@@ -153,7 +148,7 @@ impl Sessions {
     /// tells loaded sessions' clients their pull requests as they change,
     /// and forgets those of sessions deleted behind the daemon's back,
     /// until the daemon starts stopping; then drops every kept opening.
-    /// News opens no session for the first `reconnect`, which is what a
+    /// News opens no closed session for the first `reconnect`, which is what a
     /// client may take to come back to a daemon that restarted: the time a
     /// session sits idle before it unloads, sized for the same (see
     /// `UNLOAD_IDLE_AFTER`).
@@ -183,13 +178,12 @@ impl Sessions {
         }
     }
 
-    /// Forgets the pull requests of each session the daemon has not loaded
-    /// and nothing is saved under: one another process deleted, such as
-    /// `rho sessions rm` or the terminal UI's session manager, which refuse
-    /// only a session the daemon has loaded; a session deleted with its
-    /// parent; or one that had saved nothing when an earlier daemon
-    /// stopped. Otherwise its watches and links would be read, and its news
-    /// would try to wake it, for good.
+    /// Forgets the pull requests and triggers of each session the daemon has
+    /// not loaded and nothing is saved under: one another process deleted, as
+    /// `rho sessions rm` does, which refuses only a session the daemon has
+    /// loaded; a session deleted with its parent; or one that had saved
+    /// nothing when an earlier daemon stopped. Otherwise its watches and
+    /// links would be read, and its news would try to wake it, for good.
     ///
     /// A loaded session keeps them though it saved nothing yet, as a new
     /// one a client linked a pull request to before its first prompt. One
@@ -198,6 +192,9 @@ impl Sessions {
     /// are never reused, so no reopen lock is needed.
     async fn forget_deleted_pull_requests(&self) {
         let mut unloaded = self.pull_requests.service.sessions();
+        unloaded.extend(self.sessions_of_triggers());
+        unloaded.sort();
+        unloaded.dedup();
         {
             let loaded = self.loaded();
             unloaded.retain(|id| !loaded.contains_key(id));
@@ -222,8 +219,9 @@ impl Sessions {
             match saved {
                 Ok(Some(_)) => {}
                 Ok(None) => {
-                    tracing::info!(session = %id, "forgot the pull requests of a deleted session");
+                    tracing::info!(session = %id, "forgot the pull requests and triggers of a deleted session");
                     self.pull_requests.forget(id);
+                    self.triggers.forget(&session_to_wire(id.clone()));
                 }
                 // Kept until a later check can tell.
                 Err(error) => tracing::debug!(
@@ -262,15 +260,30 @@ impl Sessions {
         }
     }
 
+    /// Whether pull request news or a trigger may open session `id`.
+    fn may_be_opened(&self, id: &SessionId) -> bool {
+        let runs = self.triggers.inbox(session_to_wire(id.clone()));
+        self.pull_requests.service.watches(id) || runs.may_get_runs()
+    }
+
+    /// Drops what is kept of each session neither news nor a trigger may
+    /// open any more: its last watch ended, or its trigger was removed.
+    pub(super) fn drop_unneeded_openings(&self) {
+        let service = &self.pull_requests.service;
+        self.pull_requests
+            .kept()
+            .retain(|id, _| service.has_news(id) || self.may_be_opened(id));
+    }
+
     /// Keeps the opening of session `id`, which the idle unload just took
     /// as `session`, when its client asked for daemon turns and it watches a
-    /// pull request, so news can reopen it. Call with `id`'s reopen lock
+    /// pull request or a trigger runs in it, so either can reopen it. Call with `id`'s reopen lock
     /// held, so no reopen runs first. News that came since the unload took
     /// the session found nothing to reopen, so this asks for its wake again,
     /// unless a reopen was for that news already.
     pub(super) fn retain_opening(&self, id: &SessionId, session: &LoadedSession) {
         let service = &self.pull_requests.service;
-        if session.idle_wake.is_none() || !service.watches(id) {
+        if session.idle_wake.is_none() || !self.may_be_opened(id) {
             return;
         }
         // Its last prompt's, as a delivery turn takes it.
@@ -304,10 +317,11 @@ impl Sessions {
     /// watcher hears the news itself. One whose client takes no daemon turns
     /// is left alone: opened, it would take none for the news.
     async fn wake_for_pull_requests(&self, id: &SessionId) {
-        if self.loaded().contains_key(id)
-            || !self.pull_requests.try_news(id)
-            || self.takes_no_daemon_turns(id)
-        {
+        if self.loaded().contains_key(id) {
+            return;
+        }
+        self.drop_unneeded_openings();
+        if !self.pull_requests.try_news(id) || self.takes_no_daemon_turns(id) {
             return;
         }
         match self.session_unattended(id).await {
@@ -324,11 +338,11 @@ impl Sessions {
         }
     }
 
-    /// The sessions news of a pull request they watch would open.
+    /// The sessions news of a pull request they watch, or a trigger, would
+    /// open.
     pub(super) fn opened_by_news(&self) -> HashSet<SessionId> {
-        let service = &self.pull_requests.service;
         let mut sessions = self.jobs.opened_unattended();
-        sessions.retain(|id| service.watches(id));
+        sessions.retain(|id| self.may_be_opened(id));
         sessions
     }
 }

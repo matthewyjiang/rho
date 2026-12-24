@@ -127,9 +127,16 @@ impl ModelProvider for TuiFixtureProvider {
                 ..request
             };
             let prompt = last_user_text(&request).unwrap_or_default();
-            if prompt == "fixture mid-turn steer" {
+            let after_steer = match prompt.as_str() {
+                "fixture mid-turn steer" => Some(Duration::from_secs(2)),
+                // Only a cancel ends it.
+                "fixture mid-turn steer then cancel" => Some(Duration::MAX),
+                _ => None,
+            };
+            if let Some(after_steer) = after_steer {
                 if let Some(mut steering) = steering {
-                    return stream_mid_turn_steer(request, events, &mut steering).await;
+                    return stream_mid_turn_steer(request, events, &mut steering, after_steer)
+                        .await;
                 }
             } else {
                 drop(steering);
@@ -254,6 +261,7 @@ async fn fixture_stream(
         )
         .await?;
     }
+    surface::hold(&prompt, &request).await?;
     streamed(fixture_response(&request)?, &events).await
 }
 
@@ -444,6 +452,7 @@ async fn stream_mid_turn_steer(
     request: ModelRequest<'_>,
     events: ProviderEventSender,
     steering: &mut ProviderSteeringReceiver,
+    after_steer: Duration,
 ) -> Result<ModelResponse, ProviderError> {
     events
         .send(ModelEvent::OutputDelta("waiting for mid-turn steer".into()))
@@ -453,7 +462,7 @@ async fn stream_mid_turn_steer(
             request.accept();
         }
     }
-    fixture_sleep(&request.cancellation, Duration::from_secs(2)).await?;
+    fixture_sleep(&request.cancellation, after_steer).await?;
     completed("waiting for mid-turn steer")
 }
 

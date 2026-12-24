@@ -6,15 +6,16 @@
 //! builds from the session's [`rho_protocol::ToolContent::Surface`] items,
 //! so a call is checked against the surfaces the user actually has.
 //!
-//! Nothing of it is saved. A surface's messages are a pure function of the
+//! It saves nothing itself. A surface's messages are a pure function of the
 //! `ui` call that showed it, which the session's history keeps, so a
 //! reload shows the calls again, in order ([`SurfaceHost::show`] from
-//! replay). Showing is idempotent per call for that reason: replay and the
-//! live tool may both show one call, and the second gets the first's
-//! outcome.
+//! replay). The history has no calls of a `codemode` script, whose messages
+//! are saved with the script's result instead ([`SurfaceHost::restore`]).
+//! Showing is idempotent per call either way: replay and the live tool may
+//! both show one call, and the second gets the first's outcome.
 
 use std::{
-    collections::{HashMap, VecDeque},
+    collections::{HashMap, HashSet, VecDeque},
     sync::{Arc, LazyLock, Mutex, MutexGuard},
 };
 
@@ -26,6 +27,8 @@ use rho_a2ui::{
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 use tokio::sync::{oneshot, Notify};
+
+use crate::session::tree::ShownSurface;
 
 /// The messages a `ui` call may compile to. Calls to renderer functions are
 /// left out: no client answers them yet.
@@ -42,7 +45,8 @@ const ALLOWED: [AllowedMessage; 4] = [
 const MAX_RESOLVED: usize = 2_000;
 
 static EXPRESS: LazyLock<Express> = LazyLock::new(|| {
-    Express::new(vec![Catalog::basic().clone()]).expect("the basic catalog compiles")
+    Express::with_default(Catalog::basic().clone(), vec![Catalog::rho().clone()])
+        .expect("the basic and Rho catalogs compile together")
 });
 
 static EXPRESS_PROMPT: LazyLock<String> = LazyLock::new(|| {
@@ -55,7 +59,7 @@ static EXPRESS_PROMPT: LazyLock<String> = LazyLock::new(|| {
         .expect("a prompt without examples has nothing to decompile")
 });
 
-/// The Express notation for the basic catalog, which a `ui` call with
+/// The Express notation for both catalogs, which a `ui` call with
 /// `notation: true` returns.
 pub(crate) fn express_prompt() -> &'static str {
     &EXPRESS_PROMPT
@@ -182,6 +186,8 @@ struct State {
     accepted: Vec<Arc<SurfaceContent>>,
     /// The latest call shown under each provider call id, and its outcome.
     shown: HashMap<String, (SurfaceRequest, Result<Arc<SurfaceContent>, String>)>,
+    /// The saved calls [`SurfaceHost::restore`] showed.
+    restored: HashSet<String>,
     /// The call waiting on each surface.
     waiting: HashMap<String, oneshot::Sender<SurfaceAction>>,
     /// Actions no call waited for, until a turn delivers them.
@@ -201,6 +207,7 @@ impl Default for SurfaceHost {
                 processor: new_processor(),
                 accepted: Vec::new(),
                 shown: HashMap::new(),
+                restored: HashSet::new(),
                 waiting: HashMap::new(),
                 actions: VecDeque::new(),
             }),
@@ -211,10 +218,17 @@ impl Default for SurfaceHost {
 }
 
 fn new_processor() -> MessageProcessor {
-    let mut processor = MessageProcessor::new(Validation::Check(ValidationConfig::STRICT));
+    surface_processor(Validation::Check(ValidationConfig::STRICT))
+}
+
+pub(crate) fn surface_processor(validation: Validation) -> MessageProcessor {
+    let mut processor = MessageProcessor::new(validation);
     processor
         .add_catalog(Catalog::basic().clone(), Functions::basic())
         .expect("the basic catalog compiles");
+    processor
+        .add_catalog(Catalog::rho().clone(), Functions::new())
+        .expect("the Rho catalog compiles");
     processor
 }
 
@@ -238,6 +252,27 @@ impl SurfaceHost {
         request: &SurfaceRequest,
     ) -> Result<Arc<SurfaceContent>, String> {
         self.state().show(call_id, request, Shows::Anything)
+    }
+
+    /// Shows again what a saved call showed, unless the session has it from
+    /// the live call or an earlier replay, and says whether the session's
+    /// surfaces took it.
+    pub(crate) fn restore(&self, saved: &ShownSurface) -> bool {
+        let mut state = self.state();
+        if let Some((_, outcome)) = state.shown.get(&saved.call) {
+            return outcome.is_ok();
+        }
+        if state.restored.contains(&saved.call) {
+            return true;
+        }
+        let taken = state.take(SurfaceContent {
+            surface: saved.surface.clone(),
+            messages: saved.messages.clone(),
+        });
+        if taken {
+            state.restored.insert(saved.call.clone());
+        }
+        taken
     }
 
     /// [`Self::show`], for a call that then waits for the user's next
@@ -350,6 +385,7 @@ impl SurfaceHost {
         state.processor = new_processor();
         state.accepted.clear();
         state.shown.clear();
+        state.restored.clear();
         state.waiting.clear();
         state.actions.clear();
     }
@@ -365,6 +401,29 @@ enum Shows {
 }
 
 impl State {
+    /// Applies `content`, which was checked when its call showed it, unless
+    /// the processor refuses it.
+    fn take(&mut self, content: SurfaceContent) -> bool {
+        let messages = Value::Array(content.messages.clone());
+        if self.processor.process(&messages).errors().next().is_some() {
+            self.rebuild();
+            return false;
+        }
+        self.accepted.push(Arc::new(content));
+        true
+    }
+
+    /// Starts the processor over from what the calls before showed: a
+    /// message it took before one it refused stays applied.
+    fn rebuild(&mut self) {
+        self.processor = new_processor();
+        for content in &self.accepted {
+            let _ = self
+                .processor
+                .process(&Value::Array(content.messages.clone()));
+        }
+    }
+
     fn show(
         &mut self,
         call_id: &str,
@@ -415,14 +474,7 @@ impl State {
             self.unresolved(&surface)
         };
         if let Some(refused) = refused {
-            // A message the processor took before the one it refused stays
-            // applied, so start over from what the calls before showed.
-            self.processor = new_processor();
-            for content in &self.accepted {
-                let _ = self
-                    .processor
-                    .process(&Value::Array(content.messages.clone()));
-            }
+            self.rebuild();
             return Err(refused);
         }
         let content = Arc::new(SurfaceContent { surface, messages });
@@ -519,7 +571,7 @@ fn one_surface(messages: &[Value]) -> Result<String, String> {
 
 /// Queues the children `property` holds, each with the scope to resolve
 /// it in.
-fn children(property: &Resolved, pending: &mut Vec<(String, Scope)>) {
+pub(crate) fn children(property: &Resolved, pending: &mut Vec<(String, Scope)>) {
     match property {
         Resolved::Child(child) => pending.push((child.id.clone(), child.scope.clone())),
         Resolved::Children(all) => {

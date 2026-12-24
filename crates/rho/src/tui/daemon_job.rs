@@ -1,13 +1,14 @@
-//! What the TUI reads off a daemon job wherever it lists one, `/jobs` and
-//! the agent rail: its title, whether it waits on a person, the agent a
-//! child job runs as, and the run a subagent's job follows.
+//! What the TUI reads off a daemon job wherever it lists one, the list of
+//! sessions and the agent rail: its title, whether it waits on a person, the
+//! agent a child job runs as, and the run a subagent's job follows.
 
 use rho_protocol::{AgentRuntime as WireRuntime, ChildInfo, ChildRole, JobKind, JobSummary};
 
-use super::{agent_rail::SubagentAttachTarget, session_picker::short_session_id};
+use super::agent_rail::SubagentAttachTarget;
 use crate::agent::{
     agent_display_name, agent_display_name_on, session_agent_runtime, AgentRuntime,
 };
+use crate::presentation::label::short_id;
 
 /// The run of its own `job` follows, to open read-only in place: a
 /// delegated subagent's, or one its parent's agent runtime started. A
@@ -45,8 +46,8 @@ pub(super) fn titled(job: &JobSummary) -> Option<String> {
 /// names it by.
 fn untitled(job: &JobSummary) -> String {
     let named = |kind: &str, id: Option<&str>| match id {
-        Some(id) => format!("{kind} {}", short_session_id(id)),
-        None => format!("{kind} {}", short_session_id(job.id.as_str())),
+        Some(id) => format!("{kind} {}", short_id(id)),
+        None => format!("{kind} {}", short_id(job.id.as_str())),
     };
     match job.kind {
         JobKind::Session => named("session", job.session.as_ref().map(|id| id.as_str())),

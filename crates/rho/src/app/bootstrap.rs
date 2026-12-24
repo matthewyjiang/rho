@@ -29,7 +29,7 @@ use super::{
     daemon_cli, doctor_cli, forge_cli, interactive, login, machines_cli, mcp_cli, plugins_cli,
     sdk_config::SdkBootstrapOptions,
     session_runtime::LeftOut,
-    sessions_cli, workflow_cli, worktrees_cli,
+    sessions_cli, triggers_cli, workflow_cli, worktrees_cli,
 };
 
 pub async fn run(cli: Cli) -> anyhow::Result<()> {
@@ -233,6 +233,11 @@ async fn dispatch_early_command(cli: &Cli) -> anyhow::Result<EarlyDispatch> {
     if let Some(Command::Machines { command, json }) = &cli.command {
         return Ok(EarlyDispatch::Handled(
             machines_cli::run(command.clone(), *json).await,
+        ));
+    }
+    if let Some(Command::Triggers { command, json }) = &cli.command {
+        return Ok(EarlyDispatch::Handled(
+            triggers_cli::run(command.clone(), *json).await,
         ));
     }
     if let Some(Command::Worktrees { command }) = &cli.command {
@@ -813,6 +818,7 @@ fn is_interactive_startup_unavailable_error(error: &ModelError) -> bool {
         error,
         ModelError::MissingCredentials(_)
             | ModelError::Credentials(_)
+            | ModelError::CredentialCommand(_)
             | ModelError::UnsupportedProvider(_)
     )
 }

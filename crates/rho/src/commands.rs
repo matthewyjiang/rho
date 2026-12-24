@@ -3,7 +3,7 @@ use thiserror::Error;
 mod availability;
 pub(crate) mod create_agent_turn;
 pub(crate) mod init_turn;
-pub(crate) use availability::CommandContext;
+pub(crate) use availability::{CommandContext, SessionEngine};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum CommandId {
@@ -19,6 +19,7 @@ pub enum CommandId {
     Rewind,
     Sessions,
     Tree,
+    Triggers,
     Config,
     Context,
     Permissions,
@@ -41,6 +42,7 @@ pub enum CommandId {
     Doctor,
     Jobs,
     Limits,
+    Machines,
     Export,
     Mcp,
     Title,
@@ -435,7 +437,7 @@ pub static COMMANDS: &[CommandSpec] = &[
         id: CommandId::Jobs,
         name: "jobs",
         usage: "/jobs",
-        description: "watch and control every job the daemon runs, across projects",
+        description: "list every session and what it is doing",
         argument_choices: &[],
     },
     CommandSpec {
@@ -443,6 +445,14 @@ pub static COMMANDS: &[CommandSpec] = &[
         name: "limits",
         usage: "/limits",
         description: "show connected usage limits in an overlay",
+        argument_choices: &[],
+    },
+    CommandSpec {
+        id: CommandId::Machines,
+        name: "machines",
+        usage: "/machines",
+        // Syncing settings joins this once the page can do it.
+        description: "link machines and change what each may do",
         argument_choices: &[],
     },
     CommandSpec {
@@ -512,7 +522,7 @@ pub static COMMANDS: &[CommandSpec] = &[
         id: CommandId::Resume,
         name: "resume",
         usage: "/resume [id]",
-        description: "resume a saved session",
+        description: "list this folder's sessions, or resume one by its id",
         argument_choices: &[],
     },
     CommandSpec {
@@ -526,7 +536,7 @@ pub static COMMANDS: &[CommandSpec] = &[
         id: CommandId::Sessions,
         name: "sessions",
         usage: "/sessions",
-        description: "browse, resume, and delete saved sessions in every directory",
+        description: "list every session, in every folder",
         argument_choices: &[],
     },
     CommandSpec {
@@ -576,6 +586,13 @@ pub static COMMANDS: &[CommandSpec] = &[
         name: "tree",
         usage: "/tree",
         description: "navigate this session's conversation tree",
+        argument_choices: &[],
+    },
+    CommandSpec {
+        id: CommandId::Triggers,
+        name: "triggers",
+        usage: "/triggers",
+        description: "show, run, pause and delete what runs on a schedule, across projects",
         argument_choices: &[],
     },
     CommandSpec::alias("usage", "/usage", "alias for /limits", CommandId::Limits),

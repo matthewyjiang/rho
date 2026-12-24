@@ -9,7 +9,7 @@
 
 use std::{collections::BTreeMap, path::Path};
 
-use anyhow::Context;
+use anyhow::{bail, Context};
 
 use rho_protocol::{SettingChange, SettingEntry, SettingKey, SettingSpec};
 
@@ -20,8 +20,8 @@ use crate::config::{
     ConfigError, IconMode, IntegerSpec, Setting, SettingMeta, StreamingMode,
 };
 use crate::config_writer::{
-    edit_lock::acquire_edit_lock, ensure_writable, link_destination,
-    replace_regular_file_atomically, write_bytes_atomically,
+    edit_lock::acquire_edit_lock, link_destination, replace_if_unchanged, ReplacedAccess,
+    Replacement,
 };
 use crate::keybindings::{EditingMode, Keybindings};
 
@@ -157,11 +157,14 @@ impl TuiSettings {
 
 /// Saves `id` as the `theme` of `tui.toml` under `rho_dir`, keeping the rest
 /// of the file as written, a link to it, and its permissions. A file that is
-/// not TOML, or is read-only, is an error and stays as it is.
+/// not TOML, is read-only, or was edited meanwhile, is an error and stays as
+/// it is.
 pub(super) fn save_theme(rho_dir: &Path, id: &str) -> anyhow::Result<()> {
     let path = link_destination(&rho_dir.join("tui.toml"));
     let shown = || crate::paths::display(&path);
     let _lock = acquire_edit_lock(&path).with_context(shown)?;
+    // Asked first: a file deleted since is then not made again.
+    let is_there = path.exists();
     let mut doc = ConfigDocument::read_client(&path)?;
     let before = doc.text();
     doc.set_value("theme", id.into());
@@ -169,13 +172,13 @@ pub(super) fn save_theme(rho_dir: &Path, id: &str) -> anyhow::Result<()> {
     if text == before {
         return Ok(());
     }
-    if path.exists() {
-        ensure_writable(&path)
-            .and_then(|()| replace_regular_file_atomically(&path, text.as_bytes()))
-    } else {
-        write_bytes_atomically(&path, text.as_bytes())
+    let read = is_there.then(|| doc.source().as_bytes());
+    match replace_if_unchanged(&path, read, text.as_bytes(), ReplacedAccess::KeptOrPrivate)
+        .with_context(shown)?
+    {
+        Replacement::Done => Ok(()),
+        Replacement::Changed => bail!("{} was edited meanwhile; try again", shown()),
     }
-    .with_context(shown)
 }
 
 /// The `tui` setting the streaming shortcut changes without saving.

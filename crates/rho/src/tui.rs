@@ -1,5 +1,10 @@
 use anyhow::Context as _;
-use std::{collections::VecDeque, path::PathBuf, sync::Arc, time::Duration};
+use std::{
+    collections::{HashMap, VecDeque},
+    path::PathBuf,
+    sync::Arc,
+    time::Duration,
+};
 
 use questionnaire::QuestionnaireCancelReason;
 use synced_backend::{repaint_every_row, DefaultTerminal};
@@ -22,6 +27,7 @@ mod background_tasks;
 mod background_view;
 mod cache_stats;
 mod cache_warm;
+mod card_selection;
 mod click_sequence;
 mod client_settings;
 mod clipboard;
@@ -49,6 +55,7 @@ mod daemon_asks;
 mod daemon_background;
 mod daemon_compaction;
 mod daemon_events;
+mod daemon_failure;
 mod daemon_gate;
 mod daemon_inputs;
 mod daemon_job;
@@ -73,6 +80,7 @@ mod diff_pane;
 mod diff_viewer;
 mod divider;
 mod doctor_overlay;
+mod drafts;
 mod drag_selection;
 mod elapsed;
 pub(crate) mod event_adapter;
@@ -83,6 +91,7 @@ mod feed_image;
 mod file_palette;
 mod file_picker;
 mod first_run;
+mod folded_search;
 mod frame_context;
 mod frame_scheduler;
 mod handled_panic;
@@ -90,6 +99,7 @@ mod handoff_display;
 mod handoff_need;
 mod line_editor;
 mod line_editor_view;
+mod live_history;
 mod panel_overlay;
 mod text_input;
 mod text_links;
@@ -124,6 +134,7 @@ mod exit_receipt;
 mod help_picker;
 mod herdr_resume;
 mod history_cache;
+mod history_jump;
 mod history_soft_settings;
 mod hook_actions;
 mod hooks_overlay;
@@ -132,13 +143,16 @@ mod info_overlay;
 mod inline_choice;
 mod inline_prompt_input;
 mod kiro_login;
+mod machines;
+mod machines_failures;
+mod machines_linking;
+mod machines_pages;
 mod proxy_monitor;
 mod request_band;
 mod request_focus;
 pub(crate) use inline_prompt_input::InlinePromptInput;
 mod inline_shell;
 mod inline_shell_config;
-mod jobs_view;
 mod key_hints;
 mod keybindings;
 mod keyboard_modes;
@@ -213,13 +227,10 @@ mod sent_message;
 mod session_actions;
 mod session_attach;
 mod session_calls;
-mod session_picker;
+mod session_engine;
 mod session_requests;
 mod session_states;
 mod session_title;
-mod sessions_hub;
-mod sessions_hub_groups;
-mod sessions_hub_tasks;
 mod sessions_view;
 mod setup_screen;
 mod shell_palette;
@@ -275,8 +286,8 @@ mod tool_diff;
 mod tool_output_ui;
 mod tool_search;
 mod tree_actions;
+mod triggers_view;
 mod turn_prompt;
-mod unfollowed_jobs;
 mod usage_cost;
 mod view;
 mod view_composer;
@@ -286,6 +297,7 @@ mod workflow_hub;
 mod workflow_panel;
 // Separate full-screen mode for an active workflow run. The chat hub hands off
 // through terminal suspend when starting or resuming a run.
+mod setting_command;
 mod settings_screen;
 pub(crate) mod workflow;
 mod workspace;
@@ -488,7 +500,7 @@ pub struct SessionBootstrap {
     /// Invocation-wide policy, retained when starting a new conversation.
     pub no_save: bool,
     pub session_id: Option<String>,
-    pub open_resume_picker: bool,
+    pub open_sessions_at_start: bool,
     /// Launch options the Herdr resume command repeats.
     pub resume_launch: ResumeLaunchOptions,
     /// Take-once CLI prompt. After the first frame, the TUI submits it as the
@@ -629,6 +641,9 @@ struct App {
     usage: UsageUi,
     model_metadata: Option<ModelMetadata>,
     prompt_history: prompt_history::PromptHistory,
+    drafts: drafts::Drafts,
+    /// The asides of the sessions this TUI left, by session id.
+    left_side_chats: HashMap<String, side_chat::SideChat>,
     /// Turns held until MCP connect settles.
     held_turns: VecDeque<idle_input::HeldTurn>,
     /// Set when a settled `/compact` made the queued prompts runnable.
@@ -642,13 +657,16 @@ struct App {
     /// needs an optional runtime handle on shared picker Esc paths.
     pending_auto_classifier_demote: bool,
     agent_editor_session: Option<agent_editor::AgentEditSession>,
-    sessions_hub_state: sessions_hub::SessionsHubState,
-    /// Session list or delete running off the event loop.
-    pending_sessions_task: Option<sessions_hub_tasks::PendingSessionsTask>,
-    /// The child a `/jobs` that just closed asked to attach.
-    jobs_view_attach: Option<agent_rail::ChildTarget>,
+    /// What the list of sessions that just closed asked to open.
+    sessions_view_opens: Option<agent_rail::ChildTarget>,
+    sessions_leftovers: sessions_view::Leftovers,
+    /// What the `/machines` pages show.
+    machines: machines::MachinesUi,
     daemon_options: Option<rho_protocol::SessionOptions>,
     persistent_reasoning: Option<bool>,
+    /// What runs the session's turns, and what it cannot do; see
+    /// `session_engine`.
+    session_engine: Arc<crate::commands::SessionEngine>,
     daemon_option_requests: daemon_options::OptionRequests,
     /// The launch's `--model` on a saved session, until the person answers
     /// whether it may hand the conversation off.
@@ -662,6 +680,8 @@ struct App {
     /// The report the person last asked the daemon for and still waits on;
     /// see `daemon_reports`.
     awaited_daemon_report: Option<rho_protocol::SessionReport>,
+    /// Why the session's hooks did not reload, as the transcript last said.
+    hooks_refusal_shown: Option<String>,
     /// The rails' job-list polling for the daemon session.
     daemon_rail: daemon_jobs::DaemonRail,
     /// The session's pull requests, and when to ask for them again.
@@ -695,7 +715,8 @@ struct App {
     /// matching.
     daemon_mcp_offers: mcp_source::DaemonMcpOffers,
     command_refresh: command_refresh::CommandRefresh,
-    /// In-memory `/side` aside. Survives overlay close until `/new` or resume.
+    /// In-memory `/side` aside. Survives overlay close, and waits with its
+    /// session while another is followed.
     side_chat: Option<side_chat::SideChat>,
     /// What Herdr last heard about the session, so idle changes are re-sent.
     herdr_sync: herdr_resume::HerdrSync,

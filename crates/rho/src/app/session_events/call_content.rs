@@ -10,11 +10,11 @@ use rho_sdk::{tool::ToolProgress, ToolCompletion};
 
 use super::{output_content, text_content};
 
-/// The A2UI surface a call's `progress` shows, as a waiting `ui` call
-/// reports it: kept by the caller to show again when the call ends
+/// The A2UI surface the `progress` of call `call` shows, as a waiting `ui`
+/// call reports it: kept by the caller to show again when the call ends
 /// ([`finished_content`]).
-pub(crate) fn progress_surface(progress: &ToolProgress) -> Option<ToolContent> {
-    crate::tools::ui::shown_surface(progress.metadata())
+pub(crate) fn progress_surface(call: &str, progress: &ToolProgress) -> Option<ToolContent> {
+    crate::tools::ui::shown_surface(progress.metadata(), call)
 }
 
 /// What a call shows besides its card as it reports `progress`: the
@@ -29,11 +29,12 @@ pub(crate) fn progress_content(
         .collect()
 }
 
-/// What a call that ended with `result` shows besides its card: its result
+/// What call `call`, which ended with `result`, shows besides its card: its result
 /// as the model got it, with the files it changed (paths under `cwd`),
 /// then the A2UI surface its output names, else `reported`, the last one it
 /// showed while it ran, then the browser tab it acted on.
 pub(crate) fn finished_content(
+    call: &str,
     result: &ToolCompletion,
     cwd: &Path,
     reported: Option<ToolContent>,
@@ -48,7 +49,7 @@ pub(crate) fn finished_content(
     };
     let presentation = result.output().map(|output| output.presentation());
     let surface = presentation
-        .and_then(crate::tools::ui::shown_surface)
+        .and_then(|metadata| crate::tools::ui::shown_surface(metadata, call))
         .or(reported);
     content.extend(surface);
     content.extend(

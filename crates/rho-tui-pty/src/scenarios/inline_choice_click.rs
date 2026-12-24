@@ -3,7 +3,7 @@
 use anyhow::Result;
 use unicode_width::UnicodeWidthStr;
 
-use super::{DEFAULT_SIZE, SETTLE, STARTUP, STREAM};
+use super::{DEFAULT_SIZE, SETTLE, STARTUP};
 use crate::{
     keys::{Key, MouseButton},
     scenario::{Scenario, Step},
@@ -45,53 +45,32 @@ fn click_cancel_then_double_click_delete(harness: &mut PtyHarness) -> Result<()>
     // The focus repaint follows the click, so the choice state is settled.
     harness.wait_for_text("→ c  Cancel", SETTLE)?;
     let screen = harness.screen();
-    if !screen.contains_text("Delete session") || screen.contains_text("deleted session") {
+    if !screen.contains_text("Delete agent") || screen.contains_text("deleted agent") {
         anyhow::bail!(
             "a single click resolved the inline choice:\n{}",
             screen.debug_dump()
         );
     }
-    let delete_detail = click_cell(harness, "Permanently remove this saved session")?;
+    let delete_detail = click_cell(harness, "Permanently remove this agent definition")?;
     double_click(harness, delete_detail)?;
-    harness.wait_for_text("deleted session", SETTLE)
+    harness.wait_for_text("deleted agent", SETTLE)
 }
 
 const INLINE_CHOICE_CLICK_STEPS: &[Step] = &[
-    Step::Phase("create_saved_session"),
+    Step::Phase("open_delete_choice"),
     Step::WaitText {
         text: "gpt-5.5",
         timeout: STARTUP,
     },
-    Step::SubmitText("inline choice click target"),
+    Step::SubmitText("/agents"),
     Step::WaitText {
-        text: "fixture response: inline choice click target",
-        timeout: STREAM,
-    },
-    Step::Phase("start_fresh_session"),
-    // /new is refused while a model turn is running. The reply is visible
-    // before the turn receipt, so wait for that receipt before resetting.
-    Step::WaitText {
-        text: "Worked for",
-        timeout: STREAM,
-    },
-    Step::SubmitText("/new"),
-    Step::WaitTextGone {
-        text: "fixture response: inline choice click target",
+        text: "● editable",
         timeout: SETTLE,
     },
-    Step::Phase("open_delete_choice"),
-    Step::SubmitText("/resume"),
-    Step::WaitText {
-        text: "Resume session",
-        timeout: SETTLE,
-    },
-    Step::WaitText {
-        text: "inline choice click target",
-        timeout: SETTLE,
-    },
+    Step::TypeIntoField("editable-fixture"),
     Step::Key(Key::Delete),
     Step::WaitText {
-        text: "Permanently remove this saved session",
+        text: "Permanently remove this agent definition",
         timeout: SETTLE,
     },
     Step::Phase("click_choice"),
@@ -105,4 +84,5 @@ pub(super) const INLINE_CHOICE_CLICK_SCENARIO: Scenario = Scenario::new(
     DEFAULT_SIZE,
     INLINE_CHOICE_CLICK_STEPS,
     /*smoke*/ false,
-);
+)
+.with_setup(super::pickers::setup_edit_user_agent);
