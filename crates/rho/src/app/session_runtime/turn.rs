@@ -20,7 +20,8 @@ use super::{
     origin_stamp::stamp_origin,
     persist::TurnCheckpoint,
     prompt_gate::ActiveWork,
-    pump::{pump, AppliedDisplays, ApprovalSource, EventSource, PumpSources},
+    pump::{pump, ApprovalSource, EventSource, PumpSources, TurnRecorder},
+    shown_outputs::CallWatcher,
     PromptScope, SessionRuntime,
 };
 use crate::app::background_delivery::BackgroundSources;
@@ -180,7 +181,8 @@ impl SessionRuntime {
             stored.as_ref(),
             self.storage.persistence(),
             &mut self.held_notices,
-        )?;
+        )?
+        .ends_on(self.build.host.starter_report.clone());
         let displays = delegation.offered_displays();
         // Children outlive a cancelled, failed, or step-limited prompt, as they
         // do across TUI turns: T3 Code cancels the open prompt to send each
@@ -308,8 +310,9 @@ impl SessionRuntime {
                 approvals: ApprovalSource::Receiver(approval_receiver.as_mut()),
                 plan_approvals: plan_approvals.as_mut(),
                 secret_asks: secret_asks.as_mut(),
-                displays: Some(AppliedDisplays {
+                recorder: Some(TurnRecorder {
                     offered: displays,
+                    watcher: CallWatcher::default(),
                     checkpoint,
                 }),
                 hooks: self.built.runtime.hooks(),

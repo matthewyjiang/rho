@@ -18,6 +18,7 @@ mod agent_identity;
 mod append_cursor;
 pub(crate) mod catalog;
 mod delete;
+mod display_marks;
 mod display_rows;
 mod engine;
 mod engine_change;
@@ -47,6 +48,7 @@ mod tests;
 mod title;
 mod transcript;
 pub(crate) mod tree;
+mod tree_reader;
 #[cfg(test)]
 #[path = "session_tree_tests.rs"]
 mod tree_tests;
@@ -81,6 +83,7 @@ pub(crate) use mark::{MarkChange, NewMark, SessionMark};
 pub(crate) use persistence::NoSessionFound;
 pub(crate) use title::TitleRejected;
 pub(crate) use transcript::SnapshotError;
+pub(crate) use tree_reader::TreeReader;
 pub(crate) use workspace_scope::Workspace;
 
 #[derive(Clone, Debug)]

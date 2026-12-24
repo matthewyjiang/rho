@@ -158,6 +158,8 @@ pub(super) fn job_summary(
         person_waits: _,
         // Not on the wire: a prompt past the budget is refused.
         peer_hops: _,
+        // Not on the wire: the notices they make are.
+        reports: _,
     } = record;
     let session = subject.session().cloned().map(session_to_wire);
     let child = child_role(&subject, parent_job).map(|role| {

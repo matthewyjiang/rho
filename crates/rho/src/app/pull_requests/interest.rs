@@ -38,6 +38,12 @@ pub(crate) const LISTED_POLL: Duration = Duration::from_secs(300);
 /// most two more.
 const LEASE_PERIODS: u32 = 2;
 
+/// How long a client's look at one target keeps its reads going.
+const SHOWN_LEASE: Duration = SHOWN_POLL.saturating_mul(LEASE_PERIODS);
+
+/// How long a client's list of a session keeps its reads going.
+pub(crate) const LISTED_LEASE: Duration = LISTED_POLL.saturating_mul(LEASE_PERIODS);
+
 /// A target is due this long before its period ends, so a read that took a
 /// few seconds does not push it to the next tick. Chosen: half the fastest
 /// tick ([`SHOWN_POLL`]); the slowest read measured took 4.9 s
@@ -139,7 +145,7 @@ impl Interest {
     pub(super) fn list(&mut self, session: &SessionId, checkout: Checkout, now: u64) -> Lease {
         let (entry, moved) = self.keep(session, checkout);
         let live = entry.listed_until > now;
-        entry.listed_until = now.saturating_add(lease(LISTED_POLL));
+        entry.listed_until = now.saturating_add(millis(LISTED_LEASE));
         if live && !moved {
             Lease::Renewed
         } else {
@@ -157,7 +163,7 @@ impl Interest {
         now: u64,
     ) -> Lease {
         let (entry, moved) = self.keep(session, checkout);
-        let lasts_until = now.saturating_add(lease(SHOWN_POLL));
+        let lasts_until = now.saturating_add(millis(SHOWN_LEASE));
         entry.shown.retain(|(_, until)| *until > now);
         let live = match entry.shown.iter().position(|(shown, _)| *shown == what) {
             Some(ix) => {
@@ -236,11 +242,6 @@ impl Interest {
             }
         }
     }
-}
-
-/// How long a lease at a cadence of `period` lasts, in milliseconds.
-fn lease(period: Duration) -> u64 {
-    millis(period).saturating_mul(u64::from(LEASE_PERIODS))
 }
 
 pub(super) fn millis(duration: Duration) -> u64 {

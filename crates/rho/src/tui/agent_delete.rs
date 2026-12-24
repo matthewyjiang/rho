@@ -15,6 +15,10 @@ impl App {
         let Some(id) = self.selected_view_agent_id() else {
             return Ok(());
         };
+        if super::agent_picker::is_skipped_file(&id) {
+            self.set_status("skipped files cannot be deleted here");
+            return Ok(());
+        }
         let Some(catalog) = self.load_agents_or_report() else {
             return Ok(());
         };

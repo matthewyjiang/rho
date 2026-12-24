@@ -311,7 +311,7 @@ fn only_a_restart_marks_the_turns_it_interrupts_to_continue() {
                         &id,
                         end,
                         None,
-                        StarterNotice::Owed { report: None },
+                        StarterNotice::Owed,
                         WordChange::Keep,
                         WorkLeft::Nothing,
                     )

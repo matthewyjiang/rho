@@ -616,3 +616,32 @@ fn next_turn_settings_take_only_what_changed_globally() {
         ]
     );
 }
+
+// Covers: a save from the CLI or the TUI goes through the merge of
+// `config_save.rs`, so what an editor saves meanwhile stays.
+// Owner: config
+#[test]
+fn an_edit_saved_during_rhos_own_is_kept() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("config.toml");
+    std::fs::write(
+        &path,
+        "output.max_output_bytes = 10000\ncompaction.compact_threshold_percent = 80\n",
+    )
+    .unwrap();
+
+    Config::edit(&path, |config| {
+        std::fs::write(
+            &path,
+            "output.max_output_bytes = 20000 # mine\ncompaction.compact_threshold_percent = 80\n",
+        )
+        .unwrap();
+        config.compact_threshold_percent = 90;
+    })
+    .unwrap();
+
+    assert_eq!(
+        std::fs::read_to_string(&path).unwrap(),
+        "output.max_output_bytes = 20000 # mine\ncompaction.compact_threshold_percent = 90\n"
+    );
+}

@@ -699,7 +699,7 @@ impl RemoteHops for SessionHops {
 fn cannot_listen(refusal: &ListenRefusal, this: &str) -> RpcError {
     let prompt = match refusal {
         ListenRefusal::NoOverlayAddress { why } => format!(
-            "no Tailscale or NetBird address found on {this} ({why}); connect {this} to Tailscale or NetBird, or set its bridge up on an address of your choosing with `rho daemon bridge setup --http <address>`"
+            "connect {this} to Tailscale or NetBird ({why}), or run `rho daemon bridge setup --http <address>`"
         ),
         ListenRefusal::PortTaken { address } => format!(
             "another program listens on {address}, where {this}'s bridge would; stop it, or set the bridge up on another port with `rho daemon bridge setup --http <address>`"
@@ -768,7 +768,7 @@ fn already_linked(already: AlreadyLinked) -> RpcError {
     RpcError::new(
         ErrorCode::LinkFailed,
         format!(
-            "this machine is already linked with {:?}; unlink it on both machines first, then link again",
+            "this machine already lists {:?}; run `rho machines` to check the link",
             already.name
         ),
     )

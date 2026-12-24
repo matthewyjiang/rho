@@ -522,7 +522,8 @@ impl App {
         terminal: &mut DefaultTerminal,
     ) -> Result<StreamControl, RunningTerminalError> {
         self.observe_questionnaire_input(&first_event);
-        self.notifier.observe_focus(&first_event);
+        self.observe_focus(&first_event);
+        self.pull_requests.observe(&first_event, Instant::now());
         // Only a resolution caused by this event counts; drop any left by a
         // turn-end cancel or an interrupting Esc that returned early.
         self.turn.take_approval_resolved();

@@ -272,7 +272,11 @@ pub struct RuntimeInfo {
     /// The permission modes a session a person opens on it takes, with no
     /// `parent` and no grant that limits it, strictest first, in the order
     /// [`super::PermissionModeChange`] ranks them: every mode for rho's own
-    /// loop, and for another runtime those its built-in agent takes. A
+    /// loop, and for another runtime those its built-in agent takes. Rho's
+    /// leaves out `Auto` while the config names no permission classifier
+    /// model: a [`super::SESSION_NEW`] that asks for it is then refused with
+    /// [`crate::ErrorCode::SessionOpenFailed`], though one that asks for no
+    /// mode still opens in the config's `Auto`. A
     /// session nobody attends, one another session starts or one opened
     /// under such a grant, may take fewer: Claude Code's takes no
     /// Supervised. A [`super::SESSION_NEW`] in a mode its runtime does not

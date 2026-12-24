@@ -58,6 +58,7 @@ pub(crate) fn try_init(screen: TerminalScreen) -> io::Result<DefaultTerminal> {
         std::panic::take_hook(),
     ));
     enable_raw_mode()?;
+    crate::stdio::set_tui_draws(true);
     match screen {
         TerminalScreen::Alternate => execute!(io::stdout(), EnterAlternateScreen)?,
         TerminalScreen::Main => {}
@@ -80,6 +81,7 @@ pub(crate) fn init(screen: TerminalScreen) -> DefaultTerminal {
 /// The main screen is never left: leaving an alternate screen that was never
 /// entered restores a cursor xterm saved at some earlier entry.
 pub(crate) fn restore(screen: TerminalScreen) {
+    crate::stdio::set_tui_draws(false);
     match screen {
         TerminalScreen::Alternate => ratatui::restore(),
         TerminalScreen::Main => {

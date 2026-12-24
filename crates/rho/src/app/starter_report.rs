@@ -5,11 +5,23 @@
 //! Such a session works on its own between reports, so most of its turns
 //! end telling its starter nothing. Its `report_to_starter` tool marks the
 //! turn under way with a [`ReportKind`] in the session's [`StarterReport`],
-//! and as that turn ends the daemon tells the starter, with the turn's
-//! final message as the report (see `daemon_host::sessions::peer_wake`).
+//! and the next message the model ends on is the report's text. As the turn
+//! ends the daemon tells the starter each report it made (see
+//! `daemon_host::sessions::peer_wake`).
+//!
+//! That message need not be the turn's last: a steer that arrives while the
+//! model writes it makes the same turn go on, and end with another. So the
+//! text is taken as the message is complete ([`StarterReport::replied`]),
+//! by what runs the turn: for Rho's loop as it saves the message (see
+//! `session_runtime::persist`), for another runtime's agent as its run goes
+//! on with a turn of the agent's after the one that message ended (see
+//! `daemon_host::sessions::acp_turns`). News of background work never makes
+//! a turn go on past its report: it waits for the session's next turn, so
+//! the starter hears the report now.
 
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
+use rho_protocol::AnswerStop;
 use serde::{Deserialize, Serialize};
 
 use super::{mesh::addressed::Addressed, self_questions::SelfQuestions};
@@ -40,15 +52,60 @@ impl ReportKind {
     }
 }
 
-/// Where a reporting session's turn marks its report, whom it reports to,
+/// Which report one is, from when it is written until its starter took it,
+/// so nothing that keeps it tells it twice.
+#[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(transparent)]
+pub(crate) struct ReportId(String);
+
+impl std::fmt::Display for ReportId {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str(&self.0)
+    }
+}
+
+/// A report as its starter reads it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) struct Report {
+    pub(crate) id: ReportId,
+    pub(crate) kind: ReportKind,
+    /// The message the model wrote as the report.
+    pub(crate) text: String,
+    /// Why the model stopped there, as a report it was cut off in reads so.
+    pub(crate) stop: AnswerStop,
+}
+
+impl Report {
+    /// A new report of `kind` that says `text`, the model having stopped
+    /// there as `stop` says.
+    pub(crate) fn new(kind: ReportKind, text: String, stop: AnswerStop) -> Self {
+        Self {
+            id: ReportId(uuid::Uuid::new_v4().simple().to_string()),
+            kind,
+            text,
+            stop,
+        }
+    }
+}
+
+/// Where a reporting session's turn makes its reports, whom it reports to,
 /// and where it asks its own questions, which it does without waiting (see
-/// `app::self_questions`). Cheap to clone; clones share the mark and the
+/// `app::self_questions`). Cheap to clone; clones share the reports and the
 /// questions.
 #[derive(Clone, Debug)]
 pub(crate) struct StarterReport {
     starter: Addressed,
-    marked: Arc<Mutex<Option<ReportKind>>>,
+    turn: Arc<Mutex<TurnReports>>,
     questions: SelfQuestions,
+}
+
+/// The reports of the turn under way, or of the one that just ended.
+#[derive(Debug, Default)]
+struct TurnReports {
+    /// The report marked whose text the model has yet to write.
+    marked: Option<ReportKind>,
+    /// Those written, oldest first.
+    written: Vec<Report>,
 }
 
 impl StarterReport {
@@ -56,7 +113,7 @@ impl StarterReport {
     pub(crate) fn to(starter: Addressed) -> Self {
         Self {
             starter,
-            marked: Arc::default(),
+            turn: Arc::default(),
             questions: SelfQuestions::new(),
         }
     }
@@ -71,26 +128,70 @@ impl StarterReport {
         &self.questions
     }
 
-    /// Marks the turn under way as reporting `kind`; a later mark in the
-    /// same turn replaces it.
+    /// Marks the turn under way as reporting `kind`, in the next message the
+    /// model ends on; a later mark ahead of that message replaces it.
     pub(crate) fn mark(&self, kind: ReportKind) {
-        *self.slot() = Some(kind);
+        self.turn().marked = Some(kind);
     }
 
-    /// The report the turn under way, or the one that just ended, marked so
-    /// far, if any; it stays marked until [`Self::take`].
-    pub(crate) fn marked(&self) -> Option<ReportKind> {
-        *self.slot()
+    /// The model ended on the message `text`, with no tool call, though its
+    /// turn may go on: the text of the report marked, if one is. A message
+    /// that says nothing is not: the report may still be written.
+    pub(crate) fn replied(&self, text: &str) {
+        let mut turn = self.turn();
+        if text.trim().is_empty() {
+            return;
+        }
+        if let Some(kind) = turn.marked.take() {
+            turn.written
+                .push(Report::new(kind, text.to_owned(), AnswerStop::EndTurn));
+        }
     }
 
-    /// The report the turn that just ended marked, if it marked one; the
-    /// next turn starts unmarked.
-    pub(crate) fn take(&self) -> Option<ReportKind> {
-        self.slot().take()
+    /// Whether a report is marked whose text the model has yet to write.
+    pub(crate) fn is_writing(&self) -> bool {
+        self.turn().marked.is_some()
     }
 
-    fn slot(&self) -> MutexGuard<'_, Option<ReportKind>> {
-        // Only ever replaced or taken whole.
-        self.marked.lock().unwrap_or_else(PoisonError::into_inner)
+    /// Whether the turn under way wrote a report.
+    pub(crate) fn has_written(&self) -> bool {
+        !self.turn().written.is_empty()
+    }
+
+    /// What the last report of the turn under way, or of the one that just
+    /// ended, says, written or not; it stays until [`Self::take`].
+    pub(crate) fn last(&self) -> Option<ReportKind> {
+        let turn = self.turn();
+        turn.marked
+            .or_else(|| turn.written.last().map(|report| report.kind))
+    }
+
+    /// The reports of the turn that just ended, oldest first, given its
+    /// final `answer` and why the model stopped there, if it answered: the
+    /// text of a report still marked, though it says nothing: its notice then
+    /// says that the report is missing. One marked by a turn that did not
+    /// answer was never written. The next turn starts with none.
+    pub(crate) fn take(&self, answer: Option<(&str, AnswerStop)>) -> Vec<Report> {
+        let TurnReports {
+            marked,
+            mut written,
+        } = std::mem::take(&mut *self.turn());
+        let Some((text, stop)) = answer else {
+            return written;
+        };
+        if let Some(kind) = marked {
+            written.push(Report::new(kind, text.to_owned(), stop));
+        } else if let Some(last) = written.last_mut().filter(|last| last.text == text) {
+            // The answer is this report, taken before the run said why the
+            // model stopped. One a steer went on from is not, and reads as
+            // complete though it may have been cut off.
+            last.stop = stop;
+        }
+        written
+    }
+
+    fn turn(&self) -> MutexGuard<'_, TurnReports> {
+        // Each change is whole once its line runs.
+        self.turn.lock().unwrap_or_else(PoisonError::into_inner)
     }
 }

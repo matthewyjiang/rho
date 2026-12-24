@@ -475,7 +475,7 @@ fn worded(why: &VouchRefusal, names: &Names<'_>) -> String {
             "{machine} doesn't accept machines vouched for by linked machines; link {vouched} with {machine} directly"
         ),
         VouchRefusal::GrantLowered => format!(
-            "{machine} lets {asker} do less than a new link may, so it takes no machine {asker} vouches for; link {vouched} with {machine} directly"
+            "{machine} restricts {asker}'s access; link {vouched} with {machine} directly"
         ),
         VouchRefusal::AlreadyLinked => format!("{machine} is linked with {vouched} already"),
         VouchRefusal::NeedsUpdate => format!(

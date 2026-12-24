@@ -3,6 +3,7 @@ use std::time::Duration;
 use pretty_assertions::assert_eq;
 
 use super::*;
+use crate::tui::app_state::TurnUi;
 
 // Covers: rail rows keep identity · activity  elapsed when they fit, use the
 // pane width instead of a 52-col clamp, drop activity before chopping
@@ -142,13 +143,17 @@ fn jump_to_bottom_text_degrades_by_width() {
     }
 }
 
-fn responding_parent() -> (ActivityPhase, Option<ProviderRetryHint>) {
+fn responding_parent() -> (ActivityPhase, Option<PendingRetry>) {
     (ActivityPhase::Responding, None)
 }
 
-fn counts(agent_count: usize, job_count: usize) -> BackgroundCounts {
+/// `working` agents beside `job_count` jobs.
+fn counts(working: usize, job_count: usize) -> BackgroundCounts {
     BackgroundCounts {
-        agent_count,
+        agents: AgentCounts {
+            working,
+            ..AgentCounts::default()
+        },
         job_count,
         workflow_count: 0,
     }
@@ -246,8 +251,6 @@ fn activity_label_trails_elapsed_then_drops_it() {
             retry: None,
             background: counts(2, 0),
         },
-        ActivityStatus::Background(counts(2, 0)),
-        ActivityStatus::Background(counts(0, 1)),
     ] {
         let widest = activity_status_labels(status).remove(0);
         let timed = activity_label(80, status, elapsed);
@@ -262,6 +265,23 @@ fn activity_label_trails_elapsed_then_drops_it() {
         );
         assert_eq!(activity_label(80, status, None), widest, "{status:?}");
     }
+}
+
+// Covers: with no turn under way the line shows no time, since the clock is
+// not that of the work it counts, and no spinner once only finished rows
+// are left.
+// Owner: pure unit (activity label assembly)
+#[test]
+fn the_line_is_timed_and_spins_only_for_what_runs() {
+    let elapsed = Some(Duration::from_secs(15));
+    assert_eq!(
+        [
+            ActivityStatus::Background(counts(0, 1)),
+            ActivityStatus::FinishedRowsOnly,
+        ]
+        .map(|status| activity_label(80, status, elapsed)),
+        ["⠙ 1 job running", ""]
+    );
 }
 
 // Covers: every status ladder shrinks strictly rung by rung and bottoms out at
@@ -322,6 +342,69 @@ fn activity_status_labels_shrink_to_bare_spinner() {
     }
 }
 
+// Covers: agents that wait are told apart from those that work, and on a
+// narrow line the ones that need an answer outlast every other count.
+// Owner: pure unit (activity label assembly)
+#[test]
+fn waiting_agents_are_not_counted_as_working() {
+    let mixed = BackgroundCounts {
+        agents: AgentCounts {
+            needs_input: 1,
+            working: 2,
+            asks_session: 1,
+            queued: 1,
+        },
+        job_count: 1,
+        workflow_count: 0,
+    };
+    let only = |agents| BackgroundCounts {
+        agents,
+        ..BackgroundCounts::default()
+    };
+    let queued = only(AgentCounts {
+        queued: 2,
+        ..AgentCounts::default()
+    });
+    let asking = only(AgentCounts {
+        needs_input: 2,
+        ..AgentCounts::default()
+    });
+    let parent = ActivityStatus::Parent {
+        phase: ActivityPhase::Thinking,
+        retry: None,
+        background: mixed,
+    };
+    for (status, expected) in [
+        (
+            ActivityStatus::Background(mixed),
+            &[
+                "⠙ 1 needs input · 2 agents working · 1 asks a session · 1 queued · 1 job",
+                "⠙ 1 needs input",
+                "⠙",
+            ][..],
+        ),
+        (
+            parent,
+            &[
+                "⠙ thinking  ·  1 needs input · 2 agents working · 1 asks a session · 1 queued · 1 job",
+                "⠙ thinking · 1 needs input",
+                "⠙ 1 needs input",
+                "⠙",
+            ],
+        ),
+        (
+            ActivityStatus::Background(queued),
+            &["⠙ 2 agents queued", "⠙ 2", "⠙"],
+        ),
+        (
+            ActivityStatus::Background(asking),
+            &["⠙ 2 need input", "⠙"],
+        ),
+    ] {
+        assert_eq!(activity_status_labels(status), expected);
+    }
+}
+
 // Covers: rail overflow keeps live rows, then finished failures, in original order.
 // Owner: pure unit (rail row selection)
 #[test]
@@ -379,4 +462,63 @@ fn select_capped_rail_rows_prioritizes_live_then_failures() {
     let (indices, hidden) = select_capped_rail_rows(&finished, 8, |row| row.live, |row| row.fail);
     assert_eq!(indices, [1]);
     assert_eq!(hidden, Some(2));
+}
+
+// Covers: the rail counts a retry's wait down to the retry, in whole seconds
+// that end at 1s. It names no longer wait than a run makes, and none once the
+// wait is over or when the provider named none.
+// Owner: pure unit (a countdown no PTY can hold still)
+#[test]
+fn a_retry_counts_its_wait_down() {
+    let now = Instant::now();
+    let after = |millis| now + Duration::from_millis(millis);
+    let wait = Some(Duration::from_secs(72));
+    let cases = [
+        (
+            ProviderErrorKind::RateLimit,
+            Some(Duration::from_secs(7_200)),
+            now,
+            "rate limited · retrying in 5m 00s",
+        ),
+        (
+            ProviderErrorKind::RateLimit,
+            wait,
+            now,
+            "rate limited · retrying in 1m 12s",
+        ),
+        (
+            ProviderErrorKind::Other,
+            wait,
+            after(60_500),
+            "retrying in 12s",
+        ),
+        (
+            ProviderErrorKind::Other,
+            wait,
+            after(71_900),
+            "retrying in 1s",
+        ),
+        (
+            ProviderErrorKind::Other,
+            wait,
+            after(72_000),
+            "retrying provider response",
+        ),
+        (
+            ProviderErrorKind::RateLimit,
+            None,
+            now,
+            "rate limited · retrying",
+        ),
+    ];
+    for (kind, retry_after, at, expected) in cases {
+        let mut turn = TurnUi::default();
+        turn.set_activity_phase(ActivityPhase::RetryingProvider);
+        let reason = ProviderStreamResetReason::RetryableFailure { kind, retry_after };
+        turn.set_provider_retry(ProviderRetryHint { reason }, now);
+        assert_eq!(
+            phase_label(turn.activity_phase(), turn.provider_retry_at(at)),
+            expected
+        );
+    }
 }

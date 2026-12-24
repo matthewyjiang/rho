@@ -3,7 +3,7 @@
 //! The daemon builds the report on demand (it scans history), so the command
 //! runs only while idle and the panel is a snapshot. `c` copies the report.
 
-use std::time::Instant;
+use std::{borrow::Cow, time::Instant};
 
 use ratatui::{
     style::{Modifier, Style},
@@ -54,8 +54,8 @@ impl PanelBody for ContextOverlay {
         TITLE
     }
 
-    fn footer(&self) -> &str {
-        FOOTER
+    fn footer(&self, _width: usize) -> Cow<'_, str> {
+        FOOTER.into()
     }
 
     fn body_lines(&self, width: usize, _now: Instant) -> Vec<Line<'static>> {

@@ -12,7 +12,9 @@ use rho_protocol::{
 use rho_sdk::{ProviderErrorKind, ProviderStreamResetReason, SteeringId, ToolCallId};
 
 use super::{DaemonEvents, DaemonView, Rest, TurnState};
-use crate::tui::{activity::ProviderRetryHint, daemon_inputs::AnswerRefusal, StreamKind};
+use crate::tui::{
+    activity::ProviderRetryHint, daemon_inputs::AnswerRefusal, turn_end::TurnEnd, StreamKind,
+};
 
 // Covers: context tokens and cumulative spend have different meanings; a
 // later unknown price must clear spend rather than reusing the prior total.
@@ -136,7 +138,7 @@ fn a_title_that_lands_mid_turn_is_said_once_the_turn_rests() {
                 DaemonView::Turn(TurnState::Running) => "running".to_owned(),
                 DaemonView::Title(title) => format!("title {title}"),
                 DaemonView::Text { .. } => "text".to_owned(),
-                DaemonView::Turn(TurnState::Resting(_)) => "rest".to_owned(),
+                DaemonView::Turn(TurnState::Resting(..)) => "rest".to_owned(),
                 // Which title the notice names, not how it says so.
                 DaemonView::Notice(text) => {
                     let named = ["Generated", "Renamed"]
@@ -447,8 +449,14 @@ fn provider_failed(message: &str) -> TurnOutcome {
     }
 }
 
+/// A turn at rest whose receipt says what `rest` alone does.
 fn resting(rest: Rest) -> DaemonView {
-    DaemonView::Turn(TurnState::Resting(rest))
+    let end = TurnEnd::of_rest(&rest);
+    rested(rest, end)
+}
+
+fn rested(rest: Rest, end: Option<TurnEnd>) -> DaemonView {
+    DaemonView::Turn(TurnState::Resting(rest, end))
 }
 
 fn steer() -> SteeringId {
@@ -698,6 +706,8 @@ fn session_events_map_to_transcript_views() {
 fn job_states_and_steers_map_to_turn_views() {
     let cases = [
         (
+            // With no status of its own before the rest, which puts queued
+            // work back in the composer first (#2712).
             "a cancelled turn rests interrupted",
             vec![
                 state(JobState::Running),
@@ -708,7 +718,6 @@ fn job_states_and_steers_map_to_turn_views() {
             vec![
                 DaemonView::Turn(TurnState::Running),
                 text(StreamKind::Assistant, "partial", true),
-                DaemonView::Status("model interrupted".into()),
                 resting(Rest::Interrupted),
             ],
         ),
@@ -736,7 +745,7 @@ fn job_states_and_steers_map_to_turn_views() {
             ],
             vec![
                 DaemonView::Error("provider refused the request".into()),
-                DaemonView::Turn(TurnState::Running),
+                DaemonView::Turn(TurnState::Queued),
                 resting(Rest::Failed {
                     error: "the turn failed".into(),
                 }),
@@ -830,6 +839,103 @@ fn job_states_and_steers_map_to_turn_views() {
     for (name, steps, expected) in cases {
         assert_eq!(map(steps), expected, "{name}");
     }
+}
+
+// Covers: a reply the provider cut off, the model refused or the step limit
+// ended does not read as a finished one, live or once its session opens
+// again; a reopened session says each end once, under that turn's rows, also
+// when a later turn runs, and says nothing of one that answered, whose time
+// the replay lacks.
+// Owner: tui daemon event mapping
+#[test]
+fn a_turn_that_ended_early_says_so_once() {
+    let cut = |stop| TurnOutcome::Answered {
+        text: String::new(),
+        stop,
+    };
+    let steps = TurnOutcome::MaxSteps {
+        text: String::new(),
+    };
+    let outcomes = [
+        (cut(AnswerStop::EndTurn), JobState::Completed, None),
+        (
+            cut(AnswerStop::MaxTokens),
+            JobState::Completed,
+            Some(TurnEnd::TokenLimit),
+        ),
+        (
+            cut(AnswerStop::Refusal),
+            JobState::Completed,
+            Some(TurnEnd::Refused),
+        ),
+        (steps, JobState::Completed, Some(TurnEnd::StepLimit)),
+        (
+            TurnOutcome::Cancelled,
+            JobState::Cancelled,
+            Some(TurnEnd::Stopped),
+        ),
+    ];
+    for (outcome, job, early) in outcomes {
+        let rest = || match job {
+            JobState::Cancelled => Rest::Interrupted,
+            _ => Rest::Ready,
+        };
+        let name = format!("{outcome:?}");
+        let live = map(vec![ended(outcome.clone()), state(job)]);
+        assert_eq!(
+            live,
+            vec![rested(rest(), early.or(Some(TurnEnd::Worked)))],
+            "live {name}"
+        );
+
+        let past = early.map(DaemonView::PastTurnEnd);
+        let reopened = map(vec![
+            Step::Reset,
+            Step::Attached(Vec::new(), job),
+            ended(outcome.clone()),
+            state(job),
+            Step::ReplayEnded,
+        ]);
+        let mut expected = vec![DaemonView::Clear];
+        expected.extend(past.clone());
+        expected.push(rested(rest(), early.is_none().then_some(TurnEnd::Worked)));
+        assert_eq!(reopened, expected, "reopened {name}");
+
+        let followed = map(vec![
+            Step::Reset,
+            Step::Attached(Vec::new(), JobState::Running),
+            Step::Event(SessionEvent::TurnEnded {
+                turn: TurnId::new("t0"),
+                outcome,
+            }),
+            user("next"),
+            Step::ReplayEnded,
+            state(JobState::Completed),
+        ]);
+        let mut expected = vec![DaemonView::Clear];
+        expected.extend(past);
+        expected.extend([
+            DaemonView::User("next".into()),
+            DaemonView::Turn(TurnState::Running),
+            resting(Rest::Ready),
+        ]);
+        assert_eq!(followed, expected, "a later turn after {name}");
+    }
+
+    // The daemon tells no outcome of a turn its own stop cut off.
+    let interrupted = map(vec![
+        Step::Reset,
+        Step::Attached(Vec::new(), JobState::Interrupted),
+        Step::ReplayEnded,
+    ]);
+    assert_eq!(
+        interrupted,
+        vec![
+            DaemonView::Clear,
+            DaemonView::PastTurnEnd(TurnEnd::Stopped),
+            rested(Rest::Interrupted, /*end*/ None),
+        ]
+    );
 }
 
 /// A write approval, request `id`.

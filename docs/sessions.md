@@ -36,6 +36,8 @@ New sessions use one folder per session:
   recall/          # originals of tool results elided by compaction
 ```
 
+The transcript keeps the diff of each file change and how many tools each `codemode` script called, so the TUI shows a resumed session's tool cards as they were. They are never sent to a model. So a session file can hold file contents from edits, including a secret, also when workspace rewind is off; exports leave the diffs out. A one-line value given through [`request_secret`](/tools-workspace#secrets) is masked. Older Rho versions open these sessions without the diffs and leave them in the file.
+
 Rho still opens legacy flat transcripts directly:
 
 ```text
@@ -523,7 +525,7 @@ flowchart LR
     d --> e[Later turns]
 ```
 
-Use `/tree` to select any valid turn or compaction state in the current session. Press `up` or `down` to move, type to filter, press `enter` to restore, or press `escape` to cancel. Continuing after you restore an earlier state creates a branch without deleting the path you left. `/info` shows the active leaf ID, node count, and branch count.
+Use `/tree` to select any valid turn or compaction state in the current session. The current conversation runs down the left, oldest first, and each branch indents under the turn it split from. Press `up` or `down` to move, type to filter, press `enter` to restore, or press `escape` to cancel. Continuing after you restore an earlier state creates a branch without deleting the path you left. `/info` shows the active leaf ID, node count, and branch count.
 
 Navigation restores conversation and model state only. It does not undo file edits, shell commands, network requests, or any other tool side effects. `/export` renders the active path. The resume picker still shows one row for the whole session, and deleting a session deletes all its branches.
 

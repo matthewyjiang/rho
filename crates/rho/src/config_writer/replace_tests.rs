@@ -1,0 +1,325 @@
+use pretty_assertions::assert_eq;
+
+use super::*;
+
+// Covers: a file someone else saved since it was read is never replaced.
+// Owner: config writer
+#[test]
+fn only_a_file_that_still_holds_what_was_read_is_replaced() {
+    struct Case {
+        name: &'static str,
+        read: Option<&'static str>,
+        now: Option<&'static str>,
+        replacement: Replacement,
+        left: Option<&'static str>,
+    }
+    let cases = [
+        Case {
+            name: "unchanged",
+            read: Some("old"),
+            now: Some("old"),
+            replacement: Replacement::Done,
+            left: Some("new"),
+        },
+        Case {
+            name: "edited to the same length",
+            read: Some("old"),
+            now: Some("own"),
+            replacement: Replacement::Changed,
+            left: Some("own"),
+        },
+        Case {
+            name: "deleted",
+            read: Some("old"),
+            now: None,
+            replacement: Replacement::Changed,
+            left: None,
+        },
+        Case {
+            name: "still missing",
+            read: None,
+            now: None,
+            replacement: Replacement::Done,
+            left: Some("new"),
+        },
+        Case {
+            name: "created",
+            read: None,
+            now: Some("own"),
+            replacement: Replacement::Changed,
+            left: Some("own"),
+        },
+    ];
+    for case in cases {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("config.toml");
+        if let Some(now) = case.now {
+            fs::write(&path, now).unwrap();
+        }
+        let replacement =
+            replace_if_unchanged(&path, case.read.map(str::as_bytes), b"new").unwrap();
+        // Nothing but the file itself is left behind.
+        let left = fs::read_dir(directory.path())
+            .unwrap()
+            .map(|entry| fs::read_to_string(entry.unwrap().path()).unwrap())
+            .collect::<Vec<_>>();
+        assert_eq!(
+            (replacement, left),
+            (
+                case.replacement,
+                case.left.map(str::to_owned).into_iter().collect()
+            ),
+            "{}",
+            case.name
+        );
+    }
+}
+
+// Covers: a file kept elsewhere behind a link, as in a dotfiles folder, is
+// changed there and the link stays; a replaced file is private, and one left
+// alone keeps its mode.
+// Owner: config writer
+#[cfg(unix)]
+#[test]
+fn a_link_stays_and_only_a_replaced_file_becomes_private() {
+    use std::os::unix::fs::{symlink, PermissionsExt};
+
+    for (read, replacement, left, mode) in [
+        ("old", Replacement::Done, "new", 0o600),
+        ("older", Replacement::Changed, "old", 0o644),
+    ] {
+        let directory = tempfile::tempdir().unwrap();
+        let (link, target) = (
+            directory.path().join("config.toml"),
+            directory.path().join("dotfiles.toml"),
+        );
+        fs::write(&target, "old").unwrap();
+        fs::set_permissions(&target, fs::Permissions::from_mode(0o644)).unwrap();
+        symlink("dotfiles.toml", &link).unwrap();
+
+        let replaced = replace_if_unchanged(&link, Some(read.as_bytes()), b"new").unwrap();
+
+        assert_eq!(
+            (
+                replaced,
+                fs::read_link(&link).unwrap(),
+                fs::read_to_string(&target).unwrap(),
+                fs::metadata(&target).unwrap().permissions().mode() & 0o777,
+            ),
+            (replacement, "dotfiles.toml".into(), left.to_owned(), mode)
+        );
+    }
+}
+
+// Covers: when a linked file cannot be saved because of the folder it is in,
+// the error names that file, and the link stays.
+// Owner: config writer
+#[cfg(unix)]
+#[test]
+fn an_error_names_the_file_behind_a_link() {
+    let directory = tempfile::tempdir().unwrap();
+    // No folder, for any user: nothing can be written in a file.
+    let store = directory.path().join("store");
+    fs::write(&store, "").unwrap();
+    let (link, target) = (
+        directory.path().join("config.toml"),
+        store.join("mine.toml"),
+    );
+    std::os::unix::fs::symlink(&target, &link).unwrap();
+
+    let error = replace_if_unchanged(&link, None, b"new").unwrap_err();
+
+    assert!(matches!(error, ReplaceError::Io(_)));
+    assert!(
+        error.to_string().contains(target.to_str().unwrap()),
+        "{error}"
+    );
+    assert_eq!(fs::read_link(&link).unwrap(), target);
+}
+
+// Covers: a save that lands just before rho's is put back, and one that
+// lands meanwhile is the one that stays; a file system that cannot swap
+// still saves and still keeps a finished edit; and when an edit cannot be
+// put back, the error says where it is.
+// Owner: config writer
+#[test]
+fn someone_elses_save_survives_every_step() {
+    struct Case {
+        name: &'static str,
+        read: &'static str,
+        /// What happens instead of the plain step, by its number.
+        step: fn(usize, &Path, &Path) -> Result<PathBuf, ReplaceError>,
+        replacement: Option<Replacement>,
+        left: &'static str,
+        /// What the file named by the error holds.
+        kept: Option<&'static str>,
+    }
+    let cannot_swap: fn(usize, &Path, &Path) -> Result<PathBuf, ReplaceError> =
+        |_, _, _| Err(io::Error::from(io::ErrorKind::Unsupported).into());
+    let cases = [
+        Case {
+            name: "saved just before the swap",
+            read: "old",
+            step: |step, new, path| {
+                if step == 0 {
+                    fs::write(path, "theirs").unwrap();
+                }
+                displace(new, path)
+            },
+            replacement: Some(Replacement::Changed),
+            left: "theirs",
+            kept: None,
+        },
+        Case {
+            name: "saved again before the first save is back",
+            read: "old",
+            step: |step, new, path| {
+                if let Some(saved) = ["theirs", "newest"].get(step) {
+                    fs::write(path, saved).unwrap();
+                }
+                displace(new, path)
+            },
+            replacement: Some(Replacement::Changed),
+            left: "newest",
+            kept: None,
+        },
+        Case {
+            name: "cannot be swapped back",
+            read: "old",
+            step: |step, new, path| {
+                if step == 1 {
+                    return Err(io::Error::from(io::ErrorKind::PermissionDenied).into());
+                }
+                fs::write(path, "theirs").unwrap();
+                displace(new, path)
+            },
+            replacement: Some(Replacement::Changed),
+            left: "theirs",
+            kept: None,
+        },
+        Case {
+            name: "cannot be put back beside a newer save",
+            read: "old",
+            step: |step, new, path| {
+                fs::write(path, ["theirs", "newest"][step]).unwrap();
+                if step == 1 {
+                    return Err(io::Error::from(io::ErrorKind::PermissionDenied).into());
+                }
+                displace(new, path)
+            },
+            replacement: None,
+            left: "newest",
+            kept: Some("theirs"),
+        },
+        Case {
+            name: "no swap, unchanged",
+            read: "old",
+            step: cannot_swap,
+            replacement: Some(Replacement::Done),
+            left: "new",
+            kept: None,
+        },
+        Case {
+            name: "no swap, edited",
+            read: "older",
+            step: cannot_swap,
+            replacement: Some(Replacement::Changed),
+            left: "old",
+            kept: None,
+        },
+    ];
+    for case in cases {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("config.toml");
+        fs::write(&path, "old").unwrap();
+        let steps = std::cell::Cell::new(0);
+
+        let replaced = replace_with(
+            |new, path| (case.step)(steps.replace(steps.get() + 1), new, path),
+            &path,
+            Some(case.read.as_bytes()),
+            b"new",
+        );
+
+        let (replacement, kept) = match replaced {
+            Ok(replacement) => (Some(replacement), None),
+            Err(ReplaceError::Stranded { kept, .. }) => {
+                (None, Some(fs::read_to_string(kept).unwrap()))
+            }
+            Err(error) => panic!("{}: {error}", case.name),
+        };
+        assert_eq!(
+            (
+                replacement,
+                fs::read_to_string(&path).unwrap().as_str(),
+                kept.as_deref(),
+                fs::read_dir(directory.path()).unwrap().count(),
+            ),
+            (
+                case.replacement,
+                case.left,
+                case.kept,
+                1 + usize::from(case.kept.is_some()),
+            ),
+            "{}",
+            case.name
+        );
+    }
+}
+
+// Covers: saving works while another program has the file open, as a virus
+// scanner or an editor does, and an edit saved meanwhile goes back in place.
+// Owner: config writer, Windows only
+#[cfg(windows)]
+#[test]
+fn a_file_another_program_has_open_is_replaced() {
+    use std::os::windows::fs::OpenOptionsExt;
+
+    use windows_sys::Win32::Storage::FileSystem::{
+        FILE_GENERIC_READ, FILE_SHARE_DELETE, FILE_SHARE_READ, FILE_SHARE_WRITE, READ_CONTROL,
+    };
+
+    let share_writes = FILE_SHARE_READ | FILE_SHARE_WRITE;
+    // What someone saves just before the swap, if anything.
+    for (saved, replacement, left) in [
+        (None, Replacement::Done, "new"),
+        (Some("theirs"), Replacement::Changed, "theirs"),
+    ] {
+        for (access, share) in [
+            (READ_CONTROL, share_writes),
+            (FILE_GENERIC_READ, share_writes | FILE_SHARE_DELETE),
+        ] {
+            let directory = tempfile::tempdir().unwrap();
+            let path = directory.path().join("config.toml");
+            fs::write(&path, "old").unwrap();
+            let held = fs::OpenOptions::new()
+                .access_mode(access)
+                .share_mode(share)
+                .open(&path)
+                .unwrap();
+            let steps = std::cell::Cell::new(0);
+
+            let replaced = replace_with(
+                |new, path| {
+                    if let (0, Some(saved)) = (steps.replace(steps.get() + 1), saved) {
+                        fs::write(path, saved).unwrap();
+                    }
+                    displace(new, path)
+                },
+                &path,
+                Some(b"old"),
+                b"new",
+            );
+
+            drop(held);
+            assert_eq!(
+                (
+                    replaced.map_err(|error| error.to_string()),
+                    fs::read_to_string(&path).unwrap(),
+                ),
+                (Ok(replacement), left.to_owned()),
+                "access {access:#x}, saved {saved:?}"
+            );
+        }
+    }
+}

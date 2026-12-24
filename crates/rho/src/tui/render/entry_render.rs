@@ -71,8 +71,8 @@ pub(in crate::tui) fn render_entry_with_options(
             inner_width,
             |text, width| render_assistant_content_linked(text, width, linker),
             assistant
-                .worked_for
-                .map(crate::tui::elapsed::worked_summary),
+                .receipt
+                .map(crate::tui::turn_end::TurnReceipt::text),
         ),
         Entry::Reasoning(reasoning) => render_markdown_entry_with_summary(
             &reasoning.text,
