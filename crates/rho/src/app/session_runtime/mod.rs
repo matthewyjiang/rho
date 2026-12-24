@@ -277,7 +277,7 @@ impl SessionRuntime {
             credentials,
             providers,
         } = opened;
-        built.tools.bind_recall(storage.file());
+        built.tools.bind_storage(storage.file());
         build.host.cache_warming.bind(built.provider.as_ref());
         let settings = SettingsPolicy::of(storage.file());
         let handle = SessionHandle::new(storage.saved_tree().clone());

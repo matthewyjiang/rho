@@ -12,9 +12,10 @@ use std::{
 
 use crate::{
     file_mutation::{
-        atomic_create_file, create_missing_parents, lock_for_rewrite, locked_path_identity_matches,
-        rewrite_locked_file_tracked, AtomicCreateEffects, AtomicCreateFailure,
-        AtomicCreateFaultInjector, AtomicCreateTargetEffect, RewriteFailure, RewriteFaultInjector,
+        atomic_create_file, create_missing_parents, lock_error, lock_for_rewrite,
+        locked_path_identity_matches, rewrite_locked_file_tracked, AtomicCreateEffects,
+        AtomicCreateFailure, AtomicCreateFaultInjector, AtomicCreateTargetEffect, RewriteFailure,
+        RewriteFaultInjector,
     },
     host_files::{CommitError, TextRoute},
     tool::ToolError,
@@ -312,8 +313,10 @@ async fn rewrite_current(
     let rewrite_fault = rewrite_fault.clone();
     tokio::task::spawn_blocking(move || {
         let mut file = lock_for_rewrite(&path, &display_path, " for apply_patch")
+            .map_err(lock_error)
             .map_err(RewriteFailure::Unchanged)?;
         if !locked_path_identity_matches(&file, &path, &display_path)
+            .map_err(lock_error)
             .map_err(RewriteFailure::Unchanged)?
         {
             return Err(RewriteFailure::Unchanged(changed_error(&display_path)));
@@ -330,7 +333,7 @@ async fn rewrite_current(
         rewrite_locked_file_tracked(
             &mut file,
             &display_path,
-            /*original*/ &live,
+            /*original*/ live.as_bytes(),
             /*updated*/ &updated,
             rewrite_fault.as_deref(),
         )
@@ -348,8 +351,9 @@ async fn remove_current(path: &Path, display_path: &str, expected: &str) -> Resu
     let display_path = display_path.to_string();
     let expected = expected.to_string();
     tokio::task::spawn_blocking(move || {
-        let mut file = lock_for_rewrite(&path, &display_path, " for apply_patch")?;
-        if !locked_path_identity_matches(&file, &path, &display_path)? {
+        let mut file =
+            lock_for_rewrite(&path, &display_path, " for apply_patch").map_err(lock_error)?;
+        if !locked_path_identity_matches(&file, &path, &display_path).map_err(lock_error)? {
             return Err(changed_error(&display_path));
         }
         let mut live = String::new();
@@ -446,7 +450,7 @@ async fn apply_one<'a>(
                     .map(|()| TransactionEffects::change_only(change))
                     .map_err(|error| ApplyFailure::from_rewrite(error, display_path)),
                     route @ TextRoute::Host(_) => route
-                        .commit(target, display_path, old_content, new_content)
+                        .commit(target, display_path, old_content.as_bytes(), new_content)
                         .await
                         .map(|saved| TransactionEffects::change_only(change).saved(saved))
                         .map_err(|error| ApplyFailure::clean(commit_error(error, display_path))),
@@ -640,7 +644,7 @@ pub(super) async fn rollback_one(
                     .commit(
                         target,
                         display_path,
-                        saved.unwrap_or(new_content),
+                        saved.unwrap_or(new_content).as_bytes(),
                         old_content,
                     )
                     .await

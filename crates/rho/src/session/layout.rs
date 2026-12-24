@@ -12,6 +12,8 @@ pub(super) const SESSION_WEB_DIR_NAME: &str = "web";
 pub(super) const SESSION_SUBAGENTS_DIR_NAME: &str = "subagents";
 /// Originals of tool results elided by compaction, inside a folder-layout session.
 pub(super) const SESSION_RECALL_DIR_NAME: &str = "recall";
+/// What the session's agent saw of each file, inside a folder-layout session.
+pub(super) const SESSION_SEEN_FILES_NAME: &str = "seen-files.jsonl";
 /// The artifacts of the agent an external runtime runs a session's turns
 /// on: its status and attach journal (see `SessionEngine::AcpSession`).
 pub(super) const SESSION_AGENT_DIR_NAME: &str = "agent";
@@ -89,6 +91,13 @@ impl SessionUnit {
     pub(super) fn recall_dir(&self) -> Option<PathBuf> {
         match self {
             Self::Folder { dir } => Some(dir.join(SESSION_RECALL_DIR_NAME)),
+            Self::LegacyFile { .. } => None,
+        }
+    }
+
+    pub(super) fn seen_files_log(&self) -> Option<PathBuf> {
+        match self {
+            Self::Folder { dir } => Some(dir.join(SESSION_SEEN_FILES_NAME)),
             Self::LegacyFile { .. } => None,
         }
     }

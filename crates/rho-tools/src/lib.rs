@@ -31,6 +31,7 @@ mod process_stream;
 #[doc(hidden)]
 pub mod process_supervision;
 mod search;
+mod seen_files;
 mod shell_process;
 pub use shell_process::{
     login_shell_script, parent_path_for, parse_shell_content, ShellContent, PARENT_PATH_VAR,
@@ -77,6 +78,7 @@ pub use image_preview::decode_preview_image;
 pub use process_env::apply_process_environment;
 pub use sdk_adapter::{coding_tool, coding_tools, CodingToolKind, CodingToolOptions};
 pub use sdk_shell::{shell_invocation, shell_tool, ShellToolOptions};
+pub use seen_files::SeenFiles;
 pub use tool::{compact_display_path, resolve_path, truncate, Tool, ToolContext, ToolError};
 pub use workspace_mutation::{UntrackedWorkspaceEffect, WorkspaceMutationObserver};
 

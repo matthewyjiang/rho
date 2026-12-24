@@ -18,6 +18,7 @@ pub struct CodingToolOptions {
     mutation_observer: Option<Arc<dyn crate::WorkspaceMutationObserver>>,
     edit_tool: EditFormat,
     host_files: Option<Arc<dyn crate::HostTextFiles>>,
+    seen_files: crate::SeenFiles,
 }
 
 impl Default for CodingToolOptions {
@@ -27,6 +28,7 @@ impl Default for CodingToolOptions {
             mutation_observer: None,
             edit_tool: EditFormat::default(),
             host_files: None,
+            seen_files: crate::SeenFiles::default(),
         }
     }
 }
@@ -62,6 +64,14 @@ impl CodingToolOptions {
         self
     }
 
+    /// The agent's memory of the files it saw, which `write` checks before it
+    /// replaces one. Without it, the tools built from clones of these options
+    /// share a memory of their own.
+    pub fn seen_files(mut self, seen: crate::SeenFiles) -> Self {
+        self.seen_files = seen;
+        self
+    }
+
     #[cfg(test)]
     pub fn output_budget(&self) -> usize {
         self.max_output_bytes
@@ -88,17 +98,20 @@ pub fn coding_tool(kind: CodingToolKind, options: CodingToolOptions) -> Arc<dyn 
         CodingToolKind::ReadFile => Arc::new(ReadFileTool {
             max_output_bytes: options.max_output_bytes,
             host_files: options.host_files.clone(),
+            seen_files: options.seen_files.clone(),
         }),
         CodingToolKind::WriteFile => Arc::new(WriteFileTool {
             max_output_bytes: options.max_output_bytes,
             mutation_observer: options.mutation_observer.clone(),
             host_files: options.host_files.clone(),
+            seen_files: options.seen_files.clone(),
         }),
         CodingToolKind::Edit => super::build_edit_sdk_tool(
             options.edit_tool,
             options.max_output_bytes,
             options.mutation_observer.clone(),
             options.host_files.clone(),
+            options.seen_files.clone(),
         ),
         CodingToolKind::Grep => Arc::new(GrepTool::grep(options.max_output_bytes)),
         CodingToolKind::Glob => Arc::new(GlobTool::new(options.max_output_bytes)),
