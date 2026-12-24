@@ -137,7 +137,8 @@ q1_keyring = Button(Text("Keyring"), action=Event("answer", {item: "q1", choice:
 ```
 
 - Group items under a heading each for questions, approvals and merges,
-  action items, and finished or failed work. Never reuse an id.
+  action items, and finished or failed work. Write each item out under an
+  id of its own that you never reuse, not from a template.
 - `waits=true` only while the user has to answer or act. Finished work
   goes once they have replied.
 - The recommended choice is `primary`. For many choices or several
