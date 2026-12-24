@@ -73,7 +73,7 @@ pub(crate) use tables::{apply_table_changes, read_table, table_revision, Editabl
 mod setting;
 pub(crate) use setting::{
     any_value, load_settings, unknown_keys, AnySetting, Apply, ConfigError, IntegerSpec, Setting,
-    SettingMeta,
+    SettingMeta, MODEL_LEAVES,
 };
 
 #[path = "config_registry.rs"]
@@ -88,6 +88,10 @@ pub(crate) use wire::{
     client_specs_problem, internal_agent_selection, set_internal_agent_override, spec_values,
     write_changes,
 };
+
+#[path = "config_value_text.rs"]
+mod value_text;
+pub(crate) use value_text::setting_value_text;
 
 #[path = "config_migrate_2x.rs"]
 mod migrate_2x;
@@ -121,34 +125,6 @@ pub enum EffectiveModelSource {
     Override,
 }
 
-/// Non-fatal issue found while loading config.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) enum ConfigWarning {
-    Normalized {
-        key: &'static str,
-        /// Whose value it was, never the value: a log gets this too.
-        from: String,
-        to: String,
-    },
-    /// A `[providers.custom.<name>]` table for the same host as a built-in
-    /// provider that later took its name. The built-in serves it now, so the
-    /// table is skipped.
-    ShadowedCustomProvider { name: String },
-}
-
-impl ConfigWarning {
-    pub(crate) fn message(&self) -> String {
-        match self {
-            Self::Normalized { key, from, to } => {
-                format!("config `{key}` value {from} is unsupported; using {to}")
-            }
-            Self::ShadowedCustomProvider { name } => format!(
-                "config `providers.custom.{name}` is ignored: {name} is now a built-in provider; remove the table"
-            ),
-        }
-    }
-}
-
 #[path = "config_web_search.rs"]
 mod web_search;
 #[cfg(test)]
@@ -161,7 +137,7 @@ pub use web_search::{
 
 #[path = "config_load.rs"]
 mod load;
-pub(crate) use load::{check_loads, resolve as resolve_document};
+pub(crate) use load::{check_loads, resolve as resolve_document, ConfigWarning};
 
 pub(crate) use provider_config::{ProviderConfigs, ProviderEndpointConfig, ProxySetup};
 
@@ -286,6 +262,10 @@ pub struct Config {
     pub permission_mode: PermissionMode,
     /// Explicit credential backend. `None` means unset; runtime defaults to OS.
     pub credential_store: Option<CredentialStoreBackend>,
+    /// Whether sessions trust projects' hooks when their client does not
+    /// say. `None` until someone chose: no, but unlike `Some(false)` it
+    /// takes nothing from a session Rho opens again by itself.
+    pub trust_project_hooks: Option<bool>,
     pub rtk: bool,
     pub inline_shell: String,
     pub prompt_templates: crate::prompt_templates::PromptTemplates,
@@ -362,6 +342,7 @@ impl Default for Config {
             push_grace_secs: crate::app::push::trigger::DEFAULT_GRACE.as_secs(),
             permission_mode: PermissionMode::Bypass,
             credential_store: None,
+            trust_project_hooks: None,
             rtk: true,
             inline_shell: default_inline_shell(),
             prompt_templates: Default::default(),

@@ -121,6 +121,46 @@ fn a_left_draft_is_not_written_over() {
     assert_eq!(store.take(&owner, join).unwrap(), Some(whole));
 }
 
+// Covers: a draft that does not read, on screen or left, hides no other of its
+// owner, now or later, and stays in the file.
+// Owner: drafts store
+#[test]
+fn a_draft_that_does_not_read_is_skipped_and_kept() {
+    let draft = |text: &str| Draft {
+        message: message(text),
+        attachments: Arc::default(),
+    };
+    for (damaged, readable) in [(0, "one, two"), (1, "two, shown"), (2, "one, shown")] {
+        let home = tempfile::tempdir().unwrap();
+        let path = home.path().join("tui-drafts.sqlite3");
+        let store = DraftStore::open(&path).unwrap();
+        let owner = DraftOwner::session("one");
+        store.leave(&owner, &draft("one")).unwrap();
+        store.leave(&owner, &draft("two")).unwrap();
+        store.save(&owner, &message("shown"), "a", &[]).unwrap();
+        let file = Connection::open(&path).unwrap();
+        file.execute("UPDATE drafts SET message = '{' WHERE slot = ?1", [damaged])
+            .unwrap();
+
+        assert_eq!(store.take(&owner, join).unwrap(), Some(draft(readable)));
+        store.save(&owner, &message("typed"), "b", &[]).unwrap();
+        store.leave(&owner, &draft("left")).unwrap();
+        assert_eq!(
+            store.take(&owner, join).unwrap(),
+            Some(draft("left, typed"))
+        );
+
+        let kept: i64 = file
+            .query_row(
+                "SELECT COUNT(*) FROM drafts WHERE message = '{'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(kept, 1, "slot {damaged}");
+    }
+}
+
 // Covers: a file a newer rho wrote is refused and left as it is.
 // Owner: drafts store
 #[test]

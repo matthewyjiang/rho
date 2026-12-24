@@ -339,7 +339,8 @@ fn api_key(
         | ProviderAuthKind::BearerCredential { .. }
         | ProviderAuthKind::KimiOAuth { .. }
         | ProviderAuthKind::MetaOAuth { .. }
-        | ProviderAuthKind::OllamaDeviceKey { .. } => Err(unsupported().into()),
+        | ProviderAuthKind::OllamaDeviceKey { .. }
+        | ProviderAuthKind::Command { .. } => Err(unsupported().into()),
     }
 }
 

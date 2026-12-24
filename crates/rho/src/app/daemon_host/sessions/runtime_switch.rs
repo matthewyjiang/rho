@@ -42,6 +42,7 @@ use crate::{
     caller_context::CallerContext,
     display_transcript::side_label,
     permission::PermissionMode,
+    workspace::HooksSaid,
 };
 
 /// What a session an agent of another runtime can run brings to the
@@ -305,9 +306,9 @@ impl Sessions {
             rho.shutdown().await;
         }
         let with = OpenWith {
-            environment: session.environment.current(),
-            setup: session.setup.clone(),
-            grant,
+            // To its clients it never closed.
+            hooks: HooksSaid::Trust(session.environment.project_trust().hooks),
+            ..OpenWith::of_open(session, grant)
         };
         let reopened = self
             .reopen(id, &with, FirstTurn::Daemon, /*within*/ None)

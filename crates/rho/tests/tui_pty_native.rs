@@ -40,6 +40,46 @@ fn native_pty_startup_multiline_paste_exit() -> Result<()> {
     Ok(())
 }
 
+// Covers: a daemon the TUI starts keeps the TUI's terminal as its own, so it
+// forks its whole address space for each child it starts while that terminal
+// stays open.
+// Owner: daemon start from an interactive client.
+#[cfg(unix)]
+#[test]
+fn native_pty_daemon_leaves_the_tuis_terminal() -> Result<()> {
+    use anyhow::Context as _;
+
+    /// The controlling terminal `ps` names for `pid`, which is `?` on Linux
+    /// and `??` on macOS for none.
+    fn terminal(pid: Option<u32>) -> Result<Option<String>> {
+        let pid = pid.context("no pid")?;
+        let output = std::process::Command::new("ps")
+            .args(["-o", "tty=", "-p", &pid.to_string()])
+            .output()?;
+        let name = String::from_utf8(output.stdout)?.trim().to_owned();
+        ensure!(!name.is_empty(), "ps does not know pid {pid}");
+        Ok((!name.starts_with('?')).then_some(name))
+    }
+
+    let home = IsolatedHome::new()?;
+    let plan = RhoLaunchPlan::matrix(
+        PathBuf::from(env!("CARGO_BIN_EXE_rho")),
+        &home,
+        PtySize::new(28, 100),
+    );
+    let mut harness = PtyHarness::spawn_named(&plan, "native_daemon_leaves_the_terminal")?;
+    harness.set_artifact_writer(ArtifactWriter::new(artifacts()));
+    harness.wait_for_text("gpt-5.5", STARTUP)?;
+    harness.submit_text("hello")?;
+    harness.wait_for_text("fixture response: hello", RESPONSE)?;
+
+    let tui = terminal(harness.child_pid())?;
+    ensure!(tui.is_some(), "the TUI has no terminal to leave");
+    let daemon = terminal(home.daemon_pid())?;
+    ensure!(daemon.is_none(), "the daemon kept {daemon:?}");
+    Ok(())
+}
+
 // Covers: on Windows, quitting the TUI mid-turn leaves the turn running in
 // the daemon, and reopening the session shows it still responding, on the
 // clock it started on, then its reply (#1665).

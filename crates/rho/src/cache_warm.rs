@@ -129,8 +129,8 @@ pub(crate) enum PingResult {
 }
 
 impl PingResult {
-    /// A capped ping usually ends as an `incomplete` error after reporting
-    /// usage, so usage decides before the error does.
+    /// A capped ping without any text ends as an error after reporting usage,
+    /// so usage decides before the error does.
     pub(crate) fn classify(outcome: &CacheWarmOutcome) -> Self {
         let usage = &outcome.usage;
         // Use the measured cache-breakpoint noise floor, not any nonzero hit:

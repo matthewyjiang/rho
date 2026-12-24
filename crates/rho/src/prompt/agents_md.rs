@@ -1,27 +1,36 @@
 //! Transactional updates to standing instructions consumed by prompt discovery.
 
 use std::{
-    fs::{self, OpenOptions},
+    fs,
     io::{self, ErrorKind},
     path::{Path, PathBuf},
 };
 
-use anyhow::{ensure, Result};
+use anyhow::{bail, ensure, Result};
 
 use sha2::{Digest, Sha256};
 
-use crate::config_writer::{
-    self,
-    edit_lock::{acquire_lock_file, EditFileLock},
+use crate::{
+    config_writer::{
+        self,
+        edit_lock::{acquire_lock_file, EditFileLock},
+        replace_regular_if_unchanged, ReplacedAccess, Replacement,
+    },
+    settled_file,
 };
 
 /// Append one instruction under a stable cross-process lock covering the entire
 /// read-modify-replace transaction, including creation of a missing file.
-/// Contention fails without modifying the file; the caller can retry.
+/// Contention fails without modifying the file; the caller can retry. An
+/// editor takes no lock, so when one saves meanwhile the instruction goes
+/// after its text.
 ///
 /// The lock lives under `lock_dir` (Rho's data directory), not beside the
 /// file: a sidecar in a repository root would show up in `git status`.
 pub(crate) fn append_instruction(path: &Path, lock_dir: &Path, text: &str) -> Result<()> {
+    // Waits for a save under way before taking the lock: while it is held,
+    // other sessions fail at once.
+    read_whole(path)?;
     let _locks = lock_instructions(path, lock_dir).map_err(|error| {
         if error.kind() == ErrorKind::WouldBlock {
             anyhow::anyhow!("another session is saving instructions; retry")
@@ -29,23 +38,41 @@ pub(crate) fn append_instruction(path: &Path, lock_dir: &Path, text: &str) -> Re
             error.into()
         }
     })?;
-    let existing = match fs::symlink_metadata(path) {
+    // Each retry needs another save in the moment between the read and the
+    // write, so three in a row are a program's, not a person's.
+    for _ in 0..3 {
+        if append_once(path, text)? == Replacement::Done {
+            return Ok(());
+        }
+    }
+    bail!("the file keeps changing; retry")
+}
+
+/// One try at [`append_instruction`], under its lock.
+fn append_once(path: &Path, text: &str) -> Result<Replacement> {
+    let existing = read_whole(path)?;
+    let contents = appended_contents(existing.as_deref(), text);
+    // AGENTS.md is shared project text, not a secret: a new one gets the
+    // process umask, as from any editor.
+    Ok(replace_regular_if_unchanged(
+        path,
+        existing.as_deref().map(str::as_bytes),
+        contents.as_bytes(),
+        ReplacedAccess::KeptOrUmask,
+    )?)
+}
+
+/// The text of the file at `path`, once no editor is in the middle of saving
+/// it: one may have emptied it to write it anew.
+fn read_whole(path: &Path) -> Result<Option<String>> {
+    match fs::symlink_metadata(path) {
         Ok(metadata) => {
             ensure!(metadata.is_file(), "destination is not a regular file");
-            config_writer::ensure_writable(path)?;
-            Some(fs::read_to_string(path)?)
+            Ok(settled_file::read_client(path)?)
         }
-        Err(error) if error.kind() == ErrorKind::NotFound => None,
-        Err(error) => return Err(error.into()),
-    };
-    let contents = appended_contents(existing.as_deref(), text);
-    if existing.is_none() {
-        // AGENTS.md is shared project text, not a secret: create it with the
-        // process umask like any editor would, then fill it atomically.
-        OpenOptions::new().write(true).create_new(true).open(path)?;
+        Err(error) if error.kind() == ErrorKind::NotFound => Ok(None),
+        Err(error) => Err(error.into()),
     }
-    config_writer::replace_regular_file_atomically(path, contents.as_bytes())?;
-    Ok(())
 }
 
 /// Takes the lock every rho writer of the instructions at `path` with this

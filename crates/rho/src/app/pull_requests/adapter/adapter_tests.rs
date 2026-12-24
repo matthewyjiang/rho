@@ -29,7 +29,7 @@ use crate::{
         pull_requests::{
             gh::{Forge as _, ReadError},
             inbox::PullRequestError,
-            model::{BranchId, CheckStatus, FetchPlan, Found, PrId, PrState, RepoId},
+            model::{BranchId, CheckStatus, FetchPlan, Found, Head, PrId, PrState, RepoId},
             record::LinkOrigin,
             registry::ForgeRegistry,
             service::{Detailed, PullRequests, Snapshot},
@@ -135,6 +135,7 @@ fn offers(detail: bool, actions: &[PullRequestActionKind]) -> Offers {
         name: "Fake".to_owned(),
         detail,
         status: false,
+        by_commit: false,
         actions: actions.to_vec(),
         custom: Vec::new(),
         groups: Vec::new(),
@@ -175,7 +176,7 @@ esac"#,
     );
     let branch = |name: &str| BranchId {
         repo: repo(),
-        branch: name.to_owned(),
+        head: Head::Branch(name.to_owned()),
     };
     let plan = FetchPlan {
         branches: vec![branch("fix/login"), branch("none")],
@@ -189,8 +190,8 @@ esac"#,
         .branches
         .into_iter()
         .map(|(branch, found)| match found {
-            Found::Pr(summary) => (branch.branch, Some(summary.id)),
-            Found::None | Found::OnlyForks(_) => (branch.branch, None),
+            Found::Pr(summary) => (branch.head.to_string(), Some(summary.id)),
+            Found::None | Found::OnlyForks(_) => (branch.head.to_string(), None),
         })
         .collect();
     let expected = [("fix/login", Some(pr(1))), ("none", None)];
@@ -404,6 +405,102 @@ if {first_answers} && [ $n = 1 ]; then says app; else fails; fi"#,
     }
 }
 
+// Covers: an adapter whose `describe` gives `lookup` `commit` is asked
+// `branch` with the whole head too, and without `branch` on none, and finds
+// what it answers; one that doesn't is asked by name alone, as before, and
+// a lookup with no branch finds none without asking. Otherwise a commit
+// would reach an adapter that can't read one, as a `branch` with no name.
+// Owner: forge adapters
+#[tokio::test]
+async fn a_lookup_by_commit_goes_only_to_an_adapter_that_goes_by_commit() {
+    let by_commit = |branch: Option<&str>| BranchId {
+        repo: repo(),
+        head: Head::Commit {
+            oid: HEAD.to_owned(),
+            branch: branch.map(str::to_owned),
+        },
+    };
+    let by_name = BranchId {
+        repo: repo(),
+        head: Head::Branch("fix".to_owned()),
+    };
+    let plan = FetchPlan {
+        branches: vec![by_commit(None), by_commit(Some("main")), by_name.clone()],
+        ..FetchPlan::default()
+    };
+    let body = format!(
+        r#"printf '%s %s\n' "$verb" "$request" >> "$dir/asked"
+case "$request" in
+*'"branch":"main"'*) echo '{found}' ;;
+*) echo null ;;
+esac"#,
+        found = answer(4, json!({}))
+    );
+    let request = |branch: Option<&str>, head_oid: bool| {
+        let mut request = json!({
+            "host": HOST,
+            "repo": { "owner": "group/sub", "name": "app" },
+        });
+        if let Some(branch) = branch {
+            request["branch"] = json!(branch);
+        }
+        if head_oid {
+            request["head_oid"] = json!(HEAD);
+        }
+        request
+    };
+
+    for (described, found, asked) in [
+        (
+            r#","lookup":"commit""#,
+            vec![
+                (by_commit(None), None),
+                (by_name.clone(), None),
+                (by_commit(Some("main")), Some(pr(4))),
+            ],
+            vec![
+                request(None, true),
+                request(Some("fix"), false),
+                request(Some("main"), true),
+            ],
+        ),
+        (
+            "",
+            vec![
+                (by_commit(None), None),
+                (by_name.clone(), None),
+                (by_commit(Some("main")), None),
+            ],
+            vec![request(Some("fix"), false)],
+        ),
+    ] {
+        let fake = Fake::new(described, &body);
+        let batch = fake.forge().read(HOST, &plan).await.unwrap();
+
+        let mut answered: Vec<(BranchId, Option<PrId>)> = batch
+            .branches
+            .into_iter()
+            .map(|(branch, found)| match found {
+                Found::Pr(summary) => (branch, Some(summary.id)),
+                Found::None | Found::OnlyForks(_) => (branch, None),
+            })
+            .collect();
+        answered.sort_by_key(|(branch, _)| branch.head.branch().map(str::to_owned));
+        assert_eq!(answered, found, "{described}");
+        let ran = std::fs::read_to_string(fake.dir.path().join("asked")).unwrap_or_default();
+        let mut ran: Vec<Value> = ran
+            .lines()
+            .map(|line| {
+                let (verb, request) = line.split_once(' ').unwrap();
+                assert_eq!(verb, "branch");
+                serde_json::from_str(request).unwrap()
+            })
+            .collect();
+        ran.sort_by_key(|request| request.get("branch").map(Value::to_string));
+        assert_eq!(ran, asked, "{described}");
+    }
+}
+
 // Covers: an adapter runs in the home with only the base variables and those
 // its entry names, under the names it gives them, its arguments before the
 // verb and never through a shell; an entry whose program or variable is
@@ -420,7 +517,7 @@ printf '%s|' "$TOKEN" "${SECRET-unset}" "$PWD" "$@" > "$dir/ran"; echo null"#,
     let plan = FetchPlan {
         branches: vec![BranchId {
             repo: repo(),
-            branch: "main".to_owned(),
+            head: Head::Branch("main".to_owned()),
         }],
         ..FetchPlan::default()
     };
@@ -511,7 +608,6 @@ esac"#,
     let merge = || ForgePullRequestAction::Merge {
         method: PullRequestMergeMethod::Squash,
         head_oid: HEAD.to_ascii_uppercase(),
-        seen: None,
     };
 
     let comment = ForgePullRequestAction::Comment { body: "hi".into() };
@@ -521,12 +617,15 @@ esac"#,
         (1, comment, "doesn't do that"),
         (4, ForgePullRequestAction::Ready, "Head changed."),
     ] {
-        let refused = forge.act(&pr(number), action).await.unwrap_err();
+        let refused = forge
+            .act(&pr(number), action, /*seen*/ None)
+            .await
+            .unwrap_err();
         assert!(refused.message.contains(says), "{}", refused.message);
         assert!(!fake.dir.path().join("acted").exists(), "{says}");
     }
 
-    forge.act(&pr(1), merge()).await.unwrap();
+    forge.act(&pr(1), merge(), /*seen*/ None).await.unwrap();
     let acted: Value = serde_json::from_str(&fake.wrote("acted")).unwrap();
     let expected = json!({
         "host": HOST,
@@ -564,7 +663,6 @@ esac"#,
     let custom = |id: &str, head_oid: Option<&str>| ForgePullRequestAction::Custom {
         id: id.to_owned(),
         head_oid: head_oid.map(str::to_owned),
-        seen: None,
     };
 
     for (number, action, says) in [
@@ -573,7 +671,10 @@ esac"#,
         (2, custom("merge_when_green", Some(HEAD)), "0123456"),
         (3, custom("merge_when_green", Some(HEAD)), "draft now"),
     ] {
-        let refused = forge.act(&pr(number), action).await.unwrap_err();
+        let refused = forge
+            .act(&pr(number), action, /*seen*/ None)
+            .await
+            .unwrap_err();
         assert!(refused.message.contains(says), "{}", refused.message);
         assert!(!fake.dir.path().join("acted").exists(), "{says}");
     }
@@ -590,7 +691,7 @@ esac"#,
             json!({ "kind": "custom", "id": "publish_when_green" }),
         ),
     ] {
-        forge.act(&pr(number), action).await.unwrap();
+        forge.act(&pr(number), action, /*seen*/ None).await.unwrap();
         let acted: Value = serde_json::from_str(&fake.wrote("acted")).unwrap();
         assert_eq!(acted["action"], sent);
     }
@@ -841,41 +942,41 @@ esac"#,
     );
     let seen = before.seen.clone().unwrap();
     assert_ne!(after.seen, before.seen, "a push to one repository moves it");
-    let merge = |seen: Option<&str>| ForgePullRequestAction::Merge {
+    let merge = || ForgePullRequestAction::Merge {
         method: PullRequestMergeMethod::Squash,
         head_oid: HEAD.to_owned(),
-        seen: seen.map(str::to_owned),
     };
-    let custom = |seen: Option<&str>| ForgePullRequestAction::Custom {
+    let custom = || ForgePullRequestAction::Custom {
         id: "merge_when_green".to_owned(),
         head_oid: Some(HEAD.to_owned()),
-        seen: seen.map(str::to_owned),
     };
 
-    for (action, says) in [
-        (merge(Some(&seen)), "changed"),
-        (custom(Some(&seen)), "changed"),
-        (merge(None), "seen"),
-        (custom(None), "seen"),
+    for (action, seen, says) in [
+        (merge(), Some(seen.clone()), "changed"),
+        (custom(), Some(seen.clone()), "changed"),
+        (merge(), None, "seen"),
+        (custom(), None, "seen"),
     ] {
-        let refused = forge.act(&pr(1), action).await.unwrap_err();
+        let refused = forge.act(&pr(1), action, seen).await.unwrap_err();
         assert!(refused.message.contains(says), "{}", refused.message);
     }
     assert!(!fake.dir.path().join("acted").exists());
 
     at_web(HEAD);
     let sent_heads = json!([app(Some(HEAD)), web(Some(HEAD))]);
-    for (action, sent) in [
+    for (action, seen, sent) in [
         (
-            merge(Some(&seen.to_ascii_uppercase())),
+            merge(),
+            seen.to_ascii_uppercase(),
             json!({ "kind": "merge", "method": "squash", "head_oid": HEAD, "repos": sent_heads }),
         ),
         (
-            custom(Some(&seen)),
+            custom(),
+            seen.clone(),
             json!({ "kind": "custom", "id": "merge_when_green", "head_oid": HEAD, "repos": sent_heads }),
         ),
     ] {
-        forge.act(&pr(1), action).await.unwrap();
+        forge.act(&pr(1), action, Some(seen)).await.unwrap();
         let acted: Value = serde_json::from_str(&fake.wrote("acted")).unwrap();
         assert_eq!(acted["action"], sent);
     }

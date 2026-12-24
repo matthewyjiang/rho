@@ -3,8 +3,8 @@ use serde_json::{json, Value};
 
 use super::*;
 use crate::forge_adapter::{
-    ActionKind, AdapterError, FailureKind, LinkHost, MergeMethod, Mergeable, OptionalVerb, OrLater,
-    PullRequestState, Repo,
+    ActionKind, AdapterError, FailureKind, LinkHost, Lookup, MergeMethod, Mergeable, OptionalVerb,
+    OrLater, PullRequestState, Repo,
 };
 
 fn smallest_summary() -> Value {
@@ -266,6 +266,7 @@ fn an_offer_from_a_later_rho_is_not_an_error() {
             groups: Vec::new(),
             link_hosts: Vec::new(),
             reference_pattern: None,
+            lookup: Lookup::Branch,
         })
     );
     let methods = json!({ "merge_methods": ["squash", "fast_forward"] });

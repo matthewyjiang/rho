@@ -1,0 +1,418 @@
+//! The `trigger` tool: an agent's way to the daemon's triggers
+//! (`app::triggers`), reached through `codemode`.
+//!
+//! A check asks for exactly what running it through the shell tool would.
+//! Sending to another session, or to new ones, asks for what the `sessions`
+//! tool's `prompt` and `new` do, by the same rules. So does pausing or
+//! removing a trigger that is none of this session's.
+
+use std::{path::PathBuf, sync::Arc};
+
+use rho_protocol::{SessionId, Trigger, TriggerTarget};
+use rho_sdk::{
+    model::ToolSpec,
+    tool::{
+        PreparedToolInvocation, Tool, ToolError, ToolErrorKind, ToolInvocation, ToolMetadata,
+        ToolOutput, ToolPreparationContext, ToolPrepareFuture, ToolSecurity,
+    },
+    CapabilityKind, CapabilityRequest, CapabilitySource, SessionControlTarget,
+};
+use serde::Deserialize;
+use serde_json::{json, Value};
+
+use super::{sdk_registry::StaticToolBundle, sessions};
+use crate::{
+    agent::{AgentCapabilities, ToolCapability},
+    app::triggers::{added, added_line, ran, time_of, when, By, Refused, TriggerInbox},
+    config::Config,
+    session_environment::SessionEnvironment,
+};
+
+const NAME: &str = "trigger";
+
+// Its words are what a model searches the tools for; `search_tests.rs` holds
+// them to it.
+pub(super) const DESCRIPTION: &str = "\
+Run a prompt in this session on a schedule, such as every hour or every day at 09:00, or when \
+something happens, such as when CI fails: a recurring task, cron job, timer, reminder or poll, \
+or a watch that polls anything a command can check.
+
+`add` creates or replaces the trigger `name`, `run` runs it now, `pause`, `resume`, `remove`, \
+and `list` shows them all.
+
+With a `check`, only lines it did not print before are sent, with the prompt, and nothing when \
+there are none. So have it print one line for each thing worth waking for, with an id in it, and \
+exit 0. `add` runs it once and returns what it printed, which counts as seen.";
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum Action {
+    Add,
+    List,
+    Run,
+    Pause,
+    Resume,
+    Remove,
+}
+
+#[derive(Clone, Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Arguments {
+    action: Action,
+    name: Option<String>,
+    prompt: Option<String>,
+    every: Option<String>,
+    at: Option<String>,
+    check: Option<String>,
+    session: Option<String>,
+    workspace: Option<PathBuf>,
+}
+
+/// A call whose arguments hold together.
+enum Call {
+    Add(Box<Trigger>),
+    List,
+    Run(Box<Trigger>),
+    Resume(Box<Trigger>),
+    Pause(Box<Trigger>),
+    Remove(Box<Trigger>),
+}
+
+struct TriggerTool {
+    inbox: TriggerInbox,
+    /// Whether the agent runs commands of its own, so may have a check.
+    may_check: bool,
+    /// Whether it acts on other sessions.
+    may_reach_sessions: bool,
+    /// What the session's children see, its rights over sessions among it.
+    environment: SessionEnvironment,
+    max_session_depth: u32,
+    max_output_bytes: usize,
+}
+
+/// The tool over one session's inbox, for an agent with `capabilities`, if
+/// it has it.
+pub(super) fn bundle(
+    inbox: &TriggerInbox,
+    capabilities: &AgentCapabilities,
+    environment: &SessionEnvironment,
+    config: &Config,
+) -> Option<StaticToolBundle> {
+    let has = |capability| capabilities.contains(&capability);
+    has(ToolCapability::Triggers).then(|| {
+        StaticToolBundle::script_only(
+            vec![Arc::new(TriggerTool {
+                inbox: inbox.clone(),
+                may_check: [
+                    ToolCapability::Process,
+                    ToolCapability::Shell,
+                    ToolCapability::Bash,
+                    ToolCapability::Powershell,
+                ]
+                .into_iter()
+                .any(has),
+                may_reach_sessions: has(ToolCapability::Sessions),
+                environment: environment.clone(),
+                max_session_depth: config.max_session_depth,
+                max_output_bytes: config.max_output_bytes,
+            })],
+            "`trigger`: run a prompt on a schedule, or when what a command prints changes, such as when CI fails",
+        )
+    })
+}
+
+fn invalid(message: impl Into<String>) -> ToolError {
+    ToolError::new(ToolErrorKind::InvalidArguments, message)
+}
+
+fn refused(refused: Refused) -> ToolError {
+    ToolError::new(ToolErrorKind::Execution, refused.to_string())
+}
+
+impl TriggerTool {
+    fn parse(&self, arguments: Value) -> Result<Call, ToolError> {
+        let arguments: Arguments =
+            serde_json::from_value(arguments).map_err(|error| invalid(error.to_string()))?;
+        if arguments.action == Action::List {
+            return Ok(Call::List);
+        }
+        let name = arguments
+            .name
+            .clone()
+            .ok_or_else(|| invalid("`name` says which trigger"))?;
+        Ok(match arguments.action {
+            Action::Add => Call::Add(Box::new(self.trigger(name, arguments)?)),
+            Action::Run => Call::Run(self.saved(&name)?),
+            Action::Resume => Call::Resume(self.saved(&name)?),
+            Action::Pause => Call::Pause(self.saved(&name)?),
+            Action::Remove => Call::Remove(self.saved(&name)?),
+            Action::List => Call::List,
+        })
+    }
+
+    fn saved(&self, name: &str) -> Result<Box<Trigger>, ToolError> {
+        let trigger = self.inbox.triggers().get(name).map_err(refused)?;
+        Ok(Box::new(trigger))
+    }
+
+    fn trigger(&self, name: String, arguments: Arguments) -> Result<Trigger, ToolError> {
+        let target =
+            match (arguments.session, arguments.workspace) {
+                (None, None) => TriggerTarget::Session {
+                    session: self.inbox.session().clone(),
+                },
+                (Some(session), None) => TriggerTarget::Session {
+                    session: SessionId::new(session),
+                },
+                // The daemon's own folder is no one's to be relative to.
+                (None, Some(path)) if !path.is_absolute() => {
+                    return Err(invalid("`workspace` is an absolute folder"))
+                }
+                // Resolved, so that what is approved is where it runs.
+                (None, Some(path)) => TriggerTarget::Workspace {
+                    path: crate::paths::canonicalize(&path)
+                        .map_err(|error| invalid(format!("{}: {error}", path.display())))?,
+                },
+                (Some(_), Some(_)) => return Err(invalid(
+                    "a trigger sends to one `session`, or to a new one in `workspace` each time",
+                )),
+            };
+        let mut trigger = Trigger::new(name, arguments.prompt.unwrap_or_default(), target);
+        trigger.when =
+            time_of(arguments.every.as_deref(), arguments.at.as_deref()).map_err(invalid)?;
+        trigger.check = arguments.check;
+        // One a person paused stays so.
+        trigger.paused = self.saved(&trigger.name).is_ok_and(|old| old.paused);
+        Ok(trigger)
+    }
+
+    /// What `call` does on the agent's behalf, for the session's permissions
+    /// to decide.
+    async fn asks(&self, call: &Call) -> Result<Vec<CapabilityRequest>, ToolError> {
+        match call {
+            Call::List => Ok(Vec::new()),
+            Call::Add(trigger) | Call::Run(trigger) | Call::Resume(trigger) => {
+                self.asks_to_run(trigger).await
+            }
+            Call::Pause(trigger) | Call::Remove(trigger) if self.inbox.owns(&trigger.name) => {
+                Ok(Vec::new())
+            }
+            Call::Pause(trigger) => Ok(vec![self.asks_to_end(trigger, "Pause").await?]),
+            Call::Remove(trigger) => Ok(vec![self.asks_to_end(trigger, "Remove").await?]),
+        }
+    }
+
+    /// What a run of `trigger` does: its check, and the session it goes to
+    /// unless that is this one.
+    async fn asks_to_run(&self, trigger: &Trigger) -> Result<Vec<CapabilityRequest>, ToolError> {
+        let triggers = self.inbox.triggers();
+        let folder = triggers.folder(&trigger.target).map_err(refused)?;
+        let mut capabilities = Vec::new();
+        if trigger.check.is_some() && !self.may_check {
+            return Err(ToolError::new(
+                ToolErrorKind::PolicyDenied,
+                "this session may not run commands, so its triggers have no check",
+            ));
+        }
+        if let Some(execution) = triggers.check_of(trigger, &folder).await {
+            capabilities.push(CapabilityRequest::process(
+                execution,
+                CapabilitySource::built_in_tool(NAME),
+            ));
+        }
+        let own = self.inbox.session();
+        if !matches!(&trigger.target, TriggerTarget::Session { session } if session == own) {
+            capabilities.push(self.asks_to_reach(trigger).await?);
+        }
+        Ok(capabilities)
+    }
+
+    /// Sending to the other session, or the new ones, that `trigger` names.
+    async fn asks_to_reach(&self, trigger: &Trigger) -> Result<CapabilityRequest, ToolError> {
+        self.may_reach()?;
+        let to = sessions::trigger_target(
+            self.inbox.session(),
+            &self.environment,
+            self.max_session_depth,
+            &trigger.target,
+            &trigger.prompt,
+        );
+        Ok(session_request(to.await?))
+    }
+
+    /// Pausing or removing, as `verb` says, a `trigger` that is none of this
+    /// session's.
+    async fn asks_to_end(
+        &self,
+        trigger: &Trigger,
+        verb: &str,
+    ) -> Result<CapabilityRequest, ToolError> {
+        self.may_reach()?;
+        let act = format!(
+            "{verb} trigger `{}`. Nothing is sent or started.",
+            trigger.name
+        );
+        let to = sessions::ended_trigger_target(
+            self.inbox.session(),
+            &self.environment,
+            &trigger.target,
+            &act,
+        );
+        Ok(session_request(to.await?))
+    }
+
+    fn may_reach(&self) -> Result<(), ToolError> {
+        if !self.may_reach_sessions {
+            return Err(ToolError::new(
+                ToolErrorKind::PolicyDenied,
+                "this session may not act on other sessions, nor on triggers that run there",
+            ));
+        }
+        Ok(())
+    }
+
+    /// What `call` answers the model, and, for one that changed a trigger,
+    /// what the transcript says.
+    async fn run(&self, call: Call) -> Result<(String, Option<String>), Refused> {
+        let triggers = self.inbox.triggers();
+        let by = By::Agent(self.inbox.session());
+        let done = |line: String| (line.clone(), Some(line));
+        Ok(match call {
+            Call::Add(trigger) => {
+                let printed = triggers.save((*trigger).clone(), by).await?;
+                (
+                    added(&trigger, printed.as_deref()),
+                    Some(added_line(&trigger)),
+                )
+            }
+            Call::List => {
+                triggers.readable()?;
+                let listed = triggers.list().triggers;
+                let listed = serde_json::to_string_pretty(&listed);
+                (listed.unwrap_or_default(), None)
+            }
+            Call::Run(trigger) => (ran(&triggers.run(&trigger.name, None).await?), None),
+            Call::Pause(trigger) => {
+                triggers.pause(&trigger.name, /*paused*/ true, by)?;
+                done(format!("Paused trigger {}", trigger.name))
+            }
+            Call::Resume(trigger) => {
+                triggers.pause(&trigger.name, /*paused*/ false, by)?;
+                done(format!("Resumed trigger {}", trigger.name))
+            }
+            Call::Remove(trigger) => {
+                triggers.remove(&trigger.name)?;
+                done(format!("Removed trigger {}", trigger.name))
+            }
+        })
+    }
+}
+
+/// Asks for what the `sessions` tool would to act on `to`.
+fn session_request(to: SessionControlTarget) -> CapabilityRequest {
+    CapabilityRequest::session_control(
+        to,
+        CapabilitySource::built_in_tool(crate::session::search::TOOL_NAME),
+    )
+}
+
+/// What a call shows as it starts.
+fn summary(call: &Call) -> String {
+    match call {
+        Call::Add(trigger) => {
+            format!("add {} · {}", trigger.name, when(trigger.when.as_ref()))
+        }
+        Call::List => "list".into(),
+        Call::Run(trigger) => format!("run {}", trigger.name),
+        Call::Pause(trigger) => format!("pause {}", trigger.name),
+        Call::Resume(trigger) => format!("resume {}", trigger.name),
+        Call::Remove(trigger) => format!("remove {}", trigger.name),
+    }
+}
+
+impl Tool for TriggerTool {
+    fn spec(&self) -> ToolSpec {
+        ToolSpec {
+            name: NAME.into(),
+            description: DESCRIPTION.into(),
+            input_schema: json!({
+                "type": "object",
+                "properties": {
+                    "action": {
+                        "type": "string",
+                        "enum": ["add", "list", "run", "pause", "resume", "remove"],
+                    },
+                    "name": {
+                        "type": "string",
+                        "description": "Names the trigger, once on the machine. All but `list` need it.",
+                    },
+                    "prompt": {
+                        "type": "string",
+                        "description": "For `add`: what the session is told each time.",
+                    },
+                    "every": {
+                        "type": "string",
+                        "description": "For `add`: how often it runs, such as `5m`, `1h` or `1day`; at most once a minute. With neither `every` nor `at`, it runs only by `run`.",
+                    },
+                    "at": {
+                        "type": "string",
+                        "description": "For `add`: when it runs each day, by this machine's clock, such as `09:00`.",
+                    },
+                    "check": {
+                        "type": "string",
+                        "description": "For `add`: a shell command to run first, for up to 60 seconds, in the session's folder.",
+                    },
+                    "session": {
+                        "type": "string",
+                        "description": "For `add`: another session to send to, by its id. This one by default.",
+                    },
+                    "workspace": {
+                        "type": "string",
+                        "description": "For `add`: an absolute folder; each run gets a new session there, in place of `session`.",
+                    },
+                },
+                "required": ["action"],
+                "additionalProperties": false,
+            }),
+        }
+    }
+
+    fn security(&self) -> ToolSecurity {
+        ToolSecurity::built_in([CapabilityKind::Process, CapabilityKind::SessionControl])
+    }
+
+    fn prepare<'a>(
+        &'a self,
+        invocation: ToolInvocation,
+        _context: ToolPreparationContext,
+    ) -> ToolPrepareFuture<'a> {
+        Box::pin(async move {
+            let call = self.parse(invocation.into_arguments())?;
+            let capabilities = self.asks(&call).await?;
+            let summary = summary(&call);
+            let metadata = ToolMetadata::new().command_summary(summary.clone());
+            Ok(PreparedToolInvocation::exclusive_with_capabilities(
+                capabilities,
+                metadata,
+                move |_context| {
+                    Box::pin(async move {
+                        let (text, notice) = self.run(call).await.map_err(refused)?;
+                        let output = ToolOutput::text(rho_tools::tool::truncate(
+                            text,
+                            self.max_output_bytes,
+                        ));
+                        let metadata = ToolMetadata::new().command_summary(summary);
+                        Ok(output.metadata(match notice {
+                            Some(notice) => metadata.presentation_notice(notice),
+                            None => metadata,
+                        }))
+                    })
+                },
+            ))
+        })
+    }
+}
+
+#[cfg(test)]
+#[path = "trigger_tests.rs"]
+mod tests;

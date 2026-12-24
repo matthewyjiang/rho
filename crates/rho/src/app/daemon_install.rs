@@ -256,9 +256,7 @@ async fn stop_if_idle(paths: &DaemonPaths, after: AfterStop) -> anyhow::Result<R
     let connection = match daemon::connect(paths, ConnectAs::Command.hello()).await {
         Ok(connection) => connection,
         Err(ConnectError::NotRunning) => return Ok(Retired::NotRunning),
-        Err(ConnectError::Handshake(
-            ClientError::VersionMismatch(_) | ClientError::UnreadableHello(_),
-        )) => return Ok(Retired::OtherProtocol),
+        Err(error) if error.is_incompatible() => return Ok(Retired::OtherProtocol),
         Err(error) => return Err(error.into()),
     };
     let in_progress = connection

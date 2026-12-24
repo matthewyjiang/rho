@@ -803,7 +803,7 @@ pub(super) fn test_transcript(cwd: &Path, id: &str, created_at: u64, prompts: &[
                 display_subagents: Default::default(),
                 display_origins: Default::default(),
                 display_outputs: Default::default(),
-                turn_end: None,
+                turn: Default::default(),
                 transition: StoredStateTransition::Snapshot {
                     snapshot: Box::new(snapshot),
                 },

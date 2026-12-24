@@ -54,6 +54,27 @@ pub struct Description {
     /// `resolve`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reference_pattern: Option<String>,
+    /// What `branch` finds a pull request by. Absent: `branch`.
+    #[serde(default, deserialize_with = "null_as_default")]
+    #[schemars(with = "Option<Lookup>")]
+    pub lookup: Lookup,
+}
+
+/// What an adapter's `branch` finds a pull request by.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+#[non_exhaustive]
+pub enum Lookup {
+    /// The branch's name. rho asks `branch` only for a branch other than
+    /// `origin`'s default.
+    #[default]
+    Branch,
+    /// The branch's name or the commit, `head_oid`, for a forge whose
+    /// reviews come from commits rather than branches. rho sends `head_oid`
+    /// each time, and also asks for a detached head, without `branch`, and
+    /// for the default branch, when the head has a commit `origin`'s
+    /// default branch doesn't.
+    Commit,
 }
 
 /// A verb an adapter may leave out.

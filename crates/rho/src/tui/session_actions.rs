@@ -1,7 +1,6 @@
 use crate::tui::DefaultTerminal;
 
 use super::{sessions_view::Scope, App, CommandInvocation, ComposerMode, Entry, Session};
-use crate::session::SessionListing;
 
 impl App {
     /// The id the followed session is saved under, once it is.
@@ -55,7 +54,7 @@ impl App {
     /// `rho --resume` without an id: the list of this folder's sessions,
     /// when any was saved in it.
     pub(super) fn open_sessions_at_start(&mut self) {
-        match Session::list(&self.info.runtime.cwd, SessionListing::PersonFacing) {
+        match Session::list(&self.info.runtime.cwd) {
             Ok(sessions) if sessions.iter().any(|session| session.has_messages()) => {
                 self.open_folder_sessions();
             }

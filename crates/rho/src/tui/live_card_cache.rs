@@ -80,6 +80,7 @@ impl ToolEntry {
             toggleable,
         } = paint_entry_sections(
             self,
+            self.expanded,
             inner_width,
             max_tool_output_lines,
             &mut PathLinker::off(),

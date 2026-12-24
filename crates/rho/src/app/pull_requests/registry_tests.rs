@@ -14,7 +14,7 @@ use super::{ForgeRegistry, ReadForges, Runs};
 use crate::{
     app::pull_requests::{
         checkout::{resolve, Worktree},
-        model::{BranchId, PrState, RepoId},
+        model::{BranchId, Head, PrState, RepoId},
         record::LinkOrigin,
         service::PullRequests,
         test_forge::ScriptedForge,
@@ -104,7 +104,7 @@ async fn a_branch_is_looked_up_through_its_hosts_entry() {
                 owner: "acme".to_owned(),
                 name: "widgets".to_owned(),
             },
-            branch: "feature".to_owned(),
+            head: Head::Branch("feature".to_owned()),
         };
         let expected: Vec<_> = through
             .map(|through| (through, branch))

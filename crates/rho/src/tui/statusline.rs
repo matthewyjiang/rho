@@ -63,12 +63,18 @@ impl CwdExtra {
     }
 
     fn style(&self) -> Style {
-        match self.tone {
-            CwdExtraTone::Success => Theme::success(),
-            CwdExtraTone::Error => Theme::error(),
-            CwdExtraTone::Accent => Theme::accent(),
-            CwdExtraTone::Plain => Theme::text(),
-            CwdExtraTone::Dim => Theme::dim(),
+        self.tone.style()
+    }
+}
+
+impl CwdExtraTone {
+    pub(super) fn style(self) -> Style {
+        match self {
+            Self::Success => Theme::success(),
+            Self::Error => Theme::error(),
+            Self::Accent => Theme::accent(),
+            Self::Plain => Theme::text(),
+            Self::Dim => Theme::dim(),
         }
     }
 }

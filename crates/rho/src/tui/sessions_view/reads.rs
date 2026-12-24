@@ -2,17 +2,21 @@
 //! in an [`Update`], which wakes the loop that shows the list, so no key
 //! waits on the daemon or on a file.
 
-use std::{collections::HashMap, num::NonZeroU32, path::PathBuf, sync::Arc};
+use std::{num::NonZeroU32, path::PathBuf, sync::Arc};
 
 use rho_protocol::{
-    methods::{SessionListDetailed, SessionPullRequestList},
-    DetailedSessionSummary, SessionId, SessionListParams, SessionPullRequestListParams,
-    SessionPullRequests,
+    methods::SessionListDetailed, DetailedSessionSummary, SessionId, SessionListParams,
 };
 use rho_providers::model::{ContentBlock, Message};
 use tokio::sync::mpsc;
 
-use crate::app::daemon_client::{Daemon, DaemonError};
+use crate::{
+    app::daemon_client::Daemon,
+    tui::{
+        daemon_failure::DaemonFailure,
+        listed_pull_requests::{self, Answered},
+    },
+};
 
 use super::keys::NewSession;
 
@@ -27,9 +31,7 @@ pub(super) enum Update {
     },
     /// Why the saved sessions could not be read.
     SavedUnreadable(String),
-    PullRequests(HashMap<SessionId, SessionPullRequests>),
-    /// The sessions whose pull requests could not be read.
-    PullRequestsUnread(Vec<SessionId>),
+    PullRequests(Answered),
     Preview {
         session: SessionId,
         preview: Preview,
@@ -78,7 +80,7 @@ pub(super) fn read_saved(daemon: Arc<Daemon>, first: bool, updates: Updates) {
                 sessions,
                 all: true,
             },
-            Err(error) => Update::SavedUnreadable(error.to_string()),
+            Err(error) => Update::SavedUnreadable(error.brief()),
         };
         let _ = updates.send(update);
     });
@@ -88,7 +90,7 @@ async fn saved(
     daemon: &Daemon,
     first: bool,
     updates: &Updates,
-) -> Result<Vec<DetailedSessionSummary>, DaemonError> {
+) -> Result<Vec<DetailedSessionSummary>, DaemonFailure> {
     let mut sessions = Vec::new();
     let mut params = SessionListParams {
         cwd: None,
@@ -96,7 +98,7 @@ async fn saved(
         limit: (!first).then_some(PAGE),
     };
     loop {
-        let page = daemon.request::<SessionListDetailed>(&params).await?;
+        let page = daemon.ask::<SessionListDetailed>(&params).await?;
         sessions.extend(page.sessions);
         let Some(cursor) = page.next_cursor else {
             return Ok(sessions);
@@ -112,26 +114,12 @@ async fn saved(
     }
 }
 
-/// Reads the pull requests of `sessions`, which the daemon then keeps read
-/// for ten minutes.
+/// Reads the pull requests of `sessions`.
 pub(super) fn read_pull_requests(daemon: Arc<Daemon>, sessions: Vec<SessionId>, updates: Updates) {
     tokio::spawn(async move {
-        let mut read = HashMap::new();
-        for sessions in sessions.chunks(SessionPullRequestListParams::MAX_SESSIONS) {
-            let params = SessionPullRequestListParams::new(sessions.to_vec());
-            // A list without pull requests is still a list.
-            let Ok(listed) = daemon.request::<SessionPullRequestList>(&params).await else {
-                let _ = updates.send(Update::PullRequestsUnread(sessions.to_vec()));
-                continue;
-            };
-            read.extend(
-                listed
-                    .sessions
-                    .into_iter()
-                    .map(|listed| (listed.session, listed.pull_requests)),
-            );
-        }
-        let _ = updates.send(Update::PullRequests(read));
+        // A list without pull requests is still a list.
+        let answered = listed_pull_requests::read(&daemon, sessions).await;
+        let _ = updates.send(Update::PullRequests(answered));
     });
 }
 

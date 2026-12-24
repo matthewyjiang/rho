@@ -7,8 +7,7 @@
 use std::{borrow::Cow, cmp::Ordering, num::NonZeroUsize, path::Path};
 
 use super::{
-    index, layout::session_dir_in_root, session_root, Session, SessionListing, SessionSummary,
-    SessionTarget,
+    index, layout::session_dir_in_root, session_root, Session, SessionSummary, SessionTarget,
 };
 
 /// Sessions per page unless a caller asks for another size. Zed's thread
@@ -154,12 +153,10 @@ fn saved_in_root(root: &Path, cwd: Option<&Path>) -> Result<Vec<SessionSummary>,
         Some(cwd) => match crate::paths::canonicalize(cwd) {
             // Checked before listing, which creates the workspace's session
             // directory; a session in a missing workspace cannot load anyway.
-            Ok(cwd) if cwd.is_dir() => {
-                Session::list_in_root(root, &cwd, SessionListing::PersonFacing)
-            }
+            Ok(cwd) if cwd.is_dir() => Session::list_in_root(root, &cwd),
             Ok(_) | Err(_) => Ok(Vec::new()),
         },
-        None => Session::list_all_in_root(root, SessionListing::PersonFacing),
+        None => Session::list_all_in_root(root),
     }
     .map_err(CatalogError::Store)
 }

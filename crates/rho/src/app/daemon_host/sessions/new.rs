@@ -9,7 +9,12 @@ use std::{future::Future, path::Path, pin::Pin};
 
 use anyhow::Context as _;
 use rho_protocol::{
-    self as wire, ErrorCode, RpcError, SessionNewParams, SessionNewQuery, SessionNewResponse,
+    self as wire,
+    display::{
+        NotificationCard, NotificationDelivery, NotificationOutcome, NotificationPreview,
+        NotificationSubject, NotificationTone, NotificationVisibility,
+    },
+    ErrorCode, RpcError, SessionNewParams, SessionNewQuery, SessionNewResponse,
 };
 use rho_sdk::SessionId;
 
@@ -37,9 +42,11 @@ use crate::{
         mesh::addressed::Addressed,
         session_runtime::StartedSessionDefaults,
     },
+    display_transcript::NotificationRow,
     permission::PermissionMode,
     session::{Session as StoredSession, SessionTarget},
     session_environment::SessionEnvironment,
+    workspace::{HooksSaid, ProjectTrust},
 };
 
 /// The agent a new session runs as and what runs it, given the `runtime`
@@ -174,6 +181,8 @@ pub(in crate::app::daemon_host) enum Opener {
     Client,
     /// A linked machine, naming what on it starts the session.
     LinkedMachine(RemoteStarter),
+    /// A trigger, with nobody there to wait for it.
+    Trigger,
 }
 
 impl Opener {
@@ -184,7 +193,7 @@ impl Opener {
     /// would.
     fn admission(&self, parented: bool) -> Admission {
         match self {
-            Self::LinkedMachine(_) => Admission::SharedBudget,
+            Self::LinkedMachine(_) | Self::Trigger => Admission::SharedBudget,
             // A session started from one no daemon job writes still shares
             // the budget, with no parent to show.
             Self::Client if parented => Admission::SharedBudget,
@@ -274,7 +283,9 @@ impl Sessions {
         let (started_by, started_by_machine) = match &opener {
             Opener::LinkedMachine(RemoteStarter::Session(session)) => (Some(session.clone()), None),
             Opener::LinkedMachine(RemoteStarter::Machine(machine)) => (None, Some(machine.clone())),
-            Opener::LinkedMachine(RemoteStarter::Unnamed) | Opener::Client => (None, None),
+            Opener::LinkedMachine(RemoteStarter::Unnamed) | Opener::Client | Opener::Trigger => {
+                (None, None)
+            }
         };
         let SessionNewQuery {
             params:
@@ -296,7 +307,7 @@ impl Sessions {
         let permission_mode = permission_mode.map(parse_permission_mode).transpose()?;
         let asked = match (permission_mode, &opener) {
             (None, _) => AskedMode::Unasked,
-            (Some(mode), Opener::Client) => AskedMode::OpensIn(mode),
+            (Some(mode), Opener::Client | Opener::Trigger) => AskedMode::OpensIn(mode),
             (Some(mode), Opener::LinkedMachine(_)) => AskedMode::HeldTo(mode),
         };
         let opens_in = match asked {
@@ -317,7 +328,7 @@ impl Sessions {
         };
         // One value for preflight, binding and setup, even across awaits.
         let chosen = match &choosing {
-            Some(choosing) => Some(self.chosen_by(choosing).await?),
+            Some(choosing) => Some(self.chosen_by(choosing).await?.unwrap_or_default()),
             None => None,
         };
         // The running job limits what this start can grant. The starter
@@ -334,7 +345,10 @@ impl Sessions {
             grant::asked(grant, &environment)?,
             starter.as_ref().map(|starter| &starter.grant),
         );
-        let with = OpenWith::under(opening, &environment, setup)?;
+        let mut with = OpenWith::under(opening, &environment, setup)?;
+        if let Some(starter) = &choosing {
+            self.limit_hooks_to(&starter.id, &mut with);
+        }
         // Checked before anything opens, against the cap the session opens
         // under, as a prompt of a session running above it is refused; its
         // runtime checks it as the session opens (below), as it checks a
@@ -512,7 +526,8 @@ impl Sessions {
                     match (&opener, with.grant.is_root()) {
                         // A person's own session, which nothing started.
                         (Opener::Client, true) => keep_own_runtime(turns, engine),
-                        (Opener::Client, false) | (Opener::LinkedMachine(_), _) => Ok(()),
+                        (Opener::Client, false)
+                        | (Opener::LinkedMachine(_) | Opener::Trigger, _) => Ok(()),
                     }
                 })
             }
@@ -521,6 +536,17 @@ impl Sessions {
             // Never added, so nothing else holds the runtime.
             opened.engine.discard_new().await;
             return Err(worktree::kept(error, worktree.as_ref()));
+        }
+        let persons_own =
+            matches!(opener, Opener::Client) && with.grant.is_root() && choosing.is_none();
+        if let Engine::Rho(runtime) = &mut opened.engine {
+            if persons_own
+                && with.hooks == HooksSaid::Nothing
+                && opened.global.trust_project_hooks.is_none()
+                && crate::hooks::project_defines_hooks(runtime.cwd())
+            {
+                runtime.card_with_next_turn(hooks_off_card());
+            }
         }
         let session = opened.engine.session_id().clone();
         let cap = with.grant.scope.max_mode;
@@ -572,6 +598,21 @@ impl Sessions {
         Ok(opened)
     }
 
+    /// Has a request an agent sent, `with`, leave hooks to the setting only
+    /// if `session` last opened with hooks trust: its starter for a new
+    /// session, itself for a prompt. The app that opened that one may have a
+    /// switch of its own that is off, which the agent cannot tell.
+    pub(super) fn limit_hooks_to(&self, session: &SessionId, with: &mut OpenWith) {
+        let trusted = || {
+            self.job_writing(session)
+                .and_then(|job| self.jobs.get(&job)?.opening)
+                .is_some_and(|opening| opening.trusts_hooks())
+        };
+        if with.hooks == HooksSaid::Nothing && !trusted() {
+            with.hooks = HooksSaid::Trust(ProjectTrust::Untrusted);
+        }
+    }
+
     /// The job writing `session`, a new session's parent (#1714): the one
     /// under way, as the turn of a session that starts another is, else the
     /// latest job of its turns. `None` for a session no job of this daemon
@@ -620,16 +661,64 @@ impl Sessions {
         })
     }
 
+    /// A linked start must have a real starter. Its choice, unlike the
+    /// starter itself, may be empty.
+    pub(in crate::app::daemon_host) async fn linked_child_mode(
+        &self,
+        starter: &wire::SessionId,
+    ) -> Result<Option<PermissionMode>, RpcError> {
+        let parent = reopen::parse_session(starter)?;
+        let writer = self.job_writing(&parent);
+        let choosing = self.choosing_session(&parent, writer.as_ref()).await?;
+        let chosen = self.chosen_by(&choosing).await?.ok_or_else(|| {
+            RpcError::new(
+                ErrorCode::SessionOpenFailed,
+                format!(
+                    "could not find session {} to read its child settings",
+                    choosing.id
+                ),
+            )
+        })?;
+        chosen
+            .permission_mode
+            .map(|mode| readable_mode(&choosing.id, mode))
+            .transpose()
+    }
+
     async fn chosen_by(
         &self,
         choosing: &Choosing,
-    ) -> Result<wire::StartedSessionDefaults, RpcError> {
+    ) -> Result<Option<wire::StartedSessionDefaults>, RpcError> {
         let cwd = match &choosing.owner {
             Owner::Saved(cwd) => Some(cwd.clone()),
             Owner::Job | Owner::Missing => None,
         };
         self.resolve_start(&choosing.id, cwd).await
     }
+}
+
+/// Shown once in a person's new session whose project has hooks, while nobody
+/// chose whether to trust projects' hooks.
+fn hooks_off_card() -> NotificationRow {
+    let card = NotificationCard {
+        title: "Project hooks are off (.rho/hooks.toml)".to_owned(),
+        sender: "Rho".to_owned(),
+        recipient: "you".to_owned(),
+        delivery: NotificationDelivery::Received,
+        tone: NotificationTone::Neutral,
+        preview: NotificationPreview::default(),
+        visibility: NotificationVisibility::Conversation,
+        reference: None,
+        subtitle: Some("\"Trust projects' hooks\" was never set".to_owned()),
+        body: String::new(),
+        output: None,
+        details: Vec::new(),
+    };
+    NotificationRow::single(
+        card,
+        NotificationSubject::ProjectHooks,
+        NotificationOutcome::NotLoaded,
+    )
 }
 
 /// What a failed walk of [`owning_session`] could not do.

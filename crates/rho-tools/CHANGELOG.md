@@ -1,5 +1,31 @@
 # Changelog
 
+## [2.32.0](https://github.com/matthewyjiang/rho/compare/rho-agent-tools-v2.31.0...rho-agent-tools-v2.32.0) (2026-12-24)
+
+
+### Features
+
+* **sessions:** apply child settings to the next start across the session tree ([#2727](https://github.com/matthewyjiang/rho/issues/2727)) ([8e7d924](https://github.com/matthewyjiang/rho/commit/8e7d924c961b1ae174fa64b854efc0fa655d5dd8))
+
+
+### Bug Fixes
+
+* **tools:** keep recording what an agent saw after a failed write ([#2823](https://github.com/matthewyjiang/rho/issues/2823)) ([35e1a19](https://github.com/matthewyjiang/rho/commit/35e1a1938f262830d7e1a2757348bf86889981f9))
+* **tui:** make tool cards say what happened ([#2728](https://github.com/matthewyjiang/rho/issues/2728)) ([f67fcc9](https://github.com/matthewyjiang/rho/commit/f67fcc93166116cef31a43f595b9b5da3f828827))
+
+
+### Performance Improvements
+
+* **process:** start children without forking a host that has no terminal ([#2796](https://github.com/matthewyjiang/rho/issues/2796)) ([3676372](https://github.com/matthewyjiang/rho/commit/367637242ae8fec0987d21634b7e394414bf2669))
+* **tools:** start rtk and process tool children without forking ([#2836](https://github.com/matthewyjiang/rho/issues/2836)) ([e23dd21](https://github.com/matthewyjiang/rho/commit/e23dd219ce65f9317b274639b3153ce03ae332d7))
+
+
+### Dependencies
+
+* The following workspace dependencies were updated
+  * dependencies
+    * rho-sdk bumped from 6.10.0 to 6.10.1
+
 ## [2.31.0](https://github.com/matthewyjiang/rho/compare/rho-agent-tools-v2.30.0...rho-agent-tools-v2.31.0) (2026-12-24)
 
 

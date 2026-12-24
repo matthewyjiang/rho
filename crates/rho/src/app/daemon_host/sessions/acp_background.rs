@@ -176,6 +176,7 @@ fn of_sources(
             subagents: sources.subagents.cloned(),
             surfaces: sources.surfaces.cloned(),
             pull_requests: sources.pull_requests.cloned(),
+            triggers: sources.triggers.cloned(),
             peers: sources.peer_sessions.cloned(),
             answers: sources.answers.cloned(),
         },
@@ -358,6 +359,12 @@ impl TurnDelivery {
         }
     }
 
+    /// Whether the delivery under way holds a trigger's run.
+    pub(super) fn brings_runs(&self) -> bool {
+        let in_flight = self.in_flight.as_ref();
+        in_flight.is_some_and(|in_flight| in_flight.batch.has_runs())
+    }
+
     /// The turn's run ended: a delivery it made is committed, one it did
     /// not is put back, and the children's notice binding is kept for the
     /// next turn.
@@ -385,8 +392,11 @@ impl TurnDelivery {
             return None;
         }
         let (model, display) = self.delivery.render(&batch)?;
-        let (message, delivered) =
-            ParentMessage::hosted(framed(&model), shown(display), UNDELIVERED.to_owned());
+        let (message, delivered) = ParentMessage::hosted(
+            framed(&model, batch.has_runs()),
+            shown(display),
+            UNDELIVERED.to_owned(),
+        );
         Some((message, InFlight { batch, delivered }))
     }
 
@@ -418,9 +428,15 @@ pub(super) async fn alongside<T>(
 }
 
 /// The results `model` rendered, as the agent reads them: what work it
-/// started finished, not a request from anyone.
-fn framed(model: &str) -> String {
-    format!("rho delivered results of background work you started earlier with its tools (not a new task from the user - use them in your current work):\n\n{model}")
+/// started finished, not a request from anyone, but for the prompts of
+/// triggers, if it `has_runs` of any.
+fn framed(model: &str, has_runs: bool) -> String {
+    let what = if has_runs {
+        "A trigger ran, whose prompt is a task for you now. Any results of background work you started earlier with rho's tools are for your current work. What landed"
+    } else {
+        "rho delivered results of background work you started earlier with its tools (not a new task from the user - use them in your current work)"
+    };
+    format!("{what}:\n\n{model}")
 }
 
 /// What the run says of results it never delivered.

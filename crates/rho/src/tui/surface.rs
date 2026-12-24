@@ -99,7 +99,7 @@ pub(super) struct Surfaces {
 impl Surfaces {
     /// Surfaces follow live tool cards, even in zen mode where the cards
     /// themselves are hidden. Their focus rows are relative to the feed.
-    pub(super) fn append_live(&self, live: &mut super::view::LiveHistory, width: usize) {
+    pub(super) fn append_live(&self, live: &mut super::live_history::LiveHistory, width: usize) {
         use super::render::{pad_line_with_gutter, padded_content_width, styled_blank_line};
         let inner_width = padded_content_width(width);
         let gutter = leading_gutter(inner_width);
@@ -138,7 +138,7 @@ impl Surfaces {
 impl super::App {
     pub(super) fn reveal_surface_focus(
         &mut self,
-        live: &super::view::LiveHistory,
+        live: &super::live_history::LiveHistory,
         history_len: usize,
         height: usize,
         width: usize,

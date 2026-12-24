@@ -18,7 +18,7 @@ use super::document::ConfigDocument;
 
 #[path = "config_setting_model.rs"]
 mod model;
-pub(crate) use model::{ConversationModelSetting, ModelSetting, ModelSpec};
+pub(crate) use model::{ConversationModelSetting, ModelSetting, ModelSpec, MODEL_LEAVES};
 
 /// When a changed setting takes effect. The protocol's [`Applies`] is
 /// derived from it.
@@ -437,6 +437,29 @@ impl SettingType for bool {
             SettingValue::Bool(flag) => Ok(*flag),
             _ => takes("true or false"),
         }
+    }
+}
+
+/// A switch that is unset until someone turns it on or off.
+impl SettingType for Option<bool> {
+    type Spec = ();
+    fn kind(spec: &()) -> SettingKind {
+        bool::kind(spec)
+    }
+    fn read(doc: &ConfigDocument, key: &str, spec: &()) -> Result<Option<Self>, String> {
+        Ok(bool::read(doc, key, spec)?.map(Some))
+    }
+    fn write(&self, doc: &mut ConfigDocument, key: &str) {
+        match self {
+            Some(flag) => flag.write(doc, key),
+            None => doc.remove(key),
+        }
+    }
+    fn to_wire(&self) -> Option<SettingValue> {
+        self.map(SettingValue::Bool)
+    }
+    fn from_wire(value: &SettingValue, spec: &(), _: &Self) -> Result<Self, String> {
+        bool::from_wire(value, spec, &false).map(Some)
     }
 }
 

@@ -274,6 +274,7 @@ impl Delegation {
             }
             BoundarySource::Surfaces(surfaces) => surfaces.has_action(),
             BoundarySource::PullRequests(inbox) => inbox.has_news(),
+            BoundarySource::Triggers(inbox) => inbox.has_runs(),
             BoundarySource::Peers(inbox) => inbox.has_notices(),
             BoundarySource::Answers(inbox) => inbox.has_answers(),
         })

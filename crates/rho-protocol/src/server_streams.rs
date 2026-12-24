@@ -1,8 +1,8 @@
 //! Requests that answer and then keep sending: an attach or observe, whose
 //! session's events follow its response, a login, whose prompt and end
 //! do, a watched setting or model list, whose changes do, a job list,
-//! whose changes do when it follows them, and a browser watch, whose
-//! frames do. [`crate::server`] hands each its responder and the
+//! whose changes do when it follows them, the trigger list, whose changes
+//! do, and a browser watch, whose frames do. [`crate::server`] hands each its responder and the
 //! connection's forwarders.
 
 use std::sync::Arc;
@@ -14,13 +14,15 @@ use crate::{
     methods::{
         AuthLogin, AuthLoginParams, BrowserWatch, BrowserWatchParams, DaemonFeature, JobList,
         JobListQuery, LoginId, McpLogin, McpLoginParams, RuntimeLogin, RuntimeLoginParams,
-        SessionAttachQueried, SessionAttachQuery, SessionObserveQuery,
+        SessionAttachQueried, SessionAttachQuery, SessionObserveQuery, TriggersList,
+        TriggersListParams,
     },
     server::Service,
     server_codec::encode_result,
     server_host::{Caller, HostService as _},
     server_outbox::Responder,
     server_settings::{self, WatchRequest},
+    server_triggers::TriggerService as _,
 };
 
 /// A request the service answers in its own task, after which the
@@ -40,6 +42,8 @@ pub(crate) enum StreamRequest {
     Watch(WatchRequest),
     /// `rho/job/list`: then, if it follows the list, the jobs' changes.
     Jobs(JobListQuery),
+    /// `rho/triggers/list`: then the list's changes.
+    Triggers(TriggersListParams),
     /// `rho/browser/watch`: then the tab's frames.
     BrowserWatch(BrowserWatchParams),
 }
@@ -65,9 +69,29 @@ pub(crate) async fn serve<Svc: Service>(
             server_settings::watch(service, request, responder, forwarders).await;
         }
         StreamRequest::Jobs(query) => list_jobs(service, query, responder, forwarders).await,
+        StreamRequest::Triggers(params) => {
+            list_triggers(service, params, responder, forwarders).await;
+        }
         StreamRequest::BrowserWatch(params) => {
             watch_browser(service, params, responder, forwarders).await;
         }
+    }
+}
+
+/// Answers `rho/triggers/list` through `responder`, then forwards the
+/// list's changes through `forwarders`.
+async fn list_triggers<Svc: Service>(
+    service: &Svc,
+    params: TriggersListParams,
+    responder: Responder,
+    forwarders: &Arc<Forwarders>,
+) {
+    let outbox = responder.outbox.clone();
+    match service.host().triggers().list(params).await {
+        Ok(watch) => forwarders.watch_triggers(watch, outbox, move |list| {
+            responder.send(encode_result::<TriggersList>(list));
+        }),
+        Err(error) => responder.send(Err(error)),
     }
 }
 

@@ -23,7 +23,8 @@ use super::{
 /// the order linked, each with its newest summary, and its branch's, once
 /// a client listed or showed it since the daemon started. `paused` names a
 /// host's budget while reads of it wait; that wins over a read's own
-/// trouble, since nothing is read there until it resets.
+/// trouble, since nothing is read there until it resets. A workspace in no
+/// repository that holds some has each one's branch too.
 pub(super) fn session(
     state: &State,
     paused: impl Fn(&str) -> Option<Budget>,
@@ -37,11 +38,38 @@ pub(super) fn session(
             .map(|link| linked(state, &paused, link))
             .collect()
     });
-    let branch = state
+    let checkout = state
         .interest
         .session(session)
-        .map(|interest| branch(state, &paused, interest.checkout()));
-    wire::SessionPullRequests::new(branch, linked)
+        .map(|interest| interest.checkout());
+    let own = checkout.map(|checkout| branch(state, &paused, checkout));
+    let (repos, left_out, cut_short) = match checkout {
+        Some(Checkout::Repos {
+            repos,
+            left_out,
+            cut_short,
+        }) => {
+            let repos = repos
+                .iter()
+                .filter_map(|repo| {
+                    let folder = wire::HostPath::new(repo.folder.to_str()?);
+                    let branch = branch(state, &paused, &repo.checkout);
+                    Some(wire::RepoPullRequest::new(folder, branch))
+                })
+                .collect();
+            let left_out = u32::try_from(*left_out).unwrap_or(u32::MAX);
+            (repos, left_out, *cut_short)
+        }
+        Some(
+            Checkout::NotGit
+            | Checkout::Detached { .. }
+            | Checkout::NoForge { .. }
+            | Checkout::DefaultBranch { .. }
+            | Checkout::Branch { .. },
+        )
+        | None => (Vec::new(), 0, false),
+    };
+    wire::SessionPullRequests::new(own, linked).with_repos(repos, left_out, cut_short)
 }
 
 /// `link` with the last read of its pull request.
@@ -73,39 +101,55 @@ fn linked(
 /// What `checkout` is on, and what the last lookup of its branch found.
 /// A branch never answered is still looking; a lookup that failed keeps
 /// what the one before it found, and says why, as does a failed read of
-/// the pull request it found.
+/// the pull request it found. A detached head or default branch looked up
+/// by commit says what it is on until a pull request is found. While a
+/// lookup by commit finds none, the checkout shows the one it keeps
+/// ([`State::kept`]).
 fn branch(
     state: &State,
     paused: &impl Fn(&str) -> Option<Budget>,
     checkout: &Checkout,
 ) -> wire::BranchPullRequest {
-    let branch = match checkout {
-        Checkout::NotGit => {
+    let (branch, unfound) = match checkout {
+        // The repositories it holds answer for themselves.
+        Checkout::NotGit | Checkout::Repos { .. } => {
             return wire::BranchPullRequest::new(None, wire::BranchLookup::NotGit, None)
         }
-        Checkout::Detached { commit } => {
-            let lookup = wire::BranchLookup::Detached {
+        Checkout::Detached { commit, lookup } => {
+            let on = wire::BranchLookup::Detached {
                 commit: commit.clone(),
             };
-            return wire::BranchPullRequest::new(None, lookup, None);
+            match lookup {
+                Some(lookup) => (&lookup.branch, Some(on)),
+                None => return wire::BranchPullRequest::new(None, on, None),
+            }
         }
         Checkout::NoForge { branch } => {
             let lookup = wire::BranchLookup::NoForge;
             return wire::BranchPullRequest::new(Some(branch.clone()), lookup, None);
         }
-        Checkout::DefaultBranch { branch } => {
-            let lookup = wire::BranchLookup::DefaultBranch;
-            return wire::BranchPullRequest::new(Some(branch.clone()), lookup, None);
+        Checkout::DefaultBranch { branch, lookup } => {
+            let on = wire::BranchLookup::DefaultBranch;
+            match lookup {
+                Some(lookup) => (&lookup.branch, Some(on)),
+                None => return wire::BranchPullRequest::new(Some(branch.clone()), on, None),
+            }
         }
-        Checkout::Branch { branch, .. } => branch,
+        Checkout::Branch { branch, .. } => (branch, None),
     };
-    let name = Some(branch.branch.clone());
+    let name = branch.head.branch().map(str::to_owned);
     if state.is_default(branch) {
         return wire::BranchPullRequest::new(name, wire::BranchLookup::DefaultBranch, None);
     }
     let read = state.branches.get(branch);
     let found = read.and_then(|read| read.found.as_ref());
-    let lookup = match found {
+    let kept = match found {
+        Some(Found::Pr(_)) => None,
+        Some(Found::None | Found::OnlyForks(_)) | None => state
+            .kept(checkout)
+            .and_then(|kept| state.branches.get(kept)?.found.as_ref()),
+    };
+    let lookup = match kept.or(found) {
         None => wire::BranchLookup::Looking,
         Some(Found::None) => wire::BranchLookup::None,
         Some(Found::OnlyForks(forks)) => wire::BranchLookup::OnlyForks {
@@ -124,8 +168,12 @@ fn branch(
             }
         }
     };
+    let lookup = match (lookup, unfound) {
+        (found @ wire::BranchLookup::Found { .. }, _) | (found, None) => found,
+        (_, Some(on)) => on,
+    };
     let found_trouble = state
-        .found(branch)
+        .found_for(checkout)
         .and_then(|pr| state.snapshots.get(pr))
         .and_then(|snapshot| snapshot.trouble.as_ref());
     let own = read

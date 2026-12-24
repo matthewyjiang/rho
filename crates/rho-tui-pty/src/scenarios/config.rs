@@ -166,10 +166,13 @@ const PERMISSIONS_COMMAND_STEPS: &[Step] = &[
     },
     Step::SubmitText("/permissions bypass extra"),
     Step::WaitText {
-        text: "could not change permission mode",
+        text: "usage: /permissions",
         timeout: SETTLE,
     },
     Step::AssertText("Plan ·"),
+    // The refused command stays in the message box.
+    Step::AssertText("/permissions bypass extra"),
+    Step::Key(Key::Ctrl('c')),
     Step::SubmitText("/permissions supervised"),
     Step::WaitText {
         text: "Supervised ·",

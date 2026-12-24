@@ -6,7 +6,7 @@ use rho_tools::WorkspaceMutationObserver as _;
 
 use super::{RewindError, RewindPreview, RewoundConversation};
 use crate::{
-    app::session_runtime::{test_support::idle_runtime, SessionRuntime},
+    app::session_runtime::{test_support::idle_runtime, PromptScope, SessionRuntime},
     config::Config,
     permission::PermissionMode,
     session::{
@@ -282,7 +282,9 @@ async fn a_rewind_counts_the_later_turns_that_took_no_checkpoint() {
     // A turn ends with a save that records how, as a run's last save does.
     let end = |runtime: &mut SessionRuntime| {
         let checkpoint = runtime.install_continuation_checkpoint().unwrap();
-        runtime.persist_failed_turn(&checkpoint);
+        let prompt = PromptScope::begin(&runtime.handle());
+        let error = anyhow::anyhow!("provider down");
+        runtime.persist_failed_turn(&prompt, &checkpoint, &error, &config);
         runtime.built.session.set_checkpoint_store(None).unwrap();
     };
     runtime.begin_workspace_checkpoint().unwrap();

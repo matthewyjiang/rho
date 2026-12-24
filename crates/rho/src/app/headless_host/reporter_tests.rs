@@ -1,7 +1,10 @@
 use pretty_assertions::assert_eq;
 
 use super::RunReporter;
-use crate::run_artifacts::{AttachmentEvent, AttachmentReader, RunArtifactIdentity};
+use crate::{
+    run_artifacts::{AttachmentEvent, AttachmentReader, RunArtifactIdentity},
+    subagent::RunState,
+};
 
 fn reporter(root: &std::path::Path) -> RunReporter {
     RunReporter::new(
@@ -130,4 +133,68 @@ fn a_call_says_it_waits_exactly_while_its_question_is_open() {
         (step_1_open, step_2_open),
         (&waiting(step_1), &waiting(step_2))
     );
+}
+
+// Covers: a run a content filter stopped ends as failed, one cut off at the
+// output limit as ok with its answer untouched, and each says why, so a parent
+// agent hears it
+// Owner: headless run status
+#[tokio::test]
+async fn an_answer_stopped_early_says_why() {
+    use rho_sdk::{
+        model::{ContentBlock, ModelEvent, ModelIdentity, ModelResponse, ModelStopReason},
+        provider::{ScriptedProvider, ScriptedTurn},
+    };
+
+    let cases = [
+        (
+            ModelStopReason::Refusal,
+            RunState::Error,
+            crate::usage::CONTENT_FILTERED,
+        ),
+        (
+            ModelStopReason::MaxTokens,
+            RunState::Ok,
+            crate::app::automation::CUT_OFF,
+        ),
+    ];
+    for (stop, state, why) in cases {
+        let turn = ScriptedTurn::streaming(
+            vec![
+                ModelEvent::OutputDelta("partial".into()),
+                ModelEvent::Stopped(stop),
+            ],
+            ModelResponse::Assistant(vec![ContentBlock::Text("partial".into())]),
+        );
+        let runtime = rho_sdk::Rho::builder()
+            .provider(ScriptedProvider::new(
+                ModelIdentity::new("test", "test", "early-stop"),
+                [turn],
+            ))
+            .build()
+            .unwrap();
+        let session = runtime.session(Default::default()).await.unwrap();
+        let mut run = session.start(rho_sdk::UserInput::text("go")).await.unwrap();
+        let root = tempfile::tempdir().unwrap();
+        let mut reporter = reporter(root.path());
+        // An earlier step's text is no part of the answer.
+        reporter.on_event(&rho_sdk::RunEvent::AssistantTextDelta {
+            text: "looking".into(),
+        });
+        while let Some(event) = run.next_event().await {
+            reporter.on_event(&event);
+        }
+
+        reporter.finish_ok(&run.outcome().await.unwrap());
+
+        let status = reporter.status();
+        assert_eq!(
+            (
+                status.state,
+                status.result.as_deref(),
+                status.error.as_deref()
+            ),
+            (state, Some("partial"), Some(why))
+        );
+    }
 }

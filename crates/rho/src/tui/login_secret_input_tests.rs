@@ -4,7 +4,8 @@ use rho_providers::{model::catalog, provider};
 use super::{ApiKeySubmission, BlankKey, KeyLogin, SecretInput};
 
 // Covers: a field offering a sibling login's key reuses it on a blank Enter,
-// while a typed key still wins
+// while a typed key still wins; the reused key is offered once, so that a
+// refused one is not offered again
 // Owner: API-key login field
 #[test]
 fn blank_key_reuses_the_offered_sibling_key() {
@@ -24,7 +25,10 @@ fn blank_key_reuses_the_offered_sibling_key() {
     assert_eq!(
         submit(""),
         ApiKeySubmission::Reuse {
-            login: login.clone(),
+            login: KeyLogin {
+                blank: BlankKey::Reject,
+                ..login.clone()
+            },
             source: go,
         }
     );

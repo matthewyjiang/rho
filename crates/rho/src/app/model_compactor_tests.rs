@@ -2,7 +2,10 @@ use std::sync::{Arc, Mutex};
 
 use pretty_assertions::assert_eq;
 use rho_sdk::{
-    model::{ContentBlock, Message, ModelIdentity, ModelResponse, ModelUsage, ServiceTier},
+    model::{
+        ContentBlock, Message, ModelEvent, ModelIdentity, ModelResponse, ModelStopReason,
+        ModelUsage, ServiceTier,
+    },
     provider::{ModelProvider, ScriptedProvider, ScriptedTurn},
     CompactionRequest, Compactor, ProviderError, ProviderErrorKind, ProviderRequestUsageEvent,
     ProviderRequestUsageRecorder, ProviderRequestUsageRecorderFuture,
@@ -182,6 +185,57 @@ async fn native_compaction_failure_falls_back_to_summary_path() {
     // First request is native compact with empty tools and no invented cache key.
     assert!(provider.recorded_requests()[0].tools.is_empty());
     assert!(provider.recorded_requests()[0].prompt_cache_key.is_none());
+}
+
+// Covers: once a content filter stops a compaction request, native or summary,
+// no other request with the same conversation follows
+// Owner: ModelCompactor runtime.
+#[tokio::test]
+async fn a_content_filter_stops_compaction_after_one_request() {
+    let text = || ModelResponse::Assistant(vec![ContentBlock::Text("half a summary".into())]);
+    let refusal = ModelEvent::Stopped(ModelStopReason::Refusal);
+    let scripted = |turns: Vec<ScriptedTurn>| {
+        ScriptedProvider::new(
+            ModelIdentity::new("openai", "openai-responses", "gpt-test"),
+            turns,
+        )
+    };
+    let unused = || ScriptedTurn::completed(text());
+    let cases = [
+        (
+            "native",
+            scripted(vec![unused()])
+                .with_native_compactions([Err(crate::usage::content_filtered())]),
+        ),
+        (
+            "summary",
+            scripted(vec![
+                ScriptedTurn::streaming(vec![refusal], text()),
+                unused(),
+            ]),
+        ),
+    ];
+    for (name, provider) in cases {
+        let compactor = compactor(provider.clone(), RecordingUsage::default(), Some(10_000));
+        let history = vec![
+            Message::System("system".into()),
+            Message::user_text("x".repeat(8_000)),
+            Message::assistant_text("y".repeat(8_000)),
+            Message::user_text("recent"),
+        ];
+
+        let error = compactor
+            .compact(CompactionRequest::new(history, Default::default()))
+            .await
+            .unwrap_err();
+
+        assert!(
+            matches!(&error, rho_sdk::Error::Provider(error)
+                if error.message() == super::SUMMARY_FILTERED && !error.is_retryable()),
+            "{name}: {error:?}"
+        );
+        assert_eq!(provider.recorded_requests().len(), 1, "{name}");
+    }
 }
 
 // Covers: `/compact <instructions>` is silently ignored because native

@@ -55,8 +55,8 @@
 //!   free to the system where the allocator keeps it otherwise; it may do
 //!   nothing.
 //! - **Open files.** [`raise_open_file_limit`] lets a process that runs
-//!   agents hold the files and connections of all of them at once, as far as
-//!   the system lets it; it may do nothing where nothing limits them.
+//!   agents or serves clients hold the files and connections of all of them
+//!   at once, as far as the system lets it; it may do nothing where nothing limits them.
 //! - **Install.** [`REPLACEABLE_WHILE_RUNNING`] says whether an installer can put a
 //!   new file at the daemon's path while the daemon runs, which decides
 //!   whether an update restarts the daemon after installing or stops it

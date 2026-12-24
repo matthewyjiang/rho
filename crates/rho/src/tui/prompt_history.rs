@@ -395,9 +395,9 @@ impl App {
     pub(super) fn restore_choice_parent_picker(&mut self, parent: Option<Box<super::UiPicker>>) {
         match parent {
             Some(parent) => {
-                let parent = self.refreshed_config_page(*parent);
                 self.set_status_quiet(parent.title.clone());
-                self.input_ui.set_composer(ComposerMode::Picker(parent));
+                self.input_ui.set_composer(ComposerMode::Picker(*parent));
+                self.refresh_open_config_page();
             }
             None => self.input_ui.set_composer(ComposerMode::Input),
         }

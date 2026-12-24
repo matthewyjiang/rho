@@ -91,11 +91,16 @@ impl TurnCost {
         events
     }
 
+    /// What the run's latest request used, as the provider last counted it.
+    pub(super) fn request_usage(&self) -> ModelUsage {
+        usage_difference(&self.run, Some(&self.recorded))
+    }
+
     /// The session's cost with the response under way at `run`, the run's
     /// usage so far: the ledger's total plus what the run used since.
     fn streaming(&mut self, run: &ModelUsage) -> Option<u64> {
         self.run = run.clone();
-        let unrecorded = usage_difference(run, Some(&self.recorded));
+        let unrecorded = self.request_usage();
         let unrecorded = unrecorded.cost_usd_micros.or_else(|| match &self.pricing {
             RoutePricing::Catalog(metadata) => catalog_cost_usd_micros(&unrecorded, metadata),
             RoutePricing::Local | RoutePricing::Unknown => None,

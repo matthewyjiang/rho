@@ -150,6 +150,7 @@ impl Fixture {
             BackgroundSources {
                 surfaces: None,
                 pull_requests: pull_requests.as_ref(),
+                triggers: None,
                 subagents: Some(&manager),
                 processes: Some(&processes),
                 workflows: &workflows,
@@ -836,6 +837,7 @@ async fn failed_attach_keeps_held_notices() {
         BackgroundSources {
             surfaces: None,
             pull_requests: None,
+            triggers: None,
             subagents: Some(&manager),
             processes: Some(&processes),
             workflows: &workflows,
@@ -910,6 +912,7 @@ async fn only_live_processes_and_task_results_are_background_work() {
         let sources = BackgroundSources {
             surfaces: None,
             pull_requests: pull_requests.as_ref().map(|watched| &watched.inbox),
+            triggers: None,
             subagents: None,
             processes: Some(&processes),
             workflows: &workflows,

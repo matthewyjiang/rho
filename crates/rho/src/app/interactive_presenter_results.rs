@@ -739,13 +739,16 @@ pub(super) fn count_nonempty_lines(content: &str) -> Option<u64> {
     (count > 0).then_some(count)
 }
 
-/// Timeout budget fact for shell cards. The TUI decorates it with a live
-/// elapsed clock while the call runs (`timeout none · 1.2s`).
+/// Timeout budget fact for shell cards. While the call runs, the TUI adds a
+/// live clock to it (`timeout none · 1.2s`); after that, a timeout that isn't
+/// set says nothing.
 fn push_shell_timeout_fact(card: &mut ToolCard, arguments: &serde_json::Value) {
     let seconds = arguments
         .get("timeout_seconds")
         .and_then(|value| value.as_u64());
-    card.push_fact(ToolFact::Timeout { seconds });
+    if seconds.is_some() || card.status == ToolCardStatus::Running {
+        card.push_fact(ToolFact::Timeout { seconds });
+    }
 }
 
 #[cfg(test)]

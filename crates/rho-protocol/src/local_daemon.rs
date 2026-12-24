@@ -9,8 +9,8 @@ use std::{
 };
 
 use crate::{
-    Client, ClientError, ClientHello, DaemonEndpoint, HelloResponse, Notifications,
-    SocketPathTooLong,
+    Client, ClientError, ClientHello, DaemonEndpoint, HandshakeOptions, HelloResponse,
+    Notifications, SocketPathTooLong,
 };
 
 const RUNTIME_ENV: &str = "RHO_DAEMON_RUNTIME_DIR";
@@ -32,6 +32,7 @@ pub struct LocalDaemon {
     rho_home: PathBuf,
     xdg_runtime_dir: Option<PathBuf>,
     daemon_runtime_dir: Option<PathBuf>,
+    options: HandshakeOptions,
 }
 
 /// Why [`LocalDaemon`] reached no daemon.
@@ -80,6 +81,7 @@ impl LocalDaemon {
             rho_home: rho_home.into(),
             xdg_runtime_dir: std::env::var_os("XDG_RUNTIME_DIR").map(PathBuf::from),
             daemon_runtime_dir: std::env::var_os(RUNTIME_ENV).map(PathBuf::from),
+            options: HandshakeOptions::default(),
         }
     }
 
@@ -90,6 +92,13 @@ impl LocalDaemon {
     pub fn with_xdg_runtime_dir(mut self, xdg_runtime_dir: Option<PathBuf>) -> Self {
         self.daemon_runtime_dir = None;
         self.xdg_runtime_dir = xdg_runtime_dir;
+        self
+    }
+
+    /// Every connection's handshake asks for and says what `options` name,
+    /// as [`Client::handshake_with_options`] does.
+    pub fn with_handshake_options(mut self, options: HandshakeOptions) -> Self {
+        self.options = options;
         self
     }
 
@@ -134,7 +143,9 @@ impl LocalDaemon {
             Ok(None) => return Ok(None),
             Err(source) => return Err(LocalDaemonError::Connect { socket, source }),
         };
-        Ok(Some(Client::handshake(stream, hello).await?))
+        Ok(Some(
+            Client::handshake_with_options(stream, hello, self.options.clone()).await?,
+        ))
     }
 
     /// Connects to the daemon as [`Self::connect`] does, first starting it

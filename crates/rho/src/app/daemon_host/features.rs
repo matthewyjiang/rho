@@ -56,6 +56,7 @@ fn always() -> BTreeSet<DaemonFeature> {
         DaemonFeature::StoredMcpSecrets,
         DaemonFeature::SystemPrompts,
         DaemonFeature::ToldStarter,
+        DaemonFeature::Triggers,
         DaemonFeature::HeldQuestions,
         DaemonFeature::UniqueInputIds,
         DaemonFeature::WorktreeDelete,

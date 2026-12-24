@@ -53,7 +53,7 @@ use super::{
 };
 use crate::app::{
     mesh::addressed::Addressed, pull_requests::ForgeRegistry, session_events::LiveEvents,
-    session_runtime::SessionHandle,
+    session_runtime::SessionHandle, triggers::Triggers,
 };
 use engine::Engine;
 use errors::{being_deleted, ended_early, stopping, writing};
@@ -87,6 +87,7 @@ mod browser_drive;
 mod browser_watch;
 mod budget;
 mod cache_warm;
+mod cancel;
 mod capabilities;
 mod catalog;
 mod child_feeds;
@@ -117,6 +118,7 @@ mod inputs;
 mod inspect;
 mod job_record;
 mod keyed_locks;
+mod last_turn;
 mod limit;
 mod line;
 mod locate;
@@ -146,6 +148,7 @@ mod remote_notices;
 mod reopen;
 mod restart_notice;
 mod restart_resume;
+mod run_services;
 mod runtime_modes;
 mod runtime_switch;
 mod search;
@@ -172,6 +175,7 @@ mod tool_output;
 mod tool_sources;
 mod transcript;
 mod tree;
+mod triggers;
 mod turn;
 mod unattended;
 mod unload;
@@ -273,6 +277,8 @@ pub(super) struct Sessions {
     login: Arc<crate::app::user_login::UserLogin>,
     /// The daemon's pull request service (see [`pull_request_wake`]).
     pull_requests: pull_request_wake::PullRequestWake,
+    /// The machine's triggers, whose clock [`triggers`] runs.
+    triggers: Triggers,
     /// Each session's ended background work (see [`background_history`]).
     background_history: background_history::BackgroundHistory,
     /// The browser the daemon's sessions share; `None` in a build without
@@ -733,22 +739,6 @@ impl LoadedSession {
         let mut turn = self.turn();
         turn.residency.mark_in_use().then_some(turn)
     }
-
-    /// Cancels the turn under way, if any, even one that has not begun its
-    /// prompt yet.
-    fn cancel_turn(&self) {
-        self.cancel_turn_under(&self.turn());
-    }
-
-    /// [`Self::cancel_turn`], with `turn`, the session's turn lock, held.
-    fn cancel_turn_under(&self, turn: &TurnSlot) {
-        // Both under the turn lock, which a prompt takes to start its turn,
-        // so the handle's cancel cannot reach a turn started after this
-        // cancel. Lock order: the turn lock, then the prompt gate's
-        // slot inside `handle.cancel()`; nothing takes them the other way.
-        turn.cancel.cancel();
-        self.handle.cancel();
-    }
 }
 
 impl Sessions {
@@ -770,6 +760,7 @@ impl Sessions {
             .following(pull_requests::read_forges(&settings));
         let login = Arc::clone(forges.login());
         Arc::new_cyclic(|myself| Self {
+            triggers: triggers::open(rho_home, myself, &jobs, &settings, &login),
             myself: Weak::clone(myself),
             settings,
             subagents,
@@ -806,10 +797,11 @@ impl Sessions {
     }
 
     /// What a session the daemon runs serves its tools from.
-    fn run_services(&self) -> open::RunServices<'_> {
-        open::RunServices {
+    fn run_services(&self) -> run_services::RunServices<'_> {
+        run_services::RunServices {
             rho_home: &self.rho_home,
             pull_requests: &self.pull_requests,
+            triggers: &self.triggers,
             browsers: self.browsers.as_ref(),
         }
     }

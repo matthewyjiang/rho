@@ -12,6 +12,7 @@ use tokio::sync::mpsc;
 
 use super::{
     begin_replay,
+    follow::Follow,
     initial_settings::{configure_all, Refused},
     tool_sources::{self, ToolSources},
     Attachment, DaemonSession, LOST,
@@ -45,7 +46,7 @@ impl Connection {
     pub(super) async fn open() -> anyhow::Result<Self> {
         let daemon = Arc::new(Daemon::for_frontend());
         let link = daemon
-            .link()
+            .reach()
             .await
             .context("could not reach the rho daemon")?;
         let settings_changes = route_settings(&daemon);
@@ -87,7 +88,7 @@ impl DaemonSession {
             environment: ClientEnvironment::of_this_process(),
             setup: launch.setup.clone(),
         };
-        let mut response = match daemon.request::<SessionAttach>(&params).await {
+        let mut response = match daemon.ask::<SessionAttach>(&params).await {
             Ok(response) => response,
             Err(error) => {
                 daemon.unroute(&id);
@@ -160,8 +161,7 @@ impl DaemonSession {
             options: Some(response.options),
             origins: SettingOrigins::default(),
             events,
-            ended: false,
-            reattach: None,
+            follow: Follow::Live,
             tool_sources,
             tool_source_watch,
         };

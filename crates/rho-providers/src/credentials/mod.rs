@@ -722,6 +722,8 @@ fn auth_mode_has_credentials(
                 || credential_value_is_usable(&tokens.identity_token)
         })),
         ProviderAuthKind::OllamaDeviceKey { .. } => ollama_device_signed_in(store),
+        // The command is the credential, run when a request needs it.
+        ProviderAuthKind::Command { .. } => Ok(true),
     }
 }
 

@@ -4,7 +4,7 @@
 //! in-process turn shows, which here follows the job's state. Input
 //! requests open and close their prompts through `daemon_answers`.
 
-use std::time::Instant;
+use std::{sync::Arc, time::Instant};
 
 use super::{
     activity::ActivityPhase,
@@ -15,6 +15,7 @@ use super::{
     notifications::Notification,
     program_status::ProgramStatus,
     settings_screen::SettingsUpdate,
+    tool_card_hover::ToolCardTarget,
     turn_end::TurnEnd,
     App, CardFold, DefaultTerminal, Entry, HerdrState, StreamKind, ToolEntry,
 };
@@ -229,20 +230,32 @@ impl App {
                 } => self.show_daemon_cache_warm(warming, cost_usd_micros),
                 DaemonView::Title(title) => self.daemon_title = Some(title),
                 DaemonView::PersistentReasoning(enabled) => self.show_persistent_reasoning(enabled),
+                DaemonView::Engine(engine) => {
+                    self.session_engine = Arc::new(engine);
+                    // A replay says the options, which open pages follow, first.
+                    self.refresh_open_config_page();
+                }
                 DaemonView::Options(options) => self.show_daemon_options(*options),
                 DaemonView::McpInventory(result) => self.show_daemon_mcp(result),
                 DaemonView::McpReloaded(result) => self.show_daemon_mcp_reloaded(result),
                 DaemonView::ToolSourcesLoaded => self.show_daemon_tool_sources_loaded(),
                 DaemonView::Report { report, result } => self.show_daemon_report(report, result),
-                DaemonView::HooksNotReloaded(reason) => self.show_hooks_not_reloaded(&reason),
+                DaemonView::HooksReloaded { refused } => self.show_hooks_reload(refused),
                 DaemonView::Login(update) => self.show_daemon_login(update, terminal).await?,
                 DaemonView::SubagentAdded(parent) => {
                     if self.info.session.daemon.id() == Some(parent.as_str()) {
                         self.owe_daemon_jobs();
                     }
                 }
+                DaemonView::DeliveredSteersSaved => {
+                    let steers = self.pending.accepted_steering().iter();
+                    let delivered = steers.filter(|steer| steer.delivered);
+                    let ids: Vec<_> = delivered.map(|steer| steer.id.clone()).collect();
+                    self.take_accepted_steering(&ids);
+                }
                 DaemonView::Jobs(jobs) => {
                     self.show_sessions_view(&jobs);
+                    self.show_pull_request_list(&jobs);
                     if let Ok(jobs) = &jobs {
                         self.ask_for_returned_question(jobs).await;
                     }
@@ -264,6 +277,7 @@ impl App {
                     self.show_daemon_settings(SettingsUpdate::Changed(changed));
                 }
                 DaemonView::SettingRefused(error) => self.show_settings_error(error),
+                DaemonView::Sync(update) => self.show_sync_update(update),
                 DaemonView::ModelsChanged(models) => {
                     self.show_daemon_settings(SettingsUpdate::ModelsChanged(models));
                 }
@@ -303,9 +317,9 @@ impl App {
                     self.turn.start_loading_at(since);
                 }
                 DaemonView::TurnSince(_) => {}
-                DaemonView::PastTurnEnd(end) => {
+                DaemonView::PastTurnEnd(past) => {
                     self.finish_streams();
-                    self.show_turn_end(end, /*took*/ None);
+                    self.show_turn_end(past.end, past.took);
                 }
                 DaemonView::Requesting if self.turn.is_provider_turn() => {
                     self.turn
@@ -436,13 +450,22 @@ impl App {
         // A live counter is replayed too, but a restarted daemon that warms
         // nothing never says so.
         self.usage.daemon_cache_warm = None;
+        // Nor does a session not opened yet, or an older daemon, say what
+        // runs the session.
+        self.session_engine = Arc::default();
         self.set_history_entries(Vec::new());
+        self.hooks_refusal_shown = None;
         self.turn.clear_tool_calls();
         self.clear_surfaces();
         self.set_todo_list(None);
         self.drop_daemon_inputs();
         self.turn.set_current_turn_start(None);
         self.daemon_compact_turn = None;
+        // An approval said to wait went with the rows, so it is told again
+        // after them.
+        if !std::mem::take(&mut self.told_approvals).is_empty() {
+            self.read_sync();
+        }
     }
 
     /// The busy chrome of a turn that started, unless it shows already. A
@@ -483,7 +506,9 @@ impl App {
         // The daemon withdrew the turn's own requests before it said the
         // turn ended. A prompt still open is a subagent's question, which
         // outlives the turn.
-        for entry in self.turn.interrupted_tool_entries() {
+        for (key, entry) in self.turn.interrupted_tool_entries() {
+            let kept = ToolCardTarget::Transcript(self.history.len());
+            self.card_moved(&key.into(), kept);
             self.insert_entry(&Entry::Tool(entry));
         }
         self.turn.clear_tool_calls();
@@ -494,6 +519,11 @@ impl App {
         if matches!(rest, Rest::Unfollowed) {
             // Nothing will report the end of the warming.
             self.usage.daemon_cache_warm = None;
+            // Held for tool sources nothing loads now. Released, they would
+            // start the daemon the person stopped.
+            if !self.held_turns.is_empty() {
+                self.stop_pending_prompts();
+            }
         }
         if !self.turn.is_provider_turn() {
             return;

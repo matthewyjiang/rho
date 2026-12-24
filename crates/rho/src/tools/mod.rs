@@ -25,6 +25,7 @@ mod sdk_features;
 pub(crate) mod sessions;
 pub(crate) mod todo;
 pub(crate) mod tool_name;
+mod trigger;
 pub(crate) use sdk_features::message_parent_bundle;
 pub(crate) use sessions::queue_in_agent_budget;
 pub mod sdk_registry;
@@ -64,6 +65,7 @@ pub(crate) fn canonical_tool_names() -> &'static [&'static str] {
             "rho",
             "sessions",
             "tool_search",
+            "trigger",
             "todo",
             "skill",
             "web_search",
@@ -101,8 +103,8 @@ pub(crate) fn is_browser_tool(name: &str) -> bool {
 /// Returns whether a canonical built-in tool can mutate workspace or run state.
 pub(crate) fn canonical_tool_is_mutating(name: &str) -> Option<bool> {
     match name {
-        "agent" | "agents" | "bash" | "codemode" | "powershell" | "process" | "workflow"
-        | "workflow_command" | "write" => Some(true),
+        "agent" | "agents" | "bash" | "codemode" | "powershell" | "process" | "trigger"
+        | "workflow" | "workflow_command" | "write" => Some(true),
         name if rho_tools::EditFormat::is_edit_tool_name(name) => Some(true),
         "advisor"
         | "exit_plan_mode"

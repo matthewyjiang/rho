@@ -127,7 +127,8 @@ impl App {
         let (caption, style) = match self.input_ui.request_keys(Instant::now()) {
             // `Tab` completes paths in shell mode, and the row of a palette.
             RequestKeys::InMessage
-                if self.input_ui.shell_mode().is_some() || !palette.lines.is_empty() =>
+                if matches!(self.input_ui.composer(), ComposerMode::Input)
+                    && (self.input_ui.shell_mode().is_some() || !palette.lines.is_empty()) =>
             {
                 (Vec::new(), Theme::dim())
             }

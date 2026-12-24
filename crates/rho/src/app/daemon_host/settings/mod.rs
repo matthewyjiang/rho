@@ -140,6 +140,20 @@ impl ConfigStore {
         Err(self.unloaded(&self.agent_state.borrow().errors))
     }
 
+    /// `output.max_output_bytes` of the last config that loaded.
+    pub(super) fn max_output_bytes(&self) -> usize {
+        self.config().as_ref().map_or_else(
+            || Config::default().max_output_bytes,
+            |config| config.max_output_bytes,
+        )
+    }
+
+    /// The setting that trusts projects' hooks as last read, `None` while
+    /// nobody chose, for what cannot wait for a read.
+    pub(super) fn last_hooks_setting(&self) -> Option<bool> {
+        self.config().as_ref()?.trust_project_hooks
+    }
+
     /// The config a session opens to run with: `config.toml` as it is now,
     /// after reading it again if it changed. A file that does not load fails
     /// the open, naming each problem, rather than leave the session on the

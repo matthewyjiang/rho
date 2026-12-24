@@ -6,6 +6,7 @@ use rho_providers::model::{ContentBlock, Message, ToolResult};
 
 use super::{
     persistence::{parse_timestamp, StoredDisplayMessage},
+    settled_turn::close_turns,
     tree::{NodeId, ProjectedMessage, RestoredNode, SessionTree},
 };
 
@@ -36,7 +37,7 @@ pub(in crate::session) fn display_through(
     tree: &SessionTree,
     last: &NodeId,
 ) -> anyhow::Result<Vec<ProjectedMessage>> {
-    let mut messages = tree
+    let mut messages: Vec<_> = tree
         .projected_display_rows(last)?
         .into_iter()
         .map(|(origin, row)| ProjectedMessage {
@@ -48,6 +49,7 @@ pub(in crate::session) fn display_through(
             subagent: row.subagent,
             message_origin: row.message_origin,
             output: row.output,
+            settled: None,
         })
         .collect();
     normalize_loaded_history_by(
@@ -62,8 +64,10 @@ pub(in crate::session) fn display_through(
             subagent: None,
             message_origin: None,
             output: None,
+            settled: None,
         },
     );
+    close_turns(&mut messages, tree, last)?;
     Ok(messages)
 }
 

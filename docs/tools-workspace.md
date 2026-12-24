@@ -146,7 +146,7 @@ The `ui` tool lets the model show the user a small interface in the transcript, 
 | `surface` | The block's default surface: the id to create or update. Without it, a new surface gets an id, which the result returns as `surfaceId`. |
 | `wait` | Return the user's next action on the surface instead of returning at once. Refused while no client that draws surfaces follows the session. |
 
-One call shows or updates one surface, called directly or from a [`codemode`](/tools-workspace/codemode) script, which can show several. An action the user takes after the call returned reaches the model as a message at its turn's next boundary; an idle session starts a turn for it when its client asked for [`idle_wake: turn`](/protocol#a-session-s-setup), and otherwise gets it with the next prompt.
+One call shows or updates one surface, called directly or from a [`codemode`](/tools-workspace/codemode) script, which can show several. A component that an update leaves out of the tree under `root` is removed, and the result's `removed` names it, without the ones inside it, unless the call waits. What the user typed or opened elsewhere on the surface stays. To put it back, an update has to define it again with its parts; naming it alone is an error. A component the call itself defines but leaves out is the call's error. An action the user takes after the call returned reaches the model as a message at its turn's next boundary; an idle session starts a turn for it when its client asked for [`idle_wake: turn`](/protocol#a-session-s-setup), and otherwise gets it with the next prompt.
 
 The notation is long, so the tool's description leaves it out: the model reads it once from a `ui` call with `notation: true`, which shows nothing. An agent on [another runtime](/daemon#external-agent-sessions) that gets `ui` reads it the same way. The error of a block that does not compile says how to get it. Only a daemon session whose client asked for surfaces when it opened the session has the tool. Rho's terminal UI draws them ([below](#surfaces-in-the-terminal-ui)). `rho run`, `rho attach`, the ACP server, sessions an agent starts, and subagents do not have the tool yet. Writing a client that draws them: [Protocol](/protocol#surfaces).
 
@@ -200,7 +200,7 @@ The terminal draws these components:
 | `Slider` | `━━━━●──── 3` |
 | `Tabs` | A tab bar with the active tab bold in the accent color over a heavy rule, then that tab's content |
 | `Modal` | Its trigger as `▸ label`, and `▾ label` once opened, with the content in a border below it |
-| `Collapsible` | Enter or Space on `▸ title` expands the content below it. Tab visits its actions, then its content if open. The actions of neighboring items form one block at the right edge, equally wide on every row, and the actions of an item share it equally. They fill the width below the titles where the block would leave the titles too little room, and an item whose actions need more room than the block may take has them below its title |
+| `Collapsible` | Enter or Space on `▸ title` expands the content below it. Tab visits its actions, then its content if open. The actions of all items in a column form one block at the right edge, equally wide on every row whatever stands between the items, and the actions of an item share it equally. They fill the width below the titles where the block would leave the titles too little room, and an item whose actions need more room than the block may take has them below its title |
 | `Icon` | One glyph for each icon name, `◆` for a name without one |
 | `Divider` | A rule |
 | `Image`, `Video`, `AudioPlayer` | One line with the description and the URL |
@@ -234,6 +234,12 @@ A command can still send the value anywhere it could send any other variable, so
 The `process` tool starts, polls, and stops managed background shell commands owned by the current Rho instance only.
 
 Details: [Background processes](/tools-workspace/background-processes).
+
+## Triggers
+
+The `trigger` tool has Rho send a prompt to the session every so often, at a time of day, or when a command prints something new, such as when CI fails. The model calls it through [`codemode`](/tools-workspace/codemode). Only a session whose turns the daemon may start (`idle_wake: turn`), as in Rho's terminal UI, has it.
+
+Details: [Triggers](/tools-workspace/triggers).
 
 ## Codemode
 

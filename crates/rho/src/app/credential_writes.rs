@@ -309,6 +309,7 @@ impl ApiKeyAuth {
                 }
             },
             ModelError::Credentials(_)
+            | ModelError::CredentialCommand(_)
             | ModelError::Io(_)
             | ModelError::Interrupted
             | ModelError::StreamIdleTimeout { .. }

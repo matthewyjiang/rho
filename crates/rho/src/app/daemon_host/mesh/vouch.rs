@@ -339,14 +339,14 @@ fn refused(why: VouchRefusal, machine: &str) -> RpcError {
             "{machine}'s rho doesn't take vouched devices; update rho on {machine}"
         ),
         VouchRefusal::Unavailable { state } => match state {
-            LinkState::Asleep { .. } => format!("{machine} is asleep; ask again once it wakes"),
+            LinkState::Asleep { .. } => format!("{machine} is asleep; retry once it wakes"),
             LinkState::NeedsUpdate { .. } => format!(
                 "{machine}'s rho can't keep a link with this machine; update rho on {machine}"
             ),
             LinkState::Unlinked { .. } => {
                 format!("{machine} unlinked this machine; pair directly on {machine}")
             }
-            _ => format!("{machine} is not connected now; ask again once it is online"),
+            _ => format!("{machine} is not connected now; retry once it is online"),
         },
         VouchRefusal::NoAnswer => no_answer(machine, TELL_TIMEOUT),
         _ => format!("{machine} refused the vouch"),

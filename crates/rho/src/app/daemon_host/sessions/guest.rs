@@ -282,11 +282,7 @@ impl Grant {
             if let Some(cap) = job.grant.scope.max_mode {
                 mode_cap::refuse_above(&session, &turn, cap).map_err(|_| Busy)?;
             }
-            let with = OpenWith {
-                grant: job.grant,
-                environment: session.environment.current(),
-                setup: session.setup.clone(),
-            };
+            let with = OpenWith::of_open(&session, job.grant);
             let key = IdempotencyKey::new(Uuid::new_v4().to_string());
             // Revoke takes this same lock before cancellation. Never wait on it:
             // it may be joining this very connection.

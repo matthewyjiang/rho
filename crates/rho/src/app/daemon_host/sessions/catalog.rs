@@ -41,8 +41,12 @@ use super::{
 use crate::{
     app::{
         background_delivery::CountedWork,
-        daemon_host::jobs::{JobListing, SessionJob},
+        daemon_host::{
+            jobs::{JobListing, SessionJob},
+            wire::session_to_wire,
+        },
         mesh::children::RemoteChildren,
+        session_runtime::CancelCause,
     },
     session::{
         catalog::{self, CatalogError},
@@ -355,6 +359,7 @@ impl Sessions {
         for gone in &gone {
             WakeSignal::forget(&self.wakes, gone.as_str());
             self.pull_requests.forget(gone);
+            self.triggers.forget(&session_to_wire(gone.clone()));
             self.background_history.forget(gone);
             self.jobs.forget_waiting(gone);
         }
@@ -430,7 +435,7 @@ impl Sessions {
             {
                 let turn = session.turn();
                 session.hold_wake_under(&turn);
-                session.cancel_turn_under(&turn);
+                session.cancel_turn_for(&turn, CancelCause::Stopped);
             }
             session.give_up_waking();
             // No timeout, as an ACP v2 close waits for the turn it cancelled:

@@ -3,11 +3,12 @@
 //! arrives as a view. Telling the daemon the session was seen goes past the
 //! queue, and nothing shows its answer.
 
+use anyhow::Context as _;
 use rho_protocol::{methods::SessionSeenMethod, DaemonFeature, SessionSeenParams};
 
-use crate::tui::daemon_requests::{DaemonRequests, SessionCallsRecheck, SettingsWords};
+use crate::tui::daemon_requests::{DaemonRequests, SessionCallsRecheck, SettingsWords, SyncChange};
 
-use super::{DaemonSession, Following, Target, ToolSources, LOST, NOT_OPENED};
+use super::{DaemonSession, Target, ToolSources, LOST, NOT_OPENED};
 
 impl DaemonSession {
     /// Whether the session's MCP servers still connect, so a prompt waits.
@@ -23,10 +24,15 @@ impl DaemonSession {
     /// Refuses a request about the session before it opened, and one
     /// once following ended.
     fn ensure_followed(&self) -> anyhow::Result<()> {
-        match &self.following {
-            Following::Draft(_) => anyhow::bail!(NOT_OPENED),
-            Following::Attached(attachment) if attachment.ended => anyhow::bail!(LOST),
-            Following::Attached(_) => Ok(()),
+        anyhow::ensure!(!self.is_draft(), NOT_OPENED);
+        self.ensure_not_ended()
+    }
+
+    /// Refuses a request once following ended, saying why it did.
+    fn ensure_not_ended(&self) -> anyhow::Result<()> {
+        match self.why_ended() {
+            Some(why) => anyhow::bail!(why),
+            None => Ok(()),
         }
     }
 
@@ -42,7 +48,7 @@ impl DaemonSession {
         }
         tokio::spawn(async move {
             let _ = link
-                .request::<SessionSeenMethod>(&SessionSeenParams::new(session))
+                .ask::<SessionSeenMethod>(&SessionSeenParams::new(session))
                 .await;
         });
     }
@@ -92,15 +98,11 @@ impl DaemonSession {
     }
 
     /// Ask for the daemon's jobs without waiting for the active turn;
-    /// they arrive as `DaemonView::Jobs`.
+    /// they arrive as `DaemonView::Jobs`. Asked of whichever daemon runs once
+    /// following ended, and never starts one.
     pub(in crate::tui) fn request_jobs(&self) -> anyhow::Result<()> {
-        if self.ended() {
-            anyhow::bail!(LOST);
-        }
-        self.requests
-            .as_ref()
-            .expect("attached session has requests")
-            .request_jobs()
+        let requests = self.requests.as_ref().context(LOST)?;
+        requests.request_jobs()
     }
 
     /// Look again whether the sessions that call the person are still there.
@@ -173,13 +175,30 @@ impl DaemonSession {
         params: rho_protocol::ConfigSetParams,
         words: SettingsWords,
     ) -> anyhow::Result<()> {
-        if self.ended() {
-            anyhow::bail!(LOST);
-        }
+        self.ensure_not_ended()?;
         self.requests
             .as_ref()
             .expect("attached session has requests")
             .set_config(params, words)
+    }
+
+    /// Asks what this machine syncs, which arrives as `DaemonView::Sync`.
+    pub(in crate::tui) fn request_sync(&self) -> anyhow::Result<()> {
+        self.ensure_not_ended()?;
+        self.requests
+            .as_ref()
+            .expect("attached session has requests")
+            .request_sync()
+    }
+
+    /// Carries out what a person decided about syncing; what came of it
+    /// arrives as a view, and the change itself as `DaemonView::Sync`.
+    pub(in crate::tui) fn change_sync(&self, change: SyncChange) -> anyhow::Result<()> {
+        self.ensure_not_ended()?;
+        self.requests
+            .as_ref()
+            .expect("attached session has requests")
+            .change_sync(change)
     }
 
     /// Queue a rewind of `checkpoint` held to `tip`, the node its preview
@@ -222,9 +241,7 @@ impl DaemonSession {
             self.configure_draft(change);
             return Ok(());
         }
-        if self.ended() {
-            anyhow::bail!(LOST);
-        }
+        self.ensure_not_ended()?;
         let pinned = match change {
             rho_protocol::SessionChange::PersistentReasoning { .. } => Some(self.live_link()?),
             _ => None,

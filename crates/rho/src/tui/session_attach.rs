@@ -70,7 +70,7 @@ impl App {
             "the session has saved nothing yet, so its agent cannot be checked against --agent; \
              attach once its first turn saves"
         );
-        let short = super::session_labels::short_session_id(session.as_str());
+        let short = crate::presentation::label::short_id(session.as_str());
         self.switch_daemon_session(
             DaemonTarget::Resume(session),
             &format!("attached session {short}"),

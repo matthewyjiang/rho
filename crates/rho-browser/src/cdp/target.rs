@@ -1,7 +1,7 @@
 //! The `Target` domain: browser contexts, tabs and the sessions attached to
 //! them.
 
-use super::{BrowserContextId, Command, Empty, EventKind, SessionId, TargetId};
+use super::{BrowserContextId, Command, Empty, EventKind, FrameId, SessionId, TargetId};
 use serde::{Deserialize, Serialize};
 
 /// `Target.createBrowserContext`: a new isolated context, like an incognito
@@ -192,6 +192,8 @@ pub struct TargetInfo {
     pub title: String,
     pub url: String,
     pub browser_context_id: Option<BrowserContextId>,
+    /// The frame around an `iframe`, whose target id is its frame's id.
+    pub parent_frame_id: Option<FrameId>,
 }
 
 /// `Target.detachedFromTarget`: a session ended, for example because its tab

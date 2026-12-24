@@ -19,8 +19,8 @@
 use std::path::PathBuf;
 
 use super::{
-    app_state::TurnUi, daemon_launch::DaemonTarget, idle_input::HeldOrigin, palette::PaletteCaches,
-    program_status::ProgramStatus, request_focus::RequestFocus, session_labels::plural, App,
+    app_state::TurnUi, daemon_launch::DaemonTarget, drafts::kept_as_draft, idle_input::HeldOrigin,
+    palette::PaletteCaches, program_status::ProgramStatus, request_focus::RequestFocus, App,
     ComposerMode, DaemonSession, DefaultTerminal, InputSubmissionMode,
 };
 use crate::{
@@ -149,8 +149,8 @@ impl App {
 
     /// Follows `target` in place of the daemon session followed now, or
     /// keeps that one when `target` cannot be opened here, or when leaving
-    /// would lose something. Then the status says `done`, or how many queued
-    /// messages the session left keeps as its draft.
+    /// would lose something. Then the status says `done`, or how many
+    /// messages were kept as drafts.
     pub(super) async fn switch_daemon_session(
         &mut self,
         target: DaemonTarget,
@@ -169,11 +169,11 @@ impl App {
         let opened = followed.open_sibling(target).await?;
         // Boxed: it holds the most of any step, and runs inside a turn's.
         let queued = Box::pin(self.follow_opened(opened, terminal)).await?;
-        if queued > 0 {
-            let queued = plural(queued, "queued message");
-            self.set_status(format!("{queued} kept as draft"));
-        } else {
-            self.set_status(done);
+        // Those of the list this was picked from: one line says both.
+        let unsent = self.keep_leftovers();
+        match kept_as_draft(queued, unsent) {
+            Some(kept) => self.set_status(kept),
+            None => self.set_status(done),
         }
         Ok(())
     }
@@ -259,7 +259,7 @@ impl App {
         if let Some(definition) = &self.info.session.resume_launch.definition {
             Session::validate_launch_agent_of(&target, definition)?;
         }
-        let short = super::session_labels::short_session_id(&target.id);
+        let short = crate::presentation::label::short_id(&target.id);
         self.switch_daemon_session(
             DaemonTarget::Resume(rho_protocol::SessionId::new(target.id)),
             &format!("resumed session {short}"),

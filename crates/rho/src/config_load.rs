@@ -22,9 +22,36 @@ use super::{
     provider_config::{PartialProviderConfigs, PersistedProviderConfigs},
     registry::AGENT_SETTINGS,
     setting::{load_settings, save_settings, unknown_keys, AnySetting, ConfigError},
-    Config, ConfigWarning, InternalAgentModelConfig, InternalAgentTarget, ModelKind,
-    CLAUDE_CLI_RUNTIME_KEY,
+    Config, InternalAgentModelConfig, InternalAgentTarget, ModelKind, CLAUDE_CLI_RUNTIME_KEY,
 };
+
+/// Non-fatal issue found while loading config.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum ConfigWarning {
+    Normalized {
+        key: &'static str,
+        /// Whose value it was, never the value: a log gets this too.
+        from: String,
+        to: String,
+    },
+    /// A `[providers.custom.<name>]` table for the same host as a built-in
+    /// provider that later took its name. The built-in serves it now, so the
+    /// table is skipped.
+    ShadowedCustomProvider { name: String },
+}
+
+impl ConfigWarning {
+    pub(crate) fn message(&self) -> String {
+        match self {
+            Self::Normalized { key, from, to } => {
+                format!("config `{key}` value {from} is unsupported; using {to}")
+            }
+            Self::ShadowedCustomProvider { name } => format!(
+                "config `providers.custom.{name}` is ignored: {name} is now a built-in provider; remove the table"
+            ),
+        }
+    }
+}
 
 /// A hand-edited structured table (or list) and how it saves.
 struct FileOnly {

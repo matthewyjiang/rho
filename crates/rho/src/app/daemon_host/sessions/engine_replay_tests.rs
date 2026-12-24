@@ -2,12 +2,12 @@ use std::path::Path;
 
 use pretty_assertions::assert_eq;
 use rho_protocol as wire;
-use rho_sdk::model::Message;
+use rho_sdk::{model::Message, SessionId};
 
 use super::{before_first_turn, replay};
 use crate::{
     app::daemon_host::{
-        jobs::{JobState, TurnEnd},
+        jobs::{JobId, JobRecord, JobState, TurnEnd, TurnRecord},
         sessions::feed::Feed,
     },
     run_artifacts::AttachmentEvent,
@@ -15,6 +15,13 @@ use crate::{
     subagent::{RunState, RunStatus},
 };
 use rho_protocol::display::{ToolCard, ToolCardStatus, ToolFamily, ToolHeader};
+
+/// A session job whose last turn ended as `end`.
+fn ended_job(end: TurnEnd) -> JobRecord {
+    let mut job = JobRecord::new_session(JobId::generate(), "/work".into(), SessionId::new());
+    job.state = JobState::Ended(end);
+    job
+}
 
 // Covers: a replayed external run ends as its job did while the daemon
 // knows the job, else as its status says, and as interrupted when its
@@ -34,7 +41,7 @@ fn a_replayed_run_ends_as_its_job_or_status_did() {
             Path::new("/work"),
             wire::PermissionMode::Bypass,
             /*added_dirs*/ Vec::new(),
-            job,
+            job.map(ended_job).as_ref(),
         )
         .attach(crate::app::daemon_host::sessions::feed::ResumeFrom::default())
         .job
@@ -55,6 +62,38 @@ fn a_replayed_run_ends_as_its_job_or_status_did() {
             shown(TurnEnd::Interrupted),
         ]
     );
+}
+
+// Covers: a job whose last turn was cancelled before the agent's journal had
+// anything of it does not close the journal's last turn, while the replay
+// still ends as the job did.
+// Owner: daemon session observe (engine replay).
+#[test]
+fn a_turn_the_journal_lacks_closes_no_saved_turn() {
+    let mut job = ended_job(TurnEnd::Cancelled);
+    job.turn = Some(TurnRecord::starting(/*key*/ None));
+    let ends: Vec<_> = replay(
+        &RunStatus {
+            state: RunState::Stopped,
+            ..RunStatus::default()
+        },
+        &[AttachmentEvent::Prompt("go on".into())],
+        /*earlier*/ &[],
+        Path::new("/work"),
+        wire::PermissionMode::Bypass,
+        /*added_dirs*/ Vec::new(),
+        Some(&job),
+    )
+    .buffered_for_tests()
+    .into_iter()
+    .filter_map(|event| match event {
+        wire::SessionEvent::PastTurnEnd { .. } => Some("past turn end"),
+        wire::SessionEvent::TurnEnded { .. } => Some("turn ended"),
+        _ => None,
+    })
+    .collect();
+
+    assert_eq!(ends, ["turn ended"]);
 }
 
 // Covers: a replayed run whose journal ends mid-call, as when the daemon
@@ -91,7 +130,7 @@ fn a_replay_closes_the_calls_a_cut_off_journal_left_running() {
             Path::new("/work"),
             wire::PermissionMode::Bypass,
             /*added_dirs*/ Vec::new(),
-            /*ended*/ None,
+            /*job*/ None,
         )
         .buffered_for_tests()
         .into_iter()
@@ -154,7 +193,7 @@ fn a_replayed_journal_shows_no_terminal_of_a_served_process() {
         Path::new("/work"),
         wire::PermissionMode::Bypass,
         /*added_dirs*/ Vec::new(),
-        /*ended*/ None,
+        /*job*/ None,
     )
     .buffered_for_tests()
     .into_iter()
@@ -186,7 +225,7 @@ fn a_replayed_journal_shows_a_steer_as_a_plain_user_message() {
         Path::new("/work"),
         wire::PermissionMode::Bypass,
         /*added_dirs*/ Vec::new(),
-        /*ended*/ None,
+        /*job*/ None,
     )
     .buffered_for_tests()
     .into_iter()
@@ -253,6 +292,7 @@ fn a_handed_off_sessions_replay_starts_with_what_rho_showed() {
         saved_at: None,
         key: None,
         turn_end: None,
+        settled: None,
         subagent: None,
     })
     .collect();
@@ -280,7 +320,7 @@ fn a_handed_off_sessions_replay_starts_with_what_rho_showed() {
         workspace,
         wire::PermissionMode::Plan,
         /*added_dirs*/ Vec::new(),
-        /*ended*/ None,
+        /*job*/ None,
     );
 
     assert_eq!(

@@ -23,6 +23,7 @@ mod compaction_metrics;
 mod config;
 mod config_writer;
 mod control_chars;
+mod credential_command;
 mod credential_store;
 mod daemon;
 mod decision;
@@ -62,6 +63,7 @@ mod prompt_templates;
 #[doc(hidden)]
 pub mod pty;
 mod questionnaire;
+mod quiet_compaction;
 mod run_artifacts;
 mod runtime_options;
 mod runtime_sign_in;

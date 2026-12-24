@@ -23,6 +23,12 @@ pub(crate) fn allow_path_rho_commands() -> String {
     commands_for(r#""$(command -v rho)""#)
 }
 
+/// Those two as one command, for a person to copy.
+pub(crate) fn allow_path_rho_command() -> String {
+    let rho = r#""$(command -v rho)""#;
+    format!("sudo {SOCKETFILTERFW} --add {rho} && sudo {SOCKETFILTERFW} --unblockapp {rho}")
+}
+
 /// The two commands for `program`, already as a shell word.
 fn commands_for(program: &str) -> String {
     format!(

@@ -32,7 +32,8 @@ const VERSION: &str = "1.0";
 /// teaches a model the notation.
 ///
 /// Building one reads every catalog's signatures and compiles its
-/// validation schema, so build it once per set of catalogs and keep it.
+/// validation schema, unless a clone of the catalog has it already, so build
+/// it once per set of catalogs and keep it.
 ///
 /// [`Express::new`] names a single catalog on the surface, or each of
 /// several catalogs on its components and calls. [`Express::with_default`]

@@ -1,7 +1,10 @@
 use pretty_assertions::assert_eq;
 
 use super::{append_instruction, appended_contents, instruction_lock_path};
-use crate::config_writer::{self, edit_lock::acquire_lock_file};
+use crate::{
+    config_writer::{self, edit_lock::acquire_lock_file},
+    settled_file::clock,
+};
 
 // Covers: competing sessions cannot replace instructions, including first-file creation.
 // Owner: instruction-file transaction; independent handles exercise the OS advisory lock.
@@ -139,4 +142,53 @@ fn new_instruction_file_uses_process_umask() {
     let mode =
         |path: &std::path::Path| std::fs::metadata(path).unwrap().permissions().mode() & 0o777;
     assert_eq!(mode(&path), mode(&reference));
+}
+
+// Covers: what an editor, which takes no lock, saves while `/remember` adds a
+// line stays, and the line goes after it.
+// Owner: instruction-file transaction.
+#[test]
+fn a_line_goes_after_an_edit_saved_meanwhile() {
+    for before in [Some("- old\n"), None] {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("AGENTS.md");
+        if let Some(before) = before {
+            std::fs::write(&path, before).unwrap();
+        }
+        let theirs = path.clone();
+        config_writer::meanwhile::before_next(move || {
+            std::fs::write(theirs, "- theirs\n").unwrap()
+        });
+
+        append_instruction(&path, &dir.path().join("locks"), "mine").unwrap();
+
+        assert_eq!(
+            std::fs::read_to_string(&path).unwrap(),
+            "- theirs\n- mine\n"
+        );
+    }
+}
+
+// Covers: a line is not added to a file an editor has emptied to write it
+// anew.
+// Owner: instruction-file transaction.
+#[test]
+fn a_line_waits_for_a_save_under_way() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("AGENTS.md");
+    std::fs::write(&path, "").unwrap();
+    let saved_to = path.clone();
+    let mut text = Some("- theirs\n");
+    clock::on_pause(move |_| {
+        if let Some(text) = text.take() {
+            std::fs::write(&saved_to, text).unwrap();
+        }
+    });
+
+    append_instruction(&path, &dir.path().join("locks"), "mine").unwrap();
+
+    assert_eq!(
+        std::fs::read_to_string(&path).unwrap(),
+        "- theirs\n- mine\n"
+    );
 }

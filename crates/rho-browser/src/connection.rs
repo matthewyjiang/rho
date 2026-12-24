@@ -216,11 +216,11 @@ impl Connection {
     }
 
     /// The `Target.attachedToTarget` event of each target the browser pauses
-    /// from now on, whichever session it comes on. It never lags, as an
-    /// [`EventStream`] does: a target whose event was lost would stay paused,
-    /// and hold up the page that opened it.
-    pub(crate) fn paused_targets(&self) -> mpsc_async::UnboundedReceiver<Event> {
-        self.inner.shared.paused_targets()
+    /// from now on, and of each frame, whichever session it comes on. It never
+    /// lags, as an [`EventStream`] does: a paused target whose event was lost
+    /// would stay so, and hold up the page that opened it.
+    pub(crate) fn attached_targets(&self) -> mpsc_async::UnboundedReceiver<Event> {
+        self.inner.shared.attached_targets()
     }
 
     /// A handle that can close this connection without keeping its pipe

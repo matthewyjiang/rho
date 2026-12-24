@@ -472,6 +472,7 @@ fn frozen_capabilities(capabilities: &crate::agent::AgentCapabilities) -> BTreeS
                     | ToolCapability::PullRequests
                     | ToolCapability::Questionnaire
                     | ToolCapability::Rho
+                    | ToolCapability::Triggers
                     | ToolCapability::Workflow
             )
         })

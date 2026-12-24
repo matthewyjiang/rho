@@ -637,8 +637,9 @@ impl Sessions {
     }
 
     /// What `check` finds, `None` once the daemon stops. The stop waits for a
-    /// prune, which has changed nothing while it checks.
-    async fn unless_stopping<T>(&self, check: impl Future<Output = T>) -> Option<T> {
+    /// prune, which has changed nothing while it checks, and for each request
+    /// under way.
+    pub(super) async fn unless_stopping<T>(&self, check: impl Future<Output = T>) -> Option<T> {
         tokio::select! {
             biased;
             () = self.stopping.cancelled() => None,

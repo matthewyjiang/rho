@@ -4,8 +4,9 @@ use std::collections::HashSet;
 
 use super::{
     DisplayRowOrigin, MessageKey, NodeId, RestoredNode, SessionNodeKind, SessionTree,
-    StoredCompactionFacts, StoredDisplayMessage, TurnEnd,
+    StoredCompactionFacts, StoredDisplayMessage,
 };
+use crate::session::settled_turn::TurnEnd;
 
 /// What a [`SessionTreeItem`] row is.
 #[derive(Clone, Debug, PartialEq, Eq)]

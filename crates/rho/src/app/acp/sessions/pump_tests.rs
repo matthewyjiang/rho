@@ -312,6 +312,7 @@ impl Pump {
             event,
             after_entry: None,
             origin: None,
+            subject: None,
         });
     }
 

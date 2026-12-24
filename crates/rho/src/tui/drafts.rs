@@ -29,6 +29,7 @@ use super::{
     PasteSegment, QueuedPrompt,
 };
 use crate::drafts::{Draft, DraftAttachment, DraftMessage, DraftOwner, DraftPaste, DraftShell};
+use crate::presentation::label::plural;
 
 mod writer;
 
@@ -66,6 +67,19 @@ impl Drafts {
             errors,
         }
     }
+}
+
+/// What became drafts: messages that were `queued`, and ones that were
+/// `unsent` in the list of sessions. `None` when none did.
+pub(super) fn kept_as_draft(queued: usize, unsent: usize) -> Option<String> {
+    let queued = (queued > 0).then(|| plural(queued, "queued message"));
+    let unsent = (unsent > 0).then(|| plural(unsent, "unsent message"));
+    let kept = match (queued, unsent) {
+        (Some(queued), Some(unsent)) => format!("{queued} and {unsent}"),
+        (Some(one), None) | (None, Some(one)) => one,
+        (None, None) => return None,
+    };
+    Some(format!("{kept} kept as draft"))
 }
 
 /// `held`, then `queued`, then `message`, as one draft. It shares `known`'s
@@ -253,7 +267,10 @@ impl App {
     /// left.
     pub(super) fn settle_draft(&mut self) {
         self.join_folder_draft();
-        self.keep_leftovers();
+        let unsent = self.keep_leftovers();
+        if let Some(kept) = kept_as_draft(/*queued*/ 0, unsent) {
+            self.set_status(kept);
+        }
         if self.drafts.aside.is_some() && self.input_ui.text().is_empty() {
             let aside = self.drafts.aside.take().unwrap_or_default();
             self.show_draft(aside);
@@ -407,10 +424,9 @@ impl App {
         Ok(true)
     }
 
-    /// Saves the draft as the TUI quits. Returns how many messages still
-    /// waited to be sent, which are part of it now; none when drafts could
-    /// not be saved.
-    pub(super) async fn finish_drafts(&mut self, terminal: &mut DefaultTerminal) -> usize {
+    /// Saves the draft as the TUI quits. Returns what became drafts, as
+    /// [`kept_as_draft`] says it; `None` when they could not be saved.
+    pub(super) async fn finish_drafts(&mut self, terminal: &mut DefaultTerminal) -> Option<String> {
         self.flush_pending_paste_burst();
         if let Err(error) = self.take_back_unread(terminal).await {
             tracing::warn!(%error, "could not take back the messages the turn has not read");
@@ -424,15 +440,12 @@ impl App {
         }
         self.sessions_leftovers.settle().await;
         self.join_folder_draft();
-        self.keep_leftovers();
+        let unsent = self.keep_leftovers();
         self.keep_draft();
         self.leave_draft();
         let queued = self.queued_messages();
-        if self.drafts.writer.flush() {
-            queued
-        } else {
-            0
-        }
+        let saved = self.drafts.writer.flush();
+        kept_as_draft(queued, unsent).filter(|_| saved)
     }
 
     /// Puts `draft` in the message box, ahead of what it holds.

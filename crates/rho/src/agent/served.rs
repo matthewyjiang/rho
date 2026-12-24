@@ -21,12 +21,15 @@ impl Reach {
 /// session's config leaves them, each with the reach a definition must
 /// grant for its agent to get them: none for a tool that only reaches the
 /// person or reads rho's own state and the skills rho lists.
-const SERVED: [(ToolCapability, &[Reach]); 13] = [
+const SERVED: [(ToolCapability, &[Reach]); 14] = [
     (ToolCapability::Questionnaire, &[]),
     (ToolCapability::Ui, &[]),
     (ToolCapability::Rho, &[]),
     (ToolCapability::Skill, &[]),
     (ToolCapability::PullRequests, &[]),
+    // It has a check, or acts on other sessions, only beside the tools below
+    // that do.
+    (ToolCapability::Triggers, &[]),
     // They run any command, or start agents or sessions that do.
     (ToolCapability::Process, &[Reach::Commands]),
     (ToolCapability::Agent, &[Reach::Commands]),

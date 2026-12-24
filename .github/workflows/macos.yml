@@ -44,7 +44,7 @@ jobs:
           echo "Merges since the last macOS run on main: $RANGE" >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/checkout@v7
       - name: Install Rust
-        uses: dtolnay/rust-toolchain@stable
+        uses: ./.github/actions/rust
       - name: Cache Cargo registry
         uses: swatinem/rust-cache@v2
         with:
@@ -61,7 +61,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - name: Install Rust
-        uses: dtolnay/rust-toolchain@stable
+        uses: ./.github/actions/rust
       - name: Cache Cargo registry
         uses: swatinem/rust-cache@v2
         with:

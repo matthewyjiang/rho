@@ -93,6 +93,9 @@ pub enum DaemonNotification {
     /// follows the job list ([`crate::JobListQuery::following`]); apply it with
     /// [`crate::JobListResponse::apply`].
     JobChanged(JobChangedParams),
+    /// `rho/triggers/changed`: every trigger, for a connection that listed
+    /// them.
+    TriggersChanged(TriggerList),
     /// `rho/daemon/stopping`: the daemon closes the connection next, and
     /// what it does then. Only responses may follow it.
     DaemonStopping(DaemonStoppingParams),
@@ -102,6 +105,10 @@ pub enum DaemonNotification {
     /// `rho/browser/cursor`: the cursor over a browser watch this
     /// connection started changed, while a person drives.
     BrowserCursor(BrowserCursorParams),
+    /// `rho/shared/changed`: this machine's shared setup changed, for a
+    /// connection that read it ([`crate::methods::SHARED_GET`]); read it
+    /// again.
+    SharedChanged(SharedChangedParams),
     /// A notification a newer daemon sends that this crate does not know.
     Unknown {
         method: String,
@@ -203,7 +210,7 @@ type Write = (Message, oneshot::Sender<Result<(), FrameError>>);
 ///
 /// # Next major
 ///
-/// NEXT_MAJOR(rho-protocol): add compression and host_info to ClientHello and remove HandshakeOptions, Client::handshake_with_options and Client::handshake_with_io_options.
+/// NEXT_MAJOR(rho-protocol): add compression, host_info and hooks_setting to ClientHello and remove HandshakeOptions, Client::handshake_with_options and Client::handshake_with_io_options.
 ///
 /// [`ClientHello`] has only public fields and is not `#[non_exhaustive]`,
 /// so a field is a major change.
@@ -216,6 +223,9 @@ pub struct HandshakeOptions {
     /// Asks for the daemon's machine in the hello's answer
     /// ([`HelloQuery::host_info`]), which [`Client::host_info`] then holds.
     pub host_info: bool,
+    /// Says this client knows the daemon's setting that trusts projects'
+    /// hooks ([`HelloQuery::hooks_setting`]).
+    pub hooks_setting: bool,
 }
 
 impl HandshakeOptions {
@@ -232,7 +242,7 @@ impl HandshakeOptions {
         };
         Self {
             compression,
-            host_info: false,
+            ..Self::default()
         }
     }
 
@@ -240,6 +250,13 @@ impl HandshakeOptions {
     /// answer ([`Self::host_info`]).
     pub fn with_host_info(mut self) -> Self {
         self.host_info = true;
+        self
+    }
+
+    /// These options, also saying that this client knows the daemon's
+    /// setting that trusts projects' hooks ([`Self::hooks_setting`]).
+    pub fn with_hooks_setting(mut self) -> Self {
+        self.hooks_setting = true;
         self
     }
 }
@@ -439,10 +456,14 @@ impl Client {
         let HandshakeOptions {
             compression,
             host_info,
+            hooks_setting,
         } = options;
         let mut query = HelloQuery::new(params).with_compression(compression);
         if host_info {
             query = query.with_host_info();
+        }
+        if hooks_setting {
+            query = query.with_hooks_setting();
         }
         let hello = match self.request::<HelloQueried>(&query).await {
             // The reader switched to the codec it names, if any.
@@ -486,7 +507,7 @@ impl Client {
     }
 
     /// What the daemon said it does in its hello answer, which a daemon of
-    /// an earlier protocol minor may not: none from a daemon that predates
+    /// an earlier release may not: none from a daemon that predates
     /// [`HelloAnswer::features`].
     ///
     /// # Next major
@@ -844,12 +865,17 @@ fn decode(notification: jsonrpc::Notification) -> Result<DaemonNotification, Par
         decode_params::<ModelChangedNotification>(params).map(DaemonNotification::ModelsChanged)
     } else if method == JOB_CHANGED {
         decode_params::<JobChangedNotification>(params).map(DaemonNotification::JobChanged)
+    } else if method == TRIGGERS_CHANGED {
+        decode_params::<TriggersChangedNotification>(params)
+            .map(DaemonNotification::TriggersChanged)
     } else if method == DAEMON_STOPPING {
         decode_params::<DaemonStoppingNotification>(params).map(DaemonNotification::DaemonStopping)
     } else if method == BROWSER_FRAME {
         decode_params::<BrowserFrameNotification>(params).map(DaemonNotification::BrowserFrame)
     } else if method == BROWSER_CURSOR {
         decode_params::<BrowserCursorNotification>(params).map(DaemonNotification::BrowserCursor)
+    } else if method == SHARED_CHANGED {
+        decode_params::<SharedChangedNotification>(params).map(DaemonNotification::SharedChanged)
     } else {
         Ok(DaemonNotification::Unknown { method })
     }

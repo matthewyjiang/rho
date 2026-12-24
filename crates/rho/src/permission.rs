@@ -102,6 +102,25 @@ impl PermissionMode {
         }
     }
 
+    /// What it lets agents do, in a sentence for a person who picks one.
+    pub(crate) fn description(self) -> &'static str {
+        match self {
+            Self::Bypass => "Agents run commands and edit files without asking.",
+            Self::Auto => {
+                "Classifier reviews new files, processes, and outside-workspace reads; tracked and already-approved workspace edits are free."
+            }
+            Self::AllowEdits => {
+                "Tracked and already-approved workspace edits are free; ask before new files, processes, and outside-workspace reads."
+            }
+            Self::Plan => {
+                "Investigate the workspace; writes, processes, and outside-workspace reads are denied."
+            }
+            Self::Supervised => {
+                "Ask before writes, processes, and outside-workspace reads."
+            }
+        }
+    }
+
     /// Human-facing label shown in settings and TUI pickers.
     pub const fn label(self) -> &'static str {
         match self {

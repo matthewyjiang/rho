@@ -42,8 +42,8 @@ pub(crate) mod test_owner;
 pub(crate) mod test_support;
 
 pub(crate) use client::{
-    connect, connect_raw, connect_restarting, ConnectAs, ConnectError, Connection,
-    DAEMON_RESTART_TIMEOUT,
+    connect, connect_raw, connect_restarting, is_incompatible_handshake, ConnectAs, ConnectError,
+    Connection, DAEMON_RESTART_TIMEOUT,
 };
 pub(crate) use executable::{probe_version, started_path, Executable, ProbeError};
 pub(crate) use executable_copy::stage as stage_executable_copy;

@@ -506,6 +506,26 @@ pub enum SessionEvent {
         // Boxed so the largest event stays small on every queue.
         browser: Box<super::SessionBrowser>,
     },
+    /// How a turn of the saved conversation ended, after its last saved row
+    /// and in that row's entry. Only a replay and a
+    /// [`super::SESSION_HISTORY`] page hold it. Take a saved turn's end from
+    /// it alone: once a replay held one, ignore each [`Self::TurnEnded`] of
+    /// that replay whose turn no [`Self::State`] of the replay started,
+    /// which is there for clients that do not know this event. A turn cut
+    /// off before it saved its end, as one the daemon died in, is
+    /// [`super::PastEnd::Stopped`]. One an older rho left without an end has
+    /// none, and of the turns another runtime ran, only the last has one.
+    PastTurnEnd {
+        end: super::PastEnd,
+        /// How long the turn ran. Absent for one cut off before it saved
+        /// its end, one an older rho saved, and one another runtime ran.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        duration_ms: Option<u64>,
+        /// Why it failed, for one that ended as [`super::PastEnd::Failed`].
+        /// Absent for one an older rho saved.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        error: Option<super::TurnError>,
+    },
     /// A value a newer daemon sends that this crate does not know; daemons
     /// never send it.
     #[serde(other)]

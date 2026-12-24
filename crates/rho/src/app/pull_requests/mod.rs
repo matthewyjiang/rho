@@ -67,4 +67,7 @@ pub(crate) use self::{
     target::adapter_url as url_on_adapter,
 };
 #[cfg(test)]
-pub(crate) use test_forge::ScriptedForge;
+pub(crate) use self::{
+    model::{BranchId, Head},
+    test_forge::ScriptedForge,
+};

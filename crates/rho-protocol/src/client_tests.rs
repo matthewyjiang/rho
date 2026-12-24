@@ -368,6 +368,7 @@ async fn overlapping_requests_pair_by_id_and_notifications_interleave() {
                 json!({"jsonrpc": "2.0", "method": BROWSER_CURSOR, "params": {
                     "watch": "w1", "cursor": "not-allowed",
                 }}),
+                json!({"jsonrpc": "2.0", "method": SHARED_CHANGED, "params": {}}),
                 answer(&first),
             ],
         )
@@ -420,6 +421,7 @@ async fn overlapping_requests_pair_by_id_and_notifications_interleave() {
                 BrowserWatchId::new("w1"),
                 BrowserCursor::NotAllowed,
             )),
+            DaemonNotification::SharedChanged(SharedChangedParams::default()),
         ]
     );
     daemon.await.unwrap();

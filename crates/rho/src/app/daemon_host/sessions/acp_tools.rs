@@ -56,6 +56,7 @@
 
 use std::{collections::HashMap, ffi::OsString, path::PathBuf, sync::Arc};
 
+use rho_protocol::ToolContent;
 use rho_sdk::{
     hooks::HookDispatcher,
     tool::{Tool, ToolInvocationSource},
@@ -66,7 +67,7 @@ use tokio::sync::{mpsc, watch};
 use super::{
     acp_background::{self, TurnDelivery, TurnMailbox},
     budget::ModelSlot,
-    open::RunServices,
+    run_services::RunServices,
 };
 use crate::{
     acp_runtime::agent_tools::{AgentTools, McpToolNaming},
@@ -94,7 +95,8 @@ use crate::{
     hooks::HookPipeline,
     permission::PermissionMode,
     prompt::agent_session::{QuestionWait, ServedToolGuide},
-    session::{Session as StoredSession, SessionPersistence},
+    run_artifacts::AttachmentEvent,
+    session::{tree::ShownSurface, Session as StoredSession, SessionPersistence},
     session_environment::SessionEnvironment,
     tools::{
         report_to_starter::report_to_starter_bundle,
@@ -250,6 +252,11 @@ impl ToolsSetup<'_> {
             .surfaces(surfaces)
             .result_limit(client.result_limit())
             .pull_requests(Some(services.pull_requests.inbox(id, &cwd)))
+            .triggers(match idle {
+                IdleDelivery::WakeTurn => Some(services.trigger_inbox(id)),
+                // Nothing would start a turn for a trigger's run.
+                IdleDelivery::NextPrompt => None,
+            })
             .browser(crate::browser::Browsers::session(services.browsers, id))
             .workflow_tracker(tracker.clone())
             .delegation(DelegationConfig::new(
@@ -669,6 +676,28 @@ impl ServedTools {
     /// `acp_background` reads.
     pub(super) fn set(&self) -> &AppToolSet {
         &self.set
+    }
+
+    /// Has `ui` hold the surfaces a journal's `events` showed, so that it
+    /// takes actions on them and updates to them.
+    pub(super) fn restore_surfaces(&self, events: &[AttachmentEvent]) {
+        let Some(surfaces) = self.set.surfaces() else {
+            return;
+        };
+        for event in events {
+            let AttachmentEvent::ToolContent { key, content } = event else {
+                continue;
+            };
+            for content in content {
+                if let ToolContent::Surface { surface, messages } = content {
+                    surfaces.restore(&ShownSurface {
+                        call: key.clone(),
+                        surface: surface.clone(),
+                        messages: messages.clone(),
+                    });
+                }
+            }
+        }
     }
 
     /// Whether the daemon wakes the idle session for the tools' results.

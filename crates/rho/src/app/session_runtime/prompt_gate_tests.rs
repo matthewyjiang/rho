@@ -1,6 +1,6 @@
 use pretty_assertions::assert_eq;
 
-use super::{ActiveWork, PromptGate};
+use super::{ActiveWork, CancelCause, PromptGate};
 
 // Covers: a cancel during prompt start must still cancel the run
 // Owner: session runtime prompt gate
@@ -8,7 +8,7 @@ use super::{ActiveWork, PromptGate};
 fn cancel_during_start_marks_the_gate() {
     let gate = PromptGate::new();
     let (starting, generation) = gate.begin();
-    gate.cancel();
+    gate.cancel(CancelCause::Stopped);
     assert!(
         starting.is_cancelled(),
         "command expansion must see the cancel"
@@ -25,7 +25,7 @@ fn cancel_before_the_next_prompt_does_not_leak_into_it() {
     let gate = PromptGate::new();
     let (_, first) = gate.begin();
     gate.finish(first);
-    gate.cancel();
+    gate.cancel(CancelCause::Stopped);
     let (_, second) = gate.begin();
     let token = rho_sdk::CancellationToken::new();
     gate.activate(second, ActiveWork::command(token.clone()));
@@ -41,7 +41,7 @@ fn cancel_between_turns_of_one_prompt_cancels_the_next_turn() {
     let (_, generation) = gate.begin();
     let first = rho_sdk::CancellationToken::new();
     gate.activate(generation, ActiveWork::command(first.clone()));
-    gate.cancel();
+    gate.cancel(CancelCause::Stopped);
     let second = rho_sdk::CancellationToken::new();
     gate.activate(generation, ActiveWork::command(second.clone()));
     assert!(second.is_cancelled());
@@ -61,7 +61,7 @@ fn a_stale_prompt_never_acts_for_the_newer_one() {
     let stale_run = rho_sdk::CancellationToken::new();
     gate.activate(stale, ActiveWork::command(stale_run.clone()));
     gate.finish(stale);
-    gate.cancel();
+    gate.cancel(CancelCause::Stopped);
     assert_eq!(
         (
             stale_start.is_cancelled(),

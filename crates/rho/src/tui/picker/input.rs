@@ -42,6 +42,8 @@ pub(in crate::tui) enum PickerKeyEffect {
     Escape,
     ToggleFavorite,
     ToggleModelScope,
+    /// Tab on a page with a [`super::PickerScope`].
+    SwitchScope,
     DeleteRow,
 }
 
@@ -193,6 +195,7 @@ pub(in crate::tui) fn apply_picker_key(
                 picker.select_next();
                 PickerKeyEffect::Handled
             }
+            TabKey::SwitchScope => PickerKeyEffect::SwitchScope,
         },
         (_, KeyCode::BackTab) if picker.key_hints.tab == TabKey::CycleItems => {
             picker.select_previous();
@@ -508,6 +511,12 @@ impl App {
                 self.toggle_model_picker_scope()?;
                 Ok(true)
             }
+            PickerKeyEffect::SwitchScope => {
+                self.input_ui.clear_paste_burst();
+                self.ctrl_c_streak = 0;
+                self.switch_config_scope();
+                Ok(true)
+            }
             PickerKeyEffect::DeleteRow => {
                 self.input_ui.clear_paste_burst();
                 self.ctrl_c_streak = 0;
@@ -561,6 +570,10 @@ impl App {
             }
             PickerKeyEffect::ToggleModelScope => {
                 self.toggle_model_picker_scope()?;
+                Ok(true)
+            }
+            PickerKeyEffect::SwitchScope => {
+                self.switch_config_scope();
                 Ok(true)
             }
             PickerKeyEffect::DeleteRow => {

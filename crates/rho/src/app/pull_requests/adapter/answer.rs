@@ -5,7 +5,7 @@
 use std::collections::HashSet;
 
 use rho_protocol::{
-    forge_adapter::{self as format, ActionKind, Description, OptionalVerb, OrLater},
+    forge_adapter::{self as format, ActionKind, Description, Lookup, OptionalVerb, OrLater},
     methods::PullRequestActionKind,
 };
 
@@ -29,6 +29,10 @@ pub(crate) struct Offers {
     pub(crate) name: String,
     pub(crate) detail: bool,
     pub(crate) status: bool,
+    /// Whether its `branch` finds a pull request by commit too
+    /// ([`Lookup::Commit`]): it gets `head_oid`, and is asked for a
+    /// checkout with no branch of its own to look up.
+    pub(crate) by_commit: bool,
     /// Without `merge` when there is no `detail`, which says how a
     /// repository lets one merge.
     pub(crate) actions: Vec<PullRequestActionKind>,
@@ -76,6 +80,7 @@ impl TryFrom<Description> for Offers {
         Ok(Self {
             detail,
             status: has(OptionalVerb::Status),
+            by_commit: description.lookup == Lookup::Commit,
             actions,
             custom,
             groups,

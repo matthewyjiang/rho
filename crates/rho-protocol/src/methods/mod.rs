@@ -102,6 +102,11 @@
 //! | [`WORKTREE_PRUNE`] | [`WorktreePruneParams`] | [`WorktreePruneResponse`] |
 //! | [`WORKTREE_LIST`] | [`WorktreeListParams`] | [`WorktreeListResponse`] |
 //! | [`WORKTREE_DELETE`] | [`WorktreeDeleteParams`] | [`WorktreeDeleteResponse`] |
+//! | [`TRIGGERS_LIST`] | [`TriggersListParams`] | [`TriggerList`] |
+//! | [`TRIGGERS_SAVE`] | [`TriggersSaveParams`] | [`TriggersSaveResponse`] |
+//! | [`TRIGGERS_REMOVE`] | [`TriggersRemoveParams`] | [`TriggersRemoveResponse`] |
+//! | [`TRIGGERS_PAUSE`] | [`TriggersPauseParams`] | [`TriggersPauseResponse`] |
+//! | [`TRIGGERS_RUN`] | [`TriggersRunParams`] | [`TriggerRunAnswer`] |
 //! | [`RUNTIME_LIST`] | [`RuntimeListParams`] | [`RuntimeListResponse`] |
 //! | [`RUNTIME_INSTALL`] | [`RuntimeInstallParams`] | [`RuntimeInstallResponse`] |
 //! | [`RUNTIME_SIGN_IN_STATUS`] | [`RuntimeSignInStatusParams`] | [`RuntimeSignInStatusResponse`] |
@@ -145,6 +150,7 @@
 //! | [`HOOKS_FILE_SET`] | [`HooksFileSetParams`] | [`HooksFileSetResponse`] |
 //! | [`HOOKS_CONFIG_GET`] | [`HooksConfigGetParams`] | [`HooksConfigGetResponse`] |
 //! | [`HOOKS_CONFIG_SET`] | [`HooksConfigSetParams`] | [`HooksConfigSetResponse`] |
+//! | [`HOOKS_TRUST_SET`] | [`HooksTrustSetParams`] | [`HooksTrustSetResponse`] |
 //! | [`INSTRUCTIONS_FILE_GET`] | [`InstructionsFileGetParams`] | [`InstructionsFileGetResponse`] |
 //! | [`INSTRUCTIONS_FILE_SET`] | [`InstructionsFileSetParams`] | [`InstructionsFileSetResponse`] |
 //! | [`MODEL_PROMPTS_LIST`] | [`ModelPromptsListParams`] | [`ModelPromptsListResponse`] |
@@ -207,6 +213,7 @@
 //! | [`SHARED_CHANGED`] | [`SharedChangedParams`] |
 //! | [`MODEL_CHANGED`] | [`ModelList`] |
 //! | [`JOB_CHANGED`] | [`JobChangedParams`] |
+//! | [`TRIGGERS_CHANGED`] | [`TriggerList`] |
 //! | [`DAEMON_STOPPING`] | [`DaemonStoppingParams`] |
 //! | [`BROWSER_FRAME`] | [`BrowserFrameParams`] |
 //! | [`BROWSER_CURSOR`] | [`BrowserCursorParams`] |
@@ -247,6 +254,7 @@ mod handoff;
 mod hooks_config;
 mod hooks_file;
 mod hooks_list;
+mod hooks_trust;
 mod host;
 mod input;
 mod inspect;
@@ -301,6 +309,7 @@ mod sync_journal;
 mod tool_output;
 pub(crate) mod transcript;
 mod tree;
+mod trigger;
 mod upload;
 mod usage;
 mod worktree;
@@ -331,6 +340,7 @@ pub use handoff::*;
 pub use hooks_config::*;
 pub use hooks_file::*;
 pub use hooks_list::*;
+pub use hooks_trust::*;
 pub use host::*;
 pub use input::*;
 pub use inspect::*;
@@ -385,6 +395,7 @@ pub use sync_journal::*;
 pub use tool_output::*;
 pub use transcript::*;
 pub use tree::*;
+pub use trigger::*;
 pub use upload::*;
 pub use usage::*;
 pub use worktree::*;
@@ -419,7 +430,7 @@ impl Method for HelloAnswered {
 ///
 /// # Next major
 ///
-/// NEXT_MAJOR(rho-protocol): add compression, host_info, bridge_device and bridge_peer to HelloParams and remove HelloQuery and HelloQueried.
+/// NEXT_MAJOR(rho-protocol): add compression, host_info, hooks_setting, bridge_device and bridge_peer to HelloParams and remove HelloQuery and HelloQueried.
 ///
 /// [`HelloAnswered`]'s params are [`HelloParams`], which cannot take a
 /// field in a minor, and changing a method's params type is a major change,
@@ -709,7 +720,7 @@ macro_rules! protocol {
 protocol! {
     methods {
         // NEXT_MAJOR(rho-protocol): add features, compression, host_info and a required identity to HelloResponse and remove HelloAnswer, HelloAnswered, Client::daemon_features, Client::host_info and Client::daemon_identity.
-        // NEXT_MAJOR(rho-protocol): add compression, host_info, bridge_device and bridge_peer to HelloParams and remove HelloQuery and HelloQueried.
+        // NEXT_MAJOR(rho-protocol): add compression, host_info, hooks_setting, bridge_device and bridge_peer to HelloParams and remove HelloQuery and HelloQueried.
         Hello = HELLO: HelloParams as HelloQuery => HelloResponse as HelloAnswer,
         // NEXT_MAJOR(rho-protocol): add clients and a required identity to DaemonStatus and remove DaemonStatusAnswer, StatusAnswered and Service::answer_status.
         Status = DAEMON_STATUS: StatusParams => DaemonStatus as DaemonStatusAnswer,
@@ -818,6 +829,11 @@ protocol! {
         WorktreePrune = WORKTREE_PRUNE: WorktreePruneParams => WorktreePruneResponse,
         WorktreeList = WORKTREE_LIST: WorktreeListParams => WorktreeListResponse,
         WorktreeDelete = WORKTREE_DELETE: WorktreeDeleteParams => WorktreeDeleteResponse,
+        TriggersList = TRIGGERS_LIST: TriggersListParams => TriggerList,
+        TriggersSave = TRIGGERS_SAVE: TriggersSaveParams => TriggersSaveResponse,
+        TriggersRemove = TRIGGERS_REMOVE: TriggersRemoveParams => TriggersRemoveResponse,
+        TriggersPause = TRIGGERS_PAUSE: TriggersPauseParams => TriggersPauseResponse,
+        TriggersRun = TRIGGERS_RUN: TriggersRunParams => TriggerRunAnswer,
         RuntimeList = RUNTIME_LIST: RuntimeListParams => RuntimeListResponse,
         RuntimeInstallMethod = RUNTIME_INSTALL: RuntimeInstallParams => RuntimeInstallResponse,
         RuntimeSignInStatus = RUNTIME_SIGN_IN_STATUS: RuntimeSignInStatusParams => RuntimeSignInStatusResponse,
@@ -869,6 +885,7 @@ protocol! {
         HooksFileSet = HOOKS_FILE_SET: HooksFileSetParams => HooksFileSetResponse,
         HooksConfigGet = HOOKS_CONFIG_GET: HooksConfigGetParams => HooksConfigGetResponse,
         HooksConfigSet = HOOKS_CONFIG_SET: HooksConfigSetParams => HooksConfigSetResponse,
+        HooksTrustSet = HOOKS_TRUST_SET: HooksTrustSetParams => HooksTrustSetResponse,
         InstructionsFileGet = INSTRUCTIONS_FILE_GET: InstructionsFileGetParams => InstructionsFileGetResponse,
         InstructionsFileSet = INSTRUCTIONS_FILE_SET: InstructionsFileSetParams => InstructionsFileSetResponse,
         ModelPromptsList = MODEL_PROMPTS_LIST: ModelPromptsListParams => ModelPromptsListResponse,
@@ -944,6 +961,7 @@ protocol! {
         SharedChangedNotification = SHARED_CHANGED: SharedChangedParams,
         ModelChangedNotification = MODEL_CHANGED: ModelList,
         JobChangedNotification = JOB_CHANGED: JobChangedParams,
+        TriggersChangedNotification = TRIGGERS_CHANGED: TriggerList,
         DaemonStoppingNotification = DAEMON_STOPPING: DaemonStoppingParams,
         BrowserFrameNotification = BROWSER_FRAME: BrowserFrameParams,
         BrowserCursorNotification = BROWSER_CURSOR: BrowserCursorParams,

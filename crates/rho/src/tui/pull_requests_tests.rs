@@ -311,7 +311,7 @@ fn an_event_outlives_an_earlier_ask() {
     let event = SessionPullRequests::new(found(12), Vec::new());
     let mut pull_requests = PullRequests::new(Focus::Gained);
     let stale = Asked {
-        events: pull_requests.events,
+        changes: pull_requests.changes,
         outcome: Outcome::Answered(Answer {
             set: SessionPullRequests::default(),
             detail: None,

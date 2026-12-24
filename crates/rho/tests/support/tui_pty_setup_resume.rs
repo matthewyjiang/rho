@@ -7,7 +7,7 @@ use rho_tui_pty::{IsolatedHome, Key, PtyHarness, PtySize, RhoLaunchPlan, WaitTim
 use super::{acp_e2e, claude_e2e::FAKE_CLAUDE};
 
 /// The turn's approval prompt, which names the call the fake Claude asks for.
-const APPROVAL: &str = "wants to use its tool";
+const APPROVAL: &str = "Claude Code wants to use a tool";
 
 fn write_config_without_model(home: &IsolatedHome) {
     std::fs::write(
@@ -17,12 +17,17 @@ fn write_config_without_model(home: &IsolatedHome) {
     .unwrap();
 }
 
-/// Starts a Claude Code session whose turn asks before a tool call, with no
-/// client attached, as `rho run --detach` does.
-fn start_asking_session(home: &IsolatedHome, binary: &Path, path: &str) -> String {
+/// Starts a Claude Code session on `prompt` with no client attached, as
+/// `rho run --detach` does, and returns its id.
+pub fn start_claude_session(
+    home: &IsolatedHome,
+    binary: &Path,
+    path: &str,
+    prompt: &str,
+) -> String {
     let started = home
         .command(binary)
-        .args(["run", "--detach", "--agent", "claude-cli", "make the file"])
+        .args(["run", "--detach", "--agent", "claude-cli", prompt])
         .env("RHO_TUI_TEST_MODE", "matrix")
         .env("PATH", path)
         .output()
@@ -47,7 +52,7 @@ fn setup_leaves_a_resumed_sessions_approval_on_screen() {
             "session_asks.json",
         );
         let path = acp_e2e::path_with_fake(&fake.bin_dir);
-        let session = start_asking_session(&home, &binary, &path);
+        let session = start_claude_session(&home, &binary, &path, "make the file");
 
         let size = PtySize {
             rows: 32,

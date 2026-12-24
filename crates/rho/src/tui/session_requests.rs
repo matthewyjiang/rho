@@ -12,8 +12,8 @@ use rho_protocol::{
     SessionPart, SessionPromptParams, SessionSteerParams,
 };
 
-use super::daemon_launch::DaemonLaunch;
-use crate::app::daemon_client::{Daemon, DaemonError};
+use super::{daemon_failure::DaemonFailure, daemon_launch::DaemonLaunch};
+use crate::app::daemon_client::Daemon;
 
 /// Hands `text` to `session`: steers its turn when one is `under_way`,
 /// else starts its next. The list that said which may be out of date, so
@@ -23,12 +23,12 @@ pub(super) async fn message(
     session: SessionId,
     text: String,
     under_way: bool,
-) -> Result<(), DaemonError> {
+) -> Result<(), DaemonFailure> {
     let steer = |daemon: Arc<Daemon>, session: SessionId, text: String| async move {
         let params = SessionSteerParams { session, text };
-        daemon.request::<SessionSteer>(&params).await.map(|_| ())
+        daemon.ask::<SessionSteer>(&params).await.map(|_| ())
     };
-    let refused_as = |error: &DaemonError, code: ErrorCode| matches!(error, DaemonError::Request(error) if error.error_code() == Some(code));
+    let refused_as = |error: &DaemonFailure, code: ErrorCode| error.error_code() == Some(code);
     if under_way {
         match steer(Arc::clone(&daemon), session.clone(), text.clone()).await {
             Err(error) if refused_as(&error, ErrorCode::NotSteerable) => {
@@ -51,7 +51,7 @@ pub(super) async fn prompt(
     daemon: Arc<Daemon>,
     session: SessionId,
     text: String,
-) -> Result<(), DaemonError> {
+) -> Result<(), DaemonFailure> {
     let params = SessionPromptParams {
         session,
         content: vec![ContentBlock::Text { text }],
@@ -61,7 +61,7 @@ pub(super) async fn prompt(
         grant: None,
         author: PromptAuthor::Person,
     };
-    daemon.request::<SessionPrompt>(&params).await.map(|_| ())
+    daemon.ask::<SessionPrompt>(&params).await.map(|_| ())
 }
 
 /// What opens a session in `workspace`, in a git worktree of its own there
@@ -101,7 +101,7 @@ pub(super) fn new_session(
 
 /// Opens a session as `params` say.
 pub(super) async fn open(daemon: &Daemon, params: &SessionNewParams) -> anyhow::Result<SessionId> {
-    let opened = daemon.request::<SessionNew>(params).await?;
+    let opened = daemon.ask::<SessionNew>(params).await?;
     // Nothing runs in a checkout the person kept it out of.
     crate::worktree::require(params.worktree, opened.worktree.as_ref())?;
     Ok(opened.session)

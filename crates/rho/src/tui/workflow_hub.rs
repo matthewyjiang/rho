@@ -2,6 +2,7 @@
 
 use std::{cmp::Reverse, str::FromStr};
 
+use crate::presentation::label::short_id;
 use crate::tui::DefaultTerminal;
 
 use super::{
@@ -60,10 +61,6 @@ fn with_id(id: &str, item: PickerItem) -> PickerItem {
         search_terms: vec![id.to_owned()],
         ..item
     }
-}
-
-fn short_id(id: &str) -> String {
-    id.chars().take(8).collect()
 }
 
 fn lifecycle_label(lifecycle: RunLifecycle) -> &'static str {

@@ -90,8 +90,8 @@ pub trait Service: SettingsService + Send + Sync {
     /// return without waiting.
     fn skewed(&self, client: &ClientInfo, build: &BuildId) -> RestartCost;
 
-    /// What the service does that a daemon of an earlier protocol minor
-    /// may not, which every hello's answer names
+    /// What the service does that a daemon of an earlier release may not,
+    /// which every hello's answer names
     /// ([`crate::HelloAnswer::features`]). None by default. It runs in the
     /// connection's read loop, so it must return without waiting.
     fn features(&self) -> BTreeSet<DaemonFeature> {

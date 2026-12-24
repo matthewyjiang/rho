@@ -5,6 +5,8 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use super::{ReadError, WriteOutcome};
 
+use serde::{Deserialize, Serialize};
+
 use rho_protocol::{
     methods::{
         SharedClassifier, SharedEffect, SharedRecord, SharedStatus, SharedValue, CONVERSATION_MODEL,
@@ -17,15 +19,17 @@ use crate::{
     agent::PERMISSION_CLASSIFIER_AGENT_ID,
     app::daemon_host::{auth, settings::ConfigStore},
     config::{
-        agent_schema, agent_values, apply_agent_changes, parse_search_endpoint_url,
-        resolve_document, Config, ConfigDocument, InternalAgentModelConfig, InternalAgentTarget,
-        ModelKind,
+        agent_schema, agent_values, apply_agent_changes,
+        entries::{to_item, to_json},
+        parse_search_endpoint_url, resolve_document, Config, ConfigDocument,
+        InternalAgentModelConfig, InternalAgentTarget, ModelKind, MODEL_LEAVES,
     },
     permission::PermissionMode,
     permission_classifier::DECISION_SCREEN_ID,
 };
 
 const PERMISSION: &str = "behavior.permission_mode";
+const AUTO_WITHOUT_CLASSIFIER: &str = "Auto permission mode needs a model that decides what is allowed. Choose a \"Permission classifier model\" first (internal_agents.permission-classifier in config.toml).";
 
 /// Only the exceptions to one item per registry row.
 fn leader(key: &str) -> &str {
@@ -51,6 +55,73 @@ fn safe_to_store(value: &SharedValue) -> bool {
         SettingChange::Set { .. } | SettingChange::Reset { .. } => true,
     })
 }
+
+/// Whether `value` is a permission group no machine can use.
+fn auto_without_classifier(value: &SharedValue) -> bool {
+    // In key order, the mode comes first and its classifier second.
+    matches!(
+        value.as_slice(),
+        [SettingChange::Set { key, value: SettingValue::Text(mode) }, SettingChange::Reset { .. }, ..]
+            if key.as_str() == PERMISSION && *mode == PermissionMode::Auto.to_string()
+    )
+}
+
+/// What config.toml itself holds for one setting, by key: also what the
+/// shared value leaves out, such as a model's `auth`, or an alias that names
+/// its provider. Only for undo: it stays in this machine's own state, and is
+/// neither sent nor shown. No `Debug`, so that no log can show it either.
+#[derive(Clone, Default, Deserialize, PartialEq, Serialize)]
+pub(super) struct Lines(BTreeMap<String, Option<serde_json::Value>>);
+
+impl Lines {
+    /// The lines `doc` holds for the members of `value`, and which of them
+    /// it doesn't have.
+    pub(super) fn of(doc: &ConfigDocument, value: &SharedValue) -> Self {
+        let keys = value.iter().flat_map(|member| {
+            let key = member.key().as_str();
+            if key == CONVERSATION_MODEL {
+                // Its table holds other settings too.
+                return MODEL_LEAVES.map(|leaf| format!("{key}.{leaf}")).to_vec();
+            }
+            // Setting an agent's model can add or remove its whole table.
+            let agent = key.starts_with("internal_agents.");
+            let table = key.strip_suffix(".reasoning").filter(|_| agent);
+            vec![table.unwrap_or(key).to_owned()]
+        });
+        Self::at(doc, keys)
+    }
+
+    /// The same lines as `doc` has them.
+    fn read_again(&self, doc: &ConfigDocument) -> Self {
+        Self::at(doc, self.0.keys().cloned())
+    }
+
+    fn at(doc: &ConfigDocument, keys: impl Iterator<Item = String>) -> Self {
+        let lines = keys.map(|key| {
+            let line = doc.get(&key).map(to_json);
+            (key, line)
+        });
+        Self(lines.collect())
+    }
+
+    fn put_back(&self, doc: &mut ConfigDocument) -> Result<(), String> {
+        for (key, line) in &self.0 {
+            doc.set_item(key, line.as_ref().map(to_item).transpose()?);
+        }
+        Ok(())
+    }
+}
+
+/// What following replaced here, for undo.
+#[derive(Deserialize, Serialize)]
+pub(super) struct Before {
+    pub(super) lines: Lines,
+    /// The Auto classifier then, whether or not these lines name it.
+    classifier: Option<SharedClassifier>,
+}
+
+/// A config.toml and what it loads as.
+pub(super) type Setup = (ConfigDocument, Config);
 
 pub(super) struct Snapshot {
     pub(super) values: BTreeMap<SettingKey, SharedValue>,
@@ -169,7 +240,17 @@ fn classifier(agent: &InternalAgentModelConfig) -> SharedClassifier {
     }
 }
 
+fn auto_classifier(config: &Config) -> Option<SharedClassifier> {
+    config
+        .internal_agent_model(PERMISSION_CLASSIFIER_AGENT_ID)
+        .map(classifier)
+}
+
 impl Snapshot {
+    pub(super) fn setup(&self) -> Setup {
+        (self.doc.clone(), self.config.clone())
+    }
+
     /// Keep unknown settings for newer machines, but never relay a known
     /// machine-only setting.
     pub(super) fn admits(&self, record: &SharedRecord) -> bool {
@@ -188,7 +269,10 @@ impl Snapshot {
         item: &SettingKey,
         value: &SharedValue,
     ) -> Result<(), RpcError> {
-        let refused = || RpcError::new(ErrorCode::InvalidParams, "invalid shared settings group");
+        let refused = |reason| {
+            RpcError::new(ErrorCode::InvalidParams, "invalid shared settings group")
+                .with_data(serde_json::json!(invalid(reason)))
+        };
         let schema = agent_schema().schema;
         let keys: BTreeSet<_> = schema
             .settings
@@ -196,11 +280,21 @@ impl Snapshot {
             .map(|spec| spec.key)
             .filter(|key| leader(key.as_str()) == item.as_str() && !self.excluded.contains(key))
             .collect();
-        if keys.is_empty()
-            || !keys.iter().eq(value.iter().map(SettingChange::key))
-            || !safe_to_store(value)
-        {
-            return Err(refused());
+        if keys.is_empty() {
+            return Err(refused("this rho cannot share this setting"));
+        }
+        if !keys.iter().eq(value.iter().map(SettingChange::key)) {
+            return Err(refused(
+                "supply every setting in the group once, in key order",
+            ));
+        }
+        if !safe_to_store(value) {
+            return Err(refused(
+                "use an endpoint without credentials, a query or a fragment",
+            ));
+        }
+        if auto_without_classifier(value) {
+            return Err(refused(AUTO_WITHOUT_CLASSIFIER));
         }
         // Hosts and aliases are each machine's own, so check the group with a
         // neutral model. Each machine checks the real one before using it.
@@ -212,18 +306,24 @@ impl Snapshot {
             } = member
             {
                 if provider.trim().is_empty() || model.trim().is_empty() {
-                    return Err(refused());
+                    return Err(refused("choose both a provider and a model"));
                 }
                 *provider = "openai".into();
                 *model = "target".into();
             }
         }
         let mut doc = ConfigDocument::default();
-        let (config, _) = apply_agent_changes(&mut doc, &neutral).map_err(|_| refused())?;
-        Self::check_stored(&doc, &config, &neutral).map_err(|_| refused())
+        let impossible = || refused("these settings cannot work together on any machine");
+        let (config, _) = apply_agent_changes(&mut doc, &neutral).map_err(|_| impossible())?;
+        Self::check_stored(&doc, &config, &neutral).map_err(|_| impossible())
     }
 
-    fn preview(&self, item: &SettingKey, value: &SharedValue) -> Result<Config, SharedStatus> {
+    /// The document and config `value` makes of the ones here.
+    pub(super) fn preview(
+        &self,
+        item: &SettingKey,
+        value: &SharedValue,
+    ) -> Result<Setup, SharedStatus> {
         let current = self.values.get(item).ok_or(SharedStatus::UpdateRequired)?;
         if !current
             .iter()
@@ -239,53 +339,17 @@ impl Snapshot {
                 "use an endpoint without credentials, a query or a fragment",
             ));
         }
+        if auto_without_classifier(value) {
+            return Err(invalid(AUTO_WITHOUT_CLASSIFIER));
+        }
         // Use the same typed setters and cross-setting checks as config/set.
         // Unlike config/set, never accept an already broken Auto group or a
         // value the loader normalizes away: that would look like a hand edit.
         let mut doc = self.doc.clone();
         let (config, _) = apply_agent_changes(&mut doc, value)
             .map_err(|_| invalid("these settings are not valid on this machine"))?;
-        // Model selections on the wire do not include explicit login profiles
-        // or alias spelling. Check the inverse with the actual registry setters.
-        if current != value
-            && (item.as_str() == PERMISSION
-                || item.as_str() == CONVERSATION_MODEL
-                || item.as_str().starts_with("internal_agents."))
-        {
-            let mut restored = doc.clone();
-            apply_agent_changes(&mut restored, current)
-                .map_err(|_| invalid("this machine could not undo the model change"))?;
-            let agent = if item.as_str() == PERMISSION {
-                Some(PERMISSION_CLASSIFIER_AGENT_ID)
-            } else {
-                item.as_str().strip_prefix("internal_agents.")
-            };
-            for field in ["model", "auth", "provider"] {
-                let path = match agent {
-                    Some(id) => vec!["internal_agents", id, field],
-                    None => vec!["model", field],
-                };
-                let old = self.doc.get_at(&path).and_then(|v| v.as_str());
-                if old != restored.get_at(&path).and_then(|v| v.as_str()) {
-                    // A change writes the sign-in a hand-written entry left
-                    // out, and undoing it would not remove that line again.
-                    let missing = agent
-                        .filter(|_| field == "auth" && old.is_none())
-                        .and_then(|id| Some((id, self.config.internal_agent_model(id)?.rho()?)));
-                    if let Some((id, rho)) = missing {
-                        return Err(invalid(&format!(
-                            "[internal_agents.{id}] in this machine's config.toml has no auth line, so rho could not undo this change. Add auth = \"{}\" there.",
-                            rho.auth
-                        )));
-                    }
-                    return Err(invalid(
-                        "this change would discard a local model or sign-in choice",
-                    ));
-                }
-            }
-        }
-        // Resetting an internal agent can remove its entire table. The
-        // shared value cannot restore classifier options outside the registry.
+        // Resetting an internal agent removes its entire table. How the Auto
+        // classifier decides is for a person here to change, not for others.
         for field in ["kind", "allow_threshold_percent"] {
             let path = ["internal_agents", PERMISSION_CLASSIFIER_AGENT_ID, field];
             if self.doc.get_at(&path).map(ToString::to_string)
@@ -306,10 +370,39 @@ impl Snapshot {
                 .internal_agent_model(PERMISSION_CLASSIFIER_AGENT_ID)
                 .is_none()
         {
-            return Err(invalid("auto needs a permission classifier model"));
+            return Err(invalid(AUTO_WITHOUT_CLASSIFIER));
         }
         Self::check_stored(&doc, &config, value)?;
-        Ok(config)
+        Ok((doc, config))
+    }
+
+    /// What undo needs to put back `value`, the one here now.
+    pub(super) fn before(&self, value: &SharedValue) -> Before {
+        Before {
+            lines: Lines::of(&self.doc, value),
+            classifier: auto_classifier(&self.config),
+        }
+    }
+
+    /// The lines here now where `before` has its own.
+    pub(super) fn lines_now(&self, before: &Before) -> Lines {
+        before.lines.read_again(&self.doc)
+    }
+
+    /// `current`, an edit of the setup here, with `before` put back; `None`
+    /// if it would not load, or would leave Auto to a classifier nobody here
+    /// agreed to: one that names no model takes the conversation model, which
+    /// may be another by now.
+    pub(super) fn restore(&self, current: &Setup, before: &Before) -> Option<Setup> {
+        let mut doc = current.0.clone();
+        before.lines.put_back(&mut doc).ok()?;
+        let (config, _) = resolve_document(&doc).ok()?;
+        let after = auto_classifier(&config);
+        let agreed = after == before.classifier || after == auto_classifier(&current.1);
+        let auto = config.permission_mode == PermissionMode::Auto;
+        let stricter = config.permission_mode.restrictiveness_rank()
+            < current.1.permission_mode.restrictiveness_rank();
+        (!auto || agreed || stricter).then_some((doc, config))
     }
 
     fn check_stored(
@@ -330,10 +423,6 @@ impl Snapshot {
         Ok(())
     }
 
-    pub(super) fn check(&self, item: &SettingKey, value: &SharedValue) -> Result<(), SharedStatus> {
-        self.preview(item, value).map(|_| ())
-    }
-
     pub(super) async fn usable(
         &self,
         key: &SettingKey,
@@ -343,7 +432,7 @@ impl Snapshot {
         if self.values.get(key) == Some(value) {
             return Ok(());
         }
-        let mut after = self.preview(key, value)?;
+        let (_, mut after) = self.preview(key, value)?;
         let conversation = after
             .conversation_model
             .as_mut()
@@ -406,7 +495,7 @@ impl Snapshot {
         if current == value {
             return Ok(effects);
         }
-        let after = self.preview(item, value)?;
+        let (_, after) = self.preview(item, value)?;
         if endpoint(item.as_str()) {
             let url = |group: &SharedValue| match group.first() {
                 Some(SettingChange::Set {
@@ -446,27 +535,15 @@ impl Snapshot {
         Ok(effects)
     }
 
+    /// Replaces the document this was read from with `next`.
     pub(super) async fn write(
         &self,
         store: &ConfigStore,
-        item: &SettingKey,
-        value: &SharedValue,
-        recovery: Option<&str>,
-    ) -> Result<WriteOutcome, ReadError> {
-        self.check(item, value).map_err(|_| {
-            RpcError::new(ErrorCode::InvalidParams, "cannot apply these settings here")
-        })?;
-        self.write_checked(store, value, recovery).await
-    }
-
-    pub(super) async fn write_checked(
-        &self,
-        store: &ConfigStore,
-        changes: &[SettingChange],
+        next: &ConfigDocument,
         recovery: Option<&str>,
     ) -> Result<WriteOutcome, ReadError> {
         store
-            .set_agent_if_unchanged(&self.doc, changes, recovery)
+            .set_agent_if_unchanged(&self.doc, next, recovery)
             .await
             .map_err(redact_diagnostics)
     }

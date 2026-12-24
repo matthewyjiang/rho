@@ -10,8 +10,7 @@ use crate::{
     drafts::{DraftMessage, DraftOwner, DraftStore},
     paths::drafts_database_path,
     session::{
-        DeleteOptions, Session, SessionInUse, SessionListing, SessionOrigin, SessionProvenance,
-        SessionTarget,
+        DeleteOptions, Session, SessionInUse, SessionOrigin, SessionProvenance, SessionTarget,
     },
     subagent::RunState,
 };
@@ -193,15 +192,11 @@ fn deleting_a_starter_leaves_the_sessions_it_started() {
     )
     .unwrap();
 
-    let listed = Session::list_in_root(
-        sessions.path(),
-        workspace.path(),
-        SessionListing::PersonFacing,
-    )
-    .unwrap()
-    .into_iter()
-    .map(|summary| summary.id)
-    .collect::<Vec<_>>();
+    let listed = Session::list_in_root(sessions.path(), workspace.path())
+        .unwrap()
+        .into_iter()
+        .map(|summary| summary.id)
+        .collect::<Vec<_>>();
     assert_eq!(listed, vec!["worker".to_owned()]);
 }
 

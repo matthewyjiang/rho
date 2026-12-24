@@ -191,10 +191,17 @@ impl FinishReason {
         matches!(self, Self::Stop | Self::MaxTokens)
     }
 
-    /// Early stop to report for a successful finish; `None` for a normal stop.
+    /// Early stop to report with the answer so far; `None` for a normal stop
+    /// or a failure.
     pub fn model_stop_reason(self) -> Option<rho_sdk::model::ModelStopReason> {
         match self {
             Self::MaxTokens => Some(rho_sdk::model::ModelStopReason::MaxTokens),
+            Self::Safety
+            | Self::Recitation
+            | Self::Blocklist
+            | Self::ProhibitedContent
+            | Self::Spii
+            | Self::ImageSafety => Some(rho_sdk::model::ModelStopReason::Refusal),
             _ => None,
         }
     }

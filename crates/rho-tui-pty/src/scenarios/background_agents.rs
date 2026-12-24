@@ -171,7 +171,7 @@ const BACKGROUND_AGENT_QUESTIONNAIRE_STEPS: &[Step] = &[
     Step::ExitCommand,
 ];
 
-fn release_child_questionnaire(harness: &mut crate::PtyHarness) -> Result<()> {
+pub(super) fn release_child_questionnaire(harness: &mut crate::PtyHarness) -> Result<()> {
     super::release_fixture(harness, ".rho-fixture-release-child-questionnaire")
 }
 

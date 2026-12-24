@@ -199,7 +199,7 @@ pub(super) enum Actor<'a> {
     BuiltInTool(&'a str),
     HostTool(&'a str),
     Rho,
-    /// An agent on another runtime, by its runtime's name.
+    /// An agent on another runtime, by its program's name.
     ExternalAgent(&'a str),
 }
 
@@ -227,7 +227,7 @@ pub(super) fn title_doing(actor: Actor<'_>, verb: &str) -> String {
         Actor::BuiltInTool(name) => sanitize_controls(name),
         Actor::HostTool(name) => format!("host {}", sanitize_controls(name)),
         Actor::Rho => "rho".into(),
-        Actor::ExternalAgent(runtime) => format!("agent {}", sanitize_controls(runtime)),
+        Actor::ExternalAgent(name) => sanitize_controls(name),
     };
     format!("{actor} wants to {verb}")
 }

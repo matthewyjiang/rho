@@ -17,8 +17,10 @@ use crate::{
     server_host::{Caller, HostCall, HostService as _},
     server_mcp_status::McpStatusService as _,
     server_mesh::MeshCall,
+    server_read::Schedule,
     server_skills::SkillsCall,
     server_sync::SyncCall,
+    server_triggers::TriggerService as _,
     server_worktrees::WorktreeService as _,
     ErrorCode, RpcError,
 };
@@ -114,6 +116,10 @@ pub(crate) enum ServiceCall {
     PruneWorktrees(WorktreePruneParams),
     ListWorktrees(WorktreeListParams),
     DeleteWorktrees(WorktreeDeleteParams),
+    SaveTrigger(TriggersSaveParams),
+    RemoveTrigger(TriggersRemoveParams),
+    PauseTrigger(TriggersPauseParams),
+    RunTrigger(TriggersRunParams),
     ListRuntimes(RuntimeListParams),
     ReadLimits(LimitsReadParams, Option<ClientEnvironment>),
     ReadUsageHistory(UsageHistoryReadParams),
@@ -138,6 +144,7 @@ pub(crate) enum ServiceCall {
     WriteHooksFile(HooksFileSetParams),
     GetHooksConfig(HooksConfigGetParams),
     SetHooksConfig(HooksConfigSetParams),
+    SetHooksTrust(HooksTrustSetParams),
     ListAgents(AgentsListParams),
     SetAgentModel(AgentsModelSetParams),
     ReadAgentFile(AgentsFileGetParams),
@@ -168,22 +175,6 @@ pub(crate) enum ServiceCall {
     Browser(BrowserCall),
     Mesh(MeshCall),
     Host(HostCall),
-}
-
-/// How a connection runs a call it read ([`ServiceCall::schedule`]).
-pub(crate) enum Schedule {
-    /// In the connection's ordered lane, once the lane's earlier calls
-    /// answered.
-    Lane,
-    /// In a task of its own, lined up on the session it takes in turn as
-    /// it is read.
-    InTurn(SessionId),
-    /// At once, in a task of its own.
-    OwnTask,
-    /// By the connection's reader itself, before it reads the next request:
-    /// a call that must keep its place among the calls read after it, and
-    /// never waits ([`crate::ShellService`]).
-    InPlace,
 }
 
 impl ServiceCall {
@@ -317,6 +308,10 @@ impl ServiceCall {
             WORKTREE_PRUNE => decode_params::<WorktreePrune>(params).map(Self::PruneWorktrees),
             WORKTREE_LIST => decode_params::<WorktreeList>(params).map(Self::ListWorktrees),
             WORKTREE_DELETE => decode_params::<WorktreeDelete>(params).map(Self::DeleteWorktrees),
+            TRIGGERS_SAVE => decode_params::<TriggersSave>(params).map(Self::SaveTrigger),
+            TRIGGERS_REMOVE => decode_params::<TriggersRemove>(params).map(Self::RemoveTrigger),
+            TRIGGERS_PAUSE => decode_params::<TriggersPause>(params).map(Self::PauseTrigger),
+            TRIGGERS_RUN => decode_params::<TriggersRun>(params).map(Self::RunTrigger),
             RUNTIME_LIST => decode_params::<RuntimeList>(params).map(Self::ListRuntimes),
             PROVIDER_LIST => decode_params::<ProviderList>(params).map(Self::ListProviders),
             LIMITS_CLIPROXYAPI_GET => decode_params::<MonitorGet>(params)
@@ -351,6 +346,7 @@ impl ServiceCall {
             HOOKS_FILE_SET => decode_params::<HooksFileSet>(params).map(Self::WriteHooksFile),
             HOOKS_CONFIG_GET => decode_params::<HooksConfigGet>(params).map(Self::GetHooksConfig),
             HOOKS_CONFIG_SET => decode_params::<HooksConfigSet>(params).map(Self::SetHooksConfig),
+            HOOKS_TRUST_SET => decode_params::<HooksTrustSet>(params).map(Self::SetHooksTrust),
             AGENTS_LIST => decode_params::<AgentsList>(params).map(Self::ListAgents),
             AGENTS_MODEL_SET => decode_params::<AgentsModelSet>(params).map(Self::SetAgentModel),
             AGENTS_FILE_GET => decode_params::<AgentsFileGet>(params).map(Self::ReadAgentFile),
@@ -455,6 +451,10 @@ impl ServiceCall {
             | Self::PruneWorktrees(_)
             | Self::ListWorktrees(_)
             | Self::DeleteWorktrees(_)
+            | Self::SaveTrigger(_)
+            | Self::RemoveTrigger(_)
+            | Self::PauseTrigger(_)
+            | Self::RunTrigger(_)
             | Self::ListRuntimes(_)
             | Self::ReadLimits(..)
             | Self::ReadUsageHistory(_)
@@ -474,6 +474,7 @@ impl ServiceCall {
             | Self::WriteHooksFile(_)
             | Self::GetHooksConfig(_)
             | Self::SetHooksConfig(_)
+            | Self::SetHooksTrust(_)
             | Self::ListAgents(_)
             | Self::SetAgentModel(_)
             | Self::ReadAgentFile(_)
@@ -586,6 +587,10 @@ impl ServiceCall {
             | Self::PruneWorktrees(_)
             | Self::ListWorktrees(_)
             | Self::DeleteWorktrees(_)
+            | Self::SaveTrigger(_)
+            | Self::RemoveTrigger(_)
+            | Self::PauseTrigger(_)
+            | Self::RunTrigger(_)
             | Self::ListRuntimes(_)
             | Self::ReadLimits(..)
             | Self::ReadUsageHistory(_)
@@ -610,6 +615,7 @@ impl ServiceCall {
             | Self::WriteHooksFile(_)
             | Self::GetHooksConfig(_)
             | Self::SetHooksConfig(_)
+            | Self::SetHooksTrust(_)
             | Self::ListAgents(_)
             | Self::SetAgentModel(_)
             | Self::ReadAgentFile(_)
@@ -820,6 +826,18 @@ impl ServiceCall {
             Self::DeleteWorktrees(params) => {
                 answer::<WorktreeDelete, _>(|| service.host().worktrees().delete(params))
             }
+            Self::SaveTrigger(params) => {
+                answer::<TriggersSave, _>(|| service.host().triggers().save(params))
+            }
+            Self::RemoveTrigger(params) => {
+                answer::<TriggersRemove, _>(|| service.host().triggers().remove(params))
+            }
+            Self::PauseTrigger(params) => {
+                answer::<TriggersPause, _>(|| service.host().triggers().pause(params))
+            }
+            Self::RunTrigger(params) => {
+                answer::<TriggersRun, _>(|| service.host().triggers().run(params))
+            }
             Self::ListRuntimes(params) => {
                 answer::<RuntimeList, _>(|| service.list_runtimes(params))
             }
@@ -877,6 +895,9 @@ impl ServiceCall {
             }
             Self::SetHooksConfig(params) => {
                 answer::<HooksConfigSet, _>(|| service.write_hooks_config(params))
+            }
+            Self::SetHooksTrust(params) => {
+                answer::<HooksTrustSet, _>(|| service.set_hooks_trust(params))
             }
             Self::ListAgents(params) => answer::<AgentsList, _>(|| service.list_agents(params)),
             Self::SetAgentModel(params) => {

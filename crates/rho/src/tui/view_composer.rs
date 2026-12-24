@@ -35,7 +35,7 @@ use super::{
     MIN_COMMAND_DESCRIPTION_WIDTH,
 };
 
-/// Rows of a session outside an inline picker that must stay visible: history
+/// Rows of a session outside an inline picker or choice that must stay visible: history
 /// headroom, the composer divider, and the statusline.
 const PICKER_RESERVED_FEED_ROWS: usize = 5;
 
@@ -118,6 +118,7 @@ impl App {
             | ComposerMode::Questionnaire(_)
             | ComposerMode::Approval(_)
             | ComposerMode::Panel(_)
+            | ComposerMode::Cards(_)
             | ComposerMode::Side => {}
         }
     }
@@ -136,7 +137,8 @@ impl App {
             | ComposerMode::Approval(_)
             | ComposerMode::SecretAsk(_)
             | ComposerMode::InlineChoice(_)
-            | ComposerMode::TranscriptSearch(_) => Theme::input_prompt(),
+            | ComposerMode::TranscriptSearch(_)
+            | ComposerMode::Cards(_) => Theme::input_prompt(),
             ComposerMode::SecretInput(_)
             | ComposerMode::ProxyMonitor(_)
             | ComposerMode::TextInput(_)
@@ -245,6 +247,7 @@ impl App {
             ComposerMode::ProxyMonitor(wizard) => wizard.frame(width),
             ComposerMode::TextInput(input) => text_input_frame(input, width),
             ComposerMode::TranscriptSearch(search) => transcript_search_frame(search, width),
+            ComposerMode::Cards(selection) => selection.frame(width),
             ComposerMode::InteractivePending(pending) => {
                 let view =
                     login_composer_view(pending, width, /*hovered*/ composer_copy_hovered);
@@ -256,6 +259,9 @@ impl App {
             ComposerMode::InlineChoice(modal) => inline_choice_frame(
                 &modal.choice,
                 width,
+                /*room*/
+                self.viewport_under_rails(viewport_height)
+                    .saturating_sub(PICKER_RESERVED_FEED_ROWS),
                 /*return_to_parent*/ modal.parent_picker.is_some(),
             ),
             request @ (ComposerMode::Questionnaire(_)
@@ -363,6 +369,7 @@ impl App {
             | ComposerMode::InlineChoice(_)
             | ComposerMode::Panel(_)
             | ComposerMode::TranscriptSearch(_)
+            | ComposerMode::Cards(_)
             | ComposerMode::Side => None,
         }
     }

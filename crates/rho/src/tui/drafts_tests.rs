@@ -1,6 +1,7 @@
 use pretty_assertions::assert_eq;
 
 use super::*;
+use crate::drafts::DraftStore;
 
 fn paste(start: usize, content: &str) -> DraftPaste {
     DraftPaste {
@@ -64,9 +65,10 @@ fn an_unsavable_draft_lasts_until_quit() {
     writer.save(owner.clone(), draft.clone());
     writer.save(DraftOwner::session("two"), draft.clone());
 
-    writer.add(owner.clone(), draft.clone());
+    let added = unsent("added", &[], &[]);
+    writer.add(owner.clone(), added.clone());
 
-    assert_eq!(writer.take(&owner), Some(stacked(draft.clone(), draft)));
+    assert_eq!(writer.take(&owner), Some(stacked(added, draft)));
     assert!(!writer.flush());
     assert!(errors.try_recv().is_ok());
     assert!(errors.try_recv().is_err());
@@ -85,6 +87,82 @@ fn text_added_for_another_session_waits_there() {
     writer.add(owner.clone(), draft.clone());
 
     assert_eq!(writer.take(&owner), Some(draft));
+}
+
+// Covers: text the drafts file could not take at first is saved once it can
+// be, in order, and writes over neither the draft on screen there nor other
+// such text; also when the session was opened meanwhile, though its draft
+// could not be read.
+// Owner: composer drafts
+#[test]
+fn text_kept_while_the_file_fails_joins_the_draft_there() {
+    for opened_meanwhile in [false, true] {
+        let home = tempfile::tempdir().unwrap();
+        let folder = home.path().join("drafts");
+        let file = folder.join("drafts.sqlite");
+        let owner = DraftOwner::session("one");
+        let [shown, first, second] =
+            ["shown", "first", "second"].map(|text| unsent(text, &[], &[]));
+        std::fs::create_dir(&folder).unwrap();
+        DraftStore::open(&file)
+            .unwrap()
+            .save(&owner, &shown.message, "a", &shown.attachments)
+            .unwrap();
+        // The file cannot be reached for a while.
+        let aside = home.path().join("aside");
+        std::fs::rename(&folder, &aside).unwrap();
+        std::fs::write(&folder, "").unwrap();
+
+        let (writer, _errors) = DraftWriter::spawn(Some(file));
+        writer.add(owner.clone(), first.clone());
+        writer.add(owner.clone(), second.clone());
+        let added = stacked(first, second);
+        if opened_meanwhile {
+            assert_eq!(writer.take(&owner), Some(added.clone()));
+        }
+        assert!(!writer.flush());
+        std::fs::remove_file(&folder).unwrap();
+        std::fs::rename(&aside, &folder).unwrap();
+        assert!(writer.flush());
+
+        let whole = if opened_meanwhile {
+            // `added` is on screen now, and the one it hid was left.
+            stacked(shown, added)
+        } else {
+            stacked(added, shown)
+        };
+        assert_eq!(writer.take(&owner), Some(whole), "{opened_meanwhile}");
+    }
+}
+
+// Covers: text that came back from memory while the file failed, and was then
+// sent, does not come back again from the file.
+// Owner: composer drafts
+#[test]
+fn text_sent_after_the_file_failed_stays_gone() {
+    let home = tempfile::tempdir().unwrap();
+    let folder = home.path().join("drafts");
+    let file = folder.join("drafts.sqlite");
+    let owner = DraftOwner::folder(home.path());
+    let typed = unsent("typed", &[], &[]);
+    std::fs::create_dir(&folder).unwrap();
+    // On screen last, and not left, as when the file fails in between.
+    DraftStore::open(&file)
+        .unwrap()
+        .save(&owner, &typed.message, "a", &typed.attachments)
+        .unwrap();
+    let aside = home.path().join("aside");
+    std::fs::rename(&folder, &aside).unwrap();
+    std::fs::write(&folder, "").unwrap();
+    let (writer, _errors) = DraftWriter::spawn(Some(file));
+    writer.leave(owner.clone(), typed.clone());
+    assert_eq!(writer.take(&owner), Some(typed));
+    std::fs::remove_file(&folder).unwrap();
+    std::fs::rename(&aside, &folder).unwrap();
+
+    writer.save(owner.clone(), Draft::default());
+
+    assert_eq!(writer.take(&owner), None);
 }
 
 // Covers: a prompt that could not be sent, held while its session's MCP

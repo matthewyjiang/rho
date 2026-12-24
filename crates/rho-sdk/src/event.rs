@@ -269,7 +269,7 @@ impl ModelCallMetrics {
     fn rate(tokens: Option<u64>, window: Duration) -> Option<f64> {
         let tokens = tokens?;
         let seconds = window.as_secs_f64();
-        (seconds > 0.0).then(|| tokens as f64 / seconds)
+        (seconds > 0.0).then_some(tokens as f64 / seconds)
     }
 }
 

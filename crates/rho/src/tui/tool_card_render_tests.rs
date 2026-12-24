@@ -648,3 +648,53 @@ fn live_shell_elapsed_requires_shell_header_and_running_status() {
         assert_eq!(live_shell_elapsed(&entry).is_some(), expected);
     }
 }
+
+// Covers: a folded shell card keeps the end of its output, and the rows it
+// shows and counts as hidden add up to the whole
+// Owner: pure TUI layout
+#[test]
+fn folded_shell_card_keeps_start_and_end_of_output() {
+    let shell = || ToolHeader::shell("$", Some("make".into()));
+    let read = || ToolHeader::call("read_file", Some("a.rs".into()));
+    let cases: [(ToolHeader, usize, usize, &[&str]); 7] = [
+        // Everything fits.
+        (shell(), 3, 3, &["r1", "r2", "r3"]),
+        (
+            shell(),
+            20,
+            8,
+            &[
+                "r1",
+                "r2",
+                "... 12 more lines",
+                "r15",
+                "r16",
+                "r17",
+                "r18",
+                "r19",
+                "r20",
+            ],
+        ),
+        (shell(), 5, 4, &["r1", "... 1 more line", "r3", "r4", "r5"]),
+        // Too few rows for both: the end wins.
+        (shell(), 9, 3, &["... 6 earlier lines", "r7", "r8", "r9"]),
+        (shell(), 9, 1, &["... 8 earlier lines", "r9"]),
+        // Other cards read from the start.
+        (read(), 9, 3, &["r1", "r2", "r3", "... 6 more lines"]),
+        (read(), 9, 1, &["r1", "... 8 more lines"]),
+    ];
+    for (header, rows, budget, want) in cases {
+        let mut card = ToolCard::new(ToolCardStatus::Ok, ToolFamily::FileCommand, header);
+        card.body = ToolBody::Lines((1..=rows).map(|row| format!("r{row}")).collect());
+        let mut lines = Vec::new();
+        push_tool_card(
+            &mut lines, &card, 40, budget, /*expanded*/ false, /*live_elapsed*/ None,
+        );
+        let shown: Vec<String> = lines
+            .iter()
+            .map(|line| line_text(line).trim().to_string())
+            .skip(1)
+            .collect();
+        assert_eq!(shown, want, "{rows} rows, {budget} kept");
+    }
+}

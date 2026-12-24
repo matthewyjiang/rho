@@ -29,6 +29,8 @@ mod login;
 mod seen;
 #[path = "support/tui_pty_session_calls.rs"]
 mod session_calls;
+#[path = "support/tui_pty_session_engine.rs"]
+mod session_engine;
 #[path = "support/tui_pty_setup_failed_login.rs"]
 mod setup_failed_login;
 #[path = "support/tui_pty_setup_resume.rs"]
@@ -1269,6 +1271,13 @@ fn background_work_is_reached_from_the_keyboard() {
     assert_pass("background_work");
 }
 
+// Covers: a trigger an agent adds shows in the transcript, and is paused and
+// deleted, once confirmed, from the keyboard. Owner: interactive TUI
+#[test]
+fn triggers_are_paused_and_deleted_from_their_list() {
+    assert_pass("triggers");
+}
+
 // Covers: clicking a process rail row opens peek and q returns to the composer.
 // Owner: interactive TUI
 #[test]
@@ -1293,6 +1302,14 @@ fn surface_form_is_edited_and_submitted_from_the_keyboard() {
 #[test]
 fn surface_escape_returns_the_keyboard_to_the_composer() {
     assert_pass("surface_escape");
+}
+
+// Covers: Enter is ignored once its control went away, until another key. Esc
+// that aborts the turn is one, so the next Enter must send the draft.
+// Owner: interactive TUI
+#[test]
+fn enter_sends_the_draft_after_a_control_went_away_and_an_abort() {
+    assert_pass("surface_abort");
 }
 
 // Covers: a surface whose call returned leaves the keyboard alone, stays
@@ -1327,6 +1344,15 @@ fn surface_stays_in_zen_mode() {
     assert_pass("surface_zen");
 }
 
+// Covers: when the agent removes one item of a board, the item the user
+// opened must stay open and the keyboard on its button, or the next Enter
+// answers something else. The result names what the update removed.
+// Owner: interactive TUI
+#[test]
+fn surface_board_keeps_the_users_place_when_an_item_goes() {
+    assert_pass("surface_board");
+}
+
 // Covers: the questionnaire shows the agent's reason; hover lifts and drops
 // a choice, a click selects it without submitting, and a double click
 // confirms it like Enter.
@@ -1334,6 +1360,30 @@ fn surface_stays_in_zen_mode() {
 #[test]
 fn questionnaire_choice_hover_click_and_double_click_submit() {
     assert_pass("questionnaire_click");
+}
+
+// Covers: the message and top keys, and that the view holds while a reply
+// grows.
+// Owner: interactive UX (PTY).
+#[test]
+fn message_keys_go_from_message_to_message() {
+    assert_pass("message_jumps");
+}
+
+// Covers: any card opens and copies from the keyboard, and no key pressed for
+// one answers a question that opens meanwhile.
+// Owner: interactive UX (PTY).
+#[test]
+fn cards_open_and_copy_from_the_keyboard() {
+    assert_pass("select_cards");
+}
+
+// Covers: a subagent's question that opens between turns shows beside the
+// cards.
+// Owner: interactive UX (PTY).
+#[test]
+fn a_question_between_turns_shows_beside_the_cards() {
+    assert_pass("idle_question_beside_cards");
 }
 
 // Covers: a question that opens over a draft leaves it, its cursor and undo,
@@ -1451,6 +1501,20 @@ fn composer_attachment_click_removes_it() {
 #[test]
 fn text_selection_highlight_follows_drag_before_release() {
     assert_pass("text_selection_drag");
+}
+
+// Covers: find steps through matches, and Esc and Enter leave it as they say.
+// Owner: interactive TUI
+#[test]
+fn transcript_search() {
+    assert_pass("transcript_search");
+}
+
+// Covers: find reaches text that folded cards hide, also from a paste.
+// Owner: interactive TUI
+#[test]
+fn transcript_search_folded() {
+    assert_pass("transcript_search_folded");
 }
 
 // Covers: tool cards show stderr, plain text and true search counts.
@@ -1579,6 +1643,22 @@ fn pull_request_status() {
 #[test]
 fn pull_request_at_launch() {
     assert_pass("pull_request_at_launch");
+}
+
+// Covers: `/pr` merges only what it showed, once, after a pause; keeps and
+// sends a comment; links and unlinks.
+// Owner: interactive TUI (PTY).
+#[test]
+fn pull_request_view() {
+    assert_pass("pull_request_view");
+}
+
+// Covers: `/pr` lists the pull requests of the sessions a session started,
+// and unlinks one from the session its question names.
+// Owner: interactive TUI (PTY).
+#[test]
+fn pull_request_list() {
+    assert_pass("pull_request_list");
 }
 
 // Covers: Tab completes one nested path component at a time in the inline
@@ -1720,6 +1800,14 @@ fn daemon_detach_preserves_the_turn_and_resume_hint() {
 #[test]
 fn daemon_restart_keeps_the_tui_following_its_session() {
     assert_pass("daemon_restart");
+}
+
+// Covers: after `rho daemon stop` the TUI leaves the daemon stopped, follows
+// its session again once one runs, and its next message starts one (#2718).
+// Owner: interactive daemon session lifecycle
+#[test]
+fn daemon_stop_lets_the_tui_go_on_with_its_session() {
+    assert_pass("daemon_stop");
 }
 
 // Covers: a steer another session sends shows as a one-line card naming

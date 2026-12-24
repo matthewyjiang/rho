@@ -77,7 +77,7 @@ A turn the caller prompts on your session runs with the caller's [scope](#scope-
 
 - A `steer` joins the turn that is running. On a turn you started, the caller's text is read by an agent that runs with your scope, not the caller's.
 - A turn the caller prompts runs its commands with the environment of the `rho mcp serve` process, its `PATH` included, not your shell's.
-- If you opened the session with `RHO_TRUST_PROJECT_*` variables the server was started without, or the other way round, `prompt` is refused and the error names the variables.
+- If you opened the session with `RHO_TRUST_PROJECT_*` variables the server was started without, or the other way round, `prompt` is refused and the error names the variables. `RHO_TRUST_PROJECT_HOOKS` counts only when the server was started with it.
 
 ## Answering a session's questions {#answering-questions}
 
@@ -262,6 +262,10 @@ rho mcp serve: refused 49 more requests with 400 in the last 60 s (token grok)
 ```
 
 A host that still sends its old session ID gets `404 Not Found: Session not found` instead. A JSON-RPC error, such as an unknown tool, is an answer the host reads, and is not said here, nor is the `GET` without a session ID that `mcp-remote` sends before it initializes.
+
+### Connection limits {#http-connection-limits}
+
+At most 256 connections that haven't sent a valid token stay open at once, or fewer where the system allows few open files, and a request without one has 30 seconds to arrive. Past that the server closes connections as [the bridge does](/bridge#connection-limits). A host's connection that sent a valid token doesn't count, however long it is quiet.
 
 ### Registering by URL
 

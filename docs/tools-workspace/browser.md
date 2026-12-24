@@ -148,7 +148,7 @@ is aimed.
 
 `type` presses a key for each character a US keyboard types, Enter for a line
 break and Tab for a tab, which moves the focus, and inserts other characters,
-such as `é` or emoji, as an input method would. `key` takes key names such
+such as `é` or emoji, one at a time as an input method would. `key` takes key names such
 as `Enter`, `Tab`, `Escape`, `Backspace`, `ArrowUp`, `PageDown` and `F5`, or
 a single character, joined with `ctrl`, `alt`, `shift` or `meta` by `+`. A
 chord with `ctrl`, `alt` or `meta` types nothing.
@@ -160,10 +160,38 @@ for a select. It refuses a disabled or read-only field, a file input, a
 disabled option, and a value the field does not take, and says why, leaving
 the field as it was.
 
-Each action returns once the page has acted on it. When it starts a
+Each action returns once the page, and the frame that got it, has acted on it;
+a frame that no longer shows is waited for up to 1 second. When it starts a
 navigation, such as a click on a link or Enter in a form, it returns once the
 next page loads, at most 30 seconds. A navigation the page starts later, from
 a timer, is not waited for; use `wait` or read the page again.
+
+### Frames
+
+A click by coordinate and what `type` and `key` send can go to a frame inside
+the page, also one from another origin (scheme, host and port). `read_page`,
+`find` and references don't reach into frames; use a screenshot and
+coordinates there.
+
+- **Permission.** When a frame of another origin gets the action, the policy is
+  asked about that frame as well as about the page (see
+  [Permissions](#permissions)).
+- **Typing.** Keys go to whatever has the keyboard focus, and a frame can take
+  the focus by script. So `type` and `key` send keys to a frame of another origin
+  only if the agent's last action in the tab was in that frame, such as a click
+  on its field. Otherwise they stop, name the frame's origin and say to click the
+  field first. The same holds after the frame or the tab navigated, or a person
+  drove the browser. rho checks this before every key, so a frame that takes the
+  focus in the middle of a text gets at most one character of it, and the typing
+  stops. If the page takes the focus back before the next check, the typing goes
+  on, and the frame can get another character the next time. A reply that typing
+  stopped says how many characters were typed, never which.
+- **When rho can't tell** which frame would get an action, because the page's
+  frames are just changing, one doesn't answer, or a click is within a pixel of a
+  frame's edge, it stops and says so.
+
+A page can put a frame under the pointer, or move the focus, in the moment
+between rho's check and the click or key.
 
 ## Opt-in tools
 
@@ -295,7 +323,14 @@ up.
 `navigate` asks the session's permission policy for network access to the URL,
 as `fetch_content` does. Every tool but `wait` declares network access. Each
 page action (a click, `hover`, `type`, `key` or `form_input`) asks the policy
-too, naming the page it acts on. Plan mode refuses page actions, since one can
+too, naming the page it acts on. When a [frame](#frames) of another origin gets
+the action, the policy is asked a second time, naming that frame's address, and
+both must be allowed. For an `about:srcdoc` frame, that is the address of the
+frame around it, which wrote it. Any other frame without an `http` or `https`
+address goes by its origin, so a `blob:` one by the site that made it, or, with
+no origin either, by its scheme alone, such as `data:`. If the tab has moved to
+another site than the one the policy was asked about, a click or key stops. Plan
+mode refuses page actions, since one can
 submit a form, and still lets the agent load, read and look at pages. Only
 `http` and `https` URLs load. A URL without a scheme is `https`, except
 `localhost`, `*.localhost` and private network addresses, which are `http`.

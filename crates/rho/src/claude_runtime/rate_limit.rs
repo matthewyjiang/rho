@@ -470,27 +470,10 @@ fn nanos_to_seconds(nanos: u64) -> i64 {
     i64::try_from(nanos / 1_000_000_000).unwrap_or(i64::MAX)
 }
 
-fn format_age(seconds: i64) -> String {
-    if seconds < 60 {
-        return format!("{seconds}s ago");
-    }
-    let minutes = seconds / 60;
-    if minutes < 60 {
-        return format!("{minutes}m ago");
-    }
-    let hours = minutes / 60;
-    if hours < 48 {
-        return format!("{hours}h ago");
-    }
-    let days = hours / 24;
-    format!("{days}d ago")
-}
-
 pub(crate) fn format_age_since(at_unix: i64, now_unix: i64) -> Option<String> {
-    if at_unix <= 0 {
-        return None;
-    }
-    Some(format_age(now_unix.saturating_sub(at_unix).max(0)))
+    let at = u64::try_from(at_unix).ok().filter(|at| *at > 0)?;
+    let now = u64::try_from(now_unix).unwrap_or(0);
+    Some(crate::presentation::label::format_updated_ago(at, now))
 }
 
 /// Collects stream rate-limit windows and flushes them to the Claude cache.

@@ -2,6 +2,7 @@ use std::{ops::Range, sync::Arc};
 
 use ratatui::text::Line;
 
+mod code_blocks;
 mod incremental;
 mod links;
 
@@ -41,6 +42,7 @@ pub(super) fn incremental_entry_source(entry: &Entry) -> Option<(&str, EntryCont
         | Entry::Tool(_)
         | Entry::Surface(_)
         | Entry::Notice(_)
+        | Entry::Alert(_)
         | Entry::Changelog(_)
         | Entry::Error(_) => None,
     }
@@ -111,6 +113,7 @@ impl HistoryRenderSettings {
             Entry::User(_)
             | Entry::Assistant(_)
             | Entry::Notice(_)
+            | Entry::Alert(_)
             | Entry::Changelog(_)
             | Entry::Error(_) => false,
         }
@@ -538,32 +541,6 @@ impl HistoryLineCache {
         }
     }
 
-    fn project_code_blocks(&self, transcript: &[Entry]) -> Vec<CachedCodeBlock> {
-        let mut blocks = Vec::new();
-        for ((entry, range), source) in self
-            .entries
-            .iter()
-            .zip(&self.entry_ranges)
-            .zip(&transcript[self.measured_from..])
-        {
-            blocks.extend(entry.code_blocks.iter().map(|block| {
-                CachedCodeBlock {
-                    line: range.start.saturating_add(block.line),
-                    copy_columns: block.copy_columns.clone(),
-                    text: entry
-                        .incremental
-                        .as_ref()
-                        .and_then(|cache| {
-                            incremental_entry_source(source)
-                                .and_then(|(text, _)| cache.fence_copy_source(text, block.line))
-                        })
-                        .map_or_else(|| Arc::clone(&block.text), Arc::from),
-                }
-            }));
-        }
-        blocks
-    }
-
     fn cached_transcript_end(&self) -> usize {
         self.measured_from.saturating_add(self.entries.len())
     }
@@ -956,6 +933,7 @@ fn render_cache_entry(
         | Entry::Reasoning(_)
         | Entry::Surface(_)
         | Entry::Notice(_)
+        | Entry::Alert(_)
         | Entry::Changelog(_)
         | Entry::Error(_) => rendered.image_placement.is_some(),
     };

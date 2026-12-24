@@ -63,6 +63,7 @@ mod daemon_sessions_list;
 mod daemon_sessions_problems;
 #[cfg(unix)]
 mod daemon_sessions_started;
+mod daemon_stop;
 mod daemon_switch;
 mod daemon_tree;
 #[cfg(unix)]
@@ -119,6 +120,8 @@ mod prompt_history_search;
 // Unix: its forge adapter is a shell script.
 #[cfg(unix)]
 mod pull_request_status;
+#[cfg(unix)]
+mod pull_request_view;
 mod questionnaire;
 mod questionnaire_timeout;
 #[cfg(unix)]
@@ -153,7 +156,10 @@ mod todo_card;
 mod todo_progress;
 mod tool_card_hover;
 mod tool_card_output;
+#[cfg(unix)]
+mod transcript_keys;
 mod transcript_search;
+mod triggers;
 mod turn_ends;
 mod turn_notifications;
 mod type_during_stream;
@@ -253,7 +259,7 @@ use subagent_rail::{
 use supervised_approval::SUPERVISED_APPROVAL_STEPS;
 use text_selection::{SCREEN_TEXT_SELECTION_STEPS, TEXT_SELECTION_DRAG_STEPS};
 use tool_card_hover::TOOL_CARD_HOVER_STEPS;
-use transcript_search::TRANSCRIPT_SEARCH_SCENARIO;
+use transcript_search::{TRANSCRIPT_SEARCH_FOLDED_SCENARIO, TRANSCRIPT_SEARCH_SCENARIO};
 use turn_notifications::TURN_NOTIFICATIONS_SCENARIO;
 use type_during_stream::TYPE_DURING_STREAM_STEPS;
 use workflow::{WORKFLOW_CANCEL_RESUME_ID, WORKFLOW_RUN_ID};
@@ -309,6 +315,13 @@ const ALL_SCENARIOS: &[Scenario] = &[
     PROGRAM_STATUS_SCENARIO,
     PROMPT_HISTORY_SEARCH_SCENARIO,
     TRANSCRIPT_SEARCH_SCENARIO,
+    TRANSCRIPT_SEARCH_FOLDED_SCENARIO,
+    #[cfg(unix)]
+    transcript_keys::MESSAGE_JUMPS_SCENARIO,
+    #[cfg(unix)]
+    transcript_keys::SELECT_CARDS_SCENARIO,
+    #[cfg(unix)]
+    transcript_keys::IDLE_QUESTION_BESIDE_CARDS_SCENARIO,
     STREAMING_CONTROLS_SCENARIO,
     #[cfg(unix)]
     inline_shell::INLINE_SHELL_DURING_TURN_SCENARIO,
@@ -395,10 +408,12 @@ const ALL_SCENARIOS: &[Scenario] = &[
     DOCUMENT_ATTACHMENT_SCENARIO,
     surface::FORM,
     surface::ESCAPE,
+    surface::ABORT,
     surface::IDLE,
     surface::IDLE_MINIMAL,
     surface::RESET,
     surface::ZEN,
+    surface::BOARD,
     questionnaire::QUESTIONNAIRE_SCENARIO,
     questionnaire::QUESTIONNAIRE_CLICK_SCENARIO,
     questionnaire::APPROVAL_CLICK_SCENARIO,
@@ -421,6 +436,10 @@ const ALL_SCENARIOS: &[Scenario] = &[
     pull_request_status::SCENARIO,
     #[cfg(unix)]
     pull_request_status::AT_LAUNCH,
+    #[cfg(unix)]
+    pull_request_view::SCENARIO,
+    #[cfg(unix)]
+    pull_request_view::LIST,
     status_clicks::STATUSLINE_NO_REASONING_CLICK_SCENARIO,
     status_clicks::ATTACHMENT_CLICK_REMOVE_SCENARIO,
     Scenario::new(
@@ -601,6 +620,7 @@ const ALL_SCENARIOS: &[Scenario] = &[
     daemon_new_session_config::SCENARIO,
     #[cfg(unix)]
     daemon_restart::SCENARIO,
+    daemon_stop::SCENARIO,
     #[cfg(unix)]
     daemon_restart_mcp::SCENARIO,
     #[cfg(unix)]
@@ -850,6 +870,7 @@ const ALL_SCENARIOS: &[Scenario] = &[
     keep_warm::KEEP_WARM_OFF_SCENARIO,
     PROCESS_RAIL_SCENARIO,
     background_work::BACKGROUND_WORK_SCENARIO,
+    triggers::TRIGGERS_SCENARIO,
     ENDED_SERVICE_RAIL_SCENARIO,
     PROCESS_RAIL_PEEK_SCENARIO,
     PENDING_INPUT_BELOW_ACTIVITY_SCENARIO,

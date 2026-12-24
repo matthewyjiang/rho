@@ -8,10 +8,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use serde::Deserialize;
 
 use crate::{
-    model::{
-        ContentBlock, ImageContent, ModelError, ModelEvent, ModelResponse,
-        ProviderReportedErrorKind,
-    },
+    model::{ContentBlock, ImageContent, ModelError, ModelEvent, ModelResponse},
     provider_backend::line_stream::collect_line_stream_within,
 };
 use rho_sdk::model::ToolCall;
@@ -24,6 +21,14 @@ use super::image_generation::{
 use super::stream::{line_decode_error, sse_data};
 use super::usage::{extract_usage_report, GenerationTokenContext, HiddenReasoningRisk};
 
+#[path = "codex_sse_terminal.rs"]
+mod terminal;
+use terminal::{
+    early_stop, incomplete_reason, is_cut_off, is_steered_incomplete, provider_reported_kind,
+    UNKNOWN_REASON,
+};
+pub(crate) use terminal::{public_incomplete_message, RESPONSE_INCOMPLETE};
+
 #[path = "codex_sse_search_detail.rs"]
 mod search_detail;
 use search_detail::{extract_codex_search_detail, truncate_detail, DETAIL_MAX_CHARS};
@@ -32,9 +37,8 @@ use search_detail::{extract_codex_search_detail, truncate_detail, DETAIL_MAX_CHA
 ///
 /// The transports classify a bare `error` event (one carrying no code/type or
 /// message) differently: the WebSocket transport reports `websocket_error`,
-/// which maps to a retryable [`ProviderReportedErrorKind::Unavailable`], while
-/// the HTTP SSE transport reports `response_error`, which maps to a permanent
-/// `InvalidResponse` kind.
+/// which maps to a retryable `Unavailable` kind, while the HTTP SSE transport
+/// reports `response_error`, which maps to a permanent `InvalidResponse` kind.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum CodexTransport {
     HttpSse,
@@ -56,8 +60,9 @@ impl CodexTransport {
 ///
 /// Returns `(error_type, message)` for `error`, `response.failed`, and
 /// `response.incomplete` events so both transports surface the provider's own
-/// error instead of an empty-content diagnostic. A bare `error` event with no
-/// code/type and message falls back to `transport`'s naming.
+/// error instead of an empty-content diagnostic. A `response.incomplete` that
+/// ends the turn ([`is_codex_turn_complete`]) is no failure. A bare `error`
+/// event with no code/type and message falls back to `transport`'s naming.
 fn codex_terminal_failure(
     value: &serde_json::Value,
     transport: CodexTransport,
@@ -113,39 +118,18 @@ fn codex_terminal_failure(
                     .to_string(),
             ))
         }
-        "response.incomplete" if !is_steered_incomplete(value) => {
-            match incomplete_reason(value).unwrap_or("unknown") {
+        "response.incomplete" if !is_codex_turn_complete(value) => {
+            match incomplete_reason(value).unwrap_or(UNKNOWN_REASON) {
                 REASONING_DEADLINE_EXCEEDED => Some((
                     REASONING_DEADLINE_EXCEEDED.to_string(),
                     "persistent reasoning reached its deadline before the model finished; \
                      send a message to continue"
                         .to_string(),
                 )),
-                reason => Some((
-                    "response_incomplete".to_string(),
-                    format!("incomplete response returned, reason: {reason}"),
-                )),
+                reason => Some(terminal::incomplete_failure(reason)),
             }
         }
         _ => None,
-    }
-}
-
-/// Map an OpenAI Responses error code/type to the retryability-kind surface.
-///
-/// The Anthropic transport has its own error-code vocabulary and its own
-/// mapper: `anthropic_error_kind` in `protocol/anthropic_messages/stream.rs`.
-/// Keep the two in sync in spirit (rate limit / unavailable / timeout are
-/// retryable, everything else is permanent) but do not merge them; the code
-/// strings differ per provider.
-pub(crate) fn provider_reported_kind(error_type: &str) -> ProviderReportedErrorKind {
-    match error_type {
-        "rate_limit_exceeded" => ProviderReportedErrorKind::RateLimit,
-        "server_error" | "service_unavailable" | "websocket_error" | "server_is_overloaded" => {
-            ProviderReportedErrorKind::Unavailable
-        }
-        "timeout" | "request_timeout" => ProviderReportedErrorKind::Timeout,
-        _ => ProviderReportedErrorKind::InvalidResponse,
     }
 }
 
@@ -162,22 +146,10 @@ pub(crate) struct CodexSseResponse {
     pub(crate) steered: bool,
 }
 
-fn incomplete_reason(value: &serde_json::Value) -> Option<&str> {
-    value
-        .get("response")
-        .and_then(|response| response.get("incomplete_details"))
-        .and_then(|details| details.get("reason"))
-        .and_then(|v| v.as_str())
-}
-
-pub(crate) fn is_steered_incomplete(value: &serde_json::Value) -> bool {
-    value.get("type").and_then(|v| v.as_str()) == Some("response.incomplete")
-        && incomplete_reason(value) == Some("steered")
-}
-
 pub(crate) fn is_codex_turn_complete(value: &serde_json::Value) -> bool {
     value.get("type").and_then(|v| v.as_str()) == Some("response.completed")
         || is_steered_incomplete(value)
+        || early_stop(value).is_some()
 }
 
 /// Collects one Responses SSE stream, failing when it stays silent for
@@ -244,10 +216,13 @@ pub(crate) struct CodexSseState {
     pub(crate) response_id: Option<String>,
     pub(crate) service_tier: Option<String>,
     pub(crate) output_items: Vec<serde_json::Value>,
-    /// True after a `response.completed` event was applied.
+    /// True after an event that ends the turn ([`is_codex_turn_complete`]) was
+    /// applied.
     completed: bool,
     /// True when the original response ended because it was steered.
     pub(crate) steered: bool,
+    /// Why the provider ended the answer early, when it did ([`early_stop`]).
+    stopped_early: Option<String>,
     /// Provider `response.status` from the completed envelope, when present.
     response_status: Option<String>,
     /// Distinct SSE event `type` values observed on this stream.
@@ -288,6 +263,9 @@ impl CodexSseState {
     }
 
     fn replay_item(&self, item: &serde_json::Value) -> bool {
+        if is_cut_off(item) {
+            return false;
+        }
         if self.persistent.is_some() && item["type"] == persistent::REASONING_DEADLINE_ITEM {
             return false;
         }
@@ -328,17 +306,30 @@ impl CodexSseState {
         })
     }
 
+    /// The error for a caller that cannot use an answer the provider ended
+    /// early; `None` when it did not.
+    pub(crate) fn early_stop_error(&self) -> Option<ModelError> {
+        self.stopped_early
+            .as_deref()
+            .map(terminal::incomplete_error)
+    }
+
     /// Build a debug-friendly empty-content error from the stream summary.
     ///
     /// A completed response with no text, images, or tool calls is an empty
     /// assistant turn (models do this when told to end their turn and wait),
     /// so it is retryable like every other protocol's empty turn. A steered
     /// `response.incomplete` stays permanent because a retry would replay the
-    /// pre-steer request, as does a stream with no terminal event.
+    /// pre-steer request, as does a stream with no terminal event. An answer
+    /// the provider ended before it held anything fails with that reason: the
+    /// same request would end the same way.
     ///
     /// Includes only structural fields (ids, statuses, item/event types). Does
     /// not attach raw SSE payloads or item bodies, which may carry user data.
     fn missing_response_content_error(&self) -> ModelError {
+        if let Some(error) = self.early_stop_error() {
+            return error;
+        }
         let message = format!(
             "missing response content in SSE ({})",
             self.empty_content_diagnostic()
@@ -644,7 +635,7 @@ fn unpublished_tool_arguments(
 }
 
 fn extract_codex_function_call(item: &serde_json::Value) -> Result<Option<ToolCall>, ModelError> {
-    if item.get("type").and_then(|v| v.as_str()) != Some("function_call") {
+    if item.get("type").and_then(|v| v.as_str()) != Some("function_call") || is_cut_off(item) {
         return Ok(None);
     }
     let name = item
@@ -759,8 +750,8 @@ pub(crate) fn handle_codex_sse_value(
                 turn.shorten_to(std::time::SystemTime::UNIX_EPOCH);
             }
         }
-        // An incomplete response (for example one that hit `max_output_tokens`)
-        // was still billed, so report its usage before failing the turn.
+        // An incomplete response was still billed, so report its usage before
+        // failing the turn.
         if event_type == "response.incomplete" {
             emit_terminal_usage(value, state, on_event)?;
         }
@@ -905,7 +896,16 @@ pub(crate) fn handle_codex_sse_value(
         {
             state.response_id = Some(response_id.to_string());
         }
-    } else if event_type == "response.completed" || is_steered_incomplete(value) {
+    } else if is_codex_turn_complete(value) {
+        if let Some((stop, reason)) = early_stop(value) {
+            // Without a listener nobody would learn that the answer is only
+            // part of one.
+            let Some(on_event) = on_event.as_mut() else {
+                return Err(terminal::incomplete_error(reason));
+            };
+            on_event(ModelEvent::Stopped(stop))?;
+            state.stopped_early = Some(reason.to_owned());
+        }
         state.completed = true;
         state.deadlines.publish(on_event)?;
         state.steered = is_steered_incomplete(value);

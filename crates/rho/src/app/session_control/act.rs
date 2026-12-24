@@ -17,7 +17,10 @@ use rho_protocol::{
 use serde_json::{Map, Value};
 
 use super::{shared, Action, Caller, ControlError, Grant, Holder, Limits, MachineReach};
-use crate::caller_context::{Access, CallerContext, Scope, Workspaces};
+use crate::{
+    caller_context::{Access, CallerContext, Scope, Workspaces},
+    workspace::{HooksSaid, ProjectTrust, TRUST_PROJECT_HOOKS_ENV},
+};
 
 /// What answers `rho/session_control/act` in the daemon.
 pub(crate) struct FrontEnds;
@@ -207,6 +210,15 @@ async fn act(params: SessionControlActParams) -> Result<SessionControlActRespons
     // The grant names the caller's scope already narrowed, and its depth,
     // which narrow nothing further.
     let context = CallerContext::from(grant);
+    // The call goes on over the daemon's own connection, which knows the
+    // hooks setting. A front end that may not says no, as it means to.
+    let environment = match HooksSaid::of(&environment) {
+        HooksSaid::Trust(ProjectTrust::Untrusted) => environment
+            .into_iter()
+            .chain([(TRUST_PROJECT_HOOKS_ENV.to_owned(), "0".to_owned())])
+            .collect(),
+        HooksSaid::Trust(ProjectTrust::Trusted) | HooksSaid::Nothing => environment,
+    };
     let caller = Caller::new(
         Grant {
             holder,

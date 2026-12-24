@@ -3,7 +3,7 @@ use thiserror::Error;
 mod availability;
 pub(crate) mod create_agent_turn;
 pub(crate) mod init_turn;
-pub(crate) use availability::CommandContext;
+pub(crate) use availability::{CommandContext, SessionEngine};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum CommandId {
@@ -19,6 +19,7 @@ pub enum CommandId {
     Rewind,
     Sessions,
     Tree,
+    Triggers,
     Config,
     Context,
     Permissions,
@@ -40,7 +41,9 @@ pub enum CommandId {
     Diff,
     Doctor,
     Jobs,
+    PullRequest,
     Limits,
+    Machines,
     Export,
     Mcp,
     Title,
@@ -446,6 +449,13 @@ pub static COMMANDS: &[CommandSpec] = &[
         argument_choices: &[],
     },
     CommandSpec {
+        id: CommandId::Machines,
+        name: "machines",
+        usage: "/machines",
+        description: "link machines and sync settings between them",
+        argument_choices: &[],
+    },
+    CommandSpec {
         id: CommandId::Login,
         name: "login",
         usage: "/login [provider]",
@@ -493,6 +503,13 @@ pub static COMMANDS: &[CommandSpec] = &[
         usage: "/persistent [on|off]",
         description: "toggle persistent reasoning (beta, up to 24h per turn, may cost more)",
         argument_choices: PERSISTENT_ARGUMENT_CHOICES,
+    },
+    CommandSpec {
+        id: CommandId::PullRequest,
+        name: "pr",
+        usage: "/pr [url or number]",
+        description: "read, comment on, and merge the session's pull requests, or link one",
+        argument_choices: &[],
     },
     CommandSpec {
         id: CommandId::RefreshModels,
@@ -576,6 +593,13 @@ pub static COMMANDS: &[CommandSpec] = &[
         name: "tree",
         usage: "/tree",
         description: "navigate this session's conversation tree",
+        argument_choices: &[],
+    },
+    CommandSpec {
+        id: CommandId::Triggers,
+        name: "triggers",
+        usage: "/triggers",
+        description: "show, run, pause and delete what runs on a schedule, across projects",
         argument_choices: &[],
     },
     CommandSpec::alias("usage", "/usage", "alias for /limits", CommandId::Limits),

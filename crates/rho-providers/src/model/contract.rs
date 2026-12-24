@@ -16,6 +16,14 @@ pub enum ProviderReportedErrorKind {
     InvalidResponse,
 }
 
+/// Why a model request failed.
+///
+/// # Next major
+///
+/// NEXT_MAJOR(rho-providers): mark ModelError #[non_exhaustive].
+///
+/// Without it, a variant added in a minor breaks a `match` that names every
+/// variant; keep a wildcard arm until then.
 #[derive(Debug, Error)]
 pub enum ModelError {
     /// Missing API key, OAuth token, or other provider credentials.
@@ -26,6 +34,11 @@ pub enum ModelError {
     MissingCredentials(&'static str),
     #[error("credential store error: {0}")]
     Credentials(String),
+    /// A custom host's credential command gave no credential. The text is
+    /// rho's own, naming the program and how it ended, never what the
+    /// program printed, so it is shown to the user.
+    #[error("{0}")]
+    CredentialCommand(String),
     /// Transport failed before a usable HTTP status arrived.
     #[error("request failed: {0}")]
     Request(#[source] super::TransportError),

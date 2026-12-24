@@ -261,6 +261,7 @@ async fn fixture_stream(
         )
         .await?;
     }
+    surface::hold(&prompt, &request).await?;
     streamed(fixture_response(&request)?, &events).await
 }
 

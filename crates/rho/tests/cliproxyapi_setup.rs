@@ -16,7 +16,8 @@ use monitor::{credential, Proxy, KEY};
 use rho_tui_pty::{IsolatedHome, Key, PtyHarness, PtySize, RhoLaunchPlan, WaitTimeout};
 
 // Covers: inference survives optional monitoring; only a tested and explicitly
-// confirmed monitor can replace the current one, with its own masked key.
+// confirmed monitor can replace the current one, with its own masked key. A
+// refused key keeps the previous endpoint.
 // Owner: first-run provider picker and login over a real PTY.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn cliproxyapi_setup() -> anyhow::Result<()> {
@@ -170,18 +171,26 @@ async fn exercise(reversal: Reversal) -> anyhow::Result<()> {
     let second_key = Arc::new(Mutex::new(next_key.into()));
     let second = key_checking_provider::spawn_provider(Arc::clone(&second_key));
     let next = format!("http://{second}/next/v1");
-    tui.submit_text("/login cliproxyapi")?;
-    tui.wait_for_text(&base, settle)?;
-    for _ in 0..base.len() {
-        tui.inject_key(&Key::Backspace)?;
+    let previous = std::fs::read_to_string(&home.config_path)?.parse::<toml::Table>()?;
+    for attempt in ["fixture-refused", next_key] {
+        tui.submit_text("/login cliproxyapi")?;
+        tui.wait_for_text(&base, settle)?;
+        for _ in 0..base.len() {
+            tui.inject_key(&Key::Backspace)?;
+        }
+        tui.type_into_field(&next)?;
+        tui.inject_key(&Key::Enter)?;
+        tui.wait_for_text("Chat Completions", settle)?;
+        tui.inject_key(&Key::Enter)?;
+        tui.wait_for_text("blank: no key", settle)?;
+        tui.type_text(attempt)?;
+        tui.inject_key(&Key::Enter)?;
+        if attempt != next_key {
+            tui.wait_for_text("the endpoint refused", settle)?;
+            let kept = std::fs::read_to_string(&home.config_path)?.parse::<toml::Table>()?;
+            assert_eq!(kept, previous);
+        }
     }
-    tui.type_into_field(&next)?;
-    tui.inject_key(&Key::Enter)?;
-    tui.wait_for_text("Chat Completions", settle)?;
-    tui.inject_key(&Key::Enter)?;
-    tui.wait_for_text("blank: no key", settle)?;
-    tui.type_text(next_key)?;
-    tui.inject_key(&Key::Enter)?;
     tui.wait_for_text("Optional quota monitoring", settle)?;
     let active = std::fs::read(&activation).ok();
     if reversal == Reversal::AfterPrompt {

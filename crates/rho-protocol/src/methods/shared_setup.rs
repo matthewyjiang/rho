@@ -310,8 +310,12 @@ pub struct SharedSetup {
     /// This writer if active, and every linked machine last known to share,
     /// even restricted or sleeping ones. Listing grants no right to stop one.
     pub machines: Vec<SharedMachine>,
-    /// Peers that said they do not share since connecting. Others are unknown.
+    /// Peers that said they do not share since connecting.
     pub not_syncing: Vec<DaemonId>,
+    /// Peers connected now whose rho can't share. One in `machines` stays
+    /// only there, so no peer is in two of the lists; one in none of them is
+    /// unknown.
+    pub needs_update: Vec<DaemonId>,
     pub can_undo: bool,
 }
 
@@ -364,6 +368,7 @@ impl SharedSetup {
             writer,
             settings: SharedSettings::Available { items },
             not_syncing: Vec::new(),
+            needs_update: Vec::new(),
             machines,
             can_undo: false,
         }

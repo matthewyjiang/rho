@@ -27,7 +27,7 @@ use std::{
     sync::OnceLock,
 };
 
-use rho_protocol::SessionId;
+use rho_protocol::{SessionId, TriggerTarget};
 use rho_sdk::{
     tool::{
         OperationKind, PreparedToolInvocation, ToolError, ToolErrorKind, ToolMetadata, ToolOutput,
@@ -44,7 +44,7 @@ use crate::{
             self, ActedOn, Action, Caller, ControlError, Limits, DAEMON_MAX_SESSIONS,
         },
     },
-    caller_context::{Access, CallerContext},
+    caller_context::{Access, CallerContext, Scope},
     session_environment::SessionEnvironment,
 };
 
@@ -134,21 +134,13 @@ pub(super) async fn prepare<'a>(
     environment: &SessionEnvironment,
     root: &Result<PathBuf, String>,
 ) -> Result<PreparedToolInvocation<'a>, ToolError> {
-    let ambient = environment.current();
-    let context = CallerContext::from_env(|name| ambient.read_os(name))
-        .map_err(|error| ToolError::new(ToolErrorKind::Execution, format!("{error:#}")))?;
     let limits = Limits {
         max_sessions: session_cap(agent_concurrency),
         max_depth: max_session_depth,
     };
     let caller = Caller {
         told: peers,
-        ..Caller::session(
-            SessionId::new(session),
-            &context,
-            ambient.to_client(),
-            limits,
-        )
+        ..caller(SessionId::new(session), environment, limits)?
     };
     let told = caller.told.is_some() && matches!(call.action, Action::New | Action::Prompt);
     let Call {
@@ -230,6 +222,91 @@ pub(super) async fn prepare<'a>(
             })
         },
     ))
+}
+
+/// `session`'s agent, whose children see `environment`, held to `limits`.
+fn caller(
+    session: SessionId,
+    environment: &SessionEnvironment,
+    limits: Limits,
+) -> Result<Caller, ToolError> {
+    let ambient = environment.current();
+    let context = CallerContext::from_env(|name| ambient.read_os(name))
+        .map_err(|error| ToolError::new(ToolErrorKind::Execution, format!("{error:#}")))?;
+    Ok(Caller::session(
+        session,
+        &context,
+        ambient.to_client(),
+        limits,
+    ))
+}
+
+/// What a trigger that sends `prompt` to `target` asks `session` to approve:
+/// what this tool's `prompt` or `new` would, by the same rules. A prompt
+/// here runs under its sender's grant, which a trigger's run can't carry, so
+/// a session with less than a full one sends to no other.
+pub(in crate::tools) async fn trigger_target(
+    session: &SessionId,
+    environment: &SessionEnvironment,
+    max_depth: u32,
+    target: &TriggerTarget,
+    prompt: &str,
+) -> Result<SessionControlTarget, ToolError> {
+    let limits = Limits {
+        max_depth,
+        ..Limits::NONE
+    };
+    let caller = caller(session.clone(), environment, limits)?;
+    let invalid = |message| ToolError::new(ToolErrorKind::InvalidArguments, message);
+    let (action, arguments) = match target {
+        TriggerTarget::Session { .. } if caller.grant.scope != Scope::FULL => {
+            return Err(ToolError::new(
+                ToolErrorKind::PolicyDenied,
+                "this session's rights over others are limited, so its triggers run in it or in new sessions",
+            ))
+        }
+        TriggerTarget::Session { session } => {
+            (Action::Prompt, json!({"session": session, "prompt": prompt}))
+        }
+        TriggerTarget::Workspace { path } => {
+            (Action::New, json!({"workspace": path, "prompt": prompt}))
+        }
+        _ => return Err(invalid("this Rho does not know that kind of trigger")),
+    };
+    let Value::Object(arguments) = arguments else {
+        unreachable!("both are objects")
+    };
+    let checked = session_control::shared()
+        .check(&caller, action, arguments)
+        .await
+        .map_err(tool_error)?;
+    match checked.acted_on() {
+        Some(acted_on) if !checked.remote() => capability_target(acted_on),
+        _ => Err(invalid("a trigger runs on this machine only")),
+    }
+}
+
+/// What pausing or removing a trigger that sends to `target` asks `session`
+/// to approve. `act` says what is done, in place of the prompt, so allowing
+/// it for the session doesn't allow a run as well. The rights are those
+/// [`trigger_target`] asks for, but no session starts, so the folder may be
+/// gone and the nesting depth doesn't count.
+pub(in crate::tools) async fn ended_trigger_target(
+    session: &SessionId,
+    environment: &SessionEnvironment,
+    target: &TriggerTarget,
+    act: &str,
+) -> Result<SessionControlTarget, ToolError> {
+    let TriggerTarget::Workspace { path } = target else {
+        return trigger_target(session, environment, /*max_depth*/ 0, target, act).await;
+    };
+    let grant = caller(session.clone(), environment, Limits::NONE)?.grant;
+    let workspace = path.canonicalize().unwrap_or_else(|_| path.clone());
+    grant
+        .permit(Action::New)
+        .and_then(|()| grant.reach(&workspace))
+        .map_err(|refusal| tool_error(refusal.into()))?;
+    Ok(SessionControlTarget::start(workspace, act))
 }
 
 /// Adds the core's actions to the history `schema`, with each action's

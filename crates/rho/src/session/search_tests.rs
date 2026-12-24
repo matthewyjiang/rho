@@ -677,6 +677,7 @@ fn display_rows_preserve_roles_and_visible_omissions() {
             saved_at: Some(7_000),
             key: None,
             turn_end: None,
+            settled: None,
             subagent: None,
         })
         .collect::<Vec<_>>();
@@ -688,6 +689,7 @@ fn display_rows_preserve_roles_and_visible_omissions() {
         saved_at: None,
         key: None,
         turn_end: None,
+        settled: None,
         subagent: None,
     });
     let locations = vec![None; rows.len()];

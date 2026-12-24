@@ -83,7 +83,7 @@ impl Edit {
             let missing = || invalid("this session has no local starter");
             let starter = session.choice.starter().cloned().ok_or_else(missing)?;
             let choice = sessions
-                .resolve(starter, None)
+                .resolve(starter, /*cwd*/ None)
                 .map_err(unreadable)?
                 .ok_or_else(missing)?;
             return Ok(ChildChoice::Following(
@@ -91,7 +91,7 @@ impl Edit {
             ));
         }
         let current = sessions
-            .resolve(session.id.clone(), None)
+            .resolve(session.id.clone(), /*cwd*/ None)
             .map_err(unreadable)?
             .ok_or_else(not_loaded)?;
         if current.source != session.id {
@@ -116,7 +116,7 @@ impl Sessions {
         params: wire::SessionStartedInheritParams,
     ) -> Result<wire::SessionStartedInheritResponse, RpcError> {
         self.refuse_when_stopping()?;
-        self.edit_children(&params.session, None).await?;
+        self.edit_children(&params.session, /*change*/ None).await?;
         Ok(wire::SessionStartedInheritResponse {})
     }
 

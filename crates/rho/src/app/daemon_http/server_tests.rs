@@ -56,6 +56,7 @@ use crate::app::{
         tokens::{unix_now, DaemonTokenSet},
     },
     http_guard::{AllowedHost, AllowedOrigin},
+    http_newcomers::Newcomers,
     mcp_server::token_store::Accounts,
 };
 
@@ -342,9 +343,14 @@ impl TestHarness {
         let server = tokio::spawn({
             let state = Arc::clone(&state);
             async move {
-                accept_until(&listener, &state, async {
-                    let _ = stopped.await;
-                })
+                accept_until(
+                    &listener,
+                    &Newcomers::with_limit("test", MAX_NEWCOMERS),
+                    &state,
+                    async {
+                        let _ = stopped.await;
+                    },
+                )
                 .await
             }
         });
@@ -373,6 +379,10 @@ impl TestHarness {
             .unwrap()
     }
 }
+
+/// How many connections without a token the harness takes: few, so a test
+/// can fill it.
+const MAX_NEWCOMERS: usize = 16;
 
 /// A WebSocket request to `addr` carrying bearer `secret`.
 fn authorized_request(
@@ -823,9 +833,14 @@ async fn the_first_token_check_closes_a_revoked_or_unreadable_tokens_websocket()
         );
         let (stop, stopped) = oneshot::channel::<()>();
         let server = tokio::spawn(async move {
-            accept_until(&listener, &state, async {
-                let _ = stopped.await;
-            })
+            accept_until(
+                &listener,
+                &Newcomers::with_limit("test", MAX_NEWCOMERS),
+                &state,
+                async {
+                    let _ = stopped.await;
+                },
+            )
             .await
         });
 
@@ -881,6 +896,33 @@ async fn binary_websocket_frames_are_refused_with_unsupported() {
     harness.stop().await;
 }
 
+// Covers: while someone without a token holds as many connections as the
+// bridge takes, from the device's own address, as through a proxy, a device
+// with a token still gets in, and the WebSocket it had open stays.
+// Owner: daemon_http::server, which tells the newcomers' limit who signed in.
+#[tokio::test]
+async fn a_device_gets_in_past_a_flood_without_a_token() {
+    let harness = TestHarness::start().await;
+    let request = || authorized_request(harness.addr, &harness.secret);
+    let (mut before, _) = connect_async(request()).await.unwrap();
+    let mut flood = Vec::new();
+    for _ in 0..=MAX_NEWCOMERS {
+        let mut held = tokio::net::TcpStream::connect(harness.addr).await.unwrap();
+        held.write_all(b"GET /ws HTTP/1.1\r\n").await.unwrap();
+        flood.push(held);
+    }
+    // Ends once the bridge closed the oldest, so it was full.
+    let _ = flood[0].read_to_end(&mut Vec::new()).await;
+
+    let (mut after, _) = connect_async(request()).await.unwrap();
+    for ws in [&mut before, &mut after] {
+        ws.send(WsMessage::Ping(vec![1].into())).await.unwrap();
+        let answer = ws.next().await.unwrap().unwrap();
+        assert_eq!(answer, WsMessage::Pong(vec![1].into()));
+    }
+    harness.stop().await;
+}
+
 // Covers: an in-place upgrade stops accepting and hands back the listening
 // socket, and each open WebSocket gets the daemon's answer to a request
 // already under way before it closes with `Away`; the drain ends once it has.
@@ -915,9 +957,14 @@ async fn upgrade_delivers_answers_under_way_then_closes_with_away() {
     let server = tokio::spawn({
         let state = Arc::clone(&state);
         async move {
-            let version = accept_until(&listener, &state, async { replaced.await.unwrap() })
-                .await
-                .unwrap();
+            let version = accept_until(
+                &listener,
+                &Newcomers::with_limit("test", MAX_NEWCOMERS),
+                &state,
+                async { replaced.await.unwrap() },
+            )
+            .await
+            .unwrap();
             (version, listener)
         }
     });

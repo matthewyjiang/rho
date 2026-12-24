@@ -268,6 +268,7 @@ impl<'a> HeadlessView<'a> {
             | SessionEvent::MessageInserted(_)
             | SessionEvent::RunStarted { .. }
             | SessionEvent::BoundaryApplied { .. }
+            | SessionEvent::Card(_)
             | SessionEvent::ApprovalWithdrawn { .. }
             | SessionEvent::PlanApprovalWithdrawn { .. }
             | SessionEvent::SecretWithdrawn { .. }

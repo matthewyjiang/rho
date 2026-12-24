@@ -12,10 +12,13 @@ use rho_protocol::{
 };
 use tokio::sync::{mpsc, watch};
 
-use super::{jobs_follow::JobsFollow, on_attachment, report_answer, Change, Control, Target, LOST};
+use super::{
+    jobs_follow::JobsFollow, on_attachment, report_answer, settle::with_client, Change, Control,
+    Target, LOST,
+};
 use crate::{
-    app::daemon_client::Daemon,
-    tui::{daemon_background::BackgroundUpdate, daemon_events::DaemonView},
+    app::{daemon_client::Daemon, machines_sync::View},
+    tui::{daemon_background::BackgroundUpdate, daemon_events::DaemonView, sync_state::SyncUpdate},
 };
 
 /// A control request that only reads; its answer arrives as a view.
@@ -30,6 +33,8 @@ pub(super) enum Read {
     /// The session's ended background work.
     BackgroundEnded,
     Inspect(SessionReport),
+    /// What this machine syncs.
+    Sync,
 }
 
 impl Read {
@@ -45,8 +50,7 @@ impl Read {
         let view = match self {
             Self::Mcp => {
                 let answer = on_attachment(&mut target, |link, session| async move {
-                    link.request::<SessionMcp>(&SessionMcpParams { session })
-                        .await
+                    link.ask::<SessionMcp>(&SessionMcpParams { session }).await
                 })
                 .await;
                 DaemonView::McpInventory(match answer {
@@ -62,11 +66,8 @@ impl Read {
                 let answer = on_attachment(&mut target, |link, session| {
                     let output = output.clone();
                     async move {
-                        link.request::<SessionProcesses>(&SessionProcessesParams {
-                            session,
-                            output,
-                        })
-                        .await
+                        link.ask::<SessionProcesses>(&SessionProcessesParams { session, output })
+                            .await
                     }
                 })
                 .await;
@@ -80,10 +81,8 @@ impl Read {
             }
             Self::BackgroundEnded => {
                 let answer = on_attachment(&mut target, |link, session| async move {
-                    link.request::<SessionBackgroundEnded>(&SessionBackgroundEndedParams::new(
-                        session,
-                    ))
-                    .await
+                    link.ask::<SessionBackgroundEnded>(&SessionBackgroundEndedParams::new(session))
+                        .await
                 })
                 .await;
                 DaemonView::Background(BackgroundUpdate::Ended(match answer {
@@ -91,9 +90,19 @@ impl Read {
                     None => Err(LOST.to_owned()),
                 }))
             }
+            Self::Sync => DaemonView::Sync(SyncUpdate::Read(
+                match with_client(&mut target, daemon, |link| async move {
+                    View::read(link.client()).await
+                })
+                .await
+                {
+                    Some(answer) => answer.map(Box::new).map_err(|error| error.to_string()),
+                    None => Err(LOST.to_owned()),
+                },
+            )),
             Self::Inspect(report) => {
                 let answer = on_attachment(&mut target, |link, session| async move {
-                    link.request::<SessionInspect>(&SessionInspectParams { session, report })
+                    link.ask::<SessionInspect>(&SessionInspectParams { session, report })
                         .await
                 })
                 .await;

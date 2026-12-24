@@ -1,9 +1,12 @@
 use pretty_assertions::assert_eq;
-use rho_sdk::{HostChoice, HostInputRequest, HostQuestion, SelectionMode};
+use ratatui::{backend::TestBackend, Terminal};
+use rho_protocol::display::{ToolBody, ToolCard, ToolCardStatus, ToolFamily, ToolHeader};
+use rho_sdk::{HostChoice, HostInputRequest, HostQuestion, SelectionMode, ToolCallId};
 
 use super::*;
 use crate::tui::{
     inline_shell::InlineShellMode,
+    process_peek::Listed,
     questionnaire::{QuestionnaireComposer, QuestionnaireResponseChannel},
     tests::test_app,
 };
@@ -176,6 +179,106 @@ fn tab_in_shell_mode_stays_in_the_command() {
     }
 }
 
+/// The keyboard on the only card, which still runs, with `confirm_form`
+/// waiting beside it.
+fn form_beside_a_card(draft: &str) -> (App, Terminal<TestBackend>) {
+    let mut app = test_app();
+    let mut terminal = Terminal::new(TestBackend::new(80, 24)).unwrap();
+    let mut card = ToolCard::new(
+        ToolCardStatus::Running,
+        ToolFamily::Default,
+        ToolHeader::shell("$", Some("build".into())),
+    );
+    card.body = ToolBody::Lines(vec!["output".into()]);
+    app.turn.tool_started(ToolCallId::new(), card);
+    app.input_ui.set_text(draft.into());
+    app.select_card(&mut terminal).unwrap();
+    app.open_request(confirm_form());
+    (app, terminal)
+}
+
+// Covers: Tab on the cards goes to the form whatever the draft would do with
+// a Tab, and before the person could read the form it leaves the keyboard on
+// the cards, not on a draft that the next Enter would send.
+// Owner: pure key policy with an injected clock.
+#[test]
+fn tab_on_the_cards_goes_to_the_form_or_nowhere() {
+    for draft in ["", "a message", "/compact"] {
+        for (shown_for, answers) in [(Duration::ZERO, false), (KEY_HOLD, true)] {
+            let (mut app, mut terminal) = form_beside_a_card(draft);
+            app.input_ui.mark_request_drawn(Instant::now() - shown_for);
+
+            app.handle_card_key(key(KeyCode::Tab), &mut terminal)
+                .unwrap();
+
+            let composer = app.input_ui.composer();
+            assert_eq!(
+                (
+                    composer.is_request(),
+                    matches!(composer, ComposerMode::Cards(_)),
+                ),
+                (answers, !answers),
+                "draft {draft:?}, shown for {shown_for:?}"
+            );
+        }
+    }
+}
+
+// Covers: Esc on the cards goes to a draft, or without one to the form, which
+// the next key pressed for the cards must not answer.
+// Owner: pure key policy with an injected clock.
+#[test]
+fn leaving_the_cards_never_answers_the_form() {
+    for (draft, at_form) in [("", true), ("a message", false)] {
+        let (mut app, mut terminal) = form_beside_a_card(draft);
+        app.input_ui
+            .mark_request_drawn(Instant::now() - KEY_HOLD * 2);
+
+        app.handle_card_key(key(KeyCode::Esc), &mut terminal)
+            .unwrap();
+        let used_up = app.settle_request_key(key(KeyCode::Enter), Instant::now());
+
+        assert_eq!(
+            (app.input_ui.composer().is_request(), used_up),
+            (at_form, at_form),
+            "draft {draft:?}"
+        );
+        assert!(app.input_ui.request_or_composer().is_request());
+    }
+}
+
+// Covers: Ctrl+T works from the cards, and a form that waited there holds its
+// keys once the list closes.
+// Owner: pure key policy with an injected clock.
+#[tokio::test]
+async fn the_list_opened_from_the_cards_never_answers_the_form() {
+    let ctrl_t = KeyEvent::new(KeyCode::Char('t'), KeyModifiers::CONTROL);
+    let (mut app, _terminal) = form_beside_a_card("");
+    app.input_ui
+        .mark_request_drawn(Instant::now() - KEY_HOLD * 2);
+
+    assert!(app.handle_sessions_key(ctrl_t));
+    assert!(app.sessions_view_open());
+    assert!(app.handle_sessions_key(ctrl_t));
+
+    assert!(app.input_ui.composer().is_request());
+    assert!(app.settle_request_key(key(KeyCode::Enter), Instant::now()));
+}
+
+// Covers: when the last card goes away on its own, the form doesn't take the
+// keyboard, so an Enter meant for that card can't answer it.
+// Owner: pure key policy; a PTY cannot press a key between the frames.
+#[test]
+fn a_form_stays_beside_when_the_last_card_goes_away() {
+    let (mut app, mut terminal) = form_beside_a_card("");
+    app.turn.clear_tool_calls();
+
+    terminal.draw(|frame| app.draw(frame)).unwrap();
+
+    assert!(matches!(app.input_ui.composer(), ComposerMode::Input));
+    assert!(app.input_ui.request_or_composer().is_request());
+}
+
 // Covers: once a form takes keys, a letter or paste it has no field for pauses
 // its countdown wherever the text goes; one within the pause was not for it.
 // Owner: pure key policy with an injected clock.
@@ -227,6 +330,25 @@ fn a_first_ctrl_c_does_not_follow_the_keyboard() {
     app.ctrl_c_streak = 1;
     app.go_to_message();
     assert_eq!(app.ctrl_c_streak, 0, "into the message box");
+}
+
+// Covers: the list of sessions gives the keyboard to a form that waited beside
+// the message box. A first Ctrl+C in the message box before that must not make
+// the next one dismiss the form.
+// Owner: pure key policy across a focus change.
+#[tokio::test]
+async fn a_first_ctrl_c_does_not_last_through_the_list_of_sessions() {
+    let mut app = test_app();
+    app.open_request(confirm_form());
+    app.go_to_message();
+    app.ctrl_c_streak = 1;
+    let ctrl_t = KeyEvent::new(KeyCode::Char('t'), KeyModifiers::CONTROL);
+    assert!(app.handle_sessions_key(ctrl_t));
+
+    app.close_panel_overlay();
+
+    assert!(app.input_ui.composer().is_request());
+    assert_eq!(app.ctrl_c_streak, 0);
 }
 
 // Covers: a request that comes while the list of sessions is open waits under
@@ -288,4 +410,35 @@ async fn a_look_at_the_list_of_sessions_still_leads_back_to_side() {
             "under list: {closes_under_list}, another: {another_follows}"
         );
     }
+}
+
+// Covers: Ctrl+C that closes a view over the session is the first of the two
+// that quit only while the message box has the keyboard. With a form open
+// underneath, the next one must not dismiss it.
+// Owner: pure key policy across a focus change.
+#[test]
+fn ctrl_c_out_of_a_view_does_not_count_for_a_form_underneath() {
+    let mut app = test_app();
+    let leave_view = |app: &mut App| {
+        app.open_listed_process(
+            "p1".into(),
+            "make".into(),
+            Listed {
+                label: "running".into(),
+                style: Default::default(),
+                live: true,
+                ran: None,
+            },
+        );
+        app.route_peek_event(Event::Key(KeyEvent::new(
+            KeyCode::Char('c'),
+            KeyModifiers::CONTROL,
+        )));
+        app.ctrl_c_streak
+    };
+    let over_message = leave_view(&mut app);
+    app.open_request(confirm_form());
+    let over_form = leave_view(&mut app);
+
+    assert_eq!((over_message, over_form), (1, 0));
 }

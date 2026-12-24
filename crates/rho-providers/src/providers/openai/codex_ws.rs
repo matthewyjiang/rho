@@ -24,7 +24,7 @@ use super::codex_steer::{
 };
 use crate::protocol::openai_responses::{
     handle_codex_sse_value, is_codex_turn_complete, CodexSseResponse, CodexSseState,
-    CodexTransport, InputItem, ResponsesBody, REASONING_DEADLINE_EXCEEDED,
+    CodexTransport, InputItem, ResponsesBody, REASONING_DEADLINE_EXCEEDED, RESPONSE_INCOMPLETE,
 };
 use rho_sdk::provider::PersistentReasoningTurn;
 
@@ -827,9 +827,13 @@ fn classify_model_error(error: ModelError, events_emitted: bool) -> CodexWsFailu
     // SSE. After output, the SDK decides whether to retry the turn.
     match error {
         // A persistent turn that ran out of time fails as itself: retrying
-        // would renew the deadline without the person asking.
+        // would renew the deadline without the person asking. Nor is an answer
+        // the provider chose to end early sent again, on either transport.
         ModelError::ProviderReported { ref error_type, .. }
-            if error_type == REASONING_DEADLINE_EXCEEDED =>
+            if matches!(
+                error_type.as_str(),
+                REASONING_DEADLINE_EXCEEDED | RESPONSE_INCOMPLETE
+            ) =>
         {
             CodexWsFailure::Model(error)
         }

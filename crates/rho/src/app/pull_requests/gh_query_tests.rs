@@ -5,8 +5,8 @@ use super::*;
 use crate::app::pull_requests::{
     gh::GH_ACTIONS,
     model::{
-        BranchId, ChangeKey, CheckRun, CheckStatus, CustomOffers, MergeMethod, Mergeable, Post,
-        PrDetail, PrId, PrState, PrSummary, Review, Rollup, Thread, ThreadState, Verdict,
+        BranchId, ChangeKey, CheckRun, CheckStatus, CustomOffers, Head, MergeMethod, Mergeable,
+        Post, PrDetail, PrId, PrState, PrSummary, Review, Rollup, Thread, ThreadState, Verdict,
     },
 };
 
@@ -24,7 +24,7 @@ fn repo(name: &str) -> RepoId {
 fn branch(name: &str, branch: &str) -> BranchId {
     BranchId {
         repo: repo(name),
-        branch: branch.to_owned(),
+        head: Head::Branch(branch.to_owned()),
     }
 }
 

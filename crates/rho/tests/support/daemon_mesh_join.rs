@@ -10,38 +10,47 @@ use pretty_assertions::assert_eq;
 use rho_protocol::{
     methods::{
         MeshGrantUpdate, MeshLink, MeshLinkAll, MeshLinkCode, MeshLinkMint, MeshList,
-        MeshRemoveEverywhere,
+        MeshRemoveEverywhere, MeshRename,
     },
     Client, DaemonId, DaemonIdentity, JoinOutcome, JoinedMachine, LinkGrant, LinkState,
     LinkedMachine, MeshGrantUpdateParams, MeshLinkAllParams, MeshLinkCodeParams,
     MeshLinkMintParams, MeshLinkParams, MeshListParams, MeshListResponse,
-    MeshRemoveEverywhereParams, MeshRemoveEverywhereResponse, PendingRemoval, PermissionMode,
-    VouchRefusal,
+    MeshRemoveEverywhereParams, MeshRemoveEverywhereResponse, MeshRenameParams, PendingRemoval,
+    PermissionMode, VouchRefusal,
 };
 use rho_providers::credentials::{CredentialStore, FileCredentialStore};
 
 use super::{
     auth::rpc_error,
-    devices::{serve_bridge, serve_bridge_at},
+    devices::{serve_bridge_at, serve_restartable_bridge},
+    serve_http::HeldAddress,
     sessions::Sandbox,
 };
 
 /// One machine: a daemon with a frontend connected directly, as over ssh,
 /// and, once it serves one, a bridge on loopback, which outlives a stop of
 /// the daemon.
-struct Machine {
-    sandbox: Sandbox,
-    client: Client,
+pub(super) struct Machine {
+    pub(super) sandbox: Sandbox,
+    pub(super) client: Client,
     bridge: Option<tokio::process::Child>,
-    /// Where its bridge listens, once it served one.
-    address: Option<String>,
+    /// Where its bridge listens, once it served one; given up last.
+    address: Option<HeldAddress>,
 }
 
 impl Machine {
-    /// A machine with no bridge yet.
-    async fn start() -> Self {
+    /// A machine with no bridge yet. It has a name of its own: the host's,
+    /// which it would go by otherwise, can be long enough to wrap the lines
+    /// a test reads.
+    pub(super) async fn start() -> Self {
         let sandbox = Sandbox::new();
-        let client = sandbox.start_daemon("fixed").await;
+        let unnamed = sandbox.start_daemon("fixed").await;
+        unnamed
+            .request::<MeshRename>(&MeshRenameParams::new("machine"))
+            .await
+            .unwrap();
+        // A connection keeps the name its hello gave.
+        let client = sandbox.connect().await;
         Self {
             sandbox,
             client,
@@ -51,7 +60,7 @@ impl Machine {
     }
 
     /// A machine with a bridge.
-    async fn serving() -> Self {
+    pub(super) async fn serving() -> Self {
         let mut machine = Self::start().await;
         machine.serve().await;
         machine
@@ -60,12 +69,12 @@ impl Machine {
     /// Starts its bridge: machines it links with from now on learn where
     /// it is, and dial it.
     async fn serve(&mut self) {
-        let (bridge, address) = serve_bridge(&self.sandbox).await;
+        let (bridge, address) = serve_restartable_bridge(&self.sandbox).await;
         self.bridge = Some(bridge);
         self.address = Some(address);
     }
 
-    fn identity(&self) -> DaemonIdentity {
+    pub(super) fn identity(&self) -> DaemonIdentity {
         self.client
             .daemon_identity()
             .expect("the daemon names itself")
@@ -75,15 +84,36 @@ impl Machine {
     /// Stops its bridge, as when the machine sleeps: no machine reaches
     /// it, nor it them, as it dials none, learning no bridge of the
     /// machines it linked.
-    async fn sleep(&mut self) {
+    pub(super) async fn sleep(&mut self) {
         let mut bridge = self.bridge.take().expect("it serves a bridge");
         bridge.kill().await.unwrap();
     }
 
     /// Starts its bridge again where it listened, as when it wakes.
-    async fn wake(&mut self) {
-        let address = self.address.clone().expect("it served a bridge");
-        self.bridge = Some(serve_bridge_at(&self.sandbox, &address).await.0);
+    pub(super) async fn wake(&mut self) {
+        let address = self.address.as_deref().expect("it served a bridge");
+        self.bridge = Some(serve_bridge_at(&self.sandbox, address).await.0);
+    }
+
+    /// Where its bridge listens.
+    pub(super) fn address(&self) -> &str {
+        self.address.as_deref().expect("it served a bridge")
+    }
+
+    /// Stops its daemon, as `rho daemon stop` does. A bridge it serves
+    /// starts it again once a machine dials.
+    pub(super) async fn stop(&self) {
+        let stopped = tokio::process::Command::from(self.sandbox.rho("fixed"))
+            .args(["daemon", "stop"])
+            .status()
+            .await
+            .unwrap();
+        assert!(stopped.success(), "rho daemon stop");
+    }
+
+    /// Starts its daemon again, once it stopped.
+    pub(super) async fn restart(&mut self) {
+        self.client = self.sandbox.start_daemon("fixed").await;
     }
 
     async fn list(&self) -> MeshListResponse {
@@ -166,7 +196,7 @@ impl Machine {
 /// `here` serves none yet. With one dialer, the connection the two list
 /// online is the one they keep, where two dialing at once may swap one
 /// for the other just after.
-async fn link(here: &Machine, there: &Machine) {
+pub(super) async fn link(here: &Machine, there: &Machine) {
     let code = there
         .client
         .request::<MeshLinkCode>(&MeshLinkCodeParams::default())

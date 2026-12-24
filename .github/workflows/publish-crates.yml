@@ -84,7 +84,7 @@ jobs:
         with:
           ref: ${{ needs.sdk-release-evidence.outputs.candidate-sha }}
       - name: Install Rust
-        uses: dtolnay/rust-toolchain@stable
+        uses: matthewyjiang/rho/.github/actions/rust@main
       - name: Cache Cargo registry
         uses: swatinem/rust-cache@v2
       - name: Authenticate to crates.io

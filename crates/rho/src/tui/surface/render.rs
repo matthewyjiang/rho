@@ -17,7 +17,7 @@ use super::{
     Editing, Keyboard, SurfaceView,
 };
 use crate::tui::{
-    markdown::{render_markdown, CodeFenceState},
+    markdown::{push_wrapped_markdown_without_copy_button, CodeFenceState, StreamLineStart},
     render::{clip_line, display_width, push_wrapped_text, spans_display_width, LineFill},
     theme::Theme,
 };
@@ -253,33 +253,40 @@ impl Painter<'_> {
     fn column(&self, children: &[Node], width: usize, titled: Titled) -> Block {
         let mut column = Block::default();
         let mut above: Option<&Node> = None;
-        let listed = |node: &Node| matches!(node, Node::Collapsible { .. });
-        let runs = children.chunk_by(|above, below| listed(above) && listed(below));
-        for (index, run) in runs.enumerate() {
-            let block = match run {
-                [Node::Text {
+        let (list, needs) = self.list(children, width);
+        for (index, (child, needed)) in children.iter().zip(needs).enumerate() {
+            let block = match child {
+                Node::Text {
                     text,
                     role: TextRole::Body,
-                }] if titled == Titled::Yes && index == 0 && is_bold_line(text) => {
+                } if titled == Titled::Yes && index == 0 && is_bold_line(text) => {
                     Block::plain(self.text(text, TextRole::Heading, width))
                 }
-                [child] => self.block(child, width),
-                run => self.collapsibles(run, width),
+                Node::Collapsible { .. } => self.collapsible(child, needed, &list),
+                child => self.block(child, width),
             };
             if block.lines.is_empty() {
                 continue;
             }
-            if above.is_some_and(|above| !sits_tight(above, &run[0])) {
+            if above.is_some_and(|above| !sits_tight(above, child)) {
                 column.lines.push(Line::default());
             }
             column.append(block);
-            above = run.last();
+            above = Some(child);
         }
         column
     }
 
     fn text(&self, text: &str, role: TextRole, width: usize) -> Vec<Line<'static>> {
-        let mut lines = render_markdown(text, width, &mut CodeFenceState::default()).lines;
+        // A surface registers no code blocks, so a COPY button would do nothing.
+        let mut lines = Vec::new();
+        push_wrapped_markdown_without_copy_button(
+            &mut lines,
+            text,
+            width,
+            &mut CodeFenceState::default(),
+            StreamLineStart::Fresh,
+        );
         let style = match role {
             TextRole::Heading => Theme::input_prompt(),
             TextRole::Body => return lines,
@@ -390,7 +397,7 @@ impl Painter<'_> {
                 return modal;
             }
             Node::Collapsible { .. } => {
-                return self.collapsibles(std::slice::from_ref(node), width);
+                return self.column(std::slice::from_ref(node), width, Titled::No);
             }
             Node::Button {
                 focus,
@@ -608,7 +615,8 @@ fn is_bold_line(text: &str) -> bool {
 }
 
 /// Whether `below` follows `above` in a column with no blank line between:
-/// a divider and its neighbors, lines of text, and a run of checkboxes.
+/// a divider and its neighbors, lines of text, a run of checkboxes, and
+/// Collapsibles.
 fn sits_tight(above: &Node, below: &Node) -> bool {
     let prose = |node: &Node| {
         matches!(

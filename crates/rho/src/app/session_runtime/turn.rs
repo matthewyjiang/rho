@@ -27,7 +27,7 @@ use super::{
 };
 use crate::app::background_delivery::BackgroundSources;
 use crate::config::Config;
-use crate::session::{tree::TurnEnd, workspace_checkpoint::CheckpointOutcome};
+use crate::session::{settled_turn::TurnEnd, workspace_checkpoint::CheckpointOutcome};
 use crate::tools::request_secret::SessionSecretAsks;
 
 /// A model turn: `model` is what the run sends, `display` the prompt as the
@@ -248,7 +248,10 @@ impl SessionRuntime {
             for text in self.opening_notices.drain(..).chain(paused) {
                 io.emit(SessionEvent::Notice { text });
             }
-            self.drive_run(prompt, &checkpoint, input, displays, io)
+            if let Some(card) = self.opening_card.take() {
+                io.emit(SessionEvent::Card(card));
+            }
+            self.drive_run(prompt, &checkpoint, input, displays, io, process_config)
                 .await
         }
         .await;
@@ -274,6 +277,7 @@ impl SessionRuntime {
         input: RunInput,
         displays: OfferedDisplays,
         io: &mut TurnIo,
+        process_config: &Config,
     ) -> anyhow::Result<TurnOutcome> {
         let mut next_instructions = self.prepare_instructions().await;
         let started = match input {
@@ -288,8 +292,10 @@ impl SessionRuntime {
         let mut run = match started {
             Ok(run) => run,
             Err(error) => {
+                let error = anyhow::Error::from(error);
+                self.persist_failed_turn(prompt, checkpoint, &error, process_config);
                 self.dispatch_failed(&error.to_string());
-                return Err(error.into());
+                return Err(error);
             }
         };
         prompt.activate(ActiveWork::model_run(&run, checkpoint.clone()));
@@ -347,7 +353,7 @@ impl SessionRuntime {
                 self.adopt_instructions(&mut next_instructions);
             }
             io.emit(SessionEvent::RunClosed);
-            self.persist_failed_turn(checkpoint);
+            self.persist_failed_turn(prompt, checkpoint, &error, process_config);
             self.dispatch_failed(&error.to_string());
             return Err(error);
         }
@@ -363,7 +369,7 @@ impl SessionRuntime {
         io.emit(SessionEvent::RunFinished { context });
         match outcome {
             Ok(outcome) => {
-                if let Err(error) = self.settle_turn(checkpoint, &outcome) {
+                if let Err(error) = self.settle_turn(prompt, checkpoint, &outcome) {
                     self.dispatch_failed(&error.to_string());
                     return Err(error);
                 }
@@ -375,8 +381,9 @@ impl SessionRuntime {
                 Ok(TurnOutcome::Completed(outcome))
             }
             Err(rho_sdk::Error::Cancelled) => {
+                let settled = prompt.settle(TurnEnd::Cancelled);
                 if let Err(error) =
-                    self.persist_turn(checkpoint, TurnEnd::Cancelled, /*assistant_text*/ None)
+                    self.persist_turn(checkpoint, settled, /*assistant_text*/ None)
                 {
                     self.dispatch_failed(&error.to_string());
                     return Err(error);
@@ -384,9 +391,10 @@ impl SessionRuntime {
                 Ok(TurnOutcome::Cancelled)
             }
             Err(error) => {
-                self.persist_failed_turn(checkpoint);
+                let error = anyhow::Error::from(error);
+                self.persist_failed_turn(prompt, checkpoint, &error, process_config);
                 self.dispatch_failed(&error.to_string());
-                Err(error.into())
+                Err(error)
             }
         }
     }

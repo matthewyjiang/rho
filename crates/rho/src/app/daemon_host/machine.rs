@@ -21,8 +21,11 @@ use rho_protocol::{
     ForgeService, FsService, GitService, HostInfo, HostInfoParams, HostPath, HostService,
     HostStreamWriter, LoginStream, RpcError, RuntimeInstallParams, RuntimeInstallResponse,
     RuntimeLoginCodeParams, RuntimeLoginCodeResponse, RuntimeLoginParams, RuntimeLoginResponse,
-    RuntimeSignInStatusParams, RuntimeSignInStatusResponse, ShellService, WorktreeDeleteParams,
-    WorktreeDeleteResponse, WorktreeListParams, WorktreeListResponse,
+    RuntimeSignInStatusParams, RuntimeSignInStatusResponse, ShellService, TriggerRunAnswer,
+    TriggerWatch, TriggersListParams, TriggersPauseParams, TriggersPauseResponse,
+    TriggersRemoveParams, TriggersRemoveResponse, TriggersRunParams, TriggersSaveParams,
+    TriggersSaveResponse, WorktreeDeleteParams, WorktreeDeleteResponse, WorktreeListParams,
+    WorktreeListResponse,
 };
 
 use super::{
@@ -40,6 +43,7 @@ use crate::{
     app::{
         mesh::identity::ThisMachine,
         pull_requests::ForgeRegistry,
+        triggers::By,
         user_login::{Login, UserLogin},
     },
     claude_runtime::install::has_npm,
@@ -73,6 +77,9 @@ pub(super) struct Machine {
     sessions: std::sync::Weak<super::sessions::Sessions>,
     /// Shared with the sessions, which remove those of dropped ones.
     made_folders: std::sync::Arc<super::machine_fs::MadeFolders>,
+    /// The searches of folders for the repositories they hold, shared with
+    /// the sessions, so a folder has one at a time.
+    folder_repos: std::sync::Arc<super::machine_git::FolderRepos>,
     pub(super) uploads: super::sessions::uploads::Service,
 }
 
@@ -99,13 +106,15 @@ impl Machine {
     }
 
     /// The machine of the daemon `this_machine`, which its links name,
-    /// whose sessions a linked machine controls are `sessions`.
+    /// whose sessions a linked machine controls are `sessions`, and which
+    /// passes the settings `shared` holds on to linked machines.
     pub(super) fn with_mesh(
         mut self,
         this_machine: ThisMachine,
         sessions: std::sync::Arc<super::sessions::Sessions>,
+        shared: std::sync::Arc<super::shared_setup::SharedStore>,
     ) -> Self {
-        self.mesh = Mesh::of(this_machine, sessions);
+        self.mesh = Mesh::of(this_machine, sessions, shared);
         self.devices.reach_mesh(self.mesh.reach());
         self
     }
@@ -132,6 +141,7 @@ impl Machine {
             sessions: std::sync::Arc::downgrade(sessions),
             made_folders: std::sync::Arc::clone(sessions.made_folders()),
             forges: std::sync::Arc::clone(sessions.forges()),
+            folder_repos: std::sync::Arc::clone(sessions.folder_repos()),
             ..Self::with(rho_home, login, daemon)
         }
     }
@@ -162,6 +172,7 @@ impl Machine {
         Self {
             sessions: std::sync::Arc::downgrade(sessions),
             made_folders: std::sync::Arc::clone(sessions.made_folders()),
+            folder_repos: std::sync::Arc::clone(sessions.folder_repos()),
             ..Self::without_login(rho_home)
         }
     }
@@ -192,6 +203,8 @@ impl Machine {
             mesh: Mesh::default(),
             sessions: Default::default(),
             made_folders: std::sync::Arc::new(super::machine_fs::MadeFolders::new(rho_home)),
+            // Its own; the daemon's machine shares the sessions' searches.
+            folder_repos: std::sync::Arc::default(),
             uploads: super::sessions::uploads::Service::default(),
             login,
         }
@@ -256,6 +269,12 @@ impl Machine {
         &self.made_folders
     }
 
+    /// What the folder at `folder` holds, searched as the daemon's sessions
+    /// search it.
+    pub(super) async fn folder_repos(&self, folder: &Path) -> super::machine_git::Found {
+        self.folder_repos.look(&self.forges, folder).await
+    }
+
     fn sessions(&self) -> Result<std::sync::Arc<super::sessions::Sessions>, RpcError> {
         self.sessions
             .upgrade()
@@ -277,6 +296,43 @@ impl rho_protocol::WorktreeService for Machine {
         let sessions = self.sessions()?;
         let results = sessions.delete_worktree_folders(params.worktrees).await?;
         Ok(WorktreeDeleteResponse::new(results))
+    }
+}
+
+impl rho_protocol::TriggerService for Machine {
+    async fn list(&self, _params: TriggersListParams) -> Result<TriggerWatch, RpcError> {
+        Ok(TriggerWatch::new(self.sessions()?.triggers().follow()?))
+    }
+
+    async fn save(&self, params: TriggersSaveParams) -> Result<TriggersSaveResponse, RpcError> {
+        let sessions = self.sessions()?;
+        let saved = sessions.triggers().save(params.trigger, By::Person);
+        let printed = sessions.answer_on_trigger(saved).await?;
+        Ok(TriggersSaveResponse::new(printed))
+    }
+
+    async fn remove(
+        &self,
+        params: TriggersRemoveParams,
+    ) -> Result<TriggersRemoveResponse, RpcError> {
+        self.sessions()?.triggers().remove(&params.name)?;
+        Ok(TriggersRemoveResponse::default())
+    }
+
+    async fn pause(&self, params: TriggersPauseParams) -> Result<TriggersPauseResponse, RpcError> {
+        let sessions = self.sessions()?;
+        sessions
+            .triggers()
+            .pause(&params.name, params.paused, By::Person)?;
+        Ok(TriggersPauseResponse::default())
+    }
+
+    async fn run(&self, params: TriggersRunParams) -> Result<TriggerRunAnswer, RpcError> {
+        let sessions = self.sessions()?;
+        let run = sessions
+            .triggers()
+            .run(&params.name, params.text.as_deref());
+        sessions.answer_on_trigger(run).await
     }
 }
 
@@ -492,6 +548,10 @@ impl HostService for Machine {
     }
 
     fn worktrees(&self) -> &impl rho_protocol::WorktreeService {
+        self
+    }
+
+    fn triggers(&self) -> &impl rho_protocol::TriggerService {
         self
     }
 }

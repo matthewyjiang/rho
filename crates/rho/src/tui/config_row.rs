@@ -9,7 +9,8 @@ use rho_protocol::{SettingKey, SettingValue};
 use serde::{Deserialize, Serialize};
 
 use super::{
-    daemon_settings::SettingsNamespace, PickerBadge, PickerBadgeTone, PickerItem, UiPicker,
+    daemon_settings::SettingsNamespace, machines::MachineRow, sync_machines::SyncRow, PickerBadge,
+    PickerBadgeTone, PickerItem, UiPicker,
 };
 use crate::permission::PermissionMode;
 
@@ -53,6 +54,14 @@ pub(super) enum ConfigRow {
         namespace: SettingsNamespace,
         key: SettingKey,
     },
+    /// A row of `/machines`.
+    Machine(MachineRow),
+    /// Opens the line editor on `key`'s value for all machines.
+    EnterValue { key: SettingKey },
+    /// Takes the value all machines share for the setting `key` is part of.
+    UseShared { key: SettingKey },
+    /// A row about syncing in `/machines`.
+    Sync(SyncRow),
     /// Turns the advisor on with `model`, in one write.
     EnableAdvisor { model: SettingValue },
 }
@@ -76,7 +85,7 @@ pub(super) fn permission_mode_picker(mode: PermissionMode) -> UiPicker {
         PermissionMode::ALL
             .into_iter()
             .map(|candidate| PickerItem {
-                detail: Some(permission_mode_description(candidate).into()),
+                detail: Some(candidate.description().into()),
                 badge: (candidate == mode).then_some(PickerBadge {
                     text: "selected".into(),
                     tone: PickerBadgeTone::Selected,
@@ -88,22 +97,4 @@ pub(super) fn permission_mode_picker(mode: PermissionMode) -> UiPicker {
             })
             .collect(),
     )
-}
-
-fn permission_mode_description(mode: PermissionMode) -> &'static str {
-    match mode {
-        PermissionMode::Bypass => "No permission checks.",
-        PermissionMode::Auto => {
-            "Classifier reviews new files, processes, and outside-workspace reads; tracked and already-approved workspace edits are free."
-        }
-        PermissionMode::AllowEdits => {
-            "Tracked and already-approved workspace edits are free; ask before new files, processes, and outside-workspace reads."
-        }
-        PermissionMode::Plan => {
-            "Investigate the workspace; writes, processes, and outside-workspace reads are denied."
-        }
-        PermissionMode::Supervised => {
-            "Ask before writes, processes, and outside-workspace reads."
-        }
-    }
 }

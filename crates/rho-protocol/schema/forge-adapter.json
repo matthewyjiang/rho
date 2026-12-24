@@ -218,8 +218,22 @@
       "description": "What `branch` reads.",
       "properties": {
         "branch": {
-          "description": "The branch, such as `fix/login`.",
-          "type": "string"
+          "description": "The branch, such as `fix/login`. Absent only for an adapter whose\n`describe` gives `lookup` `commit`, when the head is detached.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "head_oid": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/CommitId"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The commit the checkout's head is at, whole. Sent only to an adapter\nwhose `describe` gives `lookup` `commit`."
         },
         "host": {
           "description": "The forge's host.",
@@ -232,8 +246,7 @@
       },
       "required": [
         "host",
-        "repo",
-        "branch"
+        "repo"
       ],
       "type": "object"
     },
@@ -497,6 +510,18 @@
             "array",
             "null"
           ]
+        },
+        "lookup": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Lookup"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": "branch",
+          "description": "What `branch` finds a pull request by. Absent: `branch`."
         },
         "name": {
           "description": "The forge's name, as rho shows it, such as `Gitea`.",
@@ -902,6 +927,21 @@
       "description": "A host an adapter's links are on: `review.example.com`, or\n`*.review.example.com` for each of its subdomains and not itself. In\nlowercase, with no scheme, port or path.",
       "pattern": "^(\\*\\.)?[a-z0-9]([a-z0-9-]*[a-z0-9])?(\\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)*$",
       "type": "string"
+    },
+    "Lookup": {
+      "description": "What an adapter's `branch` finds a pull request by.",
+      "oneOf": [
+        {
+          "const": "branch",
+          "description": "The branch's name. rho asks `branch` only for a branch other than\n`origin`'s default.",
+          "type": "string"
+        },
+        {
+          "const": "commit",
+          "description": "The branch's name or the commit, `head_oid`, for a forge whose\nreviews come from commits rather than branches. rho sends `head_oid`\neach time, and also asks for a detached head, without `branch`, and\nfor the default branch, when the head has a commit `origin`'s\ndefault branch doesn't.",
+          "type": "string"
+        }
+      ]
     },
     "MergeMethod": {
       "description": "A way to merge a pull request.",

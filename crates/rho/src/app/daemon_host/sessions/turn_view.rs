@@ -262,7 +262,7 @@ impl DaemonView {
                 match &event {
                     SessionEvent::RunStarted { .. } => keep.run_started(),
                     SessionEvent::Run(RunEvent::ModelCallCompleted { metrics, .. }) => {
-                        keep.model_call_completed(metrics);
+                        keep.model_call_completed(metrics, &cost.request_usage());
                     }
                     SessionEvent::Run(RunEvent::CompactionCompleted { .. }) => {
                         keep.prefix_rewritten();

@@ -12,8 +12,8 @@
 //!
 //! An edit holds the file's edit lock from the read its revision is checked
 //! against through its write, as a `config.toml` edit does, so no other rho
-//! process replaces the file in between. A text editor takes no lock, so
-//! its save can still land in that window, which lasts microseconds.
+//! process replaces the file in between. A text editor takes no lock; its
+//! save in that window is a conflict too, and stays.
 
 use std::{
     io,
@@ -23,7 +23,10 @@ use std::{
 use rho_protocol::{ConfigRevision, ErrorCode, RpcError};
 
 use super::text_file;
-use crate::hooks::HookConfigError;
+use crate::{
+    config_writer::{replace_if_unchanged, replace_regular_if_unchanged, ReplacedAccess},
+    hooks::HookConfigError,
+};
 
 /// The hooks files the daemon writes: the user's, and any project's a
 /// client names.
@@ -126,17 +129,33 @@ impl HooksStore {
         let replacement = edit(&current)?;
         let written = match &replacement {
             Replacement::Text(text) => {
+                target.refuse_project_link()?;
                 target
                     .check(text)
                     .map_err(|error| RpcError::new(ErrorCode::InvalidParams, error.to_string()))?;
-                crate::config_writer::write_bytes_atomically(path, text.as_bytes())
+                let replace = match target {
+                    HooksTarget::User(_) => replace_if_unchanged,
+                    HooksTarget::Project { .. } => replace_regular_if_unchanged,
+                };
+                let replaced = replace(
+                    path,
+                    current.bytes.as_deref(),
+                    text.as_bytes(),
+                    ReplacedAccess::KeptOrPrivate,
+                );
+                text_file::saved(path, replaced)
             }
-            Replacement::Delete => match std::fs::remove_file(path) {
-                Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
-                removed => removed,
-            },
+            // Already gone. A link that leads nowhere is still there to delete.
+            Replacement::Delete
+                if path
+                    .symlink_metadata()
+                    .is_err_and(|error| error.kind() == io::ErrorKind::NotFound) =>
+            {
+                Ok(())
+            }
+            Replacement::Delete => text_file::remove(path, current.bytes.as_deref()),
         };
-        written.map_err(|error| text_file::not_written(path, &error))?;
+        written?;
         Ok(text_file::revision(match &replacement {
             Replacement::Text(text) => Some(text.as_bytes()),
             Replacement::Delete => None,
@@ -148,6 +167,19 @@ impl HooksTarget {
     fn path(&self) -> &Path {
         match self {
             Self::User(path) | Self::Project { path, .. } => path,
+        }
+    }
+
+    /// Refuses new text for a project's file that is itself a link: a project
+    /// may come from anyone, and could have the edit land in the user's. Its
+    /// `.rho` folder may be one, as when checkouts share it.
+    fn refuse_project_link(&self) -> Result<(), RpcError> {
+        match self {
+            Self::Project { path, .. } if path.is_symlink() => Err(text_file::invalid(format!(
+                "{} is a link, so rho does not change it",
+                path.display()
+            ))),
+            Self::Project { .. } | Self::User(_) => Ok(()),
         }
     }
 
@@ -180,3 +212,7 @@ impl Snapshot {
             .transpose()
     }
 }
+
+#[cfg(test)]
+#[path = "hooks_store_tests.rs"]
+mod tests;

@@ -54,6 +54,8 @@ pub(super) struct SessionAssemblyOptions<'a, ExtendTools, Approval, Options> {
     pub(crate) surfaces: Option<crate::tools::ui::SurfaceHost>,
     /// The session's side of the daemon's pull request service.
     pub(crate) pull_requests: Option<crate::app::pull_requests::PullRequestInbox>,
+    /// The session's side of the daemon's triggers.
+    pub(crate) triggers: Option<crate::app::triggers::TriggerInbox>,
     /// The session's way to the daemon's browser.
     pub(crate) browser: Option<crate::browser::SessionBrowser>,
     pub mcp_elicitation: crate::tools::mcp::McpElicitationSupport,
@@ -234,6 +236,7 @@ where
         questionnaire_enabled,
         surfaces,
         pull_requests,
+        triggers,
         browser,
         mcp_elicitation,
         session_secret_asks,
@@ -336,6 +339,7 @@ where
         questionnaire_enabled,
         surfaces,
         pull_requests,
+        triggers,
         browser,
         mcp_elicitation,
         session_secret_asks,

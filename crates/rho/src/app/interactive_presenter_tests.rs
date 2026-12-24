@@ -479,35 +479,57 @@ fn failed_skill_load_keeps_reason_visible() {
     );
 }
 
-// Covers: shell start cards must expose the typed timeout budget fact
+// Covers: a shell card has a timeout fact for the live clock from its start
+// through every progress update, and once finished only a timeout that is set
 // Owner: interactive presenter
 #[test]
-fn shell_start_card_includes_timeout_fact() {
-    use rho_protocol::display::{ToolCardStatus, ToolFact, ToolHeader};
+fn shell_card_keeps_its_clock_while_the_call_runs() {
+    use rho_protocol::display::{ToolCard, ToolFact};
 
+    let timeouts = |card: ToolCard| {
+        let facts = card.facts.into_iter();
+        facts
+            .filter(|fact| matches!(fact, ToolFact::Timeout { .. }))
+            .collect::<Vec<_>>()
+    };
     let dir = tempfile::TempDir::new().unwrap();
-    let with_timeout = ToolView {
-        kind: ToolKind::Bash,
-        name: "bash".into(),
-        arguments: serde_json::json!({
-            "command": "sleep 1",
-            "timeout_seconds": 30
-        }),
-        metadata: Default::default(),
-    };
-    let card = start_card(&with_timeout, dir.path());
-    assert_eq!(card.status, ToolCardStatus::Running);
-    assert_eq!(card.header, ToolHeader::shell("$", Some("sleep 1".into())));
-    assert_eq!(card.facts, vec![ToolFact::Timeout { seconds: Some(30) }]);
-
-    let no_timeout = ToolView {
-        kind: ToolKind::Bash,
-        name: "bash".into(),
-        arguments: serde_json::json!({ "command": "true" }),
-        metadata: Default::default(),
-    };
-    let card = start_card(&no_timeout, dir.path());
-    assert_eq!(card.facts, vec![ToolFact::Timeout { seconds: None }]);
+    for (arguments, running, finished) in [
+        (
+            serde_json::json!({ "command": "make", "timeout_seconds": 30 }),
+            vec![ToolFact::Timeout { seconds: Some(30) }],
+            vec![ToolFact::Timeout { seconds: Some(30) }],
+        ),
+        (
+            serde_json::json!({ "command": "make" }),
+            vec![ToolFact::Timeout { seconds: None }],
+            vec![],
+        ),
+    ] {
+        let view = ToolView {
+            kind: ToolKind::Bash,
+            name: "bash".into(),
+            arguments,
+            metadata: Default::default(),
+        };
+        let progress = rho_sdk::tool::ToolProgress::new("stdout:\nstep 1\n");
+        let cards = [
+            start_card(&view, dir.path()),
+            progress_card(Some((&view, dir.path())), &progress),
+            finished_card(
+                &view,
+                "stdout:\nstep 1\n",
+                /*ok*/ true,
+                dir.path(),
+                /*data*/ None,
+            ),
+        ];
+        assert_eq!(
+            cards.map(timeouts),
+            [running.clone(), running, finished],
+            "{}",
+            view.arguments
+        );
+    }
 }
 
 // Covers: MCP start cards show the remote tool verb, server, and remaining

@@ -10,12 +10,13 @@ use tokio::sync::mpsc;
 
 use crate::{
     app::session_runtime::{
-        test_support::built_on, PlanReport, SessionEvent, SessionRuntime, SessionStorage, Turn,
-        TurnControl, TurnIo, TurnOutcome, TurnStart, TurnView,
+        test_support::built_on, CancelCause, PlanReport, PromptScope, SessionEvent, SessionHandle,
+        SessionRuntime, SessionStorage, Turn, TurnControl, TurnIo, TurnOutcome, TurnStart,
+        TurnView,
     },
     config::Config,
     permission::PermissionMode,
-    session::Session as StoredSession,
+    session::{settled_turn::TurnEnd, Session as StoredSession},
     tools::{plan_exit::PlanExitDecision, sdk_registry::AppToolSet},
 };
 
@@ -244,6 +245,32 @@ async fn the_plan_handoff_follows_the_decision_and_the_turn() {
         );
         drop(prompt);
         runtime.shutdown().await;
+    }
+}
+
+// Covers: a cancelled turn is saved with what first cancelled it, and only
+// a prompt's later turns say they go on from the first.
+// Owner: session runtime prompt turns
+#[test]
+fn a_prompts_turns_settle_with_why_they_were_cancelled() {
+    use CancelCause::{ReasoningDeadline, Stopped, TimeLimit};
+    let handle = SessionHandle::detached_for_tests();
+    let cases = [
+        (vec![TimeLimit], TurnEnd::TimedOut),
+        (vec![ReasoningDeadline], TurnEnd::ReasoningDeadline),
+        (vec![Stopped, TimeLimit], TurnEnd::Cancelled),
+    ];
+    for (causes, end) in cases {
+        let prompt = PromptScope::begin(&handle);
+        let first = prompt.settle(TurnEnd::TokenLimit);
+        for cause in causes {
+            handle.cancel_for(cause);
+        }
+        let second = prompt.settle(TurnEnd::Cancelled);
+        assert_eq!(
+            [(first.end, first.continues), (second.end, second.continues)],
+            [(TurnEnd::TokenLimit, false), (end, true)]
+        );
     }
 }
 

@@ -3,7 +3,8 @@
 //! changes. A settings namespace read with `rho/config/get` sends
 //! `rho/config/changed`; the models read with `rho/model/list` send
 //! `rho/model/changed`; the jobs listed with `rho/job/list` and `follow`
-//! send `rho/job/changed`. Shared settings send only an invalidation,
+//! send `rho/job/changed`; the triggers read with `rho/triggers/list` send
+//! `rho/triggers/changed`. Shared settings send only an invalidation,
 //! `rho/shared/changed`, after `rho/shared/get`.
 //!
 //! For whole states published into a watch, a forwarder compares
@@ -31,8 +32,10 @@ use crate::{
         ConfigChangedNotification, ConfigChangedParams, ConfigGetResponse, ConfigNamespace,
         FinishedJobs, JobChangedNotification, JobChangedParams, JobListResponse,
         ModelChangedNotification, ModelList, SharedChangedNotification, SharedChangedParams,
+        TriggerList, TriggersChangedNotification,
     },
     server_outbox::{Outbox, Outgoing},
+    server_triggers::TriggerWatch,
 };
 
 /// The daemon's state of one settings namespace, published whole each time
@@ -78,6 +81,7 @@ pub(super) enum Watched {
     Models,
     Shared,
     Jobs,
+    Triggers,
 }
 
 /// A watched state's current forwarder.
@@ -155,6 +159,27 @@ impl Forwarders {
             (sent != next).then(|| {
                 notification::<ModelChangedNotification>(next)
                     .expect("model notifications hold only JSON data")
+            })
+        });
+    }
+
+    /// Answers a `rho/triggers/list` with `watch`'s current list through
+    /// `answer`, then forwards each later list that differs, as
+    /// [`Self::watch_models`] does.
+    ///
+    /// # Panics
+    ///
+    /// Outside a Tokio runtime.
+    pub(crate) fn watch_triggers(
+        self: &Arc<Self>,
+        TriggerWatch(receiver): TriggerWatch,
+        outbox: Outbox,
+        answer: impl FnOnce(&TriggerList),
+    ) {
+        self.watch(Watched::Triggers, receiver, outbox, answer, |sent, next| {
+            (sent != next).then(|| {
+                notification::<TriggersChangedNotification>(next)
+                    .expect("trigger notifications hold only JSON data")
             })
         });
     }

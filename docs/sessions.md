@@ -319,8 +319,10 @@ offers, with the same rules. Know these before you approve one:
   session it starts then opens in the workspace's permission mode.
 - A new session gets the agent session's environment, including its
   `RHO_TRUST_PROJECT_*` variables. The target workspace's project agents,
-  plugins, and hooks load only if those allow it. Starting a session there
-  grants it no trust. See [Environment](/daemon#environment).
+  plugins, and hooks load only if those allow it. Without
+  `RHO_TRUST_PROJECT_HOOKS`, hooks follow the
+  [setting](/hooks/protocol#trust), if the agent session trusts its own
+  project's. Starting a session there grants it no trust. See [Environment](/daemon#environment).
 - An agent can't answer another session's approvals or plan approvals. That
   session waits until a person answers from a Rho frontend.
 - An agent can answer the questions of a session it started, with `answer`.
@@ -387,7 +389,7 @@ The session id comes back qualified, `mac:<id>`, and every other action takes it
 
 What the other machine lets this one do there decides what the agent may do, as [What a linked machine may do here](/mesh#what-a-linked-machine-may-do-here) describes: its folders, and the most permissive mode a session it starts there runs in. Beyond that:
 
-- The session there runs with that machine's environment and credentials, in its permission mode up to the cap, and its approvals wait for a person on that machine.
+- The session opens with that machine's environment, credentials and settings, in at most the mode the link allows. A stricter mode chosen for the starter's child sessions, even an inherited one, lowers that cap. Later changes on the starter don't reach a child already on another machine. Approvals wait for a person there.
 - It, and every session it starts, use `sessions` on their own machine only, and never open in a more permissive mode than the cap. So a session one machine started on a second can't reach a third, or back.
 - The cap holds a prompt but not yet a steer: such a session may steer a turn running in a more permissive mode, which a person here set. Every call it makes waits for that person's approval first, as its own mode is below bypass.
 - A session whose own grant is limited to some folders can't reach another machine, as its folders name this machine's paths.

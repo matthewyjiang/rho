@@ -1,6 +1,6 @@
 //! The session catalog: the saved sessions a person can resume, as a
 //! frontend lists, renames, and deletes them, so ACP's `session/list` and
-//! `session/delete` (#1670) and the TUI's sessions hub (#1667) stop reading
+//! `session/delete` (#1670) and the TUI's list of sessions need not read
 //! session files themselves. Resuming one is [`super::SESSION_ATTACH`],
 //! which reopens a saved session the daemon has not loaded.
 

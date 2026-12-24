@@ -16,7 +16,7 @@ use rho_sdk::{
 };
 use serde_json::{json, Value};
 
-use super::sdk_registry::StaticToolBundle;
+use super::sdk_registry::{IdleDelivery, StaticToolBundle, ToolCaller};
 use crate::app::pull_requests::{
     CheckCounts, Gate, LastRead, LinkOrigin, Linked, ListedPullRequest, Mergeable, PrState,
     PullRequestError, PullRequestInbox, Rollup, Unlinked, Unwatched, Watched,
@@ -164,17 +164,32 @@ impl Tool for PullRequestTool {
     }
 }
 
+/// The pull request tools `caller` may use over one session's inbox.
+pub(super) fn bundles(
+    inbox: &PullRequestInbox,
+    caller: ToolCaller,
+) -> impl Iterator<Item = StaticToolBundle> {
+    // A watch's news needs a turn the daemon starts to deliver it.
+    let watch = match caller {
+        ToolCaller::RhoLoop | ToolCaller::ExternalAgent(IdleDelivery::WakeTurn) => {
+            Some(watch_bundle(inbox))
+        }
+        ToolCaller::ExternalAgent(IdleDelivery::NextPrompt) => None,
+    };
+    watch.into_iter().chain([link_bundle(inbox)])
+}
+
 /// `watch_pull_request` and `unwatch_pull_request` over one session's
 /// inbox, declared directly: an agent needs them as soon as it opens or
 /// pushes to a pull request.
-pub(super) fn watch_bundle(inbox: &PullRequestInbox) -> StaticToolBundle {
+fn watch_bundle(inbox: &PullRequestInbox) -> StaticToolBundle {
     StaticToolBundle::new(tools(inbox, &[Action::Watch, Action::Unwatch]))
 }
 
 /// `link_pull_request`, `unlink_pull_request` and
 /// `list_session_pull_requests` over one session's inbox, reached through
 /// `codemode`.
-pub(super) fn link_bundle(inbox: &PullRequestInbox) -> StaticToolBundle {
+fn link_bundle(inbox: &PullRequestInbox) -> StaticToolBundle {
     StaticToolBundle::script_only(
         tools(inbox, &[Action::Link, Action::Unlink, Action::List]),
         "`link_pull_request`, `unlink_pull_request` and `list_session_pull_requests`: link this session to a pull request it works on, unlink it, or list its links",

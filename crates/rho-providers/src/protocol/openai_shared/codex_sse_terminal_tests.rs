@@ -74,43 +74,96 @@ fn error_events_map_provider_fields_or_transport_fallbacks() {
     }
 }
 
-// Covers: an incomplete response after streamed output still fails with the
-// provider's reason rather than reporting the partial content as completed,
-// mirroring the websocket transport's handling.
+// Covers: a content filter or the output limit ends the turn with its text and
+// a typed stop, never running a tool call that was cut off; with nothing to
+// keep (raw reasoning is no answer), or no listener for the stop, it fails
+// with the provider's reason, and any other reason always does
 // Owner: providers stream parse
 #[test]
-fn response_incomplete_after_text_delta_still_fails() {
-    let mut state = CodexSseState::default();
-    let mut deltas = Vec::new();
-    let mut on_event: Option<&mut (dyn FnMut(ModelEvent) -> Result<(), ModelError> + Send)> =
-        Some(&mut |event| {
-            if let ModelEvent::OutputDelta(delta) = event {
-                deltas.push(delta);
-            }
-            Ok(())
-        });
-    handle_codex_sse_line(
-        r#"data: {"type":"response.output_text.delta","delta":"partial"}"#,
-        &mut state,
-        &mut on_event,
-    )
-    .unwrap();
-    let error = handle_codex_sse_line(
-        r#"data: {"type":"response.incomplete","response":{"id":"resp_incomplete","status":"incomplete","incomplete_details":{"reason":"max_output_tokens"}}}"#,
-        &mut state,
-        &mut on_event,
-    )
-    .unwrap_err();
+fn incomplete_responses_end_the_turn_or_fail_with_their_reason() {
+    use rho_sdk::model::ModelStopReason::{MaxTokens, Refusal};
 
-    assert_eq!(deltas, ["partial"]);
-    assert!(matches!(
-        error,
-        ModelError::ProviderReported {
-            kind: ProviderReportedErrorKind::InvalidResponse,
-            error_type,
-            message,
-        } if error_type == "response_incomplete" && message.contains("max_output_tokens")
-    ));
+    const TEXT: &str = r#"{"type":"response.output_text.delta","delta":"partial"}"#;
+    // Its arguments parse, so only its status tells that it was cut off.
+    const CUT_OFF_CALL: &str = r#"{"type":"response.output_item.done","output_index":1,"item":{"type":"function_call","call_id":"c1","name":"bash","arguments":"{}","status":"incomplete"}}"#;
+    let failed = |reason: &str| {
+        Err(format!(
+            "provider reported response_incomplete: incomplete response returned, reason: {reason}"
+        ))
+    };
+    let kept = || Ok(vec![ContentBlock::Text("partial".into())]);
+    let cases = [
+        ("content_filter", vec![TEXT], Some(Refusal), kept()),
+        ("max_output_tokens", vec![TEXT], Some(MaxTokens), kept()),
+        (
+            "max_output_tokens",
+            vec![TEXT, CUT_OFF_CALL],
+            Some(MaxTokens),
+            kept(),
+        ),
+        (
+            "max_output_tokens",
+            vec![CUT_OFF_CALL],
+            Some(MaxTokens),
+            failed("max_output_tokens"),
+        ),
+        (
+            "content_filter",
+            vec![],
+            Some(Refusal),
+            failed("content_filter"),
+        ),
+        ("new_reason", vec![TEXT], None, failed("new_reason")),
+    ];
+    for (reason, events, expected_stop, expected) in cases {
+        let end = serde_json::json!({"type": "response.incomplete", "response": {
+            "id": "resp", "status": "incomplete", "incomplete_details": {"reason": reason},
+            "output": [{"type": "reasoning", "id": "r1", "summary": [],
+                "content": [{"type": "reasoning_text", "text": "thinking"}]}]}});
+        let run = |listener: bool| {
+            let mut state = CodexSseState::default();
+            let mut stop = None;
+            let mut listen = |event| {
+                if let ModelEvent::Stopped(reason) = event {
+                    stop = Some(reason);
+                }
+                Ok(())
+            };
+            let mut on_event: Option<
+                &mut (dyn FnMut(ModelEvent) -> Result<(), ModelError> + Send),
+            > = if listener { Some(&mut listen) } else { None };
+            let result = events
+                .iter()
+                .map(|event| serde_json::from_str(event).unwrap())
+                .chain([end.clone()])
+                .try_for_each(|event| {
+                    handle_codex_sse_value(
+                        &event,
+                        &mut state,
+                        &mut on_event,
+                        CodexTransport::HttpSse,
+                    )
+                    .map(drop)
+                })
+                .and_then(|()| state.into_response())
+                .map(|output| {
+                    let ModelResponse::Assistant(blocks) = output.response;
+                    blocks
+                })
+                .map_err(|error| error.to_string());
+            (stop, result)
+        };
+        assert_eq!(
+            run(/*listener*/ true),
+            (expected_stop, expected),
+            "{reason} {events:?}"
+        );
+        assert_eq!(
+            run(/*listener*/ false),
+            (None, failed(reason)),
+            "silent {reason} {events:?}"
+        );
+    }
 }
 
 // Covers: a failure after streamed output still surfaces the provider error
@@ -175,37 +228,13 @@ fn steered_incomplete_completes_with_created_response_id() {
             Some("resp_completed"),
             false,
         ),
-        (
-            "other incomplete reasons stay terminal failures",
-            [
-                r#"data: {"type":"response.incomplete","response":{"id":"resp_max","status":"incomplete","incomplete_details":{"reason":"max_output_tokens"}}}"#,
-            ]
-            .as_slice(),
-            None,
-            false,
-        ),
     ];
 
     for (name, lines, expected_id, expected_steered) in cases {
         let mut state = CodexSseState::default();
-        let mut failed = None;
         for line in lines {
-            match handle_codex_sse_line(line, &mut state, &mut None) {
-                Ok(_) => {}
-                Err(error) => {
-                    failed = Some(error);
-                    break;
-                }
-            }
+            handle_codex_sse_line(line, &mut state, &mut None).unwrap();
         }
-        if expected_id.is_none() {
-            assert!(
-                failed.is_some(),
-                "{name}: expected a terminal incomplete failure"
-            );
-            continue;
-        }
-        assert!(failed.is_none(), "{name}: {failed:?}");
         let response = state.into_response().unwrap();
         assert_eq!(response.response_id.as_deref(), expected_id, "{name}");
         assert_eq!(response.steered, expected_steered, "{name}");
@@ -252,7 +281,7 @@ fn empty_turn_retries_only_when_completed_without_steer() {
 // that report event-level usage rather than nesting it under response.
 // Owner: providers stream parse
 #[test]
-fn response_incomplete_reports_usage_before_failing() {
+fn response_incomplete_reports_usage() {
     for nested_usage in [true, false] {
         for reasoning_tokens in [Some(0), None] {
             let mut value = serde_json::json!({
@@ -272,7 +301,7 @@ fn response_incomplete_reports_usage_before_failing() {
             }
             let mut state = CodexSseState::default();
             let mut events = Vec::new();
-            let error = handle_codex_sse_value(
+            handle_codex_sse_value(
                 &value,
                 &mut state,
                 &mut Some(&mut |event| {
@@ -281,11 +310,7 @@ fn response_incomplete_reports_usage_before_failing() {
                 }),
                 CodexTransport::HttpSse,
             )
-            .unwrap_err();
-            assert!(
-                matches!(error, ModelError::ProviderReported { error_type, .. }
-                if error_type == "response_incomplete")
-            );
+            .unwrap();
             let generation = if reasoning_tokens.is_some() {
                 rho_sdk::model::GenerationOutputTokens::Reported(1)
             } else {
@@ -294,6 +319,7 @@ fn response_incomplete_reports_usage_before_failing() {
             assert_eq!(
                 events,
                 vec![
+                    ModelEvent::Stopped(rho_sdk::model::ModelStopReason::MaxTokens),
                     ModelEvent::GenerationOutputTokens(generation),
                     ModelEvent::Usage(crate::model::ModelUsage {
                         input_tokens: Some(43),

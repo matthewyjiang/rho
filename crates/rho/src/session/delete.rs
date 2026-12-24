@@ -13,12 +13,12 @@ use crate::subagent::RunStatus;
 use crate::{
     drafts::{DraftError, DraftOwner, DraftStore},
     paths::drafts_database_path,
+    presentation::label::short_id,
     session_temp_dir::{self, SessionTempDir},
     subagent::{self, RunIndexCleanup, RunState, RESULT_FILE_NAME},
 };
 
 use super::{
-    id_match::short_id,
     index,
     lease::{self, LeasePurpose},
     persistence::{workspace_key, ResolvedSession, SessionStore, SessionUnit},

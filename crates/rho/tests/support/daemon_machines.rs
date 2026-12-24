@@ -29,8 +29,9 @@ use tokio::{
 };
 
 use super::{
-    devices::{install_bridge_record, record_bridge, serve_bridge, serve_bridge_at},
+    devices::{install_bridge_record, record_bridge, serve_bridge_at, serve_restartable_bridge},
     mesh::{at_rest, online},
+    serve_http::HeldAddress,
     sessions::{Sandbox, DEADLINE},
 };
 
@@ -86,9 +87,9 @@ pub(super) struct Machine {
     bridge: Option<tokio::process::Child>,
     pub(super) sandbox: Sandbox,
     pub(super) client: Client,
-    bin: PathBuf,
-    /// Where its bridge listens, once it has one.
-    pub(super) address: Option<String>,
+    pub(super) bin: PathBuf,
+    /// Where its bridge listens, once it has one; given up last.
+    pub(super) address: Option<HeldAddress>,
 }
 
 impl Machine {
@@ -100,7 +101,7 @@ impl Machine {
     /// [`Self::listening`], its daemon run with `env` too.
     async fn listening_with(name: &str, env: &[(&str, &str)]) -> Self {
         let mut machine = Self::start(name, env).await;
-        let (bridge, address) = serve_bridge(&machine.sandbox).await;
+        let (bridge, address) = serve_restartable_bridge(&machine.sandbox).await;
         machine.address = Some(address);
         machine.bridge = Some(bridge);
         machine
@@ -164,8 +165,7 @@ impl Machine {
     /// Starts its bridge again where it listened, once it stopped.
     pub(super) async fn start_bridge(&mut self) {
         let address = self.address.as_deref().expect("a bridge's address");
-        let (bridge, address) = serve_bridge_at(&self.sandbox, address).await;
-        (self.bridge, self.address) = (Some(bridge), Some(address));
+        self.bridge = Some(serve_bridge_at(&self.sandbox, address).await.0);
     }
 
     /// Starts its daemon again, as [`Self::start`] did.
@@ -195,7 +195,7 @@ impl Machine {
 
     /// Where other machines reach its bridge.
     fn url(&self) -> String {
-        format!("ws://{}/ws", self.address.as_ref().expect("a bridge"))
+        format!("ws://{}/ws", self.address.as_deref().expect("a bridge"))
     }
 
     /// `rho machines ARGS`, ready to run in this machine's sandbox.
@@ -263,7 +263,7 @@ impl Machine {
 
     /// Has this machine's `ssh` reach `there`, for any host: a command it
     /// runs is rho there, in its sandbox.
-    fn ssh_to(&self, there: &Machine) {
+    pub(super) fn ssh_to(&self, there: &Machine) {
         let rho = Path::new(env!("CARGO_BIN_EXE_rho")).parent().unwrap();
         let mut environment: Vec<(String, String)> = there.sandbox.isolated.command_env();
         environment.retain(|(name, _)| name != "PATH");
@@ -284,7 +284,7 @@ impl Machine {
 }
 
 /// The `PATH` with `bin` first.
-fn path_with(bin: &Path) -> String {
+pub(super) fn path_with(bin: &Path) -> String {
     format!(
         "{}:{}",
         bin.display(),

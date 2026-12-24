@@ -1,0 +1,41 @@
+//! Triggers: each sends a prompt to a session on a clock or when run by
+//! hand, with the new lines a check command printed, if it has one.
+//!
+//! - [`due`]: when a trigger is due, by the wall clock.
+//! - [`seen`]: which lines of a check's output are new.
+//! - [`limits`]: how many triggers there may be, and how often one runs.
+//! - [`run`]: one run, until a turn read it.
+//! - [`record`]: one trigger as it was set, and where it stands.
+//! - [`book`]: every trigger, kept in one file by [`store`].
+//! - [`check`]: running a check.
+//! - [`delivery`]: a run as the turn that takes it reads it.
+//! - [`wording`]: a trigger in words.
+//! - [`service`]: the one way to all of it. The daemon's sessions drive its
+//!   clock and open the sessions runs go to
+//!   (`daemon_host::sessions::triggers`).
+//!
+//! An agent whose turn took a run can't add or change a trigger until a
+//! person writes in its session, so what a check brings from outside can't
+//! multiply. A command such an agent runs can still call `rho triggers add`,
+//! and a session it starts can add one: both need rights it already has.
+
+mod book;
+mod check;
+mod delivery;
+mod due;
+mod limits;
+mod record;
+mod run;
+mod seen;
+mod service;
+mod store;
+#[cfg(test)]
+pub(crate) mod test_support;
+mod wording;
+
+pub(crate) use book::{Destination, Undelivered, START_GAP};
+pub(crate) use delivery::{RunBatch, TriggerInbox};
+pub(crate) use record::{By, Refused};
+pub(crate) use run::Opened;
+pub(crate) use service::{TriggerHost, Triggers, CLOCK_LOOK};
+pub(crate) use wording::{added, added_line, facts, ran, time_of, when, why_failed, Standing};

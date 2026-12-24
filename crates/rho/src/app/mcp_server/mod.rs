@@ -58,6 +58,7 @@ mod control;
 mod http_server;
 mod lasts;
 pub(crate) mod remotes;
+pub(super) mod shared_reads;
 mod status;
 pub(crate) mod token_store;
 pub(crate) mod tokens;

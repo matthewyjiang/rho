@@ -24,7 +24,7 @@ use tempfile::TempDir;
 use super::*;
 use crate::{
     app::daemon_host::sync::{journal::JOURNAL_ACCOUNT, seal_values, test_stores, SUITE},
-    config_writer::{edit_lock::acquire_edit_lock, stranding::strand_next},
+    config_writer::{edit_lock::acquire_edit_lock, meanwhile::strand_next},
 };
 
 const TOKEN: &str = "mcp-secret:docs:Token";
@@ -232,7 +232,10 @@ async fn a_secret_changes_only_beside_its_own_server() {
         ]
     );
 
-    assert_eq!(target.revert(false).await, RevertOutcome::Restored);
+    assert_eq!(
+        target.revert(/*overwrite*/ false).await,
+        RevertOutcome::Restored
+    );
     assert_eq!(target.holds(), old());
     assert_eq!(
         target.take_seen(),
@@ -313,9 +316,15 @@ async fn a_revert_leaves_a_server_whose_secret_changed_unless_overwritten() {
                 SyncItemState::Changed
             )]
         );
-        assert_eq!(target.revert(false).await, RevertOutcome::Changed);
+        assert_eq!(
+            target.revert(/*overwrite*/ false).await,
+            RevertOutcome::Changed
+        );
         assert_eq!(target.holds(), (NEW_URL, mine.map(str::to_owned)));
-        assert_eq!(target.revert(true).await, RevertOutcome::Restored);
+        assert_eq!(
+            target.revert(/*overwrite*/ true).await,
+            RevertOutcome::Restored
+        );
         assert_eq!(target.holds(), old());
     }
 }
@@ -351,18 +360,24 @@ async fn a_refused_secret_takes_the_server_back_with_it() {
     target.sync_docs("t-new").await.unwrap_err();
     assert_eq!(target.holds(), (OLD_URL, None));
     refuse(&[]);
-    assert_eq!(target.revert(true).await, RevertOutcome::Restored);
+    assert_eq!(
+        target.revert(/*overwrite*/ true).await,
+        RevertOutcome::Restored
+    );
     assert_eq!(target.holds(), old());
 
     target.sync_docs("t-new").await.unwrap();
     refuse(&["t-old"]);
-    let RevertOutcome::Failed { message } = target.revert(false).await else {
+    let RevertOutcome::Failed { message } = target.revert(/*overwrite*/ false).await else {
         panic!("the store refuses the old secret");
     };
     assert!(!message.contains("t-old"), "{message}");
     assert_eq!(target.holds(), new());
     refuse(&[]);
-    assert_eq!(target.revert(false).await, RevertOutcome::Restored);
+    assert_eq!(
+        target.revert(/*overwrite*/ false).await,
+        RevertOutcome::Restored
+    );
     assert_eq!(target.holds(), old());
 }
 
@@ -428,7 +443,10 @@ async fn an_old_secret_stays_away_from_a_server_that_cannot_be_taken_out() {
 
     let file = std::fs::read_to_string(&target.store.config).unwrap();
     std::fs::write(&target.store.config, file.strip_suffix(BROKEN).unwrap()).unwrap();
-    assert_eq!(target.revert(true).await, RevertOutcome::Restored);
+    assert_eq!(
+        target.revert(/*overwrite*/ true).await,
+        RevertOutcome::Restored
+    );
     assert_eq!(target.holds(), old());
 }
 
@@ -458,6 +476,9 @@ async fn a_set_without_the_secret_leaves_it_and_its_journal() {
         .set(vec![put(disabled)], None, Some(&target.press))
         .await
         .unwrap();
-    assert_eq!(target.revert(false).await, RevertOutcome::Restored);
+    assert_eq!(
+        target.revert(/*overwrite*/ false).await,
+        RevertOutcome::Restored
+    );
     assert_eq!((target.holds(), target.journal()), (old(), None));
 }

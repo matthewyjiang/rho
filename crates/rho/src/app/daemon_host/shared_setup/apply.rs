@@ -103,6 +103,17 @@ impl Item {
         )
     }
 
+    /// Whether config.toml still has the lines following wrote, also those
+    /// its value leaves out. A person may have changed those since.
+    pub(super) fn untouched(&self, current: &Lines) -> bool {
+        // An intent still here may be in config.toml already.
+        [&self.intent, &self.applied]
+            .into_iter()
+            .flatten()
+            .find(|last| last.lines == *current)
+            .is_some_and(|last| !last.pinned)
+    }
+
     fn follows(&self, current: &SharedValue) -> bool {
         self.applied
             .as_ref()
@@ -421,8 +432,10 @@ impl SharedStore {
         let (Write::Follow(value) | Write::Pin(value)) = write;
         let item = state.active.as_mut().unwrap().items.get_mut(&key).unwrap();
         let current = &snapshot.values[&key];
-        let next = Applied {
+        let before = snapshot.before(current);
+        let applied = |lines| Applied {
             value: value.clone(),
+            lines,
             pinned,
             revision: Uuid::new_v4().to_string(),
         };
@@ -431,20 +444,24 @@ impl SharedStore {
                 // Nothing replaced since the person's own choice of it.
                 item.before = None;
             }
-            item.applied = Some(next);
+            // Nothing is written, so what a person changed since the last
+            // write must still show.
+            let written = item.applied.take().filter(|last| last.value == value);
+            item.applied = Some(applied(written.map_or(before.lines, |last| last.lines)));
             item.set_pending(None);
         } else {
-            if !pinned && (!item.follows(current) || item.before.is_none()) {
-                item.before = Some(current.clone());
+            let (next, _) = snapshot.preview(&key, &value).map_err(unusable)?;
+            if !pinned && (!item.untouched(&before.lines) || item.before.is_none()) {
+                item.before = Some(before);
             }
-            item.intent = Some(next);
+            item.intent = Some(applied(Lines::of(&next, &value)));
             let recovery = state.active.as_ref().and_then(Active::recovery);
             // If a displaced file disappears again before the locked read,
             // reject the edit, including the new record and intent.
             let prior = recovery.as_ref().map(|_| self.load()).transpose()?;
             state_file::write(&self.path, state).map_err(storage_error)?;
             let result = snapshot
-                .write(&self.config, &key, &value, recovery.as_deref())
+                .write(&self.config, &next, recovery.as_deref())
                 .await;
             let item = state.active.as_mut().unwrap().items.get_mut(&key).unwrap();
             match result {

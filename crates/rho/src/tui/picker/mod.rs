@@ -21,6 +21,7 @@ mod overlay_layout;
 mod overlay_state;
 mod rows;
 mod runner;
+mod scope;
 pub(in crate::tui) mod standalone;
 
 use action::PickerFilterMode;
@@ -41,8 +42,9 @@ pub(in crate::tui) use overlay_layout::{
 };
 pub(in crate::tui) use overlay_state::{OverlayFocus, OverlayScrollbarDrag};
 pub(in crate::tui) use rows::{
-    label_column_width, picker_item_rows, LabelOverflow, RowLayout, RowWidthMode,
+    align_badges, label_column_width, picker_item_rows, LabelOverflow, RowLayout, RowWidthMode,
 };
+pub(in crate::tui) use scope::PickerScope;
 
 #[derive(Debug)]
 pub(super) struct PickerMatches<'a>(Ref<'a, Vec<usize>>);
@@ -88,6 +90,8 @@ pub(in crate::tui) enum TabKey {
     CompleteFilter,
     /// Tab / Shift+Tab step to the next / previous item from either pane.
     CycleItems,
+    /// Switch what the page applies to, as its [`PickerScope`] says.
+    SwitchScope,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -121,6 +125,10 @@ pub(super) struct UiPicker {
     pub(super) title: String,
     pub(super) key_hints: PickerKeyHints,
     pub(super) items: Vec<PickerItem>,
+    /// What the page applies to, when it says so. Boxed, like
+    /// `overlay_chrome`.
+    scope: Option<Box<PickerScope>>,
+    /// Index into `items`; past the last one while none is selected.
     pub(super) selected: usize,
     pub(super) filter: String,
     pub(in crate::tui::picker) action: PickerAction,
@@ -146,8 +154,8 @@ pub(super) struct UiPicker {
     empty_message: Option<String>,
     /// Status set when this picker is restored as a parent.
     restore_status: &'static str,
-    /// When set, overrides [`PickerAction::filter_mode`] with fuzzy matching.
-    pub(super) force_fuzzy_filter: bool,
+    /// When set, overrides [`PickerAction::filter_mode`].
+    own_filter_mode: Option<PickerFilterMode>,
     /// When set, Space confirms the row like Enter (toggle-style pickers).
     space_confirms: bool,
     /// Boxed: few pickers set it, and `ComposerMode::Picker` holds this
@@ -190,6 +198,12 @@ pub(super) struct PickerItem {
     /// Hidden terms the filter also matches, such as the labels and values of
     /// choices nested under this row. Never rendered.
     pub(super) search_terms: Vec<String>,
+    /// Whether the inline list wraps this row's detail instead of cutting it
+    /// to one line, as for values the row itself may cut.
+    pub(super) detail_wraps: bool,
+    /// Whether the detail only says the row again. The inline list then shows
+    /// it only where the row is cut off.
+    pub(super) detail_repeats_row: bool,
 }
 
 impl PickerItem {
@@ -216,6 +230,8 @@ impl PickerItem {
             allow_filter_completion: true,
             space_confirms: false,
             search_terms: Vec::new(),
+            detail_wraps: false,
+            detail_repeats_row: false,
         }
     }
 }
@@ -310,6 +326,7 @@ impl UiPicker {
             title: title.into(),
             key_hints: PickerKeyHints::default(),
             items,
+            scope: None,
             selected: 0,
             filter: String::new(),
             action,
@@ -324,7 +341,7 @@ impl UiPicker {
             confirm_verb: None,
             empty_message: None,
             restore_status: "ready",
-            force_fuzzy_filter: false,
+            own_filter_mode: None,
             space_confirms: false,
             overlay_chrome: None,
             overlay_shape: OverlayShape::Compact,
@@ -410,7 +427,13 @@ impl UiPicker {
     }
 
     pub(super) fn with_fuzzy_filter(mut self) -> Self {
-        self.force_fuzzy_filter = true;
+        self.own_filter_mode = Some(PickerFilterMode::Fuzzy);
+        self
+    }
+
+    /// Finds rows by their label alone, and by their search terms.
+    pub(super) fn with_literal_filter(mut self) -> Self {
+        self.own_filter_mode = Some(PickerFilterMode::Literal);
         self
     }
 
@@ -420,11 +443,8 @@ impl UiPicker {
     }
 
     pub(super) fn filter_mode(&self) -> PickerFilterMode {
-        if self.force_fuzzy_filter {
-            PickerFilterMode::Fuzzy
-        } else {
-            self.action.filter_mode()
-        }
+        self.own_filter_mode
+            .unwrap_or_else(|| self.action.filter_mode())
     }
 
     pub(super) fn with_badge_placement(mut self, placement: PickerBadgePlacement) -> Self {
@@ -690,6 +710,11 @@ impl UiPicker {
             TabKey::None => {}
             TabKey::CompleteFilter => parts.push("Tab complete".into()),
             TabKey::CycleItems => parts.push("Tab next".into()),
+            TabKey::SwitchScope => {
+                if let Some(PickerScope::Either { other, .. }) = self.scope() {
+                    parts.push(format!("Tab {other}"));
+                }
+            }
         }
         if self.key_hints.row_delete {
             parts.push("Del delete".into());
@@ -774,6 +799,11 @@ impl UiPicker {
         self.parent.is_some()
     }
 
+    /// This page, and those `Esc` goes back to from it.
+    pub(super) fn with_parents(&self) -> impl Iterator<Item = &UiPicker> {
+        std::iter::successors(Some(self), |picker| picker.parent.as_deref())
+    }
+
     pub(super) fn take_parent(&mut self) -> Option<UiPicker> {
         self.parent.take().map(|parent| *parent)
     }
@@ -804,11 +834,8 @@ impl UiPicker {
             if matches.is_empty() {
                 return;
             }
-            let position = matches
-                .iter()
-                .position(|index| *index == self.selected)
-                .unwrap_or(0);
-            matches[(position + 1) % matches.len()]
+            let position = matches.iter().position(|index| *index == self.selected);
+            matches[position.map_or(0, |position| (position + 1) % matches.len())]
         };
         self.selected = next;
         self.on_selection_changed();
@@ -816,7 +843,10 @@ impl UiPicker {
 
     pub(super) fn push_filter_char(&mut self, ch: char) {
         self.filter.push(ch);
-        self.select_first_match();
+        // The search is trimmed, so a blank narrows nothing and selects nothing.
+        if !ch.is_whitespace() {
+            self.select_first_match();
+        }
     }
 
     pub(super) fn pop_filter_char(&mut self) {

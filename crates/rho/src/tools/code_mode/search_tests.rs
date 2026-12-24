@@ -249,3 +249,53 @@ fn search_prefers_specific_matches_and_rare_terms() {
         assert_eq!((query, first), (query, Some(expected)));
     }
 }
+
+// Covers: an agent asked for recurring work finding no way to it, since the
+// tools whose descriptions share its words came first
+// Owner: search ranking, over the `trigger` tool's own description
+#[test]
+fn asking_for_recurring_work_finds_triggers_first() {
+    use crate::tools::process::{Process, ProcessLimits, ProcessManager};
+
+    let manager = ProcessManager::new(ProcessLimits::default());
+    let process = rho_tools::tool::Tool::spec(&Process::new(manager));
+    let trigger = with_parameters(
+        entry("trigger", crate::tools::trigger::DESCRIPTION),
+        &["action", "name", "prompt", "every", "at", "check"],
+    );
+    // What the tools that share those words say of them.
+    let catalog = [
+        trigger,
+        with_parameters(
+            entry("process", &process.description),
+            &["action", "command", "timeout_seconds", "wait_seconds"],
+        ),
+        entry(
+            "watch_pull_request",
+            "Watch an open pull request for this session. After that rho wakes this session when checks fail, when the required checks pass, and when it merges. Then end your turn; do not poll or sleep. The watch stays on after each wake.",
+        ),
+        entry(
+            "sessions",
+            "Search, read and drive rho sessions. `wait` waits for one to settle; `list` lists every machine. rho tells you when a turn you started ends.",
+        ),
+        entry(
+            "todo",
+            "Track a short task checklist shown to the user. Replace the whole list on every call.",
+        ),
+    ];
+    let asked = [
+        "every hour",
+        "schedule",
+        "remind",
+        "cron",
+        "timer",
+        "poll",
+        "when CI fails",
+    ];
+    for query in asked {
+        let first = search_entries(&catalog, query, 1)
+            .first()
+            .map(|hit| hit.name.as_str());
+        assert_eq!((query, first), (query, Some("trigger")));
+    }
+}

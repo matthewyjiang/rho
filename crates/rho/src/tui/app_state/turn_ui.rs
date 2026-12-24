@@ -9,7 +9,7 @@ use crate::tui::{
     activity::{ActivityPhase, LoadingSpinner, PendingRetry, ProviderRetryHint},
     provider_attempt::ProviderAttempt,
     reasoning_phase::ReasoningPhase,
-    tool_call_batch::ToolCallBatch,
+    tool_call_batch::{LiveToolKey, ToolCallBatch},
     ToolEntry,
 };
 
@@ -186,7 +186,7 @@ impl TurnUi {
         self.tool_calls.clear();
     }
 
-    pub(in crate::tui) fn interrupted_tool_entries(&self) -> Vec<ToolEntry> {
+    pub(in crate::tui) fn interrupted_tool_entries(&self) -> Vec<(LiveToolKey, ToolEntry)> {
         self.tool_calls.interrupted_entries()
     }
 

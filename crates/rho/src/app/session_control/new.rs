@@ -18,9 +18,9 @@ use std::collections::BTreeSet;
 
 use rho_protocol::{
     methods::{ModelListMethod, SessionConfigure, SessionNewQueried},
-    DaemonFeature, DaemonId, DaemonIdentity, MachineStarter, ModelListParams, ModelRef,
-    SessionAddress, SessionChange, SessionConfigureParams, SessionNewParams, SessionNewQuery,
-    SessionSetup, SetupModel,
+    ClientError, DaemonFeature, DaemonId, DaemonIdentity, ErrorCode, MachineStarter,
+    ModelListParams, ModelRef, SessionAddress, SessionChange, SessionConfigureParams,
+    SessionNewParams, SessionNewQuery, SessionSetup, SetupModel,
 };
 
 use super::{
@@ -28,7 +28,7 @@ use super::{
     params::{NewParams, NewResult},
     place_of, prompt_content,
     router::{MachineError, Reached, Routed, Sender, Target},
-    Caller, ControlError, SessionControl,
+    Caller, ControlError, DaemonError, SessionControl,
 };
 use crate::agent::{session_agent_runtime, AgentRuntime};
 use crate::app::{
@@ -38,6 +38,10 @@ use crate::app::{
     },
     pull_requests::unix_ms,
     session_options::OfferedModels,
+};
+use crate::{
+    caller_context::{ModeCap, Scope},
+    permission::PermissionMode,
 };
 
 /// What a session started on another machine names as its starter there.
@@ -132,6 +136,27 @@ impl SessionControl {
         };
         let folder = workspace.ready().await?;
         let workspace = folder.path().to_path_buf();
+        let own = caller.child_context();
+        let chosen = match (&reached, &started_by) {
+            (Reached::Peer { reach, .. }, Some(PeerStarter::Session(starter))) => reach
+                .child_modes
+                .chosen(&starter.session)
+                .await
+                .map_err(ControlError::Invalid)?,
+            (Reached::Peer { .. }, Some(PeerStarter::Machine { .. }) | None)
+            | (Reached::Local(_), _) => None,
+        };
+        let grant = own.narrowed_to(&Scope {
+            max_mode: chosen.map(ModeCap),
+            ..Scope::FULL
+        });
+        // Only a choice stricter than the caller's own cap may be why the
+        // open fails.
+        let own_cap = own
+            .scope
+            .max_mode
+            .map_or(PermissionMode::Bypass, |cap| cap.0);
+        let limited_to = chosen.filter(|mode| !ModeCap(*mode).allows(own_cap));
         let mut query = SessionNewQuery::new(
             SessionNewParams {
                 cwd: workspace.clone(),
@@ -147,7 +172,7 @@ impl SessionControl {
                     Reached::Local(_) => caller.session.clone(),
                     Reached::Peer { .. } => None,
                 },
-                grant: Some(caller.child_context().into()),
+                grant: Some(grant.into()),
                 worktree: params.worktree,
             },
             params.runtime.map(Into::into),
@@ -166,8 +191,11 @@ impl SessionControl {
             .await
         {
             Ok(opened) => opened,
-            Err(error) => {
+            Err(mut error) => {
                 folder.discard_unopened(&error).await;
+                if let Some(mode) = limited_to {
+                    name_choice(&mut error, mode);
+                }
                 return Err(error);
             }
         };
@@ -285,6 +313,22 @@ impl SessionControl {
             updated_at: unix_ms() / 1000,
             detached_since: None,
         });
+    }
+}
+
+/// Adds the mode chosen for child sessions to a failed open. The other
+/// machine only knows its own limits, and its reason stays as it gave it: the
+/// choice may not be the cause.
+fn name_choice(error: &mut ControlError, mode: PermissionMode) {
+    let ControlError::Daemon(DaemonError::Request(ClientError::Rpc { error, .. })) = error else {
+        return;
+    };
+    if error.error_code() == Some(ErrorCode::SessionOpenFailed) {
+        error.message = format!(
+            "{} (the mode chosen for this session's child sessions is {})",
+            error.message,
+            mode.as_str()
+        );
     }
 }
 

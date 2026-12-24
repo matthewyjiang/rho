@@ -63,10 +63,7 @@ impl App {
         if self.monitor_key(key, terminal).await? {
             return Ok(());
         }
-        if self.ignores_stale_press(key, std::time::Instant::now())
-            || self.handle_sessions_key(key)
-            || self.handle_paste_burst_key(key)
-        {
+        if self.handle_sessions_key(key) || self.handle_paste_burst_key(key) {
             return Ok(());
         }
 
@@ -95,6 +92,9 @@ impl App {
             return Ok(());
         }
         if self.handle_transcript_search_key(key) {
+            return Ok(());
+        }
+        if self.handle_card_key(key, terminal)? {
             return Ok(());
         }
         if self.handle_surface_key(key).await {
@@ -173,7 +173,7 @@ impl App {
                     self.clear_submitted_input();
                     self.input_ui
                         .set_submission_mode(InputSubmissionMode::ParseCommands);
-                    self.notify_status("input cleared; press ctrl-c again to quit");
+                    self.notify_status("input cleared; press Ctrl+C again to quit");
                     self.ctrl_c_streak = 1;
                 } else {
                     self.should_quit = true;
@@ -298,6 +298,12 @@ impl App {
         if self.submission_waits_for_attachments() {
             return Ok(());
         }
+        // Queued, it would reach the session's runtime as a prompt.
+        if let Ok(Some(invocation)) = commands::parse_command(self.input_ui.text()) {
+            if self.refuse_command(&invocation) {
+                return Ok(());
+            }
+        }
         let prompt = self.expanded_input().trim().to_string();
         let display_prompt = self.input_ui.text().to_string();
         let paste_segments = self.input_ui.paste_segments().to_vec();
@@ -338,6 +344,10 @@ impl App {
 
     /// Says why `invocation` cannot run while a turn does; false when it can.
     fn refuse_command_during_turn(&mut self, invocation: &CommandInvocation) -> bool {
+        // First, as waiting for the turn's end would not help.
+        if self.refuse_command(invocation) {
+            return true;
+        }
         let command = match invocation.id {
             id if super::daemon_gate::command_route(id)
                 == super::daemon_gate::CommandRoute::Prompt =>
@@ -388,10 +398,13 @@ impl App {
             | CommandId::Jobs
             | CommandId::Resume
             | CommandId::Sessions
+            | CommandId::Triggers
+            | CommandId::PullRequest
             | CommandId::Copy
             | CommandId::Export
             | CommandId::Title
             | CommandId::Limits
+            | CommandId::Machines
             | CommandId::Spend
             | CommandId::Todo
             | CommandId::Side
@@ -453,6 +466,8 @@ impl App {
                 self.open_sessions_view(super::sessions_view::Scope::All);
                 Ok(())
             }
+            CommandId::Triggers => self.execute_triggers_command(),
+            CommandId::PullRequest => self.execute_pull_request_command(&invocation.args),
             CommandId::Copy => self.execute_copy_command(),
             CommandId::Export => self.execute_export_command(&invocation),
             CommandId::Mcp => match super::mcp_actions::McpCommand::parse(&invocation.args) {
@@ -469,6 +484,10 @@ impl App {
             CommandId::Title => self.execute_title_command(&invocation),
             CommandId::Limits => {
                 self.start_limits_command();
+                Ok(())
+            }
+            CommandId::Machines => {
+                self.execute_machines_command();
                 Ok(())
             }
             CommandId::Spend => self.execute_spend_command(),
@@ -556,6 +575,11 @@ impl App {
                         self.clear_selections();
                         self.clear_rail_pointer_state();
                         if self.settle_request_key(key, Instant::now()) {
+                            break 'event;
+                        }
+                        // Before Esc aborts the turn: like any other key, it
+                        // says that one meant for a surface was let go.
+                        if self.ignores_stale_press(key, Instant::now()) {
                             break 'event;
                         }
                         if key.code == KeyCode::Esc {

@@ -1,0 +1,6 @@
+# The Rust version CI and releases build with, except the MSRV checks and the
+# Arch and Fedora packages. actions/rust installs it, and Dependabot raises it
+# (dependabot.yml). It is not at the root, so rustup ignores it when anyone
+# builds the repository.
+[toolchain]
+channel = "1.101.0"

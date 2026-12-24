@@ -5,10 +5,7 @@
 use std::{
     ffi::OsStr,
     io::{self, Write},
-    os::{
-        fd::AsFd,
-        unix::{fs::MetadataExt, process::CommandExt},
-    },
+    os::{fd::AsFd, unix::fs::MetadataExt},
     process::Command,
     time::SystemTime,
 };
@@ -64,14 +61,14 @@ pub(in crate::daemon) fn spawn_detached(
     command: &mut Command,
     paths: &DaemonPaths,
 ) -> io::Result<()> {
-    command
-        // Its own process group, so Ctrl+C in the caller's terminal does
-        // not reach the daemon.
-        .process_group(0)
-        // Not the caller's directory, which the daemon would otherwise
-        // hold for its whole life (blocking an unmount, say). It opens
-        // each session in that session's own workspace.
-        .current_dir("/");
+    // Without the caller's terminal: its Ctrl+C and hangup do not reach the
+    // daemon, and a daemon that has no terminal starts its own children
+    // without forking itself.
+    rho_tools::process_session::start_new_session(command);
+    // Not the caller's directory, which the daemon would otherwise hold for
+    // its whole life (blocking an unmount, say). It opens each session in
+    // that session's own workspace.
+    command.current_dir("/");
     #[cfg(target_os = "macos")]
     if let (super::gui_login::Placement::LaunchAgent, _) = super::gui_login::new_daemon_placement()
     {

@@ -22,10 +22,10 @@ use std::{
 };
 
 use rho_protocol::{
-    methods::Method, BuildSkew, Client, ClientError, ConfigChangedParams, DaemonFeature,
-    DaemonInfo, DaemonNotification, DetachReason, EntryId, JobChangedParams, LoginId, LoginOutcome,
-    LoginPrompt, MessageOrigin, ModelList, ModelListRefresh, Notifications, Seq, SessionEvent,
-    SessionId,
+    display::NotificationSubject, methods::Method, BuildSkew, Client, ClientError,
+    ConfigChangedParams, DaemonFeature, DaemonInfo, DaemonNotification, DetachReason, EntryId,
+    JobChangedParams, LoginId, LoginOutcome, LoginPrompt, MessageOrigin, ModelList,
+    ModelListRefresh, Notifications, Seq, SessionEvent, SessionId,
 };
 use rho_sdk::CancellationToken;
 use tokio::sync::{mpsc, oneshot};
@@ -56,6 +56,8 @@ pub(crate) enum Routed {
         event: SessionEvent,
         after_entry: Option<EntryId>,
         origin: Option<MessageOrigin>,
+        /// What a card is about. Boxed for `clippy::large_enum_variant`.
+        subject: Option<Box<NotificationSubject>>,
     },
     /// The daemon ended the session's attachment.
     Detached(DetachReason),
@@ -88,6 +90,8 @@ pub(crate) enum SettingsChange {
     Config(ConfigChangedParams),
     /// `rho/model/changed`: the whole model list.
     Models(ModelList),
+    /// `rho/shared/changed`: what this machine syncs is to be read again.
+    Shared,
 }
 
 /// Where the router sends what it reads. Shared across connections, so a
@@ -168,6 +172,15 @@ impl Daemon {
     /// one closed. The error names what failed, such as a daemon that could
     /// not start, with its log file.
     pub(crate) async fn link(&self) -> Result<Arc<Link>, Unreachable> {
+        self.link_by(self.reach).await
+    }
+
+    /// As [`Self::link`], but never starts a daemon.
+    pub(crate) async fn running_link(&self) -> Result<Arc<Link>, Unreachable> {
+        self.link_by(daemon_cli::Reach::Running).await
+    }
+
+    async fn link_by(&self, reach: daemon_cli::Reach) -> Result<Arc<Link>, Unreachable> {
         let mut current = self.link.lock().await;
         if let Some(link) = current.as_ref().filter(|link| link.is_alive()) {
             return Ok(Arc::clone(link));
@@ -176,7 +189,7 @@ impl Daemon {
             client,
             notifications,
             hello,
-        } = daemon_cli::connect_with(self.reach, self.connect_as).await?;
+        } = daemon_cli::connect_with(reach, self.connect_as).await?;
         let closed = CancellationToken::new();
         let (fences, fence_receiver) = mpsc::unbounded_channel();
         tokio::spawn(tokio::task::unconstrained(route(
@@ -409,6 +422,7 @@ fn deliver(routes: &Mutex<Routes>, notification: DaemonNotification) {
                 event: params.event,
                 after_entry: None,
                 origin: None,
+                subject: None,
             },
         ),
         DaemonNotification::SessionEventEnvelope(envelope) => (
@@ -418,6 +432,7 @@ fn deliver(routes: &Mutex<Routes>, notification: DaemonNotification) {
                 event: envelope.params.event,
                 after_entry: envelope.after_entry,
                 origin: envelope.origin,
+                subject: envelope.notification.map(|info| Box::new(info.subject)),
             },
         ),
         DaemonNotification::SessionDetached(params) => {
@@ -454,12 +469,20 @@ fn deliver(routes: &Mutex<Routes>, notification: DaemonNotification) {
             }
             return;
         }
+        DaemonNotification::SharedChanged(_) => {
+            if let Some(settings) = &routes.settings {
+                let _ = settings.send(SettingsChange::Shared);
+            }
+            return;
+        }
         DaemonNotification::JobChanged(params) => {
             if let Some(jobs) = &routes.jobs {
                 let _ = jobs.send(params);
             }
             return;
         }
+        // `/triggers` asks for its list itself.
+        DaemonNotification::TriggersChanged(_) => return,
         // Each session's route hears why from its own `rho/session/detached`,
         // which comes first, and the connection's end follows.
         DaemonNotification::DaemonStopping(_) => return,

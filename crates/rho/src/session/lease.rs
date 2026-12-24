@@ -35,7 +35,8 @@ use std::{
     sync::{Mutex, PoisonError},
 };
 
-use super::{id_match::short_id, layout};
+use super::layout;
+use crate::presentation::label::short_id;
 
 /// The session locks this process holds, by lock file path.
 static HELD: Mutex<BTreeMap<PathBuf, HeldLock>> = Mutex::new(BTreeMap::new());

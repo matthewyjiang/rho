@@ -96,6 +96,8 @@ pub(in crate::tui) enum DetailBlock {
     Paragraph(String),
     /// Wrapped secondary text, drawn dim.
     Muted(String),
+    /// Wrapped text in the warning colour, for what may be dangerous.
+    Warning(String),
     /// Wrapped secondary text in the error colour, for failures.
     Error(String),
     /// Dim text clipped to `rows` wrapped rows. `anchor` picks which end
@@ -203,6 +205,7 @@ impl DetailSheet {
                 }
                 DetailBlock::Paragraph(text)
                 | DetailBlock::Muted(text)
+                | DetailBlock::Warning(text)
                 | DetailBlock::Error(text)
                 | DetailBlock::Excerpt { text, .. } => parts.push(text.clone()),
                 DetailBlock::Fields(fields) => {
@@ -245,6 +248,9 @@ fn sheet_lines(sheet: &DetailSheet, width: usize) -> Vec<Line<'static>> {
                 lines.extend(wrap_text_lines(text, width, Theme::text()))
             }
             DetailBlock::Muted(text) => lines.extend(wrap_text_lines(text, width, Theme::dim())),
+            DetailBlock::Warning(text) => {
+                lines.extend(wrap_text_lines(text, width, Theme::warning()));
+            }
             DetailBlock::Error(text) => lines.extend(wrap_text_lines(text, width, Theme::error())),
             DetailBlock::Excerpt { text, rows, anchor } => {
                 lines.extend(excerpt_lines(text, *rows, *anchor, width))

@@ -37,7 +37,7 @@ use crate::{
     compaction::CompactionConfig,
     config::Config,
     permission::PermissionMode,
-    session::tree::{RestoredNode, TurnEnd},
+    session::{settled_turn::TurnEnd, tree::RestoredNode},
     tools::sdk_registry::{AppToolSet, StaticToolBundle},
 };
 
@@ -545,15 +545,9 @@ async fn the_stamp_after_an_interrupted_reply_is_only_its_own_time() {
     runtime.shutdown().await;
 }
 
-// Covers: each turn's final save records how the turn ended, on the rows
-// it holds, so a replay can tell a call a cancel interrupted from a failed
-// one: the interrupted call's result, which the cancel's save holds,
-// carries the cancel; rows saved before a turn ends, as prompts and a
-// step's reply are, carry none, and an answered turn's end is on the save
-// that settled it.
-// Owner: session runtime turn (turn ends)
-#[tokio::test]
-async fn a_turns_final_save_records_how_the_turn_ended() {
+/// A runtime whose model calls a tool that waits for a cancel, then answers
+/// the next prompt.
+async fn waiting_runtime(root: &std::path::Path, config: &Config) -> SessionRuntime {
     let provider = ScriptedProvider::new(
         ModelIdentity::new("test", "test", "turn-ends"),
         [
@@ -575,23 +569,23 @@ async fn a_turns_final_save_records_how_the_turn_ended() {
     ))];
     let mut inventory = AppToolSet::disabled();
     inventory.add_bundle(StaticToolBundle::new(tools));
+    let shared: Arc<dyn ModelProvider> = Arc::new(provider);
+    let sdk = agent_runtime(Arc::clone(&shared), &inventory, root, no_compaction());
+    unattended_runtime_on(root, config, QuestionSupport::Unavailable, sdk, shared).await
+}
+
+// Covers: each turn's final save records how the turn ended, on the rows
+// it holds, so a replay can tell a call a cancel interrupted from a failed
+// one: the interrupted call's result, which the cancel's save holds,
+// carries the cancel; rows saved before a turn ends, as prompts and a
+// step's reply are, carry none, and an answered turn's end is on the save
+// that settled it.
+// Owner: session runtime turn (turn ends)
+#[tokio::test]
+async fn a_turns_final_save_records_how_the_turn_ended() {
     let root = tempfile::tempdir().unwrap();
     let config = Config::with_test_model();
-    let shared: Arc<dyn ModelProvider> = Arc::new(provider);
-    let sdk = agent_runtime(
-        Arc::clone(&shared),
-        &inventory,
-        root.path(),
-        no_compaction(),
-    );
-    let mut runtime = unattended_runtime_on(
-        root.path(),
-        &config,
-        QuestionSupport::Unavailable,
-        sdk,
-        shared,
-    )
-    .await;
+    let mut runtime = waiting_runtime(root.path(), &config).await;
     let handle = runtime.handle();
 
     let prompt = runtime.begin_prompt(&config).await.unwrap();
@@ -659,6 +653,140 @@ async fn a_turns_final_save_records_how_the_turn_ended() {
             Some(TurnEnd::Completed)
         )
     );
+    runtime.shutdown().await;
+}
+
+// Covers: what a turn saved before the daemon died in it says that no end
+// came, so a reopen shows the turn as stopped rather than finished.
+// Owner: session runtime turn (turn ends)
+#[tokio::test]
+async fn a_turn_its_host_died_in_loads_as_stopped() {
+    let root = tempfile::tempdir().unwrap();
+    let config = Config::with_test_model();
+    let mut runtime = waiting_runtime(root.path(), &config).await;
+    let prompt = runtime.begin_prompt(&config).await.unwrap();
+    let input = UserInput::text("go");
+    let turn = Turn {
+        origin: None,
+        display: input.clone(),
+        model: input,
+        calls: Vec::new(),
+    };
+    let (events, mut shown) = mpsc::unbounded_channel();
+    let (_controls, control) = mpsc::unbounded_channel();
+    let tool_started = async {
+        while let Some(event) = shown.recv().await {
+            if matches!(
+                event,
+                SessionEvent::Run(rho_sdk::RunEvent::ToolStarted { .. })
+            ) {
+                break;
+            }
+        }
+    };
+    timeout(TEST_BUDGET, async {
+        tokio::select! {
+            ended = runtime.run_turn(&prompt, turn, TurnIo { events, control }, &config) => {
+                panic!("the turn ended: {:?}", ended.map(|_| ()))
+            }
+            // Drops the turn where it is.
+            () = tool_started => {}
+        }
+    })
+    .await
+    .expect("the tool starts");
+
+    let ends: Vec<_> = runtime
+        .storage
+        .file()
+        .expect("the session is saved")
+        .active_display_history()
+        .unwrap()
+        .into_iter()
+        .filter_map(|row| row.settled)
+        .collect();
+    assert_eq!(ends, vec![TurnEnd::Cancelled.into()]);
+}
+
+// Covers: a failed turn's reason is saved as its clients were told it live,
+// but with the session's secrets masked, as the file outlives them.
+// Owner: session runtime turn (turn ends)
+#[tokio::test]
+async fn a_failed_turn_saves_its_reason_without_the_sessions_secrets() {
+    use crate::{
+        session_environment::{Ambient, SessionEnvironment},
+        session_secrets::EnvName,
+    };
+
+    let provider = ScriptedProvider::new(
+        ModelIdentity::new("test", "test", "turn-fails"),
+        [ScriptedTurn::failed(rho_sdk::ProviderError::new(
+            rho_sdk::ProviderErrorKind::Unavailable,
+            "refused given-value",
+            rho_sdk::Retryability::Permanent,
+        ))],
+    );
+    let root = tempfile::tempdir().unwrap();
+    let config = Config::with_test_model();
+    let shared: Arc<dyn ModelProvider> = Arc::new(provider);
+    let tools = AppToolSet::disabled();
+    let sdk = agent_runtime(Arc::clone(&shared), &tools, root.path(), no_compaction());
+    let mut runtime = unattended_runtime_on(
+        root.path(),
+        &config,
+        QuestionSupport::Unavailable,
+        sdk,
+        shared,
+    )
+    .await;
+    let environment = SessionEnvironment::new(Ambient::client(&[]));
+    runtime.build.host.environment = environment.clone();
+    environment
+        .give_secret(
+            EnvName::parse("K").unwrap(),
+            zeroize::Zeroizing::new("given-value".to_owned()),
+            environment.secrets_view().turn(),
+        )
+        .unwrap();
+
+    let prompt = runtime.begin_prompt(&config).await.unwrap();
+    let input = UserInput::text("go");
+    let turn = Turn {
+        origin: None,
+        display: input.clone(),
+        model: input,
+        calls: Vec::new(),
+    };
+    let (events, _shown) = mpsc::unbounded_channel();
+    let (_controls, control) = mpsc::unbounded_channel();
+    let failed = timeout(
+        TEST_BUDGET,
+        runtime.run_turn(&prompt, turn, TurnIo { events, control }, &config),
+    )
+    .await
+    .expect("the turn ends")
+    .expect_err("the provider refuses");
+    let model = crate::app::session_runtime::model_scoped_config(&runtime.current_model(), &config);
+    let live = crate::app::session_runtime::turn_error(&failed, &model);
+    assert!(live.message.contains("given-value"), "{}", live.message);
+
+    let saved = runtime
+        .storage
+        .file()
+        .expect("the session is saved")
+        .active_display_history()
+        .unwrap()
+        .into_iter()
+        .find_map(|row| row.settled)
+        .and_then(|settled| settled.failure);
+    assert_eq!(
+        saved,
+        Some(rho_protocol::TurnError {
+            kind: live.kind,
+            message: live.message.replace("given-value", "[secret K]"),
+        })
+    );
+    drop(prompt);
     runtime.shutdown().await;
 }
 

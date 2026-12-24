@@ -117,3 +117,36 @@ async fn context_overflow_compacts_once_and_retries() {
         }
     }
 }
+
+// Covers: when the provider permanently fails the compaction that would make
+// room, the run says why, not only that the request was too large
+// Owner: SDK orchestration overflow recovery.
+#[tokio::test]
+async fn a_failed_overflow_compaction_says_why() {
+    let provider = ScriptedProvider::new(
+        ModelIdentity::new("scripted", "test", "model"),
+        [overflow(), done()],
+    );
+    let session = Rho::builder()
+        .provider(provider.clone())
+        .compactor(ScriptedCompactor::failing("no summary"))
+        .compaction_policy(CompactionPolicy::at_context_tokens(
+            NonZeroU64::new(u64::MAX).unwrap(),
+        ))
+        .build()
+        .unwrap()
+        .session(SessionOptions::new().history(vec![
+            Message::user_text("old"),
+            Message::assistant_text("old answer"),
+        ]))
+        .await
+        .unwrap();
+
+    let result = session.complete("current").await;
+
+    assert!(
+        matches!(&result, Err(Error::Provider(error)) if error.message() == "no summary"),
+        "{result:?}"
+    );
+    assert_eq!(provider.recorded_requests().len(), 1);
+}

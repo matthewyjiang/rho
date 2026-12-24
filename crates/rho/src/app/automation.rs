@@ -36,11 +36,12 @@ use crate::{
     diagnostics::RuntimeDiagnostics,
     herdr::{HerdrReporter, HerdrState},
     session::SessionPersistence,
+    session_environment::SessionEnvironment,
 };
 
 mod terminal;
 
-pub(super) use terminal::outcome_exit;
+pub(super) use terminal::{outcome_exit, CUT_OFF};
 
 /// Error returned after an automation run has cleaned up and selected a stable exit code.
 #[derive(Clone, Debug)]
@@ -166,6 +167,7 @@ pub(super) fn prompt_for_command(command: &Option<Command>) -> anyhow::Result<Op
             | Command::Forge { .. }
             | Command::Worktrees { .. }
             | Command::Machines { .. }
+            | Command::Triggers { .. }
             | Command::Acp(_)
             | Command::Daemon { .. },
         )
@@ -300,7 +302,10 @@ async fn run_session(
             prompt_suffix: None,
             host_prompt: None,
         },
-        host: HostCapabilities::unattended(UnattendedApprovals::Alone),
+        host: HostCapabilities {
+            environment: SessionEnvironment::of_terminal(startup.config),
+            ..HostCapabilities::unattended(UnattendedApprovals::Alone)
+        },
         run: RunShape {
             role: SessionRole::Run,
             max_steps: startup.max_steps,
@@ -506,6 +511,9 @@ fn emit_and_exit_terminal(
         RunTerminal::Finished { answer, outcome } => {
             if jsonl.is_none() {
                 write_text_answer(&answer, has_reporter)?;
+            }
+            if answer.stop_reason() == rho_sdk::StopReason::MaxTokens {
+                eprintln!("rho: {CUT_OFF}");
             }
             match terminal::outcome_exit(&outcome) {
                 Ok(()) => (RunEnd::completed(), Ok(())),

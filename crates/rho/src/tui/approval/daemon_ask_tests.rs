@@ -50,27 +50,31 @@ fn a_session_control_ask_names_its_target() {
     );
 }
 
-// Covers: an agent of another runtime's ask names the agent by its runtime
-// and shows the tool call's title, with control characters made harmless.
+// Covers: an agent of another runtime's ask names its program as people know
+// it, or by its id when this rho does not know it, and shows the tool call's
+// title, with control characters made harmless.
 // Owner: TUI approval prompt for daemon asks.
 #[test]
-fn an_external_agents_ask_names_the_agent_and_its_tool_call() {
-    let prompt = ApprovalPrompt::of_daemon_ask(&ApprovalAsk {
-        source: ApprovalSource::ExternalAgent {
-            runtime: "claude-cli".into(),
-        },
-        operation: Operation::AgentTool {
-            title: "rm -rf build\u{1b}[2J".into(),
-        },
-        reason: "the agent asks before this tool call".into(),
-    });
+fn an_external_agents_ask_names_its_program_and_its_tool_call() {
+    for (runtime, title) in [
+        ("claude-cli", "Claude Code wants to use a tool"),
+        ("antigravity", "Antigravity wants to use a tool"),
+        ("later\u{1b}[2J", r"later\u{1b}[2J wants to use a tool"),
+    ] {
+        let prompt = ApprovalPrompt::of_daemon_ask(&ApprovalAsk {
+            source: ApprovalSource::ExternalAgent {
+                runtime: runtime.into(),
+            },
+            operation: Operation::AgentTool {
+                title: "rm -rf build\u{1b}[2J".into(),
+            },
+            reason: String::new(),
+        });
 
-    assert_eq!(
-        (prompt.title, prompt.details.primary, prompt.details.meta),
-        (
-            "agent claude-cli wants to use its tool".to_owned(),
-            vec![r"rm -rf build\u{1b}[2J".to_owned()],
-            Vec::<String>::new(),
-        )
-    );
+        assert_eq!(
+            prompt.summary(),
+            [title, r"rm -rf build\u{1b}[2J"],
+            "{runtime:?}"
+        );
+    }
 }

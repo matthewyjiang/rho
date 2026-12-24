@@ -47,7 +47,7 @@ jobs:
       - name: Test shell installer release parsing
         run: sh scripts/install_tests.sh
       - name: Install Rust
-        uses: dtolnay/rust-toolchain@stable
+        uses: ./.github/actions/rust
         with:
           # For the step that checks rho-protocol for the browser.
           targets: wasm32-unknown-unknown
@@ -80,7 +80,7 @@ jobs:
         run: python3 scripts/check_test_timing.py
 
   # Run workspace doctests here alongside quality's Clippy build. This job
-  # already has stable Rust and finishes early, so no extra runner is needed.
+  # already has the current Rust and finishes early, so no extra runner is needed.
   sdk:
     name: SDK contracts and MSRV
     runs-on: ubuntu-latest
@@ -97,8 +97,8 @@ jobs:
         with:
           toolchain: ${{ steps.msrv.outputs.version }}
       - name: Install Rust
-        # Installed last, so stable is the default toolchain.
-        uses: dtolnay/rust-toolchain@stable
+        # Installed last, so it is the default toolchain, not the MSRV.
+        uses: ./.github/actions/rust
       - name: Cache Cargo registry
         uses: swatinem/rust-cache@v2
         with:
@@ -159,7 +159,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - name: Install Rust
-        uses: dtolnay/rust-toolchain@stable
+        uses: ./.github/actions/rust
       - name: Cache Cargo registry
         uses: swatinem/rust-cache@v2
         with:

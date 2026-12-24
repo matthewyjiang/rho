@@ -272,7 +272,7 @@ const ATTACH_VIEW_QUIT_RESTORES_STEPS: &[Step] = &[
         timeout: SETTLE,
     },
     Step::WaitText {
-        text: "left attach view; press ctrl-c again to quit",
+        text: "left attach view; press Ctrl+C again to quit",
         timeout: SETTLE,
     },
     Step::Phase("quit_after_turn_ends"),

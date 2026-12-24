@@ -33,7 +33,8 @@ pub(crate) const ENV_BACKEND: &str = "RHO_CREDENTIAL_STORE";
 /// Backend resolution order:
 /// 1. `RHO_CREDENTIAL_STORE` for the current process
 /// 2. `behavior.credential_store` in config.toml
-/// 3. OS store (default when unset)
+/// 3. the legacy policy file, until a start saved its choice to config
+/// 4. OS store (default when unset)
 ///
 /// File storage must be chosen explicitly through `/login`, the CLI, config, or env.
 #[derive(Clone, Copy, Debug, Default)]
@@ -251,11 +252,18 @@ pub(crate) fn saved_policy_backend(
         Some(path) => path.to_path_buf(),
         None => Config::default_path()?,
     };
-    let config = Config::load(Some(path))?;
-    if config.credential_store.is_some() {
-        return Ok(config.credential_store);
+    Ok(chosen_backend(Config::load(Some(path))?.credential_store)?)
+}
+
+/// The backend `config` chooses, else the legacy policy file, which stays
+/// until a start could save its choice to config.
+pub(crate) fn chosen_backend(
+    config: Option<CredentialStoreBackend>,
+) -> CredentialResult<Option<CredentialStoreBackend>> {
+    match config {
+        Some(backend) => Ok(Some(backend)),
+        None => read_legacy_policy_file(),
     }
-    Ok(read_legacy_policy_file()?)
 }
 
 /// Saves the web-search keys a 2.x config held in plaintext, keeping any
@@ -267,11 +275,7 @@ pub(crate) fn save_migrated_web_search_keys(
     config_backend: Option<CredentialStoreBackend>,
     keys: &[(WebSearchCredential, String)],
 ) -> anyhow::Result<Vec<WebSearchCredential>> {
-    let config_backend = match config_backend {
-        Some(backend) => Some(backend),
-        None => read_legacy_policy_file()?,
-    };
-    let store = open_credential_store(resolve_backend(config_backend)?)?;
+    let store = open_credential_store(resolve_backend(chosen_backend(config_backend)?)?)?;
     let mut kept = Vec::new();
     for (credential, key) in keys {
         match load_web_search_api_key(store.as_ref(), *credential)? {
@@ -318,7 +322,7 @@ fn save_backend(
     Config::edit(&path, |config| config.credential_store = Some(backend))?;
     remember_config_path(&path);
     activate(backend)?;
-    remove_legacy_policy_file()?;
+    retire_legacy_policy(&path);
     Ok(path)
 }
 
@@ -326,24 +330,26 @@ fn save_backend(
 /// and say which it opened.
 ///
 /// Also absorbs the legacy policy file and promotes a keyless custom host
-/// whose key is stored, saving only those keys. Call at startup, not on
-/// every settings read.
+/// whose key is stored, saving only those keys. When they cannot be saved, it
+/// warns, only this process has the promotion, and the next start tries again.
+/// Call at startup, not on every settings read.
 pub(crate) fn initialize_from_config(
     config: &mut Config,
     config_path: &Path,
 ) -> anyhow::Result<CredentialStoreBackend> {
     remember_config_path(config_path);
-    let absorbed = absorb_legacy_policy(config)?;
-    let backend = resolve_backend(config.credential_store)?;
-    activate(backend)?;
+    let chosen = chosen_backend(config.credential_store)?;
+    let absorbed = chosen != config.credential_store;
+    config.credential_store = chosen;
+    let resolved = resolve_backend(chosen)?;
+    activate(resolved)?;
     let promoted = config.promote_stored_custom_auth(&AppCredentialStore);
     if absorbed || promoted {
-        let backend = config.credential_store;
         let promoted = promoted
             .then(|| config.conversation_model.clone())
             .flatten();
-        Config::edit(config_path, |saved| {
-            saved.credential_store = backend;
+        let saved = Config::edit(config_path, |saved| {
+            saved.credential_store = saved.credential_store.or(chosen);
             // A CLI override may have picked another provider; promote only
             // the saved one.
             if let (Some(promoted), Some(saved)) = (promoted, saved.conversation_model.as_mut()) {
@@ -351,9 +357,20 @@ pub(crate) fn initialize_from_config(
                     saved.choose_auth(promoted.auth);
                 }
             }
-        })?;
+        });
+        if let Err(error) = saved {
+            let warning = format!(
+                "could not save the credential store choice or sign-in method to config; the next start tries again: {error:#}"
+            );
+            // A daemon's stderr may go nowhere, so log it too; under journald it
+            // shows twice.
+            tracing::warn!("{warning}");
+            crate::stdio::warn(&warning);
+            return Ok(resolved);
+        }
     }
-    Ok(backend)
+    retire_legacy_policy(config_path);
+    Ok(resolved)
 }
 
 /// Opens the backend `config` selects inside a running process: for a
@@ -365,7 +382,9 @@ pub(crate) fn initialize_from_config(
 /// same error instead of going on in a store config no longer selects.
 pub(crate) fn activate_from_config(config: &Config, config_path: &Path) -> anyhow::Result<()> {
     remember_config_path(config_path);
-    let opened = resolve_backend(config.credential_store).and_then(activate);
+    let opened = chosen_backend(config.credential_store)
+        .and_then(resolve_backend)
+        .and_then(activate);
     if opened.is_err() {
         process_state()
             .lock()
@@ -376,13 +395,16 @@ pub(crate) fn activate_from_config(config: &Config, config_path: &Path) -> anyho
 }
 
 /// Build a choice request when login still needs an explicit backend
-/// selection: nothing chose one. An unknown `RHO_CREDENTIAL_STORE` counts as
-/// a choice, which every store access then refuses.
+/// selection: nothing chose one. An unknown `RHO_CREDENTIAL_STORE` or legacy
+/// policy counts as a choice, which the sign-in then refuses.
 pub(crate) fn choice_request(config: &Config) -> Option<StoreChoiceRequest> {
-    let unchosen = environment_backend().is_ok_and(|environment| {
-        StoreSelection::resolve(environment, config.credential_store).selected_by
-            == SelectedBy::Default
+    let selection = environment_backend().and_then(|environment| {
+        Ok(StoreSelection::resolve(
+            environment,
+            chosen_backend(config.credential_store)?,
+        ))
     });
+    let unchosen = selection.is_ok_and(|selection| selection.selected_by == SelectedBy::Default);
     unchosen.then(StoreChoiceRequest::probe)
 }
 
@@ -535,31 +557,12 @@ fn process_state() -> &'static Mutex<ProcessState> {
 }
 
 fn read_config_backend() -> anyhow::Result<Option<CredentialStoreBackend>> {
-    let path = {
-        let guard = process_state()
-            .lock()
-            .unwrap_or_else(|error| error.into_inner());
-        guard.config_path.clone()
-    };
-    let path = match path {
-        Some(path) => path,
-        None => Config::default_path()?,
-    };
-    Ok(Config::load(Some(path))?.credential_store)
-}
-
-fn absorb_legacy_policy(config: &mut Config) -> anyhow::Result<bool> {
-    let Some(backend) = read_legacy_policy_file()? else {
-        return Ok(false);
-    };
-    let changed = if config.credential_store.is_none() {
-        config.credential_store = Some(backend);
-        true
-    } else {
-        false
-    };
-    remove_legacy_policy_file()?;
-    Ok(changed)
+    let path = process_state()
+        .lock()
+        .unwrap_or_else(|error| error.into_inner())
+        .config_path
+        .clone();
+    saved_policy_backend(path.as_deref())
 }
 
 fn read_legacy_policy_file() -> CredentialResult<Option<CredentialStoreBackend>> {
@@ -567,24 +570,40 @@ fn read_legacy_policy_file() -> CredentialResult<Option<CredentialStoreBackend>>
         Ok(path) => path,
         Err(_) => return Ok(None),
     };
-    if !path.exists() {
-        return Ok(None);
-    }
-    let value = std::fs::read_to_string(&path).map_err(|error| {
-        CredentialError::StoreUnavailable(format!(
-            "could not read legacy credential-store policy {}: {error}",
-            path.display()
-        ))
-    })?;
+    let value = match std::fs::read_to_string(&path) {
+        Ok(value) => value,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(error) => {
+            return Err(CredentialError::StoreUnavailable(format!(
+                "could not read legacy credential-store policy {}: {error}",
+                path.display()
+            )))
+        }
+    };
     Ok(Some(CredentialStoreBackend::parse(&value)?))
 }
 
-fn remove_legacy_policy_file() -> anyhow::Result<()> {
-    let path = legacy_policy_path()?;
-    if path.exists() {
-        std::fs::remove_file(path)?;
+/// Removes the legacy policy file once `config_path` holds a choice, if that is
+/// the default config, which the file belongs to. A file left behind loses to
+/// that choice.
+fn retire_legacy_policy(config_path: &Path) {
+    // `RHO_HOME` may be relative, while a start makes its config's path absolute.
+    let is_default = Config::default_path().is_ok_and(|default| {
+        matches!(
+            (std::path::absolute(default), std::path::absolute(config_path)),
+            (Ok(default), Ok(used)) if default == used
+        )
+    });
+    if !is_default {
+        return;
     }
-    Ok(())
+    let removed = legacy_policy_path().and_then(|path| match std::fs::remove_file(path) {
+        Err(error) if error.kind() != std::io::ErrorKind::NotFound => Err(error.into()),
+        _ => Ok(()),
+    });
+    if let Err(error) = removed {
+        tracing::warn!(error = %format!("{error:#}"), "could not remove the old credential-store policy");
+    }
 }
 
 fn legacy_policy_path() -> anyhow::Result<PathBuf> {

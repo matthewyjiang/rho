@@ -257,6 +257,7 @@ impl App {
                 None
             }
             ViewModelEvent::ToolStarted { call_id, card } => {
+                self.card_started(&call_id);
                 self.turn.tool_started(call_id, card);
                 None
             }
@@ -369,6 +370,7 @@ impl App {
                     rho_protocol::display::Presentation::Notification(_) => None,
                 };
                 self.refresh_git_after_command(command);
+                self.card_finished(&call_id);
                 let expanded = self.turn.tool_finished(&call_id);
                 self.turn
                     .set_activity_phase(if self.turn.tool_calls().is_running() {
@@ -556,6 +558,22 @@ impl App {
 
     pub(super) fn insert_entry(&mut self, entry: &Entry) {
         self.record_inserted_entry(entry.clone());
+    }
+
+    /// Inserts `notice`, unless it is the last thing said, shown or still
+    /// waiting for the open message to end.
+    pub(super) fn insert_notice_once(&mut self, notice: &str) {
+        let last = self
+            .streams
+            .pending_notices
+            .last()
+            .or_else(|| match self.history.last() {
+                Some(Entry::Notice(text)) => Some(text),
+                _ => None,
+            });
+        if last.is_none_or(|text| text != notice) {
+            self.insert_entry(&Entry::Notice(notice.into()));
+        }
     }
 
     /// Show ephemeral status feedback.

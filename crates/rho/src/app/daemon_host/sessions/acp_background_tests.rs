@@ -48,6 +48,7 @@ fn sources<'a>(
         workflows,
         surfaces: None,
         pull_requests: None,
+        triggers: None,
         peer_sessions: None,
         answers: None,
     }
@@ -197,7 +198,7 @@ async fn a_turn_is_sent_nothing_while_the_served_tools_are_busy() {
             }
         };
         workflow(&workflows, "wf-1", /*finished*/ true);
-        let mut pump = Box::pin(turn.deliver());
+        let mut pump = std::pin::pin!(turn.deliver());
         // Each poll runs the pump until it waits.
         let pumping = pump.as_mut().now_or_never().is_none();
         let sent_while_busy = mailbox.inbox.recv().now_or_never().is_some();

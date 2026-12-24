@@ -28,7 +28,8 @@
 //! and workflow runs use its client's environment, not the daemon's (#1659):
 //! the opening client's, then each prompting client's (see
 //! [`session_environment`]). Its project trust (`RHO_TRUST_PROJECT_*`) is
-//! the opening client's for as long as the daemon has it loaded (#1779).
+//! the opening client's for as long as the daemon has it loaded (#1779), its
+//! trust in the project's hooks the setting's where that client says nothing.
 
 use std::{
     path::{Path, PathBuf},
@@ -45,7 +46,7 @@ use super::{
     budget::ModelSlot,
     engine::Engine,
     open_failed::open_failed,
-    pull_request_wake::PullRequestWake,
+    run_services::RunServices,
     setup::{Base, Setup},
     Owner,
 };
@@ -71,7 +72,6 @@ use crate::{
         subagent_pool::SubagentPool,
         tools_prompt::{ModelSettles, ToolSourceLoad},
     },
-    browser::Browsers,
     browser::SessionBrowser,
     caller_context::CallerContext,
     config::Config,
@@ -80,7 +80,7 @@ use crate::{
     session_environment::{Ambient, SessionEnvironment},
     session_temp_dir::{self, SessionTempDir},
     tools::mcp::McpAuthorizationMode,
-    workspace::{ProjectTrust, ProjectTrusts},
+    workspace::{HooksSaid, ProjectTrust, ProjectTrusts},
 };
 
 /// The directory a session works in: an existing directory, canonicalized
@@ -275,6 +275,9 @@ async fn open_on_own_model(
 pub(super) struct OpenWith {
     /// The environment the session's children start in.
     pub(super) environment: Ambient,
+    /// What it says of the project's hooks, which `environment` alone does
+    /// not tell.
+    pub(super) hooks: HooksSaid,
     /// The client's choices for the session.
     pub(super) setup: SessionSetup,
     /// What a turn the request starts may do through session control, which
@@ -332,15 +335,6 @@ enum Purpose<'a> {
     },
     /// Only reading what it saved.
     Read,
-}
-
-/// The daemon's services that a session it runs serves its tools from.
-#[derive(Clone, Copy)]
-pub(super) struct RunServices<'a> {
-    pub(super) rho_home: &'a Path,
-    pub(super) pull_requests: &'a PullRequestWake,
-    /// `None` in a build without the browser.
-    pub(super) browsers: Option<&'a Arc<Browsers>>,
 }
 
 /// The environment a client's `environment` gives a session's children:
@@ -420,9 +414,10 @@ pub(super) async fn open_session(
         rho_protocol::SignIn::Required => SignIn::Required,
         rho_protocol::SignIn::Later => SignIn::Optional,
     };
+    let hooks = with.hooks.decide(ProjectTrust::of_hooks_setting(&global));
     open_runtime(
         opening,
-        SessionEnvironment::new(with.environment.clone()),
+        SessionEnvironment::new(with.environment.clone()).with_hooks_trust(hooks),
         setup,
         Purpose::Run {
             sign_in,
@@ -678,7 +673,8 @@ async fn open_runtime(
     // warming, not the offer.
     let cache_warming = match idle_turns {
         IdleTurns::Host if config.keep_cache_warm => CacheWarming::Host(Default::default()),
-        IdleTurns::Host | IdleTurns::Never => CacheWarming::None,
+        IdleTurns::Host => CacheWarming::Followed(Default::default()),
+        IdleTurns::Never => CacheWarming::None,
     };
     // Bound before the tools are built, so the session's pull request inbox
     // is keyed by the id it opens with, and its processes' temp dir named
@@ -707,13 +703,14 @@ async fn open_runtime(
     // session an agent of another runtime runs is gated by the same wait,
     // above (`acp_background::idle_delivery`). Likewise, only such a session
     // hears of the turns it starts in other sessions through session
-    // control (see `peer_wake`).
-    let (pull_requests, peer_sessions) = match background_wait {
+    // control (see `peer_wake`), and takes triggers' runs.
+    let (pull_requests, triggers, peer_sessions) = match background_wait {
         BackgroundWait::HostTurns => (
             services.map(|services| services.pull_requests.inbox(&id, cwd)),
+            services.map(|services| services.trigger_inbox(&id)),
             Some(PeerInbox::default()),
         ),
-        BackgroundWait::HostWakes | BackgroundWait::HoldPrompt => (None, None),
+        BackgroundWait::HostWakes | BackgroundWait::HoldPrompt => (None, None, None),
     };
     // Every session the daemon runs may browse, whoever starts its turns:
     // the browser needs nothing to wake it.
@@ -734,6 +731,7 @@ async fn open_runtime(
             questions,
             surfaces,
             pull_requests,
+            triggers,
             browser: browser.clone(),
             peer_sessions,
             starter_report,

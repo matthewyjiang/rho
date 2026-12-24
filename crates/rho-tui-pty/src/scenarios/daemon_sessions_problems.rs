@@ -213,9 +213,10 @@ pub(super) const STOPPED_SCENARIO: Scenario = Scenario::new(
     /*smoke*/ false,
 );
 
-// Covers: once the daemon this TUI's session ran in stops, an open list says
-// so, as one opened after does, without starting a daemon; once one runs
-// again, it lists that one's sessions, and answers what they ask.
+// Covers: once the daemon stops, an open list says so, as one opened after
+// does, without starting a daemon, before this TUI's first prompt opened its
+// session and after; once one runs again, it lists that one's sessions, and
+// answers what they ask.
 // Owner: interactive TUI as a daemon client
 pub(super) fn run_stopped(runner: &ScenarioRunner) -> Result<ScenarioOutcome> {
     const STOPPED: &str = "could not list sessions: rho daemon is not running";
@@ -250,23 +251,42 @@ pub(super) fn run_stopped(runner: &ScenarioRunner) -> Result<ScenarioOutcome> {
     let result = (|| -> Result<()> {
         harness.set_phase("launch");
         harness.wait_for_text("gpt-5.5", STARTUP)?;
-        harness.submit_text("hello")?;
-        harness.wait_for_text("fixture response", STREAM)?;
-        harness.submit_text("/jobs")?;
-        harness.wait_for_text("→ here", STREAM)?;
+        for (prompted, listed) in [(false, "Search  >"), (true, "→ here")] {
+            if prompted {
+                harness.set_phase("prompt");
+                harness.submit_text("hello")?;
+                harness.wait_for_text("fixture response", STREAM)?;
+            }
+            harness.submit_text("/jobs")?;
+            harness.wait_for_text(listed, STREAM)?;
 
-        harness.set_phase("stop_while_open");
-        rho(&["daemon", "stop"])?;
-        harness.wait_for_text(STOPPED, STREAM)?;
+            harness.set_phase("stop_while_open");
+            rho(&["daemon", "stop"])?;
+            harness.wait_for_text(STOPPED, STREAM)?;
 
-        harness.set_phase("open_while_stopped");
-        harness.inject_key(&Key::Esc)?;
-        harness.wait_for_text_gone(STOPPED, SETTLE)?;
-        harness.submit_text("/jobs")?;
-        harness.wait_for_text(STOPPED, STREAM)?;
+            harness.set_phase("open_while_stopped");
+            harness.inject_key(&Key::Esc)?;
+            harness.wait_for_text_gone(STOPPED, SETTLE)?;
+            harness.submit_text("/jobs")?;
+            harness.wait_for_text(STOPPED, STREAM)?;
+            ensure!(
+                rho(&["daemon", "status"]).is_err(),
+                "the list of sessions started the daemon"
+            );
+            if !prompted {
+                harness.inject_key(&Key::Esc)?;
+                harness.wait_for_text_gone(STOPPED, SETTLE)?;
+            }
+        }
 
         harness.set_phase("start_again");
         rho(&["run", "--detach", "fixture tool"])?;
+        harness.wait_for_text("needs you", STREAM)?;
+        // The list may have selected this TUI's session, had it come back
+        // before the other opened; one opened now selects the other.
+        harness.inject_key(&Key::Esc)?;
+        harness.wait_for_text_gone("Search  >", SETTLE)?;
+        harness.submit_text("/jobs")?;
         harness.wait_for_text("→ needs you", STREAM)?;
         harness.inject_key(&Key::Tab)?;
         harness.wait_for_text("y allow once", SETTLE)?;

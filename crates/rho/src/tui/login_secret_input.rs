@@ -36,7 +36,8 @@ pub(super) enum ApiKeySubmission {
     /// No new key. Keep a reachable key, or run keyless when none exists.
     LeaveUnset { login: KeyLogin },
     /// Store the key already saved for `source`, an auth profile sharing keys
-    /// with the target.
+    /// with the target. `login` no longer offers it, so a refusal asks for
+    /// a key of the target's own.
     Reuse { login: KeyLogin, source: AuthMode },
     /// Blank, but this target requires a key.
     Rejected { login: KeyLogin },
@@ -122,7 +123,7 @@ impl SecretInput {
 
     pub(super) fn submission(&self) -> ApiKeySubmission {
         let key = self.editor.value.trim().to_string();
-        let login = match &self.purpose {
+        let mut login = match &self.purpose {
             KeyPurpose::Proxy(login) => {
                 return ApiKeySubmission::Proxy {
                     login: login.clone(),
@@ -137,7 +138,10 @@ impl SecretInput {
         match login.blank {
             BlankKey::Reject => ApiKeySubmission::Rejected { login },
             BlankKey::LeaveUnset => ApiKeySubmission::LeaveUnset { login },
-            BlankKey::Reuse(source) => ApiKeySubmission::Reuse { login, source },
+            BlankKey::Reuse(source) => {
+                login.blank = BlankKey::Reject;
+                ApiKeySubmission::Reuse { login, source }
+            }
         }
     }
 }

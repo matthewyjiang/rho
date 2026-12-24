@@ -3,13 +3,16 @@
 //! no restarted response, and the turn ends with one error that names the
 //! provider, where it was sent, and why it failed.
 
-use std::net::{TcpListener, ToSocketAddrs};
+use std::net::ToSocketAddrs;
 
 use pretty_assertions::assert_eq;
 use rho_protocol::{SessionEvent, TurnError, TurnErrorKind, TurnOutcome};
 use rho_providers::credentials::{CredentialStore, FileCredentialStore};
 
-use super::sessions::{Follower, Sandbox};
+use super::{
+    serve_http::HeldAddress,
+    sessions::{Follower, Sandbox},
+};
 
 /// A host no resolver answers (RFC 6761).
 const UNRESOLVABLE_HOST: &str = "rho-unreachable.invalid";
@@ -98,12 +101,9 @@ fn failed(message: String) -> Option<TurnOutcome> {
 // Owner: daemon session turn failure, over the real socket and HTTP.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn an_unreachable_provider_ends_the_turn_with_one_error() {
-    let closed = {
-        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-        listener.local_addr().unwrap()
-    };
+    let closed = HeldAddress::claim();
     // The OS's own words for each failure, as the HTTP client gets them.
-    let refused = std::net::TcpStream::connect(closed)
+    let refused = std::net::TcpStream::connect(&*closed)
         .unwrap_err()
         .to_string();
     let unresolved = (UNRESOLVABLE_HOST, 80)

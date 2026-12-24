@@ -240,16 +240,16 @@ impl Sessions {
         &self,
         id: &SessionId,
         cwd: Option<PathBuf>,
-    ) -> Result<wire::StartedSessionDefaults, RpcError> {
+    ) -> Result<Option<wire::StartedSessionDefaults>, RpcError> {
         let _change = self.choices.changes.lock().await;
         let sessions = self.myself.upgrade().expect("daemon sessions");
         let id = id.clone();
         store_blocking("read the starter's choice", move || {
             let Some(choice) = sessions.resolve(id, cwd)? else {
-                return Ok(wire::StartedSessionDefaults::default());
+                return Ok(None);
             };
             choice.readable()?;
-            Ok(options::started_session_defaults(&choice.value))
+            Ok(Some(options::started_session_defaults(&choice.value)))
         })
         .await
         .map_err(|e| RpcError::new(ErrorCode::SessionOpenFailed, e.message))
@@ -259,7 +259,9 @@ impl Sessions {
         let _change = self.choices.changes.lock().await;
         let sessions = self.myself.upgrade().expect("daemon sessions");
         store_blocking("read child settings for the fork", move || {
-            let choice = sessions.resolve(id, None)?.context("session disappeared")?;
+            let choice = sessions
+                .resolve(id, /*cwd*/ None)?
+                .context("session disappeared")?;
             Ok(ChildChoice::Own(choice.value))
         })
         .await
@@ -322,7 +324,7 @@ impl Sessions {
         let sessions = self.myself.upgrade().expect("daemon sessions");
         let id = id.clone();
         let projection = store_blocking("read child settings", move || {
-            let (local, starter) = match sessions.choice_record(&id, None) {
+            let (local, starter) = match sessions.choice_record(&id, /*saved_in*/ None) {
                 Ok(found) => found.context("session disappeared")?,
                 Err(error) => {
                     // A damaged choice must not hide the conversation.
@@ -383,7 +385,7 @@ impl<'a> Projection<'a> {
         if let Some(parent) = self.parents.get(id) {
             return Ok(parent.clone());
         }
-        let found = self.sessions.resolve(id.clone(), None)?;
+        let found = self.sessions.resolve(id.clone(), /*cwd*/ None)?;
         self.parents.insert(id.clone(), found.clone());
         Ok(found)
     }

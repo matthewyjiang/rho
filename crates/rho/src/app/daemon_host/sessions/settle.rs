@@ -39,7 +39,7 @@ impl LoadedSession {
     }
 
     /// Whether the session is settled and nothing may wake it, not even
-    /// news of a pull request it watches: a session that reports to its
+    /// news of a pull request it watches or a trigger: a session that reports to its
     /// starter then works no more on what it owes it. Tells the session's
     /// clients whether it is settled, if that changed.
     pub(super) fn nothing_may_wake(&self) -> bool {
@@ -48,7 +48,7 @@ impl LoadedSession {
         let news_may_wake = || {
             self.background
                 .awaited()
-                .is_some_and(|work| work.watches_pull_requests())
+                .is_some_and(|work| work.expects_outside_news())
         };
         settled && !news_may_wake()
     }

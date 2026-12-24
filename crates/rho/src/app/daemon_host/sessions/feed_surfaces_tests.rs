@@ -130,6 +130,7 @@ impl Branch {
                 saved_at: None,
                 key: None,
                 turn_end: None,
+                settled: None,
                 subagent: None,
                 output,
             });

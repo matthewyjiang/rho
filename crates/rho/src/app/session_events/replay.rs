@@ -37,9 +37,11 @@ use super::{
 use crate::{
     app::{interactive_presenter::InteractiveToolPresenter, session_runtime::SessionTools},
     display_transcript::DisplayTranscript,
-    session::tree::{
-        DisplayRowOrigin, MessageKey, ProjectedMessage, ShownOutput, ShownSurface, SubagentLink,
-        TurnEnd,
+    session::{
+        settled_turn::TurnEnd,
+        tree::{
+            DisplayRowOrigin, MessageKey, ProjectedMessage, ShownOutput, ShownSurface, SubagentLink,
+        },
     },
     tools::{
         agent::starts_subagent,
@@ -664,6 +666,9 @@ impl Replay {
         self.output = row.output.clone();
         self.shown = None;
         self.message(&row.message, calls);
+        if let Some(end) = row.settled.as_ref().and_then(past_turn_end) {
+            self.push(end);
+        }
     }
 
     /// Sends `event`, which shows the row being rendered, timed as the row
@@ -935,8 +940,22 @@ fn result_status(result: &ToolResult, turn_end: Option<TurnEnd>) -> ToolStatus {
         return ToolStatus::Completed;
     }
     match turn_end {
-        Some(TurnEnd::Cancelled) if result.is_interrupted() => ToolStatus::Cancelled,
-        Some(TurnEnd::Completed | TurnEnd::Cancelled | TurnEnd::Failed | TurnEnd::Unknown)
+        Some(TurnEnd::Cancelled | TurnEnd::TimedOut | TurnEnd::ReasoningDeadline)
+            if result.is_interrupted() =>
+        {
+            ToolStatus::Cancelled
+        }
+        Some(
+            TurnEnd::Completed
+            | TurnEnd::Refused
+            | TurnEnd::TokenLimit
+            | TurnEnd::StepLimit
+            | TurnEnd::Cancelled
+            | TurnEnd::TimedOut
+            | TurnEnd::ReasoningDeadline
+            | TurnEnd::Failed
+            | TurnEnd::Unknown,
+        )
         | None => ToolStatus::Failed,
     }
 }
@@ -956,6 +975,9 @@ fn location(event: &WireEvent) -> Option<SearchLocation> {
     }
 }
 
+#[path = "replay_ends.rs"]
+mod ends;
+pub(crate) use ends::past_turn_end;
 #[path = "replay_entries.rs"]
 mod entries;
 #[path = "replay_finished.rs"]

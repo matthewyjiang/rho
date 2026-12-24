@@ -37,7 +37,7 @@ async fn start_reports_the_refusal_of_an_older_daemon_in_use() {
 
     let connected = connect_or_spawn(&paths, ConnectAs::Command.hello(), &spawner)
         .await
-        .map_err(|error| Unreachable::of_spawn(&error));
+        .map_err(Unreachable::of_spawn);
     daemon.await.unwrap();
 
     assert_eq!(

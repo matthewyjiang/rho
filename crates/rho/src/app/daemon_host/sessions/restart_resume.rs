@@ -48,7 +48,7 @@ use std::{
     sync::{Mutex, MutexGuard, PoisonError},
 };
 
-use rho_protocol::{MessageOrigin, RhoNotice, SessionSetup};
+use rho_protocol::{MessageOrigin, RhoNotice};
 use rho_sdk::{SessionId, UserInput};
 
 use super::{
@@ -146,13 +146,7 @@ impl Sessions {
         // The interrupted turn's, read before the continuing turn replaces it.
         let starter = self.jobs.starter_of(&session.job);
         let prompted_by = self.jobs.prompted_by(&session.job);
-        let with = OpenWith {
-            environment: session.environment.current(),
-            // Unread: `start_turn` takes the environment and grant alone,
-            // the session being open already.
-            setup: SessionSetup::default(),
-            grant,
-        };
+        let with = OpenWith::of_open(session, grant);
         match self.start_turn(
             session,
             turn,

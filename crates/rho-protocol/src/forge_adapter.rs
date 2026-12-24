@@ -42,8 +42,8 @@ mod scalar;
 pub mod schema;
 
 pub use answer::{
-    Account, Acted, ActionKind, AdapterError, Description, Failure, FailureKind, OptionalVerb,
-    PullRequestState, Rollup, Status, Summary,
+    Account, Acted, ActionKind, AdapterError, Description, Failure, FailureKind, Lookup,
+    OptionalVerb, PullRequestState, Rollup, Status, Summary,
 };
 pub use custom::{
     CustomAction, CustomAvailability, CustomGroup, CustomId, InvalidCustomId, InvalidText, Label,

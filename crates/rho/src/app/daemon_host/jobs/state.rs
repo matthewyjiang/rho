@@ -96,6 +96,16 @@ pub(in crate::app::daemon_host) struct TransitionRefused {
 }
 
 impl JobState {
+    /// How the last turn ended, unless one has started since or none did.
+    pub(in crate::app::daemon_host) fn ended(&self) -> Option<&TurnEnd> {
+        match self {
+            Self::Ended(end) => Some(end),
+            Self::Idle | Self::Queued | Self::Running | Self::Requeued | Self::WaitingForInput => {
+                None
+            }
+        }
+    }
+
     /// The state after `event`, when this state allows it.
     pub(in crate::app::daemon_host) fn after(
         &self,

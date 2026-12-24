@@ -241,6 +241,7 @@ async fn linked_with_the_higher(state_dir: &Path) -> Links {
         Outbox::load(state_dir),
         Received::load(state_dir),
         Arc::new(|_, _| {}),
+        Arc::new(|_| Box::pin(async {})),
     );
     links.reload().await.unwrap();
     links

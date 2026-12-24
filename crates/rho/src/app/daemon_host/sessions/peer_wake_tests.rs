@@ -3,7 +3,7 @@ use std::{path::PathBuf, sync::Arc, time::SystemTime};
 use pretty_assertions::assert_eq;
 use rho_protocol::{
     self as wire, ContentBlock, ErrorCode, IdempotencyKey, InputAnswer, InputRequestId,
-    SessionPromptParams, SessionSetup, TurnId,
+    SessionPromptParams, TurnId,
 };
 use rho_sdk::model::Message;
 use tempfile::TempDir;
@@ -912,11 +912,7 @@ async fn a_loading_starter_hears_once_of_an_unloaded_session_that_stopped_owing_
         match child {
             Child::Unloaded => {}
             Child::KeptForNews => {
-                let opening = OpenWith {
-                    environment: starter.environment.current(),
-                    setup: SessionSetup::default(),
-                    grant: CallerContext::ROOT,
-                };
+                let opening = OpenWith::of_open(&starter, CallerContext::ROOT);
                 sessions
                     .pull_requests
                     .keep_opening_for_tests(&session, opening);
@@ -1074,7 +1070,7 @@ fn answers(text: &str, stop: wire::AnswerStop) -> (TurnEnd, Option<wire::TurnOut
 // Owner: daemon wake for started sessions (the reporting-turn rule).
 #[test]
 fn a_turn_tells_its_starter_its_reports_or_any_end_but_a_silent_answer() {
-    use wire::AnswerStop::{EndTurn, MaxTokens};
+    use wire::AnswerStop::{EndTurn, MaxTokens, Refusal};
     use Does::{Marks, Replies};
     use ReportKind::{Blocked, Done, NeedsDecision};
     let failed = || (TurnEnd::Failed("provider down".into()), None);
@@ -1177,6 +1173,21 @@ fn a_turn_tells_its_starter_its_reports_or_any_end_but_a_silent_answer() {
             &[Replies("merging")],
             answers("merged", EndTurn),
             (&[], None, unreported()),
+        ),
+        (
+            "an answer a content filter stopped",
+            owes,
+            &[],
+            answers("par", Refusal),
+            (
+                &[],
+                Some(PeerTurnEnd::Answered {
+                    answer: "par".into(),
+                    stop: Refusal,
+                    report: None,
+                }),
+                WordChange::Told,
+            ),
         ),
         (
             "an answer after it reported",
