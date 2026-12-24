@@ -364,7 +364,7 @@ impl PeerWake {
     /// of a session that reports to its starter tells it the reports it
     /// made. If it answered it tells nothing else: a session that owes a
     /// report and made none owes it between turns then, its notice still
-    /// owed, as does one that called for a report and wrote nothing. A turn that ended any other way tells its end after them, as
+    /// owed. A turn that ended any other way tells its end after them, as
     /// one that failed once it had reported and a steer made it go on. Call
     /// under the turn lock.
     pub(super) fn ended(
@@ -390,14 +390,9 @@ impl PeerWake {
             | PeerTurnEnd::TimedOut { .. }
             | PeerTurnEnd::Interrupted => None,
         };
-        let called = report.is_writing();
         let reports = report.take(answer);
         let word = match (reports.is_empty(), answer, word) {
             (false, _, _) => WordChange::Reported,
-            (true, Some((answer, _)), _) if called => WordChange::Unwritten {
-                starter: report.starter().clone(),
-                answer: answer.to_owned(),
-            },
             (true, Some((answer, _)), Some(_)) => WordChange::Answered {
                 answer: answer.to_owned(),
             },
@@ -408,7 +403,7 @@ impl PeerWake {
             (true, _, None) => WordChange::Keep,
         };
         let owed = match word {
-            WordChange::Answered { .. } | WordChange::Unwritten { .. } => None,
+            WordChange::Answered { .. } => None,
             WordChange::Keep | WordChange::Reported | WordChange::Told => self.owed().take(),
         };
         let end = answer.is_none().then_some(peer_end);

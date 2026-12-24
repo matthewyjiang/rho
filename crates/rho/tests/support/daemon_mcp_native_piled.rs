@@ -25,6 +25,14 @@ enum Arrives {
     Steer,
 }
 
+/// What the session writes as its second report.
+#[derive(Clone, Copy, Debug)]
+enum Second {
+    Text,
+    /// Nothing, so the report is missing.
+    Blank,
+}
+
 /// How the busy session gets to take the reports.
 #[derive(Clone, Copy, Debug)]
 enum Takes {
@@ -54,17 +62,19 @@ async fn work_ended(client: &Client, session: &SessionId) -> bool {
 // Covers: a session reports to a busy starter that it needs a decision,
 // and goes on, on news or a steer that arrives while it writes the report,
 // to report that it is done. The starter hears each report once, in order,
-// each with its own text, once it is free or after a daemon restart. A miss
+// each with its own text, once it is free or after a daemon restart; a
+// second report left blank is told as missing. A miss
 // tells it a later message under the first report's kind, or drops the
 // first, so a question is lost and nobody notices the work stopped.
 // Owner: daemon wake for started sessions (what a report says).
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn each_report_reaches_a_busy_starter_with_its_own_text() {
     let cases = [
-        (Arrives::News, Takes::OnceFree),
-        (Arrives::Steer, Takes::AfterARestart),
+        (Arrives::News, Second::Text, Takes::OnceFree),
+        (Arrives::Steer, Second::Text, Takes::AfterARestart),
+        (Arrives::Steer, Second::Blank, Takes::OnceFree),
     ];
-    for (arrives, takes) in cases {
+    for (arrives, second, takes) in cases {
         let sandbox = Sandbox::new();
         sandbox.set_permission_mode("bypass");
         write_agent(&sandbox, "reporter", "starter_hears: reports\n");
@@ -87,10 +97,21 @@ async fn each_report_reaches_a_busy_starter_with_its_own_text() {
             let started = json!({"action": "start", "command": wait_for("news")});
             asks.insert(0, tool_call("process", "process", started));
         }
-        let finishes = vec![
+        let mut finishes = vec![
             report("done"),
             shell("finishes", "echo merged-$((2 + 2))-changes"),
         ];
+        // What the lead hears last, how that names the work, and how often
+        // it says the result.
+        let (last, state, results) = match second {
+            Second::Text => (result, "completed, reporting done", 1),
+            Second::Blank => {
+                finishes.push(json!({"reply": " "}));
+                let missing =
+                    "completed, reporting done, but the report is missing: it wrote nothing";
+                ("the report is missing", missing, 0)
+            }
+        };
         let start = native(json!({
             "action": "new",
             "workspace": workspace,
@@ -151,7 +172,7 @@ async fn each_report_reaches_a_busy_starter_with_its_own_text() {
         sandbox
             .poll_until("the lead to hear the last report", async || {
                 let heard = session_notifications(&sandbox, &lead).join("\n");
-                heard.contains(result).then_some(())
+                heard.contains(last).then_some(())
             })
             .await;
         settled_job(&sandbox, &client, &lead).await;
@@ -159,19 +180,15 @@ async fn each_report_reaches_a_busy_starter_with_its_own_text() {
         let notices = session_notifications(&sandbox, &lead);
         let text = notices.join("\n");
         let said = [question, result].map(|said| text.matches(said).count());
-        let reported = |kind: &str| (reporter.to_string(), format!("completed, reporting {kind}"));
+        let heard = |state: &str| (reporter.to_string(), state.to_owned());
         assert_eq!(
+            (told(&notices), said, text.find(question) < text.find(last)),
             (
-                told(&notices),
-                said,
-                text.find(question) < text.find(result)
-            ),
-            (
-                vec![reported("needs_decision"), reported("done")],
-                [1, 1],
+                vec![heard("completed, reporting needs_decision"), heard(state)],
+                [1, results],
                 true
             ),
-            "{arrives:?}, {takes:?}\nlog:\n{}",
+            "{arrives:?}, {second:?}, {takes:?}\nlog:\n{}",
             sandbox.isolated.daemon_log()
         );
     }

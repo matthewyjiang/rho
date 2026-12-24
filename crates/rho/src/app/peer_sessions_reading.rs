@@ -110,6 +110,23 @@ impl PeerNotice {
                 tone: Warning,
                 outcome: Outcome::Refused,
             },
+            // Told as it is, not left to the stop of a session that never
+            // called for a report: news may still wake this one, as of the
+            // pull request it waits for its starter to merge.
+            TurnEnded(PeerTurnEnd::Answered {
+                answer,
+                report: report @ Some(_),
+                ..
+            }) if answer.trim().is_empty() => Reading {
+                state: "completed",
+                said: format!(
+                    "{}, but the report is missing: it wrote nothing",
+                    reporting(*report)
+                ),
+                label: "Report missing",
+                tone: Warning,
+                outcome: Outcome::Unreported,
+            },
             // `EndTurn`, `Command`, `Unknown`, and any reason a newer SDK
             // adds, from here on.
             TurnEnded(PeerTurnEnd::Answered {

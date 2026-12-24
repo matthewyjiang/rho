@@ -141,12 +141,12 @@ fn a_question_passed_up_quotes_the_note_of_the_session_that_passed_it() {
     }
 }
 
-// Covers: an answer the model cut off or refused does not read as a
-// success, and a question needs the reader while a finished answer is only
-// notable. A report reads as its kind: only done as a success, and a session
-// that stopped without a report as a warning. A miss tells the starter that
-// a refused or blocked turn did its work, or files a question among routine
-// cards.
+// Covers: an answer the model cut off or refused does not read as a success,
+// and a question needs the reader while a finished answer is only notable. A
+// report reads as its kind: only done as a success, and one left blank, or a
+// session that stopped without a report, as a warning. A miss tells the
+// starter that a refused or blocked turn did its work, or files a question
+// among routine cards.
 // Owner: started-session notices.
 #[test]
 fn a_notice_reads_as_what_its_session_did() {
@@ -206,6 +206,16 @@ fn a_notice_reads_as_what_its_session_did() {
             reported(AnswerStop::EndTurn, ReportKind::Blocked),
             NotificationTone::Error,
             Outcome::Reported,
+            Urgency::Notable,
+        ),
+        (
+            PeerEvent::TurnEnded(PeerTurnEnd::Answered {
+                answer: " ".into(),
+                stop: AnswerStop::EndTurn,
+                report: Some(ReportKind::Done),
+            }),
+            NotificationTone::Warning,
+            Outcome::Unreported,
             Urgency::Notable,
         ),
         (

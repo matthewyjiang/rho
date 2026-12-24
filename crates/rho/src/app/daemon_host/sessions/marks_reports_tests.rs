@@ -47,18 +47,18 @@ enum Reads {
 }
 
 // Covers: a session that reports to its starter, as an orchestrator that
-// links no pull request of its own, is marked done when it reports `done`,
-// at or after its last save, also while a job it started is still in
-// progress, but not while a pull request linked to it is left open, nor
-// when it wrote nothing as the report; a report of another kind leaves it
-// active, and so does one that follows a `done` report, which clears the
-// done mark, though a lead sent the prompt. A lead's prompt whose turn reports nothing keeps a finished
-// session finished, marked anew. A daemon that settles only on merged pull
-// requests leaves the first and the last active; one that holds a report
-// back for a started job leaves the third active, as an orchestrator
+// links no pull request of its own, is marked done when it reports `done`, at
+// or after its last save, also while a job it started is still in progress,
+// but not while a pull request linked to it is left open, nor when it wrote
+// nothing as the report; a report of another kind leaves it active, and so
+// does one that follows a `done` report, which clears the done mark, though a
+// lead sent the prompt. A lead's prompt whose turn reports nothing keeps a
+// finished session finished, marked anew. A daemon that settles only on
+// merged pull requests leaves the first and the last active; one that holds a
+// report back for a started job leaves the third active, as an orchestrator
 // whose worker's turn still runs would stay for good; one that ignores the
-// links hides the fourth; one that leaves the mark to `updated_at` keeps
-// the sixth done when both turns end in one second.
+// links hides the fourth; one that leaves the mark to `updated_at` keeps the
+// sixth done when both turns end in one second.
 // Owner: daemon session marks (a reporting session's).
 #[tokio::test]
 async fn a_reporting_session_is_done_when_it_reports_done() {

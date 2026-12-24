@@ -874,7 +874,7 @@ impl PeerNotice {
                 | PeerTurnEnd::Failed { error: text },
             )
             | PeerEvent::Unreported { answer: text } => {
-                Some(text.as_str()).filter(|text| !text.is_empty())
+                Some(text.as_str()).filter(|text| !text.trim().is_empty())
             }
             PeerEvent::WaitingForInput {
                 passed_up: Some(passed),

@@ -84,7 +84,8 @@ enum Mode {
     /// could not know when the script was written. A step's
     /// `{"hold_reply": path}` is no call: the step's reply, once its calls
     /// ran, makes the file `path.held`, then waits for a file at `path`, so
-    /// a test can act while the model writes.
+    /// a test can act while the model writes. Its `{"reply": text}` is no
+    /// call either: the step replies with `text`, not the last result.
     ToolCall,
     ProcessThenDelay,
     /// Starts the command in `RHO_AUTOMATION_TEST_COMMAND` as a background
@@ -207,7 +208,9 @@ impl AutomationFixtureProvider {
                         (_, Some(steps)) => match steps.get(inputs.len() - 1) {
                             Some(serde_json::Value::Array(calls)) if !calls.is_empty() => {
                                 let mut calls = calls.clone();
-                                calls.retain(|call| held_reply(call).is_none());
+                                calls.retain(|call| {
+                                    held_reply(call).is_none() && given_reply(call).is_none()
+                                });
                                 calls.iter_mut().for_each(|call| fill_notified(call, text));
                                 completed_tool_calls(calls)
                             }
@@ -224,7 +227,10 @@ impl AutomationFixtureProvider {
                     if let Some(path) = step.iter().flatten().find_map(held_reply) {
                         hold_until(path).await?;
                     }
-                    completed(last_tool_result(&request)?)
+                    match step.iter().flatten().find_map(given_reply) {
+                        Some(reply) => completed(reply.to_owned()),
+                        None => completed(last_tool_result(&request)?),
+                    }
                 }
                 Mode::ProcessThenDelay | Mode::ProcessThenReply if turn == 0 => {
                     completed_tool_call(
@@ -374,6 +380,12 @@ async fn hold_until(path: &str) -> Result<(), ProviderError> {
         tokio::time::sleep(Duration::from_millis(20)).await;
     }
     Ok(())
+}
+
+/// What a script step replies, if `entry` of the step says so (see
+/// [`Mode::ToolCall`]).
+fn given_reply(entry: &serde_json::Value) -> Option<&str> {
+    entry.get("reply")?.as_str()
 }
 
 /// Replaces the placeholders of [`Mode::ToolCall`]'s scripts in `value`

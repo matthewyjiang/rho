@@ -76,11 +76,6 @@ fn a_reporting_sessions_word_is_kept_until_its_notice_is_delivered() {
     let done = || Step::End(TurnEnd::Completed, WordChange::Reported);
     let silent = || Step::End(TurnEnd::Completed, answered("pushed"));
     let failed = || Step::End(TurnEnd::Failed("down".into()), WordChange::Told);
-    let starter = Addressed::Here(rho_sdk::SessionId::new());
-    let blank = WordChange::Unwritten {
-        starter: starter.clone(),
-        answer: String::new(),
-    };
     // The steps, what each stop told (the answer, or none for a refused
     // stop), and the word once the next daemon reads the record.
     let cases = vec![
@@ -107,19 +102,6 @@ fn a_reporting_sessions_word_is_kept_until_its_notice_is_delivered() {
             vec![Owe, Start, silent(), Settle],
             vec![Some(Some("pushed".into()))],
             stopped(Some("pushed")),
-        ),
-        (
-            "a report left blank is owed again",
-            vec![
-                Owe,
-                Start,
-                done(),
-                Start,
-                Step::End(TurnEnd::Completed, blank),
-                Settle,
-            ],
-            vec![Some(Some(String::new()))],
-            stopped(Some("")),
         ),
         (
             "a turn under way refuses the stop",
@@ -192,6 +174,7 @@ fn a_reporting_sessions_word_is_kept_until_its_notice_is_delivered() {
     for (name, steps, expected_stops, expected_word) in cases {
         let home = TempDir::new().unwrap();
         let open = || JobRegistry::open(JobStore::open(home.path()).unwrap());
+        let starter = Addressed::Here(rho_sdk::SessionId::new());
         let job = JobRecord::new_session(
             JobId::generate(),
             PathBuf::from("/work"),

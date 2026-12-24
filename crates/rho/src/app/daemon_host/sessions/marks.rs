@@ -324,8 +324,9 @@ enum Said {
     /// Nothing of the session's: it answered without a report, ended before
     /// it began, or the daemon's stop cut it short.
     Nothing,
-    /// Anything else: another kind of report, or an end it could not
-    /// report from, as a failure, which leaves its starter to decide.
+    /// Anything else: another kind of report, one left blank, or an end it
+    /// could not report from, as a failure, which leaves its starter to
+    /// decide.
     Other,
 }
 
@@ -337,7 +338,9 @@ impl Said {
             return Self::Nothing;
         }
         match super::peer_wake::turn_end(close.end, close.outcome, report) {
-            PeerTurnEnd::Answered { report, .. } => match report {
+            PeerTurnEnd::Answered { answer, report, .. } => match report {
+                // Its starter is told that the report is missing.
+                Some(ReportKind::Done) if answer.trim().is_empty() => Self::Other,
                 Some(ReportKind::Done) => Self::Done { at },
                 None => Self::Nothing,
                 Some(ReportKind::NeedsDecision | ReportKind::Blocked) => Self::Other,
@@ -382,13 +385,9 @@ pub(super) fn turn_ended(
     let told = marked
         .pull_requests
         .and_then(PullRequestInbox::take_merge_told);
-    let answer = match close.outcome {
-        Some(wire::TurnOutcome::Answered { text, stop }) => Some((text.as_str(), *stop)),
-        _ => None,
-    };
     let said = marked
         .report
-        .map(|report| Said::of(close, report.last(answer), unix_ms() / 1000));
+        .map(|report| Said::of(close, report.last(), unix_ms() / 1000));
     let over = match said {
         Some(_) => WorkOver::Reported,
         None => WorkOver::Merged,

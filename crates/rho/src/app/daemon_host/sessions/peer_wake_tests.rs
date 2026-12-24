@@ -1054,8 +1054,7 @@ fn answers(text: &str, stop: wire::AnswerStop) -> (TurnEnd, Option<wire::TurnOut
 // and ended with another, or failed; a report delivers what the session
 // owes. An answer without one tells nothing, and leaves it owing with that
 // answer for the safety net, unless it reported since it was last prompted.
-// A report marked but never written tells nothing, and is owed, though
-// nothing was, unless the model was cut off. Any end but an answer
+// A report marked but never written tells nothing. Any end but an answer
 // tells as it is, and stops what it owes. A session that does not report
 // tells every end and owes no word. A miss tells the starter a later
 // message as the report, wakes it for progress, never for a failure, or
@@ -1075,11 +1074,6 @@ fn a_turn_tells_its_starter_its_reports_or_any_end_but_a_silent_answer() {
     let ended = |end| (end, None);
     let unreported = || WordChange::Answered {
         answer: "merged".into(),
-    };
-    let starter_id = Addressed::Here(rho_sdk::SessionId::new());
-    let unwritten = || WordChange::Unwritten {
-        starter: starter_id.clone(),
-        answer: " ".into(),
     };
     // Whether the session reports, and owes its starter word; what its turn
     // does and how it ends; then the reports and the end it tells, and what
@@ -1155,25 +1149,15 @@ fn a_turn_tells_its_starter_its_reports_or_any_end_but_a_silent_answer() {
             (&[], Some(PeerTurnEnd::Cancelled), WordChange::Told),
         ),
         (
-            "a report with a blank text",
+            "a report, then one left blank",
             owes,
-            &[Marks(Done)],
+            &[Marks(NeedsDecision), Replies("which?"), Marks(Done)],
             answers(" ", EndTurn),
-            (&[], None, unwritten()),
-        ),
-        (
-            "a report with a blank text, after it reported",
-            owes_nothing,
-            &[Marks(NeedsDecision)],
-            answers(" ", EndTurn),
-            (&[], None, unwritten()),
-        ),
-        (
-            "a report cut off before its text",
-            owes,
-            &[Marks(Done)],
-            answers("", MaxTokens),
-            (&[(Done, "", MaxTokens)], None, WordChange::Reported),
+            (
+                &[(NeedsDecision, "which?", EndTurn), (Done, " ", EndTurn)],
+                None,
+                WordChange::Reported,
+            ),
         ),
         (
             "an answer without one",
@@ -1221,8 +1205,13 @@ fn a_turn_tells_its_starter_its_reports_or_any_end_but_a_silent_answer() {
     ];
 
     for (name, (reporting, owing), does, (end, outcome), expected) in cases {
+        let starter_id = Addressed::Here(rho_sdk::SessionId::new());
         let report = reporting.then(|| StarterReport::to(starter_id.clone()));
-        let wake = super::PeerWake::new(&rho_sdk::SessionId::new(), None, report.clone());
+        let wake = super::PeerWake::new(
+            &rho_sdk::SessionId::new(),
+            /*inbox*/ None,
+            report.clone(),
+        );
         let word = owing.then(|| OwedWord {
             starter: starter_id.clone(),
             word: Word::Working,
@@ -1231,7 +1220,7 @@ fn a_turn_tells_its_starter_its_reports_or_any_end_but_a_silent_answer() {
         // answer is.
         if let Some(report) = &report {
             report.mark(Blocked);
-            wake.ended(&TurnEnd::Cancelled, None, word.as_ref());
+            wake.ended(&TurnEnd::Cancelled, /*outcome*/ None, word.as_ref());
         }
         for does in does {
             match (&report, does) {
