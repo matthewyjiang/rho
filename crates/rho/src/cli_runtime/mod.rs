@@ -19,6 +19,7 @@ mod overrides;
 pub(crate) mod parent_messages;
 mod probe;
 mod prompt;
+pub(crate) mod signed_out;
 pub(crate) mod status_sink;
 mod stderr_tail;
 pub(crate) mod stream_effect;
@@ -27,7 +28,7 @@ mod windows_shim_args;
 
 pub(crate) use child::OwnedChild;
 pub(crate) use executable::{CliExecutable, CliExecutableError};
-pub(crate) use log_tail::read_log_tail;
+pub(crate) use log_tail::{read_log_from, read_log_tail};
 pub(crate) use overrides::{BackgroundWork, BeforeSpawn, CliSessionOverrides};
 pub(crate) use probe::run_bounded_command_with_timeout;
 pub(crate) use probe::PROBE_OUTPUT_CAP_BYTES;

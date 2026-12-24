@@ -17,6 +17,7 @@ use rho_sdk::{CompactionState, Revision, SessionId};
 mod agent_identity;
 mod append_cursor;
 pub(crate) mod catalog;
+pub(crate) mod child_choice;
 mod delete;
 mod display_marks;
 mod display_rows;
@@ -37,6 +38,7 @@ mod search_journal;
 pub(crate) mod search_page;
 mod search_scope;
 mod search_window;
+pub(crate) mod seen_files;
 mod snapshot_delta;
 mod snapshot_store;
 #[cfg(test)]
@@ -964,6 +966,12 @@ impl Session {
     /// Elided tool-result originals owned by this folder-layout session.
     pub(crate) fn recall_dir(&self) -> Option<PathBuf> {
         persistence::SessionUnit::from_path(&self.path)?.recall_dir()
+    }
+
+    /// Where this folder-layout session keeps what its agent saw of files
+    /// (see [`rho_tools::SeenFiles`]).
+    fn seen_files_log(&self) -> Option<PathBuf> {
+        persistence::SessionUnit::from_path(&self.path)?.seen_files_log()
     }
 
     pub fn id(&self) -> &str {

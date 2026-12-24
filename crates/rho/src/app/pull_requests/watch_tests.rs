@@ -39,6 +39,8 @@ fn read(checks: Vec<CheckRun>) -> PrDetail {
             },
             opened_at: None,
             merged_at: None,
+            mergeable: Some(Mergeable::Yes),
+            review: Some(Review::None),
         },
         author: "me".into(),
         head: "feature".into(),
@@ -47,7 +49,6 @@ fn read(checks: Vec<CheckRun>) -> PrDetail {
         additions: Some(1),
         deletions: Some(1),
         changed_files: Some(1),
-        review: Review::None,
         checks_total: u32::try_from(checks.len()).unwrap(),
         queued_workflows: 0,
         unread_suites: 0,
@@ -56,7 +57,6 @@ fn read(checks: Vec<CheckRun>) -> PrDetail {
         older_posts: 0,
         threads: Vec::new(),
         older_threads: 0,
-        mergeable: Mergeable::Yes,
         merge_methods: vec![MergeMethod::Squash],
         viewer: Some("me".into()),
         merged_by: None,
@@ -72,7 +72,7 @@ fn with_head(mut detail: PrDetail, head: &str) -> PrDetail {
 }
 
 fn with_mergeable(mut detail: PrDetail, mergeable: Mergeable) -> PrDetail {
-    detail.mergeable = mergeable;
+    detail.summary.mergeable = Some(mergeable);
     detail
 }
 

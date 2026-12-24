@@ -81,6 +81,11 @@ mod runtime_login;
 #[path = "support/daemon_devin_sessions.rs"]
 mod devin_sessions;
 
+// Unix: its agent is a shell shim that execs the scripted ACP agent.
+#[cfg(unix)]
+#[path = "support/daemon_kiro_sessions.rs"]
+mod kiro_sessions;
+
 // Unix: the agent it hands off to is a shell shim that execs the scripted
 // ACP agent.
 #[cfg(unix)]
@@ -296,6 +301,11 @@ mod serve_again;
 
 #[path = "support/serve_http.rs"]
 mod serve_http;
+
+// Unix: it holds the daemon's reads up with the FIFOs `upgrade` makes.
+#[cfg(unix)]
+#[path = "support/daemon_start_config.rs"]
+mod start_config;
 
 // Unix: it holds turns open with the FIFOs `upgrade` makes.
 #[cfg(unix)]

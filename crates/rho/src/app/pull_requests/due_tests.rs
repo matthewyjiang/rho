@@ -68,6 +68,8 @@ fn quiet(number: u32) -> PrDetail {
             },
             opened_at: None,
             merged_at: None,
+            mergeable: Some(Mergeable::Yes),
+            review: Some(Review::None),
         },
         author: "me".into(),
         head: "feature".into(),
@@ -76,7 +78,6 @@ fn quiet(number: u32) -> PrDetail {
         additions: Some(1),
         deletions: Some(1),
         changed_files: Some(1),
-        review: Review::None,
         checks: vec![CheckRun {
             name: "ci".into(),
             workflow: None,
@@ -91,7 +92,6 @@ fn quiet(number: u32) -> PrDetail {
         older_posts: 0,
         threads: Vec::new(),
         older_threads: 0,
-        mergeable: Mergeable::Yes,
         merge_methods: Vec::new(),
         viewer: Some("me".into()),
         merged_by: None,
@@ -194,6 +194,15 @@ fn asks(
     })
 }
 
+/// PR `number`'s summary was read at `at`, when the forge was still working
+/// out whether it merges.
+fn read_undetermined(state: &mut State, number: u32, at: u64) {
+    read_summary(state, number, at);
+    let snapshot = state.snapshots.get_mut(&pr(number)).unwrap();
+    let summary = snapshot.summary.as_mut().unwrap();
+    summary.mergeable = Some(Mergeable::Unknown);
+}
+
 struct Case {
     name: &'static str,
     given: fn(&mut State),
@@ -206,7 +215,8 @@ struct Case {
 // link's summary, at its own slower cadence, until a read found its pull
 // request merged or closed, so a merge nobody asks about is found; a
 // listed session's links get summaries and its branch a lookup, never a
-// detail, once their cadence is due; a shown PR gets its detail when it needs one,
+// detail, once their cadence is due, which is the watched one while the
+// forge works out whether they merge; a shown PR gets its detail when it needs one,
 // else its summary, and a shown branch's PR comes with its lookup; the
 // default branch is not looked up while its observation is younger than the
 // reread period (else a default that moved is never seen), and a checkout on
@@ -291,6 +301,45 @@ fn a_lease_decides_what_a_tick_reads() {
                 link(state, 12);
                 state.interest.list(&session(), Checkout::NotGit, ago(10));
                 read_summary(state, 12, ago(290));
+            },
+            asked: asks(&[], &[12], &[], &[], &[]),
+            period: WATCH_POLL,
+        },
+        Case {
+            name: "listed, undetermined at its read a minute ago: again",
+            given: |state| {
+                link(state, 12);
+                state.interest.list(&session(), Checkout::NotGit, ago(60));
+                read_undetermined(state, 12, ago(60));
+            },
+            asked: asks(&[], &[12], &[], &[], &[]),
+            period: WATCH_POLL,
+        },
+        Case {
+            name: "listed, undetermined at its read moments ago: not yet",
+            given: |state| {
+                link(state, 12);
+                state.interest.list(&session(), Checkout::NotGit, ago(10));
+                read_undetermined(state, 12, ago(10));
+            },
+            asked: None,
+            period: WATCH_POLL,
+        },
+        Case {
+            name: "linked, no lease, undetermined at its read: no one sees it",
+            given: |state| {
+                link_read(state, 12, Stood::Open);
+                read_undetermined(state, 12, ago(60));
+            },
+            asked: None,
+            period: WATCH_POLL,
+        },
+        Case {
+            name: "a listed branch's pull request, undetermined a minute ago: by its number",
+            given: |state| {
+                state.interest.list(&session(), on("feature"), ago(60));
+                looked_up(state, Found::Pr(Box::new(quiet(12).summary)), ago(60));
+                read_undetermined(state, 12, ago(60));
             },
             asked: asks(&[], &[12], &[], &[], &[]),
             period: WATCH_POLL,

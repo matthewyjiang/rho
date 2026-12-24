@@ -22,16 +22,10 @@
 //! no turn under way and none the daemon or its host will start for work it
 //! waits on; see [`settle`].
 //!
-//! Clients attach to a loaded session to follow its events (#1657); see
-//! [`feed`]. A client that only reads a session observes it instead, which
-//! never loads it; see [`observe`]. Observing is also how a client follows
-//! a subagent run, by the session the run writes; see [`child_feeds`]. A client may change the session's settings, which apply
-//! between turns, a change sent during a turn once it ends, and which the
-//! session keeps with its file; see [`configure`] and [`options`]. A
-//! session that sits idle, with no turn under way and no client attached,
-//! is unloaded until a request reopens it, or discarded when it has saved
-//! nothing yet; see [`unload`]. Clients list, rename, and delete saved
-//! sessions, loaded or not; see [`catalog`].
+//! Clients attach to a loaded session ([`feed`]) or read without loading
+//! ([`observe`], [`child_feeds`]). Settings apply between turns ([`configure`])
+//! except for future children ([`choices`]). Idle sessions unload or, if
+//! unsaved, disappear ([`unload`]). See [`catalog`] for saved sessions.
 //!
 //! Once the daemon starts stopping, or restarting in place (#1713), it
 //! refuses new sessions and prompts and detaches every client, telling it
@@ -97,6 +91,7 @@ mod capabilities;
 mod catalog;
 mod child_feeds;
 mod child_questions;
+mod choices;
 mod commands_refresh;
 mod configure;
 mod cost;
@@ -224,6 +219,7 @@ pub(super) struct Sessions {
     jobs: Arc<JobRegistry>,
     /// Lock order: a session's turn lock, then this; never the reverse.
     loaded: Mutex<HashMap<SessionId, Arc<LoadedSession>>>,
+    choices: choices::Transactions,
     /// The saved sessions being reopened, one at a time each, and those the
     /// idle unload or a delete is tearing down, which a reopen waits for. A
     /// delete holds a session's until its files are gone, so a reopen then
@@ -295,6 +291,7 @@ pub(super) struct Sessions {
 
 /// A session this daemon loaded.
 struct LoadedSession {
+    choice: Arc<choices::Local>,
     /// The session's id, which its usage is recorded under in the usage
     /// ledger.
     id: SessionId,
@@ -470,6 +467,7 @@ async fn time_out(session: Weak<LoadedSession>, id: rho_protocol::InputRequestId
 
 /// Whether a session being added is new to the daemon or one it reopened,
 /// which decides what tearing down a refused add leaves saved.
+#[derive(Clone, Copy)]
 enum Freshness {
     New,
     Reopened,
@@ -489,6 +487,8 @@ impl LoadedSession {
         settings: &Arc<ConfigStore>,
     ) -> Self {
         let OpenedSession {
+            freshness: _,
+            local_starter,
             engine,
             config,
             global,
@@ -538,6 +538,7 @@ impl LoadedSession {
         });
         Self {
             id: engine.session_id().clone(),
+            choice: Arc::new(choices::Local::new(local_starter, &engine)),
             runtime,
             acp_steers: acp_steer::AcpSteers::default(),
             steer_keys,
@@ -765,6 +766,7 @@ impl Sessions {
             subagents,
             jobs,
             loaded: Mutex::default(),
+            choices: choices::Transactions::default(),
             reopening: ReopenLocks::default(),
             tree_reads: Default::default(),
             uploads: uploads::Batches::default(),
@@ -844,12 +846,9 @@ impl Sessions {
         let session = opened.engine.session_id().clone();
         self.keep_added_dirs(opened.engine.added_dirs().as_slice());
         let agent = opened.engine.job_agent();
-        // A session new to the daemon leaves nothing saved if it is refused;
-        // a reopened one keeps its file.
-        let fresh = match &job {
-            SessionJobRecord::Register(_) => Freshness::New,
-            SessionJobRecord::Reuse(_) => Freshness::Reopened,
-        };
+        // A saved session may need a new job. Only the opening knows
+        // whether a refusal must discard a newly created file.
+        let fresh = opened.freshness;
         let (auths, tool_sources) = match opened.engine.as_rho() {
             Some(runtime) => (
                 options::available_auths(runtime.credentials()).await,
@@ -857,6 +856,7 @@ impl Sessions {
             ),
             None => (Vec::new(), None),
         };
+        let choices = self.choices.changes.lock().await;
         let entry = LoadedSession::new(
             job.job(),
             Arc::clone(&self.jobs),
@@ -865,6 +865,8 @@ impl Sessions {
             &self.wakes,
             &self.settings,
         );
+        let cap = job.job().grant.scope.max_mode;
+        let seeded = self.seed_choice(&entry, cap).await;
         match first {
             FirstTurn::Daemon => {}
             // Before its idle watcher starts.
@@ -877,8 +879,8 @@ impl Sessions {
         };
         let refused = 'added: {
             let mut loaded = self.loaded();
-            match self
-                .refuse_when_stopping()
+            match seeded
+                .and_then(|()| self.refuse_when_stopping())
                 .and_then(|()| job.claim(&self.jobs, &session, opening))
             {
                 Ok(()) => {
@@ -912,6 +914,7 @@ impl Sessions {
                 Err(error) => break 'added error,
             }
         };
+        drop(choices);
         // Never added, so nothing else holds the runtime or queues on it.
         if let Some(engine) = Arc::into_inner(entry.engine).and_then(tokio::sync::Mutex::into_inner)
         {

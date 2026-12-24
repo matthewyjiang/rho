@@ -284,7 +284,8 @@ fn frozen_claude_cli_bypass_ceiling_narrows_to_current_auto() {
         }
         BoundRuntime::Rho { .. }
         | BoundRuntime::Antigravity { .. }
-        | BoundRuntime::Devin { .. } => {
+        | BoundRuntime::Devin { .. }
+        | BoundRuntime::Kiro { .. } => {
             panic!("expected Claude bound runtime")
         }
     }
@@ -615,7 +616,8 @@ fn claude_binding_is_typed_and_does_not_resolve_aliases_or_mutate_host_config() 
         }
         BoundRuntime::Rho { .. }
         | BoundRuntime::Antigravity { .. }
-        | BoundRuntime::Devin { .. } => {
+        | BoundRuntime::Devin { .. }
+        | BoundRuntime::Kiro { .. } => {
             panic!("expected Claude bound runtime")
         }
     }
@@ -702,7 +704,8 @@ fn claude_runtime_maps_supported_reasoning_and_rejects_unmapped() {
         }
         BoundRuntime::Rho { .. }
         | BoundRuntime::Antigravity { .. }
-        | BoundRuntime::Devin { .. } => {
+        | BoundRuntime::Devin { .. }
+        | BoundRuntime::Kiro { .. } => {
             panic!("expected Claude bound runtime")
         }
     }

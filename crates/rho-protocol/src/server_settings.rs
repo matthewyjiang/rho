@@ -35,6 +35,14 @@ use crate::{
 /// unless overridden, so a daemon without settings implements none of
 /// them.
 pub trait SettingsService: Send + Sync {
+    /// Remove the override for future child sessions. See [`SESSION_STARTED_INHERIT`].
+    fn inherit_started_sessions(
+        &self,
+        _params: SessionStartedInheritParams,
+    ) -> impl Future<Output = Result<SessionStartedInheritResponse, RpcError>> + Send {
+        unsupported(SESSION_STARTED_INHERIT)
+    }
+
     /// Local CLIProxyAPI monitor setup. See [`LIMITS_CLIPROXYAPI_GET`].
     fn get_monitor(
         &self,

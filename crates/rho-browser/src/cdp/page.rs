@@ -388,6 +388,11 @@ pub struct StartScreencast {
     pub quality: u8,
     pub max_width: u32,
     pub max_height: u32,
+    /// Whether the browser keeps the newest frame it draws while out of
+    /// credit, unencoded, and sends it on the next ack. Otherwise it drops
+    /// what it draws meanwhile, as an older browser always does: this was
+    /// added to the DevTools protocol in August 2026.
+    pub send_last_frame: bool,
 }
 
 impl Command for StartScreencast {
@@ -421,6 +426,9 @@ pub struct ScreencastFrameMetadata {
     pub device_height: Option<f64>,
     /// When the frame was drawn, in seconds since the Unix epoch.
     pub timestamp: Option<f64>,
+    /// The same in seconds on a clock that never steps back. Older browsers
+    /// leave it out.
+    pub monotonic_timestamp: Option<f64>,
 }
 
 /// `Page.screencastFrameAck`: lets the browser send one more frame.

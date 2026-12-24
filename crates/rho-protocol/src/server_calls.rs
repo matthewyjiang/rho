@@ -79,6 +79,7 @@ pub(crate) enum ServiceCall {
     HoldSession(SessionHoldParams),
     SurfaceAction(SessionSurfaceActionParams),
     ConfigureSession(SessionConfigureParams),
+    InheritStartedSessions(SessionStartedInheritParams),
     SessionMcp(SessionMcpParams),
     SessionMcpCatalog(SessionMcpCatalogParams),
     SessionMcpResource(SessionMcpResourceParams),
@@ -234,6 +235,9 @@ impl ServiceCall {
             }
             SESSION_CONFIGURE => {
                 decode_params::<SessionConfigure>(params).map(Self::ConfigureSession)
+            }
+            SESSION_STARTED_INHERIT => {
+                decode_params::<SessionStartedInherit>(params).map(Self::InheritStartedSessions)
             }
             SESSION_MCP => decode_params::<SessionMcp>(params).map(Self::SessionMcp),
             SESSION_MCP_CATALOG => {
@@ -415,6 +419,7 @@ impl ServiceCall {
             | Self::ReloadSessionHooks(SessionHooksReloadParams { session, .. })
             | Self::RefreshSessionCommands(SessionCommandsRefreshParams { session, .. })
             | Self::ConfigureSession(SessionConfigureParams { session, .. })
+            | Self::InheritStartedSessions(SessionStartedInheritParams { session })
             | Self::RenameSession(SessionRenameParams { session, .. })
             | Self::MarkSession(SessionMarkParams { session, .. }) => Some(session),
             Self::Browser(call) => call.session(),
@@ -498,6 +503,9 @@ impl ServiceCall {
             // Driving a browser for a person: each input after the last.
             Self::Browser(call) if call.drives() => Schedule::Lane,
             Self::Browser(_) => Schedule::OwnTask,
+            // Keep child settings in request order without waiting for a turn.
+            Self::InheritStartedSessions(_) => Schedule::Lane,
+            Self::ConfigureSession(params) if params.change.for_started_sessions() => Schedule::Lane,
             // Behind the changes and turns read before it
             // ([`crate::SessionOrder`]).
             Self::PromptSession(SessionPromptQuery {
@@ -688,6 +696,9 @@ impl ServiceCall {
             Self::HoldSession(params) => answer::<SessionHold, _>(|| service.hold_session(params)),
             Self::ConfigureSession(params) => {
                 answer::<SessionConfigure, _>(|| service.configure_session(params))
+            }
+            Self::InheritStartedSessions(params) => {
+                answer::<SessionStartedInherit, _>(|| service.inherit_started_sessions(params))
             }
             Self::SessionMcp(params) => {
                 answer::<SessionMcpAnswered, _>(|| service.answer_session_mcp(params))

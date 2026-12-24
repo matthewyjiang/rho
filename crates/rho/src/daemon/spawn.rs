@@ -16,7 +16,7 @@ use std::{
 use rho_protocol::{ClientHello, VersionMismatch};
 
 use super::{
-    client::{connect, ConnectError, Connection},
+    client::{connect, ConnectError, Connection, DAEMON_RESTART_TIMEOUT},
     executable_copy,
     lock::{self, LockError},
     paths::DaemonPaths,
@@ -24,7 +24,8 @@ use super::{
     spawn_env::daemon_environment,
 };
 
-/// How long a client waits for a daemon it started to accept connections.
+/// How long a client waits for a daemon it started to listen. The wait for a
+/// config someone is saving comes after that, so this does not bound it.
 //
 // Tripwire, not a tuning knob. Measured with the debug binary from exec to
 // the first accepted connection, 15 runs each: median 7 ms idle, max 14 ms
@@ -42,11 +43,12 @@ const START_POLL_INTERVAL: Duration = Duration::from_millis(10);
 // Tripwire. Such a daemon is stopping: it removed its socket, and keeps the
 // lock until its turns save, at most `DRAIN_TIMEOUT` (4 s, in
 // `daemon_host::sessions`) after the stop request, then exits in tens of
-// milliseconds. 5 s matches `DAEMON_STOP_TIMEOUT`, which bounds the same
-// wait for `rho daemon stop`. A daemon restarting in place (#1713) keeps its
-// socket, so a client waits in its backlog instead and never comes here. An
-// older daemon this client stops (#1776) is the same stop, bounded the same.
-const DRAIN_WAIT_TIMEOUT: Duration = Duration::from_secs(5);
+// milliseconds. An older daemon this client stops (#1776) is the same stop.
+// Or it restarts where that closes the endpoint, as on Windows, and drains
+// for longer, so this is what every client gives a restart. Where a restart
+// keeps the socket (#1713), a client waits in its backlog instead and never
+// comes here.
+const DRAIN_WAIT_TIMEOUT: Duration = DAEMON_RESTART_TIMEOUT;
 
 /// Starts a daemon process for [`connect_or_spawn`].
 ///

@@ -344,7 +344,8 @@ fn run_as_agent(
         AgentRuntimeSpec::Rho { .. } => {}
         AgentRuntimeSpec::ClaudeCli(_)
         | AgentRuntimeSpec::Antigravity(_)
-        | AgentRuntimeSpec::Devin(_) => {
+        | AgentRuntimeSpec::Devin(_)
+        | AgentRuntimeSpec::Kiro(_) => {
             return Err(rejected(format!(
                 "{agent_id} runs on {}, which {} cannot host",
                 definition.runtime.runtime(),

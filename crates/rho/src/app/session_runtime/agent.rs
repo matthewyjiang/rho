@@ -128,7 +128,8 @@ impl SessionRuntime {
         };
         let snapshot = self.durable_snapshot();
         if snapshot.metadata().contains_key(MODEL_OVERRIDE_METADATA) {
-            stored.save_snapshot(&snapshot, &[])?;
+            self.started_sessions
+                .commit(snapshot, |snapshot| stored.save_snapshot(snapshot, &[]))?;
         }
         Ok(())
     }
@@ -277,7 +278,7 @@ impl SessionRuntime {
         }
         // Publish the concrete selection and delegated identity in one durable
         // replacement, before teardown or host notifications can suspend us.
-        let initial_snapshot = task.model_override.as_ref().map(|_| {
+        let initial_snapshot = {
             super::persist::DurableState {
                 prompt: built.prompt.clone(),
                 todo: built.tools.todo_state(),
@@ -292,11 +293,14 @@ impl SessionRuntime {
                 continuation: self.continuation.clone(),
             }
             .decorate(built.session.snapshot())
-        });
+        };
         // An ephemeral session has no file to record the rebind on.
+        let choice = self.started_sessions.clone();
         let rebound = self.stored().and_then(|stored| {
             stored.map_or(Ok(()), |stored| {
-                stored.rebind_fresh_delegated_agent(&bound.saved(), initial_snapshot.as_ref())
+                choice.commit(initial_snapshot, |snapshot| {
+                    stored.rebind_fresh_delegated_agent(&bound.saved(), Some(snapshot))
+                })
             })
         });
         if let Err(error) = rebound {
@@ -315,7 +319,7 @@ impl SessionRuntime {
         self.auth_origin = chosen.auth_origin;
         tracing::debug!(previous = %self.agent.id(), agent = %bound.id(), "rebound session agent");
         self.agent = bound;
-        self.built.tools.bind_recall(self.storage.file());
+        self.built.tools.bind_storage(self.storage.file());
         self.report_ignored_model_prompts();
         // The rebuilt tools hold new subagents.
         self.send_child_questions_to_host();

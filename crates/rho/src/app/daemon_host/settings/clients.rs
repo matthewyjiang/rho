@@ -124,7 +124,7 @@ impl Client {
     /// Reads the client's file, and publishes its values if it changed since
     /// the last read. Returns the revision now in force.
     fn refresh(&mut self, path: &Path) -> ConfigRevision {
-        self.take_read(Contents::read(path), path)
+        self.take_read(Contents::read_client(path), path)
     }
 
     fn take_read(&mut self, now: Contents, path: &Path) -> ConfigRevision {

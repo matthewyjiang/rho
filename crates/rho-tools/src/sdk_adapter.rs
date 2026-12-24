@@ -54,8 +54,15 @@ pub(crate) fn build_edit_sdk_tool(
     max_output_bytes: usize,
     mutation_observer: Option<Arc<dyn crate::WorkspaceMutationObserver>>,
     host_files: Option<Arc<dyn crate::HostTextFiles>>,
+    seen_files: crate::SeenFiles,
 ) -> Arc<dyn Tool> {
-    edit::build_sdk_tool(format, max_output_bytes, mutation_observer, host_files)
+    edit::build_sdk_tool(
+        format,
+        max_output_bytes,
+        mutation_observer,
+        host_files,
+        seen_files,
+    )
 }
 
 #[path = "sdk_adapter/mutation.rs"]
@@ -76,12 +83,14 @@ pub(super) struct ListDirTool {
 pub(super) struct ReadFileTool {
     pub(super) max_output_bytes: usize,
     pub(super) host_files: Option<Arc<dyn crate::HostTextFiles>>,
+    pub(super) seen_files: crate::SeenFiles,
 }
 
 pub(super) struct WriteFileTool {
     pub(super) max_output_bytes: usize,
     pub(super) mutation_observer: Option<Arc<dyn crate::WorkspaceMutationObserver>>,
     pub(super) host_files: Option<Arc<dyn crate::HostTextFiles>>,
+    pub(super) seen_files: crate::SeenFiles,
 }
 
 #[derive(Deserialize)]
@@ -211,6 +220,7 @@ impl Tool for ReadFileTool {
                             args.limit,
                             self.max_output_bytes,
                             self.host_files.as_ref(),
+                            &self.seen_files,
                         )
                         .await
                         .map_err(map_app_error)?;
@@ -306,6 +316,7 @@ fn execute_prepared_write(
     let max_output_bytes = tool.max_output_bytes;
     let mutation_observer = tool.mutation_observer.clone();
     let host_files = tool.host_files.clone();
+    let seen_files = tool.seen_files.clone();
     Box::pin(async move {
         let display = compact_display_path(workspace.root(), &args.path);
         let _ = context
@@ -326,6 +337,7 @@ fn execute_prepared_write(
                 &args.content,
                 max_output_bytes,
                 host_files.as_ref(),
+                &seen_files,
             ),
         )
         .await?;

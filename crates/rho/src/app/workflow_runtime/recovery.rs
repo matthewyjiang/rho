@@ -181,6 +181,7 @@ impl UncertainAttempt {
                     AgentRuntime::ClaudeCli
                     | AgentRuntime::Antigravity
                     | AgentRuntime::Devin
+                    | AgentRuntime::Kiro
                     | AgentRuntime::RetiredCursor => reset(ResetReason::ForeignAgent),
                     // A session that cannot be reopened fails the continued
                     // attempt, as any other agent failure does.

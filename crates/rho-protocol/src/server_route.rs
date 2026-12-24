@@ -221,6 +221,9 @@ impl Connection {
                     method => {
                         let call = ServiceCall::decode(method, params)?;
                         match &call {
+                            ServiceCall::ConfigureSession(params) => {
+                                declared.permit_change(&params.change)?
+                            }
                             ServiceCall::NewSession(query) => {
                                 declared.permit_setup(&query.params.setup)?
                             }
