@@ -333,6 +333,46 @@ fn agent_changes_touch_only_their_keys_and_can_repair_the_file() {
     }
 }
 
+// Covers: clearing one of two compaction numbers, whichever goes first, is
+// never refused, and the one left shows beside the number in use for the
+// other, which the file doesn't gain; without either there is no value to
+// show; then a low threshold can be set first again.
+// Owner: config wire changes.
+#[test]
+fn compaction_numbers_clear_in_any_order() {
+    const THRESHOLD: &str = "compaction.compact_threshold_percent";
+    const TARGET: &str = "compaction.compact_target_percent";
+    let set_to = |percent| (Some(SettingValue::Integer(percent)), ValueSource::Global);
+    let in_use = |percent| (Some(SettingValue::Integer(percent)), ValueSource::Default);
+    let automatic = (None, ValueSource::Default);
+    let number = |key, percent| set(key, SettingValue::Integer(percent));
+    let cases = [
+        ((40, 6), reset(TARGET), [set_to(40), in_use(20)]),
+        ((40, 6), reset(THRESHOLD), [in_use(85), set_to(6)]),
+        ((95, 90), reset(TARGET), [set_to(95), in_use(50)]),
+        ((95, 90), reset(THRESHOLD), [in_use(95), set_to(90)]),
+    ];
+    for ((threshold, target), first, halfway) in cases {
+        let mut doc = ConfigDocument::parse("").unwrap();
+        let mut after = |changes: &[SettingChange]| {
+            let (config, _) = apply_agent_changes(&mut doc, changes).unwrap();
+            let values = agent_values(&doc, &config);
+            [THRESHOLD, TARGET].map(|key| {
+                let entry = &values[&SettingKey::new(key)];
+                (entry.value.clone(), entry.source)
+            })
+        };
+        let both = [number(THRESHOLD, threshold), number(TARGET, target)];
+        assert_eq!(after(&both), [set_to(threshold), set_to(target)]);
+        assert_eq!(after(std::slice::from_ref(&first)), halfway, "{first:?}");
+        assert_eq!(
+            after(&[reset(THRESHOLD), reset(TARGET)]),
+            [automatic.clone(), automatic.clone()]
+        );
+        assert_eq!(after(&[number(THRESHOLD, 40)]), [set_to(40), in_use(20)]);
+    }
+}
+
 // Covers: `get` marks a value the file sets as global and one it leaves
 // out as the default, which a settings screen shows as a reset target;
 // an internal agent's entry on a runtime the agent refuses still counts

@@ -106,7 +106,7 @@ fn view(items: Vec<SharedItem>) -> View {
     );
     View::new(
         SharedSetup::new(Some(writer(HERE)), items),
-        crate::config::agent_schema().schema.settings,
+        crate::config::agent_schema(),
         DaemonIdentity::new(DaemonId::new(HERE).unwrap(), "workstation"),
         Ok(vec![mac]),
     )
@@ -192,6 +192,54 @@ fn each_setting_stands_as_its_records_and_values_say() {
                 shared: "80%, target 40%".to_owned(),
                 allows: Allows::Nothing,
             },
+        ),
+        (
+            item(
+                THRESHOLD,
+                Some(compaction(40, 6)),
+                vec![record(
+                    THRESHOLD,
+                    MAC,
+                    vec![reset(TARGET), reset(THRESHOLD)],
+                )],
+                Is::Override,
+            ),
+            Standing::Override {
+                here: "40%, target 6%".to_owned(),
+                shared: "Automatic, target Automatic".to_owned(),
+                allows: Allows::Nothing,
+            },
+        ),
+        // One left unset beside the other reads as the number in use.
+        (
+            item(
+                THRESHOLD,
+                Some(compaction(40, 6)),
+                vec![record(
+                    THRESHOLD,
+                    MAC,
+                    vec![reset(TARGET), set(THRESHOLD, 40)],
+                )],
+                Is::Override,
+            ),
+            Standing::Override {
+                here: "40%, target 6%".to_owned(),
+                shared: "40%, target 20%".to_owned(),
+                allows: Allows::Nothing,
+            },
+        ),
+        (
+            unanswered(item(
+                THRESHOLD,
+                Some(compaction(80, 50)),
+                vec![record(
+                    THRESHOLD,
+                    MAC,
+                    vec![reset(TARGET), set(THRESHOLD, 80)],
+                )],
+                Is::Override,
+            )),
+            Standing::Same,
         ),
         (
             item(

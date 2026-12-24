@@ -3,6 +3,7 @@ use std::time::Duration;
 use pretty_assertions::assert_eq;
 
 use super::super::{Config, ConfigWarning};
+use crate::compaction::{CompactionLevels, CompactionPercents};
 use rho_providers::reasoning::ReasoningLevel;
 
 fn parse_settings(text: &str) -> anyhow::Result<(Config, Vec<ConfigWarning>)> {
@@ -34,7 +35,7 @@ auto_compact = true
     std::fs::write(&path, original).unwrap();
 
     Config::edit(&path, |config| {
-        config.compact_threshold_percent = 70;
+        config.compact_threshold_percent = Some(70);
         config.fast_mode = true;
     })
     .unwrap();
@@ -285,6 +286,43 @@ fn problems_name_a_line_and_never_quote_the_file() {
     assert!(!format!("{warnings:?}").contains("MADEUP"), "{warnings:?}");
 }
 
+// Covers: a config that sets a compaction number keeps the levels it had
+// before rho chose them by the window, on every window; one that sets neither
+// follows the window; and one left by clearing either of two loads.
+// Owner: config load
+#[test]
+fn compaction_levels_follow_what_the_file_sets() {
+    let own = |threshold, target| CompactionLevels::Own(CompactionPercents { threshold, target });
+    let cases = [
+        (Some(40), Some(6), own(40, 6)),
+        (Some(70), Some(30), own(70, 30)),
+        (Some(70), None, own(70, 50)),
+        (Some(51), None, own(51, 50)),
+        (None, Some(30), own(85, 30)),
+        (None, Some(45), own(85, 45)),
+        (None, Some(84), own(85, 84)),
+        (None, None, CompactionLevels::Automatic),
+        // These did not load before.
+        (Some(50), None, own(50, 25)),
+        (Some(40), None, own(40, 20)),
+        (Some(2), None, own(2, 1)),
+        (None, Some(85), own(93, 85)),
+        (None, Some(99), own(100, 99)),
+    ];
+    for (threshold, target, expected) in cases {
+        let line = |key: &str, percent: Option<u8>| {
+            percent.map_or(String::new(), |percent| format!("{key} = {percent}\n"))
+        };
+        let text = format!(
+            "[compaction]\n{}{}",
+            line("compact_threshold_percent", threshold),
+            line("compact_target_percent", target)
+        );
+        let (config, _) = parse_settings(&text).unwrap();
+        assert_eq!(config.compaction_levels(), expected, "{text}");
+    }
+}
+
 // Covers: the compaction target must stay below the threshold, at load and
 // when an edit would break it (and then nothing is written).
 // Owner: config load
@@ -294,20 +332,18 @@ fn compaction_target_at_or_above_threshold_is_rejected() {
         load_error("[compaction]\ncompact_threshold_percent = 60\ncompact_target_percent = 60\n"),
         "`compaction.compact_target_percent`: must be below compaction.compact_threshold_percent (line 3, column 26)"
     );
-    // One the file leaves out has a default, which the error says.
+    // Nothing fits below a threshold of 1, and the error says what the one
+    // the file leaves out is.
     assert_eq!(
-        load_error("[compaction]\ncompact_threshold_percent = 2\n"),
-        format!(
-            "`compaction.compact_target_percent`: must be below compaction.compact_threshold_percent; compaction.compact_target_percent is unset, so {} (line 1, column 2)",
-            Config::default().compact_target_percent
-        )
+        load_error("[compaction]\ncompact_threshold_percent = 1\n"),
+        "`compaction.compact_target_percent`: must be below compaction.compact_threshold_percent; compaction.compact_target_percent is unset, so 1 (line 1, column 2)"
     );
 
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("config.toml");
     let original = "[compaction]\ncompact_threshold_percent = 60\ncompact_target_percent = 40\n";
     std::fs::write(&path, original).unwrap();
-    assert!(Config::edit(&path, |config| config.compact_target_percent = 70).is_err());
+    assert!(Config::edit(&path, |config| config.compact_target_percent = Some(70)).is_err());
     assert_eq!(std::fs::read_to_string(&path).unwrap(), original);
 }
 

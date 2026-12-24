@@ -10,8 +10,8 @@ use std::num::NonZeroUsize;
 use rho_protocol::{IntegerUnit, ModelRuntime};
 
 use super::setting::{
-    any_value, AnySetting, Apply, ConversationModelSetting, IntegerSpec, ModelSetting, ModelSpec,
-    Setting, SettingMeta,
+    any_value, AnySetting, Apply, AutomaticPercent, ConversationModelSetting, IntegerSpec,
+    ModelSetting, ModelSpec, Setting, SettingMeta,
 };
 use super::{
     AuthOrigin, CodemodeMode, Config, EditTool, ExaSearchConnection, InternalAgentModelConfig,
@@ -459,33 +459,39 @@ static AUTO_COMPACT: Setting<Config, bool> = Setting {
     validate: any_value,
 };
 
-static COMPACT_THRESHOLD: Setting<Config, u64> = Setting {
+static COMPACT_THRESHOLD: Setting<Config, AutomaticPercent> = Setting {
     key: "compaction.compact_threshold_percent",
     meta: meta(
         "context",
         None,
         "Compact threshold",
-        "Percent of the effective context window that triggers auto compaction.",
+        "Percent of the context window that starts a compaction. Automatic while both are unset: 40 from 450k tokens, 60 from 100k, 85 below.",
         Apply::NextTurn,
     ),
     spec: PERCENT,
-    get: |config| u64::from(config.compact_threshold_percent),
-    set: |config, percent| config.compact_threshold_percent = percent as u8,
+    get: |config| AutomaticPercent {
+        own: config.compact_threshold_percent,
+        in_use: (config.compaction_levels().own()).map(|percents| percents.threshold),
+    },
+    set: |config, percent| config.compact_threshold_percent = percent.own,
     validate: any_value,
 };
 
-static COMPACT_TARGET: Setting<Config, u64> = Setting {
+static COMPACT_TARGET: Setting<Config, AutomaticPercent> = Setting {
     key: "compaction.compact_target_percent",
     meta: meta(
         "context",
         None,
         "Compact target",
-        "Post-compaction target percent for text-summary compaction; must be below the threshold.",
+        "Percent of the context window a text summary compacts to, below the threshold. Automatic while both are unset: 6 from 450k tokens, 15 from 100k, 50 below.",
         Apply::NextTurn,
     ),
     spec: PERCENT,
-    get: |config| u64::from(config.compact_target_percent),
-    set: |config, percent| config.compact_target_percent = percent as u8,
+    get: |config| AutomaticPercent {
+        own: config.compact_target_percent,
+        in_use: (config.compaction_levels().own()).map(|percents| percents.target),
+    },
+    set: |config, percent| config.compact_target_percent = percent.own,
     validate: any_value,
 };
 

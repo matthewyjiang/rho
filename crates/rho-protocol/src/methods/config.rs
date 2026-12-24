@@ -359,7 +359,7 @@ pub struct ConfigSchema {
 ///
 /// # Next major
 ///
-/// NEXT_MAJOR(rho-protocol): add unlimited: bool to SettingKind::Integer and remove ConfigSchemaAnswer, ConfigSchemaAnswered and SettingsService::answer_config_schema.
+/// NEXT_MAJOR(rho-protocol): add unlimited: bool to SettingKind::Integer and automatic: bool to SettingSpec, and remove ConfigSchemaAnswer, ConfigSchemaAnswered and SettingsService::answer_config_schema.
 ///
 /// `SettingKind::Integer`, `SettingSpec` and `ConfigSchema` have only
 /// public fields and none is `#[non_exhaustive]`, so a field is a major
@@ -376,12 +376,23 @@ pub struct ConfigSchemaAnswer {
     /// only numbers.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub unlimited: Vec<SettingKey>,
+    /// The settings rho chooses a value for while they are unset, which a
+    /// client shows as automatic. While that value is not one number, such as
+    /// one that follows the model's context window, the setting has no
+    /// [`SettingEntry::value`]. A daemon that predates it names none.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub automatic: Vec<SettingKey>,
 }
 
 impl ConfigSchemaAnswer {
-    /// `schema`, whose settings `unlimited` also take no cap.
+    /// `schema`, whose settings `unlimited` also take no cap, and none of
+    /// whose settings is [`Self::automatic`].
     pub fn new(schema: ConfigSchema, unlimited: Vec<SettingKey>) -> Self {
-        Self { schema, unlimited }
+        Self {
+            schema,
+            unlimited,
+            automatic: Vec::new(),
+        }
     }
 }
 

@@ -27,25 +27,44 @@ impl View {
     /// The settings of `setting`'s group beside `key`, with this machine's
     /// values: the first to share one of the group shares them too.
     pub(crate) fn beside(&self, setting: &Setting, key: &SettingKey) -> Vec<(String, String)> {
-        (setting.here().into_iter().flatten())
+        let here = setting.here().map_or(&[][..], Vec::as_slice);
+        (here.iter())
             .filter(|member| member.key() != key)
-            .map(|member| (self.labels.label(member.key()), self.labels.text(member)))
+            .map(|member| {
+                (
+                    self.labels.label(member.key()),
+                    self.labels.text(here, member),
+                )
+            })
             .collect()
     }
 
-    /// What `change` sets, as a person reads it.
-    pub(crate) fn change_text(&self, change: &SettingChange) -> String {
-        self.labels.text(change)
+    /// What `change` leaves its setting at beside the rest of `setting` here,
+    /// as a person reads it.
+    pub(crate) fn change_text(&self, setting: &Setting, change: &SettingChange) -> String {
+        let here = setting.here().map_or(&[][..], Vec::as_slice);
+        self.labels.text(here, change)
     }
 
     /// What `value` leaves `key` at here; `None` for one left unset.
-    pub(crate) fn value_in<'a>(
-        &'a self,
-        value: &'a [SettingChange],
+    pub(crate) fn value_in(
+        &self,
+        value: &[SettingChange],
         key: &SettingKey,
-    ) -> Option<&'a SettingValue> {
+    ) -> Option<SettingValue> {
         let member = value.iter().find(|member| member.key() == key)?;
-        self.labels.effect(member)
+        self.labels.effect(value, member)
+    }
+
+    /// What resetting `key` in `value` leaves it at here; `None` for one left
+    /// unset.
+    pub(crate) fn reset_in(
+        &self,
+        value: &[SettingChange],
+        key: &SettingKey,
+    ) -> Option<SettingValue> {
+        self.labels
+            .effect(value, &SettingChange::Reset { key: key.clone() })
     }
 }
 

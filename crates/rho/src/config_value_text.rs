@@ -2,19 +2,25 @@
 //! for the commands that print settings.
 
 use rho_protocol::{
-    IntegerUnit, ModelChoice, ModelSelection, SettingKind, SettingSpec, SettingValue,
+    IntegerUnit, ModelChoice, ModelSelection, SettingKey, SettingKind, SettingSpec, SettingValue,
 };
 
-/// `value` of the setting `spec` describes, `None` being unset. A model
+/// `value` of the setting `spec` describes, `None` being unset, which rho
+/// chooses a value for when `automatic` names the setting. A model
 /// among `models` reads as its label there, any other as
 /// `provider/model`.
 pub(crate) fn setting_value_text(
     spec: &SettingSpec,
     value: Option<&SettingValue>,
+    automatic: &[SettingKey],
     models: &[ModelChoice],
 ) -> String {
     let Some(value) = value else {
-        return "not set".into();
+        return match automatic.contains(&spec.key) {
+            true => "Automatic",
+            false => "not set",
+        }
+        .into();
     };
     match (&spec.kind, value) {
         (SettingKind::Bool, SettingValue::Bool(on)) => if *on { "on" } else { "off" }.into(),

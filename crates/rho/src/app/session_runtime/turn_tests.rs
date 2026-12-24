@@ -34,7 +34,7 @@ use crate::{
             Turn, TurnIo, TurnOutcome,
         },
     },
-    compaction::CompactionConfig,
+    compaction::{CompactionConfig, CompactionLevels, CompactionPercents},
     config::Config,
     permission::PermissionMode,
     session::{settled_turn::TurnEnd, tree::RestoredNode},
@@ -128,8 +128,10 @@ async fn persistent_turn_keeps_its_deadline_across_a_tool_and_automatic_compacti
         root.path(),
         CompactionConfig {
             auto_compact: true,
-            threshold_percent: 5,
-            target_percent: 1,
+            levels: CompactionLevels::Own(CompactionPercents {
+                threshold: 5,
+                target: 1,
+            }),
             summarizer: None,
         },
     );
@@ -288,8 +290,10 @@ fn agent_runtime(
 fn no_compaction() -> CompactionConfig {
     CompactionConfig {
         auto_compact: false,
-        threshold_percent: 80,
-        target_percent: 40,
+        levels: CompactionLevels::Own(CompactionPercents {
+            threshold: 80,
+            target: 40,
+        }),
         summarizer: None,
     }
 }

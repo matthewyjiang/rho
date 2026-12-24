@@ -9,10 +9,15 @@ use std::{
 };
 
 use {
-    crate::compaction::CompactionConfig, crate::model_aliases::ModelAliases, crate::paths,
-    crate::permission::PermissionMode, crate::tools::mcp::config::McpConfig,
-    rho_providers::credentials::CredentialStoreBackend, rho_providers::model::catalog,
-    rho_providers::provider, rho_providers::reasoning::ReasoningLevel,
+    crate::compaction::{CompactionConfig, CompactionLevels},
+    crate::model_aliases::ModelAliases,
+    crate::paths,
+    crate::permission::PermissionMode,
+    crate::tools::mcp::config::McpConfig,
+    rho_providers::credentials::CredentialStoreBackend,
+    rho_providers::model::catalog,
+    rho_providers::provider,
+    rho_providers::reasoning::ReasoningLevel,
 };
 
 #[path = "provider_config.rs"]
@@ -86,7 +91,7 @@ pub(crate) use wire::default_fits_kind;
 pub(crate) use wire::{
     agent_revision, agent_schema, agent_values, apply_agent_changes, apply_config_edit,
     client_specs_problem, internal_agent_selection, set_internal_agent_override, spec_values,
-    write_changes,
+    unset_value, write_changes,
 };
 
 #[path = "config_value_text.rs"]
@@ -211,8 +216,10 @@ pub struct Config {
     /// model selected and sends `grok-4.7-build-fast`.
     pub fast_mode: bool,
     pub auto_compact: bool,
-    pub compact_threshold_percent: u8,
-    pub compact_target_percent: u8,
+    /// The person's own numbers, if any: [`Self::compaction_levels`] is what
+    /// applies.
+    pub compact_threshold_percent: Option<u8>,
+    pub compact_target_percent: Option<u8>,
     /// Optional model selections for reserved internal agents, keyed by stable agent ID.
     pub internal_agents: BTreeMap<String, InternalAgentModelConfig>,
     /// Internal agent entries that fill in from the conversation model,
@@ -322,8 +329,8 @@ impl Default for Config {
             reasoning: ReasoningLevel::Medium,
             fast_mode: false,
             auto_compact: compaction.auto_compact,
-            compact_threshold_percent: compaction.threshold_percent,
-            compact_target_percent: compaction.target_percent,
+            compact_threshold_percent: None,
+            compact_target_percent: None,
             internal_agents: BTreeMap::new(),
             waiting_internal_agents: BTreeMap::new(),
             favorite_models: Vec::new(),
@@ -898,6 +905,10 @@ impl Config {
         take_permission_classifier_models(&mut self.internal_agents, from);
     }
 
+    pub(crate) fn compaction_levels(&self) -> CompactionLevels {
+        CompactionLevels::from_settings(self.compact_threshold_percent, self.compact_target_percent)
+    }
+
     /// Gives this config `from`'s automatic compaction settings and
     /// compaction model.
     pub(crate) fn take_compaction_settings(&mut self, from: &Config) {
@@ -963,8 +974,7 @@ impl From<&Config> for CompactionConfig {
             });
         Self {
             auto_compact: config.auto_compact,
-            threshold_percent: config.compact_threshold_percent,
-            target_percent: config.compact_target_percent,
+            levels: config.compaction_levels(),
             summarizer,
         }
     }

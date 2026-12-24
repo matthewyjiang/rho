@@ -95,7 +95,13 @@ impl Synced<'_> {
     fn text(&self, value: &SharedValue) -> String {
         let member = self.view.value_in(value, &self.spec.key);
         // It may be another machine's.
-        shown(&self.settings.display_value(self.spec, member))
+        shown(&self.settings.display_value(self.spec, member.as_ref()))
+    }
+
+    /// What resetting this row's own member for `scope` leaves it at.
+    fn reset_text(&self, scope: ConfigScope) -> String {
+        let value = (self.value(scope)).and_then(|now| self.view.reset_in(now, &self.spec.key));
+        shown(&self.settings.display_value(self.spec, value.as_ref()))
     }
 
     /// The whole value `scope` shows and changes: this machine's too while no
@@ -275,6 +281,7 @@ impl Synced<'_> {
         let current = self.view.value_in(value, key);
         let is_set = (value.iter())
             .any(|member| member.key() == key && matches!(member, SettingChange::Set { .. }));
+        let current = current.as_ref();
         let rows = self.settings.value_rows_at(namespace, key, current, is_set);
         // The first to share one of a group shares the others with it.
         let along = match (scope, &self.setting.standing) {
@@ -579,11 +586,31 @@ impl App {
     ) -> Option<SettingValue> {
         let settings = self.daemon_settings.as_ref()?;
         match (self.scope(), settings.synced(namespace, key)) {
-            (Some(scope), Some(synced)) => (synced.value(scope))
-                .and_then(|value| synced.view.value_in(value, key))
-                .cloned(),
+            (Some(scope), Some(synced)) => {
+                (synced.value(scope)).and_then(|value| synced.view.value_in(value, key))
+            }
             _ => settings.value(namespace, key).cloned(),
         }
+    }
+
+    /// What resetting `key` leaves it at, when rho chooses that: for `scope`
+    /// while it syncs, else on this machine.
+    pub(super) fn automatic_text(
+        &self,
+        namespace: SettingsNamespace,
+        key: &SettingKey,
+    ) -> Option<String> {
+        let settings = self.daemon_settings.as_ref()?;
+        if !settings.is_automatic(namespace, key) {
+            return None;
+        }
+        Some(match (self.scope(), settings.synced(namespace, key)) {
+            (Some(scope), Some(synced)) => synced.reset_text(scope),
+            _ => settings.display_value(
+                settings.spec(namespace, key)?,
+                settings.automatic_value(key).as_ref(),
+            ),
+        })
     }
 
     /// Opens the page that settles how `key` stands, when Enter on its row
@@ -726,7 +753,7 @@ impl App {
         let unchanged = match &change {
             // One at its default is shared as that, not as the value.
             SettingChange::Set { key, value } => {
-                now.and_then(|now| synced.view.value_in(now, key)) == Some(value)
+                now.and_then(|now| synced.view.value_in(now, key)).as_ref() == Some(value)
             }
             SettingChange::Reset { .. } => now.is_some_and(|now| now.contains(&change)),
         };
@@ -737,6 +764,9 @@ impl App {
         let shown = match &change {
             SettingChange::Set { value, .. } => {
                 synced.settings.display_value(synced.spec, Some(value))
+            }
+            SettingChange::Reset { key } if synced.settings.is_automatic(namespace, key) => {
+                synced.reset_text(scope)
             }
             SettingChange::Reset { .. } => {
                 let default = synced.spec.default.as_ref();

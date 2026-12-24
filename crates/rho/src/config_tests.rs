@@ -610,9 +610,9 @@ fn next_turn_settings_take_only_what_changed_globally() {
             take(&parse("[compaction]\ncompact_threshold_percent = 80\n")),
         ],
         [
-            ((true, 60), changed(false, false)),
-            ((true, 60), changed(false, false)),
-            ((true, 80), changed(false, true)),
+            ((true, Some(60)), changed(false, false)),
+            ((true, Some(60)), changed(false, false)),
+            ((true, Some(80)), changed(false, true)),
         ]
     );
 }
@@ -636,7 +636,7 @@ fn an_edit_saved_during_rhos_own_is_kept() {
             "output.max_output_bytes = 20000 # mine\ncompaction.compact_threshold_percent = 80\n",
         )
         .unwrap();
-        config.compact_threshold_percent = 90;
+        config.compact_threshold_percent = Some(90);
     })
     .unwrap();
 

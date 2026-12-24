@@ -147,12 +147,13 @@ pub trait SettingsService: Send + Sync {
     }
 
     /// Answers `rho/config/schema` as [`Self::config_schema`] does, also
-    /// naming the settings that take no cap ([`ConfigSchemaAnswer`]). By
-    /// default, the answer of [`Self::config_schema`], which names none.
+    /// naming the settings that take no cap and the automatic ones
+    /// ([`ConfigSchemaAnswer`]). By default, the answer of
+    /// [`Self::config_schema`], which names none.
     ///
     /// # Next major
     ///
-    /// NEXT_MAJOR(rho-protocol): add unlimited: bool to SettingKind::Integer and remove ConfigSchemaAnswer, ConfigSchemaAnswered and SettingsService::answer_config_schema.
+    /// NEXT_MAJOR(rho-protocol): add unlimited: bool to SettingKind::Integer and automatic: bool to SettingSpec, and remove ConfigSchemaAnswer, ConfigSchemaAnswered and SettingsService::answer_config_schema.
     fn answer_config_schema(
         &self,
     ) -> impl Future<Output = Result<ConfigSchemaAnswer, RpcError>> + Send {

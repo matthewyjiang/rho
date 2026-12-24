@@ -292,7 +292,7 @@ pub(super) fn share_kept_choice(settles: &[Settle]) -> Option<anyhow::Result<Inl
     let kept = view.beside(&asked.setting, change.key());
     let mut lines = Vec::new();
     if let Some(value) = view.value_in(std::slice::from_ref(change), change.key()) {
-        lines.extend(mode_allows(change.key(), value).map(String::from));
+        lines.extend(mode_allows(change.key(), &value).map(String::from));
     }
     if kept.is_empty() {
         lines.push(format!("{this} keeps this setting for itself."));
@@ -309,7 +309,7 @@ pub(super) fn share_kept_choice(settles: &[Settle]) -> Option<anyhow::Result<Inl
     for other in settles {
         if let Decision::ForAll(also) | Decision::ForAllWithKept(also) = &other.decision {
             if also != change {
-                let text = other.view.change_text(also);
+                let text = other.view.change_text(&other.setting, also);
                 lines.push(format!("Also changes {}: {text}", other.label));
             }
         }
@@ -322,7 +322,7 @@ pub(super) fn share_kept_choice(settles: &[Settle]) -> Option<anyhow::Result<Inl
         format!(
             "Share {}: {} with all machines?",
             asked.label,
-            view.change_text(change)
+            view.change_text(&asked.setting, change)
         ),
         lines.join("\n"),
         vec![

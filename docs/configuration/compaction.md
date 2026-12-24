@@ -13,7 +13,40 @@ auto_compact = false
 
 Models without a known context window get no automatic compaction or overflow recovery, whatever this setting says. Use `/compact` for them.
 
-`compact_threshold_percent` is the trigger. `compact_target_percent` is the post-compaction target as a percent of the effective window. The target must stay below the threshold. A value at or above it is a load error, and `/config` refuses to save one. Rho keeps the recent verbatim tail by token budget and safe tool-call boundaries, not by message count.
+## Threshold and target
+
+A compaction starts at the threshold and aims for the target. By default Rho chooses both from the model's effective context window, and `/config` shows them as `Automatic`:
+
+| Context window | Compacts at | Down to |
+| --- | --- | --- |
+| 450,000 tokens and more | 40% | 6% |
+| 100,000 to 449,999 | 60% | 15% |
+| under 100,000 | 85% | 50% |
+
+Switching models uses the new window's row at once.
+
+To use numbers of your own for every model, set them in percent of the window:
+
+```toml
+[compaction]
+compact_threshold_percent = 70
+compact_target_percent = 30
+```
+
+The target must stay below the threshold. A value at or above it is a load error, and `/config` refuses to save one.
+
+If you set only one, the other is no longer automatic, and `/config` shows the number in use:
+
+| You set only | The other is |
+| --- | --- |
+| a threshold above 50 | a target of 50 |
+| a threshold of 50 or less | a target of half the threshold |
+| a target below 85 | a threshold of 85 |
+| a target of 85 or more | a threshold halfway between the target and 100 |
+
+To go back to automatic, clear both in `/config` or remove both lines.
+
+`/compact` and overflow recovery aim for the target too, or for half the current context when that is smaller. Rho keeps the recent verbatim tail by token budget and safe tool-call boundaries, not by message count.
 
 If the provider rejects a request as larger than the model's context window, Rho compacts and retries that request once. This only happens when `auto_compact` is on. Recovery uses the same half-current retention cap as `/compact`, so it still shrinks history when the configured window is larger than the provider's real limit. If compaction does not shrink the context, or the retry overflows again, the turn fails with the provider error.
 

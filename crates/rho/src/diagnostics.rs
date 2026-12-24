@@ -88,8 +88,10 @@ impl RuntimeIdentity {
 pub struct SanitizedConfig {
     pub max_output_bytes: usize,
     pub auto_compact: bool,
-    pub compact_threshold_percent: u8,
-    pub compact_target_percent: u8,
+    #[serde(serialize_with = "own_or_automatic")]
+    pub compact_threshold_percent: Option<u8>,
+    #[serde(serialize_with = "own_or_automatic")]
+    pub compact_target_percent: Option<u8>,
     pub web_search_mode: String,
     pub web_search_backend: String,
     pub xai_image_generation: bool,
@@ -114,13 +116,21 @@ fn cap_or_unlimited<S: Serializer>(
     }
 }
 
+fn own_or_automatic<S: Serializer>(percent: &Option<u8>, serializer: S) -> Result<S::Ok, S::Error> {
+    match percent {
+        Some(percent) => percent.serialize(serializer),
+        None => serializer.serialize_str("automatic"),
+    }
+}
+
 impl From<&Config> for SanitizedConfig {
     fn from(config: &Config) -> Self {
+        let compaction = config.compaction_levels().own();
         Self {
             max_output_bytes: config.max_output_bytes,
             auto_compact: config.auto_compact,
-            compact_threshold_percent: config.compact_threshold_percent,
-            compact_target_percent: config.compact_target_percent,
+            compact_threshold_percent: compaction.map(|percents| percents.threshold),
+            compact_target_percent: compaction.map(|percents| percents.target),
             web_search_mode: config.web_search.mode.as_str().into(),
             web_search_backend: config.web_search.backend.as_str().into(),
             xai_image_generation: config.xai_image_generation,
@@ -285,8 +295,9 @@ impl RuntimeDiagnostics {
     pub fn update_compaction_config(&self, config: &CompactionConfig) {
         let mut state = self.write();
         state.config.auto_compact = config.auto_compact;
-        state.config.compact_threshold_percent = config.threshold_percent;
-        state.config.compact_target_percent = config.target_percent;
+        let levels = config.levels.own();
+        state.config.compact_threshold_percent = levels.map(|percents| percents.threshold);
+        state.config.compact_target_percent = levels.map(|percents| percents.target);
     }
 
     pub fn update_prompt_sources(&self, sources: Vec<crate::prompt::PromptSource>) {
