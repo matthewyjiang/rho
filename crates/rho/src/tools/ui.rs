@@ -324,6 +324,12 @@ impl Tool for UiTool {
 /// action taken after the call returned reaches it, as `idle` says.
 fn external_agent_description(idle: IdleDelivery) -> String {
     let delivery = idle.clause();
+    let when_to_wait = match idle {
+        IdleDelivery::WakeTurn => "",
+        IdleDelivery::NextPrompt => {
+            "Use `wait: true` when you can't go on without the user's answer. "
+        }
+    };
     let notation = notation_note(TOOL_NAME);
     format!(
         "Show the user a small interface in rho's transcript, \
@@ -334,8 +340,8 @@ fn external_agent_description(idle: IdleDelivery) -> String {
      update removes the components that `root` no longer reaches, and the result's `removed` names \
      them. With `wait: true` the result is the user's next action on the surface instead: its \
      `name`, `sourceComponentId` and resolved `context`. Give each button an event action, so the \
-     action tells you what the user chose. An action taken after the call returned is delivered as \
-     a result naming the surface. \
+     action tells you what the user chose. {when_to_wait}An action taken after the call returned is \
+     delivered as a result naming the surface. \
      {delivery} Function calls to the client are not available.\n\n\
      {notation}"
     )
