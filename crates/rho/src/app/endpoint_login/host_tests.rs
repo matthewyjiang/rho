@@ -64,3 +64,34 @@ fn a_failed_bedrock_login_puts_back_the_setup_it_replaced() {
     login.save(&repository).unwrap();
     assert_eq!(recorded(&repository), some("eu-central-1", Some("work")));
 }
+
+// Covers: whatever ends a login before it succeeded puts back what its
+// saved settings replaced, and one that succeeded keeps them.
+// Owner: endpoint login (Bedrock record)
+#[test]
+fn a_saved_host_is_put_back_unless_the_login_succeeded() {
+    let aws = catalog::login_target_for_auth("aws-login").unwrap();
+    for (succeeded, region) in [(false, "us-west-2"), (true, "eu-west-1")] {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("config.toml");
+        std::fs::write(&path, "[providers.aws-bedrock]\nregion = \"us-west-2\"\n").unwrap();
+        let repository = ConfigRepository::new(Some(path));
+        let (login, _) =
+            HostLogin::bedrock_aws(&repository, aws.clone(), None, "eu-west-1").unwrap();
+        let saved = SavedHost::save(login, &repository).unwrap();
+        assert_eq!(
+            recorded(&repository),
+            Some((Some("eu-west-1".to_owned()), None))
+        );
+        if succeeded {
+            saved.keep();
+        } else {
+            drop(saved);
+        }
+        assert_eq!(
+            recorded(&repository),
+            Some((Some(region.to_owned()), None)),
+            "succeeded={succeeded}"
+        );
+    }
+}

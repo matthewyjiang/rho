@@ -151,18 +151,19 @@ fn failure_kind(error: &anyhow::Error) -> TurnErrorKind {
 }
 
 /// What a Bedrock authentication failure says: Rho's own words when it
-/// could not sign the request (no AWS CLI, an export that failed, with the
-/// CLI's reason, or no region), else that Bedrock refused it (an HTTP 401
-/// or 403). `None` for other providers. The words are the SDK error's
-/// public message, which never holds credentials.
+/// could not sign the request (no AWS CLI, an export that failed, or no
+/// region), else that Bedrock refused it (an HTTP 401 or 403). `None` for
+/// other providers. The words are the SDK error's public message, which
+/// never holds credentials or what the CLI printed.
 fn bedrock_authentication_message(error: &anyhow::Error, provider: &str) -> Option<String> {
     rho_providers::provider::provider_descriptor(provider)
         .filter(|descriptor| descriptor.enabled_by_config_table())?;
-    let message = error.chain().find_map(|cause| match cause.downcast_ref() {
-        Some(rho_sdk::Error::Provider(provider)) => Some(provider.message().to_owned()),
+    let failure = error.chain().find_map(|cause| match cause.downcast_ref() {
+        Some(rho_sdk::Error::Provider(failure)) => Some(failure),
         _ => None,
     })?;
-    Some(if message.starts_with("HTTP ") {
+    let message = failure.message();
+    Some(if failure.http_status().is_some() {
         format!(
             "AWS Bedrock refused the request ({message}): the credentials or API key may have expired, or may not invoke this model; run /login {provider} to sign in again"
         )

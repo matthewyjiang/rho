@@ -229,28 +229,18 @@ pub enum ProviderCredential {
     Aws(AwsEnvironmentCredential),
 }
 
-/// The AWS settings of the party a Bedrock provider signs for: the
-/// `AWS_*` variables, plus `HOME` and `PATH`. The AWS CLI exports
-/// credentials with them on the first request, and they are cached. With a
-/// Bedrock API key, requests carry the key instead and the CLI is not run.
+/// The environment of the party a Bedrock provider signs for. The AWS CLI
+/// runs with the whole of it to export credentials on the first request, and
+/// they are cached. With a Bedrock API key, requests carry the key instead
+/// and the CLI is not run.
 pub struct AwsEnvironmentCredential {
     environment: crate::aws::AwsEnvironment,
     api_key: Option<SecretString>,
 }
 
 impl AwsEnvironmentCredential {
-    /// Reads each AWS variable through `lookup`, such as
-    /// `|name| std::env::var(name).ok()` for this process, whose own
-    /// environment the AWS CLI then inherits.
-    pub fn from_lookup(lookup: impl Fn(&str) -> Option<String>) -> Self {
-        Self {
-            environment: crate::aws::AwsEnvironment::read(lookup),
-            api_key: None,
-        }
-    }
-
     /// The environment of whoever `store` belongs to, a daemon client's
-    /// included, which the AWS CLI runs with whole.
+    /// included.
     pub fn of_store(store: &dyn crate::credentials::CredentialStore) -> Self {
         Self {
             environment: crate::aws::AwsEnvironment::of_store(store),
@@ -475,7 +465,7 @@ fn auth_matches_mode(auth: &Auth, mode: OpenAiRuntimeAuth) -> bool {
     }
 }
 
-fn provider_http_client(
+pub(super) fn provider_http_client(
     timeout: Option<Duration>,
     descriptor: &provider::ProviderDescriptor,
     endpoint: Option<&Url>,
@@ -483,6 +473,11 @@ fn provider_http_client(
     let mut builder = crate::reqwest_client_builder().connect_timeout(CONNECT_TIMEOUT);
     if let Some(timeout) = timeout {
         builder = builder.timeout(timeout);
+    }
+    if descriptor.runtime == ProviderRuntime::Bedrock {
+        // reqwest would send another host the conversation and the session
+        // token, which it does not know to be a credential.
+        builder = builder.redirect(reqwest::redirect::Policy::none());
     }
     descriptor
         .endpoint_client(builder, endpoint)?

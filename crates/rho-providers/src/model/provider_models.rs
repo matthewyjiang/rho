@@ -34,7 +34,7 @@ pub(crate) use anthropic::{
     AnthropicThinkingMode, OffThinking,
 };
 #[path = "provider_models/bedrock.rs"]
-mod bedrock;
+pub(crate) mod bedrock;
 #[path = "provider_models/google.rs"]
 mod google;
 pub(crate) use google::{thinking_policy, ThinkingPolicy};

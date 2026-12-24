@@ -195,13 +195,8 @@ pub const PROVIDERS: &[ProviderDescriptor] = &[
         name: "aws-bedrock",
         display_name: "AWS Bedrock",
         auth_modes: &[
-            AuthMode {
-                id: "aws-login",
-                login_label: "AWS login",
-                auth_kind: ProviderAuthKind::AwsCli {
-                    missing_message: "AWS Bedrock is not set up; run /login aws-bedrock in the TUI",
-                },
-            },
+            // First, so a key wins when no auth is chosen: nobody has one by
+            // accident, while any machine may hold an AWS login.
             // Receipt: Bedrock API keys are sent as `Authorization: Bearer
             // <key>` and the AWS SDKs read them from AWS_BEARER_TOKEN_BEDROCK;
             // they work on Bedrock and Bedrock Runtime actions, so on
@@ -215,6 +210,13 @@ pub const PROVIDERS: &[ProviderDescriptor] = &[
                     account: AWS_BEDROCK_API_KEY_ACCOUNT,
                     entry_label: "Bedrock API key",
                     missing_message: "missing Bedrock API key; run /login aws-bedrock in the TUI or set AWS_BEARER_TOKEN_BEDROCK as a CI/dev override",
+                },
+            },
+            AuthMode {
+                id: "aws-login",
+                login_label: "AWS login",
+                auth_kind: ProviderAuthKind::AwsCli {
+                    missing_message: "AWS Bedrock is not set up; run /login aws-bedrock in the TUI",
                 },
             },
         ],

@@ -498,36 +498,18 @@ pub(super) async fn prepare_model_metadata(
         return;
     };
     if needs_startup_capability_refresh(config, chosen, provider_refresh) {
-        let endpoint = config.resolved_provider_endpoint(&chosen.provider);
-        let bedrock = config
-            .providers
-            .bedrock_login()
-            .filter(|_| {
-                rho_providers::provider::provider_descriptor(&chosen.provider)
-                    .is_some_and(|descriptor| descriptor.enabled_by_config_table())
-            })
-            .map(|(region, profile)| (region.map(str::to_owned), profile.map(str::to_owned)));
+        let config = config.clone();
         let provider = chosen.provider.clone();
         let auth = chosen.auth.clone();
         let runtime = tokio::runtime::Handle::current();
         // Native discovery reads the credential store as it authenticates.
         let result = tokio::task::spawn_blocking(move || {
-            let endpoint = if let Some((region, profile)) = &bedrock {
-                ProviderModelEndpoint::Bedrock {
-                    region: region.as_deref(),
-                    profile: profile.as_deref(),
-                }
-            } else {
-                endpoint.as_ref().map_or(
-                    ProviderModelEndpoint::ProviderOwned,
-                    ProviderModelEndpoint::OpenAiCompatible,
-                )
-            };
+            let endpoint = config.resolved_provider_endpoint(&provider);
             runtime.block_on(refresh_provider_models_with_store(
                 &provider,
                 &auth,
                 store.as_ref(),
-                endpoint,
+                config.provider_model_endpoint(&provider, endpoint.as_ref()),
             ))
         })
         .await;

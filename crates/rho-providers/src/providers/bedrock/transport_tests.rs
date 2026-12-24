@@ -1,14 +1,17 @@
-use std::time::Duration;
+use std::{sync::Mutex, time::Duration};
 
 use pretty_assertions::assert_eq;
 use serde_json::json;
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
-    net::TcpListener,
+    net::{TcpListener, TcpStream},
 };
 
 use super::*;
-use crate::provider_backend::{ContentBlock, ModelResponse};
+use crate::{
+    auth::aws_cli::{AwsCliOutput, AwsCliRun, ScriptedCli},
+    provider_backend::{ContentBlock, ModelResponse},
+};
 
 /// One canned HTTP response.
 struct Reply {
@@ -29,6 +32,33 @@ struct Seen {
     body: serde_json::Value,
 }
 
+/// The head and body of the request on `stream`.
+async fn read_request(stream: &mut TcpStream) -> (String, Vec<u8>) {
+    let mut bytes = Vec::new();
+    let mut read_more = async |bytes: &mut Vec<u8>| {
+        let mut chunk = [0; 4096];
+        let n = stream.read(&mut chunk).await.unwrap();
+        assert!(n > 0, "the request ends early");
+        bytes.extend_from_slice(&chunk[..n]);
+    };
+    let header_end = loop {
+        read_more(&mut bytes).await;
+        if let Some(end) = bytes.windows(4).position(|w| w == b"\r\n\r\n") {
+            break end + 4;
+        }
+    };
+    let head = String::from_utf8(bytes[..header_end].to_vec()).unwrap();
+    let length: usize = head
+        .lines()
+        .filter_map(|line| line.split_once(':'))
+        .find(|(name, _)| name.eq_ignore_ascii_case("content-length"))
+        .map_or(0, |(_, value)| value.trim().parse().unwrap());
+    while bytes.len() < header_end + length {
+        read_more(&mut bytes).await;
+    }
+    (head, bytes.split_off(header_end))
+}
+
 /// Serves `replies` in order, one per connection, under `http://127.0.0.1:PORT`.
 async fn serve(replies: Vec<Reply>) -> (Url, tokio::task::JoinHandle<Vec<Seen>>) {
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -40,17 +70,7 @@ async fn serve(replies: Vec<Reply>) -> (Url, tokio::task::JoinHandle<Vec<Seen>>)
                 .await
                 .expect("the client sends every expected request")
                 .unwrap();
-            let mut bytes = Vec::new();
-            let header_end = loop {
-                let mut chunk = [0; 4096];
-                let n = stream.read(&mut chunk).await.unwrap();
-                assert!(n > 0);
-                bytes.extend_from_slice(&chunk[..n]);
-                if let Some(end) = bytes.windows(4).position(|w| w == b"\r\n\r\n") {
-                    break end + 4;
-                }
-            };
-            let head = String::from_utf8(bytes[..header_end].to_vec()).unwrap();
+            let (head, body) = read_request(&mut stream).await;
             let header = |name: &str| {
                 head.lines().find_map(|line| {
                     let (key, value) = line.split_once(':')?;
@@ -58,12 +78,6 @@ async fn serve(replies: Vec<Reply>) -> (Url, tokio::task::JoinHandle<Vec<Seen>>)
                         .then(|| value.trim().to_owned())
                 })
             };
-            let length: usize = header("content-length").map_or(0, |value| value.parse().unwrap());
-            while bytes.len() < header_end + length {
-                let mut chunk = [0; 4096];
-                let n = stream.read(&mut chunk).await.unwrap();
-                bytes.extend_from_slice(&chunk[..n]);
-            }
             seen.push(Seen {
                 line: head.lines().next().unwrap().to_owned(),
                 signed_by: header("authorization").and_then(|value| {
@@ -78,7 +92,7 @@ async fn serve(replies: Vec<Reply>) -> (Url, tokio::task::JoinHandle<Vec<Seen>>)
                 }),
                 version: header("anthropic-version"),
                 beta: header("anthropic-beta"),
-                body: serde_json::from_slice(&bytes[header_end..]).unwrap(),
+                body: serde_json::from_slice(&body).unwrap(),
             });
             let mut response = format!("HTTP/1.1 {} Test\r\n", reply.status);
             for (name, value) in &reply.headers {
@@ -129,17 +143,32 @@ fn refused(error_type: &'static str) -> Reply {
     }
 }
 
-/// A transport whose AWS CLI exports `AKIDTEST`, then `AKIDNEXT`.
+/// Signs with what an AWS CLI exports: `AKIDTEST`, then `AKIDNEXT`.
+fn cli_auth() -> BedrockAuth {
+    let ids = Mutex::new(["AKIDTEST", "AKIDNEXT"].into_iter());
+    let cli = ScriptedCli(move |_: &AwsCliRun| {
+        let printed = json!({
+            "Version": 1,
+            "AccessKeyId": ids.lock().unwrap().next().unwrap(),
+            "SecretAccessKey": "secret",
+            "SessionToken": "session-token",
+        });
+        Ok(AwsCliOutput::new(
+            Some(0),
+            printed.to_string().into_bytes(),
+            b"",
+        ))
+    });
+    BedrockAuth::SigV4(Box::new(AwsCliCredentials::new(
+        std::sync::Arc::new(cli),
+        AwsEnvironment::default(),
+        None,
+    )))
+}
+
 fn transport(base: Url) -> BedrockTransport {
     let client = crate::reqwest_client_builder().build().unwrap();
-    let credentials = ["AKIDTEST", "AKIDNEXT"]
-        .map(|id| AwsCredentials::new(id, "secret", Some("token".into()), None));
-    BedrockTransport::at(
-        client,
-        base,
-        "us-west-2",
-        BedrockAuth::SigV4(Box::new(AwsCliCredentials::canned(credentials.into()))),
-    )
+    BedrockTransport::at(client, base, "us-west-2", cli_auth())
 }
 
 /// The text of a streamed turn, or the HTTP status it failed with.
@@ -289,6 +318,61 @@ async fn a_401_forgets_the_credentials_for_the_next_request() {
                 vec![Err(refusal.to_owned()), Ok("hi".to_owned())],
                 signers.map(String::from).to_vec()
             ),
+            "{name}"
+        );
+    }
+}
+
+// Covers: when Bedrock's answer redirects to another host, neither the
+// client that sends turns nor the one that lists models goes there, so that
+// host gets no session token and no body, and the redirect is the answer.
+// Owner: Bedrock transport
+#[tokio::test]
+async fn a_redirect_takes_no_credential_or_body_to_another_host() {
+    let bedrock = crate::provider::provider_descriptor("aws-bedrock").unwrap();
+    let clients = [
+        (
+            "turns",
+            crate::providers::builder::provider_http_client(None, bedrock, None),
+        ),
+        ("listing", crate::model::provider_models::bedrock::client()),
+    ];
+    for (name, client) in clients {
+        let other = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let location = format!("http://{}/", other.local_addr().unwrap());
+        let (saw, mut leaked) = tokio::sync::mpsc::unbounded_channel();
+        let other = tokio::spawn(async move {
+            let (mut stream, _) = other.accept().await.unwrap();
+            let (head, body) = read_request(&mut stream).await;
+            let token = head.to_ascii_lowercase().contains("x-amz-security-token");
+            saw.send((token, String::from_utf8(body).unwrap())).unwrap();
+            let answer = b"HTTP/1.1 200 OK\r\ncontent-length: 0\r\nconnection: close\r\n\r\n";
+            stream.write_all(answer).await.unwrap();
+        });
+        let (base, server) = serve(vec![Reply {
+            status: 307,
+            headers: vec![("location", location.leak())],
+            body: Vec::new(),
+        }])
+        .await;
+        let response = cli_auth()
+            .send(
+                &client.unwrap(),
+                SignedRequest {
+                    method: reqwest::Method::POST,
+                    url: &base,
+                    headers: &[],
+                    body: br#"{"prompt":"private"}"#.to_vec(),
+                    region: "us-west-2",
+                },
+            )
+            .await
+            .unwrap();
+        server.await.unwrap();
+        other.abort();
+        assert_eq!(
+            (leaked.try_recv().ok(), response.status().as_u16()),
+            (None, 307),
             "{name}"
         );
     }

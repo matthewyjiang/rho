@@ -23,7 +23,11 @@ fn gated(
 // Owner: single flight.
 #[tokio::test]
 async fn callers_share_one_run_and_its_failure() {
-    let flight = SingleFlight::<u32>::default();
+    share_one_run(SingleFlight::default()).await;
+    share_one_run(SingleFlight::stopping_when_unwaited()).await;
+}
+
+async fn share_one_run(flight: SingleFlight<u32>) {
     let runs = Arc::new(AtomicUsize::new(0));
     let (fail, failing) = oneshot::channel();
     let (_, unused) = oneshot::channel();
@@ -56,4 +60,30 @@ async fn callers_share_one_run_and_its_failure() {
         (Ok(Arc::new(7)), Ok(Arc::new(7)), 2),
         "a failure is not kept, a success is"
     );
+}
+
+// Covers: a run made to stop when unwaited goes on while one caller still
+// waits, is dropped with the last one, and does not hold up the next caller.
+// Owner: single flight.
+#[tokio::test]
+async fn an_unwaited_run_stops_with_its_last_caller() {
+    let flight = SingleFlight::<u32>::stopping_when_unwaited();
+    let runs = Arc::new(AtomicUsize::new(0));
+    let take = |_: &Arc<u32>| true;
+    // Closed once the run that would receive on it is dropped.
+    let (end, ending) = oneshot::channel();
+    let (_, unused) = oneshot::channel();
+    let mut first = Box::pin(flight.get(take, gated(&runs, ending)));
+    let mut second = Box::pin(flight.get(take, gated(&runs, unused)));
+    assert!(futures_util::poll!(&mut first).is_pending());
+    assert!(futures_util::poll!(&mut second).is_pending());
+    drop(first);
+    assert!(!end.is_closed(), "the second caller still waits");
+    drop(second);
+    assert!(end.is_closed(), "nobody waits");
+
+    let (succeed, succeeding) = oneshot::channel();
+    succeed.send(Ok(7)).unwrap();
+    let next = flight.get(take, gated(&runs, succeeding)).await;
+    assert_eq!((next, runs.load(Ordering::SeqCst)), (Ok(Arc::new(7)), 2));
 }

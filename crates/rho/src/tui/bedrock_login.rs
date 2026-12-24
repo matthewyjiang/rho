@@ -2,14 +2,14 @@
 //! prefilled text fields, and keeps its login in `[providers.aws-bedrock]`.
 //!
 //! "AWS login" asks for an AWS CLI profile (blank for the CLI's default
-//! credentials) and a region, then, once confirmed, saves both and has the
-//! daemon run the login. The daemon reads them back, checks that the AWS CLI
+//! credentials) and a region, then saves both and has the daemon run the
+//! login. The daemon reads them back, checks that the AWS CLI
 //! exports credentials for the profile, and runs `aws sso login` when its
 //! SSO session expired; that prompt shows as any device-code login's does
 //! (`daemon_login.rs`). "Bedrock API key" asks for a region, then the key,
 //! as Ollama asks for its address and then a key. Either way a login that
-//! fails, or is cancelled, puts back what was there before
-//! ([`HostLogin::undo`]), so it never replaces a working setup.
+//! does not succeed puts back what was there before ([`HostLogin::undo`]),
+//! so it never replaces a working setup.
 
 use rho_providers::{
     auth::{browser::BrowserAvailability, login_dispatch::InteractiveLoginMode},
@@ -19,7 +19,6 @@ use rho_providers::{
 
 use super::{
     custom_provider_login::CustomHostStep, login::SecretInput, App, ComposerMode, DefaultTerminal,
-    InlineChoice, InlineChoiceModal, InlineChoicePending,
 };
 use crate::app::endpoint_login::HostLogin;
 
@@ -61,6 +60,12 @@ fn sso_mode() -> InteractiveLoginMode {
         BrowserAvailability::Graphical => InteractiveLoginMode::Browser,
         BrowserAvailability::Headless => InteractiveLoginMode::Device,
     }
+}
+
+/// An AWS login whose fields are filled in, ready to start.
+pub(super) struct AwsSignIn {
+    host: HostLogin,
+    target: LoginTarget,
 }
 
 impl App {
@@ -121,14 +126,14 @@ impl App {
         );
     }
 
-    /// The region field was submitted: an API key's key field follows, or
-    /// an AWS login's confirmation.
+    /// The region field was submitted: an API key's key field follows, while
+    /// an AWS login is ready for [`Self::start_aws_sign_in`].
     pub(super) fn submit_bedrock_region(
         &mut self,
         target: LoginTarget,
         profile: Option<String>,
         value: String,
-    ) {
+    ) -> Option<AwsSignIn> {
         let region = value.trim().to_owned();
         let aws_login = is_aws_login(&target);
         let repository = &self.info.services.config_repository;
@@ -146,7 +151,7 @@ impl App {
                     value,
                     "login failed",
                 );
-                return;
+                return None;
             }
         };
         if !aws_login {
@@ -161,49 +166,22 @@ impl App {
             self.set_status(secret.prompt());
             self.input_ui
                 .set_composer(ComposerMode::SecretInput(secret));
-            return;
+            return None;
         }
-        let choice = InlineChoice::confirm(
-            "Sign in to AWS Bedrock?",
-            format!(
-                "Checks that the AWS CLI exports credentials for {}, signing in to SSO if its session expired",
-                host.describe()
-            ),
-            "sign in",
-            Vec::new(),
-        );
-        self.input_ui
-            .set_composer(ComposerMode::InlineChoice(InlineChoiceModal {
-                choice,
-                pending: InlineChoicePending::BedrockLogin(Box::new((host, target))),
-                parent_picker: None,
-            }));
-        self.set_status("confirm the AWS login");
+        self.input_ui.set_composer(ComposerMode::Input);
+        Some(AwsSignIn { host, target })
     }
 
-    /// The AWS login was confirmed: saves its profile and region, which the
-    /// daemon reads, and starts it there. The daemon login takes them back
-    /// if it fails or is cancelled.
-    pub(super) async fn confirm_bedrock_login(
+    /// Has the daemon run `sign_in`, whose profile and region are saved for
+    /// it to read and taken back unless it succeeds.
+    pub(super) async fn start_aws_sign_in(
         &mut self,
-        host: HostLogin,
-        target: LoginTarget,
+        sign_in: AwsSignIn,
         terminal: &mut DefaultTerminal,
     ) -> anyhow::Result<()> {
-        if let Err(error) = host.save(&self.info.services.config_repository) {
-            self.fail_sign_in(
-                "login failed",
-                format!("could not save the Bedrock settings: {error:#}"),
-            );
-            return Ok(());
-        }
-        self.start_daemon_login(target, "AWS", sso_mode(), terminal)
-            .await?;
-        if !self.keep_host_with_daemon_login(host.clone()) {
-            // It did not start, so nothing else takes the settings back.
-            let _ = host.undo(&self.info.services.config_repository);
-        }
-        Ok(())
+        let AwsSignIn { host, target } = sign_in;
+        self.start_daemon_login(target, "AWS", sso_mode(), Some(host), terminal)
+            .await
     }
 
     fn edit_bedrock_step(&mut self, step: CustomHostStep, value: String, status: &str) {

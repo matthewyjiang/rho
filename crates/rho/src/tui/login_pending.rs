@@ -33,7 +33,7 @@ impl App {
         // only on Enter (`record_daemon_login`).
         if crate::app::confirms_sign_in(&target.auth) {
             return self
-                .start_daemon_login(target, provider_label, mode, terminal)
+                .start_daemon_login(target, provider_label, mode, /*host*/ None, terminal)
                 .await;
         }
         // The daemon's login, which another composer may hide, shows again.

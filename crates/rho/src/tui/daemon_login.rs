@@ -53,7 +53,10 @@ use super::{
     App, ComposerMode, DaemonSession, DefaultTerminal, Entry, PendingLoginComposer,
     PendingLoginFinish, PendingLoginStage,
 };
-use crate::credential_store::AppCredentialStore;
+use crate::{
+    app::endpoint_login::{HostLogin, SavedHost},
+    credential_store::AppCredentialStore,
+};
 
 /// What became of a signed-in provider's model lists.
 pub(super) enum LoginModelLists {
@@ -76,8 +79,8 @@ pub(super) struct DaemonLogin {
     /// again once an approval took the composer.
     shown: Option<PendingLoginComposer>,
     /// Settings saved for the daemon to read (Bedrock's profile and
-    /// region), put back when the login does not succeed.
-    host: Option<crate::app::endpoint_login::HostLogin>,
+    /// region), put back when this is dropped before the login succeeded.
+    host: Option<SavedHost>,
 }
 
 /// What a login the daemon runs signs in.
@@ -225,13 +228,15 @@ impl App {
         Ok(Ok(LoginModelLists::Fetched(saved.refreshed)))
     }
 
-    /// Starts `target`'s interactive login in the daemon. Its prompt and
-    /// end arrive as views; see [`Self::show_daemon_login`].
+    /// Starts `target`'s interactive login in the daemon, which reads the
+    /// settings `host` saves for it, if any. Its prompt and end arrive as
+    /// views; see [`Self::show_daemon_login`].
     pub(super) async fn start_daemon_login(
         &mut self,
         target: LoginTarget,
         provider_label: &'static str,
         mode: InteractiveLoginMode,
+        host: Option<HostLogin>,
         terminal: &mut DefaultTerminal,
     ) -> anyhow::Result<()> {
         // The daemon's end maps them back (`app/login/relay_wire.rs`,
@@ -244,6 +249,7 @@ impl App {
         self.begin_daemon_login(
             LoginSubject::Provider(target),
             provider_label.to_owned(),
+            host,
             async |session: &mut DaemonSession| session.start_login(&auth, flow).await,
             terminal,
         )
@@ -263,6 +269,7 @@ impl App {
         self.begin_daemon_login(
             LoginSubject::McpServer(identity.to_owned()),
             format!("MCP server {identity}"),
+            /*host*/ None,
             async |session: &mut DaemonSession| session.start_mcp_login(identity).await,
             terminal,
         )
@@ -275,12 +282,13 @@ impl App {
         &mut self,
         target: LoginSubject,
         label: String,
+        host: Option<HostLogin>,
         start: impl AsyncFnOnce(&mut DaemonSession) -> anyhow::Result<LoginId>,
         terminal: &mut DefaultTerminal,
     ) -> anyhow::Result<()> {
-        if self.refuse_second_daemon_login() {
+        let Some(host) = self.prepare_daemon_login(host, &label) else {
             return Ok(());
-        }
+        };
         self.set_status(format!("starting {label} login"));
         self.paint(terminal)?;
         match start(self.daemon_session_mut()).await {
@@ -298,7 +306,7 @@ impl App {
                     },
                     cancelling: false,
                     shown: None,
-                    host: None,
+                    host,
                 });
                 self.show_daemon_login_composer(PendingLoginComposer {
                     label: heading,
@@ -316,18 +324,29 @@ impl App {
         }
     }
 
-    /// Has the login just started take back `host` if it does not succeed;
-    /// `false` when none started.
-    pub(super) fn keep_host_with_daemon_login(
+    /// Saves `host` for a login about to start. `None`, once said why, when
+    /// that failed or another login runs, whose settings stay as they are.
+    fn prepare_daemon_login(
         &mut self,
-        host: crate::app::endpoint_login::HostLogin,
-    ) -> bool {
-        match &mut self.daemon_login {
-            Some(login) if login.host.is_none() => {
-                login.host = Some(host);
-                true
+        host: Option<HostLogin>,
+        label: &str,
+    ) -> Option<Option<SavedHost>> {
+        if self.refuse_second_daemon_login() {
+            return None;
+        }
+        let repository = &self.info.services.config_repository;
+        match host
+            .map(|host| SavedHost::save(host, repository))
+            .transpose()
+        {
+            Ok(host) => Some(host),
+            Err(error) => {
+                self.fail_sign_in(
+                    "login failed",
+                    format!("could not save the {label} settings: {error:#}"),
+                );
+                None
             }
-            _ => false,
         }
     }
 
@@ -438,7 +457,7 @@ impl App {
         update: LoginUpdate,
         terminal: &mut DefaultTerminal,
     ) -> anyhow::Result<()> {
-        let Some(login) = &self.daemon_login else {
+        let Some(login) = &mut self.daemon_login else {
             return Ok(());
         };
         match update {
@@ -452,13 +471,12 @@ impl App {
                 refreshed,
             } if id == login.id => {
                 let (target, cancelling) = (login.target.clone(), login.cancelling);
-                let host = login.host.clone();
-                self.end_daemon_login();
-                if !matches!(outcome, LoginOutcome::Succeeded) {
-                    if let Some(host) = &host {
-                        let _ = host.undo(&self.info.services.config_repository);
+                if matches!(outcome, LoginOutcome::Succeeded) {
+                    if let Some(host) = login.host.take() {
+                        host.keep();
                     }
                 }
+                self.end_daemon_login();
                 match outcome {
                     // Also one the provider approved before a cancel
                     // reached the daemon.
@@ -497,9 +515,6 @@ impl App {
                 }
             }
             LoginUpdate::Lost => {
-                if let Some(host) = login.host.clone() {
-                    let _ = host.undo(&self.info.services.config_repository);
-                }
                 self.end_daemon_login();
                 self.fail_daemon_login(
                     "lost the connection to the rho daemon during the login".into(),
@@ -612,8 +627,8 @@ impl App {
         self.daemon_session().cancel_login(id);
     }
 
-    /// Forgets the login of a session the TUI stops following: closing its
-    /// connection cancels it in the daemon.
+    /// Forgets the login of a session the TUI stops following, and puts back
+    /// the settings it saved: closing its connection cancels it in the daemon.
     pub(super) fn drop_daemon_login(&mut self) {
         self.daemon_login = None;
     }

@@ -10,7 +10,7 @@
 //! work in in [`worktrees`]; the tool processes the daemon's stop ends
 //! are in [`tools`], signing it in and out over its socket in [`auth`],
 //! and the interactive logins it relays to clients, `rho login` among
-//! them, in [`login`], signing in where no OS credential store answers in
+//! them, in [`login`], Bedrock's sign-ins in [`bedrock`], signing in where no OS credential store answers in
 //! [`headless`]; `rho mcp serve` driving its sessions is in [`mcp`],
 //! and the sessions a session starts, as its children, in [`started`];
 //! reading and changing settings over its socket is in [`config`], and
@@ -185,6 +185,11 @@ mod auth;
 
 #[path = "support/daemon_login.rs"]
 mod login;
+
+// Unix: its `aws` is a shell script.
+#[cfg(unix)]
+#[path = "support/daemon_bedrock.rs"]
+mod bedrock;
 
 #[path = "support/daemon_starting_auth.rs"]
 mod starting_auth;

@@ -218,20 +218,22 @@ pub(super) async fn save_key(params: AuthKeyParams) -> Result<AuthKeyResponse, R
     let credentials = client_credentials(&environment)?;
     let asked = Arc::clone(&credentials);
     let (config, login, key) = off_workers(move || -> Result<_, CredentialWriteError> {
-        let config = credential_writes::load_config_and_store(&repository())?;
+        let mut config = credential_writes::load_config_and_store(&repository())?;
         let login = ApiKeyAuth::resolve(&auth, asked.as_ref())?;
         let key = key.trim();
         if key.is_empty() {
             return Err(CredentialWriteError::BlankKey);
         }
+        login.settle_region(&mut config, asked.as_ref())?;
         Ok((config, login, key.to_owned()))
     })
     .await??;
     let check = login.check(&key, &config).await?;
     let saved_to = Arc::clone(&credentials);
-    off_workers(move || {
+    let config = off_workers(move || {
         login.save(&key, saved_to.as_ref())?;
-        login.record_login(&repository())
+        login.record_login(&repository(), &config)?;
+        Ok::<_, CredentialWriteError>(config)
     })
     .await??;
     tracing::info!(auth = %login.auth(), "saved an API key");
@@ -295,6 +297,7 @@ impl From<CredentialWriteError> for RpcError {
             CredentialWriteError::UnknownAuth { .. }
             | CredentialWriteError::NotAnApiKey { .. }
             | CredentialWriteError::NoCredentials { .. }
+            | CredentialWriteError::NoRegion
             | CredentialWriteError::BlankKey => ErrorCode::InvalidParams,
             // A credential in the asking client's environment wins over a
             // saved one in that client's sessions, so the message says where

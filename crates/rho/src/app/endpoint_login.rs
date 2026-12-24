@@ -12,7 +12,10 @@ use std::{borrow::Cow, path::Path};
 use rho_providers::provider::ProviderDescriptor;
 
 use super::config_repository::ConfigRepository;
-use crate::{config::Config, credential_store::AppCredentialStore};
+use crate::{
+    config::{Config, ProviderConfigs},
+    credential_store::AppCredentialStore,
+};
 
 /// `config` with the login record of its provider taken from the config
 /// file at `config_path`, for building that provider. Refuses, as a missing
@@ -70,6 +73,27 @@ pub(crate) fn record(
     Ok(())
 }
 
+/// Records `descriptor`'s login as `settled` holds it, unless the config
+/// already records one: for a provider whose login needs a setting, which
+/// [`record`] cannot choose.
+pub(crate) fn record_settled(
+    repository: &ConfigRepository,
+    descriptor: ProviderDescriptor,
+    settled: &ProviderConfigs,
+) -> anyhow::Result<()> {
+    let recorded = repository.update(|config| {
+        let awaits = config.providers.awaits_endpoint_login(descriptor);
+        if awaits {
+            config.providers.adopt_login(settled.clone(), descriptor);
+        }
+        awaits
+    })?;
+    if recorded {
+        AppCredentialStore::note_changed();
+    }
+    Ok(())
+}
+
 /// Forgets a login to a host logged in through its endpoint and drops its
 /// cached models, so pickers stop listing it at once. Returns whether a
 /// login was recorded; other providers are left untouched. Dropping the
@@ -99,5 +123,5 @@ pub(crate) fn forget(
 
 mod host;
 mod proxy;
-pub(crate) use host::HostLogin;
+pub(crate) use host::{HostLogin, SavedHost};
 pub(crate) use proxy::ProxyLogin;

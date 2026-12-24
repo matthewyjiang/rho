@@ -130,6 +130,18 @@ pub(crate) async fn supervised_output_capped(
     input: Vec<u8>,
     caps: OutputCaps,
 ) -> Result<Output, CappedError> {
+    supervised_output_streamed(command, input, caps, |_| ()).await
+}
+
+/// [`supervised_output_capped`] that also hands `on_printed` each piece of
+/// standard output as it is read, for a program that waits for someone who
+/// has to see what it printed.
+pub(crate) async fn supervised_output_streamed(
+    command: &mut Command,
+    input: Vec<u8>,
+    caps: OutputCaps,
+    on_printed: impl FnMut(&[u8]),
+) -> Result<Output, CappedError> {
     SupervisedTree::prepare(command);
     let mut child = command
         .stdin(Stdio::piped())
@@ -151,7 +163,7 @@ pub(crate) async fn supervised_output_capped(
         let mut pipes = pin!(async {
             tokio::try_join!(
                 write,
-                read_whole(stdout, caps.stdout, &mut printed),
+                read_whole(stdout, caps.stdout, &mut printed, on_printed),
                 read_tail(stderr, caps.stderr_tail, &mut tail),
             )
         });
@@ -181,16 +193,22 @@ pub(crate) async fn supervised_output_capped(
     })
 }
 
-/// Reads all `pipe` gives into `read`, unless it is over `most` bytes.
+/// Reads all `pipe` gives into `read`, unless it is over `most` bytes, and
+/// hands each piece to `on_read`.
 async fn read_whole(
     pipe: Option<impl AsyncRead + Unpin>,
     most: usize,
     read: &mut Vec<u8>,
+    mut on_read: impl FnMut(&[u8]),
 ) -> Result<(), CappedError> {
     if let Some(pipe) = pipe {
         let one_more = u64::try_from(most).unwrap_or(u64::MAX).saturating_add(1);
         let mut pipe = pipe.take(one_more);
-        pipe.read_to_end(read).await.map_err(CappedError::Io)?;
+        let mut before = 0;
+        while pipe.read_buf(read).await.map_err(CappedError::Io)? > 0 {
+            on_read(&read[before..]);
+            before = read.len();
+        }
     }
     if read.len() > most {
         return Err(CappedError::TooLong);

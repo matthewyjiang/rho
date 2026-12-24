@@ -370,9 +370,15 @@ impl ProviderConfigs {
         })
     }
 
+    /// Hands the providers the programs this process runs for them.
+    fn register_commands(&self) {
+        crate::credential_command::register_all(&self.custom);
+        crate::aws_cli::register();
+    }
+
     /// Interns config-defined hosts without changing the process-wide picker set.
     pub(crate) fn intern_names(&self) -> anyhow::Result<std::sync::Arc<[String]>> {
-        crate::credential_command::register_all(&self.custom);
+        self.register_commands();
         match self.proxy() {
             Some(proxy) => proxy.intern_with(self.specs()),
             None => {
@@ -383,7 +389,7 @@ impl ProviderConfigs {
 
     /// Publishes config-defined hosts as the process-wide named provider set.
     pub(crate) fn activate(&self) -> anyhow::Result<()> {
-        crate::credential_command::register_all(&self.custom);
+        self.register_commands();
         match self.proxy() {
             Some(proxy) => proxy.install_with(self.specs()),
             None => {

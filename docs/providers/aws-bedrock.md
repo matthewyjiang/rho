@@ -11,7 +11,7 @@ Bedrock is off until you sign in with `/login aws-bedrock`, which writes `[provi
 | Setting | Value |
 | --- | --- |
 | Provider | `aws-bedrock` |
-| Auth | `aws-login` (an AWS CLI profile), `aws-bedrock-api-key` (a Bedrock API key) |
+| Auth | `aws-bedrock-api-key` (a Bedrock API key), `aws-login` (an AWS CLI profile). With no `auth` chosen, a key wins when there is one |
 | Turned on by | `[providers.aws-bedrock]`, which `/login aws-bedrock` writes |
 | Region | `region` in the table, else `AWS_REGION` or `AWS_DEFAULT_REGION` |
 | Profile | `profile` in the table, else the AWS CLI's choice (`AWS_PROFILE`, then `default`) |
@@ -24,15 +24,19 @@ Bedrock is off until you sign in with `/login aws-bedrock`, which writes `[provi
 
 Run `/login aws-bedrock` and pick a method.
 
-**AWS login** asks for an AWS CLI profile, prefilled with the one already set up; leave it blank for the CLI's default credentials (`AWS_PROFILE`, environment keys, an instance role). Then it asks for a region, prefilled with the one already set up, else `AWS_REGION` or `AWS_DEFAULT_REGION`, else `us-east-1`. Once you confirm, Rho saves both in the table and checks that `aws configure export-credentials` works for the profile:
+**AWS login** asks for an AWS CLI profile, prefilled with the one already set up; leave it blank for the CLI's default credentials (`AWS_PROFILE`, environment keys, an instance role). Then it asks for a region, prefilled with the one already set up, else `AWS_REGION` or `AWS_DEFAULT_REGION`, else `us-east-1`. Rho then saves both in the table and checks that `aws configure export-credentials` works for the profile:
 
 - If it works, the login is done, with no prompt, and the region's models are listed.
-- If the profile's IAM Identity Center session expired, Rho runs `aws sso login --no-browser --profile <name>` for you and shows its link, as other logins show theirs. Over SSH, or anywhere without a browser, it adds `--use-device-code` and shows the code too. Once you approve, Rho checks again and lists the models.
-- If the login fails or you cancel it, the table goes back to what it was, so a working setup stays.
+- If the profile's IAM Identity Center session expired, Rho runs `aws sso login --no-browser --profile <name>` for you and shows its link, as other logins show theirs. Over SSH, or anywhere without a browser, it adds `--use-device-code` and shows the code too. Once you approve, Rho checks again and lists the models. A login that shows no link within 30 seconds fails, and one you do not finish within 15 minutes ends.
+- If the login fails, you cancel it, or you quit Rho or switch sessions before it ends, the table goes back to what it was, so a working setup stays.
 
 Rho stores no AWS credentials for an AWS login. Once the profile's session expires, `/login` and other clients list AWS login as signed out again, from a check that runs in the background.
 
 **Bedrock API key** asks for a region, then the key, as Ollama's login asks for its address and then a key. The key is saved in the credential store like any other provider's key. Requests send it as `Authorization: Bearer <key>` and do not run the AWS CLI. `AWS_BEARER_TOKEN_BEDROCK` overrides a saved key, as each provider's variable does.
+
+With a key, saved or in that variable, a session that names no `auth` uses the key, even where the AWS CLI could sign in too. To sign with the AWS login beside a key, set `auth = "aws-login"` next to the model, or pass `--auth aws-login`. An `[internal_agents.*]` entry on `aws-bedrock` takes the conversation's auth when that is on Bedrock too, and otherwise uses a key unless it sets `auth = "aws-login"`.
+
+`rho login aws-bedrock-api-key` and other clients ask for no region: the key uses the one in the table, else `AWS_REGION` or `AWS_DEFAULT_REGION`, which a first setup records in the table. With neither, the key is refused and nothing is saved.
 
 Then pick a model, for example:
 
@@ -58,11 +62,11 @@ Rho needs AWS CLI v2 on `PATH`. Before the first request, and again five minutes
 aws configure export-credentials --format process [--profile <profile>]
 ```
 
-For an AWS login, the command runs without a shell, with the whole environment of whoever runs the session, and must finish within 60 seconds; stopping a login, or the time limit, stops everything the CLI started. `--profile` is passed when the table sets `profile`. Otherwise the AWS CLI picks the profile from `AWS_PROFILE`, then `default`. Whatever the AWS CLI can sign in with works: IAM Identity Center, a role to assume (`role_arn` with `source_profile` or `credential_source`), web identity, static keys, `credential_process`, environment keys, container credentials, or the EC2 instance role. Rho reads no AWS config files itself.
+For an AWS login, the command runs without a shell, with the whole environment of whoever runs the session, must finish within 60 seconds, and may print at most 64 KiB. When it ends, is stopped or runs out of time, everything it started is stopped too. `--profile` is passed when the table sets `profile`. Otherwise the AWS CLI picks the profile from `AWS_PROFILE`, then `default`. Whatever the AWS CLI can sign in with works: IAM Identity Center, a role to assume (`role_arn` with `source_profile` or `credential_source`), web identity, static keys, `credential_process`, environment keys, container credentials, or the EC2 instance role. Rho reads no AWS config files itself.
 
 Rho caches the exported credentials until five minutes before their `Expiration`. When Bedrock refuses a request with HTTP 401, Rho forgets them, so the next request exports again. A daemon session runs the CLI with its client's environment, not the daemon's.
 
-If the AWS CLI is missing, the export fails (for example because an IAM Identity Center session expired), or no region is set, the turn fails with a message that says which, with the AWS CLI's own words for a failed export. A request Bedrock refuses (HTTP 401 or 403, as for a model the role may not invoke) says so instead. Run `/login aws-bedrock` to sign in again.
+If the AWS CLI is missing, the export fails (for example because an IAM Identity Center session expired), or no region is set, the turn fails with a message that says which. For a failed export the message has the command, its exit status, and whether the SSO session expired, but not what the AWS CLI printed, which may hold a secret. Run `aws sts get-caller-identity --profile <profile>` in a terminal to see that. A request Bedrock refuses (HTTP 401 or 403, as for a model the role may not invoke) says so instead. Run `/login aws-bedrock` to sign in again.
 
 ## Permissions
 

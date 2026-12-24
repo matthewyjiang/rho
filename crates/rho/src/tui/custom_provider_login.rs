@@ -10,6 +10,7 @@
 use rho_providers::{model::catalog::LoginTarget, provider, provider::OpenAiCompatibleApi};
 
 use super::{
+    bedrock_login::AwsSignIn,
     login::{KeyLogin, SecretInput},
     text_input::TextInput,
     App, ComposerMode, Entry, InlineChoice, InlineChoiceModal, InlineChoiceOption,
@@ -231,11 +232,13 @@ impl App {
         self.set_status(status);
     }
 
+    /// Takes `value` for `step` and opens the next one. The last step of
+    /// Bedrock's AWS login hands back the login to start.
     pub(super) fn submit_custom_host_step(
         &mut self,
         step: CustomHostStep,
         value: String,
-    ) -> anyhow::Result<()> {
+    ) -> anyhow::Result<Option<AwsSignIn>> {
         match step {
             CustomHostStep::ProxyUrl(setup) => self.choose_proxy_api(setup, value),
             CustomHostStep::Name { api } => self.submit_custom_provider_name(api, value),
@@ -248,10 +251,10 @@ impl App {
                 Ok(())
             }
             CustomHostStep::BedrockRegion { target, profile } => {
-                self.submit_bedrock_region(target, profile, value);
-                Ok(())
+                return Ok(self.submit_bedrock_region(target, profile, value));
             }
         }
+        .map(|()| None)
     }
 
     fn submit_custom_provider_name(

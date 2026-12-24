@@ -58,7 +58,7 @@ pub(super) async fn fetch(
     let control = Url::parse(&aws::regional_endpoint("bedrock", &region)).map_err(|error| {
         ModelError::InvalidResponse(format!("invalid Bedrock endpoint: {error}"))
     })?;
-    let client = super::provider_models_client()?;
+    let client = client()?;
     let auth = BedrockAuth::select(
         env,
         listing_api_key(auth_mode, store)?,
@@ -105,6 +105,14 @@ pub(super) async fn fetch(
         }
     }
     Ok(records_from_profiles(provider, summaries))
+}
+
+/// The listing's client. It follows no redirect: reqwest would send another
+/// host the session token, which it does not know to be a credential.
+pub(crate) fn client() -> Result<reqwest::Client, ModelError> {
+    Ok(super::provider_models_client_builder()
+        .redirect(reqwest::redirect::Policy::none())
+        .build()?)
 }
 
 /// The Bedrock API key the listing sends, for the API-key mode: its

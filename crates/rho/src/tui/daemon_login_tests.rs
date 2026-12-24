@@ -1,6 +1,8 @@
+use pretty_assertions::assert_eq;
 use rho_protocol::LoginId;
 
 use super::{DaemonLogin, LoginSubject, PromptSource};
+use crate::app::endpoint_login::{HostLogin, SavedHost};
 use crate::tui::{tests::test_app, ComposerMode, PendingLoginComposer, PendingLoginStage};
 
 // Covers: Esc on a sign-in still preparing its prompt cancels it, and a
@@ -74,4 +76,49 @@ fn starting_a_hidden_login_again_shows_it() {
         })
     ));
     assert!(app.history.entries().is_empty());
+}
+
+// Covers: switching sessions during an AWS login puts back the profile and
+// region it replaced, and a second login started meanwhile is refused
+// before it saves anything, so it takes over neither the first one's
+// settings nor what puts them back.
+// Owner: TUI side of a login the daemon runs
+#[test]
+fn leaving_an_aws_login_puts_back_what_it_replaced() {
+    let mut app = test_app();
+    let repository = app.info.services.config_repository.clone();
+    let region = |app: &crate::tui::App| {
+        let config = app.info.services.config_repository.load().unwrap();
+        config
+            .providers
+            .aws_region("aws-bedrock")
+            .map(str::to_owned)
+    };
+    let aws = rho_providers::model::catalog::login_target_for_auth("aws-login").unwrap();
+    let login = |region: &str| {
+        HostLogin::bedrock_aws(&repository, aws.clone(), None, region)
+            .unwrap()
+            .0
+    };
+    SavedHost::save(login("us-west-2"), &repository)
+        .unwrap()
+        .keep();
+    app.daemon_login = Some(DaemonLogin {
+        id: LoginId::new("login-1"),
+        target: LoginSubject::Provider(aws.clone()),
+        prompt: PromptSource::Daemon {
+            label: "AWS".into(),
+            heading: "AWS login".into(),
+        },
+        cancelling: false,
+        shown: None,
+        host: Some(SavedHost::save(login("eu-west-1"), &repository).unwrap()),
+    });
+
+    let second = login("ap-south-1");
+    assert!(app.prepare_daemon_login(Some(second), "AWS").is_none());
+    assert_eq!(region(&app).as_deref(), Some("eu-west-1"));
+
+    app.drop_daemon_login();
+    assert_eq!(region(&app).as_deref(), Some("us-west-2"));
 }

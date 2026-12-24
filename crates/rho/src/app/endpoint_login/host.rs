@@ -164,6 +164,46 @@ impl HostLogin {
     }
 }
 
+/// A [`HostLogin`] saved while its login runs. Dropping it puts back what
+/// the login replaced, so whatever ends the login early does, unless the
+/// login succeeded ([`Self::keep`]).
+#[must_use]
+pub(crate) struct SavedHost {
+    login: HostLogin,
+    repository: ConfigRepository,
+    kept: bool,
+}
+
+impl SavedHost {
+    pub(crate) fn save(login: HostLogin, repository: &ConfigRepository) -> anyhow::Result<Self> {
+        login.save(repository)?;
+        Ok(Self {
+            login,
+            repository: repository.clone(),
+            kept: false,
+        })
+    }
+
+    /// The login succeeded, so what it saved stays.
+    pub(crate) fn keep(mut self) {
+        self.kept = true;
+    }
+}
+
+impl Drop for SavedHost {
+    fn drop(&mut self) {
+        if self.kept {
+            return;
+        }
+        if let Err(error) = self.login.undo(&self.repository) {
+            tracing::warn!(
+                provider = self.login.name(),
+                "could not put back the settings a login replaced: {error:#}"
+            );
+        }
+    }
+}
+
 #[cfg(test)]
 #[path = "host_tests.rs"]
 mod tests;

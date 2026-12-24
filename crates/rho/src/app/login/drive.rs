@@ -22,7 +22,10 @@ use rho_providers::{
     provider::ProviderDescriptor,
 };
 
-use crate::app::{config_repository::ConfigRepository, endpoint_login};
+use crate::{
+    app::{config_repository::ConfigRepository, endpoint_login},
+    config::LoginRecord,
+};
 
 /// The flow a login to `auth` runs: the device code when `device_auth`
 /// asks for it, else the one the provider prefers where a browser is
@@ -75,6 +78,9 @@ pub(in crate::app) async fn approve(
 pub(in crate::app) struct AwsLoginTarget {
     pub(in crate::app) profile: Option<String>,
     pub(in crate::app) region: Option<String>,
+    /// The table as the login found it, so one changed since is not
+    /// overwritten.
+    pub(in crate::app) recorded: Option<LoginRecord>,
 }
 
 /// An AWS login: finished at once when the AWS CLI exports credentials for
@@ -108,6 +114,7 @@ async fn approve_aws(
     Ok(Approval::Aws(AwsLoginTarget {
         profile: target.profile.clone(),
         region: Some(region),
+        recorded: target.recorded.clone(),
     }))
 }
 
@@ -140,11 +147,19 @@ impl Approval {
             Self::Aws(target) => {
                 let region = target.region.as_deref().unwrap_or_default();
                 let changed = repository.update(|config| {
-                    let before = config.providers.login_record(descriptor.name);
-                    config
-                        .providers
-                        .set_bedrock_aws_login(target.profile.as_deref(), region)?;
-                    Ok::<_, anyhow::Error>(config.providers.login_record(descriptor.name) != before)
+                    let name = descriptor.name;
+                    let current = config.providers.login_record(name);
+                    let mut approved = config.providers.clone();
+                    approved.set_bedrock_aws_login(target.profile.as_deref(), region)?;
+                    if approved.login_record(name) == current {
+                        return Ok(false);
+                    }
+                    anyhow::ensure!(
+                        current == target.recorded,
+                        "{name} changed during the login; start again"
+                    );
+                    config.providers = approved;
+                    Ok(true)
                 })??;
                 if changed {
                     crate::credential_store::AppCredentialStore::note_changed();
@@ -155,3 +170,7 @@ impl Approval {
         endpoint_login::record(repository, descriptor)
     }
 }
+
+#[cfg(test)]
+#[path = "drive_tests.rs"]
+mod tests;

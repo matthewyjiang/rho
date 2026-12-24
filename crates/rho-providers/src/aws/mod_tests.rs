@@ -31,11 +31,12 @@ fn picks_the_region_in_precedence_order() {
         (Some("us-east-1.evil.test/"), vec![], Err(())),
     ];
     for (configured, vars, expected) in cases {
-        let env = AwsEnvironment::read(|name| {
+        let region = AwsEnvironment::read_region(|name| {
             vars.iter()
                 .find(|(key, _)| *key == name)
                 .map(|(_, value)| (*value).to_owned())
         });
+        let env = AwsEnvironment { region, full: None };
         assert_eq!(
             resolve_region(configured, &env).map_err(drop),
             expected.map(str::to_owned),
@@ -46,22 +47,13 @@ fn picks_the_region_in_precedence_order() {
 
 #[test]
 fn debug_output_hides_secrets() {
-    let env = AwsEnvironment::read(|name| match name {
-        "AWS_PROFILE" => Some("work".into()),
-        "AWS_BEARER_TOKEN_BEDROCK" => Some("hunter2".into()),
-        _ => None,
-    })
-    .with_full(Some(vec![(
-        "AWS_SECRET_ACCESS_KEY".into(),
-        "hunter3".into(),
-    )]));
+    let env = AwsEnvironment {
+        region: Some("us-west-2".into()),
+        full: Some(vec![("AWS_SECRET_ACCESS_KEY".into(), "hunter3".into())]),
+    };
     let debug = format!("{env:?}");
     assert_eq!(
-        (
-            debug.contains("work"),
-            debug.contains("hunter2"),
-            debug.contains("hunter3")
-        ),
-        (true, false, false)
+        (debug.contains("us-west-2"), debug.contains("hunter3")),
+        (true, false)
     );
 }

@@ -15,6 +15,7 @@ use std::time::SystemTime;
 use url::Url;
 
 use crate::{
+    auth::aws_cli,
     aws::{self, sigv4, AwsCliCredentials, AwsCredentials, AwsEnvironment},
     model::ModelError,
 };
@@ -57,7 +58,11 @@ impl BedrockAuth {
     ) -> Self {
         match api_key {
             Some(key) => Self::ApiKey(key),
-            None => Self::SigV4(Box::new(AwsCliCredentials::new(env, profile))),
+            None => Self::SigV4(Box::new(AwsCliCredentials::new(
+                aws_cli::aws_cli(),
+                env,
+                profile,
+            ))),
         }
     }
 
@@ -78,18 +83,15 @@ impl BedrockAuth {
     ) -> Result<reqwest::Response, ModelError> {
         match self {
             Self::ApiKey(key) => {
-                send_with(
-                    client,
-                    &request,
-                    &[("authorization", format!("Bearer {key}"))],
-                )
-                .await
+                let bearer = [("authorization", format!("Bearer {key}"))];
+                send_with(client, request, &bearer).await
             }
             Self::SigV4(source) => {
                 let credentials = source.credentials().await?;
-                let response = send_with(client, &request, &sign(&request, &credentials)).await?;
+                let signature = sign(&request, &credentials);
+                let response = send_with(client, request, &signature).await?;
                 if response.status() == reqwest::StatusCode::UNAUTHORIZED {
-                    source.forget().await;
+                    source.forget();
                 }
                 Ok(response)
             }
@@ -114,10 +116,10 @@ fn sign(request: &SignedRequest<'_>, credentials: &AwsCredentials) -> sigv4::Sig
 
 async fn send_with(
     client: &reqwest::Client,
-    request: &SignedRequest<'_>,
+    request: SignedRequest<'_>,
     auth_headers: &[(&'static str, String)],
 ) -> Result<reqwest::Response, ModelError> {
-    let mut builder = client.request(request.method.clone(), request.url.clone());
+    let mut builder = client.request(request.method, request.url.clone());
     for (name, value) in request.headers {
         builder = builder.header(*name, *value);
     }
@@ -125,7 +127,7 @@ async fn send_with(
         builder = builder.header(*name, value);
     }
     if !request.body.is_empty() {
-        builder = builder.body(request.body.clone());
+        builder = builder.body(request.body);
     }
     Ok(builder.send().await?)
 }

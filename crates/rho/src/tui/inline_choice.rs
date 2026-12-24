@@ -133,14 +133,6 @@ pub(super) enum InlineChoicePending {
     SwitchModel(super::model_switch::PendingSwitch),
     /// A choice on a `/machines` page.
     Machines(super::machines::MachinesChoice),
-    /// Bedrock's AWS login, with the profile and region it would save
-    /// (`bedrock_login.rs`).
-    BedrockLogin(
-        Box<(
-            crate::app::endpoint_login::HostLogin,
-            rho_providers::model::catalog::LoginTarget,
-        )>,
-    ),
 }
 
 impl InlineChoicePending {
@@ -157,8 +149,7 @@ impl InlineChoicePending {
             | Self::DeleteWorkflowPlan { .. }
             | Self::DeleteWorkflowRun { .. }
             | Self::ClearPromptHistory
-            | Self::LowerPromptHistoryLimit { .. }
-            | Self::BedrockLogin(_) => false,
+            | Self::LowerPromptHistoryLimit { .. } => false,
         }
     }
 }

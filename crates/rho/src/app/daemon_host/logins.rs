@@ -380,6 +380,7 @@ impl LoginAuth {
             drive::AwsLoginTarget {
                 profile: profile.map(str::to_owned),
                 region: region.map(str::to_owned),
+                recorded: config.providers.login_record(descriptor.name),
             }
         });
         Ok(Self {

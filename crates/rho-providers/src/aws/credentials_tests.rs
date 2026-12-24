@@ -1,15 +1,9 @@
-use std::time::UNIX_EPOCH;
+use std::{sync::Mutex, time::UNIX_EPOCH};
 
 use pretty_assertions::assert_eq;
 
 use super::*;
-
-fn message(error: ModelError) -> String {
-    match error {
-        ModelError::SignIn(message) => message,
-        other => panic!("{other}"),
-    }
-}
+use crate::auth::aws_cli::{AwsCliError, AwsCliOutput, ScriptedCli};
 
 #[test]
 fn reads_version_one_process_output() {
@@ -41,7 +35,7 @@ fn reads_version_one_process_output() {
         ),
     ];
     for (stdout, expected) in cases {
-        let parsed = parse_process_output(stdout.as_bytes()).map_err(message);
+        let parsed = parse_process_output(stdout.as_bytes());
         assert_eq!(parsed, expected.map_err(String::from), "{stdout}");
     }
 }
@@ -64,32 +58,38 @@ fn exports_the_configured_profile_or_leaves_the_choice_to_the_cli() {
     );
 }
 
+// Covers: a turn whose export fails says why and how to sign in, without
+// what the CLI printed, such as a token a `credential_process` put in its
+// error.
+// Owner: AWS credentials
 #[tokio::test]
-async fn explains_a_missing_or_failing_cli() {
-    let missing = AwsCliCredentials::with_program(None, "rho-test-no-such-aws-cli")
-        .credentials()
-        .await
-        .map_err(message);
-    let cases = [
+async fn a_failed_export_says_how_to_sign_in_without_the_clis_words() {
+    let refused = AwsCliOutput::new(Some(255), Vec::new(), b"token hunter2 was refused");
+    for (answer, expected) in [
         (
-            missing.map(drop),
-            Err("the AWS CLI (`aws`) was not found on PATH; install AWS CLI v2 to sign Bedrock requests".to_owned()),
+            Ok(refused),
+            "`aws configure export-credentials --profile work` exited with status 255. Run /login aws-bedrock to sign in again",
         ),
         (
-            Err(message(export_failure(
-                Some("work"),
-                b"\nThe SSO session associated with this profile has expired.\n",
-            ))),
-            Err("`aws configure export-credentials --profile work` failed: The SSO session associated with this profile has expired. Run /login aws-bedrock to sign in again".to_owned()),
+            Err(AwsCliError::NotFound),
+            "the AWS CLI (`aws`) was not found on PATH; install AWS CLI v2 to sign Bedrock requests",
         ),
-        (
-            Err(message(export_failure(None, b""))),
-            Err("`aws configure export-credentials` failed. Run /login aws-bedrock to sign in again".to_owned()),
-        ),
-    ];
-    for (index, (actual, expected)) in cases.into_iter().enumerate() {
-        assert_eq!(actual, expected, "case {index}");
+    ] {
+        let cli = Arc::new(ScriptedCli(move |_: &AwsCliRun| answer.clone()));
+        let source = AwsCliCredentials::new(cli, AwsEnvironment::default(), Some("work".into()));
+        match source.credentials().await {
+            Err(ModelError::SignIn(message)) => assert_eq!(message, expected),
+            other => panic!("{other:?}"),
+        }
     }
+}
+
+/// What the CLI answers when it exports key `id`.
+fn exported(id: &str, expiration: Option<String>) -> AwsCliOutput {
+    let printed = serde_json::json!({
+        "Version": 1, "AccessKeyId": id, "SecretAccessKey": "s", "Expiration": expiration,
+    });
+    AwsCliOutput::new(Some(0), printed.to_string().into_bytes(), b"")
 }
 
 // Covers: cached credentials are reused until near expiry or until Bedrock
@@ -98,11 +98,13 @@ async fn explains_a_missing_or_failing_cli() {
 #[tokio::test]
 async fn exports_again_only_near_expiry_or_after_a_refusal() {
     let now = SystemTime::now();
-    let lasting =
-        |id: &str| AwsCredentials::new(id, "s", None, Some(now + Duration::from_secs(3600)));
-    let expiring =
-        |id: &str| AwsCredentials::new(id, "s", None, Some(now + Duration::from_secs(60)));
-    let never = |id: &str| AwsCredentials::new(id, "s", None, None);
+    let expiring_in = |id: &str, seconds| {
+        let at: chrono::DateTime<chrono::Utc> = (now + Duration::from_secs(seconds)).into();
+        exported(id, Some(at.to_rfc3339()))
+    };
+    let lasting = |id: &str| expiring_in(id, 3600);
+    let expiring = |id: &str| expiring_in(id, 60);
+    let never = |id: &str| exported(id, None);
     // Each case: what the CLI hands out, then the key id of two reads, and
     // of a read after the first ones were refused and forgotten.
     let cases = [
@@ -123,89 +125,17 @@ async fn exports_again_only_near_expiry_or_after_a_refusal() {
         ),
     ];
     for (name, exported, expected) in cases {
-        let source = AwsCliCredentials::canned(exported);
+        let answers = Mutex::new(exported.into_iter());
+        let cli = ScriptedCli(move |_: &AwsCliRun| Ok(answers.lock().unwrap().next().unwrap()));
+        let source = AwsCliCredentials::new(Arc::new(cli), AwsEnvironment::default(), None);
         let first = source.credentials().await.unwrap();
         let second = source.credentials().await.unwrap();
-        source.forget().await;
+        source.forget();
         let after = source.credentials().await.unwrap();
         assert_eq!(
-            [&first, &second, &after].map(AwsCredentials::access_key_id),
+            [&first, &second, &after].map(|credentials| credentials.access_key_id()),
             expected,
             "{name}"
         );
-    }
-}
-
-/// A stand-in CLI that starts a child which outlives it, and records the
-/// child's pid in `dir/child`, then hangs.
-#[cfg(unix)]
-fn hanging_cli(dir: &std::path::Path) -> std::path::PathBuf {
-    use std::os::unix::fs::PermissionsExt;
-    let script = dir.join("aws");
-    std::fs::write(
-        &script,
-        format!(
-            "#!/bin/sh\nsleep 300 &\necho $! > '{}'\nsleep 300\n",
-            dir.join("child").display()
-        ),
-    )
-    .unwrap();
-    std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
-    script
-}
-
-#[cfg(unix)]
-fn running(pid: i32) -> bool {
-    // SAFETY: signal 0 only checks that the process exists.
-    unsafe { libc::kill(pid, 0) == 0 }
-}
-
-/// Waits until `done` holds, yielding between looks; fails the test after
-/// a tripwire deadline.
-#[cfg(unix)]
-async fn until(done: impl Fn() -> bool) {
-    tokio::time::timeout(Duration::from_secs(30), async {
-        while !done() {
-            tokio::task::yield_now().await;
-        }
-    })
-    .await
-    .expect("the condition holds before the tripwire deadline");
-}
-
-// Covers: a timeout and a dropped run (a cancel, a client that left) stop
-// the CLI's whole process tree, not only the CLI.
-// Owner: AWS credentials
-#[cfg(unix)]
-#[tokio::test]
-async fn a_timeout_or_a_cancel_stops_what_the_cli_started() {
-    for cancel in [false, true] {
-        let dir = tempfile::tempdir().unwrap();
-        let program = hanging_cli(dir.path());
-        let env = AwsEnvironment::default();
-        let run = run_cli(
-            program.as_os_str(),
-            &env,
-            &["configure", "export-credentials"],
-            Duration::from_secs(if cancel { 60 } else { 2 }),
-        );
-        let child_file = dir.path().join("child");
-        if cancel {
-            tokio::select! {
-                _ = run => panic!("the stand-in hangs"),
-                () = until(|| child_file.exists()) => {}
-            }
-        } else {
-            assert_eq!(
-                run.await.map_err(message).map(drop),
-                Err("`aws configure export-credentials` did not finish within 2 seconds".into())
-            );
-        }
-        let child: i32 = std::fs::read_to_string(&child_file)
-            .unwrap()
-            .trim()
-            .parse()
-            .unwrap();
-        until(|| !running(child)).await;
     }
 }

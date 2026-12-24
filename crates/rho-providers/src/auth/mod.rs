@@ -1,3 +1,4 @@
+pub mod aws_cli;
 pub mod aws_login;
 pub mod browser;
 pub mod codex_oauth;

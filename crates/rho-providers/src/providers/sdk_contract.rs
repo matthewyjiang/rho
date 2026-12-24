@@ -180,7 +180,8 @@ pub fn provider_error_from_model_error(error: ModelError) -> ProviderError {
                 }
                 _ => format!("HTTP {status_code}"),
             };
-            let mut error = ProviderError::new(kind, message, retryability);
+            let mut error =
+                ProviderError::new(kind, message, retryability).with_http_status(status_code);
             if let Some(retry_after) = retry_after.filter(|delay| !delay.is_zero()) {
                 error = error.with_retry_after(retry_after);
             }

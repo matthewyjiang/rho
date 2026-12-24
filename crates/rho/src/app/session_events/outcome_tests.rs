@@ -302,38 +302,52 @@ fn a_credential_command_failure_says_why() {
 
 // Covers: a Bedrock turn that could not sign says why in Rho's words (a
 // missing CLI and an expired session differ), and one Bedrock refused says
-// it was refused, whichever auth mode the session runs on.
+// it was refused, whichever auth mode the session runs on. The answer's
+// status tells them apart, not how the message starts.
 // Owner: turn outcome on the wire.
 #[test]
 fn a_bedrock_authentication_failure_says_what_failed() {
-    let failed = |message: &str| {
-        anyhow::Error::new(rho_sdk::Error::Provider(rho_sdk::ProviderError::new(
+    let failed = |message: &str, status: Option<u16>| {
+        let error = rho_sdk::ProviderError::new(
             rho_sdk::ProviderErrorKind::Authentication,
             message,
             rho_sdk::Retryability::Permanent,
-        )))
+        );
+        anyhow::Error::new(rho_sdk::Error::Provider(match status {
+            Some(status) => error.with_http_status(status),
+            None => error,
+        }))
     };
     let missing =
         "the AWS CLI (`aws`) was not found on PATH; install AWS CLI v2 to sign Bedrock requests";
-    let expired = "`aws configure export-credentials --profile work` failed: The SSO session associated with this profile has expired. Run /login aws-bedrock to sign in again";
-    for (auth, message, expected) in [
+    let expired = "`aws configure export-credentials --profile work` exited with status 255: the profile's SSO session expired. Run /login aws-bedrock to sign in again";
+    for (auth, message, status, expected) in [
         (
             "aws-login",
             missing,
+            None,
             format!("aws-bedrock could not sign the request: {missing}"),
         ),
         (
             "aws-login",
             expired,
+            None,
             format!("aws-bedrock could not sign the request: {expired}"),
+        ),
+        (
+            "aws-login",
+            "HTTP proxy settings are missing",
+            None,
+            "aws-bedrock could not sign the request: HTTP proxy settings are missing".to_owned(),
         ),
         (
             "aws-bedrock-api-key",
             "HTTP 403",
+            Some(403),
             "AWS Bedrock refused the request (HTTP 403): the credentials or API key may have expired, or may not invoke this model; run /login aws-bedrock to sign in again".to_owned(),
         ),
     ] {
-        let error = turn_error(&failed(message), &model("aws-bedrock", auth));
+        let error = turn_error(&failed(message, status), &model("aws-bedrock", auth));
         assert_eq!(
             (error.kind, error.message),
             (rho_protocol::TurnErrorKind::Authentication, expected),

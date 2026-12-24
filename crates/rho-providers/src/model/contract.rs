@@ -36,8 +36,9 @@ pub enum ModelError {
     Credentials(String),
     /// A provider's own sign-in step could not give credentials, as when
     /// the AWS CLI is missing or its export fails, or Bedrock has no
-    /// region. The message is Rho's, quoting only the step's error output,
-    /// and says how to fix it, so a failed turn shows it.
+    /// region. The message is Rho's, naming the step and how it ended but
+    /// never what it printed, and says how to fix it, so a failed turn
+    /// shows it.
     #[error("{0}")]
     SignIn(String),
     /// A custom host's credential command gave no credential. The text is

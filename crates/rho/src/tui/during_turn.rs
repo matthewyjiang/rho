@@ -115,7 +115,7 @@ impl App {
         if self.handle_questionnaire_key(key)? {
             return Ok(());
         }
-        if self.handle_text_input_key(key)? {
+        if self.handle_text_input_key(key, terminal).await? {
             return Ok(());
         }
         if self.handle_running_picker_key(key, terminal).await? {
