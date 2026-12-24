@@ -122,7 +122,8 @@ pub(super) struct SessionInterest {
     /// milliseconds; those run out are dropped when the next is shown.
     shown: Vec<(Shown, u64)>,
     /// What its workspace had checked out when a client last listed or
-    /// showed it.
+    /// showed it, less its commit once the host's adapter said it goes by
+    /// branch.
     checkout: Checkout,
 }
 
@@ -217,6 +218,16 @@ impl Interest {
 
     pub(super) fn sessions(&self) -> impl Iterator<Item = (&SessionId, &SessionInterest)> + '_ {
         self.sessions.iter()
+    }
+
+    /// `host`'s adapter said it goes by branch: every checkout kept to look
+    /// up by commit on it drops the commit ([`Checkout::go_by_branch`]).
+    pub(super) fn go_by_branch(&mut self, host: &str) {
+        for interest in self.sessions.values_mut() {
+            if interest.checkout.by_commit_on() == Some(host) {
+                interest.checkout.go_by_branch();
+            }
+        }
     }
 
     /// `session` was deleted.

@@ -20,6 +20,14 @@ use crate::{
     providers::responses_http::post_with_optional_refresh,
 };
 
+/// What a client of an OpenAI-compatible host signs its requests with.
+///
+/// # Next major
+///
+/// NEXT_MAJOR(rho-providers): mark CompatibleAuth #[non_exhaustive].
+///
+/// Without it, a variant added in a minor breaks a `match` that names every
+/// variant; keep a wildcard arm until then.
 pub enum CompatibleAuth {
     None,
     ApiKey(String),
