@@ -89,7 +89,7 @@ The summary's `repo` is the one the pull request is in. That may be another repo
 
 #### By commit
 
-On some forges a review comes from commits rather than from a branch: a change is pushed for review from a detached head, or from commits on the default branch, or from a local branch the forge never sees. An adapter for such a forge gives `"lookup": "commit"` in `describe`. rho then sends `head_oid`, the commit the checkout's head is at, whole, in every `branch` request, and also asks `branch`:
+On some forges a review comes from commits rather than from a branch: a change is pushed for review from a detached head, or from commits on the default branch, or from a local branch the forge never sees. An adapter for such a forge gives `"lookup": "commit"` in `describe`. rho runs `describe` before its first `branch` request, so even the first one after the daemon starts has the commit. It then sends `head_oid`, the commit the checkout's head is at, whole, in every `branch` request, and also asks `branch`:
 
 - for a detached head, with `branch` left out, unless `origin`'s default branch has the commit;
 - for the default branch, when it has a commit that `origin`'s doesn't. At `origin`'s commit, rho asks nothing.

@@ -187,13 +187,15 @@ async fn default_branch(workspace: &Path) -> Option<String> {
 /// none, when the adapter of `repo`'s host goes by commit
 /// ([`super::adapter::ExternalForge::goes_by_commit`]). Also a branch the
 /// forge doesn't know, such as one never pushed, has a pull request when
-/// its commit does. With `no_pr`, for a detached head or the default
+/// its commit does. An adapter that hasn't said how it goes is asked
+/// `describe` first, for a branch too, so the first lookup after the daemon
+/// starts has the commit. With `no_pr`, for a detached head or the default
 /// branch, which have no pull request of their own, it is looked up only
 /// when HEAD is at a commit that `origin`'s default branch doesn't have, as
-/// far as git knows, and then also before the adapter has said how it
-/// goes, as that lookup asks `describe`. A review cut from such a commit,
-/// as some forges make, is found by it. The built-in `gh` is never asked
-/// by commit.
+/// far as git knows, and then also while the adapter doesn't answer
+/// `describe`, so the lookup says why. A review cut from such a commit, as
+/// some forges make, is found by it. The built-in `gh` is never asked by
+/// commit.
 async fn by_commit(
     forges: &ForgeRegistry,
     workspace: &Path,
@@ -201,14 +203,24 @@ async fn by_commit(
     branch: Option<&str>,
     no_pr: bool,
 ) -> Option<ByCommit> {
-    let goes = forges.adapter(&repo.host).await?.goes_by_commit();
+    let adapter = forges.adapter(&repo.host).await?;
+    // At `origin`'s commit nothing is asked, `describe` included.
+    let mut commits = None;
+    if no_pr {
+        let (oid, local) = local_commits(workspace).await?;
+        if local.is_empty() {
+            return None;
+        }
+        commits = Some((oid, local));
+    }
+    let goes = adapter.goes_by_commit().await;
     if goes != Some(true) && !(no_pr && goes.is_none()) {
         return None;
     }
-    let (oid, local) = local_commits(workspace).await?;
-    if no_pr && local.is_empty() {
-        return None;
-    }
+    let (oid, local) = match commits {
+        Some(commits) => commits,
+        None => local_commits(workspace).await?,
+    };
     let builds_on = local.into_iter().filter(|commit| *commit != oid).collect();
     let head = Head::Commit {
         oid,

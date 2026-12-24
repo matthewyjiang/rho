@@ -377,3 +377,82 @@ async fn a_checkout_is_looked_up_by_commit_when_the_adapter_goes_by_commit() {
         );
     }
 }
+
+// Covers: the first lookup after the daemon starts, before anything asked
+// the adapter `describe`. A branch is looked up with its commit when the
+// adapter, asked `describe` then, goes by commit, so a review known only by
+// its commit is found at once; one that goes by branch gets the branch
+// alone, as before.
+// Owner: OS/process (git)
+// Unix only: the adapter is a shell script.
+#[cfg(unix)]
+#[tokio::test]
+async fn the_first_lookup_of_a_branch_asks_describe_first() {
+    let dir = TempDir::new().unwrap();
+    let adapter = dir.path().join("adapter");
+    let asked = dir.path().join("asked");
+    let config: ForgesConfig = toml_edit::de::from_str(&format!(
+        r#""git.example.com".command = ["{}"]"#,
+        adapter.display()
+    ))
+    .unwrap();
+    let home = dir.path().to_str().unwrap();
+    let login: ClientEnvironment = [("HOME", home), ("PATH", "/usr/bin:/bin")]
+        .into_iter()
+        .map(|(name, value)| (name.to_owned(), value.to_owned()))
+        .collect();
+    let repo = RepoId {
+        host: "git.example.com".to_owned(),
+        owner: "group/sub".to_owned(),
+        name: "app".to_owned(),
+    };
+    let workspace = TempDir::new().unwrap();
+    let workspace = workspace.path();
+    git(workspace, &["init", "--quiet", "--initial-branch=local"]);
+    let origin = "git@git.example.com:group/sub/app.git";
+    git(workspace, &["remote", "add", "origin", origin]);
+    git(
+        workspace,
+        &["commit", "--quiet", "--allow-empty", "-m", "own"],
+    );
+    let oid = git(workspace, &["rev-parse", "HEAD"]);
+    for (described, by_commit) in [(r#","lookup":"commit""#, true), ("", false)] {
+        let _ = std::fs::remove_file(&asked);
+        write_program(
+            &adapter,
+            &format!(
+                "#!/bin/sh\necho \"$1\" >> '{}'\necho '{{\"protocol\":1,\"name\":\"Fake\"{described}}}'\n",
+                asked.display()
+            ),
+        );
+        let config = config.clone();
+        let forges = ForgeRegistry::for_daemon(Arc::new(UserLogin::given(login.clone())))
+            .following(Box::new(move || {
+                Box::pin(std::future::ready(config.clone()))
+            }));
+        let head = if by_commit {
+            Head::Commit {
+                oid: oid.clone(),
+                branch: Some("local".to_owned()),
+            }
+        } else {
+            Head::Branch("local".to_owned())
+        };
+        let expected = Checkout::Branch {
+            branch: BranchId {
+                repo: repo.clone(),
+                head,
+            },
+            worktree: Worktree::Shared,
+            builds_on: Vec::new(),
+        };
+
+        assert_eq!(
+            resolve(&forges, workspace, Worktree::Shared).await,
+            expected,
+            "by commit: {by_commit}"
+        );
+        let asked = std::fs::read_to_string(&asked).unwrap();
+        assert_eq!(asked, "describe\n", "by commit: {by_commit}");
+    }
+}

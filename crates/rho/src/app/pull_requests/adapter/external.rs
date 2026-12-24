@@ -307,13 +307,24 @@ impl ExternalForge {
     }
 
     /// Whether a checkout is looked up with its commit ([`Head::Commit`]),
-    /// as what `describe` last said, however long ago: `None` before it has
-    /// said anything.
-    pub(crate) fn goes_by_commit(&self) -> Option<bool> {
-        self.described()
+    /// as what `describe` last said, however long ago. Before it has said
+    /// anything it is asked now, so the first lookup after the daemon
+    /// starts already has the commit: `None` while it doesn't answer, and
+    /// for [`FAILED_FOR`] after without asking again.
+    pub(crate) async fn goes_by_commit(&self) -> Option<bool> {
+        let said = self
+            .described()
             .last
             .as_ref()
-            .map(|(_, offers)| offers.by_commit)
+            .map(|(_, offers)| offers.by_commit);
+        match said {
+            Some(goes) => Some(goes),
+            None => self
+                .offers_or_recent_failure()
+                .await
+                .ok()
+                .map(|offers| offers.by_commit),
+        }
     }
 
     /// [`Self::offers`], or why it failed when that is less than
