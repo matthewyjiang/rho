@@ -108,6 +108,15 @@ Short defaults:
 - Interactive TUI defaults to PTY (`rho-tui-pty-testing`).
 - When a test flakes in CI or locally, fix the race or the product so the run is deterministic. Do not rerun the failed job, empty-commit, or otherwise retry as the resolution.
 
+## SQLite queries
+
+A home can hold thousands of sessions and millions of usage rows, so a query that runs often must not cost more as they grow.
+
+- Give a query an index that covers its filter and its order, and compare the bare column: an expression on it can't use the index.
+- Work done at each model step, save, or keystroke must not reread history: remember the last row read and continue from there.
+- Page by key, not by offset, and sort keys rather than wide rows, then read the page's rows.
+- Hold a write transaction for SQL only: parse and touch files before or after it. Run long reads on their own connection, off the async workers.
+
 ## UI copy
 
 Interactive TUI strings follow these conventions:
