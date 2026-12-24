@@ -26,6 +26,7 @@ use crate::{
 };
 
 const PERMISSION: &str = "behavior.permission_mode";
+const AUTO_WITHOUT_CLASSIFIER: &str = "Auto permission mode needs a model that decides what is allowed. Choose a \"Permission classifier model\" first (internal_agents.permission-classifier in config.toml).";
 
 /// Only the exceptions to one item per registry row.
 fn leader(key: &str) -> &str {
@@ -188,7 +189,10 @@ impl Snapshot {
         item: &SettingKey,
         value: &SharedValue,
     ) -> Result<(), RpcError> {
-        let refused = || RpcError::new(ErrorCode::InvalidParams, "invalid shared settings group");
+        let refused = |reason| {
+            RpcError::new(ErrorCode::InvalidParams, "invalid shared settings group")
+                .with_data(serde_json::json!(invalid(reason)))
+        };
         let schema = agent_schema().schema;
         let keys: BTreeSet<_> = schema
             .settings
@@ -196,11 +200,27 @@ impl Snapshot {
             .map(|spec| spec.key)
             .filter(|key| leader(key.as_str()) == item.as_str() && !self.excluded.contains(key))
             .collect();
-        if keys.is_empty()
-            || !keys.iter().eq(value.iter().map(SettingChange::key))
-            || !safe_to_store(value)
+        if keys.is_empty() {
+            return Err(refused("this rho cannot share this setting"));
+        }
+        if !keys.iter().eq(value.iter().map(SettingChange::key)) {
+            return Err(refused(
+                "supply every setting in the group once, in key order",
+            ));
+        }
+        if !safe_to_store(value) {
+            return Err(refused(
+                "use an endpoint without credentials, a query or a fragment",
+            ));
+        }
+        // In key order, the mode comes first and its classifier second.
+        let auto = SettingChange::Set {
+            key: SettingKey::new(PERMISSION),
+            value: SettingValue::Text(PermissionMode::Auto.to_string()),
+        };
+        if value.first() == Some(&auto) && matches!(value.get(1), Some(SettingChange::Reset { .. }))
         {
-            return Err(refused());
+            return Err(refused(AUTO_WITHOUT_CLASSIFIER));
         }
         // Hosts and aliases are each machine's own, so check the group with a
         // neutral model. Each machine checks the real one before using it.
@@ -212,15 +232,16 @@ impl Snapshot {
             } = member
             {
                 if provider.trim().is_empty() || model.trim().is_empty() {
-                    return Err(refused());
+                    return Err(refused("choose both a provider and a model"));
                 }
                 *provider = "openai".into();
                 *model = "target".into();
             }
         }
         let mut doc = ConfigDocument::default();
-        let (config, _) = apply_agent_changes(&mut doc, &neutral).map_err(|_| refused())?;
-        Self::check_stored(&doc, &config, &neutral).map_err(|_| refused())
+        let impossible = || refused("these settings cannot work together on any machine");
+        let (config, _) = apply_agent_changes(&mut doc, &neutral).map_err(|_| impossible())?;
+        Self::check_stored(&doc, &config, &neutral).map_err(|_| impossible())
     }
 
     fn preview(&self, item: &SettingKey, value: &SharedValue) -> Result<Config, SharedStatus> {
@@ -306,7 +327,7 @@ impl Snapshot {
                 .internal_agent_model(PERMISSION_CLASSIFIER_AGENT_ID)
                 .is_none()
         {
-            return Err(invalid("auto needs a permission classifier model"));
+            return Err(invalid(AUTO_WITHOUT_CLASSIFIER));
         }
         Self::check_stored(&doc, &config, value)?;
         Ok(config)
