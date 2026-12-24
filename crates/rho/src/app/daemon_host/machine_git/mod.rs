@@ -20,8 +20,8 @@ use std::{
 use futures_util::{future, stream, StreamExt as _};
 use rho_protocol::{
     methods::{
-        GitCloneParams, GitCloneResponse, GitDiff, GitDiffParams, GitFolder, GitHead, GitIcon,
-        GitRepo, GitReposParams, GitReposResponse, HostPath, GIT_REPOS,
+        GitCloneParams, GitCloneResponse, GitDiff, GitDiffParams, GitFolder, GitFolderRepo,
+        GitHead, GitIcon, GitRepo, GitReposParams, GitReposResponse, HostPath, GIT_REPOS,
     },
     Caller, ClientEnvironment, GitService, RpcError,
 };
@@ -41,7 +41,7 @@ mod diff;
 mod dot_git;
 mod folder_repos;
 
-pub(super) use folder_repos::FolderRepos;
+pub(super) use folder_repos::{FolderRepos, Found};
 
 /// The most folders `repos` asks git about at once.
 //
@@ -88,12 +88,20 @@ impl GitService for Machine {
         // all side by side, each within its search's limit: by its
         // `project`, resolved as a session's folder is, so the paths match
         // those of its pull requests.
-        let folders = future::join_all(looked.into_iter().map(|looked| async move {
+        let folders = future::join_all(looked.into_iter().map(|mut looked| async move {
             if looked.repo.is_some() || looked.error.is_some() {
                 return looked;
             }
-            let (repos, cut_short) = self.folder_repos(Path::new(looked.project.as_str())).await;
-            looked.with_repos(repos, cut_short)
+            let folder = Path::new(looked.project.as_str());
+            if let Found::Folder { repos, cut_short } = self.folder_repos(folder).await {
+                looked.repos = repos
+                    .iter()
+                    .filter_map(|repo| repo.folder.to_str())
+                    .map(|folder| GitFolderRepo::new(HostPath::new(folder)))
+                    .collect();
+                looked.repos_cut_short = cut_short;
+            }
+            looked
         }))
         .await;
         Ok(GitReposResponse::new(folders))

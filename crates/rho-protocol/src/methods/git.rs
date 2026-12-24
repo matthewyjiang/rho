@@ -90,7 +90,7 @@ pub struct GitFolder {
     /// searched. A client asks [`GIT_DIFF`] of each for its changes. Absent
     /// otherwise, and from a daemon before it.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub repos: Vec<FolderRepo>,
+    pub repos: Vec<GitFolderRepo>,
     /// Whether the daemon's search for `repos` stopped at its time limit,
     /// as for a folder on a disk that stopped answering: `repos` holds
     /// those found by then, and there may be more. Absent otherwise.
@@ -98,16 +98,18 @@ pub struct GitFolder {
     pub repos_cut_short: bool,
 }
 
-/// One repository a folder in none holds, in [`GitFolder::repos`].
+/// One of the repositories in a folder that is not in a repository itself,
+/// such as `~/work/app` in `~/work`; see [`GitFolder::repos`].
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[non_exhaustive]
-pub struct FolderRepo {
-    /// Its folder, absolute, under the [`GitFolder::project`] that holds
-    /// it, as [`super::RepoPullRequest::folder`] names it.
+pub struct GitFolderRepo {
+    /// The repository's own folder, as an absolute path below
+    /// [`GitFolder::project`]. A session's pull requests name the
+    /// repository by the same path ([`super::RepoPullRequest::folder`]).
     pub folder: HostPath,
 }
 
-impl FolderRepo {
+impl GitFolderRepo {
     pub fn new(folder: HostPath) -> Self {
         Self { folder }
     }
@@ -122,17 +124,6 @@ impl GitFolder {
             error: None,
             repos: Vec::new(),
             repos_cut_short: false,
-        }
-    }
-
-    /// It, with the repositories the folder holds, and whether their
-    /// search was cut short.
-    #[must_use]
-    pub fn with_repos(self, repos: Vec<FolderRepo>, repos_cut_short: bool) -> Self {
-        Self {
-            repos,
-            repos_cut_short,
-            ..self
         }
     }
 

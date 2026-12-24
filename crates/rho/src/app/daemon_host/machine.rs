@@ -13,9 +13,8 @@ use std::{
 
 use rho_protocol::{
     methods::{
-        FolderRepo, HostStreamId, DAEMON_RESTART, DAEMON_UPDATE, DAEMON_UPDATE_CHECK,
-        DAEMON_UPDATE_RESULT, HOST_INFO, RUNTIME_INSTALL, RUNTIME_LOGIN, RUNTIME_LOGIN_CODE,
-        RUNTIME_SIGN_IN_STATUS,
+        HostStreamId, DAEMON_RESTART, DAEMON_UPDATE, DAEMON_UPDATE_CHECK, DAEMON_UPDATE_RESULT,
+        HOST_INFO, RUNTIME_INSTALL, RUNTIME_LOGIN, RUNTIME_LOGIN_CODE, RUNTIME_SIGN_IN_STATUS,
     },
     Caller, ClientEnvironment, DaemonUpdateCheck, DaemonUpdateCheckParams, DaemonUpdateParams,
     DaemonUpdateResponse, DaemonUpdateResult, DaemonUpdateResultParams, DeviceService, ErrorCode,
@@ -264,10 +263,10 @@ impl Machine {
         &self.made_folders
     }
 
-    /// The repositories `folder`, in no repository, holds, searched as the
-    /// daemon's sessions search it, and whether the search was cut short.
-    pub(super) async fn folder_repos(&self, folder: &Path) -> (Vec<FolderRepo>, bool) {
-        self.folder_repos.look(&self.forges, folder).await.repos()
+    /// What the folder at `folder` holds, searched as the daemon's sessions
+    /// search it.
+    pub(super) async fn folder_repos(&self, folder: &Path) -> super::machine_git::Found {
+        self.folder_repos.look(&self.forges, folder).await
     }
 
     fn sessions(&self) -> Result<std::sync::Arc<super::sessions::Sessions>, RpcError> {

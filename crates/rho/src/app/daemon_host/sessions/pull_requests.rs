@@ -5,17 +5,17 @@
 //! through the daemon's one pull request service (see `pull_request_wake`).
 //!
 //! The session need not be loaded: its workspace is the loaded session's,
-//! else the saved one's. A `list` or `show` asks `git` what that workspace
-//! has checked out, at most `checkout::RESOLVES_AT_ONCE` at a time, and the
-//! jobs whether it is the worktree the daemon added for the session, whose
-//! branch's pull request is then the session's own; it leases what it
-//! names, so the service reads it while clients look. A workspace in no
-//! repository has the repositories it holds instead, as the daemon's
-//! `FolderRepos` finds them on each `list` and `show`, every workspace
-//! searched side by side, each within the search's limit. Pull request
-//! text is resolved in that workspace by the one resolver the agent's tools
-//! use (`PullRequestInbox::resolve`). Each handler takes `now` from the daemon host,
-//! so tests run them at a fixed time.
+//! else the saved one's. A `list` or `show` looks at what that workspace has
+//! checked out (`FolderRepos::checkout`), a `list` at
+//! `checkout::RESOLVES_AT_ONCE` of them at a time, and asks the jobs whether
+//! it is the worktree the daemon added for the session, whose branch's pull
+//! request is then the session's own; it leases what it names, so the
+//! service reads it while clients look. A workspace in no repository has the
+//! repositories it holds instead, searched anew each time within the
+//! search's limit. Pull request text is resolved in that workspace by the
+//! one resolver the agent's tools use (`PullRequestInbox::resolve`). Each
+//! handler takes `now` from the daemon host, so tests run them at a fixed
+//! time.
 //!
 //! A loaded session's clients follow its pull requests as
 //! [`wire::SessionEvent::PullRequests`]: one reporter tells every loaded
@@ -29,6 +29,7 @@ use std::{
     sync::Arc,
 };
 
+use futures_util::{stream, StreamExt as _};
 use rho_protocol::{self as wire, ErrorCode, RpcError};
 use rho_sdk::SessionId;
 
@@ -41,7 +42,7 @@ use crate::{
     app::{
         daemon_host::machine_git::FolderRepos,
         pull_requests::{
-            checkout::{self, Checkout, Worktree},
+            checkout::{Checkout, Worktree, RESOLVES_AT_ONCE},
             ForgeRegistry, LinkOrigin, PullRequestError, ReadForges, ShowRead, ShowTarget,
         },
     },
@@ -83,7 +84,7 @@ impl Sessions {
     /// The searches of the folders the daemon's sessions are in for the
     /// repositories they hold.
     pub(in crate::app::daemon_host) fn folder_repos(&self) -> &Arc<FolderRepos> {
-        self.pull_requests.folder_repos()
+        &self.folder_repos
     }
 
     /// Which forge serves a host.
@@ -132,8 +133,16 @@ impl Sessions {
                 Some((named, (workspace, worktree)))
             })
             .unzip();
-        let checkouts = self.checkouts(workspaces).await;
         let service = self.pull_requests.service();
+        let checkouts: Vec<Checkout> = stream::iter(workspaces)
+            .map(|(workspace, worktree)| async move {
+                self.folder_repos
+                    .checkout(service.forges(), &workspace, worktree)
+                    .await
+            })
+            .buffered(RESOLVES_AT_ONCE)
+            .collect()
+            .await;
         let sessions = found
             .into_iter()
             .zip(checkouts)
@@ -185,11 +194,10 @@ impl Sessions {
             .pop()
             .flatten();
         let worktree = worktree_of(&workspace, own.as_ref());
-        let found = self.folder_repos().look(service.forges(), &workspace).await;
-        let checkout = match found.checkout() {
-            Some(checkout) => checkout,
-            None => found.or_git(checkout::resolve(service.forges(), &workspace, worktree).await),
-        };
+        let checkout = self
+            .folder_repos
+            .checkout(service.forges(), &workspace, worktree)
+            .await;
         let detail = service
             .show(&id, checkout, target, read, now)
             .await
@@ -251,36 +259,6 @@ impl Sessions {
         Ok(wire::SessionPullRequestUnlinkResponse::new(
             self.tell_pull_requests(&id, now),
         ))
-    }
-
-    /// What each workspace, which is its worktree, has checked out, in
-    /// order: the repositories it holds, when it is in none, every folder
-    /// searched side by side; else what git says,
-    /// `checkout::RESOLVES_AT_ONCE` at a time.
-    async fn checkouts(&self, workspaces: Vec<(PathBuf, Worktree)>) -> Vec<Checkout> {
-        let forges = self.forges();
-        let looks = workspaces
-            .iter()
-            .map(|(workspace, _)| self.folder_repos().look(forges, workspace));
-        let found = futures_util::future::join_all(looks).await;
-        let mut checkouts = Vec::with_capacity(workspaces.len());
-        let mut by_git = Vec::new();
-        for (ix, (found, asked)) in found.iter().zip(workspaces).enumerate() {
-            match found.checkout() {
-                Some(checkout) => checkouts.push(checkout),
-                None => {
-                    // Its place, until git answers.
-                    checkouts.push(Checkout::NotGit);
-                    by_git.push((ix, asked));
-                }
-            }
-        }
-        let (places, asked): (Vec<usize>, Vec<_>) = by_git.into_iter().unzip();
-        let resolved = checkout::resolve_each(forges, asked).await;
-        for (ix, checkout) in places.into_iter().zip(resolved) {
-            checkouts[ix] = found[ix].or_git(checkout);
-        }
-        checkouts
     }
 
     /// Tells each loaded session's clients its pull requests whenever they

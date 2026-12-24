@@ -15,7 +15,6 @@ use std::{
     process::{Output, Stdio},
 };
 
-use futures_util::{stream, StreamExt as _};
 use tokio::process::Command;
 
 use super::{
@@ -24,13 +23,14 @@ use super::{
 };
 use crate::git::output_within;
 
-/// The most workspaces [`resolve_each`] asks `git` about at once.
+/// The most workspaces a caller asks `git` about at once with [`resolve`]
+/// or [`held_branch_by_git`].
 ///
 /// Receipt: each workspace takes two `git` commands of 3 to 4 ms
 /// (2026-11-23), so a sidebar of 30 sessions resolves in about 30 ms at 8 at
 /// a time, against 240 ms one at a time, without starting 60 processes at
 /// once. Chosen; a larger list only takes longer.
-const RESOLVES_AT_ONCE: usize = 8;
+pub(crate) const RESOLVES_AT_ONCE: usize = 8;
 
 /// What a workspace has checked out.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -210,19 +210,6 @@ pub(crate) async fn held_branch_by_git(forges: &ForgeRegistry, folder: &Path) ->
     };
     let default = default_branch(folder).await;
     (default.as_deref() != Some(branch.branch.as_str())).then_some(branch)
-}
-
-/// What each workspace, which is its worktree, has checked out, in order,
-/// [`RESOLVES_AT_ONCE`] at a time.
-pub(crate) async fn resolve_each(
-    forges: &ForgeRegistry,
-    workspaces: Vec<(PathBuf, Worktree)>,
-) -> Vec<Checkout> {
-    stream::iter(workspaces)
-        .map(|(workspace, worktree)| async move { resolve(forges, &workspace, worktree).await })
-        .buffered(RESOLVES_AT_ONCE)
-        .collect()
-        .await
 }
 
 /// The repository `workspace`'s `origin` remote names on any forge, if

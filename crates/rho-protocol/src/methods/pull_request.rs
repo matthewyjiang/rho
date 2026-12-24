@@ -302,7 +302,8 @@ pub struct SessionPullRequests {
     /// Whether the daemon's search for the repositories the workspace holds
     /// stopped at its time limit, as for a folder on a disk that stopped
     /// answering: `repos` holds those found by then, and there may be more,
-    /// or there may be some when `branch` says [`BranchLookup::NotGit`].
+    /// or there may be some, or the workspace be in a repository itself,
+    /// when `branch` says [`BranchLookup::NotGit`].
     /// Absent otherwise.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub repos_cut_short: bool,

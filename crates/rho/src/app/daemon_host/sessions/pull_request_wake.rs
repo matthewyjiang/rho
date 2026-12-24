@@ -36,7 +36,7 @@
 use std::{
     collections::{HashMap, HashSet},
     path::Path,
-    sync::{Arc, Mutex, MutexGuard, PoisonError},
+    sync::{Mutex, MutexGuard, PoisonError},
     time::Duration,
 };
 
@@ -46,10 +46,7 @@ use super::{open::OpenWith, store::store_blocking, LoadedSession, Sessions};
 #[cfg(test)]
 use crate::app::pull_requests::ScriptedForge;
 use crate::{
-    app::{
-        daemon_host::machine_git::FolderRepos,
-        pull_requests::{unix_ms, ForgeRegistry, PullRequestInbox, PullRequests, WATCH_POLL},
-    },
+    app::pull_requests::{unix_ms, ForgeRegistry, PullRequestInbox, PullRequests, WATCH_POLL},
     session::Session as StoredSession,
 };
 
@@ -59,9 +56,6 @@ pub(super) struct PullRequestWake {
     service: PullRequests,
     /// By session; see [`Kept`].
     kept: Mutex<HashMap<SessionId, Kept>>,
-    /// The repositories each folder the sessions are in holds, when it is
-    /// in none (see `machine_git::folder_repos`).
-    folder_repos: Arc<FolderRepos>,
 }
 
 /// What the daemon keeps to reopen one unloaded session for news.
@@ -81,13 +75,7 @@ impl PullRequestWake {
         Self {
             service: PullRequests::open(&rho_home.join("daemon"), forges),
             kept: Mutex::default(),
-            folder_repos: Arc::default(),
         }
-    }
-
-    /// The repositories each folder the sessions are in holds.
-    pub(super) fn folder_repos(&self) -> &Arc<FolderRepos> {
-        &self.folder_repos
     }
 
     /// The inbox of session `id`, which works in `cwd`.

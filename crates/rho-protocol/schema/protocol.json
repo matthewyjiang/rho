@@ -6078,19 +6078,6 @@
         }
       ]
     },
-    "FolderRepo": {
-      "description": "One repository a folder in none holds, in [`GitFolder::repos`].",
-      "properties": {
-        "folder": {
-          "$ref": "#/$defs/HostPath",
-          "description": "Its folder, absolute, under the [`GitFolder::project`] that holds\nit, as [`super::RepoPullRequest::folder`] names it."
-        }
-      },
-      "required": [
-        "folder"
-      ],
-      "type": "object"
-    },
     "ForgeActParams": {
       "description": "Params of [`FORGE_ACT`].",
       "properties": {
@@ -7648,7 +7635,7 @@
         "repos": {
           "description": "For a folder in no repository, the repositories it holds up to two\nfolders below `project`, such as `<project>/<repo>` and\n`<project>/src/<repo>`, most recently used first. Hidden folders and\nsymlinks are passed over, and a repository's own folders are not\nsearched. A client asks [`GIT_DIFF`] of each for its changes. Absent\notherwise, and from a daemon before it.",
           "items": {
-            "$ref": "#/$defs/FolderRepo"
+            "$ref": "#/$defs/GitFolderRepo"
           },
           "type": "array"
         },
@@ -7659,6 +7646,19 @@
       },
       "required": [
         "project"
+      ],
+      "type": "object"
+    },
+    "GitFolderRepo": {
+      "description": "One of the repositories in a folder that is not in a repository itself,\nsuch as `~/work/app` in `~/work`; see [`GitFolder::repos`].",
+      "properties": {
+        "folder": {
+          "$ref": "#/$defs/HostPath",
+          "description": "The repository's own folder, as an absolute path below\n[`GitFolder::project`]. A session's pull requests name the\nrepository by the same path ([`super::RepoPullRequest::folder`])."
+        }
+      },
+      "required": [
+        "folder"
       ],
       "type": "object"
     },
@@ -24006,7 +24006,7 @@
           "type": "array"
         },
         "repos_cut_short": {
-          "description": "Whether the daemon's search for the repositories the workspace holds\nstopped at its time limit, as for a folder on a disk that stopped\nanswering: `repos` holds those found by then, and there may be more,\nor there may be some when `branch` says [`BranchLookup::NotGit`].\nAbsent otherwise.",
+          "description": "Whether the daemon's search for the repositories the workspace holds\nstopped at its time limit, as for a folder on a disk that stopped\nanswering: `repos` holds those found by then, and there may be more,\nor there may be some, or the workspace be in a repository itself,\nwhen `branch` says [`BranchLookup::NotGit`].\nAbsent otherwise.",
           "type": "boolean"
         },
         "repos_left_out": {

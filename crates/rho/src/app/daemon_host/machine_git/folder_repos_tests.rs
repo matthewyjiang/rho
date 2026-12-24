@@ -8,9 +8,11 @@ use std::{
 };
 
 use pretty_assertions::assert_eq;
+use rho_protocol::methods::{GitHead, GitRepo};
 use tempfile::TempDir;
+use tokio::sync::mpsc::UnboundedSender;
 
-use super::{walk, FolderRepos, Found, Walking, MAX_REPOS};
+use super::{super::dot_git::Held, followed, walk, FolderRepos, Found, Repo, Walked, MAX_REPOS};
 use crate::{
     app::pull_requests::{
         checkout::{Checkout, HeldRepo},
@@ -56,18 +58,28 @@ async fn find(forges: &Arc<ForgeRegistry>, folder: &Path) -> Found {
     FolderRepos::default().look(forges, folder).await
 }
 
-/// `branch` of acme/`name` on github.com, followed at `folder`.
-fn followed(folder: PathBuf, name: &str, branch: &str) -> HeldRepo {
-    HeldRepo {
+/// The repository at `folder`, not followed.
+fn held(folder: PathBuf) -> Repo {
+    Repo {
         folder,
-        branch: BranchId {
-            repo: RepoId {
-                host: "github.com".to_owned(),
-                owner: "acme".to_owned(),
-                name: name.to_owned(),
-            },
+        branch: None,
+    }
+}
+
+/// The repository at `folder`, followed on `branch` of acme/`name` on
+/// github.com.
+fn on_branch(folder: PathBuf, name: &str, branch: &str) -> Repo {
+    let repo = RepoId {
+        host: "github.com".to_owned(),
+        owner: "acme".to_owned(),
+        name: name.to_owned(),
+    };
+    Repo {
+        folder,
+        branch: Some(BranchId {
+            repo,
             branch: branch.to_owned(),
-        },
+        }),
     }
 }
 
@@ -76,7 +88,8 @@ fn followed(folder: PathBuf, name: &str, branch: &str) -> HeldRepo {
 // a branch other than their origin's default on a trusted host; a hidden
 // folder, a symlink, a repository's own folders and one three below are
 // not searched, and a repository on its default branch, or with no origin,
-// is held but not followed. Otherwise a folder of clones pulls in every
+// is held but not followed. A file named `HEAD` in the folder makes it no
+// bare repository. Otherwise a folder of clones pulls in every
 // one, or a nested clone counts twice.
 // Owner: daemon host (`folder_repos`), filesystem and git.
 #[tokio::test]
@@ -116,6 +129,7 @@ async fn a_folder_holds_the_repositories_up_to_two_below_it() {
     );
     repo(&root.join("a/b/c"), "feature", Some(&github("c")), None, 50);
     std::fs::create_dir_all(root.join("notes")).unwrap();
+    std::fs::write(root.join("HEAD"), "notes\n").unwrap();
     #[cfg(unix)]
     std::os::unix::fs::symlink(root.join("app"), root.join("link")).unwrap();
     let forges = forges();
@@ -125,13 +139,11 @@ async fn a_folder_holds_the_repositories_up_to_two_below_it() {
     assert_eq!(
         found,
         Found::Folder {
-            repos: ["tools", "app", "src/web", "src/lib"]
-                .into_iter()
-                .map(|folder| root.join(folder))
-                .collect(),
-            followed: vec![
-                followed(root.join("app"), "app", "feature"),
-                followed(root.join("src/web"), "web", "fix"),
+            repos: vec![
+                held(root.join("tools")),
+                on_branch(root.join("app"), "app", "feature"),
+                on_branch(root.join("src/web"), "web", "fix"),
+                held(root.join("src/lib")),
             ],
             cut_short: false,
         }
@@ -203,55 +215,40 @@ async fn a_folder_in_a_repository_holds_none_whatever_git_says() {
 // Covers: a session in a folder follows at most `MAX_REPOS` of its
 // repositories, the most recently used, and counts the rest as left out
 // rather than dropping them silently; one that follows none reads as no
-// repository, unless its search was cut short, which says so, as does no
-// repository from git after a search that could not tell.
+// repository, unless its search was cut short, which says so.
 // Owner: daemon host (`folder_repos`).
 #[test]
 fn a_folder_follows_at_most_the_most_recent_and_counts_the_rest() {
-    let held = |count: usize| -> Vec<HeldRepo> {
+    let repos = |count: usize| -> Vec<Repo> {
         (0..count)
-            .map(|ix| followed(PathBuf::from(format!("/work/r{ix}")), "app", "feature"))
+            .map(|ix| on_branch(PathBuf::from(format!("/work/r{ix}")), "app", "feature"))
             .collect()
     };
-    let folder = |followed: Vec<HeldRepo>, cut_short| Found::Folder {
-        repos: followed.iter().map(|repo| repo.folder.clone()).collect(),
-        followed,
-        cut_short,
-    };
-    let repos = |repos, left_out, cut_short| Checkout::Repos {
-        repos,
+    let following = |count, left_out, cut_short| Checkout::Repos {
+        repos: repos(count)
+            .into_iter()
+            .map(|Repo { folder, branch }| HeldRepo {
+                folder,
+                branch: branch.unwrap(),
+            })
+            .collect(),
         left_out,
         cut_short,
     };
+    let unfollowed = || vec![held(PathBuf::from("/work/on-default"))];
     let cases = [
-        ("none", folder(Vec::new(), false), Some(Checkout::NotGit)),
-        (
-            "none yet",
-            folder(Vec::new(), true),
-            Some(repos(Vec::new(), 0, true)),
-        ),
-        (
-            "two",
-            folder(held(2), false),
-            Some(repos(held(2), 0, false)),
-        ),
+        ("none", unfollowed(), false, Checkout::NotGit),
+        ("none yet", unfollowed(), true, following(0, 0, true)),
+        ("two", repos(2), false, following(2, 0, false)),
         (
             "one past the most",
-            folder(held(MAX_REPOS + 1), true),
-            Some(repos(held(MAX_REPOS), 1, true)),
+            repos(MAX_REPOS + 1),
+            true,
+            following(MAX_REPOS, 1, true),
         ),
-        ("in a repository", Found::InRepo, None),
-        ("not known", Found::Unknown, None),
     ];
-    for (name, found, expected) in cases {
-        assert_eq!(found.checkout(), expected, "{name}");
-    }
-    let by_git = [
-        (Found::Unknown, Checkout::NotGit, repos(Vec::new(), 0, true)),
-        (Found::InRepo, Checkout::NotGit, Checkout::NotGit),
-    ];
-    for (found, git_says, expected) in by_git {
-        assert_eq!(found.or_git(git_says), expected, "{found:?}");
+    for (name, repos, cut_short, expected) in cases {
+        assert_eq!(followed(repos, cut_short), expected, "{name}");
     }
 }
 
@@ -285,101 +282,161 @@ async fn each_look_searches_the_folder_anew() {
     repo(&root.join("web"), "fix", Some(&github("web")), None, 30);
     let after = repos.look(&forges, root).await;
 
-    let folder = |repos: &[&str], followed| Found::Folder {
-        repos: repos.iter().map(|repo| root.join(repo)).collect(),
-        followed,
+    let folder = |repos| Found::Folder {
+        repos,
         cut_short: false,
     };
     assert_eq!(
         (before, after),
         (
-            folder(
-                &["old", "app"],
-                vec![followed(root.join("old"), "old", "fix")]
-            ),
-            folder(
-                &["app", "web"],
-                vec![
-                    followed(root.join("app"), "app", "feature"),
-                    followed(root.join("web"), "web", "fix"),
-                ]
-            ),
+            folder(vec![
+                on_branch(root.join("old"), "old", "fix"),
+                held(root.join("app")),
+            ]),
+            folder(vec![
+                on_branch(root.join("app"), "app", "feature"),
+                on_branch(root.join("web"), "web", "fix"),
+            ]),
         )
     );
 }
 
-/// How many times [`walk_then_hang`] started, and whether one returned.
+/// How many times [`tell_then_hang`] started, and whether one returned.
 static WALKS: AtomicUsize = AtomicUsize::new(0);
 static WALK_RETURNED: AtomicBool = AtomicBool::new(false);
-/// Set to let [`walk_then_hang`] return.
-static RELEASED: (Mutex<bool>, Condvar) = (Mutex::new(false), Condvar::new());
+/// How far [`tell_then_hang`] is: whether it told all it does, and whether
+/// it may return.
+static HUNG: (Mutex<(bool, bool)>, Condvar) = (Mutex::new((false, false)), Condvar::new());
 
-/// [`walk`], then hangs as a read of a disk that stopped answering does,
-/// until [`release`], or a long while.
-fn walk_then_hang(folder: &Path, walking: &Walking) {
+/// Tells of the repository `app` in the folder, as [`walk`] reads one from
+/// its files, then hangs as a read of a disk that stopped answering does.
+fn tell_then_hang(folder: &Path, tell: &UnboundedSender<Walked>) {
     WALKS.fetch_add(1, Ordering::SeqCst);
-    walk(folder, walking);
-    let (released, told) = &RELEASED;
-    let released = released.lock().unwrap();
-    let _released = told
-        .wait_timeout_while(released, Duration::from_secs(60), |released| !*released)
-        .unwrap();
+    let head = GitHead::Branch {
+        reference: "refs/heads/feature".to_owned(),
+    };
+    let origin = "git@github.com:acme/app.git".to_owned();
+    let held = Held {
+        repo: GitRepo::new(Some(head), Some(origin)),
+        origin_head: Some("main".to_owned()),
+        used: None,
+    };
+    let folder = folder.join("app");
+    let told = tell.send(Walked::Repo {
+        folder,
+        used: None,
+        held: Some(held),
+    });
+    assert!(told.is_ok());
+    let (state, changed) = &HUNG;
+    let mut state = state.lock().unwrap();
+    state.0 = true;
+    changed.notify_all();
+    drop(changed.wait_while(state, |state| !state.1).unwrap());
     WALK_RETURNED.store(true, Ordering::SeqCst);
 }
 
-fn release() {
-    let (released, told) = &RELEASED;
-    *released.lock().unwrap() = true;
-    told.notify_all();
-}
-
 // Covers: a search that hangs answers at its limit with what it found by
-// then, marked cut short; a second look while it runs waits on the same
-// search instead of starting another; and the runtime stops without
-// waiting for the hung thread. Otherwise one session's folder on a dead
-// disk holds up every session's list, starts a thread on each one, and
-// keeps the daemon from stopping on SIGTERM.
-// Owner: daemon host (`folder_repos`), filesystem.
+// then, marked cut short; a look beside it, and one after it while the
+// thread still hangs, get that answer at once instead of starting another;
+// and the runtime stops without waiting for the thread. Otherwise one
+// session's folder on a dead disk holds up every session's list, starts a
+// thread or waits the limit again on each one, and keeps the daemon from
+// stopping on SIGTERM.
+// Owner: daemon host (`folder_repos`).
 #[test]
 fn a_search_past_its_limit_answers_what_it_found_and_holds_up_no_stop() {
-    let dir = TempDir::new().unwrap();
-    let root = dir.path().to_path_buf();
-    repo(
-        &root.join("app"),
-        "feature",
-        Some("git@github.com:acme/app.git"),
-        Some("main"),
-        10,
-    );
-    let (forges, repos) = (forges(), FolderRepos::walking_with(walk_then_hang));
-    // On tokio's paused clock: the limit passes once nothing else can run.
-    let runtime = tokio::runtime::Builder::new_current_thread()
-        .enable_all()
-        .start_paused(true)
-        .build()
-        .unwrap();
+    let root = PathBuf::from("/work");
+    let (forges, repos) = (forges(), FolderRepos::walking_with(tell_then_hang));
 
-    let looks = runtime.block_on(async {
-        let mut progress = repos.search(&forges, &root);
-        // Every repository the walk found has its branch read, and the
-        // walk hangs.
-        progress
-            .wait_for(|progress| !progress.repos.is_empty() && progress.reading == 0)
-            .await
-            .unwrap();
-        tokio::join!(repos.look(&forges, &root), repos.look(&forges, &root))
+    let (looks, again, waited_again) = paused_clock().block_on(async {
+        drop(repos.search(&forges, &root));
+        // Blocks the runtime's one thread on purpose: the search's clock
+        // starts once the folder's thread told all it does.
+        let (state, changed) = &HUNG;
+        drop(changed.wait_while(state.lock().unwrap(), |state| !state.0));
+        let looks = tokio::join!(repos.look(&forges, &root), repos.look(&forges, &root));
+        let answered = tokio::time::Instant::now();
+        let again = repos.look(&forges, &root).await;
+        (looks, again, answered.elapsed())
     });
-    drop(runtime);
     let returned = WALK_RETURNED.load(Ordering::SeqCst);
-    release();
+    let (state, changed) = &HUNG;
+    state.lock().unwrap().1 = true;
+    changed.notify_all();
 
     let cut_short = || Found::Folder {
-        repos: vec![root.join("app")],
-        followed: vec![followed(root.join("app"), "app", "feature")],
+        repos: vec![on_branch(root.join("app"), "app", "feature")],
         cut_short: true,
     };
     assert_eq!(
-        (looks, WALKS.load(Ordering::SeqCst), returned),
-        ((cut_short(), cut_short()), 1, false)
+        (looks, again, waited_again),
+        ((cut_short(), cut_short()), cut_short(), Duration::ZERO)
     );
+    assert_eq!((WALKS.load(Ordering::SeqCst), returned), (1, false));
+}
+
+/// Whether [`walk_and_say`] returned.
+static WALKED: (Mutex<bool>, Condvar) = (Mutex::new(false), Condvar::new());
+
+fn walk_and_say(folder: &Path, tell: &UnboundedSender<Walked>) {
+    walk(folder, tell);
+    *WALKED.0.lock().unwrap() = true;
+    WALKED.1.notify_all();
+}
+
+// Covers: a repository whose git hangs, as one whose config includes a
+// file on a dead disk, holds up none of the others: at the limit the
+// search answers each one its files say, and that one with no branch,
+// marked cut short. Otherwise one bad clone hides the pull requests of
+// every repository beside it.
+// Owner: daemon host (`folder_repos`), filesystem and git.
+#[cfg(unix)]
+#[test]
+fn a_git_that_hangs_hides_no_other_repository() {
+    let dir = TempDir::new().unwrap();
+    let root = dir.path().to_path_buf();
+    let origin = |name: &str| format!("git@github.com:acme/{name}.git");
+    // The one git reads is found first.
+    repo(&root.join("a"), "feature", Some(&origin("a")), None, 20);
+    repo(&root.join("b"), "feature", Some(&origin("b")), None, 10);
+    // Git opens a config it includes, and a pipe nobody writes to never
+    // opens.
+    let pipe = std::ffi::CString::new(root.join("pipe").to_str().unwrap()).unwrap();
+    // SAFETY: `pipe` is a NUL-terminated string that outlives the call.
+    assert_eq!(unsafe { libc::mkfifo(pipe.as_ptr(), 0o600) }, 0);
+    let config = root.join("a/.git/config");
+    let mut text = std::fs::read_to_string(&config).unwrap();
+    text.push_str("[include]\n\tpath = ../../pipe\n");
+    std::fs::write(&config, text).unwrap();
+    let (forges, repos) = (forges(), FolderRepos::walking_with(walk_and_say));
+
+    let found = paused_clock().block_on(async {
+        drop(repos.search(&forges, &root));
+        // As above.
+        let walked = WALKED.0.lock().unwrap();
+        drop(WALKED.1.wait_while(walked, |walked| !*walked));
+        repos.look(&forges, &root).await
+    });
+
+    assert_eq!(
+        found,
+        Found::Folder {
+            repos: vec![
+                held(root.join("a")),
+                on_branch(root.join("b"), "b", "feature"),
+            ],
+            cut_short: true,
+        }
+    );
+}
+
+/// A runtime on tokio's paused clock: a limit passes once nothing else can
+/// run.
+fn paused_clock() -> tokio::runtime::Runtime {
+    tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .start_paused(true)
+        .build()
+        .unwrap()
 }
