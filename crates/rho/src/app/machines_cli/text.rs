@@ -361,6 +361,14 @@ pub(crate) fn and_list(items: impl Iterator<Item = String>) -> String {
     }
 }
 
+/// Whose value it is that `machines` hold, as `mac's value`.
+pub(crate) fn whose_value(machines: &[String]) -> String {
+    match machines {
+        [one] => format!("{one}'s value"),
+        several => format!("the value of {}", and_list(several.iter().cloned())),
+    }
+}
+
 /// Whether a linked machine and this one are connected, as words, and
 /// that only it dials when this machine knows no bridge of it.
 pub(super) fn state(machine: &LinkedMachine, reader: &Reader) -> String {

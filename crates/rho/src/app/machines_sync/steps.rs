@@ -19,11 +19,12 @@ use super::{
     view::{Setting, Standing, Unreadable, View, Waiting},
 };
 
-/// How often [`read_until`] reads again: a person watches it wait, and each
+/// How often [`read_until`] and [`keep_all`] read again: a person watches it wait, and each
 /// read is one of this machine's config and state files.
 const READ_AGAIN: Duration = Duration::from_millis(250);
 
-/// How long [`set_up`] waits for the settings of an online machine.
+/// How long [`set_up`] waits for the settings of an online machine, and
+/// [`keep_all`] for settings to stop changing.
 //
 // Tripwire: two daemons took 0.56 s at most for a whole first exchange with
 // 26 writes (#2744), and one that failed tries again after 2 s, then 4 s.
@@ -236,6 +237,46 @@ pub(crate) async fn share(
         Some(error) if !now.unshared()?.is_empty() => Err(error),
         _ => Ok(now),
     }
+}
+
+/// Keeps this machine's value of every setting that waits for a choice, and
+/// of every one in conflict, as an override. One that changes meanwhile is
+/// kept as it is then.
+pub(crate) async fn keep_all(client: &Client) -> Result<(), SyncError> {
+    let started = Instant::now();
+    loop {
+        match keep_each(client).await {
+            Err(error) if error.may_retry() && started.elapsed() < SETTINGS_WAIT => {
+                tokio::time::sleep(READ_AGAIN).await;
+            }
+            done => return done,
+        }
+    }
+}
+
+/// [`keep_all`], once: fails after the last setting if one changed.
+async fn keep_each(client: &Client) -> Result<(), SyncError> {
+    let view = View::read(client).await?;
+    if !view.is_syncing() {
+        return Err(SyncError::NotSyncing);
+    }
+    let mut kept = Ok(());
+    for setting in view.settings()? {
+        let differs = matches!(
+            setting.standing,
+            Standing::Undecided { .. } | Standing::Conflict { here: Some(_), .. }
+        );
+        if !differs {
+            continue;
+        }
+        match decide(client, &view, &setting, &Decision::KeepMine).await {
+            Ok(Outcome::Moved(_)) => kept = Err(SyncError::Changed),
+            Ok(_) => {}
+            Err(error) if error.may_retry() => kept = Err(error),
+            Err(error) => return Err(error),
+        }
+    }
+    kept
 }
 
 /// What came of a [`Decision`].

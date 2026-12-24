@@ -24,7 +24,6 @@ use crate::{
     },
     presentation::label::plural,
 };
-};
 
 /// Whether syncing is being turned on, or the rest of the settings shared.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]

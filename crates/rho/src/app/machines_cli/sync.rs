@@ -3,11 +3,7 @@
 //! command line"). What it does is [`machines_sync`]'s, which the
 //! terminal's screens share; this file asks and prints.
 
-use std::{
-    fmt::Display,
-    future::Future,
-    time::{Duration, Instant},
-};
+use std::{fmt::Display, future::Future, time::Duration};
 
 use rho_protocol::{Client, DaemonFeature, DaemonIdentity, LinkedMachine};
 use serde::Serialize;
@@ -16,12 +12,12 @@ use super::{
     could_not_say, need,
     prompt::{Choice, Person, PersonLeft},
     sync_text as say,
-    text::{and_list, Reader},
+    text::{and_list, whose_value, Reader},
 };
 use crate::{
     app::machines_sync::{
-        self, decide, follow_the_same, is_near, read_until, set_up, share, Decision, Outcome,
-        Setting, Standing, Started, Stop, SyncError, Syncs, Unreadable, View,
+        self, decide, follow_the_same, is_near, keep_all, read_until, set_up, share, Decision,
+        Outcome, Setting, Standing, Started, Stop, SyncError, Syncs, Unreadable, View,
     },
     cli::SyncCommand,
 };
@@ -34,15 +30,6 @@ const DIFFERENCES_STAY: &str = "settings that differ stay as they are until you 
 
 /// How long a wait may take before a person is told of it.
 const SAY_WAITING: Duration = Duration::from_secs(1);
-
-/// How long keeping every setting that differs goes on while they change.
-//
-// Tripwire: two daemons took 0.56 s at most for a whole first exchange with
-// 26 writes (#2744).
-const KEEP_WAIT: Duration = Duration::from_secs(10);
-
-/// How long it leaves them alone in between.
-const KEEP_AGAIN: Duration = Duration::from_millis(250);
 
 /// How the question that turns syncing on is answered.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -237,7 +224,7 @@ async fn join(client: &Client, reader: &Reader, before: &View, asks: Asks) -> an
         if asks == Asks::KeepSeparate {
             // An earlier one may not have come to all of them.
             println!("{this} syncs already");
-            keep_all(client, this).await?;
+            keep_separate(client, this).await?;
             return say_left(client, this).await;
         }
         println!("{this} syncs already; settle what differs with `rho machines sync review`");
@@ -348,7 +335,7 @@ async fn go_on(
     );
     match &mut person {
         Some(person) => ask_all(client, person, &view, Setting::waits).await?,
-        None if asks == Asks::KeepSeparate => keep_all(client, this).await?,
+        None if asks == Asks::KeepSeparate => keep_separate(client, this).await?,
         None => {}
     }
     match own {
@@ -476,38 +463,14 @@ fn first(view: &View) {
     }
 }
 
-/// Keeps this machine's value of every setting that differs, as an
-/// override; one that changes meanwhile, as it is then.
-async fn keep_all(client: &Client, this: &str) -> anyhow::Result<()> {
-    let started = Instant::now();
-    loop {
-        let view = syncing(client, this).await?;
-        let settings = view.settings();
-        let mut changed = None;
-        for setting in settings.map_err(|why| unfinished(this, &why.to_string()))? {
-            let differs = matches!(
-                setting.standing,
-                Standing::Undecided { .. } | Standing::Conflict { here: Some(_), .. }
-            );
-            if !differs {
-                continue;
-            }
-            match decide(client, &view, &setting, &Decision::KeepMine).await {
-                Ok(Outcome::Moved(_)) => changed = Some(SyncError::Changed),
-                Ok(_) => {}
-                Err(error) if error.may_retry() => changed = Some(error),
-                Err(error) => return Err(unfinished(this, &error.to_string())),
-            }
-        }
-        match changed {
-            None => return Ok(()),
-            Some(error) if started.elapsed() >= KEEP_WAIT => {
-                return Err(unfinished(this, &error.to_string()))
-            }
-            // Again, with what they are now.
-            Some(_) => tokio::time::sleep(KEEP_AGAIN).await,
-        }
+/// Keeps every setting that differs here, as `--keep-separate` says.
+async fn keep_separate(client: &Client, this: &str) -> anyhow::Result<()> {
+    if let Err(error) = keep_all(client).await {
+        // Another machine may have stopped this one, which is said first.
+        syncing(client, this).await?;
+        return Err(unfinished(this, &error.to_string()));
     }
+    Ok(())
 }
 
 /// `rho machines sync review`: one question for each setting that waits
@@ -659,10 +622,7 @@ fn choices(setting: &Setting, this: &str, others: &[String]) -> Vec<Choice<Optio
             let rest = format!("eep {here} on {this}");
             choices.push(Choice::new('k', rest, Some(Decision::KeepMine)));
             for (at, side) in sides.iter().enumerate() {
-                let whose = match side.machines.as_slice() {
-                    [one] => format!("{one}'s value"),
-                    several => format!("the value of {}", and_list(several.iter().cloned())),
-                };
+                let whose = whose_value(&side.machines);
                 let said = format!(" use {} on all machines, {whose}", side.text);
                 choices.push(Choice::new(
                     at + 1,

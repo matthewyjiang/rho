@@ -24,7 +24,8 @@ mod view;
 pub(crate) use decision::Decision;
 pub(crate) use labels::mode_allows;
 pub(crate) use steps::{
-    decide, follow_the_same, read_until, set_up, share, stop, Outcome, Started, Stop, SyncError,
+    decide, follow_the_same, keep_all, read_until, set_up, share, stop, Outcome, Started, Stop,
+    SyncError,
 };
 pub(crate) use view::{
     is_near, Allows, Counts, Setting, Side, Standing, Syncs, Unreadable, View, Waiting,

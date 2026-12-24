@@ -278,7 +278,8 @@ async fn a_linked_machine_that_shares_stays_listed_until_it_stops_or_is_unlinked
     assert_eq!(outdated().await, vec![]);
 
     says(&store, sharing(&peer)).await;
-    // One that shares and goes back to an older rho is listed only as that.
+    // One that shared before it went back to an older rho stays only in
+    // `machines`.
     let older = store.outdated(&peer.machine);
     let view = store.get().await.unwrap();
     assert_eq!((view.machines, view.needs_update), (both, vec![]));

@@ -1,6 +1,8 @@
 //! `rho machines sync`, through the real binary at a real terminal, between
 //! linked machines in sandboxed homes, each with its own daemon.
 
+use std::collections::VecDeque;
+
 use pretty_assertions::assert_eq;
 use rho_protocol::{
     methods::{MeshLink, MeshLinkCode, MeshRename, SharedGet, SharedGetParams, SharedStatus},
@@ -346,21 +348,24 @@ async fn relay_as_older(bridge: &str) -> (JoinSet<()>, String) {
 /// A WebSocket masks what a client sends by repeating four bytes over it, so
 /// two bytes four apart differ as they do in the text, masked or not.
 async fn pass_as_older(mut from: impl AsyncRead + Unpin, mut to: impl AsyncWrite + Unpin) {
-    const FEATURE: &[u8] = b"\"shared_setup\"";
+    const FEATURE: &[u8] = b"\"shared_setup";
     let apart = |text: &[u8]| -> Vec<u8> {
         let pairs = text.iter().zip(&text[4..]);
         pairs.map(|(one, other)| one ^ other).collect()
     };
     let named = apart(FEATURE);
+    // The last bytes read, as the name may come in two reads.
+    let mut last = VecDeque::from([0; FEATURE.len()]);
     let mut buffer = vec![0; 64 * 1024];
     while let Ok(read @ 1..) = from.read(&mut buffer).await {
-        let passed = &mut buffer[..read];
-        for at in 0..passed.len().saturating_sub(FEATURE.len() - 1) {
-            if apart(&passed[at..at + FEATURE.len()]) == named {
-                passed[at + FEATURE.len() - 2] ^= 1;
+        for byte in &mut buffer[..read] {
+            last.pop_front();
+            last.push_back(*byte);
+            if apart(last.make_contiguous()) == named {
+                *byte ^= 1;
             }
         }
-        if to.write_all(passed).await.is_err() {
+        if to.write_all(&buffer[..read]).await.is_err() {
             return;
         }
     }
@@ -403,7 +408,9 @@ async fn a_machine_whose_rho_cannot_sync_is_listed_while_connected() {
     listed(&node, vec![workstation.identity().id]).await;
     listed(&workstation, vec![node.identity().id]).await;
 
-    assert!(!runs(&node, &["join", "--yes"]).await, "nobody to join");
+    assert!(!runs(&node, &["join", "--keep-separate"]).await);
+    let standing = held(&node).await.map(|(_, status)| status);
+    assert_eq!(standing, [const { SharedStatus::Separate }; 3], "no join");
     assert!(runs(&workstation, &["start", "--yes"]).await);
     let standing = held(&workstation).await.map(|(_, status)| status);
     assert_eq!(standing, [const { SharedStatus::Following }; 3]);
