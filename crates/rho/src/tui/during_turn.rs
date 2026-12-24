@@ -97,6 +97,9 @@ impl App {
         if self.handle_transcript_search_key(key) {
             return Ok(());
         }
+        if self.handle_card_key(key, terminal)? {
+            return Ok(());
+        }
         if self.handle_surface_key(key).await {
             return Ok(());
         }

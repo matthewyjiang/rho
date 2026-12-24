@@ -390,6 +390,7 @@ impl App {
             | ComposerMode::Approval(_)
             | ComposerMode::Panel(_)
             | ComposerMode::TranscriptSearch(_)
+            | ComposerMode::Cards(_)
             | ComposerMode::Side => None,
         }
         .filter(|cursor| cursor.x < origin.width && cursor.y < origin.height);

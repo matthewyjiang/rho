@@ -248,6 +248,11 @@ impl ToolCallBatch {
         expanded
     }
 
+    /// The preview that shows `call_id` until it starts.
+    pub(super) fn preview_of(&self, call_id: &ToolCallId) -> Option<usize> {
+        self.preview_call_ids.get(call_id).copied()
+    }
+
     fn bind_call_id(&mut self, call_id: ToolCallId, slot: usize) {
         if let Some(previous) = self.preview_call_ids.insert(call_id.clone(), slot) {
             if previous != slot {

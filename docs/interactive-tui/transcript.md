@@ -28,11 +28,19 @@ flowchart TD
 | --- | --- |
 | `pageup` / `pagedown` | Scroll the transcript viewport |
 | Mouse wheel | Scroll the transcript viewport |
+| `alt-pageup` / `alt-pagedown` (default) | Go to the previous or next message you sent |
+| `ctrl-home` (default) | Go to the top |
 | `ctrl-end` (default) | Jump back to the live bottom |
 | Left-click and drag | Select text; copy on release |
 
 The jump binding is `keybindings.jump_to_bottom` in `~/.rho/tui.toml` (default `ctrl+end`).
-It must differ from `open_editor`. Restart Rho after keybinding changes.
+It must differ from `open_editor`. The other three are `previous_message`,
+`next_message`, and `jump_to_top`. If your config already gives one of their
+keys to another binding, that binding keeps the key. Restart Rho after
+keybinding changes.
+
+A message you go to shows on the first row and stays there while a reply
+streams in. After your last message, `alt-pagedown` goes to the live bottom.
 
 ### Live bottom vs manual scroll
 
@@ -65,6 +73,25 @@ When you reopen a session, its last turn still says how it ended, without the
 time or the hint, unless it answered. Earlier turns don't.
 
 A subagent's view closes with the same line, without the limits and refusals.
+
+## Cards from the keyboard
+
+Press `alt-o` to select the lowest tool card or code block on screen. A mark
+beside it shows which one is selected, and your draft is kept.
+
+| Key | Action |
+| --- | --- |
+| `up` / `down` | Select the previous or next tool card or code block, also off screen |
+| `enter` | Open or close the card. Opening one closes the one that was open |
+| `c` | Copy all of the card's output, or the whole code block |
+| `esc` | Return to the message box, or go to a question that waits if the box is empty |
+
+Scrolling works as usual meanwhile, and the selected card stays in place while
+a reply streams in. A question or approval that opens waits above the hints,
+so no key you press for a card answers it. Press `tab` to go to it.
+
+`ctrl-o` still opens and closes the latest card without selecting it. The
+binding is `keybindings.select_card` (default `alt+o`).
 
 ## Find in the transcript
 
@@ -246,8 +273,8 @@ setting takes effect at the next launch. In `/config`, it is **Minimal mode**.
 Your terminal now owns the history, so these TUI features are off in minimal
 mode:
 
-- In-app scrolling: `pageup`/`pagedown` and the jump-to-bottom control do
-  nothing, and the mouse wheel scrolls the terminal.
+- In-app scrolling: `pageup`/`pagedown`, the message, top and bottom keys, and
+  selecting cards do nothing, and the mouse wheel scrolls the terminal.
 - Mouse capture: clicks reach the terminal, so card toggles and drag-to-copy
   inside the TUI do not work. Use the terminal's selection.
 - [Find in the transcript](#find-in-the-transcript). Use your terminal's search.
