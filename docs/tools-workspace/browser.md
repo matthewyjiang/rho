@@ -245,6 +245,17 @@ included, say how far it is and where it was saved.
   names the limit. When several run at once, those that began first get the room.
   Delete files from `downloads` to make room. When 20 downloads wait to be
   reported, further ones are cancelled.
+- **Free space:** downloads leave 512 MiB free on the file system `downloads` is
+  on. One that wouldn't is cancelled, when its site states a size or while it
+  runs, and the reply says how much is free and how much the file needs. Two may
+  both start although only one fits: then one is cancelled on the way, in one
+  session the one that began last, in different sessions either. rho then waits
+  up to 3 seconds for its space to come back before it cancels another, unless
+  less than half of the 512 MiB is left. On Linux, where that file system is in
+  memory (tmpfs or ramfs), 512 MiB of the machine's available memory stay free
+  too, and the reply says which of the two ran short. That doesn't count swap or
+  the memory limit of a container rho runs in, and nothing stops other programs
+  from using up what downloads left.
 - **Long downloads:** a running download keeps the browser open, however long
   it takes and whether or not the agent makes more calls. One that gets no new
   bytes for 60 seconds is cancelled, and the reply says so. It doesn't keep the
