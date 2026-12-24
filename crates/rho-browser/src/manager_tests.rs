@@ -6,8 +6,9 @@ use serde_json::{json, Value};
 use std::io::{BufRead, BufReader, PipeReader, PipeWriter, Write};
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-/// Far longer than any test, so the background idle check never fires and
-/// tests check idleness themselves at chosen instants.
+/// Far longer than any test, so its deadline never comes and tests check
+/// idleness themselves at chosen instants. The background check still runs
+/// when a context is let go of, and closes a browser that has none left.
 const IDLE: Duration = Duration::from_secs(3600);
 
 /// Starts fake browsers that answer every command, and records what each
@@ -482,6 +483,60 @@ async fn releasing_a_user_disposes_of_its_context() {
         .collect();
     assert_eq!(disposed, [&json!({ "browserContextId": released_id })]);
     assert_eq!(next.opened(), Opened::New);
+}
+
+// Covers: the browser closes by itself, long before the idle limit, once its
+// last context is released and nothing holds one, whichever comes last; not
+// while another user has a context, used or not. One remembered from an
+// earlier launch doesn't count. A call that comes while the browser is still
+// exiting gets a new one.
+// Owner: browser manager
+#[tokio::test]
+async fn closes_as_soon_as_its_last_context_is_let_go() {
+    for released_while_held in [true, false] {
+        let (core, fakes) = manager();
+        drop(within(core.context(&"earlier")).await.unwrap());
+        let generation = core.generation().await.unwrap();
+        let earlier = core.unload_if_idle(generation, Instant::now() + IDLE).await;
+        assert_eq!(earlier, IdleCheck::Unloaded);
+        within(fakes.close_seen.notified()).await;
+
+        let (finish, gate) = tokio::sync::oneshot::channel();
+        *fakes.close_gate.lock().unwrap() = Some(gate);
+        drop(within(core.context(&"a")).await.unwrap());
+        let held = within(core.context(&"b")).await.unwrap();
+        let generation = core.generation().await.unwrap();
+        let check = || core.unload_if_idle(generation, Instant::now());
+
+        if released_while_held {
+            within(core.release(&"a")).await;
+            within(core.release(&"b")).await;
+            let still_held = check().await;
+            assert!(matches!(still_held, IdleCheck::Wait(_)), "{still_held:?}");
+            drop(held);
+        } else {
+            drop(held);
+            within(core.release(&"a")).await;
+            let still_kept = check().await;
+            assert!(matches!(still_kept, IdleCheck::Wait(_)), "{still_kept:?}");
+            within(core.release(&"b")).await;
+        }
+        within(fakes.close_seen.notified()).await;
+        let next = within(core.context(&"b")).await.unwrap();
+        let next_works = next.connection().closed().is_none();
+        finish.send(()).unwrap();
+        within(core.close()).await;
+
+        assert_eq!(
+            (next.opened(), next_works, fakes.launches()),
+            (Opened::New, true, 3),
+            "released while held: {released_while_held}"
+        );
+        for launch in 0..3 {
+            let closed = fakes.browser(launch).closed.load(Ordering::Relaxed);
+            assert!(closed, "launch {launch} was left running");
+        }
+    }
 }
 
 // Covers: a browser that stops answering is closed after the visible limit
