@@ -908,6 +908,7 @@ async fn keep_warm_holds_only_while_an_offered_start_is_live() {
     struct Case {
         name: &'static str,
         offer: KeepWarmOffer,
+        advertised: bool,
         requested: bool,
         holds: bool,
         result_line: Option<&'static str>,
@@ -921,6 +922,7 @@ async fn keep_warm_holds_only_while_an_offered_start_is_live() {
         Case {
             name: "offered and requested",
             offer: offered(true),
+            advertised: true,
             requested: true,
             holds: true,
             result_line: Some("keep_warm: on"),
@@ -928,6 +930,7 @@ async fn keep_warm_holds_only_while_an_offered_start_is_live() {
         Case {
             name: "route cannot send a capped ping",
             offer: offered(false),
+            advertised: false,
             requested: true,
             holds: false,
             result_line: Some("keep_warm: unavailable"),
@@ -935,6 +938,7 @@ async fn keep_warm_holds_only_while_an_offered_start_is_live() {
         Case {
             name: "offered but not requested",
             offer: offered(true),
+            advertised: true,
             requested: false,
             holds: false,
             result_line: None,
@@ -942,6 +946,7 @@ async fn keep_warm_holds_only_while_an_offered_start_is_live() {
         Case {
             name: "hidden ignores a stray flag",
             offer: KeepWarmOffer::Hidden,
+            advertised: false,
             requested: true,
             holds: false,
             result_line: None,
@@ -949,13 +954,12 @@ async fn keep_warm_holds_only_while_an_offered_start_is_live() {
     ];
     for case in cases {
         let manager = ProcessManager::new(ProcessLimits::default());
-        let advertised = matches!(case.offer, KeepWarmOffer::Offered(_));
         let tool = Process::new(manager.clone()).with_keep_warm(case.offer);
         assert_eq!(
             tool.spec().input_schema["properties"]
                 .get("keep_warm")
                 .is_some(),
-            advertised,
+            case.advertised,
             "{}: schema",
             case.name
         );

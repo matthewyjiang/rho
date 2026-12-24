@@ -6,7 +6,9 @@
 //! three frames ahead of [`Screencast::ack`] (see [`FrameAck`]), so the
 //! watcher paces the stream: a page that does not change sends one frame,
 //! and one that does sends as fast as frames are acked, up to its frame
-//! rate.
+//! rate. An ack brings the newest frame drawn since, so a watcher that acks
+//! late still sees where the page came to rest. An older browser promises
+//! less: see [`StartScreencast::send_last_frame`].
 
 use crate::cdp::page::{
     ImageFormat, ScreencastFrame, ScreencastFrameAck, ScreencastFrameMetadata, StartScreencast,
@@ -32,6 +34,7 @@ pub struct Screencast {
     connection: Connection,
     page: PageSession,
     events: EventStream,
+    order: Order,
 }
 
 /// One frame of a [`Screencast`].
@@ -76,12 +79,16 @@ impl Screencast {
                 quality,
                 max_width: fit.max_width,
                 max_height: fit.max_height,
+                // Without it, a page that comes to rest while three frames
+                // wait for their acks never shows its last change.
+                send_last_frame: true,
             })
             .await;
         let screencast = Self {
             connection: connection.clone(),
             page,
             events,
+            order: Order::default(),
         };
         match started {
             Ok(_) => Ok(screencast),
@@ -93,8 +100,9 @@ impl Screencast {
     }
 
     /// The next frame, or `None` once the tab closed or the browser went
-    /// away. A frame whose image has no size the JPEG states is acked and
-    /// skipped.
+    /// away. A frame drawn before the last one, or whose image has no size the
+    /// JPEG states, is acked and skipped. Safe to cancel: such a frame's ack is
+    /// sent before this waits for its answer.
     pub async fn next(&mut self) -> Option<Frame> {
         loop {
             let event = self.events.recv().await.ok()?;
@@ -102,6 +110,10 @@ impl Screencast {
                 continue;
             };
             let ack = FrameAck(frame.session_id);
+            if !self.order.take(frame.metadata.monotonic_timestamp) {
+                self.ack(ack).await.ok()?;
+                continue;
+            }
             let Some((width, height)) = jpeg_size(&frame.data) else {
                 tracing::debug!("skipped a screencast frame whose JPEG states no size");
                 self.ack(ack).await.ok()?;
@@ -141,6 +153,29 @@ impl Screencast {
                 session_id: self.page.session_id().clone(),
             })
             .await;
+    }
+}
+
+/// Keeps a screencast's frames in the order they were drawn. The browser
+/// encodes them in parallel and sends each once it is done, so about 1 in 1000
+/// comes after a newer one (chrome-headless-shell 158). Were it the last, it
+/// would stay on show while the page rests.
+#[derive(Debug, Default)]
+struct Order {
+    /// When the newest frame was drawn, if the browser says.
+    newest: Option<f64>,
+}
+
+impl Order {
+    /// Takes a frame drawn at `drawn`, unless a newer one was taken before. A
+    /// frame whose browser does not say when it drew it is always taken.
+    fn take(&mut self, drawn: Option<f64>) -> bool {
+        let Some(drawn) = drawn else { return true };
+        if self.newest.is_some_and(|newest| drawn < newest) {
+            return false;
+        }
+        self.newest = Some(drawn);
+        true
     }
 }
 

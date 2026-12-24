@@ -102,10 +102,6 @@ impl App {
                 self.execute_remember_command(&invocation)
             }
             CommandId::Rewind => self.execute_rewind_command(invocation),
-            CommandId::Sessions => {
-                self.execute_sessions_command();
-                Ok(())
-            }
             CommandId::Tree => self.execute_tree_command(),
             CommandId::Config => {
                 self.open_daemon_config();
@@ -124,7 +120,10 @@ impl App {
             CommandId::Changelog => self.execute_changelog_command(&invocation, terminal),
             CommandId::Diff => self.execute_diff_command(),
             CommandId::Doctor => self.execute_doctor_command(terminal),
-            CommandId::Jobs => self.execute_jobs_command(),
+            CommandId::Jobs | CommandId::Sessions => {
+                self.open_sessions_view(super::sessions_view::Scope::All);
+                Ok(())
+            }
             CommandId::Export => self.execute_export_command(&invocation),
             CommandId::Mcp => {
                 let command = super::mcp_actions::McpCommand::parse(&invocation.args);
@@ -162,14 +161,17 @@ impl App {
         &mut self,
         terminal: &mut DefaultTerminal,
     ) -> anyhow::Result<()> {
-        match self
-            .switch_daemon_session(super::daemon_launch::DaemonTarget::New, terminal)
+        if let Err(error) = self
+            .switch_daemon_session(
+                super::daemon_launch::DaemonTarget::New,
+                "new session",
+                terminal,
+            )
             .await
         {
-            Ok(()) => self.set_status("new session"),
-            Err(error) => self.insert_entry(&Entry::Error(format!(
+            self.insert_entry(&Entry::Error(format!(
                 "could not start new session: {error:#}"
-            ))),
+            )));
         }
         Ok(())
     }

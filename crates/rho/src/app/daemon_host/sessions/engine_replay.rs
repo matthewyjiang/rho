@@ -21,7 +21,6 @@ use super::{
     attach_response,
     child_feeds::turn_end,
     feed::Feed,
-    options,
     reopen::unknown_engine,
     store::{store_blocking, store_failed},
 };
@@ -32,7 +31,6 @@ use crate::{
             subagents::{outcome, run_end},
         },
         session_events::{external_options, ExternalEvents},
-        session_runtime::StartedSessions,
     },
     run_artifacts::{AttachmentEvent, AttachmentReader},
     session::{
@@ -59,6 +57,7 @@ pub(super) async fn saved_engine(
 /// how a handoff to that engine left it, if one did; `last_job` is the job
 /// of the run that wrote it, if the daemon still knows it.
 pub(super) async fn read(
+    sessions: &super::Sessions,
     id: &SessionId,
     workspace: &Path,
     engine: SessionEngine,
@@ -115,7 +114,7 @@ pub(super) async fn read(
                 Ok((folder, directory, run))
             })
             .await?;
-            let feed = match (run, &handed_off) {
+            match (run, &handed_off) {
                 // Its title is the session's, which its agent's runs leave
                 // to the session.
                 (Some((status, events)), handed_off) => {
@@ -152,14 +151,13 @@ pub(super) async fn read(
                         &no_status(&directory),
                     ))
                 }
-            };
-            feed.seed_started_session_defaults(options::started_session_defaults(&folder.started));
-            feed
+            }
         }
         SessionEngine::Unknown => {
             return Err(unknown_engine(id));
         }
     };
+    sessions.seed_unloaded(id, &feed).await?;
     feed.close(DetachReason::NotLoaded);
     Ok(attach_response(
         workspace,
@@ -186,8 +184,6 @@ fn no_status(directory: &Path) -> anyhow::Error {
 /// session reads it: what does not read fails closed for the sessions it
 /// starts, and leaves the title out.
 struct SessionFolder {
-    /// What the sessions it starts open with.
-    started: StartedSessions,
     /// The permission mode it runs in.
     mode: wire::PermissionMode,
     /// The directories it added beside its workspace.
@@ -205,7 +201,6 @@ impl SessionFolder {
         created_in: wire::PermissionMode,
     ) -> Self {
         Self {
-            started: acp_turns::started::kept_or_saved(directory, cwd, id.as_str()),
             mode: acp_turns::settings::kept_permission_mode(directory).unwrap_or(created_in),
             added_dirs: StoredSession::session_metadata_by_id(
                 cwd,

@@ -451,6 +451,14 @@ fn mcp_connect_release_starts_the_held_turn() {
     assert_pass("mcp_connect_release");
 }
 
+// Covers: a first turn held during MCP connect is not lost with its session,
+// which was never saved: the next new session has it in the message box.
+// Owner: interactive TUI
+#[test]
+fn mcp_hold_leave_gives_the_prompt_to_the_next_session() {
+    assert_pass("mcp_hold_leave");
+}
+
 // Covers: esc must return a turn held during MCP connect to the composer.
 // Owner: interactive TUI
 #[test]
@@ -537,6 +545,14 @@ fn cancelled_steer_keeps_attachments() {
     assert_pass("cancelled_steer_keeps_attachments");
 }
 
+// Covers: Esc put a steer the model already took back in the composer, though
+// it stays in the conversation, so it was easily sent twice
+// Owner: interactive TUI
+#[test]
+fn cancel_keeps_delivered_steer() {
+    assert_pass("cancel_keeps_delivered_steer");
+}
+
 // Covers: Alt+Enter and Ctrl+Enter must queue follow-ups during a turn, not steers
 // Owner: interactive TUI
 #[test]
@@ -565,6 +581,15 @@ fn submit_during_compact() {
 #[test]
 fn compact_completes() {
     assert_pass("compact_completes");
+}
+
+// Covers: a compaction that moves the session to its agent's edited
+// instructions says so below its card, and the next one, with nothing to
+// move to, does not.
+// Owner: interactive TUI
+#[test]
+fn compact_updates_instructions() {
+    assert_pass("compact_updates_instructions");
 }
 
 // Covers: idle usage calibration must survive into the next prompt's visible
@@ -1262,7 +1287,8 @@ fn surface_form_is_edited_and_submitted_from_the_keyboard() {
 
 // Covers: Esc on a surface during a turn returns the keyboard to the
 // composer instead of aborting the turn, typing then goes to the composer,
-// and Alt+U returns to the surface.
+// and Alt+U returns to the surface. Under NO_COLOR the button the keyboard
+// is on still shows.
 // Owner: interactive TUI
 #[test]
 fn surface_escape_returns_the_keyboard_to_the_composer() {
@@ -1344,8 +1370,7 @@ fn approval_double_click_allows_and_resumes_turn() {
 }
 
 // Covers: a click focuses an inline choice option without resolving it, and a
-// double click confirms it like Enter, deleting a session the TUI just left,
-// which the daemon still holds open.
+// double click confirms it like Enter.
 // Owner: interactive TUI
 #[test]
 fn inline_choice_click_focuses_and_double_click_confirms() {
@@ -1426,6 +1451,13 @@ fn composer_attachment_click_removes_it() {
 #[test]
 fn text_selection_highlight_follows_drag_before_release() {
     assert_pass("text_selection_drag");
+}
+
+// Covers: tool cards show stderr, plain text and true search counts.
+// Owner: interactive TUI
+#[test]
+fn tool_card_output() {
+    assert_pass("tool_card_output");
 }
 
 // Covers: hovering a collapsed tool card lifts its text and reverts on exit,
@@ -1656,27 +1688,17 @@ fn daemon_resume_shows_the_saved_conversation() {
     assert_pass("daemon_resume");
 }
 
-// Covers: `/resume` lists a session by its Markdown prompt as plain text;
-// typing `d` and a space into its filter deletes nothing; and Delete removes
-// the filtered session after a cancelled confirm.
-// Owner: interactive TUI resume picker
+// Covers: `/resume` lists this folder's sessions, by their Markdown prompts as
+// plain text, and deletes one once confirmed; `/sessions` lists every
+// folder's.
+// Owner: interactive TUI
 #[test]
-fn resume_picker_shows_plain_prompts_and_deletes() {
-    assert_pass("resume_picker_delete");
-}
-
-// Covers: the sessions hub names an untitled session by its Markdown first
-// message's first line as plain text; refuses to resume a foreign session;
-// browses, resumes and deletes locally, keeping the current session; and
-// cleans up sessions whose workspace is gone.
-// Owner: interactive TUI sessions hub
-#[test]
-fn sessions_hub_browses_resumes_and_deletes() {
-    assert_pass("sessions_hub");
+fn session_commands_list_one_folder_or_all() {
+    assert_pass("session_commands");
 }
 
 // Covers: a pre-1.11 session file is refused naming rho 2.x when resumed, and
-// leaves the resume picker working.
+// leaves the list of sessions working.
 // Owner: session persistence, through the TUI
 #[test]
 fn pre_tree_session_is_refused_naming_the_release_that_opens_it() {
@@ -1717,52 +1739,59 @@ fn daemon_build_skew_shows_at_launch() {
     assert_pass("daemon_build_skew");
 }
 
-// Covers: `/jobs` lists jobs running in two projects, and a permission
-// prompt the other project's job waits on is answered from the view (#1668).
+// Covers: Ctrl+T lists every session beside a turn, answers another
+// project's ask only once Tab was pressed, and opens that session.
 // Owner: interactive TUI as a daemon client
 #[test]
-fn daemon_jobs_view_lists_projects_and_answers_a_prompt() {
-    assert_pass("daemon_jobs_view");
+fn daemon_sessions_list_answers_and_opens_another_project() {
+    assert_pass("daemon_sessions_list");
 }
 
-// Covers: `/jobs` starts a session, cancels its turn, messages it, filters
-// the list, and attaches to it (#1668).
+// Covers: the sessions list starts, stops, renames, messages, opens and
+// deletes a session.
 // Owner: interactive TUI as a daemon client
 #[test]
-fn daemon_jobs_view_starts_cancels_messages_and_attaches() {
-    assert_pass("daemon_jobs_view_actions");
+fn daemon_sessions_list_acts_on_a_session() {
+    assert_pass("daemon_sessions_list_actions");
 }
 
-// Covers: `/jobs` starts a session in its own git worktree, and its row
-// shows the worktree's branch (#1673).
+// Covers: the list opens no saved session in a TUI under `--no-save`.
 // Owner: interactive TUI as a daemon client
 #[test]
-fn daemon_jobs_view_starts_a_session_in_a_worktree() {
-    assert_pass("daemon_jobs_view_worktree");
+fn daemon_sessions_list_opens_nothing_under_no_save() {
+    assert_pass("daemon_sessions_list_no_save");
 }
 
-// Covers: `/jobs` lists a session's subagent by its agent and title, and
-// Enter on it opens its run read-only.
+// Covers: the list starts a session in its own git worktree, and finds it by
+// the worktree's branch (#1673).
 // Owner: interactive TUI as a daemon client
 #[test]
-fn daemon_jobs_view_lists_a_subagent_by_its_agent_and_title() {
-    assert_pass("daemon_jobs_view_child");
+fn daemon_sessions_list_starts_a_session_in_a_worktree() {
+    assert_pass("daemon_sessions_list_worktree");
 }
 
-// Covers: `/jobs` says a session failed and why, keeps what was typed for a
-// start the daemon refused, and never cuts a key hint (#2710).
+// Covers: the list unfolds the subagent a session started, and Enter on it
+// opens its run read-only.
 // Owner: interactive TUI as a daemon client
 #[test]
-fn daemon_jobs_view_shows_failures_and_keeps_a_refused_start() {
-    assert_pass("daemon_jobs_view_failures");
+fn daemon_sessions_list_opens_a_subagents_run() {
+    assert_pass("daemon_sessions_list_child");
 }
 
-// Covers: `/jobs` says that the daemon stopped, and lists jobs again once one
-// runs (#2710).
+// Covers: the list says a session failed and why, and keeps what was typed for
+// a start the daemon refused (#2710).
 // Owner: interactive TUI as a daemon client
 #[test]
-fn daemon_jobs_view_says_when_the_daemon_stopped() {
-    assert_pass("daemon_jobs_view_stopped");
+fn daemon_sessions_list_shows_failures_and_keeps_a_refused_start() {
+    assert_pass("daemon_sessions_list_failures");
+}
+
+// Covers: the list says that the daemon stopped, and lists sessions again once
+// one runs (#2710).
+// Owner: interactive TUI as a daemon client
+#[test]
+fn daemon_sessions_list_says_when_the_daemon_stopped() {
+    assert_pass("daemon_sessions_list_stopped");
 }
 
 // Covers: a prompt sent while a restarted daemon connects the session's MCP
@@ -1997,12 +2026,20 @@ fn daemon_restores_an_earlier_turn_from_the_tree() {
     assert_pass("daemon_tree");
 }
 
-// Covers: `/new`, `/resume`, and the `--resume` picker switch the daemon
+// Covers: `/new`, `/resume`, and the `--resume` list switch the daemon
 // session the TUI follows; a launch flag's setting carries into `/new`.
 // Owner: interactive TUI as a daemon client (#1667)
 #[test]
 fn daemon_tui_switches_the_session_it_follows() {
     assert_pass("daemon_switch");
+}
+
+// Covers: a session is left while its turn runs, and its queued messages and
+// unsent text come back on return, after a kill and after a quit.
+// Owner: interactive TUI as a daemon client
+#[test]
+fn daemon_tui_leaves_a_running_session_and_keeps_unsent_text() {
+    assert_pass("daemon_leave");
 }
 
 // Covers: the TUI opens its daemon session with the first prompt, so an

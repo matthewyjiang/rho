@@ -36,11 +36,9 @@ mod daemon_handoff_confirm;
 #[cfg(unix)]
 mod daemon_handoff_gate;
 #[cfg(unix)]
-mod daemon_jobs_problems;
-#[cfg(unix)]
-mod daemon_jobs_view;
-#[cfg(unix)]
 mod daemon_lazy_session;
+#[cfg(unix)]
+mod daemon_leave;
 mod daemon_login;
 mod daemon_mcp;
 #[cfg(unix)]
@@ -59,6 +57,12 @@ mod path_links;
 mod daemon_restart_mcp;
 mod daemon_resume;
 mod daemon_rewind;
+#[cfg(unix)]
+mod daemon_sessions_list;
+#[cfg(unix)]
+mod daemon_sessions_problems;
+#[cfg(unix)]
+mod daemon_sessions_started;
 mod daemon_switch;
 mod daemon_tree;
 #[cfg(unix)]
@@ -124,13 +128,12 @@ mod reasoning_output;
 mod remember;
 #[cfg(unix)]
 mod request_draft;
-mod resume_delete;
 mod resume_scrollback;
 mod run_events;
 mod runtime_info;
+mod session_commands;
 mod session_secret;
 mod sessions_control;
-mod sessions_hub;
 mod sessions_tool;
 mod shell_completion;
 mod side_chat;
@@ -149,6 +152,7 @@ mod text_selection;
 mod todo_card;
 mod todo_progress;
 mod tool_card_hover;
+mod tool_card_output;
 mod transcript_search;
 mod turn_ends;
 mod turn_notifications;
@@ -203,8 +207,8 @@ use login::{
 };
 use markdown_stream::{MARKDOWN_HEADINGS_SCENARIO, STREAMING_MARKDOWN_STABILITY_SCENARIO};
 use mcp::{
-    MCP_CONNECTING_SCENARIO, MCP_CONNECT_RELEASE_SCENARIO, MCP_HOLD_TAKE_BACK_SCENARIO,
-    MCP_INVENTORY_SCENARIO, MCP_RELOAD_SCENARIO,
+    MCP_CONNECTING_SCENARIO, MCP_CONNECT_RELEASE_SCENARIO, MCP_HOLD_LEAVE_SCENARIO,
+    MCP_HOLD_TAKE_BACK_SCENARIO, MCP_INVENTORY_SCENARIO, MCP_RELOAD_SCENARIO,
 };
 use mermaid::MERMAID_FLOWCHART_RESIZE_SCENARIO;
 use no_save::NO_SAVE_SESSION_SCENARIO;
@@ -224,10 +228,8 @@ use program_status::PROGRAM_STATUS_SCENARIO;
 use prompt_history_search::PROMPT_HISTORY_SEARCH_SCENARIO;
 #[cfg(unix)]
 use reasoning_output::REASONING_OUTPUT_RETROACTIVE_SCENARIO;
-use resume_delete::RESUME_PICKER_DELETE_STEPS;
 use resume_scrollback::RESUME_SCROLLBACK_ID;
 use runtime_info::RUNTIME_INFO_STEPS;
-use sessions_hub::{setup_sessions_hub, SESSIONS_HUB_STEPS};
 use shell_completion::SHELL_TAB_COMPLETION_SCENARIO;
 use side_chat::{
     SIDE_BTW_SCENARIO, SIDE_COMPOSER_SCENARIO, SIDE_DURING_TURN_SCENARIO, SIDE_OVERLAY_SCENARIO,
@@ -238,9 +240,10 @@ use startup::{
 };
 use statusline::STATUSLINE_HIERARCHY_SCENARIO;
 use steering::{
-    CANCELLED_STEER_KEEPS_ATTACHMENTS_SCENARIO, QUEUE_FOLLOW_UP_DURING_TURN_SCENARIO,
-    RETRACT_STEERING_DURING_TOOL_SCENARIO, STEER_APPEARS_IN_TRANSCRIPT_SCENARIO,
-    STEER_CARRIES_ATTACHMENTS_SCENARIO, STEER_DELIVERED_MARKER_SCENARIO,
+    CANCELLED_STEER_KEEPS_ATTACHMENTS_SCENARIO, CANCEL_KEEPS_DELIVERED_STEER_SCENARIO,
+    QUEUE_FOLLOW_UP_DURING_TURN_SCENARIO, RETRACT_STEERING_DURING_TOOL_SCENARIO,
+    STEER_APPEARS_IN_TRANSCRIPT_SCENARIO, STEER_CARRIES_ATTACHMENTS_SCENARIO,
+    STEER_DELIVERED_MARKER_SCENARIO,
 };
 use streaming_controls::STREAMING_CONTROLS_SCENARIO;
 use subagent_rail::{
@@ -482,6 +485,7 @@ const ALL_SCENARIOS: &[Scenario] = &[
     STEER_CARRIES_ATTACHMENTS_SCENARIO,
     CANCELLED_STEER_KEEPS_ATTACHMENTS_SCENARIO,
     STEER_DELIVERED_MARKER_SCENARIO,
+    CANCEL_KEEPS_DELIVERED_STEER_SCENARIO,
     RETRACT_STEERING_DURING_TOOL_SCENARIO,
     QUEUE_FOLLOW_UP_DURING_TURN_SCENARIO,
     code_wrap::CODE_WRAP_GRAPHEME_SCENARIO,
@@ -543,14 +547,8 @@ const ALL_SCENARIOS: &[Scenario] = &[
     session_secret::REQUEST_SECRET_SCENARIO,
     MCP_CONNECTING_SCENARIO,
     MCP_CONNECT_RELEASE_SCENARIO,
+    MCP_HOLD_LEAVE_SCENARIO,
     MCP_HOLD_TAKE_BACK_SCENARIO,
-    Scenario::new(
-        "resume_picker_delete",
-        "Find a session by its Markdown prompt as plain text in the resume picker, then delete it with confirm/cancel",
-        DEFAULT_SIZE,
-        RESUME_PICKER_DELETE_STEPS,
-        false,
-    ),
     Scenario::new(
         RESUME_SCROLLBACK_ID,
         "Resume a long session and page up to earlier transcript rows",
@@ -597,6 +595,8 @@ const ALL_SCENARIOS: &[Scenario] = &[
     #[cfg(unix)]
     daemon_switch::SCENARIO,
     #[cfg(unix)]
+    daemon_leave::SCENARIO,
+    #[cfg(unix)]
     daemon_lazy_session::SCENARIO,
     daemon_new_session_config::SCENARIO,
     #[cfg(unix)]
@@ -608,17 +608,19 @@ const ALL_SCENARIOS: &[Scenario] = &[
     #[cfg(unix)]
     daemon_build_skew::SCENARIO,
     #[cfg(unix)]
-    daemon_jobs_view::SCENARIO,
+    daemon_sessions_started::WORKTREE_SCENARIO,
     #[cfg(unix)]
-    daemon_jobs_view::ACTIONS_SCENARIO,
+    daemon_sessions_started::CHILD_SCENARIO,
     #[cfg(unix)]
-    daemon_jobs_view::WORKTREE_SCENARIO,
+    daemon_sessions_list::SCENARIO,
     #[cfg(unix)]
-    daemon_jobs_view::CHILD_SCENARIO,
+    daemon_sessions_list::ACTIONS_SCENARIO,
     #[cfg(unix)]
-    daemon_jobs_problems::REFUSED_SCENARIO,
+    daemon_sessions_list::NO_SAVE_SCENARIO,
     #[cfg(unix)]
-    daemon_jobs_problems::STOPPED_SCENARIO,
+    daemon_sessions_problems::REFUSED_SCENARIO,
+    #[cfg(unix)]
+    daemon_sessions_problems::STOPPED_SCENARIO,
     #[cfg(unix)]
     daemon_mcp::SCENARIO,
     #[cfg(unix)]
@@ -638,6 +640,7 @@ const ALL_SCENARIOS: &[Scenario] = &[
     #[cfg(unix)]
     daemon_options::PERMISSION_MODE,
     compact::COMPACT_COMPLETES,
+    compact::COMPACT_UPDATES_INSTRUCTIONS,
     #[cfg(unix)]
     daemon_openapi_startup::HOLD_TAKE_BACK,
     #[cfg(unix)]
@@ -647,16 +650,10 @@ const ALL_SCENARIOS: &[Scenario] = &[
     daemon_config::CONFIG_FEEDBACK,
     #[cfg(unix)]
     daemon_config::DAEMON_ADVISOR,
-    Scenario::new(
-        "sessions_hub",
-        "Inspect a foreign session safely, then browse, resume, and delete locally",
-        DEFAULT_SIZE,
-        SESSIONS_HUB_STEPS,
-        false,
-    )
-    .with_setup(setup_sessions_hub),
+    session_commands::SCENARIO,
     sessions_tool::SESSIONS_TOOL_SCENARIO,
     sessions_control::SESSIONS_CONTROL_SCENARIO,
+    tool_card_output::TOOL_CARD_OUTPUT_SCENARIO,
     Scenario::new(
         "open_model_picker",
         "Open and dismiss the model picker",

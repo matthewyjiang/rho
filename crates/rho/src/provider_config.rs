@@ -155,6 +155,14 @@ impl ProviderConfigs {
     pub(crate) const OPENAI_PROMPT_CACHE_TTL: std::time::Duration =
         std::time::Duration::from_secs(30 * 60);
 
+    /// Prompt-cache TTL on the ChatGPT sign-in (`openai-codex`).
+    ///
+    /// An observation, not a promise by the provider: OpenAI documents cache
+    /// lifetimes for its API only, and the open-source Codex CLI names none for
+    /// the requests it sends by default.
+    pub(crate) const OPENAI_CODEX_PROMPT_CACHE_TTL: std::time::Duration =
+        std::time::Duration::from_secs(60);
+
     fn endpoint(&self, provider: &str) -> Option<&Url> {
         if provider == BedrockConfig::NAME {
             return self.aws_bedrock.as_ref().and_then(BedrockConfig::endpoint);
@@ -407,10 +415,11 @@ impl ProviderConfigs {
     }
 
     /// Prompt-cache TTL for `provider`: a custom host's configured value, else
-    /// the built-in provider's documented lifetime.
+    /// the built-in provider's documented or observed lifetime.
     pub(crate) fn resolved_prompt_cache_ttl(&self, provider: &str) -> std::time::Duration {
         self.prompt_cache_ttl(provider).unwrap_or(match provider {
             "openai" => Self::OPENAI_PROMPT_CACHE_TTL,
+            "openai-codex" => Self::OPENAI_CODEX_PROMPT_CACHE_TTL,
             _ => Self::DEFAULT_PROMPT_CACHE_TTL,
         })
     }

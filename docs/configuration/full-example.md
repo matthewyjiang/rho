@@ -159,6 +159,7 @@ toggle_tool_output = "ctrl+o"
 cycle_streaming_mode = "alt+s"
 open_background = "alt+j"
 cycle_permission_mode = "alt+m"
+open_sessions = "ctrl+t"
 insert_newline = "ctrl+j"
 queue_prompt = "alt+enter" # ctrl+enter always works as a fallback
 paste_image = "ctrl+v"

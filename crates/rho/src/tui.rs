@@ -1,5 +1,10 @@
 use anyhow::Context as _;
-use std::{collections::VecDeque, path::PathBuf, sync::Arc, time::Duration};
+use std::{
+    collections::{HashMap, VecDeque},
+    path::PathBuf,
+    sync::Arc,
+    time::Duration,
+};
 
 use questionnaire::QuestionnaireCancelReason;
 use synced_backend::{repaint_every_row, DefaultTerminal};
@@ -73,6 +78,7 @@ mod diff_pane;
 mod diff_viewer;
 mod divider;
 mod doctor_overlay;
+mod drafts;
 mod drag_selection;
 mod elapsed;
 pub(crate) mod event_adapter;
@@ -139,7 +145,7 @@ pub(crate) use inline_prompt_input::InlinePromptInput;
 mod bedrock_login;
 mod inline_shell;
 mod inline_shell_config;
-mod jobs_view;
+mod key_hints;
 mod keybindings;
 mod keyboard_modes;
 mod limits_command;
@@ -213,12 +219,11 @@ mod sent_message;
 mod session_actions;
 mod session_attach;
 mod session_calls;
-mod session_picker;
+mod session_labels;
+mod session_requests;
 mod session_states;
 mod session_title;
-mod sessions_hub;
-mod sessions_hub_groups;
-mod sessions_hub_tasks;
+mod sessions_view;
 mod setup_screen;
 mod shell_palette;
 mod side_chat;
@@ -274,6 +279,7 @@ mod tool_output_ui;
 mod tool_search;
 mod tree_actions;
 mod turn_prompt;
+mod unfollowed_jobs;
 mod usage_cost;
 mod view;
 mod view_composer;
@@ -485,7 +491,7 @@ pub struct SessionBootstrap {
     /// Invocation-wide policy, retained when starting a new conversation.
     pub no_save: bool,
     pub session_id: Option<String>,
-    pub open_resume_picker: bool,
+    pub open_sessions_at_start: bool,
     /// Launch options the Herdr resume command repeats.
     pub resume_launch: ResumeLaunchOptions,
     /// Take-once CLI prompt. After the first frame, the TUI submits it as the
@@ -626,6 +632,9 @@ struct App {
     usage: UsageUi,
     model_metadata: Option<ModelMetadata>,
     prompt_history: prompt_history::PromptHistory,
+    drafts: drafts::Drafts,
+    /// The asides of the sessions this TUI left, by session id.
+    left_side_chats: HashMap<String, side_chat::SideChat>,
     /// Turns held until MCP connect settles.
     held_turns: VecDeque<idle_input::HeldTurn>,
     /// Set when a settled `/compact` made the queued prompts runnable.
@@ -639,11 +648,9 @@ struct App {
     /// needs an optional runtime handle on shared picker Esc paths.
     pending_auto_classifier_demote: bool,
     agent_editor_session: Option<agent_editor::AgentEditSession>,
-    sessions_hub_state: sessions_hub::SessionsHubState,
-    /// Session list or delete running off the event loop.
-    pending_sessions_task: Option<sessions_hub_tasks::PendingSessionsTask>,
-    /// The child a `/jobs` that just closed asked to attach.
-    jobs_view_attach: Option<agent_rail::ChildTarget>,
+    /// What the list of sessions that just closed asked to open.
+    sessions_view_opens: Option<agent_rail::ChildTarget>,
+    sessions_leftovers: sessions_view::Leftovers,
     daemon_options: Option<rho_protocol::SessionOptions>,
     persistent_reasoning: Option<bool>,
     daemon_option_requests: daemon_options::OptionRequests,
@@ -692,7 +699,8 @@ struct App {
     /// matching.
     daemon_mcp_offers: mcp_source::DaemonMcpOffers,
     command_refresh: command_refresh::CommandRefresh,
-    /// In-memory `/side` aside. Survives overlay close until `/new` or resume.
+    /// In-memory `/side` aside. Survives overlay close, and waits with its
+    /// session while another is followed.
     side_chat: Option<side_chat::SideChat>,
     /// What Herdr last heard about the session, so idle changes are re-sent.
     herdr_sync: herdr_resume::HerdrSync,

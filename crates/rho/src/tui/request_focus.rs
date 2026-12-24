@@ -18,7 +18,7 @@ use std::time::{Duration, Instant};
 
 use crossterm::event::{Event, KeyCode, KeyEvent, KeyModifiers};
 
-use super::{app_state::InputUi, App, ComposerMode};
+use super::{app_state::InputUi, App, ComposerMode, PanelOverlay};
 use crate::keybindings::ReservedComposerKey;
 
 /// How long a drawn request ignores the keyboard, and how long a pause ends
@@ -26,11 +26,11 @@ use crate::keybindings::ReservedComposerKey;
 /// with a standard deviation of 112 ms (Dhakal et al., "Observations on
 /// Typing from 136 Million Keystrokes", CHI 2018), so this spans the gap to
 /// the next key of most typing, and is over before a request can be read.
-const KEY_HOLD: Duration = Duration::from_millis(350);
+pub(super) const KEY_HOLD: Duration = Duration::from_millis(350);
 
 /// Whether an open request takes keys yet.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-enum KeyHold {
+pub(in crate::tui) enum KeyHold {
     #[default]
     Released,
     /// Not on screen yet, as clicks wait for too.
@@ -39,7 +39,7 @@ enum KeyHold {
 }
 
 impl KeyHold {
-    fn holds(self, now: Instant) -> bool {
+    pub(in crate::tui) fn holds(self, now: Instant) -> bool {
         match self {
             Self::Released => false,
             Self::UntilDrawn => true,
@@ -47,8 +47,16 @@ impl KeyHold {
         }
     }
 
+    /// When the pause under way ends.
+    pub(in crate::tui) fn until(self) -> Option<Instant> {
+        match self {
+            Self::Until(end) => Some(end),
+            Self::Released | Self::UntilDrawn => None,
+        }
+    }
+
     /// A frame begun at `now` shows the request.
-    fn drawn(&mut self, now: Instant) {
+    pub(in crate::tui) fn drawn(&mut self, now: Instant) {
         match *self {
             Self::UntilDrawn => *self = Self::Until(now + KEY_HOLD),
             Self::Until(end) if now >= end => *self = Self::Released,
@@ -58,7 +66,7 @@ impl KeyHold {
 
     /// A key or paste ignored at `now` says the typing goes on, so what
     /// follows it is not the request's either.
-    fn key_ignored(&mut self, now: Instant) {
+    pub(in crate::tui) fn key_ignored(&mut self, now: Instant) {
         if *self != Self::UntilDrawn {
             *self = Self::Until(now + KEY_HOLD);
         }
@@ -73,6 +81,9 @@ enum Interrupted {
     /// `/side`, which comes back once the request closes, unless the person
     /// went to the message box since.
     Side,
+    /// The list of all sessions, which stays open. The request takes the
+    /// keyboard once it closes.
+    Sessions,
     /// Any other prompt. Its text may be a key or a password, so it never
     /// reaches the message box.
     #[default]
@@ -90,6 +101,14 @@ pub(in crate::tui) struct RequestFocus {
     left: bool,
     interrupted: Interrupted,
     hold: KeyHold,
+}
+
+impl RequestFocus {
+    /// Whatever the request interrupted, the person is at the message now.
+    fn at_message(&mut self) {
+        self.left = true;
+        self.interrupted = Interrupted::Message;
+    }
 }
 
 /// What the keyboard does for an open request, which its key hints say.
@@ -127,16 +146,27 @@ enum TextTarget {
 
 impl InputUi {
     fn open_request(&mut self, request: ComposerMode, interrupted: Interrupted) {
-        let beside_draft = interrupted == Interrupted::Message && self.message_has_content();
-        let beside = if beside_draft {
+        let waits = match interrupted {
+            Interrupted::Message => self.message_has_content(),
+            // It shows the request too, and holds what is typed there.
+            Interrupted::Sessions => true,
+            Interrupted::Side | Interrupted::Other => false,
+        };
+        let beside = if waits {
             Some(request)
         } else {
             self.set_composer(request);
             None
         };
+        let left = waits && interrupted == Interrupted::Message;
+        // The `/side` that a request answered in the list had interrupted.
+        let interrupted = match (interrupted, self.request_focus().interrupted) {
+            (Interrupted::Sessions, Interrupted::Side) => Interrupted::Side,
+            (interrupted, _) => interrupted,
+        };
         *self.request_focus_mut() = RequestFocus {
             beside,
-            left: beside_draft,
+            left,
             interrupted,
             hold: KeyHold::UntilDrawn,
         };
@@ -238,23 +268,61 @@ impl InputUi {
         self.mark_composer_painted();
     }
 
+    /// Gives the keyboard back to a request that waited while the list of all
+    /// sessions had it, as if the request just opened: not from a draft the
+    /// person was at, and not to a key meant for the list.
+    fn resume_request(&mut self) {
+        if !matches!(self.composer(), ComposerMode::Input) {
+            return;
+        }
+        let from_message = matches!(
+            self.request_focus().interrupted,
+            Interrupted::Message | Interrupted::Sessions
+        );
+        if from_message && self.message_has_content() {
+            self.request_focus_mut().at_message();
+        } else if let Some(request) = self.request_focus_mut().beside.take() {
+            self.set_composer(request);
+            self.request_focus_mut().hold = KeyHold::UntilDrawn;
+        }
+    }
+
     /// Moves the keyboard from the open request to the message box.
     fn focus_message(&mut self) {
         if !self.composer().is_request() {
             return;
         }
-        let request = self.take_composer();
+        self.put_request_aside();
         let focus = self.request_focus_mut();
-        focus.beside = Some(request);
-        focus.left = true;
-        // Whatever it interrupted, the person is at the message now.
-        focus.interrupted = Interrupted::Message;
+        focus.at_message();
         // The person typing the message has seen, or will find, the request.
         focus.hold = KeyHold::Released;
+    }
+
+    /// Takes the keyboard from the open request, which waits.
+    fn put_request_aside(&mut self) {
+        if self.composer().is_request() {
+            let request = self.take_composer();
+            self.request_focus_mut().beside = Some(request);
+        }
     }
 }
 
 impl App {
+    /// The list of all sessions closed: the keyboard goes back to the request
+    /// that waited, or to the `/side` that a request answered meanwhile had
+    /// interrupted.
+    pub(super) fn resume_after_sessions(&mut self) {
+        let focus = self.input_ui.request_focus_mut();
+        if focus.beside.is_some() {
+            self.input_ui.resume_request();
+        } else if std::mem::take(&mut focus.interrupted) == Interrupted::Side
+            && self.side_chat.is_some()
+        {
+            self.input_ui.set_composer(ComposerMode::Side);
+        }
+    }
+
     /// Opens `request`, which takes the keyboard unless a draft has it.
     pub(super) fn open_request(&mut self, request: ComposerMode) {
         // A paste burst still pending belongs to the composer it began in,
@@ -264,6 +332,7 @@ impl App {
         let interrupted = match self.input_ui.composer() {
             ComposerMode::Input if !self.surfaces.has_keyboard() => Interrupted::Message,
             ComposerMode::Side => Interrupted::Side,
+            ComposerMode::Panel(PanelOverlay::Sessions(_)) => Interrupted::Sessions,
             _ => Interrupted::Other,
         };
         self.input_ui.open_request(request, interrupted);
@@ -279,6 +348,10 @@ impl App {
             hold: _,
         } = std::mem::take(self.input_ui.request_focus_mut());
         if beside.is_some() {
+            // `/side` comes back once the list of sessions closes.
+            if self.sessions_view_open() {
+                self.input_ui.request_focus_mut().interrupted = interrupted;
+            }
             return beside;
         }
         if !self.input_ui.composer().is_request() {
@@ -358,7 +431,7 @@ impl App {
             return TextTarget::Request;
         }
         match self.input_ui.request_focus().interrupted {
-            Interrupted::Message => TextTarget::Message,
+            Interrupted::Message | Interrupted::Sessions => TextTarget::Message,
             Interrupted::Side | Interrupted::Other => TextTarget::Nowhere,
         }
     }
@@ -403,16 +476,33 @@ impl App {
     /// burst go to the request they were typed into first, and a first
     /// Ctrl+C there does not count here.
     pub(super) fn go_to_message(&mut self) {
+        if self.finish_request_keys() {
+            self.input_ui.focus_message();
+            // A surface the request interrupted would take the message's keys.
+            self.leave_surface();
+        }
+    }
+
+    /// Puts the open request aside for the list of all sessions, after which
+    /// [`Self::resume_after_sessions`] goes on where the person was.
+    pub(super) fn put_request_aside(&mut self) {
+        if self.finish_request_keys() {
+            self.input_ui.put_request_aside();
+        }
+    }
+
+    /// Settles what was typed in the open request before the keyboard leaves
+    /// it. Returns whether there is one to come back to: a secret prompt
+    /// whose request is over closes instead.
+    fn finish_request_keys(&mut self) -> bool {
         self.flush_pending_paste_burst();
         self.ctrl_c_streak = 0;
-        // A secret prompt whose request is over has nothing to come back to.
-        if matches!(self.input_ui.composer(), ComposerMode::SecretAsk(ask) if !ask.asking()) {
+        let over =
+            matches!(self.input_ui.composer(), ComposerMode::SecretAsk(ask) if !ask.asking());
+        if over {
             self.close_request();
-            return;
         }
-        self.input_ui.focus_message();
-        // A surface the request interrupted would take the message's keys.
-        self.leave_surface();
+        !over
     }
 
     /// Moves the keyboard to the request above the message box, as

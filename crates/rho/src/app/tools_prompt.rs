@@ -440,13 +440,11 @@ pub(crate) async fn assemble_tools_and_prompt(
             if !launch_delegation_enabled {
                 prompt::append_subagents_disabled_instruction(&mut retained);
             }
-            if !extra.is_empty() {
-                retained.push_str(&prompt::agent_instructions::section(extra));
-            }
-            if let Some(suffix) = suffix {
-                retained.push_str(&format!("\n\n{suffix}"));
-            }
             template.append_retained(&retained);
+            template.append_agent_instructions(extra);
+            if let Some(suffix) = suffix {
+                template.append_retained(&format!("\n\n{suffix}"));
+            }
             template.set_host_prompt(options.host_prompt.cloned());
             let built = match (options.model_settles, template.build(&running)) {
                 (_, Ok(built)) => Ok(ActivePrompt::from_prepared(built)),

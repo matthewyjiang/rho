@@ -5078,7 +5078,7 @@ dependencies = [
 
 [[package]]
 name = "rho-a2ui"
-version = "0.1.1"
+version = "0.2.0"
 dependencies = [
  "chrono",
  "fancy-regex 0.16.2",
@@ -5091,7 +5091,7 @@ dependencies = [
 
 [[package]]
 name = "rho-agent-tools"
-version = "2.31.0"
+version = "2.32.0"
 dependencies = [
  "base64 0.23.1",
  "calamine",
@@ -5123,7 +5123,7 @@ dependencies = [
 
 [[package]]
 name = "rho-browser"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "base64 0.23.1",
  "hex",
@@ -5147,6 +5147,7 @@ name = "rho-coding-agent"
 version = "3.32.0"
 dependencies = [
  "agent-client-protocol",
+ "anstream",
  "anyhow",
  "arboard",
  "async-trait",
@@ -5235,7 +5236,7 @@ dependencies = [
 
 [[package]]
 name = "rho-protocol"
-version = "1.32.0"
+version = "1.33.0"
 dependencies = [
  "base64 0.23.1",
  "chrono",

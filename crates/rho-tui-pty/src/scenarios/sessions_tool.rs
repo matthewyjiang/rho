@@ -8,7 +8,7 @@ use crate::{
     scenario::{Scenario, Step},
 };
 
-use super::{sessions_hub::write_seed_session, SETTLE, STARTUP, STREAM};
+use super::{session_commands::write_seed_session, SETTLE, STARTUP, STREAM};
 
 const SESSION_ID: &str = "33333333-0000-4000-8000-000000000003";
 const EVIDENCE: &str = "quartz evidence remains hidden until expanded";

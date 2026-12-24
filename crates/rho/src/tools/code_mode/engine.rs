@@ -309,7 +309,14 @@ fn starlark_to_json(value: Value<'_>) -> starlark::Result<JsonValue> {
     value.to_json_value().map_err(starlark::Error::new_value)
 }
 
-pub(super) fn format_engine_output(output: &EngineOutput, limit: usize) -> String {
+/// What the model reads of `output`. A script that gave it nothing to read
+/// says which nested calls failed, as `failures` has them: the script may
+/// not have looked.
+pub(super) fn format_engine_output(
+    output: &EngineOutput,
+    failures: Option<&str>,
+    limit: usize,
+) -> String {
     let mut parts = Vec::new();
     if !output.prints.is_empty() {
         parts.push(output.prints.join("\n"));
@@ -321,7 +328,11 @@ pub(super) fn format_engine_output(output: &EngineOutput, limit: usize) -> Strin
         parts.push(format!("script failed: {error}"));
     }
     let text = if parts.is_empty() {
-        format!("(no output; {} nested tool call(s))", output.calls)
+        let none = format!("(no output; {} nested tool call(s))", output.calls);
+        match failures {
+            Some(failures) => format!("{none}\n{failures}"),
+            None => none,
+        }
     } else {
         parts.join("\n\n")
     };

@@ -26,6 +26,16 @@ pub const DAEMON_REPLACE: &str = "rho/daemon/replace";
 /// hello it accepted.
 pub const DAEMON_STOPPING: &str = "rho/daemon/stopping";
 
+/// How long a client told [`DaemonEnding::Restart`] or
+/// [`DaemonEnding::Upgrade`] keeps trying to connect again, without
+/// starting a daemon, in seconds. After [`DaemonEnding::Replace`] it waits
+/// as long, and may then start one. The number belongs to the version of
+/// this crate a client is built with, not to the daemon it talks to.
+//
+// The measurements behind it are at `DAEMON_RESTART_TIMEOUT` in rho's
+// `daemon/client.rs`; docs/protocol.md repeats the number.
+pub const DAEMON_RESTART_TIMEOUT_SECS: u64 = 20;
+
 /// Who is connecting. Logged by the daemon; never used for authorization,
 /// which goes by [`ClientRole`] and [`ClientCapability`].
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -530,6 +540,15 @@ pub enum DaemonFeature {
     /// A daemon of an earlier minor refuses the change, so a front end
     /// tells one that takes it by this name until then.
     StartedSessionReasoning,
+    /// Child sessions follow their starter's choice live. Changes apply
+    /// immediately, including [`super::SESSION_STARTED_INHERIT`].
+    ///
+    /// # Next major
+    ///
+    /// NEXT_MAJOR(rho-protocol): drop the StartedSessionsInherit feature gate.
+    ///
+    /// Earlier daemons copy the choice and defer changes until turn end.
+    StartedSessionsInherit,
     /// It vouches for a person's client to the machines linked with
     /// it, and takes such a vouch: it serves [`super::DEVICE_VOUCH`],
     /// [`super::MESH_DEVICE_MINT`] and [`super::MESH_ACCEPT_VOUCHED`],
@@ -700,6 +719,15 @@ pub enum DaemonFeature {
     /// A daemon of an earlier minor does not serve the method, so a client
     /// tells one that does by this name until then.
     HostFsWrite,
+    /// A frontend with [`ClientCapability::Answer`] can manage shared
+    /// settings with `rho/shared/*`. This feature also gates
+    /// [`super::MESH_SHARED_EXCHANGE`] between linked machines.
+    /// It does not mean sharing is on.
+    ///
+    /// # Next major
+    ///
+    /// NEXT_MAJOR(rho-protocol): drop the SharedSetup gate once every daemon serves rho/shared/* and rho/mesh/shared/exchange.
+    SharedSetup,
     /// A feature a newer daemon names that this crate does not know.
     #[serde(other)]
     #[schemars(extend("x-rho-other" = true))]

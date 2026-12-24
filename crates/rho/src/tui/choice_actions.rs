@@ -1,6 +1,5 @@
 use crate::tui::DefaultTerminal;
 
-use super::sessions_hub_tasks::SessionsDelete;
 use super::{app_state::PointerAction, composer_pointer::ChoiceClick, config_row::ConfigRow};
 use super::{App, ComposerMode, InlineChoiceKeyOutcome, InlineChoicePending};
 
@@ -45,11 +44,6 @@ impl App {
                     }
                     InlineChoicePending::ClaudeCodeLogout => {
                         self.set_status(self.busy_status_label());
-                    }
-                    InlineChoicePending::DeleteSession { .. }
-                    | InlineChoicePending::DeleteDirectorySessions { .. }
-                    | InlineChoicePending::CleanupMissingSessionDirectories { .. } => {
-                        self.restore_session_choice_parent(modal.parent_picker);
                     }
                     InlineChoicePending::DeleteAgent(_) => {
                         self.restore_agent_delete_parent(modal.parent_picker);
@@ -134,27 +128,6 @@ impl App {
             }
             InlineChoicePending::ClaudeCodeLogout => {
                 self.submit_claude_code_logout_choice(modal.choice).await?;
-            }
-            InlineChoicePending::DeleteSession { target } => {
-                self.submit_sessions_delete_choice(
-                    &value,
-                    SessionsDelete::One(target),
-                    modal.parent_picker,
-                );
-            }
-            InlineChoicePending::DeleteDirectorySessions { cwd, targets } => {
-                self.submit_sessions_delete_choice(
-                    &value,
-                    SessionsDelete::Directory { cwd, targets },
-                    modal.parent_picker,
-                );
-            }
-            InlineChoicePending::CleanupMissingSessionDirectories { targets } => {
-                self.submit_sessions_delete_choice(
-                    &value,
-                    SessionsDelete::CleanupMissing(targets),
-                    modal.parent_picker,
-                );
             }
             InlineChoicePending::DeleteAgent(target) => {
                 self.submit_delete_agent_choice(&value, target, modal.parent_picker);

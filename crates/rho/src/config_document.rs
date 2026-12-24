@@ -49,9 +49,14 @@ impl ConfigDocument {
         }
     }
 
+    /// The document `text` holds: for the 2.x `config.toml` this process
+    /// could not upgrade on disk, the upgraded one.
     pub(crate) fn parse(text: &str) -> Result<Self, TomlProblem> {
         Ok(Self {
-            doc: toml_text::document(text)?,
+            doc: match super::upgrade_2x::unsaved(text) {
+                Some(upgraded) => upgraded,
+                None => toml_text::document(text)?,
+            },
             source: Some(text.into()),
         })
     }
@@ -124,7 +129,7 @@ impl ConfigDocument {
     /// parsed: `toml_edit` writes no `\r`, so a file with Windows line ends
     /// would always differ from its text.
     fn is_edited(&self) -> bool {
-        toml_text::document(self.source()).map_or(true, |read| read.to_string() != self.text())
+        Self::parse(self.source()).map_or(true, |read| read.text() != self.text())
     }
 
     /// Saves to `path` what was edited since this document was read from

@@ -19,7 +19,7 @@ use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
 
-use super::sessions::KeyDigest;
+use super::sessions::{KeyDigest, SavedOpening};
 use crate::{
     app::{mesh::addressed::Addressed, subagent_pool::RunStarter},
     caller_context::CallerContext,
@@ -321,6 +321,17 @@ pub(super) struct JobRecord {
     /// count over. Empty for other sessions and jobs.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub(super) peer_hops: Vec<PeerHops>,
+    /// What a session job's session last opened with that holds no secret,
+    /// and the mode it was last in, from which the daemon reopens it with no
+    /// client (see `sessions/unattended.rs`). `None` for other jobs, in a
+    /// record an earlier daemon wrote until its session reopens, and for one
+    /// this daemon cannot read, which costs the session nothing else.
+    #[serde(
+        default,
+        deserialize_with = "SavedOpening::if_readable",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub(super) opening: Option<SavedOpening>,
     /// Whether the record has a file. Never read from one: a record a file
     /// holds is kept.
     #[serde(skip)]
@@ -613,6 +624,7 @@ impl JobRecord {
             seen: rho_protocol::SessionSeen::default(),
             person_waits: PersonWaits::No,
             peer_hops: Vec::new(),
+            opening: None,
             keeping: Keeping::Stored,
         }
     }

@@ -363,10 +363,10 @@ impl App {
         }
     }
 
-    /// Takes `key` for the switch question while a turn runs: a switch
-    /// picked then waits for the turn's end, asked first as any other.
-    /// Returns whether a switch question was open.
-    pub(super) async fn handle_running_model_switch_key(
+    /// Takes `key` for the question that can be answered while a turn runs: a
+    /// model switch, which then waits for the turn's end. Returns whether it
+    /// was open.
+    pub(super) async fn handle_running_choice_key(
         &mut self,
         key: KeyEvent,
         terminal: &mut DefaultTerminal,

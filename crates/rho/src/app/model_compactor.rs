@@ -28,6 +28,7 @@ use rho_sdk::{
     ProviderRequestUsageRecording,
 };
 
+use super::next_system_prompt::NextSystemPrompt;
 use crate::{
     agent::ResolvedRhoModel,
     compaction::{
@@ -53,6 +54,8 @@ pub(crate) struct ModelCompactor {
     pub(super) diagnostics: RuntimeDiagnostics,
     pub(super) recall: Option<RecallStore>,
     pub(super) todo: Option<crate::tools::todo::TodoState>,
+    /// The system prompt a compaction moves the session to, if any.
+    pub(super) next_prompt: NextSystemPrompt,
     /// Built from `config.summarizer`; `None` summarizes with the session model.
     pub(super) summarizer: Option<Summarizer>,
 }
@@ -268,8 +271,8 @@ impl ModelCompactor {
         self.run(request, Goal::HandOff(incoming, outgoing))
     }
 
-    /// Runs `goal` on `request`, then restates the checklist and records the
-    /// run.
+    /// Runs `goal` on `request`, then moves the replacement to the session's
+    /// next system prompt, restates the checklist, and records the run.
     fn run<'a>(&'a self, request: CompactionRequest, goal: Goal<'a>) -> CompactionFuture<'a> {
         Box::pin(async move {
             let started = std::time::Instant::now();
@@ -297,6 +300,15 @@ impl ModelCompactor {
                         .await
                 }
             }
+            .and_then(|output| {
+                // A compaction nobody asked for that changed nothing keeps the
+                // prefix its provider still has cached.
+                let unasked = !matches!(request.trigger(), rho_sdk::CompactionTrigger::Manual);
+                if unasked && trace.tier == Some(CompactionTier::Unchanged) {
+                    return Ok(output);
+                }
+                self.next_prompt.lead(output)
+            })
             .and_then(|output| match todo {
                 Some(todo) => {
                     // Irreducible history can leave no room for the

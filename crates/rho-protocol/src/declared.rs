@@ -123,6 +123,16 @@ impl Declared {
 }
 
 impl Declared {
+    pub(crate) fn permit_change(&self, change: &SessionChange) -> Result<(), RpcError> {
+        if change.for_started_sessions() && !self.capabilities.contains(&ClientCapability::Answer) {
+            return Err(RpcError::new(
+                ErrorCode::CapabilityRequired,
+                format!("{SESSION_CONFIGURE} for started sessions needs capability `answer`"),
+            ));
+        }
+        Ok(())
+    }
+
     /// A plain runtime list only looks up programs. Running one on the
     /// client's behalf needs a person's frontend, as a host call does.
     pub(crate) fn permit_runtime_list(&self, params: &RuntimeListParams) -> Result<(), RpcError> {
@@ -300,7 +310,16 @@ const NEEDS_ANSWER: &[&str] = &[
     SESSION_EXPORT_CLOSE,
     SESSION_EXPORT_READ,
     SESSION_HOLD,
+    // Following a starter can loosen the mode of future children.
+    SESSION_STARTED_INHERIT,
     SESSION_SURFACE_ACTION,
+    // Only a person's client may inspect, follow or change shared settings.
+    SHARED_FOLLOW,
+    SHARED_GET,
+    SHARED_ONLY_HERE,
+    SHARED_SET,
+    SHARED_START,
+    SHARED_STOP,
     // A skill tells every later session what to do, so a model must not write
     // one for itself, and deleting one cannot be undone.
     SKILLS_DELETE,

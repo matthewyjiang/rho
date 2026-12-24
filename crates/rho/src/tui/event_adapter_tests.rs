@@ -52,7 +52,7 @@ fn provider_stream_reset_carries_reason_into_view_model() {
             matches!(
                 event,
                 ViewEvent::Update(ViewModelEvent::ProviderStreamReset(hint))
-                    if hint == ProviderRetryHint { reason }
+                    if hint == ProviderRetryHint { reason, wait: None }
             ),
             "{case}"
         );

@@ -530,3 +530,134 @@ async fn a_live_update_builds_the_surface_for_the_client_a_window_cut_off() {
         sandbox.isolated.daemon_log()
     );
 }
+
+/// Every `ui` call `events` show a surface under, in the order they first
+/// do: its id, its surface item and its latest status. A client takes one
+/// surface from a call, the first it carries.
+fn shown_calls(
+    events: &[(Seq, SessionEvent)],
+) -> Vec<(ToolCallId, ToolContent, Option<ToolStatus>)> {
+    let mut calls: Vec<(ToolCallId, ToolContent, Option<ToolStatus>)> = Vec::new();
+    for (_, event) in events {
+        let SessionEvent::ToolCall(update) = event else {
+            continue;
+        };
+        if let Some((_, _, status)) = calls.iter_mut().find(|(id, ..)| *id == update.id) {
+            *status = update.status.or(*status);
+        } else if let Some(shown) = update.content.as_deref().and_then(surface) {
+            calls.push((update.id.clone(), shown.clone(), update.status));
+        }
+    }
+    calls
+}
+
+// Covers: a `codemode` script's `ui` calls are not in the session's history,
+// yet every surface they show must reach clients, each under a call of its
+// own, and come back the same after a reset and a reload, where the user can
+// still act on it: whether the script returned, failed, or was cancelled
+// while one of its calls waited
+// Owner: daemon session
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_scripts_surfaces_reach_clients_live_after_a_reset_and_after_a_reload() {
+    enum End {
+        Returns,
+        Fails,
+        Cancelled,
+    }
+    let ui = |surface: &str, express: &str, wait: bool| {
+        let wait = if wait { "True" } else { "False" };
+        format!(
+            "call_tool(\"ui\", {{\"surface\": \"{surface}\", \"express\": {}, \"wait\": {wait}}})\n",
+            json!(express)
+        )
+    };
+    let confirm = confirm(false)["arguments"]["express"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let script = [
+        ui("merge", &confirm, false),
+        ui("side", r#"root = Text("first")"#, false),
+        ui(
+            "side",
+            r#"surface("side", update=true)
+root = Text("second")"#,
+            false,
+        ),
+    ]
+    .concat();
+    for (case, end, last, status) in [
+        ("returns", End::Returns, "", ToolStatus::Completed),
+        ("fails", End::Fails, "fail(\"boom\")", ToolStatus::Failed),
+        (
+            "cancelled",
+            End::Cancelled,
+            &*ui("wait", &confirm, true),
+            ToolStatus::Failed,
+        ),
+    ] {
+        let sandbox = Sandbox::new();
+        let client = sandbox.start_daemon_with("tool-call", &UNLOAD_SOON).await;
+        let session = sandbox.new_session_with_setup(&client, drawing()).await;
+        let (mut live, _) = follow(&sandbox, &session).await;
+        let call = json!({
+            "id": CALL,
+            "name": "codemode",
+            "arguments": {"script": format!("{script}{last}")},
+        });
+
+        sandbox.prompt_tool_call(&client, &session, &call).await;
+        let rests = match end {
+            End::Returns | End::Fails => JobState::Completed,
+            End::Cancelled => {
+                live.read_until(|event| {
+                    matches!(event, SessionEvent::ToolCall(update)
+                        if update.status == Some(ToolStatus::InProgress)
+                            && update.content.as_deref().is_some_and(|content| surface(content).is_some()))
+                })
+                .await;
+                client
+                    .request::<SessionCancel>(&SessionCancelParams {
+                        session: session.clone(),
+                    })
+                    .await
+                    .unwrap();
+                JobState::Cancelled
+            }
+        };
+        live.read_until(is_state(rests)).await;
+        let live_calls = shown_calls(&live.events);
+        let (mut reset, _) = follow(&sandbox, &session).await;
+        reset.read_until(call_is(status)).await;
+        let reset_calls = shown_calls(&reset.events);
+        drop((live, reset));
+        sandbox.wait_unloaded(&session, 1).await;
+        let (mut reloaded, _) = follow(&sandbox, &session).await;
+        reloaded.read_until(call_is(status)).await;
+        let reloaded_calls = shown_calls(&reloaded.events);
+        // Panics unless the session has the surface and its button.
+        act(&client, &session, pressed(&live_calls[0].1)).await;
+
+        let surfaces: Vec<_> = live_calls
+            .iter()
+            .map(|(id, content, status)| {
+                let ToolContent::Surface { surface, .. } = content else {
+                    unreachable!("shown_calls lists surfaces");
+                };
+                (id.as_str() != CALL, surface.as_str(), *status)
+            })
+            .collect();
+        let shown = |surface| (true, surface, Some(ToolStatus::Completed));
+        let mut expected = vec![shown("merge"), shown("side"), shown("side")];
+        if matches!(end, End::Cancelled) {
+            expected.push(shown("wait"));
+        }
+        assert_eq!(surfaces, expected, "{case}");
+        assert_eq!(
+            (&reset_calls, &reloaded_calls),
+            (&live_calls, &live_calls),
+            "{case}, log:\n{}",
+            sandbox.isolated.daemon_log()
+        );
+    }
+}

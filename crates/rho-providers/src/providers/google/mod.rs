@@ -91,14 +91,17 @@ impl GoogleProvider {
         let headers = self.session_headers.headers(request.prompt_cache_key);
         let body = self.request_body(request)?;
         let response = super::request_body::send(
-            self.client
-                .post(self.url("generateContent")?)
-                .headers(headers)
-                .header("x-goog-api-key", &self.api_key)
-                .json(&body),
+            super::request_body::json(
+                self.client
+                    .post(self.url("generateContent")?)
+                    .headers(headers)
+                    .header("x-goog-api-key", &self.api_key),
+                &body,
+            )?,
             super::request_body::EndpointCompression::Verified,
         )
         .await?;
+        drop(body);
         let response = crate::provider_backend::http_error::error_for_status(response).await?;
         let response: GenerateContentResponse = response.json().await?;
         let mut collector = ResponseCollector::default();
@@ -124,16 +127,19 @@ impl GoogleProvider {
         let headers = self.session_headers.headers(request.prompt_cache_key);
         let body = self.request_body(request)?;
         let response = super::request_body::send(
-            self.client
-                .post(self.url("streamGenerateContent")?)
-                .query(&[("alt", "sse")])
-                .headers(headers)
-                .header("x-goog-api-key", &self.api_key)
-                .header(reqwest::header::ACCEPT, "text/event-stream")
-                .json(&body),
+            super::request_body::json(
+                self.client
+                    .post(self.url("streamGenerateContent")?)
+                    .query(&[("alt", "sse")])
+                    .headers(headers)
+                    .header("x-goog-api-key", &self.api_key)
+                    .header(reqwest::header::ACCEPT, "text/event-stream"),
+                &body,
+            )?,
             super::request_body::EndpointCompression::Verified,
         )
         .await?;
+        drop(body);
         let response = crate::provider_backend::http_error::error_for_status(response).await?;
         collect_stream(response, on_event).await
     }

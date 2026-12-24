@@ -1,4 +1,4 @@
-//! The job list the rails and `/jobs` read (`Read::Jobs`), followed where
+//! The job list the rails and the list of sessions read (`Read::Jobs`), followed where
 //! the daemon can: one `rho/job/list` with `follow`, then each
 //! `rho/job/changed` applied as it arrives, so a read is answered here
 //! without asking the daemon. A daemon without
@@ -119,8 +119,9 @@ impl Drop for Followed {
     }
 }
 
-/// Lists the daemon's jobs on `link`, following them when it can. `/jobs`
-/// shows finished jobs too, so the follow keeps them.
+/// Lists the daemon's jobs on `link`, following them when it can. The
+/// list of sessions says how the last turn ended, so the follow keeps
+/// finished jobs.
 async fn ask(
     daemon: &Daemon,
     link: Arc<Link>,

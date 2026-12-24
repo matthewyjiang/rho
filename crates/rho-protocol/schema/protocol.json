@@ -4867,6 +4867,11 @@
           "type": "string"
         },
         {
+          "const": "started_sessions_inherit",
+          "description": "Child sessions follow their starter's choice live. Changes apply\nimmediately, including [`super::SESSION_STARTED_INHERIT`].\n\n# Next major\n\nNEXT_MAJOR(rho-protocol): drop the StartedSessionsInherit feature gate.\n\nEarlier daemons copy the choice and defer changes until turn end.",
+          "type": "string"
+        },
+        {
           "const": "join_once",
           "description": "It vouches for a person's client to the machines linked with\nit, and takes such a vouch: it serves [`super::DEVICE_VOUCH`],\n[`super::MESH_DEVICE_MINT`] and [`super::MESH_ACCEPT_VOUCHED`],\nlinks a machine with every machine one is linked with and removes one\nfrom every machine ([`super::MESH_LINK_ALL`],\n[`super::MESH_VOUCH_LINK`], [`super::MESH_LINK_MINT`],\n[`super::MESH_REMOVE_EVERYWHERE`], [`super::MESH_UNLINK_PEER`]),\nkeeps the client id a device sends when it redeems its code\n([`crate::PairRequest::client_id`]), and reports\n[`super::LinkedMachine::vouch_accepted`]. It revokes a client's\ndevices everywhere, and takes such a revoke: it serves\n[`super::DEVICE_REVOKE_EVERYWHERE`], [`super::DEVICE_REVOKES`],\n[`super::DEVICE_REVOKES_DISMISS`] and [`super::MESH_DEVICE_REVOKE`],\nand lists [`super::Device::also_on`]. A machine asks a linked\nmachine to mint or revoke only once that machine's link hello names\nthis; an earlier one would refuse the call with\n[`crate::ErrorCode::NotForLinkedMachines`].\n\n# Next major\n\nNEXT_MAJOR(rho-protocol): drop the JoinOnce feature gate with the Mesh one; every daemon vouches for devices.\n\nA daemon of an earlier minor does not serve the methods, so a client\nand a linked machine tell one that does by this name until then.",
           "type": "string"
@@ -4924,6 +4929,11 @@
         {
           "const": "host_fs_write",
           "description": "It serves [`super::FS_WRITE`], which saves a text file on its\nmachine. A daemon that names [`Self::HostFs`] but not this answers it\nwith [`crate::ErrorCode::MethodNotFound`], so a client opens files\nthere read-only.\n\n# Next major\n\nNEXT_MAJOR(rho-protocol): drop the HostFsWrite feature gate; every daemon serves rho/fs/write.\n\nA daemon of an earlier minor does not serve the method, so a client\ntells one that does by this name until then.",
+          "type": "string"
+        },
+        {
+          "const": "shared_setup",
+          "description": "A frontend with [`ClientCapability::Answer`] can manage shared\nsettings with `rho/shared/*`. This feature also gates\n[`super::MESH_SHARED_EXCHANGE`] between linked machines.\nIt does not mean sharing is on.\n\n# Next major\n\nNEXT_MAJOR(rho-protocol): drop the SharedSetup gate once every daemon serves rho/shared/* and rho/mesh/shared/exchange.",
           "type": "string"
         },
         {
@@ -6306,7 +6316,7 @@
           "type": "object"
         },
         {
-          "description": "Merge it by `method`, only if its head is still the commit\n`head_oid` (its whole id, as [`super::PullRequestSummary::head_oid`]\ngives it), so a push the person has not seen is never merged. Its\nbranch stays. A `method` the daemon does not know gets\n[`crate::ErrorCode::InvalidParams`].",
+          "description": "Merge it by `method`, only if its head is still the commit\n`head_oid` (its whole id, as [`super::PullRequestSummary::head_oid`]\ngives it), so a push the person has not seen is never merged. Its\nbranch stays. A `method` the daemon does not know gets\n[`crate::ErrorCode::InvalidParams`].\n\nFor a pull request whose summary has `repos`, `seen` is that\nsummary's `seen`: it is merged only while each of its heads there is\nstill the one the person saw, and refused without `seen`.",
           "properties": {
             "head_oid": {
               "type": "string"
@@ -6317,6 +6327,12 @@
             },
             "method": {
               "$ref": "#/$defs/PullRequestMergeMethod"
+            },
+            "seen": {
+              "type": [
+                "string",
+                "null"
+              ]
             }
           },
           "required": [
@@ -6327,7 +6343,7 @@
           "type": "object"
         },
         {
-          "description": "Do the forge's own action `id`, one of\n[`super::PullRequestDetail::custom_actions`], with `head_oid` when\nit is `pinned`: then it is done only while the head is still that\ncommit, as a merge is. An `id` the forge does not offer, or one\nsent to `gh`, which offers none, gets\n[`crate::ErrorCode::InvalidParams`] or\n[`crate::ErrorCode::HostCallFailed`] saying so.",
+          "description": "Do the forge's own action `id`, one of\n[`super::PullRequestDetail::custom_actions`], with `head_oid` when\nit is `pinned`: then it is done only while the head is still that\ncommit, as a merge is. An `id` the forge does not offer, or one\nsent to `gh`, which offers none, gets\n[`crate::ErrorCode::InvalidParams`] or\n[`crate::ErrorCode::HostCallFailed`] saying so. A pinned one sends\n`seen` as a merge does.",
           "properties": {
             "head_oid": {
               "type": [
@@ -6341,6 +6357,12 @@
             "kind": {
               "const": "custom",
               "type": "string"
+            },
+            "seen": {
+              "type": [
+                "string",
+                "null"
+              ]
             }
           },
           "required": [
@@ -17676,6 +17698,28 @@
         }
       ]
     },
+    "PullRequestRepoHead": {
+      "description": "One of the repositories a pull request changes, on the pull request's\nhost, and its head there.",
+      "properties": {
+        "head_oid": {
+          "description": "The commit the pull request's head branch is at there. Empty when a\nforge adapter does not say.",
+          "type": "string"
+        },
+        "name": {
+          "description": "The repository's name.",
+          "type": "string"
+        },
+        "owner": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "owner",
+        "name",
+        "head_oid"
+      ],
+      "type": "object"
+    },
     "PullRequestReview": {
       "anyOf": [
         {
@@ -17780,7 +17824,7 @@
       "description": "Enough of a pull request for a sidebar row or a tab title, and to tell\nthat its detail changed.",
       "properties": {
         "head_oid": {
-          "description": "The commit its head branch is at.",
+          "description": "The commit its head branch is at, in its own repository.",
           "type": "string"
         },
         "id": {
@@ -17797,6 +17841,13 @@
           ],
           "description": "Whether it merges into its base. `undetermined` while the forge\nworks that out, as for a moment after a push to the base: show\nnothing then. Absent once it merged or closed, when a forge adapter\ndoes not say, and from a daemon that does not send it."
         },
+        "repos": {
+          "description": "Each repository it changes, its own among them, with its head there,\nwhen it changes more than one. Empty when it changes one.",
+          "items": {
+            "$ref": "#/$defs/PullRequestRepoHead"
+          },
+          "type": "array"
+        },
         "review": {
           "anyOf": [
             {
@@ -17812,6 +17863,13 @@
           "$ref": "#/$defs/PullRequestRollup",
           "description": "Its checks, rolled up."
         },
+        "seen": {
+          "description": "With `repos`, what the person sees of every head there: one value,\nnot a commit, that moves when any of them does. A merge or a pinned\ncustom action sends it back as `seen`, beside `head_oid`, and is\nrefused without it. Absent without `repos`.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "state": {
           "$ref": "#/$defs/PullRequestState"
         },
@@ -17819,7 +17877,7 @@
           "type": "string"
         },
         "updated_at": {
-          "description": "The forge's timestamp of its last update. When it, `head_oid`, or\n`rollup` moved, a [`SESSION_PULL_REQUEST_SHOW`] returns a newer\ndetail; so it does when `mergeable` says something else than the last\ndetail did, other than `undetermined`.",
+          "description": "The forge's timestamp of its last update. When it, `head_oid`,\n`rollup`, or a head of `repos` moved, a [`SESSION_PULL_REQUEST_SHOW`]\nreturns a newer detail; so it does when `mergeable` says something else than the last\ndetail did, other than `undetermined`.",
           "type": "string"
         },
         "url": {
@@ -20357,7 +20415,7 @@
       "type": "object"
     },
     "SessionChange": {
-      "description": "One change to a loaded session, applied between its turns: a setting, or\nan edit to its context or to where its conversation continues from. A setting's value must be one the session's\n[`SessionOptions`] offers; any other is [`crate::ErrorCode::InvalidParams`].",
+      "description": "One change to a loaded session: a setting, or\nan edit to its context or to where its conversation continues from. A setting's value must be one the session's\n[`SessionOptions`] offers; any other is [`crate::ErrorCode::InvalidParams`].",
       "oneOf": [
         {
           "description": "Switch to `model`, one of [`ModelOptions::available`]. The session\nkeeps its reasoning level, or refuses a model that cannot.\n\nA switch to another model of a Rho session with a reply since its\nfirst turn or its last handoff hands the conversation off first, as a\ncompaction with the trigger [`super::CompactionTrigger::Handoff`] and\nits [`super::SessionEvent::Handoff`]; one that keeps the model, as on\nanother auth, keeps the history. A handoff that does not complete\nanswers [`crate::ErrorCode::HandoffFailed`], the session still on its\nmodel.",
@@ -20480,7 +20538,7 @@
           "type": "object"
         },
         {
-          "description": "Open the sessions this session starts through session control (the\n`sessions` tool's `new`, which names it as\n[`super::SessionNewParams::parent`]) in `mode`, as if a person had\nset it on each before its first turn; absent, they take the\nconfig's. A person's client sets it; no tool rho gives the model\ndoes. The sessions this session's subagents and workflow nodes start\ntake it too, and each session started under it keeps a copy as its\nown choice, so the sessions that one starts open in `mode` as well,\nuntil a person changes it there: changing it here later does not\nchange what sessions already started hand to the sessions they\nstart. `Unknown`, or `auto` while the config has\nno permission-classifier model, is\n[`crate::ErrorCode::InvalidParams`]. The session reports its choice as\n[`super::SessionEvent::StartedSessionDefaults`]. It is kept with the\nsession apart from the session's own settings: setting it leaves the\nsession following the config, or keeping its settings, as before.\nSent while the session's turn runs, it waits for that turn's end, as\nevery change does, so the sessions that turn starts meanwhile open\nwith the choice as it was.",
+          "description": "Open the sessions this session starts through session control (the\n`sessions` tool's `new`, which names it as\n[`super::SessionNewParams::parent`]) in `mode`, as if a person had\nset it on each before its first turn; absent, they take the\nconfig's. A person's client sets it; no tool rho gives the model\ndoes. The sessions this session's subagents and workflow nodes start\ntake it too. With [`super::DaemonFeature::StartedSessionsInherit`],\nthe whole choice follows the starter until a person changes any\npart here. [`SESSION_STARTED_INHERIT`] removes that override.\n`Unknown`, or `auto` while the config has\nno permission-classifier model, is\n[`crate::ErrorCode::InvalidParams`]. The session reports its choice as\n[`super::SessionEvent::StartedSessionDefaults`]. It is kept with the\nsession apart from the session's own settings: setting it leaves the\nsession following the config, or keeping its settings, as before.",
           "properties": {
             "kind": {
               "const": "started_session_permission_mode",
@@ -20503,7 +20561,7 @@
           "type": "object"
         },
         {
-          "description": "Open the sessions this session starts through session control on\n`model`, one of [`ModelOptions::available`], as\n[`Self::StartedSessionPermissionMode`] sets their mode, and carried\ndown and kept as that one is; absent, they take the config's. A\nmodel the `new` call names itself still wins for that session, and\na session whose agent names its own model, preferred or required,\nruns that one, and does not need `model` to resolve. Each\nstarted session runs `model` on an auth that has credentials, as a\n[`Self::Model`] with no `auth` picks; one it no longer resolves to\nfails the `new`. While the session keeps a saved choice this daemon\ncannot read, it is [`crate::ErrorCode::InvalidParams`]: a\n[`Self::StartedSessionPermissionMode`] replaces that choice first.\nSent while the session's turn runs, it waits for that turn's end, as\n[`Self::StartedSessionPermissionMode`] does. They run on rho's own\nloop: it replaces a runtime [`Self::StartedSessionRuntime`] chose.",
+          "description": "Open the sessions this session starts through session control on\n`model`, one of [`ModelOptions::available`], as\n[`Self::StartedSessionPermissionMode`] sets their mode, and carried\ndown and kept as that one is; absent, they take the config's. A\nmodel the `new` call names itself still wins for that session, and\na session whose agent names its own model, preferred or required,\nruns that one, and does not need `model` to resolve. Each\nstarted session runs `model` on an auth that has credentials, as a\n[`Self::Model`] with no `auth` picks; one it no longer resolves to\nfails the `new`. While the session keeps a saved choice this daemon\ncannot read, it is [`crate::ErrorCode::InvalidParams`]: a\n[`Self::StartedSessionPermissionMode`] replaces that choice first.\nThey run on rho's own\nloop: it replaces a runtime [`Self::StartedSessionRuntime`] chose.",
           "properties": {
             "kind": {
               "const": "started_session_model",
@@ -20526,7 +20584,7 @@
           "type": "object"
         },
         {
-          "description": "Open the sessions this session starts through session control on\n`runtime`, as its built-in agent when the `new` names no agent, and\non `model`, one of the models [`super::RUNTIME_LIST`] lists for it:\nfor rho's own loop one of [`ModelOptions::available`], for a\n[`super::RuntimeModels::Static`]\nor [`super::RuntimeModels::LastSeen`] list one that list carries,\nthough the runtime may take others, and for an\n[`super::RuntimeModels::Unlisted`] runtime none. Absent, they open on\nthe runtime's own default, which for rho's loop is the config's\nmodel. One change sets both, so no change leaves the runtime of one\nchoice with the model of another, and it is otherwise as\n[`Self::StartedSessionModel`], which `runtime` `rho` is the same as:\ncarried down and kept with the session, reported as\n[`StartedSessionDefaults`], and waiting for the turn under way.\n`Unknown`, a model whose provider is not the runtime's, or one the\nruntime does not list, is [`crate::ErrorCode::InvalidParams`].\n\nThe `new` call's own choices still win for its session: a `runtime`\nit names decides the runtime, and a chosen model of another runtime\nthen does not apply; a `model` it names, which is rho's, replaces\nthe chosen model and runtime. Of a `new` that names only an `agent`,\nan agent on its starter's model (`session_model: starter`) runs on\nits starter's runtime where that is rho's loop or Claude Code, one\nthat reports to its starter (`starter_hears: reports`) on `runtime`,\nand any other on rho's loop. An agent the runtime so decided cannot\nrun fails that `new` with [`crate::ErrorCode::SessionOpenFailed`],\nsaying who decided it and why it cannot. A chosen runtime the\nclient starting a session cannot run it on\n([`super::RuntimeInfo::unavailable`]) fails that `new` with\n[`crate::ErrorCode::SessionOpenFailed`] and the reason, rather than\nopen it on rho's loop. A daemon that does not name\n[`super::DaemonFeature::StartedSessionRuntimes`] refuses the change\nas [`crate::ErrorCode::InvalidParams`].\n\n# Next major\n\nNEXT_MAJOR(rho-protocol): add an optional `runtime` to SessionChange::StartedSessionModel, absent meaning rho's loop, and remove SessionChange::StartedSessionRuntime.\n\nA shipped variant cannot take a field in a minor, and a daemon that\npredates the field would ignore it and take the model alone, on rho's\nloop, where a new change fails to decode. Until then send this\nchange, and [`Self::StartedSessionModel`] to a daemon that predates\nit.",
+          "description": "Open the sessions this session starts through session control on\n`runtime`, as its built-in agent when the `new` names no agent, and\non `model`, one of the models [`super::RUNTIME_LIST`] lists for it:\nfor rho's own loop one of [`ModelOptions::available`], for a\n[`super::RuntimeModels::Static`]\nor [`super::RuntimeModels::LastSeen`] list one that list carries,\nthough the runtime may take others, and for an\n[`super::RuntimeModels::Unlisted`] runtime none. Absent, they open on\nthe runtime's own default, which for rho's loop is the config's\nmodel. One change sets both, so no change leaves the runtime of one\nchoice with the model of another, and it is otherwise as\n[`Self::StartedSessionModel`], which `runtime` `rho` is the same as:\ncarried down and kept with the session, reported as\n[`StartedSessionDefaults`].\n`Unknown`, a model whose provider is not the runtime's, or one the\nruntime does not list, is [`crate::ErrorCode::InvalidParams`].\n\nThe `new` call's own choices still win for its session: a `runtime`\nit names decides the runtime, and a chosen model of another runtime\nthen does not apply; a `model` it names, which is rho's, replaces\nthe chosen model and runtime. Of a `new` that names only an `agent`,\nan agent on its starter's model (`session_model: starter`) runs on\nits starter's runtime where that is rho's loop or Claude Code, one\nthat reports to its starter (`starter_hears: reports`) on `runtime`,\nand any other on rho's loop. An agent the runtime so decided cannot\nrun fails that `new` with [`crate::ErrorCode::SessionOpenFailed`],\nsaying who decided it and why it cannot. A chosen runtime the\nclient starting a session cannot run it on\n([`super::RuntimeInfo::unavailable`]) fails that `new` with\n[`crate::ErrorCode::SessionOpenFailed`] and the reason, rather than\nopen it on rho's loop. A daemon that does not name\n[`super::DaemonFeature::StartedSessionRuntimes`] refuses the change\nas [`crate::ErrorCode::InvalidParams`].\n\n# Next major\n\nNEXT_MAJOR(rho-protocol): add an optional `runtime` to SessionChange::StartedSessionModel, absent meaning rho's loop, and remove SessionChange::StartedSessionRuntime.\n\nA shipped variant cannot take a field in a minor, and a daemon that\npredates the field would ignore it and take the model alone, on rho's\nloop, where a new change fails to decode. Until then send this\nchange, and [`Self::StartedSessionModel`] to a daemon that predates\nit.",
           "properties": {
             "kind": {
               "const": "started_session_runtime",
@@ -20553,7 +20611,7 @@
           "type": "object"
         },
         {
-          "description": "Open the sessions this session starts through session control at\nreasoning `level`, as [`Self::StartedSessionPermissionMode`] sets\ntheir mode, and carried down and kept as that one is; absent, they\ntake the config's. Each started session on rho's loop runs at the\nlevel its model takes nearest to `level`, as a model switch keeps\nthe session's level, and one whose model has no reasoning to set\nignores it. A session whose agent names its own reasoning level, one\non its starter's model (`session_model: starter`), which reasons as\nits starter does, and one that runs on another runtime keep the\nchoice only for the sessions they start. `Unknown` is [`crate::ErrorCode::InvalidParams`], and so\nis any level while the session keeps a saved choice this daemon\ncannot read: a [`Self::StartedSessionPermissionMode`] replaces that\nchoice first. Sent while the session's turn runs, it waits for that\nturn's end, as [`Self::StartedSessionPermissionMode`] does. A daemon\nthat does not name [`super::DaemonFeature::StartedSessionReasoning`]\nrefuses it as an unknown change.\n\nThe choice is saved with the session. A rho that predates the level\ncannot read a saved choice that holds one, and refuses to start\nsessions under it until a person sets their permission mode again,\nas with a chosen runtime; a choice with no level reads as before.",
+          "description": "Open the sessions this session starts through session control at\nreasoning `level`, as [`Self::StartedSessionPermissionMode`] sets\ntheir mode, and carried down and kept as that one is; absent, they\ntake the config's. Each started session on rho's loop runs at the\nlevel its model takes nearest to `level`, as a model switch keeps\nthe session's level, and one whose model has no reasoning to set\nignores it. A session whose agent names its own reasoning level, one\non its starter's model (`session_model: starter`), which reasons as\nits starter does, and one that runs on another runtime keep the\nchoice only for the sessions they start. `Unknown` is [`crate::ErrorCode::InvalidParams`], and so\nis any level while the session keeps a saved choice this daemon\ncannot read: a [`Self::StartedSessionPermissionMode`] replaces that\nchoice first. A daemon\nthat does not name [`super::DaemonFeature::StartedSessionReasoning`]\nrefuses it as an unknown change.\n\nThe choice is saved with the session. A rho that predates the level\ncannot read a saved choice that holds one, and refuses to start\nsessions under it until a person sets their permission mode again,\nas with a chosen runtime; a choice with no level reads as before.",
           "properties": {
             "kind": {
               "const": "started_session_reasoning",
@@ -20854,7 +20912,7 @@
       "type": "object"
     },
     "SessionConfigureResponse": {
-      "description": "Result of [`SESSION_CONFIGURE`], once the change applied, after the turn\nunder way, if any, ended: the change applies from the next turn, and\nthese are the session's options with it. Every attached client also\nreceives them as [`super::SessionEvent::OptionsChanged`] when they\nchanged.",
+      "description": "Result of [`SESSION_CONFIGURE`]: the session's options once the\nchange applies. Every attached client also\nreceives them as [`super::SessionEvent::OptionsChanged`] when they\nchanged.",
       "properties": {
         "options": {
           "$ref": "#/$defs/SessionOptions"
@@ -21138,7 +21196,7 @@
                   "type": "null"
                 }
               ],
-              "description": "Present when the message is a steer that just applied: it crossed\ninto the conversation for the turn's next model request, under\nthe id [`super::SESSION_STEER`] answered with. Replayed history\ncarries none."
+              "description": "Present when the message is a steer that just applied: it crossed\ninto the conversation, for the turn's next model request or as\n[`Self::SteeringDelivered`] says, under the id\n[`super::SESSION_STEER`] answered with. Replayed history carries\nnone."
             },
             "type": {
               "const": "user_message",
@@ -21356,7 +21414,7 @@
               "$ref": "#/$defs/RetryReason"
             },
             "retry_after_ms": {
-              "description": "How long the provider said to wait before the next request.",
+              "description": "How long the turn waits, from this event, before it asks again.\nAbsent when no wait is scheduled.",
               "format": "uint64",
               "minimum": 0,
               "type": [
@@ -21578,7 +21636,7 @@
           "type": "object"
         },
         {
-          "description": "The provider already took steer `id` mid-request: it can no longer\nbe withdrawn ([`super::SESSION_UNSTEER`]), and still applies, as a\n[`Self::UserMessage`] carrying `id`, at the turn's next model request.",
+          "description": "The provider already took steer `id` mid-request: it can no longer\nbe withdrawn ([`super::SESSION_UNSTEER`]), and still applies, as a\n[`Self::UserMessage`] carrying `id`, at the turn's next model request,\nor before the turn's end when it fails or is cancelled first.",
           "properties": {
             "id": {
               "$ref": "#/$defs/SteerId"
@@ -21595,7 +21653,7 @@
           "type": "object"
         },
         {
-          "description": "The daemon's keep-warm of the session's provider prompt cache\nchanged: it started or stopped warming, sent a ping, or a ping\ncost something. Sent only for a session whose `process` tool offers\n`keep_warm`. Why warming stopped early is a [`Self::Notice`].",
+          "description": "The daemon's keep-warm of the session's provider prompt cache\nchanged: it started or stopped warming, sent a ping, or a ping\ncost something. Sent only for a session the daemon can keep warm, also\nafter a switch to a model it cannot. Why warming stopped early is a\n[`Self::Notice`].",
           "properties": {
             "cost_usd_micros": {
               "description": "What the session's pings have cost since the daemon loaded it\nor its conversation last moved, in millionths of a US dollar.\n[`Self::Usage`]'s cost counts the pings too: a client that shows\nthem apart takes this out of the latest usage cost. Absent while\nno ping had a price.",
@@ -21687,6 +21745,20 @@
           "properties": {
             "type": {
               "const": "started_session_defaults",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type"
+          ],
+          "type": "object"
+        },
+        {
+          "$ref": "#/$defs/StartedSessionsSource",
+          "description": "Sent after [`Self::Engine`] on reset when there is a source, and\nwith [`Self::StartedSessionDefaults`] whenever either changes.\n\n# Next major\n\nNEXT_MAJOR(rho-protocol): fold StartedSessionsSource into StartedSessionDefaults.\n\nA new field would break Rust struct literals. Read both events until then.",
+          "properties": {
+            "type": {
+              "const": "started_sessions_source",
               "type": "string"
             }
           },
@@ -24405,6 +24477,22 @@
       },
       "type": "object"
     },
+    "SessionStartedInheritParams": {
+      "description": "Params of [`SESSION_STARTED_INHERIT`].",
+      "properties": {
+        "session": {
+          "$ref": "#/$defs/SessionId"
+        }
+      },
+      "required": [
+        "session"
+      ],
+      "type": "object"
+    },
+    "SessionStartedInheritResponse": {
+      "description": "Result of [`SESSION_STARTED_INHERIT`].",
+      "type": "object"
+    },
     "SessionSteerQuery": {
       "description": "What [`SESSION_STEER`](super::SESSION_STEER)'s params carry: [`SessionSteerParams`], flat,\nand what that struct cannot take in a protocol minor. A client that\nsends only [`SessionSteerParams`] steers with text alone, as the person;\none that sends this type asks with [`crate::methods::SessionSteerQueried`].\n\n# Next major\n\nNEXT_MAJOR(rho-protocol): replace SessionSteerParams::text with content: Vec<ContentBlock>, as a prompt carries, add from, idempotency_key and expected_turn to SessionSteerParams, and remove SessionSteerQuery, SessionSteerQueried and Service::steer_session_query.\n\n`SessionSteerParams` has only public fields and is not\n`#[non_exhaustive]`, so a field is a major change. Until then the schema\npublishes [`SESSION_STEER`](super::SESSION_STEER)'s params as this type.",
       "properties": {
@@ -24474,7 +24562,7 @@
       "type": "object"
     },
     "SessionSteerResponse": {
-      "description": "Result of [`SESSION_STEER`](super::SESSION_STEER): the running turn accepted the input, which\napplies at the turn's next model request as a\n[`SessionEvent::UserMessage`] carrying `id`. A turn that ends first drops\nit: a client that never saw it apply can offer it again.\n\nNo model request taking input is [`crate::ErrorCode::NotSteerable`], as\nis a turn that ended before it accepted the input.",
+      "description": "Result of [`SESSION_STEER`](super::SESSION_STEER): the running turn accepted the input, which\napplies at the turn's next model request as a\n[`SessionEvent::UserMessage`] carrying `id`. A turn that ends first drops\nit, unless the provider already took it: a client that never saw it apply\ncan offer it again.\n\nNo model request taking input is [`crate::ErrorCode::NotSteerable`], as\nis a turn that ended before it accepted the input.",
       "properties": {
         "id": {
           "$ref": "#/$defs/SteerId"
@@ -25060,6 +25148,847 @@
       },
       "required": [
         "model"
+      ],
+      "type": "object"
+    },
+    "SharedChangedParams": {
+      "type": "object"
+    },
+    "SharedChoice": {
+      "description": "A proposal as assessed on this machine. None means it cannot be\nassessed here, unlike Some([]), which needs no additional approval.",
+      "properties": {
+        "allows": {
+          "items": {
+            "$ref": "#/$defs/SharedEffect"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        },
+        "value": {
+          "items": {
+            "$ref": "#/$defs/SettingChange"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "value"
+      ],
+      "type": "object"
+    },
+    "SharedClassifier": {
+      "properties": {
+        "allow_threshold_percent": {
+          "format": "uint8",
+          "maximum": 255,
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "auth": {
+          "description": "Authentication method, never a credential.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "kind": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "model": {
+          "$ref": "#/$defs/ModelSelection"
+        },
+        "reasoning": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "model"
+      ],
+      "type": "object"
+    },
+    "SharedCount": {
+      "description": "One entry per writer that has changed this item. Absence means zero.",
+      "properties": {
+        "count": {
+          "format": "uint64",
+          "minimum": 1,
+          "type": "integer"
+        },
+        "writer": {
+          "$ref": "#/$defs/SharedWriter"
+        }
+      },
+      "required": [
+        "writer",
+        "count"
+      ],
+      "type": "object"
+    },
+    "SharedEffect": {
+      "anyOf": [
+        {
+          "properties": {
+            "from": {
+              "type": "string"
+            },
+            "key": {
+              "$ref": "#/$defs/SettingKey"
+            },
+            "kind": {
+              "const": "mode",
+              "type": "string"
+            },
+            "to": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "key",
+            "from",
+            "to"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "from": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/SharedClassifier"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "key": {
+              "$ref": "#/$defs/SettingKey"
+            },
+            "kind": {
+              "const": "classifier",
+              "type": "string"
+            },
+            "to": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/SharedClassifier"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            }
+          },
+          "required": [
+            "kind",
+            "key"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "from": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "key": {
+              "$ref": "#/$defs/SettingKey"
+            },
+            "kind": {
+              "const": "endpoint",
+              "type": "string"
+            },
+            "to": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "kind",
+            "key"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Any other value: one a later protocol minor adds.",
+          "properties": {
+            "kind": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object",
+          "x-rho-other": true
+        }
+      ]
+    },
+    "SharedExchange": {
+      "description": "Params and result of [`MESH_SHARED_EXCHANGE`]. Neither direction carries\nlocal settings or pending reasons. A stopped machine can still pass on stops.",
+      "properties": {
+        "records": {
+          "items": {
+            "$ref": "#/$defs/SharedRecord"
+          },
+          "type": "array"
+        },
+        "stops": {
+          "items": {
+            "$ref": "#/$defs/SharedStopRequest"
+          },
+          "type": "array"
+        },
+        "writer": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/SharedWriter"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "records",
+        "stops"
+      ],
+      "type": "object"
+    },
+    "SharedFollowParams": {
+      "description": "Follow exactly these records, replacing exactly this local value.",
+      "properties": {
+        "allows": {
+          "items": {
+            "$ref": "#/$defs/SharedEffect"
+          },
+          "type": "array"
+        },
+        "item": {
+          "$ref": "#/$defs/SettingKey"
+        },
+        "local": {
+          "$ref": "#/$defs/SharedLocal"
+        },
+        "seen": {
+          "items": {
+            "$ref": "#/$defs/SharedRecord"
+          },
+          "type": "array"
+        },
+        "writer": {
+          "$ref": "#/$defs/SharedWriter"
+        }
+      },
+      "required": [
+        "writer",
+        "item",
+        "seen",
+        "local",
+        "allows"
+      ],
+      "type": "object"
+    },
+    "SharedGetParams": {
+      "type": "object"
+    },
+    "SharedItem": {
+      "description": "This machine's view. An unusable record stays in `records`, not in the file.",
+      "properties": {
+        "choices": {
+          "description": "One assessment per distinct value. Never forwarded to another machine.",
+          "items": {
+            "$ref": "#/$defs/SharedChoice"
+          },
+          "type": "array"
+        },
+        "item": {
+          "$ref": "#/$defs/SettingKey"
+        },
+        "local": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/SharedLocal"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Absent if this machine doesn't know the setting."
+        },
+        "records": {
+          "description": "All concurrent changes, not just the one that arrived last.",
+          "items": {
+            "$ref": "#/$defs/SharedRecord"
+          },
+          "type": "array"
+        },
+        "status": {
+          "$ref": "#/$defs/SharedStatus"
+        },
+        "unanswered": {
+          "description": "This machine joined with a different value and hasn't answered yet.",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "item",
+        "records",
+        "status",
+        "choices",
+        "unanswered"
+      ],
+      "type": "object"
+    },
+    "SharedLocal": {
+      "description": "The value a person saw here. The revision changes when this machine\nfollows a record or pins an override, even one with the same value.",
+      "properties": {
+        "revision": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "value": {
+          "items": {
+            "$ref": "#/$defs/SettingChange"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "value"
+      ],
+      "type": "object"
+    },
+    "SharedMachine": {
+      "description": "A known participant and whether this machine has received its setup\nsince joining, even if there were no records or all were refused.",
+      "properties": {
+        "received": {
+          "type": "boolean"
+        },
+        "writer": {
+          "$ref": "#/$defs/SharedWriter"
+        }
+      },
+      "required": [
+        "writer",
+        "received"
+      ],
+      "type": "object"
+    },
+    "SharedOnlyHereParams": {
+      "description": "Pin `value` here only if both the shared counts and local value still match.",
+      "properties": {
+        "item": {
+          "$ref": "#/$defs/SettingKey"
+        },
+        "local": {
+          "$ref": "#/$defs/SharedLocal"
+        },
+        "seen": {
+          "items": {
+            "$ref": "#/$defs/SharedCount"
+          },
+          "type": "array"
+        },
+        "value": {
+          "items": {
+            "$ref": "#/$defs/SettingChange"
+          },
+          "type": "array"
+        },
+        "writer": {
+          "$ref": "#/$defs/SharedWriter"
+        }
+      },
+      "required": [
+        "writer",
+        "item",
+        "seen",
+        "local",
+        "value"
+      ],
+      "type": "object"
+    },
+    "SharedRecord": {
+      "description": "One change stamped once, wherever it is delivered. `item` is a setting\nkey, or the group's leading key (threshold, permission mode or model).",
+      "properties": {
+        "counts": {
+          "items": {
+            "$ref": "#/$defs/SharedCount"
+          },
+          "type": "array"
+        },
+        "item": {
+          "$ref": "#/$defs/SettingKey"
+        },
+        "through": {
+          "description": "Machines this copy came through. The receiver adds the authenticated\nsender itself, never relying on the sender to name itself.",
+          "items": {
+            "$ref": "#/$defs/DaemonId"
+          },
+          "type": "array",
+          "uniqueItems": true
+        },
+        "value": {
+          "items": {
+            "$ref": "#/$defs/SettingChange"
+          },
+          "type": "array"
+        },
+        "writer": {
+          "$ref": "#/$defs/SharedWriter"
+        }
+      },
+      "required": [
+        "item",
+        "value",
+        "writer",
+        "counts",
+        "through"
+      ],
+      "type": "object"
+    },
+    "SharedSetParams": {
+      "description": "`writer` is the receiving machine's current writer in both cases.",
+      "oneOf": [
+        {
+          "description": "Stamp a change against all counts the person saw, concatenating\nconcurrent records' counts without removing duplicates. Refuse\na stale view with [`crate::ErrorCode::ConfigConflict`].",
+          "properties": {
+            "item": {
+              "$ref": "#/$defs/SettingKey"
+            },
+            "local": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/SharedLocal"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Required when publishing this machine's displayed value."
+            },
+            "op": {
+              "const": "edit",
+              "type": "string"
+            },
+            "seen": {
+              "items": {
+                "$ref": "#/$defs/SharedCount"
+              },
+              "type": "array"
+            },
+            "value": {
+              "items": {
+                "$ref": "#/$defs/SettingChange"
+              },
+              "type": "array"
+            },
+            "writer": {
+              "$ref": "#/$defs/SharedWriter"
+            }
+          },
+          "required": [
+            "op",
+            "writer",
+            "item",
+            "seen",
+            "value"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Pass on the same change without approval or advancing counts.",
+          "properties": {
+            "op": {
+              "const": "deliver",
+              "type": "string"
+            },
+            "record": {
+              "$ref": "#/$defs/SharedRecord"
+            },
+            "writer": {
+              "$ref": "#/$defs/SharedWriter"
+            }
+          },
+          "required": [
+            "op",
+            "writer",
+            "record"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "SharedSettings": {
+      "anyOf": [
+        {
+          "properties": {
+            "items": {
+              "items": {
+                "$ref": "#/$defs/SharedItem"
+              },
+              "type": "array"
+            },
+            "kind": {
+              "const": "available",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "items"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "kind": {
+              "const": "unavailable",
+              "type": "string"
+            },
+            "reason": {
+              "$ref": "#/$defs/SharedUnavailable"
+            }
+          },
+          "required": [
+            "kind",
+            "reason"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Any other value: one a later protocol minor adds.",
+          "properties": {
+            "kind": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object",
+          "x-rho-other": true
+        }
+      ]
+    },
+    "SharedSetup": {
+      "description": "Result of [`SHARED_GET`] and [`SHARED_START`].",
+      "properties": {
+        "can_undo": {
+          "type": "boolean"
+        },
+        "machines": {
+          "description": "This writer if active, and every linked machine last known to share,\neven restricted or sleeping ones. Listing grants no right to stop one.",
+          "items": {
+            "$ref": "#/$defs/SharedMachine"
+          },
+          "type": "array"
+        },
+        "not_syncing": {
+          "description": "Peers that said they do not share since connecting. Others are unknown.",
+          "items": {
+            "$ref": "#/$defs/DaemonId"
+          },
+          "type": "array"
+        },
+        "settings": {
+          "$ref": "#/$defs/SharedSettings"
+        },
+        "writer": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/SharedWriter"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Absent when sharing is off."
+        }
+      },
+      "required": [
+        "settings",
+        "machines",
+        "not_syncing",
+        "can_undo"
+      ],
+      "type": "object"
+    },
+    "SharedStartParams": {
+      "type": "object"
+    },
+    "SharedStatus": {
+      "anyOf": [
+        {
+          "properties": {
+            "kind": {
+              "const": "separate",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "kind": {
+              "const": "following",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "kind": {
+              "const": "override",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "kind": {
+              "const": "conflict",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "kind": {
+              "const": "approval_required",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "kind": {
+              "const": "update_required",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "kind": {
+              "const": "sign_in_required",
+              "type": "string"
+            },
+            "provider": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "provider"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "kind": {
+              "const": "invalid",
+              "type": "string"
+            },
+            "message": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "message"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Any other value: one a later protocol minor adds.",
+          "properties": {
+            "kind": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object",
+          "x-rho-other": true
+        }
+      ]
+    },
+    "SharedStopParams": {
+      "properties": {
+        "stop_others": {
+          "description": "Other machines the person asked to stop, including sleeping ones.",
+          "items": {
+            "$ref": "#/$defs/SharedWriter"
+          },
+          "type": "array"
+        },
+        "undo": {
+          "description": "Restore unchanged settings here instead of keeping current values.",
+          "type": "boolean"
+        },
+        "writer": {
+          "$ref": "#/$defs/SharedWriter"
+        }
+      },
+      "required": [
+        "writer"
+      ],
+      "type": "object"
+    },
+    "SharedStopRequest": {
+      "description": "A delayed stop affects only the named generation and always keeps local values.",
+      "properties": {
+        "target": {
+          "$ref": "#/$defs/SharedWriter"
+        },
+        "through": {
+          "items": {
+            "$ref": "#/$defs/DaemonId"
+          },
+          "type": "array",
+          "uniqueItems": true
+        }
+      },
+      "required": [
+        "target",
+        "through"
+      ],
+      "type": "object"
+    },
+    "SharedStopResponse": {
+      "properties": {
+        "skipped": {
+          "description": "Items an undo left alone because they changed since sharing started.",
+          "items": {
+            "$ref": "#/$defs/SettingKey"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "skipped"
+      ],
+      "type": "object"
+    },
+    "SharedUnavailable": {
+      "anyOf": [
+        {
+          "properties": {
+            "kind": {
+              "const": "saving",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "kind": {
+              "const": "displaced",
+              "type": "string"
+            },
+            "message": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "message"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "kind": {
+              "const": "unreadable",
+              "type": "string"
+            },
+            "message": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "message"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Any other value: one a later protocol minor adds.",
+          "properties": {
+            "kind": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object",
+          "x-rho-other": true
+        }
+      ]
+    },
+    "SharedWriter": {
+      "description": "A machine gets a fresh random generation each time it joins. Delayed\noverrides and stops for a previous generation cannot target this one.",
+      "properties": {
+        "generation": {
+          "type": "string"
+        },
+        "machine": {
+          "$ref": "#/$defs/DaemonId"
+        }
+      },
+      "required": [
+        "machine",
+        "generation"
       ],
       "type": "object"
     },
@@ -25710,6 +26639,28 @@
           "description": "The runtime they run on, as its built-in agent or the agent that\nreports to its starter their `new` names; absent for rho's own\nloop, which the daemon never reports as `rho`, as from a daemon that\ndoes not name [`super::DaemonFeature::StartedSessionRuntimes`]. A\nclient reads `rho` as absent, and shows `Unknown`, a runtime a newer\ndaemon knows, as chosen but not one it can offer."
         }
       },
+      "type": "object"
+    },
+    "StartedSessionsSource": {
+      "description": "Whose choice the session follows or overrides. No `session` clears\nthe source, for example when the starter is deleted.",
+      "properties": {
+        "overridden": {
+          "type": "boolean"
+        },
+        "session": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/SessionId"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "overridden"
+      ],
       "type": "object"
     },
     "StatusParams": {
@@ -30695,6 +31646,14 @@
         "$ref": "#/$defs/MeshRenameResponse"
       }
     },
+    "rho/mesh/shared/exchange": {
+      "params": {
+        "$ref": "#/$defs/SharedExchange"
+      },
+      "result": {
+        "$ref": "#/$defs/SharedExchange"
+      }
+    },
     "rho/mesh/unlink": {
       "params": {
         "$ref": "#/$defs/MeshUnlinkParams"
@@ -31239,6 +32198,14 @@
         "$ref": "#/$defs/SessionSeenResponse"
       }
     },
+    "rho/session/started/inherit": {
+      "params": {
+        "$ref": "#/$defs/SessionStartedInheritParams"
+      },
+      "result": {
+        "$ref": "#/$defs/SessionStartedInheritResponse"
+      }
+    },
     "rho/session/steer": {
       "params": {
         "$ref": "#/$defs/SessionSteerQuery"
@@ -31285,6 +32252,54 @@
       },
       "result": {
         "$ref": "#/$defs/SessionControlActResponse"
+      }
+    },
+    "rho/shared/follow": {
+      "params": {
+        "$ref": "#/$defs/SharedFollowParams"
+      },
+      "result": {
+        "$ref": "#/$defs/SharedItem"
+      }
+    },
+    "rho/shared/get": {
+      "params": {
+        "$ref": "#/$defs/SharedGetParams"
+      },
+      "result": {
+        "$ref": "#/$defs/SharedSetup"
+      }
+    },
+    "rho/shared/only_here": {
+      "params": {
+        "$ref": "#/$defs/SharedOnlyHereParams"
+      },
+      "result": {
+        "$ref": "#/$defs/SharedItem"
+      }
+    },
+    "rho/shared/set": {
+      "params": {
+        "$ref": "#/$defs/SharedSetParams"
+      },
+      "result": {
+        "$ref": "#/$defs/SharedItem"
+      }
+    },
+    "rho/shared/start": {
+      "params": {
+        "$ref": "#/$defs/SharedStartParams"
+      },
+      "result": {
+        "$ref": "#/$defs/SharedSetup"
+      }
+    },
+    "rho/shared/stop": {
+      "params": {
+        "$ref": "#/$defs/SharedStopParams"
+      },
+      "result": {
+        "$ref": "#/$defs/SharedStopResponse"
       }
     },
     "rho/skills/delete": {
@@ -31457,6 +32472,11 @@
     "rho/session/event": {
       "params": {
         "$ref": "#/$defs/SessionEventEnvelope"
+      }
+    },
+    "rho/shared/changed": {
+      "params": {
+        "$ref": "#/$defs/SharedChangedParams"
       }
     }
   },

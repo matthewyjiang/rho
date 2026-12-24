@@ -79,6 +79,7 @@ pub(crate) enum ServiceCall {
     HoldSession(SessionHoldParams),
     SurfaceAction(SessionSurfaceActionParams),
     ConfigureSession(SessionConfigureParams),
+    InheritStartedSessions(SessionStartedInheritParams),
     SessionMcp(SessionMcpParams),
     SessionMcpCatalog(SessionMcpCatalogParams),
     SessionMcpResource(SessionMcpResourceParams),
@@ -158,6 +159,11 @@ pub(crate) enum ServiceCall {
     RefreshModels(ModelRefreshParams),
     GlobalFiles(GlobalFilesCall),
     Skills(SkillsCall),
+    SharedStart(SharedStartParams),
+    SharedStop(SharedStopParams),
+    SharedSet(SharedSetParams),
+    SharedOnlyHere(SharedOnlyHereParams),
+    SharedFollow(SharedFollowParams),
     Sync(SyncCall),
     Browser(BrowserCall),
     Mesh(MeshCall),
@@ -191,6 +197,11 @@ impl ServiceCall {
             method if method.starts_with(SkillsCall::PREFIX) => {
                 SkillsCall::decode(method, params).map(Self::Skills)
             }
+            SHARED_START => decode_params::<SharedStart>(params).map(Self::SharedStart),
+            SHARED_STOP => decode_params::<SharedStop>(params).map(Self::SharedStop),
+            SHARED_SET => decode_params::<SharedSet>(params).map(Self::SharedSet),
+            SHARED_ONLY_HERE => decode_params::<SharedOnlyHere>(params).map(Self::SharedOnlyHere),
+            SHARED_FOLLOW => decode_params::<SharedFollow>(params).map(Self::SharedFollow),
             method if method.starts_with(SyncCall::PREFIX) => {
                 SyncCall::decode(method, params).map(Self::Sync)
             }
@@ -234,6 +245,9 @@ impl ServiceCall {
             }
             SESSION_CONFIGURE => {
                 decode_params::<SessionConfigure>(params).map(Self::ConfigureSession)
+            }
+            SESSION_STARTED_INHERIT => {
+                decode_params::<SessionStartedInherit>(params).map(Self::InheritStartedSessions)
             }
             SESSION_MCP => decode_params::<SessionMcp>(params).map(Self::SessionMcp),
             SESSION_MCP_CATALOG => {
@@ -415,6 +429,7 @@ impl ServiceCall {
             | Self::ReloadSessionHooks(SessionHooksReloadParams { session, .. })
             | Self::RefreshSessionCommands(SessionCommandsRefreshParams { session, .. })
             | Self::ConfigureSession(SessionConfigureParams { session, .. })
+            | Self::InheritStartedSessions(SessionStartedInheritParams { session })
             | Self::RenameSession(SessionRenameParams { session, .. })
             | Self::MarkSession(SessionMarkParams { session, .. }) => Some(session),
             Self::Browser(call) => call.session(),
@@ -487,6 +502,11 @@ impl ServiceCall {
             | Self::SeeSession(_)
             | Self::GlobalFiles(_)
             | Self::Skills(_)
+            | Self::SharedStart(_)
+            | Self::SharedStop(_)
+            | Self::SharedSet(_)
+            | Self::SharedOnlyHere(_)
+            | Self::SharedFollow(_)
             | Self::Sync(_) => None,
         }
     }
@@ -498,6 +518,9 @@ impl ServiceCall {
             // Driving a browser for a person: each input after the last.
             Self::Browser(call) if call.drives() => Schedule::Lane,
             Self::Browser(_) => Schedule::OwnTask,
+            // Keep child settings in request order without waiting for a turn.
+            Self::InheritStartedSessions(_) => Schedule::Lane,
+            Self::ConfigureSession(params) if params.change.for_started_sessions() => Schedule::Lane,
             // Behind the changes and turns read before it
             // ([`crate::SessionOrder`]).
             Self::PromptSession(SessionPromptQuery {
@@ -608,6 +631,11 @@ impl ServiceCall {
             | Self::RefreshModels(_)
             | Self::GlobalFiles(_)
             | Self::Skills(_)
+            | Self::SharedStart(_)
+            | Self::SharedStop(_)
+            | Self::SharedSet(_)
+            | Self::SharedOnlyHere(_)
+            | Self::SharedFollow(_)
             | Self::Sync(_)
             | Self::Mesh(_) => Schedule::OwnTask,
             Self::Host(call) if call.in_place() => Schedule::InPlace,
@@ -688,6 +716,9 @@ impl ServiceCall {
             Self::HoldSession(params) => answer::<SessionHold, _>(|| service.hold_session(params)),
             Self::ConfigureSession(params) => {
                 answer::<SessionConfigure, _>(|| service.configure_session(params))
+            }
+            Self::InheritStartedSessions(params) => {
+                answer::<SessionStartedInherit, _>(|| service.inherit_started_sessions(params))
             }
             Self::SessionMcp(params) => {
                 answer::<SessionMcpAnswered, _>(|| service.answer_session_mcp(params))
@@ -913,6 +944,15 @@ impl ServiceCall {
             }
             Self::GlobalFiles(call) => call.run(service),
             Self::Skills(call) => call.run(service),
+            Self::SharedStart(params) => answer::<SharedStart, _>(|| service.shared_start(params)),
+            Self::SharedStop(params) => answer::<SharedStop, _>(|| service.shared_stop(params)),
+            Self::SharedSet(params) => answer::<SharedSet, _>(|| service.shared_set(params)),
+            Self::SharedOnlyHere(params) => {
+                answer::<SharedOnlyHere, _>(|| service.shared_only_here(params))
+            }
+            Self::SharedFollow(params) => {
+                answer::<SharedFollow, _>(|| service.shared_follow(params))
+            }
             Self::Sync(call) => call.run(service),
             Self::Mesh(call) => boxed(|| call.run(service.host().mesh(), caller.clone())),
             Self::Browser(call) => boxed(|| call.run(service, caller.connection)),

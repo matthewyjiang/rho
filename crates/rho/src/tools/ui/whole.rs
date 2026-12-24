@@ -10,9 +10,7 @@ use std::{
     sync::{LazyLock, Mutex, PoisonError},
 };
 
-use rho_a2ui::{
-    Catalog, Functions, MessageProcessor, Pointer, Surface, Validation, PROTOCOL_VERSION,
-};
+use rho_a2ui::{MessageProcessor, Pointer, Surface, Validation, PROTOCOL_VERSION};
 use serde_json::{json, Map, Value};
 
 use super::reach::reached;
@@ -25,13 +23,8 @@ const MAX_DATA_DEPTH: usize = 50;
 /// Applies messages the session's surfaces accepted before. One for the
 /// process, since compiling the catalog costs more than what it reads here;
 /// it holds a surface only while [`whole_surface`] runs.
-static READER: LazyLock<Mutex<MessageProcessor>> = LazyLock::new(|| {
-    let mut reader = MessageProcessor::new(Validation::Skip);
-    reader
-        .add_catalog(Catalog::basic().clone(), Functions::basic())
-        .expect("the basic catalog compiles");
-    Mutex::new(reader)
-});
+static READER: LazyLock<Mutex<MessageProcessor>> =
+    LazyLock::new(|| Mutex::new(super::surface_processor(Validation::Skip)));
 
 /// The messages that build `surface` as `messages` leave it, all of them
 /// about it, accepted by the session's surfaces, and oldest first from one

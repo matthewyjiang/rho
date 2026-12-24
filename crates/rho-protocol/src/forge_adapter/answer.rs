@@ -5,8 +5,8 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Deserializer, Serialize};
 
 use super::{
-    CommitId, CustomAction, CustomGroup, LinkHost, Mergeable, OrLater, Repo, Review, Timestamp,
-    WebUrl, PROTOCOL,
+    CommitId, CustomAction, CustomGroup, LinkHost, Mergeable, OrLater, Repo, RepoHead, Review,
+    Timestamp, WebUrl, PROTOCOL,
 };
 
 /// What `describe` answers: who the adapter is and what it can do.
@@ -122,6 +122,13 @@ pub struct Summary {
     /// the adapter does not say, which is not the same as `none`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub review: Option<Review>,
+    /// Each repository the pull request changes, each once, with its head
+    /// there, when it changes more than one. Each `head_oid` is required
+    /// when `head_oid` is. rho reads the detail again when any of them
+    /// changes, and a pinned action is refused when any has moved.
+    #[serde(default, deserialize_with = "null_as_default")]
+    #[schemars(with = "Option<Vec<RepoHead>>")]
+    pub repos: Vec<RepoHead>,
 }
 
 /// Where a pull request is.

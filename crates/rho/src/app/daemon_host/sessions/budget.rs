@@ -136,9 +136,10 @@ pub(super) async fn admit(
     let permits = match acquire.as_mut().now_or_never() {
         Some(permits) => permits,
         None => {
-            // Answered as begun, but not recorded so: nothing ran yet, so
-            // a later daemon runs the prompt when it is sent again.
-            view.accepted();
+            // Answered as begun, but not recorded so: nothing ran yet.
+            if !view.accept() {
+                return Err(Withdrawn);
+            }
             tokio::select! {
                 biased;
                 () = stopping.cancelled() => None,

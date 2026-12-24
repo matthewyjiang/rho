@@ -7,7 +7,6 @@
 
 use crate::tui::DefaultTerminal;
 
-use super::session_attach::AttachPhase;
 use super::{
     app_state::PointerAction, command_actions::CommandSubmission, commands, App, ComposerMode,
     TurnPrompt,
@@ -47,8 +46,7 @@ impl App {
             }
             PointerAction::CycleReasoning => self.cycle_daemon_reasoning()?,
             PointerAction::AttachChild(child) => {
-                self.attach_child(child, AttachPhase::Idle { terminal })
-                    .await;
+                self.attach_child(child, terminal).await;
             }
         }
         Ok(())
@@ -66,7 +64,7 @@ impl App {
             PointerAction::ConfirmInlineChoice => {}
             PointerAction::SubmitPicker => {
                 if matches!(self.input_ui.composer(), ComposerMode::Picker(_)) {
-                    self.submit_picker_selection_during_turn().await?;
+                    self.submit_picker_selection_during_turn(terminal).await?;
                 }
             }
             PointerAction::RunCommand(text) => {
@@ -78,7 +76,7 @@ impl App {
             // The daemon queues the change behind the turn.
             PointerAction::CycleReasoning => self.cycle_daemon_reasoning()?,
             PointerAction::AttachChild(child) => {
-                self.attach_child(child, AttachPhase::DuringTurn).await;
+                self.attach_child(child, terminal).await;
             }
         }
         Ok(())

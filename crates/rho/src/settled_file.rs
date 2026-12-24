@@ -6,7 +6,7 @@
 //! Bypass, another credential store. So a file that changed since rho last
 //! read it counts only once it has stayed the same for [`QUIET`], or
 //! [`QUIET_WITHOUT_MODE`] when it lost its permission mode or, in a process
-//! that has not read it before, sets none. A file that keeps changing past
+//! that has read no whole text of it, sets none. A file that keeps changing past
 //! the wait is an error, never settings.
 //!
 //! A file unchanged since rho read it costs one read, and so does one whose
@@ -16,8 +16,9 @@
 //! whatever they say.
 //!
 //! What this cannot catch: a program that stops for longer than the wait
-//! with a file on disk that loads, and a cut-off file whose times wrongly say
-//! it is old, unless it lost something since the last read. A process that
+//! with a file on disk that loads, or whose settings only don't fit together,
+//! and a cut-off file whose times wrongly say it is old, unless it lost
+//! something since the last read. A process that
 //! has not read the file before waits only [`QUIET`] for one that is
 //! missing, whose directory tells little about it, and only [`QUIET`] after
 //! the last change once it has waited [`QUIET_WITHOUT_MODE`] in all.
@@ -56,16 +57,14 @@ const COARSE: Duration = Duration::from_secs(2);
 const STEP: Duration = Duration::from_millis(50);
 
 /// The last look at a settings file whose text counted.
-#[derive(Default)]
 struct Settled {
     look: Look,
-    /// Whether the last text that parsed set a permission mode stricter
-    /// than the default.
-    restricted: bool,
+    /// What the last text that said something of the permission mode said.
+    mode: ModeBefore,
 }
 
 /// What one look at a file found.
-#[derive(Clone, Default)]
+#[derive(Clone)]
 struct Look {
     /// `None` when no file is there.
     text: Option<Vec<u8>>,
@@ -77,11 +76,13 @@ struct Look {
 /// What this process knows of the permission mode a file had.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum ModeBefore {
-    /// Nothing: a `config.toml` it has not read before.
+    /// Nothing: it has not read this `config.toml` yet, or only texts that
+    /// are [`FileMode::Unknown`].
     Unknown,
     /// It was stricter than the default.
     Stricter,
-    /// There was none that a text without one could have lost.
+    /// It had none stricter than the default, or is a file that cannot set
+    /// one.
     Open,
 }
 
@@ -154,11 +155,7 @@ impl<'a> Reading<'a> {
         let mut reading = Self {
             path,
             quiet: Duration::ZERO,
-            mode_before: match last {
-                None => unread,
-                Some(last) if last.restricted => ModeBefore::Stricter,
-                Some(_) => ModeBefore::Open,
-            },
+            mode_before: last.map_or(unread, |last| last.mode),
             started: found,
             found,
             checked: found,
@@ -167,8 +164,12 @@ impl<'a> Reading<'a> {
         };
         if !last.is_some_and(|last| reading.look.found_the_same_as(&last.look)) {
             reading.quiet = reading.quiet_time();
-            if !last.is_some_and(|last| reading.lost_some_of(last)) {
-                reading.same_before = reading.look.age();
+            // A save of a younger file may be pausing right now, so the short
+            // wait begins only here.
+            let age = reading.look.age();
+            let counts = age >= QUIET || reading.quiet == QUIET_WITHOUT_MODE;
+            if counts && !last.is_some_and(|last| reading.lost_some_of(last)) {
+                reading.same_before = age;
             }
         }
         Ok(reading)
@@ -183,27 +184,27 @@ impl<'a> Reading<'a> {
     }
 
     /// Whether the file may be without a permission mode only because it is
-    /// not whole. One that is not there says nothing of what it held.
+    /// not whole. One that is not there, and was not read before, says
+    /// nothing of what it held.
     fn may_miss_its_mode(&self) -> bool {
         let mode = self.look.text.as_deref().map(permission_mode_in);
         match (self.mode_before, mode) {
             (ModeBefore::Open, _)
             | (_, Some(FileMode::Stricter | FileMode::Default))
             | (ModeBefore::Unknown, None) => false,
-            (ModeBefore::Stricter, None) | (_, Some(FileMode::Unset | FileMode::Unreadable)) => {
-                true
-            }
+            (ModeBefore::Stricter, None) | (_, Some(FileMode::Unset | FileMode::Unknown)) => true,
         }
     }
 
     fn lost_some_of(&self, last: &Settled) -> bool {
         let len = |text: &Option<Vec<u8>>| text.as_ref().map_or(0, Vec::len);
-        len(&self.look.text) < len(&last.look.text) || self.may_miss_its_mode()
+        len(&self.look.text) < len(&last.look.text)
+            || (self.mode_before == ModeBefore::Stricter && self.may_miss_its_mode())
     }
 
     /// Whether the text counts now; an error once the wait is over.
     ///
-    /// A first read waits for a missing mode no longer than
+    /// While the mode is unknown, a read waits for one no longer than
     /// [`QUIET_WITHOUT_MODE`] in all, also when the file changes meanwhile:
     /// after that, [`QUIET`] since the last change is enough.
     fn settled(&self) -> io::Result<bool> {
@@ -237,7 +238,7 @@ impl<'a> Reading<'a> {
     }
 
     fn finish(self) -> io::Result<Option<String>> {
-        remember(self.path, &self.look);
+        remember(self.path, &self.look, self.mode_before);
         text(self.look.text)
     }
 }
@@ -272,7 +273,7 @@ pub(crate) fn replace(
             text: Some(text.as_bytes().to_vec()),
             changed: last_change(path),
         };
-        remember(path, &written);
+        remember(path, &written, ModeBefore::Open);
     }
     Ok(replaced)
 }
@@ -396,20 +397,25 @@ fn settled() -> MutexGuard<'static, HashMap<PathBuf, Settled>> {
     SETTLED.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
-fn remember(path: &Path, look: &Look) {
+/// Takes `look` as the last one. The mode stays as known `before` when its
+/// text says nothing of it.
+fn remember(path: &Path, look: &Look, before: ModeBefore) {
     let mut settled = settled();
-    let last = settled.entry(key(path)).or_default();
+    let key = key(path);
     // Every touch of a file passes here, and most find it unchanged.
-    if look.found_the_same_as(&last.look) {
+    if settled
+        .get(&key)
+        .is_some_and(|last| look.found_the_same_as(&last.look))
+    {
         return;
     }
-    last.restricted = match look.text.as_deref().map(permission_mode_in) {
-        Some(FileMode::Stricter) => true,
-        Some(FileMode::Default | FileMode::Unset) | None => false,
-        // Never used, so it lifts no restriction.
-        Some(FileMode::Unreadable) => last.restricted,
+    let mode = match look.text.as_deref().map(permission_mode_in) {
+        Some(FileMode::Stricter) => ModeBefore::Stricter,
+        Some(FileMode::Default | FileMode::Unset) | None => ModeBefore::Open,
+        Some(FileMode::Unknown) => before,
     };
-    last.look = look.clone();
+    let look = look.clone();
+    settled.insert(key, Settled { look, mode });
 }
 
 #[cfg(not(test))]

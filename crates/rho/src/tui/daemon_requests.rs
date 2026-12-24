@@ -36,17 +36,16 @@ use std::{
 
 use rho_protocol::{
     methods::{
-        ConfigSet, SessionBackgroundStop, SessionConfigure, SessionDelete, SessionHooksReload,
-        SessionInspect, SessionMcpReload, SessionPrompt, SessionRename, SessionRewind,
-        SessionRewindPreview,
+        ConfigSet, SessionBackgroundStop, SessionConfigure, SessionHooksReload, SessionInspect,
+        SessionMcpReload, SessionPrompt, SessionRename, SessionRewind, SessionRewindPreview,
     },
     BackgroundItem, ClientEnvironment, ClientError, ConfigNamespace, ConfigSetParams,
     ConfigSetResponse, ConfigWriter, ContentBlock, ErrorCode, HooksReloadOutcome, IdempotencyKey,
     ProcessOutputParams, PromptAuthor, SessionBackgroundStopParams, SessionChange,
-    SessionConfigureParams, SessionDeleteParams, SessionHooksReloadParams, SessionId,
-    SessionInspectParams, SessionInspectResponse, SessionMcpReloadParams, SessionPromptParams,
-    SessionRenameParams, SessionReport, SessionRewindParams, SessionRewindPreviewParams,
-    SessionRewindResponse, TreeNodeId,
+    SessionConfigureParams, SessionHooksReloadParams, SessionId, SessionInspectParams,
+    SessionInspectResponse, SessionMcpReloadParams, SessionPromptParams, SessionRenameParams,
+    SessionReport, SessionRewindParams, SessionRewindPreviewParams, SessionRewindResponse,
+    TreeNodeId,
 };
 use tokio::sync::{mpsc, oneshot, watch};
 
@@ -70,7 +69,7 @@ mod jobs_follow;
 mod reads;
 
 enum Request {
-    Configure(SessionChange, Asked, Option<Arc<Link>>),
+    Configure(SessionChange, Asked, Option<Arc<Link>>, Unanswered),
     Fence(oneshot::Sender<anyhow::Result<()>>),
     /// `rho/session/rewind` of `checkpoint`, held to `tip`.
     Rewind {
@@ -90,6 +89,9 @@ enum Request {
         result: oneshot::Sender<anyhow::Result<()>>,
     },
 }
+
+/// Held by a change from when it is queued until it is answered.
+type Unanswered = Arc<()>;
 
 /// Who asked for a change, which decides whether its end is reported.
 enum Asked {
@@ -268,11 +270,6 @@ enum Change {
     /// Reloads the session's hooks, then reads its hooks report, for
     /// `/hooks`.
     ReloadHooks,
-    /// Deletes saved sessions, in order; `result` takes each one's refusal.
-    Delete {
-        sessions: Vec<String>,
-        result: oneshot::Sender<Vec<Result<(), String>>>,
-    },
     /// A settings write, whose end `words` says.
     SetConfig {
         params: ConfigSetParams,
@@ -330,25 +327,15 @@ impl SettingsWords {
     }
 }
 
-/// Deletes saved sessions through the daemon, which can let go of one it
-/// holds open: see [`DaemonRequests::deleter`].
+/// Looks again whether the sessions that call the person are still there,
+/// also for work that outlives a borrow of the session.
 #[derive(Clone)]
-pub(super) struct SessionDeleter(mpsc::UnboundedSender<Control>);
+pub(super) struct SessionCallsRecheck(mpsc::UnboundedSender<Control>);
 
-impl SessionDeleter {
-    /// Asks the daemon to delete each of `sessions`; one answer each, in
-    /// order, a refusal as the daemon worded it.
-    pub(super) async fn delete(&self, sessions: Vec<String>) -> Vec<Result<(), String>> {
-        let lost = vec![Err(LOST.to_owned()); sessions.len()];
-        let (result, answers) = oneshot::channel();
-        if self
-            .0
-            .send(Control::Change(Change::Delete { sessions, result }))
-            .is_err()
-        {
-            return lost;
-        }
-        answers.await.unwrap_or(lost)
+impl SessionCallsRecheck {
+    pub(super) fn ask(&self) {
+        // Once the requests ended, nothing calls.
+        let _ = self.0.send(Control::Read(Read::SessionCalls));
     }
 }
 
@@ -361,6 +348,7 @@ pub(super) struct DaemonRequests {
     /// Set once a change saved rows, which saves a session that had
     /// nothing saved yet.
     saved_rows: Arc<AtomicBool>,
+    unanswered: Unanswered,
     /// The settings a change sent from here moved, once the daemon took it.
     picks: Arc<Mutex<SettingOrigins>>,
 }
@@ -525,33 +513,6 @@ impl DaemonRequests {
                             "could not rename session: {error}"
                         )));
                     }
-                    Change::Delete { sessions, result } => {
-                        let mut answers = Vec::with_capacity(sessions.len());
-                        for session in sessions {
-                            // A session this TUI left is no longer attached;
-                            // one a client still shows, this TUI's own
-                            // included, is not this delete's to take.
-                            let params = SessionDeleteParams {
-                                session: SessionId::new(session),
-                                unless_attached: true,
-                                work: rho_protocol::DeleteWork::Refuse,
-                            };
-                            let answer = on_connection(&mut control_target, &daemon, |link| {
-                                let params = params.clone();
-                                async move { link.request::<SessionDelete>(&params).await }
-                            })
-                            .await;
-                            answers.push(match answer {
-                                Some(Ok(_)) => Ok(()),
-                                // The daemon's own words name the session
-                                // and what holds it.
-                                Some(Err(ClientError::Rpc { error, .. })) => Err(error.message),
-                                Some(Err(error)) => Err(error.to_string()),
-                                None => Err(LOST.to_owned()),
-                            });
-                        }
-                        let _ = result.send(answers);
-                    }
                     Change::SetConfig { mut params, words } => {
                         params.writer = Some(writer.clone());
                         let answer = on_connection(&mut control_target, &daemon, |link| {
@@ -578,7 +539,7 @@ impl DaemonRequests {
                     Request::Fence(done) => {
                         let _ = done.send(Ok(()));
                     }
-                    Request::Configure(change, asked, pinned) => {
+                    Request::Configure(change, asked, pinned, _unanswered) => {
                         let failure = change_failure(&change);
                         let saves_rows = matches!(
                             change,
@@ -711,7 +672,14 @@ impl DaemonRequests {
             control_task,
             saved_rows,
             picks,
+            unanswered: Unanswered::default(),
         }
+    }
+
+    /// How many changes the daemon has yet to answer. It has at most the
+    /// first; dropping this drops the rest.
+    pub(super) fn unanswered_changes(&self) -> usize {
+        Arc::strong_count(&self.unanswered) - 1
     }
 
     /// The settings a pick sent from here moved, as chosen, once the
@@ -758,9 +726,8 @@ impl DaemonRequests {
             .map_err(|_| anyhow::anyhow!(LOST))
     }
 
-    pub(super) fn recheck_session_calls(&self) {
-        // Once the requests ended, nothing calls.
-        let _ = self.control.send(Control::Read(Read::SessionCalls));
+    pub(super) fn session_calls_recheck(&self) -> SessionCallsRecheck {
+        SessionCallsRecheck(self.control.clone())
     }
 
     pub(super) fn request_processes(
@@ -790,12 +757,6 @@ impl DaemonRequests {
             .map_err(|_| anyhow::anyhow!(LOST))
     }
 
-    /// A handle that deletes sessions through the daemon, for work that
-    /// outlives a borrow of the session.
-    pub(super) fn deleter(&self) -> SessionDeleter {
-        SessionDeleter(self.control.clone())
-    }
-
     /// Writes settings without waiting for the active turn.
     pub(super) fn set_config(
         &self,
@@ -816,7 +777,12 @@ impl DaemonRequests {
         pinned: Option<Arc<Link>>,
     ) -> anyhow::Result<()> {
         self.sender
-            .send(Request::Configure(change, Asked::ByApp { made_on }, pinned))
+            .send(Request::Configure(
+                change,
+                Asked::ByApp { made_on },
+                pinned,
+                Arc::clone(&self.unanswered),
+            ))
             .map_err(|_| anyhow::anyhow!(LOST))
     }
 
@@ -848,6 +814,7 @@ impl DaemonRequests {
                 change,
                 Asked::AtLaunch,
                 /*pinned*/ None,
+                Arc::clone(&self.unanswered),
             ))
             .map_err(|_| anyhow::anyhow!(LOST))
     }
