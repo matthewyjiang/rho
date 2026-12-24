@@ -8,6 +8,8 @@ mod access;
 pub(crate) mod edit_lock;
 mod replace;
 
+#[cfg(test)]
+pub(crate) use replace::stranding;
 pub(crate) use replace::{replace_if_unchanged, ReplaceError, Replacement};
 
 /// How hard an atomic write works to survive a power loss.
