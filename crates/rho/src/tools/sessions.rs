@@ -30,6 +30,7 @@ use crate::{
 mod control;
 
 pub(crate) use control::queue_in_agent_budget;
+pub(super) use control::trigger_target;
 
 /// What a `sessions` call does, by its arguments: reads saved history, or
 /// calls the session-control core. Every reader of a call routes it here,

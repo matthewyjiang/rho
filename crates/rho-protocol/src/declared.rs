@@ -328,6 +328,13 @@ const NEEDS_ANSWER: &[&str] = &[
     // comparing tells whether a guessed secret is right.
     SYNC_COMPARE,
     SYNC_EXPORT,
+    // A trigger's check runs a command with the user's authority, and its
+    // prompt starts turns, with no one there. A session's agent has the
+    // `trigger` tool, which its permissions hold.
+    TRIGGERS_PAUSE,
+    TRIGGERS_REMOVE,
+    TRIGGERS_RUN,
+    TRIGGERS_SAVE,
     // Reveals activity across the entire home, not just the caller's sessions.
     USAGE_HISTORY_READ,
     // A delete takes uncommitted work with it, after a person saw what it

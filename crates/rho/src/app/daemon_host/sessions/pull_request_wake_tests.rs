@@ -1,7 +1,7 @@
 use std::sync::Arc;
 
 use pretty_assertions::assert_eq;
-use rho_protocol::{DetachReason, SessionSetup};
+use rho_protocol::{DetachReason, SessionSetup, Trigger, TriggerTarget};
 use rho_sdk::SessionId;
 use tempfile::TempDir;
 use tokio::sync::mpsc::UnboundedReceiver;
@@ -20,6 +20,7 @@ use crate::{
             wire::session_to_wire,
         },
         pull_requests::{PullRequestInbox, ScriptedForge},
+        triggers::By,
     },
     caller_context::CallerContext,
 };
@@ -123,6 +124,10 @@ enum Case {
     QuietWake,
     /// Its last watch ends, then a wake request comes with no news.
     UnwatchedWake,
+    /// As [`Self::UnwatchedWake`], with a trigger that runs in it by hand.
+    TriggerWake,
+    /// As [`Self::TriggerWake`], the trigger removed before the wake.
+    TriggerRemoved,
     /// News comes, and its wake reopens it, which the stopping daemon
     /// refuses.
     NewsWake,
@@ -135,7 +140,8 @@ enum Case {
 }
 
 // Covers: an opening the idle unload kept waits while a quiet watch may
-// still bring news, and goes once the last watch ended, once a reopen for
+// still bring news or a trigger runs in it, and goes once the last watch
+// ended and the last trigger is removed, once a reopen for
 // news used it, refused or not, when any request reopens the session, and
 // when it is deleted; news that came during the unload asks for a wake.
 // A kept opening holds the client's credentials, so one kept past its use
@@ -151,6 +157,8 @@ async fn a_kept_opening_goes_once_nothing_needs_it() {
     let cases = [
         (Case::QuietWake, observed(true, false, false)),
         (Case::UnwatchedWake, observed(false, false, false)),
+        (Case::TriggerWake, observed(true, false, false)),
+        (Case::TriggerRemoved, observed(false, false, false)),
         (Case::NewsWake, observed(false, false, true)),
         (Case::NewsDuringUnload, observed(true, true, true)),
         (Case::Reopened, observed(false, false, false)),
@@ -163,11 +171,20 @@ async fn a_kept_opening_goes_once_nothing_needs_it() {
             // The poller's.
             watching.observed();
         }
+        let triggers = watching.sessions.triggers().clone();
+        if let Case::TriggerWake | Case::TriggerRemoved = case {
+            let session = session_to_wire(watching.id().clone());
+            let trigger = Trigger::new("ci", "Look.", TriggerTarget::Session { session });
+            triggers.save(trigger, By::Person).await.unwrap();
+        }
         watching.unload();
         match case {
             Case::QuietWake => watching.wake().await,
             Case::NewsDuringUnload => {}
-            Case::UnwatchedWake => {
+            Case::UnwatchedWake | Case::TriggerWake | Case::TriggerRemoved => {
+                if let Case::TriggerRemoved = case {
+                    triggers.remove("ci").unwrap();
+                }
                 watching.inbox.unwatch(TEST_PULL_REQUEST).await.unwrap();
                 watching.wake().await;
             }

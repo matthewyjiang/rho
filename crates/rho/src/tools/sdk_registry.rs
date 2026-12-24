@@ -64,6 +64,7 @@ pub struct ToolSetOptions {
     environment: crate::session_environment::SessionEnvironment,
     surfaces: Option<super::ui::SurfaceHost>,
     pull_requests: Option<crate::app::pull_requests::PullRequestInbox>,
+    triggers: Option<crate::app::triggers::TriggerInbox>,
     browser: Option<crate::browser::SessionBrowser>,
     caller: ToolCaller,
     result_limit: Option<usize>,
@@ -87,6 +88,7 @@ impl ToolSetOptions {
             environment: Default::default(),
             surfaces: None,
             pull_requests: None,
+            triggers: None,
             browser: None,
             caller: ToolCaller::RhoLoop,
             result_limit: None,
@@ -123,6 +125,13 @@ impl ToolSetOptions {
         pull_requests: Option<crate::app::pull_requests::PullRequestInbox>,
     ) -> Self {
         self.pull_requests = pull_requests;
+        self
+    }
+
+    /// Supplies the session's side of the daemon's triggers, whose runs its
+    /// turns take even without the `trigger` tool: a person's may come too.
+    pub(crate) fn triggers(mut self, triggers: Option<crate::app::triggers::TriggerInbox>) -> Self {
+        self.triggers = triggers;
         self
     }
 
@@ -269,6 +278,8 @@ pub struct AppToolSet {
     /// The session's side of the daemon's pull request service, when the
     /// pull request tools are installed.
     pull_requests: Option<crate::app::pull_requests::PullRequestInbox>,
+    /// The session's side of the triggers, when the daemon wakes it.
+    triggers: Option<crate::app::triggers::TriggerInbox>,
     /// The credentials of the session the tools belong to.
     credentials: Arc<dyn rho_providers::credentials::CredentialStore>,
     /// What the tools see of the session's secrets, which the runtime and
@@ -313,6 +324,7 @@ impl AppToolSet {
             todo: super::todo::TodoState::default(),
             surfaces: None,
             pull_requests: None,
+            triggers: None,
             credentials,
             secrets: Default::default(),
         }
@@ -329,6 +341,7 @@ impl AppToolSet {
             environment,
             surfaces,
             pull_requests,
+            triggers,
             browser,
             caller,
             result_limit,
@@ -423,6 +436,13 @@ impl AppToolSet {
             }
             tool_set.pull_requests = Some(inbox);
         }
+        if let Some(inbox) = &triggers {
+            let bundle = super::trigger::bundle(inbox, &capabilities, &environment, config);
+            if let Some(bundle) = bundle {
+                tool_set.add_bundle(bundle);
+            }
+        }
+        tool_set.triggers = triggers;
         if let Some(browser) = browser {
             // A person drives the session's tabs from a client whether or
             // not its agent has the browser tools.
@@ -690,6 +710,11 @@ impl AppToolSet {
     /// offers the pull request tools.
     pub(crate) fn pull_requests(&self) -> Option<&crate::app::pull_requests::PullRequestInbox> {
         self.pull_requests.as_ref()
+    }
+
+    /// The session's side of the triggers, when the daemon wakes it.
+    pub(crate) fn triggers(&self) -> Option<&crate::app::triggers::TriggerInbox> {
+        self.triggers.as_ref()
     }
 
     /// The built-in tools the session reaches only through `codemode`, for

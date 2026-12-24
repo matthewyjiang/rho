@@ -90,6 +90,8 @@ pub(crate) mod subagent_messaging;
 pub(crate) mod subagent_pool;
 mod title_agent;
 mod tools_prompt;
+pub(crate) mod triggers;
+mod triggers_cli;
 pub(crate) mod user_login;
 pub(crate) mod workflow_cli;
 pub(crate) mod workflow_runtime;

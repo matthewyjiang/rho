@@ -93,6 +93,9 @@ pub enum DaemonNotification {
     /// follows the job list ([`crate::JobListQuery::following`]); apply it with
     /// [`crate::JobListResponse::apply`].
     JobChanged(JobChangedParams),
+    /// `rho/triggers/changed`: every trigger, for a connection that listed
+    /// them.
+    TriggersChanged(TriggerList),
     /// `rho/daemon/stopping`: the daemon closes the connection next, and
     /// what it does then. Only responses may follow it.
     DaemonStopping(DaemonStoppingParams),
@@ -844,6 +847,9 @@ fn decode(notification: jsonrpc::Notification) -> Result<DaemonNotification, Par
         decode_params::<ModelChangedNotification>(params).map(DaemonNotification::ModelsChanged)
     } else if method == JOB_CHANGED {
         decode_params::<JobChangedNotification>(params).map(DaemonNotification::JobChanged)
+    } else if method == TRIGGERS_CHANGED {
+        decode_params::<TriggersChangedNotification>(params)
+            .map(DaemonNotification::TriggersChanged)
     } else if method == DAEMON_STOPPING {
         decode_params::<DaemonStoppingNotification>(params).map(DaemonNotification::DaemonStopping)
     } else if method == BROWSER_FRAME {

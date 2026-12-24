@@ -24,6 +24,7 @@ use crate::{
         self_questions::AnswerInbox,
         session_runtime::BackgroundWait,
         subagent_manager::SubagentManager,
+        triggers::TriggerInbox,
     },
     tools::{
         process::{LiveProcessSummary, ProcessManager, ProcessRole},
@@ -57,6 +58,9 @@ pub(super) struct AwaitedWork {
     /// watch is neither running work nor a result: it never keeps the
     /// session active or loaded.
     pull_requests: Option<PullRequestInbox>,
+    /// The runs of triggers that go to the session, which are results. One
+    /// that may run later is as quiet as a watch.
+    triggers: Option<TriggerInbox>,
     /// Notices of turns the session started in other sessions, which are
     /// results; such a turn still under way is running work.
     peers: Option<PeerInbox>,
@@ -79,15 +83,18 @@ impl AwaitedWork {
             subagents,
             surfaces,
             pull_requests,
+            triggers,
             peers,
             answers,
         } = sources;
-        let (subagents, surfaces, pull_requests, peers, answers) = match wait {
+        let (subagents, surfaces, pull_requests, triggers, peers, answers) = match wait {
             BackgroundWait::HoldPrompt => return None,
             // The host runs the session's children as its own threads and
             // reports them itself, and its client draws no surfaces.
-            BackgroundWait::HostWakes => (None, None, None, None, None),
-            BackgroundWait::HostTurns => (subagents, surfaces, pull_requests, peers, answers),
+            BackgroundWait::HostWakes => (None, None, None, None, None, None),
+            BackgroundWait::HostTurns => {
+                (subagents, surfaces, pull_requests, triggers, peers, answers)
+            }
         };
         Some(Self {
             session_id,
@@ -96,6 +103,7 @@ impl AwaitedWork {
             subagents,
             surfaces,
             pull_requests,
+            triggers,
             peers,
             answers,
         })
@@ -121,29 +129,35 @@ impl AwaitedWork {
             self.processes.clone().map(BoundarySource::Processes),
             self.surfaces.clone().map(BoundarySource::Surfaces),
             self.pull_requests.clone().map(BoundarySource::PullRequests),
+            self.triggers.clone().map(BoundarySource::Triggers),
             self.peers.clone().map(BoundarySource::Peers),
             self.answers.clone().map(BoundarySource::Answers),
         ];
         any_arrived(sources.iter().flatten().map(BoundarySource::arrived))
     }
 
-    /// Whether the session watches a pull request, whose news may wake it
-    /// though nothing else would: a quiet watch keeps it neither active nor
-    /// loaded.
-    pub(super) fn watches_pull_requests(&self) -> bool {
+    /// Whether the session watches a pull request or a trigger runs in it on
+    /// a schedule, whose news may wake it though nothing else would: a quiet one keeps
+    /// it neither active nor loaded.
+    pub(super) fn expects_outside_news(&self) -> bool {
         self.pull_requests
             .as_ref()
             .is_some_and(PullRequestInbox::watches)
+            || self
+                .triggers
+                .as_ref()
+                .is_some_and(TriggerInbox::expects_runs)
     }
 
-    /// Resolves once pull request news may have arrived, which, unlike every
-    /// other result, needs no turn of the session's to start it.
+    /// Resolves once pull request news or a trigger's run may have arrived,
+    /// which, unlike every other result, need no turn of the session's to
+    /// start them.
     pub(super) fn outside_news(&self) -> impl Future<Output = ()> + Send + 'static {
-        let news = self
-            .pull_requests
-            .as_ref()
-            .map(PullRequestInbox::news_owned);
-        or_pending(news)
+        let sources = [
+            self.pull_requests.clone().map(BoundarySource::PullRequests),
+            self.triggers.clone().map(BoundarySource::Triggers),
+        ];
+        any_arrived(sources.iter().flatten().map(BoundarySource::arrived))
     }
 
     /// Whether a result is waiting or could still arrive. A workflow counts
@@ -237,7 +251,7 @@ impl AwaitedWork {
     }
 
     /// What is left of the session's own work: not the turns it started in
-    /// other sessions, nor the pull requests it watches.
+    /// other sessions, nor the pull requests it watches, nor triggers.
     pub(super) fn left(&self) -> WorkLeft {
         // Live first, as in `outstanding`.
         if self.own_running() {
@@ -262,6 +276,7 @@ impl AwaitedWork {
         self.pull_requests
             .as_ref()
             .is_some_and(PullRequestInbox::has_news)
+            || self.triggers.as_ref().is_some_and(TriggerInbox::has_runs)
     }
 
     /// Whether a result of the session's own processes, workflow runs,
@@ -297,14 +312,6 @@ impl AwaitedWork {
             }
             another.await;
         }
-    }
-}
-
-/// Resolves as `wake` does, or never without one.
-async fn or_pending(wake: Option<impl Future<Output = ()>>) {
-    match wake {
-        Some(wake) => wake.await,
-        None => std::future::pending().await,
     }
 }
 

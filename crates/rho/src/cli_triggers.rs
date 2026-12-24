@@ -1,0 +1,67 @@
+//! CLI arguments for `rho triggers`.
+
+use clap::Subcommand;
+
+#[derive(Subcommand, Clone, Debug, PartialEq, Eq)]
+pub enum TriggersCommand {
+    /// List the triggers and where each stands. The default.
+    List {
+        /// Print one JSON document instead of text.
+        #[arg(long)]
+        json: bool,
+    },
+    /// Add a trigger, or replace the one of its name.
+    ///
+    /// Each run gets a new session in the current folder, or goes to the one
+    /// --session names. Without --every or --at, it runs only by `rho
+    /// triggers run`.
+    Add {
+        /// Names the trigger, once on this machine.
+        #[arg(value_name = "NAME")]
+        name: String,
+        /// What the session is told each time. Multiple words are joined
+        /// with spaces.
+        #[arg(value_name = "PROMPT", required = true, num_args = 1..)]
+        prompt: Vec<String>,
+        /// Run it this often, such as 5m, 1h or 1day; at most once a minute.
+        #[arg(long, value_name = "TIME", conflicts_with = "at")]
+        every: Option<String>,
+        /// Run it each day at this time of this machine's, such as 09:00.
+        #[arg(long, value_name = "HH:MM")]
+        at: Option<String>,
+        /// Run this shell command first, for up to 60 seconds. Lines it did
+        /// not print before go with the prompt; without any, nothing is
+        /// sent. It runs once now, and what it prints counts as seen.
+        #[arg(long, value_name = "COMMAND")]
+        check: Option<String>,
+        /// Send to this session each time: its UUID or a unique prefix.
+        #[arg(long, value_name = "ID")]
+        session: Option<String>,
+    },
+    /// Run a trigger now, paused or not.
+    Run {
+        #[arg(value_name = "NAME")]
+        name: String,
+        /// Send the text on stdin with the prompt, and don't run the check.
+        ///
+        /// Required when stdin is a pipe or redirected file, as for `rho
+        /// run`.
+        #[arg(long)]
+        stdin: bool,
+    },
+    /// Stop a trigger from running by itself.
+    Pause {
+        #[arg(value_name = "NAME")]
+        name: String,
+    },
+    /// Let a paused trigger run by itself again.
+    Resume {
+        #[arg(value_name = "NAME")]
+        name: String,
+    },
+    /// Remove a trigger. Its sessions stay.
+    Rm {
+        #[arg(value_name = "NAME")]
+        name: String,
+    },
+}

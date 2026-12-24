@@ -241,6 +241,9 @@ impl Sessions {
                             Some(prompted_by),
                         )?;
                         if let Entered::Started(started) = &entered {
+                            if prompted_by == PromptedBy::Person {
+                                self.triggers.person_spoke(&params.session);
+                            }
                             if answers
                                 && prompted_by == PromptedBy::Person
                                 && params.author == PromptAuthor::Person

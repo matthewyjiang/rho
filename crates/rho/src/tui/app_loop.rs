@@ -188,6 +188,7 @@ impl App {
                 || self.sessions_view_open()
                 // Its times pass with nothing running.
                 || self.background_view_open()
+                || self.triggers_view_open()
                 || self.process_panel.is_active()
                 || self.questionnaire_timeout_running()
             {
@@ -671,6 +672,7 @@ impl App {
         // (`daemon_jobs`).
         self.refresh_daemon_rail();
         changed |= self.refresh_background_view(terminal);
+        changed |= self.refresh_triggers_view(terminal);
         self.refresh_pull_requests();
         self.tell_session_calls();
         changed |= self.apply_finished_ui_tasks();

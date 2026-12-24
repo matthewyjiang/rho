@@ -336,7 +336,7 @@ fn confirm_missing_workspace_cleanup(
     Ok(())
 }
 
-fn resolve_candidate(cwd: &Path, id_prefix: &str) -> anyhow::Result<SessionSummary> {
+pub(super) fn resolve_candidate(cwd: &Path, id_prefix: &str) -> anyhow::Result<SessionSummary> {
     // Prefer the same resolution rules as delete (local workspace first), but
     // do not resync every workspace just to confirm the target.
     let candidates = Session::find_by_id_prefix(cwd, id_prefix)?;

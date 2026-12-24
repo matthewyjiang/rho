@@ -1271,6 +1271,13 @@ fn background_work_is_reached_from_the_keyboard() {
     assert_pass("background_work");
 }
 
+// Covers: a trigger an agent adds shows in the transcript, and is paused and
+// deleted, once confirmed, from the keyboard. Owner: interactive TUI
+#[test]
+fn triggers_are_paused_and_deleted_from_their_list() {
+    assert_pass("triggers");
+}
+
 // Covers: clicking a process rail row opens peek and q returns to the composer.
 // Owner: interactive TUI
 #[test]

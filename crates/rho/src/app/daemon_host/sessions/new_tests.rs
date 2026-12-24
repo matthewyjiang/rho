@@ -451,11 +451,12 @@ async fn a_chosen_level_applies_unless_the_session_reasons_as_its_starter() {
 
 // Covers: every session a linked machine opens waits for the agent budget,
 // whatever starter it names, a machine with no session or none at all
-// included, so a linked machine never runs past this machine's budget; a
-// client's only when it names a parent here.
+// included, so a linked machine never runs past this machine's budget, and
+// so does every session a trigger opens, with a parent or not; a client's
+// only when it names a parent here.
 // Owner: daemon session admission.
 #[test]
-fn every_session_a_linked_machine_opens_shares_the_agent_budget() {
+fn every_session_nobody_here_waits_at_shares_the_agent_budget() {
     use super::{Admission, Opener, RemoteStarter};
 
     let machine = wire::MachineStarter::new(
@@ -465,6 +466,7 @@ fn every_session_a_linked_machine_opens_shares_the_agent_budget() {
     let admitted = [
         Opener::LinkedMachine(RemoteStarter::Machine(machine)),
         Opener::LinkedMachine(RemoteStarter::Unnamed),
+        Opener::Trigger,
         Opener::Client,
     ]
     .map(|opener| [false, true].map(|parented| opener.admission(parented)));
@@ -472,6 +474,7 @@ fn every_session_a_linked_machine_opens_shares_the_agent_budget() {
     assert_eq!(
         admitted,
         [
+            [Admission::SharedBudget, Admission::SharedBudget],
             [Admission::SharedBudget, Admission::SharedBudget],
             [Admission::SharedBudget, Admission::SharedBudget],
             [Admission::Immediate, Admission::SharedBudget],

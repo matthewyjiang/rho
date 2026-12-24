@@ -155,6 +155,8 @@ pub enum NotificationSubject {
     Workflow { run: String },
     /// A background process, by its [`crate::SessionProcess::id`].
     Process { id: String },
+    /// A trigger, by its [`crate::Trigger::name`], whose prompt this is.
+    Trigger { name: String },
     /// Something none of the other kinds names.
     Other,
     /// A kind a newer daemon sends.

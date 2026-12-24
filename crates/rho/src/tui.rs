@@ -283,6 +283,7 @@ mod tool_diff;
 mod tool_output_ui;
 mod tool_search;
 mod tree_actions;
+mod triggers_view;
 mod turn_prompt;
 mod unfollowed_jobs;
 mod usage_cost;

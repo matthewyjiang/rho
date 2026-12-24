@@ -1,0 +1,538 @@
+//! Every trigger and where it stands, without the clock, the disk or the
+//! sessions: [`super::Triggers`] hands it what those say, and saves it when
+//! a change says so.
+
+use std::{collections::BTreeSet, path::PathBuf};
+
+use chrono::TimeZone;
+use rho_protocol::{JobState, SessionId, Trigger, TriggerList, TriggerTarget};
+use serde::{Deserialize, Serialize};
+
+use super::{
+    due::{Look, Since},
+    limits::{admit_trigger, SHORTEST_EVERY, TRIGGERS},
+    record::{parse, runs_at, By, Check, Record, Refused},
+    run::{LastRun, Opened, Pending, Run, LATE},
+    seen::{fitted, Seen},
+};
+
+/// The seconds between the starts of triggers that are due together, so that
+/// they don't all open sessions and call models at once. As long as it can
+/// be for a machine with every trigger it may have, each due every minute,
+/// to start them all in that minute: 60 / 25, in whole seconds.
+pub(crate) const START_GAP: u64 = SHORTEST_EVERY / TRIGGERS as u64;
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub(super) struct Book {
+    /// By name.
+    triggers: Vec<Record>,
+    /// The sessions a turn of which took a trigger's run since a person last
+    /// spoke there. What the run brought may be written by anyone, so their
+    /// agents add and change no trigger.
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    triggered: BTreeSet<SessionId>,
+    /// When the clock last started a trigger.
+    #[serde(skip)]
+    started: Option<u64>,
+}
+
+/// What running a trigger takes next.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) enum Step {
+    /// Its check, whose output goes to [`Book::checked`].
+    Check(Check),
+    /// Nothing: the run of the trigger of this name waits for a session.
+    Waits(String),
+}
+
+/// What [`Book::checked`] made of a check's output.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Checked {
+    /// New lines wait for a session.
+    Waits,
+    Nothing,
+}
+
+/// A run that waits for a session to be opened, or loaded, to take it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Undelivered {
+    pub(crate) name: String,
+    pub(crate) to: Destination,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum Destination {
+    /// This one, which exists.
+    Session(SessionId),
+    /// A new one in `folder`, started by `parent`'s agent if it has one.
+    New {
+        folder: PathBuf,
+        parent: Option<SessionId>,
+        /// The session of the run before.
+        last: Option<SessionId>,
+    },
+}
+
+/// Where a run started by hand is.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) enum Placed {
+    /// Its session is to take it, or took it.
+    In(SessionId),
+    /// It goes to this session, which is opened first if it isn't loaded.
+    Unheard(SessionId),
+    /// Its session could not be opened.
+    NotOpened(String),
+    /// No session is chosen yet; `last` is the one of the run before.
+    Nowhere { last: Option<SessionId> },
+}
+
+impl Book {
+    /// The book as a daemon that just started has it.
+    pub(super) fn after_restart(mut self) -> Self {
+        self.triggers = self
+            .triggers
+            .into_iter()
+            .map(Record::after_restart)
+            .collect();
+        self
+    }
+
+    pub(super) fn is_empty(&self) -> bool {
+        self.triggers.is_empty()
+    }
+
+    fn get(&self, name: &str) -> Result<&Record, Refused> {
+        self.triggers
+            .iter()
+            .find(|record| record.trigger.name == name)
+            .ok_or_else(|| Refused::NotFound(name.to_owned()))
+    }
+
+    fn get_mut(&mut self, name: &str) -> Result<&mut Record, Refused> {
+        self.triggers
+            .iter_mut()
+            .find(|record| record.trigger.name == name)
+            .ok_or_else(|| Refused::NotFound(name.to_owned()))
+    }
+
+    /// The trigger `name`, as it was set.
+    pub(super) fn trigger(&self, name: &str) -> Result<Trigger, Refused> {
+        self.get(name).map(|record| record.trigger.clone())
+    }
+
+    /// Refuses an agent a trigger woke, until a person speaks.
+    fn may_change(&self, by: By<'_>) -> Result<(), Refused> {
+        match by {
+            By::Agent(session) if self.triggered.contains(session) => Err(Refused::Triggered),
+            By::Agent(_) | By::Person => Ok(()),
+        }
+    }
+
+    /// Whether `by` may save `trigger`; and whether its check, if it has
+    /// one, is new and runs first.
+    pub(super) fn admit(&self, trigger: &Trigger, by: By<'_>) -> Result<bool, Refused> {
+        parse(trigger)?;
+        self.may_change(by)?;
+        let Ok(old) = self.get(&trigger.name) else {
+            admit_trigger(self.triggers.len())?;
+            return Ok(trigger.check.is_some());
+        };
+        if by != By::Person && old.trigger.target != trigger.target {
+            return Err(Refused::Elsewhere {
+                name: trigger.name.clone(),
+                elsewhere: runs_at(&old.trigger.target),
+            });
+        }
+        Ok(trigger.check.is_some() && !old.checks_as(trigger))
+    }
+
+    /// Adds `trigger`, or replaces the one of its name, whose check runs in
+    /// `folder` and `printed` that when it ran just now.
+    pub(super) fn save(
+        &mut self,
+        trigger: Trigger,
+        folder: PathBuf,
+        by: By<'_>,
+        printed: Option<&str>,
+        now: u64,
+    ) -> Result<(), Refused> {
+        self.admit(&trigger, by)?;
+        let added_by = match by {
+            By::Person => None,
+            By::Agent(session) => Some(session.clone()),
+        };
+        let same = |record: &Record| record.trigger.name == trigger.name;
+        let old = self.triggers.iter().position(same);
+        let old = old.map(|at| self.triggers.remove(at));
+        let mut record = Record::new(trigger, folder, added_by, now);
+        if let Some(old) = old {
+            record.replace(old);
+        }
+        if let Some(printed) = printed {
+            record.seen = Seen::all(printed);
+        }
+        self.triggers.push(record);
+        self.triggers
+            .sort_by(|a, b| a.trigger.name.cmp(&b.trigger.name));
+        Ok(())
+    }
+
+    pub(super) fn remove(&mut self, name: &str) -> Result<(), Refused> {
+        self.get(name)?;
+        self.triggers.retain(|record| record.trigger.name != name);
+        Ok(())
+    }
+
+    pub(super) fn pause(
+        &mut self,
+        name: &str,
+        paused: bool,
+        by: By<'_>,
+        now: u64,
+    ) -> Result<(), Refused> {
+        if !paused {
+            self.may_change(by)?;
+        }
+        let record = self.get_mut(name)?;
+        // Time that passed while it was paused is not missed.
+        if record.trigger.paused && !paused {
+            record.since = Since::new(now);
+            record.checking = record.checking.map(|_| record.since);
+        }
+        record.trigger.paused = paused;
+        Ok(())
+    }
+
+    /// Starts the run that is due at `now`, one each [`START_GAP`]. One that
+    /// now waits is to be saved. Also says when to look next.
+    pub(super) fn look<Z: TimeZone>(&mut self, now: u64, zone: &Z) -> (Option<Step>, Option<u64>) {
+        let (mut step, mut next) = (None, None::<u64>);
+        let mut sooner = |at: u64| next = Some(next.map_or(at, |next| next.min(at)));
+        for record in &mut self.triggers {
+            let Some(schedule) = record.schedule() else {
+                continue;
+            };
+            // The clock of one whose check still runs stands meanwhile, so
+            // the time it is due next is not lost.
+            if record.checking.is_some() {
+                continue;
+            }
+            let mut since = record.since;
+            let due = match since.look(schedule, now, zone) {
+                Look::At(at) => {
+                    record.since = since;
+                    sooner(at);
+                    continue;
+                }
+                Look::Due(due) => due,
+            };
+            // Of a clock set back meanwhile, nothing but the gap counts.
+            let gone = self.started.map_or(START_GAP, |at| at.abs_diff(now));
+            if gone < START_GAP {
+                sooner(now + START_GAP - gone);
+                continue;
+            }
+            // Looked at again at once, for when it is due next.
+            sooner(now);
+            if record.admit(now).is_err() {
+                record.since = since;
+                continue;
+            }
+            self.started = Some(now);
+            step = Some(match record.check(Some(due)) {
+                Some(check) => {
+                    record.checking = Some(since);
+                    Step::Check(check)
+                }
+                None => {
+                    record.since = since;
+                    record.wait_with(String::new(), Some(due), now);
+                    Step::Waits(record.trigger.name.clone())
+                }
+            });
+        }
+        (step, next)
+    }
+
+    /// Runs the trigger `name` by hand, with `text` in place of its check.
+    pub(super) fn run(
+        &mut self,
+        name: &str,
+        text: Option<&str>,
+        max_bytes: usize,
+        now: u64,
+    ) -> Result<Step, Refused> {
+        let record = self.get_mut(name)?;
+        record.admit(now)?;
+        let text = match (text, record.check(/*due*/ None)) {
+            (None, Some(check)) => return Ok(Step::Check(check)),
+            (None, None) => String::new(),
+            (Some(text), _) => {
+                let waiting = record.pending.as_ref().map_or(0, |run| run.text.len());
+                fitted(text, max_bytes.saturating_sub(waiting))
+            }
+        };
+        record.wait_with(text, /*due*/ None, now);
+        Ok(Step::Waits(name.to_owned()))
+    }
+
+    /// `check` ended. One the clock started moves its trigger's clock, which
+    /// alone is not worth saving.
+    pub(super) fn check_ended(&mut self, check: &Check) {
+        if check.due.is_none() {
+            return;
+        }
+        if let Ok(record) = self.get_mut(&check.name) {
+            record.since = record.checking.take().unwrap_or(record.since);
+        }
+    }
+
+    /// `check` ended with `printed`, or failed. What it found new waits for
+    /// a session, `max_bytes` of it at most.
+    ///
+    /// # Errors
+    ///
+    /// When it failed, or its trigger ran as often as it may.
+    pub(super) fn checked(
+        &mut self,
+        check: &Check,
+        printed: Result<String, String>,
+        max_bytes: usize,
+        now: u64,
+    ) -> Result<Checked, Refused> {
+        let record = self.get_mut(&check.name)?;
+        // Changed or moved meanwhile: this is the output of another check.
+        if record.check(check.due).as_ref() != Some(check) {
+            return Ok(Checked::Nothing);
+        }
+        let printed = printed.map_err(|message| {
+            record.check_failed = Some(message.clone());
+            Refused::Check(message)
+        })?;
+        record.check_failed = None;
+        // Before the lines count as seen, which a run refused must not do.
+        record.admit(now)?;
+        let waiting = record.pending.as_ref().map_or("", |run| run.text.as_str());
+        let new = record.seen.take_new(&printed, waiting, max_bytes);
+        // With nothing new, a run no session has read yet is tried again, but
+        // not one given up, whose text is gone.
+        let still_waits = record.pending.as_ref().is_some_and(Pending::waits);
+        if new.is_empty() && !still_waits {
+            return Ok(Checked::Nothing);
+        }
+        record.wait_with(new, check.due, now);
+        Ok(Checked::Waits)
+    }
+
+    /// The runs that wait for a session to be opened, or loaded, for them.
+    pub(super) fn undelivered(&self) -> Vec<Undelivered> {
+        self.triggers
+            .iter()
+            .filter(|record| record.pending.as_ref().is_some_and(Pending::is_to_open))
+            .filter_map(|record| {
+                let to = match (&record.trigger.target, record.destination()) {
+                    (_, Some(session)) => Destination::Session(session.clone()),
+                    (TriggerTarget::Workspace { path }, None) => Destination::New {
+                        folder: path.clone(),
+                        parent: record.added_by.clone(),
+                        last: record.last_run.as_ref().map(|run| run.session.clone()),
+                    },
+                    _ => return None,
+                };
+                Some(Undelivered {
+                    name: record.trigger.name.clone(),
+                    to,
+                })
+            })
+            .collect()
+    }
+
+    fn pending_mut(&mut self, name: &str) -> Option<&mut Pending> {
+        self.get_mut(name).ok()?.pending.as_mut()
+    }
+
+    /// The session of the run of `name` is about to be opened. Save the book
+    /// first.
+    pub(super) fn opening(&mut self, name: &str) {
+        if let Some(pending) = self.pending_mut(name) {
+            pending.opening();
+        }
+    }
+
+    /// What came of opening the session of `name`'s run, which waits on when
+    /// that failed: for the next run, or until someone opens the session.
+    pub(super) fn opened(&mut self, name: &str, opened: Opened) {
+        if let Some(pending) = self.pending_mut(name) {
+            pending.opened(opened);
+        }
+    }
+
+    /// The session of `name`'s run, busy before, is to be opened again.
+    pub(super) fn retry(&mut self, name: &str) {
+        if let Some(pending) = self.pending_mut(name) {
+            pending.retry();
+        }
+    }
+
+    /// The session that is to take the run of `name`, once there is one.
+    pub(super) fn destination(&self, name: &str) -> Option<&SessionId> {
+        self.get(name).ok()?.destination()
+    }
+
+    /// Where the run of `name` started at `since` is.
+    pub(super) fn placed(&self, name: &str, since: u64) -> Result<Placed, Refused> {
+        let record = self.get(name)?;
+        let last = record.last_run.as_ref();
+        if let Some(message) = record.pending.as_ref().and_then(Pending::not_opened) {
+            return Ok(Placed::NotOpened(message));
+        }
+        let taken = last.filter(|run| run.at >= since && record.pending.is_none());
+        if record.pending.is_none() && taken.is_none() {
+            return Ok(Placed::NotOpened(
+                "the trigger changed before it ran".into(),
+            ));
+        }
+        let session = record.destination().or(taken.map(|run| &run.session));
+        Ok(match session {
+            Some(session) if record.pending.as_ref().is_some_and(Pending::is_unheard) => {
+                Placed::Unheard(session.clone())
+            }
+            Some(session) => Placed::In(session.clone()),
+            None => Placed::Nowhere {
+                last: last.map(|run| run.session.clone()),
+            },
+        })
+    }
+
+    /// Whether the run of `name` waits for its session.
+    pub(super) fn waits(&self, name: &str) -> bool {
+        self.get(name)
+            .is_ok_and(|record| record.pending.as_ref().is_some_and(Pending::waits))
+    }
+
+    /// Whether a run waits for `session` to take it.
+    pub(super) fn waits_for(&self, session: &SessionId) -> bool {
+        self.triggers.iter().any(|record| {
+            record.destination() == Some(session)
+                && record.pending.as_ref().is_some_and(Pending::waits)
+        })
+    }
+
+    /// Whether a trigger sends to `session` each time it runs.
+    pub(super) fn targets(&self, session: &SessionId) -> bool {
+        self.triggers.iter().any(|record| record.targets(session))
+    }
+
+    /// Whether a trigger sends to `session` on a schedule, with no one there.
+    pub(super) fn wakes(&self, session: &SessionId) -> bool {
+        self.triggers
+            .iter()
+            .any(|record| record.targets(session) && record.schedule().is_some())
+    }
+
+    /// The runs that wait for `session`, for a turn of it to read. From here
+    /// on its agent adds and changes no trigger, until a person speaks. Save
+    /// the book before the turn reads them.
+    pub(super) fn take(&mut self, session: &SessionId, now: u64) -> Vec<Run> {
+        let runs: Vec<Run> = self
+            .triggers
+            .iter_mut()
+            .filter(|record| record.destination() == Some(session))
+            .filter_map(|record| {
+                let pending = record.pending.as_mut().filter(|run| run.waits())?;
+                Some(Run {
+                    name: record.trigger.name.clone(),
+                    prompt: record.trigger.prompt.clone(),
+                    text: pending.take(),
+                    at: now,
+                    due: pending.due.filter(|due| now.saturating_sub(*due) > LATE),
+                })
+            })
+            .collect();
+        if !runs.is_empty() {
+            self.triggered.insert(session.clone());
+        }
+        runs
+    }
+
+    /// A turn of `session` read `runs`.
+    pub(super) fn taken(&mut self, session: &SessionId, runs: &[Run]) {
+        for run in runs {
+            let Ok(record) = self.get_mut(&run.name) else {
+                continue;
+            };
+            record.pending = record.pending.take().and_then(Pending::read);
+            record.last_run = Some(LastRun {
+                at: run.at,
+                due: run.due,
+                session: session.clone(),
+            });
+        }
+    }
+
+    /// No turn read `runs`: they wait again.
+    pub(super) fn give_back(&mut self, runs: &[Run]) {
+        for run in runs {
+            if let Some(pending) = self.pending_mut(&run.name) {
+                pending.give_back();
+            }
+        }
+    }
+
+    /// A person spoke in `session`.
+    pub(super) fn person_spoke(&mut self, session: &SessionId) {
+        self.triggered.remove(session);
+    }
+
+    /// `session` was deleted: the triggers that run in it, and those its
+    /// agent added, go with it.
+    pub(super) fn forget(&mut self, session: &SessionId) {
+        self.triggers
+            .retain(|record| !record.targets(session) && record.added_by.as_ref() != Some(session));
+        for record in &mut self.triggers {
+            if let Some(pending) = &mut record.pending {
+                pending.forget(session);
+            }
+            record.last_run.take_if(|run| &run.session == session);
+        }
+        self.triggered.remove(session);
+    }
+
+    /// Every session a trigger names.
+    pub(super) fn sessions(&self) -> BTreeSet<SessionId> {
+        self.triggers
+            .iter()
+            .flat_map(|record| {
+                let runs_in = match &record.trigger.target {
+                    TriggerTarget::Session { session } => Some(session),
+                    _ => None,
+                };
+                let last = record.last_run.as_ref().map(|run| &run.session);
+                [runs_in, record.added_by.as_ref(), last]
+            })
+            .flatten()
+            .chain(&self.triggered)
+            .cloned()
+            .collect()
+    }
+
+    /// The triggers as clients see them at `now`, each run's session as
+    /// `state` says it stands.
+    pub(super) fn listed<Z: TimeZone>(
+        &self,
+        now: u64,
+        zone: &Z,
+        state: impl Fn(&SessionId) -> Option<JobState>,
+    ) -> TriggerList {
+        TriggerList::new(
+            self.triggers
+                .iter()
+                .map(|record| record.listed(now, zone, &state))
+                .collect(),
+        )
+    }
+}
+
+#[cfg(test)]
+#[path = "book_tests.rs"]
+mod tests;

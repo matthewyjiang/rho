@@ -465,10 +465,10 @@ async fn run_foreground(
         let host = Arc::clone(&host);
         async move { host.sweep_sync_journal().await }
     });
-    let pull_request_polls = {
+    let outside_wakes = {
         let host = Arc::clone(&host);
         // The same grace: both leave a client time to come back.
-        tokio::spawn(async move { host.poll_pull_requests(unload_idle_after).await })
+        tokio::spawn(async move { host.wake_from_outside(unload_idle_after).await })
     };
     let worktree_prunes = {
         let host = Arc::clone(&host);
@@ -555,7 +555,7 @@ async fn run_foreground(
     unloads.abort();
     links.stop();
     kept_up.abort();
-    pull_request_polls.abort();
+    outside_wakes.abort();
     worktree_prunes.abort();
     if let Some(upgrades) = upgrades {
         upgrades.abort();
