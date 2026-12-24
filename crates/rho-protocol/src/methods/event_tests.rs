@@ -422,6 +422,16 @@ fn every_session_event_round_trips_through_its_wire_form() {
             json!({"type": "browser", "browser": {"state": "unloaded", "tabs": [], "driver": "agent"}}),
         ),
         (
+            SessionEvent::Suggestion {
+                text: Some("run the tests".into()),
+            },
+            json!({"type": "suggestion", "text": "run the tests"}),
+        ),
+        (
+            SessionEvent::Suggestion { text: None },
+            json!({"type": "suggestion"}),
+        ),
+        (
             SessionEvent::Compaction {
                 id: CompactionId::new("c1"),
                 status: CompactionStatus::Started {

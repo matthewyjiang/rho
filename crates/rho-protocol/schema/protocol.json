@@ -22090,6 +22090,25 @@
           "type": "object"
         },
         {
+          "description": "What the person is likely to type next, `text`, a guess to show in an\nempty message box and never to send or act on by itself: one line of\nplain text, checked by the daemon. Absent `text` withdraws the last\none, as when a turn starts. Replaces the last one this stream gave,\nand only a daemon with the `behavior.suggest_next_message` setting on\nsends any. No saved conversation holds it. An attach or observe of a\nloaded session that has one replays it just before the trailing\n[`Self::Activity`], counted in\n[`super::SessionAttachResponse::replay_events`].\n\n# Next major\n\nNEXT_MAJOR(rho-protocol): report a session's suggestion as SessionAttachResponse::suggestion and stop replaying a trailing synthetic SessionEvent::Suggestion.\n\n`SessionAttachResponse` is not `#[non_exhaustive]`, so a field is a\nmajor change; until then the replay carries the suggestion as this\nevent.",
+          "properties": {
+            "text": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "type": {
+              "const": "suggestion",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type"
+          ],
+          "type": "object"
+        },
+        {
           "description": "How a turn of the saved conversation ended, after its last saved row\nand in that row's entry. Only a replay and a\n[`super::SESSION_HISTORY`] page hold it. Take a saved turn's end from\nit alone: once a replay held one, ignore each [`Self::TurnEnded`] of\nthat replay whose turn no [`Self::State`] of the replay started,\nwhich is there for clients that do not know this event. A turn cut\noff before it saved its end, as one the daemon died in, is\n[`super::PastEnd::Stopped`]. One an older rho left without an end has\nnone, and of the turns another runtime ran, only the last has one.",
           "properties": {
             "duration_ms": {
