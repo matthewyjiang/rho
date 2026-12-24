@@ -185,7 +185,7 @@ pub struct HelloResponse {
 pub struct HelloAnswer {
     #[serde(flatten)]
     pub response: HelloResponse,
-    /// What the daemon does that a daemon of an earlier minor may not; a
+    /// What the daemon does that one of an earlier release may not; a
     /// client relies on one only once the daemon names it.
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
     pub features: BTreeSet<DaemonFeature>,
@@ -234,9 +234,8 @@ impl HelloAnswer {
     }
 }
 
-/// Something a daemon does that a daemon of an earlier protocol minor may
-/// not, which it names in [`HelloAnswer::features`]. Protocol minors may
-/// add features.
+/// Something a daemon does that one of an earlier release may not, which it
+/// names in [`HelloAnswer::features`]. Later releases may add features.
 #[derive(
     Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize, JsonSchema,
 )]

@@ -486,7 +486,7 @@ impl Client {
     }
 
     /// What the daemon said it does in its hello answer, which a daemon of
-    /// an earlier protocol minor may not: none from a daemon that predates
+    /// an earlier release may not: none from a daemon that predates
     /// [`HelloAnswer::features`].
     ///
     /// # Next major
