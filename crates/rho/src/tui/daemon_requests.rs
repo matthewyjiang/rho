@@ -54,9 +54,10 @@ use self::{
 };
 use super::{
     daemon_background::BackgroundUpdate,
-    daemon_events::{DaemonView, PreviewAsked, ReportRefusal},
+    daemon_events::{DaemonView, PreviewAsked},
     daemon_failure::DaemonFailure,
     daemon_options::change_failure,
+    daemon_reports::ReportRefusal,
 };
 use crate::app::{
     daemon_client::{Daemon, Link},
@@ -113,7 +114,8 @@ pub(super) enum Target {
     Attached { link: Arc<Link>, session: SessionId },
     /// The daemon restarts: requests wait until the session attached again.
     Reconnecting,
-    /// Following ended: requests fail.
+    /// Following ended: requests fail, but a job read asks whichever daemon
+    /// runs.
     Ended,
 }
 
@@ -355,7 +357,8 @@ pub(super) struct DaemonRequests {
 impl DaemonRequests {
     /// Sends to where `target` says the session is attached, never to a
     /// connection the session has not attached on; before it opened,
-    /// requests about the daemon go on `daemon`'s.
+    /// requests about the daemon go on `daemon`'s, and job reads also once
+    /// following ended.
     pub(super) fn new(target: watch::Receiver<Target>, daemon: Arc<Daemon>) -> Self {
         let (sender, mut requests) = mpsc::unbounded_channel();
         let (views, receiver) = mpsc::unbounded_channel();
@@ -463,8 +466,8 @@ impl DaemonRequests {
                                 Ok((outcome, report))
                             })
                             .await;
-                        let (refused, answer) = match answer {
-                            Some((link, Ok((outcome, report)))) => {
+                        let answer = answer.map(|(link, reloaded)| {
+                            let report = reloaded.and_then(|(outcome, report)| {
                                 let refused = match outcome {
                                     Some(HooksReloadOutcome::Refused { reason }) => Some(reason),
                                     Some(HooksReloadOutcome::Reloaded) | None => None,
@@ -472,14 +475,11 @@ impl DaemonRequests {
                                         "this rho does not know the daemon's answer".to_owned(),
                                     ),
                                 };
-                                (refused, Some((link, report)))
-                            }
-                            Some((link, Err(error))) => (None, Some((link, Err(error)))),
-                            None => (None, None),
-                        };
-                        if let Some(reason) = refused {
-                            let _ = control_views.send(DaemonView::HooksNotReloaded(reason));
-                        }
+                                let _ = control_views.send(DaemonView::HooksReloaded { refused });
+                                report
+                            });
+                            (link, report)
+                        });
                         let _ = control_views.send(DaemonView::Report {
                             report: SessionReport::Hooks,
                             result: report_answer(answer),
@@ -685,6 +685,12 @@ impl DaemonRequests {
     /// Whether a change sent from here saved rows to the session.
     pub(super) fn saved_rows(&self) -> bool {
         self.saved_rows.load(Ordering::Relaxed)
+    }
+
+    /// As [`Self::saved_rows`], once the requests go to a new session, which
+    /// saved none.
+    pub(super) fn take_saved_rows(&self) -> bool {
+        self.saved_rows.swap(false, Ordering::Relaxed)
     }
 
     pub(super) fn request_mcp(&self) -> anyhow::Result<()> {

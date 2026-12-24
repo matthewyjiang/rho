@@ -284,6 +284,7 @@ async fn a_write_that_did_not_finish_is_tried_again_whatever_comes() {
         item.records = vec![newer];
         item.intent = Some(Applied {
             value: timeout(45),
+            lines: Lines::default(),
             pinned: false,
             revision: "unfinished".into(),
         });

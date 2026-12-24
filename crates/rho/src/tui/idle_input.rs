@@ -94,6 +94,7 @@ impl App {
             }
             ComposerMode::Side => Ok(self.handle_side_chat_key(key, terminal)),
             ComposerMode::TranscriptSearch(_) => Ok(self.handle_transcript_search_key(key)),
+            ComposerMode::Cards(_) => Ok(self.handle_card_key(key, terminal)?),
             // Approvals are handled on the during-turn path, not idle input.
             ComposerMode::Approval(_) => Ok(false),
         }
@@ -190,7 +191,7 @@ impl App {
                     self.clear_submitted_input();
                     self.input_ui
                         .set_submission_mode(InputSubmissionMode::ParseCommands);
-                    self.notify_status("input cleared; press ctrl-c again to quit");
+                    self.notify_status("input cleared; press Ctrl+C again to quit");
                     self.ctrl_c_streak = 1;
                 } else {
                     self.should_quit = true;

@@ -1,5 +1,5 @@
-//! Neighbouring Collapsibles are a list: their actions form one block at its
-//! right edge, whose width the actions of each item share equally.
+//! The Collapsibles of a column are one list: their actions form one block at
+//! its right edge, whose width the actions of each item share equally.
 
 use super::{
     block_width, buttons::EDGE, frame_inner, icon_glyph, Block, Node, Painter, TextRole, Theme,
@@ -17,7 +17,7 @@ const MARKS: usize = 4;
 const WIDEST_BLOCK: usize = (frame_inner(MAX_WIDTH) - MARKS) / 2 - ROW_GAP - 1;
 
 /// What the items of one list share.
-struct List {
+pub(super) struct List {
     width: usize,
     /// Cells before every title, and before what is below it.
     indent: usize,
@@ -27,12 +27,13 @@ struct List {
 }
 
 impl Painter<'_> {
-    /// Draws `items`, all Collapsibles, as one list.
-    pub(super) fn collapsibles(&self, items: &[Node], width: usize) -> Block {
+    /// The list that the Collapsibles among `children` form, whatever stands
+    /// between them, and the width the actions of each child need.
+    pub(super) fn list(&self, children: &[Node], width: usize) -> (List, Vec<usize>) {
         let mut indent = 0;
-        let mut needs = Vec::with_capacity(items.len());
-        for item in items {
-            let Node::Collapsible { icon, actions, .. } = item else {
+        let mut needs = Vec::with_capacity(children.len());
+        for child in children {
+            let Node::Collapsible { icon, actions, .. } = child else {
                 needs.push(0);
                 continue;
             };
@@ -47,15 +48,11 @@ impl Painter<'_> {
             actions_width: (2 * (widest + ROW_GAP) < width.saturating_sub(indent))
                 .then_some(widest),
         };
-        let mut block = Block::default();
-        for (item, needed) in items.iter().zip(needs) {
-            block.append(self.collapsible(item, needed, &list));
-        }
-        block
+        (list, needs)
     }
 
     /// Draws one item, whose actions need `needed` cells for equal shares.
-    fn collapsible(&self, item: &Node, needed: usize, list: &List) -> Block {
+    pub(super) fn collapsible(&self, item: &Node, needed: usize, list: &List) -> Block {
         let Node::Collapsible {
             focus,
             title,
@@ -78,7 +75,7 @@ impl Painter<'_> {
         let title = self.title(Some(*focus), title, head.saturating_sub(indent).max(1));
         let mut marks = marks(icon.as_deref(), content.is_some());
         marks.spans[0].style = self.label(Some(*focus), marks.spans[0].style);
-        // Where a neighbour has an icon, a title without one keeps its place.
+        // Where another item has an icon, a title without one keeps its place.
         let pad = indent - marks.width();
         marks.spans.push(Span::raw(" ".repeat(pad)));
         let mut block = Block::plain(title).indented(indent);

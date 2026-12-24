@@ -1347,6 +1347,30 @@ fn questionnaire_choice_hover_click_and_double_click_submit() {
     assert_pass("questionnaire_click");
 }
 
+// Covers: the message and top keys, and that the view holds while a reply
+// grows.
+// Owner: interactive UX (PTY).
+#[test]
+fn message_keys_go_from_message_to_message() {
+    assert_pass("message_jumps");
+}
+
+// Covers: any card opens and copies from the keyboard, and no key pressed for
+// one answers a question that opens meanwhile.
+// Owner: interactive UX (PTY).
+#[test]
+fn cards_open_and_copy_from_the_keyboard() {
+    assert_pass("select_cards");
+}
+
+// Covers: a subagent's question that opens between turns shows beside the
+// cards.
+// Owner: interactive UX (PTY).
+#[test]
+fn a_question_between_turns_shows_beside_the_cards() {
+    assert_pass("idle_question_beside_cards");
+}
+
 // Covers: a question that opens over a draft leaves it, its cursor and undo,
 // and the keyboard; Enter sends the message, not the form's default, and Tab
 // goes to the form and back.
@@ -1731,6 +1755,14 @@ fn daemon_detach_preserves_the_turn_and_resume_hint() {
 #[test]
 fn daemon_restart_keeps_the_tui_following_its_session() {
     assert_pass("daemon_restart");
+}
+
+// Covers: after `rho daemon stop` the TUI leaves the daemon stopped, follows
+// its session again once one runs, and its next message starts one (#2718).
+// Owner: interactive daemon session lifecycle
+#[test]
+fn daemon_stop_lets_the_tui_go_on_with_its_session() {
+    assert_pass("daemon_stop");
 }
 
 // Covers: a steer another session sends shows as a one-line card naming

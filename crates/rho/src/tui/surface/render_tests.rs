@@ -193,11 +193,12 @@ fn surface_stays_within_its_width() {
 }
 
 // Covers: the actions of a list must start and end at the same place on every
-// row whatever their labels, their number or their state, and give the title
-// the room when the width is short, or the list reads as ragged rows.
+// row whatever their labels, their number, their state or a heading between
+// them, and give the title the room when the width is short, or the list reads
+// as ragged rows.
 // Owner: pure layout
 #[test]
-fn neighbouring_collapsibles_share_one_block_of_actions() {
+fn collapsibles_of_a_column_share_one_block_of_actions() {
     let button = |label: &str| Node::Button {
         focus: usize::from(label == "Yes"),
         label: label.to_owned(),
@@ -243,9 +244,10 @@ fn neighbouring_collapsibles_share_one_block_of_actions() {
                 vec![button("Only invited people"), button("All")],
             ),
             item("Nothing to decide", None, Vec::new()),
-            // Draws nothing, and still starts another list.
-            Node::Column(Vec::new()),
+            text("**Later**"),
             item("Ship?", None, vec![button("Go"), button("Wait")]),
+            // Another column has its own list.
+            Node::Column(vec![item("Apart?", None, vec![button("Go")])]),
         ]);
         let controls = [Control::Modal, Control::Button(Button::Sent)];
         let focusables = controls.map(|control| Focusable {
@@ -270,7 +272,12 @@ fn neighbouring_collapsibles_share_one_block_of_actions() {
                 "▸   Access?",
                 "    [ Only invited people           ]  [ All                           ]",
                 "▸   Nothing to decide",
-                "▸ Ship?                                               [ Go   ]  [ Wait ]",
+                "",
+                "Later",
+                "",
+                "▸   Ship?                                      [ Go       ]  [ Wait    ]",
+                "",
+                "▸ Apart?                                                          [ Go ]",
             ],
         ),
         (
@@ -291,8 +298,13 @@ fn neighbouring_collapsibles_share_one_block_of_actions() {
                 "    [ Only invited people              ]",
                 "    [ All                              ]",
                 "▸   Nothing to decide",
-                "▸ Ship?",
-                "  [ Go             ]  [ Wait           ]",
+                "",
+                "Later",
+                "",
+                "▸   Ship?",
+                "    [ Go            ]  [ Wait          ]",
+                "",
+                "▸ Apart?                          [ Go ]",
             ],
         ),
     ];

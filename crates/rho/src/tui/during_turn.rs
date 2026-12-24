@@ -97,6 +97,9 @@ impl App {
         if self.handle_transcript_search_key(key) {
             return Ok(());
         }
+        if self.handle_card_key(key, terminal)? {
+            return Ok(());
+        }
         if self.handle_surface_key(key).await {
             return Ok(());
         }
@@ -173,7 +176,7 @@ impl App {
                     self.clear_submitted_input();
                     self.input_ui
                         .set_submission_mode(InputSubmissionMode::ParseCommands);
-                    self.notify_status("input cleared; press ctrl-c again to quit");
+                    self.notify_status("input cleared; press Ctrl+C again to quit");
                     self.ctrl_c_streak = 1;
                 } else {
                     self.should_quit = true;

@@ -79,14 +79,14 @@ async fn an_unfinished_save_blocks_changes_and_undo_but_not_stop() {
         let offer = held(&store);
         let original = store.get().await.unwrap();
         let (_, checked) = store.read().await.unwrap();
+        let (next, _) = checked.preview(&item.item, &timeout(90)).unwrap();
         keep_saving(&path, partial);
         assert!(matches!(store.read().await, Err(ReadError::StillSaving(_))));
         let one_wait = fs::read(&path).unwrap();
         keep_saving(&path, partial);
-        let proposed = timeout(90);
         let (write, open) = tokio::join!(
             biased;
-            checked.write(&store.config, &item.item, &proposed, /*recovery*/ None),
+            checked.write(&store.config, &next, /*recovery*/ None),
             store.config.config_to_open(),
         );
         assert!(matches!(write, Err(ReadError::StillSaving(_))));

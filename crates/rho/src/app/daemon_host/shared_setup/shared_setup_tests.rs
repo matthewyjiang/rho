@@ -420,10 +420,12 @@ async fn impossible_edits_never_leave_the_machine() {
             seen: vec![],
             local: None,
         };
-        assert_eq!(
-            store.set(params).await.unwrap_err().error_code(),
-            Some(ErrorCode::InvalidParams)
-        );
+        let error = store.set(params).await.unwrap_err();
+        assert_eq!(error.error_code(), Some(ErrorCode::InvalidParams));
+        assert!(matches!(
+            serde_json::from_value(error.data.unwrap()).unwrap(),
+            SharedStatus::Invalid { .. }
+        ));
         assert!(held(&store).is_empty());
     }
     assert!(!dir.path().join("config.toml").exists());
@@ -551,6 +553,7 @@ async fn recovery_recognizes_only_the_intended_write() {
     item.records[0].value = timeout(30);
     item.intent = Some(Applied {
         value: timeout(30),
+        lines: Lines::default(),
         revision: "after".into(),
         pinned: false,
     });
@@ -750,4 +753,30 @@ async fn a_setting_that_becomes_readable_with_the_shared_value_follows() {
     let known = get(&store, advisor).await;
     assert_eq!(known.status, SharedStatus::Following);
     assert!(!known.unanswered);
+}
+
+// Covers: Auto without a classifier loads from a file but may not be shared,
+// so the refusal must name the setting that is missing.
+// Owner: validation of a published group.
+#[tokio::test]
+async fn sharing_auto_without_a_classifier_names_the_missing_setting() {
+    let home = TempDir::new().unwrap();
+    let file = home.path().join("config.toml");
+    let text = "[behavior]\npermission_mode = 'auto'\n";
+    fs::write(&file, text).unwrap();
+    let store = store(home.path());
+    let writer = store.start().await.unwrap().writer.unwrap();
+    let own = get(&store, "behavior.permission_mode").await;
+    let value = own.local.clone().unwrap().value;
+    let error = store.set(edit(&writer, &own, value)).await.unwrap_err();
+    let reason = serde_json::from_value(error.data.unwrap()).unwrap();
+    let SharedStatus::Invalid { message } = reason else {
+        panic!("expected a reason, got {reason:?}");
+    };
+    assert!(
+        message.contains("internal_agents.permission-classifier"),
+        "{message}"
+    );
+    assert!(held(&store).is_empty());
+    assert_eq!(fs::read_to_string(file).unwrap(), text);
 }

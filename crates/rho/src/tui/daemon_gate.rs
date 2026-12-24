@@ -4,7 +4,7 @@
 
 use crate::commands::CommandId;
 
-use super::{App, Entry};
+use super::App;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum CommandRoute {
@@ -180,17 +180,16 @@ impl App {
     }
 
     /// Says why the message in the composer was not sent; it stays there.
+    /// The status said that its command was looked for, so it changes too.
     pub(super) fn refuse_slash_word(&mut self, notice: String) {
-        self.insert_entry(&Entry::Notice(notice.clone()));
-        self.set_status(notice);
+        self.set_status(&notice);
+        self.say_refused(notice);
     }
 
     /// Says that the daemon's session does not offer the built-in prompt
     /// command `/name`.
     pub(super) fn daemon_command_unavailable(&mut self, name: &str) {
-        let notice = format!("/{name} is not available in a daemon session yet");
-        self.insert_entry(&Entry::Notice(notice.clone()));
-        self.set_status(notice);
+        self.say_refused(format!("/{name} is not available in a daemon session yet"));
     }
 
     /// Whether the daemon's session offers the built-in prompt command `id`

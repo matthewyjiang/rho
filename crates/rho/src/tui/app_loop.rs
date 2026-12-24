@@ -139,7 +139,6 @@ impl App {
             self.sync_herdr_session().await;
             needs_redraw |= background_ready;
             needs_redraw |= self.update_activity_panels(terminal)?;
-            needs_redraw |= self.read_unfollowed_jobs();
             // A subagent may ask while no turn runs.
             needs_redraw |= self.answer_idle_daemon_input(terminal).await?;
             if needs_redraw {
@@ -580,6 +579,7 @@ impl App {
             | ComposerMode::ProxyMonitor(_)
             | ComposerMode::TextInput(_)
             | ComposerMode::TranscriptSearch(_)
+            | ComposerMode::Cards(_)
             | ComposerMode::InteractivePending(_)
             | ComposerMode::InlineChoice(_) => None,
         };
