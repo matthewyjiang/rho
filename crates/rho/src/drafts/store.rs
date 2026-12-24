@@ -68,6 +68,26 @@ impl DraftStore {
         })
     }
 
+    /// Makes `owner`'s draft on screen, if there is one, the last it was left
+    /// with.
+    pub(crate) fn set_aside(&self, owner: &DraftOwner) -> Result<(), DraftError> {
+        self.db.with_immediate_transaction(|transaction| {
+            let last: Option<i64> = transaction.query_row(
+                "SELECT MAX(slot) FROM drafts WHERE owner = ?1",
+                params![owner.key()],
+                |row| row.get(0),
+            )?;
+            let slot = last.unwrap_or(SHOWN) + 1;
+            for table in ["drafts", "draft_attachments"] {
+                transaction.execute(
+                    &format!("UPDATE {table} SET slot = ?3 WHERE owner = ?1 AND slot = ?2"),
+                    params![owner.key(), SHOWN, slot],
+                )?;
+            }
+            Ok(())
+        })
+    }
+
     /// `owner`'s draft for a rho that opens it, on screen from here on: those
     /// it was left with, then what was on screen last, made one by `join`.
     pub(crate) fn take(

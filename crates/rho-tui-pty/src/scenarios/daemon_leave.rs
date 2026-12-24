@@ -47,11 +47,15 @@ fn queue_typed(harness: &mut PtyHarness, text: &str) -> Result<()> {
     harness.wait_for_text("pending input", SETTLE)
 }
 
-/// Opens the one session the list shows for `filter`, whose row says that a
-/// turn runs in it or not.
 fn open_from_list(harness: &mut PtyHarness, filter: &str, working: bool) -> Result<()> {
     harness.inject_key(&Key::Ctrl('t'))?;
     harness.wait_for_text("Search  >", SETTLE)?;
+    pick(harness, filter, working)
+}
+
+/// Opens the one session the open list shows for `filter`, whose row says
+/// that a turn runs in it or not.
+fn pick(harness: &mut PtyHarness, filter: &str, working: bool) -> Result<()> {
     harness.type_text(filter)?;
     harness.wait_for_screen("the one session the filter names", STREAM, |screen| {
         let rows = screen.rows_text();
@@ -93,8 +97,9 @@ fn kill_once_saved(harness: &mut PtyHarness, home: &IsolatedHome, draft: &str) -
 // back above the message box, in order, and are not sent as well, while one the
 // model took is sent and does not come back; a draft comes back after the TUI
 // is killed, a new session's in its folder and a saved one's in that session
-// alone; and a queue comes back as the draft after a quit, whose exit message
-// says so.
+// alone; a queue comes back as the draft after a quit, whose exit message
+// says so; and leaving with a message queued here and one unsent in the list
+// says both.
 // Owner: interactive TUI as a daemon client
 pub(super) fn run(runner: &ScenarioRunner) -> Result<ScenarioOutcome> {
     let home = IsolatedHome::new()?;
@@ -209,6 +214,32 @@ pub(super) fn run(runner: &ScenarioRunner) -> Result<ScenarioOutcome> {
         harness = spawn(&resumed)?;
         harness.wait_for_text("hello later", STREAM)?;
         harness.wait_for_text_gone("fixture response: hello later", SETTLE)?;
+
+        harness.set_phase("leave_with_a_message_queued_and_one_unsent_in_the_list");
+        harness.inject_key(&Key::Ctrl('c'))?;
+        // The turn before is over, and shows why it waited.
+        harness.wait_for_text("Type a message", STREAM)?;
+        start_gated_turn(&mut harness)?;
+        queue(&mut harness, "hello last")?;
+        harness.inject_key(&Key::Ctrl('t'))?;
+        harness.wait_for_text("Search  >", SETTLE)?;
+        harness.inject_key(&Key::Tab)?;
+        harness.inject_key(&Key::Char('n'))?;
+        harness.wait_for_text("Folder  >", SETTLE)?;
+        harness.inject_key(&Key::Enter)?;
+        harness.wait_for_text("Prompt  >", SETTLE)?;
+        harness.type_text("hello new")?;
+        harness.wait_for_text("Prompt  > hello new", SETTLE)?;
+        // Back to the row, and to the filter.
+        harness.inject_key(&Key::Esc)?;
+        harness.wait_for_text_gone("Prompt  >", SETTLE)?;
+        harness.inject_key(&Key::Esc)?;
+        pick(&mut harness, "elsewhere", /*working*/ false)?;
+        harness.wait_for_text(
+            "1 queued message and 1 unsent message kept as draft",
+            STREAM,
+        )?;
+        release_fixture(&mut harness, RELEASE_REPLY)?;
         let code = harness.quit_with_ctrl_c()?;
         ensure!(code == 0, "the resumed session exited with code {code}");
         Ok(())
