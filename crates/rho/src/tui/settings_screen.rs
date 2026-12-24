@@ -218,8 +218,9 @@ impl App {
     }
 
     /// Rebuilds a config page so its rows show the current settings.
-    /// Filter, selected row, and parent carry over. Pickers without a
-    /// [`ConfigPage`], or whose page is gone, return unchanged.
+    /// The parent carries over, and so do the filter and the selected row
+    /// unless that row is gone. Pickers without a [`ConfigPage`], or whose
+    /// page is gone, return unchanged.
     pub(super) fn refreshed_config_page(&mut self, mut stale: UiPicker) -> UiPicker {
         let Some(mut fresh) = stale
             .config_page()
