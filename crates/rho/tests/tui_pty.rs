@@ -537,6 +537,14 @@ fn cancelled_steer_keeps_attachments() {
     assert_pass("cancelled_steer_keeps_attachments");
 }
 
+// Covers: Esc put a steer the model already took back in the composer, though
+// it stays in the conversation, so it was easily sent twice
+// Owner: interactive TUI
+#[test]
+fn cancel_keeps_delivered_steer() {
+    assert_pass("cancel_keeps_delivered_steer");
+}
+
 // Covers: Alt+Enter and Ctrl+Enter must queue follow-ups during a turn, not steers
 // Owner: interactive TUI
 #[test]
