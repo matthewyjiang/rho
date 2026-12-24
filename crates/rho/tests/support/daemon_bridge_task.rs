@@ -37,7 +37,7 @@ use windows_sys::Win32::{
 };
 
 use super::{
-    serve_http::{free_port, swap_running_rho, write_newer_rho},
+    serve_http::{swap_running_rho, write_newer_rho, HeldAddress},
     sessions::{Sandbox, DEADLINE},
 };
 
@@ -384,9 +384,9 @@ impl Install {
 // Owner: bridge setup on Windows, through Task Scheduler.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn setup_runs_the_bridge_as_a_task_without_a_window() {
+    let address = HeldAddress::claim();
     let win = Machine::start("win").await;
     let before = console_windows();
-    let address = format!("127.0.0.1:{}", free_port());
 
     let pairing = win.set_up(rho(), &address).await;
     let status = upgrade_status(&pairing).await;
@@ -430,13 +430,11 @@ async fn setup_runs_the_bridge_as_a_task_without_a_window() {
 // Owner: daemon mesh listen on Windows, through the machines CLI.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn machines_whose_bridges_are_tasks_link() {
+    let (on_win, on_other) = (HeldAddress::claim(), HeldAddress::claim());
     let win = Machine::start("win").await;
     let other = Machine::start("box").await;
-    win.set_up(rho(), &format!("127.0.0.1:{}", free_port()))
-        .await;
-    other
-        .set_up(rho(), &format!("127.0.0.1:{}", free_port()))
-        .await;
+    win.set_up(rho(), &on_win).await;
+    other.set_up(rho(), &on_other).await;
 
     let offered: MeshLinkCodeResponse =
         serde_json::from_str(&win.said(rho(), &["machines", "link", "--json"]).await).unwrap();
@@ -470,9 +468,9 @@ async fn machines_whose_bridges_are_tasks_link() {
 // Owner: bridge setup and remove on Windows, through Task Scheduler.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn setup_again_and_remove_end_the_bridge_the_task_left() {
+    let (first, second) = (HeldAddress::claim(), HeldAddress::claim());
     let win = Machine::start("win").await;
     let install = Install::new();
-    let first = format!("127.0.0.1:{}", free_port());
     let pairing = win.set_up(&install.rho(), &first).await;
     let started = win
         .bridge_on(&first)
@@ -488,7 +486,6 @@ async fn setup_again_and_remove_end_the_bridge_the_task_left() {
     let handed_over = upgrade_status(&pairing).await;
     let task_status = win.task_status();
 
-    let second = format!("127.0.0.1:{}", free_port());
     let again = win.set_up(&install.rho(), &second).await;
     let set_up_again = (runs(successor), upgrade_status(&again).await);
     let last = win
@@ -503,7 +500,7 @@ async fn setup_again_and_remove_end_the_bridge_the_task_left() {
     let removed = (
         schtasks(&["/query", "/tn", &win.task()]).is_some(),
         runs(last),
-        std::net::TcpListener::bind(&second).is_ok(),
+        std::net::TcpListener::bind(&*second).is_ok(),
     );
 
     assert_eq!(

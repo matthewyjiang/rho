@@ -5,10 +5,11 @@ use super::fit_message;
 use crate::app::{
     daemon_host::sessions::feed::{
         replay::surfaces_tests::{self, feed_of, CREATE},
-        tests::{idle_feed, notice, saved, shown},
+        tests::{idle_feed, notice, saved, saved_ended, shown},
     },
     session_events::{Boundary, SavedTranscript},
 };
+use crate::session::settled_turn::TurnEnd;
 
 fn id(entry: &str) -> EntryId {
     EntryId::new(entry)
@@ -115,6 +116,46 @@ fn history_pages_back_through_the_saved_entries() {
         panic!("a page through an entry the conversation does not hold");
     };
     assert_eq!(moved.error_code(), Some(ErrorCode::ConversationMoved));
+}
+
+// Covers: the end of a turn is part of its last row's entry, so paging back
+// an entry at a time shows each end once, where a reset shows it, also when
+// the page boundary falls right after it.
+// Owner: daemon session feed history
+#[test]
+fn paging_back_shows_each_turns_end_once() {
+    let feed = idle_feed();
+    feed.end_turn(saved_ended(&["one", "two"], TurnEnd::Cancelled));
+    feed.end_turn(saved_ended(&["three"], TurnEnd::Failed));
+    let mut through = Some(id("three/0"));
+    let mut pages = Vec::new();
+    while let Some(entry) = through {
+        let (events, earlier) = page(
+            feed.history(&entry, /*max_bytes*/ 1, /*deferral*/ None)
+                .unwrap()
+                .render(),
+        );
+        pages.push(
+            events
+                .into_iter()
+                .map(|event| event.event)
+                .collect::<Vec<_>>(),
+        );
+        through = earlier;
+    }
+    let ended = |end| wire::SessionEvent::PastTurnEnd {
+        end,
+        duration_ms: None,
+        error: None,
+    };
+    assert_eq!(
+        pages,
+        vec![
+            vec![shown("three"), ended(wire::PastEnd::Failed)],
+            vec![shown("two"), ended(wire::PastEnd::Stopped)],
+            vec![shown("one")],
+        ]
+    );
 }
 
 // Covers: a page cuts its oldest entries until the rest fits one message,

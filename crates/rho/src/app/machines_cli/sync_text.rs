@@ -2,7 +2,7 @@
 //! `/config`. Pure: what syncs, how each setting stands and what an answer
 //! changes come from [`machines_sync`](crate::app::machines_sync).
 
-use rho_protocol::{methods::SharedMoved, DaemonId, LinkState};
+use rho_protocol::{methods::SharedMoved, DaemonId, LinkState, LinkedMachine};
 use serde::Serialize;
 
 use super::{
@@ -10,14 +10,18 @@ use super::{
     text::{and_list, link_state, Clock},
 };
 use crate::app::machines_sync::{
-    is_near, Allows, Counts, Decision, Outcome, Setting, Standing, Unreadable, View, Waiting,
+    is_near, restricted_here, restricted_there, Allows, Counts, Decision, Outcome, Setting,
+    Standing, Syncs, Unreadable, View, Waiting,
 };
 
 /// Whether settings sync, as `rho machines` lists it.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 #[serde(tag = "state", rename_all = "snake_case")]
 pub(super) enum SyncState {
-    Off,
+    Off {
+        /// The linked machines that sync without this one.
+        machines: Vec<DaemonId>,
+    },
     On {
         /// The machines that sync, this one too, even while they sleep.
         machines: Vec<DaemonId>,
@@ -29,12 +33,13 @@ pub(super) enum SyncState {
 
 impl SyncState {
     pub(super) fn of(view: &View) -> Self {
-        if !view.is_syncing() {
-            return Self::Off;
-        }
         let machines = view.setup().machines.iter();
+        let machines = machines.map(|m| m.writer.machine.clone()).collect();
+        if !view.is_syncing() {
+            return Self::Off { machines };
+        }
         Self::On {
-            machines: machines.map(|m| m.writer.machine.clone()).collect(),
+            machines,
             counts: view.counts().ok(),
         }
     }
@@ -66,12 +71,8 @@ impl SyncState {
 
     /// The line it adds under the linked machine `id`.
     pub(super) fn there(&self, id: &DaemonId) -> Option<String> {
-        match self {
-            Self::On { machines, .. } if machines.contains(id) => {
-                Some("syncing settings".to_owned())
-            }
-            Self::On { .. } | Self::Off => None,
-        }
+        let (Self::On { machines, .. } | Self::Off { machines }) = self;
+        (machines.contains(id)).then(|| "syncing settings".to_owned())
     }
 }
 
@@ -84,7 +85,10 @@ pub(super) fn counted(count: usize, one: &str, more: &str) -> String {
 /// not, when this machine's settings can't be read.
 pub(super) fn status(view: &View) -> Result<String, String> {
     if !view.is_syncing() {
-        return Ok("not syncing (experimental)\nstart with `rho machines sync start`, or `rho machines sync join` if another machine syncs already\n".to_owned());
+        return Ok(format!(
+            "not syncing (experimental)\n{}start with `rho machines sync start`, or `rho machines sync join` if another machine syncs already\n",
+            needs_update(view)
+        ));
     }
     let settings = view.settings().map_err(|why| {
         format!("{why}; stop syncing with `rho machines sync stop`, which works all the same")
@@ -92,9 +96,10 @@ pub(super) fn status(view: &View) -> Result<String, String> {
     let this = &view.this_machine.name;
     let names: Vec<_> = std::iter::once(this.clone()).chain(view.others()).collect();
     let mut text = format!(
-        "syncing {}: {}\n",
+        "syncing {}: {}\n{}",
         counted(names.len(), "machine", "machines"),
-        names.join(", ")
+        names.join(", "),
+        needs_update(view)
     );
     let (mut undecided, mut approvals, mut conflicts, mut overrides, mut pending) =
         (Vec::new(), Vec::new(), Vec::new(), Vec::new(), Vec::new());
@@ -314,12 +319,30 @@ pub(super) fn on_leaving(view: &View) -> String {
     format!("stopped asking; {this} keeps syncing, and answers already given stay\n{left}{back}")
 }
 
-/// A line for each linked machine that hasn't said whether it syncs, and
-/// what that leads to.
+/// The connected machines whose rho can't sync, if any.
+pub(super) fn needs_update(view: &View) -> String {
+    outdated(view).map_or_else(String::new, |outdated| outdated + "\n")
+}
+
+fn outdated(view: &View) -> Option<String> {
+    let outdated = (view.linked().iter())
+        .filter(|machine| view.syncs(&machine.identity.id) == Syncs::NeedsUpdate);
+    let names: Vec<_> = outdated.map(|machine| machine.name.clone()).collect();
+    (!names.is_empty()).then(|| format!("Rho update required on {}", and_list(names.into_iter())))
+}
+
+/// Whether settings that differ on `machine` become conflicts if it turns
+/// out to sync: not where neither takes the other's.
+pub(crate) fn may_conflict(view: &View, machine: &LinkedMachine) -> bool {
+    view.syncs(&machine.identity.id) == Syncs::Unknown
+        && !(restricted_here(machine) && restricted_there(machine))
+}
+
+/// A line for each linked machine that hasn't said whether it syncs,
+/// where that leads to conflicts.
 pub(super) fn cannot_tell(view: &View) -> String {
     let silent = view.linked().iter().filter(|machine| {
-        !matches!(machine.state, LinkState::Online { .. })
-            && view.syncs(&machine.identity.id).is_none()
+        !matches!(machine.state, LinkState::Online { .. }) && may_conflict(view, machine)
     });
     silent
         .map(|machine| {
@@ -354,17 +377,25 @@ fn row(label: &str, said: &str, width: usize) -> String {
     format!("{}\n", row.trim_end())
 }
 
-/// One line for each linked machine this one restricts: it is sent the
-/// settings all the same.
-pub(super) fn restricted(view: &View) -> String {
-    (view.restricted())
-        .map(|machine| {
-            format!(
-                "{} is a restricted link; it receives these settings too if sync is turned on there\n",
-                machine.name
-            )
-        })
-        .collect()
+/// What a restricted link means for the settings, a sentence without its
+/// period for each linked machine that restricts this one or is restricted
+/// here.
+pub(crate) fn restrictions(view: &View) -> Vec<String> {
+    let this = &view.this_machine.name;
+    let said = view.linked().iter().filter_map(|machine| {
+        let name = &machine.name;
+        let when = match view.syncs(&machine.identity.id) {
+            Syncs::Yes => "",
+            Syncs::No | Syncs::NeedsUpdate | Syncs::Unknown => " once it syncs",
+        };
+        match (restricted_here(machine), restricted_there(machine)) {
+            (true, true) => Some(format!("{name} and {this} restrict each other: {name} is sent these settings too{when}, but neither takes the other's")),
+            (true, false) => Some(format!("{name} is a restricted link: it receives these settings too{when}, but its own aren't taken here")),
+            (false, true) => Some(format!("{name} restricts {this}, so it doesn't take {this}'s settings")),
+            (false, false) => None,
+        }
+    });
+    said.collect()
 }
 
 /// Why there is no machine to join, and what a person does.
@@ -379,7 +410,7 @@ pub(super) fn nobody_to_join(view: &View, clock: &Clock) -> String {
     });
     format!(
         "{}; run `rho machines sync join` again once one that syncs is online",
-        and_list(away)
+        and_list(away.chain(outdated(view)))
     )
 }
 

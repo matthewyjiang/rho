@@ -260,3 +260,69 @@ fn replay_reads_a_saved_call_as_the_live_call_did() {
         );
     }
 }
+
+// Covers: an update that leaves an earlier component out of the tree must
+// remove it: named in the result, deaf to a late click, and gone for later
+// updates until one writes it again with its parts, since a client that came
+// later never got it. Clients get the call's own messages, or what the user typed
+// elsewhere on the surface is lost. A component of the call's own that the
+// root does not reach is an error, which changes nothing.
+// Owner: surface host
+#[test]
+fn an_update_removes_what_its_root_no_longer_reaches() {
+    const BOARD: &str = r#"root = Column([q1, merge])
+q1 = Card(Column([Text("Which store?"), file]))
+file = Button(Text("File"), action=Event("answer"))
+merge = Text("Merge?")"#;
+    const DROP: &str = r#"surface("s", update=true)
+root = Column([merge])"#;
+    const NAME: &str = r#"surface("s", update=true)
+root = Column([q1, merge])"#;
+    const WRITE_TOP: &str = r#"surface("s", update=true)
+root = Column([q1, merge])
+q1 = Card(file)"#;
+    const WRITE: &str = r#"surface("s", update=true)
+root = Column([q1, merge])
+q1 = Card(file)
+file = Button(Text("File"), action=Event("answer"))"#;
+    const STRAY: &str = r#"surface("s", update=true)
+root = Column([merge])
+stray = Text("never placed")"#;
+    const REWRITE: &str = r#"deleteSurface("s")
+root = Column([merge])
+merge = Text("Merge?")"#;
+    const DELETE: &str = r#"deleteSurface("s")"#;
+    let removed = |ids: &[&str]| Some(ids.iter().map(|id| (*id).to_owned()).collect::<Vec<_>>());
+    // What the last update removed, `None` when it was refused, and whether
+    // the button in `q1` still sends its answer.
+    let cases = [
+        ("leaves q1 out", vec![DROP], removed(&["q1"]), false),
+        ("only names q1", vec![DROP, NAME], None, false),
+        ("lacks a part of q1", vec![DROP, WRITE_TOP], None, false),
+        (
+            "writes q1 again",
+            vec![DROP, NAME, WRITE],
+            removed(&[]),
+            true,
+        ),
+        ("defines a stray", vec![STRAY], None, true),
+        ("writes it whole", vec![REWRITE], removed(&["q1"]), false),
+        ("deletes it", vec![DELETE], removed(&[]), false),
+        ("creates it again", vec![DELETE, BOARD], removed(&[]), true),
+    ];
+    for (name, updates, expected, answers) in cases {
+        let host = SurfaceHost::default();
+        host.show("board", &request(BOARD, "s")).unwrap();
+        let mut last = None;
+        for (index, update) in updates.into_iter().enumerate() {
+            let outcome = host.show(&index.to_string(), &request(update, "s")).ok();
+            if let Some(content) = &outcome {
+                let own = EXPRESS.compile(update, "s").unwrap();
+                assert_eq!(content.messages, own, "{name}");
+            }
+            last = outcome.map(|content| content.removed.clone());
+        }
+        let clicked = host.act("s", &pressed("s", "file", "answer"), None);
+        assert_eq!((last, clicked.is_ok()), (expected, answers), "{name}");
+    }
+}

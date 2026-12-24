@@ -7,6 +7,7 @@ use super::{
     line_editor::LineEditor,
     line_editor_view::EditorPresentation,
     picker::UiPicker,
+    sync_config::ConfigScope,
     view_composer::{editor_frame, ComposerFrame},
 };
 
@@ -17,6 +18,9 @@ pub(super) enum TextInputTarget {
     /// the range an integer takes.
     Setting {
         namespace: SettingsNamespace,
+        /// Which machines a change goes to, as the label says; `None` when it
+        /// is written to this machine's file as usual.
+        scope: Option<ConfigScope>,
         key: SettingKey,
         label: String,
     },
@@ -71,6 +75,7 @@ impl TextInput {
     pub(super) fn setting(
         namespace: SettingsNamespace,
         key: SettingKey,
+        scope: Option<ConfigScope>,
         label: String,
         value: String,
     ) -> Self {
@@ -78,6 +83,7 @@ impl TextInput {
             target: TextInputTarget::Setting {
                 namespace,
                 key,
+                scope,
                 label,
             },
             editor: LineEditor::new(value),
@@ -116,6 +122,10 @@ impl TextInput {
     pub(super) fn with_return_picker(mut self, picker: UiPicker) -> Self {
         self.editor = self.editor.with_return_picker(picker);
         self
+    }
+
+    pub(super) fn return_picker(&self) -> Option<&UiPicker> {
+        self.editor.return_picker()
     }
 
     pub(super) fn take_return_picker(&mut self) -> Option<UiPicker> {

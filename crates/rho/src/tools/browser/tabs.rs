@@ -8,6 +8,7 @@
 
 mod sizing;
 
+use super::recipient::ActedIn;
 use super::redact;
 use super::refs::{Refs, StaleRef};
 use super::schema::NAVIGATION_LIMIT;
@@ -24,6 +25,7 @@ use rho_browser::cdp::target::{CloseTarget, GetTargets, TargetInfo};
 use rho_browser::cdp::{page::CreateIsolatedWorld, Command};
 use rho_browser::cdp::{BackendNodeId, BrowserContextId, TargetId};
 use rho_browser::downloads::Downloads;
+use rho_browser::frames::Frame;
 use rho_browser::manager::Context;
 use rho_browser::tab::{Dialogs, LoadError, Step, Tab, Viewport, Watch};
 use rho_browser::CdpError;
@@ -45,6 +47,13 @@ pub(super) const TAB_LIMIT: usize = 10;
 /// (chrome-headless-shell 158, Linux).
 const NEXT_FRAMES: &str =
     "new Promise(done => requestAnimationFrame(() => requestAnimationFrame(() => done(null))))";
+
+/// How long an action waits for the frame it acted in to draw, when that runs
+/// in a process of its own. The browser never draws one the action hid, such
+/// as a consent dialog, so this is what such an action costs. Otherwise two
+/// frames took 33 ms, and up to 122 with a click handler that worked for 100
+/// (chrome-headless-shell 158, Linux).
+const FRAME_LIMIT: Duration = Duration::from_secs(1);
 
 /// How long one call to the browser may go unanswered before the tool gives
 /// up on it. The slowest call the tools make, reading Wikipedia's 24,324-node
@@ -98,6 +107,8 @@ pub(super) struct OpenTab {
     loads: Arc<AtomicUsize>,
     /// The viewport the tab was last asked to render at.
     size: Viewport,
+    /// Where the agent's keys may go besides the page.
+    pub(super) acted_in: ActedIn,
     /// What its pages log and request, once found. Kept, so that it can
     /// still be read when a page closed the tab.
     capture: Option<TabCapture>,
@@ -303,6 +314,11 @@ impl SessionTabs {
         let person_drove = takeovers.is_some_and(|takeovers| {
             std::mem::replace(&mut tabs.takeovers, takeovers) != takeovers
         });
+        if person_drove {
+            for open in &mut tabs.open {
+                open.acted_in.clear();
+            }
+        }
         // A new context has none of the tabs the session had, which went
         // with the browser that closed, or with the context the session
         // released.
@@ -595,6 +611,7 @@ impl OpenTab {
             world: None,
             loads: Arc::default(),
             size,
+            acted_in: ActedIn::default(),
             capture: None,
         }
     }
@@ -623,9 +640,21 @@ impl OpenTab {
         Ok(Node { id, name })
     }
 
-    /// Resolves after the page has drawn two frames since now.
-    pub(super) async fn drawn(&mut self) -> Result<(), ToolError> {
-        self.evaluate(NEXT_FRAMES).await.map(drop)
+    /// Resolves after the page has drawn two frames since now, and so has
+    /// `frame`, which an input went to, within [`FRAME_LIMIT`].
+    pub(super) async fn drawn(&mut self, frame: Option<&Frame>) -> Result<(), ToolError> {
+        let own = self.tab.page().session_id().clone();
+        // One in the page's process is drawn with the page.
+        let apart = frame.filter(|frame| *frame.session().session_id() != own);
+        let frame_drawn = async {
+            if let Some(frame) = apart {
+                let drawn = frame.evaluate(NEXT_FRAMES);
+                // One that is gone has nothing left to show.
+                let _ = tokio::time::timeout(FRAME_LIMIT, drawn).await;
+            }
+        };
+        let (page_drawn, ()) = tokio::join!(self.evaluate(NEXT_FRAMES), frame_drawn);
+        page_drawn.map(drop)
     }
 
     /// Starts watching for a navigation an input sets off.
@@ -639,12 +668,14 @@ impl OpenTab {
     }
 
     /// Loads `url`; [`NAVIGATION_LIMIT`] bounds it.
-    pub(super) async fn load(&self, url: &str) -> Result<(), LoadError> {
+    pub(super) async fn load(&mut self, url: &str) -> Result<(), LoadError> {
+        self.acted_in.clear();
         self.tab.load(url, NAVIGATION_LIMIT).await
     }
 
     /// Takes `step` through the tab's history; [`NAVIGATION_LIMIT`] bounds it.
-    pub(super) async fn go(&self, step: Step) -> Result<(), LoadError> {
+    pub(super) async fn go(&mut self, step: Step) -> Result<(), LoadError> {
+        self.acted_in.clear();
         self.tab.go(step, NAVIGATION_LIMIT).await
     }
 
@@ -795,25 +826,25 @@ impl Node<'_> {
 
 /// `call`, or a timeout error when the browser does not answer within
 /// [`CALL_LIMIT`].
-pub(super) async fn answer<T>(
-    call: impl std::future::Future<Output = Result<T, CdpError>>,
+pub(super) async fn answer<T, E: std::fmt::Display>(
+    call: impl std::future::Future<Output = Result<T, E>>,
 ) -> Result<T, String> {
     within_limit(call).await.map_err(|error| error.to_string())
 }
 
 /// Why a call to the browser failed.
 #[derive(Debug, thiserror::Error)]
-enum CallError {
-    #[error(transparent)]
-    Browser(CdpError),
+enum CallError<E> {
+    #[error("{0}")]
+    Browser(E),
     #[error("the browser did not answer within {} s", CALL_LIMIT.as_secs())]
     Unanswered,
 }
 
 /// `call`, failing when the browser does not answer within [`CALL_LIMIT`].
-async fn within_limit<T>(
-    call: impl std::future::Future<Output = Result<T, CdpError>>,
-) -> Result<T, CallError> {
+async fn within_limit<T, E>(
+    call: impl std::future::Future<Output = Result<T, E>>,
+) -> Result<T, CallError<E>> {
     match tokio::time::timeout(CALL_LIMIT, call).await {
         Ok(result) => result.map_err(CallError::Browser),
         Err(_) => Err(CallError::Unanswered),

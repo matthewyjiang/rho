@@ -28,7 +28,7 @@ use tokio_tungstenite::tungstenite::{
 };
 
 use super::{
-    bridge::{close_frame, relay_websocket},
+    bridge::{close_frame, host_environment, relay_websocket},
     bridge::{Flow, Opener, Relayed},
     bridge_store,
     peer::{serve_machine, MACHINE_ENDPOINT, PEER_ENDPOINT},
@@ -356,10 +356,7 @@ impl<C: DaemonConnector, T: TokenLoader> ServerState<C, T> {
         Arc::new(Self {
             allowed_hosts,
             allowed_origins,
-            host_env: environment
-                .into_iter()
-                .map(|(key, value)| (key, Value::String(value)))
-                .collect(),
+            host_env: host_environment(environment),
             connector,
             tokens,
             redeemer: Redeemer::new(accounts, drain.calls(), state_dir),

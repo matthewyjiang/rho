@@ -1344,6 +1344,15 @@ fn surface_stays_in_zen_mode() {
     assert_pass("surface_zen");
 }
 
+// Covers: when the agent removes one item of a board, the item the user
+// opened must stay open and the keyboard on its button, or the next Enter
+// answers something else. The result names what the update removed.
+// Owner: interactive TUI
+#[test]
+fn surface_board_keeps_the_users_place_when_an_item_goes() {
+    assert_pass("surface_board");
+}
+
 // Covers: the questionnaire shows the agent's reason; hover lifts and drops
 // a choice, a click selects it without submitting, and a double click
 // confirms it like Enter.
@@ -1634,6 +1643,22 @@ fn pull_request_status() {
 #[test]
 fn pull_request_at_launch() {
     assert_pass("pull_request_at_launch");
+}
+
+// Covers: `/pr` merges only what it showed, once, after a pause; keeps and
+// sends a comment; links and unlinks.
+// Owner: interactive TUI (PTY).
+#[test]
+fn pull_request_view() {
+    assert_pass("pull_request_view");
+}
+
+// Covers: `/pr` lists the pull requests of the sessions a session started,
+// and unlinks one from the session its question names.
+// Owner: interactive TUI (PTY).
+#[test]
+fn pull_request_list() {
+    assert_pass("pull_request_list");
 }
 
 // Covers: Tab completes one nested path component at a time in the inline

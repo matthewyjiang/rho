@@ -353,6 +353,7 @@ fn enums_marked_open_read_unknown_values_as_unknown() {
         ),
         ("Operation", reads_as(unseen_kind(), Operation::Unknown)),
         ("OwnedAs", reads_as(unseen(), OwnedAs::Unknown)),
+        ("PastEnd", reads_as(unseen(), PastEnd::Unknown)),
         ("PathScope", reads_as(unseen_kind(), PathScope::Unknown)),
         ("PathStyle", reads_as(unseen(), PathStyle::Unknown)),
         (

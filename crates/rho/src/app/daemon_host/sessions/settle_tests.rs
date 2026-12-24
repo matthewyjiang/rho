@@ -1,7 +1,7 @@
 use std::{path::Path, sync::Arc};
 
 use pretty_assertions::assert_eq;
-use rho_protocol::{self as wire, SessionSetup, TurnId};
+use rho_protocol::{self as wire, TurnId};
 use tempfile::TempDir;
 use tokio::{sync::watch, time::timeout};
 
@@ -179,11 +179,7 @@ impl Fixture {
     /// running it.
     fn start_turn(&self) -> TurnId {
         let session = &self.session;
-        let with = OpenWith {
-            environment: session.environment.current(),
-            setup: SessionSetup::default(),
-            grant: self.sessions.jobs.grant_of(&session.job).unwrap(),
-        };
+        let with = OpenWith::of_open(session, self.sessions.jobs.grant_of(&session.job).unwrap());
         let mut slot = session.turn();
         match self.sessions.start_turn(
             session,

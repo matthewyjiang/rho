@@ -92,6 +92,8 @@ impl App {
                 key: SettingKey::new(ADVISOR_MODEL_KEY),
             }
         };
+        // As a command, it changes this machine's own settings.
+        self.config_scope = None;
         let Some(picker) = self.config_page_picker(&page) else {
             return;
         };
@@ -116,16 +118,21 @@ impl App {
         Some(UiPicker::config(label, items))
     }
 
-    /// Whether `change` resets the advisor's model while the advisor is on,
-    /// which would leave it on with nothing to consult.
-    pub(super) fn resets_the_advisor_model(
+    /// The change that turns the advisor off with `change`, when that resets
+    /// the model of one that is on, which would leave it nothing to consult.
+    pub(super) fn turns_the_advisor_off(
         &self,
         namespace: SettingsNamespace,
         change: &SettingChange,
-    ) -> bool {
-        self.daemon_settings.as_ref().is_some_and(advisor_on)
-            && namespace == SettingsNamespace::Agent
-            && matches!(change, SettingChange::Reset { key } if key.as_str() == ADVISOR_MODEL_KEY)
+    ) -> Option<SettingChange> {
+        let mode = SettingKey::new(ADVISOR_MODE_KEY);
+        let resets =
+            matches!(change, SettingChange::Reset { key } if key.as_str() == ADVISOR_MODEL_KEY);
+        let on = self.config_value(namespace, &mode) == Some(SettingValue::Bool(true));
+        (resets && on).then_some(SettingChange::Set {
+            key: mode,
+            value: SettingValue::Bool(false),
+        })
     }
 
     /// Resets the advisor's model and turns the advisor off, in one write.

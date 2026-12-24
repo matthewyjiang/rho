@@ -49,6 +49,7 @@ use super::{
     acp_tools::{ServedTools, ToolsSetup, TurnBackground, TurnTools},
     engine_replay::publish_journal,
     feed::Feed,
+    last_turn,
     open::Opening,
     open_failed::ModeUnsupported,
     turn::{spawn_title, DaemonView, Ran},
@@ -398,7 +399,8 @@ impl AcpTurns {
     /// The feed of the session, its turns recorded on `job`: what it
     /// showed before a handoff moved it to the agent, if one did, what the
     /// agent showed in the turns before, from its attach journal, then how
-    /// the job's last turn ended, which a new session has none of.
+    /// the job's last turn ended, which a new session has none of. The
+    /// surfaces the journal shows go to the served `ui` tool too.
     pub(super) fn opening_feed(&mut self, job: &JobRecord) -> Feed {
         let last = job.moved();
         let feed = Feed::new(
@@ -417,7 +419,12 @@ impl AcpTurns {
         let journal = self.artifacts.join(ATTACHMENT_FILE_NAME);
         if journal.exists() {
             match AttachmentReader::new(journal).read_new() {
-                Ok(events) => publish_journal(&feed, &events),
+                Ok(events) => {
+                    publish_journal(&feed, &events, last_turn::of_job(job).as_ref());
+                    if let Some(tools) = self.served() {
+                        tools.restore_surfaces(&events);
+                    }
+                }
                 Err(error) => tracing::warn!(
                     session = %self.id,
                     error = format!("{error:#}"),

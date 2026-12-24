@@ -134,7 +134,7 @@ If the file changes during those two seconds, Rho then needs only a quarter of a
 
 ## Changing settings
 
-`/config` saves settings through the [daemon](/daemon#configuration-changes), and every open client sees the change. The root page starts with the current session's model, reasoning, fast mode, and permission mode, then lists these categories:
+`/config` saves settings through the [daemon](/daemon#configuration-changes), and every open client sees the change. On a machine that [syncs settings](/mesh#syncing-settings-from-the-terminal), a line above them says whether a change applies to all machines or only this one. The root page starts with the current session's model, reasoning, fast mode, and permission mode, then lists these categories:
 
 | Category | Contains |
 | --- | --- |
@@ -428,6 +428,8 @@ Restart Rho after changing it. Checkpoints from the old experimental version lac
 Checkpoints capture original file contents for `write` and the selected native edit tool. Shell (`bash`), process, Git, network, database, service, and other untracked tool effects are **not captured**; recorded untracked effects show a **limited** badge in `/rewind`. `/tree` changes conversation state only. `/rewind` restores captured files and returns the conversation to **before** the selected turn, preserving the old branch. Conflicting or unsupported paths stay unchanged; a partial restore does not select a different conversation state.
 
 Checkpoint journals live at `<session>/workspace-checkpoints/checkpoints.jsonl`. The per-file capture budget is **2 MiB**: larger files are marked unsupported, and a transcript notice names the budget, limit, and file size. The serialized per-session journal budget is **64 MiB**: a turn that would exceed it is not appended, and a visible notice names the budget, limit, requested total, and turn size. Further capture pauses for that running session; earlier turns remain rewindable. See [workspace checkpoints](/sessions#workspace-checkpoints) for storage and privacy details.
+
+`trust_project_hooks` lets sessions run the hooks in a project's `.rho/hooks.toml`, for every project on this machine. It is off until you set it, and until it is on, a project's hooks that block commands don't run either. A change applies to sessions opened afterwards, and `RHO_TRUST_PROJECT_HOOKS` overrides it for the sessions you open with it. See [Trust](/hooks/protocol#trust). Rho 3.32.0 and earlier refuse a `config.toml` with this key: remove the line after a downgrade.
 
 `advisor_mode` controls whether the advisor tool is available. It defaults to `false`. See [Advisor mode](/configuration/advisor-mode).
 

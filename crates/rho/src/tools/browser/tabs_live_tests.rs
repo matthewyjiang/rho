@@ -5,6 +5,7 @@
 use super::*;
 use crate::browser::config::BrowserConfig;
 use crate::browser::Browsers;
+use crate::tools::browser::actions::live_tests::{asks, denying};
 use crate::tools::browser::actions::{self, Act, Pointer, Target};
 use pretty_assertions::assert_eq;
 use rho_browser::cdp::input::Modifiers;
@@ -91,7 +92,10 @@ async fn click(tabs: &mut Tabs, pointer: Pointer, y: u32) {
         target: Target::Point { x: 100, y },
         modifiers: Modifiers::NONE,
     };
-    actions::run(tabs.get(None).unwrap(), &act).await.unwrap();
+    let context = denying();
+    let open = tabs.get(None).unwrap();
+    let asks = asks(open, &context).await;
+    actions::run(open, &act, &asks).await.unwrap();
 }
 
 // Covers: a tab a page opens, by a target="_blank" link, a middle click or

@@ -77,6 +77,7 @@ impl App {
         match self.input_ui.composer_mut() {
             ComposerMode::Input => self.insert_input_char('\n'),
             ComposerMode::Side => self.insert_side_paste_newline(),
+            ComposerMode::Panel(PanelOverlay::PullRequest(view)) => view.paste("\n"),
             ComposerMode::Questionnaire(questionnaire) => {
                 questionnaire.insert_char('\n');
             }
@@ -116,6 +117,7 @@ impl App {
                 !self.surfaces.has_keyboard() && self.composer_vim_mode() != Some(VimMode::Normal)
             }
             ComposerMode::Side => true,
+            ComposerMode::Panel(PanelOverlay::PullRequest(view)) => view.is_typing(),
             ComposerMode::Questionnaire(questionnaire) => {
                 questionnaire.accepts_paste_burst_char(ch)
             }
@@ -137,6 +139,7 @@ impl App {
         match self.input_ui.composer() {
             ComposerMode::Input => !self.surfaces.has_keyboard(),
             ComposerMode::Side => true,
+            ComposerMode::Panel(PanelOverlay::PullRequest(view)) => view.is_typing(),
             ComposerMode::Questionnaire(questionnaire) => {
                 questionnaire.active_text_entry_active()
                     || (self.input_ui.paste_burst().has_pending()
@@ -514,6 +517,7 @@ impl App {
                 questionnaire.insert_text(text);
             }
             ComposerMode::Side => {}
+            ComposerMode::Panel(PanelOverlay::PullRequest(view)) => view.paste(text),
             ComposerMode::Cards(_)
             | ComposerMode::Approval(_)
             | ComposerMode::Picker(_)

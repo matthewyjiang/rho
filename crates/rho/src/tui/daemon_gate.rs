@@ -50,6 +50,7 @@ pub(super) fn command_route(command: CommandId) -> CommandRoute {
         | CommandId::Doctor
         | CommandId::Jobs
         | CommandId::Triggers
+        | CommandId::PullRequest
         | CommandId::Export
         | CommandId::Title
         | CommandId::Remember

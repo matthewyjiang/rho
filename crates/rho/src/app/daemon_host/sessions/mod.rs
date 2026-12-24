@@ -87,6 +87,7 @@ mod browser_drive;
 mod browser_watch;
 mod budget;
 mod cache_warm;
+mod cancel;
 mod capabilities;
 mod catalog;
 mod child_feeds;
@@ -117,6 +118,7 @@ mod inputs;
 mod inspect;
 mod job_record;
 mod keyed_locks;
+mod last_turn;
 mod limit;
 mod line;
 mod locate;
@@ -734,22 +736,6 @@ impl LoadedSession {
     fn enter(&self) -> Option<MutexGuard<'_, TurnSlot>> {
         let mut turn = self.turn();
         turn.residency.mark_in_use().then_some(turn)
-    }
-
-    /// Cancels the turn under way, if any, even one that has not begun its
-    /// prompt yet.
-    fn cancel_turn(&self) {
-        self.cancel_turn_under(&self.turn());
-    }
-
-    /// [`Self::cancel_turn`], with `turn`, the session's turn lock, held.
-    fn cancel_turn_under(&self, turn: &TurnSlot) {
-        // Both under the turn lock, which a prompt takes to start its turn,
-        // so the handle's cancel cannot reach a turn started after this
-        // cancel. Lock order: the turn lock, then the prompt gate's
-        // slot inside `handle.cancel()`; nothing takes them the other way.
-        turn.cancel.cancel();
-        self.handle.cancel();
     }
 }
 

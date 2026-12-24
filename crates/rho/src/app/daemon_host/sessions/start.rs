@@ -28,11 +28,14 @@ use super::{
     grant, marks, mode_cap,
     peer_hops::Tally,
     prompt_keys::{row_key, KeyDigest, PromptMessage, SentBefore},
+    reopen::parse_session,
     stopping, FirstTurn, Hold, LoadedSession, OpenWith, PromptStart, Queued, SessionLimit,
     Sessions, TurnKind, TurnLimit, TurnSlot, TurnTask,
 };
 use crate::{
-    app::prompt_content::Prompt, session::tree::MessageKey, session_environment::TrustMismatch,
+    app::{prompt_content::Prompt, session_runtime::CancelCause},
+    session::tree::MessageKey,
+    session_environment::TrustMismatch,
 };
 
 /// A turn a prompt started, which its [`TurnTask`] runs.
@@ -163,7 +166,7 @@ impl Sessions {
         })?;
         // A prompt carries no setup, so a session it reopens opens with what
         // its file keeps alone.
-        let with = OpenWith::under(
+        let mut with = OpenWith::under(
             grant::asked(params.grant, &params.environment)?,
             &params.environment,
             SessionSetup::default(),
@@ -188,6 +191,9 @@ impl Sessions {
             marks::Sender::Person if from_person => PromptedBy::Person,
             marks::Sender::Person | marks::Sender::SessionControl => PromptedBy::Agent,
         };
+        if prompted_by == PromptedBy::Agent {
+            self.limit_hooks_to(&parse_session(&params.session)?, &mut with);
+        }
         let mut written_by = prompter
             .as_ref()
             .and_then(|prompter| self.written_by(prompter, limit));
@@ -374,7 +380,10 @@ impl Sessions {
         Hold::admits_turn(turn.hold)?;
         // Before anything of the session changes: its job, its feed, and
         // the clients attached to it stay as they were.
-        if let Some(mismatch) = session.environment.trust_mismatch(&with.environment) {
+        if let Some(mismatch) = session
+            .environment
+            .trust_mismatch(&with.environment, with.hooks)
+        {
             return Err(trust_mismatch(&mismatch));
         }
         let digest = key.as_ref().map(|key| KeyDigest::of(&session.id, key));
@@ -446,7 +455,7 @@ impl Sessions {
                     ))
                 }
                 TurnKind::WakeWait => {
-                    session.cancel_turn_under(turn);
+                    session.cancel_turn_for(turn, CancelCause::Stopped);
                     return Ok(Entered::BehindWakeWait);
                 }
             },

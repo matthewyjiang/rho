@@ -262,6 +262,7 @@ pub(crate) async fn execute_run(
         interactive_input && interactive_display,
         crate::usage::default_recording().await,
     );
+    let config = ConfigRepository::new(config_path.clone()).load()?;
     let runtime = WorkflowRuntime::build(
         &run,
         &std::env::current_dir()?,
@@ -270,7 +271,7 @@ pub(crate) async fn execute_run(
         SubagentPool::Own,
         // A run driven from the terminal, `rho workflow run` or `resume`,
         // runs in this process's environment (#1659).
-        SessionEnvironment::default(),
+        SessionEnvironment::of_terminal(&config),
     )?;
     let custom_providers = runtime.custom_providers.clone();
     rho_providers::provider::scope_custom_openai_compatible_providers(

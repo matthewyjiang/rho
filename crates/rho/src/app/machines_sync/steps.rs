@@ -7,23 +7,26 @@ use std::time::{Duration, Instant};
 use rho_protocol::{
     methods::{
         ConfigSchemaAnswered, MeshList, SharedFollow, SharedGet, SharedGetParams, SharedMoved,
-        SharedOnlyHere, SharedSet, SharedStart, SharedStartParams, SharedStatus, SharedStop,
-        SharedStopParams,
+        SharedOnlyHere, SharedSet, SharedSettings, SharedStart, SharedStartParams, SharedStatus,
+        SharedStop, SharedStopParams,
     },
-    Client, ClientError, ConfigSchemaParams, ErrorCode, LinkState, MeshListParams,
+    Client, ClientError, ConfigSchemaParams, ErrorCode, LinkState, MeshListParams, SettingKey,
 };
+
+use crate::permission::PermissionMode;
 
 use super::{
     decision::{Decision, Request},
-    labels::plain,
+    labels::{plain, MODE},
     view::{Setting, Standing, Unreadable, View, Waiting},
 };
 
-/// How often [`read_until`] reads again: a person watches it wait, and each
+/// How often [`read_until`] and [`keep_all`] read again: a person watches it wait, and each
 /// read is one of this machine's config and state files.
 const READ_AGAIN: Duration = Duration::from_millis(250);
 
-/// How long [`set_up`] waits for the settings of an online machine.
+/// How long [`set_up`] waits for the settings of an online machine, and
+/// [`keep_all`] for settings to stop changing.
 //
 // Tripwire: two daemons took 0.56 s at most for a whole first exchange with
 // 26 writes (#2744), and one that failed tries again after 2 s, then 4 s.
@@ -148,6 +151,19 @@ pub(crate) enum Started {
     Alone(View),
 }
 
+/// Whether a machine this one is linked with may still tell whether it syncs,
+/// or send its settings; one that isn't connected may while `connecting`.
+pub(super) fn may_yet_tell(view: &View, connecting: bool) -> bool {
+    view.linked().iter().any(|machine| {
+        let may_answer = match machine.state {
+            LinkState::Online { .. } => true,
+            LinkState::Connecting => connecting,
+            _ => false,
+        };
+        may_answer && !view.told(&machine.identity.id)
+    })
+}
+
 /// Turns syncing on after the person's yes and waits for the settings of
 /// the others. A setting that differs stays as it is until the person
 /// chooses.
@@ -157,15 +173,7 @@ pub(crate) async fn set_up(client: &Client) -> Result<Started, SyncError> {
         .await?;
     let started = Instant::now();
     let view = read_until(client, SETTINGS_WAIT, |view| {
-        let connecting = started.elapsed() < CONNECT_WAIT;
-        !view.linked().iter().any(|machine| {
-            let may_answer = match machine.state {
-                LinkState::Online { .. } => true,
-                LinkState::Connecting => connecting,
-                _ => false,
-            };
-            may_answer && !view.told(&machine.identity.id)
-        })
+        !may_yet_tell(view, started.elapsed() < CONNECT_WAIT)
     })
     .await?;
     if !view.is_syncing() {
@@ -216,19 +224,14 @@ pub(crate) async fn share(
 ) -> Result<View, SyncError> {
     let mut failed = None;
     for setting in shown {
-        match decide(client, view, setting, &Decision::ShareMine).await {
-            Ok(Outcome::Moved(_)) => {
-                failed.get_or_insert(SyncError::Changed);
-            }
-            Ok(_) => {}
-            Err(error) if error.may_retry() => {
-                failed.get_or_insert(SyncError::Changed);
-            }
-            Err(error @ (SyncError::Changed | SyncError::Daemon(ClientError::Rpc { .. }))) => {
-                failed.get_or_insert(error);
-            }
+        let error = match decide(client, view, setting, &Decision::ShareMine).await {
+            Ok(Outcome::Moved(_)) => SyncError::Changed,
+            Ok(_) => continue,
+            Err(error) if error.may_retry() => SyncError::Changed,
+            Err(error @ SyncError::Daemon(ClientError::Rpc { .. })) => error,
             Err(error) => return Err(error),
-        }
+        };
+        failed.get_or_insert(error);
     }
     let now = View::read(client).await?;
     match failed {
@@ -236,6 +239,46 @@ pub(crate) async fn share(
         Some(error) if !now.unshared()?.is_empty() => Err(error),
         _ => Ok(now),
     }
+}
+
+/// Keeps this machine's value of every setting that waits for a choice, and
+/// of every one in conflict, as an override. One that changes meanwhile is
+/// kept as it is then.
+pub(crate) async fn keep_all(client: &Client) -> Result<(), SyncError> {
+    let started = Instant::now();
+    loop {
+        match keep_each(client).await {
+            Err(error) if error.may_retry() && started.elapsed() < SETTINGS_WAIT => {
+                tokio::time::sleep(READ_AGAIN).await;
+            }
+            done => return done,
+        }
+    }
+}
+
+/// [`keep_all`], once: fails after the last setting if one changed.
+async fn keep_each(client: &Client) -> Result<(), SyncError> {
+    let view = View::read(client).await?;
+    if !view.is_syncing() {
+        return Err(SyncError::NotSyncing);
+    }
+    let mut kept = Ok(());
+    for setting in view.settings()? {
+        let differs = matches!(
+            setting.standing,
+            Standing::Undecided { .. } | Standing::Conflict { here: Some(_), .. }
+        );
+        if !differs {
+            continue;
+        }
+        match decide(client, &view, &setting, &Decision::KeepMine).await {
+            Ok(Outcome::Moved(_)) => kept = Err(SyncError::Changed),
+            Ok(_) => {}
+            Err(error) if error.may_retry() => kept = Err(error),
+            Err(error) => return Err(error),
+        }
+    }
+    kept
 }
 
 /// What came of a [`Decision`].
@@ -259,16 +302,18 @@ impl Outcome {
     pub(super) fn of(decision: &Decision, after: &Standing) -> Self {
         match (after, decision) {
             (Standing::Waiting { why, .. }, _) => Self::Waits(why.clone()),
-            (Standing::Override { here, .. }, Decision::Pick(_)) => {
-                Self::KeptHere { here: here.clone() }
-            }
+            (
+                Standing::Override { here, .. },
+                Decision::Pick(_) | Decision::ForAll(_) | Decision::ForAllWithKept(_),
+            ) => Self::KeptHere { here: here.clone() },
             (Standing::Override { .. }, Decision::UseShared | Decision::ShareMine) => {
                 Self::Moved(SharedMoved::Local)
             }
             // A conflict stays open for the machines, whatever one keeps.
-            (Standing::Conflict { .. } | Standing::Override { .. }, Decision::KeepMine) => {
-                Self::Done
-            }
+            (
+                Standing::Conflict { .. } | Standing::Override { .. },
+                Decision::KeepMine | Decision::OnlyHere(_),
+            ) => Self::Done,
             (Standing::Conflict { .. }, _) => Self::Moved(SharedMoved::Shared),
             (Standing::Undecided { .. } | Standing::Approval { .. }, _) => Self::NeedsAnswer,
             (Standing::Same | Standing::NotShared, _) => Self::Done,
@@ -287,6 +332,17 @@ pub(crate) async fn decide(
     let request = decision
         .request(setting, writer)
         .ok_or(SyncError::Changed)?;
+    // A value kept here since then adds no count, so the daemon can't tell.
+    let shares_the_group = matches!(decision, Decision::ForAll(_) | Decision::ForAllWithKept(_));
+    if shares_the_group && setting.standing == Standing::NotShared {
+        let now = client
+            .request::<SharedGet>(&SharedGetParams::default())
+            .await?;
+        if !matches!(&now.settings, SharedSettings::Available { items } if items.contains(&setting.item))
+        {
+            return Err(SyncError::Changed);
+        }
+    }
     let answered = match &request {
         Request::Publish(params) => client.request::<SharedSet>(params).await,
         Request::Follow(params) => client.request::<SharedFollow>(params).await,
@@ -326,6 +382,28 @@ impl View {
     pub(crate) fn can_restore(&self) -> bool {
         self.setup.can_undo
     }
+
+    /// What a person reads before [`Stop::restore`], when it may loosen this
+    /// machine to Bypass: the daemon says that it can restore, not what.
+    /// `None` when it can't, as the machine is in Bypass or syncing never
+    /// settled its mode. It may also be said where nothing was replaced.
+    pub(crate) fn restore_allows(&self) -> Option<String> {
+        // While the settings can't be read, it may.
+        if let Some(mode) = self.holding(&SettingKey::new(MODE)) {
+            let here = mode.item.local.as_ref()?;
+            let settled_here = here.revision.is_some();
+            if !settled_here || self.labels.mode(&here.value) == Some(PermissionMode::Bypass) {
+                return None;
+            }
+        }
+        let (bypass, allows) = (
+            PermissionMode::Bypass.label(),
+            PermissionMode::Bypass.description(),
+        );
+        Some(format!(
+            "If syncing replaced {bypass} here, it may come back. {bypass}: {allows}"
+        ))
+    }
 }
 
 /// Stops syncing, leaving every link as it is: the labels of the settings
@@ -336,6 +414,14 @@ pub(crate) async fn stop(
     how: Stop,
 ) -> Result<Vec<String>, SyncError> {
     let writer = view.setup.writer.clone().ok_or(SyncError::NotSyncing)?;
+    // A stricter mode from another machine takes effect unasked, so Bypass
+    // may be what a restore brings back only since the person was asked.
+    if how.restore
+        && view.restore_allows().is_none()
+        && View::read(client).await?.restore_allows().is_some()
+    {
+        return Err(SyncError::Changed);
+    }
     let mut params = SharedStopParams::new(writer);
     params.undo = how.restore;
     if how.everywhere {

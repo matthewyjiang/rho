@@ -117,11 +117,16 @@ pub(super) fn due(state: &State, now: u64) -> BTreeMap<String, Due> {
         }
     }
     let mut branches: HashMap<&BranchId, Cadence> = HashMap::new();
-    for (session, interest) in state.interest.sessions() {
-        let Some(branch) = interest.checkout().branch() else {
+    let looked_up = state.interest.sessions().flat_map(|(session, interest)| {
+        interest
+            .looked_up()
+            .map(move |(shown, checkout)| (session, shown, checkout))
+    });
+    for (session, shown, checkout) in looked_up {
+        let Some(branch) = checkout.branch() else {
             continue;
         };
-        let Some(cadence) = state.interest.cadence(session, &Shown::Branch, now) else {
+        let Some(cadence) = state.interest.cadence(session, &shown, now) else {
             continue;
         };
         // A default branch has no PR of its own, but only an observation
@@ -137,7 +142,7 @@ pub(super) fn due(state: &State, now: u64) -> BTreeMap<String, Due> {
         *fastest = (*fastest).min(cadence);
         // The PR its last lookup found, or the one it keeps, is read at its
         // cadence too.
-        if let Some(pr) = state.found_for(interest.checkout()) {
+        if let Some(pr) = state.found_for(checkout) {
             prs.entry(pr).or_default().at(cadence);
         }
     }
@@ -252,9 +257,9 @@ pub(super) fn shown(state: &State, now: u64) -> HashSet<PrId> {
                 Shown::Linked(pr) => {
                     shown.insert(pr.clone());
                 }
-                Shown::Branch => {
-                    let found = state.found_for(interest.checkout());
-                    shown.extend(found.cloned());
+                Shown::Branch | Shown::Repo(_) => {
+                    let checkout = interest.shown_checkout(target);
+                    shown.extend(checkout.and_then(|on| state.found_for(on)).cloned());
                 }
             }
         }
