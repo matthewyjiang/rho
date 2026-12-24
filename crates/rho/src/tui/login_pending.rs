@@ -63,8 +63,7 @@ impl App {
         {
             Ok(login) => login,
             Err(err) => {
-                self.insert_entry(&Entry::Error(err.to_string()));
-                self.set_status("login failed");
+                self.fail_sign_in("login failed", err.to_string());
                 return Ok(());
             }
         };
@@ -164,16 +163,14 @@ impl App {
                     }
                     Err(err) => {
                         self.input_ui.set_composer(ComposerMode::Input);
-                        self.insert_entry(&Entry::Error(err.to_string()));
-                        self.set_status("login failed");
+                        self.fail_sign_in("login failed", err.to_string());
                         Ok(())
                     }
                 }
             }
             Ok(Err(err)) => {
                 self.input_ui.set_composer(ComposerMode::Input);
-                self.insert_entry(&Entry::Error(err));
-                self.set_status("login failed");
+                self.fail_sign_in("login failed", err);
                 Ok(())
             }
             Err(err) if err.is_cancelled() => {
@@ -183,10 +180,10 @@ impl App {
             }
             Err(_) => {
                 self.input_ui.set_composer(ComposerMode::Input);
-                self.insert_entry(&Entry::Error(
+                self.fail_sign_in(
+                    "login failed",
                     "background task failed: interactive login".into(),
-                ));
-                self.set_status("login failed");
+                );
                 Ok(())
             }
         }

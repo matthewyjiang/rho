@@ -161,7 +161,9 @@ impl Request {
                 if !self.saw_received {
                     self.response_headers = answer.headers;
                 }
-                if let Some(kind) = answer.kind {
+                // After a restart the browser has forgotten the kind and says
+                // `Other`; the one its beginning told stays.
+                if let Some(kind) = answer.kind.filter(|kind| kind != "Other") {
                     self.kind = kind;
                 }
                 self.session = answer.session;

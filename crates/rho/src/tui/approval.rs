@@ -10,8 +10,6 @@ mod render;
 use render::{approval_detail_line_count, approval_detail_page_lines};
 pub(in crate::tui) use render::{approval_frame, ApprovalPrompt};
 
-const CANCELLED_BY_USER_REASON: &str = "cancelled by user";
-
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum ApprovalKeyOutcome {
     Ignored,
@@ -190,13 +188,7 @@ impl App {
                 ApprovalKeyOutcome::Handled
             }
             KeyCode::Enter => {
-                self.finish_approval(None);
-                ApprovalKeyOutcome::Handled
-            }
-            KeyCode::Esc => {
-                self.finish_approval(Some(ApprovalDecision::Deny {
-                    reason: CANCELLED_BY_USER_REASON.into(),
-                }));
+                self.finish_approval();
                 ApprovalKeyOutcome::Handled
             }
             _ => ApprovalKeyOutcome::Handled,
@@ -213,14 +205,14 @@ impl App {
         };
         approval.set_active(choice);
         if click == ChoiceClick::Double {
-            self.finish_approval(None);
+            self.finish_approval();
         }
     }
 
-    fn finish_approval(&mut self, decision: Option<ApprovalDecision>) {
+    /// Answers with the highlighted choice.
+    fn finish_approval(&mut self) {
         if let Some(ComposerMode::Approval(mut approval)) = self.close_request() {
-            let decision = decision.unwrap_or_else(|| approval.active.decision());
-            approval.respond(decision);
+            approval.respond(approval.active.decision());
             self.turn.mark_approval_resolved();
             self.set_status("running");
         }

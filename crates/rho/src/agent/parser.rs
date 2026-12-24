@@ -6,8 +6,8 @@ use super::{
     catalog::AgentCatalogError,
     definition::{
         AgentDefinition, AgentId, AgentRuntime, AgentRuntimeSpec, AntigravityAgentConfig,
-        ClaudeAgentConfig, ClaudeToolPolicy, DevinAgentConfig, ModelPolicy, ModelSelection,
-        PromptPolicy, SessionModel, StarterHears, ToolPolicy,
+        ClaudeAgentConfig, ClaudeToolPolicy, DevinAgentConfig, KiroAgentConfig, ModelPolicy,
+        ModelSelection, PromptPolicy, SessionModel, StarterHears, ToolPolicy,
     },
 };
 
@@ -97,8 +97,9 @@ pub(crate) fn parse_definition(
     };
 
     match runtime {
-        // agy only appends to its system prompt, and Devin keeps its own.
-        AgentRuntime::Antigravity | AgentRuntime::Devin => {
+        // agy only appends to its system prompt, and Devin and
+        // Kiro keep their own.
+        AgentRuntime::Antigravity | AgentRuntime::Devin | AgentRuntime::Kiro => {
             if let PromptPolicy::Replace(_) = &prompt {
                 return Err(AgentCatalogError::at_field(
                     path.to_path_buf(),
@@ -115,7 +116,10 @@ pub(crate) fn parse_definition(
     let starter_hears = raw.starter_hears.unwrap_or_default();
     match (runtime, starter_hears) {
         (
-            AgentRuntime::ClaudeCli | AgentRuntime::Antigravity | AgentRuntime::Devin,
+            AgentRuntime::ClaudeCli
+            | AgentRuntime::Antigravity
+            | AgentRuntime::Devin
+            | AgentRuntime::Kiro,
             StarterHears::Reports,
         ) => {
             let message = format!(
@@ -154,7 +158,7 @@ pub(crate) fn parse_definition(
         | (SessionModel::Starter, AgentRuntime::Rho, ModelPolicy::Inherit, None) => {}
         (
             SessionModel::Starter,
-            AgentRuntime::ClaudeCli | AgentRuntime::Antigravity | AgentRuntime::Devin,
+            AgentRuntime::ClaudeCli | AgentRuntime::Antigravity | AgentRuntime::Devin | AgentRuntime::Kiro,
             ..,
         ) => {
             return Err(AgentCatalogError::at_field(
@@ -199,6 +203,9 @@ fn parse_reasoning(
             Some("antigravity has no reasoning setting; it uses agy's default thinking level")
         }
         AgentRuntime::Devin => Some("devin has no reasoning setting; its model sets its own"),
+        AgentRuntime::Kiro => {
+            Some("kiro has no reasoning setting; set its effortLevel under options instead")
+        }
         AgentRuntime::Rho | AgentRuntime::ClaudeCli => None,
     };
     if let Some(message) = unsupported {
@@ -517,6 +524,18 @@ fn parse_runtime_spec(
                 path.to_path_buf(),
                 "tools",
                 format!("{}; leave tools out", crate::devin_runtime::NO_TOOLS_LIST),
+            )),
+        },
+        // The permission mode fences Kiro's tools, not a definition's list.
+        AgentRuntime::Kiro => match tools {
+            None | Some(RawTools::All) => Ok(AgentRuntimeSpec::Kiro(KiroAgentConfig {
+                model: pass_through_model(model),
+                options,
+            })),
+            Some(RawTools::Names(_)) => Err(AgentCatalogError::at_field(
+                path.to_path_buf(),
+                "tools",
+                format!("{}; leave tools out", crate::kiro_runtime::NO_TOOLS_LIST),
             )),
         },
     }

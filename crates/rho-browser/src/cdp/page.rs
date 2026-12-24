@@ -34,6 +34,9 @@ pub struct Navigated {
     /// Why the navigation failed, such as `net::ERR_NAME_NOT_RESOLVED`. The
     /// call itself still succeeds, and the tab shows Chrome's error page.
     pub error_text: Option<String>,
+    /// Whether it became a download, which leaves the tab on its page.
+    #[serde(default)]
+    pub is_download: bool,
 }
 
 impl Command for Navigate {
@@ -261,8 +264,20 @@ pub struct FrameTreeResult {
 }
 
 #[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct FrameTree {
     pub frame: Frame,
+    #[serde(default)]
+    pub child_frames: Vec<FrameTree>,
+}
+
+impl FrameTree {
+    /// The ids of the frame and every one inside it.
+    pub fn ids(&self) -> Vec<FrameId> {
+        let mut ids = vec![self.frame.id.clone()];
+        ids.extend(self.child_frames.iter().flat_map(Self::ids));
+        ids
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Deserialize)]

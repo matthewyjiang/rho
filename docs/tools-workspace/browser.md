@@ -194,7 +194,8 @@ The daemon runs one browser, started on the first browser call and closed
 once no session has used it for [`browser.unload_idle_after`](/configuration#browser)
 (5 minutes by default). A client watching one of a session's tabs, such as
 Rho UI's browser panel, counts as using it, so the browser stays open while
-you watch. A person who has taken it over counts as using it too. Each session gets a browser context of its own, so
+you watch. A person who has taken it over counts as using it too, and so does a
+[download](#downloads) that is still running. Each session gets a browser context of its own, so
 sessions share no cookies or storage with each other, and the browser's
 profile is fresh and empty, so nothing is shared with your own browser.
 Closing the session closes its tabs.
@@ -223,7 +224,59 @@ the browser gives up after 10 seconds.
 
 The tab answers dialogs a page opens: it dismisses `alert`, `confirm` and
 `prompt`, and accepts a leave-page prompt, then tells the model what each
-said. Downloads are refused.
+said.
+
+## Downloads
+
+What a page downloads is saved in `downloads` in the session's
+[temp directory](/daemon), which only you can read. A click on a link that
+downloads and `navigate` to a file's address both work. The reply says each
+file's path, size and source. A file that takes longer than half a second is
+reported as still downloading, and the replies to later browser calls, `wait`
+included, say how far it is and where it was saved.
+
+- **Names** come from the site, so rho makes them safe: no directories,
+  control or invisible characters, leading dots or dashes, Windows device names,
+  or characters a shell or Windows gives a meaning. A long name is cut and keeps
+  its extension. When a name is taken, the new file gets a number, as in
+  `report (1).pdf`. A download never replaces a file.
+- **Limits:** a file may have 2 GiB, and `downloads` may hold 4 GiB with what is
+  still downloading. A download that passes either is cancelled, and the reply
+  names the limit. When several run at once, those that began first get the room.
+  Delete files from `downloads` to make room. When 20 downloads wait to be
+  reported, further ones are cancelled.
+- **Long downloads:** a running download keeps the browser open, however long
+  it takes and whether or not the agent makes more calls. One that gets no new
+  bytes for 60 seconds is cancelled, and the reply says so. It doesn't keep the
+  session loaded: a session no client follows
+  [unloads](/daemon#unloading-idle-sessions) once idle, which cancels it. The
+  agent can keep its turn going with `wait`, whose reply says when the file was
+  saved. If the unload cut a download off, the next browser call after the
+  session opens again says so, unless the daemon restarted in between: then it
+  goes unreported.
+- **Unfinished downloads** stay out of `downloads`. One is cancelled and deleted
+  when it fails, when its tab is closed, and when the session closes or unloads.
+  A frame that is gone from the page by then, or that a full Chrome runs apart
+  from it because it is another site's, isn't counted as the tab's, so its
+  download goes on within the limits and is reported. A download that a frame in
+  the page starts, and that fails before the browser has made its file, goes
+  unreported. What a crashed daemon left is deleted when the next one opens its
+  first page; so is a file that Chrome on Windows still had open as its session
+  closed.
+- **Network:** downloads follow the same address rules as pages, described under
+  [Permissions](#permissions), so none comes from a link-local or metadata
+  address.
+
+rho never opens or runs a downloaded file, and saves it without execute
+permission. It doesn't check what is in it: treat it as you would any file from
+the web. A page can start a download without being asked, and the agent can then
+read the file, so its text is as untrusted as the page's.
+
+Deleting the session deletes its downloads, except when `rho sessions rm` runs
+with a `TMPDIR` that is neither the daemon's nor a session's, as in a Nix shell.
+Otherwise they stay until the system clears its temp files: Linux and macOS do so
+on a schedule or at a restart, and Windows only when you or Storage Sense clean
+up.
 
 ## Permissions
 

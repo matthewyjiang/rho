@@ -352,6 +352,13 @@ impl AgentRail {
         self.rail.ingest(entries)
     }
 
+    /// What the subagent run `id` is doing, and how many seconds it has run,
+    /// when the daemon's jobs name it.
+    pub(super) fn run(&self, id: &str) -> Option<(RailState, Option<u64>)> {
+        let row = self.runs.iter().find(|row| row.id == id)?;
+        Some((row.state, row.elapsed_seconds))
+    }
+
     /// The live children, by what they do.
     pub(super) fn counts(&self) -> AgentCounts {
         let mut counts = AgentCounts::default();
@@ -517,10 +524,10 @@ fn agent_line(
     let trailing = match (row_state, elapsed) {
         (activity::RailRowState::Idle, elapsed) => elapsed.unwrap_or_default(),
         (activity::RailRowState::Hovered | activity::RailRowState::Pressed, Some(elapsed)) => {
-            format!("⏎ {action_hint} · {elapsed}")
+            format!("{action_hint} · {elapsed}")
         }
         (activity::RailRowState::Hovered | activity::RailRowState::Pressed, None) => {
-            format!("⏎ {action_hint}")
+            action_hint.to_owned()
         }
     };
     let row_style = Theme::activity_rail_row(row_state);
@@ -601,9 +608,7 @@ fn summary_line(
 ) -> Line<'static> {
     let trailing = match row_state {
         activity::RailRowState::Idle => String::new(),
-        activity::RailRowState::Hovered | activity::RailRowState::Pressed => {
-            format!("⏎ {action_hint}")
-        }
+        activity::RailRowState::Hovered | activity::RailRowState::Pressed => action_hint.to_owned(),
     };
     let row_style = Theme::activity_rail_row(row_state);
     activity::RailRow {

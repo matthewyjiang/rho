@@ -269,6 +269,7 @@ pub(super) enum PanelOverlay {
     Spend(Box<super::spend_overlay::SpendOverlay>),
     Todo(super::todo_overlay::TodoOverlay),
     Jobs(Box<super::jobs_view::JobsView>),
+    Background(Box<super::background_view::BackgroundView>),
 }
 
 impl ComposerMode {
@@ -306,25 +307,6 @@ impl ComposerMode {
             | Self::TextInput(_)
             | Self::InteractivePending(_)
             | Self::InlineChoice(_)
-            | Self::Panel(_)
-            | Self::TranscriptSearch(_)
-            | Self::Side => false,
-        }
-    }
-
-    /// Esc on the setup picker (or the empty setup composer) leaves setup.
-    /// Esc on a login overlay restores that step's picker instead.
-    pub(super) fn setup_escape_leaves_setup(&self) -> bool {
-        match self {
-            Self::Input | Self::Picker(_) => true,
-            Self::SecretInput(_)
-            | Self::ProxyMonitor(_)
-            | Self::SecretAsk(_)
-            | Self::TextInput(_)
-            | Self::InteractivePending(_)
-            | Self::InlineChoice(_)
-            | Self::Questionnaire(_)
-            | Self::Approval(_)
             | Self::Panel(_)
             | Self::TranscriptSearch(_)
             | Self::Side => false,

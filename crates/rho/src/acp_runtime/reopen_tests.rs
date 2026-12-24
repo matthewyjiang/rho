@@ -1,4 +1,5 @@
 use super::super::{
+    handshake::HANDSHAKE_STEP_BUDGET,
     scripted_agent::{LoadScript, Record, Script, ScriptedAgent, Step},
     session::run_on_channel,
     test_support::*,
@@ -18,6 +19,7 @@ use agent_client_protocol::{
 };
 use pretty_assertions::assert_eq;
 use serde_json::json;
+use std::time::Duration;
 
 fn updates(updates: serde_json::Value) -> Vec<SessionUpdate> {
     serde_json::from_value(updates).unwrap()
@@ -44,11 +46,20 @@ fn replies(text: &str) -> Vec<Step> {
 /// agent that offers only `session/load` and answers it as `load` says.
 /// The status comes without its times, which differ between runs.
 async fn reopen_by_loading(load: LoadScript) -> (RunStatus, Vec<AttachmentEvent>, Record) {
+    reopen_within(HANDSHAKE_STEP_BUDGET, load).await
+}
+
+/// [`reopen_by_loading`], with `step_budget` for each setup step.
+async fn reopen_within(
+    step_budget: Duration,
+    load: LoadScript,
+) -> (RunStatus, Vec<AttachmentEvent>, Record) {
     let dir = tempfile::tempdir().unwrap();
     let mut request = request(dir.path(), None);
     request.overrides.resume = Some("earlier".into());
     let mut policy = TestPolicy::new(dir.path());
     policy.mode = Some("plan".into());
+    policy.step_budget = step_budget;
     policy.sign_in = Some(SignIn::ClaudeCode);
     policy.load_meta = json!({"vendor": "load"}).as_object().cloned();
     let (client, agent) = Channel::duplex();
@@ -174,6 +185,31 @@ async fn only_a_refused_load_says_the_conversation_is_gone() {
             "{error}"
         );
     }
+}
+
+// Covers: an agent that is slow to load a session has as long as its policy
+// gives a setup step, and past that the error says how long rho waited.
+// Owner: ACP driver (reopening a session).
+#[tokio::test(start_paused = true)]
+async fn a_load_has_as_long_as_the_policy_gives_a_step() {
+    let load = || LoadScript {
+        takes: HANDSHAKE_STEP_BUDGET * 2,
+        turns: vec![replies("reply")],
+        ..LoadScript::default()
+    };
+    let (patient, ..) = reopen_within(HANDSHAKE_STEP_BUDGET * 3, load()).await;
+    let (hasty, ..) = reopen_within(HANDSHAKE_STEP_BUDGET, load()).await;
+    let waited = format!("{} s", HANDSHAKE_STEP_BUDGET.as_secs());
+    let error = hasty.error.unwrap_or_default();
+    assert_eq!(
+        (
+            patient.state,
+            hasty.state,
+            error.contains("session/load") && error.contains(&waited)
+        ),
+        (RunState::Ok, RunState::Error, true),
+        "{error}"
+    );
 }
 
 // Covers: an agent that offers both requests is resumed, so it replays

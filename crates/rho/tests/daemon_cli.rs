@@ -81,6 +81,11 @@ mod runtime_login;
 #[path = "support/daemon_devin_sessions.rs"]
 mod devin_sessions;
 
+// Unix: its agent is a shell shim that execs the scripted ACP agent.
+#[cfg(unix)]
+#[path = "support/daemon_kiro_sessions.rs"]
+mod kiro_sessions;
+
 // Unix: the agent it hands off to is a shell shim that execs the scripted
 // ACP agent.
 #[cfg(unix)]

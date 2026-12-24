@@ -5,14 +5,14 @@
 //!
 //! How each agent is asked, and what asking may do to its stored sign-in,
 //! is its runtime's ([`crate::claude_runtime::auth`],
-//! [`crate::antigravity_runtime::auth`]). Devin's sign-in is checked on its
+//! [`crate::antigravity_runtime::auth`], [`crate::kiro_runtime::auth`]). Devin's sign-in is checked on its
 //! own ([`crate::devin_runtime::auth`]).
 
 use std::path::Path;
 
 use crate::{
     agent::AgentRuntime, antigravity_runtime, claude_runtime, cli_runtime::CliExecutable,
-    session_environment::Ambient,
+    kiro_runtime, session_environment::Ambient,
 };
 
 /// An agent that keeps its own sign-in.
@@ -20,6 +20,7 @@ use crate::{
 pub(crate) enum SignIn {
     ClaudeCode,
     Antigravity,
+    Kiro,
 }
 
 /// What an agent says of its sign-in without a turn.
@@ -35,12 +36,13 @@ pub(crate) enum SignInState {
 }
 
 impl SignIn {
-    /// The sign-in a session on `runtime` uses, for those kept this way.
+    /// The sign-in a session on `runtime` uses, for those a client can ask
+    /// about and start. Kiro's is not: a person signs in with `kiro-cli`.
     pub(crate) fn of(runtime: AgentRuntime) -> Option<Self> {
         match runtime {
             AgentRuntime::ClaudeCli => Some(Self::ClaudeCode),
             AgentRuntime::Antigravity => Some(Self::Antigravity),
-            AgentRuntime::Rho | AgentRuntime::Devin => None,
+            AgentRuntime::Rho | AgentRuntime::Devin | AgentRuntime::Kiro => None,
         }
     }
 
@@ -49,6 +51,7 @@ impl SignIn {
         match self {
             Self::ClaudeCode => AgentRuntime::ClaudeCli,
             Self::Antigravity => AgentRuntime::Antigravity,
+            Self::Kiro => AgentRuntime::Kiro,
         }
     }
 
@@ -58,6 +61,7 @@ impl SignIn {
         match self {
             Self::ClaudeCode => claude_runtime::executable::resolve(environment).ok(),
             Self::Antigravity => antigravity_runtime::executable::resolve(environment).ok(),
+            Self::Kiro => kiro_runtime::executable::resolve(environment).ok(),
         }
     }
 
@@ -70,21 +74,25 @@ impl SignIn {
             Self::Antigravity => {
                 antigravity_runtime::auth::sign_in_state(program, environment).await
             }
+            Self::Kiro => kiro_runtime::auth::sign_in_state(program, environment).await,
         }
     }
 
     /// Whether nobody is signed in, asked by Rho on its own, as after a run
     /// that failed without saying why. Claude Code can report an ended
-    /// sign-in as another problem, so it is asked. Antigravity asks for a
-    /// sign-in itself, and asking it could renew the stored one, so it is
-    /// not, and nothing is known of it.
+    /// sign-in as another problem, and `kiro-cli` can end before it answers,
+    /// so they are asked. Antigravity asks for a sign-in itself, and asking
+    /// it could renew the stored one, so it is not, and nothing is known of
+    /// it.
     pub(crate) async fn is_known_missing(
         self,
         program: &CliExecutable,
         environment: &Ambient,
     ) -> bool {
         match self {
-            Self::ClaudeCode => self.state(program, environment).await == SignInState::SignedOut,
+            Self::ClaudeCode | Self::Kiro => {
+                self.state(program, environment).await == SignInState::SignedOut
+            }
             Self::Antigravity => false,
         }
     }
@@ -94,7 +102,7 @@ impl SignIn {
     pub(crate) fn project_may_replace_it(self, workspace: &Path, environment: &Ambient) -> bool {
         match self {
             Self::ClaudeCode => claude_runtime::auth::project_may_sign_in(workspace, environment),
-            Self::Antigravity => false,
+            Self::Antigravity | Self::Kiro => false,
         }
     }
 
@@ -103,6 +111,7 @@ impl SignIn {
         match self {
             Self::ClaudeCode => claude_runtime::auth::login_args(),
             Self::Antigravity => antigravity_runtime::executable::LOGIN_ARGS,
+            Self::Kiro => kiro_runtime::auth::LOGIN_ARGS,
         }
     }
 
@@ -112,6 +121,7 @@ impl SignIn {
         let name = match self {
             Self::ClaudeCode => claude_runtime::executable::ADAPTER_PROGRAM,
             Self::Antigravity => antigravity_runtime::executable::AGY_PROGRAM,
+            Self::Kiro => kiro_runtime::executable::KIRO_PROGRAM,
         };
         let own_copy = claude_runtime::executable::own_copy();
         let program = match own_copy.as_deref() == Some(program.path()) {

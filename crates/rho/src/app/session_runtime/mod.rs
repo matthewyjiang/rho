@@ -133,7 +133,7 @@ pub(in crate::app) use test_support::{
     unsaved_unattended_runtime_on, HangUntilCancel,
 };
 pub(crate) use title::{first_user_message, TitleJob, TitleState};
-pub(crate) use tree::{ListCheckpoints, SelectNodeError, TreeRow};
+pub(crate) use tree::{rows_in_file, ListCheckpoints, SelectNodeError, TreeRow};
 pub(crate) use turn::{Turn, TurnIo, TurnOutcome, TurnStart};
 pub(crate) use workflow::{StartedBy, WorkflowStart};
 pub(crate) use workspace_rewind::{
@@ -278,7 +278,7 @@ impl SessionRuntime {
             credentials,
             providers,
         } = opened;
-        built.tools.bind_recall(storage.file());
+        built.tools.bind_storage(storage.file());
         build.host.cache_warming.bind(built.provider.as_ref());
         let settings = SettingsPolicy::of(storage.file());
         let handle = SessionHandle::new(storage.saved_tree().clone());

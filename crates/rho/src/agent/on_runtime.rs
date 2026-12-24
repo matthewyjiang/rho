@@ -263,7 +263,7 @@ pub(crate) fn on_runtime(
     match runtime {
         AgentRuntime::ClaudeCli => {}
         AgentRuntime::Rho => unreachable!("the definition's own"),
-        AgentRuntime::Antigravity | AgentRuntime::Devin => {
+        AgentRuntime::Antigravity | AgentRuntime::Devin | AgentRuntime::Kiro => {
             return Err(cannot(CannotRun::OnlyItsOwnAgent(runtime)))
         }
     }

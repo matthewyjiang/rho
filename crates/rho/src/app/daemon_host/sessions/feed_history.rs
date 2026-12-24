@@ -7,6 +7,11 @@
 //! would take the answer past [`wire::MAX_LINE_BYTES`]. An entry too large
 //! for a message alone goes out as one notice that says so, which carries the
 //! stamp of the entry before it, so the client pages on past it.
+//!
+//! The first call a page shows a surface in carries the surface whole
+//! ([`WholeSurfaces`]). That counts toward the message, not the client's
+//! budget, so a large surface never leaves a page fewer entries than the
+//! client asked for unless the message is full.
 
 use rho_protocol::{
     self as wire, EntryId, ErrorCode, HistoryEvent, RpcError, Seq, SessionHistoryResponse,
@@ -16,7 +21,9 @@ use super::{
     replay::{shifted, Stamped},
     Feed,
 };
-use crate::app::session_events::{encoded_len, newest_fitting, Boundary, FeedEvent};
+use crate::app::session_events::{
+    encoded_len, newest_fitting, Boundary, FeedEvent, SavedSurfaces, WholeSurfaces,
+};
 
 /// How many bytes a page's events may take in one message.
 const PAGE_LIMIT: usize = super::super::ANSWER_LIMIT;
@@ -30,6 +37,7 @@ pub(in crate::app::daemon_host::sessions) struct HistoryPage {
     deferral: Option<wire::ToolOutputDeferral>,
     stamps: Vec<Boundary>,
     earlier: Option<EntryId>,
+    surfaces: SavedSurfaces,
 }
 
 impl Feed {
@@ -64,6 +72,7 @@ impl Feed {
             deferral,
             stamps,
             earlier,
+            surfaces: transcript.surfaces(),
         })
     }
 }
@@ -85,18 +94,21 @@ impl HistoryPage {
             (page, bytes)
         })
         .collect();
-        fit_message(page, &cuts, self.earlier)
+        fit_message(page, &cuts, self.earlier, &self.surfaces)
     }
 }
 
 /// `page`, each event with the bytes it takes, from the first of `cuts`,
 /// the boundaries between its entries, after which it fits one message,
 /// and the newest entry it then leaves out; the notice an entry too large
-/// alone gets in its place.
+/// alone gets in its place. Its surfaces are whole, for which it gives up
+/// older entries where the message is full, but never its newest: that one
+/// goes as saved when its surfaces do not fit beside it.
 fn fit_message(
-    page: Vec<(HistoryEvent, usize)>,
+    mut page: Vec<(HistoryEvent, usize)>,
     cuts: &[Boundary],
     earlier: Option<EntryId>,
+    surfaces: &SavedSurfaces,
 ) -> SessionHistoryResponse {
     // What the events from each on take, with a comma between two.
     let mut from = vec![0; page.len() + 1];
@@ -104,18 +116,58 @@ fn fit_message(
         from[index] = from[index + 1] + bytes + 1;
     }
     let taken = |start: usize| from[start] as u64;
-    let (start, cut) = newest_fitting(cuts, PAGE_LIMIT as u64, taken);
-    let earlier = if start == 0 { earlier } else { cut };
-    if taken(start) > PAGE_LIMIT as u64 {
+    let limit = PAGE_LIMIT as u64;
+    let (mut start, mut cut) = newest_fitting(cuts, limit, taken);
+    if taken(start) > limit {
         let bytes = page[start..].iter().map(|(_, bytes)| bytes).sum();
-        return too_large(bytes, earlier);
+        return too_large(bytes, if start == 0 { earlier } else { cut });
     }
+    loop {
+        let (whole, added) = whole_surfaces(&page[start..], surfaces.replay());
+        if taken(start) + added <= limit {
+            for (index, event) in whole {
+                page[start + index].0.event = event;
+            }
+            break;
+        }
+        let shorter = newest_fitting(cuts, limit.saturating_sub(added), taken);
+        if shorter.0 == start {
+            tracing::warn!(
+                added,
+                limit,
+                "a history page shows a surface's update alone: whole, it outgrows ANSWER_LIMIT"
+            );
+            break;
+        }
+        (start, cut) = shorter;
+    }
+    let earlier = if start == 0 { earlier } else { cut };
     let events = page
         .into_iter()
         .skip(start)
         .map(|(event, _)| event)
         .collect();
     SessionHistoryResponse::new(events, earlier)
+}
+
+/// The events of `page` that change once its surfaces are whole, by index,
+/// and how many bytes that adds.
+fn whole_surfaces(
+    page: &[(HistoryEvent, usize)],
+    mut surfaces: WholeSurfaces,
+) -> (Vec<(usize, wire::SessionEvent)>, u64) {
+    let mut added = 0;
+    let whole = page
+        .iter()
+        .enumerate()
+        .filter_map(|(index, (event, _))| {
+            let whole = surfaces.complete(&event.event)?;
+            let grown = encoded_len(&whole)?.saturating_sub(encoded_len(&event.event)?);
+            added += grown as u64;
+            Some((index, whole))
+        })
+        .collect();
+    (whole, added)
 }
 
 /// The page for an entry whose events take `bytes`, past what one message

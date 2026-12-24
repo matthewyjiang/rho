@@ -3,7 +3,7 @@
 //! out, each with why, and the errors that refuse them.
 //!
 //! A session runs on rho's own loop, or on an agent of another runtime
-//! (Claude Code, Antigravity, Devin) over ACP, which keeps its own
+//! (Claude Code, Antigravity, Devin, Kiro) over ACP, which keeps its own
 //! conversation. [`super::SessionNewQuery::runtime`] picks it. Such a
 //! session runs as that runtime's built-in agent, or, on Claude Code, as an
 //! agent of rho's that can run there ([`super::AgentInfo::runtimes`]). An
@@ -75,6 +75,8 @@ pub enum AgentRuntime {
     Antigravity,
     /// Devin, in Devin Cloud, through `devin acp --cloud`.
     Devin,
+    /// Kiro, through `kiro-cli acp`.
+    Kiro,
     /// A value a newer daemon sends that this crate does not know.
     #[serde(other)]
     #[schemars(extend("x-rho-other" = true))]
@@ -88,8 +90,9 @@ pub struct RuntimeListParams {
     /// The asking client's environment, whose `PATH` the daemon looks for
     /// each runtime's program on, as a session that client opens runs it.
     pub environment: ClientEnvironment,
-    /// Allow the daemon to run `devin auth status` from this environment
-    /// in the background and report its last result in [`RuntimeInfo::signed_out`].
+    /// Allow the daemon to run `devin auth status` and `kiro-cli whoami`
+    /// from this environment in the background and report their last results
+    /// in [`RuntimeInfo::signed_out`].
     /// Requires [`ClientCapability::Answer`](super::ClientCapability::Answer).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub probe_sign_in: bool,

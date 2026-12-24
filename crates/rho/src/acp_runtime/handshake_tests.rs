@@ -29,11 +29,10 @@ fn choice(id: &str, value: &str) -> SessionConfigChoice {
     }
 }
 
-// Covers: a run's runtime options become choices, set before the policy's
-// own, but never one that sets what fences the run: an option the policy
-// sets itself (its model), or one the agent marks as its model or mode,
-// which would undo the permission mode rho checked. Those fail the run
-// before its prompt, naming the option.
+// Covers: a run's runtime options become choices, but never one that sets
+// what fences the run: an option the policy sets itself (its model), or one
+// the agent marks as its model or mode, which would undo the permission mode
+// rho checked. Those fail the run before its prompt, naming the option.
 // Owner: ACP session setup (runtime options).
 #[test]
 fn runtime_options_never_set_what_fences_the_run() {

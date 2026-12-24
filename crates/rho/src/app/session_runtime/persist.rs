@@ -170,7 +170,7 @@ impl SessionRuntime {
     /// or `None` for an ephemeral session, which saves nothing.
     pub(super) fn stored(&mut self) -> anyhow::Result<Option<&StoredSession>> {
         let file = self.storage.ensure_file()?;
-        self.built.tools.bind_recall(file);
+        self.built.tools.bind_storage(file);
         Ok(file)
     }
 
