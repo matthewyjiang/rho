@@ -6,8 +6,8 @@ use serde_json::{json, Value};
 
 use super::SeenFiles;
 use crate::{
-    coding_tools, host_files::test_support::MemoryHost, CodingToolOptions, EditFormat,
-    HostTextFiles,
+    coding_tools, host_files::test_support::MemoryHost, lock_for_rewrite, CodingToolOptions,
+    EditFormat, HostTextFiles,
 };
 
 /// Runs in the workspace, by an agent or a person.
@@ -164,6 +164,29 @@ fn edit_back() -> Step {
         "str_replace",
         json!({"path": "notes.md", "old_string": "2", "new_string": "two"}),
     )
+}
+
+// Covers: a `write` that lands while the daemon saves the file for a person,
+// or while another agent edits it: both hold the file's lock.
+// Owner: coding tools, with the file lock
+#[tokio::test]
+async fn write_never_lands_while_the_file_is_locked() {
+    let dir = tempfile::tempdir().unwrap();
+    let notes = dir.path().join("notes.md");
+    std::fs::write(&notes, START).unwrap();
+    let agent = Tools::new(dir.path(), CodingToolOptions::new());
+    agent
+        .call("read_file", json!({"path": "notes.md"}))
+        .await
+        .unwrap();
+
+    let save = lock_for_rewrite(&notes, "notes.md", "").unwrap();
+    let during = agent.write("notes.md").await.is_err();
+    drop(save);
+    let kept = std::fs::read_to_string(&notes).unwrap();
+
+    assert_eq!((during, kept.as_str()), (true, START));
+    assert_eq!(agent.write("notes.md").await, Ok(()));
 }
 
 // Covers: a change that a second name for the file hides from `write`: a

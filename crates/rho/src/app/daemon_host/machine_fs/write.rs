@@ -1,12 +1,13 @@
 //! What `rho/fs/write` does: puts a file's whole new text in place of what
 //! the client says is there, and nothing in place of anything else.
 //!
-//! Agents' tools, all but `write`, rewrite a file in place under a lock on
-//! the file itself ([`rho_tools::lock_for_rewrite`]), so a save takes that
-//! lock before it reads what is there, and holds it until its own file has
-//! the name. An agent that waited for the lock then finds the path names
-//! another file, and reads again. What takes no lock is caught by the file's stamp and
-//! identity, checked last before the rename.
+//! rho's own tools rewrite a file in place under a lock on the file itself
+//! ([`rho_tools::lock_for_rewrite`]), so a save takes that lock before it
+//! reads what is there, and holds it until its own file has the name. A tool
+//! that waited for the lock then finds the path names another file, and
+//! writes nothing. What takes no lock, such as a shell command, an agent on
+//! another runtime, or a `write` to a file its agent never saw, is caught by
+//! the file's stamp and identity, checked last before the rename.
 
 use std::{
     fs::{self, File, Metadata},
@@ -30,9 +31,10 @@ use crate::{
 /// How often a write looks again at what is there after another writer
 /// moved it meanwhile, before it answers [`FsWrite::Changed`].
 //
-// A try is lost only to a write that lands within it, and the next sees
-// what that write left: mostly other bytes, which end it. Two saves of one
-// text sent at once, the case that needs a second look, need just one.
+// A try is lost only to a write or a delete that lands within it, and the
+// next sees what that left: mostly other bytes or no file, which end it. Two
+// saves of one text sent at once, the case that needs a second look, need
+// just one.
 const TRIES: usize = 3;
 
 /// Writes `params.text`, as `write` answers.
@@ -87,27 +89,36 @@ struct Write<'a> {
 /// How one try went.
 enum Tried {
     Answer(FsWrite),
-    /// Something else was put there during the try, which wrote nothing.
+    /// The file was replaced or deleted during the try, which wrote nothing.
     Moved,
 }
 
 impl Write<'_> {
-    fn attempt(&self) -> anyhow::Result<Tried> {
+    fn attempt(&self) -> io::Result<Tried> {
         let there = match fs::metadata(&self.path) {
             Ok(metadata) => Some(metadata),
             Err(error) if is_missing(&error) => None,
-            Err(error) => return Err(error.into()),
+            Err(error) => return Err(error),
         };
         match (there, &self.expected) {
-            (Some(metadata), _) if metadata.is_file() => self.replace(),
+            (Some(metadata), _) if metadata.is_file() => self.replace_if_there(),
             (None, None) => self.create(),
             (_, Some(_)) => Ok(Tried::Answer(FsWrite::Gone)),
             (Some(_), None) => Ok(Tried::Answer(FsWrite::Changed)),
         }
     }
 
+    /// [`Self::replace`] for a file that may be deleted meanwhile: a step
+    /// that finds nothing there asks for another look.
+    fn replace_if_there(&self) -> io::Result<Tried> {
+        match self.replace() {
+            Err(error) if is_missing(&error) => Ok(Tried::Moved),
+            tried => tried,
+        }
+    }
+
     /// Replaces the file there if it holds what the client read.
-    fn replace(&self) -> anyhow::Result<Tried> {
+    fn replace(&self) -> io::Result<Tried> {
         let target = self.path.canonicalize()?;
         config_writer::ensure_writable(&target)?;
         let file = lock_for_rewrite(&target, "the file", "")?;
@@ -139,19 +150,14 @@ impl Write<'_> {
 
     /// Whether the path still leads to `target`, and `target` still names
     /// the locked `file`.
-    fn leads_to(&self, target: &Path, file: &File) -> anyhow::Result<bool> {
-        match self.path.canonicalize() {
-            Ok(now) if now == target => {}
-            Ok(_) => return Ok(false),
-            Err(error) if is_missing(&error) => return Ok(false),
-            Err(error) => return Err(error.into()),
-        }
-        Ok(locked_path_identity_matches(file, target, "the file")?)
+    fn leads_to(&self, target: &Path, file: &File) -> io::Result<bool> {
+        Ok(self.path.canonicalize()? == target
+            && locked_path_identity_matches(file, target, "the file")?)
     }
 
     /// Makes the file where nothing is, never replacing one that appears
     /// meanwhile.
-    fn create(&self) -> anyhow::Result<Tried> {
+    fn create(&self) -> io::Result<Tried> {
         let folders = MissingFolders::make(self.folder, &self.path)?;
         let mut target = config_writer::link_destination(&self.path);
         // A canonical path may be longer than the 260 characters Windows
@@ -176,7 +182,7 @@ impl Write<'_> {
                 Ok(Tried::Answer(answer))
             }
             Err(error) if error.kind() == io::ErrorKind::AlreadyExists => Ok(Tried::Moved),
-            Err(error) => Err(error.into()),
+            Err(error) => Err(error),
         }
     }
 }

@@ -1,5 +1,5 @@
-//! What one agent last saw in each file, so its `write` never replaces text
-//! it has not seen.
+//! What one agent last saw in each file, so its `write` does not replace a
+//! file that changed since.
 
 use std::{
     collections::HashMap,

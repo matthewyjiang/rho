@@ -61,8 +61,7 @@ color.
 
 `write` refuses to replace a file whose contents changed since the agent last
 saw them. Nothing is written, and the error tells the agent to read the file
-again. The same goes for a file on an ACP client that serves its own text:
-unsaved edits there count.
+again.
 
 - Contents count, not times: a file that was touched, or changed and changed
   back, is not refused.
@@ -72,8 +71,8 @@ unsaved edits there count.
   the agent had not read, it still has to read the file before a `write`.
 - The agent's own shell commands count as changes too, such as a formatter or
   `git checkout`.
-- A file the agent never read is replaced without a check, and a deleted file
-  is made again.
+- A file the agent never read or wrote is replaced without a check, and a
+  deleted file is made again.
 
 Each session and each subagent remembers what it saw for itself. The memory is
 kept in the session's folder, so it lasts when the session is closed and

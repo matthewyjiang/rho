@@ -15,7 +15,8 @@ unified diffs stay in result metadata.
 `write` refuses to replace a file that changed since the tools last read or
 wrote it. Tools built from clones of one `CodingToolOptions` share that memory;
 give each agent its own `SeenFiles` with `CodingToolOptions::seen_files`, and
-keep it across processes with `SeenFiles::keep_in`.
+keep it across processes with `SeenFiles::keep_in`. For a file your
+`HostTextFiles` serves, its text is what counts, unsaved edits included.
 `coding_tools` constructs the SDK adapters, while `shell_tool` constructs the
 platform shell adapter (`bash` on Linux and macOS, PowerShell on Windows).
 

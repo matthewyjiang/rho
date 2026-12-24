@@ -19,8 +19,8 @@ use std::{
 use crate::{
     document::MAX_DOCUMENT_INPUT_BYTES,
     file_mutation::{
-        atomic_create_file, lock_for_rewrite, locked_path_identity_matches, rewrite_locked_file,
-        AtomicCreateTargetEffect,
+        atomic_create_file, lock_error, lock_for_rewrite, locked_path_identity_matches,
+        rewrite_locked_file, AtomicCreateTargetEffect,
     },
     host::HostFuture,
     tool::ToolError,
@@ -283,8 +283,13 @@ fn commit_on_disk(
 ) -> Result<String, CommitError> {
     use std::io::Read;
 
-    let mut file = lock_for_rewrite(path, display_path, "").map_err(CommitError::Failed)?;
-    if !locked_path_identity_matches(&file, path, display_path).map_err(CommitError::Failed)? {
+    let mut file = lock_for_rewrite(path, display_path, "")
+        .map_err(lock_error)
+        .map_err(CommitError::Failed)?;
+    if !locked_path_identity_matches(&file, path, display_path)
+        .map_err(lock_error)
+        .map_err(CommitError::Failed)?
+    {
         return Err(CommitError::PathChanged);
     }
     let mut live = Vec::new();
