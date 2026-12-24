@@ -126,7 +126,7 @@ pub(super) struct UiPicker {
     pub(super) key_hints: PickerKeyHints,
     pub(super) items: Vec<PickerItem>,
     /// What the page applies to, when it says so. Boxed, like
-    /// `overlay_chrome`.
+    /// `overlay_options`.
     scope: Option<Box<PickerScope>>,
     pub(super) selected: usize,
     pub(super) filter: String,
