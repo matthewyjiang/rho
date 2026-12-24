@@ -18,10 +18,12 @@ use rho_sdk::{
 
 pub(crate) use self::entries::{newest_fitting, Boundary};
 pub(crate) use self::newest::NewestTurns;
+pub(crate) use self::surfaces::{OwedSurfaces, SavedSurfaces, WholeSurfaces};
 use self::{
     entries::TurnEntries,
     finished::{FinishedCalls, JoinedEvents},
     ids::MessageIds,
+    surfaces::ShownSurfaces,
 };
 use super::{
     deferred::DeferrableIndex, message_ids::KeyedPart, opened_call, origins::replayed_origin,
@@ -100,6 +102,9 @@ pub(crate) struct SavedTurn {
     /// What a deferral may leave out of the events sent, until the
     /// transcript takes it.
     deferrable: DeferrableIndex,
+    /// Where the events sent last show each surface, until the transcript
+    /// takes it.
+    surfaces: ShownSurfaces,
     /// Where its events pass each saved row.
     entries: TurnEntries,
 }
@@ -180,6 +185,7 @@ impl SavedTurn {
             sent: count.sent,
             sizes: count.sizes,
             deferrable: count.deferrable,
+            surfaces: count.surfaces,
             unencodable: count.unencodable,
             entries,
         }
@@ -198,6 +204,8 @@ struct Count {
     sizes: Vec<u32>,
     /// What a deferral may leave out of those.
     deferrable: DeferrableIndex,
+    /// Where those last show each surface.
+    surfaces: ShownSurfaces,
     finished_calls: FinishedCalls,
     ready: VecDeque<FeedEvent>,
 }
@@ -226,6 +234,7 @@ impl Count {
             let size = event.encoded_len().unwrap_or_default();
             self.sizes.push(u32::try_from(size).unwrap_or(u32::MAX));
             self.deferrable.record(index, &event.event);
+            self.surfaces.record(index, &event.event);
         }
     }
 
@@ -322,6 +331,8 @@ pub(crate) struct SavedTranscript {
     totals: Vec<u64>,
     /// What a deferral may leave out of the replay's events.
     deferrable: DeferrableIndex,
+    /// Where the replay's events last show each surface.
+    surfaces: ShownSurfaces,
 }
 
 impl SavedTranscript {
@@ -341,6 +352,8 @@ impl SavedTranscript {
             }));
         self.deferrable
             .append(offset, std::mem::take(&mut turn.deferrable));
+        self.surfaces
+            .append(offset, std::mem::take(&mut turn.surfaces));
         self.sent += turn.sent;
         self.turns.push(Arc::new(turn));
     }
@@ -921,6 +934,8 @@ mod ids;
 mod newest;
 #[path = "replay_rows.rs"]
 mod rows;
+#[path = "replay_surfaces.rs"]
+mod surfaces;
 
 #[cfg(test)]
 #[path = "replay_tests.rs"]

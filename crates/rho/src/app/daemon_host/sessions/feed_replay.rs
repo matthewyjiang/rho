@@ -13,11 +13,15 @@
 //! one with no usage, turn in progress, browser or activity to send, has
 //! nothing to carry that last one: a client resuming from the entry before
 //! it gets one entry more.
+//!
+//! A reset a window bounds carries each surface whole in the first call it
+//! shows the surface in, beyond the window's budget. A surface it shows in
+//! none is owed to the client with a later live call ([`OwedSurfaces`]).
 
 use rho_protocol::{self as wire, Cursor, EntryId, Replay, Seq, StreamEvent};
 
-use super::{usage_event, FeedState, ResumeFrom, TURN_START_EVICTED};
-use crate::app::session_events::{Boundary, FeedEvent, SavedTranscript};
+use super::{subscribers::within_message, usage_event, FeedState, ResumeFrom, TURN_START_EVICTED};
+use crate::app::session_events::{Boundary, FeedEvent, OwedSurfaces, SavedTranscript};
 
 /// The events an attach replays, oldest first, and how many there are. A
 /// transcript renders as its client takes it.
@@ -62,6 +66,8 @@ impl ReplayedFrom {
 pub(super) struct Replayed {
     pub(super) from: ReplayedFrom,
     pub(super) events: ReplayEvents,
+    /// The surfaces a window left out of the events.
+    pub(super) owed: OwedSurfaces,
 }
 
 impl FeedState {
@@ -73,6 +79,7 @@ impl FeedState {
     pub(super) fn replay_from(&self, resume: ResumeFrom<'_>) -> Replayed {
         // The replay's buffered events are those after `buffered`; the
         // transcript's boundaries go on the replay's events from `state`.
+        let mut owed = OwedSurfaces::default();
         let (from, events, buffered, stamps) =
             if let Some(cursor) = resume.after.filter(|cursor| self.resumes(cursor)) {
                 let tail = self.buffered_after(cursor.seq);
@@ -99,7 +106,20 @@ impl FeedState {
                     Some((entry, start)) => (ReplayedFrom::Entry(entry.clone()), start),
                     None => (ReplayedFrom::Reset { earlier }, window_start),
                 };
-                let (events, stamps) = self.saved_events(start);
+                let (events, stamps) = match &from {
+                    ReplayedFrom::Reset { earlier: Some(_) } => {
+                        let (events, stamps, left_out) = self.cut_events(start);
+                        owed = left_out;
+                        (events, stamps)
+                    }
+                    ReplayedFrom::Reset { earlier: None }
+                    | ReplayedFrom::Entry(_)
+                    | ReplayedFrom::Cursor => self.saved_events(
+                        start,
+                        self.transcript.events_from(start),
+                        self.buffered_after(self.turn_start),
+                    ),
+                };
                 (from, events, self.turn_start, stamps)
             };
         // A replay whose last event is the activity event says the level
@@ -136,7 +156,7 @@ impl FeedState {
                 stamps,
             )),
         };
-        Replayed { from, events }
+        Replayed { from, events, owed }
     }
 
     /// Whether `cursor` is a point of this stream the buffer resumes from:
@@ -161,19 +181,50 @@ impl FeedState {
             .collect()
     }
 
+    /// [`Self::saved_events`] for a client a window cuts off from the
+    /// transcript's events before `from`: the first call that shows it a
+    /// surface carries the surface whole. Also the surfaces no call here
+    /// shows, for the live events to bring.
+    fn cut_events(&self, from: usize) -> (ReplayEvents, Vec<Boundary>, OwedSurfaces) {
+        let saved = self.transcript.surfaces();
+        let mut owed = self.transcript.owed_surfaces(from);
+        let mut tail = self.buffered_after(self.turn_start);
+        for event in &mut tail {
+            let whole = owed.replayed(&event.event, &saved);
+            if let Some(whole) = whole.and_then(within_message) {
+                event.event = whole;
+            }
+        }
+        let mut surfaces = saved.replay();
+        let transcript = self.transcript.events_from(from).map(move |mut event| {
+            let whole = surfaces.complete(&event.event).and_then(within_message);
+            if let Some(whole) = whole {
+                event.event = whole;
+            }
+            event
+        });
+        let (events, stamps) = self.saved_events(from, transcript, tail);
+        (events, stamps, owed)
+    }
+
     /// The agent, what the sessions this one starts open with, what runs
     /// the session and what it can do, if the feed knows, the options its
     /// runtime's agent opens it with, for another runtime than rho's, the
-    /// saved transcript from its `from`th event, and the usage as of the last
+    /// saved `transcript` from its `from`th event, and the usage as of the last
     /// save, at seq 0 but the last event, which carries the point the turn
-    /// in progress began after, then the turn's buffered events; and the
+    /// in progress began after, then `tail`, the turn's buffered events; and the
     /// transcript's boundaries from `from` on, counted from the replay's
     /// first event. No saved row holds the agent, that choice, or usage, so
     /// without them a client that resets would not know the agent or the
     /// choice, and would show no context or spend until the next turn. The
     /// transcript renders as the client takes it, so a replay never holds a
     /// long session's events at once.
-    fn saved_events(&self, from: usize) -> (ReplayEvents, Vec<Boundary>) {
+    fn saved_events(
+        &self,
+        from: usize,
+        transcript: impl Iterator<Item = FeedEvent> + Send + Sync + 'static,
+        tail: Vec<StreamEvent>,
+    ) -> (ReplayEvents, Vec<Boundary>) {
         let agent = wire::SessionEvent::Agent {
             id: self.agent.clone(),
         };
@@ -204,7 +255,6 @@ impl FeedState {
             + usize::from(evicted.is_some())
             + usize::from(usage.is_some());
         let turn_start = self.turn_start;
-        let tail = self.buffered_after(turn_start);
         let len = numbered + tail.len();
         let events = [agent, started]
             .into_iter()
@@ -212,7 +262,7 @@ impl FeedState {
             .chain(runtime_options)
             .chain(persistent)
             .map(FeedEvent::from)
-            .chain(self.transcript.events_from(from))
+            .chain(transcript)
             .chain(evicted.map(FeedEvent::from))
             .chain(usage.map(FeedEvent::from))
             .enumerate()
@@ -285,3 +335,7 @@ impl<I: Iterator<Item = StreamEvent>> Iterator for Stamped<I> {
         Some(event)
     }
 }
+
+#[cfg(test)]
+#[path = "feed_surfaces_tests.rs"]
+pub(super) mod surfaces_tests;
