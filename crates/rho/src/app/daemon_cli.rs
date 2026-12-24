@@ -349,6 +349,7 @@ async fn run_foreground(
     };
     logging::install(&filter, sink);
     daemon::raise_open_file_limit();
+    daemon::limit_retained_memory();
     // Every rho process refuses a store it does not know rather than pick
     // one, so the daemon does before serving anyone. An auto-spawned
     // daemon's stderr goes nowhere, so the log says why it stopped.

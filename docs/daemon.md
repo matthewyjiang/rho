@@ -232,6 +232,8 @@ A reopened session reads the current `config.toml`. It keeps the model, reasonin
 
 To change the idle period, run the daemon yourself with `rho daemon run --unload-idle-after 10m`.
 
+On Linux with glibc, the daemon serves each allocation of 128 KiB or more from a mapping of its own, so the memory a session's large tool outputs and transcript took goes back to the system once the daemon frees it, rather than staying with the thread that used it. Set `MALLOC_MMAP_THRESHOLD_`, or `glibc.malloc.mmap_threshold` in `GLIBC_TUNABLES`, in the daemon's environment to choose another size.
+
 ### Guest links
 
 A compatible owner frontend can share **one loaded session on this daemon**. The frontend must check `DaemonFeature::GuestHost`, then `rho/host/guest/status` (`pack_error` means the next share is not ready). These calls require a frontend with `answer` on the local socket or Windows named pipe, an SSH-forwarded socket, or a full paired device on an updated bridge. They are not session-control, agent, MCP or linked-machine operations. There is no guest CLI, and Rho never downloads the pack. Rho UI, from 0.27.0, does when a person opens **Share session** and the pack is missing or unusable, except over a bridge. A release build of Rho UI also replaces a pack that is older than itself or was installed by hand. It notes the pack's release in `guest/rho-ui-guest-v1.release`, which Rho doesn't read.

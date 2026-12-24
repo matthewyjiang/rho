@@ -12,7 +12,7 @@
 //! | Private files | [`DaemonPathError`], [`create_private_dir`], [`prepare_private_dir`], [`create_private_file`], [`sync_dir`], [`open_lock_file`], [`open_log_file`], [`FileIdentity`], [`running_identity`], [`account_lock_path`], [`lock_account_file`] |
 //! | Process | [`spawn_detached`], [`MACHINE_VARIABLES`], [`is_variable`], [`request_stop`], [`StopRequests`], [`stderr_is_journal_stream`] |
 //! | Login session | [`login_session`], [`session_of_new_daemon`] |
-//! | Memory | [`release_freed_memory`] |
+//! | Memory | [`limit_retained_memory`], [`release_freed_memory`] |
 //! | Open files | [`raise_open_file_limit`] |
 //! | Restart | [`relaunch`], [`take_handoff`]; on Unix, for any process re-executing itself: `adopt`, `set_close_on_exec`, `reap_exited_children`; on Windows, for a process started by one that exits to make way for it: `wait_for_exit` |
 //! | Install | [`REPLACEABLE_WHILE_RUNNING`], [`stop_service`], [`start_service`], [`reload_services`], [`keep_user_services_running`], [`current_user_sid`], [`end_process`]; on Windows `process_image` |
@@ -51,9 +51,10 @@
 //!   that nothing will serve. On Windows `wait_for_exit` returns once the
 //!   process it names is gone, at once if it is already, and fails after
 //!   `PREDECESSOR_EXIT_TIMEOUT`.
-//! - **Memory.** [`release_freed_memory`] returns memory the allocator holds
-//!   free to the system where the allocator keeps it otherwise; it may do
-//!   nothing.
+//! - **Memory.** [`limit_retained_memory`] keeps the allocator from holding
+//!   large freed blocks where it would otherwise, and
+//!   [`release_freed_memory`] returns memory the allocator holds free to the
+//!   system where the allocator keeps it otherwise; either may do nothing.
 //! - **Open files.** [`raise_open_file_limit`] lets a process that runs
 //!   agents hold the files and connections of all of them at once, as far as
 //!   the system lets it; it may do nothing where nothing limits them.
@@ -80,10 +81,11 @@ use windows as imp;
 
 pub(crate) use imp::uploads;
 pub(crate) use imp::{
-    account_lock_path, connect_local, create_private_dir, create_private_file, lock_account_file,
-    login_session, prepare_private_dir, raise_open_file_limit, release_freed_memory,
-    session_of_new_daemon, stderr_is_journal_stream, sync_dir, Accepted, DaemonPathError,
-    FileIdentity, LocalConnected, LocalListener, StopRequests, Stream, REPLACEABLE_WHILE_RUNNING,
+    account_lock_path, connect_local, create_private_dir, create_private_file,
+    limit_retained_memory, lock_account_file, login_session, prepare_private_dir,
+    raise_open_file_limit, release_freed_memory, session_of_new_daemon, stderr_is_journal_stream,
+    sync_dir, Accepted, DaemonPathError, FileIdentity, LocalConnected, LocalListener, StopRequests,
+    Stream, REPLACEABLE_WHILE_RUNNING,
 };
 pub(super) use imp::{
     connect, connect_restarting, inspect_endpoint, is_variable, open_lock_file, open_log_file,

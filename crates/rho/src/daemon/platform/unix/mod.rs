@@ -30,7 +30,7 @@ pub(crate) use gui_login::{login_session, session_of_new_daemon};
 pub(crate) use handoff::{adopt, reap_exited_children, set_close_on_exec};
 pub(in crate::daemon) use handoff::{relaunch, take_handoff};
 pub(crate) use local::{connect_local, LocalConnected, LocalListener};
-pub(crate) use memory::release_freed_memory;
+pub(crate) use memory::{limit_retained_memory, release_freed_memory};
 pub(crate) use open_files::raise_open_file_limit;
 pub(crate) use process::end_process;
 pub(in crate::daemon) use process::{is_variable, request_stop, spawn_detached, MACHINE_VARIABLES};
