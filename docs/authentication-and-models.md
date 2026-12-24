@@ -103,7 +103,7 @@ flowchart TD
 
 Interactive logins always show the authorize URL, including when a local browser opened. Headless or remote sessions (SSH, no display, nested harness) skip launching a browser and prefer a device-code flow when the provider has one. In the TUI the URL and any device code stay in the composer, including on first-run setup, so they are visible without the transcript. Press `c` to copy the URL (OSC-52 over SSH), or click **COPY** next to the link. Esc cancels, or goes back when a parent picker is open. `rho login` prints the same URL and code; it selects device-code automatically when no browser can appear, so you do not need `--device-auth` after the fact. `--device-auth` still forces device-code on a graphical session.
 
-Claude Code login is the exception: `/login claude-code` hands the terminal to `claude-agent-acp --cli auth login` and never sees an authorize URL. `/login antigravity` and `/login devin` hand it to their CLIs' own sign-ins too, as `rho login antigravity` and `rho login devin` do.
+Claude Code login is the exception: `/login claude-code` hands the terminal to `claude-agent-acp --cli auth login` and never sees an authorize URL. `/login antigravity`, `/login devin` and `/login kiro` hand it to their CLIs' own sign-ins too, as `rho login antigravity`, `rho login devin` and `rho login kiro` do.
 
 Successful login normally stores credentials only. It does not switch the active provider/model, because provider switching is model-driven through `/model`. If Rho started without usable auth and is running on an unauthenticated placeholder, a successful login selects that provider's default model so the session becomes usable.
 
@@ -141,6 +141,15 @@ Devin is a **runtime** ([a preview](/subagents/devin)), not a Rho provider. Dele
 - The sign-in is the Devin CLI's. Rho never sees or stores the token and never writes a Rho credential-store entry for it.
 - `/doctor` and `/info` run `devin --version` and `devin auth status` to report the version and sign-in state. A Devin run checks the same status before it starts, and a signed-out one fails with the way to sign in.
 - `/logout devin` is not available from Rho. Sign out with `devin auth logout`.
+
+### Kiro runtime sign-in
+
+Kiro is a **runtime** ([a preview](/subagents/kiro)), not a Rho provider. Delegated agents with `runtime: kiro`, and [daemon sessions](/daemon#external-agent-sessions) on Kiro, run `kiro-cli acp`, which needs the Kiro CLI on `PATH`.
+
+- `/login kiro` (or **Kiro (agent runtime, preview)** in the picker, a row of its own) suspends the TUI and runs `kiro-cli login`, which asks how to sign in. `rho login kiro` runs the same command.
+- The sign-in is the Kiro CLI's. Rho never sees or stores the token and never writes a Rho credential-store entry for it.
+- `/doctor` and `/info` run `kiro-cli --version` and `kiro-cli whoami` to report the version and whether you are signed in, never the account. A run doesn't check first: a signed-out Kiro refuses it before the prompt, and the run says to run `kiro-cli login`.
+- `/logout kiro` is not available from Rho. Sign out with `kiro-cli logout`.
 
 ## Selecting models
 

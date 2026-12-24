@@ -64,7 +64,10 @@ pub(super) struct LoginEnvironment {
 pub(super) fn install_command(runtime: AgentRuntime) -> Option<&'static str> {
     match runtime {
         AgentRuntime::ClaudeCli => Some(INSTALL_COMMAND),
-        AgentRuntime::Rho | AgentRuntime::Antigravity | AgentRuntime::Devin => None,
+        AgentRuntime::Rho
+        | AgentRuntime::Antigravity
+        | AgentRuntime::Devin
+        | AgentRuntime::Kiro => None,
     }
 }
 

@@ -6,6 +6,7 @@ use crate::model::{
     AssistantMessage, ContentBlock, Message, ModelIdentity, ModelRequest, ProviderContextBlock,
     ToolCall, ToolResult,
 };
+use crate::protocol::openai_responses::ResponsesBody;
 use crate::reasoning::ReasoningLevel;
 
 use super::super::auth::Auth;
@@ -78,7 +79,7 @@ fn create_body(model: &str, messages: &[Message], level: ReasoningLevel) -> Resp
     .expect("create body")
 }
 
-fn compact_body(model: &str, messages: &[Message], level: ReasoningLevel) -> Value {
+fn compact_body(model: &str, messages: &[Message], level: ReasoningLevel) -> ResponsesBody {
     let profile = ResponsesProfile::from_auth(&codex_test_auth(), model);
     build_responses_compact_body(
         &profile,
@@ -100,7 +101,7 @@ fn update_item(effort: &str) -> Value {
     json!({"type":"configuration_update","reasoning":{"effort":effort}})
 }
 
-fn assert_no_adjacent_updates(input: &[Value]) {
+fn assert_no_adjacent_updates(input: &[InputItem]) {
     assert!(
         !has_adjacent_configuration_updates(input),
         "configuration_update items must be followed by a real input item: {input:?}"
@@ -254,10 +255,11 @@ fn gpt6_create_bodies_preserve_prefix_effort() {
 
     for case in cases {
         let created = create_body("gpt-6-astra", &case.messages, case.level);
-        let input = created.body["input"].as_array().expect(case.name);
+        let input = created.body.input();
         assert_no_adjacent_updates(input);
         assert_eq!(
-            created.body["reasoning"]["effort"], case.expected_effort,
+            created.body.json()["reasoning"]["effort"],
+            case.expected_effort,
             "{}",
             case.name
         );
@@ -267,7 +269,7 @@ fn gpt6_create_bodies_preserve_prefix_effort() {
             "{}",
             case.name
         );
-        assert_eq!(*input, case.expected_input, "{}", case.name);
+        assert_eq!(input, case.expected_input, "{}", case.name);
     }
 }
 
@@ -282,12 +284,12 @@ fn pre_gpt6_create_body_follows_current_level_without_updates() {
         Message::user_text("three"),
     ];
     let created = create_body("gpt-5.5", &messages, ReasoningLevel::High);
-    let input = created.body["input"].as_array().expect("input");
-    assert_eq!(created.body["reasoning"]["effort"], "high");
+    let input = created.body.input();
+    assert_eq!(created.body.json()["reasoning"]["effort"], "high");
     assert_eq!(created.in_force_effort.as_deref(), Some("high"));
     assert!(input.iter().all(|item| !is_configuration_update_item(item)));
     assert_eq!(
-        *input,
+        input,
         vec![user_item("one"), assistant_item("two"), user_item("three")]
     );
 }
@@ -334,10 +336,15 @@ fn gpt6_anchor_avoids_none_and_carries_omitted_effort_as_default() {
         ];
         let created = create_body("gpt-6-sol", &messages, level);
         assert_eq!(
-            created.body["reasoning"]["effort"], expected_effort,
+            created.body.json()["reasoning"]["effort"],
+            expected_effort,
             "{name}"
         );
-        assert_eq!(created.body["input"], json!(expected_input), "{name}");
+        assert_eq!(
+            created.body.json()["input"],
+            json!(expected_input),
+            "{name}"
+        );
     }
 }
 
@@ -352,11 +359,11 @@ fn compact_body_omits_configuration_update_even_when_create_would_emit() {
         Message::user_text("three"),
     ];
     let compact = compact_body("gpt-6-astra", &messages, ReasoningLevel::High);
-    let input = compact["input"].as_array().expect("input");
-    assert_eq!(compact["reasoning"]["effort"], "high");
+    let input = compact.input();
+    assert_eq!(compact.json()["reasoning"]["effort"], "high");
     assert!(input.iter().all(|item| !is_configuration_update_item(item)));
     assert_eq!(
-        *input,
+        input,
         vec![user_item("one"), assistant_item("two"), user_item("three")]
     );
 }
@@ -435,10 +442,10 @@ fn api_key_gpt6_create_body_emits_configuration_update() {
         &std::collections::BTreeSet::new(),
     )
     .unwrap();
-    assert_eq!(body.body["reasoning"]["effort"], "medium");
+    assert_eq!(body.body.json()["reasoning"]["effort"], "medium");
     assert_eq!(body.in_force_effort.as_deref(), Some("max"));
     assert_eq!(
-        body.body["input"],
+        body.body.json()["input"],
         json!([
             user_item("one"),
             assistant_item("two"),

@@ -46,9 +46,10 @@ fn approving_person() -> (Person, Noted) {
                 }
             };
             let (note, answer) = match asked.ask {
-                PersonAsk::Tool { title, .. } => {
-                    (("tool", title.unwrap_or_default()), PersonAnswer::Allow)
-                }
+                PersonAsk::Tool { asked, .. } => (
+                    ("tool", asked.title.unwrap_or_default()),
+                    PersonAnswer::Allow,
+                ),
                 PersonAsk::PlanExit { plan, to, .. } => (
                     ("plan", format!("{plan} -> {}", to.as_str())),
                     PersonAnswer::Allow,

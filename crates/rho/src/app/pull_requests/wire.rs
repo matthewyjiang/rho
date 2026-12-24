@@ -196,8 +196,10 @@ impl From<&PrSummary> for wire::PullRequestSummary {
                 },
             opened_at: _,
             merged_at: _,
+            mergeable,
+            review,
         } = summary;
-        Self::new(
+        let mut sent = Self::new(
             id.into(),
             title,
             url,
@@ -205,7 +207,12 @@ impl From<&PrSummary> for wire::PullRequestSummary {
             (*rollup).into(),
             head_oid,
             updated_at,
-        )
+        );
+        if state.is_open() {
+            sent.mergeable = mergeable.map(Into::into);
+            sent.review = review.map(Into::into);
+        }
+        sent
     }
 }
 
@@ -222,7 +229,6 @@ impl From<&Detailed> for wire::PullRequestDetail {
             additions,
             deletions,
             changed_files,
-            review,
             checks,
             checks_total,
             // The protocol doesn't carry these yet: clients see only the
@@ -233,7 +239,6 @@ impl From<&Detailed> for wire::PullRequestDetail {
             older_posts,
             threads,
             older_threads,
-            mergeable,
             merge_methods,
             viewer,
             merged_by,
@@ -251,8 +256,10 @@ impl From<&Detailed> for wire::PullRequestDetail {
         sent.additions = additions.unwrap_or_default();
         sent.deletions = deletions.unwrap_or_default();
         sent.changed_files = changed_files.unwrap_or_default();
-        sent.review = (*review).into();
-        sent.mergeable = (*mergeable).into();
+        // An adapter that didn't say.
+        let unsaid = wire::PullRequestReview::Unknown;
+        sent.review = summary.review.map_or(unsaid, Into::into);
+        sent.mergeable = detail.mergeable().into();
         sent.merge_methods = merge_methods.iter().map(|&method| method.into()).collect();
         sent.checks = checks.iter().map(Into::into).collect();
         sent.checks_total = *checks_total;
@@ -371,7 +378,6 @@ impl From<Review> for wire::PullRequestReview {
             Review::Required => Self::Required,
             Review::ChangesRequested => Self::ChangesRequested,
             Review::Approved => Self::Approved,
-            Review::Unsaid => Self::Unknown,
         }
     }
 }

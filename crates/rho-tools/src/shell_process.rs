@@ -259,6 +259,30 @@ fn joined(head: &[u8], tail: &StreamTail) -> String {
     String::from_utf8_lossy(&[head, tail.bytes()].concat()).into_owned()
 }
 
+/// A command for `executable` as the child will find it: on the `PATH` its
+/// environment gives it, found here so std can start it with `posix_spawn`
+/// rather than fork ([`crate::process_session::program_on_path`]).
+fn program_command(executable: &std::path::Path, execution: &ProcessExecution) -> Command {
+    #[cfg(unix)]
+    {
+        let path = crate::process_env::process_variable(execution.environment(), "PATH");
+        let found = crate::process_session::program_on_path(
+            executable.as_os_str(),
+            path.as_deref(),
+            execution.working_directory(),
+        );
+        if let Some(found) = found {
+            use std::os::unix::process::CommandExt;
+            let mut command = Command::new(found);
+            command.as_std_mut().arg0(executable);
+            return command;
+        }
+    }
+    #[cfg(not(unix))]
+    let _ = execution;
+    Command::new(executable)
+}
+
 fn build_command(execution: &ProcessExecution, tool_name: &str) -> Result<Command, ToolError> {
     let ProcessInvocation::Shell {
         executable,
@@ -271,7 +295,7 @@ fn build_command(execution: &ProcessExecution, tool_name: &str) -> Result<Comman
             "{tool_name} received an unsupported process plan"
         )));
     };
-    let mut command = Command::new(executable);
+    let mut command = program_command(executable, execution);
     let login_bash = executable == "bash" && arguments.iter().any(|arg| arg == "-lc");
     let script = if login_bash {
         login_shell_script(shell_script)

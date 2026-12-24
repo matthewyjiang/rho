@@ -1,5 +1,12 @@
-use serde::{Deserialize, Serialize};
-use serde_json::Value;
+use std::sync::Arc;
+
+use serde::{Deserialize, Serialize, Serializer};
+use serde_json::{json, Value};
+
+use crate::{
+    model::ToolResult,
+    protocol::shared_content::{Filled, SharedText},
+};
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -36,7 +43,8 @@ pub struct Part {
     pub inline_data: Option<InlineData>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub function_call: Option<FunctionCall>,
-    #[serde(skip_serializing_if = "Option::is_none")]
+    /// Only requests carry one.
+    #[serde(skip_deserializing, skip_serializing_if = "Option::is_none")]
     pub function_response: Option<FunctionResponse>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub thought: bool,
@@ -61,7 +69,7 @@ impl Part {
 #[serde(rename_all = "camelCase")]
 pub struct InlineData {
     pub mime_type: String,
-    pub data: String,
+    pub data: SharedText,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -77,12 +85,23 @@ fn empty_object() -> Value {
     Value::Object(Default::default())
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct FunctionResponse {
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub id: Option<String>,
     pub name: String,
-    pub response: Value,
+    pub response: FunctionOutput,
+}
+
+/// A tool result as the object Gemini takes, sharing its text.
+#[derive(Clone, Debug, PartialEq)]
+pub struct FunctionOutput(pub Arc<ToolResult>);
+
+impl Serialize for FunctionOutput {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        let response = json!({ "output": Value::Null, "ok": !self.0.is_failure() });
+        Filled::new(&response, "output", &self.0.content).serialize(serializer)
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize)]

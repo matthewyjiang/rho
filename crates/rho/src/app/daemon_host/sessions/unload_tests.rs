@@ -28,6 +28,7 @@ use crate::{
         },
         pull_requests::ScriptedForge,
     },
+    daemon::Ending,
     tools::workflow_tracker::WorkflowFinishedSnapshot,
 };
 
@@ -213,7 +214,11 @@ impl Drops {
                 tokio::time::resume();
                 sessions.sweep(GRACE).await;
             }
-            Self::Stop => assert!(sessions.stop(tokio::time::Instant::now()).await),
+            Self::Stop => assert!(
+                sessions
+                    .stop(Ending::Stop, tokio::time::Instant::now())
+                    .await
+            ),
         }
     }
 }

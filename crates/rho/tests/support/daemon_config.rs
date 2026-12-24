@@ -274,7 +274,7 @@ async fn a_provider_added_later_reaches_each_internal_agent_of_a_loaded_session(
     std::fs::write(
         &sandbox.isolated.config_path,
         format!(
-            "{config}\n[behavior]\nadvisor_mode = true\n\n{}\n{}\n{}\n{}\n{}",
+            "{config}advisor_mode = true\n\n{}\n{}\n{}\n{}\n{}",
             agent("advisor", "advisor"),
             agent("permission-classifier", "classifier"),
             agent("compaction", "compaction"),

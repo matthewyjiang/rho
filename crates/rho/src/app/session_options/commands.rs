@@ -191,7 +191,8 @@ fn listed(
                         }),
                         AgentRuntimeSpec::ClaudeCli(_)
                         | AgentRuntimeSpec::Antigravity(_)
-                        | AgentRuntimeSpec::Devin(_) => None,
+                        | AgentRuntimeSpec::Devin(_)
+                        | AgentRuntimeSpec::Kiro(_) => None,
                     }
                 }));
             }

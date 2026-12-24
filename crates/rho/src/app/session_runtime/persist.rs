@@ -30,7 +30,7 @@
 use std::{
     collections::VecDeque,
     path::{Path, PathBuf},
-    sync::{Arc, Mutex},
+    sync::{Arc, Mutex, OnceLock},
 };
 
 use rho_protocol::MessageOrigin;
@@ -44,9 +44,10 @@ use super::{
     left_out::LeftOut,
     saved_settings::SettingsRecord,
     shown_outputs::{FinishedCall, UnsavedOutputs},
+    started_sessions::SharedChoice,
     subagent_links::linked_subagents,
     tree::SavedTree,
-    PromptScope, SessionRuntime, StartedSessions,
+    PromptScope, SessionRuntime,
 };
 use crate::{
     added_dirs::AddedDirs,
@@ -68,16 +69,10 @@ pub(crate) type CreateStoredSession = Box<dyn Fn() -> anyhow::Result<StoredSessi
 /// of a new session, and always for an ephemeral one.
 pub(crate) struct SessionStorage {
     cwd: PathBuf,
-    file: SessionFile,
+    file: OnceLock<StoredSession>,
+    create: Mutex<Option<CreateStoredSession>>,
     /// Reads the tree of `file` beside the runtime, from its first save on.
     tree: SavedTree,
-}
-
-enum SessionFile {
-    Unsaved(CreateStoredSession),
-    Saved(StoredSession),
-    /// Never written; see [`SessionPersistence::Ephemeral`].
-    Ephemeral,
 }
 
 impl SessionStorage {
@@ -102,7 +97,8 @@ impl SessionStorage {
     pub(crate) fn unsaved(cwd: PathBuf, create: CreateStoredSession) -> Self {
         Self {
             cwd,
-            file: SessionFile::Unsaved(create),
+            file: OnceLock::new(),
+            create: Mutex::new(Some(create)),
             tree: SavedTree::default(),
         }
     }
@@ -112,7 +108,8 @@ impl SessionStorage {
         Self {
             cwd: stored.cwd().to_path_buf(),
             tree: SavedTree::of(&stored),
-            file: SessionFile::Saved(stored),
+            file: OnceLock::from(stored),
+            create: Mutex::new(None),
         }
     }
 
@@ -120,7 +117,8 @@ impl SessionStorage {
     pub(crate) fn ephemeral(cwd: PathBuf) -> Self {
         Self {
             cwd,
-            file: SessionFile::Ephemeral,
+            file: OnceLock::new(),
+            create: Mutex::new(None),
             tree: SavedTree::default(),
         }
     }
@@ -132,10 +130,46 @@ impl SessionStorage {
 
     /// The session file, if it exists yet.
     pub(crate) fn file(&self) -> Option<&StoredSession> {
-        match &self.file {
-            SessionFile::Saved(stored) => Some(stored),
-            SessionFile::Unsaved(_) | SessionFile::Ephemeral => None,
+        self.file.get()
+    }
+
+    /// A child edit can make the first save without holding the runtime.
+    /// Bind the sidecars then too, including files inherited by a fork.
+    pub(super) fn bind_tools(&mut self, tools: &crate::tools::sdk_registry::AppToolSet) {
+        let pending = self
+            .create
+            .get_mut()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if let Some(create) = pending.take() {
+            let bind = tools.storage_binding();
+            *pending = Some(Box::new(move || {
+                let stored = create()?;
+                bind(Some(&stored));
+                Ok(stored)
+            }));
+        } else if let Some(file) = self.file() {
+            tools.bind_storage(Some(file));
         }
+    }
+
+    fn pending(&self) -> std::sync::MutexGuard<'_, Option<CreateStoredSession>> {
+        self.create
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    pub(super) fn ensure_file(&self) -> anyhow::Result<Option<&StoredSession>> {
+        if self.file().is_none() {
+            // Release the tool handles on success, but keep them for a retry.
+            let mut pending = self.pending();
+            if let Some(create) = &*pending {
+                let stored = create()?;
+                self.tree.saved_as(&stored);
+                let _ = self.file.set(stored);
+                *pending = None;
+            }
+        }
+        Ok(self.file())
     }
 
     /// The session's saved tree, for a reader that holds no runtime.
@@ -146,9 +180,10 @@ impl SessionStorage {
     /// Whether the session is ever written, which the children it starts
     /// follow.
     pub(crate) fn persistence(&self) -> SessionPersistence {
-        match &self.file {
-            SessionFile::Unsaved(_) | SessionFile::Saved(_) => SessionPersistence::Saved,
-            SessionFile::Ephemeral => SessionPersistence::Ephemeral,
+        if self.pending().is_some() || self.file().is_some() {
+            SessionPersistence::Saved
+        } else {
+            SessionPersistence::Ephemeral
         }
     }
 }
@@ -157,13 +192,7 @@ impl SessionRuntime {
     /// The session file, created now if this is the session's first save,
     /// or `None` for an ephemeral session, which saves nothing.
     pub(super) fn stored(&mut self) -> anyhow::Result<Option<&StoredSession>> {
-        if let SessionFile::Unsaved(create) = &self.storage.file {
-            let stored = create()?;
-            self.built.tools.bind_storage(Some(&stored));
-            self.storage.tree.saved_as(&stored);
-            self.storage.file = SessionFile::Saved(stored);
-        }
-        Ok(self.storage.file())
+        self.storage.ensure_file()
     }
 
     /// Saves the coming turn at every step boundary. Call while idle, with
@@ -179,7 +208,7 @@ impl SessionRuntime {
         let stored = self.stored()?.cloned();
         let rollback = match &stored {
             Some(stored) => Rollback::ToNode {
-                base: turn_base(stored, || self.durable_snapshot())?,
+                base: turn_base(stored, self)?,
                 stored: stored.clone(),
             },
             None => Rollback::LiveHistory,
@@ -269,16 +298,21 @@ impl SessionRuntime {
             )
         };
         let rows: Vec<Message> = std::iter::once(user).chain(following).collect();
-        let snapshot = self.durable_snapshot();
-        let Some(stored) = self.stored()? else {
+        let Some(stored) = self.stored()?.cloned() else {
             return Ok(unreplayed());
         };
+        // The display save precedes the SDK's next message. After a rewind
+        // or rebind, its session-wide metadata can differ from the leaf's.
+        self.built.session.advance_revision()?;
+        let snapshot = self.durable_snapshot();
         let marks = DisplayMarks {
             keys: user_key.iter().map(|key| (0, key.clone())).collect(),
             origins: origin.into_iter().map(|origin| (0, origin)).collect(),
             ..DisplayMarks::default()
         };
-        let node = stored.save_snapshot_node(&snapshot, &rows, marks)?;
+        let node = self.started_sessions.commit(snapshot, |snapshot| {
+            stored.save_snapshot_node(snapshot, &rows, marks)
+        })?;
         let row = |row| {
             InsertedMessage::Saved(DisplayRowOrigin {
                 node: node.clone(),
@@ -315,7 +349,9 @@ impl SessionRuntime {
             );
         }
         let marks = std::mem::take(&mut pending.marks);
-        stored.save_settled_turn(&snapshot, &pending.rows, marks, ended)?;
+        self.started_sessions.commit(snapshot, |snapshot| {
+            stored.save_settled_turn(snapshot, &pending.rows, marks, ended)
+        })?;
         display.mark_written(pending);
         Ok(())
     }
@@ -366,7 +402,10 @@ impl SessionRuntime {
         // was saved, such as the selected model, without the refused rows. If
         // it fails, the file still selects the base, which matches the live
         // history; only that session state waits for the next save.
-        stored.save_snapshot(&self.durable_snapshot(), &[])
+        self.started_sessions
+            .commit(self.durable_snapshot(), |snapshot| {
+                stored.save_snapshot(snapshot, &[])
+            })
     }
 
     /// Saves what a failed turn already showed, such as background results
@@ -404,11 +443,15 @@ impl SessionRuntime {
     /// differs from its leaf only by state a load restores, such as its
     /// settings or what it leaves out. A new session's first save writes it.
     pub(crate) fn save_state(&mut self) -> anyhow::Result<()> {
+        self.started_sessions.refresh_initial(self);
         let Some(stored) = self.storage.file() else {
             return Ok(());
         };
         self.built.session.advance_revision()?;
-        stored.save_snapshot(&self.durable_snapshot(), &[])
+        self.started_sessions
+            .commit(self.durable_snapshot(), |snapshot| {
+                stored.save_snapshot(snapshot, &[])
+            })
     }
 }
 
@@ -426,7 +469,7 @@ pub(super) struct DurableState {
     pub(super) settings: SettingsRecord,
     /// What the sessions it starts open with, kept whether or not it keeps
     /// its settings.
-    pub(super) started_sessions: StartedSessions,
+    pub(super) started_sessions: SharedChoice,
     pub(super) continuation: super::persistent::Continuation,
 }
 
@@ -441,30 +484,31 @@ impl DurableState {
             host_prompt,
             auth,
             settings,
-            started_sessions,
+            started_sessions: _,
             continuation,
         } = self;
         let snapshot = continuation.decorate(snapshot);
         let snapshot = todo.decorate(prompt.decorate(snapshot));
         let snapshot = super::host_prompt::decorate(host_prompt.as_ref(), snapshot);
-        started_sessions.decorate(settings.decorate(super::agent::decorate_model_override(
+        settings.decorate(super::agent::decorate_model_override(
             left_out.decorate(added_dirs.decorate(snapshot)),
             auth,
-        )))
+        ))
     }
 }
 
 /// The node a refused turn rolls back to: the active leaf, or for a session's
 /// first turn a new session-start node holding the state before the prompt.
-fn turn_base(
-    stored: &StoredSession,
-    snapshot: impl FnOnce() -> SessionSnapshot,
-) -> anyhow::Result<NodeId> {
+fn turn_base(stored: &StoredSession, runtime: &SessionRuntime) -> anyhow::Result<NodeId> {
     let active_leaf = || stored.with_session_tree(|tree| Ok(tree.active_leaf_id().cloned()));
     if let Some(leaf) = active_leaf()? {
         return Ok(leaf);
     }
-    stored.save_snapshot(&snapshot(), &[])?;
+    runtime
+        .started_sessions
+        .commit(runtime.durable_snapshot(), |snapshot| {
+            stored.save_snapshot(snapshot, &[])
+        })?;
     active_leaf()?.ok_or_else(|| anyhow::anyhow!("session start was saved without a leaf"))
 }
 
@@ -577,7 +621,9 @@ impl CheckpointStore {
             let mut display = self.lock_display();
             let mut pending = self.pending_rows(&display, snapshot.history(), SaveScope::Step);
             let marks = std::mem::take(&mut pending.marks);
-            stored.save_snapshot_keyed(&snapshot, &pending.rows, marks)?;
+            self.state.started_sessions.commit(snapshot, |snapshot| {
+                stored.save_snapshot_keyed(snapshot, &pending.rows, marks)
+            })?;
             display.mark_written(pending);
         }
         Ok(())

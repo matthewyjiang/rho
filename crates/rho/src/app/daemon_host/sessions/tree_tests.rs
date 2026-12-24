@@ -85,8 +85,22 @@ async fn a_client_finds_each_tree_rows_prompt_in_its_replay() {
         home.path(),
         ScriptedForge::new(),
     );
-    let session = load(&sessions, &root, Load::Saved).await;
+    let session = load(&sessions, &root, Load::Unsaved).await;
     let tree = || sessions.tree(SessionTreeParams::new(session_to_wire(session.id.clone())));
+    // The tree reader must see later prompts even when a child edit
+    // created the file, without listing that save as a turn.
+    sessions
+        .configure(SessionConfigureParams {
+            session: session_to_wire(session.id.clone()),
+            change: SessionChange::StartedSessionPermissionMode {
+                mode: Some(wire::PermissionMode::Supervised),
+            },
+        })
+        .await
+        .unwrap();
+    let initial = tree().await.unwrap();
+    assert_eq!(initial.rows.len(), 1);
+    assert_eq!(initial.rows[0].content, TreeRowContent::SessionStart);
     prompt(&session, "first", None).await;
     prompt(&session, "second", Some("live-key")).await;
     let before_branch = replayed(&session);
@@ -110,6 +124,19 @@ async fn a_client_finds_each_tree_rows_prompt_in_its_replay() {
         })
         .await
         .unwrap();
+    // A settings-only edit on the old leaf must neither advance that
+    // leaf nor prevent the next display-only save on this branch.
+    let selected = tree().await.unwrap();
+    sessions
+        .configure(SessionConfigureParams {
+            session: session_to_wire(session.id.clone()),
+            change: SessionChange::StartedSessionPermissionMode {
+                mode: Some(wire::PermissionMode::Plan),
+            },
+        })
+        .await
+        .unwrap();
+    assert_eq!(tree().await.unwrap(), selected);
     prompt(&session, "other", None).await;
     let after_branch = replayed(&session);
 

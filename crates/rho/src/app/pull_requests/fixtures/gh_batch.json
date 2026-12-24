@@ -19,6 +19,8 @@
       "isCrossRepository": false,
       "updatedAt": "2026-11-15T04:20:39Z",
       "headRefOid": "dd6b8db41c86e64969e078e7138bfeccd0599ca4",
+      "mergeable": "UNKNOWN",
+      "reviewDecision": null,
       "commits": {
        "nodes": [
         {

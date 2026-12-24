@@ -30,7 +30,16 @@ impl ConfigDocument {
     /// Reads `path`, waiting out a save under way ([`crate::settled_file`]).
     /// A missing file is an empty document; reading never creates one.
     pub(crate) fn read(path: &Path) -> anyhow::Result<Self> {
-        match crate::settled_file::read(path) {
+        Self::settled(path, crate::settled_file::read(path))
+    }
+
+    /// [`Self::read`], of a client's settings rather than `config.toml`.
+    pub(crate) fn read_client(path: &Path) -> anyhow::Result<Self> {
+        Self::settled(path, crate::settled_file::read_client(path))
+    }
+
+    fn settled(path: &Path, text: std::io::Result<Option<String>>) -> anyhow::Result<Self> {
+        match text {
             Ok(Some(text)) => Self::parse(&text)
                 .with_context(|| format!("failed to parse config file {}", path.display())),
             Ok(None) => Ok(Self::default()),

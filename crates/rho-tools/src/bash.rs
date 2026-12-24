@@ -168,12 +168,18 @@ mod tests {
     // Covers: an agent command can take the TUI's terminal foreground and stop rho.
     // Owner: bash tool child isolation.
     #[tokio::test]
-    async fn command_runs_in_its_own_session() {
-        // The command's process group equals its session only when the tool
-        // started a new session, so it cannot reach the host's terminal.
+    async fn command_cannot_reach_the_host_terminal() {
+        // Whether or not the test runs under a terminal, the command has none
+        // to open, and runs in a process group of its own, which a kill of
+        // the group reaches without reaching the host.
+        // SAFETY: `getpgrp` takes nothing and cannot fail.
+        let host_group = unsafe { libc::getpgrp() };
+        let script = format!(
+            "python3 -c 'import os\ntry:\n open(\"/dev/tty\")\n print(\"has-tty\")\nexcept OSError:\n print(\"no-tty\")\nprint(\"host-group\" if os.getpgid(0) == {host_group} else \"own-group\")'"
+        );
         let result = Bash::new()
             .call(
-                json!({"command": "python3 -c 'import os; print(\"own-session\" if os.getsid(0) == os.getpgid(0) else \"host-session\")'"}),
+                json!({ "command": script }),
                 test_context(),
                 "call_1".into(),
             )
@@ -182,8 +188,8 @@ mod tests {
 
         assert!(!result.is_failure(), "command failed: {}", result.content);
         assert!(
-            result.content.contains("own-session"),
-            "command shares the host session: {}",
+            result.content.contains("no-tty") && result.content.contains("own-group"),
+            "command can reach the host terminal: {}",
             result.content
         );
     }
