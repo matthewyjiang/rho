@@ -23,7 +23,7 @@ use tokio::sync::mpsc;
 use super::{
     agent_rail::ChildTarget, click_sequence::ClickSequence, daemon_launch::DaemonLaunch,
     daemon_requests::SessionCallsRecheck, request_focus::KeyHold, session_states::SessionState,
-    unfollowed_jobs::UnfollowedRead, App, ComposerMode, DefaultTerminal, PanelOverlay,
+    App, ComposerMode, DefaultTerminal, PanelOverlay,
 };
 use crate::app::daemon_client::Daemon;
 
@@ -132,7 +132,6 @@ pub(super) struct SessionsView {
     updates: Updates,
     arrived: mpsc::UnboundedReceiver<Update>,
     outlet: Outlet,
-    unfollowed: UnfollowedRead,
     panel: super::overlay_panel::PanelState,
 }
 
@@ -203,7 +202,6 @@ impl SessionsView {
             updates,
             arrived,
             outlet,
-            unfollowed: UnfollowedRead::default(),
             panel: super::overlay_panel::PanelState::default(),
         };
         view.scroll.follows.set(true);
@@ -379,22 +377,6 @@ impl SessionsView {
         // are read again with them.
         self.saved.outdated = true;
         self.rebuild();
-    }
-
-    /// Reads the jobs itself once this TUI's session ended with its daemon.
-    /// Returns whether that changed the list.
-    pub(super) fn read_unfollowed(&mut self) -> bool {
-        // The one the session ran in is gone, and a request to it would
-        // start another.
-        self.daemon = self.unfollowed.daemon();
-        let Some(jobs) = self.unfollowed.poll() else {
-            return false;
-        };
-        match jobs {
-            Ok(jobs) => self.show_jobs(&jobs),
-            Err(error) => self.show_jobs_unreadable(&error),
-        }
-        true
     }
 
     // What it shows.
@@ -680,11 +662,7 @@ impl App {
     pub(super) fn open_sessions_view(&mut self, scope: Scope) {
         let session = &self.info.session.daemon;
         // One that was stopped stays so: only opening a session starts it.
-        let daemon = if session.ended() {
-            Arc::new(Daemon::for_frontend_if_running())
-        } else {
-            session.daemon()
-        };
+        let daemon = Arc::new(Daemon::for_frontend_if_running());
         let view = SessionsView::new(
             scope,
             daemon,
@@ -738,19 +716,6 @@ impl App {
                 Ok(jobs) => view.show_jobs(jobs),
                 Err(error) => view.show_jobs_unreadable(error),
             }
-        }
-    }
-
-    /// Reads the jobs for an open list once this TUI's session ended with
-    /// its daemon, so it says that none runs and lists the jobs of the next
-    /// one. Returns whether the list changed.
-    pub(super) fn read_unfollowed_jobs(&mut self) -> bool {
-        if !self.info.session.daemon.ended() {
-            return false;
-        }
-        match self.input_ui.composer_mut() {
-            ComposerMode::Panel(PanelOverlay::Sessions(view)) => view.read_unfollowed(),
-            _ => false,
         }
     }
 

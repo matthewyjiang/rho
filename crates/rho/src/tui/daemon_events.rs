@@ -23,18 +23,19 @@
 //! call's last card, which a call cut off shows as interrupted, and why a
 //! turn failed, which its job state leaves out.
 
-use std::{
-    collections::HashMap,
-    time::{Duration, Instant},
-};
+use std::time::{Duration, Instant};
 
 use rho_protocol::{
-    display::{Presentation, ToolCard, ToolCardStatus},
+    display::{Presentation, ToolCard},
     ContentBlock, InputRequest, InputRequestId, JobState, LoginId, LoginOutcome, LoginPrompt,
     MessageId, MessageOrigin, PlanEntry, PlanStatus, Replay, SessionEvent, SessionId, SteerId,
-    ToolCallId as WireCallId, ToolCallUpdate, ToolContent, ToolStatus, TurnId, TurnOutcome,
+    ToolCallUpdate, ToolContent, TurnId, TurnOutcome,
 };
 use rho_sdk::{SteeringId, ToolCallId};
+
+mod open_cards;
+
+use open_cards::OpenCards;
 
 use super::{
     activity::ProviderRetryHint,
@@ -239,6 +240,9 @@ pub(super) enum DaemonView {
     /// The provider took the steer mid-request; it can no longer be
     /// withdrawn.
     SteerDelivered(SteeringId),
+    /// The daemon stops or restarts: it saves the steers the model took as
+    /// their turn ends, and tells nobody by then.
+    DeliveredSteersSaved,
     /// An input request to put to the person: opened live, or still open
     /// when the replay ended.
     InputOpened(Box<InputRequest>),
@@ -335,8 +339,7 @@ pub(super) struct DaemonEvents {
     /// What the turn's last agent message said so far, which its answer
     /// completes when chunks went missing.
     reply: StreamedReply,
-    /// Each open call's last running card.
-    running: HashMap<WireCallId, ToolCard>,
+    cards: OpenCards,
     /// Why a turn failed, which that turn's `failed` job state shows.
     failure: Option<(TurnId, String)>,
     ends: TurnEnds,
@@ -820,54 +823,11 @@ impl DaemonEvents {
                 // daemon sends.
                 _ => None,
             });
-        self.tool_card(id, call, status, display)
+        self.cards
+            .update(id, call, status, display)
             .into_iter()
             .chain(surface)
             .collect()
-    }
-
-    /// What an update does to the call's card.
-    fn tool_card(
-        &mut self,
-        id: WireCallId,
-        call: ToolCallId,
-        status: Option<ToolStatus>,
-        display: Option<Presentation>,
-    ) -> Option<DaemonView> {
-        let closed = match status {
-            Some(ToolStatus::Completed) => Some(ToolCardStatus::Ok),
-            // A call that closes `failed` or `cancelled` without a display
-            // was cut off.
-            Some(ToolStatus::Failed | ToolStatus::Cancelled) => Some(ToolCardStatus::Interrupted),
-            Some(ToolStatus::Pending | ToolStatus::InProgress) | None => None,
-            // `Unknown`, or a status a newer daemon sends: still open.
-            Some(_) => None,
-        };
-        match (closed, display) {
-            (Some(_), Some(presentation)) => {
-                self.running.remove(&id);
-                Some(DaemonView::ToolFinished { call, presentation })
-            }
-            (Some(status), None) => {
-                // Its last card, closed; a call never drawn has none.
-                let mut card = self.running.remove(&id)?;
-                card.status = status;
-                Some(DaemonView::ToolFinished {
-                    call,
-                    presentation: card.into(),
-                })
-            }
-            (None, Some(Presentation::Card(card) | Presentation::SummaryCard(card))) => {
-                self.running.insert(id, card.clone());
-                Some(DaemonView::ToolRunning { call, card })
-            }
-            // A running call carries a card; a notification is a final
-            // presentation, shown once the call closes.
-            (None, Some(Presentation::Notification(_))) => None,
-            // Its title, input, or content changed, which its card already
-            // shows.
-            (None, None) => None,
-        }
     }
 
     /// What the end of `turn` shows: the answer text its chunks missed

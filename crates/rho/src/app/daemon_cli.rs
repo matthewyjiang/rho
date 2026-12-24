@@ -167,6 +167,13 @@ impl Unreachable {
         }
     }
 
+    /// Whether a daemon runs that this build cannot talk to, so connecting
+    /// again would fail the same.
+    pub(crate) fn is_incompatible(&self) -> bool {
+        self.handshake()
+            .is_some_and(daemon::is_incompatible_handshake)
+    }
+
     /// What failed, without how to look into it.
     pub(crate) fn reason(&self) -> &str {
         &self.reason
@@ -744,9 +751,9 @@ pub(super) async fn stop(paths: &DaemonPaths, after: AfterStop) -> anyhow::Resul
         // version-mismatch advice to run `rho daemon restart`, which stops
         // it this way, still works. A signal ends it as a stop, whatever
         // `after` says.
-        Err(daemon::ConnectError::Handshake(
-            ClientError::VersionMismatch(_) | ClientError::UnreadableHello(_),
-        )) => daemon::terminate_recorded_daemon(paths)?.ok_or(daemon::ConnectError::NotRunning)?,
+        Err(error) if error.is_incompatible() => {
+            daemon::terminate_recorded_daemon(paths)?.ok_or(daemon::ConnectError::NotRunning)?
+        }
         Err(error) => return Err(error.into()),
     };
     match daemon::wait_until_released(paths, DAEMON_STOP_TIMEOUT).await? {
@@ -805,9 +812,7 @@ async fn restart(paths: &DaemonPaths) -> anyhow::Result<()> {
             );
             return Ok(());
         }
-        Err(daemon::ConnectError::Handshake(
-            ClientError::VersionMismatch(_) | ClientError::UnreadableHello(_),
-        )) => {
+        Err(error) if error.is_incompatible() => {
             let started = replace(paths).await?;
             println!("rho daemon started (pid {})", started.hello.daemon.pid);
             return Ok(());

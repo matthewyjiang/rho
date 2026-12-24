@@ -238,6 +238,11 @@ impl App {
     pub(super) fn refresh_daemon_rail(&mut self) {
         self.refresh_daemon_processes();
         let session = &self.info.session.daemon;
+        // The rails wait for the session to come back; an open list shows
+        // the other sessions meanwhile.
+        if session.ended() && !self.sessions_view_open() {
+            return;
+        }
         // A run starts only in a turn, and changes only while it shows. An
         // open list of sessions shows every session's jobs, which
         // change whatever this one is doing.

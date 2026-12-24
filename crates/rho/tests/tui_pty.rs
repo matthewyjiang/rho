@@ -1724,6 +1724,14 @@ fn daemon_restart_keeps_the_tui_following_its_session() {
     assert_pass("daemon_restart");
 }
 
+// Covers: after `rho daemon stop` the TUI leaves the daemon stopped, follows
+// its session again once one runs, and its next message starts one (#2718).
+// Owner: interactive daemon session lifecycle
+#[test]
+fn daemon_stop_lets_the_tui_go_on_with_its_session() {
+    assert_pass("daemon_stop");
+}
+
 // Covers: a steer another session sends shows as a one-line card naming
 // its sender, expandable, live and on replay, and rho's restart turn as the
 // notice live clients see, also when the session is resumed.

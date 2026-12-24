@@ -63,6 +63,7 @@ mod daemon_sessions_list;
 mod daemon_sessions_problems;
 #[cfg(unix)]
 mod daemon_sessions_started;
+mod daemon_stop;
 mod daemon_switch;
 mod daemon_tree;
 #[cfg(unix)]
@@ -601,6 +602,7 @@ const ALL_SCENARIOS: &[Scenario] = &[
     daemon_new_session_config::SCENARIO,
     #[cfg(unix)]
     daemon_restart::SCENARIO,
+    daemon_stop::SCENARIO,
     #[cfg(unix)]
     daemon_restart_mcp::SCENARIO,
     #[cfg(unix)]

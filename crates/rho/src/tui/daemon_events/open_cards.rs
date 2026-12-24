@@ -1,0 +1,62 @@
+//! The cards of a daemon session's open tool calls, kept because a call cut
+//! off closes without one.
+
+use std::collections::HashMap;
+
+use rho_protocol::{
+    display::{Presentation, ToolCard, ToolCardStatus},
+    ToolCallId as WireCallId, ToolStatus,
+};
+use rho_sdk::ToolCallId;
+
+use super::DaemonView;
+
+/// Each open call's last running card.
+#[derive(Default)]
+pub(super) struct OpenCards(HashMap<WireCallId, ToolCard>);
+
+impl OpenCards {
+    /// What an update does to the call's card.
+    pub(super) fn update(
+        &mut self,
+        id: WireCallId,
+        call: ToolCallId,
+        status: Option<ToolStatus>,
+        display: Option<Presentation>,
+    ) -> Option<DaemonView> {
+        let closed = match status {
+            Some(ToolStatus::Completed) => Some(ToolCardStatus::Ok),
+            // A call that closes `failed` or `cancelled` without a display
+            // was cut off.
+            Some(ToolStatus::Failed | ToolStatus::Cancelled) => Some(ToolCardStatus::Interrupted),
+            Some(ToolStatus::Pending | ToolStatus::InProgress) | None => None,
+            // `Unknown`, or a status a newer daemon sends: still open.
+            Some(_) => None,
+        };
+        match (closed, display) {
+            (Some(_), Some(presentation)) => {
+                self.0.remove(&id);
+                Some(DaemonView::ToolFinished { call, presentation })
+            }
+            (Some(status), None) => {
+                // Its last card, closed; a call never drawn has none.
+                let mut card = self.0.remove(&id)?;
+                card.status = status;
+                Some(DaemonView::ToolFinished {
+                    call,
+                    presentation: card.into(),
+                })
+            }
+            (None, Some(Presentation::Card(card) | Presentation::SummaryCard(card))) => {
+                self.0.insert(id, card.clone());
+                Some(DaemonView::ToolRunning { call, card })
+            }
+            // A running call carries a card; a notification is a final
+            // presentation, shown once the call closes.
+            (None, Some(Presentation::Notification(_))) => None,
+            // Its title, input, or content changed, which its card already
+            // shows.
+            (None, None) => None,
+        }
+    }
+}
