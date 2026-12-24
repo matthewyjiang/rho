@@ -3,7 +3,6 @@
 //! Only attach and session events update displayed state. No provider is
 //! replaced here and no local config default is written on behalf of a session.
 
-use anyhow::Context as _;
 use rho_protocol::{ModelRef, SessionChange, SessionOptions};
 use rho_providers::model::favorites::{CycleDirection, FavoriteModel};
 
@@ -637,8 +636,9 @@ impl App {
             .is_some_and(auto_needs_a_classifier)
         {
             let path = self.info.services.config_repository.configured_path()?;
-            crate::settled_file::check_settled(&path)
-                .with_context(|| format!("config file {}", path.display()))?;
+            if crate::settled_file::is_being_saved(&path) {
+                anyhow::bail!("{} is still being saved; try again", path.display());
+            }
         }
         let Some(PermissionChoices {
             modes,

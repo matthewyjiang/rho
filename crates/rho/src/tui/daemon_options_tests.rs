@@ -572,7 +572,7 @@ fn pressing_for_the_next_mode_during_a_save_moves_none() {
             app.history.last(),
             Some(crate::tui::Entry::Error(_))
         ));
-        assert!(app.daemon_option_requests.is_empty());
+        assert!(app.daemon_option_requests.iter().next().is_none());
     }
 
     std::fs::write(&path, SAVED).unwrap();

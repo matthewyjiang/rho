@@ -6,20 +6,21 @@
 //! Bypass, another credential store. So a file that changed since rho last
 //! read it counts only once it has stayed the same for [`QUIET`], or
 //! [`QUIET_WITHOUT_MODE`] when it lost its permission mode or, in a process
-//! that has not read it before, sets none. A file that keeps
-//! changing past the wait is an error, never settings.
+//! that has not read it before, sets none. A file that keeps changing past
+//! the wait is an error, never settings.
 //!
 //! A file unchanged since rho read it costs one read, and so does one whose
-//! times say it was last written before [`QUIET`] began. The times are not
-//! trusted further than that: one in the future counts as just written, and
-//! text that lost something since the last read waits [`QUIET`] whatever they
-//! say.
+//! times say it has stayed the same for long enough. The times are not
+//! trusted further than that: a last change in the future counts as just
+//! made, and text that lost something since the last read waits [`QUIET`]
+//! whatever they say.
 //!
 //! What this cannot catch: a program that stops for longer than the wait
 //! with a file on disk that loads, and a cut-off file whose times wrongly say
 //! it is old, unless it lost something since the last read. A process that
 //! has not read the file before waits only [`QUIET`] for one that is
-//! missing: the times of its directory tell little about it.
+//! missing, whose directory tells little about it, and only [`QUIET`] after
+//! the last change once it has waited [`QUIET_WITHOUT_MODE`] in all.
 
 use std::{
     collections::HashMap,
@@ -73,12 +74,30 @@ struct Look {
     changed: Option<Times>,
 }
 
-/// The text of the settings file `path`, or `None` when no file is there,
+/// Which settings file a read is of.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Kind {
+    /// `config.toml`, which can set a permission mode.
+    Config,
+    /// One that cannot.
+    Client,
+}
+
+/// The text of the `config.toml` at `path`, or `None` when no file is there,
 /// once it is not in the middle of being saved. Blocks up to a few seconds
 /// after someone else changed the file, and fails with
 /// [`io::ErrorKind::ResourceBusy`] if it is still changing then.
 pub(crate) fn read(path: &Path) -> io::Result<Option<String>> {
-    let mut reading = Reading::start(path)?;
+    read_blocking(path, Kind::Config)
+}
+
+/// [`read`], of a client's settings, which cannot lack a permission mode.
+pub(crate) fn read_client(path: &Path) -> io::Result<Option<String>> {
+    read_blocking(path, Kind::Client)
+}
+
+fn read_blocking(path: &Path, kind: Kind) -> io::Result<Option<String>> {
+    let mut reading = Reading::start(path, kind)?;
     while !reading.settled()? {
         clock::pause(STEP);
         reading.look_again()?;
@@ -88,7 +107,7 @@ pub(crate) fn read(path: &Path) -> io::Result<Option<String>> {
 
 /// [`read`], waiting without blocking the thread.
 pub(crate) async fn read_async(path: &Path) -> io::Result<Option<String>> {
-    let mut reading = Reading::start(path)?;
+    let mut reading = Reading::start(path, Kind::Config)?;
     while !reading.settled()? {
         clock::pause_async(STEP).await;
         reading.look_again()?;
@@ -96,28 +115,18 @@ pub(crate) async fn read_async(path: &Path) -> io::Result<Option<String>> {
     reading.finish()
 }
 
-/// Fails with [`still_saving`] where [`read`] would wait for the file at
-/// `path`. A file that stays the same from one call to a later one for its
-/// quiet time is taken, so asking again gets an answer.
-pub(crate) fn check_settled(path: &Path) -> io::Result<()> {
-    static WAITING: LazyLock<Mutex<HashMap<PathBuf, (Look, SystemTime)>>> =
-        LazyLock::new(Mutex::default);
-    let reading = Reading::start(path)?;
-    let now = clock::now();
-    let mut waiting = WAITING.lock().unwrap_or_else(PoisonError::into_inner);
-    let same_for = waiting
-        .get(path)
-        .filter(|(look, _)| look.found_the_same_as(&reading.look))
-        .and_then(|(_, since)| now.duration_since(*since).ok());
-    if same_for.unwrap_or_default() >= reading.quiet {
-        waiting.remove(path);
-        remember(path, &reading.look);
-        return Ok(());
+/// Whether the `config.toml` at `path` was changed too recently to be read
+/// yet. Never waits; when it answers no, the next [`read`] does not either.
+pub(crate) fn is_being_saved(path: &Path) -> bool {
+    // Why it cannot be read is for the read to say.
+    let Ok(reading) = Reading::start(path, Kind::Config) else {
+        return false;
+    };
+    if reading.look.age() < reading.quiet {
+        return true;
     }
-    if same_for.is_none() {
-        waiting.insert(path.to_owned(), (reading.look, now));
-    }
-    Err(still_saving())
+    remember(path, &reading.look);
+    false
 }
 
 /// A read under way, which looks at the file every [`STEP`].
@@ -128,40 +137,58 @@ struct Reading<'a> {
     quiet: Duration,
     /// Whether this process has not read the file before.
     first: bool,
+    /// Whether a text without a permission mode may not be whole.
+    expects_mode: bool,
     same_for: Duration,
     waited: Duration,
 }
 
 impl<'a> Reading<'a> {
-    fn start(path: &'a Path) -> io::Result<Self> {
+    fn start(path: &'a Path, kind: Kind) -> io::Result<Self> {
         let look = Look::at(path)?;
         let settled = settled();
-        let last = settled.get(path);
-        let quiet = if last.is_some_and(|last| look.found_the_same_as(&last.look)) {
-            Duration::ZERO
-        } else {
-            let quiet = quiet_for(last, &look);
-            let waits =
-                look.changed_within(quiet) || last.is_some_and(|last| look.lost_some_of(last));
-            if waits {
-                quiet
-            } else {
-                Duration::ZERO
-            }
-        };
-        Ok(Self {
+        let last = settled.get(&key(path));
+        let mut reading = Self {
             path,
-            quiet,
+            quiet: Duration::ZERO,
             first: last.is_none(),
-            // Nothing else tells a first read how long the file has stayed
-            // the same. Times seen to change meanwhile are not trusted.
-            same_for: match (last, look.changed) {
-                (None, Some(times)) => times.age(clock::now()).unwrap_or_default(),
-                _ => Duration::ZERO,
-            },
-            look,
+            expects_mode: last.map_or(kind == Kind::Config, |last| last.restricted),
+            same_for: Duration::ZERO,
             waited: Duration::ZERO,
-        })
+            look,
+        };
+        if !last.is_some_and(|last| reading.look.found_the_same_as(&last.look)) {
+            reading.quiet = reading.quiet_for(&reading.look);
+            if !last.is_some_and(|last| reading.lost_some_of(last)) {
+                reading.same_for = reading.look.age();
+            }
+        }
+        Ok(reading)
+    }
+
+    fn quiet_for(&self, look: &Look) -> Duration {
+        if self.may_miss_its_mode(look) && look.age() < QUIET_WITHOUT_MODE {
+            QUIET_WITHOUT_MODE
+        } else {
+            QUIET
+        }
+    }
+
+    /// Whether what `look` found may be without a permission mode only
+    /// because it is not whole. With no earlier read, a file that is not
+    /// there says nothing of what it held.
+    fn may_miss_its_mode(&self, look: &Look) -> bool {
+        self.expects_mode
+            && match look.text.as_deref().map(permission_mode_in) {
+                Some(FileMode::Stricter | FileMode::Default) => false,
+                Some(FileMode::Unset | FileMode::Unreadable) => true,
+                None => !self.first,
+            }
+    }
+
+    fn lost_some_of(&self, last: &Settled) -> bool {
+        let len = |text: &Option<Vec<u8>>| text.as_ref().map_or(0, Vec::len);
+        len(&self.look.text) < len(&last.look.text) || self.may_miss_its_mode(&self.look)
     }
 
     /// Whether the text counts now; an error once the wait is over.
@@ -192,7 +219,7 @@ impl<'a> Reading<'a> {
             self.same_for += STEP;
         } else {
             self.same_for = Duration::ZERO;
-            self.quiet = quiet_for(settled().get(self.path), &next);
+            self.quiet = self.quiet_for(&next);
             self.look = next;
         }
         Ok(())
@@ -254,12 +281,14 @@ impl Look {
         Ok(Self { text, changed })
     }
 
-    /// Whether the file may have been written, or removed to be written
-    /// anew, within the last `time`.
-    fn changed_within(&self, time: Duration) -> bool {
+    /// How long ago the file was written, or removed to be written anew, as
+    /// far as its times tell; zero when they do not.
+    fn age(&self) -> Duration {
         match self.changed {
-            Some(changed) => changed.age(clock::now()).is_none_or(|age| age < time),
-            None => self.text.is_some(),
+            Some(changed) => changed.age(clock::now()).unwrap_or_default(),
+            None if self.text.is_some() => Duration::ZERO,
+            // No directory either.
+            None => Duration::MAX,
         }
     }
 
@@ -268,24 +297,6 @@ impl Look {
     /// in the directory of one that is not there.
     fn found_the_same_as(&self, other: &Self) -> bool {
         self.text == other.text && (self.text.is_none() || self.changed == other.changed)
-    }
-
-    fn lost_some_of(&self, last: &Settled) -> bool {
-        let len = |text: &Option<Vec<u8>>| text.as_ref().map_or(0, Vec::len);
-        len(&self.text) < len(&last.look.text) || self.may_miss_its_mode(Some(last))
-    }
-
-    /// Whether the text may be without a stricter permission mode only
-    /// because it is not whole: it had one in the last read, or, with no
-    /// such read, it names none. A file that is not there says nothing of
-    /// what it held.
-    fn may_miss_its_mode(&self, last: Option<&Settled>) -> bool {
-        match (self.text.as_deref().map(permission_mode_in), last) {
-            (Some(FileMode::Stricter | FileMode::Default), _) => false,
-            (Some(FileMode::Unset | FileMode::Unreadable) | None, Some(last)) => last.restricted,
-            (Some(FileMode::Unset | FileMode::Unreadable), None) => true,
-            (None, None) => false,
-        }
     }
 }
 
@@ -304,59 +315,49 @@ fn directory(path: &Path) -> Option<PathBuf> {
 #[derive(Clone, Copy, PartialEq, Eq)]
 struct Times {
     modified: SystemTime,
-    /// Unix's change time, which a sync that sets the modification time
-    /// cannot set.
-    #[cfg(unix)]
+    /// Unix's change time, which no program can set; elsewhere `modified`
+    /// again.
     changed: SystemTime,
 }
 
 impl Times {
-    /// How long ago the file last changed, by the latest of its times that
-    /// is not in the future; `None` when all are. A time in whole seconds
-    /// may be up to [`COARSE`] too early.
+    /// How long ago the file last changed; `None` when that is in the
+    /// future. A program can set `modified` to any time, so one in the
+    /// future does not count. A time in whole seconds may be up to
+    /// [`COARSE`] too early.
     fn age(self, now: SystemTime) -> Option<Duration> {
-        [
-            self.modified,
-            #[cfg(unix)]
-            self.changed,
-        ]
-        .into_iter()
-        .filter_map(|time| {
-            let age = now.duration_since(time).ok()?;
-            let whole = time
-                .duration_since(SystemTime::UNIX_EPOCH)
-                .is_ok_and(|since| since.subsec_nanos() == 0);
-            Some(if whole {
-                age.saturating_sub(COARSE)
-            } else {
-                age
-            })
+        let last = if self.modified > now {
+            self.changed
+        } else {
+            self.modified.max(self.changed)
+        };
+        let age = now.duration_since(last).ok()?;
+        let whole = last
+            .duration_since(SystemTime::UNIX_EPOCH)
+            .is_ok_and(|since| since.subsec_nanos() == 0);
+        Some(if whole {
+            age.saturating_sub(COARSE)
+        } else {
+            age
         })
-        .min()
     }
 }
 
 fn last_change(path: &Path) -> Option<Times> {
     let metadata = std::fs::metadata(path).ok()?;
+    let modified = metadata.modified().ok()?;
     #[cfg(unix)]
-    use std::os::unix::fs::MetadataExt;
-    Some(Times {
-        modified: metadata.modified().ok()?,
-        #[cfg(unix)]
-        changed: SystemTime::UNIX_EPOCH
+    let changed = {
+        use std::os::unix::fs::MetadataExt;
+        SystemTime::UNIX_EPOCH
             + Duration::new(
                 u64::try_from(metadata.ctime()).ok()?,
                 u32::try_from(metadata.ctime_nsec()).ok()?,
-            ),
-    })
-}
-
-fn quiet_for(last: Option<&Settled>, look: &Look) -> Duration {
-    if look.may_miss_its_mode(last) && look.changed_within(QUIET_WITHOUT_MODE) {
-        QUIET_WITHOUT_MODE
-    } else {
-        QUIET
-    }
+            )
+    };
+    #[cfg(not(unix))]
+    let changed = modified;
+    Some(Times { modified, changed })
 }
 
 fn text(text: Option<Vec<u8>>) -> io::Result<Option<String>> {
@@ -365,7 +366,20 @@ fn text(text: Option<Vec<u8>>) -> io::Result<Option<String>> {
         .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error.utf8_error()))
 }
 
-/// What each settings file held when rho last used it.
+/// The one name `path` is remembered by: the daemon and what it runs reach
+/// `config.toml` by the paths of a linked home and of the folder itself.
+fn key(path: &Path) -> PathBuf {
+    let directory = match path.parent() {
+        Some(parent) if !parent.as_os_str().is_empty() => parent,
+        _ => Path::new("."),
+    };
+    match (directory.canonicalize(), path.file_name()) {
+        (Ok(directory), Some(name)) => directory.join(name),
+        _ => path.to_owned(),
+    }
+}
+
+/// What each settings file held when rho last used it, by its [`key`].
 fn settled() -> MutexGuard<'static, HashMap<PathBuf, Settled>> {
     static SETTLED: LazyLock<Mutex<HashMap<PathBuf, Settled>>> = LazyLock::new(Mutex::default);
     SETTLED.lock().unwrap_or_else(PoisonError::into_inner)
@@ -373,7 +387,7 @@ fn settled() -> MutexGuard<'static, HashMap<PathBuf, Settled>> {
 
 fn remember(path: &Path, look: &Look) {
     let mut settled = settled();
-    let last = settled.entry(path.to_owned()).or_default();
+    let last = settled.entry(key(path)).or_default();
     // Every touch of a file passes here, and most find it unchanged.
     if look.found_the_same_as(&last.look) {
         return;

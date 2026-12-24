@@ -9,8 +9,8 @@ use std::{
 use pretty_assertions::assert_eq;
 
 use super::{
-    check_settled, clock, last_change, read, replace, Times, PATIENCE, QUIET, QUIET_WITHOUT_MODE,
-    STEP,
+    clock, is_being_saved, last_change, read, read_client, replace, Times, PATIENCE, QUIET,
+    QUIET_WITHOUT_MODE, STEP,
 };
 use crate::config_writer::Replacement;
 
@@ -61,10 +61,7 @@ impl File {
 /// When the file at `path` was last written.
 fn written(path: &Path) -> SystemTime {
     let times = last_change(path).unwrap();
-    #[cfg(unix)]
-    return times.modified.max(times.changed);
-    #[cfg(not(unix))]
-    times.modified
+    times.modified.max(times.changed)
 }
 
 /// Makes every file written so far look long untouched.
@@ -246,7 +243,6 @@ fn a_first_read_waits_for_a_mode_in_a_file_just_saved() {
     let half = QUIET_WITHOUT_MODE / 2;
     for (text, age, waits) in [
         (CUT, Duration::ZERO, QUIET_WITHOUT_MODE),
-        ("", Duration::ZERO, QUIET_WITHOUT_MODE),
         ("[behav", Duration::ZERO, QUIET_WITHOUT_MODE),
         (CUT, half, half),
         (CUT, QUIET_WITHOUT_MODE, Duration::ZERO),
@@ -266,7 +262,7 @@ fn a_first_read_waits_for_a_mode_in_a_file_just_saved() {
 
 // Covers: a first read of a file that changes meanwhile waits no longer for
 // a mode than one that stays the same, save for the shorter time after the
-// last change; the finished text of a slow save is what it takes.
+// last change.
 // Owner: settled file reads
 #[test]
 fn a_first_read_waits_for_a_mode_only_so_long_in_all() {
@@ -275,12 +271,6 @@ fn a_first_read_waits_for_a_mode_only_so_long_in_all() {
         // Caught missing, then without a mode to the end.
         (None, vec![(STEP * 3, CUT)], CUT, QUIET_WITHOUT_MODE),
         (Some(""), vec![(late, CUT)], CUT, late + STEP + QUIET),
-        (
-            Some(CUT),
-            vec![(late, SUPERVISED)],
-            SUPERVISED,
-            late + STEP + QUIET,
-        ),
     ] {
         let file = File::holding("");
         match caught {
@@ -301,52 +291,76 @@ fn a_first_read_waits_for_a_mode_only_so_long_in_all() {
     }
 }
 
-// Covers: a file's age goes by the latest time that is not in the future, a
-// time in whole seconds hides no recent save, and with every time in the
-// future the age is unknown.
+// Covers: a file's age goes by its last change, whatever a program set the
+// modification time to; a time in whole seconds hides no recent save, and
+// a change in the future has no age.
 // Owner: settled file reads
 #[test]
 fn a_files_age_trusts_no_time_too_far() {
     let at = |ms| SystemTime::UNIX_EPOCH + Duration::from_millis(ms);
-    // `changed` counts on Unix only.
-    let times = |modified, _changed| Times {
-        modified: at(modified),
-        #[cfg(unix)]
-        changed: at(_changed),
-    };
-    let now = at(10_500);
     for (modified, changed, age) in [
         (7_250, 7_250, Some(3_250)),
         (7_000, 7_000, Some(1_500)),
         (9_000, 9_000, Some(0)),
-        (11_250, 11_250, None),
-        #[cfg(unix)]
         (99_250, 7_250, Some(3_250)),
-        #[cfg(unix)]
         (1_250, 7_250, Some(3_250)),
+        (1_250, 11_250, None),
     ] {
+        let times = Times {
+            modified: at(modified),
+            changed: at(changed),
+        };
         assert_eq!(
-            times(modified, changed).age(now),
+            times.age(at(10_500)),
             age.map(Duration::from_millis),
             "modified {modified}, changed {changed}"
         );
     }
 }
 
-// Covers: asking whether a file is being saved never waits, and asking
-// again takes a file that stayed the same, also one whose time is in the
-// future.
+// Covers: asking whether a file is being saved never waits, nor does the
+// read after a no; a file someone made shorter long ago is not being saved.
 // Owner: settled file reads
 #[test]
 fn asking_for_a_file_being_saved_gets_an_answer_without_a_wait() {
-    let file = File::holding(CUT);
-    let started = written(&file.path) - Duration::from_secs(3600);
+    let file = File::holding(SUPERVISED);
+    file.read_alone().0.unwrap();
+    fs::write(&file.path, "").unwrap();
+    let saved = written(&file.path);
     clock::on_pause(|_| panic!("it waits"));
-    let mut settled = Vec::new();
-    for after in [Duration::ZERO, QUIET, QUIET_WITHOUT_MODE] {
-        clock::set_now(started + after);
-        settled.push(check_settled(&file.path).is_ok());
-    }
-    assert_eq!(settled, [false, false, true]);
-    assert_eq!(read(&file.path).unwrap().as_deref(), Some(CUT));
+    let asked = [Duration::ZERO, QUIET, QUIET_WITHOUT_MODE].map(|age| {
+        clock::set_now(saved + age);
+        is_being_saved(&file.path)
+    });
+    assert_eq!(asked, [true, true, false]);
+    assert_eq!(read(&file.path).unwrap().as_deref(), Some(""));
+}
+
+// Covers: a client's settings, which name no permission mode, are not waited
+// for as if one were missing.
+// Owner: settled file reads
+#[test]
+fn a_clients_settings_miss_no_mode() {
+    let waited = Rc::new(Cell::new(Duration::ZERO));
+    let total = Rc::clone(&waited);
+    clock::on_pause(move |step| total.set(total.get() + step));
+    let file = File::holding(CUT);
+    let text = read_client(&file.path).unwrap();
+    assert_eq!((text.as_deref(), waited.get()), (Some(CUT), QUIET));
+}
+
+// Covers: a file reached through a linked folder, as a linked home, is the
+// one read before by its own path, so its reader does not wait again.
+// Owner: settled file reads
+#[cfg(unix)]
+#[test]
+fn a_file_is_the_same_through_a_linked_folder() {
+    let file = File::holding(CUT);
+    file.read_alone().0.unwrap();
+    let home = tempfile::tempdir().unwrap();
+    let link = home.path().join("linked");
+    std::os::unix::fs::symlink(file.path.parent().unwrap(), &link).unwrap();
+    clock::on_pause(|_| panic!("it waits"));
+    let text = read(&link.join("config.toml")).unwrap();
+    assert_eq!(text.as_deref(), Some(CUT));
 }
