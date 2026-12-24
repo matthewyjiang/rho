@@ -42,8 +42,9 @@ use crate::{
             bearer_token, check_host, check_origin, is_private, own_hosts, AllowedHost,
             AllowedOrigin, Refusal, LOOPBACK_HOSTS,
         },
+        http_newcomers::{self, Newcomers, Progress},
         http_upgrade::{adopted_listener, Drain, Upgrade},
-        mcp_server::token_store::Accounts,
+        mcp_server::{shared_reads::SharedReads, token_store::Accounts},
         mesh::{
             link::{LINK_ENDPOINT, LINK_FINISH_ENDPOINT},
             store::LinkSet,
@@ -151,17 +152,31 @@ pub(super) const RECHECK_INTERVAL: Duration = Duration::from_secs(5);
 /// Production loader: reads rho's credential store fresh each time, since
 /// `rho daemon token` changes it from another process, which tells this
 /// one nothing.
-struct StoreTokenLoader(Accounts);
+struct StoreTokenLoader {
+    accounts: Accounts,
+    tokens: Arc<SharedReads<DaemonTokenSet>>,
+    links: Arc<SharedReads<LinkSet>>,
+}
+
+impl StoreTokenLoader {
+    fn new(accounts: Accounts) -> Self {
+        Self {
+            tokens: Arc::new(SharedReads::new("rho daemon serve", accounts.clone())),
+            links: Arc::new(SharedReads::new("rho daemon serve", accounts.clone())),
+            accounts,
+        }
+    }
+}
 
 impl TokenLoader for StoreTokenLoader {
     fn load(&self) -> BoxFuture<anyhow::Result<DaemonTokenSet>> {
-        let accounts = self.0.clone();
-        Box::pin(async move { accounts.load_fresh().await })
+        let tokens = Arc::clone(&self.tokens);
+        Box::pin(async move { tokens.load_fresh().await })
     }
 
     fn load_links(&self) -> BoxFuture<anyhow::Result<LinkSet>> {
-        let accounts = self.0.clone();
-        Box::pin(async move { accounts.load_fresh().await })
+        let links = Arc::clone(&self.links);
+        Box::pin(async move { links.load_fresh().await })
     }
 
     fn changed(&self) -> BoxFuture<()> {
@@ -169,7 +184,7 @@ impl TokenLoader for StoreTokenLoader {
     }
 
     fn seen(&self, presented: &str) -> BoxFuture<anyhow::Result<()>> {
-        let (accounts, presented) = (self.0.clone(), presented.to_owned());
+        let (accounts, presented) = (self.accounts.clone(), presented.to_owned());
         Box::pin(async move {
             tokio::task::spawn_blocking(move || {
                 accounts
@@ -417,6 +432,7 @@ pub(crate) async fn serve_http(
     let state_dir = crate::daemon::DaemonPaths::of_this_process()
         .context("could not find the rho home's daemon state")?
         .state_dir;
+    crate::daemon::raise_open_file_limit();
     let listener = match options.inherited_listener {
         Some(socket) => adopted_listener(socket, options.address)?,
         None => {
@@ -449,16 +465,17 @@ pub(crate) async fn serve_http(
         LocalDaemonConnector {
             executable: options.installed,
         },
-        StoreTokenLoader(accounts.clone()),
+        StoreTokenLoader::new(accounts.clone()),
         accounts,
         state_dir,
     );
+    let newcomers = Newcomers::new("rho daemon serve");
     let Some(upgrade) = options.upgrade else {
-        accept_until(&listener, &state, shutdown).await?;
+        accept_until(&listener, &newcomers, &state, shutdown).await?;
         stop(&state.drain).await;
         return Ok(());
     };
-    let replaced = accept_until(&listener, &state, async {
+    let replaced = accept_until(&listener, &newcomers, &state, async {
         tokio::select! {
             () = shutdown => None,
             version = upgrade.replaced() => Some(version),
@@ -490,10 +507,11 @@ async fn stop(drain: &Drain) {
 }
 
 /// Serves each connection `listener` accepts until `until` resolves, and
-/// returns its output. Once `state.drain` begins, a connection closes after
-/// the request it serves, and an idle one at once. One that sent only part
-/// of a request holds the drain until it sends the rest or the drain's limit
-/// runs out.
+/// returns its output. `newcomers` limits those that have not signed in.
+///
+/// Once `state.drain` begins, a connection closes after the request it
+/// serves, and an idle one at once. One that sent only part of a request
+/// holds the drain until it sends the rest or the drain's limit runs out.
 ///
 /// The drain counts each connection from here until it closes or becomes a
 /// WebSocket, which is counted itself. Counting a redeem only until its
@@ -501,6 +519,7 @@ async fn stop(drain: &Drain) {
 /// token it bought not yet written to the client.
 pub(super) async fn accept_until<C, T, U>(
     mut listener: &TcpListener,
+    newcomers: &Newcomers,
     state: &Arc<ServerState<C, T>>,
     until: impl Future<Output = U>,
 ) -> std::io::Result<U>
@@ -521,27 +540,34 @@ where
         if let Err(error) = stream.set_nodelay(true) {
             tracing::debug!(%error, "could not set TCP_NODELAY on a daemon HTTP connection");
         }
+        let newcomer = newcomers.admit(peer).await;
+        let progress = newcomer.progress();
         let state = Arc::clone(state);
         let began = state.drain.began();
         let call = state.drain.calls().enter();
         tokio::spawn(async move {
             let _call = call;
             let handler = hyper::service::service_fn(move |request| {
-                let state = Arc::clone(&state);
-                async move { Ok::<_, Infallible>(handle(state, request, peer).await) }
+                let (state, progress) = (Arc::clone(&state), progress.clone());
+                async move {
+                    let handling = handle(state, request, peer, &progress);
+                    Ok::<_, Infallible>(progress.until_answered(handling).await)
+                }
             });
-            let connection = hyper::server::conn::http1::Builder::new()
-                .serve_connection(TokioIo::new(stream), handler)
+            let connection = http_newcomers::http1()
+                .serve_connection(TokioIo::new(newcomer.watch(stream)), handler)
                 .with_upgrades();
-            tokio::pin!(connection);
-            let ended = tokio::select! {
-                ended = connection.as_mut() => ended,
-                () = began => {
-                    connection.as_mut().graceful_shutdown();
-                    connection.await
+            let serving = async move {
+                tokio::pin!(connection);
+                tokio::select! {
+                    ended = connection.as_mut() => ended,
+                    () = began => {
+                        connection.as_mut().graceful_shutdown();
+                        connection.await
+                    }
                 }
             };
-            if let Err(error) = ended {
+            if let Some(Err(error)) = newcomer.serve(serving).await {
                 tracing::debug!(%error, "daemon HTTP connection ended");
             }
         });
@@ -591,6 +617,7 @@ async fn handle<C: DaemonConnector, T: TokenLoader>(
     state: Arc<ServerState<C, T>>,
     request: Request<Incoming>,
     peer: SocketAddr,
+    progress: &Progress,
 ) -> Response<Body> {
     let Some(route) = Route::of(request.uri().path()) else {
         return refusal(StatusCode::NOT_FOUND, "not found");
@@ -607,16 +634,25 @@ async fn handle<C: DaemonConnector, T: TokenLoader>(
     // yet, a link's finish brings a linked machine's own, and which daemon
     // this is is asked before any token is sent.
     // A WebSocket's far end asks, but on `/peer`, where it answers.
+    let arriving = |request: Request<Incoming>| request.map(|body| progress.arriving(body));
     let flow = match route {
-        Route::Pair => return state.redeemer.serve(request, peer).await,
-        Route::Link => return state.redeemer.serve_link(request, peer).await,
-        Route::LinkFinish => return state.redeemer.serve_link_finish(request, peer).await,
+        Route::Pair => return state.redeemer.serve(arriving(request), peer).await,
+        Route::Link => return state.redeemer.serve_link(arriving(request), peer).await,
+        Route::LinkFinish => {
+            return state
+                .redeemer
+                .serve_link_finish(arriving(request), peer)
+                .await
+        }
         Route::Machine => {
-            return serve_machine(state.redeemer.state_dir.clone(), request.method()).await
+            progress.arrived();
+            return serve_machine(state.redeemer.state_dir.clone(), request.method()).await;
         }
         Route::WebSocket => Flow::Asks,
         Route::Peer => Flow::Answers,
     };
+    // No body is read before the token is known.
+    progress.arrived();
     let Some(presented) = bearer_token(&request) else {
         return unauthorized("missing bearer token");
     };
@@ -648,6 +684,7 @@ async fn handle<C: DaemonConnector, T: TokenLoader>(
             }
         },
     };
+    progress.signed_in();
     // The linked machine a `/peer` hands this daemon a reverse channel to.
     let reverse_to = match (flow, &opener) {
         (Flow::Asks, _) => None,

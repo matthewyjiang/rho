@@ -7,10 +7,10 @@ use super::{Logged, RefusalLog, REFUSALS_LOGGED, WINDOW};
 // window plus one naming the limit, and the next window logs again,
 // first saying how many it left out, so a flood neither fills the log nor
 // vanishes from it.
-// Owner: daemon_http::refusals (pure).
+// Owner: http_refusal_log (pure).
 #[test]
 fn a_flood_of_refusals_logs_a_window_s_worth_and_counts_the_rest() {
-    let log = RefusalLog::new("refused pairings");
+    let log = RefusalLog::new("rho daemon serve", "refused pairings");
     let start = Instant::now();
     let flood: Vec<Logged> = (0..REFUSALS_LOGGED + 3).map(|_| log.admit(start)).collect();
     let mut expected: Vec<Logged> = (0..REFUSALS_LOGGED)

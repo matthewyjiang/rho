@@ -15,6 +15,7 @@ use super::{
     notifications::Notification,
     program_status::ProgramStatus,
     settings_screen::SettingsUpdate,
+    tool_card_hover::ToolCardTarget,
     turn_end::TurnEnd,
     App, CardFold, DefaultTerminal, Entry, HerdrState, StreamKind, ToolEntry,
 };
@@ -502,7 +503,9 @@ impl App {
         // The daemon withdrew the turn's own requests before it said the
         // turn ended. A prompt still open is a subagent's question, which
         // outlives the turn.
-        for entry in self.turn.interrupted_tool_entries() {
+        for (key, entry) in self.turn.interrupted_tool_entries() {
+            let kept = ToolCardTarget::Transcript(self.history.len());
+            self.card_moved(&key.into(), kept);
             self.insert_entry(&Entry::Tool(entry));
         }
         self.turn.clear_tool_calls();

@@ -105,6 +105,7 @@ fn claude_tool(tool: &ToolCapability) -> Option<&'static str> {
         | ToolCapability::Rho
         | ToolCapability::Sessions
         | ToolCapability::Skill
+        | ToolCapability::Triggers
         | ToolCapability::Ui
         | ToolCapability::Workflow
         | ToolCapability::Extension(_) => return None,

@@ -285,7 +285,8 @@ async fn watch_results(
                     // Nothing awaited runs and no turn is under way, so a
                     // new result can only come from work a later turn
                     // starts, and that turn's end wakes this loop, or from
-                    // a watched pull request, which needs no turn. What
+                    // a watched pull request or a trigger, which need no
+                    // turn. What
                     // `another` hears meanwhile, a service's exit or a
                     // child's notice, starts no turn.
                     tokio::select! {

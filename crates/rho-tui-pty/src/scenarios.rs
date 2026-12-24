@@ -158,6 +158,7 @@ mod tool_card_output;
 #[cfg(unix)]
 mod transcript_keys;
 mod transcript_search;
+mod triggers;
 mod turn_ends;
 mod turn_notifications;
 mod type_during_stream;
@@ -257,7 +258,7 @@ use subagent_rail::{
 use supervised_approval::SUPERVISED_APPROVAL_STEPS;
 use text_selection::{SCREEN_TEXT_SELECTION_STEPS, TEXT_SELECTION_DRAG_STEPS};
 use tool_card_hover::TOOL_CARD_HOVER_STEPS;
-use transcript_search::TRANSCRIPT_SEARCH_SCENARIO;
+use transcript_search::{TRANSCRIPT_SEARCH_FOLDED_SCENARIO, TRANSCRIPT_SEARCH_SCENARIO};
 use turn_notifications::TURN_NOTIFICATIONS_SCENARIO;
 use type_during_stream::TYPE_DURING_STREAM_STEPS;
 use workflow::{WORKFLOW_CANCEL_RESUME_ID, WORKFLOW_RUN_ID};
@@ -313,6 +314,7 @@ const ALL_SCENARIOS: &[Scenario] = &[
     PROGRAM_STATUS_SCENARIO,
     PROMPT_HISTORY_SEARCH_SCENARIO,
     TRANSCRIPT_SEARCH_SCENARIO,
+    TRANSCRIPT_SEARCH_FOLDED_SCENARIO,
     #[cfg(unix)]
     transcript_keys::MESSAGE_JUMPS_SCENARIO,
     #[cfg(unix)]
@@ -405,6 +407,7 @@ const ALL_SCENARIOS: &[Scenario] = &[
     DOCUMENT_ATTACHMENT_SCENARIO,
     surface::FORM,
     surface::ESCAPE,
+    surface::ABORT,
     surface::IDLE,
     surface::IDLE_MINIMAL,
     surface::RESET,
@@ -862,6 +865,7 @@ const ALL_SCENARIOS: &[Scenario] = &[
     keep_warm::KEEP_WARM_OFF_SCENARIO,
     PROCESS_RAIL_SCENARIO,
     background_work::BACKGROUND_WORK_SCENARIO,
+    triggers::TRIGGERS_SCENARIO,
     ENDED_SERVICE_RAIL_SCENARIO,
     PROCESS_RAIL_PEEK_SCENARIO,
     PENDING_INPUT_BELOW_ACTIVITY_SCENARIO,

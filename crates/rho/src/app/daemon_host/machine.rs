@@ -21,8 +21,11 @@ use rho_protocol::{
     ForgeService, FsService, GitService, HostInfo, HostInfoParams, HostPath, HostService,
     HostStreamWriter, LoginStream, RpcError, RuntimeInstallParams, RuntimeInstallResponse,
     RuntimeLoginCodeParams, RuntimeLoginCodeResponse, RuntimeLoginParams, RuntimeLoginResponse,
-    RuntimeSignInStatusParams, RuntimeSignInStatusResponse, ShellService, WorktreeDeleteParams,
-    WorktreeDeleteResponse, WorktreeListParams, WorktreeListResponse,
+    RuntimeSignInStatusParams, RuntimeSignInStatusResponse, ShellService, TriggerRunAnswer,
+    TriggerWatch, TriggersListParams, TriggersPauseParams, TriggersPauseResponse,
+    TriggersRemoveParams, TriggersRemoveResponse, TriggersRunParams, TriggersSaveParams,
+    TriggersSaveResponse, WorktreeDeleteParams, WorktreeDeleteResponse, WorktreeListParams,
+    WorktreeListResponse,
 };
 
 use super::{
@@ -40,6 +43,7 @@ use crate::{
     app::{
         mesh::identity::ThisMachine,
         pull_requests::ForgeRegistry,
+        triggers::By,
         user_login::{Login, UserLogin},
     },
     claude_runtime::install::has_npm,
@@ -282,6 +286,43 @@ impl rho_protocol::WorktreeService for Machine {
     }
 }
 
+impl rho_protocol::TriggerService for Machine {
+    async fn list(&self, _params: TriggersListParams) -> Result<TriggerWatch, RpcError> {
+        Ok(TriggerWatch::new(self.sessions()?.triggers().follow()?))
+    }
+
+    async fn save(&self, params: TriggersSaveParams) -> Result<TriggersSaveResponse, RpcError> {
+        let sessions = self.sessions()?;
+        let saved = sessions.triggers().save(params.trigger, By::Person);
+        let printed = sessions.answer_on_trigger(saved).await?;
+        Ok(TriggersSaveResponse::new(printed))
+    }
+
+    async fn remove(
+        &self,
+        params: TriggersRemoveParams,
+    ) -> Result<TriggersRemoveResponse, RpcError> {
+        self.sessions()?.triggers().remove(&params.name)?;
+        Ok(TriggersRemoveResponse::default())
+    }
+
+    async fn pause(&self, params: TriggersPauseParams) -> Result<TriggersPauseResponse, RpcError> {
+        let sessions = self.sessions()?;
+        sessions
+            .triggers()
+            .pause(&params.name, params.paused, By::Person)?;
+        Ok(TriggersPauseResponse::default())
+    }
+
+    async fn run(&self, params: TriggersRunParams) -> Result<TriggerRunAnswer, RpcError> {
+        let sessions = self.sessions()?;
+        let run = sessions
+            .triggers()
+            .run(&params.name, params.text.as_deref());
+        sessions.answer_on_trigger(run).await
+    }
+}
+
 impl HostService for Machine {
     async fn guest_create(
         &self,
@@ -494,6 +535,10 @@ impl HostService for Machine {
     }
 
     fn worktrees(&self) -> &impl rho_protocol::WorktreeService {
+        self
+    }
+
+    fn triggers(&self) -> &impl rho_protocol::TriggerService {
         self
     }
 }

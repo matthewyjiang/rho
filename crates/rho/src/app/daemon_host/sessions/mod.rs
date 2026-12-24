@@ -53,7 +53,7 @@ use super::{
 };
 use crate::app::{
     mesh::addressed::Addressed, pull_requests::ForgeRegistry, session_events::LiveEvents,
-    session_runtime::SessionHandle,
+    session_runtime::SessionHandle, triggers::Triggers,
 };
 use engine::Engine;
 use errors::{being_deleted, ended_early, stopping, writing};
@@ -146,6 +146,7 @@ mod remote_notices;
 mod reopen;
 mod restart_notice;
 mod restart_resume;
+mod run_services;
 mod runtime_modes;
 mod runtime_switch;
 mod search;
@@ -172,6 +173,7 @@ mod tool_output;
 mod tool_sources;
 mod transcript;
 mod tree;
+mod triggers;
 mod turn;
 mod unattended;
 mod unload;
@@ -272,6 +274,8 @@ pub(super) struct Sessions {
     login: Arc<crate::app::user_login::UserLogin>,
     /// The daemon's pull request service (see [`pull_request_wake`]).
     pull_requests: pull_request_wake::PullRequestWake,
+    /// The machine's triggers, whose clock [`triggers`] runs.
+    triggers: Triggers,
     /// Each session's ended background work (see [`background_history`]).
     background_history: background_history::BackgroundHistory,
     /// The browser the daemon's sessions share; `None` in a build without
@@ -767,6 +771,7 @@ impl Sessions {
             .following(pull_requests::read_forges(&settings));
         let login = Arc::clone(forges.login());
         Arc::new_cyclic(|myself| Self {
+            triggers: triggers::open(rho_home, myself, &jobs, &settings, &login),
             myself: Weak::clone(myself),
             settings,
             subagents,
@@ -803,10 +808,11 @@ impl Sessions {
     }
 
     /// What a session the daemon runs serves its tools from.
-    fn run_services(&self) -> open::RunServices<'_> {
-        open::RunServices {
+    fn run_services(&self) -> run_services::RunServices<'_> {
+        run_services::RunServices {
             rho_home: &self.rho_home,
             pull_requests: &self.pull_requests,
+            triggers: &self.triggers,
             browsers: self.browsers.as_ref(),
         }
     }

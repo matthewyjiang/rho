@@ -109,14 +109,15 @@ until you close it; your draft is kept.
 The prompt shows the focused match number and the total, such as `3/17`. When
 nothing matches, or you clear the query, the view returns to where you started.
 
-Matching ignores case and finds text as it is drawn: a match cannot span a
-wrapped row, and text hidden by collapsed tool output, hidden reasoning, or
-zen mode is not searched. Expand a tool card first to search its full output.
+Search looks into folded tool cards too. A match in one opens the card while
+you are on it, and the card folds again when you move on or press `esc`.
+`enter` leaves it open.
 
-A resumed session lays out its older rows only when you scroll to them. Search
-opens right away and lays out the rest in the background; the prompt shows
-`indexing` until every row is searchable, and matches in older rows appear as
-they are reached.
+Matching ignores case and finds text as it is drawn: a match cannot span a
+wrapped row, and text hidden by hidden reasoning or zen mode is not searched.
+
+In a long session the prompt shows `indexing` until every row and folded card
+is searchable. Matches in older ones appear as they are reached.
 
 The binding is `keybindings.search_transcript` in `~/.rho/tui.toml` (default `ctrl+f`).
 

@@ -25,7 +25,7 @@ use crate::{
         },
         pull_requests::{unix_ms, LinkOrigin, PullRequestInbox, ScriptedForge},
     },
-    session::{Session as StoredSession, SessionListing, SessionMark, SessionSummary},
+    session::{Session as StoredSession, SessionMark, SessionSummary},
 };
 
 /// Bounds each wait on the daemon's own tasks; never the way a test syncs.
@@ -421,8 +421,7 @@ impl Fixture {
     /// The session as a list reports it.
     fn listed(&self) -> SessionSummary {
         let root = self.root.path();
-        let sessions =
-            StoredSession::list_in_root_for_test(root, root, SessionListing::Everything).unwrap();
+        let sessions = StoredSession::list_in_root_for_test(root, root).unwrap();
         let [session] = <[_; 1]>::try_from(sessions).expect("one session is saved");
         session
     }
