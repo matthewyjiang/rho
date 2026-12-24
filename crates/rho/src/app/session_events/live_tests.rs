@@ -550,6 +550,64 @@ fn steers_show_as_user_messages_once_applied() {
     }
 }
 
+// Covers: a steer the run's end applied showed above the call that end
+// interrupted, though the conversation has it after the call; it follows the
+// call's closing. A background call, which outlives its step, holds up nothing.
+// Owner: session event live mapping
+#[test]
+fn an_applied_steer_follows_the_calls_the_run_waits_for() {
+    #[derive(Debug, PartialEq)]
+    enum Shown {
+        Opened,
+        Closed,
+        Steer,
+    }
+    for (execution, expected) in [
+        (
+            ToolExecution::Attached,
+            [Shown::Opened, Shown::Closed, Shown::Steer],
+        ),
+        (
+            ToolExecution::Detached,
+            [Shown::Opened, Shown::Steer, Shown::Closed],
+        ),
+    ] {
+        let tool_set = AppToolSet::disabled();
+        let mut live = live(&tool_set);
+        let id = rho_sdk::SteeringId::new();
+        live.steered(
+            id.clone(),
+            &UserInput::text("use tabs"),
+            /*origin*/ None,
+        );
+        let events = [
+            SessionEvent::Run(RunEvent::ToolStarted {
+                call_id: call_id("call-1"),
+                name: "bash".into(),
+                metadata: ToolMetadata::new(),
+                execution,
+            }),
+            SessionEvent::Run(RunEvent::SteeringApplied { ids: vec![id] }),
+            SessionEvent::Run(RunEvent::Cancelled {
+                revision: Revision::INITIAL,
+            }),
+            SessionEvent::RunClosed,
+        ];
+        let shown: Vec<_> = map_all(&mut live, &events)
+            .into_iter()
+            .filter_map(|event| match event {
+                WireEvent::UserMessage { .. } => Some(Shown::Steer),
+                WireEvent::ToolCall(call) if call.status == Some(ToolStatus::Cancelled) => {
+                    Some(Shown::Closed)
+                }
+                WireEvent::ToolCall(_) => Some(Shown::Opened),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(shown, expected, "{execution:?}");
+    }
+}
+
 // Covers: live, the prompt and each applied steer carry who wrote them
 // beside their user message, a steer applied before the daemon recorded it
 // too, and the person's carry nothing.

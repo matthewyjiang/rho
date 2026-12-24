@@ -12,7 +12,8 @@ use rho_protocol::{
     ToolContent, ToolKind, ToolStatus,
 };
 use rho_sdk::{
-    model, tool::ToolMetadata, ContextEstimate, RunEvent, SteeringId, ToolCompletion, UserInput,
+    model, tool::ToolMetadata, ContextEstimate, RunEvent, SteeringId, ToolCompletion,
+    ToolExecution, UserInput,
 };
 
 use super::{
@@ -146,17 +147,8 @@ pub(crate) struct LiveEvents {
     /// takes it: its own, or, as a compaction's retry has none, a later one,
     /// which [`provider_retry`] tells apart.
     retry_wait: Option<Duration>,
-    /// Each steer the daemon recorded that has not applied, by the id the
-    /// run accepted it under. The run's end clears it.
-    steers: HashMap<SteeringId, Noted>,
-    /// Steers that applied before the daemon recorded them, with the id
-    /// each applied under: the run's receipt and its events reach the
-    /// daemon apart. The run's end clears it, so steers the daemon never
-    /// records do not pile up.
-    applied_unseen: HashMap<SteeringId, MessageId>,
-    /// User messages of steers recorded after they applied, which the next
-    /// [`Self::map`] sends first, so they keep the mapper's order.
-    late_steers: Vec<FeedEvent>,
+    /// The run's steers.
+    steers: Steers,
 }
 
 /// A user message the daemon noted before the run saved or applied it.
@@ -189,6 +181,8 @@ enum CallState {
 struct AnnouncedCall {
     id: ToolCallId,
     state: CallState,
+    /// Whether the run waits for it before its next step.
+    attached: bool,
 }
 
 impl LiveEvents {
@@ -258,9 +252,7 @@ impl LiveEvents {
             messages: MessageStream::default(),
             attempt_streamed: false,
             retry_wait: None,
-            steers: HashMap::new(),
-            applied_unseen: HashMap::new(),
-            late_steers: Vec::new(),
+            steers: Steers::default(),
         }
     }
 
@@ -274,18 +266,12 @@ impl LiveEvents {
         input: &UserInput,
         origin: Option<MessageOrigin>,
     ) {
-        let noted = Noted::of(input, origin);
-        if let Some(message) = self.applied_unseen.remove(&id) {
-            let steer = Self::steer_message(&id, message, noted);
-            self.late_steers.push(steer);
-        } else {
-            self.steers.insert(id, noted);
-        }
+        self.steers.record(id, Noted::of(input, origin));
     }
 
     /// Forgets steer `id`, which was withdrawn before it applied.
     pub(crate) fn withdrawn(&mut self, id: &SteeringId) {
-        self.steers.remove(id);
+        self.steers.withdraw(id);
     }
 
     /// Notes `input`, the display input of the turn about to start
@@ -398,7 +384,7 @@ impl LiveEvents {
     /// The wire events for `event`, in order, each with what goes beside
     /// it; empty for events the wire does not carry yet.
     pub(crate) fn map(&mut self, event: &SessionEvent) -> Vec<FeedEvent> {
-        let late_steers = std::mem::take(&mut self.late_steers);
+        let late_steers = self.steers.take_late();
         if !late_steers.is_empty() {
             // A user message ends any message.
             self.messages.interrupt();
@@ -417,18 +403,25 @@ impl LiveEvents {
         };
         // A boundary's cards carry their notifications, and user messages
         // who wrote them; no other event has anything beside it.
-        let events: Vec<FeedEvent> = match event {
+        let mut events: Vec<FeedEvent> = match event {
             SessionEvent::BoundaryApplied { transcript } => cards(transcript).collect(),
             SessionEvent::MessageInserted(inserted) => {
                 self.user_message(inserted).into_iter().collect()
             }
-            SessionEvent::Run(RunEvent::SteeringApplied { ids }) => self.steering_applied(ids),
+            SessionEvent::Run(RunEvent::SteeringApplied { ids }) => {
+                self.steers.apply(ids, &mut self.messages);
+                Vec::new()
+            }
             event => self
                 .wire_events(event)
                 .into_iter()
                 .map(FeedEvent::from)
                 .collect(),
         };
+        let waits = |call: &AnnouncedCall| call.attached && call.state != CallState::Finished;
+        if !self.announced.values().any(waits) {
+            events.extend(self.steers.take_held());
+        }
         if events.iter().any(|event| {
             !matches!(
                 event.event,
@@ -493,38 +486,6 @@ impl LiveEvents {
         })
     }
 
-    /// Applied steer `id`, `noted`, as user message `message`, with who
-    /// wrote it beside it.
-    fn steer_message(id: &SteeringId, message: MessageId, noted: Noted) -> FeedEvent {
-        let Noted { content, origin } = noted;
-        FeedEvent {
-            origin,
-            ..FeedEvent::from(WireEvent::UserMessage {
-                message,
-                content,
-                steer: Some(steer_to_wire(id)),
-            })
-        }
-    }
-
-    /// The user messages of the steers `ids` names, in order. One the
-    /// daemon has not recorded yet waits for [`Self::steered`].
-    fn steering_applied(&mut self, ids: &[SteeringId]) -> Vec<FeedEvent> {
-        ids.iter()
-            .filter_map(|id| {
-                // Numbered as they apply, as the turn's saves number them.
-                let message = self.messages.steer();
-                match self.steers.remove(id) {
-                    Some(noted) => Some(Self::steer_message(id, message, noted)),
-                    None => {
-                        self.applied_unseen.insert(id.clone(), message);
-                        None
-                    }
-                }
-            })
-            .collect()
-    }
-
     fn run_event(&mut self, event: &RunEvent) -> Vec<WireEvent> {
         match event {
             RunEvent::AssistantTextDelta { text } => vec![self.chunk(ChunkKind::Agent, text)],
@@ -556,7 +517,7 @@ impl LiveEvents {
                 call_id,
                 name,
                 metadata,
-                execution: _,
+                execution,
             } => {
                 self.messages.call_seen();
                 self.present_proposal(call_id.as_str());
@@ -578,6 +539,9 @@ impl LiveEvents {
                     }
                     _ => self.announce(call_id.as_str(), CallState::Open),
                 };
+                if let Some(call) = self.announced.get_mut(call_id.as_str()) {
+                    call.attached = *execution == ToolExecution::Attached;
+                }
                 let opened = ToolCallUpdate {
                     display: Some(Presentation::Card(card)),
                     ..opened_call(
@@ -776,8 +740,7 @@ impl LiveEvents {
         self.previews.clear();
         self.presenter =
             InteractiveToolPresenter::new(self.workspace.clone(), self.mcp_tools.clone());
-        self.steers.clear();
-        self.applied_unseen.clear();
+        self.steers.run_ended();
         self.surfaces.clear();
         let of_scripts = self.script_surfaces.clear();
         self.call_links.clear();
@@ -881,6 +844,7 @@ impl LiveEvents {
         let call = AnnouncedCall {
             id: id.clone(),
             state,
+            attached: true,
         };
         let superseded = self
             .announced
@@ -975,6 +939,10 @@ pub(crate) use compaction::CompactionEnd;
 #[path = "live_previews.rs"]
 mod previews;
 use previews::StreamedPreview;
+
+#[path = "live_steers.rs"]
+mod steers;
+use steers::Steers;
 
 #[cfg(test)]
 #[path = "live_tests.rs"]
