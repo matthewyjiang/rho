@@ -18,7 +18,7 @@ use ratatui::{
 
 use super::{
     hooks_trust::{self, HooksTrust},
-    overlay_panel::{PanelBody, PanelKeyOutcome, PanelState},
+    overlay_panel::{PanelBody, PanelKeyOutcome, PanelScroll, PanelState},
     panel_text::{heading_with_status, indented_wrapped_lines, truncate_to},
     render::{display_width, wrap_line_at_whitespace},
     theme::Theme,
@@ -63,6 +63,8 @@ impl HooksOverlay {
     /// Says on the overlay why a change was not saved.
     pub(super) fn show_error(&mut self, error: String) {
         self.error = Some(error);
+        // It is at the top.
+        self.panel.scroll = PanelScroll::default();
     }
 }
 
@@ -141,23 +143,23 @@ impl App {
     }
 }
 
-/// The row that says whether projects' hooks are trusted, with the blank one
-/// under it. None while that isn't known, or from a daemon that can't say.
+/// The row that says whether projects' hooks are trusted, left out while that
+/// isn't known, and `error`, with a blank row under them.
 fn trust_lines(trust: HooksTrust, error: Option<&str>, width: usize) -> Vec<Line<'static>> {
-    let HooksTrust::Setting { on, overridden } = trust else {
-        return Vec::new();
-    };
-    let mut lines = vec![heading_with_status(
-        hooks_trust::LABEL,
-        hooks_trust::state_word(on),
-        width,
-    )];
-    lines.extend(indented_wrapped_lines(
-        &hooks_trust::applies(overridden),
-        ROW_INDENT,
-        width,
-        Theme::dim(),
-    ));
+    let mut lines = Vec::new();
+    if let HooksTrust::Setting { on, overridden } = trust {
+        lines.push(heading_with_status(
+            hooks_trust::LABEL,
+            hooks_trust::state_word(on),
+            width,
+        ));
+        lines.extend(indented_wrapped_lines(
+            &hooks_trust::applies(overridden),
+            ROW_INDENT,
+            width,
+            Theme::dim(),
+        ));
+    }
     if let Some(error) = error {
         lines.extend(indented_wrapped_lines(
             error,
@@ -166,7 +168,9 @@ fn trust_lines(trust: HooksTrust, error: Option<&str>, width: usize) -> Vec<Line
             Theme::error(),
         ));
     }
-    lines.push(Line::default());
+    if !lines.is_empty() {
+        lines.push(Line::default());
+    }
     lines
 }
 

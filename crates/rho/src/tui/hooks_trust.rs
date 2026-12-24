@@ -103,8 +103,8 @@ impl App {
         HooksTrust::of(self.daemon_settings.as_ref(), HooksSaid::of(&environment))
     }
 
-    /// Makes the setting's row among `rows`, a `/config` page's, say what
-    /// it does and whether it is on, which unset is no.
+    /// Makes the setting's row among `rows`, a `/config` page's, say whether
+    /// it is on, which unset is no, and what Enter does.
     pub(super) fn show_hooks_trust_row(&self, rows: &mut [PickerItem]) {
         let trust = self.hooks_trust();
         let HooksTrust::Setting { on, overridden } = trust else {
@@ -118,12 +118,12 @@ impl App {
         if let Some(item) = rows.iter_mut().find(|item| item.value == row) {
             item.badge = Some(selected_badge(state_word(on)));
             item.selection_verb = trust.verb();
-            let when = if overridden {
-                applies(overridden)
-            } else {
-                "Applies to new sessions".to_owned()
-            };
-            item.detail = Some(format!("Lets projects run commands as you. {when}.").into());
+            if overridden {
+                let rest = item.detail.take();
+                let rest = rest.map(|detail| detail.plain_text().into_owned());
+                let detail = std::iter::once(format!("{}.", applies(overridden))).chain(rest);
+                item.detail = Some(detail.collect::<Vec<_>>().join(" ").into());
+            }
             item.detail_wraps = true;
         }
     }

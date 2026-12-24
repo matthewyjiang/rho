@@ -148,6 +148,8 @@ fn drive(home: &IsolatedHome, harness: &mut PtyHarness) -> Result<()> {
     ensure!(saved(home)? == Some(false), "off was not saved");
 
     harness.set_phase("a_held_enter_never_trusts");
+    // The row changes with the daemon's notification, not with the answer.
+    harness.wait_for_text("Enter trust hooks…", SETTLE)?;
     // Each pair opens the question and answers no.
     hold_enter(harness, 7)?;
     harness.wait_for_text(QUESTION, SETTLE)?;

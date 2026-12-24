@@ -46,7 +46,7 @@ use rho_protocol::{
     SessionConfigureParams, SessionHooksReloadParams, SessionId, SessionInspectParams,
     SessionInspectResponse, SessionMcpReloadParams, SessionPromptParams, SessionRenameParams,
     SessionReport, SessionRewindParams, SessionRewindPreviewParams, SessionRewindResponse,
-    TreeNodeId,
+    SettingKey, TreeNodeId,
 };
 use tokio::sync::{mpsc, oneshot, watch};
 
@@ -314,27 +314,40 @@ impl SettingsWords {
         params: &ConfigSetParams,
         answer: Option<Result<ConfigSetResponse, DaemonFailure>>,
     ) -> Option<DaemonView> {
+        let file = match &params.namespace {
+            ConfigNamespace::Client { name } => format!("clients/{name}.toml"),
+            ConfigNamespace::Agent => "config.toml".to_owned(),
+            // Non-exhaustive, and the TUI writes no other.
+            _ => "the settings file".to_owned(),
+        };
+        // The label names the setting of a single change; of several, the
+        // message says which was refused.
+        let named = match params.changes.as_slice() {
+            [change] => Some(change.key()),
+            _ => None,
+        };
+        self.view_of(&file, named, answer)
+    }
+
+    /// What the TUI shows of a write to `file`, answered `answer`: `named`
+    /// is the setting the label already names.
+    fn view_of<T>(
+        self,
+        file: &str,
+        named: Option<&SettingKey>,
+        answer: Option<Result<T, DaemonFailure>>,
+    ) -> Option<DaemonView> {
         let why = match answer {
             Some(Ok(_)) => return self.saved.map(DaemonView::Status),
             Some(Err(error)) if error.error_code() == Some(ErrorCode::ConfigInvalid) => {
-                let file = match &params.namespace {
-                    ConfigNamespace::Client { name } => format!("clients/{name}.toml"),
-                    ConfigNamespace::Agent => "config.toml".to_owned(),
-                    // Non-exhaustive, and the TUI writes no other.
-                    _ => "the settings file".to_owned(),
-                };
                 format!("{file}: {error}")
             }
             Some(Err(error)) => {
                 let message = error.to_string();
-                // The label names the setting of a single change; of
-                // several, the message says which was refused.
-                match params.changes.as_slice() {
-                    [change] => message.strip_prefix(&format!("`{}`: ", change.key())),
-                    _ => None,
-                }
-                .unwrap_or(&message)
-                .to_owned()
+                named
+                    .and_then(|key| message.strip_prefix(&format!("`{key}`: ")))
+                    .unwrap_or(&message)
+                    .to_owned()
             }
             None => LOST.to_owned(),
         };
@@ -546,21 +559,11 @@ impl DaemonRequests {
                                     .await
                             })
                             .await;
-                        let why = match answer {
-                            // `rho/config/changed` updates what the TUI shows.
-                            Some(Ok(_)) => {
-                                if let Some(saved) = words.saved {
-                                    let _ = control_views.send(DaemonView::Status(saved));
-                                }
-                                continue;
-                            }
-                            Some(Err(error)) => error.to_string(),
-                            None => LOST.to_owned(),
-                        };
-                        let _ = control_views.send(DaemonView::SettingRefused(format!(
-                            "{}: {why}",
-                            words.failure()
-                        )));
+                        // `rho/config/changed` updates what the TUI shows.
+                        let view = words.view_of("config.toml", /*named*/ None, answer);
+                        if let Some(view) = view {
+                            let _ = control_views.send(view);
+                        }
                     }
                 }
             }

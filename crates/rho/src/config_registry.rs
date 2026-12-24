@@ -791,7 +791,7 @@ static TRUST_PROJECT_HOOKS: Setting<Config, Option<bool>> = Setting {
             "agent",
             None,
             "Trust projects' hooks",
-            "",
+            "Lets projects run commands as you.",
             Apply::NextSession,
         ))),
         "rho/hooks/trust/set",
