@@ -135,8 +135,9 @@ pub(super) fn due(state: &State, now: u64) -> BTreeMap<String, Due> {
         }
         let fastest = branches.entry(branch).or_insert(cadence);
         *fastest = (*fastest).min(cadence);
-        // The PR its last lookup found is read at its cadence too.
-        if let Some(pr) = state.found(branch) {
+        // The PR its last lookup found, or the one it keeps, is read at its
+        // cadence too.
+        if let Some(pr) = state.found_for(interest.checkout()) {
             prs.entry(pr).or_default().at(cadence);
         }
     }
@@ -210,7 +211,7 @@ pub(super) fn due(state: &State, now: u64) -> BTreeMap<String, Due> {
             details,
         } = &mut due.plan;
         branches.sort_by(|a, b| {
-            (&a.repo.owner, &a.repo.name, &a.branch).cmp(&(&b.repo.owner, &b.repo.name, &b.branch))
+            (&a.repo.owner, &a.repo.name, &a.head).cmp(&(&b.repo.owner, &b.repo.name, &b.head))
         });
         links.sort_by(by_number);
         details.sort_by(by_number);
@@ -252,10 +253,7 @@ pub(super) fn shown(state: &State, now: u64) -> HashSet<PrId> {
                     shown.insert(pr.clone());
                 }
                 Shown::Branch => {
-                    let found = interest
-                        .checkout()
-                        .branch()
-                        .and_then(|branch| state.found(branch));
+                    let found = state.found_for(interest.checkout());
                     shown.extend(found.cloned());
                 }
             }
