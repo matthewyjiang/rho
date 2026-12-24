@@ -6,7 +6,7 @@ use rho_protocol::display::ToolCard;
 use rho_sdk::ToolCallId;
 
 use crate::tui::{
-    activity::{ActivityPhase, LoadingSpinner, ProviderRetryHint},
+    activity::{ActivityPhase, LoadingSpinner, PendingRetry, ProviderRetryHint},
     provider_attempt::ProviderAttempt,
     reasoning_phase::ReasoningPhase,
     tool_call_batch::ToolCallBatch,
@@ -57,7 +57,8 @@ pub(in crate::tui) struct TurnUi {
     /// an event sent before the wait may still set.
     queued: bool,
     /// Structured retry context while [`ActivityPhase::RetryingProvider`].
-    provider_retry: Option<ProviderRetryHint>,
+    /// With when its wait ends, if the hint says how long it is.
+    provider_retry: Option<(ProviderRetryHint, Option<Instant>)>,
     loading_spinner: LoadingSpinner,
     tool_calls: ToolCallBatch,
     /// Set when any input path confirms or denies a pending approval; the
@@ -133,12 +134,17 @@ impl TurnUi {
         self.queued = queued;
     }
 
-    pub(in crate::tui) fn provider_retry(&self) -> Option<ProviderRetryHint> {
-        self.provider_retry
+    pub(in crate::tui) fn provider_retry_at(&self, now: Instant) -> Option<PendingRetry> {
+        let (hint, until) = self.provider_retry?;
+        let left = until
+            .map(|until| until.saturating_duration_since(now))
+            .filter(|left| !left.is_zero());
+        Some(PendingRetry { hint, left })
     }
 
-    pub(in crate::tui) fn set_provider_retry(&mut self, retry: ProviderRetryHint) {
-        self.provider_retry = Some(retry);
+    /// Notes the retry the turn waits for from `now` on.
+    pub(in crate::tui) fn set_provider_retry(&mut self, retry: ProviderRetryHint, now: Instant) {
+        self.provider_retry = Some((retry, retry.wait().and_then(|wait| now.checked_add(wait))));
     }
 
     pub(in crate::tui) fn elapsed_at(&self, now: Instant) -> Option<Duration> {

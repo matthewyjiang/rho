@@ -530,7 +530,7 @@ pub enum DaemonFeature {
     /// A daemon of an earlier minor refuses the change, so a front end
     /// tells one that takes it by this name until then.
     StartedSessionReasoning,
-    /// It vouches for a device paired with it to the machines linked with
+    /// It vouches for a person's client to the machines linked with
     /// it, and takes such a vouch: it serves [`super::DEVICE_VOUCH`],
     /// [`super::MESH_DEVICE_MINT`] and [`super::MESH_ACCEPT_VOUCHED`],
     /// links a machine with every machine one is linked with and removes one

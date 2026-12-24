@@ -81,3 +81,20 @@ pub(super) fn log_failure<T>(
     }
     answer
 }
+
+/// [`log_failure`], but that no bridge runs is logged only for debugging:
+/// `rho machines pair --all` asks each second until one does, and tells the
+/// person.
+pub(super) fn log_polled<T>(
+    caller: &Caller,
+    what: &str,
+    answer: Result<T, RpcError>,
+) -> Result<T, RpcError> {
+    match answer {
+        Err(error) if error.error_code() == Some(ErrorCode::BridgeNotSetUp) => {
+            tracing::debug!(connection = ?caller.connection, why = %error.message, "could not {what}");
+            Err(error)
+        }
+        answer => log_failure(caller, what, answer),
+    }
+}

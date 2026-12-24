@@ -553,25 +553,25 @@ pub(super) enum Entry {
     Error(String),
 }
 
-/// Streamed assistant text plus optional post-turn duration receipt.
+/// Streamed assistant text plus the receipt that closes its turn, if it did.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct AssistantEntry {
     pub(in crate::tui) text: String,
-    pub(in crate::tui) worked_for: Option<Duration>,
+    pub(in crate::tui) receipt: Option<super::turn_end::TurnReceipt>,
 }
 
 impl AssistantEntry {
     pub(super) fn new(text: impl Into<String>) -> Self {
         Self {
             text: text.into(),
-            worked_for: None,
+            receipt: None,
         }
     }
 
-    pub(super) fn summary_only(worked_for: Duration) -> Self {
+    pub(super) fn receipt_only(receipt: super::turn_end::TurnReceipt) -> Self {
         Self {
             text: String::new(),
-            worked_for: Some(worked_for),
+            receipt: Some(receipt),
         }
     }
 

@@ -62,7 +62,6 @@ fn the_list_shows_each_tokens_record() {
     let mut origins = DeviceOrigins::default();
     let client = |id: &str| DeviceClientId::new(id).unwrap();
     origins.record(
-        &tokens,
         "desk",
         sha256_hex(desk.secret()),
         Origin::direct(client("desk-ui")),
@@ -73,7 +72,6 @@ fn the_list_shows_each_tokens_record() {
         origins.vouched_to(&tokens, &client("desk-ui"), &machine);
     }
     origins.record(
-        &tokens,
         "phone",
         sha256_hex(phone.secret()),
         Origin::from(Vouch {

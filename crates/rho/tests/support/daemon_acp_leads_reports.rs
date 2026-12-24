@@ -6,9 +6,10 @@ use std::path::Path;
 
 use pretty_assertions::assert_eq;
 use rho_protocol::{
-    methods::{SessionAttach, SessionNewQueried},
+    methods::{SessionAttach, SessionNewQueried, SessionSteer},
     AgentRuntime, Ask, Client, InputAnswer, InputAsker, JobState, PermissionMode, PromptedBy,
     SessionAttachParams, SessionChange, SessionEvent, SessionId, SessionNewParams, SessionNewQuery,
+    SessionSteerParams,
 };
 use serde_json::{json, Value};
 
@@ -27,6 +28,11 @@ const REPORTED: &str = "completed, reporting done";
 /// The step that reports `done` to the session's starter.
 fn report_done() -> Value {
     call("report", "report_to_starter", json!({"kind": "done"}))
+}
+
+/// What a turn does that reports `done` and ends.
+fn reports_done() -> Vec<Value> {
+    vec![report_done(), say("the change is ready"), end()]
 }
 
 /// The step that starts a session of agent `agent` in `folder`.
@@ -139,8 +145,7 @@ async fn a_claude_workers_report_wakes_its_claude_lead_once() {
     let worker = stage.worker(&client, &lead, &folder, first).await;
     let quiet = settled_job(&stage.sandbox, &client, &worker).await.state;
 
-    let report = vec![report_done(), say("the change is ready"), end()];
-    stage.script_in(&folder, 2, report);
+    stage.script_in(&folder, 2, reports_done());
     stage.script(2, vec![end()]);
     std::fs::write(&gate, "go\n").unwrap();
     // The first turn the lead was woken for, so a wake for the quiet turn
@@ -169,6 +174,69 @@ async fn a_claude_workers_report_wakes_its_claude_lead_once() {
             true,
             (JobState::Completed, Some(PromptedBy::Agent)),
             2,
+        ),
+        "{}",
+        stage.log()
+    );
+}
+
+// Covers: a steer that reaches a worker on Claude Code once it wrote its
+// report is taken in the same turn, after the report, and the lead reads
+// the report, not what the worker said of the steer. A miss tells the lead
+// that answer as the report.
+// Owner: daemon wake for started sessions, on an external runtime (what a
+// report says).
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_steer_does_not_replace_a_claude_workers_report() {
+    let stage = Stage::new();
+    let client = stage.sandbox.start_daemon("tool-call").await;
+    let folder = stage.folder("worker-work");
+    let lead = stage.open_lead(&client).await;
+    let supervised = SessionChange::StartedSessionPermissionMode {
+        mode: Some(PermissionMode::Supervised),
+    };
+    configure(&client, &lead, supervised).await.unwrap();
+    stage.script(1, vec![start("pr-worker", &folder), end()]);
+    prompt(&client, &lead, "Run the goal.", &stage.environment).await;
+    let started = stage.started(&client, &lead, &stage.sandbox.workspace);
+    let worker = started.await.remove(0);
+    let bash = json!({"toolCallId": "toolu_bash", "title": "touch go", "kind": "execute",
+        "rawInput": {"command": "touch go"}});
+    // Holds the turn open past the report until the person approves.
+    let approve = json!({"step": "permission", "title": "touch go", "call": bash});
+    let prompts = vec![
+        vec![report_done(), say("the change is ready"), approve, end()],
+        vec![say("noted the steer"), end()],
+    ];
+    stage.script_prompts_in(&folder, 1, prompts);
+    let (mut follower, _) =
+        Follower::attach(&stage.sandbox, &worker, Vec::new(), /*after*/ None).await;
+    let approval = next_input(&mut follower).await;
+    let steer = SessionSteerParams {
+        session: worker.clone(),
+        text: "Mind the docs.".to_owned(),
+    };
+    client.request::<SessionSteer>(&steer).await.unwrap();
+    stage.script(2, vec![end()]);
+    answer(&client, &worker, &approval, InputAnswer::AllowOnce).await;
+
+    let heard = stage.prompt_of(&stage.sandbox.workspace, 2).await;
+    settled_job(&stage.sandbox, &client, &worker).await;
+    let journal = stage.file_in(&folder, 1, "jsonl");
+    let prompted = journaled(&journal, "session/prompt", Part::Param("prompt")).len();
+
+    assert_eq!(
+        (
+            told(&heard),
+            heard.contains("the change is ready"),
+            heard.contains("noted the steer"),
+            (prompted, stage.turns(&folder)),
+        ),
+        (
+            vec![(worker.to_string(), REPORTED.to_owned())],
+            true,
+            false,
+            (2, 1),
         ),
         "{}",
         stage.log()
@@ -275,7 +343,7 @@ async fn a_claude_workers_question_goes_to_its_lead_whose_answer_wakes_it() {
     let answers = json!({"action": "answer", "session": worker, "request": request.id,
         "answers": {"color": ["Blue"]}});
     stage.script(2, vec![call("answer", "sessions", answers), end()]);
-    stage.script_in(&folder, 2, vec![report_done(), end()]);
+    stage.script_in(&folder, 2, reports_done());
     let heard = stage.prompt_of(&stage.sandbox.workspace, 2).await;
     let woken = stage.prompt_of(&folder, 2).await;
     let answered = settled_job(&stage.sandbox, &client, &worker).await;
@@ -341,7 +409,7 @@ async fn a_claude_lead_and_its_worker_go_on_across_a_restart() {
         .unwrap_or_else(|error| panic!("the lead reopens: {error}\n{}", stage.log()));
     let interrupted = stage.prompt_of(&stage.sandbox.workspace, 2).await;
     settled_job(&stage.sandbox, &client, &lead).await;
-    stage.script_in(&folder, 2, vec![report_done(), end()]);
+    stage.script_in(&folder, 2, reports_done());
     stage.script(3, vec![end()]);
     let heard = stage.prompt_of(&stage.sandbox.workspace, 3).await;
     let resumed = [stage.sandbox.workspace.as_path(), folder.as_path()].map(|folder| {
@@ -393,7 +461,11 @@ async fn a_claude_workers_approval_waits_for_the_person_without_its_slot() {
     let bash = json!({"toolCallId": "toolu_bash", "title": "touch go", "kind": "execute",
         "rawInput": {"command": "touch go"}});
     let approve = json!({"step": "permission", "title": "touch go", "call": bash});
-    stage.script_in(&folders[0], 1, vec![approve, report_done(), end()]);
+    stage.script_in(
+        &folders[0],
+        1,
+        vec![approve, report_done(), say("the change is ready"), end()],
+    );
     let (mut follower, _) = Follower::attach(&stage.sandbox, worker, Vec::new(), None).await;
     let approval = next_input(&mut follower).await;
 
@@ -509,8 +581,8 @@ async fn a_claude_leads_workstream_runs_on_claude_code() {
         .started(&client, &orchestrator, &orchestrator_folder)
         .await
         .remove(0);
-    stage.script_in(&worker_folder, 1, vec![report_done(), end()]);
-    stage.script_in(&orchestrator_folder, 2, vec![report_done(), end()]);
+    stage.script_in(&worker_folder, 1, reports_done());
+    stage.script_in(&orchestrator_folder, 2, reports_done());
     stage.script(2, vec![end()]);
     let orchestrator_heard = stage.prompt_of(&orchestrator_folder, 2).await;
     let lead_heard = stage.prompt_of(&stage.sandbox.workspace, 2).await;
@@ -597,7 +669,16 @@ async fn a_claude_worker_reports_to_a_lead_on_rhos_loop() {
         .prompt_tool_call_with_environment(&client, &lead, &starts, stage.environment.clone())
         .await;
     settled_job(sandbox, &client, &lead).await;
-    stage.script_in(&folder, 1, vec![list_tools(), report_done(), end()]);
+    stage.script_in(
+        &folder,
+        1,
+        vec![
+            list_tools(),
+            report_done(),
+            say("the change is ready"),
+            end(),
+        ],
+    );
     let notices = sandbox
         .poll_until("the lead to be told", async || {
             let notices = saved_notices(sandbox, &lead);
