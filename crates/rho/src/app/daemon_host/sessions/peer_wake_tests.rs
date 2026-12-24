@@ -13,13 +13,14 @@ use super::super::{
     inputs::Asker,
     job_record::SessionJobRecord,
     open::OpenWith,
+    pull_request_wake::watch_for_tests,
     reopen::FirstTurn,
     test_events::{approval, elicitation, plan, question},
     test_sessions::{
         insert, load, load_started, opened_unadded, opened_waking, prompts_shown, seen, until,
         Load, Seen, TEST_BUDGET,
     },
-    LoadedSession, Sessions,
+    LoadedSession, SavedOpening, Sessions,
 };
 use crate::{
     app::{
@@ -858,8 +859,9 @@ async fn a_starter_loaded_while_its_owed_turn_runs_hears_its_end_until_delivered
 // Covers: a starter that loads, as a lead does after a restart, is told
 // once that a session that reports to it and is not loaded stopped without
 // the report it owes, quoting its last answer, and hears nothing of it
-// again once that notice was delivered; but nothing of one that pull
-// request news reopens, which may still report. A miss leaves a lead
+// again once that notice was delivered, though it watches a pull request;
+// but nothing of one the idle unload took, which waits on its pull request
+// alone and may still report. A miss leaves a lead
 // waiting on a stopped workstream for good, tells it twice, or tells it a
 // session that watches its pull request stopped.
 // Owner: daemon wake for started sessions, across a restart.
@@ -869,13 +871,17 @@ async fn a_loading_starter_hears_once_of_an_unloaded_session_that_stopped_owing_
     enum Child {
         Unloaded,
         KeptForNews,
+        /// A daemon's end unloaded it, with what else it waited for; the
+        /// daemon opens it should its pull request have news.
+        UnloadedWatching,
     }
-    for child in [Child::Unloaded, Child::KeptForNews] {
+    for child in [Child::Unloaded, Child::KeptForNews, Child::UnloadedWatching] {
         let (root, home) = (TempDir::new().unwrap(), TempDir::new().unwrap());
+        let forge = ScriptedForge::new();
         let sessions = Sessions::new(
             Arc::new(JobRegistry::open(JobStore::open(home.path()).unwrap())),
             home.path(),
-            ScriptedForge::new(),
+            forge.clone(),
         );
         let starter = load(&sessions, &root, Load::Waking).await;
         let session = rho_sdk::SessionId::new();
@@ -915,6 +921,12 @@ async fn a_loading_starter_hears_once_of_an_unloaded_session_that_stopped_owing_
                     .pull_requests
                     .keep_opening_for_tests(&session, opening);
             }
+            Child::UnloadedWatching => {
+                let opening = SavedOpening::of(&starter);
+                sessions.jobs.set_opening(&id, opening);
+                let watching = sessions.pull_requests.inbox(&session, root.path());
+                watch_for_tests(&forge, &watching).await;
+            }
         }
 
         sessions.tell_untold_ends(&starter);
@@ -933,7 +945,7 @@ async fn a_loading_starter_hears_once_of_an_unloaded_session_that_stopped_owing_
             },
         };
         let expected = match child {
-            Child::Unloaded => vec![stopped],
+            Child::Unloaded | Child::UnloadedWatching => vec![stopped],
             Child::KeptForNews => Vec::new(),
         };
         assert_eq!((told, again), (expected, Vec::new()), "{child:?}");

@@ -124,6 +124,7 @@ pub(super) async fn built_with(
         approval_receiver: None,
         prompt_template: None,
         prompt: Default::default(),
+        next_prompt: Default::default(),
         diagnostics: RuntimeDiagnostics::new(config),
         tool_sources: None,
         provider_credentials: crate::app::session_assembly::ProviderCredentials::Found,

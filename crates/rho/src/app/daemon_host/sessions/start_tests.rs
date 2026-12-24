@@ -1,19 +1,22 @@
 use std::{sync::Arc, time::Duration};
 
 use pretty_assertions::assert_eq;
-use rho_protocol::{ContentBlock, ErrorCode, IdempotencyKey, SessionPromptParams, TurnId};
+use rho_protocol::{
+    ContentBlock, DetachReason, ErrorCode, IdempotencyKey, SessionPromptParams, TurnId,
+};
 use tempfile::TempDir;
 use tokio::time::timeout;
 
 use crate::app::daemon_host::{
     jobs::{JobRegistry, JobStore},
     sessions::{
+        engine::Engine,
         test_sessions::{load, prompts_shown, Load},
         LoadedSession, Sessions,
     },
     wire::session_to_wire,
 };
-use crate::app::pull_requests::ScriptedForge;
+use crate::{app::pull_requests::ScriptedForge, settled_file::clock};
 
 /// Bounds each wait on an explicit signal; never the way a test syncs.
 const TEST_BUDGET: Duration = Duration::from_secs(5);
@@ -122,4 +125,43 @@ async fn a_prompt_sent_again_with_its_key_starts_no_second_turn() {
             2,
         )
     );
+}
+
+// Covers: a prompt the daemon refuses because it stops or restarts is not
+// saved, though its turn already waited for a save of `config.toml` to
+// finish. A saved one would be in the conversation twice once the client,
+// told it was refused, sent it again.
+// Owner: daemon session turn start.
+#[tokio::test]
+async fn a_prompt_refused_by_a_stop_is_not_saved() {
+    for told in [DetachReason::DaemonStopping, DetachReason::Restarting] {
+        let (root, home) = (TempDir::new().unwrap(), TempDir::new().unwrap());
+        let sessions = Sessions::new(
+            Arc::new(JobRegistry::open(JobStore::open(home.path()).unwrap())),
+            home.path(),
+            ScriptedForge::new(),
+        );
+        let session = load(&sessions, &root, Load::Saved).await;
+        std::fs::write(home.path().join("config.toml"), "# being saved\n").unwrap();
+        let stopped = Arc::clone(&sessions);
+        clock::on_pause(move |_| stopped.begin_stop(told));
+
+        let refused = prompt(&sessions, &session, "k1").await;
+        // As the daemon's stop goes on to do, which ends the turn.
+        session.handle.close();
+        let engine = timeout(TEST_BUDGET, session.engine.lock())
+            .await
+            .expect("the stopped turn lets go of the runtime");
+        let Some(Engine::Rho(runtime)) = &*engine else {
+            panic!("the session keeps its runtime");
+        };
+
+        let saved = runtime.saved_history().expect("a saved session");
+        assert_eq!(
+            (refused, saved.message_keys().unwrap()),
+            (Err(Some(ErrorCode::DaemonStopping)), Vec::new()),
+            "{told:?}"
+        );
+        clock::on_pause(|_| {});
+    }
 }

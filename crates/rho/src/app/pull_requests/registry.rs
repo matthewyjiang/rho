@@ -95,6 +95,11 @@ impl ForgeRegistry {
         }
     }
 
+    /// The user's login, whose environment its adapters run with.
+    pub(crate) fn login(&self) -> &Arc<UserLogin> {
+        &self.login
+    }
+
     /// This registry, with the entries `config` reads.
     pub(crate) fn following(self, config: ReadForges) -> Self {
         Self {

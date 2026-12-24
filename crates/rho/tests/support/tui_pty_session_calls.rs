@@ -38,7 +38,8 @@ fn a_session_calls_in_every_tui_and_notifies_once() {
     there.inject_bytes(FOCUS_LOST).unwrap();
 
     there.submit_text("fixture questionnaire").unwrap();
-    here.wait_for_text("─ 1 needs you ─", WAIT).unwrap();
+    here.wait_for_text("─ 1 needs you · Ctrl+T ─", WAIT)
+        .unwrap();
     for tui in [&mut here, &mut there] {
         tui.wait_for_raw_sequence_occurrences(b"\x1b]2;(1) Fixture session title\x07", 1, WAIT)
             .unwrap();
@@ -49,7 +50,7 @@ fn a_session_calls_in_every_tui_and_notifies_once() {
 
     there.wait_for_text("Enter", WAIT).unwrap();
     there.inject_key(&Key::Enter).unwrap();
-    here.wait_for_text("─ 1 done ─", WAIT).unwrap();
+    here.wait_for_text("─ 1 done · Ctrl+T ─", WAIT).unwrap();
     there
         .wait_for_raw_sequence_occurrences(&sent("turn finished"), 1, WAIT)
         .unwrap();
@@ -90,7 +91,7 @@ fn a_stopped_daemon_stays_stopped_and_nothing_calls() {
     other.inject_bytes(FOCUS_LOST).unwrap();
     other.submit_text("two").unwrap();
     for tui in [&mut opened, &mut draft] {
-        tui.wait_for_text("─ 1 done ─", WAIT).unwrap();
+        tui.wait_for_text("─ 1 done · Ctrl+T ─", WAIT).unwrap();
     }
     assert_eq!(other.quit_with_exit_command().unwrap(), 0);
 

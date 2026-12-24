@@ -21143,7 +21143,7 @@
                   "type": "null"
                 }
               ],
-              "description": "Present when the message is a steer that just applied: it crossed\ninto the conversation for the turn's next model request, under\nthe id [`super::SESSION_STEER`] answered with. Replayed history\ncarries none."
+              "description": "Present when the message is a steer that just applied: it crossed\ninto the conversation, for the turn's next model request or as\n[`Self::SteeringDelivered`] says, under the id\n[`super::SESSION_STEER`] answered with. Replayed history carries\nnone."
             },
             "type": {
               "const": "user_message",
@@ -21583,7 +21583,7 @@
           "type": "object"
         },
         {
-          "description": "The provider already took steer `id` mid-request: it can no longer\nbe withdrawn ([`super::SESSION_UNSTEER`]), and still applies, as a\n[`Self::UserMessage`] carrying `id`, at the turn's next model request.",
+          "description": "The provider already took steer `id` mid-request: it can no longer\nbe withdrawn ([`super::SESSION_UNSTEER`]), and still applies, as a\n[`Self::UserMessage`] carrying `id`, at the turn's next model request,\nor before the turn's end when it fails or is cancelled first.",
           "properties": {
             "id": {
               "$ref": "#/$defs/SteerId"
@@ -24509,7 +24509,7 @@
       "type": "object"
     },
     "SessionSteerResponse": {
-      "description": "Result of [`SESSION_STEER`](super::SESSION_STEER): the running turn accepted the input, which\napplies at the turn's next model request as a\n[`SessionEvent::UserMessage`] carrying `id`. A turn that ends first drops\nit: a client that never saw it apply can offer it again.\n\nNo model request taking input is [`crate::ErrorCode::NotSteerable`], as\nis a turn that ended before it accepted the input.",
+      "description": "Result of [`SESSION_STEER`](super::SESSION_STEER): the running turn accepted the input, which\napplies at the turn's next model request as a\n[`SessionEvent::UserMessage`] carrying `id`. A turn that ends first drops\nit, unless the provider already took it: a client that never saw it apply\ncan offer it again.\n\nNo model request taking input is [`crate::ErrorCode::NotSteerable`], as\nis a turn that ended before it accepted the input.",
       "properties": {
         "id": {
           "$ref": "#/$defs/SteerId"

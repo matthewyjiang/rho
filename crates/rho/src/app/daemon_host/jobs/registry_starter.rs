@@ -9,7 +9,7 @@
 //! ([`JobRegistry::delivered`]): a daemon restart before then tells it
 //! again as the starter loads.
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 
 use serde::{Deserialize, Serialize};
 
@@ -141,20 +141,7 @@ impl JobRegistry {
     /// completed, as the latest job of its turns recorded them. One whose
     /// last turn ended otherwise was told so.
     pub(in crate::app::daemon_host) fn reporters(&self) -> Vec<Reporter> {
-        let jobs = self.lock();
-        let mut latest: HashMap<&rho_sdk::SessionId, &JobRecord> = HashMap::new();
-        for record in jobs.values() {
-            let JobSubject::Session { session } = &record.subject else {
-                continue;
-            };
-            let later = latest
-                .get(session)
-                .is_none_or(|last| (last.created_at, &last.id) < (record.created_at, &record.id));
-            if later {
-                latest.insert(session, record);
-            }
-        }
-        latest
+        latest_session_jobs(&self.lock())
             .into_iter()
             .filter(|(_, record)| matches!(record.state, JobState::Ended(TurnEnd::Completed)))
             .filter_map(|(session, record)| {
@@ -526,6 +513,24 @@ fn owed_as(turn: &TurnRecord, session: &Addressed) -> Option<OwedAs> {
     } else {
         None
     }
+}
+
+/// The job of each session's turns in `jobs`, the last one of a session
+/// that has several.
+pub(super) fn latest_session_jobs(
+    jobs: &BTreeMap<JobId, JobRecord>,
+) -> HashMap<&rho_sdk::SessionId, &JobRecord> {
+    let mut latest: HashMap<&rho_sdk::SessionId, &JobRecord> = HashMap::new();
+    for record in jobs.values() {
+        let JobSubject::Session { session } = &record.subject else {
+            continue;
+        };
+        let last = latest.entry(session).or_insert(record);
+        if last.order() < record.order() {
+            *last = record;
+        }
+    }
+    latest
 }
 
 /// Job `id`'s last turn's end, `record`'s, if `starter` has yet to take

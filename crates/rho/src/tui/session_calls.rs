@@ -269,10 +269,10 @@ impl App {
         DividerCaption::new(with_key.into_iter().chain([label]), count.style())
     }
 
-    /// The key that opens the sessions list, as a person reads it. There is
-    /// no such list yet.
+    /// The key that opens the sessions list, as a person reads it.
     fn sessions_key(&self) -> Option<String> {
-        None
+        let key = self.info.runtime.keybindings.open_sessions.as_ref()?;
+        Some(key.chrome_label())
     }
 }
 

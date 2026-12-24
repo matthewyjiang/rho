@@ -18,7 +18,7 @@ use rho_protocol::{
 };
 use serde_json::Value;
 
-use super::{SavedTranscript, SavedTurn};
+use super::{OpenedCall, SavedTranscript, SavedTurn};
 use crate::tools::ui::{deletion, whole_surface};
 
 /// The surfaces the saved turns' calls showed, to make surfaces whole from.
@@ -53,13 +53,19 @@ pub(crate) struct OwedSurfaces {
 
 /// Where a replay's events last show each surface, by surface.
 #[derive(Debug, Default)]
-pub(super) struct ShownSurfaces(HashMap<String, LastShown>);
+pub(super) struct ShownSurfaces {
+    last: HashMap<String, LastShown>,
+    /// The calls recorded, until the transcript takes the surfaces.
+    calls: HashSet<ToolCallId>,
+}
 
 #[derive(Debug)]
 struct LastShown {
     /// The event's index in the replay.
     index: usize,
-    /// Whether the surface is gone after it.
+    /// Whether the surface is gone after the last call that showed it. That
+    /// call may not be the event's: an earlier one repeats its surface with
+    /// its result.
     deleted: bool,
 }
 
@@ -69,18 +75,50 @@ impl ShownSurfaces {
     pub(super) fn record(&mut self, index: usize, event: &WireEvent) {
         if let Some(shown) = Shown::of(event) {
             let deleted = shown.messages.last().is_some_and(deletes);
-            let last = LastShown { index, deleted };
-            self.0.insert(shown.surface.to_owned(), last);
+            let last = self
+                .last
+                .entry(shown.surface.to_owned())
+                .or_insert(LastShown { index, deleted });
+            last.index = index;
+            if self.calls.insert(shown.update.id.clone()) {
+                last.deleted = deleted;
+            }
         }
     }
 
     /// Takes `other`'s surfaces, whose events follow these from `offset` on.
     pub(super) fn append(&mut self, offset: usize, other: Self) {
-        self.0
-            .extend(other.0.into_iter().map(|(surface, mut last)| {
+        self.last
+            .extend(other.last.into_iter().map(|(surface, mut last)| {
                 last.index += offset;
                 (surface, last)
             }));
+    }
+}
+
+/// What one saved `ui` call showed.
+#[derive(Clone)]
+struct SavedCall<'a> {
+    call: &'a str,
+    surface: &'a str,
+    messages: &'a [Value],
+}
+
+impl OpenedCall {
+    /// The `ui` calls clients got for it, in order: itself when it is one,
+    /// and those its script made.
+    fn shown(&self) -> impl DoubleEndedIterator<Item = SavedCall<'_>> + Clone {
+        let own = self.surface.as_deref().map(|shown| SavedCall {
+            call: self.id.as_str(),
+            surface: &shown.surface,
+            messages: &shown.messages,
+        });
+        let of_script = self.script_surfaces.iter().map(|shown| SavedCall {
+            call: &shown.call,
+            surface: &shown.surface,
+            messages: &shown.messages,
+        });
+        own.into_iter().chain(of_script)
     }
 }
 
@@ -92,7 +130,7 @@ impl SavedTranscript {
     /// The surfaces the session has that no event from the `from`th on
     /// shows, for a client whose replay starts there.
     pub(crate) fn owed_surfaces(&self, from: usize) -> OwedSurfaces {
-        let owed = self.surfaces.0.iter();
+        let owed = self.surfaces.last.iter();
         let owed = owed.filter(|(_, last)| last.index < from && !last.deleted);
         OwedSurfaces {
             owed: owed.map(|(surface, _)| surface.clone()).collect(),
@@ -251,14 +289,14 @@ impl SavedSurfaces {
             .iter()
             .rev()
             .flat_map(|turn| turn.calls.iter().rev())
-            .filter_map(|call| Some((&call.id, call.surface.as_deref()?)))
-            .filter(|(_, earlier)| earlier.surface == shown.surface);
+            .flat_map(|call| call.shown().rev())
+            .filter(|earlier| earlier.surface == shown.surface);
         // A call of the turn under way comes after every saved one.
-        let saved = calls.clone().position(|(id, _)| id == call);
+        let saved = calls.clone().position(|saved| saved.call == call.as_str());
         let before = saved.map_or(0, |at| at + 1);
         let mut shaped = vec![shown.messages];
-        for (_, earlier) in calls.skip(before) {
-            shaped.push(&earlier.messages);
+        for earlier in calls.skip(before) {
+            shaped.push(earlier.messages);
             if earlier.messages.iter().any(creates) {
                 return whole_surface(shown.surface, shaped.into_iter().rev().flatten());
             }

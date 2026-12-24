@@ -350,7 +350,8 @@ pub enum RunEvent {
         retryability: crate::Retryability,
         revision: Revision,
     },
-    /// Accepted steering crossed into conversation history for the next model step.
+    /// Accepted steering crossed into conversation history, for the next model
+    /// step, or as the run ends when the provider had taken it.
     SteeringApplied {
         ids: Vec<SteeringId>,
     },
@@ -398,7 +399,8 @@ pub enum RunEvent {
     /// The backend acknowledged a steer inside the current model turn.
     ///
     /// [`RunEvent::SteeringApplied`] still fires when that input crosses into
-    /// conversation history at the turn boundary.
+    /// conversation history: at the turn boundary, or before the run's
+    /// terminal event when it ends first.
     SteeringDelivered {
         id: SteeringId,
     },

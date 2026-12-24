@@ -23,6 +23,9 @@ pub(super) enum SessionState {
     Done,
     Working,
     Queued,
+    /// At rest until its pull request has news. The jobs do not say so: the
+    /// sessions list adds it.
+    Watching,
     /// At rest, with nothing new to say.
     None,
 }
@@ -158,7 +161,10 @@ fn call_of(job: &JobSummary) -> Option<Call> {
                 Some(_) | None => true,
             },
         }),
-        SessionState::Working | SessionState::Queued | SessionState::None => None,
+        SessionState::Working
+        | SessionState::Queued
+        | SessionState::Watching
+        | SessionState::None => None,
     }
 }
 

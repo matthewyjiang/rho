@@ -1,5 +1,8 @@
 use super::inline_shell_config::{resolve_shell, ShellArgv};
-use crate::process_tree::{ProcessTree, SupervisedTree};
+use crate::{
+    presentation::tool_output::{stream_lines, strip_escapes},
+    process_tree::{ProcessTree, SupervisedTree},
+};
 
 use std::{path::Path, process::Stdio};
 
@@ -411,12 +414,9 @@ impl<'a> ShellCardParts<'a> {
                 text: format!("exit {}", self.exit_code),
             });
         }
-        if !self.stdout.is_empty() {
-            card.body = ToolBody::Lines(vec![self.stdout.trim_end().to_string()]);
-        } else if !self.stderr.is_empty() && !self.ok {
-            card.push_fact(ToolFact::Error {
-                text: self.stderr.trim_end().to_string(),
-            });
+        let lines = stream_lines(&strip_escapes(self.stdout), &strip_escapes(self.stderr));
+        if !lines.is_empty() {
+            card.body = ToolBody::Lines(lines);
         }
         card
     }

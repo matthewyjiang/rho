@@ -106,7 +106,7 @@ impl App {
         key: KeyEvent,
         terminal: &mut DefaultTerminal,
     ) -> anyhow::Result<()> {
-        if self.handle_paste_burst_key(key) {
+        if self.handle_sessions_key(key) || self.handle_paste_burst_key(key) {
             return Ok(());
         }
 

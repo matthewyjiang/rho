@@ -8,14 +8,14 @@ use std::path::{Path, PathBuf};
 use pretty_assertions::assert_eq;
 use rho_protocol::{
     methods::{
-        JobList, McpSecretSet, SessionAnswer, SessionMcp, SessionMcpReload,
+        JobList, McpSecretSet, SessionAnswer, SessionCancel, SessionMcp, SessionMcpReload,
         SessionMcpReloadAnswered, SessionObserve,
     },
-    Ask, Client, DaemonNotification, InputAnswer, JobKind, JobListParams, JobState, McpSecretKind,
-    McpSecretSetParams, McpSecretSlot, McpServer, SecretAsks, SecretValue, SessionAnswerParams,
-    SessionEvent, SessionEventParams, SessionId, SessionMcpParams, SessionMcpReloadOutcome,
-    SessionMcpReloadParams, SessionMcpStatus, SessionObserveParams, SessionSecretAsk, SessionSetup,
-    TurnOutcome,
+    Ask, Client, DaemonNotification, ErrorCode, InputAnswer, JobKind, JobListParams, JobState,
+    McpSecretKind, McpSecretSetParams, McpSecretSlot, McpServer, SecretAsks, SecretValue,
+    SessionAnswerParams, SessionCancelParams, SessionEvent, SessionEventParams, SessionId,
+    SessionMcpParams, SessionMcpReloadOutcome, SessionMcpReloadParams, SessionMcpStatus,
+    SessionObserveParams, SessionSecretAsk, SessionSetup, TurnOutcome,
 };
 use serde_json::json;
 
@@ -447,6 +447,75 @@ async fn an_agent_command_starts_the_servers_config_names_then() {
         "log:\n{}",
         sandbox.isolated.daemon_log()
     );
+}
+
+// Covers: a cancel, or the daemon's stop, that arrives while `/agent:<name>`
+// waits for the agent's servers leaves the prompt unsaved once they started.
+// Owner: daemon session commands.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_agent_command_ended_while_its_servers_start_is_not_saved() {
+    const TASK: &str = "look at the parser";
+    for (stops, refusal) in [
+        (false, ErrorCode::TurnEnded),
+        (true, ErrorCode::DaemonStopping),
+    ] {
+        let sandbox = Sandbox::new();
+        let probe = Probe::new(&sandbox);
+        let root = sandbox.workspace.parent().unwrap();
+        let (reached, go) = (root.join("reached"), root.join("go"));
+        let client = sandbox.start_daemon("fixed").await;
+        let session = sandbox.new_session(&client).await;
+        let held = format!(
+            "touch {reached:?}; while [ ! -e {go:?} ]; do sleep 0.02; done; \
+             exec python3 {:?} {:?}",
+            probe.server, probe.log
+        );
+        sandbox.set_config(
+            "bypass",
+            &format!(
+                "[mcp.servers.probe]\ntransport = \"stdio\"\ncommand = \"sh\"\nargs = [\"-c\", {held:?}]\n"
+            ),
+        );
+
+        let command = format!("/agent:worker {TASK}");
+        let prompt = sandbox.prompt_text(&client, &session, &command);
+        let end = async {
+            sandbox
+                .poll_until("the agent's server to start", async || {
+                    reached.exists().then_some(())
+                })
+                .await;
+            if stops {
+                let stop = sandbox.rho("fixed").args(["daemon", "stop"]).spawn();
+                return Some(stop.unwrap());
+            }
+            client
+                .request::<SessionCancel>(&SessionCancelParams {
+                    session: session.clone(),
+                })
+                .await
+                .unwrap();
+            std::fs::write(&go, "").unwrap();
+            None
+        };
+        let (refused, stop) = tokio::join!(prompt, end);
+        std::fs::write(&go, "").unwrap();
+        if let Some(mut stop) = stop {
+            assert!(stop.wait().unwrap().success());
+        }
+
+        let saved = sandbox.session_dir(&session).is_some_and(|dir| {
+            std::fs::read_to_string(dir.join("session.jsonl"))
+                .unwrap()
+                .contains(TASK)
+        });
+        assert_eq!(
+            (refused, saved),
+            (Err(Some(refusal)), false),
+            "log:\n{}",
+            sandbox.isolated.daemon_log()
+        );
+    }
 }
 
 // Covers: a workflow run's agent node starts the MCP servers config names

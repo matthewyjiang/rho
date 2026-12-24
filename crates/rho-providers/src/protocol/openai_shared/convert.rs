@@ -6,18 +6,21 @@ use serde_json::{json, Map, Value};
 use crate::model::{
     handoff::{prepare_assistant, PreparedAssistant},
     AssistantMessage, ContentBlock, Message, ModelError, ModelIdentity, ModelResponse,
-    PartialToolCall, ProviderContextBlock, WireMessage,
+    PartialToolCall, ProviderContextBlock,
 };
 use rho_sdk::model::{ToolCall, ToolSpec};
 use rho_sdk::tool::ToolExecutionMode;
 
 use crate::protocol::openai_chat::{
-    ChatReasoning, ChatReasoningField, ChatReasoningReplay, ChatResponse, OpenAiFunctionCall,
-    OpenAiMessage, OpenAiTool, OpenAiToolCall, OpenAiToolFunction,
+    ChatMessage, ChatReasoning, ChatReasoningField, ChatReasoningReplay, ChatResponse,
+    OpenAiFunctionCall, OpenAiMessage, OpenAiTool, OpenAiToolCall, OpenAiToolFunction,
 };
+
+use crate::protocol::{shared_content::WireEntry, tool_images::tool_images};
 
 use super::content_chunks::{content_parts, ContentPart};
 use super::image_generation::{is_image_generation_replay, restore_image_generation_results};
+use super::responses_body::InputItem;
 use super::tool_calls::{finalize_chat_tool_calls, ChatToolCallPolicy, RawChatToolCall};
 
 /// Provider-context kind for raw chat-completions reasoning.
@@ -298,10 +301,11 @@ pub(crate) fn to_responses_lite_tool(
     ]))
 }
 
+#[cfg(test)]
 pub(crate) fn codex_input_items(
     messages: &[Message],
     instructions: &mut Vec<String>,
-) -> Result<Vec<serde_json::Value>, ModelError> {
+) -> Result<Vec<InputItem>, ModelError> {
     codex_input_items_for_target(messages, instructions, None)
 }
 
@@ -309,7 +313,7 @@ pub(crate) fn codex_input_items_for_target(
     messages: &[Message],
     instructions: &mut Vec<String>,
     target: Option<&crate::model::ModelIdentity>,
-) -> Result<Vec<serde_json::Value>, ModelError> {
+) -> Result<Vec<InputItem>, ModelError> {
     let mut input = Vec::new();
     for message in messages {
         append_codex_history_message(message, &mut input, instructions, target)?;
@@ -325,7 +329,7 @@ pub(crate) fn lower_codex_history_message(
     message: &Message,
     instructions: &mut Vec<String>,
     target: Option<&crate::model::ModelIdentity>,
-) -> Result<Vec<serde_json::Value>, ModelError> {
+) -> Result<Vec<InputItem>, ModelError> {
     let mut input = Vec::new();
     append_codex_history_message(message, &mut input, instructions, target)?;
     Ok(input)
@@ -333,20 +337,21 @@ pub(crate) fn lower_codex_history_message(
 
 fn append_codex_history_message(
     message: &Message,
-    input: &mut Vec<serde_json::Value>,
+    input: &mut Vec<InputItem>,
     instructions: &mut Vec<String>,
     target: Option<&crate::model::ModelIdentity>,
 ) -> Result<(), ModelError> {
-    match message.wire() {
-        WireMessage::System(content) => instructions.push(content.to_owned()),
-        WireMessage::User(blocks) => input.push(Value::Object(Map::from_iter([
-            ("role".into(), "user".into()),
-            ("content".into(), codex_content_blocks(&blocks)),
-        ]))),
-        WireMessage::Assistant(blocks) => {
-            append_codex_assistant(input, blocks)?;
+    match WireEntry::from(message) {
+        WireEntry::System(content) => instructions.push(content.to_owned()),
+        WireEntry::User(content) => input.push(InputItem::User(content)),
+        WireEntry::Assistant(blocks) => {
+            input.extend(
+                codex_assistant_items(blocks)?
+                    .into_iter()
+                    .map(InputItem::from),
+            );
         }
-        WireMessage::EnrichedAssistant(message) => {
+        WireEntry::EnrichedAssistant(message) => {
             let fallback_target = message
                 .provenance
                 .clone()
@@ -356,7 +361,7 @@ fn append_codex_history_message(
             let prepared = prepare_assistant(message.clone(), target);
             append_codex_prepared_assistant(input, prepared, &async_call_ids)?;
         }
-        WireMessage::AbortedAssistant(message) => {
+        WireEntry::AbortedAssistant(message) => {
             let mut enriched = crate::protocol::aborted_replay::aborted_replay_message(
                 message,
                 aborted_content_as_non_executable(message),
@@ -380,36 +385,30 @@ fn append_codex_history_message(
             });
             append_codex_prepared_assistant(input, prepared, &BTreeSet::new())?;
         }
-        WireMessage::ToolResult(result) => {
-            input.push(json!({
-                "type": "function_call_output",
-                "call_id": &result.id,
-                "output": &result.content,
-            }));
+        WireEntry::ToolResult(result) => {
             // Responses has no adjacency rule, so images follow their output.
-            if let Some(images) = crate::protocol::tool_images::tool_images_message(result) {
-                append_codex_history_message(&images, input, instructions, target)?;
-            }
+            let images = tool_images(&result).map(InputItem::User);
+            input.push(InputItem::ToolOutput(result));
+            input.extend(images);
         }
-        WireMessage::ReasoningShift(_) => {}
+        WireEntry::ReasoningShift(_) => {}
     }
     Ok(())
 }
 
 fn append_codex_prepared_assistant(
-    input: &mut Vec<serde_json::Value>,
+    input: &mut Vec<InputItem>,
     mut prepared: PreparedAssistant,
     async_call_ids: &BTreeSet<&str>,
 ) -> Result<(), ModelError> {
     restore_image_generation_results(&mut prepared.replay_context, &prepared.content);
     let content = portable_assistant_blocks(&prepared);
-    let mut assistant_items = Vec::new();
     // `prepare_assistant` already suppresses portable fallback when opaque
     // context can replay, so converters only append the lowered content.
-    append_codex_assistant(&mut assistant_items, &content)?;
+    let mut assistant_items = codex_assistant_items(&content)?;
     mark_replayed_async_function_calls(&mut assistant_items, async_call_ids);
     merge_replay_items(&mut assistant_items, prepared.replay_context);
-    input.extend(assistant_items);
+    input.extend(assistant_items.into_iter().map(InputItem::from));
     Ok(())
 }
 
@@ -540,10 +539,11 @@ fn merge_replay_items(
     *assistant_items = merged;
 }
 
-fn append_codex_assistant(
-    input: &mut Vec<serde_json::Value>,
+/// The input items of an assistant message without provider context.
+pub(crate) fn codex_assistant_items(
     blocks: &[ContentBlock],
-) -> Result<(), ModelError> {
+) -> Result<Vec<serde_json::Value>, ModelError> {
+    let mut input = Vec::new();
     let text = assistant_text(blocks);
     if !text.is_empty() {
         input.push(Value::Object(Map::from_iter([
@@ -564,7 +564,7 @@ fn append_codex_assistant(
             ])));
         }
     }
-    Ok(())
+    Ok(input)
 }
 
 fn openai_assistant_message(blocks: &[ContentBlock]) -> Result<OpenAiMessage, ModelError> {
@@ -643,31 +643,31 @@ pub(crate) fn to_openai_messages_for_target(
     messages: &[Message],
     target: Option<&crate::model::ModelIdentity>,
     replay: ChatReasoningReplay,
-) -> Result<Vec<OpenAiMessage>, ModelError> {
+) -> Result<Vec<ChatMessage>, ModelError> {
     crate::protocol::late_tool_results::normalize_late_tool_results(messages)
-        .iter()
-        .filter_map(|message| to_openai_message_for_target(message, target, replay).transpose())
+        .into_iter()
+        .filter_map(|entry| to_openai_message_for_target(entry, target, replay).transpose())
         .collect()
 }
 
 /// Lowers one history entry to a chat message; `None` for entries chat
 /// completions does not send (reasoning shifts).
 pub(crate) fn to_openai_message_for_target(
-    message: &Message,
+    entry: WireEntry<'_>,
     target: Option<&crate::model::ModelIdentity>,
     replay: ChatReasoningReplay,
-) -> Result<Option<OpenAiMessage>, ModelError> {
-    let message = match message.wire() {
-        WireMessage::System(content) => openai_text_message("system", content.to_owned()),
-        WireMessage::User(blocks) => OpenAiMessage {
-            role: "user".into(),
-            content: Some(chat_content_blocks(&blocks)),
+) -> Result<Option<ChatMessage>, ModelError> {
+    let message = match entry {
+        WireEntry::System(content) => OpenAiMessage {
+            role: "system".into(),
+            content: Some(Value::String(content.to_owned())),
             reasoning: None,
             tool_calls: None,
             tool_call_id: None,
         },
-        WireMessage::Assistant(blocks) => openai_assistant_message(blocks)?,
-        WireMessage::EnrichedAssistant(message) => {
+        WireEntry::User(content) => return Ok(Some(ChatMessage::User(content))),
+        WireEntry::Assistant(blocks) => openai_assistant_message(blocks)?,
+        WireEntry::EnrichedAssistant(message) => {
             let fallback_target = message.provenance.clone().unwrap_or_else(|| {
                 crate::model::ModelIdentity::new("foreign", "openai-chat-completions", "foreign")
             });
@@ -679,7 +679,7 @@ pub(crate) fn to_openai_message_for_target(
                 synthesize,
             )?
         }
-        WireMessage::AbortedAssistant(message) => {
+        WireEntry::AbortedAssistant(message) => {
             let mut enriched = crate::protocol::aborted_replay::aborted_replay_message(
                 message,
                 aborted_content_as_non_executable(message),
@@ -694,28 +694,12 @@ pub(crate) fn to_openai_message_for_target(
             let synthesize = synthesizes_tool_reasoning(enriched.provenance.as_ref(), target);
             openai_prepared_assistant(prepare_assistant(enriched, target), replay, synthesize)?
         }
-        // `to_openai_messages_for_target` has already moved result images
-        // into the user message after the result run.
-        WireMessage::ToolResult(result) => OpenAiMessage {
-            role: "tool".into(),
-            content: Some(json!(result.content)),
-            reasoning: None,
-            tool_calls: None,
-            tool_call_id: Some(result.id.clone()),
-        },
-        WireMessage::ReasoningShift(_) => return Ok(None),
+        // `to_openai_messages_for_target` has already put the result's images
+        // into a user entry after the result run.
+        WireEntry::ToolResult(result) => return Ok(Some(ChatMessage::ToolOutput(result))),
+        WireEntry::ReasoningShift(_) => return Ok(None),
     };
-    Ok(Some(message))
-}
-
-fn openai_text_message(role: &str, content: String) -> OpenAiMessage {
-    OpenAiMessage {
-        role: role.into(),
-        content: Some(Value::String(content)),
-        reasoning: None,
-        tool_calls: None,
-        tool_call_id: None,
-    }
+    Ok(Some(ChatMessage::Built(message)))
 }
 
 fn tool_call_to_openai(call: &ToolCall) -> Result<OpenAiToolCall, ModelError> {
@@ -729,51 +713,6 @@ fn tool_call_to_openai(call: &ToolCall) -> Result<OpenAiToolCall, ModelError> {
             arguments,
         },
     })
-}
-
-fn chat_content_blocks(blocks: &[ContentBlock]) -> serde_json::Value {
-    let content = blocks
-        .iter()
-        .map(|block| match block {
-            ContentBlock::Text(text) => json!({ "type": "text", "text": text }),
-            ContentBlock::Image(image) => Value::Object(Map::from_iter([
-                ("type".into(), "image_url".into()),
-                (
-                    "image_url".into(),
-                    Value::Object(Map::from_iter([(
-                        "url".into(),
-                        Value::String(format!("data:{};base64,{}", image.mime_type, image.data)),
-                    )])),
-                ),
-            ])),
-            ContentBlock::ToolCall(call) => Value::Object(Map::from_iter([
-                ("type".into(), "text".into()),
-                ("text".into(), Value::String(render_tool_call(call))),
-            ])),
-        })
-        .collect::<Vec<_>>();
-    Value::Array(content)
-}
-
-fn codex_content_blocks(blocks: &[ContentBlock]) -> serde_json::Value {
-    let content = blocks
-        .iter()
-        .map(|block| match block {
-            ContentBlock::Text(text) => json!({ "type": "input_text", "text": text }),
-            ContentBlock::Image(image) => Value::Object(Map::from_iter([
-                ("type".into(), "input_image".into()),
-                (
-                    "image_url".into(),
-                    Value::String(format!("data:{};base64,{}", image.mime_type, image.data)),
-                ),
-            ])),
-            ContentBlock::ToolCall(call) => Value::Object(Map::from_iter([
-                ("type".into(), "input_text".into()),
-                ("text".into(), Value::String(render_tool_call(call))),
-            ])),
-        })
-        .collect::<Vec<_>>();
-    Value::Array(content)
 }
 
 /// Placeholder for an assistant image neither OpenAI protocol can encode.
@@ -797,7 +736,7 @@ fn assistant_text(blocks: &[ContentBlock]) -> String {
         .join("\n")
 }
 
-fn render_tool_call(call: &ToolCall) -> String {
+pub(super) fn render_tool_call(call: &ToolCall) -> String {
     let arguments = serde_json::to_string_pretty(&call.arguments)
         .unwrap_or_else(|_| call.arguments.to_string());
     format!("Tool call: {}\n{}", call.name, arguments)

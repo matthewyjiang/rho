@@ -149,7 +149,8 @@ impl Rtk {
         cwd: &Path,
         environment: &ProcessEnvironment,
     ) -> Prepared {
-        if disabled_in(environment) {
+        // Known to be unavailable: don't search `PATH` for it at each command.
+        if self.available.get() == Some(&false) || disabled_in(environment) {
             return Prepared::unchanged(command);
         }
         let Some(mut rtk) = self.command(cwd, environment) else {
@@ -168,10 +169,31 @@ impl Rtk {
 
     /// `None` when `environment` cannot be applied; RTK then stays out of the way.
     fn command(&self, cwd: &Path, environment: &ProcessEnvironment) -> Option<Command> {
-        let mut command = Command::new(&self.program);
+        let mut command = self.program_command(cwd, environment);
         command.args(&self.program_args).current_dir(cwd);
         crate::apply_process_environment(&mut command, environment).ok()?;
         Some(command)
+    }
+
+    /// `rtk` as the child will find it, on the `PATH` of `environment`, so
+    /// that starting it doesn't fork this process
+    /// ([`crate::process_session::program_on_path`]).
+    fn program_command(&self, cwd: &Path, environment: &ProcessEnvironment) -> Command {
+        #[cfg(unix)]
+        {
+            let path = process_variable(environment, "PATH");
+            let found =
+                crate::process_session::program_on_path(&self.program, path.as_deref(), cwd);
+            if let Some(found) = found {
+                use std::os::unix::process::CommandExt;
+                let mut command = Command::new(found);
+                command.as_std_mut().arg0(&self.program);
+                return command;
+            }
+        }
+        #[cfg(not(unix))]
+        let _ = (cwd, environment);
+        Command::new(&self.program)
     }
 
     async fn is_available(&self, cwd: &Path, environment: &ProcessEnvironment) -> bool {

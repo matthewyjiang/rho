@@ -74,8 +74,10 @@ browsing, so large inventories stay out of context.
 
 A nested call's images, such as a browser screenshot, reach the model with the
 `codemode` result, also when the script fails. What it shows besides text, such
-as a `ui` form, a browser tab or an MCP image, shows on the `codemode` call in
-clients.
+as a browser tab or an MCP image, shows on the `codemode` call in clients. Each
+[surface](/tools-workspace#surfaces) a script's `ui` calls show appears as a
+`ui` call of its own, and comes back with the session. A script may show up to
+4 MiB of surface messages; the `ui` call after that is refused.
 
 Set the mode in [configuration](/configuration#codemode) or with
 `/codemode on|only` in the [interactive TUI](/interactive-tui). The command

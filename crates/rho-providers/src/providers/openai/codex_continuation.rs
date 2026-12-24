@@ -1,10 +1,13 @@
 use std::collections::{BTreeMap, BTreeSet};
 
-use serde_json::{json, Value};
+use serde_json::{json, Map, Value};
 
-use crate::model::{ContentBlock, Message, ModelError, ModelResponse, WireMessage};
+use crate::model::{ContentBlock, Message, ModelResponse};
 
-use crate::protocol::openai_responses::codex_input_items;
+use crate::protocol::{
+    openai_responses::{codex_assistant_items, InputItem, ResponsesBody},
+    shared_content::{UserContent, WireEntry},
+};
 
 /// Holds the canonical boundary between a completed Responses request and the
 /// next one. A continuation is valid only when the next locally generated
@@ -18,58 +21,46 @@ pub(super) struct CodexContinuationState {
 
 #[derive(Clone, Debug)]
 pub(super) struct CodexContinuationCandidate {
-    pub(super) request_properties: Value,
-    pub(super) input: Vec<Value>,
+    pub(super) request_properties: Map<String, Value>,
+    pub(super) input: Vec<InputItem>,
 }
 
 #[derive(Clone, Debug)]
 pub(super) struct CodexContinuationResponse {
     response_id: Option<String>,
-    server_output_items: Vec<Value>,
-    local_output_items: Option<Vec<Value>>,
+    server_output_items: Vec<InputItem>,
+    local_output_items: Option<Vec<InputItem>>,
 }
 
 #[derive(Clone, Debug)]
 struct CodexContinuationSnapshot {
     response_id: String,
-    request_properties: Value,
-    request_input: Vec<Value>,
-    server_output_items: Vec<Value>,
-    local_output_items: Option<Vec<Value>>,
+    request_properties: Map<String, Value>,
+    request_input: Vec<InputItem>,
+    server_output_items: Vec<InputItem>,
+    local_output_items: Option<Vec<InputItem>>,
 }
 
 impl CodexContinuationCandidate {
-    pub(super) fn history_input(&self) -> &[Value] {
+    pub(super) fn history_input(&self) -> &[InputItem] {
         split_request_context(&self.input).0
     }
 
-    pub(super) fn from_responses_body(body: &Value) -> Result<Self, ModelError> {
-        let input = body
-            .get("input")
-            .and_then(Value::as_array)
-            .ok_or_else(|| ModelError::InvalidResponse("Codex body missing input".into()))?
-            .clone();
-        let properties = body.as_object().ok_or_else(|| {
-            ModelError::InvalidResponse("Codex body must be a JSON object".into())
-        })?;
-        let request_properties = Value::Object(
-            properties
-                .iter()
-                .filter(|(key, _)| !matches!(key.as_str(), "input" | "previous_response_id"))
-                .map(|(key, value)| (key.clone(), value.clone()))
-                .collect(),
-        );
-
-        Ok(Self {
-            request_properties,
-            input,
-        })
+    /// Shares the input of `body`.
+    pub(super) fn from_responses_body(body: &ResponsesBody) -> Self {
+        Self {
+            request_properties: body.members_without(&["input", "previous_response_id"]),
+            input: body.input().to_vec(),
+        }
     }
 
-    fn continuation_body(&self, previous_response_id: &str, input: Vec<Value>) -> Value {
-        let mut body = self.request_properties.clone();
-        body["input"] = Value::Array(input);
-        body["previous_response_id"] = Value::String(previous_response_id.into());
+    fn continuation_body(
+        &self,
+        previous_response_id: &str,
+        input: Vec<InputItem>,
+    ) -> ResponsesBody {
+        let mut body = ResponsesBody::new(self.request_properties.clone(), input);
+        body.set("previous_response_id", previous_response_id);
         body
     }
 }
@@ -77,7 +68,7 @@ impl CodexContinuationCandidate {
 /// Only the contiguous trailing SDK-attributed context is ephemeral. Never
 /// remove matching items from the middle of history: rewrites there must still
 /// invalidate continuation. This is attribution, not snapshot authority.
-pub(super) fn split_request_context(input: &[Value]) -> (&[Value], &[Value]) {
+pub(super) fn split_request_context(input: &[InputItem]) -> (&[InputItem], &[InputItem]) {
     let history_len = input
         .iter()
         .rposition(|item| !is_request_context_item(item))
@@ -85,32 +76,17 @@ pub(super) fn split_request_context(input: &[Value]) -> (&[Value], &[Value]) {
     input.split_at(history_len)
 }
 
-fn is_request_context_item(item: &Value) -> bool {
-    let Some(message) = item.as_object().filter(|message| message.len() == 2) else {
+fn is_request_context_item(item: &InputItem) -> bool {
+    let InputItem::User(UserContent::Blocks(blocks)) = item else {
         return false;
     };
-    if message.get("role").and_then(Value::as_str) != Some("user") {
-        return false;
-    }
-    let Some(content) = message.get("content").and_then(Value::as_array) else {
-        return false;
-    };
-    fn text(block: &Value) -> Option<&str> {
-        let block = block.as_object().filter(|block| block.len() == 2)?;
-        (block.get("type")?.as_str()? == "input_text")
-            .then(|| block.get("text")?.as_str())
-            .flatten()
-    }
-    let [header, data] = content.as_slice() else {
-        return false;
-    };
-    let (Some(header), Some(_)) = (text(header), text(data)) else {
+    let [ContentBlock::Text(header), ContentBlock::Text(_)] = &blocks[..] else {
         return false;
     };
     // Recognition depends on the SDK attribution header, not the payload. Do
     // not duplicate its literal or copy potentially large checklist data.
     let probe = Message::model_context(String::new());
-    let WireMessage::User(attributed) = probe.wire() else {
+    let WireEntry::User(UserContent::Blocks(attributed)) = WireEntry::from(&probe) else {
         return false;
     };
     matches!(attributed.first(), Some(ContentBlock::Text(expected)) if expected == header)
@@ -123,11 +99,7 @@ impl CodexContinuationResponse {
         server_output_items: Vec<Value>,
     ) -> Self {
         let ModelResponse::Assistant(blocks) = response;
-        let local_output_items = codex_input_items(
-            &[Message::Assistant(blocks.clone().into())],
-            &mut Vec::new(),
-        )
-        .ok();
+        let local_output_items = codex_assistant_items(blocks).ok();
         let local_output_items = local_output_items.filter(|local_output_items| {
             canonical_server_output_items(&server_output_items)
                 .is_some_and(|server_output_items| server_output_items == *local_output_items)
@@ -137,11 +109,14 @@ impl CodexContinuationResponse {
         // match the next request's replayed input.
         let local_output_items = local_output_items.map(|mut items| {
             stamp_async_function_calls(&mut items, &server_output_items);
-            items
+            items.into_iter().map(InputItem::from).collect()
         });
         Self {
             response_id,
-            server_output_items,
+            server_output_items: server_output_items
+                .into_iter()
+                .map(InputItem::from)
+                .collect(),
             local_output_items,
         }
     }
@@ -240,7 +215,7 @@ impl CodexContinuationState {
     pub(super) fn continuation_delta(
         &mut self,
         candidate: &CodexContinuationCandidate,
-    ) -> Option<Value> {
+    ) -> Option<ResponsesBody> {
         let delta = self.matching_delta(candidate);
         if delta.is_none() {
             self.reset();
@@ -248,7 +223,7 @@ impl CodexContinuationState {
         delta
     }
 
-    fn matching_delta(&self, candidate: &CodexContinuationCandidate) -> Option<Value> {
+    fn matching_delta(&self, candidate: &CodexContinuationCandidate) -> Option<ResponsesBody> {
         let snapshot = self.snapshot.as_ref()?;
         if snapshot.request_properties != candidate.request_properties
             || snapshot.server_output_items.is_empty()
@@ -258,10 +233,11 @@ impl CodexContinuationState {
 
         // Persistent turns replay the native output verbatim, not the
         // portable canonicalization used for ordinary tool continuations.
-        let local_output_items = if candidate.request_properties["reasoning"]["experimental"]
-            .get("persistent")
-            .is_some()
-        {
+        let persistent = candidate
+            .request_properties
+            .get("reasoning")
+            .is_some_and(|reasoning| reasoning.pointer("/experimental/persistent").is_some());
+        let local_output_items = if persistent {
             snapshot.server_output_items.as_slice()
         } else {
             snapshot.local_output_items.as_deref()?

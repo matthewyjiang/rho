@@ -392,7 +392,7 @@ pub(in crate::app) fn loaded_agent_with(
         auth: &saved.auth,
     });
     let mut bound = bind(definition, selection, launch_agent, &config)?;
-    bound.origin = (bound.definition() == current).then_some(entry.metadata.origin);
+    bound.origin = Some(entry.metadata.origin);
     let config = bound
         .rho_config()
         .cloned()
