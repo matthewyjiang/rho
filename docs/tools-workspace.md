@@ -138,7 +138,7 @@ Details: [Browser](/tools-workspace/browser).
 
 ## Surfaces
 
-The `ui` tool lets the model show the user a small interface in the transcript, such as a confirmation, a form, or a result card, and read what the user does on it. The model writes the surface in [A2UI](https://a2ui.org) Express, a compact notation for A2UI v1.0. The daemon compiles the block, checks it against the basic catalog and the surfaces the session already has, and sends the resulting A2UI messages to the session's clients. A block that does not compile or check is the call's error, with its line and column, so the model corrects it in the same turn.
+The `ui` tool lets the model show the user a small interface in the transcript, such as a confirmation, a form, or a result card, and read what the user does on it. The model writes the surface in [A2UI](https://a2ui.org) Express, a compact notation for A2UI v1.0. The daemon compiles the block, checks it against the basic and Rho catalogs and the surfaces the session already has, and sends the resulting A2UI messages to the session's clients. A block that does not compile or check is the call's error, with its line and column, so the model corrects it in the same turn.
 
 | Argument | Meaning |
 | --- | --- |
@@ -149,6 +149,16 @@ The `ui` tool lets the model show the user a small interface in the transcript, 
 One call shows or updates one surface. An action the user takes after the call returned reaches the model as a message at its turn's next boundary; an idle session starts a turn for it when its client asked for [`idle_wake: turn`](/protocol#a-session-s-setup), and otherwise gets it with the next prompt.
 
 The notation is long, so the tool's description leaves it out: the model reads it once from a `ui` call with `notation: true`, which shows nothing. An agent on [another runtime](/daemon#external-agent-sessions) that gets `ui` reads it the same way. The error of a block that does not compile says how to get it. Only a daemon session whose client asked for surfaces when it opened the session has the tool. Rho's terminal UI draws them ([below](#surfaces-in-the-terminal-ui)). `rho run`, `rho attach`, the ACP server, sessions an agent starts, and subagents do not have the tool yet. Writing a client that draws them: [Protocol](/protocol#surfaces).
+
+`Collapsible` expands in place, so you can read an item's details without losing the list. Its title is text, not a button. Actions stay beside the title whether the item is open or closed. Use `Modal` for a separate step. Rho supplies the catalog IDs.
+
+```text
+root = Collapsible("Merge **#482**?", Text("All checks passed."), icon="help", actions=[merge, hold], waits=true)
+merge = Button(Text("Merge"), "primary", Event("merge"))
+hold = Button(Text("Hold"), action=Event("hold"))
+```
+
+`open=true` starts it expanded. After that the reader decides, even across updates, until an entire call leaves the component out. `waits=true` marks an item that needs an answer or action, not finished work. Both default to false.
 
 ### Surfaces in the terminal UI
 
@@ -171,7 +181,9 @@ Typing on a focused field starts editing it, and a paste goes into the field bei
 
 Pressing a button whose action is an event sends it to the session and returns the keyboard to the composer. A waiting `ui` call returns the action; otherwise an idle session starts a turn to read it. A button that opens a link does not start a browser: the terminal UI prints the link as a notice.
 
-Each component of the A2UI basic catalog has a terminal form:
+After the session accepts an answer, `✓` marks the button you pressed. Its section's buttons lock until that section changes or the turn ends. Outside a section, buttons with the same parent lock until the surface changes or the turn ends. Updates keep the keyboard on the same control. If it disappears, Enter cannot answer the item that took its place.
+
+The terminal draws these components:
 
 | Component | Drawn as |
 | --- | --- |
@@ -186,6 +198,7 @@ Each component of the A2UI basic catalog has a terminal form:
 | `Slider` | `━━━━●──── 3` |
 | `Tabs` | A tab bar with the active tab bold in the accent color over a heavy rule, then that tab's content |
 | `Modal` | Its trigger as `▸ label`, and `▾ label` once opened, with the content in a border below it |
+| `Collapsible` | Enter or Space on `▸ title` expands the content below it. Tab visits its actions, then its content if open. |
 | `Icon` | One glyph for each icon name, `◆` for a name without one |
 | `Divider` | A rule |
 | `Image`, `Video`, `AudioPlayer` | One line with the description and the URL |

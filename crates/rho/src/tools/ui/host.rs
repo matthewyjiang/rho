@@ -42,7 +42,8 @@ const ALLOWED: [AllowedMessage; 4] = [
 const MAX_RESOLVED: usize = 2_000;
 
 static EXPRESS: LazyLock<Express> = LazyLock::new(|| {
-    Express::new(vec![Catalog::basic().clone()]).expect("the basic catalog compiles")
+    Express::with_default(Catalog::basic().clone(), vec![Catalog::rho().clone()])
+        .expect("the basic and Rho catalogs compile together")
 });
 
 static EXPRESS_PROMPT: LazyLock<String> = LazyLock::new(|| {
@@ -55,7 +56,7 @@ static EXPRESS_PROMPT: LazyLock<String> = LazyLock::new(|| {
         .expect("a prompt without examples has nothing to decompile")
 });
 
-/// The Express notation for the basic catalog, which a `ui` call with
+/// The Express notation for both catalogs, which a `ui` call with
 /// `notation: true` returns.
 pub(crate) fn express_prompt() -> &'static str {
     &EXPRESS_PROMPT
@@ -215,6 +216,9 @@ fn new_processor() -> MessageProcessor {
     processor
         .add_catalog(Catalog::basic().clone(), Functions::basic())
         .expect("the basic catalog compiles");
+    processor
+        .add_catalog(Catalog::rho().clone(), Functions::new())
+        .expect("the Rho catalog compiles");
     processor
 }
 
@@ -519,7 +523,7 @@ fn one_surface(messages: &[Value]) -> Result<String, String> {
 
 /// Queues the children `property` holds, each with the scope to resolve
 /// it in.
-fn children(property: &Resolved, pending: &mut Vec<(String, Scope)>) {
+pub(crate) fn children(property: &Resolved, pending: &mut Vec<(String, Scope)>) {
     match property {
         Resolved::Child(child) => pending.push((child.id.clone(), child.scope.clone())),
         Resolved::Children(all) => {

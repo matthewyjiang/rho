@@ -5078,7 +5078,7 @@ dependencies = [
 
 [[package]]
 name = "rho-a2ui"
-version = "0.1.1"
+version = "0.2.0"
 dependencies = [
  "chrono",
  "fancy-regex 0.16.2",
