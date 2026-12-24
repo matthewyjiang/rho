@@ -38,7 +38,9 @@ fn one_tui_claims_a_call() {
     let both = [a.clone(), b.clone()];
     let returned = asks("a", &[3]);
     let (newer, ended, newest) = (asks("a", &[4, 5]), failed("a", 9), asks("a", &[6]));
-    let claims: [(&str, &[&Calling], &[Calling], &[&Calling]); 8] = [
+    // What is due, all that call, and what this claims.
+    type Case<'a> = (&'a str, &'a [&'a Calling], &'a [Calling], &'a [&'a Calling]);
+    let claims: [Case; 8] = [
         ("first", &[&a], &both, &[&a]),
         ("another TUI, with one more", &[&a, &b], &both, &[&b]),
         ("a newer request", &[&newer], &both, &[&newer]),
