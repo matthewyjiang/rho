@@ -235,29 +235,43 @@ async fn undo_restores_an_agent_that_takes_its_provider_from_the_conversation() 
 }
 
 // Covers: undo handing Auto to a model that another machine picked and a
-// person here only took for conversations. Owner: shared setup's undo.
+// person here only took for conversations, or leaving a machine in Bypass to
+// avoid that. Owner: shared setup's undo.
 #[tokio::test]
 async fn undo_never_gives_auto_a_classifier_nobody_agreed_to() {
-    for later_change in [false, true] {
+    for (shared_mode, back_to_auto, later_change) in [
+        ("supervised", false, false),
+        ("auto", false, false),
+        ("auto", false, true),
+        ("bypass", true, false),
+        ("bypass", true, true),
+    ] {
         let home = TempDir::new().unwrap();
         let text = format!("[behavior]\npermission_mode = 'auto'\n[model]\n{OWN}[{CLASSIFIER}]\nreasoning = 'low'\n");
         let (store, base) = following(&home, &text, CONVERSATION_MODEL).await;
-        let auto = policy("auto", model(CLASSIFIER, "openai", "gpt-5.5"));
-        take(&store, MODE, auto).await;
+        let before = file(&store);
+        let shared = policy(shared_mode, model(CLASSIFIER, "openai", "gpt-5.5"));
+        take(&store, MODE, shared).await;
         let moved = deliver(&store, &base, claude(CONVERSATION_MODEL)).await;
         assert_eq!(moved.status, SharedStatus::Following);
-        let mut signed_in = file(&store);
-        let own = signed_in["model"].as_table_mut().unwrap();
+        let mut expected = file(&store);
+        let own = expected["model"].as_table_mut().unwrap();
         own.insert("auth".into(), "anthropic-api-key".into());
-        fs::write(home.path().join("config.toml"), signed_in.to_string()).unwrap();
+        fs::write(home.path().join("config.toml"), expected.to_string()).unwrap();
         let mut skipped = vec![SettingKey::new(CONVERSATION_MODEL)];
         if later_change {
             let next = vec![model(CONVERSATION_MODEL, "openai", "gpt-5.4")];
             take(&store, CONVERSATION_MODEL, next).await;
             skipped.clear();
         }
-        skipped.push(SettingKey::new(MODE));
-        assert_eq!(undo(&store).await, (skipped, signed_in));
+        if back_to_auto {
+            for table in ["behavior", "internal_agents"] {
+                expected[table] = before[table].clone();
+            }
+        } else {
+            skipped.push(SettingKey::new(MODE));
+        }
+        assert_eq!(undo(&store).await, (skipped, expected), "{shared_mode}");
     }
 }
 
