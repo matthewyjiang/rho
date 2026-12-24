@@ -139,8 +139,9 @@ pub(crate) struct LiveEvents {
     /// text, or a hosted tool's card. A reset discards a response only when
     /// its attempt showed one.
     attempt_streamed: bool,
-    /// The wait before a retry the run last announced, until the reset it
-    /// comes before takes it.
+    /// The wait before a retry the run last announced, until the next reset
+    /// takes it: its own, or, as a compaction's retry has none, a later one,
+    /// which [`provider_retry`] tells apart.
     retry_wait: Option<Duration>,
     /// Each steer the daemon recorded that has not applied, by the id the
     /// run accepted it under. The run's end clears it.
@@ -624,7 +625,7 @@ impl LiveEvents {
             // Comes before its reset, so the `ProviderRetry` that says what
             // the turn is doing follows it. A compaction's retry has no reset
             // and no `ProviderRetry`: only this notice tells of its wait.
-            // NEXT_MAJOR(rho-protocol): carry the retry number, its maximum and the wait on SessionEvent::ProviderRetry, send it for a compaction's retries too, and stop sending them as a notice.
+            // NEXT_MAJOR(rho-protocol): carry the retry number and its maximum on SessionEvent::ProviderRetry, send it for a compaction's retries too, and stop sending them as a notice.
             RunEvent::ProviderRetryScheduled { wait, .. } => {
                 self.retry_wait = Some(*wait);
                 retry_wait::long_wait_notice(event)
@@ -922,7 +923,8 @@ fn finished_update(
 
 /// The retry that follows a stream reset for `reason`. `scheduled` is the
 /// wait the run last announced: a failure's own, sent just before its reset.
-/// The other retries go at once, so one left from a compaction isn't theirs.
+/// No wait is scheduled for the others, so one left from a compaction isn't
+/// theirs.
 fn provider_retry(reason: &ProviderStreamResetReason, scheduled: Option<Duration>) -> WireEvent {
     let (reason, wait) = match reason {
         ProviderStreamResetReason::RetryableFailure {

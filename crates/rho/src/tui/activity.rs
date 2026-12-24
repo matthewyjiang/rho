@@ -230,6 +230,9 @@ impl ActivityPhase {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) struct ProviderRetryHint {
     pub(super) reason: ProviderStreamResetReason,
+    /// How long the turn waits before it asks again, when the daemon said.
+    /// The wait in `reason` is only what the provider asked for.
+    pub(super) wait: Option<Duration>,
 }
 
 impl ProviderRetryHint {
@@ -237,15 +240,14 @@ impl ProviderRetryHint {
     /// came from. `None` when the provider only sends a failed request
     /// again, which shows without a hint.
     pub(super) fn of(reason: RetryReason, retry_after_ms: Option<u64>) -> Option<Self> {
-        let retry_after = retry_after_ms.map(Duration::from_millis);
         let reason = match reason {
             RetryReason::RateLimit => ProviderStreamResetReason::RetryableFailure {
                 kind: ProviderErrorKind::RateLimit,
-                retry_after,
+                retry_after: None,
             },
             RetryReason::ProviderError => ProviderStreamResetReason::RetryableFailure {
                 kind: ProviderErrorKind::Other,
-                retry_after,
+                retry_after: None,
             },
             RetryReason::InvalidResponse => ProviderStreamResetReason::InvalidResponse,
             RetryReason::ContextOverflow => ProviderStreamResetReason::ContextOverflow,
@@ -254,15 +256,10 @@ impl ProviderRetryHint {
             // reason this TUI cannot say.
             _ => return None,
         };
-        Some(Self { reason })
-    }
-
-    /// How long the turn waits before it asks again.
-    pub(super) fn wait(self) -> Option<Duration> {
-        match self.reason {
-            ProviderStreamResetReason::RetryableFailure { retry_after, .. } => retry_after,
-            _ => None,
-        }
+        Some(Self {
+            reason,
+            wait: retry_after_ms.map(Duration::from_millis),
+        })
     }
 
     /// The activity rail's text with `left` of the wait to go, in whole

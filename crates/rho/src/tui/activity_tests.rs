@@ -505,11 +505,14 @@ fn a_retry_counts_its_wait_down() {
             "rate limited · retrying",
         ),
     ];
-    for (kind, retry_after, at, expected) in cases {
+    for (kind, wait, at, expected) in cases {
         let mut turn = TurnUi::default();
         turn.set_activity_phase(ActivityPhase::RetryingProvider);
-        let reason = ProviderStreamResetReason::RetryableFailure { kind, retry_after };
-        turn.set_provider_retry(ProviderRetryHint { reason }, now);
+        let reason = ProviderStreamResetReason::RetryableFailure {
+            kind,
+            retry_after: None,
+        };
+        turn.set_provider_retry(ProviderRetryHint { reason, wait }, now);
         assert_eq!(
             phase_label(turn.activity_phase(), turn.provider_retry_at(at)),
             expected

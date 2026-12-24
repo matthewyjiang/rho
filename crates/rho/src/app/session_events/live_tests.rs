@@ -871,10 +871,9 @@ fn a_discarded_response_drops_what_it_proposed() {
 // Covers: each time the run asks the provider again, clients hear why and
 // how long the run waits first, whatever the provider asked for, and a wait
 // long enough to look like a hang says which retry it is for and how long it
-// lasts. A stream reset
-// discards the response first only when its attempt streamed some: an attempt
-// that failed before streaming, as one that could not connect, restarted
-// nothing.
+// lasts. A stream reset discards the response first only when its attempt
+// streamed some: an attempt that failed before streaming, as one that could
+// not connect, restarted nothing.
 // Owner: session event live mapping
 #[test]
 fn a_retry_says_why() {
@@ -918,7 +917,7 @@ fn a_retry_says_why() {
             vec![retry(RetryReason::RateLimit, Some(300_000))],
         ),
         (
-            "failed, and the provider named no wait",
+            "could not connect, and the provider named no wait",
             vec![scheduled(2, 2)],
             unavailable(),
             vec![retry(RetryReason::ProviderError, Some(2_000))],
@@ -930,12 +929,6 @@ fn a_retry_says_why() {
             vec![retry(RetryReason::InvalidResponse, None)],
         ),
         (
-            "could not connect",
-            vec![],
-            unavailable(),
-            vec![retry(RetryReason::ProviderError, None)],
-        ),
-        (
             "context overflow",
             vec![],
             reset(ProviderStreamResetReason::ContextOverflow),
@@ -943,29 +936,37 @@ fn a_retry_says_why() {
         ),
         (
             "failed mid-stream",
-            vec![delta("partial")],
+            vec![delta("partial"), scheduled(1, 1)],
             unavailable(),
             vec![
                 WireEvent::ResponseDiscarded,
-                retry(RetryReason::ProviderError, None),
+                retry(RetryReason::ProviderError, Some(1_000)),
             ],
         ),
         (
             "failed after a hosted search",
-            vec![SessionEvent::Run(RunEvent::WebSearch {
-                detail: "rho docs".into(),
-            })],
+            vec![
+                SessionEvent::Run(RunEvent::WebSearch {
+                    detail: "rho docs".into(),
+                }),
+                scheduled(1, 1),
+            ],
             unavailable(),
             vec![
                 WireEvent::ResponseDiscarded,
-                retry(RetryReason::ProviderError, None),
+                retry(RetryReason::ProviderError, Some(1_000)),
             ],
         ),
         (
             "the retry of a streamed response could not connect",
-            vec![delta("partial"), unavailable()],
+            vec![
+                delta("partial"),
+                scheduled(1, 1),
+                unavailable(),
+                scheduled(2, 2),
+            ],
             unavailable(),
-            vec![retry(RetryReason::ProviderError, None)],
+            vec![retry(RetryReason::ProviderError, Some(2_000))],
         ),
         (
             "a wait too short to look like a hang",
