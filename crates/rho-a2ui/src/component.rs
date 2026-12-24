@@ -374,13 +374,31 @@ pub(crate) fn parse_properties(
     body: Map<String, Value>,
     def: Option<&ComponentDef>,
 ) -> Result<BTreeMap<String, Property>, Rejection> {
+    let lists: BTreeMap<String, String> = body
+        .iter()
+        .filter_map(|(name, value)| {
+            let Expr::Path(path) = Expr::from_json(value.get("@path").map(|_| value)?).ok()? else {
+                return None;
+            };
+            Some((name.clone(), path))
+        })
+        .collect();
     body.into_iter()
         .map(|(name, value)| {
             let slot = def
                 .and_then(|def| def.slots.get(&name))
                 .unwrap_or(&Slot::Value);
             let pointer = format!("/{}", escape(&name));
-            let property = parse_property(&value, slot, &pointer)?;
+            let property = match (slot, &value) {
+                (Slot::Each(list), Value::String(id)) => match lists.get(list) {
+                    Some(path) => Property::Children(ChildList::Template {
+                        path: path.clone(),
+                        component_id: id.clone(),
+                    }),
+                    None => Property::Child(id.clone()),
+                },
+                _ => parse_property(&value, slot, &pointer)?,
+            };
             Ok((name, property))
         })
         .collect()

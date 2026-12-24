@@ -43,6 +43,105 @@
         }
       },
       "required": ["component", "title", "content"]
+    },
+    "Items": {
+      "type": "object",
+      "description": "A long list the user searches, filters, groups and orders. Use it, not List, for more than about 20 items. All but `items` and the components and events take a path relative to the item, such as `finding/cause`. What needs the user comes first.",
+      "properties": {
+        "component": { "const": "Items" },
+        "items": { "$ref": "common_types.json#/$defs/DataBinding", "description": "A list in the data model. Each item is an object with an `id` that stays its own." },
+        "title": { "type": "string" },
+        "state": { "type": "string", "description": "`needs you`, `failed`, `running`, `waiting`, `disabled` or `done`. Rows are counted and grouped by it." },
+        "level": { "type": "string", "description": "How bad it is: `critical`, `high`, `medium` or `low`." },
+        "age": { "type": "string", "description": "A time, shown as an age, or a short age such as `3h`." },
+        "ask": { "type": "string", "description": "Its question to the user: an object with `text` and `options`, a list of answers." },
+        "line": {
+          "type": "array",
+          "description": "What the second line says, one or two values at best.",
+          "items": {
+            "type": "object",
+            "properties": {
+              "path": { "type": "string" },
+              "label": { "type": "string", "description": "Said before a value that isn't clear alone." },
+              "unit": { "type": "string", "description": "Said right after it, such as ` h`." }
+            },
+            "required": ["path"],
+            "additionalProperties": false
+          }
+        },
+        "details": { "$ref": "common_types.json#/$defs/Child", "x-each": "items", "description": "What a row opens to." },
+        "group": {
+          "type": "array",
+          "description": "What to group by besides the state. The first is the default.",
+          "items": {
+            "type": "object",
+            "properties": {
+              "label": { "type": "string" },
+              "path": { "type": "string" },
+              "empty": { "type": "string", "description": "The name for items without a value." },
+              "order": { "type": "array", "items": { "type": "string" }, "description": "The values in their own order." }
+            },
+            "required": ["label", "path"],
+            "additionalProperties": false
+          }
+        },
+        "filter": {
+          "type": "array",
+          "description": "What to narrow by besides the state.",
+          "items": {
+            "type": "object",
+            "properties": {
+              "label": { "type": "string" },
+              "path": { "type": "string" },
+              "empty": { "type": "string" },
+              "order": { "type": "array", "items": { "type": "string" } }
+            },
+            "required": ["label", "path"],
+            "additionalProperties": false
+          }
+        },
+        "sort": {
+          "type": "array",
+          "description": "What to order by besides the default, the most urgent first.",
+          "items": {
+            "type": "object",
+            "properties": {
+              "label": { "type": "string" },
+              "path": { "type": "string" },
+              "order": { "type": "array", "items": { "type": "string" } },
+              "descending": { "type": "boolean", "default": false }
+            },
+            "required": ["label", "path"],
+            "additionalProperties": false
+          }
+        },
+        "search": { "type": "array", "items": { "type": "string" }, "description": "Where a search looks. Without it there is none." },
+        "agent": { "type": "string", "description": "The agent on it: its session's id, or an object with `id` and `state`. What failed with an agent on it doesn't need the user." },
+        "answer": { "$ref": "common_types.json#/$defs/Action", "description": "Sent for an answer to `ask`, with `answer` in its context." },
+        "open": { "$ref": "common_types.json#/$defs/Action", "description": "Opens the agent on an item." }
+      },
+      "required": ["component", "items", "title"]
+    },
+    "Facts": {
+      "type": "object",
+      "description": "Labelled values in columns. One the data lacks is left out, and true and false read Yes and No.",
+      "properties": {
+        "component": { "const": "Facts" },
+        "facts": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "label": { "type": "string" },
+              "path": { "type": "string", "description": "Relative to the item in `details` of Items, else to the data model." },
+              "unit": { "type": "string" }
+            },
+            "required": ["label", "path"],
+            "additionalProperties": false
+          }
+        }
+      },
+      "required": ["component", "facts"]
     }
   }
 }

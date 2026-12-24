@@ -9,6 +9,11 @@ use serde_json::{Map, Value};
 use crate::schema;
 use crate::shape;
 
+/// The schema keyword that names the property whose list a child repeats
+/// over. Without it, a renderer would resolve the child, and check it, in
+/// the scope of its parent instead of in each item's.
+const EACH: &str = "x-each";
+
 /// What a property holds, by its schema.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Slot {
@@ -18,6 +23,9 @@ pub(crate) enum Slot {
     Child,
     /// A `ChildList`: ids, or a template over a data model list.
     ChildList,
+    /// One child component, instantiated for each item of the data model
+    /// list that this other property is bound to (`x-each`).
+    Each(String),
     /// An `Action`.
     Action,
     /// A list whose items hold one of the kinds above.
@@ -54,7 +62,10 @@ fn slot<'a>(schema: &'a Value, defs: &'a Map<String, Value>, visited: &mut Vec<&
             return found;
         }
         return match common_type(reference) {
-            Some("ComponentId" | "Child") => Slot::Child,
+            Some("ComponentId" | "Child") => match map.get(EACH).and_then(Value::as_str) {
+                Some(list) => Slot::Each(list.to_owned()),
+                None => Slot::Child,
+            },
             Some("ChildList") => Slot::ChildList,
             Some("Action") => Slot::Action,
             _ => Slot::Value,

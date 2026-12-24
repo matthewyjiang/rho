@@ -27,6 +27,14 @@ Rho's `ui` tool uses `Express::with_default(Catalog::basic().clone(), vec![Catal
 
 `Catalog::rho()` adds `Collapsible(title, content, icon=?, actions=?, open=?, waits=?)`. Its title toggles the content in place. Actions stay visible either way, and `open` sets only the initial state (closed by default). Pass `waits=true` by name for an item the user needs to answer or act on. It defaults to false and does not affect rendering.
 
+It also adds `Items`, a long list the user searches, filters, groups and orders, and `Facts`, labelled values in columns. What isn't drawing is here, so that every client shows the same rows, groups, order and words:
+
+- `Items` holds the list. Build it with `ItemsSpec::read` and `Items::new`, then give it data with `replace`, `change` and `remove`, or with `written` after a write to the data model. A change reads only its item. `lines` returns what shows. Between `enter` and `leave` no row moves, and `unseen` counts what `arrange` would bring in.
+- `Fact::read` returns the labelled values of a `Facts`.
+- `State`, `Standing` and `Level` are the words for items, and their order.
+
+None of it reads a clock: `Row::age` takes `now`. `details` of `Items` is a child repeated over `items`, as `x-each` in the catalog says, so it resolves in each item's scope.
+
 - `compile(block, surface_id)` parses a block with a hand-written parser for upstream's `Express.g4`, and returns `createSurface`, `updateComponents`, `updateDataModel`, `deleteSurface` and `callRendererFunction` messages as JSON. Every component it emits is checked against its catalog with `CatalogValidator`. A failure is an `ExpressError`: its kind (parse, validation or catalog), a message written for the model, and the line and column of the construct at fault.
 - `decompile(messages)` writes messages back as one block that compiles to them. Prompt examples and catalog instructions are authored as messages and shown this way.
 - `prompt(options)` renders the syntax, each component and function as a positional signature, the system functions, the catalogs' instructions and any examples. `PromptOptions` says which messages the model may produce and whether it frames its block in `<a2ui>` tags; rho passes the block as a tool argument, so the default is no framing.
