@@ -237,10 +237,10 @@ async fn a_linked_machine_that_shares_stays_listed_until_it_stops_or_is_unlinked
     };
     // Before this machine shares, so that a person sees who does.
     says(&store, sharing(&peer)).await;
-    let listed = SharedMachine::new(peer.clone(), false);
+    let listed = SharedMachine::new(peer.clone(), /*received*/ false);
     assert_eq!(store.get().await.unwrap().machines, vec![listed.clone()]);
     let joined = store.start().await.unwrap();
-    let this = SharedMachine::new(joined.writer.unwrap(), true);
+    let this = SharedMachine::new(joined.writer.unwrap(), /*received*/ true);
     let both = vec![this.clone(), listed.clone()];
     assert_eq!(joined.machines, both);
     assert!(joined.can_undo);

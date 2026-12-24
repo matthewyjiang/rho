@@ -104,7 +104,10 @@ impl SharedStore {
     /// two were apart: it is offered no settings until it says so again.
     pub(in crate::app) async fn connected(&self, machine: &DaemonId) {
         let mut told = self.lock.lock().await;
-        self.hear(told.entry(machine.clone()).or_default(), None);
+        self.hear(
+            told.entry(machine.clone()).or_default(),
+            /*shares*/ None,
+        );
     }
 
     /// Takes a machine's word on whether it shares, `None` to forget it.
@@ -135,7 +138,10 @@ impl SharedStore {
     /// Notes that `machine` is linked with this one no more.
     pub(in crate::app) async fn unlinked(&self, machine: &DaemonId) -> Result<(), RpcError> {
         let mut told = self.lock.lock().await;
-        self.hear(told.entry(machine.clone()).or_default(), None);
+        self.hear(
+            told.entry(machine.clone()).or_default(),
+            /*shares*/ None,
+        );
         let mut state = self.load()?;
         if state.peers.remove(machine).is_some() {
             self.save(&state)?;

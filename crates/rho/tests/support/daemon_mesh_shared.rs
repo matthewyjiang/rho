@@ -224,18 +224,18 @@ async fn a_machine_with_nothing_to_share_is_told_from_one_that_sleeps() {
     link(&here, &there).await;
     share(&[&here]).await;
     share(&[&there]).await;
-    wait_received(&here, &there, true).await;
-    wait_received(&there, &here, true).await;
+    wait_received(&here, &there, /*received*/ true).await;
+    wait_received(&there, &here, /*received*/ true).await;
 
     // It starts anew while the two stay connected.
     start_anew(&there).await;
-    wait_received(&here, &there, true).await;
+    wait_received(&here, &there, /*received*/ true).await;
 
     there.sleep().await;
     start_anew(&here).await;
-    wait_received(&here, &there, false).await;
+    wait_received(&here, &there, /*received*/ false).await;
     there.wake().await;
-    wait_received(&here, &there, true).await;
+    wait_received(&here, &there, /*received*/ true).await;
 }
 
 /// Has a person stop sharing on `machine`, then start again.

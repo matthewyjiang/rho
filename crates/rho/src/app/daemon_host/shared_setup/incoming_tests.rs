@@ -128,8 +128,8 @@ async fn a_restricted_machine_is_listed_and_changes_nothing_else() {
     let before = held(&store);
     let peer = SharedWriter::new(limited(), Uuid::new_v4().to_string());
     let listed = vec![
-        SharedMachine::new(this.clone(), true),
-        SharedMachine::new(peer.clone(), true),
+        SharedMachine::new(this.clone(), /*received*/ true),
+        SharedMachine::new(peer.clone(), /*received*/ true),
     ];
     let mut brought = bringing(&peer, 45);
     brought.stops = vec![
@@ -249,8 +249,8 @@ async fn a_late_answer_does_not_undo_what_the_machine_said_since() {
     let this = start(&store).await;
     let peer = writer();
     let nothing = SharedExchange::default;
-    let this = SharedMachine::new(this, true);
-    let listed = SharedMachine::new(peer.clone(), false);
+    let this = SharedMachine::new(this, /*received*/ true);
+    let listed = SharedMachine::new(peer.clone(), /*received*/ false);
     for (call, answer, records, machines) in [
         (sharing(&peer), nothing(), 1, vec![this.clone(), listed]),
         (nothing(), sharing(&peer), 0, vec![this]),
