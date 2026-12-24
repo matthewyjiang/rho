@@ -670,7 +670,7 @@
             }
           ],
           "default": "undetermined",
-          "description": "Absent: `undetermined`."
+          "description": "Absent: `undetermined`. The summary's says whether it was absent."
         },
         "merged_at": {
           "anyOf": [
@@ -750,7 +750,7 @@
               "type": "null"
             }
           ],
-          "description": "Absent when the adapter does not say, which is not the same as `none`."
+          "description": "Absent when the adapter does not say, which is not the same as `none`.\n\n# Next major\n\nNEXT_MAJOR(rho-protocol): remove forge_adapter::Detail::{review, mergeable}, which its summary has."
         },
         "rollup": {
           "anyOf": [
