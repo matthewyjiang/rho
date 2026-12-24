@@ -240,16 +240,47 @@ denial, and they cannot rewrite tool arguments.
 
 ## Trust
 
-User hooks are your own files and always load. Project hooks stay inert until
-you say the workspace is trusted:
+User hooks are your own files and always load. Project hooks stay off until
+you trust projects' hooks, in every project you open:
+
+```toml
+# ~/.rho/config.toml
+[behavior]
+trust_project_hooks = true
+```
+
+The setting covers every session on this machine, whether you open it from a
+terminal, Rho UI, the mobile app, or a linked machine. It counts when a session
+opens, so an open session keeps the trust it has until you open it again.
+**Until it is on, a project's hooks that block commands don't run either.**
+While you have never set it, a new session in a project with hooks tells you
+once that they are off.
+
+`RHO_TRUST_PROJECT_HOOKS` overrides the setting for the sessions you open with
+it: `1` trusts the project's hooks, and any other value doesn't. A `rho`
+command that a session's shell runs is a terminal session of its own and
+follows the same rule.
 
 ```sh
 RHO_TRUST_PROJECT_HOOKS=1 rho
 ```
 
-This is the same family as `RHO_TRUST_PROJECT_AGENTS` and
-`RHO_TRUST_PROJECT_PLUGINS`. Until then Rho ignores
-`<project>/.rho/hooks.toml` and says so once.
+- **An app that doesn't know the setting:** its sessions run no project hooks
+  unless it sends `RHO_TRUST_PROJECT_HOOKS=1`. An older Rho UI has its own
+  switch, and Rho can't tell when that is off.
+- **A session that an agent starts:** it follows the setting only if the agent's
+  own session trusts its project's hooks. Rho doesn't check this for a session
+  started from a linked machine.
+- **A session that Rho opens by itself**, such as for pull request news: if it
+  trusted its project's hooks, it still does while the setting is on, and runs
+  without them once the setting is off. If you have never set it, Rho opens the
+  session by itself only if its project has no hooks, and without the trust, so
+  hooks added later don't run. Otherwise, open it yourself, or set it either
+  way: news that waited then opens the session at once if you set it in Rho UI,
+  and with the next news if you edit `config.toml`. A trigger's run waits for
+  the trigger's next run, or for you to open the session.
+- **A bridge:** `RHO_TRUST_PROJECT_HOOKS` in the bridge's own environment does
+  nothing. Use the setting.
 
 Before you grant trust, read the spawn contract with `/hooks` or
 `rho(action="hooks")`. Rho parses valid project definitions for inspection but

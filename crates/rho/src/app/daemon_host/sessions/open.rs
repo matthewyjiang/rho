@@ -28,7 +28,8 @@
 //! and workflow runs use its client's environment, not the daemon's (#1659):
 //! the opening client's, then each prompting client's (see
 //! [`session_environment`]). Its project trust (`RHO_TRUST_PROJECT_*`) is
-//! the opening client's for as long as the daemon has it loaded (#1779).
+//! the opening client's for as long as the daemon has it loaded (#1779), its
+//! trust in the project's hooks the setting's where that client says nothing.
 
 use std::{
     path::{Path, PathBuf},
@@ -79,7 +80,7 @@ use crate::{
     session_environment::{Ambient, SessionEnvironment},
     session_temp_dir::{self, SessionTempDir},
     tools::mcp::McpAuthorizationMode,
-    workspace::{ProjectTrust, ProjectTrusts},
+    workspace::{HooksSaid, ProjectTrust, ProjectTrusts},
 };
 
 /// The directory a session works in: an existing directory, canonicalized
@@ -274,6 +275,9 @@ async fn open_on_own_model(
 pub(super) struct OpenWith {
     /// The environment the session's children start in.
     pub(super) environment: Ambient,
+    /// What it says of the project's hooks, which `environment` alone does
+    /// not tell.
+    pub(super) hooks: HooksSaid,
     /// The client's choices for the session.
     pub(super) setup: SessionSetup,
     /// What a turn the request starts may do through session control, which
@@ -410,9 +414,10 @@ pub(super) async fn open_session(
         rho_protocol::SignIn::Required => SignIn::Required,
         rho_protocol::SignIn::Later => SignIn::Optional,
     };
+    let hooks = with.hooks.decide(ProjectTrust::of_hooks_setting(&global));
     open_runtime(
         opening,
-        SessionEnvironment::new(with.environment.clone()),
+        SessionEnvironment::new(with.environment.clone()).with_hooks_trust(hooks),
         setup,
         Purpose::Run {
             sign_in,

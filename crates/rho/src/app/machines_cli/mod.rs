@@ -40,6 +40,7 @@ use super::{
 };
 use crate::{cli::MachinesCommand, daemon::ConnectAs};
 use sync_text::SyncState;
+pub(crate) use sync_text::{may_conflict, restrictions};
 use text::Listing;
 
 pub(crate) use host_key::{OfferedKey, Refused};
@@ -48,7 +49,9 @@ pub(crate) use link::NoLinkString;
 pub(crate) use ssh::{SshFailure, INSTALL_COMMAND};
 pub(crate) use ssh_hosts::{is_host, ssh_hosts};
 pub(crate) use steps::*;
-pub(crate) use text::{and_list, link_state, may_here, may_there, shown_folder, Clock, Reader};
+pub(crate) use text::{
+    and_list, link_state, may_here, may_there, shown_folder, whose_value, Clock, Reader,
+};
 
 /// How often a command waiting for another machine or a device to take
 /// its string asks the daemon whether one has.

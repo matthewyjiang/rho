@@ -148,6 +148,12 @@ impl ConfigStore {
         )
     }
 
+    /// The setting that trusts projects' hooks as last read, `None` while
+    /// nobody chose, for what cannot wait for a read.
+    pub(super) fn last_hooks_setting(&self) -> Option<bool> {
+        self.config().as_ref()?.trust_project_hooks
+    }
+
     /// The config a session opens to run with: `config.toml` as it is now,
     /// after reading it again if it changed. A file that does not load fails
     /// the open, naming each problem, rather than leave the session on the

@@ -19,12 +19,14 @@ mod keys;
 mod opt_in;
 mod person;
 mod reads;
+mod recipient;
 mod redact;
 mod refs;
 mod schema;
 mod snapshot;
 mod tabs;
 mod text;
+mod typing;
 mod view;
 
 use super::sdk_registry::{StaticToolBundle, ToolBundle};

@@ -609,6 +609,7 @@ async fn dispatch_enforces_the_handshake_and_rejects_unknown_requests() {
                 (DEVICE_REVOKE, None, CAPABILITY_REQUIRED),
                 (HOOKS_CONFIG_SET, None, CAPABILITY_REQUIRED),
                 (HOOKS_FILE_SET, None, CAPABILITY_REQUIRED),
+                (HOOKS_TRUST_SET, None, CAPABILITY_REQUIRED),
                 (INSTRUCTIONS_FILE_SET, None, CAPABILITY_REQUIRED),
                 (MODEL_PROMPTS_FILE_DELETE, None, CAPABILITY_REQUIRED),
                 (MODEL_PROMPTS_FILE_SET, None, CAPABILITY_REQUIRED),

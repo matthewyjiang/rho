@@ -248,6 +248,9 @@ impl SessionRuntime {
             for text in self.opening_notices.drain(..).chain(paused) {
                 io.emit(SessionEvent::Notice { text });
             }
+            if let Some(card) = self.opening_card.take() {
+                io.emit(SessionEvent::Card(card));
+            }
             self.drive_run(prompt, &checkpoint, input, displays, io, process_config)
                 .await
         }

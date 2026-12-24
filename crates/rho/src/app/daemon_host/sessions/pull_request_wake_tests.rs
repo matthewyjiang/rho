@@ -1,7 +1,7 @@
 use std::sync::Arc;
 
 use pretty_assertions::assert_eq;
-use rho_protocol::{DetachReason, SessionSetup, Trigger, TriggerTarget};
+use rho_protocol::{DetachReason, Trigger, TriggerTarget};
 use rho_sdk::SessionId;
 use tempfile::TempDir;
 use tokio::sync::mpsc::UnboundedReceiver;
@@ -198,11 +198,10 @@ async fn a_kept_opening_goes_once_nothing_needs_it() {
             Case::Reopened => {
                 watching.stop();
                 let session = &watching.session;
-                let with = OpenWith {
-                    environment: session.environment.current(),
-                    setup: SessionSetup::default(),
-                    grant: watching.sessions.jobs.grant_of(&session.job).unwrap(),
-                };
+                let with = OpenWith::of_open(
+                    session,
+                    watching.sessions.jobs.grant_of(&session.job).unwrap(),
+                );
                 let id = session_to_wire(session.id.clone());
                 let refused = watching
                     .sessions

@@ -52,17 +52,22 @@ const MAX_RETRY: Duration = Duration::from_secs(60);
 const EXCHANGE_TIMEOUT: Duration = Duration::from_secs(60);
 
 /// Exchanges what `shared` holds with each connected machine whose rho
-/// shares settings.
+/// shares settings, and lists the others while they are connected.
 pub(super) fn exchange(shared: Arc<SharedStore>) -> Exchange {
     Arc::new(move |over| {
         let shared = Arc::clone(&shared);
         Box::pin(async move {
+            shared.connected(&over.machine.id).await;
             if over
                 .client
                 .daemon_features()
                 .contains(&DaemonFeature::SharedSetup)
             {
                 keep_exchanging(&shared, over).await;
+            } else {
+                let _listed = shared.outdated(&over.machine.id);
+                // Dropped with the connection.
+                std::future::pending::<()>().await;
             }
         })
     })
@@ -97,7 +102,6 @@ async fn keep_exchanging(shared: &Arc<SharedStore>, over: Exchanging) {
         client,
         mut grants,
     } = over;
-    shared.connected(&machine.id).await;
     let mut held = shared.changed();
     // What it was last offered, whether or not that went through, and as
     // which start of its sharing. One that says by a call that it started

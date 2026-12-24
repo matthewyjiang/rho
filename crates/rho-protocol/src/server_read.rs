@@ -19,7 +19,7 @@ use crate::{
         HelloQueried, HostInfoParams, SessionDetach, SessionDetachParams, SessionDetachResponse,
     },
     server::Service,
-    server_calls::{Schedule, ServiceCall},
+    server_calls::ServiceCall,
     server_codec::encode_result,
     server_compression::{response_context, CompressionHooks},
     server_device::DeviceService as _,
@@ -28,8 +28,24 @@ use crate::{
     server_route::{Connection, Route},
     server_session_order::SessionOrder,
     server_streams, ConnectionId, DaemonInfo, ErrorCode, FrameError, Message, MessageReader,
-    Request, Response, RpcError,
+    Request, Response, RpcError, SessionId,
 };
+
+/// How a connection runs a call it read ([`ServiceCall::schedule`]).
+pub(crate) enum Schedule {
+    /// In the connection's ordered lane, once the lane's earlier calls
+    /// answered.
+    Lane,
+    /// In a task of its own, lined up on the session it takes in turn as
+    /// it is read.
+    InTurn(SessionId),
+    /// At once, in a task of its own.
+    OwnTask,
+    /// By the connection's reader itself, before it reads the next request:
+    /// a call that must keep its place among the calls read after it, and
+    /// never waits ([`crate::ShellService`]).
+    InPlace,
+}
 
 /// Why a connection stopped reading, when the framing did not break.
 pub(crate) enum Stopped {

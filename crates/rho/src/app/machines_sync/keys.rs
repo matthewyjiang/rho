@@ -3,7 +3,7 @@
 //! a row for each of its members there.
 
 use rho_protocol::{
-    methods::{SharedEffect, SharedSettings, SharedValue},
+    methods::{SharedEffect, SharedSettings, SharedStatus, SharedValue},
     SettingChange, SettingKey, SettingValue,
 };
 
@@ -24,10 +24,24 @@ impl View {
             .map(|item| self.setting(item.clone()))
     }
 
+    /// The settings of `setting`'s group beside `key`, with this machine's
+    /// values: the first to share one of the group shares them too.
+    pub(crate) fn beside(&self, setting: &Setting, key: &SettingKey) -> Vec<(String, String)> {
+        (setting.here().into_iter().flatten())
+            .filter(|member| member.key() != key)
+            .map(|member| (self.labels.label(member.key()), self.labels.text(member)))
+            .collect()
+    }
+
+    /// What `change` sets, as a person reads it.
+    pub(crate) fn change_text(&self, change: &SettingChange) -> String {
+        self.labels.text(change)
+    }
+
     /// What `value` leaves `key` at here; `None` for one left unset.
     pub(crate) fn value_in<'a>(
         &'a self,
-        value: &'a SharedValue,
+        value: &'a [SettingChange],
         key: &SettingKey,
     ) -> Option<&'a SettingValue> {
         let member = value.iter().find(|member| member.key() == key)?;
@@ -50,6 +64,18 @@ impl Setting {
     /// This machine's value; `None` when this rho doesn't know the setting.
     pub(crate) fn here(&self) -> Option<&SharedValue> {
         self.item.local.as_ref().map(|local| &local.value)
+    }
+
+    /// Whether a person chose to keep this machine's value here before any
+    /// machine shared one. [`View::unshared`] leaves these out.
+    pub(crate) fn kept_unshared(&self) -> bool {
+        self.standing == Standing::NotShared && self.item.status != SharedStatus::Separate
+    }
+
+    /// Whether that holds for a group, whose settings are only shared
+    /// together.
+    pub(crate) fn keeps_group(&self) -> bool {
+        self.kept_unshared() && self.here().is_some_and(|here| here.len() > 1)
     }
 
     /// The value for all machines; `None` when no machine shared one yet, or

@@ -64,6 +64,7 @@ pub(crate) static AGENT_SETTINGS: &[&dyn AnySetting<Config>] = &[
     &WORKTREE_FROM_REMOTE,
     &PUSH_GRACE,
     &CREDENTIAL_STORE,
+    &TRUST_PROJECT_HOOKS,
 ];
 
 const fn meta(
@@ -777,6 +778,27 @@ static CREDENTIAL_STORE: Setting<Config, Option<CredentialStoreBackend>> = Setti
     spec: (),
     get: |config| config.credential_store,
     set: |config, backend| config.credential_store = backend,
+    validate: any_value,
+};
+
+/// Changed only through `rho/hooks/trust/set`, which an agent's connection
+/// may not call: a hook runs commands as the user, outside the sandbox.
+static TRUST_PROJECT_HOOKS: Setting<Config, Option<bool>> = Setting {
+    key: "behavior.trust_project_hooks",
+    // It speaks for the projects on this machine.
+    meta: read_only(
+        per_machine(daemon_wide(meta(
+            "agent",
+            None,
+            "Trust projects' hooks",
+            "",
+            Apply::NextSession,
+        ))),
+        "rho/hooks/trust/set",
+    ),
+    spec: (),
+    get: |config| config.trust_project_hooks,
+    set: |config, trusted| config.trust_project_hooks = trusted,
     validate: any_value,
 };
 

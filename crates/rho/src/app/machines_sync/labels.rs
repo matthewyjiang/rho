@@ -74,7 +74,7 @@ impl Labels {
     }
 
     /// The permission mode `value` sets, if it holds one this rho knows.
-    fn mode(&self, value: &SharedValue) -> Option<PermissionMode> {
+    pub(super) fn mode(&self, value: &SharedValue) -> Option<PermissionMode> {
         let mode = value.iter().find(|change| change.key().as_str() == MODE)?;
         match self.effect(mode)? {
             SettingValue::Text(mode) => mode.parse().ok(),
@@ -164,7 +164,7 @@ impl Labels {
             .join(", ")
     }
 
-    fn text(&self, change: &SettingChange) -> String {
+    pub(super) fn text(&self, change: &SettingChange) -> String {
         match (self.spec(change.key()), change) {
             (Some(spec), _) => plain(&setting_value_text(
                 spec,

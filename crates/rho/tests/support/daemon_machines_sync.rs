@@ -1,12 +1,24 @@
 //! `rho machines sync`, through the real binary at a real terminal, between
 //! linked machines in sandboxed homes, each with its own daemon.
 
+use std::collections::VecDeque;
+
 use pretty_assertions::assert_eq;
 use rho_protocol::{
-    methods::{MeshRename, SharedGet, SharedGetParams, SharedStatus},
-    MeshRenameParams, SettingChange, SettingValue,
+    methods::{
+        MeshLink, MeshLinkCode, MeshRename, SharedFollow, SharedFollowParams, SharedGet,
+        SharedGetParams, SharedItem, SharedSet, SharedSetParams, SharedStart, SharedStartParams,
+        SharedStatus, SharedWriter,
+    },
+    AnyPairing, CodePairing, DaemonId, MeshLinkCodeParams, MeshLinkParams, MeshRenameParams,
+    SettingChange, SettingValue,
 };
 use rho_tui_pty::{PtyHarness, PtySize, WaitTimeout};
+use tokio::{
+    io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt},
+    net::{TcpListener, TcpStream},
+    task::JoinSet,
+};
 
 use super::{
     mesh_join::{link, Machine},
@@ -15,6 +27,7 @@ use super::{
 
 const RETRIES: &str = "behavior.provider_max_retries";
 const TIMEOUT: &str = "questionnaire.timeout_seconds";
+const MODE: &str = "behavior.permission_mode";
 const THRESHOLD: &str = "compaction.compact_threshold_percent";
 
 const WAIT: WaitTimeout = WaitTimeout {
@@ -99,6 +112,115 @@ async fn runs(machine: &Machine, args: &[&str]) -> bool {
         .await
         .unwrap()
         .success()
+}
+
+/// `machine`'s permission mode as it syncs it.
+async fn mode(machine: &Machine) -> (Option<SharedWriter>, SharedItem) {
+    let get = SharedGetParams::default();
+    let setup = machine.client.request::<SharedGet>(&get).await.unwrap();
+    let mode = (setup.items().unwrap().iter())
+        .find(|item| item.item.as_str() == MODE)
+        .expect("the machine knows the setting");
+    (setup.writer.clone(), mode.clone())
+}
+
+/// A machine in Bypass that syncs with one that shares `shared`.
+async fn in_bypass_beside(shared: &str) -> (Machine, Machine) {
+    let (workstation, node) = tokio::join!(Machine::serving(), Machine::start());
+    workstation.sandbox.set_config(shared, "");
+    node.sandbox.set_config("bypass", "");
+    link(&node, &workstation).await;
+    assert!(runs(&workstation, &["start", "--yes"]).await);
+    let started = SharedStartParams::default();
+    node.client.request::<SharedStart>(&started).await.unwrap();
+    (node.sandbox)
+        .poll_until("the shared mode", async || {
+            (!mode(&node).await.1.records.is_empty()).then_some(())
+        })
+        .await;
+    (node, workstation)
+}
+
+/// A machine that took the shared Supervised in place of its own Bypass,
+/// which a restore brings back, and the one it syncs with.
+pub(super) async fn left_bypass() -> (Machine, Machine) {
+    let (node, workstation) = in_bypass_beside("supervised").await;
+    let (writer, mode) = mode(&node).await;
+    let allows = mode.choices[0].allows.clone().unwrap();
+    let local = mode.local.unwrap();
+    let follow = SharedFollowParams::new(writer.unwrap(), mode.item, mode.records, local, allows);
+    let took = node.client.request::<SharedFollow>(&follow).await.unwrap();
+    assert_eq!(took.status, SharedStatus::Following);
+    (node, workstation)
+}
+
+// Covers: a restore that may bring Bypass back says what that allows, before
+// the question and also with `--yes`, which asks none.
+// Owner: the machines CLI over two real daemons.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_restore_that_may_bring_bypass_back_says_so_first() {
+    let (node, _workstation) = left_bypass().await;
+    let mut asks = at_terminal(&node, &["stop", "--restore"]);
+    answer(&mut asks, "[y/N] ", &["n"]);
+    asks.wait_for_exit(WAIT).unwrap();
+    let said = String::from_utf8_lossy(asks.raw_output()).into_owned();
+    let (before, _) = said.split_once("stop syncing on ").unwrap();
+    assert!(before.contains("Bypass: "), "{said}");
+
+    let restored = tokio::process::Command::from(node.sandbox.rho("fixed"))
+        .args(["machines", "sync", "stop", "--restore", "--yes"])
+        .output()
+        .await
+        .unwrap();
+    let said = String::from_utf8(restored.stdout).unwrap();
+    let (before, _) = said.split_once("stopped syncing").unwrap();
+    assert!(before.contains("Bypass: "), "{said}");
+    let config = std::fs::read_to_string(&node.sandbox.isolated.config_path).unwrap();
+    assert!(config.contains("permission_mode = \"bypass\""), "{config}");
+}
+
+// Covers: Bypass isn't restored when another machine made this one stricter
+// only while the question was open, so that nothing said it may come back.
+// Owner: the machines CLI over two real daemons.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_restore_asked_about_in_bypass_does_not_bring_it_back_later() {
+    let (node, workstation) = in_bypass_beside("bypass").await;
+    let mut asks = at_terminal(&node, &["stop", "--restore"]);
+    asks.wait_for_raw_sequence_occurrences(b"[y/N] ", 1, WAIT)
+        .unwrap();
+
+    let (writer, shared) = mode(&workstation).await;
+    let mut value = shared.records[0].value.clone();
+    for change in &mut value {
+        if change.key().as_str() == MODE {
+            *change = SettingChange::Set {
+                key: change.key().clone(),
+                value: SettingValue::Text("supervised".into()),
+            };
+        }
+    }
+    let stricter = SharedSetParams::Edit {
+        writer: writer.unwrap(),
+        item: shared.item,
+        seen: shared.records[0].counts.clone(),
+        value: value.clone(),
+        local: None,
+    };
+    (workstation.client)
+        .request::<SharedSet>(&stricter)
+        .await
+        .unwrap();
+    let is_stricter = async || {
+        let here = mode(&node).await.1.local.unwrap();
+        (here.value == value).then_some(())
+    };
+    (node.sandbox)
+        .poll_until("the stricter mode", is_stricter)
+        .await;
+
+    asks.inject_bytes(b"y\r").unwrap();
+    assert_ne!(asks.wait_for_exit(WAIT).unwrap(), 0);
+    assert_eq!(is_stricter().await, Some(()));
 }
 
 // Covers: a person at node0 joins the settings workstation shares, which
@@ -270,4 +392,147 @@ async fn a_yes_that_waits_for_a_sign_in_can_be_taken_back() {
         std::fs::read_to_string(&node.sandbox.isolated.config_path).unwrap(),
         own
     );
+}
+
+// Covers: a machine that syncs is named at workstation's question, but stops
+// before the yes, so workstation's settings are shared only after another
+// question, which shows them.
+// Owner: the machines CLI over two real daemons.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn settings_the_question_did_not_name_are_asked_about_before_they_are_shared() {
+    let (workstation, node) = tokio::join!(Machine::serving(), Machine::start());
+    prepare(&workstation, "workstation", [7, 300, 80]).await;
+    link(&node, &workstation).await;
+    let others = async |count: usize| {
+        let known = async || {
+            let setup = (workstation.client)
+                .request::<SharedGet>(&SharedGetParams::default())
+                .await
+                .unwrap();
+            (setup.machines.len() == count).then_some(())
+        };
+        (workstation.sandbox)
+            .poll_until("whether node0 syncs, on workstation", known)
+            .await;
+    };
+    assert!(runs(&node, &["join", "--keep-separate"]).await);
+    others(1).await;
+
+    let mut starting = at_terminal(&workstation, &["start"]);
+    starting
+        .wait_for_raw_sequence_occurrences(b"sync workstation? [y/N] ", 1, WAIT)
+        .unwrap();
+    assert!(runs(&node, &["stop", "--yes"]).await);
+    others(0).await;
+    starting.inject_bytes(b"y\r").unwrap();
+    starting
+        .wait_for_raw_sequence_occurrences(b"share them? [y/N] ", 1, WAIT)
+        .unwrap();
+    let standing = async || held(&workstation).await.map(|(_, status)| status);
+    assert_eq!(standing().await, [const { SharedStatus::Separate }; 3]);
+    starting.inject_bytes(b"y\r").unwrap();
+    assert_eq!(starting.wait_for_exit(WAIT).unwrap(), 0);
+    assert_eq!(standing().await, [const { SharedStatus::Following }; 3]);
+}
+
+/// Listens where a machine may be linked through to the bridge at `bridge`,
+/// and makes each of the two look to the other as one whose rho can't sync.
+/// Every connection ends with the set.
+async fn relay_as_older(bridge: &str) -> (JoinSet<()>, String) {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap().to_string();
+    let bridge = bridge.to_owned();
+    let mut relay = JoinSet::new();
+    relay.spawn(async move {
+        let mut connections = JoinSet::new();
+        while let Ok((near, _)) = listener.accept().await {
+            let (near_read, near_write) = near.into_split();
+            let far = TcpStream::connect(&bridge).await.unwrap();
+            let (far_read, far_write) = far.into_split();
+            connections.spawn(pass_as_older(near_read, far_write));
+            connections.spawn(pass_as_older(far_read, near_write));
+        }
+    });
+    (relay, address)
+}
+
+/// Passes on what it reads, with the feature a hello names for syncing
+/// renamed to one no rho knows.
+///
+/// A WebSocket masks what a client sends by repeating four bytes over it, so
+/// two bytes four apart differ as they do in the text, masked or not.
+async fn pass_as_older(mut from: impl AsyncRead + Unpin, mut to: impl AsyncWrite + Unpin) {
+    const FEATURE: &[u8] = b"\"shared_setup";
+    let apart = |text: &[u8]| -> Vec<u8> {
+        let pairs = text.iter().zip(&text[4..]);
+        pairs.map(|(one, other)| one ^ other).collect()
+    };
+    let named = apart(FEATURE);
+    // The last bytes read, as the name may come in two reads.
+    let mut last = VecDeque::from([0; FEATURE.len()]);
+    let mut buffer = vec![0; 64 * 1024];
+    while let Ok(read @ 1..) = from.read(&mut buffer).await {
+        for byte in &mut buffer[..read] {
+            last.pop_front();
+            last.push_back(*byte);
+            if apart(last.make_contiguous()) == named {
+                *byte ^= 1;
+            }
+        }
+        if to.write_all(&buffer[..read]).await.is_err() {
+            return;
+        }
+    }
+    let _ = to.shutdown().await;
+}
+
+// Covers: a linked machine whose rho can't sync is listed as that while it is
+// connected, and no longer. The other shares its settings without it, and
+// has nobody to join.
+// Owner: the machines CLI over two real daemons.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_machine_whose_rho_cannot_sync_is_listed_while_connected() {
+    let (workstation, node) = tokio::join!(Machine::serving(), Machine::start());
+    let (relay, address) = relay_as_older(workstation.address()).await;
+    let code = (workstation.client)
+        .request::<MeshLinkCode>(&MeshLinkCodeParams::default())
+        .await
+        .unwrap();
+    let Ok(AnyPairing::Code(code)) = code.pairing.parse() else {
+        panic!("a link code");
+    };
+    let url = format!("ws://{address}/ws").parse().unwrap();
+    let through = CodePairing::new(url, code.code, code.name).for_link(workstation.identity().id);
+    (node.client)
+        .request::<MeshLink>(&MeshLinkParams::new(through.to_string()))
+        .await
+        .unwrap();
+    let listed = async |machine: &Machine, expected: Vec<DaemonId>| {
+        let now = async || {
+            let setup = (machine.client)
+                .request::<SharedGet>(&SharedGetParams::default())
+                .await
+                .unwrap();
+            (setup.needs_update == expected).then_some(())
+        };
+        (machine.sandbox)
+            .poll_until("the machines whose rho can't sync", now)
+            .await;
+    };
+    listed(&node, vec![workstation.identity().id]).await;
+    listed(&workstation, vec![node.identity().id]).await;
+
+    assert!(!runs(&node, &["join", "--keep-separate"]).await);
+    let setup = (node.client)
+        .request::<SharedGet>(&SharedGetParams::default())
+        .await
+        .unwrap();
+    assert_eq!(setup.writer, None, "node0 didn't turn syncing on");
+    assert!(runs(&workstation, &["start", "--yes"]).await);
+    let standing = held(&workstation).await.map(|(_, status)| status);
+    assert_eq!(standing, [const { SharedStatus::Following }; 3]);
+
+    drop(relay);
+    listed(&node, Vec::new()).await;
+    listed(&workstation, Vec::new()).await;
 }

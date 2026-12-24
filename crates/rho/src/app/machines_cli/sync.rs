@@ -12,12 +12,12 @@ use super::{
     could_not_say, need,
     prompt::{Choice, Person, PersonLeft},
     sync_text as say,
-    text::{and_list, Reader},
+    text::{and_list, whose_value, Reader},
 };
 use crate::{
     app::machines_sync::{
-        self, decide, follow_the_same, is_near, read_until, set_up, share, Decision, Outcome,
-        Setting, Standing, Started, Stop, SyncError, Unreadable, View,
+        self, decide, follow_the_same, is_near, keep_all, read_until, set_up, share, Decision,
+        Outcome, Setting, Standing, Started, Stop, SyncError, Syncs, Unreadable, View,
     },
     cli::SyncCommand,
 };
@@ -200,7 +200,10 @@ async fn start(client: &Client, before: &View, asks: Asks) -> anyhow::Result<()>
     }
     ready(before, asks, "--yes")?;
     println!("{EXPERIMENTAL}");
-    print!("{}", say::restricted(before));
+    print!("{}", say::needs_update(before));
+    for line in say::restrictions(before) {
+        println!("{line}");
+    }
     print!("{}", say::cannot_tell(before));
     let question = format!("sync {this}?");
     let own = if before.others().is_empty() {
@@ -220,19 +223,31 @@ async fn start(client: &Client, before: &View, asks: Asks) -> anyhow::Result<()>
 async fn join(client: &Client, reader: &Reader, before: &View, asks: Asks) -> anyhow::Result<()> {
     let this = before.this_machine.name.as_str();
     if before.is_syncing() {
+        if asks == Asks::KeepSeparate {
+            // An earlier one may not have come to all of them.
+            println!("{this} syncs already");
+            keep_separate(client, this).await?;
+            return say_left(client, this).await;
+        }
         println!("{this} syncs already; settle what differs with `rho machines sync review`");
         return Ok(());
     }
     before.settings().map_err(|why| failed(this, why.into()))?;
     ready(before, asks, "--keep-separate")?;
-    if !before.linked().iter().any(is_near) {
+    let may_sync = |machine: &LinkedMachine| {
+        is_near(machine) && before.syncs(&machine.identity.id) != Syncs::NeedsUpdate
+    };
+    if !before.linked().iter().any(may_sync) {
         return Err(say::could_not_sync(
             this,
             &say::nobody_to_join(before, &reader.clock),
         ));
     }
     println!("{EXPERIMENTAL}");
-    print!("{}", say::restricted(before));
+    print!("{}", say::needs_update(before));
+    for line in say::restrictions(before) {
+        println!("{line}");
+    }
     let differ = match asks {
         Asks::KeepSeparate => "settings that differ stay as they are, as overrides",
         Asks::Person | Asks::Yes => DIFFERENCES_STAY,
@@ -324,7 +339,7 @@ async fn go_on(
     );
     match &mut person {
         Some(person) => ask_all(client, person, &view, Setting::waits).await?,
-        None if asks == Asks::KeepSeparate => keep_all(client, &view).await?,
+        None if asks == Asks::KeepSeparate => keep_separate(client, this).await?,
         None => {}
     }
     match own {
@@ -452,21 +467,12 @@ fn first(view: &View) {
     }
 }
 
-/// Keeps this machine's value of every setting that differs, as an
-/// override.
-async fn keep_all(client: &Client, view: &View) -> anyhow::Result<()> {
-    let this = view.this_machine.name.as_str();
-    let settings = view.settings();
-    for setting in settings.map_err(|why| unfinished(this, &why.to_string()))? {
-        let differs = matches!(
-            setting.standing,
-            Standing::Undecided { .. } | Standing::Conflict { here: Some(_), .. }
-        );
-        if differs {
-            decide(client, view, &setting, &Decision::KeepMine)
-                .await
-                .map_err(|error| unfinished(this, &error.to_string()))?;
-        }
+/// Keeps every setting that differs here, as `--keep-separate` says.
+async fn keep_separate(client: &Client, this: &str) -> anyhow::Result<()> {
+    if let Err(error) = keep_all(client).await {
+        // Another machine may have stopped this one, which is said first.
+        syncing(client, this).await?;
+        return Err(unfinished(this, &error.to_string()));
     }
     Ok(())
 }
@@ -620,10 +626,7 @@ fn choices(setting: &Setting, this: &str, others: &[String]) -> Vec<Choice<Optio
             let rest = format!("eep {here} on {this}");
             choices.push(Choice::new('k', rest, Some(Decision::KeepMine)));
             for (at, side) in sides.iter().enumerate() {
-                let whose = match side.machines.as_slice() {
-                    [one] => format!("{one}'s value"),
-                    several => format!("the value of {}", and_list(several.iter().cloned())),
-                };
+                let whose = whose_value(&side.machines);
                 let said = format!(" use {} on all machines, {whose}", side.text);
                 choices.push(Choice::new(
                     at + 1,
@@ -691,7 +694,15 @@ async fn stop(client: &Client, view: &View, how: Stop, yes: bool) -> anyhow::Res
     } else {
         "it keeps its current settings".to_owned()
     };
-    let question = format!("stop syncing on {on}? {then} [y/N] ");
+    let mut question = format!("stop syncing on {on}? {then} [y/N] ");
+    if how.restore {
+        if let Some(allows) = view.restore_allows() {
+            if yes {
+                println!("{allows}");
+            }
+            question = format!("{allows}\n{question}");
+        }
+    }
     if !super::go_ahead(yes, &question, &format!("{this} still syncs"), &what)? {
         return Ok(());
     }

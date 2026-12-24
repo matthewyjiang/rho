@@ -92,7 +92,10 @@ use super::{
     store::{DialToken, LinkSet, Unlinker},
     vouch,
 };
-use crate::{app::pull_requests::unix_ms, daemon::reverse::ReverseStream};
+use crate::{
+    app::{daemon_http::host_environment, pull_requests::unix_ms},
+    daemon::reverse::ReverseStream,
+};
 
 /// The first wait before dialing again after a dial failed, doubled after
 /// each failure up to [`MAX_BACKOFF`], and the least time between two
@@ -309,10 +312,7 @@ impl Links {
         gone: Gone,
         exchange: Exchange,
     ) -> Self {
-        let host_env = ClientEnvironment::of_this_process()
-            .into_iter()
-            .map(|(name, value)| (name, Value::String(value)))
-            .collect();
+        let host_env = host_environment(ClientEnvironment::of_this_process());
         Self(Arc::new(Inner {
             this,
             load,

@@ -8,7 +8,8 @@
 //!
 //! This module answers the calls, reading repositories for `repos` itself:
 //! from their `.git` files (`dot_git`), and with git only where those could
-//! answer otherwise. `diff` and `clone` do the rest.
+//! answer otherwise, and for a folder in none the repositories it holds
+//! (`folder_repos`). `diff` and `clone` do the rest.
 
 use std::{
     fs::Metadata,
@@ -16,11 +17,11 @@ use std::{
     process::Output,
 };
 
-use futures_util::{stream, StreamExt as _};
+use futures_util::{future, stream, StreamExt as _};
 use rho_protocol::{
     methods::{
-        GitCloneParams, GitCloneResponse, GitDiff, GitDiffParams, GitFolder, GitHead, GitIcon,
-        GitRepo, GitReposParams, GitReposResponse, HostPath, GIT_REPOS,
+        GitCloneParams, GitCloneResponse, GitDiff, GitDiffParams, GitFolder, GitFolderRepo,
+        GitHead, GitIcon, GitRepo, GitReposParams, GitReposResponse, HostPath, GIT_REPOS,
     },
     Caller, ClientEnvironment, GitService, RpcError,
 };
@@ -38,6 +39,9 @@ use crate::git::{host_command as git_command, output_within, NoOutput};
 mod clone;
 mod diff;
 mod dot_git;
+mod folder_repos;
+
+pub(super) use folder_repos::{FolderRepos, Found};
 
 /// The most folders `repos` asks git about at once.
 //
@@ -71,7 +75,7 @@ impl GitService for Machine {
         let environment = self.login_environment().await;
         let files = dot_git::Files::for_environment(&environment);
         let (environment, candidates) = (&environment, icon_candidates.as_slice());
-        let folders = stream::iter(folders)
+        let looked: Vec<GitFolder> = stream::iter(folders)
             .map(move |folder| async move {
                 look_at(folder.clone(), environment, files, candidates)
                     .await
@@ -80,6 +84,26 @@ impl GitService for Machine {
             .buffered(REPOS_AT_ONCE)
             .collect()
             .await;
+        // Each folder in no repository is searched for the ones it holds,
+        // all side by side, each within its search's limit: by its
+        // `project`, resolved as a session's folder is, so the paths match
+        // those of its pull requests.
+        let folders = future::join_all(looked.into_iter().map(|mut looked| async move {
+            if looked.repo.is_some() || looked.error.is_some() {
+                return looked;
+            }
+            let folder = Path::new(looked.project.as_str());
+            if let Found::Folder { repos, cut_short } = self.folder_repos(folder).await {
+                looked.repos = repos
+                    .iter()
+                    .filter_map(|repo| repo.folder.to_str())
+                    .map(|folder| GitFolderRepo::new(HostPath::new(folder)))
+                    .collect();
+                looked.repos_cut_short = cut_short;
+            }
+            looked
+        }))
+        .await;
         Ok(GitReposResponse::new(folders))
     }
 

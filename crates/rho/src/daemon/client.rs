@@ -7,8 +7,8 @@ use super::{
     platform::{self, Stream},
 };
 use rho_protocol::{
-    Client, ClientError, ClientHello, ClientInfo, HelloResponse, Notifications, VersionMismatch,
-    DAEMON_RESTART_TIMEOUT_SECS,
+    Client, ClientError, ClientHello, ClientInfo, HandshakeOptions, HelloResponse, Notifications,
+    VersionMismatch, DAEMON_RESTART_TIMEOUT_SECS,
 };
 
 /// How long a client waits, once the daemon began restarting in place, for
@@ -161,7 +161,9 @@ async fn handshake(
             })
         }
     };
-    let (client, notifications, hello) = Client::handshake(stream, hello).await?;
+    let options = HandshakeOptions::default().with_hooks_setting();
+    let (client, notifications, hello) =
+        Client::handshake_with_options(stream, hello, options).await?;
     Ok(Connection {
         client,
         notifications,

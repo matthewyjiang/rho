@@ -8,6 +8,7 @@ fn target(id: &str, kind: &str, context: Option<&str>) -> TargetInfo {
         title: String::new(),
         url: String::new(),
         browser_context_id: context.map(BrowserContextId::from),
+        parent_frame_id: None,
     }
 }
 

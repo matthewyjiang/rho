@@ -17,8 +17,10 @@ use super::{
     machines::shown,
     picker::{PickerDetail, PickerScope},
     settings_screen::{applies_status, status_label, ConfigPage},
-    sync_state::{allowed, shared_status, sharing_allows, Attention, SyncTrouble},
-    App, PickerBadge, PickerItem, UiPicker,
+    sync_state::{
+        allowed, share_kept_choice, shared_status, sharing_allows, Attention, SyncTrouble,
+    },
+    App, InlineChoicePending, PickerBadge, PickerItem, UiPicker,
 };
 use crate::app::machines_sync::{mode_allows, Decision, Setting, Side, Standing, View};
 
@@ -145,6 +147,15 @@ impl Synced<'_> {
                     detail: format!("Conflict. {pair}."),
                     verb: None,
                 }
+            });
+        }
+        if self.setting.kept_unshared() {
+            let on = format!("Override on {this}");
+            return Some(Mark {
+                badge: None,
+                preview: if all { on.clone() } else { "Override".into() },
+                detail: format!("{on}. No machine shares a value yet."),
+                verb: None,
             });
         }
         if self.setting.standing == Standing::NotShared {
@@ -501,22 +512,31 @@ impl App {
 
     /// `picker` with the scope line, when what `page` changes syncs.
     pub(super) fn with_config_scope(&self, picker: UiPicker, page: &ConfigPage) -> UiPicker {
+        // A command that opened the page alone changes this machine.
+        let trouble = (self.config_scope.is_some())
+            .then(|| self.lasting_sync_trouble())
+            .flatten();
         let has_scope = match page {
+            // Some of its rows belong to this machine or session alone, so
+            // each category says the scope instead.
+            ConfigPage::Root => {
+                return match trouble {
+                    Some(trouble) => picker.with_scope(PickerScope::Only(trouble.text())),
+                    None => picker,
+                }
+            }
             ConfigPage::Category { namespace, .. } => *namespace == SettingsNamespace::Agent,
             ConfigPage::Setting { namespace, key } => {
                 (self.daemon_settings.as_ref()).is_some_and(|settings| {
                     settings.synced(*namespace, key).is_some()
                         // It isn't known whether it does.
-                        || (matches!(self.sync_trouble(), Some(SyncTrouble::SavesHere(_)))
+                        || (trouble.is_some()
                             && *namespace == SettingsNamespace::Agent
                             && (settings.spec(*namespace, key))
                                 .is_some_and(|spec| !spec.per_machine))
                 })
             }
-            // Some of the rows on the first page belong to this machine or
-            // session alone, so each category says it instead.
-            ConfigPage::Root
-            | ConfigPage::Machines
+            ConfigPage::Machines
             | ConfigPage::Machine { .. }
             | ConfigPage::MachineAccess { .. }
             | ConfigPage::LinkMachine
@@ -529,8 +549,15 @@ impl App {
         if !has_scope {
             return picker;
         }
-        if let Some(SyncTrouble::SavesHere(_)) = self.sync_trouble() {
-            let text = "Saves on this machine only: could not read what syncs";
+        if let Some(trouble) = trouble {
+            let text = match trouble {
+                SyncTrouble::SavesHere(_) => {
+                    "Saves on this machine only: could not read what syncs"
+                }
+                SyncTrouble::Refuses(_) => {
+                    "Synced settings can't change: could not read what syncs"
+                }
+            };
             return picker.with_scope(PickerScope::Only(text.into()));
         }
         let (Some(scope), Some(view)) = (self.scope(), self.syncing()) else {
@@ -653,8 +680,18 @@ impl App {
                 }
             }
         }
-        if !settles.is_empty() {
-            self.send_settles(settles);
+        if settles.is_empty() {
+            return;
+        }
+        let Some(choice) = share_kept_choice(&settles) else {
+            return self.send_settles(settles);
+        };
+        let asked = choice.and_then(|choice| {
+            let pending = InlineChoicePending::SyncShareKept(settles);
+            self.open_choice_over_picker(choice, pending, "share them all?")
+        });
+        if let Err(error) = asked {
+            self.show_settings_error(format!("could not change the setting: {error}"));
         }
     }
 
@@ -682,15 +719,18 @@ impl App {
                 _ => Settling::Unsynced,
             };
         };
+        // No value is in force for all machines before one is shared.
+        let unshared =
+            scope == ConfigScope::AllMachines && synced.setting.standing == Standing::NotShared;
         let now = synced.value(scope);
-        let in_force = match &change {
+        let unchanged = match &change {
             // One at its default is shared as that, not as the value.
             SettingChange::Set { key, value } => {
                 now.and_then(|now| synced.view.value_in(now, key)) == Some(value)
             }
             SettingChange::Reset { .. } => now.is_some_and(|now| now.contains(&change)),
         };
-        if in_force {
+        if unchanged && !unshared {
             // Enter on the value in force keeps it.
             return Settling::InForce;
         }
@@ -713,12 +753,31 @@ impl App {
             }
             ConfigScope::ThisMachine => format!("{label} on {}: {shown}", scope.names(synced.view)),
         };
+        // Nobody was asked about these, as nobody kept them.
+        let along = match unshared && !synced.setting.kept_unshared() {
+            true => synced.view.beside(&synced.setting, change.key()),
+            false => Vec::new(),
+        };
+        if !along.is_empty() {
+            let along = along
+                .iter()
+                .map(|(label, value)| format!("{label}: {value}"));
+            done = format!(
+                "{done}; also shared: {}",
+                along.collect::<Vec<_>>().join(", ")
+            );
+        }
         if let Some(when) = applies_status(synced.spec.applies) {
             done = format!("{done}; {when}");
         }
         let (decision, elsewhere) = match scope {
             ConfigScope::AllMachines => (
-                Decision::ForAll(change),
+                // One kept alone is shared only by choosing that very value.
+                if synced.setting.keeps_group() || synced.setting.kept_unshared() && unchanged {
+                    Decision::ForAllWithKept(change)
+                } else {
+                    Decision::ForAll(change)
+                },
                 Some(shared_status(
                     &synced.setting,
                     &label,

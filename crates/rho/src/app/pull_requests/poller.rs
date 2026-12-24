@@ -267,7 +267,7 @@ impl Shared {
             match reader.goes_by_branch().await {
                 Ok(false) => {}
                 Ok(true) => {
-                    checkout.go_by_branch();
+                    checkout.go_by_branch(reader.host());
                     let of = ShowOf::Branch(checkout.branch()?);
                     if !due::show_reads(&self.state(), of, read, now) {
                         return None;
@@ -368,7 +368,8 @@ impl Shared {
         let kept: HashSet<BranchId> = state
             .interest
             .sessions()
-            .filter_map(|(_, looked)| state.kept(looked.checkout()).cloned())
+            .flat_map(|(_, looked)| looked.remembered())
+            .filter_map(|checkout| state.kept(checkout).cloned())
             .collect();
         let State {
             sessions,
@@ -423,14 +424,15 @@ impl Shared {
             }
         }
         // Forget the sessions that only ever asked for news, the branches
-        // no session has checked out or keeps the PR of, what no session
-        // links and no lookup found, and the details no session watches and no client shows.
+        // no session has checked out as far as is known, or keeps the PR of,
+        // what no session links and no lookup found, and the details no
+        // session watches and no client shows.
         sessions.retain(|_, entry| !entry.disposable());
         branches.retain(|branch, _| {
             kept.contains(branch)
                 || interest.sessions().any(|(_, looked)| {
-                    let checked_out = looked.checkout().branch();
-                    checked_out.is_some_and(|own| own.is_or_becomes(branch))
+                    let mut own = looked.remembered().filter_map(Checkout::branch);
+                    own.any(|own| own.is_or_becomes(branch))
                 })
         });
         let found: HashSet<&PrId> = branches
@@ -468,7 +470,10 @@ impl Shared {
 /// [`SessionRecord::all_merged`]), also once the worktree is gone and its
 /// branch no longer looked up. A session in a shared checkout gets none:
 /// another session's, or a person's, branch may be checked out there for a
-/// while. Only this tick's own lookup counts, which runs only while a
+/// while, nor does one whose workspace holds repositories
+/// ([`Checkout::Repos`]): every session in that folder shares them, so
+/// their pull requests are shown and only the agent's link tool or a
+/// person links one. Only this tick's own lookup counts, which runs only while a
 /// client lists or shows the session: an older one, or one shared with a
 /// session listed since, may show open a pull request that has merged. A
 /// merged pull request that opened before the worktree, as an old branch

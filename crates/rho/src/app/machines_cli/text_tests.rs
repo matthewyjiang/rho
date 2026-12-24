@@ -141,7 +141,8 @@ workstation (this machine)   reached at ws://100.75.54.239:8766/ws
 // needing an update, refused with why, or unlinked before it took a
 // revoke, with the dismiss command to run once it is revoked there; a
 // removal pending on a machine online whose rho can't take it needs an
-// update. Turning vouches off says how to turn them on.
+// update. Turning vouches off says how to turn them on. A machine that syncs
+// is told while this one doesn't.
 // Owner: the machines CLI's text, whose format is its contract.
 #[test]
 fn what_is_still_pending_everywhere_is_listed_with_what_to_do() {
@@ -193,7 +194,9 @@ fn what_is_still_pending_everywhere_is_listed_with_what_to_do() {
         this_machine: identity("67e55044-10b1-426f-9247-bb680e5fe0c8", "workstation"),
         url: Some("ws://100.75.54.239:8766/ws".to_owned()),
         vouch_accepted: Some(false),
-        sync: None,
+        sync: Some(SyncState::Off {
+            machines: vec![lab.id.clone()],
+        }),
         machines: vec![linked(&lab, online), linked(&mac, asleep)],
         devices: Some(Vec::new()),
         revokes: vec![phone, tablet],
@@ -208,9 +211,11 @@ fn what_is_still_pending_everywhere_is_listed_with_what_to_do() {
         "\
 workstation (this machine)   reached at ws://100.75.54.239:8766/ws
   doesn't accept devices vouched for by linked machines; turn it on with `rho machines allow-vouched on`
+  not syncing settings; see `rho machines sync` (experimental)
 ├─ lab                       online · 4 ms
 │    lab may start sessions here, up to bypass, in any folder
 │    what workstation may do on lab is set on lab, which has not said yet
+│    syncing settings
 └─ mac                       asleep since 01:12
      mac may start sessions here, up to bypass, in any folder
      what workstation may do on mac is set on mac, which has not said yet

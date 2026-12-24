@@ -70,7 +70,7 @@ fn seen(event: SessionEvent) -> Seen {
         SessionEvent::SecretWithdrawn { id } => Seen::SecretWithdrawn(id),
         SessionEvent::QuestionAsked { id, .. } => Seen::QuestionAsked(id),
         SessionEvent::QuestionWithdrawn { id } => Seen::QuestionWithdrawn(id),
-        SessionEvent::Notice { .. } => Seen::Notice,
+        SessionEvent::Notice { .. } | SessionEvent::Card(_) => Seen::Notice,
         SessionEvent::RunClosed => Seen::RunClosed,
         SessionEvent::RunFinished { .. } => Seen::RunFinished,
     }

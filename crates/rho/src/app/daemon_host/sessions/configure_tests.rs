@@ -239,11 +239,7 @@ async fn a_switch_refuses_to_move_past_a_turn_the_daemon_starts_behind_it() {
     tokio::pin!(switch);
     assert!(futures_util::poll!(switch.as_mut()).is_pending());
 
-    let with = OpenWith {
-        environment: session.environment.current(),
-        setup: wire::SessionSetup::default(),
-        grant: sessions.jobs.grant_of(&session.job).unwrap(),
-    };
+    let with = OpenWith::of_open(&session, sessions.jobs.grant_of(&session.job).unwrap());
     let started = matches!(
         sessions.start_turn(
             &session,

@@ -4,13 +4,19 @@
 //! by commit too. Only a branch whose `origin` is on a host the [`ForgeRegistry`]
 //! trusts is looked up: a lookup sends the origin's host the user's sign-in
 //! for it.
+//!
+//! A workspace in no repository may hold some, which the daemon host finds
+//! (`daemon_host::machine_git::folder_repos`): what each has checked out is
+//! looked up as a single one's is, but for a branch that is its `origin`'s
+//! default ([`Checkout::Repos`]). It is read from its `.git` files by
+//! [`held_by_files`] or, where those could read otherwise or don't say all,
+//! by git ([`held_by_git`]).
 
 use std::{
     path::{Path, PathBuf},
     process::{Output, Stdio},
 };
 
-use futures_util::{stream, StreamExt as _};
 use tokio::process::Command;
 
 use super::{
@@ -19,15 +25,15 @@ use super::{
 };
 use crate::git::output_within;
 
-/// The most workspaces [`resolve_each`] asks `git` about at once.
+/// The most workspaces a caller asks `git` about at once with [`resolve`]
+/// or [`held_by_git`].
 ///
 /// Receipt: each workspace takes two `git` commands of 3 to 4 ms
 /// (2026-11-23), two more on a host whose adapter goes by commit or hasn't
-/// said yet, so a
-/// sidebar of 30 sessions resolves in about 30 ms at 8 at a time, against
-/// 240 ms one at a time, without starting 60 processes at once. Chosen; a
-/// larger list only takes longer.
-const RESOLVES_AT_ONCE: usize = 8;
+/// said yet, so a sidebar of 30 sessions resolves in about 30 ms at 8 at a
+/// time, against 240 ms one at a time, without starting 60 processes at
+/// once. Chosen; a larger list only takes longer.
+pub(crate) const RESOLVES_AT_ONCE: usize = 8;
 
 /// The most commits below HEAD a checkout looked up by commit keeps the
 /// pull request of ([`Checkout::builds_on`]). Chosen: more than a review
@@ -65,6 +71,29 @@ pub(crate) enum Checkout {
         worktree: Worktree,
         builds_on: Vec<String>,
     },
+    /// In no repository, but holding some: each on a branch other than its
+    /// `origin`'s default, or looked up by its commit, of a repository on a
+    /// host the registry trusts, most recently used first, at most the
+    /// daemon host's `MAX_REPOS`;
+    /// `left_out` counts those past it. Each is a checkout others share, as
+    /// [`Worktree::Shared`]: its pull request is shown, never linked.
+    /// `cut_short` when the search for them stopped at its time limit, so
+    /// there may be more, or some when `repos` is empty.
+    Repos {
+        repos: Vec<HeldRepo>,
+        left_out: usize,
+        cut_short: bool,
+    },
+}
+
+/// One repository a workspace in no repository holds, whose checkout is
+/// looked up.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct HeldRepo {
+    /// Its folder, absolute and UTF-8, as `rho/git/repos` names it.
+    pub(crate) folder: PathBuf,
+    /// Never [`Checkout::Repos`]; [`Checkout::branch`] is always some.
+    pub(crate) checkout: Checkout,
 }
 
 /// A lookup with the commit HEAD is at ([`Head::Commit`]).
@@ -100,7 +129,35 @@ impl Checkout {
             Self::Detached { lookup, .. } | Self::DefaultBranch { lookup, .. } => {
                 lookup.as_ref().map(|lookup| &lookup.branch)
             }
-            Self::NotGit | Self::NoForge { .. } => None,
+            Self::NotGit | Self::NoForge { .. } | Self::Repos { .. } => None,
+        }
+    }
+
+    /// Whether the search of the workspace stopped at its time limit, so it
+    /// may have more checked out than this says.
+    pub(super) fn cut_short(&self) -> bool {
+        matches!(
+            self,
+            Self::Repos {
+                cut_short: true,
+                ..
+            }
+        )
+    }
+
+    /// What the repository at `folder` the workspace holds has checked out;
+    /// `None` when it holds none there that is looked up.
+    pub(super) fn repo(&self, folder: &Path) -> Option<&Self> {
+        match self {
+            Self::Repos { repos, .. } => repos
+                .iter()
+                .find(|repo| repo.folder == folder)
+                .map(|repo| &repo.checkout),
+            Self::NotGit
+            | Self::Detached { .. }
+            | Self::NoForge { .. }
+            | Self::DefaultBranch { .. }
+            | Self::Branch { .. } => None,
         }
     }
 
@@ -112,7 +169,7 @@ impl Checkout {
             Self::Detached { lookup, .. } | Self::DefaultBranch { lookup, .. } => {
                 lookup.as_ref().map_or(&[], |lookup| &lookup.builds_on)
             }
-            Self::NotGit | Self::NoForge { .. } => &[],
+            Self::NotGit | Self::NoForge { .. } | Self::Repos { .. } => &[],
         }
     }
 
@@ -122,10 +179,22 @@ impl Checkout {
         branch.head.oid().map(|_| branch.repo.host.as_str())
     }
 
-    /// Drops its commit, once the adapter said it goes by branch: a branch
-    /// is looked up by name alone, and a detached head and the default
-    /// branch not at all.
-    pub(super) fn go_by_branch(&mut self) {
+    /// Drops its commit, once `host`'s adapter said it goes by branch, when
+    /// it is looked up by commit there: a branch is looked up by name alone,
+    /// and a detached head and the default branch not at all. So does each
+    /// repository the workspace holds, and one with nothing left to look up
+    /// goes.
+    pub(super) fn go_by_branch(&mut self, host: &str) {
+        if let Self::Repos { repos, .. } = self {
+            for repo in &mut *repos {
+                repo.checkout.go_by_branch(host);
+            }
+            repos.retain(|repo| repo.checkout.branch().is_some());
+            return;
+        }
+        if self.by_commit_on() != Some(host) {
+            return;
+        }
         match self {
             Self::Branch {
                 branch, builds_on, ..
@@ -139,7 +208,7 @@ impl Checkout {
                 builds_on.clear();
             }
             Self::Detached { lookup, .. } | Self::DefaultBranch { lookup, .. } => *lookup = None,
-            Self::NotGit | Self::NoForge { .. } => {}
+            Self::NotGit | Self::NoForge { .. } | Self::Repos { .. } => {}
         }
     }
 }
@@ -289,17 +358,65 @@ async fn local_commits(workspace: &Path) -> Option<(String, Vec<String>)> {
     Some((oid, local))
 }
 
-/// What each workspace, which is its worktree, has checked out, in order,
-/// [`RESOLVES_AT_ONCE`] at a time.
-pub(crate) async fn resolve_each(
+/// The files of a repository don't say all of what it is looked up by.
+pub(crate) struct AskGit;
+
+/// What a repository that a workspace in none holds has checked out, when
+/// that is looked up, as its `.git` files say: it is on `branch`, or on
+/// none, with `origin` at `origin_url`, whose default branch is
+/// `origin_head`. `None` on that default branch, which has no pull request
+/// of its own, or with no `origin` on a host `forges` trusts. Only git says
+/// what a host whose adapter goes by commit, or hasn't said yet, is asked.
+pub(crate) async fn held_by_files(
     forges: &ForgeRegistry,
-    workspaces: Vec<(PathBuf, Worktree)>,
-) -> Vec<Checkout> {
-    stream::iter(workspaces)
-        .map(|(workspace, worktree)| async move { resolve(forges, &workspace, worktree).await })
-        .buffered(RESOLVES_AT_ONCE)
-        .collect()
-        .await
+    branch: Option<&str>,
+    origin_url: Option<&str>,
+    origin_head: Option<&str>,
+) -> Result<Option<Checkout>, AskGit> {
+    let repo = match origin_url {
+        Some(url) => repo_at(forges, url).await,
+        None => None,
+    };
+    let Some(repo) = repo else {
+        return Ok(None);
+    };
+    if !forges.trusts(&repo.host).await {
+        return Ok(None);
+    }
+    if let Some(adapter) = forges.adapter(&repo.host).await {
+        if adapter.goes_by_commit() != Some(false) {
+            return Err(AskGit);
+        }
+    }
+    let branch = branch.filter(|branch| origin_head != Some(*branch));
+    Ok(branch.map(|branch| Checkout::Branch {
+        branch: BranchId {
+            repo,
+            head: Head::Branch(branch.to_owned()),
+        },
+        worktree: Worktree::Shared,
+        builds_on: Vec::new(),
+    }))
+}
+
+/// [`held_by_files`] for the repository at `folder`, read by git
+/// ([`resolve`]).
+pub(crate) async fn held_by_git(forges: &ForgeRegistry, folder: &Path) -> Option<Checkout> {
+    let checkout = resolve(forges, folder, Worktree::Shared).await;
+    // With no adapter `resolve` leaves it to the lookup to say which branch
+    // is the default.
+    let on_default = match &checkout {
+        Checkout::Branch { branch, .. } => {
+            let default = default_branch(folder).await;
+            default.is_some() && default.as_deref() == branch.head.branch()
+        }
+        Checkout::NotGit
+        | Checkout::Detached { .. }
+        | Checkout::NoForge { .. }
+        | Checkout::DefaultBranch { .. }
+        | Checkout::Repos { .. } => false,
+    };
+    (checkout.branch().is_some() && !on_default).then_some(checkout)
 }
 
 /// The repository `workspace`'s `origin` remote names on any forge, if
@@ -311,6 +428,12 @@ pub(super) async fn origin(forges: &ForgeRegistry, workspace: &Path) -> Option<R
         return None;
     }
     let url = std::str::from_utf8(&output.stdout).ok()?;
+    repo_at(forges, url).await
+}
+
+/// The repository `url` names on any forge, read as the forge `forges` has
+/// for its host names repositories.
+async fn repo_at(forges: &ForgeRegistry, url: &str) -> Option<RepoId> {
     let repo = RepoId::from_url(url)?;
     if forges.adapter(&repo.host).await.is_some() {
         return RepoId::from_url_nested(url);

@@ -1,7 +1,7 @@
 use std::sync::Arc;
 
 use pretty_assertions::assert_eq;
-use rho_protocol::{self as wire, SessionSetup};
+use rho_protocol::{self as wire};
 use tempfile::TempDir;
 
 use super::Held;
@@ -25,11 +25,7 @@ fn new_sessions(home: &TempDir) -> Arc<Sessions> {
 /// Starts a turn on `session` as the daemon does, for a result: `Ok` with
 /// whether it started, or the refusal's code.
 fn daemon_turn(sessions: &Sessions, session: &LoadedSession) -> Result<bool, i64> {
-    let with = OpenWith {
-        environment: session.environment.current(),
-        setup: SessionSetup::default(),
-        grant: sessions.jobs.grant_of(&session.job).unwrap(),
-    };
+    let with = OpenWith::of_open(session, sessions.jobs.grant_of(&session.job).unwrap());
     sessions
         .start_turn(
             session,

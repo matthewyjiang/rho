@@ -440,6 +440,29 @@ impl SettingType for bool {
     }
 }
 
+/// A switch that is unset until someone turns it on or off.
+impl SettingType for Option<bool> {
+    type Spec = ();
+    fn kind(spec: &()) -> SettingKind {
+        bool::kind(spec)
+    }
+    fn read(doc: &ConfigDocument, key: &str, spec: &()) -> Result<Option<Self>, String> {
+        Ok(bool::read(doc, key, spec)?.map(Some))
+    }
+    fn write(&self, doc: &mut ConfigDocument, key: &str) {
+        match self {
+            Some(flag) => flag.write(doc, key),
+            None => doc.remove(key),
+        }
+    }
+    fn to_wire(&self) -> Option<SettingValue> {
+        self.map(SettingValue::Bool)
+    }
+    fn from_wire(value: &SettingValue, spec: &(), _: &Self) -> Result<Self, String> {
+        bool::from_wire(value, spec, &false).map(Some)
+    }
+}
+
 impl SettingType for u64 {
     type Spec = IntegerSpec;
     fn kind(spec: &IntegerSpec) -> SettingKind {

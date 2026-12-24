@@ -157,7 +157,7 @@ fn ui_tool(naming: McpToolNaming) -> String {
         "
 # User interface
 
-`{tool}` shows the person a form, a choice or a result card in rho's transcript. With `wait: true` it returns what they do on it. Use `wait: true` whenever you need their answer now: an action taken after a call returned reaches you later, as a background result naming the surface. Write the call's `express` block in A2UI Express. {notation}
+`{tool}` shows the person a form, a choice or a result card in rho's transcript. With `wait: true` it returns what they do on it. An action taken after a call returned reaches you later, as a background result naming the surface. Write the call's `express` block in A2UI Express. {notation}
 "
     )
 }

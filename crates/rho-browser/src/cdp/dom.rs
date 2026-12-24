@@ -1,7 +1,7 @@
 //! The `DOM` domain.
 
-use super::runtime::{ExecutionContextId, RemoteObject};
-use super::{BackendNodeId, Command, Empty};
+use super::runtime::{ExecutionContextId, RemoteObject, RemoteObjectId};
+use super::{BackendNodeId, Command, Empty, FrameId};
 use serde::{Deserialize, Serialize};
 
 /// `DOM.scrollIntoViewIfNeeded`: scrolls a node into view unless it is in
@@ -26,12 +26,14 @@ pub struct GetContentQuads {
     pub backend_node_id: BackendNodeId,
 }
 
+/// A box as its four corners, `[x1, y1, x2, y2, x3, y3, x4, y4]`, clockwise
+/// from the top left.
+pub type Quad = [f64; 8];
+
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 pub struct ContentQuads {
-    /// Each box as its four corners, `[x1, y1, x2, y2, x3, y3, x4, y4]`,
-    /// clockwise from the top left. An inline node wrapped over several
-    /// lines has one per line.
-    pub quads: Vec<[f64; 8]>,
+    /// An inline node wrapped over several lines has one per line.
+    pub quads: Vec<Quad>,
 }
 
 impl Command for GetContentQuads {
@@ -72,4 +74,88 @@ pub struct SetFileInputFiles {
 impl Command for SetFileInputFiles {
     const METHOD: &'static str = "DOM.setFileInputFiles";
     type Response = Empty;
+}
+
+/// `DOM.getNodeForLocation`: the node a click at a point of the document
+/// lands on, in CSS pixels from the document's top left, not the viewport's.
+/// It looks into frames that share the session's process and stops at the
+/// element of any other. Fails where there is no node.
+#[derive(Debug, Clone, Serialize)]
+pub struct GetNodeForLocation {
+    pub x: i64,
+    pub y: i64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct NodeForLocation {
+    pub backend_node_id: BackendNodeId,
+    /// The frame whose document has the node.
+    pub frame_id: FrameId,
+}
+
+impl Command for GetNodeForLocation {
+    const METHOD: &'static str = "DOM.getNodeForLocation";
+    type Response = NodeForLocation;
+}
+
+/// `DOM.describeNode`.
+#[derive(Debug, Clone, Serialize)]
+#[serde(untagged, rename_all_fields = "camelCase")]
+pub enum DescribeNode {
+    Node { backend_node_id: BackendNodeId },
+    Object { object_id: RemoteObjectId },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct DescribedNode {
+    pub node: NodeDescription,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct NodeDescription {
+    /// For the element of a frame, the frame inside it; for a document's root
+    /// element, the document's own.
+    #[serde(default)]
+    pub frame_id: Option<FrameId>,
+    #[serde(default)]
+    pub shadow_roots: Vec<ShadowRoot>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct ShadowRoot {
+    /// `open`, `closed` or the browser's own `user-agent`.
+    #[serde(rename = "shadowRootType", default)]
+    pub kind: String,
+}
+
+impl Command for DescribeNode {
+    const METHOD: &'static str = "DOM.describeNode";
+    type Response = DescribedNode;
+}
+
+/// `DOM.getBoxModel`: a node's boxes, in CSS pixels from the top left of the
+/// viewport of the session's outermost frame.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GetBoxModel {
+    pub backend_node_id: BackendNodeId,
+}
+
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+pub struct BoxModelResult {
+    pub model: BoxModel,
+}
+
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+pub struct BoxModel {
+    /// Inside the border and padding, as the page's transforms draw it: for
+    /// the element of a frame, where the frame's viewport is.
+    pub content: Quad,
+}
+
+impl Command for GetBoxModel {
+    const METHOD: &'static str = "DOM.getBoxModel";
+    type Response = BoxModelResult;
 }

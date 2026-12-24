@@ -10,7 +10,8 @@
 //! `ui` call that showed it, which the session's history keeps, so a
 //! reload shows the calls again, in order ([`SurfaceHost::show`] from
 //! replay). The history has no calls of a `codemode` script, whose messages
-//! are saved with the script's result instead ([`SurfaceHost::restore`]).
+//! are saved with the script's result instead, nor of an agent on another
+//! runtime, whose attach journal keeps them ([`SurfaceHost::restore`]).
 //! Showing is idempotent per call either way: replay and the live tool may
 //! both show one call, and the second gets the first's outcome.
 
@@ -28,6 +29,7 @@ use serde_json::Value;
 use sha2::{Digest, Sha256};
 use tokio::sync::{oneshot, Notify};
 
+use super::reach::{misplaced, reached, removed};
 use crate::session::tree::ShownSurface;
 
 /// The messages a `ui` call may compile to. Calls to renderer functions are
@@ -109,6 +111,9 @@ impl SurfaceRequest {
 pub(crate) struct SurfaceContent {
     pub(crate) surface: String,
     pub(crate) messages: Vec<Value>,
+    /// The components the call took off the surface: the top of each part
+    /// that `root` reached before it and doesn't after.
+    pub(crate) removed: Vec<String>,
 }
 
 impl SurfaceContent {
@@ -218,7 +223,12 @@ impl Default for SurfaceHost {
 }
 
 fn new_processor() -> MessageProcessor {
-    surface_processor(Validation::Check(ValidationConfig::STRICT))
+    // An update may leave earlier components out of the tree. One that
+    // leaves out its own is refused where it is shown.
+    surface_processor(Validation::Check(ValidationConfig {
+        allow_orphans: true,
+        ..ValidationConfig::STRICT
+    }))
 }
 
 pub(crate) fn surface_processor(validation: Validation) -> MessageProcessor {
@@ -268,6 +278,7 @@ impl SurfaceHost {
         let taken = state.take(SurfaceContent {
             surface: saved.surface.clone(),
             messages: saved.messages.clone(),
+            removed: Vec::new(),
         });
         if taken {
             state.restored.insert(saved.call.clone());
@@ -455,6 +466,7 @@ impl State {
                 format!("{error}\nTo read the notation, call this tool with `notation: true`.")
             })?;
         let surface = one_surface(&messages)?;
+        let before = self.processor.surface(&surface).cloned();
         let processed = self.processor.process(&Value::Array(messages.clone()));
         let refused = processed
             .errors()
@@ -463,13 +475,18 @@ impl State {
                 _ => error.message().to_owned(),
             })
             .collect::<Vec<_>>();
+        let shown = self.processor.surface(&surface);
         let refused = if !refused.is_empty() {
             Some(refused.join("; "))
-        } else if shows == Shows::ToActOn && self.processor.surface(&surface).is_none() {
+        } else if shows == Shows::ToActOn && shown.is_none() {
             Some(format!(
                 "the block leaves no surface `{surface}`, so there is nothing to wait on; \
                  call again without `wait`"
             ))
+        } else if let Some(refused) =
+            shown.and_then(|shown| misplaced(before.as_ref(), shown, &messages))
+        {
+            Some(refused)
         } else {
             self.unresolved(&surface)
         };
@@ -477,7 +494,12 @@ impl State {
             self.rebuild();
             return Err(refused);
         }
-        let content = Arc::new(SurfaceContent { surface, messages });
+        let removed = removed(before.as_ref(), self.processor.surface(&surface));
+        let content = Arc::new(SurfaceContent {
+            surface,
+            messages,
+            removed,
+        });
         self.accepted.push(Arc::clone(&content));
         Ok(content)
     }
@@ -528,7 +550,11 @@ impl State {
         let (Some(name), Some(source)) = (text("name"), text("sourceComponentId")) else {
             return Err("the action lacks its `name` or `sourceComponentId`".to_owned());
         };
-        let Some(component) = shown.component(source) else {
+        // A click on a part that an update has just removed comes too late.
+        let component = shown
+            .component(source)
+            .filter(|_| reached(shown).contains(source));
+        let Some(component) = component else {
             return Err(format!("surface `{surface}` has no component `{source}`"));
         };
         if !component

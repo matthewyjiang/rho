@@ -81,6 +81,7 @@ fn urgency(outcome: NotificationOutcome) -> NotificationUrgency {
         | Outcome::ChecksFinished
         | Outcome::NewComments
         | Outcome::Merged
+        | Outcome::NotLoaded
         | Outcome::Closed => NotificationUrgency::Notable,
         Outcome::Update
         | Outcome::Running

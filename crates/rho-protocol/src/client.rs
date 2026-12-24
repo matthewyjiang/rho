@@ -210,7 +210,7 @@ type Write = (Message, oneshot::Sender<Result<(), FrameError>>);
 ///
 /// # Next major
 ///
-/// NEXT_MAJOR(rho-protocol): add compression and host_info to ClientHello and remove HandshakeOptions, Client::handshake_with_options and Client::handshake_with_io_options.
+/// NEXT_MAJOR(rho-protocol): add compression, host_info and hooks_setting to ClientHello and remove HandshakeOptions, Client::handshake_with_options and Client::handshake_with_io_options.
 ///
 /// [`ClientHello`] has only public fields and is not `#[non_exhaustive]`,
 /// so a field is a major change.
@@ -223,6 +223,9 @@ pub struct HandshakeOptions {
     /// Asks for the daemon's machine in the hello's answer
     /// ([`HelloQuery::host_info`]), which [`Client::host_info`] then holds.
     pub host_info: bool,
+    /// Says this client knows the daemon's setting that trusts projects'
+    /// hooks ([`HelloQuery::hooks_setting`]).
+    pub hooks_setting: bool,
 }
 
 impl HandshakeOptions {
@@ -239,7 +242,7 @@ impl HandshakeOptions {
         };
         Self {
             compression,
-            host_info: false,
+            ..Self::default()
         }
     }
 
@@ -247,6 +250,13 @@ impl HandshakeOptions {
     /// answer ([`Self::host_info`]).
     pub fn with_host_info(mut self) -> Self {
         self.host_info = true;
+        self
+    }
+
+    /// These options, also saying that this client knows the daemon's
+    /// setting that trusts projects' hooks ([`Self::hooks_setting`]).
+    pub fn with_hooks_setting(mut self) -> Self {
+        self.hooks_setting = true;
         self
     }
 }
@@ -446,10 +456,14 @@ impl Client {
         let HandshakeOptions {
             compression,
             host_info,
+            hooks_setting,
         } = options;
         let mut query = HelloQuery::new(params).with_compression(compression);
         if host_info {
             query = query.with_host_info();
+        }
+        if hooks_setting {
+            query = query.with_hooks_setting();
         }
         let hello = match self.request::<HelloQueried>(&query).await {
             // The reader switched to the codec it names, if any.

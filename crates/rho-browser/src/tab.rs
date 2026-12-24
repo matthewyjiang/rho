@@ -174,6 +174,17 @@ impl Tab {
         &self.page
     }
 
+    /// The frames that Chrome runs apart from the frame around them, each with
+    /// that frame and its own session, or `None` if capture does not cover
+    /// the tab, so that there may be some.
+    pub(crate) fn isolated_frames(&self) -> Option<Vec<(FrameId, PageSession)>> {
+        self.connection
+            .capture_cell()
+            .get()
+            .and_then(|capture| capture.tab(self.page.target_id()))
+            .map(|capture| capture.isolated_frames())
+    }
+
     /// The tab's main frame.
     pub fn frame(&self) -> &FrameId {
         &self.frame

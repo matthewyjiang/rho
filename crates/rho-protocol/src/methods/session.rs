@@ -76,7 +76,10 @@ impl fmt::Display for SessionId {
 ///
 /// Its `RHO_TRUST_PROJECT_*` variables are the session's project trust
 /// when it opens or reopens the session: the daemon's own environment
-/// grants none. A later prompt's do not change it.
+/// grants none. A later prompt's do not change it. Without
+/// `RHO_TRUST_PROJECT_HOOKS`, or with it empty, the daemon's setting
+/// decides for a client that knows it ([`super::HelloQuery::hooks_setting`]),
+/// and any other's trusts no hooks.
 ///
 /// Its credential variables, such as `OPENAI_API_KEY`, and its
 /// `RHO_CREDENTIAL_STORE` are the session's too, from when it opens or
@@ -86,7 +89,12 @@ impl fmt::Display for SessionId {
 /// store.
 #[derive(Clone, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(transparent)]
-pub struct ClientEnvironment(BTreeMap<String, String>);
+pub struct ClientEnvironment {
+    variables: BTreeMap<String, String>,
+    /// [`Self::knows_hooks_setting`]; never sent.
+    #[serde(skip)]
+    knows_hooks_setting: bool,
+}
 
 impl ClientEnvironment {
     /// This process's environment. A variable whose name or value is not
@@ -110,12 +118,27 @@ impl ClientEnvironment {
 
     /// Whether it has no variable.
     pub fn is_empty(&self) -> bool {
-        self.0.is_empty()
+        self.variables.is_empty()
+    }
+
+    /// This environment, from a client that knows the daemon's setting that
+    /// trusts projects' hooks. The connection marks each environment it
+    /// reads so once its hello said it does ([`super::HelloQuery::hooks_setting`]).
+    pub fn knowing_hooks_setting(mut self) -> Self {
+        self.knows_hooks_setting = true;
+        self
+    }
+
+    /// Whether leaving out `RHO_TRUST_PROJECT_HOOKS` means the daemon's
+    /// setting decides. It means no trust in any other environment, as one
+    /// just read or built is.
+    pub fn knows_hooks_setting(&self) -> bool {
+        self.knows_hooks_setting
     }
 
     /// Every variable, by name.
     pub fn iter(&self) -> impl Iterator<Item = (&str, &str)> {
-        self.0
+        self.variables
             .iter()
             .map(|(name, value)| (name.as_str(), value.as_str()))
     }
@@ -123,7 +146,10 @@ impl ClientEnvironment {
 
 impl FromIterator<(String, String)> for ClientEnvironment {
     fn from_iter<I: IntoIterator<Item = (String, String)>>(variables: I) -> Self {
-        Self(variables.into_iter().collect())
+        Self {
+            variables: variables.into_iter().collect(),
+            knows_hooks_setting: false,
+        }
     }
 }
 
@@ -132,7 +158,7 @@ impl IntoIterator for ClientEnvironment {
     type IntoIter = std::collections::btree_map::IntoIter<String, String>;
 
     fn into_iter(self) -> Self::IntoIter {
-        self.0.into_iter()
+        self.variables.into_iter()
     }
 }
 
@@ -141,7 +167,7 @@ impl fmt::Debug for ClientEnvironment {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         formatter
             .debug_struct("ClientEnvironment")
-            .field("len", &self.0.len())
+            .field("len", &self.variables.len())
             .finish_non_exhaustive()
     }
 }
