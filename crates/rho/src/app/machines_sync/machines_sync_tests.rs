@@ -428,6 +428,34 @@ fn each_decision_asks_for_exactly_what_the_person_saw() {
             Decision::Pick(sides[0].clone()),
             Some(publish(&shared, counts(&[&from_mac, &from_far]), None)),
         ),
+        (
+            setting(one(SharedStatus::Following)),
+            Decision::ForAll(set(TIMEOUT, 8)),
+            Some(publish(&vec![set(TIMEOUT, 8)], counts(&[&from_mac]), None)),
+        ),
+        (setting(approval()), Decision::ForAll(set(TIMEOUT, 8)), None),
+        // The daemon would take a local value for the one to publish.
+        (
+            setting(item(
+                TIMEOUT,
+                Some(here.clone()),
+                Vec::new(),
+                SharedStatus::Separate,
+            )),
+            Decision::ForAll(set(TIMEOUT, 8)),
+            Some(publish(&vec![set(TIMEOUT, 8)], Vec::new(), None)),
+        ),
+        (
+            setting(one(SharedStatus::Following)),
+            Decision::OnlyHere(set(TIMEOUT, 8)),
+            Some(Request::OnlyHere(SharedOnlyHereParams::new(
+                writer(HERE),
+                SettingKey::new(TIMEOUT),
+                counts(&[&from_mac]),
+                local(here.clone()),
+                vec![set(TIMEOUT, 8)],
+            ))),
+        ),
     ];
     for (setting, decision, expected) in cases {
         assert_eq!(
@@ -603,4 +631,74 @@ fn the_same_value_is_a_question_when_it_allows_something() {
         effects.map(stands),
         [(true, false), (false, true), (false, true), (false, true)]
     );
+}
+
+// Covers: a setting changed for all machines is used here in the same step
+// only when it is all that changes here and allows nothing the person didn't
+// choose: the rest of its group may still wait for them.
+// Owner: a person's decisions.
+#[test]
+fn a_change_for_all_machines_brings_nothing_else_along() {
+    let group = |threshold, target, shared: SharedValue, status| {
+        item(
+            THRESHOLD,
+            Some(compaction(threshold, target)),
+            vec![record(THRESHOLD, HERE, shared)],
+            status,
+        )
+    };
+    let change = Decision::ForAll(set(THRESHOLD, 60));
+    let waits = |target| {
+        unanswered(group(
+            80,
+            50,
+            compaction(60, target),
+            SharedStatus::Override,
+        ))
+    };
+    let follows = |seen: SharedItem, now: SharedItem| {
+        let now = setting(now);
+        change
+            .follow_up(&setting(seen), &now, &writer(HERE))
+            .is_some()
+    };
+    let seen = |target| {
+        unanswered(group(
+            80,
+            50,
+            compaction(70, target),
+            SharedStatus::Override,
+        ))
+    };
+    assert!(follows(seen(50), waits(50)));
+    assert!(!follows(seen(40), waits(40)), "the target waits too");
+    let looser = Some(vec![mode("supervised", "bypass")]);
+    assert!(!follows(seen(50), allowing(waits(50), looser)));
+    let kept = group(80, 50, compaction(60, 50), SharedStatus::Override);
+    assert!(!follows(seen(50), kept), "an override stays");
+}
+
+// Covers: a person who sets a looser mode on all machines isn't asked about
+// it once more here.
+// Owner: a person's decisions.
+#[test]
+fn a_mode_chosen_for_all_machines_is_agreed_to_here() {
+    const MODE: &str = "behavior.permission_mode";
+    let value = |mode: &str| {
+        vec![SettingChange::Set {
+            key: SettingKey::new(MODE),
+            value: SettingValue::Text(mode.to_owned()),
+        }]
+    };
+    let one = |shared: &str, status| {
+        let records = vec![record(MODE, HERE, value(shared))];
+        item(MODE, Some(value("supervised")), records, status)
+    };
+    let seen = setting(one("supervised", SharedStatus::Following));
+    let now = setting(allowing(
+        one("bypass", SharedStatus::ApprovalRequired),
+        Some(vec![mode("supervised", "bypass")]),
+    ));
+    let chosen = Decision::ForAll(value("bypass").remove(0));
+    assert!(chosen.follow_up(&seen, &now, &writer(HERE)).is_some());
 }

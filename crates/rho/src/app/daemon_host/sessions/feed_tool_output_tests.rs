@@ -46,6 +46,7 @@ fn with_output(node: &str) -> SavedTurn {
             saved_at: None,
             key: None,
             turn_end: None,
+            settled: None,
             subagent: None,
         })
         .collect();

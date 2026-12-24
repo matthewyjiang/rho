@@ -399,6 +399,7 @@ impl App {
             | CommandId::Resume
             | CommandId::Sessions
             | CommandId::Triggers
+            | CommandId::PullRequest
             | CommandId::Copy
             | CommandId::Export
             | CommandId::Title
@@ -466,6 +467,7 @@ impl App {
                 Ok(())
             }
             CommandId::Triggers => self.execute_triggers_command(),
+            CommandId::PullRequest => self.execute_pull_request_command(&invocation.args),
             CommandId::Copy => self.execute_copy_command(),
             CommandId::Export => self.execute_export_command(&invocation),
             CommandId::Mcp => match super::mcp_actions::McpCommand::parse(&invocation.args) {

@@ -88,6 +88,8 @@ pub(crate) enum SettingsChange {
     Config(ConfigChangedParams),
     /// `rho/model/changed`: the whole model list.
     Models(ModelList),
+    /// `rho/shared/changed`: what this machine syncs is to be read again.
+    Shared,
 }
 
 /// Where the router sends what it reads. Shared across connections, so a
@@ -460,6 +462,12 @@ fn deliver(routes: &Mutex<Routes>, notification: DaemonNotification) {
         DaemonNotification::ModelsChanged(list) => {
             if let Some(settings) = &routes.settings {
                 let _ = settings.send(SettingsChange::Models(list));
+            }
+            return;
+        }
+        DaemonNotification::SharedChanged(_) => {
+            if let Some(settings) = &routes.settings {
+                let _ = settings.send(SettingsChange::Shared);
             }
             return;
         }

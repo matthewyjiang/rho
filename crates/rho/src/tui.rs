@@ -54,6 +54,7 @@ mod daemon_answers;
 mod daemon_asks;
 mod daemon_background;
 mod daemon_compaction;
+mod daemon_content;
 mod daemon_events;
 mod daemon_failure;
 mod daemon_gate;
@@ -210,6 +211,7 @@ mod prompt_history_search;
 mod provider_actions;
 mod provider_attempt;
 mod provider_picker;
+mod pull_request_view;
 mod pull_requests;
 mod questionnaire;
 mod questionnaire_input;
@@ -238,6 +240,10 @@ mod side_chat;
 mod spend_overlay;
 mod spend_view;
 mod stacked_rail;
+mod sync_config;
+mod sync_machines;
+mod sync_setup;
+mod sync_state;
 mod syntax;
 mod syntax_warmup;
 mod todo_overlay;
@@ -686,10 +692,18 @@ struct App {
     daemon_rail: daemon_jobs::DaemonRail,
     /// The session's pull requests, and when to ask for them again.
     pull_requests: pull_requests::PullRequests,
+    pull_request_acts: pull_request_view::Acts,
     /// The interactive login the daemon runs for this TUI, if any.
     daemon_login: Option<daemon_login::DaemonLogin>,
     /// The daemon's settings, once read.
     daemon_settings: Option<daemon_settings::DaemonSettings>,
+    /// Which machines the open `/config` changes, when this one syncs; `None`
+    /// for a page a command opened alone.
+    config_scope: Option<sync_config::ConfigScope>,
+    sync_read: sync_state::SyncRead,
+    /// The approvals last said to wait here.
+    told_approvals: Vec<crate::app::machines_sync::Setting>,
+    sync_set_up: sync_setup::SetUp,
     /// Latest native checklist, mirrored for commands while a turn is running.
     todo_list: Option<crate::tools::todo::TodoList>,
     clipboard: Box<dyn Clipboard + Send>,

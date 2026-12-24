@@ -1,0 +1,303 @@
+//! `/pr`: reading, merging, commenting on, linking and unlinking a pull
+//! request, through a forge adapter that is a script over a folder of files.
+
+use std::{
+    path::{Path, PathBuf},
+    process::Command,
+};
+
+use anyhow::{ensure, Context, Result};
+
+use super::{DEFAULT_SIZE, STARTUP, STREAM};
+use crate::{
+    env::IsolatedHome,
+    keys::Key,
+    scenario::{Scenario, Step},
+    PtyHarness,
+};
+
+/// Where the adapter's answers are, beside the workspace.
+const FORGE: &str = "forge";
+
+/// The head of the branch's pull request, before and after a push.
+const FIRST: &str = "1111111b0e6a4c539d1f7e2a6b8c0d4e5f6a7b8c";
+const PUSHED: &str = "2222222b0e6a4c539d1f7e2a6b8c0d4e5f6a7b8c";
+/// Its head in the other repository it changes.
+const ELSEWHERE: &str = "3333333b0e6a4c539d1f7e2a6b8c0d4e5f6a7b8c";
+
+// Covers: `/pr` shows the branch's checks and threads; a merge needs an Enter
+// typed after its question could be read, is refused once a commit was pushed
+// that the view did not show, and happens once however often Enter is pressed,
+// at its commit in each repository it changes; a comment left with Esc is
+// still there and is sent as typed, with Up going by the rows on screen; `/pr
+// <number>` links a pull request, Tab goes around, and it unlinks.
+// Owner: interactive TUI (PTY)
+pub(super) const SCENARIO: Scenario = Scenario::new(
+    "pull_request_view",
+    "Read, merge, comment on, link and unlink pull requests in /pr",
+    DEFAULT_SIZE,
+    &[
+        Step::Phase("startup"),
+        Step::WaitText {
+            text: "gpt-5.5",
+            timeout: STARTUP,
+        },
+        Step::SubmitText("hello"),
+        Step::WaitText {
+            text: "fixture response: hello",
+            timeout: STREAM,
+        },
+        Step::Phase("read"),
+        Step::SubmitText("/pr"),
+        Step::WaitText {
+            text: "src/router.py:42",
+            timeout: STREAM,
+        },
+        Step::AssertText("unit tests"),
+        Step::Phase("merge"),
+        Step::Custom(merge),
+        Step::Phase("comment"),
+        Step::Key(Key::Char('c')),
+        Step::WaitText {
+            text: "Enter send",
+            timeout: STREAM,
+        },
+        Step::TypeText("mind the gap"),
+        Step::WaitText {
+            text: "mind the gap",
+            timeout: STREAM,
+        },
+        Step::Key(Key::Esc),
+        Step::WaitTextGone {
+            text: "mind the gap",
+            timeout: STREAM,
+        },
+        Step::Key(Key::Char('c')),
+        Step::WaitText {
+            text: "mind the gap",
+            timeout: STREAM,
+        },
+        // Wraps, so Up goes to the row above on screen.
+        Step::Paste(" and the platform edge, and the doors as they close, and the step down to the platform, please"),
+        Step::WaitText {
+            text: "please",
+            timeout: STREAM,
+        },
+        Step::Key(Key::Up),
+        Step::Paste("XY"),
+        Step::WaitText {
+            text: "XY",
+            timeout: STREAM,
+        },
+        Step::Key(Key::Enter),
+        Step::WaitText {
+            text: "commented on #12",
+            timeout: STREAM,
+        },
+        Step::Custom(|harness| {
+            let comments = acts(harness, "comment")?;
+            ensure!(
+                comments.len() == 1
+                    && comments[0].contains("mind the gap")
+                    && !comments[0].contains("XYmind")
+                    && !comments[0].contains("pleaseXY"),
+                "the forge was asked for {comments:?}"
+            );
+            Ok(())
+        }),
+        Step::Phase("link"),
+        Step::Key(Key::Esc),
+        Step::WaitTextGone {
+            text: "Esc close",
+            timeout: STREAM,
+        },
+        Step::SubmitText("/pr 15"),
+        Step::WaitText {
+            text: "linked #15",
+            timeout: STREAM,
+        },
+        Step::WaitText {
+            text: "Title of 15",
+            timeout: STREAM,
+        },
+        Step::Key(Key::Tab),
+        Step::WaitText {
+            text: "Title of 12",
+            timeout: STREAM,
+        },
+        Step::Key(Key::Tab),
+        Step::WaitText {
+            text: "Title of 15",
+            timeout: STREAM,
+        },
+        Step::Key(Key::Char('u')),
+        Step::WaitText {
+            text: "Enter unlink",
+            timeout: STREAM,
+        },
+        Step::Key(Key::Enter),
+        Step::WaitText {
+            text: "unlinked #15",
+            timeout: STREAM,
+        },
+        Step::WaitText {
+            text: "Title of 12",
+            timeout: STREAM,
+        },
+        Step::Key(Key::Esc),
+        Step::WaitTextGone {
+            text: "Esc close",
+            timeout: STREAM,
+        },
+        Step::ExitCommand,
+    ],
+    /*smoke*/ false,
+)
+.with_setup(setup);
+
+fn merge(harness: &mut PtyHarness) -> Result<()> {
+    // Typed as one, so nobody read the question.
+    harness.inject_bytes(b"m\r")?;
+    harness.wait_for_text("Enter merge", STREAM)?;
+    ensure!(acts(harness, "merge")?.is_empty(), "an early Enter merged");
+
+    // A push the view has not seen.
+    write_pull_request(&forge_of(harness)?, 12, "open", PUSHED)?;
+    harness.inject_key(&Key::Enter)?;
+    harness.wait_for_text("could not merge #12", STREAM)?;
+    harness.wait_for_text(&PUSHED[..7], STREAM)?;
+    ensure!(
+        acts(harness, "merge")?.is_empty(),
+        "a commit that was not shown merged"
+    );
+
+    harness.inject_key(&Key::Char('m'))?;
+    harness.wait_for_text("Enter merge", STREAM)?;
+    harness.inject_bytes(b"\r\r")?;
+    harness.wait_for_text("merged #12", STREAM)?;
+    let merges = acts(harness, "merge")?;
+    ensure!(
+        merges.len() == 1 && merges[0].contains(PUSHED) && merges[0].contains(ELSEWHERE),
+        "the forge was asked for {merges:?}"
+    );
+    // The second Enter did not close the view either.
+    harness.assert_screen_contains("Esc close")
+}
+
+/// The requests of `kind` the forge took.
+fn acts(harness: &PtyHarness, kind: &str) -> Result<Vec<String>> {
+    let log = std::fs::read_to_string(forge_of(harness)?.join("acts"))?;
+    let kind = format!(r#""kind":"{kind}""#);
+    Ok(log
+        .lines()
+        .filter(|act| act.contains(&kind))
+        .map(str::to_owned)
+        .collect())
+}
+
+/// The adapter's folder, beside the workspace.
+fn forge_of(harness: &PtyHarness) -> Result<PathBuf> {
+    let home = harness
+        .working_directory()
+        .and_then(Path::parent)
+        .context("the workspace has a parent")?;
+    Ok(home.join(FORGE))
+}
+
+fn setup(home: &IsolatedHome) -> Result<()> {
+    let forge = home.path().join(FORGE);
+    std::fs::create_dir(&forge)?;
+    std::fs::write(forge.join("acts"), "")?;
+    write_pull_request(&forge, 12, "open", FIRST)?;
+    write_pull_request(&forge, 15, "open", FIRST)?;
+    write_pull_request(&forge, 0, "merged", PUSHED)?;
+    let script = forge.join("adapter.sh");
+    let dir = forge.display();
+    std::fs::write(
+        &script,
+        format!(
+            r#"request=$(cat)
+case "$1 $request" in
+describe*) echo '{{"protocol":1,"name":"Fixture","verbs":["detail"],"actions":["comment","merge"]}}' ;;
+act*)
+  printf '%s\n' "$request" >> '{dir}/acts'
+  case "$request" in
+  *'"kind":"merge"'*) mv '{dir}/0.json' '{dir}/12.json' ;;
+  esac
+  echo '{{}}' ;;
+*'"number":15'*) cat '{dir}/15.json' ;;
+*) cat '{dir}/12.json' ;;
+esac
+"#
+        ),
+    )?;
+    let command = serde_json::to_string(&["/bin/sh", &script.display().to_string()])?;
+    let mut config = std::fs::read_to_string(&home.config_path)?;
+    config.push_str(&format!(
+        "\n[forges.\"git.example.com\"]\ncommand = {command}\n"
+    ));
+    std::fs::write(&home.config_path, config)?;
+    for args in [
+        &["init", "--quiet", "--initial-branch=fix"][..],
+        &[
+            "remote",
+            "add",
+            "origin",
+            "https://git.example.com/team/parcel.git",
+        ],
+    ] {
+        let git = Command::new("git")
+            .args(args)
+            .current_dir(&home.workspace)
+            .status()
+            .context("run git")?;
+        ensure!(git.success(), "git {args:?} failed");
+    }
+    Ok(())
+}
+
+/// Has the adapter answer that a pull request is so. File 0 is the branch's
+/// once it merged.
+fn write_pull_request(forge: &Path, file: u32, state: &str, head_oid: &str) -> Result<()> {
+    let number = if file == 0 { 12 } else { file };
+    let pull_request = serde_json::json!({
+        "repo": { "owner": "team", "name": "parcel" },
+        "number": number,
+        "title": format!("Title of {number}"),
+        "url": format!("https://git.example.com/team/parcel/pulls/{number}"),
+        "state": state,
+        "rollup": "failing",
+        "head_oid": head_oid,
+        "repos": [
+            { "repo": { "owner": "team", "name": "parcel" }, "head_oid": head_oid },
+            { "repo": { "owner": "team", "name": "depot" }, "head_oid": ELSEWHERE },
+        ],
+        "author": "maya",
+        "head": "fix",
+        "base": "main",
+        "review": "required",
+        "mergeable": "clean",
+        "merge_methods": ["squash", "merge"],
+        "checks": [
+            { "name": "lint", "status": "passed" },
+            { "name": "unit tests", "status": "failed" },
+        ],
+        "threads": [{
+            "id": "t1",
+            "path": "src/router.py",
+            "line": 42,
+            "state": "open",
+            "comments": [{
+                "id": "c1",
+                "author": "ben",
+                "at": "2026-12-21T20:00:00Z",
+                "body": "Exactly 500 g?",
+            }],
+        }],
+    });
+    // Whole at once: the daemon may read it at any time.
+    let new = forge.join(format!("{file}.json.new"));
+    std::fs::write(&new, pull_request.to_string())?;
+    std::fs::rename(new, forge.join(format!("{file}.json")))?;
+    Ok(())
+}

@@ -55,7 +55,10 @@ impl App {
                         self.reopen_config_root(&ConfigRow::ClearPromptHistory.encode());
                     }
                     InlineChoicePending::LowerPromptHistoryLimit { .. }
-                    | InlineChoicePending::Machines(_) => {
+                    | InlineChoicePending::Machines(_)
+                    | InlineChoicePending::SyncAnswer(_)
+                    | InlineChoicePending::SyncStart(_)
+                    | InlineChoicePending::SyncStop(_) => {
                         self.restore_choice_parent_picker(modal.parent_picker);
                     }
                     InlineChoicePending::SwitchModel(pending) => {
@@ -177,6 +180,13 @@ impl App {
             }
             InlineChoicePending::Machines(answers) => {
                 self.submit_machines_choice(&value, modal.choice, answers, modal.parent_picker);
+            }
+            InlineChoicePending::SyncAnswer(setting) => {
+                self.submit_sync_answer(&value, *setting, modal.parent_picker);
+            }
+            InlineChoicePending::SyncStart(shown) => self.turn_sync_on(shown, modal.parent_picker),
+            InlineChoicePending::SyncStop(view) => {
+                self.submit_sync_stop(&value, *view, modal.parent_picker);
             }
             InlineChoicePending::SwitchModel(pending) => {
                 self.confirm_model_switch(pending, modal.parent_picker)?;

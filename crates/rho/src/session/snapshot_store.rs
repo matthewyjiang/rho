@@ -5,18 +5,19 @@ use super::append_cursor::AppendCursor;
 use super::display_rows::StoredDisplayRow;
 use super::loaded_history::insert_interrupted_tool_placeholders;
 use super::persistence::{timestamp, PersistedSessionState, SessionEntry};
+use super::settled_turn::{TurnMark, TurnSave, UserRow};
 use super::snapshot_delta::StoredSnapshotDelta;
 #[cfg(test)]
 use super::tree::SessionTreeFacts;
 use super::tree::{
     DisplayMarks, MessageKey, NodeId, SessionNode, SessionNodeKind, SessionTree,
-    StoredCompactionFacts, StoredStateTransition, TurnEnd,
+    StoredCompactionFacts, StoredStateTransition,
 };
 use super::{index, Session};
 
 #[cfg(test)]
 #[path = "snapshot_store_tests.rs"]
-mod tests;
+pub(super) mod tests;
 
 #[cfg(test)]
 thread_local! {
@@ -44,35 +45,20 @@ impl Session {
         Ok(())
     }
 
-    /// [`Self::save_snapshot`], with the [`DisplayMarks`] of some of
-    /// `display_tail`: the key a live turn showed a row under, and the run
-    /// an `agent` call result links.
-    pub(crate) fn save_snapshot_keyed(
+    /// [`Self::save_snapshot`] for the turn under way, `turn` saying where in
+    /// it and how it ended, with the [`DisplayMarks`] of some of
+    /// `display_tail`: the key a live turn showed a row under, and the run an
+    /// `agent` call result links.
+    pub(crate) fn save_turn(
         &self,
         snapshot: &SessionSnapshot,
         display_tail: &[Message],
         display: DisplayMarks,
+        turn: TurnMark,
     ) -> anyhow::Result<()> {
         let marks = NodeMarks {
             display,
-            ..NodeMarks::default()
-        };
-        self.save_node(snapshot, display_tail, marks)?;
-        Ok(())
-    }
-
-    /// [`Self::save_snapshot_keyed`] for the save that settles a turn, which
-    /// records how the turn ended on its node.
-    pub(crate) fn save_settled_turn(
-        &self,
-        snapshot: &SessionSnapshot,
-        display_tail: &[Message],
-        display: DisplayMarks,
-        turn_end: TurnEnd,
-    ) -> anyhow::Result<()> {
-        let marks = NodeMarks {
-            display,
-            turn_end: Some(turn_end),
+            turn,
             ..NodeMarks::default()
         };
         self.save_node(snapshot, display_tail, marks)?;
@@ -81,15 +67,21 @@ impl Session {
 
     /// [`Self::save_snapshot`], with the [`DisplayMarks`] of some of
     /// `display_tail`, by their place in it, returning the saved node, whose
-    /// display rows are `display_tail` in order.
+    /// display rows are `display_tail` in order. `first` says what the first
+    /// of them is.
     pub(crate) fn save_snapshot_node(
         &self,
         snapshot: &SessionSnapshot,
         display_tail: &[Message],
         display: DisplayMarks,
+        first: UserRow,
     ) -> anyhow::Result<NodeId> {
         let marks = NodeMarks {
             display,
+            turn: match first {
+                UserRow::Prompt => TurnSave::Start.into(),
+                UserRow::Context => TurnMark::default(),
+            },
             ..NodeMarks::default()
         };
         let (node, _) = self.save_node(snapshot, display_tail, marks)?;
@@ -220,7 +212,7 @@ impl Session {
             display_subagents: marks.display.subagents,
             display_origins: marks.display.origins,
             display_outputs: marks.display.outputs,
-            turn_end: marks.turn_end,
+            turn: marks.turn,
         };
 
         self.commit_tree_entry(&mut cursor, &mut tree, SessionEntry::Node { node })?;
@@ -692,8 +684,8 @@ struct NodeMarks {
     /// The compaction's counts, for a save that compacted; else derived
     /// from the snapshot when the save turns out to compact.
     compaction: Option<StoredCompactionFacts>,
-    /// How the turn ended, for the save that settles it.
-    turn_end: Option<TurnEnd>,
+    /// The save's place in its turn, and how that ended.
+    turn: TurnMark,
     /// What some of the save's display rows are marked with.
     display: DisplayMarks,
 }

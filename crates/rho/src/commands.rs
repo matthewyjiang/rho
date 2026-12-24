@@ -41,6 +41,7 @@ pub enum CommandId {
     Diff,
     Doctor,
     Jobs,
+    PullRequest,
     Limits,
     Machines,
     Export,
@@ -451,8 +452,7 @@ pub static COMMANDS: &[CommandSpec] = &[
         id: CommandId::Machines,
         name: "machines",
         usage: "/machines",
-        // Syncing settings joins this once the page can do it.
-        description: "link machines and change what each may do",
+        description: "link machines and sync settings between them",
         argument_choices: &[],
     },
     CommandSpec {
@@ -503,6 +503,13 @@ pub static COMMANDS: &[CommandSpec] = &[
         usage: "/persistent [on|off]",
         description: "toggle persistent reasoning (beta, up to 24h per turn, may cost more)",
         argument_choices: PERSISTENT_ARGUMENT_CHOICES,
+    },
+    CommandSpec {
+        id: CommandId::PullRequest,
+        name: "pr",
+        usage: "/pr [url or number]",
+        description: "read, comment on, and merge the session's pull requests, or link one",
+        argument_choices: &[],
     },
     CommandSpec {
         id: CommandId::RefreshModels,

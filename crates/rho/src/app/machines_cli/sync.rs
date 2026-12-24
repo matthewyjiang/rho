@@ -581,8 +581,9 @@ async fn review_one(
 }
 
 /// What a person can choose about `setting`, leaving it last; nothing when
-/// there is only something to know. A value the person can't be told the
-/// effects of is no choice.
+/// there is only something to know. A shared value whose effects here can't
+/// be told is no choice. A side of a conflict is one all the same: it is for
+/// all machines, and this one doesn't use it without another answer.
 fn choices(setting: &Setting, this: &str, others: &[String]) -> Vec<Choice<Option<Decision>>> {
     let mut choices = Vec::new();
     let everywhere = |here: &str| {
