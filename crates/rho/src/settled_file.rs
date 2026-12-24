@@ -133,14 +133,22 @@ struct Reading<'a> {
     /// How long the file must stay as `look` has it.
     quiet: Duration,
     mode_before: ModeBefore,
-    same_for: Duration,
-    waited: Duration,
+    /// When the first look was done, by [`clock::monotonic`], as the times
+    /// below: a pause on a busy machine can take far longer than asked.
+    started: Duration,
+    /// When `look` had been found.
+    found: Duration,
+    /// When the last look began.
+    checked: Duration,
+    /// How long the file had stayed the same before `found`.
+    same_before: Duration,
 }
 
 impl<'a> Reading<'a> {
     /// `unread` is what is known of a file not read before.
     fn start(path: &'a Path, unread: ModeBefore) -> io::Result<Self> {
         let look = Look::at(path)?;
+        let found = clock::monotonic();
         let settled = settled();
         let last = settled.get(&key(path));
         let mut reading = Self {
@@ -151,14 +159,16 @@ impl<'a> Reading<'a> {
                 Some(last) if last.restricted => ModeBefore::Stricter,
                 Some(_) => ModeBefore::Open,
             },
-            same_for: Duration::ZERO,
-            waited: Duration::ZERO,
+            started: found,
+            found,
+            checked: found,
+            same_before: Duration::ZERO,
             look,
         };
         if !last.is_some_and(|last| reading.look.found_the_same_as(&last.look)) {
             reading.quiet = reading.quiet_time();
             if !last.is_some_and(|last| reading.lost_some_of(last)) {
-                reading.same_for = reading.look.age();
+                reading.same_before = reading.look.age();
             }
         }
         Ok(reading)
@@ -197,30 +207,30 @@ impl<'a> Reading<'a> {
     /// [`QUIET_WITHOUT_MODE`] in all, also when the file changes meanwhile:
     /// after that, [`QUIET`] since the last change is enough.
     fn settled(&self) -> io::Result<bool> {
-        let quiet = if self.mode_before == ModeBefore::Unknown && self.waited >= QUIET_WITHOUT_MODE
-        {
+        let waited = self.checked.saturating_sub(self.started);
+        let quiet = if self.mode_before == ModeBefore::Unknown && waited >= QUIET_WITHOUT_MODE {
             QUIET
         } else {
             self.quiet
         };
-        if self.same_for >= quiet {
+        let same_for = self.checked.saturating_sub(self.found);
+        if self.same_before.saturating_add(same_for) >= quiet {
             return Ok(true);
         }
-        if self.waited >= quiet + PATIENCE {
+        if waited >= quiet + PATIENCE {
             return Err(still_saving());
         }
         Ok(false)
     }
 
-    /// Looks at the file again, one [`STEP`] after the last look.
+    /// Looks at the file again, after a pause.
     fn look_again(&mut self) -> io::Result<()> {
-        self.waited += STEP;
+        self.checked = clock::monotonic();
         let next = Look::at(self.path)?;
-        if next.found_the_same_as(&self.look) {
-            self.same_for += STEP;
-        } else {
+        if !next.found_the_same_as(&self.look) {
             self.look = next;
-            self.same_for = Duration::ZERO;
+            self.found = clock::monotonic();
+            self.same_before = Duration::ZERO;
             self.quiet = self.quiet_time();
         }
         Ok(())
@@ -404,10 +414,19 @@ fn remember(path: &Path, look: &Look) {
 
 #[cfg(not(test))]
 mod clock {
-    use std::time::{Duration, SystemTime};
+    use std::{
+        sync::LazyLock,
+        time::{Duration, Instant, SystemTime},
+    };
 
     pub(super) fn now() -> SystemTime {
         SystemTime::now()
+    }
+
+    /// The time since some fixed moment, which nobody can set.
+    pub(super) fn monotonic() -> Duration {
+        static START: LazyLock<Instant> = LazyLock::new(Instant::now);
+        START.elapsed()
     }
 
     /// Sleeps, letting a runtime worker's other tasks move to another
@@ -432,7 +451,7 @@ mod clock {
 #[cfg(test)]
 pub(crate) mod clock {
     use std::{
-        cell::RefCell,
+        cell::{Cell, RefCell},
         time::{Duration, SystemTime},
     };
 
@@ -441,6 +460,18 @@ pub(crate) mod clock {
     thread_local! {
         static NOW: RefCell<Option<SystemTime>> = const { RefCell::new(None) };
         static ON_PAUSE: RefCell<Option<OnPause>> = const { RefCell::new(None) };
+        static PAUSED: Cell<Duration> = const { Cell::new(Duration::ZERO) };
+    }
+
+    /// Lets `time` pass, as when a pause takes longer than asked.
+    pub(crate) fn pass(time: Duration) {
+        PAUSED.set(PAUSED.get() + time);
+    }
+
+    /// The time that passed on this thread: that of its reads' pauses, and
+    /// what [`pass`] adds.
+    pub(crate) fn monotonic() -> Duration {
+        PAUSED.get()
     }
 
     /// The time this thread's reads see from now on.
@@ -459,6 +490,7 @@ pub(crate) mod clock {
     }
 
     pub(super) fn pause(step: Duration) {
+        pass(step);
         ON_PAUSE.with_borrow_mut(|on_pause| {
             if let Some(on_pause) = on_pause {
                 on_pause(step);

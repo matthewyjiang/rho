@@ -24,7 +24,8 @@ use super::{
     spawn_env::daemon_environment,
 };
 
-/// How long a client waits for a daemon it started to accept connections.
+/// How long a client waits for a daemon it started to listen. The wait for a
+/// config someone is saving comes after that, so this does not bound it.
 //
 // Tripwire, not a tuning knob. Measured with the debug binary from exec to
 // the first accepted connection, 15 runs each: median 7 ms idle, max 14 ms

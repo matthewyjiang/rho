@@ -287,6 +287,32 @@ fn a_first_read_waits_for_a_mode_only_so_long_in_all() {
     }
 }
 
+// Covers: the wait goes by the time that passed, not by the pauses asked for,
+// so on a machine where each takes longer a read still ends within the limit,
+// for a file left alone and for one that keeps changing.
+// Owner: settled file reads
+#[test]
+fn a_slow_machine_does_not_wait_longer() {
+    for (changes, waits) in [
+        (false, QUIET_WITHOUT_MODE + STEP * 2),
+        (true, QUIET_WITHOUT_MODE + QUIET),
+    ] {
+        let file = File::holding(CUT);
+        let started = clock::monotonic();
+        let (text, _) = file.read_while(move |path, pauses| {
+            // Three times as long as asked.
+            clock::pass(STEP * 2);
+            if changes {
+                fs::write(path, format!("{CUT}# {pauses}\n")).unwrap();
+            }
+        });
+        assert_eq!(
+            (text.is_err(), clock::monotonic() - started),
+            (changes, waits)
+        );
+    }
+}
+
 // Covers: a file's age goes by its last change, whatever a program set the
 // modification time to; a time in whole seconds hides no recent save, and
 // a change in the future has no age.
