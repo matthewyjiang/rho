@@ -6,8 +6,9 @@ use super::documents::{count_frames, gather, Documents};
 use super::refs::{Element, StaleRef};
 use super::schema::FIND_LIMIT;
 use super::snapshot::{self, Filter, Read};
-use super::tabs::{execution, OpenTab};
+use super::tabs::{answer, execution, OpenTab};
 use super::text;
+use rho_browser::CdpError;
 use rho_sdk::tool::ToolError;
 
 /// The visible text of the page's main content, or of the whole page.
@@ -115,9 +116,15 @@ pub(super) async fn find(
 /// frames show is left out: raw text could pass for rho's own lines about
 /// which site it is from.
 pub(super) async fn page_text(open: &mut OpenTab, limit: usize) -> Result<Reply, ToolError> {
-    let value = open.evaluate(PAGE_TEXT).await?;
-    // At once, as the page may navigate while its frames are counted.
-    let url = open.url().await;
+    let read = answer(async {
+        let page = open.tab().page_frame().await?;
+        // Sent in this order. The text fails once the tab shows another page.
+        let (url, text) = tokio::join!(open.url(), page.evaluate(PAGE_TEXT));
+        Ok::<_, CdpError>((url, text?))
+    });
+    let (url, value) = read
+        .await
+        .map_err(|error| execution(format!("the browser could not read the page: {error}")))?;
     let body = value.as_str().unwrap_or_default().trim();
     // The text stands without the count.
     let counted = count_frames(open).await;

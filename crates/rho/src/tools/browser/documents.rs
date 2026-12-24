@@ -60,6 +60,7 @@ const PLACE: &str = r##"function () {
   let { left, top, right, bottom } = box;
   const own = getComputedStyle(this);
   let position = own.position;
+  let clear = own.opacity !== "0";
   // From the prototypes, as in PARENT.
   const read = (type, name, of) => Object.getOwnPropertyDescriptor(type.prototype, name).get.call(of);
   // Its far corner once all around it is scrolled back as far as it goes.
@@ -71,13 +72,14 @@ const PLACE: &str = r##"function () {
     far_right += back(x, read(Element, "scrollWidth", at) - width, (direction === "rtl") !== (flexDirection === "row-reverse"));
     far_bottom += back(y, read(Element, "scrollHeight", at) - height, flexDirection === "column-reverse");
   };
-  // An open dialog or popover is drawn over the page, out of what is around it.
+  // An open dialog or popover is drawn over the page, whatever is around it.
   const above = (at) => Element.prototype.matches.call(at, ":modal, :popover-open") ? null : parent(at);
-  for (let at = above(this); at && !(at instanceof HTMLHtmlElement); at = above(at)) {
+  for (let at = above(this); at; at = above(at)) {
     const style = getComputedStyle(at);
+    clear &&= style.opacity !== "0";
     const holds = style.transform !== "none"
       || (position !== "fixed" && (position !== "absolute" || style.position !== "static"));
-    if (!holds) continue;
+    if (!holds || at instanceof HTMLHtmlElement) continue;
     // Without a doctype, the body gives the window's offsets.
     if (at !== read(Document, "scrollingElement", document) && style.overflow !== "visible") {
       scroll_back(at, ...["scrollLeft", "scrollTop", "clientWidth", "clientHeight"].map((name) => read(Element, name, at)));
@@ -99,7 +101,7 @@ const PLACE: &str = r##"function () {
   const across = box.width / (this.offsetWidth || 1);
   const down = box.height / (this.offsetHeight || 1);
   return {
-    rendered: this.checkVisibility({ opacityProperty: true, visibilityProperty: true })
+    rendered: clear && this.checkVisibility({ visibilityProperty: true })
       && far_right > 0 && far_bottom > 0,
     width: box.width,
     height: box.height,
@@ -350,7 +352,16 @@ pub(super) async fn gather(open: &mut OpenTab, filter: Filter) -> Result<Documen
 
     // Where processes are shared, a slow frame holds up what is asked after
     // it, so the page and the boxes come first.
-    let page_tree = answer(tree_of(&shown[0].frame));
+    let page = &shown[0].frame;
+    let page_read = answer(async {
+        // Sent in this order, so the address is that of the page the tree is of.
+        let (tree, url, now) = tokio::join!(tree_of(page), open.url(), open.tab().page_frame());
+        let now = now.map_err(|error| error.to_string())?;
+        if now.document != page.document {
+            return Err("it navigated meanwhile. Read it again".to_owned());
+        }
+        Ok((tree.map_err(|error| error.to_string())?, url))
+    });
     let mut sessions: Vec<&Frame> = Vec::new();
     if filter != Filter::All {
         for Shown { frame, .. } in &shown {
@@ -375,22 +386,13 @@ pub(super) async fn gather(open: &mut OpenTab, filter: Filter) -> Result<Documen
             }),
     );
     let trees = join_all(shown[1..].iter().map(|shown| soon(tree_of(&shown.frame))));
-    let (page_tree, boxes, trees, url) = tokio::join!(page_tree, boxes, trees, open.url());
+    let (page_read, boxes, trees) = tokio::join!(page_read, boxes, trees);
     let boxes: HashMap<_, _> = boxes.into_iter().collect();
-    let page_tree = page_tree.map_err(failed)?;
+    let (page_tree, url) = page_read.map_err(failed)?;
     let trees: Vec<_> = std::iter::once(Ok(page_tree)).chain(trees).collect();
-    // A page or frame that navigated meanwhile may have been read under the
-    // name of another site.
+    // A frame that navigated meanwhile may have been read under the name of
+    // the site it showed before.
     let still = answer(open.tab().frames(ANSWER_LIMIT)).await;
-    let page = &shown[0].frame;
-    let url = match &still {
-        Ok(still) if still.frames[0].document != page.document => {
-            return Err(failed("it navigated meanwhile. Read it again".to_owned()));
-        }
-        Ok(_) => url,
-        // Listed with the document that was read.
-        Err(_) => page.url.clone(),
-    };
 
     let mut all: Vec<Document> = Vec::with_capacity(shown.len());
     for (index, (shown, tree)) in shown.into_iter().zip(trees).enumerate() {

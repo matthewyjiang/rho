@@ -118,8 +118,13 @@ pub(super) async fn upload(node: &Node<'_>, files: &Uploads) -> Result<String, T
 }
 
 /// Runs `script` in the page's own world and returns its value as text,
-/// framed as the page's.
-pub(super) async fn run_script(open: &mut OpenTab, script: &str) -> Result<String, ToolError> {
+/// framed as that of the page at `url`, which the tab shows now: the script
+/// may lead to another.
+pub(super) async fn run_script(
+    open: &mut OpenTab,
+    script: &str,
+    url: &str,
+) -> Result<String, ToolError> {
     let evaluate = Evaluate {
         expression: script.to_owned(),
         context_id: None,
@@ -144,9 +149,8 @@ pub(super) async fn run_script(open: &mut OpenTab, script: &str) -> Result<Strin
             return Err(execution(format!("The script threw: {thrown}")));
         }
     };
-    let url = open.url().await;
     let narrower = "Return less, such as one property or a slice.";
-    Ok(text::framed(&url, &text::fit(text, READ_LIMIT, narrower)))
+    Ok(text::framed(url, &text::fit(text, READ_LIMIT, narrower)))
 }
 
 /// How a script's value is shown.

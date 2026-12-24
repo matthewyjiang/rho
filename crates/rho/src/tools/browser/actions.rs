@@ -128,10 +128,11 @@ pub(super) async fn run(open: &mut OpenTab, act: &Act, asks: &Asks<'_>) -> Resul
         } => press_keys(open, text, chords, *repeat, asks).await,
         Act::FormInput { element, value } => form_input(open, element, value, asks).await,
         Act::Script(script) => {
-            asks.still_on(&open.url().await)?;
+            let url = open.url().await;
+            asks.still_on(&url)?;
             open.acted_in.clear();
             let watch = open.watch();
-            let value = opt_in::run_script(open, script).await?;
+            let value = opt_in::run_script(open, script, &url).await?;
             settle(open, watch, value, /*frame*/ None).await
         }
         Act::Upload { element, files } => {
@@ -154,8 +155,12 @@ const COVER: &str = r##"function (hit) {
   if (hit) {
     const self = element(this);
     if (self === null) return null;
+    // A label passes no click on from another control or a link in it.
+    const controls = "a[href], audio[controls], button, details, embed, iframe, input, select, textarea, video[controls]";
+    let passes = true;
     for (let up = at; up; up = parent(up)) {
-      if (up === self || (up instanceof HTMLLabelElement && up.control === self)) return null;
+      if (up === self || (passes && up instanceof HTMLLabelElement && up.control === self)) return null;
+      passes &&= !Element.prototype.matches.call(up, controls);
     }
   }
   const classes = typeof at.className === "string" ? at.className.trim() : "";

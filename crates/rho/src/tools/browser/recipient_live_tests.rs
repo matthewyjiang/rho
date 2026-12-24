@@ -110,7 +110,7 @@ const PLACES: &str = r##"<body style="margin: 0"><style>iframe { display: block;
 <div style="height: 1000px; flex: none"></div>
 <iframe srcdoc="<button>further up a log" style="flex: none"></iframe>
 </div>
-<div style="transform: translateZ(0); overflow: hidden; height: 0">
+<div style="transform: translateZ(0); overflow: hidden; height: 0; opacity: 0">
 <div id="over" popover><iframe srcdoc="<button>in a popover"></iframe></div>
 </div><script>document.getElementById('over').showPopover();
 document.querySelector('main').scrollTop = 1000</script>"##;
@@ -126,8 +126,8 @@ const MOVED: &str = r##"<title>after</title><input id="field"><input id="file" t
 
 /// When the page of [`MOVES`] goes, and when it has.
 #[derive(Default)]
-pub(in super::super) struct Moves {
-    pub(in super::super) go: Notify,
+struct Moves {
+    go: Notify,
     arrived: Notify,
 }
 
@@ -161,10 +161,6 @@ const GIVES: &str = r##"<input id="field"
   oninput="if (value.length === 3) { document.querySelector('iframe').focus(); focus() }">
 <iframe src="http://127.0.0.2:PORT/frame"></iframe>"##;
 
-/// A page that goes to another site while a frame that hangs holds up its read.
-const LEAVES: &str = r##"<h1>Old page</h1><iframe src="http://127.0.0.2:PORT/hangs"></iframe>
-<script>fetch('/go').then(() => location = 'http://127.0.0.3:PORT/moved')</script>"##;
-
 async fn serve(moves: Arc<Moves>) -> u16 {
     let listener = tokio::net::TcpListener::bind("0.0.0.0:0").await.unwrap();
     let port = listener.local_addr().unwrap().port();
@@ -196,7 +192,6 @@ async fn serve(moves: Arc<Moves>) -> u16 {
                     Some("/button") => BUTTON,
                     Some("/places") => PLACES,
                     Some("/gives") => GIVES,
-                    Some("/leaves") => LEAVES,
                     Some("/moves") => MOVES,
                     Some("/moved") => MOVED,
                     Some("/go") => {
@@ -243,7 +238,7 @@ pub(in super::super) struct Fixture {
     pub(in super::super) browsers: Arc<Browsers>,
     pub(in super::super) tabs: Arc<SessionTabs>,
     port: u16,
-    pub(in super::super) moves: Arc<Moves>,
+    moves: Arc<Moves>,
 }
 
 impl Fixture {
