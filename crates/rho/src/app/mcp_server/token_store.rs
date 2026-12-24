@@ -127,8 +127,13 @@ enum Locks {
 impl Accounts {
     /// The store rho opened, under the OS user's locks.
     pub(crate) fn rho() -> Self {
+        Self::of(Arc::new(UntrackedCredentialStore))
+    }
+
+    /// `store`, under the OS user's locks.
+    pub(crate) fn of(store: Arc<dyn CredentialStore>) -> Self {
         Self {
-            store: Arc::new(UntrackedCredentialStore),
+            store,
             locks: Locks::Account,
         }
     }
