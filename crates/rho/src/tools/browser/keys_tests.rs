@@ -111,6 +111,7 @@ fn unknown_keys_and_modifiers_are_refused() {
 #[test]
 fn typing_presses_keys_and_inserts_the_rest() {
     let a = || Typed::Key(key("a", "KeyA", 65, Some("a")));
+    let text = |text: &str| Typed::Text(text.to_owned());
     let enter = || Typed::Key(key("Enter", "Enter", 13, Some("\r")));
     let cases = [
         ("a", vec![a()]),
@@ -120,7 +121,8 @@ fn typing_presses_keys_and_inserts_the_rest() {
         ),
         ("\r\n\r", vec![enter(), enter()]),
         ("\t", vec![Typed::Key(key("Tab", "Tab", 9, None))]),
-        ("é👋a", vec![Typed::Text("é👋".to_owned()), a()]),
+        ("é👨‍👩‍👧a", vec![text("é"), text("👨‍👩‍👧"), a()]),
+        ("a\u{308}", vec![a(), text("\u{308}")]),
         ("!", vec![Typed::Key(uncoded("!"))]),
     ];
     for (text, expected) in cases {

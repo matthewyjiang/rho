@@ -2,12 +2,17 @@
 //! `RHO_BROWSER_EXECUTABLE` to one and run with
 //! `cargo test -p rho-coding-agent --lib tools::browser::actions -- --ignored`.
 
+use super::super::keys;
+use super::super::schema::Action;
 use super::*;
 use pretty_assertions::assert_eq;
 use rho_browser::cdp::target::CreateBrowserContext;
 use rho_browser::cdp::BackendNodeId;
 use rho_browser::tab::Tab;
 use rho_browser::{Browser, LaunchOptions, PageSession};
+use rho_sdk::tool::{tool_progress_channel, ToolContext};
+use rho_sdk::CancellationToken;
+use std::num::NonZeroUsize;
 use std::time::Duration;
 
 /// How long `/slow` takes to answer: long enough that a call returning
@@ -16,6 +21,20 @@ const SLOW: Duration = Duration::from_millis(500);
 
 const NEEDS_BROWSER: &str = "needs chrome-headless-shell in RHO_BROWSER_EXECUTABLE";
 
+/// A context whose policy denies everything, for tests that act where
+/// nothing is asked.
+pub(in crate::tools::browser) fn denying() -> ToolContext {
+    let (progress, _) = tool_progress_channel(NonZeroUsize::MIN);
+    ToolContext::new(/*workspace*/ None, CancellationToken::new(), progress)
+}
+
+pub(in crate::tools::browser) fn asks(context: &ToolContext) -> Asks<'_> {
+    Asks {
+        context,
+        action: Action::LeftClick,
+    }
+}
+
 /// A browser with one tab, which serves `page` at `/`, a page titled
 /// `slow` at `/slow` after [`SLOW`], and a page titled `next` anywhere
 /// else.
@@ -23,6 +42,8 @@ struct Fixture {
     browser: Browser,
     _profile: tempfile::TempDir,
     open: OpenTab,
+    /// Denies all it is asked: the page's own frame asks nothing here.
+    context: ToolContext,
     /// The tab's page, for the DOM queries refs are made from.
     page: PageSession,
     start: String,
@@ -48,6 +69,7 @@ impl Fixture {
             _profile: profile,
             page: tab.page().clone(),
             open: OpenTab::new("tab-1".to_owned(), tab, VIEWPORT),
+            context: denying(),
             start: format!("http://{server}/"),
         }
     }
@@ -174,6 +196,7 @@ async fn a_click_lands_on_its_target_or_fails() {
             *pointer,
             &Target::Ref(element),
             *modifiers,
+            asks(&fixture.context),
         )
         .await;
         let title = fixture.read("document.title").await;
@@ -181,7 +204,14 @@ async fn a_click_lands_on_its_target_or_fails() {
     }
     fixture.reload().await;
     let at = Target::Point { x: 550, y: 35 };
-    let clicked = point(&mut fixture.open, Pointer::Left, &at, Modifiers::NONE).await;
+    let clicked = point(
+        &mut fixture.open,
+        Pointer::Left,
+        &at,
+        Modifiers::NONE,
+        asks(&fixture.context),
+    )
+    .await;
     outcomes.push((
         "(550, 35)",
         clicked.is_ok(),
@@ -228,9 +258,15 @@ async fn a_click_by_ref_says_where_its_element_was() {
         fixture.reload().await;
         let element = fixture.refer(selector).await;
         let target = Target::Ref(element.clone());
-        let done = point(&mut fixture.open, pointer, &target, Modifiers::NONE)
-            .await
-            .unwrap();
+        let done = point(
+            &mut fixture.open,
+            pointer,
+            &target,
+            Modifiers::NONE,
+            asks(&fixture.context),
+        )
+        .await
+        .unwrap();
         refs.push(element);
         placed.push(done.placed);
         if selector == "#far" {
@@ -243,10 +279,16 @@ async fn a_click_by_ref_says_where_its_element_was() {
     }
     fixture.reload().await;
     let at = Target::Point { x: 20, y: 30 };
-    let by_point = point(&mut fixture.open, Pointer::Left, &at, Modifiers::NONE)
-        .await
-        .unwrap()
-        .placed;
+    let by_point = point(
+        &mut fixture.open,
+        Pointer::Left,
+        &at,
+        Modifiers::NONE,
+        asks(&fixture.context),
+    )
+    .await
+    .unwrap()
+    .placed;
 
     let expected = [
         BrowserRect::new(10, 20, 101, 31),
@@ -288,29 +330,34 @@ async fn typed_text_and_keys_reach_the_focused_field() {
         Pointer::Left,
         &Target::Ref(field),
         Modifiers::NONE,
+        asks(&fixture.context),
     )
     .await
     .unwrap();
     // The field's value, or the title of the page that replaced it.
     let value = "document.querySelector('#field')?.value ?? document.title";
     let mut seen = Vec::new();
-    type_text(&mut fixture.open, "héllo wörld 👋")
+    type_text(&mut fixture.open, "héllo wörld 👋", asks(&fixture.context))
         .await
         .unwrap();
     seen.push(fixture.read(value).await);
     for keys in ["alt+a", "meta+a", "ctrl+a", "x", "BackSpace"] {
         let chords = keys::sequence(keys).unwrap();
-        press_keys(&mut fixture.open, keys, &chords, 1)
+        press_keys(&mut fixture.open, keys, &chords, 1, asks(&fixture.context))
             .await
             .unwrap();
         seen.push(fixture.read(value).await);
     }
-    type_text(&mut fixture.open, "ab").await.unwrap();
-    let left = keys::sequence("Left").unwrap();
-    press_keys(&mut fixture.open, "Left", &left, 2)
+    type_text(&mut fixture.open, "ab", asks(&fixture.context))
         .await
         .unwrap();
-    type_text(&mut fixture.open, "c\n").await.unwrap();
+    let left = keys::sequence("Left").unwrap();
+    press_keys(&mut fixture.open, "Left", &left, 2, asks(&fixture.context))
+        .await
+        .unwrap();
+    type_text(&mut fixture.open, "c\n", asks(&fixture.context))
+        .await
+        .unwrap();
     seen.push(fixture.read(value).await);
 
     assert_eq!(
@@ -508,7 +555,12 @@ async fn a_script_runs_in_the_page_and_says_what_it_returned() {
     ];
     let mut outcomes = Vec::new();
     for (script, _) in &cases {
-        let done = run(&mut fixture.open, &Act::Script((*script).to_owned())).await;
+        let done = run(
+            &mut fixture.open,
+            &Act::Script((*script).to_owned()),
+            asks(&fixture.context),
+        )
+        .await;
         outcomes.push((*script, script_outcome(done.map(|done| done.text))));
     }
 
@@ -572,6 +624,7 @@ async fn a_file_input_takes_the_files_it_can_hold() {
                 element,
                 files: files(names),
             },
+            asks(&fixture.context),
         )
         .await;
         let held = fixture
@@ -592,7 +645,9 @@ async fn a_file_input_takes_the_files_it_can_hold() {
         element,
         files: files(&["a.txt"]),
     };
-    run(&mut fixture.open, &upload).await.unwrap();
+    run(&mut fixture.open, &upload, asks(&fixture.context))
+        .await
+        .unwrap();
     let changed = fixture.read("document.title").await;
 
     let expected: Vec<_> = cases

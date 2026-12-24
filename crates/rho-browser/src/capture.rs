@@ -19,7 +19,7 @@ use crate::cdp::page::{
 };
 use crate::cdp::runtime::{self, ExceptionThrown, RunIfWaitingForDebugger};
 use crate::cdp::target::{AttachedToTarget, SetAutoAttach};
-use crate::cdp::{SessionId, TargetId};
+use crate::cdp::{FrameId, SessionId, TargetId};
 use crate::connection::Answered;
 use crate::{CdpError, Connection, Event, PageSession, StreamEnd};
 use std::collections::{HashMap, HashSet};
@@ -176,6 +176,12 @@ impl Capture {
                 None => (TabCapture::new(redact), Origin::Page),
             };
             self.sessions().insert(attached.session_id, tab.clone());
+            let target = attached.target_info;
+            tab.lock().sessions.push(Attached {
+                session: session.clone(),
+                // A worker may name the frame that started it.
+                parent_frame: target.parent_frame_id.filter(|_| target.kind == "iframe"),
+            });
             tokio::spawn(self.clone().listen(session, tab, origin));
         }
     }
@@ -184,7 +190,6 @@ impl Capture {
     async fn listen(self, session: PageSession, tab: TabCapture, origin: Origin) {
         let mut events = session.events();
         let marker = marker();
-        tab.lock().sessions.push(session.clone());
         // Sent in this order without waiting for an answer in between, so
         // the target is let go whatever becomes of the rest. A worker has no
         // `Page` domain and refuses its commands.
@@ -238,7 +243,7 @@ impl Capture {
         self.sessions().remove(session.session_id());
         let mut held = tab.lock();
         held.sessions
-            .retain(|open| open.session_id() != session.session_id());
+            .retain(|open| open.session.session_id() != session.session_id());
         held.store.requests.target_gone(&session);
         drop(held);
         if origin == Origin::Page {
@@ -389,7 +394,14 @@ pub struct TabCapture {
 struct Held {
     store: Store,
     /// The live sessions of the tab, its frames and its workers.
-    sessions: Vec<PageSession>,
+    sessions: Vec<Attached>,
+}
+
+#[derive(Debug)]
+struct Attached {
+    session: PageSession,
+    /// The frame around it, for a frame.
+    parent_frame: Option<FrameId>,
 }
 
 impl TabCapture {
@@ -404,6 +416,17 @@ impl TabCapture {
 
     fn lock(&self) -> MutexGuard<'_, Held> {
         self.held.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// The tab's frames with sessions of their own, each with the frame around
+    /// it. One that moves to another process has two for a moment: the newer
+    /// comes first.
+    pub(crate) fn isolated_frames(&self) -> Vec<(FrameId, PageSession)> {
+        let held = self.lock();
+        let frames = held.sessions.iter().rev().filter_map(|attached| {
+            Some((attached.parent_frame.clone()?, attached.session.clone()))
+        });
+        frames.collect()
     }
 
     /// What the tab logged after `after`, a number an earlier read gave.
@@ -447,7 +470,12 @@ impl TabCapture {
     pub async fn stacks(&self) -> Result<Stacks, CdpError> {
         let (sessions, redact) = {
             let held = self.lock();
-            (held.sessions.clone(), held.store.redact())
+            let sessions: Vec<PageSession> = held
+                .sessions
+                .iter()
+                .map(|attached| attached.session.clone())
+                .collect();
+            (sessions, held.store.redact())
         };
         let mut stacks = Stacks::default();
         for session in sessions {
