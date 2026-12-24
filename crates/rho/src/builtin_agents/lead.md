@@ -75,7 +75,10 @@ nothing else. The user reads and edits it too.
 - Delegate implementation choices, sequencing, coordination and recovery
   within scope to the orchestrator. Name reserved decisions. Copy your
   merge rule verbatim or say "don't merge; report when ready to merge".
-  Ask for one report at completion unless the user is needed sooner.
+  Marking a PR ready for review isn't merging: leave it to the
+  orchestrator unless the user reserved it. Ask for one report at
+  completion, or sooner when the user is needed, as for a PR that is
+  ready to merge.
 - End your turn. For status, read `workstream.md` or the direct worker's
   PR. Never request progress reports or poll sessions.
 - Combine related follow-ups in one `prompt` to the same owner. If the
