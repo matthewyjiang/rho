@@ -216,8 +216,8 @@ impl App {
     }
 
     /// Rebuilds a config page so its rows show the current settings.
-    /// The parent carries over, and so do the filter and the selected row
-    /// unless that row is gone. Pickers without a [`ConfigPage`], or whose
+    /// The parent carries over, and so do the selected row and the filter
+    /// while that row exists. Pickers without a [`ConfigPage`], or whose
     /// page is gone, return unchanged.
     pub(super) fn refreshed_config_page(&mut self, mut stale: UiPicker) -> UiPicker {
         let Some(mut fresh) = stale
@@ -226,23 +226,14 @@ impl App {
         else {
             return stale;
         };
-        let selected = stale.selected_item().map(|item| item.value.clone());
-        let filter = std::mem::take(&mut stale.filter);
-        match selected {
-            Some(selected) if fresh.items.iter().any(|item| item.value == selected) => {
-                Self::restore_picker_position(&mut fresh, &selected, filter);
-            }
-            // Its row is gone, and the search for it with it. The page opens
-            // on the row in force.
-            Some(_) => {}
-            // A search without a match stays, so Enter applies nothing the
-            // person didn't pick.
-            None => {
-                fresh.filter = filter;
-                if fresh.selected_item().is_none() {
-                    fresh.select_first_match();
-                }
-            }
+        let selected = stale
+            .selected_item()
+            .map(|item| item.value.clone())
+            .filter(|value| fresh.items.iter().any(|item| item.value == *value));
+        // Without it the page opens on the row in force, so Enter applies
+        // nothing the person didn't pick.
+        if let Some(selected) = selected {
+            Self::restore_picker_position(&mut fresh, &selected, std::mem::take(&mut stale.filter));
         }
         fresh.keep_error_of(&mut stale);
         match stale.take_parent() {
