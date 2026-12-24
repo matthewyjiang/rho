@@ -232,9 +232,10 @@ impl App {
         self.refresh_daemon_processes();
         let session = &self.info.session.daemon;
         // A run starts only in a turn, and changes only while it shows. An
-        // open `/jobs` lists every session's jobs, which change whatever
-        // this one is doing.
-        let may_change = self.turn.is_provider_turn() || self.jobs_view_open();
+        // open `/jobs` or sessions list shows every session's jobs, which
+        // change whatever this one is doing.
+        let may_change =
+            self.turn.is_provider_turn() || self.jobs_view_open() || self.sessions_view_open();
         let jobs = &mut self.daemon_rail.jobs;
         if jobs.due(may_change) && session.request_jobs().is_ok() {
             jobs.asked();
