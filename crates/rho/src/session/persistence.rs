@@ -127,13 +127,13 @@ impl SessionStore {
     /// once on a miss, so a session another process saved before indexing it
     /// is still found.
     pub(super) fn workspace_of(root: &Path, id: &str) -> anyhow::Result<Option<PathBuf>> {
-        Ok(find_indexed(root, id)?.map(|(_, cwd)| cwd))
+        Ok(find_indexed(root, id)?.map(|found| found.cwd))
     }
 
     /// The file of the session saved under exactly `id`, found as
     /// [`Self::workspace_of`] finds its workspace.
     pub(super) fn file_of(root: &Path, id: &str) -> anyhow::Result<Option<PathBuf>> {
-        Ok(find_indexed(root, id)?.map(|(path, _)| path))
+        Ok(find_indexed(root, id)?.map(|found| found.path))
     }
 
     /// [`Self::workspace_of`] of each of `ids`, in order, each with its own
@@ -569,11 +569,11 @@ impl Session {
 /// The workspace the index names for the session saved under exactly `id`,
 /// without reconciling it; `None` when it names none.
 fn indexed_workspace(root: &Path, id: &str) -> anyhow::Result<Option<PathBuf>> {
-    Ok(indexed(root, id)?.map(|(_, cwd)| cwd))
+    Ok(indexed(root, id)?.map(|found| found.cwd))
 }
 
 /// [`indexed`], the index reconciled once on a miss.
-fn find_indexed(root: &Path, id: &str) -> anyhow::Result<Option<(PathBuf, PathBuf)>> {
+fn find_indexed(root: &Path, id: &str) -> anyhow::Result<Option<ResolvedSession>> {
     if let Some(found) = indexed(root, id)? {
         return Ok(Some(found));
     }
@@ -581,13 +581,18 @@ fn find_indexed(root: &Path, id: &str) -> anyhow::Result<Option<(PathBuf, PathBu
     indexed(root, id)
 }
 
-/// The file and the workspace of the session indexed under exactly `id`.
-fn indexed(root: &Path, id: &str) -> anyhow::Result<Option<(PathBuf, PathBuf)>> {
+/// The session indexed under exactly `id`, in whichever workspace it is.
+fn indexed(root: &Path, id: &str) -> anyhow::Result<Option<ResolvedSession>> {
     let exact: Vec<_> = index::matching_sessions_any_workspace(root, id)?
         .into_iter()
         .filter(|(path, _)| session_id_from_path(path).as_deref() == Some(id))
         .collect();
-    Ok(single_workspace(&exact, id)?.cloned())
+    let found = single_workspace(&exact, id)?;
+    Ok(found.map(|(path, cwd)| ResolvedSession {
+        id: id.to_owned(),
+        path: path.clone(),
+        cwd: cwd.clone(),
+    }))
 }
 
 /// Workspace directory recorded on the session header line.

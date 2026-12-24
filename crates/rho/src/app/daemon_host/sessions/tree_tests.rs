@@ -33,6 +33,7 @@ use crate::{
     session::{
         tree::MessageKey,
         workspace_checkpoint::{CheckpointOutcome, WorkspaceCheckpointTracker},
+        Session,
     },
 };
 
@@ -571,11 +572,16 @@ async fn an_unloaded_sessions_tree_waits_for_nobody_who_has_the_session() {
 
     let loads_meanwhile = tree();
     tokio::pin!(loads_meanwhile);
-    assert!(loads_meanwhile.as_mut().now_or_never().is_none());
+    // Under way from here on, or already answered.
+    let answered = loads_meanwhile.as_mut().now_or_never();
     sessions
         .loaded()
         .insert(session.id.clone(), Arc::clone(&session));
-    let loads_meanwhile = turns(loads_meanwhile.await.unwrap().unwrap());
+    let loads_meanwhile = match answered {
+        Some(answered) => answered,
+        None => loads_meanwhile.await,
+    };
+    let loads_meanwhile = turns(loads_meanwhile.unwrap().unwrap());
     let loaded = turns(tree().await.unwrap().unwrap());
     sessions.loaded().remove(&session.id);
     let turn = TurnRecord::starting(/*key*/ None);
@@ -591,4 +597,47 @@ async fn an_unloaded_sessions_tree_waits_for_nobody_who_has_the_session() {
         (loads_meanwhile, loaded, written),
         (rows(0), rows(1), rows(0))
     );
+}
+
+// Covers: why the tree of a session that is not loaded is refused: an
+// agent on another runtime runs it, which is no empty conversation, or its
+// file is damaged. One whose file is gone is no session.
+// Owner: daemon session tree.
+#[tokio::test]
+async fn an_unloaded_session_without_a_tree_to_read_is_refused() {
+    let home = TempDir::new().unwrap();
+    let root = home.path().join("sessions");
+    let jobs = Arc::new(JobRegistry::open(JobStore::open(home.path()).unwrap()));
+    let sessions = Sessions::new(jobs, home.path(), ScriptedForge::new());
+    let header_on_agent = |header: &str| {
+        let mut header: serde_json::Value = serde_json::from_str(header).unwrap();
+        header["engine"] = serde_json::json!({"kind": "of_a_later_rho"});
+        Some(format!("{header}\n"))
+    };
+    type Contents<'a> = &'a dyn Fn(&str) -> Option<String>;
+    let cases: [(&str, Contents<'_>, ErrorCode); 3] = [
+        ("agent", &header_on_agent, ErrorCode::SessionNotLoaded),
+        (
+            "damaged",
+            &|header| Some(format!("{header}{{\"type\": nonsense}}\n")),
+            ErrorCode::SessionOpenFailed,
+        ),
+        ("deleted", &|_| None, ErrorCode::SessionNotFound),
+    ];
+
+    for (id, contents, refused) in cases {
+        let stored = Session::create_with_id_in_root_for_test(&root, home.path(), id).unwrap();
+        let header = fs::read_to_string(stored.path()).unwrap();
+        match contents(&header) {
+            Some(contents) => fs::write(stored.path(), contents).unwrap(),
+            None => fs::remove_file(stored.path()).unwrap(),
+        }
+        let params = SessionTreeParams::new(wire::SessionId::new(id));
+        let answer = sessions.tree(params).await.map(drop);
+        assert_eq!(
+            answer.map_err(|error| error.error_code()),
+            Err(Some(refused)),
+            "{id}"
+        );
+    }
 }

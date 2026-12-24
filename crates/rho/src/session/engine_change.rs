@@ -217,16 +217,14 @@ fn handed_off_in(tree: &SessionTree) -> anyhow::Result<Option<HandedOff>> {
     }))
 }
 
-/// Whether Rho's own loop runs the turns of the session whose parsed file
-/// is `tree` and whose header records `header`, as [`engine_after`] says.
-pub(super) fn runs_on_rho(
-    header: Option<&SessionEngine>,
-    tree: &SessionTree,
-) -> anyhow::Result<bool> {
-    Ok(match tree.latest_handoff()? {
+/// Whether Rho's own loop runs the turns of a session whose header records
+/// `header`, once `latest`, the latest handoff on its active branch, if
+/// any, moved them.
+pub(super) fn runs_on_rho(header: Option<&SessionEngine>, latest: Option<&ContextHandoff>) -> bool {
+    match latest {
         Some(handoff) => handoff.to.runtime == AgentRuntime::Rho,
         None => header.is_none(),
-    })
+    }
 }
 
 /// The engine that runs the turns of the session whose file is at `path`
@@ -248,12 +246,12 @@ fn engine_after(
     latest: Option<&ContextHandoff>,
     rho_home: &Path,
 ) -> anyhow::Result<Option<SessionEngine>> {
+    if runs_on_rho(header.as_ref(), latest) {
+        return Ok(None);
+    }
     let Some(handoff) = latest else {
         return Ok(header);
     };
-    if handoff.to.runtime == AgentRuntime::Rho {
-        return Ok(None);
-    }
     let agent = agent_runtime(handoff.to.runtime);
     let agent_dir = SessionUnit::from_path(path).and_then(|unit| unit.agent_dir());
     Ok(Some(

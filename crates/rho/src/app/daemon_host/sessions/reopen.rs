@@ -211,6 +211,19 @@ pub(super) async fn saved_workspace(id: &SessionId) -> Result<PathBuf, RpcError>
     found.ok_or_else(|| not_found(id))
 }
 
+/// The file of the session saved under `id` in `rho_home`; `SessionNotFound`
+/// when nothing is.
+pub(super) async fn saved_file(rho_home: &Path, id: &SessionId) -> Result<PathBuf, RpcError> {
+    let found = {
+        let (rho_home, id) = (rho_home.to_path_buf(), id.clone());
+        store_blocking(LOOK_UP, move || {
+            StoredSession::file_of(&rho_home, id.as_str())
+        })
+        .await?
+    };
+    found.ok_or_else(|| not_found(id))
+}
+
 /// What a saved session is opened for, besides reading it
 /// ([`saved_to_read`]), which any session allows.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -248,7 +261,7 @@ pub(super) async fn saved_to_read(id: &SessionId) -> Result<StoredSession, RpcEr
 }
 
 /// What a failed lookup of a saved session could not do.
-pub(super) const LOOK_UP: &str = "look the session up";
+const LOOK_UP: &str = "look the session up";
 
 /// Why [`open_exact`] could not open a session.
 enum NotOpened {

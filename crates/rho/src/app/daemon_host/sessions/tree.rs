@@ -18,9 +18,9 @@ use rho_sdk::SessionId;
 
 use super::{
     inspect::not_loaded,
+    keyed_locks::KeyedLocks,
     open_failed::open_failed,
-    reopen::{not_found, parse_session, LOOK_UP},
-    store::store_blocking,
+    reopen::{not_found, parse_session, saved_file},
     LoadedSession, SessionJob, Sessions,
 };
 use crate::{
@@ -37,7 +37,6 @@ use crate::{
             AuditResult, CheckpointFileBudgetExceeded, RestoreClassification, RestorePlanEntry,
             UntrackedEffect, UntrackedEffectKind, WorkspaceCheckpointSummary,
         },
-        Session,
     },
 };
 
@@ -47,6 +46,10 @@ use crate::{
 // in a picker, keep it near 0.3 MB.
 /// How much of a prompt a tree row carries.
 const PROMPT_CHARS: usize = 200;
+
+/// One lock per session whose tree is read from its file, so that many
+/// requests for a large one hold it in memory once, not once each.
+pub(super) type FileReads = KeyedLocks<SessionId>;
 
 impl Sessions {
     pub(in crate::app::daemon_host) async fn tree(
@@ -112,16 +115,14 @@ impl Sessions {
     }
 
     /// The rows of the tree session `id`, which the daemon has not loaded,
-    /// has in its file, none with checkpoints. It waits for no load, unload
-    /// or run that has the session, and holds up none: one that loads it
-    /// meanwhile changes nothing in the answer. An agent runtime's session
-    /// is refused as not loaded, for it has no tree.
+    /// has in its file, none with checkpoints. It waits only for another
+    /// such read of the session, not for a load, an unload or a run that has
+    /// it, and holds none of those up: one that loads it meanwhile changes
+    /// nothing in the answer. An agent runtime's session is refused as not
+    /// loaded, for it has no tree.
     async fn rows_from_file(&self, id: &SessionId) -> Result<Vec<TreeRow>, RpcError> {
-        let file = {
-            let (home, id) = (self.rho_home.clone(), id.clone());
-            store_blocking(LOOK_UP, move || Session::file_of(&home, id.as_str())).await?
-        };
-        let file = file.ok_or_else(|| not_found(id))?;
+        let _only_read = self.tree_reads.lock(id).await;
+        let file = saved_file(&self.rho_home, id).await?;
         let read = tokio::task::spawn_blocking(move || rows_in_file(&file)).await;
         read.map_err(anyhow::Error::from)
             .flatten()

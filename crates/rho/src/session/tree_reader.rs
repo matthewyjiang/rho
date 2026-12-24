@@ -90,7 +90,7 @@ pub(crate) fn read_saved_tree(path: &Path) -> anyhow::Result<Option<SessionTree>
         }
         Ok(())
     })?;
-    Ok(runs_on_rho(header.as_ref(), &tree)?.then_some(tree))
+    Ok(runs_on_rho(header.as_ref(), tree.latest_handoff()?).then_some(tree))
 }
 
 #[cfg(test)]
