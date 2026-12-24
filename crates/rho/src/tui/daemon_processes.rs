@@ -2,7 +2,7 @@
 //! its `process` tool started, which the daemon's session owns and reports
 //! (`rho/session/processes`). The rail asks for them on the rails' schedule
 //! (`daemon_jobs`), and with them for the new output of the process the
-//! peek view shows.
+//! peek view shows, until that ended and all of it was read.
 //!
 //! A finished row leaves once its result reached the model.
 
@@ -20,13 +20,17 @@ impl App {
     /// [`Self::show_daemon_processes`].
     pub(super) fn refresh_daemon_processes(&mut self) {
         let session = &self.info.session.daemon;
-        let output = self.exclusive.peek_view().map(|view| {
-            let (process, from) = view.daemon_cursor();
-            ProcessOutputParams {
-                process: process.to_owned(),
-                from,
-            }
-        });
+        let output = self
+            .exclusive
+            .peek_view()
+            .filter(|view| view.reads_on())
+            .map(|view| {
+                let (process, from) = view.daemon_cursor();
+                ProcessOutputParams {
+                    process: process.to_owned(),
+                    from,
+                }
+            });
         // A process starts only in a turn, and changes only while its row
         // shows or the peek view follows it.
         let may_change = self.turn.is_provider_turn() || output.is_some();
@@ -55,7 +59,7 @@ impl App {
             .collect();
         self.daemon_rail.processes.answered(!processes.is_empty());
         self.process_panel.ingest(processes);
-        let (Some(asked), Some(output)) = (asked, answer.output) else {
+        let Some(asked) = asked else {
             return;
         };
         // The person may have left the view, or opened another, since.
@@ -64,8 +68,13 @@ impl App {
             .peek_view_mut()
             .filter(|view| view.daemon_cursor() == (asked.process.as_str(), asked.from))
         {
-            if let Some(next) = host_view(output) {
-                view.extend(next);
+            match answer.output {
+                Some(output) => {
+                    if let Some(next) = host_view(output) {
+                        view.extend(next);
+                    }
+                }
+                None => view.output_gone(),
             }
         }
     }

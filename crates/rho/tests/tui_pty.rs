@@ -1235,6 +1235,13 @@ fn process_rail_does_not_spin_over_an_ended_service() {
     assert_pass("ended_service_rail");
 }
 
+// Covers: background work is listed, read, and stopped from the keyboard, and
+// quitting says what still runs. Owner: interactive TUI
+#[test]
+fn background_work_is_reached_from_the_keyboard() {
+    assert_pass("background_work");
+}
+
 // Covers: clicking a process rail row opens peek and q returns to the composer.
 // Owner: interactive TUI
 #[test]

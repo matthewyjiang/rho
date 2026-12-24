@@ -52,6 +52,7 @@ use tokio::sync::{mpsc, oneshot, watch};
 
 use super::daemon_launch::{DaemonLaunch, DaemonTarget, InitialSettings};
 use super::{
+    daemon_background::BackgroundUpdate,
     daemon_events::{DaemonEvents, DaemonView, LoginUpdate, Rest, TurnState},
     daemon_requests::{DaemonRequests, Target},
     daemon_settings::DaemonSettings,
@@ -941,6 +942,9 @@ fn begin_replay(
     if let Some(title) = &response.title {
         views.push(DaemonView::Title(title.clone()));
     }
+    views.push(DaemonView::Background(BackgroundUpdate::Work(
+        response.background.clone(),
+    )));
     let turn_since = response
         .turn_elapsed_ms
         .and_then(|elapsed| Instant::now().checked_sub(Duration::from_millis(elapsed)));

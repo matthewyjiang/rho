@@ -4,29 +4,39 @@ title: Activity rail
 
 Parent: [Interactive TUI](/interactive-tui).
 
-While a model turn, background `agent` run, or `process` job is live, Rho keeps a spinner at the bottom of the transcript and hangs rail rows off it as one tree. The rail stays visible in zen mode.
+While a model turn, background `agent` run, or background `process` is live, Rho keeps a spinner at the bottom of the transcript and hangs rail rows off it as one tree. The rail stays visible in zen mode.
 
 A turn that waits for a slot of the [agent budget](/daemon#subagents) shows `queued`, without a time.
 
 While a turn waits to ask a failing provider again, it counts down, as in `rate limited · retrying in 12s`, when the provider said how long to wait. Otherwise it only says that it retries. Rho may wait longer than the provider asked; the notice in the transcript says how long.
 
-The spinner aggregates parent work and background counts, for example `running tool · 2 agents · 1 job · 1m 12s`. When the parent turn is idle but background work remains, it stays up as `1 job running`, `2 agents working`, or `2 agents · 1 job`, with no time of its own: each row shows how long its work ran. Once nothing runs, the spinner stops, even while a finished row stays. Agents that wait are counted apart from those that work, such as `1 needs input · 2 agents working · 1 queued`. On narrow widths the label drops elapsed time first, then compresses; how many need input goes last.
+The spinner aggregates parent work and background counts, for example `running tool · 2 agents · 1 process · 1m 12s · Alt+J`. When the parent turn is idle but background work remains, it stays up as `1 process running`, `2 agents working`, or `2 agents · 1 process`, with no time of its own: each row shows how long its work ran. Once nothing runs, the spinner stops, even while a finished row stays. Agents that wait are counted apart from those that work, such as `1 needs input · 2 agents working · 1 queued`. On narrow widths the label drops the key hint first, then elapsed time, then compresses; how many need input goes last.
 
 The rail shows at most two agent rows and two process rows. An agent that needs an answer gets a row before one that doesn't. In a [daemon](/daemon) session, the agents are its subagents and the sessions it started with the `sessions` tool; both count in `N agents`.
 
 | Row | Shows | Action |
 | --- | --- | --- |
-| Subagent | Role, generated title, current tool or action (`needs input` while its question waits for your answer), elapsed | Click to attach. Hover shows `⏎ attach` and keeps the timer |
+| Subagent | Role, generated title, current tool or action (`needs input` while its question waits for your answer), elapsed | Click to attach. Hover shows `attach` and keeps the timer |
 | Started session | Agent (unless it's the default agent), title, what it's doing (`needs input` when it waits on a person), and how long its turn ran | Click to follow the session between turns, as `/jobs` attaches one. A draft in the composer refuses it, since following clears the composer. The row shows while the session's turn runs or it waits on you; once its turn ends, it folds into the finished row for 10 seconds |
 | Finished agents | `✓ 3 finished`; with `✗ 1 failed` or `1 stopped` when any failed or was stopped | Every subagent and started session that ended folds into this one row, after the live ones, so a finished child never takes a working one's place. Click to open `/attach` with finished runs and sessions between turns shown |
-| Process | Command, freshness, and elapsed. No process id | Click to peek captured output. Read-only, no stop. Hover shows `⏎ peek` |
-| Overflow | `2 more agents · /attach` or `1 more job` | Replaces the last row when more runs are live than fit. It counts the working agents it hides, which its `/attach` lists; a finished row it hides is listed there with Ctrl-R |
-
-A process peek replaces the session with that job's captured stdout and stderr. The parent session keeps running. Up, Down, Page Up, Page Down, Home, and End scroll. `q` or Escape returns. There is no stop or kill from this view.
+| Process | Command, freshness, and elapsed. No process id | Click to read its output. Hover shows `peek` |
+| Overflow | `2 more agents · /attach` or `1 more process` | Replaces the last row when more runs are live than fit. It counts the working agents it hides, which its `/attach` lists; a finished row it hides is listed there with Ctrl-R |
 
 Process freshness is `running` while output is recent, then `quiet 4m 12s` after 60 seconds of silence. Past five minutes of silence the elapsed column tints as a warning.
 
-Finished rows show until their result reaches the transcript. The row leaves in the same repaint as the result card, so a verdict, including a failure, never vanishes before you can read it. A finished agent counts in the finished row, which says how many failed (`✗ N failed`) or were stopped (`N stopped`); while working agents fill the rail, it gives way to them. `/attach` shows each one's verdict (`✓ done`, `✗ error`, `✗ stopped`). A process row shows its own verdict: `✓ exit 0`, `✗ exit 101`, `✗ timed out`, `✗ terminated`, or `✗ failed to start`.
+Finished rows show until their result reaches the transcript. The row leaves in the same repaint as the result card, so a verdict, including a failure, never vanishes before you can read it. A finished agent counts in the finished row, which says how many failed (`✗ N failed`) or were stopped (`N stopped`); while working agents fill the rail, it gives way to them. `/attach` shows each one's verdict (`✓ done`, `✗ error`, `✗ stopped`). A process row shows its own verdict: `✓ exit 0`, `✗ exit 101`, `✗ timed out`, `✗ stopped`, or `✗ failed to start`.
+
+## Background work
+
+`Alt+J` or `/background` lists the processes, subagents, and workflow runs of the open session: what runs first, then what ended, newest first, with how it ended (`done`, `exit 3`, `exited` without a code, as after a crash, `failed`, `stopped`, or `ended` when Rho didn't see how). It works during a turn, and also when nothing runs any more. Change the key with [`open_background`](/configuration/full-example). If your `[keybindings]` already use `Alt+J` for something else, that keeps the key.
+
+- `Enter` opens the selected one: a process's output, a subagent's [read-only view](#watch-a-subagent), or a workflow run. A workflow run opens only between turns.
+- `s` asks whether to stop the selected one; `Enter` stops it.
+- `Esc` or `Alt+J` closes the list.
+
+A process's output replaces the session until you press `Esc`, and follows new lines while you are at the end. The parent session keeps running. Up, Down, Page Up, Page Down, Home, and End scroll, and `c` copies all of it. Rho can drop a process's output 30 minutes after it ended, sooner once the session has run more than 64 processes, and when the daemon stops; the view then says `output no longer kept`.
+
+Background work goes on after you quit, so Rho prints what is left, such as `1 process still running`. Reopen the session to stop it.
 
 ## Watch a subagent
 

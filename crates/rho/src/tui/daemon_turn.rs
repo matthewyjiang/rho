@@ -237,7 +237,7 @@ impl App {
         let mut frame_scheduler = FrameScheduler::new(Instant::now());
         self.draw_running_frame(terminal, &mut frame_scheduler)?;
         while self.daemon_turn_runs() && !self.should_quit {
-            let mut needs_redraw = self.update_activity_panels()?;
+            let mut needs_redraw = self.update_activity_panels(terminal)?;
             needs_redraw |= self.reconcile_overlays().await?;
             needs_redraw |= self.poll_sessions_task()?;
             needs_redraw |= self.finish_completed_inline_shells().await?;

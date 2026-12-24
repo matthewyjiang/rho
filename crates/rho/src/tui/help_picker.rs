@@ -204,6 +204,13 @@ fn help_items(keybindings: &Keybindings) -> Vec<PickerItem> {
             "Leave insert mode. Normal mode moves with h j k l, w b e, 0 ^ $, f t, gg G; edits with x, d c y plus a motion or iw/aw, dd cc yy, p P, r; and returns to insert with i a I A o O. u undoes. Enter still sends, and Esc again cancels or aborts as usual.",
         ));
     }
+    if let Some(background) = &keybindings.open_background {
+        items.push(entry(
+            background.chrome_label(),
+            "Background",
+            "List the processes, agents and workflows this session runs in the background, and those that ended. Enter opens one; s stops it. Same as /background.",
+        ));
+    }
     if let Some(cycle_permission) = &keybindings.cycle_permission_mode {
         items.push(entry(
             cycle_permission.chrome_label(),
