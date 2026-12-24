@@ -25,6 +25,7 @@ use wrap::{push_wrapped_prefixed, push_wrapped_prefixed_linked};
 use super::{
     feed_image::reserve_optional_image_rows,
     path_links::PathLinker,
+    plural_suffix,
     render::{
         display_width, pad_display_line, pad_spaces, padded_content_width, push_wrapped_text,
         slice_spans_by_bytes, soft_wrap_visible_ranges, spans_display_width, styled_blank_line,
@@ -354,19 +355,20 @@ pub(super) fn paint_card_sections(
     let last_fact_is_end = prefix_groups > 0 && !later_has_tree[prefix_groups - 1] && !has_prompt;
 
     if has_prompt {
+        let plural = plural_suffix(hidden_rows);
         // Tail windows show the newest rows, so the notice goes above them and
         // the card ends on generated source. Head windows append it below.
         let (hidden, above) = match &card.body {
             ToolBody::Code {
                 window: CodeWindow::Tail,
                 ..
-            } => (format!("... {hidden_rows} earlier lines"), true),
+            } => (format!("... {hidden_rows} earlier line{plural}"), true),
             ToolBody::None
             | ToolBody::Lines(_)
             | ToolBody::Search { .. }
             | ToolBody::Diff(_)
             // Head windows, and window kinds this build does not know.
-            | ToolBody::Code { .. } => (format!("... {hidden_rows} more lines"), false),
+            | ToolBody::Code { .. } => (format!("... {hidden_rows} more line{plural}"), false),
         };
         let mut notice = Vec::new();
         push_wrapped_text(
@@ -534,11 +536,6 @@ fn render_child_groups(
                 // stats). Still feed DiffSyntax so language paint tracks path.
                 if row.kind == DiffRowKind::File {
                     let _ = syntax.paint_row(row);
-                    if paint_remaining == 0 {
-                        total_rows =
-                            total_rows.saturating_add(estimate_diff_row_rows(row, gutter, width));
-                        continue;
-                    }
                     let spans = file_section_spans(row);
                     take_group(
                         &mut body_groups,
@@ -654,10 +651,14 @@ fn estimate_diff_rows(rows: &[DiffRow], gutter: usize, width: usize) -> usize {
 }
 
 fn estimate_diff_row_rows(row: &DiffRow, gutter: usize, width: usize) -> usize {
-    if row.kind == DiffRowKind::File || row.kind == DiffRowKind::Meta {
-        let prefix_width = display_width(CHILD_CONTENT_INDENT);
-        let content_width = width.saturating_sub(prefix_width).max(1);
-        return wrap_line_hard(&row.text, content_width).len().max(1);
+    match row.kind {
+        DiffRowKind::File => {
+            return push_wrapped_tree_fact(file_section_spans(row), width).len();
+        }
+        DiffRowKind::Context | DiffRowKind::Added | DiffRowKind::Removed | DiffRowKind::Skip => {}
+        // `Meta`, `Unknown`, or a kind a newer protocol adds, as
+        // `push_diff_row` draws them.
+        _ => return estimate_plain_body_rows(&row.text, width),
     }
     let number = match (gutter, row.line) {
         (0, _) => 0,

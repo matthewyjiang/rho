@@ -2,7 +2,7 @@
 
 use rho_protocol::SessionChange;
 
-use super::{idle_input::HeldOrigin, App, Entry, QueuedPrompt};
+use super::{idle_input::HeldOrigin, App, Entry};
 
 impl App {
     fn pending_persistent_reasoning(&self) -> Option<bool> {
@@ -15,18 +15,11 @@ impl App {
         })
     }
 
-    pub(super) fn set_persistent_reasoning(&mut self, args: &str) -> anyhow::Result<()> {
+    /// Turns persistent reasoning on or off, or over with `None`.
+    pub(super) fn set_persistent_reasoning(&mut self, on: Option<bool>) -> anyhow::Result<()> {
         let pending = self.pending_persistent_reasoning();
         let requested = pending.or(self.persistent_reasoning);
-        let enabled = match args.to_ascii_lowercase().as_str() {
-            "" => requested != Some(true),
-            "on" => true,
-            "off" => false,
-            _ => {
-                self.insert_entry(&Entry::Error("usage: /persistent [on|off]".into()));
-                return Ok(());
-            }
-        };
+        let enabled = on.unwrap_or(requested != Some(true));
         if self.persistent_reasoning.is_none() {
             if enabled {
                 self.insert_entry(&Entry::Error(
@@ -72,21 +65,28 @@ impl App {
 
     /// The request queue protects a prompt once submitted, but follow-ups
     /// and prompts waiting on tool discovery have not reached it yet. Give
-    /// those back instead of running them after a refusal or a reset.
+    /// those back instead of running them after a refusal or a reset, or once
+    /// the daemon is gone. A workflow launch came from no composer, so a row
+    /// says that it did not start.
     pub(super) fn stop_pending_prompts(&mut self) {
         self.start_follow_ups = false;
+        // Queued after the held ones, which go above them.
+        self.restore_pending_work_to_input();
         while let Some(held) = self.held_turns.pop_back() {
-            if held.origin == HeldOrigin::Composer {
-                self.pending.push_follow_up_front(QueuedPrompt {
-                    prompt: held.turn.model,
-                    display_prompt: held.turn.display,
-                    paste_segments: held.paste_segments,
-                    media: held.media,
-                });
+            match held.origin {
+                HeldOrigin::Composer => {
+                    self.give_back_turn(held.turn, held.media, held.paste_segments);
+                }
+                HeldOrigin::WorkflowHub => {
+                    let why = self.info.session.daemon.why_ended();
+                    let why = why.unwrap_or("the session's settings changed");
+                    self.insert_entry(&Entry::Error(format!(
+                        "could not start the workflow: {why}"
+                    )));
+                }
             }
         }
         self.clear_tool_sources_loading_activity();
-        self.restore_pending_work_to_input();
     }
 
     fn report_persistent_reasoning(&mut self, enabled: bool) {
@@ -119,6 +119,11 @@ impl PromptMode {
         self.shown || self.requested.is_some()
     }
 
+    /// Whether the next prompt is to run with persistent reasoning.
+    pub(super) fn expects_persistent(&self) -> bool {
+        self.requested.unwrap_or(self.shown)
+    }
+
     /// The request queue has settled. Check the daemon's events before
     /// sending, including a reset that carries no event for this setting.
     pub(super) fn check(&self, views: &[super::daemon_events::DaemonView]) -> anyhow::Result<()> {
@@ -129,7 +134,7 @@ impl PromptMode {
             _ => None,
         });
         anyhow::ensure!(
-            effective.unwrap_or(self.shown) == self.requested.unwrap_or(self.shown),
+            effective.unwrap_or(self.shown) == self.expects_persistent(),
             "persistent reasoning changed or was not confirmed; check /persistent before resending"
         );
         Ok(())

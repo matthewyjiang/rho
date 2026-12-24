@@ -11,8 +11,7 @@ pub(crate) const DEVIN_PROGRAM: &str = "devin";
 
 /// The Devin CLI's ACP server for Devin Cloud: a relay to a cloud session,
 /// which speaks ACP v2 and supports `session/resume`. Plain `devin acp`
-/// runs a local agent on v1 with no `session/resume`, which a session's
-/// later turns need.
+/// runs an agent on this machine instead, on v1.
 pub(crate) const SERVER_ARGS: &[&str] = &["acp", "--cloud"];
 
 /// How `devin auth login` signs in.

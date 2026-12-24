@@ -95,6 +95,7 @@ base_url = "http://127.0.0.1:8787/v1"
 # catalog_mode = "model-id" # look up unsplit slug/model ids in models.dev
 # edit_tool = "apply_patch" # auto preference: str_replace or apply_patch
 # request_compression = "zstd" # or "gzip"; only if the host decodes that request encoding
+# auth = { command = ["~/bin/composer-token"] } # prints {"token": "...", "expires_at": "..."}
 
 [codemode]
 mode = "on" # "on": natives and codemode declared; "only": tools reached only through codemode
@@ -132,7 +133,8 @@ max_tool_output_lines = 10
 prompt_history_limit = 1000 # 0 disables saving; at most 10000
 cache_miss_notices = false
 show_header_hints = true # keyboard hints under the session header; sign-in hints stay while signed out
-notifications = true # OSC 9 or bell when a turn finishes or needs you while unfocused; off under Herdr
+notifications = true # OSC 9 or bell when a session finishes, fails or needs you while unfocused; off under Herdr
+window_title = true # the session's title, after how many sessions need you
 editing_mode = "default" # or "vim" for vim-style normal/insert editing in the composer
 check_for_updates = true
 minimal_mode = false # true keeps the transcript in terminal scrollback; restart to apply
@@ -150,9 +152,15 @@ search_transcript = "ctrl+f"
 # reset_conversation = "ctrl+shift+n" # same as /new; unbound by default
 open_editor = "ctrl+g"
 jump_to_bottom = "ctrl+end"
+jump_to_top = "ctrl+home"
+previous_message = "alt+pageup"
+next_message = "alt+pagedown"
+select_card = "alt+o"
 toggle_tool_output = "ctrl+o"
 cycle_streaming_mode = "alt+s"
+open_background = "alt+j"
 cycle_permission_mode = "alt+m"
+open_sessions = "ctrl+t"
 insert_newline = "ctrl+j"
 queue_prompt = "alt+enter" # ctrl+enter always works as a fallback
 paste_image = "ctrl+v"

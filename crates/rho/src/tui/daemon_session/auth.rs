@@ -58,7 +58,7 @@ impl DaemonSession {
     ) -> anyhow::Result<rho_protocol::CredentialStoreStatus> {
         let link = self.connected_link().await?;
         let status = link
-            .request::<rho_protocol::methods::Status>(&rho_protocol::StatusParams {})
+            .ask::<rho_protocol::methods::Status>(&rho_protocol::StatusParams {})
             .await?;
         Ok(status.credential_store)
     }
@@ -75,7 +75,7 @@ impl DaemonSession {
             environment: ClientEnvironment::of_this_process(),
         };
         let link = self.connected_link().await?;
-        Ok(link.request::<AuthKey>(&params).await?)
+        Ok(link.ask::<AuthKey>(&params).await?)
     }
 
     /// Has the daemon delete `auth`'s saved credentials.
@@ -85,7 +85,7 @@ impl DaemonSession {
             environment: ClientEnvironment::of_this_process(),
         };
         let link = self.connected_link().await?;
-        link.request::<AuthLogout>(&params).await?;
+        link.ask::<AuthLogout>(&params).await?;
         Ok(())
     }
 
@@ -102,7 +102,7 @@ impl DaemonSession {
             environment: ClientEnvironment::of_this_process(),
         };
         self.start_relayed_login(async |link: Arc<Link>| {
-            Ok(link.request::<AuthLogin>(&params).await?.login)
+            Ok(link.ask::<AuthLogin>(&params).await?.login)
         })
         .await
     }
@@ -118,7 +118,7 @@ impl DaemonSession {
     ) -> anyhow::Result<LoginId> {
         let params = McpLoginParams::new(identity, ClientEnvironment::of_this_process());
         self.start_relayed_login(async |link: Arc<Link>| {
-            Ok(link.request::<McpLogin>(&params).await?.login)
+            Ok(link.ask::<McpLogin>(&params).await?.login)
         })
         .await
     }
@@ -161,7 +161,7 @@ impl DaemonSession {
                 return;
             };
             let _ = link
-                .request::<AuthLoginCancel>(&AuthLoginCancelParams { login })
+                .ask::<AuthLoginCancel>(&AuthLoginCancelParams { login })
                 .await;
         });
     }

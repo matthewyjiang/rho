@@ -14,6 +14,8 @@ Unknown keys and out-of-range values in any of these files are load errors. Rho 
 
 Rho 2.x kept every setting in `config.toml`. Rho 3 splits them across three [files](#file-layout). When Rho 3 starts and finds 2.x keys, it moves them and prints what it moved. The next TUI you open shows that summary once.
 
+If `config.toml` links to a file in a read-only folder, such as the Nix store, Rho cannot move the keys there. It then uses the file's settings without saving them, and says so at every start. To stop that, change the keys below in the source of that file yourself. If you edit the file but leave 2.x keys in it, run `rho daemon stop` afterwards: a running daemon only knows the 2.x file it started with.
+
 | 2.x key | Rho 3 location |
 | --- | --- |
 | Every `[display]` key except `theme` | Top level of `clients/tui.toml` |
@@ -30,7 +32,7 @@ Rho 2.x kept every setting in `config.toml`. Rho 3 splits them across three [fil
 | `edit_tool = "hashline"`, in `[behavior]` or a custom provider | `edit_tool = "str_replace"` |
 | `behavior.experimental_workspace_rewind` | Removed |
 
-- Rho first backs up each file it rewrites as `<name>.2x.bak`, or `<name>.2x.bak.1` and so on if a backup exists. A backup keeps any plaintext web-search keys, so delete it once the upgrade looks right.
+- Rho first backs up each file it rewrites as `<name>.2x.bak`, or `<name>.2x.bak.1` and so on if a backup exists. A backup keeps any plaintext web-search keys, so delete it once the upgrade looks right. While Rho cannot write `config.toml`, a backup you deleted comes back at the next start.
 - `hosted = true` with `provider = "disabled"` becomes `mode = "off"`.
 - A value already set in `tui.toml` or `clients/tui.toml` wins.
 - Comments and key order stay for keys that do not move.
@@ -70,6 +72,7 @@ show_reasoning_output = true
 output_streaming = "live"
 show_header_hints = true
 notifications = true
+window_title = true
 cache_miss_notices = false
 max_tool_output_lines = 10
 prompt_history_limit = 1000
@@ -89,6 +92,16 @@ cycle_permission_mode = "alt+m"
 ```
 
 `/config` and `--save` rewrite only what you changed and keep your comments and formatting. A save that would leave the file invalid writes nothing.
+
+If someone else changes `config.toml` while Rho saves it, both changes stay. If both changed the same setting, or one removed a table the other changed, theirs stays: Rho saves nothing and names that setting or table. An editor that writes into the open file, rather than replacing it, can still lose what it writes at the very moment Rho saves. Linux, macOS and Windows can swap the two files in one step; on a file system that cannot, such as some network disks, an edit saved in that moment can be lost too.
+
+If `config.toml` is a link, as in a dotfiles folder, Rho changes the file it points to and keeps the link. Rho has to be able to write in that file's folder: in a read-only one, such as the Nix store, a save fails with an error that names the file.
+
+When another program has just changed `config.toml`, Rho uses the new settings once the file has stayed the same for a quarter of a second, so it does not take a half-saved file as your settings. If the edit removed a `permission_mode` stricter than Bypass, a Rho process that had read the file before waits two seconds instead. If the file is still changing two seconds after that, new sessions and `rho run` stop with an error that names it. While the file is being saved, `Alt+M` does not wait: it leaves the mode as it is and says so.
+
+A program that stops halfway through a save for longer than this wait, usually a quarter of a second, can still be read too early. A slow command writing to the file can do that. A Rho process that starts has not read the file before and cannot tell whether a `permission_mode` is missing. So if the file sets none and was saved less than two seconds ago, Rho waits until it has been left alone for two seconds. To start without that wait, set `permission_mode`, also if it is `bypass`.
+
+If the file changes during those two seconds, Rho then needs only a quarter of a second without a change. If it does not get one, it stops with the error above. So a save that takes longer than two seconds in all can still make Rho start in Bypass. So can a program that deletes `config.toml` and takes longer than a quarter of a second to write the new one.
 
 ## Common settings
 
@@ -130,9 +143,12 @@ cycle_permission_mode = "alt+m"
 | Context | Auto compaction and max output bytes |
 | Tools | Inline shell, edit tool, RTK, codemode, web search, SpaceXSI image generation |
 | Git | Where session worktrees start |
-| Display | The TUI's own settings in `clients/tui.toml`: zen mode, reasoning display, output streaming, header hints, notifications, cache miss notices, collapsed tool-output lines, prompt history, editing mode, update check |
+| Notifications | How long a request waits before its push notification goes |
+| Display | The TUI's own settings in `clients/tui.toml`: zen mode, reasoning display, output streaming, header hints, notifications, window title, cache miss notices, collapsed tool-output lines, prompt history, editing mode, update check |
 
-The theme and **Clear prompt history** at the bottom apply to this terminal only. To pick the credential store, run `rho credential-store set` ([Credential store](/authentication-and-models#where-credentials-live)).
+A change the daemon refuses shows why under the list, and nothing is saved.
+
+The theme and **Clear prompt history** at the bottom are this machine's TUI's own. To pick the credential store, run `rho credential-store set` ([Credential store](/authentication-and-models#where-credentials-live)).
 
 If a hand edit breaks the file, the TUI shows the error. Open sessions keep the last good settings, and new sessions fail to open until you fix it.
 
@@ -141,7 +157,7 @@ When a change applies:
 - Immediately: the Display settings, and concurrent agents.
 - From the next turn of each loaded session: advisor mode, the advisor model and reasoning, auto compaction, and the codemode mode.
 - New sessions: everything else, including the default model, permission mode, edit tool, and web search. `/model`, `/permissions`, and `/fast` change the current session.
-- Restart: keybindings and the theme in `tui.toml`.
+- Restart: hand edits to `tui.toml`, the keybindings and the theme. `/theme` applies and saves a theme at once.
 
 `/advisor` turns the advisor on or off, and `/advisor model` picks its model. See [Advisor mode](/configuration/advisor-mode).
 
@@ -149,7 +165,9 @@ When `cache_miss_notices` is on, a completed turn that re-billed a large uncache
 
 `show_header_hints` controls the keyboard hint block under the session header. It defaults to on. Turning it off hides the shortcut list; a signed-out session still shows its `/login` hints.
 
-`notifications` defaults to on. While the terminal is unfocused, Rho notifies when an approval or questionnaire opens or a turn finishes; queued follow-ups notify once, when Rho waits for you again. iTerm2, WezTerm, Ghostty, and kitty get an OSC 9 desktop notification. Other terminals, and anything inside tmux or screen, get a terminal bell. Rho only knows the terminal is unfocused if it reports focus changes; in tmux, set `focus-events on`. Under [Herdr](/integrations/herdr) Rho sends none, because Herdr shows pane state itself.
+`notifications` defaults to on. While the terminal is unfocused, Rho notifies when a session needs you, for an approval or a question, and when its turn finishes or fails, naming the session by its title, or by its folder until it has one. That is the open session and [every other one](/interactive-tui/activity#other-sessions) the daemon runs; for another session, a finished turn notifies only if you prompted it. A turn you stop sends none, and queued follow-ups notify once, when Rho waits for you again. With several Rho terminals open, one notifies, the one that shows the session if there is one, and none does while you look at any of them. A `--no-save` terminal notifies of its own session only, and looking at it does not quiet the others about theirs. iTerm2, WezTerm, Ghostty, and kitty get an OSC 9 desktop notification. Other terminals, and anything inside tmux or screen, get a terminal bell. Rho only knows the terminal is unfocused if it reports focus changes; in tmux, set `focus-events on`. Under [Herdr](/integrations/herdr) Rho sends none, because Herdr shows pane state itself.
+
+`window_title` defaults to on. Rho names the terminal window after the session, with the number of sessions that need you in front, as `(2) Fix login`. On exit the window gets its own title back, in terminals that keep it. The Linux console gets none.
 
 Separately from `notifications`, Rho reports its state to terminals that support the [Program Status Protocol](https://www.superlogical.com/rex/docs/build/program-status) (OSC 7501), such as Ghostty, so tabs and agent dashboards can show it:
 
@@ -394,7 +412,7 @@ Rho 3.28.0 and earlier refuse `"unlimited"` and numbers over `64`: after a downg
 
 `max_peer_conversation_hops` is how often two sessions that did not start each other may prompt each other in reply, since a person last prompted either: a `prompt` sent from a turn that the prompted session started, or that took its notice, counts one hop ([peer conversations](/daemon#sessions-other-sessions-start)). It defaults to `20` and must be at least `1`. A change applies to sessions opened afterwards. A person's prompt to either session starts the count over, and a session and one it started never count. Past the limit, the prompt is refused with `peer conversation budget: limit 20, asked 21`, naming both sessions and this key. It is a tripwire against two sessions replying to each other forever.
 
-`provider_max_retries` is how many times one turn asks the model provider again after its first request fails in a way that may pass, such as a refused connection, a rate limit, or a server error. It defaults to `9`; `0` means no retries. The wait before each retry doubles from 1 second and is never longer than 5 minutes, so 9 retries wait about 8.5 minutes in all. When the provider asks for a longer wait (`Retry-After`), Rho takes it, up to the same 5 minutes, so a provider that keeps asking for that long holds a turn for up to 45 minutes. A sign-in failure or another permanent error still ends the turn at once, and a malformed response is retried only once. While a turn waits more than 4 seconds, a notice says which retry comes next and when. Cancel the turn to stop waiting. A change applies to sessions opened afterwards, and to the subagents they start. Session titles use it too, within their 60-second limit. The permission classifier, the advisor, and compaction ask once and never wait to retry.
+`provider_max_retries` is how many times one turn asks the model provider again after its first request fails in a way that may pass, such as a refused connection, a rate limit, or a server error. It defaults to `9`; `0` means no retries. The wait before each retry doubles from 1 second and is never longer than 5 minutes, so 9 retries wait about 8.5 minutes in all. When the provider asks for a longer wait (`Retry-After`), Rho takes it, up to the same 5 minutes, so a provider that keeps asking for that long holds a turn for up to 45 minutes. A sign-in failure or another permanent error still ends the turn at once, and a malformed response is retried only once. While a turn waits more than 4 seconds, a notice says which retry comes next and when. Cancel the turn to stop waiting. A change applies to sessions opened afterwards, and to the subagents they start. Session titles use it too, within their 60-second limit. An automatic [compaction](/configuration/compaction) gets as many retries of its own. `/compact`, `/handoff`, the permission classifier, and the advisor ask once and never wait to retry.
 
 `inline_shell` selects the shell for `!` and `!!` in the TUI. It defaults to `bash` on macOS and Linux and `powershell` on Windows. See [inline shell](/inline-shell).
 
@@ -497,7 +515,7 @@ unload_idle_after = "5m"
 
 - `executable`: the absolute path of a Chromium-based browser to run instead, such as a system Chrome. rho starts it with `--headless`, and downloads nothing.
 - `sandbox`: Chrome's sandbox stays on unless this is `false`. rho never turns it off on its own, and logs a warning each time it starts the browser without it.
-- `unload_idle_after`: how long the browser may go unused before it closes, as a duration such as `90s` or `10m`. A client watching a tab keeps it in use, and so does a person who has taken the browser over. It defaults to `5m`, which covers about 72% of the gaps between web tool calls in saved rho sessions. Starting the browser again takes about a tenth of a second, but its tabs are gone.
+- `unload_idle_after`: how long the browser may go unused before it closes, as a duration such as `90s` or `10m`. A client watching a tab keeps it in use, and so do a person who has taken the browser over and a [download](/tools-workspace/browser#downloads) that is still running. It defaults to `5m`, which covers about 72% of the gaps between web tool calls in saved rho sessions. Starting the browser again takes about a tenth of a second, but its tabs are gone.
 - `javascript_exec`: `true` offers the `javascript_exec` tool, which runs the model's JavaScript in the page with the page's own privileges. Off by default. Read [opt-in tools](/tools-workspace/browser#opt-in-tools) first.
 - `upload_dir`: an absolute directory whose files `file_upload` may set on a page's file input. Setting it offers the tool. Files outside it, after following links, are refused; rho never uploads from the workspace.
 
@@ -533,6 +551,8 @@ The error names the cause rho found and how to fix it:
 `max_tool_output_lines` in `~/.rho/clients/tui.toml` is how many wrapped screen rows of a tool card show inline before the TUI collapses the rest. It defaults to `10` and must be at least `1`. Delegated agent prompts use the same limit: they stream from the beginning, then keep a stable collapsed preview. Click the card or press `Ctrl+O` to expand the full prompt while it streams or after launch. Once the agent starts or finishes, run receipts and results appear before the prompt so they remain visible when collapsed.
 
 `prompt_history_limit` in `~/.rho/clients/tui.toml` is how many sent composer prompts Rho keeps in `~/.rho/prompt-history.sqlite3` for up-arrow recall across sessions. `$RHO_HOME` moves that file. It defaults to `1000`, at most `10000`, and `0` disables persistence. Edit it in `/config` → **Display** → **Prompt history limit**. Lowering it deletes the oldest extras. **Clear prompt history** on the root page of `/config` clears the history after asking. This is separate from `/new` and `/clear`, which reset the conversation, not composer recall.
+
+The TUI keeps unsent composer text and attachments in `~/.rho/tui-drafts.sqlite3`, readable by you alone. See [Leave a session](/sessions#leave-a-session).
 
 ## Update checks
 

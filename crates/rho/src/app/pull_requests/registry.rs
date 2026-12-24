@@ -95,6 +95,11 @@ impl ForgeRegistry {
         }
     }
 
+    /// The user's login, whose environment its adapters run with.
+    pub(crate) fn login(&self) -> &Arc<UserLogin> {
+        &self.login
+    }
+
     /// This registry, with the entries `config` reads.
     pub(crate) fn following(self, config: ReadForges) -> Self {
         Self {
@@ -173,6 +178,19 @@ impl ForgeRegistry {
         }
     }
 
+    /// Each host's adapter, by host.
+    pub(crate) async fn adapters(&self) -> Vec<(String, Arc<ExternalForge>)> {
+        let entries = self.entries().await;
+        entries
+            .by_host
+            .iter()
+            .filter_map(|(host, entry)| match &entry.runs {
+                Runs::Adapter(adapter) => Some((host.clone(), Arc::clone(adapter))),
+                Runs::Gh(_) => None,
+            })
+            .collect()
+    }
+
     /// Whether `host` is trusted.
     pub(super) async fn trusts(&self, host: &str) -> bool {
         let entries = self.entries().await;
@@ -198,7 +216,7 @@ impl ForgeRegistry {
         };
         let mut entries = self.entries.lock().unwrap_or_else(PoisonError::into_inner);
         if let Some(config) = config.filter(|config| *config != entries.config) {
-            *entries = Arc::new(Entries::of(config, &self.login));
+            *entries = Arc::new(entries.edited(config, &self.login));
         }
         Arc::clone(&entries)
     }
@@ -222,10 +240,18 @@ impl ForgeRegistry {
 }
 
 impl Entries {
-    fn of(config: ForgesConfig, login: &Arc<UserLogin>) -> Self {
+    /// These, as `config` has them. An entry it doesn't change stays, with
+    /// what its adapter last said it claims, which must outlast an edit of
+    /// another while the adapter fails.
+    fn edited(&self, config: ForgesConfig, login: &Arc<UserLogin>) -> Self {
         let by_host = config
             .iter()
             .map(|(host, entry)| {
+                let mut before = self.config.iter();
+                let same = before.any(|before| before == (host, entry));
+                if let Some(kept) = self.by_host.get(host).filter(|_| same) {
+                    return (host.to_owned(), kept.clone());
+                }
                 let entry = match entry.clone() {
                     ForgeConfig::Gh(program) => Entry {
                         forge: Arc::new(GhCli::for_daemon(program.clone())),
@@ -233,7 +259,12 @@ impl Entries {
                     },
                     ForgeConfig::Adapter(adapter) => {
                         let login = Arc::clone(login);
-                        let forge = ExternalForge::new(host.to_owned(), adapter, login);
+                        let mut forge = ExternalForge::new(host.to_owned(), adapter, login);
+                        if let Some(Runs::Adapter(before)) =
+                            self.by_host.get(host).map(|entry| &entry.runs)
+                        {
+                            forge = forge.replacing(before);
+                        }
                         let forge = Arc::new(forge);
                         Entry {
                             runs: Runs::Adapter(Arc::clone(&forge)),

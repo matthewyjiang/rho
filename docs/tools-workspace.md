@@ -61,7 +61,7 @@ The `bash` tool and the [inline shell](/inline-shell) (bash or zsh) run a login 
 
 Prefer `grep` and `glob` over shell search for workspace inspection. Both honor `.gitignore`, skip hidden files by default, never follow symlinks, and request read access only, so workspace-scoped searches work in every permission mode including `plan`. Agent shell commands can use [RTK](/integrations/rtk) for token-efficient output when the binary is installed.
 
-Built-in skills that ship with the binary include `rho-config`, `rho-agent-creator`, and `rho-workflow-authoring`. The agent creator powers `/agents create` and `/create-agent`; it is hidden from automatic model invocation. The `rho` tool documents its read-only diagnostics actions in its input schema. Custom skills live under `~/.rho/skills/<name>/SKILL.md`, `~/.agents/skills/<name>/SKILL.md`, or `<project-root>/.agents/skills/<name>/SKILL.md`. Rho reads frontmatter for discovery; the `skill` tool loads only the body after it. Set `disable-model-invocation: true` in a skill's frontmatter to keep it available only through `/skill:<name>`.
+Built-in skills that ship with the binary include `rho-config`, `rho-agent-creator`, `rho-init`, and `rho-workflow-authoring`. The agent creator powers `/agents create` and `/create-agent`, and `rho-init` powers `/init`; both are hidden from automatic model invocation. The `rho` tool documents its read-only diagnostics actions in its input schema. Custom skills live under `~/.rho/skills/<name>/SKILL.md`, `~/.agents/skills/<name>/SKILL.md`, or `<project-root>/.agents/skills/<name>/SKILL.md`. Rho reads frontmatter for discovery; the `skill` tool loads only the body after it. Set `disable-model-invocation: true` in a skill's frontmatter to keep it available only to a person, through `$<name>` or the TUI's `/skill:<name>`.
 
 ## Task checklists
 
@@ -108,7 +108,7 @@ Rho supports two edit formats and registers only the selected tool:
 - `apply_patch` applies Codex-style add, delete, update, and move sections across one or more files. Paths may be absolute or relative to the working directory, including `..` where workspace policy permits it. The selected permission mode governs access to every affected path, including both ends of a move, before any file is changed. In `bypass`, absolute paths outside the workspace are allowed. `Add File` targets must not exist.
 - `str_replace` replaces an exact string in one existing file, with an optional `replace_all` flag.
 
-Use `write` for a complete create-or-replace operation. Successful file mutations return model-facing snapshots for chaining, while unified diffs stay in tool metadata for UI cards. In the interactive TUI, added and removed lines wash toward the theme's green/red when RGB is available. Unhighlighted tokens sit on that wash, or use the add/remove color if there is no wash. Signs stay theme-colored, syntax roles keep their colors, and diff headers use the accent color.
+Use `write` for a complete create-or-replace operation. It refuses to replace a file that changed since the agent last read or wrote it, so what you or another agent saved since then stays. A file the agent never read or wrote is replaced without a check; see [Files that changed](/tools-workspace/edit-format#files-that-changed). Successful file mutations return model-facing snapshots for chaining, while unified diffs stay in tool metadata for UI cards. In the interactive TUI, added and removed lines wash toward the theme's green/red when RGB is available. Unhighlighted tokens sit on that wash, or use the add/remove color if there is no wash. Signs stay theme-colored, syntax roles keep their colors, and diff headers use the accent color.
 
 Details: [Edit formats](/tools-workspace/edit-format).
 
@@ -138,7 +138,7 @@ Details: [Browser](/tools-workspace/browser).
 
 ## Surfaces
 
-The `ui` tool lets the model show the user a small interface in the transcript, such as a confirmation, a form, or a result card, and read what the user does on it. The model writes the surface in [A2UI](https://a2ui.org) Express, a compact notation for A2UI v1.0. The daemon compiles the block, checks it against the basic catalog and the surfaces the session already has, and sends the resulting A2UI messages to the session's clients. A block that does not compile or check is the call's error, with its line and column, so the model corrects it in the same turn.
+The `ui` tool lets the model show the user a small interface in the transcript, such as a confirmation, a form, or a result card, and read what the user does on it. The model writes the surface in [A2UI](https://a2ui.org) Express, a compact notation for A2UI v1.0. The daemon compiles the block, checks it against the basic and Rho catalogs and the surfaces the session already has, and sends the resulting A2UI messages to the session's clients. A block that does not compile or check is the call's error, with its line and column, so the model corrects it in the same turn.
 
 | Argument | Meaning |
 | --- | --- |
@@ -146,37 +146,51 @@ The `ui` tool lets the model show the user a small interface in the transcript, 
 | `surface` | The block's default surface: the id to create or update. Without it, a new surface gets an id, which the result returns as `surfaceId`. |
 | `wait` | Return the user's next action on the surface instead of returning at once. Refused while no client that draws surfaces follows the session. |
 
-One call shows or updates one surface. An action the user takes after the call returned reaches the model as a message at its turn's next boundary; an idle session starts a turn for it when its client asked for [`idle_wake: turn`](/protocol#a-session-s-setup), and otherwise gets it with the next prompt.
+One call shows or updates one surface, called directly or from a [`codemode`](/tools-workspace/codemode) script, which can show several. An action the user takes after the call returned reaches the model as a message at its turn's next boundary; an idle session starts a turn for it when its client asked for [`idle_wake: turn`](/protocol#a-session-s-setup), and otherwise gets it with the next prompt.
 
 The notation is long, so the tool's description leaves it out: the model reads it once from a `ui` call with `notation: true`, which shows nothing. An agent on [another runtime](/daemon#external-agent-sessions) that gets `ui` reads it the same way. The error of a block that does not compile says how to get it. Only a daemon session whose client asked for surfaces when it opened the session has the tool. Rho's terminal UI draws them ([below](#surfaces-in-the-terminal-ui)). `rho run`, `rho attach`, the ACP server, sessions an agent starts, and subagents do not have the tool yet. Writing a client that draws them: [Protocol](/protocol#surfaces).
 
+`Collapsible` expands in place, so you can read an item's details without losing the list. Its title is text, not a button. Its actions work whether the item is open or closed. Use `Modal` for a separate step. Rho supplies the catalog IDs.
+
+```text
+root = Collapsible("Merge **#482**?", Text("All checks passed."), icon="help", actions=[merge, hold], waits=true)
+merge = Button(Text("Merge"), "primary", Event("merge"))
+hold = Button(Text("Hold"), action=Event("hold"))
+```
+
+`open=true` starts it expanded. After that the reader decides, even across updates, until the component is out of reach from `root` after a call. Template rows have no individual IDs, so changing their list resets their state. `waits=true` marks an item that needs an answer or action, not finished work. Both default to false.
+
 ### Surfaces in the terminal UI
 
-The terminal UI draws a surface in the transcript, in a rounded frame under the card of the `ui` call that showed it. The frame is at most 80 columns wide, and it takes the accent color while the surface has the keyboard. The surface stays there and stays usable after the call returns. A later call that updates the surface moves it under that call's card, and a deleted surface leaves its card alone. Zen mode keeps surfaces, and they are never truncated.
+The terminal UI centers a surface in the transcript under the card of the `ui` call that showed it. The rounded frame fills the available width up to 80 columns. The key hints line up with its left edge. The frame takes the accent color while the surface has the keyboard.
 
-A call that waits for you gives its surface the keyboard, unless you are typing in the composer or a picker is open. Otherwise press `Alt+U` to move the keyboard to the latest surface. The line under the surface names the keys that apply. The control the keyboard is on has its label in bold and underlined.
+The surface stays there and stays usable after the call returns. A later call that updates the surface moves it under that call's card, and a deleted surface leaves its card alone. Zen mode keeps surfaces, and they are never truncated.
+
+A call that waits for you gives its surface the keyboard, unless you are typing in the composer or a picker is open. Otherwise press `Alt+U` to move the keyboard to the latest surface. The line under the surface names the keys that apply. The control the keyboard is on has its label in bold and underlined, and a button is filled.
 
 | Key | Action |
 | --- | --- |
 | `Alt+U` | From the composer, move the keyboard to the latest surface. A key you bound to something else in `[keybindings]` keeps that binding |
 | `Tab` / `Down`, `Shift+Tab` / `Up` | Move to the next or previous control |
-| `Enter` / `Space` | Press a button, toggle a checkbox or a choice, open or close a modal, or start editing a field |
+| `Enter` / `Space` | Press a button, toggle a checkbox or a choice, open or close a modal or a `Collapsible`, or start editing a field |
 | `Left` / `Right` | Move a slider or switch tabs; on other controls, move to the previous or next one |
 | `Enter` / `Esc` while editing | Stop editing the field. `Tab` and `Shift+Tab` stop and move on |
 | `Esc` | Return the keyboard to the composer. During a turn, a second `Esc` aborts the turn as usual |
 
-Typing on a focused field starts editing it, and a paste goes into the field being edited. While a surface has the keyboard, keys it does not use never edit the composer's draft: only `Ctrl+C` and the chords that act on the app rather than the draft (search transcript, jump to bottom, toggle tool output, cycle streaming mode, cycle permission mode, cycle pinned model) go on to the rest of the TUI. Edits go to the surface's data model as you type, so its checks update at once and a button sends the values you entered. A check that fails shows its message under the control, and a button whose own check fails is disabled. In a multiline field the newline key (`insert_newline`, `Ctrl+J` by default) adds a line.
+Typing on a focused field starts editing it, and a paste goes into the field being edited. While a surface has the keyboard, keys it does not use never edit the composer's draft: only `Ctrl+C` and the chords that act on the app rather than the draft (search transcript, jump to bottom, toggle tool output, cycle streaming mode, cycle permission mode, open background work, cycle pinned model) go on to the rest of the TUI. Edits go to the surface's data model as you type, so its checks update at once and a button sends the values you entered. A check that fails shows its message under the control, and a button whose own check fails is disabled. In a multiline field the newline key (`insert_newline`, `Ctrl+J` by default) adds a line.
 
 Pressing a button whose action is an event sends it to the session and returns the keyboard to the composer. A waiting `ui` call returns the action; otherwise an idle session starts a turn to read it. A button that opens a link does not start a browser: the terminal UI prints the link as a notice.
 
-Each component of the A2UI basic catalog has a terminal form:
+After the session accepts an answer, `✓` marks the button you pressed. Its section's buttons lock until that section changes or the turn ends. Outside a section, buttons with the same parent lock until the surface changes or the turn ends. Updates keep the keyboard on the same control. If it disappears, Enter cannot answer the item that took its place. A key you still hold after an answer does not send the composer's draft.
+
+The terminal draws these components:
 
 | Component | Drawn as |
 | --- | --- |
 | `Text` | Markdown, as assistant text is. A heading (`h1` to `h5`) is bold in the accent color, and a caption is dimmed |
 | `Row`, `Column`, `List` | Layout. A row puts its children side by side when they fit, in equal columns when those are at least 12 columns wide, and stacks them otherwise. A column leaves a blank line between its children, except between lines of text, between checkboxes, and beside a divider |
 | `Card` | A rounded border. A card at the root is the surface's own frame. A line of bold text that opens a card is its title, drawn as a heading |
-| `Button` | Its label on a filled block: the accent color for a primary button, a muted wash for a default one. A borderless button is its label in the accent color. `▸` leads the label of the filled button the keyboard is on |
+| `Button` | `[ Label ]`, and `[[Label]]` in the accent color for a primary button. A borderless button is its label underlined. Only the button the keyboard is on is filled |
 | `CheckBox` | `■ label` when checked, `□ label` when not |
 | `TextField` | Its label, then the value on a muted wash at most 48 columns wide, with `▌` at its left edge while the keyboard is on it. A placeholder is dimmed and italic. Long text wraps, and an obscured value shows as bullets |
 | `DateTimeInput` | A field that takes ISO 8601 text, such as `2026-01-31` or `2026-01-31T09:30`, and keeps anything else out of the data model |
@@ -184,6 +198,7 @@ Each component of the A2UI basic catalog has a terminal form:
 | `Slider` | `━━━━●──── 3` |
 | `Tabs` | A tab bar with the active tab bold in the accent color over a heavy rule, then that tab's content |
 | `Modal` | Its trigger as `▸ label`, and `▾ label` once opened, with the content in a border below it |
+| `Collapsible` | Enter or Space on `▸ title` expands the content below it. Tab visits its actions, then its content if open. The actions of all items in a column form one block at the right edge, equally wide on every row whatever stands between the items, and the actions of an item share it equally. They fill the width below the titles where the block would leave the titles too little room, and an item whose actions need more room than the block may take has them below its title |
 | `Icon` | One glyph for each icon name, `◆` for a name without one |
 | `Divider` | A rule |
 | `Image`, `Video`, `AudioPlayer` | One line with the description and the URL |
@@ -192,7 +207,7 @@ A surface is not operated with the mouse. A field edits as one run of text: the 
 
 ## Pull requests
 
-A daemon session's agent can link pull requests to its session and have the daemon watch them, on GitHub and on any forge you set up in [`[forges]`](/configuration#source-control-forges), instead of polling with `sleep` or `gh pr checks --watch`. Every tool but `list_session_pull_requests` takes `pull_request`: a URL, `owner/name#12`, or `#12` in the workspace's `origin` repository.
+A daemon session's agent can link pull requests to its session and have the daemon watch them, on GitHub and on any forge you set up in [`[forges]`](/configuration#source-control-forges), instead of polling with `sleep` or `gh pr checks --watch`. Every tool but `list_session_pull_requests` takes `pull_request`: a URL, `owner/name#12`, `#12` in the workspace's `origin` repository, or a link or id that a forge adapter [resolves](/integrations/forge-adapters#links-and-references).
 
 `watch_pull_request` links the pull request, reads it once, and returns that read as the baseline: its head, its checks, whether it conflicts, and how many comments it has. The agent handles the baseline and ends its turn. The daemon then wakes the session when checks fail, when the required checks pass (all checks when none is required) and no GitHub Actions workflow still has jobs to start, on new comments or reviews by other people, on a merge conflict, and once when the pull request merges or closes. The watch stays on until `unwatch_pull_request`, `unlink_pull_request`, or the merge or close. Text quoted from comments and reviews reaches the model as information from other people, not as instructions.
 

@@ -57,13 +57,14 @@ pub(crate) use self::{
         CheckCounts, LastRead, Linked, ListedPullRequest, NewsBatch, PullRequestError,
         PullRequestInbox, Unlinked, Unwatched, Watched,
     },
+    interest::LISTED_LEASE,
     model::{Mergeable, PrId, PrState, RepoId, Rollup, GITHUB},
     poller::WATCH_POLL,
     record::LinkOrigin,
     registry::{no_forge, ForgeRegistry, ReadForges, Runs, Served},
     service::{unix_ms, AllMerged, PullRequests, ShowRead, ShowTarget},
     state::Gate,
-    target::{adapter_url as url_on_adapter, Named},
+    target::adapter_url as url_on_adapter,
 };
 #[cfg(test)]
 pub(crate) use test_forge::ScriptedForge;

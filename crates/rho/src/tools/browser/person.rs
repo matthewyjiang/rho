@@ -118,7 +118,10 @@ impl PersonTabs for SessionTabs {
                     if !held.tabs.has(&tab) {
                         return Err(Refused::NoTab(tab));
                     }
-                    held.tabs.close(&tab).await.map_err(browser_error)?;
+                    held.tabs
+                        .close(&tab, held.browser.downloads())
+                        .await
+                        .map_err(browser_error)?;
                     None
                 }
                 BrowserTabAction::Activate { tab } => {

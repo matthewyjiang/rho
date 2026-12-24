@@ -10,6 +10,7 @@
 use super::{
     driver::CANCEL_DRAIN_BUDGET,
     handshake::{self, error},
+    latest_options::LatestOptions,
     permission::choose_option,
     person::Attendance,
     policy::{AcpAgentPolicy, NestedAgents},
@@ -29,8 +30,8 @@ use agent_client_protocol::{
         CancelNotification, ContentBlock, NewSessionRequest, RequestPermissionRequest,
         RequestPermissionResponse, SessionNotification, SessionUpdate,
     },
-    v1::{SessionMessage, SessionSetup},
-    Client, ConnectTo, Error, UntypedMessage,
+    v1::{self, SessionMessage, SessionSetup},
+    Client, ConnectTo, Error, Handled, UntypedMessage,
 };
 use rho_sdk::CancellationToken;
 use std::{path::Path, process::Stdio, sync::Mutex};
@@ -116,15 +117,27 @@ pub(super) async fn converse<P: AcpAgentPolicy>(
     mut on_progress: impl FnMut(OneShotProgress<'_>) + Send,
 ) -> Result<OneShotAnswer, OneShotError> {
     let policy = Mutex::new(policy);
+    let latest = LatestOptions::new(/*reopening*/ None);
+    let heard = latest.clone();
     let outcome = Client
         .v1()
         .name("rho")
+        .on_receive_dispatch(
+            async move |message: v1::Dispatch, _cx| {
+                heard.hear(&message);
+                Ok(Handled::No {
+                    message,
+                    retry: false,
+                })
+            },
+            agent_client_protocol::on_receive_dispatch!(),
+        )
         .connect_with(transport, async |cx| {
-            tokio::select! {
+            let features = tokio::select! {
                 biased;
                 () = cancellation.cancelled() => return Ok(None),
-                result = handshake::initialize(&cx, &policy, Attendance::Unattended, /*adapter*/ None) => { result?; }
-            }
+                result = handshake::initialize(&cx, &policy, Attendance::Unattended, /*adapter*/ None) => result?,
+            };
             let meta = policy
                 .lock()
                 .expect("ACP policy")
@@ -134,7 +147,7 @@ pub(super) async fn converse<P: AcpAgentPolicy>(
             let SessionSetup { mut session, response, .. } = tokio::select! {
                 biased;
                 () = cancellation.cancelled() => return Ok(None),
-                setup = handshake::new_session(&cx, NewSessionRequest::new(cwd.to_path_buf()).meta(meta), &policy) => setup?,
+                setup = handshake::new_session(&cx, NewSessionRequest::new(cwd.to_path_buf()).meta(meta), &policy, &features) => setup?,
             };
             let set_up = response.into();
             tokio::select! {
@@ -142,9 +155,10 @@ pub(super) async fn converse<P: AcpAgentPolicy>(
                 () = cancellation.cancelled() => return Ok(None),
                 result = async {
                     handshake::require_mode(&session, &set_up, &policy).await?;
-                    // A one-shot run sets only its policy's choices.
-                    handshake::require_config(&session, &set_up, &policy, &RuntimeOptions::default()).await
-                } => result?,
+                    // A one-shot run sets only its policy's choices, so none
+                    // is left out.
+                    handshake::require_config(&session, &latest, &policy, &RuntimeOptions::default()).await
+                } => { result?; }
             }
                     session.send_prompt(prompt)?;
                     let mut answer = OneShotAnswer::default();

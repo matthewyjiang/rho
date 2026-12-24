@@ -1,6 +1,7 @@
 //! Secret API-key collection for interactive provider login.
 
 use super::custom_provider_login::ProxySignIn;
+use crate::app::endpoint_login::HostLogin;
 use rho_providers::{model::catalog::LoginTarget, provider::AuthMode};
 
 use super::{
@@ -9,6 +10,15 @@ use super::{
     line_editor_view::EditorPresentation,
     view_composer::{editor_frame, ComposerFrame},
 };
+
+/// The login an API-key field is for.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct KeyLogin {
+    pub(super) target: LoginTarget,
+    pub(super) blank: BlankKey,
+    /// The address collected before the key, saved together with it.
+    pub(super) host: Option<Box<HostLogin>>,
+}
 
 /// What Enter in the API-key overlay resolved to.
 ///
@@ -22,21 +32,19 @@ pub(super) enum ApiKeySubmission {
         key: String,
     },
     /// Store this key for the target's auth mode.
-    Save { target: LoginTarget, key: String },
+    Save { login: KeyLogin, key: String },
     /// No new key. Keep a reachable key, or run keyless when none exists.
-    LeaveUnset { target: LoginTarget },
+    LeaveUnset { login: KeyLogin },
     /// Store the key already saved for `source`, an auth profile sharing keys
-    /// with the target.
-    Reuse {
-        target: LoginTarget,
-        source: AuthMode,
-    },
+    /// with the target. `login` no longer offers it, so a refusal asks for
+    /// a key of the target's own.
+    Reuse { login: KeyLogin, source: AuthMode },
     /// Blank, but this target requires a key.
-    Rejected,
+    Rejected { login: KeyLogin },
 }
 
 /// What Enter on a blank API-key field means.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum BlankKey {
     /// The target needs a key.
     Reject,
@@ -54,10 +62,7 @@ pub(super) struct SecretInput {
 
 #[derive(Clone, Debug)]
 enum KeyPurpose {
-    Credential {
-        target: LoginTarget,
-        blank: BlankKey,
-    },
+    Credential(KeyLogin),
     Proxy(Box<ProxySignIn>),
 }
 
@@ -74,22 +79,38 @@ impl SecretInput {
         }
     }
 
-    /// For hosts that also run keyless, where blank means "do not set a new key".
-    pub(super) fn optional(target: LoginTarget) -> Self {
-        Self::with_blank(target, BlankKey::LeaveUnset)
+    /// The key step of a host whose address was just collected. It also runs
+    /// keyless, so blank means "do not set a new key".
+    pub(super) fn host(target: LoginTarget, host: HostLogin) -> Self {
+        let login = KeyLogin {
+            target,
+            blank: BlankKey::LeaveUnset,
+            host: Some(Box::new(host)),
+        };
+        Self::for_login(login, "")
     }
 
     pub(super) fn with_blank(target: LoginTarget, blank: BlankKey) -> Self {
+        let login = KeyLogin {
+            target,
+            blank,
+            host: None,
+        };
+        Self::for_login(login, "")
+    }
+
+    /// The key field of `login`, holding `typed`.
+    pub(super) fn for_login(login: KeyLogin, typed: impl Into<String>) -> Self {
         Self {
-            editor: LineEditor::new(""),
-            purpose: KeyPurpose::Credential { target, blank },
+            editor: LineEditor::new(typed),
+            purpose: KeyPurpose::Credential(login),
         }
     }
 
     pub(super) fn prompt(&self) -> String {
         match &self.purpose {
             KeyPurpose::Proxy(sign_in) => sign_in.login.prompt().into(),
-            KeyPurpose::Credential { target, blank } => match blank {
+            KeyPurpose::Credential(KeyLogin { target, blank, .. }) => match blank {
                 BlankKey::Reject => format!("enter {}", target.label),
                 BlankKey::LeaveUnset => "enter API key (optional)".into(),
                 BlankKey::Reuse(source) => format!(
@@ -102,22 +123,25 @@ impl SecretInput {
 
     pub(super) fn submission(&self) -> ApiKeySubmission {
         let key = self.editor.value.trim().to_string();
-        let (target, blank) = match &self.purpose {
+        let mut login = match &self.purpose {
             KeyPurpose::Proxy(login) => {
                 return ApiKeySubmission::Proxy {
                     login: login.clone(),
                     key,
                 }
             }
-            KeyPurpose::Credential { target, blank } => (target.clone(), *blank),
+            KeyPurpose::Credential(login) => login.clone(),
         };
         if !key.is_empty() {
-            return ApiKeySubmission::Save { target, key };
+            return ApiKeySubmission::Save { login, key };
         }
-        match blank {
-            BlankKey::Reject => ApiKeySubmission::Rejected,
-            BlankKey::LeaveUnset => ApiKeySubmission::LeaveUnset { target },
-            BlankKey::Reuse(source) => ApiKeySubmission::Reuse { target, source },
+        match login.blank {
+            BlankKey::Reject => ApiKeySubmission::Rejected { login },
+            BlankKey::LeaveUnset => ApiKeySubmission::LeaveUnset { login },
+            BlankKey::Reuse(source) => {
+                login.blank = BlankKey::Reject;
+                ApiKeySubmission::Reuse { login, source }
+            }
         }
     }
 }

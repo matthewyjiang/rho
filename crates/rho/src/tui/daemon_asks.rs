@@ -3,8 +3,8 @@
 //!
 //! - An approval is the approval prompt, and its decision the matching
 //!   answer.
-//! - A plan approval is the plan-approval questionnaire, offering the
-//!   request's modes this rho knows; its feedback goes with the answer.
+//! - A plan approval is the plan-approval questionnaire under the plan,
+//!   offering the request's modes this rho knows; its feedback goes with the answer.
 //! - Questions are the questionnaire. A timeout's fallback answers show
 //!   with its countdown, but the form never submits them: the daemon does.
 //! - A secret is the masked secret prompt ([`super::secret_ask`]); its
@@ -28,6 +28,8 @@ pub(super) enum DaemonPrompt {
     Approval(ApprovalPrompt),
     PlanApproval {
         form: HostInputRequest,
+        /// The plan, as markdown.
+        plan: String,
         /// The modes it offers, in the request's order.
         modes: Vec<PermissionMode>,
     },
@@ -48,10 +50,12 @@ impl DaemonPrompt {
                     .iter()
                     .filter_map(|&mode| PermissionMode::try_from(mode).ok())
                     .collect();
-                let form =
-                    plan_exit::questionnaire(&modes, "Review the plan in the tool card above.")
-                        .map_err(|error| error.to_string())?;
-                Ok(Self::PlanApproval { form, modes })
+                let form = plan_exit::questionnaire(&modes).map_err(|error| error.to_string())?;
+                Ok(Self::PlanApproval {
+                    form,
+                    plan: ask.plan.clone(),
+                    modes,
+                })
             }
             Ask::Question(ask) => questions(ask, request.timeout.as_ref())
                 .map(Self::Questions)

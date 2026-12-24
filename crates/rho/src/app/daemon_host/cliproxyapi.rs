@@ -83,7 +83,9 @@ impl Draft {
         let client = auth::client_credentials(environment)?.environment_variable(ENV_BACKEND);
         let backend = credential_store::parse_environment(client.as_deref())
             .map_err(|_| RpcError::new(ErrorCode::InvalidParams, "invalid RHO_CREDENTIAL_STORE"))?;
-        let selection = StoreSelection::resolve(backend.or(daemon), config.credential_store);
+        let chosen = credential_store::chosen_backend(config.credential_store)
+            .map_err(|e| config_error(e.into()))?;
+        let selection = StoreSelection::resolve(backend.or(daemon), chosen);
         // Pin the selected store across the async key check and discovery,
         // even if another client changes the process default meanwhile.
         let pinned = environment
@@ -241,6 +243,12 @@ fn config_error(error: anyhow::Error) -> RpcError {
         .is_some_and(|source| source.kind() == std::io::ErrorKind::WouldBlock)
     {
         return conflict();
+    }
+    if let Some(save) = error.downcast_ref() {
+        return RpcError::new(super::settings::save_error_code(save), format!("{error:#}"));
+    }
+    if crate::settled_file::is_still_saving(&error) {
+        return RpcError::new(ErrorCode::ConfigConflict, format!("{error:#}"));
     }
     RpcError::new(
         ErrorCode::InternalError,

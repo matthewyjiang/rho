@@ -282,10 +282,13 @@ async fn dispatch_early_command(cli: &Cli) -> anyhow::Result<EarlyDispatch> {
         return Ok(EarlyDispatch::Handled(result));
     }
     if let Some(command) = login::command(&cli.command) {
-        // agy and the Devin CLI own their sign-ins; Rho config and the
+        // agy, the Devin CLI and kiro-cli own their sign-ins; Rho config and the
         // credential store are not involved.
         let antigravity = |provider: &str| {
             provider.eq_ignore_ascii_case(crate::antigravity_runtime::ANTIGRAVITY_LABEL_NAME)
+        };
+        let kiro = |provider: &str| {
+            provider.eq_ignore_ascii_case(crate::agent::AgentRuntime::Kiro.as_str())
         };
         let devin = |provider: &str| {
             provider.eq_ignore_ascii_case(crate::agent::AgentRuntime::Devin.as_str())
@@ -306,6 +309,23 @@ async fn dispatch_early_command(cli: &Cli) -> anyhow::Result<EarlyDispatch> {
             {
                 return Ok(EarlyDispatch::Handled(
                     crate::antigravity_runtime::auth::login().await,
+                ));
+            }
+            login::LoginCommand::Cli {
+                provider,
+                device_auth: true,
+            } if kiro(provider) => anyhow::bail!(
+                "kiro login has no device flow in rho; `kiro-cli login` chooses how it signs in"
+            ),
+            login::LoginCommand::Cli {
+                provider,
+                device_auth: false,
+            }
+            | login::LoginCommand::AcpTerminal { auth: provider }
+                if kiro(provider) =>
+            {
+                return Ok(EarlyDispatch::Handled(
+                    crate::kiro_runtime::auth::login().await,
                 ));
             }
             login::LoginCommand::Cli { provider, .. }
@@ -763,8 +783,8 @@ fn parse_first_run_override(value: &str) -> Option<SetupEntry> {
 }
 
 /// The setup entry for this launch: the override when it is set, otherwise
-/// [`SetupEntry::Auto`] when `bound` runs on Rho with no model, as on a
-/// machine where nobody chose a conversation model. An agent on another
+/// [`SetupEntry::NoLaunchModel`] when `bound` runs on Rho with no model, as
+/// on a machine where nobody chose a conversation model. An agent on another
 /// runtime runs its own model.
 fn detect_first_run(bound: &super::agent_binding::BoundAgent) -> Option<SetupEntry> {
     if let Ok(value) = std::env::var(FIRST_RUN_OVERRIDE_VAR) {
@@ -775,7 +795,7 @@ fn detect_first_run(bound: &super::agent_binding::BoundAgent) -> Option<SetupEnt
     bound
         .rho_config()
         .is_some_and(|config| config.conversation_model.is_none())
-        .then_some(SetupEntry::Auto)
+        .then_some(SetupEntry::NoLaunchModel)
 }
 
 fn validate_terminal_mode(cli: &Cli) -> anyhow::Result<()> {
@@ -793,6 +813,7 @@ fn is_interactive_startup_unavailable_error(error: &ModelError) -> bool {
         error,
         ModelError::MissingCredentials(_)
             | ModelError::Credentials(_)
+            | ModelError::CredentialCommand(_)
             | ModelError::UnsupportedProvider(_)
     )
 }

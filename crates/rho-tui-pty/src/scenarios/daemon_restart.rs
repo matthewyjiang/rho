@@ -5,6 +5,7 @@
 use anyhow::{ensure, Result};
 
 use super::{
+    assert_helpers::{wait_for_composer, wait_for_turn_completion_after},
     daemon_config::{close_config, open_category},
     daemon_resume::write_daemon_config,
     model_prompts::{APPENDED, REPLACEMENT},
@@ -31,7 +32,8 @@ const IDLE_COMPOSER: &str = "Type a message";
 
 // Covers: when the daemon restarts in place, the TUI attached to it
 // reconnects without an error, keeps the conversation, and its next prompt
-// runs in the restarted daemon, and `/config` still saves and applies a
+// runs in the restarted daemon, as does one sent just before the restart,
+// once, and `/config` still saves and applies a
 // TUI setting, which the restarted daemon knows only once the TUI
 // registers and reads its settings again; a TUI whose session had saved nothing yet,
 // which the restarted daemon cannot reopen, goes on in a new session that
@@ -92,6 +94,36 @@ pub(super) fn run(runner: &ScenarioRunner) -> Result<ScenarioOutcome> {
         ensure!(
             !screen.contains("could not"),
             "the TUI showed an error across the restart:\n{screen}"
+        );
+
+        harness.set_phase("restart_before_the_turn_began");
+        // The turn waits for a `config.toml` that someone goes on saving
+        // until the daemon began to restart.
+        let config = std::fs::read_to_string(&home.config_path)?;
+        let restarts = || home.daemon_log().matches("rho daemon restarting").count();
+        let before = restarts();
+        harness.type_text("sent as it restarts")?;
+        wait_for_composer(&mut harness, "sent as it restarts")?;
+        harness.settle_plain_text_input();
+        std::fs::write(&home.config_path, format!("{config}#"))?;
+        harness.inject_key(&Key::Enter)?;
+        std::thread::scope(|scope| -> Result<()> {
+            let restarted = scope.spawn(restart);
+            let mut edited = format!("{config}#");
+            while restarts() == before && !restarted.is_finished() {
+                edited.push('#');
+                std::fs::write(&home.config_path, &edited)?;
+                // timing-ok: how fast the editor saves; the log ends the loop.
+                std::thread::sleep(std::time::Duration::from_millis(50));
+            }
+            restarted.join().expect("the restart does not panic")
+        })?;
+        harness.wait_for_text("fixture response: sent as it restarts", STREAM)?;
+        harness.wait_for_text(IDLE_COMPOSER, SETTLE)?;
+        let screen = harness.screen().contents();
+        ensure!(
+            screen.matches("sent as it restarts").count() == 2 && !screen.contains("could not"),
+            "the message and its reply do not show once each:\n{screen}"
         );
 
         harness.set_phase("settings_after_restart");
@@ -186,10 +218,12 @@ pub(super) fn run(runner: &ScenarioRunner) -> Result<ScenarioOutcome> {
         harness.submit_text("/model xai/grok-4.6")?;
         harness.wait_for_text("model switched to xai/grok-4.6", SETTLE)?;
         harness.submit_text("run on the picked model")?;
-        harness.wait_for_text("fixture response: run on the picked model", STREAM)?;
-        harness.wait_for_text(IDLE_COMPOSER, SETTLE)?;
+        // A running turn refuses `/new`, whose palette row also says "new session".
+        let reply = "fixture response: run on the picked model";
+        harness.wait_for_text(reply, STREAM)?;
+        wait_for_turn_completion_after(&mut harness, reply)?;
         harness.submit_text("/new")?;
-        harness.wait_for_text("new session", SETTLE)?;
+        harness.wait_for_text_gone(reply, SETTLE)?;
         harness.submit_text("/context")?;
         harness.wait_for_text("System prompt", SETTLE)?;
         harness.inject_key(&Key::Esc)?;

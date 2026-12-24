@@ -4,9 +4,12 @@
 //! pane shows live activity.
 
 use std::{
+    collections::HashMap,
     io::{self, Write},
     path::PathBuf,
 };
+
+use rho_sdk::{tool::ToolProgress, HostInputId, ToolCallId};
 
 use crate::{
     app::{agent_concurrency::SlotWait, retry_wait, subagent_messaging::SteeringSlot},
@@ -22,6 +25,18 @@ pub(crate) struct RunReporter {
     /// A delegated child's parent messages, which the status file records
     /// as each is applied.
     steering_slot: Option<SteeringSlot>,
+    /// The questions still open, in the order they were asked.
+    questions: Vec<OpenQuestion>,
+    /// The last progress of each running call that reported any, which its
+    /// card keeps while a question of it opens and closes.
+    progress: HashMap<ToolCallId, ToolProgress>,
+}
+
+/// A question a call asked that nobody has answered yet.
+struct OpenQuestion {
+    id: HostInputId,
+    call_id: ToolCallId,
+    title: String,
 }
 
 impl RunReporter {
@@ -46,6 +61,8 @@ impl RunReporter {
             ),
             stream_output,
             steering_slot: None,
+            questions: Vec::new(),
+            progress: HashMap::new(),
         })
     }
 
@@ -66,6 +83,8 @@ impl RunReporter {
             ),
             stream_output: false,
             steering_slot,
+            questions: Vec::new(),
+            progress: HashMap::new(),
         }
     }
 
@@ -109,8 +128,57 @@ impl RunReporter {
                 }
             }
         }
-        let attachments = crate::tui::translate_run_event(&mut self.adapter, event);
+        match event {
+            RunEvent::ToolHostInputRequested { call_id, request } => {
+                self.questions.push(OpenQuestion {
+                    id: request.id().clone(),
+                    call_id: call_id.clone(),
+                    title: request.title().to_owned(),
+                });
+                self.record_running_call(call_id);
+            }
+            RunEvent::ToolUpdated { call_id, progress } => {
+                self.progress.insert(call_id.clone(), progress.clone());
+                self.record_running_call(call_id);
+            }
+            RunEvent::ToolFinished { call_id, .. } => {
+                self.record_translated(event);
+                self.progress.remove(call_id);
+                // A call can end with its question open, as a cancelled one.
+                let open = self.questions.len();
+                self.questions
+                    .retain(|question| question.call_id != *call_id);
+                if self.questions.len() != open {
+                    self.show_question_closed();
+                }
+            }
+            _ => self.record_translated(event),
+        }
+        self.show_status(event);
+    }
+
+    /// Keeps the card of the running call `call_id` for whoever attaches,
+    /// with its last progress and whether a question of it is open.
+    fn record_running_call(&mut self, call_id: &ToolCallId) {
+        let asks = self.questions.iter().any(|open| open.call_id == *call_id);
+        let progress = self.progress.get(call_id).cloned();
+        let attachments = crate::tui::translate_running_call(
+            &mut self.adapter,
+            call_id.clone(),
+            progress.unwrap_or_else(|| ToolProgress::new("")),
+            if asks {
+                crate::tui::CallWaits::ForAnswer
+            } else {
+                crate::tui::CallWaits::No
+            },
+        );
         for attachment in attachments {
+            self.sink.record_attachment(attachment);
+        }
+    }
+
+    fn record_translated(&mut self, event: &rho_sdk::RunEvent) {
+        for attachment in crate::tui::translate_run_event(&mut self.adapter, event) {
             // Reasoning is deliberately kept out of `last_text`: the status file
             // carries the answer, not the thinking.
             if let crate::run_artifacts::AttachmentEvent::AssistantTextDelta(text) = &attachment {
@@ -120,6 +188,11 @@ impl RunReporter {
             }
             self.sink.record_attachment(attachment);
         }
+    }
+
+    fn show_status(&mut self, event: &rho_sdk::RunEvent) {
+        use rho_sdk::RunEvent;
+
         match event {
             RunEvent::StepStarted { step, .. } => {
                 // The step starts before its request waits for a slot, but
@@ -139,8 +212,7 @@ impl RunReporter {
             }
             RunEvent::HostInputRequested { request }
             | RunEvent::ToolHostInputRequested { request, .. } => {
-                self.sink.status.last_activity =
-                    Some(format!("waiting for questionnaire: {}", request.title()));
+                self.sink.status.last_activity = Some(waiting_for(request.title()));
                 self.sink.publish();
             }
             RunEvent::AssistantTextDelta { text } => {
@@ -185,6 +257,31 @@ impl RunReporter {
         }
     }
 
+    /// Question `id` was answered or refused: the call that asked goes on,
+    /// and neither its card nor the status says it waits for that answer.
+    pub(super) fn question_closed(&mut self, id: &HostInputId) {
+        let Some(at) = self.questions.iter().position(|open| open.id == *id) else {
+            return;
+        };
+        let closed = self.questions.remove(at);
+        self.record_running_call(&closed.call_id);
+        self.show_question_closed();
+    }
+
+    /// Says what the run does once a question closed: it waits for the last
+    /// one still open, or goes on. A run shown back in line for its slot
+    /// stays so.
+    fn show_question_closed(&mut self) {
+        if self.sink.status.state == RunState::Queued {
+            return;
+        }
+        self.sink.status.last_activity = Some(match self.questions.last() {
+            Some(open) => waiting_for(&open.title),
+            None => "running".into(),
+        });
+        self.sink.publish();
+    }
+
     #[cfg(test)]
     pub(crate) fn status(&self) -> &crate::subagent::RunStatus {
         &self.sink.status
@@ -194,12 +291,24 @@ impl RunReporter {
         self.sink.publish();
     }
 
-    /// Ends the status as `ok`, with the run's answer and usage.
+    /// Ends the status with the run's usage: as `ok` with its answer, or as
+    /// failed when a content filter stopped it. `error` says when the answer
+    /// was cut off, not the answer, which a reader may parse.
     pub(crate) fn finish_ok(&mut self, outcome: &rho_sdk::RunOutcome) {
         let usage = outcome.usage();
         self.sink.status.input_tokens = usage.inclusive_prompt_tokens();
         self.sink.status.output_tokens = usage.output_tokens;
-        self.sink.finish_ok(Some(outcome.text().to_string()));
+        match outcome.stop_reason() {
+            rho_sdk::StopReason::Refusal => {
+                self.sink.set_result(outcome.text().to_owned());
+                return self.sink.finish_error(crate::usage::CONTENT_FILTERED);
+            }
+            rho_sdk::StopReason::MaxTokens => {
+                self.sink.status.error = Some(crate::app::automation::CUT_OFF.into());
+            }
+            _ => {}
+        }
+        self.sink.finish_ok(Some(outcome.text().to_owned()));
     }
 
     /// Ends the status as `ok` with `reply`, an answer the run's session
@@ -225,6 +334,11 @@ impl RunReporter {
         let _ = stdout.write_all(text.as_bytes());
         let _ = stdout.flush();
     }
+}
+
+/// The activity of a run whose question titled `title` is open.
+fn waiting_for(title: &str) -> String {
+    format!("waiting for questionnaire: {title}")
 }
 
 #[cfg(test)]

@@ -1,8 +1,14 @@
 //! Requests the TUI sends about the session without waiting for its turn:
 //! each goes to the session's request queue, and what it answers with
-//! arrives as a view.
+//! arrives as a view. Telling the daemon the session was seen goes past the
+//! queue, and nothing shows its answer.
 
-use super::{DaemonSession, Following, Target, ToolSources, LOST, NOT_OPENED};
+use anyhow::Context as _;
+use rho_protocol::{methods::SessionSeenMethod, DaemonFeature, SessionSeenParams};
+
+use crate::tui::daemon_requests::{DaemonRequests, SessionCallsRecheck, SettingsWords};
+
+use super::{DaemonSession, Target, ToolSources, LOST, NOT_OPENED};
 
 impl DaemonSession {
     /// Whether the session's MCP servers still connect, so a prompt waits.
@@ -18,11 +24,33 @@ impl DaemonSession {
     /// Refuses a request about the session before it opened, and one
     /// once following ended.
     fn ensure_followed(&self) -> anyhow::Result<()> {
-        match &self.following {
-            Following::Draft(_) => anyhow::bail!(NOT_OPENED),
-            Following::Attached(attachment) if attachment.ended => anyhow::bail!(LOST),
-            Following::Attached(_) => Ok(()),
+        anyhow::ensure!(!self.is_draft(), NOT_OPENED);
+        self.ensure_not_ended()
+    }
+
+    /// Refuses a request once following ended, saying why it did.
+    fn ensure_not_ended(&self) -> anyhow::Result<()> {
+        match self.why_ended() {
+            Some(why) => anyhow::bail!(why),
+            None => Ok(()),
         }
+    }
+
+    /// Tells the daemon the person saw the session, which stops other
+    /// clients from listing it as unread. A failure is not worth showing,
+    /// and a reattach says the session rests again.
+    pub(in crate::tui) fn mark_seen(&self) {
+        let Target::Attached { link, session } = self.target.borrow().clone() else {
+            return;
+        };
+        if !link.names(DaemonFeature::SessionSeen) {
+            return;
+        }
+        tokio::spawn(async move {
+            let _ = link
+                .ask::<SessionSeenMethod>(&SessionSeenParams::new(session))
+                .await;
+        });
     }
 
     /// Request live inventory without waiting for the active turn.
@@ -70,15 +98,25 @@ impl DaemonSession {
     }
 
     /// Ask for the daemon's jobs without waiting for the active turn;
-    /// they arrive as `DaemonView::Jobs`.
+    /// they arrive as `DaemonView::Jobs`. Asked of whichever daemon runs once
+    /// following ended, and never starts one.
     pub(in crate::tui) fn request_jobs(&self) -> anyhow::Result<()> {
-        if self.ended() {
-            anyhow::bail!(LOST);
+        let requests = self.requests.as_ref().context(LOST)?;
+        requests.request_jobs()
+    }
+
+    /// Look again whether the sessions that call the person are still there.
+    pub(in crate::tui) fn recheck_session_calls(&self) {
+        if let Some(recheck) = self.session_calls_recheck() {
+            recheck.ask();
         }
+    }
+
+    /// What asks for that later, such as once a delete was answered.
+    pub(in crate::tui) fn session_calls_recheck(&self) -> Option<SessionCallsRecheck> {
         self.requests
             .as_ref()
-            .expect("attached session has requests")
-            .request_jobs()
+            .map(DaemonRequests::session_calls_recheck)
     }
 
     /// Ask for the session's processes, and one's output from a cursor on,
@@ -95,17 +133,28 @@ impl DaemonSession {
             .request_processes(output)
     }
 
-    /// A blocking delete of saved sessions through the daemon, which can
-    /// let go of one it holds open: one answer per id, in order. For the
-    /// blocking pool only, never a runtime thread.
-    pub(in crate::tui) fn deleter(&self) -> crate::tui::sessions_hub_tasks::DeleteHeld {
-        let deleter = self
-            .requests
+    /// Ask for the session's ended background work without waiting for the
+    /// active turn; it arrives as `BackgroundUpdate::Ended`.
+    pub(in crate::tui) fn request_background_ended(&self) -> anyhow::Result<()> {
+        self.ensure_followed()?;
+        self.requests
             .as_ref()
             .expect("attached session has requests")
-            .deleter();
-        let runtime = tokio::runtime::Handle::current();
-        Box::new(move |sessions| runtime.block_on(deleter.delete(sessions)))
+            .request_background_ended()
+    }
+
+    /// Ask the daemon to stop `item` of the session's background work
+    /// without waiting for the active turn. Its `Background` event says the
+    /// work ended; a refusal arrives as `BackgroundUpdate::NotStopped`.
+    pub(in crate::tui) fn stop_background(
+        &self,
+        item: rho_protocol::BackgroundItem,
+    ) -> anyhow::Result<()> {
+        self.ensure_followed()?;
+        self.requests
+            .as_ref()
+            .expect("attached session has requests")
+            .stop_background(item)
     }
 
     /// Rename the session without waiting for the active turn; its
@@ -118,20 +167,19 @@ impl DaemonSession {
             .rename(title)
     }
 
-    /// Writes settings without waiting for the active turn; a refusal
-    /// arrives as a view, and the change itself as `SettingsChanged`.
+    /// Writes settings without waiting for the active turn; how it went
+    /// arrives as a view in `words`, and the change itself as
+    /// `SettingsChanged`.
     pub(in crate::tui) fn set_config(
         &self,
         params: rho_protocol::ConfigSetParams,
-        label: String,
+        words: SettingsWords,
     ) -> anyhow::Result<()> {
-        if self.ended() {
-            anyhow::bail!(LOST);
-        }
+        self.ensure_not_ended()?;
         self.requests
             .as_ref()
             .expect("attached session has requests")
-            .set_config(params, label)
+            .set_config(params, words)
     }
 
     /// Queue a rewind of `checkpoint` held to `tip`, the node its preview
@@ -174,9 +222,7 @@ impl DaemonSession {
             self.configure_draft(change);
             return Ok(());
         }
-        if self.ended() {
-            anyhow::bail!(LOST);
-        }
+        self.ensure_not_ended()?;
         let pinned = match change {
             rho_protocol::SessionChange::PersistentReasoning { .. } => Some(self.live_link()?),
             _ => None,

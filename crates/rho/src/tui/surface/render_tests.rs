@@ -3,7 +3,7 @@ use std::sync::Arc;
 use pretty_assertions::assert_eq;
 
 use super::*;
-use crate::tui::surface::tree::SurfaceTree;
+use crate::tui::surface::tree::{Focusable, SurfaceTree, Target};
 
 fn text(text: &str) -> Node {
     Node::Text {
@@ -32,12 +32,10 @@ fn checkbox(label: &str) -> Node {
     }
 }
 
-fn rows(root: Node, width: usize) -> Vec<String> {
+fn rows(root: Node, focusables: Vec<Focusable>, width: usize) -> Vec<String> {
     let view = SurfaceView {
-        tree: Arc::new(SurfaceTree {
-            root,
-            focusables: Vec::new(),
-        }),
+        stands_for: Box::default(),
+        tree: Arc::new(SurfaceTree { root, focusables }),
         keyboard: Keyboard::Away { reachable: false },
     };
     surface_lines(&view, width)
@@ -53,7 +51,11 @@ fn rows(root: Node, width: usize) -> Vec<String> {
 
 /// What a surface draws inside its frame, given `width` columns there.
 fn drawn(root: Node, width: usize) -> Vec<String> {
-    let rows = rows(root, width + 4);
+    drawn_with(root, Vec::new(), width)
+}
+
+fn drawn_with(root: Node, focusables: Vec<Focusable>, width: usize) -> Vec<String> {
+    let rows = rows(root, focusables, width + 4);
     rows[1..rows.len() - 1]
         .iter()
         .map(|row| {
@@ -146,6 +148,25 @@ fn surface_stays_within_its_width() {
                 max: 10.0,
                 failures: Vec::new(),
             },
+            Node::Collapsible {
+                focus: 0,
+                title: "Agree to the terms?".to_owned(),
+                icon: Some("help".to_owned()),
+                actions: vec![
+                    Node::Button {
+                        focus: 1,
+                        // A label from bound data can hold a control character.
+                        label: "Read\tthem".to_owned(),
+                        variant: ButtonVariant::Default,
+                        failures: vec![Failure {
+                            message: "Open them first".to_owned(),
+                            blocks: true,
+                        }],
+                    },
+                    checkbox("Agreed"),
+                ],
+                content: Some(Box::new(field("Name", "Ada"))),
+            },
             Node::Row(vec![
                 Node::Button {
                     focus: 1,
@@ -163,10 +184,131 @@ fn surface_stays_within_its_width() {
         ])))
     };
     for width in 1..=40 {
-        let widest = rows(surface(), width)
+        let widest = rows(surface(), Vec::new(), width)
             .iter()
             .map(|row| display_width(row))
             .max();
         assert!(widest <= Some(width), "{widest:?} columns at width {width}");
+    }
+}
+
+// Covers: the actions of a list must start and end at the same place on every
+// row whatever their labels, their number, their state or a heading between
+// them, and give the title the room when the width is short, or the list reads
+// as ragged rows.
+// Owner: pure layout
+#[test]
+fn collapsibles_of_a_column_share_one_block_of_actions() {
+    let button = |label: &str| Node::Button {
+        focus: usize::from(label == "Yes"),
+        label: label.to_owned(),
+        variant: match label {
+            "File" => ButtonVariant::Primary,
+            _ => ButtonVariant::Default,
+        },
+        failures: Vec::new(),
+    };
+    let item = |title: &str, icon: Option<&str>, actions: Vec<Node>| Node::Collapsible {
+        focus: 0,
+        title: title.to_owned(),
+        icon: icon.map(str::to_owned),
+        actions,
+        content: None,
+    };
+    let list = |width| {
+        let root = Node::Column(vec![
+            item(
+                "Token store?",
+                Some("help"),
+                vec![button("File"), button("Keyring")],
+            ),
+            item(
+                "Rollout?",
+                None,
+                vec![button("5%"), button("25%"), button("All")],
+            ),
+            item(
+                "Changelog?",
+                Some("help"),
+                vec![button("Yes"), button("No")],
+            ),
+            item(
+                "Notes",
+                Some("info"),
+                vec![text("**3** left"), button("Open")],
+            ),
+            item("Release", None, vec![button("View")]),
+            item(
+                "Access?",
+                None,
+                vec![button("Only invited people"), button("All")],
+            ),
+            item("Nothing to decide", None, Vec::new()),
+            text("**Later**"),
+            item("Ship?", None, vec![button("Go"), button("Wait")]),
+            // Another column has its own list.
+            Node::Column(vec![item("Apart?", None, vec![button("Go")])]),
+        ]);
+        let controls = [Control::Modal, Control::Button(Button::Sent)];
+        let focusables = controls.map(|control| Focusable {
+            target: Target {
+                component: "any".to_owned(),
+                scope: rho_a2ui::Scope::root(),
+            },
+            control,
+        });
+        drawn_with(root, focusables.to_vec(), width)
+    };
+    let cases: [(&str, usize, &[&str]); 2] = [
+        (
+            "beside the titles",
+            72,
+            &[
+                "▸ ? Token store?                               [[File    ]]  [ Keyring ]",
+                "▸   Rollout?                                   [ 5%  ]  [ 25% ]  [ All ]",
+                "▸ ? Changelog?                                 ✓ Yes         [ No      ]",
+                "▸ ℹ Notes                                        3 left      [ Open    ]",
+                "▸   Release                                    [ View                  ]",
+                "▸   Access?",
+                "    [ Only invited people           ]  [ All                           ]",
+                "▸   Nothing to decide",
+                "",
+                "Later",
+                "",
+                "▸   Ship?                                      [ Go       ]  [ Wait    ]",
+                "",
+                "▸ Apart?                                                          [ Go ]",
+            ],
+        ),
+        (
+            "below every title",
+            40,
+            &[
+                "▸ ? Token store?",
+                "    [[File         ]]  [ Keyring       ]",
+                "▸   Rollout?",
+                "    [ 5%      ]  [ 25%     ]  [ All    ]",
+                "▸ ? Changelog?",
+                "    ✓ Yes              [ No            ]",
+                "▸ ℹ Notes",
+                "      3 left           [ Open          ]",
+                "▸   Release",
+                "    [ View                             ]",
+                "▸   Access?",
+                "    [ Only invited people              ]",
+                "    [ All                              ]",
+                "▸   Nothing to decide",
+                "",
+                "Later",
+                "",
+                "▸   Ship?",
+                "    [ Go            ]  [ Wait          ]",
+                "",
+                "▸ Apart?                          [ Go ]",
+            ],
+        ),
+    ];
+    for (name, width, expected) in cases {
+        assert_eq!(list(width), expected, "{name}");
     }
 }

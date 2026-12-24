@@ -25,6 +25,7 @@ use super::{
     line_editor_view::EditorPresentation,
     masked_input::{apply_masked_key, MaskedKey},
     panel_text::indented_wrapped_lines,
+    request_focus::RequestKeys,
     styled_line, truncate_one_line,
     view_composer::{editor_frame, ComposerFrame},
     App, ComposerMode, LineFill, Theme, UserWait,
@@ -77,23 +78,20 @@ pub(super) struct SecretAskComposer {
     /// `None` once the request closed elsewhere: the prompt takes no more
     /// input, only its dismissal.
     reply: Option<oneshot::Sender<SecretReply>>,
-    /// `/side` was open when the prompt replaced it, so it comes back.
-    restore_side: bool,
 }
 
 impl SecretAskComposer {
-    fn new(ask: SessionSecretAsk, reply: oneshot::Sender<SecretReply>, restore_side: bool) -> Self {
+    fn new(ask: SessionSecretAsk, reply: oneshot::Sender<SecretReply>) -> Self {
         Self {
             ask,
             editor: LineEditor::new(""),
             refused: None,
             reply: Some(reply),
-            restore_side,
         }
     }
 
     /// Whether the request is still open, so the prompt asks.
-    fn asking(&self) -> bool {
+    pub(super) fn asking(&self) -> bool {
         self.reply.is_some()
     }
 
@@ -186,7 +184,11 @@ fn typed_reply(typed: &str, min: usize) -> Result<SecretReply, Refusal> {
 /// The prompt: what it is for, what receives the secret, the agent's
 /// reason, then the masked field under its key hints. Once the request
 /// closed, it says so instead of offering the field.
-pub(super) fn secret_ask_frame(composer: &SecretAskComposer, width: usize) -> ComposerFrame {
+pub(super) fn secret_ask_frame(
+    composer: &SecretAskComposer,
+    width: usize,
+    keys: RequestKeys,
+) -> ComposerFrame {
     let ask = &composer.ask;
     let mut lines = vec![styled_line(
         truncate_one_line(&format!("Secret {} for this session", ask.name), width),
@@ -222,7 +224,10 @@ pub(super) fn secret_ask_frame(composer: &SecretAskComposer, width: usize) -> Co
         };
         format!(
             "{field}  {}",
-            composer_chrome::join_footer_parts(["Enter give", "Esc decline"])
+            keys.hints(composer_chrome::join_footer_parts([
+                "Enter give",
+                "Esc decline"
+            ]))
         )
     } else {
         format!(
@@ -248,24 +253,21 @@ impl App {
         ask: SessionSecretAsk,
         reply: oneshot::Sender<SecretReply>,
     ) {
-        // A paste burst still pending belongs to the composer it began in.
-        self.flush_pending_paste_burst();
-        let restore_side = self.side_overlay_open();
-        self.input_ui
-            .set_composer(ComposerMode::SecretAsk(SecretAskComposer::new(
-                ask,
-                reply,
-                restore_side,
-            )));
+        self.open_request(ComposerMode::SecretAsk(SecretAskComposer::new(ask, reply)));
         self.set_status(UserWait::Secret.message());
         self.wait_for_user(UserWait::Secret).await;
     }
 
-    /// The prompt's request closed elsewhere: the prompt stays, saying so,
-    /// and holds the keyboard until the person dismisses it.
+    /// The prompt's request closed elsewhere: a prompt with the keyboard
+    /// stays, saying so, and holds it until the person dismisses it.
     pub(super) fn withdraw_secret_ask(&mut self) {
         if let ComposerMode::SecretAsk(composer) = self.input_ui.composer_mut() {
             composer.close();
+        } else if matches!(
+            self.input_ui.request_or_composer(),
+            ComposerMode::SecretAsk(_)
+        ) {
+            self.close_request();
         }
     }
 
@@ -280,22 +282,15 @@ impl App {
         if outcome == SecretKey::Kept {
             return true;
         }
-        if let ComposerMode::SecretAsk(mut composer) = self.input_ui.take_composer() {
+        if let Some(ComposerMode::SecretAsk(mut composer)) = self.close_request() {
             if let SecretKey::Reply(reply) = outcome {
                 composer.respond(reply);
             }
-            self.restore_after_secret_ask(&composer);
         }
         if self.daemon_turn_runs() {
             self.set_status("running");
         }
         true
-    }
-
-    fn restore_after_secret_ask(&mut self, composer: &SecretAskComposer) {
-        if composer.restore_side && self.side_chat.is_some() {
-            self.input_ui.set_composer(ComposerMode::Side);
-        }
     }
 }
 

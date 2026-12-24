@@ -13,9 +13,14 @@ pub enum ForgeCommand {
     /// lists. It never runs `act`, which would change the pull request. Exits
     /// 1 when anything is wrong.
     Check {
-        /// The pull request's URL, on the forge the adapter connects.
-        #[arg(value_name = "PULL REQUEST URL")]
+        /// The pull request's URL, or a link or id that the adapter's
+        /// `resolve` reads.
+        #[arg(value_name = "PULL REQUEST")]
         pull_request: String,
+        /// The forge's host, as its entry in config.toml names it. Needed
+        /// when the pull request isn't given by a URL on that host.
+        #[arg(long)]
+        host: Option<String>,
         /// Give the adapter this variable from your login environment, as
         /// `env_from_env` does: NAME, or NAME=SOURCE to read it from SOURCE.
         /// May be repeated.

@@ -3,16 +3,21 @@
 //! and `rho/hooks/list`, the MCP servers and hooks the configuration sets
 //! up, `rho/hooks/file/*`, the user's hooks file as text,
 //! `rho/hooks/config/*`, a hooks file one hook at a time,
-//! `rho/instructions/file/*` and `rho/prompt_templates/*`, the user's
-//! global instructions and prompt templates,
+//! `rho/instructions/file/*`, `rho/prompt_templates/*` and
+//! `rho/model_prompts/*`, the user's global instructions, prompt templates
+//! and per-model prompts,
+//! `rho/skills/*`, the skills and the user's own,
 //! `rho/agents/*`, the agents and the user's agent files,
-//! `rho/plugins/*`, the agent plugins and managing them, and
+//! `rho/plugins/*`, the agent plugins and managing them,
+//! `rho/shared/*`, a person's shared settings, and
 //! `rho/sync/*`, copying saved keys to another daemon sealed. The
 //! [`SettingsService`] methods every [`crate::Service`] answers, and
 //! forwarding a namespace's changes, or the models', once a client reads
 //! them.
 
 use std::{future::Future, sync::Arc};
+
+use tokio::sync::watch::Receiver;
 
 use crate::methods::*;
 use crate::{
@@ -26,13 +31,70 @@ use crate::{
 /// The daemon's answers to `rho/config/*`, `rho/model/*`, `rho/mcp/list`,
 /// `rho/mcp/config/*`, `rho/mcp/secret/*`, `rho/mcp/probe`, `rho/mcp/login*`, `rho/hooks/list`, `rho/hooks/file/*`,
 /// `rho/hooks/config/*`, `rho/instructions/file/*`, `rho/prompt_templates/*`,
-/// `rho/agents/*`, `rho/plugins/*`, and `rho/sync/*`, which
+/// `rho/model_prompts/*`, `rho/skills/*`, `rho/agents/*`, `rho/plugins/*`, `rho/shared/*`, and `rho/sync/*`, which
 /// [`crate::Service`] requires. Calls run as [`crate::Service`]'s do: each
 /// in its own task, overlapping within a connection and across
 /// connections. Each method answers [`crate::ErrorCode::MethodNotFound`]
 /// unless overridden, so a daemon without settings implements none of
 /// them.
 pub trait SettingsService: Send + Sync {
+    /// Remove the override for future child sessions. See [`SESSION_STARTED_INHERIT`].
+    fn inherit_started_sessions(
+        &self,
+        _params: SessionStartedInheritParams,
+    ) -> impl Future<Output = Result<SessionStartedInheritResponse, RpcError>> + Send {
+        unsupported(SESSION_STARTED_INHERIT)
+    }
+
+    /// Subscribe before reading the snapshot so changes during the read
+    /// still trigger [`SHARED_CHANGED`].
+    fn shared_get(
+        &self,
+        _params: SharedGetParams,
+    ) -> impl Future<Output = Result<(SharedSetup, Receiver<()>), RpcError>> + Send {
+        unsupported(SHARED_GET)
+    }
+
+    /// Start sharing here. See [`SHARED_START`].
+    fn shared_start(
+        &self,
+        _params: SharedStartParams,
+    ) -> impl Future<Output = Result<SharedSetup, RpcError>> + Send {
+        unsupported(SHARED_START)
+    }
+
+    /// Leave the shared setup. See [`SHARED_STOP`].
+    fn shared_stop(
+        &self,
+        _params: SharedStopParams,
+    ) -> impl Future<Output = Result<SharedStopResponse, RpcError>> + Send {
+        unsupported(SHARED_STOP)
+    }
+
+    /// Make or deliver a change. See [`SHARED_SET`].
+    fn shared_set(
+        &self,
+        _params: SharedSetParams,
+    ) -> impl Future<Output = Result<SharedItem, RpcError>> + Send {
+        unsupported(SHARED_SET)
+    }
+
+    /// Pin a local override. See [`SHARED_ONLY_HERE`].
+    fn shared_only_here(
+        &self,
+        _params: SharedOnlyHereParams,
+    ) -> impl Future<Output = Result<SharedItem, RpcError>> + Send {
+        unsupported(SHARED_ONLY_HERE)
+    }
+
+    /// Accept the shared value and its effects here. See [`SHARED_FOLLOW`].
+    fn shared_follow(
+        &self,
+        _params: SharedFollowParams,
+    ) -> impl Future<Output = Result<SharedItem, RpcError>> + Send {
+        unsupported(SHARED_FOLLOW)
+    }
+
     /// Local CLIProxyAPI monitor setup. See [`LIMITS_CLIPROXYAPI_GET`].
     fn get_monitor(
         &self,
@@ -320,6 +382,76 @@ pub trait SettingsService: Send + Sync {
         unsupported(PROMPT_TEMPLATES_FILE_DELETE)
     }
 
+    /// Answers `rho/model_prompts/list`: the user's per-model prompts, and
+    /// whether each one's model's sessions use it.
+    fn list_model_prompts(
+        &self,
+        params: ModelPromptsListParams,
+    ) -> impl Future<Output = Result<ModelPromptsListResponse, RpcError>> + Send {
+        let _ = params;
+        unsupported(MODEL_PROMPTS_LIST)
+    }
+
+    /// Handles `rho/model_prompts/file/set`: add a per-model prompt file, or
+    /// edit one when the params' revision is current.
+    fn write_model_prompt_file(
+        &self,
+        params: ModelPromptsFileSetParams,
+    ) -> impl Future<Output = Result<ModelPromptsFileSetResponse, RpcError>> + Send {
+        let _ = params;
+        unsupported(MODEL_PROMPTS_FILE_SET)
+    }
+
+    /// Handles `rho/model_prompts/file/delete`: delete a per-model prompt
+    /// file when the params' revision is current.
+    fn delete_model_prompt_file(
+        &self,
+        params: ModelPromptsFileDeleteParams,
+    ) -> impl Future<Output = Result<ModelPromptsFileDeleteResponse, RpcError>> + Send {
+        let _ = params;
+        unsupported(MODEL_PROMPTS_FILE_DELETE)
+    }
+
+    /// Answers `rho/skills/list`: the skills a session would find, and
+    /// which of them it would use.
+    fn list_skills(
+        &self,
+        params: SkillsListParams,
+    ) -> impl Future<Output = Result<SkillsListResponse, RpcError>> + Send {
+        let _ = params;
+        unsupported(SKILLS_LIST)
+    }
+
+    /// Answers `rho/skills/file/get`: a listed skill's `SKILL.md`, and the
+    /// names of its other files.
+    fn read_skill_file(
+        &self,
+        params: SkillsFileGetParams,
+    ) -> impl Future<Output = Result<SkillsFileGetResponse, RpcError>> + Send {
+        let _ = params;
+        unsupported(SKILLS_FILE_GET)
+    }
+
+    /// Handles `rho/skills/file/set`: add one of the user's own skills, or
+    /// replace its `SKILL.md` when the params' revision is current.
+    fn write_skill_file(
+        &self,
+        params: SkillsFileSetParams,
+    ) -> impl Future<Output = Result<SkillsFileSetResponse, RpcError>> + Send {
+        let _ = params;
+        unsupported(SKILLS_FILE_SET)
+    }
+
+    /// Handles `rho/skills/delete`: delete one of the user's own skills when
+    /// the params' revision is current.
+    fn delete_skill(
+        &self,
+        params: SkillsDeleteParams,
+    ) -> impl Future<Output = Result<SkillsDeleteResponse, RpcError>> + Send {
+        let _ = params;
+        unsupported(SKILLS_DELETE)
+    }
+
     /// Answers `rho/agents/list`: the agents a session would load.
     fn list_agents(
         &self,
@@ -560,6 +692,7 @@ pub trait SettingsService: Send + Sync {
 
 /// A read that subscribes its connection to the state it read.
 pub(crate) enum WatchRequest {
+    Shared(SharedGetParams),
     Config(ConfigGetParams),
     Models(ModelListParams),
 }
@@ -574,6 +707,12 @@ pub(crate) async fn watch<Svc: SettingsService>(
 ) {
     let outbox = responder.outbox.clone();
     match request {
+        WatchRequest::Shared(params) => match service.shared_get(params).await {
+            Ok((setup, receiver)) => forwarders.watch_shared(receiver, outbox, move || {
+                responder.send(encode_result::<SharedGet>(&setup));
+            }),
+            Err(error) => responder.send(Err(error)),
+        },
         WatchRequest::Config(params) => {
             let namespace = params.namespace.clone();
             match service.get_config(params).await {

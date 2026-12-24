@@ -9,12 +9,12 @@ pub type ModelRequestGateFuture<'a> = Pin<Box<dyn Future<Output = ModelRequestPe
 
 /// Holds each model request a run makes until the host has capacity for it.
 ///
-/// The runtime awaits [`Self::admit`] before every provider request attempt,
-/// retries included, and before each automatic compaction, and drops the
-/// permit it returns once that attempt or compaction ends. While a request
-/// waits, the run still takes its commands and serves its background jobs,
-/// and a cancel ends the wait. Hosts use it to bound how many requests run
-/// at once across sessions. Implementors must:
+/// The runtime awaits [`Self::admit`] before every attempt of a provider
+/// request, or of a compaction within a run, retries included. It drops the
+/// permit it returns once that attempt ends, before any wait to retry. While
+/// an attempt waits for its permit, the run still takes its commands and
+/// serves its background jobs, and a cancel ends the wait. Hosts use it to
+/// bound how many requests run at once across sessions. Implementors must:
 ///
 /// - resolve once capacity frees, never on the request it admits, which
 ///   waits on the permit;
@@ -24,7 +24,7 @@ pub trait ModelRequestGate: Send + Sync {
     fn admit<'a>(&'a self, session_id: &'a SessionId) -> ModelRequestGateFuture<'a>;
 }
 
-/// Capacity a [`ModelRequestGate`] gave one provider request attempt. The
+/// Capacity a [`ModelRequestGate`] gave one attempt of a request or compaction. The
 /// runtime holds it while the attempt runs and drops it after, which gives
 /// back whatever it holds.
 pub struct ModelRequestPermit {

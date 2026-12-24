@@ -33,6 +33,9 @@ auth = "xai-oauth"
 
 [web_search]
 mode = "off"
+
+[behavior]
+permission_mode = "bypass"
 "#;
 
 const WORKFLOW: &str = r#"def build(inputs):

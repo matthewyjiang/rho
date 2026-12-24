@@ -119,6 +119,11 @@ impl SessionRuntime {
         if was != now {
             self.credentials.mark_stale();
         }
+        tracing::debug!(
+            provider = %current.provider,
+            host_changed = was != now,
+            "the session took changed providers"
+        );
         self.providers = process_config.providers.clone();
         Ok(())
     }

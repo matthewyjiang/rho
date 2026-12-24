@@ -58,8 +58,7 @@ use std::{
 };
 
 use rho_protocol::{
-    self as wire, Cursor, DetachReason, EntryId, Published, Publisher, Seq, StreamEvent, StreamId,
-    Subscription,
+    self as wire, Cursor, DetachReason, EntryId, Seq, StreamEvent, StreamId, Subscription,
 };
 
 use crate::{
@@ -70,7 +69,10 @@ use crate::{
     tools::ui::SurfaceViewer,
 };
 
-use self::replay::{Replayed, ReplayedFrom};
+use self::{
+    replay::{Replayed, ReplayedFrom},
+    subscribers::Subscriber,
+};
 use super::capabilities::SessionEngine;
 
 /// How many events one client may fall behind before the daemon drops its
@@ -144,10 +146,9 @@ struct FeedState {
     /// The id of the agent the session runs as: the one it opened as,
     /// then the last agent event sent.
     agent: String,
-    /// What the sessions this one starts open with: what it opened with
-    /// (see [`Feed::seed_started_session_defaults`]), then the last
-    /// [`wire::SessionEvent::StartedSessionDefaults`] sent.
+    /// Projected together for resets and live changes.
     started_session_defaults: wire::StartedSessionDefaults,
+    started_source: wire::StartedSessionsSource,
     persistent_reasoning: Option<bool>,
     /// What runs the session, whose [`wire::SessionEvent::Engine`] every
     /// reset replays. `None` for a feed never told, as a subagent run's.
@@ -179,24 +180,6 @@ struct FeedState {
     subscribers: Vec<Subscriber>,
     /// Set by [`Feed::close`]: a client attaching later is detached at once.
     closed: Option<DetachReason>,
-}
-
-/// One attached client.
-struct Subscriber {
-    publisher: Publisher,
-    /// The tool output its events leave out, if it asked and the session
-    /// defers any.
-    deferral: Option<wire::ToolOutputDeferral>,
-    /// Held while the client is attached, when it draws the session's
-    /// surfaces: the session's `ui` tool waits for the user only while one
-    /// such client follows it.
-    _viewer: Option<SurfaceViewer>,
-}
-
-impl Subscriber {
-    fn is_gone(&self) -> bool {
-        self.publisher.is_gone()
-    }
 }
 
 struct Buffered {
@@ -332,6 +315,7 @@ impl Feed {
                 options,
                 agent,
                 started_session_defaults: wire::StartedSessionDefaults::default(),
+                started_source: wire::StartedSessionsSource::new(None, /*overridden*/ false),
                 persistent_reasoning: None,
                 engine: None,
                 runtime_options: None,
@@ -431,10 +415,15 @@ impl Feed {
 
     /// Tells attached clients the sessions this one starts open with
     /// `defaults` now, unless they already do.
-    pub(super) fn update_started_session_defaults(&self, defaults: wire::StartedSessionDefaults) {
+    pub(super) fn update_started_session_defaults(
+        &self,
+        defaults: wire::StartedSessionDefaults,
+        source: wire::StartedSessionsSource,
+    ) {
         let mut state = self.state();
-        if state.started_session_defaults != defaults {
+        if state.started_session_defaults != defaults || state.started_source != source {
             state.push(wire::SessionEvent::StartedSessionDefaults(defaults));
+            state.push(wire::SessionEvent::StartedSessionsSource(source));
         }
     }
 
@@ -447,11 +436,6 @@ impl Feed {
         if state.persistent_reasoning != enabled {
             state.push(wire::SessionEvent::PersistentReasoning { enabled });
         }
-    }
-
-    /// What the sessions this one starts open with.
-    pub(super) fn started_session_defaults(&self) -> wire::StartedSessionDefaults {
-        self.state().started_session_defaults.clone()
     }
 
     /// Tells attached clients the session's background work is now what
@@ -632,6 +616,7 @@ impl Feed {
         let Replayed {
             from: replayed_from,
             events,
+            owed,
         } = state.replay_from(from);
         // A replay's events are counted in memory, so far below `u64::MAX`.
         let replay_events = u64::try_from(events.len).unwrap_or(u64::MAX);
@@ -646,6 +631,7 @@ impl Feed {
             None => state.subscribers.push(Subscriber {
                 publisher,
                 deferral,
+                owed,
                 _viewer: viewer,
             }),
         }
@@ -674,11 +660,13 @@ impl Feed {
         state.saved_usage = state.usage;
     }
 
-    /// Starts the session with `defaults`, what the sessions it starts
-    /// open with as it opened with them. Sent to no live client; a reset
-    /// replays it.
-    pub(super) fn seed_started_session_defaults(&self, defaults: wire::StartedSessionDefaults) {
-        self.state().started_session_defaults = defaults;
+    pub(super) fn seed_choices(
+        &self,
+        (defaults, source): (wire::StartedSessionDefaults, wire::StartedSessionsSource),
+    ) {
+        let mut state = self.state();
+        state.started_session_defaults = defaults;
+        state.started_source = source;
     }
 
     /// Starts a session of another runtime than rho's with `options`, the
@@ -886,6 +874,9 @@ impl FeedState {
             wire::SessionEvent::StartedSessionDefaults(defaults) => {
                 self.started_session_defaults.clone_from(defaults);
             }
+            wire::SessionEvent::StartedSessionsSource(source) => {
+                self.started_source.clone_from(source)
+            }
             wire::SessionEvent::RuntimeOptions { options } => {
                 self.runtime_options = Some(options.clone());
             }
@@ -902,32 +893,7 @@ impl FeedState {
         let event = pushed.into_stream(seq);
         // Worked out now only if a client thins it, and kept; else the
         // first read by ref works it out, and keeps it.
-        let mut deferrables: Option<Deferrables> = None;
-        // Thinned once for each deferral a client asked.
-        let mut thinned: Vec<(wire::ToolOutputDeferral, StreamEvent)> = Vec::new();
-        self.subscribers.retain(|subscriber| {
-            let sent = match subscriber.deferral {
-                Some(deferral) => match thinned.iter().find(|(asked, _)| *asked == deferral) {
-                    Some((_, sent)) => sent.clone(),
-                    None => {
-                        let mut sent = event.clone();
-                        let thin = deferrables
-                            .get_or_insert_with(|| Deferrables::of(&event.event))
-                            .thin(&event.event, deferral);
-                        if let Some(thin) = thin {
-                            sent.event = thin;
-                        }
-                        thinned.push((deferral, sent.clone()));
-                        sent
-                    }
-                },
-                None => event.clone(),
-            };
-            match subscriber.publisher.try_publish_event(sent) {
-                Ok(()) => true,
-                Err(Published::Lagged | Published::Gone) => false,
-            }
-        });
+        let deferrables = subscribers::send(&mut self.subscribers, &event, &self.transcript);
         self.buffer.push_back(Buffered {
             event,
             bytes,
@@ -985,6 +951,8 @@ mod replay;
 #[path = "feed_spells.rs"]
 mod spells;
 pub(super) use spells::Spell;
+#[path = "feed_subscribers.rs"]
+mod subscribers;
 #[path = "feed_tool_output.rs"]
 mod tool_output;
 

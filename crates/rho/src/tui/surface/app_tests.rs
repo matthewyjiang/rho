@@ -1,6 +1,7 @@
 use pretty_assertions::assert_eq;
 
 use super::*;
+use crate::tui::tests::test_app;
 
 // Covers: a date field must keep text that is not ISO 8601 out of the data
 // model the agent reads, and must not refuse a real date.
@@ -36,5 +37,87 @@ fn date_time_field_takes_only_iso_8601() {
     ];
     for (kind, text, allowed) in cases {
         assert_eq!(kind.problem(text).is_none(), allowed, "{kind:?} {text:?}");
+    }
+}
+
+// Covers: a request that opens while a surface has the keyboard is left with
+// Esc, and the message box has the keyboard then, not the surface.
+// Owner: keyboard focus policy across surface and request
+#[tokio::test]
+async fn esc_leaves_a_request_that_interrupted_a_surface() {
+    let mut app = test_app();
+    app.surfaces.focus = SurfaceFocus::Navigating {
+        surface: "form".into(),
+        index: 0,
+    };
+    let prompt = crate::tui::approval::ApprovalPrompt::of_daemon_ask(&rho_protocol::ApprovalAsk {
+        source: rho_protocol::ApprovalSource::BuiltInTool {
+            name: "read_file".into(),
+        },
+        operation: rho_protocol::Operation::ReadPath {
+            path: "/workspace/file".into(),
+            scope: rho_protocol::PathScope::Workspace,
+        },
+        reason: "approval required".into(),
+    });
+    let (reply, _decision) = tokio::sync::oneshot::channel();
+    app.open_replying_approval(prompt, reply).await;
+    let drawn = std::time::Instant::now();
+    app.input_ui.mark_request_drawn(drawn);
+
+    let esc = KeyEvent::new(
+        crossterm::event::KeyCode::Esc,
+        crossterm::event::KeyModifiers::NONE,
+    );
+    assert!(app.settle_request_key(esc, drawn + std::time::Duration::from_secs(1)));
+
+    assert!(matches!(app.input_ui.composer(), ComposerMode::Input));
+    assert!(!app.surfaces.has_keyboard());
+    assert!(app.input_ui.request_or_composer().is_request());
+}
+
+// Covers: a held Enter must not send the draft once its button took the
+// answer or is gone, and a later press or the next message must get through.
+// Owner: keyboard focus policy
+#[tokio::test]
+async fn a_press_meant_for_a_lost_control_is_ignored_until_the_key_is_let_go() {
+    use crossterm::event::KeyCode::{Char, Enter};
+
+    let start = Instant::now();
+    let answered = SurfaceFocus::Disarmed {
+        pressed: Some(start),
+    };
+    // Each key, by its time in milliseconds, and whether it is ignored.
+    type Keys<'a> = &'a [(u64, KeyCode, bool)];
+    let cases: [(&str, SurfaceFocus, Keys); 4] = [
+        (
+            "held",
+            answered.clone(),
+            &[(660, Enter, true), (690, Enter, true), (1_689, Enter, true)],
+        ),
+        ("pressed again", answered.clone(), &[(1_000, Enter, false)]),
+        (
+            "gone",
+            SurfaceFocus::LOST,
+            &[(5_000, Enter, true), (6_000, Enter, false)],
+        ),
+        (
+            "gone, then typed a message",
+            SurfaceFocus::LOST,
+            &[(5_000, Char('h'), false), (5_100, Enter, false)],
+        ),
+    ];
+    let mut app = test_app();
+    for (name, focus, keys) in cases {
+        app.surfaces.focus = focus;
+        for &(millis, code, ignored) in keys {
+            let key = KeyEvent::new(code, KeyModifiers::NONE);
+            let now = start + std::time::Duration::from_millis(millis);
+            assert_eq!(
+                app.ignores_stale_press(key, now),
+                ignored,
+                "{name} at {millis}"
+            );
+        }
     }
 }

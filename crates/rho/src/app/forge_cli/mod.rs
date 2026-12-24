@@ -9,9 +9,10 @@ use std::{collections::BTreeMap, fmt, sync::Arc, time::Instant};
 use anyhow::{anyhow, bail, Context as _};
 use rho_protocol::{
     forge_adapter::{
-        read_branch, read_description, read_detail, read_status, read_summary, ActionKind,
-        AnswerError, BranchRequest, Check as CheckAnswer, CheckStatus, HostRequest, OptionalVerb,
-        OrLater, PullRequestRequest, Repo, Rollup, Summary,
+        read_branch, read_description, read_detail, read_resolved, read_status, read_summary,
+        ActionKind, AnswerError, BranchRequest, Check as CheckAnswer, CheckStatus, CommitId,
+        HostRequest, OptionalVerb, OrLater, PullRequestRequest, Repo, ResolveRequest, Rollup,
+        Summary,
     },
     methods::PullRequestActionKind,
 };
@@ -24,8 +25,9 @@ use super::{
         adapter::{
             answer::{self, About, Offers},
             run::{Adapter, Ready, Verb},
+            too_long, web_host, Links,
         },
-        url_on_adapter, Named,
+        url_on_adapter, PrId, GITHUB,
     },
     read_config_file,
     shutdown_signal::{ShutdownSignals, TerminalClosed},
@@ -33,40 +35,55 @@ use super::{
 };
 use crate::{
     cli::ForgeCommand,
-    config::{AdapterConfig, ForgeConfig, ForgeHost},
+    config::{AdapterConfig, ForgeConfig, ForgeHost, ForgesConfig},
     control_chars::{escape_controls, LineBreaks},
 };
 
 /// A branch no repository has, whose lookup must answer `null`.
 const NO_BRANCH: &str = "rho-forge-check/no-such-branch";
 
+/// A commit no repository has, git's null id, whose lookup must answer
+/// `null`.
+const NO_COMMIT: &str = "0000000000000000000000000000000000000000";
+
 pub(super) async fn run(command: &ForgeCommand) -> anyhow::Result<()> {
     let ForgeCommand::Check {
         pull_request,
+        host,
         env,
         command,
     } = command;
-    let named = url_on_adapter(pull_request).ok_or_else(|| {
-        anyhow!("{pull_request} is not a pull request's URL; give one that ends in /pull/12, /pulls/12, /merge_requests/12 or /pull-requests/12")
-    })?;
-    let host = &named.pr.repo.host;
-    let mut variables = configured_variables(host)?;
+    let host = match host {
+        Some(host) => host.to_ascii_lowercase(),
+        None => web_host(pull_request).ok_or_else(|| {
+            anyhow!("{pull_request} is not a URL, so it doesn't say which host the adapter is for; name it with --host")
+        })?,
+    };
+    let forges = read_config_file()
+        .context("could not read config.toml")?
+        .forges;
+    let others: Vec<String> = std::iter::once(GITHUB)
+        .chain(forges.iter().map(|(named, _)| named))
+        .filter(|named| *named != host)
+        .map(str::to_owned)
+        .collect();
+    let mut variables = configured_variables(&forges, &host);
     for variable in env {
         let (name, source) = variable.split_once('=').unwrap_or((variable, variable));
         variables.insert(name.to_owned(), source.to_owned());
     }
     let config = AdapterConfig::new(command.clone(), variables).map_err(anyhow::Error::msg)?;
-    let host = ForgeHost::try_from(host.clone()).map_err(anyhow::Error::msg)?;
+    let entry_host = ForgeHost::try_from(host.clone()).map_err(anyhow::Error::msg)?;
     let entry = ForgeConfig::Adapter(config.clone());
-    entry.may_serve(&host).map_err(anyhow::Error::msg)?;
+    entry.may_serve(&entry_host).map_err(anyhow::Error::msg)?;
 
     let login = Arc::new(UserLogin::of_this_account());
-    let adapter = Adapter::new(named.pr.repo.host.clone(), config, login);
+    let adapter = Adapter::new(host, config, login);
     // The adapter has a session of its own, which none of these reach:
     // dropping the check kills it.
     let (mut stops, mut closed) = (ShutdownSignals::install()?, TerminalClosed::install()?);
     let report = tokio::select! {
-        report = check(&adapter, &named) => report,
+        report = check(&adapter, pull_request, &others) => report,
         signal = stops.recv() => bail!("interrupted by {}", signal?),
         () = closed.recv() => bail!("the terminal closed"),
     };
@@ -79,13 +96,11 @@ pub(super) async fn run(command: &ForgeCommand) -> anyhow::Result<()> {
 }
 
 /// The variables the entry of `host` in config.toml gives its adapter.
-fn configured_variables(host: &str) -> anyhow::Result<BTreeMap<String, String>> {
-    let config = read_config_file().context("could not read config.toml")?;
-    let entry = config.forges.iter().find(|(named, _)| *named == host);
-    Ok(match entry {
+fn configured_variables(forges: &ForgesConfig, host: &str) -> BTreeMap<String, String> {
+    match forges.iter().find(|(named, _)| *named == host) {
         Some((_, ForgeConfig::Adapter(adapter))) => adapter.env_from_env.clone(),
         Some((_, ForgeConfig::Gh(_))) | None => BTreeMap::new(),
-    })
+    }
 }
 
 /// What a check found, call by call.
@@ -94,6 +109,8 @@ struct Report {
     calls: Vec<Call>,
     /// Whether it can do anything, which was not tried.
     acts: bool,
+    /// Whether it answers `resolve`, and doesn't claim what was given.
+    unresolved: bool,
 }
 
 /// What one call of the adapter showed.
@@ -132,6 +149,12 @@ impl fmt::Display for Report {
                 writeln!(formatter, "       warning: {ignored}")?;
             }
         }
+        if self.unresolved {
+            writeln!(
+                formatter,
+                "resolve was not run: the adapter doesn't claim the pull request as you gave it."
+            )?;
+        }
         if self.acts {
             writeln!(
                 formatter,
@@ -142,8 +165,10 @@ impl fmt::Display for Report {
     }
 }
 
-/// Runs what `adapter` says it answers against the pull request `named`.
-async fn check(adapter: &Adapter, named: &Named) -> Report {
+/// Runs what `adapter` says it answers against the pull request the person
+/// gave as `reference`. `others` are the hosts another forge serves, whose
+/// links the daemon never asks this adapter about.
+async fn check(adapter: &Adapter, reference: &str, others: &[String]) -> Report {
     let mut report = Report::default();
     let ready = match adapter.ready().await {
         Ok(ready) => ready,
@@ -159,24 +184,22 @@ async fn check(adapter: &Adapter, named: &Named) -> Report {
     let check = Check {
         ready,
         host: adapter.host(),
-        repo: Repo::new(&named.pr.repo.owner, &named.pr.repo.name),
-        named,
+        others,
         format: Format::new(),
     };
-    check.run(&mut report).await;
+    check.run(reference, &mut report).await;
     report
 }
 
 struct Check<'a> {
     ready: Ready<'a>,
     host: &'a str,
-    repo: Repo,
-    named: &'a Named,
+    others: &'a [String],
     format: Format,
 }
 
 impl Check<'_> {
-    async fn run(&self, report: &mut Report) {
+    async fn run(&self, reference: &str, report: &mut Report) {
         let Some(offers) = self.describe(report).await else {
             return;
         };
@@ -184,22 +207,87 @@ impl Check<'_> {
         if offers.status {
             self.status(report).await;
         }
-        let summary = self.summary(&offers, report).await;
+        let Some(pr) = &self.pull_request(reference, &offers, report).await else {
+            return;
+        };
+        let summary = self.summary(pr, &offers, report).await;
         let head = if offers.detail {
-            self.detail(&offers, summary.as_ref(), report).await
+            self.detail(pr, &offers, summary.as_ref(), report).await
         } else {
             None
         };
-        self.branch(NO_BRANCH, &offers, report).await;
+        self.branch(pr, NO_BRANCH, &offers, report).await;
         if let Some(head) = head {
-            self.branch(&head, &offers, report).await;
+            self.branch(pr, &head, &offers, report).await;
         }
+        if offers.by_commit {
+            let no_commit = CommitId::try_from(NO_COMMIT.to_owned()).ok();
+            let head = summary.and_then(|summary| summary.head_oid);
+            for commit in [no_commit, head].iter().flatten() {
+                self.detached(pr, commit, &offers, report).await;
+            }
+        }
+    }
+
+    /// The pull request `reference` names, as the daemon reads it: by the
+    /// adapter's `resolve` when it claims it, and else by rho's own forms.
+    async fn pull_request(
+        &self,
+        reference: &str,
+        offers: &Offers,
+        report: &mut Report,
+    ) -> Option<PrId> {
+        let reference = reference.trim();
+        let others = web_host(reference).is_some_and(|host| self.others.contains(&host));
+        if others || !offers.links.claims(reference) {
+            report.unresolved = offers.links != Links::default();
+            let named = url_on_adapter(reference).filter(|named| named.pr.repo.host == self.host);
+            if named.is_none() {
+                report.calls.push(Call {
+                    name: "pull request".to_owned(),
+                    said: reference.to_owned(),
+                    findings: wrong(format!(
+                        "it is no URL on {} that ends in /pull/12, /pulls/12, /merge_requests/12 or /pull-requests/12, and the daemon wouldn't ask this adapter's `resolve` about it: `link_hosts` and `reference_pattern` don't claim it, or its host has a forge of its own",
+                        self.host
+                    )),
+                });
+            }
+            return named.map(|named| named.pr);
+        }
+        if let Some(why) = too_long(reference) {
+            report.calls.push(Call {
+                name: "pull request".to_owned(),
+                said: String::new(),
+                findings: wrong(why),
+            });
+            return None;
+        }
+        let request = ResolveRequest::new(self.host, reference);
+        let (mut call, answer) = self.ask(Verb::Resolve, &request, read_resolved).await;
+        let pr = match answer {
+            Some(Some(answer)) => answer::resolved(self.host, answer)
+                .map_err(|why| call.findings.wrong.push(why))
+                .ok(),
+            Some(None) => {
+                call.findings.wrong.push(
+                    "it answered null for a reference that `link_hosts` or `reference_pattern` claims"
+                        .to_owned(),
+                );
+                None
+            }
+            None => None,
+        };
+        if let Some(pr) = &pr {
+            call.said = format!("names {pr}");
+        }
+        report.calls.push(call);
+        pr
     }
 
     async fn describe(&self, report: &mut Report) -> Option<Offers> {
         let request = HostRequest::new(self.host);
         let (mut call, answer) = self.ask(Verb::Describe, &request, read_description).await;
-        let offers = answer.map(|description| {
+        let offers = answer.and_then(|description| {
             let merges = description
                 .actions
                 .contains(&OrLater::Known(ActionKind::Merge));
@@ -212,7 +300,25 @@ impl Check<'_> {
                         .to_owned(),
                 );
             }
-            Offers::from(description)
+            let links_without_resolve = !description.verbs.contains(&OrLater::Known(OptionalVerb::Resolve))
+                && (!description.link_hosts.is_empty() || description.reference_pattern.is_some());
+            if links_without_resolve {
+                call.findings.wrong.push(
+                    "`link_hosts` and `reference_pattern` need the verb `resolve`, which reads what they claim"
+                        .to_owned(),
+                );
+            }
+            for host in &description.link_hosts {
+                if self.others.iter().any(|other| other == host.as_str()) {
+                    call.findings.wrong.push(format!(
+                        "`link_hosts`: {} has a forge of its own, so rho never asks `resolve` about a link there",
+                        host.as_str()
+                    ));
+                }
+            }
+            Offers::try_from(description)
+                .map_err(|why| call.findings.wrong.push(why))
+                .ok()
         });
         if let Some(offers) = &offers {
             call.said = format!(
@@ -243,10 +349,12 @@ impl Check<'_> {
         report.calls.push(call);
     }
 
-    async fn summary(&self, offers: &Offers, report: &mut Report) -> Option<Summary> {
-        let (mut call, answer) = self.ask(Verb::Summary, &self.request(), read_summary).await;
+    async fn summary(&self, pr: &PrId, offers: &Offers, report: &mut Report) -> Option<Summary> {
+        let (mut call, answer) = self
+            .ask(Verb::Summary, &self.request(pr), read_summary)
+            .await;
         if let Some(answer) = &answer {
-            self.judge(&mut call, About::This(&self.named.pr), answer, offers);
+            self.judge(&mut call, About::This(pr), answer, offers);
         }
         report.calls.push(call);
         answer
@@ -256,15 +364,16 @@ impl Check<'_> {
     /// names it.
     async fn detail(
         &self,
+        pr: &PrId,
         offers: &Offers,
         summary: Option<&Summary>,
         report: &mut Report,
     ) -> Option<String> {
-        let (mut call, answer) = self.ask(Verb::Detail, &self.request(), read_detail).await;
+        let (mut call, answer) = self.ask(Verb::Detail, &self.request(pr), read_detail).await;
         let head = answer.and_then(|answer| {
             self.judge(
                 &mut call,
-                About::This(&self.named.pr),
+                About::This(pr),
                 &answer.summary,
                 offers,
             );
@@ -315,8 +424,8 @@ impl Check<'_> {
         head
     }
 
-    async fn branch(&self, branch: &str, offers: &Offers, report: &mut Report) {
-        let request = BranchRequest::new(self.host, self.repo.clone(), branch);
+    async fn branch(&self, pr: &PrId, branch: &str, offers: &Offers, report: &mut Report) {
+        let request = BranchRequest::new(self.host, repo(pr), branch);
         let (mut call, answer) = self.ask(Verb::Branch, &request, read_branch).await;
         call.name = format!("branch {branch}");
         match answer {
@@ -342,15 +451,53 @@ impl Check<'_> {
         report.calls.push(call);
     }
 
-    fn request(&self) -> PullRequestRequest {
-        PullRequestRequest::new(self.host, self.repo.clone(), self.named.pr.number)
+    /// Checks `branch` by commit alone, as for a detached head at `commit`:
+    /// no pull request for [`NO_COMMIT`], and `pr` for its head, `commit`.
+    async fn detached(&self, pr: &PrId, commit: &CommitId, offers: &Offers, report: &mut Report) {
+        let request = BranchRequest::detached(self.host, repo(pr), commit.clone());
+        let (mut call, answer) = self.ask(Verb::Branch, &request, read_branch).await;
+        let commit = commit.as_str();
+        let none_has = commit == NO_COMMIT;
+        call.name = format!("branch at commit {}", commit.get(..12).unwrap_or(commit));
+        match answer {
+            None => {}
+            Some(None) => {
+                call.said = "no pull request".to_owned();
+                if !none_has {
+                    call.findings.ignored.push(
+                        "it finds none for the head commit of the pull request you gave, so a detached head at it shows none"
+                            .to_owned(),
+                    );
+                }
+            }
+            Some(Some(answer)) => {
+                self.judge(&mut call, About::AnyOn(self.host), &answer, offers);
+                if none_has {
+                    call.findings.wrong.push(
+                        "no repository has this commit, so the answer must be `null`".to_owned(),
+                    );
+                }
+            }
+        }
+        report.calls.push(call);
+    }
+
+    fn request(&self, pr: &PrId) -> PullRequestRequest {
+        PullRequestRequest::new(self.host, repo(pr), pr.number)
     }
 
     /// Holds `answer` to the rules the daemon does.
     fn judge(&self, call: &mut Call, about: About<'_>, answer: &Summary, offers: &Offers) {
         match answer::summary(about, answer.clone(), offers) {
             Ok(summary) => {
-                call.said = format!("{}, {}", summary.id, summary.state.word());
+                call.said = match answer.repos.len() {
+                    0 => format!("{}, {}", summary.id, summary.state.word()),
+                    repos => format!(
+                        "{}, {}, in {repos} repositories",
+                        summary.id,
+                        summary.state.word()
+                    ),
+                };
             }
             Err(why) => call.findings.wrong.push(why),
         }
@@ -398,6 +545,10 @@ impl Check<'_> {
     }
 }
 
+fn repo(pr: &PrId) -> Repo {
+    Repo::new(&pr.repo.owner, &pr.repo.name)
+}
+
 fn wrong(why: String) -> Findings {
     Findings {
         wrong: vec![why],
@@ -405,9 +556,15 @@ fn wrong(why: String) -> Findings {
     }
 }
 
-/// Such as `Gitea: detail, status; can comment, merge`.
+/// Such as `Gitea, optional verbs: detail, status, actions: comment, merge`,
+/// and `, lookup: commit` for an adapter that goes by commit.
 fn described(offers: &Offers) -> String {
-    let verbs = [(offers.detail, "detail"), (offers.status, "status")];
+    let resolve = offers.links != Links::default();
+    let verbs = [
+        (offers.detail, "detail"),
+        (offers.status, "status"),
+        (resolve, "resolve"),
+    ];
     let verbs: Vec<&str> = verbs
         .into_iter()
         .filter_map(|(has, verb)| has.then_some(verb))
@@ -420,6 +577,7 @@ fn described(offers: &Offers) -> String {
             PullRequestActionKind::Ready => "ready",
             PullRequestActionKind::Draft => "draft",
             PullRequestActionKind::Merge => "merge",
+            PullRequestActionKind::Custom => "custom",
             _ => "act",
         })
         .collect();
@@ -427,8 +585,13 @@ fn described(offers: &Offers) -> String {
         true => "none".to_owned(),
         false => words.join(", "),
     };
+    let lookup = if offers.by_commit {
+        ", lookup: commit"
+    } else {
+        ""
+    };
     format!(
-        "{}, optional verbs: {}, actions: {}",
+        "{}, optional verbs: {}, actions: {}{lookup}",
         offers.name,
         or_none(verbs),
         or_none(actions)

@@ -16,7 +16,9 @@ pub(crate) const STOP_GRACE: Duration = Duration::from_secs(2);
 pub(crate) enum KeepWarmOffer {
     #[default]
     Hidden,
-    /// Advertised; the route says whether a requested hold can warm right now.
+    /// Advertised while the route can warm, so the model is not told of an
+    /// option its route cannot honor. Support follows the session's model, so
+    /// the tool list changes only when a new model provider is installed.
     Offered(CacheWarmRoute),
 }
 
@@ -166,12 +168,12 @@ impl Tool for Process {
             },
             "required": ["action"]
         });
-        match self.keep_warm {
-            KeepWarmOffer::Offered(_) => {
+        match &self.keep_warm {
+            KeepWarmOffer::Offered(route) if route.is_supported() => {
                 description.push_str(KEEP_WARM_DESCRIPTION);
                 input_schema["properties"]["keep_warm"] = json!({"type": "boolean"});
             }
-            KeepWarmOffer::Hidden => {}
+            KeepWarmOffer::Offered(_) | KeepWarmOffer::Hidden => {}
         }
         ToolSpec {
             name: TOOL_NAME.into(),

@@ -81,6 +81,11 @@ mod runtime_login;
 #[path = "support/daemon_devin_sessions.rs"]
 mod devin_sessions;
 
+// Unix: its agent is a shell shim that execs the scripted ACP agent.
+#[cfg(unix)]
+#[path = "support/daemon_kiro_sessions.rs"]
+mod kiro_sessions;
+
 // Unix: the agent it hands off to is a shell shim that execs the scripted
 // ACP agent.
 #[cfg(unix)]
@@ -225,6 +230,8 @@ mod hooks_config;
 mod hooks_file;
 #[path = "support/daemon_plugins.rs"]
 mod plugins;
+#[path = "support/daemon_skills.rs"]
+mod skills;
 #[path = "support/daemon_sync.rs"]
 mod sync;
 // Unix: only there does `rho daemon bridge setup` record a bridge to pair
@@ -256,6 +263,10 @@ mod mesh_join;
 #[cfg(unix)]
 #[path = "support/daemon_mesh_revoke.rs"]
 mod mesh_revoke;
+// Unix: its machines have the bridges `devices` sets up.
+#[cfg(unix)]
+#[path = "support/daemon_mesh_shared.rs"]
+mod mesh_shared;
 // Unix: its machines' bridges are the ones `devices` sets up, and its
 // stand-ins are shell scripts.
 #[cfg(unix)]
@@ -265,6 +276,10 @@ mod machines;
 #[cfg(unix)]
 #[path = "support/daemon_machines_join.rs"]
 mod machines_join;
+// Unix: it runs on the machines of `machines`.
+#[cfg(unix)]
+#[path = "support/daemon_machines_tui.rs"]
+mod machines_tui;
 // Windows: setup registers the bridge as a task there, through the real
 // Task Scheduler; `machines` covers systemd's and launchd's stand-ins.
 #[cfg(windows)]
@@ -294,6 +309,11 @@ mod serve_again;
 
 #[path = "support/serve_http.rs"]
 mod serve_http;
+
+// Unix: it holds the daemon's reads up with the FIFOs `upgrade` makes.
+#[cfg(unix)]
+#[path = "support/daemon_start_config.rs"]
+mod start_config;
 
 // Unix: it holds turns open with the FIFOs `upgrade` makes.
 #[cfg(unix)]
@@ -336,6 +356,11 @@ mod memory;
 #[cfg(unix)]
 #[path = "support/daemon_pull_requests.rs"]
 mod pull_requests;
+
+// Unix: the `gh` it reads pull requests with is a shell script.
+#[cfg(unix)]
+#[path = "support/daemon_unattended.rs"]
+mod unattended;
 
 #[path = "support/key_checking_provider.rs"]
 mod key_checking_provider;

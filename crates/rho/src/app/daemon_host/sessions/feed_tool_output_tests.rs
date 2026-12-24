@@ -37,6 +37,7 @@ fn with_output(node: &str) -> SavedTurn {
         .enumerate()
         .map(|(row, message)| ProjectedMessage {
             message_origin: None,
+            output: None,
             origin: Some(DisplayRowOrigin {
                 node: NodeId::from_string(node).unwrap(),
                 row,

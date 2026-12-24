@@ -7,6 +7,7 @@ use super::{
     agent_tools::Served,
     driver::{render, DriverOutcome},
     handshake,
+    policy::AcpAgentPolicy,
 };
 use crate::cli_runtime::{
     agent_event::{render::EventRenderer, AgentEvent},
@@ -17,6 +18,7 @@ use crate::cli_runtime::{
 };
 use agent_client_protocol::{v1::schema as v1, v2::schema as v2, Error, ErrorCode};
 use rho_tools::cancellation::RunCancellation;
+use std::{path::PathBuf, sync::Mutex};
 
 /// The tools the run serves its agent, declared over the connection when
 /// the agent takes them there (`takes_over_connection`, the capability
@@ -42,14 +44,55 @@ pub(super) fn serve<'s>(
     }
 }
 
+/// The directories the agent's session opens with beside its own, `dirs`,
+/// as the agent names paths. An agent that does not take them (`taken`, the
+/// capability `capability` names) fails the run, which would otherwise work
+/// without directories its session has.
+pub(super) fn added_dirs<P: AcpAgentPolicy>(
+    dirs: &[PathBuf],
+    taken: bool,
+    capability: &str,
+    policy: &Mutex<P>,
+) -> Result<Vec<PathBuf>, Error> {
+    if !dirs.is_empty() && !taken {
+        let program = policy.lock().expect("ACP policy").label().program;
+        return Err(handshake::refusal(format!(
+            "the session has added directories, which the installed version of {program}'s ACP adapter does not take (it does not advertise {capability}): update the adapter, then prompt the session again"
+        )));
+    }
+    Ok(dirs
+        .iter()
+        .cloned()
+        .map(crate::paths::without_verbatim_prefix)
+        .collect())
+}
+
 /// The run's error for a request to reopen the session, `method`, that the
 /// agent refused. Its own refusal, not a sign-in it wants, says the
 /// conversation is not there to reopen.
-pub(super) fn reopen_refused(sink: &mut StatusSink, method: &str, refused: Error) -> Error {
+pub(super) fn reopen_refused<P: AcpAgentPolicy>(
+    policy: &Mutex<P>,
+    sink: &mut StatusSink,
+    method: &str,
+    refused: Error,
+) -> Error {
+    let refused = classified(policy, refused);
     if refused.code != ErrorCode::AUTH_REQUIRED {
         sink.conversation_not_restored();
     }
     handshake::refused(method, &refused)
+}
+
+/// `refused`, the agent's answer to a request, whose code then is
+/// `AUTH_REQUIRED` exactly when the policy reads it as wanting a sign-in
+/// ([`AcpAgentPolicy::wants_sign_in`]).
+pub(super) fn classified<P: AcpAgentPolicy>(policy: &Mutex<P>, mut refused: Error) -> Error {
+    if policy.lock().expect("ACP policy").wants_sign_in(&refused) {
+        refused.code = ErrorCode::AUTH_REQUIRED;
+    } else if refused.code == ErrorCode::AUTH_REQUIRED {
+        refused.code = ErrorCode::INTERNAL_ERROR;
+    }
+    refused
 }
 
 /// The blocks of the run's first prompt, in order: the messages it carries,

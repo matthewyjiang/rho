@@ -25,6 +25,7 @@ fn always() -> BTreeSet<DaemonFeature> {
         DaemonFeature::Host,
         DaemonFeature::HostForge,
         DaemonFeature::HostFs,
+        DaemonFeature::HostFsWrite,
         DaemonFeature::HostGit,
         DaemonFeature::HostShell,
         DaemonFeature::HostStreamQueuedReads,
@@ -44,8 +45,10 @@ fn always() -> BTreeSet<DaemonFeature> {
         DaemonFeature::RuntimeSignIn,
         DaemonFeature::SessionSeen,
         DaemonFeature::SetupModels,
+        DaemonFeature::SharedSetup,
         DaemonFeature::StartedSessionReasoning,
         DaemonFeature::StartedSessionRuntimes,
+        DaemonFeature::StartedSessionsInherit,
         DaemonFeature::SteerAttachments,
         DaemonFeature::SteerRetries,
         DaemonFeature::StoppingNotice,
@@ -55,6 +58,7 @@ fn always() -> BTreeSet<DaemonFeature> {
         DaemonFeature::ToldStarter,
         DaemonFeature::HeldQuestions,
         DaemonFeature::UniqueInputIds,
+        DaemonFeature::WorktreeDelete,
     ]);
     if cfg!(feature = "browser") {
         features.insert(DaemonFeature::Browser);

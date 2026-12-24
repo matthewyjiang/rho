@@ -1,6 +1,5 @@
 use crate::tui::DefaultTerminal;
 
-use super::sessions_hub_tasks::SessionsDelete;
 use super::{app_state::PointerAction, composer_pointer::ChoiceClick, config_row::ConfigRow};
 use super::{App, ComposerMode, InlineChoiceKeyOutcome, InlineChoicePending};
 
@@ -39,14 +38,11 @@ impl App {
                         }
                     }
                     InlineChoicePending::ClaudeCodeLogin
-                    | InlineChoicePending::ClaudeCodeRelogin
-                    | InlineChoicePending::ClaudeCodeLogout => {
-                        self.set_status(self.busy_status_label());
+                    | InlineChoicePending::ClaudeCodeRelogin => {
+                        self.restore_after_cancelled_login();
                     }
-                    InlineChoicePending::DeleteSession { .. }
-                    | InlineChoicePending::DeleteDirectorySessions { .. }
-                    | InlineChoicePending::CleanupMissingSessionDirectories { .. } => {
-                        self.restore_session_choice_parent(modal.parent_picker);
+                    InlineChoicePending::ClaudeCodeLogout => {
+                        self.set_status(self.busy_status_label());
                     }
                     InlineChoicePending::DeleteAgent(_) => {
                         self.restore_agent_delete_parent(modal.parent_picker);
@@ -58,7 +54,8 @@ impl App {
                     InlineChoicePending::ClearPromptHistory => {
                         self.reopen_config_root(&ConfigRow::ClearPromptHistory.encode());
                     }
-                    InlineChoicePending::LowerPromptHistoryLimit { .. } => {
+                    InlineChoicePending::LowerPromptHistoryLimit { .. }
+                    | InlineChoicePending::Machines(_) => {
                         self.restore_choice_parent_picker(modal.parent_picker);
                     }
                     InlineChoicePending::SwitchModel(pending) => {
@@ -71,6 +68,41 @@ impl App {
         self.input_ui.clear_paste_burst();
         self.ctrl_c_streak = 0;
         Ok(true)
+    }
+
+    /// Whether the open choice is one a running turn doesn't hold up: a
+    /// model switch, which then waits for the turn's end, and `/machines`.
+    fn choice_resolves_during_turn(&self) -> bool {
+        matches!(
+            self.input_ui.composer(),
+            ComposerMode::InlineChoice(modal) if modal.pending.resolves_during_turn()
+        )
+    }
+
+    /// Takes `key` for the open choice while a turn runs. Returns whether
+    /// one that a turn doesn't hold up was open.
+    pub(super) async fn handle_running_choice_key(
+        &mut self,
+        key: crossterm::event::KeyEvent,
+        terminal: &mut DefaultTerminal,
+    ) -> anyhow::Result<bool> {
+        if !self.choice_resolves_during_turn() {
+            return Ok(false);
+        }
+        self.handle_inline_choice_key(key, terminal).await
+    }
+
+    /// Confirms the open choice's focused option while a turn runs, as a
+    /// double click does, unless the turn holds it up.
+    pub(super) async fn confirm_running_choice(
+        &mut self,
+        terminal: &mut DefaultTerminal,
+    ) -> anyhow::Result<()> {
+        if self.choice_resolves_during_turn() {
+            let enter = crossterm::event::KeyCode::Enter.into();
+            self.handle_inline_choice_key(enter, terminal).await?;
+        }
+        Ok(())
     }
 
     /// A click focuses an available option. A double click also asks the idle
@@ -115,6 +147,7 @@ impl App {
                 }
                 self.submit_credential_store_choice(modal.choice, next, terminal)
                     .await?;
+                self.close_ended_setup_choice();
             }
             InlineChoicePending::ClaudeCodeLogin => {
                 self.submit_claude_code_login_choice(modal.choice, terminal)
@@ -126,27 +159,6 @@ impl App {
             }
             InlineChoicePending::ClaudeCodeLogout => {
                 self.submit_claude_code_logout_choice(modal.choice).await?;
-            }
-            InlineChoicePending::DeleteSession { target } => {
-                self.submit_sessions_delete_choice(
-                    &value,
-                    SessionsDelete::One(target),
-                    modal.parent_picker,
-                );
-            }
-            InlineChoicePending::DeleteDirectorySessions { cwd, targets } => {
-                self.submit_sessions_delete_choice(
-                    &value,
-                    SessionsDelete::Directory { cwd, targets },
-                    modal.parent_picker,
-                );
-            }
-            InlineChoicePending::CleanupMissingSessionDirectories { targets } => {
-                self.submit_sessions_delete_choice(
-                    &value,
-                    SessionsDelete::CleanupMissing(targets),
-                    modal.parent_picker,
-                );
             }
             InlineChoicePending::DeleteAgent(target) => {
                 self.submit_delete_agent_choice(&value, target, modal.parent_picker);
@@ -162,6 +174,9 @@ impl App {
             }
             InlineChoicePending::LowerPromptHistoryLimit { change } => {
                 self.submit_lower_prompt_history_limit(&value, change, modal.parent_picker);
+            }
+            InlineChoicePending::Machines(answers) => {
+                self.submit_machines_choice(&value, modal.choice, answers, modal.parent_picker);
             }
             InlineChoicePending::SwitchModel(pending) => {
                 self.confirm_model_switch(pending, modal.parent_picker)?;

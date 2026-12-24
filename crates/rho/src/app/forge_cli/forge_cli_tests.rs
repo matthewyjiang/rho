@@ -12,6 +12,10 @@ const HEAD: &str = "8f2c1d7b0e6a4c539d1f7e2a6b8c0d4e5f6a7b8c";
 /// What a check of an adapter written in `sh` finds. `body` answers by
 /// `$verb` and `$request`.
 async fn checked(body: &str) -> Report {
+    checked_against(URL, body).await
+}
+
+async fn checked_against(reference: &str, body: &str) -> Report {
     let dir = TempDir::new().unwrap();
     let program = dir.path().join("adapter");
     write_program(
@@ -27,7 +31,7 @@ async fn checked(body: &str) -> Report {
     let config = AdapterConfig::new(vec!["~/adapter".to_owned()], BTreeMap::new()).unwrap();
     let login = Arc::new(UserLogin::given(login));
     let adapter = Adapter::new("git.example.com".to_owned(), config, login);
-    check(&adapter, &url_on_adapter(URL).unwrap()).await
+    check(&adapter, reference, &["ghe.example.com".to_owned()]).await
 }
 
 /// A summary's fields, with `more`.
@@ -121,4 +125,115 @@ esac"#,
     .await;
     assert_eq!(wrong(&report), of(&["status", "summary", "detail"]));
     assert_eq!(report.calls[1].findings.wrong, ["Set TOKEN."]);
+}
+
+// Covers: the check reads a pull request as the daemon does: a reference
+// the adapter claims through `resolve` alone, though rho's own forms would
+// read its URL as another repository's, and only one it doesn't claim by
+// those forms. A `resolve` that names nothing, or a reference that is
+// neither or on a host another forge serves, fails the check.
+// Owner: rho forge check
+#[tokio::test]
+async fn a_claimed_reference_is_checked_as_resolve_reads_it() {
+    let bitbucket = "https://git.example.com/projects/team/repos/app/pull-requests/12";
+    let named = r#"{"repo":{"owner":"team","name":"app"},"number":12}"#;
+    let nothing = r#"{"repo":{"owner":"team","name":"app"},"number":0}"#;
+    let no_branch = format!("branch {NO_BRANCH}");
+    let right = ["describe", "resolve", "summary", no_branch.as_str()];
+    for (reference, resolved, calls, wrong) in [
+        (bitbucket, named, &right[..], None),
+        ("https://review.example.com/#/PR-12", named, &right, None),
+        ("PR-12", named, &right, None),
+        ("PR-12", "null", &right[..2], Some("resolve")),
+        ("PR-12", nothing, &right[..2], Some("resolve")),
+        (
+            "https://other.example.org/team/app/pulls/12",
+            named,
+            &["describe", "pull request"],
+            Some("pull request"),
+        ),
+        (
+            "https://ghe.example.com/reviews/12",
+            named,
+            &["describe", "pull request"],
+            Some("pull request"),
+        ),
+    ] {
+        let report = checked_against(
+            reference,
+            &format!(
+                r#"case "$verb $request" in
+describe*) echo '{{"protocol":1,"name":"Review","verbs":["resolve"],"link_hosts":["git.example.com","review.example.com","*.example.com"],"reference_pattern":"PR-[0-9]+"}}' ;;
+resolve*) echo '{resolved}' ;;
+summary*'"owner":"team"'*) echo '{summary}' ;;
+branch*) echo null ;;
+*) exit 9 ;;
+esac"#,
+                summary = summary("")
+            ),
+        )
+        .await;
+        let ran: Vec<&str> = report.calls.iter().map(|call| call.name.as_str()).collect();
+        assert_eq!(ran, calls, "{reference} {resolved}");
+        let failed: Vec<&str> = report
+            .calls
+            .iter()
+            .filter(|call| !call.findings.wrong.is_empty())
+            .map(|call| call.name.as_str())
+            .collect();
+        assert_eq!(failed, Vec::from_iter(wrong), "{reference} {resolved}");
+    }
+}
+
+// Covers: an adapter whose `lookup` is `commit` is asked `branch` with no
+// branch, about a commit no repository has, which must find none, and
+// about the head of the pull request given, which should find it; one that
+// finds a pull request for any commit fails the check.
+// Owner: rho forge check
+#[tokio::test]
+async fn a_lookup_by_commit_is_checked_when_described() {
+    let no_commit = format!("branch at commit {}", &NO_COMMIT[..12]);
+    let head = format!("branch at commit {}", &HEAD[..12]);
+    let found = summary(&format!(r#","head_oid":"{HEAD}""#));
+    for (detached, wrong) in [
+        (
+            format!(
+                r#"case $request in *'"head_oid":"{HEAD}"'*) echo '{found}' ;; *) echo null ;; esac"#
+            ),
+            Vec::new(),
+        ),
+        (format!("echo '{found}'"), vec![no_commit.as_str()]),
+    ] {
+        let report = checked(&format!(
+            r#"case $verb in
+describe) echo '{{"protocol":1,"name":"Review","lookup":"commit"}}' ;;
+summary) echo '{found}' ;;
+branch) case $request in *'"branch"'*) echo null ;; *) {detached} ;; esac ;;
+*) exit 9 ;;
+esac"#
+        ))
+        .await;
+
+        let ran: Vec<&str> = report.calls.iter().map(|call| call.name.as_str()).collect();
+        let no_branch = format!("branch {NO_BRANCH}");
+        assert_eq!(
+            ran,
+            ["describe", "summary", &no_branch, &no_commit, &head],
+            "{detached}"
+        );
+        assert!(
+            report.calls[0]
+                .said
+                .contains("actions: none, lookup: commit,"),
+            "{}",
+            report.calls[0].said
+        );
+        let failed: Vec<&str> = report
+            .calls
+            .iter()
+            .filter(|call| !call.findings.wrong.is_empty())
+            .map(|call| call.name.as_str())
+            .collect();
+        assert_eq!(failed, wrong, "{detached}");
+    }
 }

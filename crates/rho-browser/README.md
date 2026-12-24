@@ -57,11 +57,18 @@ rewrites `src/install/pin.rs`.
 - **A fresh profile per launch,** created under `ManagerOptions::profiles_dir`
   and removed when that browser closes.
 - **Closed when idle.** The browser stays open while any `Context` is held, and
-  closes once none has been for `ManagerOptions::unload_idle_after`.
+  closes once none has been for `ManagerOptions::unload_idle_after`. When every
+  user's context has been released, it closes as soon as none is held.
 - **Started again when lost.** After the browser closed while idle, or exited,
   the next call starts a new one. `Context::opened` returns `Opened::Replaced`
   for a user whose earlier context went with it, so the caller can say its
   tabs are gone.
+- **Downloads on request.** `Manager::context` denies them.
+  `Manager::context_saving` saves them to a directory of the user's under safe
+  names, never over another file, and within limits on each file and on the
+  directory (`downloads`). It reports each one, keeps the browser open while one
+  runs, ends one that gets no new bytes for `STALL_LIMIT`, and deletes what did
+  not finish.
 - **Diagnosed when it won't start.** When the browser exits before it
   answers, the error carries the problems `diagnose::diagnose` found that
   could explain that exit. A browser that could not be run, or that hung,

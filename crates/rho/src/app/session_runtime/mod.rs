@@ -61,6 +61,7 @@ mod handle;
 mod handoff;
 mod host_prompt;
 mod inspect;
+mod instructions;
 mod left_out;
 mod mode;
 mod open;
@@ -75,6 +76,7 @@ mod pump;
 mod saved_settings;
 mod session_tools;
 mod settings;
+mod shown_outputs;
 mod started_sessions;
 mod subagent_links;
 mod switch;
@@ -99,6 +101,7 @@ pub(crate) use build::{
     CacheWarming, ChildAgents, HostCapabilities, IdleTurns, QuestionSupport, RunShape,
     SessionBuild, SessionLaunch, SessionRole, SessionUse,
 };
+pub(crate) use compact::SavedCompaction;
 pub(crate) use credentials::CredentialFailure;
 use credentials::SessionCredentials;
 pub(crate) use current_mcp::CurrentMcp;
@@ -117,12 +120,13 @@ pub(crate) use origin_stamp::stamp_origin;
 pub(crate) use persist::SessionStorage;
 pub(crate) use prompt::PromptScope;
 pub(crate) use prompt_turn::{PlanReport, TurnView};
-pub(crate) use saved_settings::saved_model;
 use saved_settings::SettingsPolicy;
+pub(crate) use saved_settings::{kept_model, saved_model};
 pub(crate) use session_tools::{NoTools, SessionTools};
 pub(crate) use settings::SettingChangeError;
 pub(crate) use started_sessions::{
-    StartedMode, StartedModel, StartedSessionDefaults, StartedSessions,
+    ChildChoice, ChoiceEditor, ChoiceWrite, StartedMode, StartedModel, StartedSessionDefaults,
+    StartedSessions,
 };
 pub(crate) use switch::{resolve_switch_reasoning, ModelSwitch};
 #[cfg(test)]
@@ -131,7 +135,7 @@ pub(in crate::app) use test_support::{
     unsaved_unattended_runtime_on, HangUntilCancel,
 };
 pub(crate) use title::{first_user_message, TitleJob, TitleState};
-pub(crate) use tree::{SelectNodeError, TreeRow};
+pub(crate) use tree::{rows_in_file, ListCheckpoints, SelectNodeError, TreeRow};
 pub(crate) use turn::{Turn, TurnIo, TurnOutcome, TurnStart};
 pub(crate) use workflow::{StartedBy, WorkflowStart};
 pub(crate) use workspace_rewind::{
@@ -205,7 +209,7 @@ pub(crate) struct SessionRuntime {
     turn_provider: Option<std::sync::Arc<persistent::TurnProvider>>,
     continuation: persistent::Continuation,
     built: BuiltSession,
-    storage: SessionStorage,
+    storage: std::sync::Arc<SessionStorage>,
     agent: BoundAgent,
     build: SessionBuild,
     host_mcp: McpConfig,
@@ -249,7 +253,7 @@ pub(crate) struct SessionRuntime {
     settings: SettingsPolicy,
     /// What the sessions this one starts through session control open
     /// with; saved apart from its settings (see `started_sessions.rs`).
-    started_sessions: StartedSessions,
+    started_sessions: started_sessions::SharedChoice,
     /// Set once checkpoint storage failed or filled: later turns take no
     /// workspace checkpoint.
     checkpoints_paused: bool,
@@ -266,7 +270,7 @@ impl SessionRuntime {
         let OpenedSession {
             build,
             built,
-            storage,
+            mut storage,
             agent,
             auth,
             auth_origin,
@@ -276,15 +280,16 @@ impl SessionRuntime {
             credentials,
             providers,
         } = opened;
-        built.tools.bind_recall(storage.file());
+        storage.bind_tools(&built.tools);
         build.host.cache_warming.bind(built.provider.as_ref());
         let settings = SettingsPolicy::of(storage.file());
+        let handle = SessionHandle::new(storage.saved_tree().clone());
         let mut runtime = Self {
             persistent_enabled: false,
             turn_provider: persistent::TurnProvider::bind(&built),
             continuation: persistent::Continuation::load(&built.session.snapshot()),
             built,
-            storage,
+            storage: std::sync::Arc::new(storage),
             agent,
             build,
             host_mcp,
@@ -294,7 +299,7 @@ impl SessionRuntime {
             auth_origin,
             credentials,
             providers,
-            handle: SessionHandle::new(),
+            handle,
             completed_runs: 0,
             title: TitleState::Unasked,
             unsaved_compaction: false,
@@ -304,7 +309,7 @@ impl SessionRuntime {
             child_questions: None,
             settings,
             // Restored from the file a reopen or a fork reads.
-            started_sessions: StartedSessions::default(),
+            started_sessions: started_sessions::SharedChoice::default(),
             checkpoints_paused: false,
         };
         runtime.report_ignored_model_prompts();

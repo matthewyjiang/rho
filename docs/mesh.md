@@ -4,7 +4,7 @@ title: Machines
 
 When you run Rho on more than one computer, say a workstation and a laptop, you can **link** the two machines. A link is made once, by a person, and works both ways: each machine keeps a record of the other, a credential to reach it with, and what the other may do on it. Agents on either machine will then start and talk to sessions on the other.
 
-Two machines are linked, listed, unlinked, and told what the other may do with `rho machines`. Linked machines stay connected, an agent's `sessions` tool drives the other machine's sessions ([Driving another machine's sessions](#driving-another-machine-s-sessions)), and a session there tells the session here that started or prompted its turn how that turn ended, as a session on the same machine does ([Hearing from the other machine](#hearing-from-the-other-machine)). Daemons advertise linking to clients in their [features](/protocol#linking-machines). The Machines page in Rho UI comes in a later release.
+Two machines are linked, listed, unlinked, and told what the other may do with `rho machines`, or with `/machines` in the terminal ([In the terminal](#in-the-terminal)). Linked machines stay connected, an agent's `sessions` tool drives the other machine's sessions ([Driving another machine's sessions](#driving-another-machine-s-sessions)), and a session there tells the session here that started or prompted its turn how that turn ended, as a session on the same machine does ([Hearing from the other machine](#hearing-from-the-other-machine)). Daemons advertise linking to clients in their [features](/protocol#linking-machines). The Machines page in Rho UI comes in a later release.
 
 ## Words
 
@@ -18,14 +18,14 @@ From the machine you're on, link another you can ssh to, once:
 
 ```console
 mac$ rho machines link workstation
-over ssh to workstation, once
+over ssh to workstation
 linked mac and workstation
   workstation may start sessions here, up to bypass, in any folder
   mac may start sessions on workstation, up to bypass, in any folder (set on workstation)
 change what workstation may do here with `rho machines allow workstation`
 ```
 
-ssh is used only for this: rho on the other machine prints a one-time **link string**, which this machine redeems. Give `--rho ~/.local/bin/rho` when `rho` isn't on the other machine's `PATH` over ssh, as a non-interactive ssh shell often lacks `~/.local/bin` and mise's shims.
+ssh is used only for this: rho on the other machine prints a one-time **link string**, which this machine redeems. If the shell can't find `rho` on its `PATH`, Rho makes a second ssh call to look in `~/.local/bin` and mise's shims. To skip the search, give the path there, for example `--rho /opt/rho/bin/rho`.
 
 Without ssh between the two, print a link string on one and paste it on the other. It works once, within 10 minutes:
 
@@ -42,7 +42,22 @@ linked mac and workstation
 …
 ```
 
-`rho machines link --json` prints the string and when it expires as JSON, and doesn't wait.
+`rho machines link --json` prints the string and when it expires as JSON, and doesn't wait. With `--all`, `--json` instead prints one document: the machine linked, then what came of each machine it's linked with.
+
+### In the terminal
+
+`/machines` does the same without leaving Rho. `Link machine…` lists the hosts your ssh config names, takes any other host or a link string, and shows a link string for a machine you can't ssh to. For a host, it then asks whether to link the new machine with this one only, or with every machine this one is linked with too. A link string shown here comes with `--all`, which links it with all of them: leave that out for this one only. A link string you enter links with this machine only. Linking a host with every machine has rho on the new machine run `rho machines link <this machine> --all --json`, so it needs a rho there that takes the two together.
+
+ssh can't ask you anything there, so what it would ask becomes a page with what to do:
+
+- **A host key ssh doesn't know** shows as its fingerprint. Rho adds the key to `~/.ssh/known_hosts` only once you trust it. It offers this only when no `known_hosts` file lists the host, and only when ssh would ask and write to that file itself: with `StrictHostKeyChecking yes`, a `KnownHostsCommand` or another `UserKnownHostsFile`, use `ssh` or a link string instead.
+- **A host key that changed** can't be accepted from Rho. Find out why it changed first.
+- **A rejected ssh key**: Rho copies the `ssh-copy-id` command, for you to run in another terminal. ssh in Rho never asks for a password or a key's passphrase, so load a key with a passphrase in `ssh-agent`.
+- **No rho there, or one that's too old**: Rho copies the command to run on that machine.
+
+Closing the page doesn't stop a link: it ends in the conversation, and `/machines` lists it until you've seen how it ended. A machine that was asleep isn't linked later by itself. Open the row and press `Enter` to try again.
+
+`Enter` on a linked machine shows what each may do on the other. There you change what it may do here, as [`rho machines allow`](#what-a-linked-machine-may-do-here) does, and unlink it.
 
 ### Both machines listen
 
@@ -50,7 +65,7 @@ Either machine reaches the other on its [bridge](/bridge), so linking turns the 
 
 ```console
 mac$ rho machines link workstation
-Error: could not link workstation: no Tailscale or NetBird address found on mac (Tailscale: not installed; NetBird: state Disconnected); connect mac to Tailscale or NetBird, or set its bridge up on an address of your choosing with `rho daemon bridge setup --http <address>`
+Error: could not link workstation: connect mac to Tailscale or NetBird (Tailscale: not installed; NetBird: state Disconnected), or run `rho daemon bridge setup --http <address>`
 ```
 
 The other reasons are another program on the bridge's port, a bridge service file you saved by hand, a bridge set up by a rho before 3.12, which did not record where it listens (run `rho daemon bridge setup` again, with the flags you set it up with), a bridge set up on an address the machine no longer has, as when Tailscale is down or gave it another address, and, on an OS rho can't run a service on, one with none of systemd, launchd and Task Scheduler, no bridge serving other machines. Rho never replaces a bridge it can't read. A bridge you set up yourself with `rho daemon bridge setup`, on any address, counts as listening. On Windows the bridge is a scheduled task that starts at your login, so a Windows machine listens once you've logged in ([On Windows](/bridge#on-windows)). On an OS rho can't run a service on, run the bridge [by hand](/bridge#by-hand) on the machine's Tailscale or NetBird address: once it serves there, it counts as listening too, and one on loopback alone doesn't, since other machines can't reach it.
@@ -76,13 +91,13 @@ Linking, unlinking, changing what a machine may do, turning its bridge on and re
 
 ### When linking hangs
 
-Linking never waits on the other machine for long. Each step of reaching its bridge has a limit: connecting waits at most 10 seconds (`CONNECT_TIMEOUT`), and each step after it, the WebSocket handshake and the first answer, at most 30 seconds (`ANSWER_TIMEOUT`). The ssh step of `rho machines link HOST` gives ssh the same 10 seconds to connect, over any `ConnectTimeout` in your ssh config, and stops ssh after 222 seconds (`SSH_TIMEOUT`), long enough for a password prompt. A step that runs out says which step it was, its limit and how long it waited, and the two machines dial each other with the same limits once linked.
+Each machine waits up to 10 seconds to connect and up to 30 seconds for each answer. `rho machines link HOST` also gives ssh 10 seconds to connect, overriding `ConnectTimeout` in your ssh config, and stops ssh after 222 seconds to allow time for a password prompt. If a step times out, the message says what to check. The two machines use the same limits once linked.
 
 When the other machine takes no connection, it's off, asleep, or not on the network this one reaches it on:
 
 ```console
 mac$ rho machines link rho_pair_2_eyJ1cmwiOi…
-Error: could not link workstation: workstation's bridge at ws://100.75.54.239:8766/ws: it took no connection within CONNECT_TIMEOUT (10s; waited 10.0s); check that the machine is on, awake and on this network
+Error: could not link workstation: can't connect; check that the other machine is awake and online
 ```
 
 A Windows machine whose firewall blocks its bridge looks the same, because Windows Firewall drops the connection without a word. `rho machines link` on that machine says whether it does, and what to allow ([Windows Firewall](/bridge#windows-firewall)). The two can still link if the Windows machine is the one that dials: run `rho machines link` there, with this machine's name or a string this machine prints.
@@ -91,7 +106,7 @@ When it takes the connection and then answers nothing, something on that machine
 
 ```console
 mac$ rho machines link rho_pair_2_eyJ1cmwiOi…
-Error: could not link workstation: workstation's bridge at ws://100.75.54.239:8766/ws: it accepted the connection, then didn't answer the first request within ANSWER_TIMEOUT (30s; waited 30.0s); a firewall on that machine may be dropping what reaches its bridge; on a Mac, `rho machines link` there says whether the macOS firewall blocks it, and `sudo /usr/libexec/ApplicationFirewall/socketfilterfw --add "$(command -v rho)"` and `sudo /usr/libexec/ApplicationFirewall/socketfilterfw --unblockapp "$(command -v rho)"` allow the rho on its PATH
+Error: could not link workstation: it connected but didn't answer the first request; check its firewall with `rho machines link` there; on a Mac, `sudo /usr/libexec/ApplicationFirewall/socketfilterfw --add "$(command -v rho)"` and `sudo /usr/libexec/ApplicationFirewall/socketfilterfw --unblockapp "$(command -v rho)"` allow Rho
 ```
 
 Allow it, then link again with a new string.
@@ -100,7 +115,7 @@ Allow it, then link again with a new string.
 
 Each machine decides what each linked machine may do **on it**, and enforces it. It reads as a sentence: "mac may start sessions here, up to Bypass, in any folder."
 
-- **Start sessions**: start, prompt, steer, cancel and answer sessions here. Without it, the machine may only list, read and wait for them. Links get session control only, never terminals, files, settings or secrets, and pair no device beyond vouching for one, which this machine accepts only while the link may do all a new link may ([Vouching for a device](#vouching-for-a-device)).
+- **Start sessions**: start, prompt, steer, cancel and answer sessions here. Without it, the machine may only list, read and wait for them. Links get session control only, never terminals, files, settings or secrets, with one exception: the settings a person shares between their machines, once a person turned sharing on here ([Shared settings](#shared-settings)). They pair no device beyond vouching for one, which this machine accepts only while the link may do all a new link may ([Vouching for a device](#vouching-for-a-device)).
 - **Up to** a permission mode: the most permissive mode a session it starts here runs in. From least to most permissive, the modes are Plan, Supervised, Allow edits, Auto and Bypass. A session it starts opens in the lower of the mode it would have had and this one. A start may ask for a mode, but only one no more permissive than the mode the session would open in; a looser one is refused.
 - **In** folders: any folder, or only the folders you name on this machine, each with everything under it.
 
@@ -123,6 +138,10 @@ A linked machine reaches this one over the link the two keep ([Staying connected
 
 An agent names the other machine with its `sessions` tool: `new` takes `machine`, and the session it starts there comes back as `mac:<id>`, which `prompt`, `steer`, `cancel`, `wait`, `read` and `answer` take. `list` takes `machine`, or `"*"` for every machine. See [Sessions on another machine](/sessions#sessions-on-another-machine).
 
+If you chose Plan for a session's children, a child it starts on a linked machine opens in **at most** Plan, even if that machine and the link both allow Bypass. The same goes for an inherited choice. The other machine uses its own settings within that limit. If the runtime offers no mode within it, the start fails.
+
+The limit goes with the start, not with later prompts or steers. It also limits sessions the child starts there. Changing the starter's choice later doesn't reach a child already on another machine. A person there can still raise the child's own mode.
+
 The other machine holds each call to what it lets this one do. A session it starts for this machine carries this machine as its **origin**: it and every session it starts may use sessions on their own machine only, within the grant's folders and mode. So links never chain: a session one machine started on a second can't reach a third, or back. This machine keeps a record of each session its sessions started on another, in `daemon/remote-children.json` in its rho home, and lists them with its own sessions, so a client shows a worker on an asleep machine under the session that started it.
 
 A call to a machine whose link is down fails at once with why the two aren't connected, as `rho machines` lists it.
@@ -139,7 +158,7 @@ The daemon takes what a caller on its own socket says it may do: any process of 
 
 A session on the other machine tells a session here how its turn ended, as a session on this machine would ([Sessions other sessions start](/daemon#sessions-other-sessions-start)):
 
-- the session whose `new` or `prompt` started the turn hears how it ended, and a session that reports to its starter tells the session here that started it what it reported, or that it stopped without a report;
+- the session whose `new` or `prompt` started the turn hears how it ended, and a session that reports to its starter tells the session here that started it each report it made, or that it stopped without a report;
 - a question the session there asks reaches the session here that started it, which may answer it with `sessions answer mac:<id>`, unless a person answers first;
 - a session here that prompted the other machine's session without starting it hears how that turn ended, never a report.
 
@@ -157,7 +176,7 @@ Each notice is told **exactly once**, whatever goes wrong between the two:
 
 The other machine keeps each notice it owes this one in `daemon/mesh-outbox.json` in its rho home until this machine says it kept it, and sends them in order whenever the two are connected. This machine keeps each it took in `daemon/mesh-received.json` until a turn of the session it is for took it, so a restart on either side neither loses a notice nor tells it twice. Notices owed to a machine that was unlinked are dropped, which the daemon logs. A machine is heard only of the turns this machine's sessions asked of it: a notice for a session here that didn't start or prompt the session it tells of is dropped, whatever the link lets that machine do.
 
-Some things aren't told across machines yet: that a session watching pull requests no longer hears of them after the other machine's daemon restarted, and the turns a session here was waiting on once this machine's daemon restarted, which still tell it when they end but no longer keep it at work meanwhile. A notice for a session here that never loads again stays in `daemon/mesh-received.json`.
+Some things aren't told across machines yet: that a session watching pull requests can't be woken for them after the other machine's daemon restarted, as one last opened by an earlier rho, and the turns a session here was waiting on once this machine's daemon restarted, which still tell it when they end but no longer keep it at work meanwhile. A notice for a session here that never loads again stays in `daemon/mesh-received.json`.
 
 ## Seeing and unlinking machines
 
@@ -191,7 +210,7 @@ unlinked mac; mac shows this machine as unlinked once the two connect, until you
 
 ## Staying connected
 
-Two linked machines keep one connection up between them, which carries what each asks of the other both ways. Whichever reaches the other dials: each dials the other whenever the two aren't connected and it knows where the other's bridge is, waiting 2 seconds after a failed try, then twice as long after each, up to a minute, for as long as the two are linked. A machine whose bridge the other doesn't know, as one linked before it listened, is listed with `mac dials`: only it reaches the other. Before it sends its token, a machine asks the bridge it dials which machine it serves, so an address another rho machine took since never gets the token. That check trusts the answer: keep bridges on a network only your machines reach, such as your tailnet. When both dial at once, they keep the connection the machine with the lower id opened, and close the other.
+Two linked machines keep one connection up between them, which carries what each asks of the other both ways. Whichever reaches the other dials: each dials the other whenever the two aren't connected and it knows where the other's bridge is, waiting 2 seconds after a failed try, then twice as long after each, up to a minute, for as long as the two are linked. A machine whose bridge the other doesn't know, as one linked before it listened, is listed with `mac dials`: only it reaches the other. Before it sends its token, a machine asks the bridge it dials which machine it serves, so an address another rho machine took since never gets the token. That check trusts the answer: keep bridges on a network only your machines reach, such as your tailnet. When both dial at once, they keep the connection the machine with the lower id opened. What already runs on the other finishes there first, for up to 2 minutes, then it closes.
 
 The connection is one direction's two WebSockets: the machine that dials opens the other's `/ws`, where it calls the other, and its `/peer`, where the other calls it. So it reaches as far as one connection does, as when only one of the two can reach the other.
 
@@ -232,7 +251,9 @@ unpaired iPad
 
 ## Vouching for a device
 
-A device paired with one machine can join each machine linked with it without being paired again: the machine it paired with **vouches** for it, and each linked machine that accepts the vouch gives the device a pairing code of its own. A client asks for each machine in turn, then redeems that machine's code directly at that machine's bridge, so each machine makes its own token for the device, and no token passes through the machine that vouched. Each code pairs once, within 10 minutes; a machine that's asleep mints none until it's online again.
+If your app connects to workstation on its own socket, locally or over ssh, workstation can **vouch** for it to a linked machine like mac. This works only while workstation accepts connections itself: its bridge must be running when it asks mac for a code, and still when it hands the code to the app. The app doesn't have to pair with workstation or reach its bridge. If the app connects through workstation's bridge instead, it must first pair directly with workstation.
+
+The app asks workstation for each linked machine in turn. Each machine that accepts the vouch gives the app a pairing code of its own. The app must reach that machine's bridge to redeem the code, so each machine makes its own token for the device, and no token passes through workstation. Each code pairs once, within 10 minutes; a machine that's asleep mints none until it's online again.
 
 Each machine decides for itself, with **Accept devices vouched for by linked machines**, which is on until you turn it off (`rho/mesh/accept_vouched`). Its device list shows which devices came vouched for, and by which machine.
 
@@ -266,11 +287,11 @@ Error: could not add Tablet to mac, as said above
 
 The device's app must send a client id when it pairs, which older apps don't; for one that doesn't, `--all` says so and you pair it on each machine.
 
-**What vouching trusts, honestly.** A device's token has no scopes: it controls the machine it's on fully. A device that controls workstation can already reach mac through workstation's agents, which start sessions on mac up to what mac lets workstation do, by default Bypass in any folder. So while mac gives workstation that whole default, a vouched device gets nothing on mac it couldn't already reach; vouching only skips pairing it a second time. Where that stops being true, mac says no:
+**What vouching trusts.** A device's token gives full control of mac, not just permission to start sessions there. Leave vouching on only if you trust the accounts that run Rho on your linked machines.
 
+- **The socket trusts the OS account.** An agent's connection can't ask for a vouch. But Rho can't tell a person's app from another program running as the same user, including one an agent starts. A program that can open workstation's socket can declare itself a frontend. While workstation accepts connections, such a program can get a vouch without pairing with workstation, so no device row there shows it.
 - **A lowered link.** If someone on mac lowered what workstation may do there, to fewer folders, a lower mode, or no sessions, a device workstation vouches for would get more on mac than workstation's agents. mac then refuses every vouch from workstation, even a code it minted before and the device hasn't redeemed yet, and says to pair directly on mac. So does turning **Accept devices vouched for by linked machines** off, or unlinking.
-- **No chains.** workstation vouches only for a device a person paired with it directly, never for one vouched for to it, and mac never passes a vouch on. Only workstation's own link to mac can ask mac for a code. This keeps the ordinary path one hop; it doesn't fence in a device that already controls workstation, which could pair itself again there, as any device could.
-- **One person, once.** Someone still pairs the device with one machine, as a person, and vouching is a person's call there: an agent's session can't ask for it.
+- **No chains.** Through workstation's bridge, the client id must belong to a device paired there directly. A device vouched for to workstation can't use that pairing to get another vouch. A linked machine can't request one either: only workstation's own link can ask mac to mint a code. This keeps the ordinary path one hop. It doesn't fence in a device that already controls workstation and can pair again there.
 
 ## Revoking a device everywhere
 
@@ -289,9 +310,11 @@ Any linked machine takes a revoke from any other, whichever paired or vouched fo
 
 The machines tell it's the same device by the **client id** its app sends when it pairs. A device whose app sends none, as an older app, can't be revoked everywhere: its row says so, and you revoke it on each machine by itself. A device's row also says where else it is, as far as this machine can tell: "also on mac" for the machine that vouched for it here, and for each machine this one vouched for it to. A machine you paired it with directly isn't known here, but a revoke everywhere reaches it anyway.
 
+An app using workstation's socket need not have a device row there. You can still revoke its client id everywhere from workstation with `rho/device/revoke_everywhere`. Once mac receives the revoke, both the app's tokens and its unredeemed vouched codes there stop working. Revocation doesn't take away access to workstation's socket or prevent a fresh vouch.
+
 Revoking on one machine only (`rho/device/revoke`) still works as before.
 
-From the command line, `rho machines unpair <device> --everywhere` revokes it, by the name `rho machines` lists or its client id, after asking (`--yes` doesn't ask). `rho machines` then lists the machines that haven't revoked it yet:
+From the command line, run `rho machines unpair <device> --everywhere` on a machine that lists the device, such as mac. The command needs a local device row even if you give its client id instead of its name. It asks first (`--yes` doesn't ask). `rho machines` then lists the machines that haven't revoked it yet:
 
 ```console
 workstation$ rho machines unpair Phone --everywhere --yes
@@ -324,7 +347,7 @@ nas lists what came of each machine:
 - **Needs update**: that machine runs a rho from before machines could vouch; update rho there, then try again.
 - **Asleep** or **not connected**: workstation couldn't reach it; try again once it's online.
 
-From the command line, on the new machine, `rho machines link <host or string> --all` links with workstation as `rho machines link` does, waits for the two to connect, then links with the rest. When the machine it names, or whose string it's given, is already linked with this one, it only links with the rest, so you can run the same command again once a machine that was asleep is online. It exits with an error unless every machine ended up linked with this one. Here lab joins with workstation's link string:
+From the command line, on the new machine, `rho machines link <host or string> --all` links with workstation as `rho machines link` does, waits for the two to connect, then links with the rest. When the machine it names, or whose string it's given, is already linked with this one, it only links with the rest, so you can run the same command again once a machine that was asleep is online. It names each direct link that failed, says why and exits with an error if any failed. Here lab joins with workstation's link string:
 
 ```console
 lab$ rho machines link rho_pair_2_eyJ1cmwiOiJ3czovLzEwMC43NS41NC4yMzk6ODc2Ni93cyIsImNvZGUiOiJyaG9f… --all
@@ -332,11 +355,14 @@ linked lab and workstation
   workstation may start sessions here, up to bypass, in any folder
   lab may start sessions on workstation, up to bypass, in any folder (set on workstation)
 change what workstation may do here with `rho machines allow workstation`
+--all only checks workstation's direct links; for another machine's links, run `rho machines link <machine> --all`
 linked lab and mac
 each new link may start sessions both ways, up to bypass, in any folder; change what one may do here with `rho machines allow <machine>`
 ```
 
-It waits for workstation to connect at most 60 seconds (`JOIN_WAIT`), as long as one failed connection to it takes and a second try; if workstation isn't online by then, or is asleep, it says so and what to run once it's online.
+If mac is linked with nas but workstation isn't, workstation can't tell lab about nas. Running `rho machines link mac --all` on lab asks mac instead.
+
+It waits for workstation to connect at most 60 seconds, as long as one failed connection to it takes and a second try; if workstation isn't online by then, or is asleep, it says so and what to run once it's online.
 
 The vouch has limits of its own:
 
@@ -346,7 +372,7 @@ The vouch has limits of its own:
 
 ## Removing a machine from every machine
 
-Removing a machine from every machine (`rho/mesh/remove_everywhere`) unlinks it on this machine and has each machine linked with this one unlink it too. Removing access is the safe direction, so each of them does so for any machine linked with it. The machine removed hears of it from each machine connected to it at the time, as from any unlink.
+Removing a machine from every machine (`rho/mesh/remove_everywhere`) unlinks it on this machine and has each machine linked with this one unlink it too. Removing access is the safe direction, so each of them does so for any machine linked with it. The machine removed hears of it from each machine connected to it at the time, as from any unlink. Any other refuses the removed machine once it has unlinked it. The removed machine then lists that one as `unlinked by …` the next time it dials it, until you unlink it there too.
 
 A machine that's asleep or unreachable unlinks it once the two are connected again. Until then the removal shows as pending on that machine (`removals` in `rho/mesh/list`), and a machine whose rho is too old to take it shows it pending until rho is updated there. If the two are unlinked first, the removal is dropped: that machine keeps its own link with the machine removed.
 
@@ -361,6 +387,30 @@ Two consequences follow:
 
 - A machine whose access you lowered can still remove machines from yours, since any linked machine may ask. It can take a link away, never add one.
 - Linking the removed machine again takes the removal back. If you link it with this machine again, the pending removals are dropped. A machine that linked with it again itself keeps that new link when the removal arrives.
+
+## Shared settings
+
+A person can share settings between their machines, so one changed for all of them reaches each. Every machine that shares keeps the whole shared setup in rho's own state, none is the main one, and linked machines pass changes on to each other whenever they connect and as soon as one changes, whether or not an app is open. So a machine that was asleep gets a change from any machine linked with it that has it, even while the one it was made on is off.
+
+**This is the one way a linked machine changes settings here.** It does so only while this machine shares, which a person turns on here (`rho/shared/start`), and only for a change a person made for all machines: a setting changed in `config.toml` by hand, by an agent or by `rho/config/set` stays on its machine. No secret is ever part of it, and neither is a setting that belongs to one machine, such as its credential store.
+
+**Whose changes this machine takes.** It takes a change only if every machine the change came through has full access here. A change names the machines it came through, and this machine adds the one that handed it over, which it knows from the link, not from the message. Full access is the whole grant a new link has ([What a linked machine may do here](#what-a-linked-machine-may-do-here)). So a machine you limited here can't change a setting here, not even by way of a third. Neither can one this machine isn't linked with: link the two, or make the change on a machine this one is linked with.
+
+This machine keeps a change it takes and passes it on. It applies the change to its own settings only if every machine it came through still has full access here, and all of these hold:
+
+- **This machine still has the shared value it was last given**, or a person here chose the shared one over its own. Otherwise it keeps its own value until a person here chooses. The same goes for a machine that had another value when it started to share.
+- **It can be used here.** A setting this rho doesn't know, or a model of a provider this machine isn't signed in to, waits, and the machine keeps what it had. It is looked at again when an app shows the shared setup, and when a linked machine passes its own on: as the two connect, or as something changes.
+- **A person here agrees, where it matters.** A looser permission mode, another model deciding in Auto mode, and an address that a saved key is sent to never apply on a linked machine's word. They wait until a person approves them on this machine.
+
+Two changes made to one setting while the machines were apart are both kept, and no machine's value moves until a person picks one.
+
+**What a linked machine learns.** Limiting a machine here limits what it may change, not what it is sent: while both share, it gets every shared setting this machine holds, changes made on other machines included, with the names of the machines each came through. It never gets a value this machine keeps for itself. To keep the shared setup from a machine, unlink it or turn sharing off on it.
+
+**Who shares.** This machine lists every linked machine that last said it shares, those asleep and those you limited here included, and whether its settings have arrived here since this machine started to share. Being listed gives a machine no rights. A person who turns sharing off here can turn it off on the others too. Each stops once it hears of it, unless it limits this machine or one that passed the request on: then turn sharing off there.
+
+**What this trusts, honestly.** The check on the route stops a machine you limited. It can't stop a machine with full access here from changing an ordinary shared setting, such as the default model, or from hiding where a change came from. With that grant, it could already start a session here in Bypass and change the setting there.
+
+Unlinking a machine, limiting it here or turning sharing off here stops this machine from taking its changes at once; what this machine already has stays. Give a limited machine full access again, and what it held back arrives without a new change. A machine that doesn't share is sent no settings, and one whose rho is from before shared settings isn't asked, so its link works as before.
 
 ## Renaming this machine
 

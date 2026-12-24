@@ -46,6 +46,7 @@
 //! | [`MESH_REMOVE_EVERYWHERE`] | [`MeshRemoveEverywhereParams`] | [`MeshRemoveEverywhereResponse`] |
 //! | [`MESH_UNLINK_PEER`] | [`MeshUnlinkPeerParams`] | [`MeshUnlinkedResponse`] |
 //! | [`MESH_DEVICE_REVOKE`] | [`MeshDeviceRevokeParams`] | [`MeshDeviceRevokeResponse`] |
+//! | [`MESH_SHARED_EXCHANGE`] | [`SharedExchange`] | [`SharedExchange`] |
 //! | [`SESSION_NEW`] | [`SessionNewQuery`]: [`SessionNewParams`], with the runtime beside it | [`SessionNewResponse`] |
 //! | [`SESSION_FORK`] | [`SessionForkParams`] | [`SessionForkResponse`] |
 //! | [`SESSION_PROMPT`] | [`SessionPromptQuery`]: [`SessionPromptParams`], with its sender beside it | [`SessionPromptResponse`] |
@@ -88,6 +89,7 @@
 //! | [`SESSION_HOOKS_RELOAD`] | [`SessionHooksReloadParams`] | [`SessionHooksReloadResponse`] |
 //! | [`SESSION_COMMANDS_REFRESH`] | [`SessionCommandsRefreshParams`] | [`SessionCommandsRefreshResponse`] |
 //! | [`SESSION_CONFIGURE`] | [`SessionConfigureParams`] | [`SessionConfigureResponse`] |
+//! | [`SESSION_STARTED_INHERIT`] | [`SessionStartedInheritParams`] | [`SessionStartedInheritResponse`] |
 //! | [`SESSION_LIST`] | [`SessionListParams`] | [`SessionListResponse`] |
 //! | [`SESSION_LIST_DETAILED`] | [`SessionListParams`] | [`SessionListDetailedResponse`] |
 //! | [`SESSION_OWNED`] | [`SessionOwnedParams`] | [`SessionOwnedResponse`] |
@@ -98,6 +100,8 @@
 //! | [`SESSION_DELETE`] | [`SessionDeleteParams`] | [`SessionDeleteResponse`] |
 //! | [`JOB_LIST`] | [`JobListQuery`]: [`JobListParams`], with whether to follow beside it | [`JobListResponse`] |
 //! | [`WORKTREE_PRUNE`] | [`WorktreePruneParams`] | [`WorktreePruneResponse`] |
+//! | [`WORKTREE_LIST`] | [`WorktreeListParams`] | [`WorktreeListResponse`] |
+//! | [`WORKTREE_DELETE`] | [`WorktreeDeleteParams`] | [`WorktreeDeleteResponse`] |
 //! | [`RUNTIME_LIST`] | [`RuntimeListParams`] | [`RuntimeListResponse`] |
 //! | [`RUNTIME_INSTALL`] | [`RuntimeInstallParams`] | [`RuntimeInstallResponse`] |
 //! | [`RUNTIME_SIGN_IN_STATUS`] | [`RuntimeSignInStatusParams`] | [`RuntimeSignInStatusResponse`] |
@@ -123,6 +127,12 @@
 //! | [`CONFIG_SET`] | [`ConfigSetParams`] | [`ConfigSetResponse`] |
 //! | [`CONFIG_TABLE_GET`] | [`ConfigTableGetParams`] | [`ConfigTableGetResponse`] |
 //! | [`CONFIG_TABLE_SET`] | [`ConfigTableSetParams`] | [`ConfigTableSetResponse`] |
+//! | [`SHARED_GET`] | [`SharedGetParams`] | [`SharedSetup`] |
+//! | [`SHARED_START`] | [`SharedStartParams`] | [`SharedSetup`] |
+//! | [`SHARED_STOP`] | [`SharedStopParams`] | [`SharedStopResponse`] |
+//! | [`SHARED_SET`] | [`SharedSetParams`] | [`SharedItem`] |
+//! | [`SHARED_FOLLOW`] | [`SharedFollowParams`] | [`SharedItem`] |
+//! | [`SHARED_ONLY_HERE`] | [`SharedOnlyHereParams`] | [`SharedItem`] |
 //! | [`MODEL_LIST`] | [`ModelListParams`] | [`ModelList`] |
 //! | [`MODEL_REFRESH`] | [`ModelRefreshParams`] | [`ModelRefreshResponse`] |
 //! | [`MCP_LIST`] | [`McpListParams`] | [`McpListResponse`] |
@@ -137,9 +147,16 @@
 //! | [`HOOKS_CONFIG_SET`] | [`HooksConfigSetParams`] | [`HooksConfigSetResponse`] |
 //! | [`INSTRUCTIONS_FILE_GET`] | [`InstructionsFileGetParams`] | [`InstructionsFileGetResponse`] |
 //! | [`INSTRUCTIONS_FILE_SET`] | [`InstructionsFileSetParams`] | [`InstructionsFileSetResponse`] |
+//! | [`MODEL_PROMPTS_LIST`] | [`ModelPromptsListParams`] | [`ModelPromptsListResponse`] |
+//! | [`MODEL_PROMPTS_FILE_SET`] | [`ModelPromptsFileSetParams`] | [`ModelPromptsFileSetResponse`] |
+//! | [`MODEL_PROMPTS_FILE_DELETE`] | [`ModelPromptsFileDeleteParams`] | [`ModelPromptsFileDeleteResponse`] |
 //! | [`PROMPT_TEMPLATES_LIST`] | [`PromptTemplatesListParams`] | [`PromptTemplatesListResponse`] |
 //! | [`PROMPT_TEMPLATES_FILE_SET`] | [`PromptTemplatesFileSetParams`] | [`PromptTemplatesFileSetResponse`] |
 //! | [`PROMPT_TEMPLATES_FILE_DELETE`] | [`PromptTemplatesFileDeleteParams`] | [`PromptTemplatesFileDeleteResponse`] |
+//! | [`SKILLS_LIST`] | [`SkillsListParams`] | [`SkillsListResponse`] |
+//! | [`SKILLS_FILE_GET`] | [`SkillsFileGetParams`] | [`SkillsFileGetResponse`] |
+//! | [`SKILLS_FILE_SET`] | [`SkillsFileSetParams`] | [`SkillsFileSetResponse`] |
+//! | [`SKILLS_DELETE`] | [`SkillsDeleteParams`] | [`SkillsDeleteResponse`] |
 //! | [`AGENTS_LIST`] | [`AgentsListParams`] | [`AgentsListResponse`] |
 //! | [`AGENTS_MODEL_SET`] | [`AgentsModelSetParams`] | [`AgentsModelSetResponse`] |
 //! | [`AGENTS_FILE_GET`] | [`AgentsFileGetParams`] | [`AgentsFileGetResponse`] |
@@ -187,6 +204,7 @@
 //! | [`AUTH_LOGIN_PROMPT`] | [`AuthLoginPromptParams`] |
 //! | [`AUTH_LOGIN_FINISHED`] | [`AuthLoginFinishedParams`] |
 //! | [`CONFIG_CHANGED`] | [`ConfigChangedParams`] |
+//! | [`SHARED_CHANGED`] | [`SharedChangedParams`] |
 //! | [`MODEL_CHANGED`] | [`ModelList`] |
 //! | [`JOB_CHANGED`] | [`JobChangedParams`] |
 //! | [`DAEMON_STOPPING`] | [`DaemonStoppingParams`] |
@@ -251,6 +269,7 @@ mod mesh_grant_update;
 mod mesh_join;
 mod mesh_live;
 mod mesh_notices;
+mod model_prompts;
 mod models;
 mod monitor;
 mod options;
@@ -261,6 +280,7 @@ mod process;
 mod prompt_templates;
 mod providers;
 mod pull_request;
+mod pull_request_custom;
 mod pull_request_detail;
 mod runtime;
 mod runtime_login;
@@ -271,7 +291,9 @@ mod session_commands;
 mod session_control;
 mod session_hooks;
 mod setup;
+mod shared_setup;
 mod shell;
+mod skills;
 mod store;
 mod surface;
 mod sync;
@@ -331,6 +353,7 @@ pub use mesh_grant_update::*;
 pub use mesh_join::*;
 pub use mesh_live::*;
 pub use mesh_notices::*;
+pub use model_prompts::*;
 pub use models::*;
 pub use monitor::*;
 pub use options::*;
@@ -341,6 +364,7 @@ pub use process::*;
 pub use prompt_templates::*;
 pub use providers::*;
 pub use pull_request::*;
+pub use pull_request_custom::*;
 pub use pull_request_detail::*;
 pub use runtime::*;
 pub use runtime_login::*;
@@ -351,7 +375,9 @@ pub use session_commands::*;
 pub use session_control::*;
 pub use session_hooks::*;
 pub use setup::*;
+pub use shared_setup::*;
 pub use shell::*;
+pub use skills::*;
 pub use store::*;
 pub use surface::*;
 pub use sync::*;
@@ -725,6 +751,7 @@ protocol! {
         MeshRemoveEverywhere = MESH_REMOVE_EVERYWHERE: MeshRemoveEverywhereParams => MeshRemoveEverywhereResponse,
         MeshUnlinkPeer = MESH_UNLINK_PEER: MeshUnlinkPeerParams => MeshUnlinkedResponse,
         MeshDeviceRevoke = MESH_DEVICE_REVOKE: MeshDeviceRevokeParams => MeshDeviceRevokeResponse,
+        MeshSharedExchange = MESH_SHARED_EXCHANGE: SharedExchange => SharedExchange,
         // NEXT_MAJOR(rho-protocol): add runtime, runtime_options and permission_mode to SessionNewParams and remove SessionNewQuery, SessionNewQueried and Service::new_session_query.
         SessionNew = SESSION_NEW: SessionNewParams as SessionNewQuery => SessionNewResponse,
         SessionFork = SESSION_FORK: SessionForkParams => SessionForkResponse,
@@ -754,6 +781,7 @@ protocol! {
         SessionToolOutput = SESSION_TOOL_OUTPUT: SessionToolOutputParams => SessionToolOutputResponse,
         SessionDetach = SESSION_DETACH: SessionDetachParams => SessionDetachResponse,
         SessionConfigure = SESSION_CONFIGURE: SessionConfigureParams => SessionConfigureResponse,
+        SessionStartedInherit = SESSION_STARTED_INHERIT: SessionStartedInheritParams => SessionStartedInheritResponse,
         // NEXT_MAJOR(rho-protocol): add missing_secrets to SessionMcpServer and remove SessionMcpInventoryAnswer, SessionMcpServerAnswer, SessionMcpReloadAnswer, SessionMcpAnswered, SessionMcpReloadAnswered, Service::answer_session_mcp and Service::answer_session_mcp_reload.
         SessionMcp = SESSION_MCP: SessionMcpParams => SessionMcpInventory as SessionMcpInventoryAnswer,
         SessionMcpCatalogRead = SESSION_MCP_CATALOG: SessionMcpCatalogParams => SessionMcpCatalog,
@@ -788,6 +816,8 @@ protocol! {
         // NEXT_MAJOR(rho-protocol): add follow and finished to JobListParams and remove JobListQuery and JobListQueried.
         JobList = JOB_LIST: JobListParams as JobListQuery => JobListResponse,
         WorktreePrune = WORKTREE_PRUNE: WorktreePruneParams => WorktreePruneResponse,
+        WorktreeList = WORKTREE_LIST: WorktreeListParams => WorktreeListResponse,
+        WorktreeDelete = WORKTREE_DELETE: WorktreeDeleteParams => WorktreeDeleteResponse,
         RuntimeList = RUNTIME_LIST: RuntimeListParams => RuntimeListResponse,
         RuntimeInstallMethod = RUNTIME_INSTALL: RuntimeInstallParams => RuntimeInstallResponse,
         RuntimeSignInStatus = RUNTIME_SIGN_IN_STATUS: RuntimeSignInStatusParams => RuntimeSignInStatusResponse,
@@ -814,6 +844,12 @@ protocol! {
         ConfigSet = CONFIG_SET: ConfigSetParams => ConfigSetResponse,
         ConfigTableGet = CONFIG_TABLE_GET: ConfigTableGetParams => ConfigTableGetResponse,
         ConfigTableSet = CONFIG_TABLE_SET: ConfigTableSetParams => ConfigTableSetResponse,
+        SharedGet = SHARED_GET: SharedGetParams => SharedSetup,
+        SharedStart = SHARED_START: SharedStartParams => SharedSetup,
+        SharedStop = SHARED_STOP: SharedStopParams => SharedStopResponse,
+        SharedSet = SHARED_SET: SharedSetParams => SharedItem,
+        SharedFollow = SHARED_FOLLOW: SharedFollowParams => SharedItem,
+        SharedOnlyHere = SHARED_ONLY_HERE: SharedOnlyHereParams => SharedItem,
         ModelListMethod = MODEL_LIST: ModelListParams => ModelList,
         ModelRefresh = MODEL_REFRESH: ModelRefreshParams => ModelRefreshResponse,
         McpList = MCP_LIST: McpListParams => McpListResponse,
@@ -835,9 +871,16 @@ protocol! {
         HooksConfigSet = HOOKS_CONFIG_SET: HooksConfigSetParams => HooksConfigSetResponse,
         InstructionsFileGet = INSTRUCTIONS_FILE_GET: InstructionsFileGetParams => InstructionsFileGetResponse,
         InstructionsFileSet = INSTRUCTIONS_FILE_SET: InstructionsFileSetParams => InstructionsFileSetResponse,
+        ModelPromptsList = MODEL_PROMPTS_LIST: ModelPromptsListParams => ModelPromptsListResponse,
+        ModelPromptsFileSet = MODEL_PROMPTS_FILE_SET: ModelPromptsFileSetParams => ModelPromptsFileSetResponse,
+        ModelPromptsFileDelete = MODEL_PROMPTS_FILE_DELETE: ModelPromptsFileDeleteParams => ModelPromptsFileDeleteResponse,
         PromptTemplatesList = PROMPT_TEMPLATES_LIST: PromptTemplatesListParams => PromptTemplatesListResponse,
         PromptTemplatesFileSet = PROMPT_TEMPLATES_FILE_SET: PromptTemplatesFileSetParams => PromptTemplatesFileSetResponse,
         PromptTemplatesFileDelete = PROMPT_TEMPLATES_FILE_DELETE: PromptTemplatesFileDeleteParams => PromptTemplatesFileDeleteResponse,
+        SkillsList = SKILLS_LIST: SkillsListParams => SkillsListResponse,
+        SkillsFileGet = SKILLS_FILE_GET: SkillsFileGetParams => SkillsFileGetResponse,
+        SkillsFileSet = SKILLS_FILE_SET: SkillsFileSetParams => SkillsFileSetResponse,
+        SkillsDelete = SKILLS_DELETE: SkillsDeleteParams => SkillsDeleteResponse,
         AgentsList = AGENTS_LIST: AgentsListParams => AgentsListResponse,
         AgentsModelSet = AGENTS_MODEL_SET: AgentsModelSetParams => AgentsModelSetResponse,
         AgentsFileGet = AGENTS_FILE_GET: AgentsFileGetParams => AgentsFileGetResponse,
@@ -874,6 +917,7 @@ protocol! {
         FsLook = FS_LOOK: FsLookParams => FsLookResponse,
         FsFiles = FS_FILES: FsFilesParams => FsFilesResponse,
         FsReadMethod = FS_READ: FsReadParams => FsRead,
+        FsWriteMethod = FS_WRITE: FsWriteParams => FsWrite,
         FsIsFile = FS_IS_FILE: FsIsFileParams => FsIsFileResponse,
         FsMakeFolder = FS_MAKE_FOLDER: FsMakeFolderParams => FsMakeFolderResponse,
         FsRemoveEmptyFolder = FS_REMOVE_EMPTY_FOLDER: FsRemoveEmptyFolderParams => FsRemoveEmptyFolderResponse,
@@ -897,6 +941,7 @@ protocol! {
         AuthLoginPromptNotification = AUTH_LOGIN_PROMPT: AuthLoginPromptParams,
         AuthLoginFinishedNotification = AUTH_LOGIN_FINISHED: AuthLoginFinishedParams,
         ConfigChangedNotification = CONFIG_CHANGED: ConfigChangedParams,
+        SharedChangedNotification = SHARED_CHANGED: SharedChangedParams,
         ModelChangedNotification = MODEL_CHANGED: ModelList,
         JobChangedNotification = JOB_CHANGED: JobChangedParams,
         DaemonStoppingNotification = DAEMON_STOPPING: DaemonStoppingParams,

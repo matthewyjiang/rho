@@ -10,6 +10,7 @@ use super::{detail_line, shown, PeerEvent, PeerNotice, PeerTurnEnd};
 use crate::{
     app::{mesh::store::Unlinker, starter_report::ReportKind},
     subagent::format_elapsed_secs,
+    usage::CONTENT_FILTERED,
 };
 
 /// How a notice reads ([`PeerNotice::reading`]).
@@ -26,6 +27,26 @@ pub(super) struct Reading {
 }
 
 impl PeerNotice {
+    /// The report of a session that reports to its starter that the notice
+    /// carries, if it carries one.
+    pub(super) fn report(&self) -> Option<ReportKind> {
+        match self.event {
+            PeerEvent::TurnEnded(PeerTurnEnd::Answered { report, .. }) => report,
+            PeerEvent::TurnEnded(
+                PeerTurnEnd::StepLimit { .. }
+                | PeerTurnEnd::Failed { .. }
+                | PeerTurnEnd::Cancelled
+                | PeerTurnEnd::TimedOut { .. }
+                | PeerTurnEnd::Interrupted,
+            )
+            | PeerEvent::WaitingForInput { .. }
+            | PeerEvent::Unreported { .. }
+            | PeerEvent::StoppedAsking { .. }
+            | PeerEvent::Restarted { .. }
+            | PeerEvent::Detached { .. } => None,
+        }
+    }
+
     /// How the notice reads, in its summary line and on its card.
     pub(super) fn reading(&self) -> Reading {
         use NotificationOutcome as Outcome;
@@ -85,10 +106,27 @@ impl PeerNotice {
                 ..
             }) => Reading {
                 state: "completed",
-                said: format!("{}, but the model refused", reporting(*report)),
+                said: format!("{}, but {}", reporting(*report), CONTENT_FILTERED),
                 label: "Refused",
                 tone: Warning,
                 outcome: Outcome::Refused,
+            },
+            // Told as it is, not left to the stop of a session that never
+            // called for a report: news may still wake this one, as of the
+            // pull request it waits for its starter to merge.
+            TurnEnded(PeerTurnEnd::Answered {
+                answer,
+                report: report @ Some(_),
+                ..
+            }) if answer.trim().is_empty() => Reading {
+                state: "completed",
+                said: format!(
+                    "{}, but the report is missing: it wrote nothing",
+                    reporting(*report)
+                ),
+                label: "Report missing",
+                tone: Warning,
+                outcome: Outcome::Unreported,
             },
             // `EndTurn`, `Command`, `Unknown`, and any reason a newer SDK
             // adds, from here on.
@@ -202,7 +240,8 @@ impl PeerNotice {
     }
 }
 
-/// What a summary line says of the report a turn made, if it made one.
-fn reporting(report: Option<ReportKind>) -> String {
+/// What a summary line, and the label of a quoted text, says of the report a
+/// turn made, if it made one.
+pub(super) fn reporting(report: Option<ReportKind>) -> String {
     report.map_or_else(String::new, |kind| format!(", reporting {}", kind.as_str()))
 }

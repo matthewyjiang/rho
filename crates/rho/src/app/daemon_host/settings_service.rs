@@ -1,11 +1,50 @@
 //! The daemon's side of `rho/config/*`, `rho/models/*`, `rho/mcp/*`,
 //! `rho/hooks/*`, `rho/instructions/*`, `rho/prompt_templates/*`,
-//! `rho/agents/*`, `rho/plugins/*`, and `rho/sync/*`: each method hands its
+//! `rho/skills/*`, `rho/agents/*`, `rho/plugins/*`, and `rho/sync/*`: each method hands its
 //! request to the module that owns it.
 
 use super::*;
+use rho_protocol::methods::{
+    SharedFollowParams, SharedGetParams, SharedItem, SharedOnlyHereParams, SharedSetParams,
+    SharedSetup, SharedStartParams, SharedStopParams, SharedStopResponse,
+};
 
 impl SettingsService for DaemonHost {
+    async fn inherit_started_sessions(
+        &self,
+        params: SessionStartedInheritParams,
+    ) -> Result<SessionStartedInheritResponse, RpcError> {
+        self.sessions.inherit_started_sessions(params).await
+    }
+
+    async fn shared_get(
+        &self,
+        _: SharedGetParams,
+    ) -> Result<(SharedSetup, tokio::sync::watch::Receiver<()>), RpcError> {
+        let changes = self.shared_setup.changed();
+        Ok((self.shared_setup.get().await?, changes))
+    }
+
+    async fn shared_start(&self, _: SharedStartParams) -> Result<SharedSetup, RpcError> {
+        self.shared_setup.start().await
+    }
+
+    async fn shared_stop(&self, params: SharedStopParams) -> Result<SharedStopResponse, RpcError> {
+        self.shared_setup.stop(params).await
+    }
+
+    async fn shared_set(&self, params: SharedSetParams) -> Result<SharedItem, RpcError> {
+        self.shared_setup.set(params).await
+    }
+
+    async fn shared_only_here(&self, params: SharedOnlyHereParams) -> Result<SharedItem, RpcError> {
+        self.shared_setup.only_here(params).await
+    }
+
+    async fn shared_follow(&self, params: SharedFollowParams) -> Result<SharedItem, RpcError> {
+        self.shared_setup.follow(params).await
+    }
+
     async fn get_monitor(
         &self,
         owner: rho_protocol::ConnectionId,
@@ -211,6 +250,52 @@ impl SettingsService for DaemonHost {
         params: PromptTemplatesFileDeleteParams,
     ) -> Result<PromptTemplatesFileDeleteResponse, RpcError> {
         self.global_files.delete_template(params).await
+    }
+
+    async fn list_model_prompts(
+        &self,
+        _params: ModelPromptsListParams,
+    ) -> Result<ModelPromptsListResponse, RpcError> {
+        self.global_files.list_model_prompts().await
+    }
+
+    async fn write_model_prompt_file(
+        &self,
+        params: ModelPromptsFileSetParams,
+    ) -> Result<ModelPromptsFileSetResponse, RpcError> {
+        self.global_files.write_model_prompt(params).await
+    }
+
+    async fn delete_model_prompt_file(
+        &self,
+        params: ModelPromptsFileDeleteParams,
+    ) -> Result<ModelPromptsFileDeleteResponse, RpcError> {
+        self.global_files.delete_model_prompt(params).await
+    }
+
+    async fn list_skills(&self, params: SkillsListParams) -> Result<SkillsListResponse, RpcError> {
+        skills::Skills::list(params).await
+    }
+
+    async fn read_skill_file(
+        &self,
+        params: SkillsFileGetParams,
+    ) -> Result<SkillsFileGetResponse, RpcError> {
+        skills::Skills::read(params).await
+    }
+
+    async fn write_skill_file(
+        &self,
+        params: SkillsFileSetParams,
+    ) -> Result<SkillsFileSetResponse, RpcError> {
+        self.skills.write(params).await
+    }
+
+    async fn delete_skill(
+        &self,
+        params: SkillsDeleteParams,
+    ) -> Result<SkillsDeleteResponse, RpcError> {
+        self.skills.delete(params).await
     }
 
     async fn list_agents(&self, params: AgentsListParams) -> Result<AgentsListResponse, RpcError> {

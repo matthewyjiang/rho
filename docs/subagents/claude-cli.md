@@ -121,6 +121,12 @@ A [daemon session](/daemon#external-agent-sessions) can run on Claude Code: name
 
 Unlike a delegated run, every Claude Code daemon session is served some of Rho's own tools (see [Execution details](#execution-details)). A session you open yourself is also attended: Claude's asks reach you, and Supervised is offered (see [Permission modes](#permission-modes)). [Sessions a Claude Code or Antigravity agent runs](/daemon#external-agent-sessions) covers the rest: its instructions, modes and models, and what only Rho's own loop does.
 
+### Added directories
+
+From Rho 3.30 on, a daemon session on Claude Code opens with directories beside its own, such as the repositories a lead works across: name them in `additional_directories` of [`rho/session/new`](/protocol#a-session-s-setup)'s `setup`. Rho sends them to the adapter as `additionalDirectories` each time the Claude session opens or resumes, saves them with the session, and tells Claude about them and their `AGENTS.md` files from the first turn. A saved directory that no longer exists is left out. Rho's own tools, and the agents they start, reach them as in a Rho session. An adapter too old to take them fails the turn, which says to update it. Adding a directory to a session that is already open works only on Rho's loop.
+
+Claude Code treats an added directory as it treats the session's own folder. Reads there run without asking, in Supervised too. Supervised asks before every edit and every command that isn't read-only, and Plan allows no edits. A directory's own `.claude` settings, skills and commands load only where the project's do (see [Permission modes](#permission-modes)).
+
 ## Leads and workers
 
 A daemon session on Claude Code can also run an agent written for Rho's loop, from the same definition: `lead`, `orchestrator`, `pr-worker` ([Leading a goal](/subagents#leading-a-goal)), or your own version of them. So a whole workstream can run through your Claude subscription. [Session runtimes](/protocol#session-runtimes) says which agents can run there; one that can't is refused before its session opens, with the reason.
@@ -220,7 +226,7 @@ Claude can leave work running after its turn, such as a Bash command or a subage
 
 If a turn Claude starts on its own fails, or the adapter exits while Rho waits, the run ends with the reply from before it, plus a notice. A parent message that arrives while Rho waits goes to Claude as the next turn, and cancelling stops the run at once. On ACP v1 the adapter reports no background work, so Rho ends the run with the prompted turn.
 
-Rho does not check sign-in before a run. When Claude Code is signed out, or its service no longer takes the login, the run fails at the prompt. Rho then says that Claude Code is signed out and which command signs it in; `/login claude-code` does the same. Claude Code may report an ended login as another error, so after a failed run Rho asks `claude-agent-acp --cli auth status` whether anyone is still signed in. It does so on Linux only, and not where an administrator or an organization manages Claude Code's settings, or where the project's `.claude` settings have an `env` or `apiKeyHelper`, whose credentials the status may miss; there you see Claude's own error.
+Rho does not check sign-in before a run. When Claude Code is signed out, or its service no longer takes the login, the run fails at the prompt. Rho then says that Claude Code is signed out and which command signs it in; `/login claude-code` does the same. Claude Code may report an ended login as another error, so after a failed run Rho asks `claude-agent-acp --cli auth status` whether anyone is still signed in. It does not where an administrator or an organization manages Claude Code's settings, or where the project's `.claude` settings have an `env` or `apiKeyHelper`, whose credentials the status may miss, nor on macOS while the default Keychain is locked, which would open a password prompt; there you see Claude's own error.
 
 ### Parent messages
 
@@ -254,7 +260,7 @@ Default concurrency is one global pool of 10 delegated runs (`behavior.agent_con
 | Sign out | Claude Code via `/logout claude-code` or `claude-agent-acp --cli auth logout` (global, not Rho-only) |
 | Credential storage | Claude Code only, shared with any other Claude Code install. Rho never sees or stores the token |
 
-Rho reads the sign-in with `claude-agent-acp --cli --settings <json> auth status`, whose settings point Claude Code's proxy at a closed port. Left with a network, `auth status` may renew an expired login or, when the service refuses, remove it. Measured on Linux with Claude Code 2.1.355, the check then leaves the stored login unchanged. Only settings an administrator manages can undo it.
+Rho reads the sign-in with `claude-agent-acp --cli --settings <json> auth status`, whose settings point Claude Code's proxy at a closed port. Left with a network, `auth status` may renew an expired login or, when the service refuses, remove it. Measured on Linux, macOS and Windows with Claude Code 2.1.355, the check then leaves the stored login unchanged. Only settings an administrator manages can undo it.
 
 ## Workflows
 

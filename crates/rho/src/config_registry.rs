@@ -377,7 +377,7 @@ static PROVIDER_MAX_RETRIES: Setting<Config, u64> = Setting {
         "agent",
         Some("Provider"),
         "Provider retries",
-        "Most times a turn asks the model provider again after a failure that may pass, such as a refused connection. Waits double from 1 second up to 5 minutes, so 9 retries last about 8.5 minutes, or up to 45 if the provider asks for longer waits. 0 means no retries.",
+        "Most times a turn asks the model provider again after a failure that may pass, such as a refused connection. Waits double from 1 second up to 5 minutes, so 9 retries last about 8.5 minutes, or up to 45 if the provider asks for longer waits. An automatic compaction gets as many of its own. 0 means no retries.",
         Apply::NextSession,
     ),
     // The ceiling is the type's: the wait is capped, so no count overflows.

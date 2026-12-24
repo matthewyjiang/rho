@@ -16,7 +16,8 @@ use monitor::{credential, Proxy, KEY};
 use rho_tui_pty::{IsolatedHome, Key, PtyHarness, PtySize, RhoLaunchPlan, WaitTimeout};
 
 // Covers: inference survives optional monitoring; only a tested and explicitly
-// confirmed monitor can replace the current one, with its own masked key.
+// confirmed monitor can replace the current one, with its own masked key. A
+// refused key keeps the previous endpoint.
 // Owner: first-run provider picker and login over a real PTY.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn cliproxyapi_setup() -> anyhow::Result<()> {
@@ -30,8 +31,31 @@ enum Reversal {
     AfterPrompt,
 }
 
+/// Prints what tells apart why a turn ran on another endpoint than the file
+/// names, when the test fails: `config.toml` as it ended, and the daemon's
+/// log, which says when it loaded the file and when the session took it.
+/// Every key here is a fixture.
+struct FailureEvidence<'a> {
+    home: &'a IsolatedHome,
+    passed: bool,
+}
+
+impl Drop for FailureEvidence<'_> {
+    fn drop(&mut self) {
+        if !self.passed {
+            let config = std::fs::read_to_string(&self.home.config_path);
+            eprintln!("--- config.toml\n{}", config.unwrap_or_default());
+            eprintln!("--- daemon log\n{}", self.home.daemon_log());
+        }
+    }
+}
+
 async fn exercise(reversal: Reversal) -> anyhow::Result<()> {
     let home = IsolatedHome::new()?;
+    let mut evidence = FailureEvidence {
+        home: &home,
+        passed: false,
+    };
     std::fs::write(&home.config_path, "behavior.credential_store = 'file'\n")?;
     let mut plan = RhoLaunchPlan::matrix(
         env!("CARGO_BIN_EXE_rho"),
@@ -41,7 +65,8 @@ async fn exercise(reversal: Reversal) -> anyhow::Result<()> {
             cols: 100,
         },
     )
-    .with_env("RHO_FIRST_RUN", "signin");
+    .with_env("RHO_FIRST_RUN", "signin")
+    .with_env("RHO_LOG", "info,rho_coding_agent=debug");
     plan.env.retain(|(key, _)| key != "RHO_TUI_TEST_MODE");
     let mut tui = PtyHarness::spawn_named(&plan, "cliproxyapi_setup")?;
     let settle = WaitTimeout::secs(10, "login step");
@@ -107,7 +132,7 @@ async fn exercise(reversal: Reversal) -> anyhow::Result<()> {
         let slow = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
         let address = format!("http://{}/v8/management", slow.local_addr()?);
         preview(&mut tui, &address, settle)?;
-        tui.resize_and_wait_repaint(12, 100)?;
+        tui.resize_and_wait_repaint(8, 100)?;
         tui.wait_for_text("Resize for setup", settle)?;
         tui.resize_and_wait_repaint(48, 100)?;
         tui.wait_for_text("Dedicated management key", settle)?;
@@ -146,18 +171,26 @@ async fn exercise(reversal: Reversal) -> anyhow::Result<()> {
     let second_key = Arc::new(Mutex::new(next_key.into()));
     let second = key_checking_provider::spawn_provider(Arc::clone(&second_key));
     let next = format!("http://{second}/next/v1");
-    tui.submit_text("/login cliproxyapi")?;
-    tui.wait_for_text(&base, settle)?;
-    for _ in 0..base.len() {
-        tui.inject_key(&Key::Backspace)?;
+    let previous = std::fs::read_to_string(&home.config_path)?.parse::<toml::Table>()?;
+    for attempt in ["fixture-refused", next_key] {
+        tui.submit_text("/login cliproxyapi")?;
+        tui.wait_for_text(&base, settle)?;
+        for _ in 0..base.len() {
+            tui.inject_key(&Key::Backspace)?;
+        }
+        tui.type_into_field(&next)?;
+        tui.inject_key(&Key::Enter)?;
+        tui.wait_for_text("Chat Completions", settle)?;
+        tui.inject_key(&Key::Enter)?;
+        tui.wait_for_text("blank: no key", settle)?;
+        tui.type_text(attempt)?;
+        tui.inject_key(&Key::Enter)?;
+        if attempt != next_key {
+            tui.wait_for_text("the endpoint refused", settle)?;
+            let kept = std::fs::read_to_string(&home.config_path)?.parse::<toml::Table>()?;
+            assert_eq!(kept, previous);
+        }
     }
-    tui.type_into_field(&next)?;
-    tui.inject_key(&Key::Enter)?;
-    tui.wait_for_text("Chat Completions", settle)?;
-    tui.inject_key(&Key::Enter)?;
-    tui.wait_for_text("blank: no key", settle)?;
-    tui.type_text(next_key)?;
-    tui.inject_key(&Key::Enter)?;
     tui.wait_for_text("Optional quota monitoring", settle)?;
     let active = std::fs::read(&activation).ok();
     if reversal == Reversal::AfterPrompt {
@@ -224,6 +257,7 @@ async fn exercise(reversal: Reversal) -> anyhow::Result<()> {
     tui.wait_for_text_gone("blank: no key", settle)?;
     assert_eq!(tui.quit_with_exit_command()?, 0);
     assert!(!String::from_utf8_lossy(tui.raw_output()).contains(KEY));
+    evidence.passed = true;
     Ok(())
 }
 

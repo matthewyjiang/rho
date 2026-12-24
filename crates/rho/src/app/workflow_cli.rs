@@ -11,6 +11,7 @@ use std::{
 use serde::{Deserialize, Serialize};
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 
+use crate::presentation::label::short_id;
 use crate::{
     cli::{Cli, WorkflowCommand, WorkflowDocumentFormat, WorkflowRunFormat},
     session_environment::SessionEnvironment,
@@ -202,7 +203,7 @@ fn run_list(
             for run in &runs {
                 println!(
                     "  {}  {:<12}  {}/{}  {}",
-                    short_uuid(&run.run_id.to_string()),
+                    short_id(&run.run_id.to_string()),
                     run.lifecycle.as_str(),
                     run.done_steps,
                     run.total_steps,
@@ -222,7 +223,7 @@ fn run_list(
             for plan in &plans {
                 println!(
                     "  {}  {} steps  {}",
-                    short_uuid(&plan.plan_id.to_string()),
+                    short_id(&plan.plan_id.to_string()),
                     plan.step_count,
                     plan.name
                 );
@@ -278,10 +279,6 @@ impl From<&RunInventoryItem> for RunListItem {
             created_at_unix_nanos: run.created_at_unix_nanos,
         }
     }
-}
-
-fn short_uuid(id: &str) -> String {
-    id.chars().take(8).collect()
 }
 
 async fn run_validate(file: &Path, inputs: &[String], cli: &Cli) -> anyhow::Result<()> {

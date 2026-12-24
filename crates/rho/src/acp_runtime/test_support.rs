@@ -40,6 +40,8 @@ pub(super) struct TestPolicy {
     pub(super) config: Vec<SessionConfigChoice>,
     /// [`AcpAgentPolicy::load_meta`].
     pub(super) load_meta: Option<Meta>,
+    /// [`AcpAgentPolicy::step_budget`].
+    pub(super) step_budget: Duration,
     pub(super) argv: Vec<OsString>,
     pub(super) env: Vec<(OsString, OsString)>,
     pub(super) protocol: AcpProtocol,
@@ -50,6 +52,9 @@ pub(super) struct TestPolicy {
     pub(super) question_meta: Option<&'static str>,
     /// [`AcpAgentPolicy::sign_in`].
     pub(super) sign_in: Option<SignIn>,
+    /// Why the policy lets no session be used, opened or reopened
+    /// ([`AcpAgentPolicy::opened`], [`AcpAgentPolicy::may_reopen`]).
+    pub(super) refuses: Option<&'static str>,
 }
 
 impl TestPolicy {
@@ -62,12 +67,14 @@ impl TestPolicy {
             auth: None,
             config: vec![],
             load_meta: None,
+            step_budget: super::handshake::HANDSHAKE_STEP_BUDGET,
             argv: vec![],
             env: vec![],
             protocol: AcpProtocol::V1,
             after_cancel: None,
             question_meta: None,
             sign_in: None,
+            refuses: None,
         }
     }
 }
@@ -116,8 +123,17 @@ impl AcpAgentPolicy for TestPolicy {
     fn session_config(&self) -> Vec<SessionConfigChoice> {
         self.config.clone()
     }
+    fn step_budget(&self) -> Duration {
+        self.step_budget
+    }
     fn load_meta(&self, _nested: super::NestedAgents) -> Option<Meta> {
         self.load_meta.clone()
+    }
+    fn opened(&self, _session: &str, _agent_version: Option<&str>) -> Result<(), String> {
+        self.refuses.map_or(Ok(()), |why| Err(why.into()))
+    }
+    fn may_reopen(&self, _session: &str) -> Result<(), String> {
+        self.refuses.map_or(Ok(()), |why| Err(why.into()))
     }
     fn decide_permission(&self, _request: &RequestPermissionRequest) -> PermissionDecision {
         self.decision

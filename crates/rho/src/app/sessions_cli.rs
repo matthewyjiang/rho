@@ -11,7 +11,8 @@ use serde::Serialize;
 use crate::{
     cli::SessionsCommand,
     export::{self, ExportWriteOptions},
-    session::{is_cross_project, DeleteOptions, Session, SessionListing, SessionSummary},
+    presentation::label::{format_updated_ago, short_id},
+    session::{is_cross_project, DeleteOptions, Session, SessionSummary},
 };
 
 pub(super) fn run(command: &SessionsCommand) -> anyhow::Result<()> {
@@ -24,9 +25,9 @@ pub(super) fn run(command: &SessionsCommand) -> anyhow::Result<()> {
             json,
         } => {
             let mut sessions = if *all_projects {
-                Session::list_all(SessionListing::PersonFacing)?
+                Session::list_all()?
             } else {
-                Session::list(&cwd, SessionListing::PersonFacing)?
+                Session::list(&cwd)?
             };
             if let Some(query) = search.as_deref() {
                 sessions.retain(|session| session_matches(session, query));
@@ -213,13 +214,7 @@ fn delete_sessions(cwd: &Path, ids: &[String], force: bool, yes: bool) -> anyhow
         targets.push(session.target());
     }
 
-    let outcome = Session::delete_targets(
-        &targets,
-        DeleteOptions {
-            force,
-            protected_session: None,
-        },
-    )?;
+    let outcome = Session::delete_targets(&targets, DeleteOptions { force })?;
 
     let counted = |count: usize, noun: &str| match count {
         0 => String::new(),
@@ -279,13 +274,7 @@ fn cleanup_missing_workspaces(force: bool, yes: bool) -> anyhow::Result<()> {
         .into_iter()
         .map(|session| session.target())
         .collect::<Vec<_>>();
-    let outcome = Session::cleanup_missing_targets(
-        &targets,
-        DeleteOptions {
-            force,
-            protected_session: None,
-        },
-    )?;
+    let outcome = Session::cleanup_missing_targets(&targets, DeleteOptions { force })?;
     for deleted in &outcome.deleted {
         if !deleted.forced_run_ids.is_empty() {
             eprintln!(
@@ -400,10 +389,6 @@ fn confirm_cross_project(session: &SessionSummary) -> anyhow::Result<()> {
     Ok(())
 }
 
-fn short_id(id: &str) -> String {
-    id.chars().take(8).collect()
-}
-
 fn one_line(text: &str) -> String {
     let text = text.replace('\n', " ");
     if text.chars().count() <= 72 {
@@ -412,23 +397,6 @@ fn one_line(text: &str) -> String {
     let mut preview = text.chars().take(71).collect::<String>();
     preview.push('…');
     preview
-}
-
-fn format_updated_ago(updated_at: u64, now: u64) -> String {
-    let age_secs = now.saturating_sub(updated_at);
-    if age_secs < 60 {
-        return format!("{age_secs}s ago");
-    }
-    let minutes = age_secs / 60;
-    if minutes < 60 {
-        return format!("{minutes}m ago");
-    }
-    let hours = minutes / 60;
-    if hours < 48 {
-        return format!("{hours}h ago");
-    }
-    let days = hours / 24;
-    format!("{days}d ago")
 }
 
 #[cfg(test)]

@@ -9,20 +9,12 @@
 //! agents and instructions are those of the session's workspace, as `rho`
 //! launched there would find them.
 //!
-//! A new session runs as the agent its client names, else the default
-//! agent, with the configured model, reasoning, fast mode, and permission
-//! mode; one opened under a `parent` then takes the permission mode and
-//! model a person chose for the sessions its choosing session starts (see
-//! `new.rs`). A reopened one runs as the agent it was saved as, which must still
-//! be defined as it was, and with the settings a client last chose for it
-//! (`rho/session/configure`), else the configured ones. Either way it takes
-//! the setup of the request that opens it, on top of the directories and
-//! parts left out its file keeps (see `setup.rs`). Its host answers
-//! approvals and questions (both reach the daemon as turn events), its
-//! children run in the daemon on the daemon-wide budget, each a child job
-//! of the session's (see `subagents.rs`), unless its setup has the client's
-//! host run them as its own threads, and an MCP server's browser login
-//! is refused rather than left waiting for a terminal nobody watches.
+//! New sessions take the agent their client names and, under a parent,
+//! the choice resolved by `new.rs`. Reopened sessions keep their saved
+//! agent and settings. Both take the client's setup (`setup.rs`).
+//! Approvals and questions reach the daemon as turn events. Children
+//! share the daemon budget unless the host runs them as its own threads.
+//! An MCP browser login is refused rather than wait for a terminal.
 //! A session whose model has no usable credentials opens only when its
 //! setup's `sign_in` is `later`, signed out as the TUI starts; otherwise
 //! the open fails with `SignInRequired`.
@@ -135,17 +127,16 @@ pub(super) enum Opening {
     /// Nothing yet: a new session in `workspace`, running as agent `agent`,
     /// the default agent when `None`, on `runtime`, which session `started_by` started
     /// through session control, if one did, on `model` in place of the
-    /// conversation model when one names it. A session an agent of another
-    /// runtime runs opens in `permission_mode` in place of the mode its
-    /// agent was bound in when its client asked for one; rho's loop takes
-    /// it once the session opened (see `set_up_new_session`).
+    /// conversation model when one names it. An explicit mode takes
+    /// precedence over the starter's; rho's loop applies it after opening.
     New {
         workspace: Workspace,
         agent: Option<String>,
         runtime: AgentRuntime,
         started_by: Option<rho_sdk::SessionId>,
         model: Option<OpensOn>,
-        permission_mode: Option<PermissionMode>,
+        asked_mode: Option<PermissionMode>,
+        chosen_mode: Option<PermissionMode>,
     },
     /// The session saved here, opened in its own workspace as the agent it
     /// was saved as.
@@ -293,6 +284,8 @@ pub(super) struct OpenWith {
 
 /// A session, open, and the config it runs with.
 pub(super) struct OpenedSession {
+    pub(super) freshness: super::Freshness,
+    pub(super) local_starter: Option<super::choices::LocalStarter>,
     /// What runs its turns.
     pub(super) engine: Engine,
     /// The config the session was built with, which every prompt reads.
@@ -303,8 +296,8 @@ pub(super) struct OpenedSession {
     /// replaces with its client's.
     pub(super) environment: SessionEnvironment,
     /// The setup the opening request brought, but its system prompt, which
-    /// the session's file keeps: what the session reopens with when pull
-    /// request news wakes it unloaded (see `pull_request_wake.rs`).
+    /// the session's file keeps: what the session reopens with when the
+    /// daemon opens it with no client (see `unattended.rs`).
     pub(super) setup: SessionSetup,
     /// The session whose delete takes it: the one it forks, for a fork, new
     /// or reopened, or the one that started it, for a subagent's.
@@ -592,6 +585,7 @@ async fn open_runtime(
     // which a client's setup, never saved, could not: a prompt carries none.
     // One another machine's session started reports to that session, which
     // its job records instead.
+    let (freshness, local_starter) = opening.admission(starter.clone());
     let starter = starter
         .map(Addressed::Here)
         .or(remote_starter.map(Addressed::There));
@@ -615,7 +609,7 @@ async fn open_runtime(
             let (Some(opener), Some(services)) = (opener, services) else {
                 anyhow::bail!("an agent's session is read from its journal, not opened");
             };
-            if let Some(refused) = rho_only.refusal() {
+            if let Some(refused) = rho_only.refusal(external.runtime()) {
                 anyhow::bail!("{refused}");
             }
             // Rho's tools the agent is served, from what the session's
@@ -634,6 +628,7 @@ async fn open_runtime(
                 subagent_pool: subagent_pool.clone(),
                 services,
                 available: available_tools,
+                added_dirs,
                 questions,
                 surfaces,
                 idle: acp_background::idle_delivery(background_wait),
@@ -642,6 +637,8 @@ async fn open_runtime(
             };
             let turns = acp_turns::open(opening, external, (opener, started), tools)?;
             return Ok(OpenedSession {
+                freshness,
+                local_starter,
                 engine: Engine::Acp(Box::new(turns)),
                 config,
                 global,
@@ -681,7 +678,8 @@ async fn open_runtime(
     // warming, not the offer.
     let cache_warming = match idle_turns {
         IdleTurns::Host if config.keep_cache_warm => CacheWarming::Host(Default::default()),
-        IdleTurns::Host | IdleTurns::Never => CacheWarming::None,
+        IdleTurns::Host => CacheWarming::Followed(Default::default()),
+        IdleTurns::Never => CacheWarming::None,
     };
     // Bound before the tools are built, so the session's pull request inbox
     // is keyed by the id it opens with, and its processes' temp dir named
@@ -826,6 +824,8 @@ async fn open_runtime(
         }
     };
     Ok(OpenedSession {
+        freshness,
+        local_starter,
         engine: Engine::Rho(Box::new(runtime)),
         config,
         global,
@@ -847,8 +847,8 @@ async fn open_runtime(
 /// agent it was saved as, refused when that agent is gone, so a reopen never
 /// runs a session as another agent (#1661), on the runtime that runs its
 /// turns. It runs the agent's current
-/// tools and model with the instructions the session was created
-/// with (see [`agent_reopen::reopened`]). A session `/agent:` rebound binds
+/// tools and model with the instructions its conversation runs
+/// on (see [`agent_reopen::reopened`]). A session `/agent:` rebound binds
 /// the root it was rebound from; the runtime then binds the child again
 /// under that root's tools, with the child's own instructions. A runtime's
 /// session agent runs its current definition, as it does a session a
@@ -990,7 +990,7 @@ fn bind_agent(
         config,
         environment.credentials().as_ref(),
     )?;
-    bound.origin = (bound.definition() == &entry.definition).then_some(entry.metadata.origin);
+    bound.origin = Some(entry.metadata.origin);
     Ok(bound)
 }
 

@@ -21,7 +21,8 @@ use rho_protocol::{
     ForgeService, FsService, GitService, HostInfo, HostInfoParams, HostPath, HostService,
     HostStreamWriter, LoginStream, RpcError, RuntimeInstallParams, RuntimeInstallResponse,
     RuntimeLoginCodeParams, RuntimeLoginCodeResponse, RuntimeLoginParams, RuntimeLoginResponse,
-    RuntimeSignInStatusParams, RuntimeSignInStatusResponse, ShellService,
+    RuntimeSignInStatusParams, RuntimeSignInStatusResponse, ShellService, WorktreeDeleteParams,
+    WorktreeDeleteResponse, WorktreeListParams, WorktreeListResponse,
 };
 
 use super::{
@@ -98,13 +99,15 @@ impl Machine {
     }
 
     /// The machine of the daemon `this_machine`, which its links name,
-    /// whose sessions a linked machine controls are `sessions`.
+    /// whose sessions a linked machine controls are `sessions`, and which
+    /// passes the settings `shared` holds on to linked machines.
     pub(super) fn with_mesh(
         mut self,
         this_machine: ThisMachine,
         sessions: std::sync::Arc<super::sessions::Sessions>,
+        shared: std::sync::Arc<super::shared_setup::SharedStore>,
     ) -> Self {
-        self.mesh = Mesh::of(this_machine, sessions);
+        self.mesh = Mesh::of(this_machine, sessions, shared);
         self.devices.reach_mesh(self.mesh.reach());
         self
     }
@@ -259,6 +262,23 @@ impl Machine {
         self.sessions
             .upgrade()
             .ok_or_else(|| RpcError::new(ErrorCode::DaemonStopping, "daemon stopping"))
+    }
+}
+
+impl rho_protocol::WorktreeService for Machine {
+    async fn list(&self, params: WorktreeListParams) -> Result<WorktreeListResponse, RpcError> {
+        let sessions = self.sessions()?;
+        let folders = sessions.list_worktree_folders(params.measure).await?;
+        Ok(WorktreeListResponse::new(folders))
+    }
+
+    async fn delete(
+        &self,
+        params: WorktreeDeleteParams,
+    ) -> Result<WorktreeDeleteResponse, RpcError> {
+        let sessions = self.sessions()?;
+        let results = sessions.delete_worktree_folders(params.worktrees).await?;
+        Ok(WorktreeDeleteResponse::new(results))
     }
 }
 
@@ -471,6 +491,10 @@ impl HostService for Machine {
     /// Answered from what this machine's `rho mcp serve` records.
     fn mcp_status(&self) -> &impl rho_protocol::McpStatusService {
         &super::mcp_status::McpStatus
+    }
+
+    fn worktrees(&self) -> &impl rho_protocol::WorktreeService {
+        self
     }
 }
 

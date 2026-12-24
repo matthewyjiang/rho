@@ -1,8 +1,8 @@
 use pretty_assertions::assert_eq;
 
 use super::{
-    install_script_ref, latest_app_release_tag, release_tag_to_version, version_is_newer, By,
-    InstallMethod, Plan, Printed, Release, Report, ScoopFolder, ScoopInstallScope, Updater,
+    install_script_ref, version_is_newer, By, InstallMethod, Plan, Printed, Report, ScoopFolder,
+    ScoopInstallScope, Updater,
 };
 
 /// What an update said, in order, and where `rho update` prints it.
@@ -118,44 +118,6 @@ fn install_script_ref_accepts_release_tags_and_rejects_shell_metacharacters() {
     assert_eq!(install_script_ref(String::new()), "main");
 }
 
-// Covers: another workspace package's major release must not become a rho update.
-// Owner: update release selection
-#[test]
-fn selects_latest_published_app_release() {
-    let releases = [
-        Release {
-            tag_name: "rho-providers-v3.0.0".into(),
-            draft: false,
-            prerelease: false,
-        },
-        Release {
-            tag_name: "rho-coding-agent-v2.3.0".into(),
-            draft: true,
-            prerelease: false,
-        },
-        Release {
-            tag_name: "rho-coding-agent-vbroken".into(),
-            draft: false,
-            prerelease: false,
-        },
-        Release {
-            tag_name: "rho-coding-agent-v2.2.0".into(),
-            draft: false,
-            prerelease: false,
-        },
-    ];
-
-    assert_eq!(
-        latest_app_release_tag(&releases),
-        Some("rho-coding-agent-v2.2.0")
-    );
-    assert_eq!(
-        release_tag_to_version("rho-coding-agent-v2.2.0").as_deref(),
-        Some("2.2.0")
-    );
-    assert_eq!(release_tag_to_version("rho-providers-v3.0.0"), None);
-}
-
 // Covers: a development build such as 3.0.0-alpha.dev is not offered
 // the last 2.x release as an update, is offered the 3.0.0 betas and
 // 3.0.0 once they ship, and is not newer or older than another build of
@@ -250,4 +212,22 @@ fn scoop_update_command_refreshes_buckets_then_updates_rho() {
         assert_eq!(super::scoop::command_display(scope), expected);
         assert_eq!(method.update_command("main").unwrap(), expected);
     }
+}
+
+// Covers: `install.ps1` finds a release, or says why not, in the Windows
+// PowerShell people run it in, whose web requests and JSON differ from
+// PowerShell 7's, which `scripts/install_tests.sh` tests on Linux.
+// Owner: install.ps1 release lookup
+#[cfg(windows)]
+#[test]
+fn install_ps1_lookup_works_in_windows_powershell() {
+    let script =
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../scripts/install_tests.ps1");
+    let output = std::process::Command::new("powershell.exe")
+        .args(["-NoProfile", "-ExecutionPolicy", "Bypass", "-File"])
+        .arg(script)
+        .env_remove("PSModulePath")
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{output:?}");
 }

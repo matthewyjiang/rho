@@ -3,7 +3,7 @@
 
 use std::{fs, path::PathBuf};
 
-use super::{fail_teardown, poll_until, DAEMON_TEARDOWN_TIMEOUT};
+use super::{fail_teardown, poll_until, unfinished_exit, DAEMON_TEARDOWN_TIMEOUT};
 use crate::env::IsolatedHome;
 
 /// The socket file, `run/rho/<id>/daemon.sock`: the sandbox's one rho home
@@ -42,25 +42,32 @@ pub(super) fn kill(pid: u32) {
 ///
 /// It does not block: the daemon releases its lock when its run returns,
 /// and the async runtime then shuts down before the process exits, which
-/// a stuck blocking task could hold up for good.
-pub(super) fn reap(pid: u32) {
-    let Some(pid) = pid_of(pid) else {
+/// a stuck blocking task could hold up for good. A child still running
+/// [`DAEMON_TEARDOWN_TIMEOUT`] later is described, killed, and fails the
+/// teardown.
+pub(super) fn reap(home: &IsolatedHome, pid: u32) {
+    let Some(child) = pid_of(pid) else {
         return;
     };
     // SAFETY: a null status pointer is allowed, and WNOHANG never blocks.
     // `waitpid` is 0 while our child runs, its pid once reaped, and -1
     // (ECHILD) for a process that is not our child.
-    let finished = || unsafe { libc::waitpid(pid, std::ptr::null_mut(), libc::WNOHANG) != 0 };
+    let finished = || unsafe { libc::waitpid(child, std::ptr::null_mut(), libc::WNOHANG) != 0 };
     if poll_until(DAEMON_TEARDOWN_TIMEOUT, finished) {
         return;
     }
-    // SAFETY: as for `kill`; this blocking `waitpid` returns once SIGKILL
-    // ends our child.
-    unsafe {
-        libc::kill(pid, libc::SIGKILL);
-        libc::waitpid(pid, std::ptr::null_mut(), 0);
+    let mut failure = unfinished_exit(home, pid);
+    if finished() {
+        // Slow rather than stuck. It is reaped, so its pid may be another
+        // process's by now: no kill.
+        failure.push_str("\n--- it exited by itself while this was collected ---");
+    } else {
+        // SAFETY: as for `kill`; this blocking `waitpid` returns once SIGKILL
+        // ends our child.
+        unsafe {
+            libc::kill(child, libc::SIGKILL);
+            libc::waitpid(child, std::ptr::null_mut(), 0);
+        }
     }
-    fail_teardown(&format!(
-        "rho daemon (pid {pid}) released its lock but had not exited DAEMON_TEARDOWN_TIMEOUT ({DAEMON_TEARDOWN_TIMEOUT:?}) later"
-    ));
+    fail_teardown(&failure);
 }

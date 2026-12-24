@@ -63,9 +63,8 @@ string_id! {
     /// call's turn saved included: across the daemon unloading and
     /// reloading the session, restarting, and an attach resuming after an
     /// entry. A ref to an item it does not keep, such as a `diff`'s whole
-    /// files or an image of a call that failed, which only live events
-    /// show, stays good while the session's stream still buffers the event
-    /// that carried it.
+    /// files, which only live events show, stays good while the session's
+    /// stream still buffers the event that carried it.
     ToolOutputRef
 }
 
@@ -184,9 +183,10 @@ pub enum SessionEvent {
         message: MessageId,
         content: Vec<ContentBlock>,
         /// Present when the message is a steer that just applied: it crossed
-        /// into the conversation for the turn's next model request, under
-        /// the id [`super::SESSION_STEER`] answered with. Replayed history
-        /// carries none.
+        /// into the conversation, for the turn's next model request or as
+        /// [`Self::SteeringDelivered`] says, under the id
+        /// [`super::SESSION_STEER`] answered with. Replayed history carries
+        /// none.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         steer: Option<SteerId>,
     },
@@ -263,7 +263,8 @@ pub enum SessionEvent {
     /// output sends [`Self::ResponseDiscarded`] first.
     ProviderRetry {
         reason: RetryReason,
-        /// How long the provider said to wait before the next request.
+        /// How long the turn waits, from this event, before it asks again.
+        /// Absent when no wait is scheduled.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         retry_after_ms: Option<u64>,
     },
@@ -329,12 +330,14 @@ pub enum SessionEvent {
     },
     /// The provider already took steer `id` mid-request: it can no longer
     /// be withdrawn ([`super::SESSION_UNSTEER`]), and still applies, as a
-    /// [`Self::UserMessage`] carrying `id`, at the turn's next model request.
+    /// [`Self::UserMessage`] carrying `id`, at the turn's next model request,
+    /// or before the turn's end when it fails or is cancelled first.
     SteeringDelivered { id: SteerId },
     /// The daemon's keep-warm of the session's provider prompt cache
     /// changed: it started or stopped warming, sent a ping, or a ping
-    /// cost something. Sent only for a session whose `process` tool offers
-    /// `keep_warm`. Why warming stopped early is a [`Self::Notice`].
+    /// cost something. Sent only for a session the daemon can keep warm, also
+    /// after a switch to a model it cannot. Why warming stopped early is a
+    /// [`Self::Notice`].
     CacheWarm {
         /// The pings sent, while the daemon warms the cache: a process
         /// holds it and no turn runs. Absent otherwise.
@@ -411,6 +414,15 @@ pub enum SessionEvent {
     /// `SessionOptions` is not `#[non_exhaustive]`, so a field is a major
     /// change; until then a reset replay carries the choice as this event.
     StartedSessionDefaults(super::StartedSessionDefaults),
+    /// Sent after [`Self::Engine`] on reset when there is a source, and
+    /// with [`Self::StartedSessionDefaults`] whenever either changes.
+    ///
+    /// # Next major
+    ///
+    /// NEXT_MAJOR(rho-protocol): fold StartedSessionsSource into StartedSessionDefaults.
+    ///
+    /// A new field would break Rust struct literals. Read both events until then.
+    StartedSessionsSource(super::StartedSessionsSource),
     /// Persistent reasoning for new user turns. Sent on reset when supported,
     /// and whenever availability or the setting changes. No event on reset,
     /// or `enabled` absent, means unavailable. Never inherited or restored.

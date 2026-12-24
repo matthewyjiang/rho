@@ -40,7 +40,7 @@ use crate::{
 
 mod terminal;
 
-pub(super) use terminal::outcome_exit;
+pub(super) use terminal::{outcome_exit, CUT_OFF};
 
 /// Error returned after an automation run has cleaned up and selected a stable exit code.
 #[derive(Clone, Debug)]
@@ -506,6 +506,9 @@ fn emit_and_exit_terminal(
         RunTerminal::Finished { answer, outcome } => {
             if jsonl.is_none() {
                 write_text_answer(&answer, has_reporter)?;
+            }
+            if answer.stop_reason() == rho_sdk::StopReason::MaxTokens {
+                eprintln!("rho: {CUT_OFF}");
             }
             match terminal::outcome_exit(&outcome) {
                 Ok(()) => (RunEnd::completed(), Ok(())),

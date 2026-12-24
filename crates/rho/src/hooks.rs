@@ -56,7 +56,7 @@ pub(crate) use catalog::{
 };
 pub use catalog::{HookCatalog, TRUST_PROJECT_HOOKS_ENV};
 pub use config::HookConfigError;
-pub(crate) use diagnostics::{HookContractView, HookListedStatus};
+pub(crate) use diagnostics::{HookActivityView, HookContractView, HookListedStatus};
 pub use diagnostics::{HookInspector, HookReport, HookSnapshot};
 pub use dispatch::HookEngine;
 pub(crate) use dispatch::WorkflowNodeFinished;

@@ -14,7 +14,7 @@ use super::{
     retention::{self, ENDED_RUNS_KEPT},
     state::TransitionRefused,
     unix_now, Admission, JobAgent, JobEvent, JobId, JobRecord, JobState, JobStore, JobSubject,
-    Keeping, SentSteer, TurnEnd, TurnRecord,
+    Keeping, RemovedWorktree, SentSteer, TurnEnd, TurnRecord,
 };
 use crate::{
     app::mesh::addressed::Addressed,
@@ -466,23 +466,23 @@ impl JobRegistry {
         }
     }
 
-    /// Records that the daemon's cleanup removed job `id`'s worktree with
-    /// `commit` checked out, or, with `None`, that it is on disk again.
+    /// Records that the daemon removed job `id`'s worktree as `removed`
+    /// says, or, with `None`, that it is on disk again. An error says that
+    /// the record, right in memory, could not be saved for a later daemon.
     /// Not a transition: `updated_at` keeps when the job was last used.
-    pub(in crate::app::daemon_host) fn set_worktree_removed_at(
+    pub(in crate::app::daemon_host) fn set_worktree_removed(
         &self,
         id: &JobId,
-        removed: Option<(String, std::path::PathBuf)>,
-    ) {
+        removed: Option<RemovedWorktree>,
+    ) -> io::Result<()> {
         let mut jobs = self.lock();
         let Some(record) = jobs.get_mut(id) else {
-            return;
+            return Ok(());
         };
-        let (commit, git_dir) = removed.unzip();
-        if record.worktree_removed_at != commit || record.worktree_git_dir != git_dir {
-            record.worktree_git_dir = git_dir;
-            record.worktree_removed_at = commit;
-            persist(&self.store, record);
+        record.set_removed_worktree(removed);
+        match record.keeping {
+            Keeping::Stored => self.store.write(record),
+            Keeping::MemoryOnly => Ok(()),
         }
     }
 
@@ -961,9 +961,16 @@ pub(in crate::app::daemon_host) use questions::{HeldBy, QuestionState, SavedQues
 mod hops;
 pub(in crate::app::daemon_host) use hops::PeerHops;
 
+#[path = "registry_opening.rs"]
+mod opening;
+
 #[path = "registry_prompted.rs"]
 mod prompted;
 pub(in crate::app::daemon_host) use prompted::{PersonWaits, WorkLeft};
+
+#[path = "registry_reports.rs"]
+mod reports;
+pub(in crate::app::daemon_host) use reports::{KeptReport, UntoldReport};
 
 #[path = "registry_seen.rs"]
 mod seen;

@@ -202,6 +202,14 @@ async fn status_lists_each_account_as_gh_does() {
 }
 
 /// The pull request the act tests act on.
+/// A custom action, which only an adapter offers.
+fn custom() -> ForgePullRequestAction {
+    ForgePullRequestAction::Custom {
+        id: "merge_when_green".to_owned(),
+        head_oid: None,
+    }
+}
+
 fn pull_request(number: u32) -> PullRequestId {
     PullRequestId::new("github.com", "acme", "rho", number)
 }
@@ -307,6 +315,7 @@ async fn act_runs_gh_on_the_repository_and_says_why_it_failed() {
     let unknown = [
         act(1, merge(PullRequestMergeMethod::Unknown)).await,
         act(1, ForgePullRequestAction::Unknown).await,
+        act(1, custom()).await,
         act(1, merge_at(PullRequestMergeMethod::Squash, "4b825dc")).await,
         act(1, merge_at(PullRequestMergeMethod::Squash, "--admin")).await,
         act(1, merge_at(PullRequestMergeMethod::Squash, &"g".repeat(40))).await,
@@ -385,11 +394,13 @@ async fn act_by_host_runs_the_gh_that_serves_the_host() {
     assert_eq!(refused.code, ErrorCode::HostCallFailed.code());
     assert!(refused.message.contains("other.example.com"), "{refused:?}");
     assert!(!refused.message.contains("gho_secret"), "{refused:?}");
-    let unknown = act("github.com", ForgePullRequestAction::Unknown).await;
-    assert_eq!(
-        unknown.map_err(|error| error.code),
-        Err(ErrorCode::InvalidParams.code())
-    );
+    for action in [ForgePullRequestAction::Unknown, custom()] {
+        let unknown = act("github.com", action).await;
+        assert_eq!(
+            unknown.map_err(|error| error.code),
+            Err(ErrorCode::InvalidParams.code())
+        );
+    }
     assert!(!args.exists(), "gh ran for an action it was refused");
 
     let without_gh = with_config(machine_in(&[]), "");

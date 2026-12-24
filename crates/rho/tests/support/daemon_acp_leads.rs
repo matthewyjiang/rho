@@ -21,6 +21,8 @@ use super::{
     sessions::{settled_job, Sandbox},
 };
 
+#[path = "daemon_acp_leads_dirs.rs"]
+mod dirs;
 #[path = "daemon_acp_leads_reports.rs"]
 mod reports;
 #[path = "daemon_acp_leads_runtimes.rs"]
@@ -135,9 +137,20 @@ RHO_TUI_TEST_MODE=matrix exec 'RHO' __acp-fixture-agent --script "ROOT/$turn.$n.
     /// Scripts turn `turn` of the session in `folder`, whole at once for the
     /// shim that waits for it.
     fn script_in(&self, folder: &Path, turn: usize, steps: Vec<Value>) {
-        let steps: Vec<Value> = [json!({"step": "running"})]
+        self.script_prompts_in(folder, turn, vec![steps]);
+    }
+
+    /// [`Self::script_in`] for a turn whose agent is prompted more than once:
+    /// what it does on each prompt.
+    fn script_prompts_in(&self, folder: &Path, turn: usize, prompts: Vec<Vec<Value>>) {
+        let prompts: Vec<Vec<Value>> = prompts
             .into_iter()
-            .chain(steps)
+            .map(|steps| {
+                [json!({"step": "running"})]
+                    .into_iter()
+                    .chain(steps)
+                    .collect()
+            })
             .collect();
         let mode = |value: &str| json!({"value": value, "name": value});
         let script = json!({"turns": [], "v2": {
@@ -147,7 +160,8 @@ RHO_TUI_TEST_MODE=matrix exec 'RHO' __acp-fixture-agent --script "ROOT/$turn.$n.
                 "options": [mode("default"), mode("plan"), mode("bypassPermissions")],
             }],
             "mcp_over_acp": true,
-            "turns": [steps],
+            "added_dirs": true,
+            "turns": prompts,
         }});
         let staged = self.file_in(folder, turn, "staged");
         std::fs::write(&staged, script.to_string()).unwrap();

@@ -158,6 +158,8 @@ auth = "api-key"
 # Keep matrix runs on the isolated file store so /login never prompts and
 # never touches the developer OS keyring.
 credential_store = "file"
+# Named, so that no start waits for a mode the file may not hold yet.
+permission_mode = "bypass"
 "#,
         )
         .context("failed to write isolated config.toml")?;

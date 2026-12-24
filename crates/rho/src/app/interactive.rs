@@ -4,7 +4,7 @@ use crate::{
     cli::Cli,
     config::Config,
     herdr::HerdrReporter,
-    session::{Session, SessionListing, SessionSummary, SessionTarget},
+    session::{Session, SessionSummary, SessionTarget},
     tui::{self, ApplicationServices, RuntimeModelView, SessionBootstrap, TuiBootstrap},
 };
 
@@ -38,7 +38,8 @@ mod daemon;
 /// Session an interactive launch starts in, chosen from `--resume` / `--continue`.
 enum StartupSession<'a> {
     Fresh,
-    Picker,
+    /// `--resume`: a new session under the list of sessions.
+    List,
     /// `--resume <ID>`: local-then-global id prefix resolution.
     ById(&'a str),
     /// `--continue`: the newest session in the current workspace.
@@ -49,14 +50,14 @@ impl<'a> StartupSession<'a> {
     fn from_cli(cli: &'a Cli, cwd: &std::path::Path) -> anyhow::Result<Self> {
         if cli.continue_latest {
             // An empty workspace starts fresh so `rho -c` is always safe to run.
-            let latest = Session::list(cwd, SessionListing::PersonFacing)?
+            let latest = Session::list(cwd)?
                 .into_iter()
                 .find(SessionSummary::has_messages);
             return Ok(latest.map_or(Self::Fresh, |summary| Self::Latest(summary.target())));
         }
         Ok(match &cli.resume {
             Some(Some(id)) => Self::ById(id),
-            Some(None) => Self::Picker,
+            Some(None) => Self::List,
             None => Self::Fresh,
         })
     }
@@ -164,7 +165,7 @@ async fn run_inner(startup: Startup<'_>) -> anyhow::Result<()> {
         session: SessionBootstrap {
             no_save: cli.no_save,
             session_id: daemon.saved_id().map(str::to_owned),
-            open_resume_picker: matches!(startup_session, StartupSession::Picker),
+            open_sessions_at_start: matches!(startup_session, StartupSession::List),
             resume_launch,
             startup_prompt: cli.prompt.clone(),
             daemon,
@@ -190,6 +191,6 @@ async fn run_inner(startup: Startup<'_>) -> anyhow::Result<()> {
         },
     })
     .await;
-    tui::print_exit_receipt(result?.as_ref())?;
+    tui::print_exit_report(&result?)?;
     Ok(())
 }

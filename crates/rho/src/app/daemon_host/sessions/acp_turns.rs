@@ -56,15 +56,14 @@ use super::{
 };
 use crate::{
     acp_runtime::person::{Attendance, Heard, Person},
-    added_dirs::AddedDirs,
+    added_dirs::{saved_dirs, AddedDirs, METADATA_KEY},
     app::{
         agent_binding::{CliRunInputs, ExternalAgent},
         daemon_host::{jobs::JobRecord, subagents::failure_kind, wire::state_event},
         prompt_content::Prompt,
         session_events::{runtime_model, ExternalEvents},
-        session_runtime::{
-            first_user_message, stamp_origin, StartedSessions, TitleJob, TitleState,
-        },
+        session_runtime::{first_user_message, stamp_origin, TitleJob, TitleState},
+        starter_report::StarterReport,
         subagent_pool::ChildObserver,
         title_agent::TitleRequest,
     },
@@ -104,16 +103,21 @@ pub(super) fn open(
 ) -> anyhow::Result<AcpTurns> {
     let agent = agent.attended_as(attendance(started, opener));
     let workspace = opening.cwd().to_path_buf();
+    let fresh = matches!(opening, Opening::New { .. });
+    let added_dirs = tools.added_dirs.clone();
     let mut turns = match opening {
         Opening::New {
             started_by,
-            permission_mode,
+            asked_mode,
+            chosen_mode,
             ..
         } => {
             // Checked before the file is written, which names it; the
             // set-up keeps an asked or chosen one (`new.rs`).
             let mut agent = agent;
-            let mode = permission_mode.unwrap_or(agent.permission_mode());
+            let mode = asked_mode
+                .or(chosen_mode)
+                .unwrap_or(agent.permission_mode());
             if let Err(refused) = agent.set_permission_mode(mode) {
                 return Err(ModeUnsupported::of(&agent, mode, &refused).into());
             }
@@ -138,6 +142,13 @@ pub(super) fn open(
             "its agent, of another runtime, keeps the conversation, which Rho cannot fork"
         ),
     }?;
+    if let Err(error) = turns.add_dirs(added_dirs) {
+        // A new session whose open fails leaves nothing saved.
+        if fresh {
+            turns.discard();
+        }
+        return Err(error);
+    }
     // Without one, the agent's own subagent tools stay off.
     turns.children = match turns.agent.starts_subagents() {
         true => tools.subagent_pool.child_observer(),
@@ -152,7 +163,10 @@ pub(super) struct AcpTurns {
     id: SessionId,
     workspace: PathBuf,
     agent: ExternalAgent,
-    file: StoredSession,
+    file: Arc<StoredSession>,
+    /// The directories the session added beside its workspace, which the
+    /// agent gets each time its conversation opens.
+    added_dirs: AddedDirs,
     /// The agent's status and attach journal.
     artifacts: PathBuf,
     /// The conversation the file holds: each prompt, and each reply.
@@ -172,8 +186,6 @@ pub(super) struct AcpTurns {
     children: Option<Arc<dyn ChildObserver>>,
     /// Whether the session asked rho's title agent to name it yet.
     title: TitleState,
-    /// What the sessions it starts open with (see `started.rs`).
-    started_sessions: StartedSessions,
     /// What the first run of the agent's conversation carries ahead of its
     /// prompt, for a session a handoff moved to it (see `handed_off.rs`):
     /// sent until a run starts that conversation.
@@ -205,7 +217,8 @@ impl AcpTurns {
             id,
             workspace,
             agent,
-            file,
+            file: Arc::new(file),
+            added_dirs: AddedDirs::default(),
             artifacts,
             history: Vec::new(),
             agent_session: None,
@@ -214,7 +227,6 @@ impl AcpTurns {
             tools: None,
             children: None,
             title: TitleState::Unasked,
-            started_sessions: StartedSessions::default(),
             handoff_summary: None,
             earlier: Vec::new(),
         })
@@ -258,10 +270,6 @@ impl AcpTurns {
             .transpose()
             .map_err(|_| anyhow::anyhow!("the session runs in a mode this rho does not know"))?;
         settings::restore(&mut agent, &artifacts, handed_off_mode)?;
-        // Without a choice in its folder, it keeps what its file kept, as
-        // Rho's loop did before a handoff.
-        let started_sessions =
-            started::read_kept(&artifacts).unwrap_or_else(|| StartedSessions::saved_in(&file));
         let (history, handoff_summary, earlier) = match handed_off {
             Some(handed_off) => (
                 handed_off.history,
@@ -282,7 +290,8 @@ impl AcpTurns {
             workspace: file.cwd().to_path_buf(),
             model: model_of(&agent),
             agent,
-            file,
+            file: Arc::new(file),
+            added_dirs: AddedDirs::default(),
             artifacts,
             history,
             prompted: agent_session.is_some(),
@@ -291,10 +300,27 @@ impl AcpTurns {
             tools: None,
             children: None,
             title: TitleState::Unasked,
-            started_sessions,
             handoff_summary,
             earlier,
         })
+    }
+
+    /// Runs the session with `added`, the directories it opens with. Those
+    /// its file does not name yet are saved now: every later save keeps what
+    /// the file last named, and the session may close before its next turn.
+    fn add_dirs(&mut self, added: AddedDirs) -> anyhow::Result<()> {
+        let saved = saved_dirs(self.file.session_metadata(METADATA_KEY)?.as_deref());
+        if added.as_slice().iter().any(|dir| !saved.contains(dir)) {
+            self.file
+                .save_engine_dirs(&added, &self.history, self.model.clone())?;
+        }
+        self.added_dirs = added;
+        Ok(())
+    }
+
+    /// The directories the session added beside its workspace.
+    pub(super) fn added_dirs(&self) -> &AddedDirs {
+        &self.added_dirs
     }
 
     /// Deletes the session, its file and the agent's artifacts, as for a
@@ -317,7 +343,7 @@ impl AcpTurns {
     }
 
     /// The session's file.
-    pub(super) fn file(&self) -> &StoredSession {
+    pub(super) fn file(&self) -> &Arc<StoredSession> {
         &self.file
     }
 
@@ -385,9 +411,6 @@ impl AcpTurns {
             self.options(),
             self.agent_id().to_owned(),
         );
-        feed.seed_started_session_defaults(super::options::started_session_defaults(
-            &self.started_sessions,
-        ));
         feed.seed_runtime_options(self.runtime_options().clone().into());
         let earlier = std::mem::take(&mut self.earlier);
         handed_off::publish_earlier(&feed, &earlier, &self.workspace);
@@ -519,7 +542,7 @@ impl AcpTurns {
                     "could not keep the mode an approved plan moved the agent to"
                 );
             }
-            view.session.feed.update_options(self.options());
+            view.session.update_options(self.options());
         }
         if let Some(agent_session) = &status.runtime_session_id {
             self.agent_session = Some(agent_session.clone());
@@ -570,7 +593,7 @@ impl AcpTurns {
                 config: (*config).clone(),
                 config_path: session.settings.agent_path().to_path_buf(),
                 cwd: self.workspace.clone(),
-                added_dirs: AddedDirs::default(),
+                added_dirs: self.added_dirs.clone(),
                 environment: session.environment.clone(),
                 session: self.id.clone(),
                 input: crate::title::session_input(first),
@@ -653,6 +676,7 @@ impl AcpTurns {
             news,
             mapped: ExternalEvents::default(),
             unsent: UnsentPrompt::in_folder(&self.artifacts),
+            report: self.tools.as_ref().and_then(ServedTools::report).cloned(),
         });
         let inputs = CliRunInputs {
             prompt,
@@ -697,12 +721,14 @@ impl AcpTurns {
         let mut left_plan_for = None;
         let agent = &self.agent;
         let artifacts = &self.artifacts;
+        let added_dirs = self.added_dirs.as_slice().to_vec();
         let allowed = &mut self.allowed;
         let run = async move {
             let mut launch = agent.launch(inputs);
             let overrides = launch.overrides_mut();
             overrides.observer = Some(observer);
             overrides.resume = resume;
+            overrides.added_dirs = added_dirs;
             overrides.journal = journal;
             overrides.prompt_record = record;
             overrides.person = person;
@@ -898,6 +924,8 @@ struct TurnObserver {
     /// Cleared as the run sends its prompt, on the run's task, so a daemon
     /// stopped right after still finds it cleared.
     unsent: UnsentPrompt,
+    /// Where the turn makes its reports (see `app::starter_report`).
+    report: Option<StarterReport>,
 }
 
 impl RunObserver for TurnObserver {
@@ -915,6 +943,9 @@ impl RunObserver for TurnObserver {
     }
 
     fn replied(&mut self, reply: &str) {
+        if let Some(report) = &self.report {
+            report.replied(reply);
+        }
         let _ = self.news.send(TurnNews::Replied(reply.to_owned()));
     }
 

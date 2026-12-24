@@ -137,6 +137,7 @@ fn offer(auth_kind: ProviderAuthKind) -> Offer {
     let (label, leads) = match auth_kind {
         // Nothing to ask for, so a machine with only this finishes first.
         ProviderAuthKind::None => ("No sign-in", true),
+        ProviderAuthKind::Command { .. } => ("Credential command", true),
         ProviderAuthKind::ApiKey { .. } => ("API key", false),
         // How most people pay for OpenAI, so it comes before the API key.
         ProviderAuthKind::CodexOAuth { .. } => ("ChatGPT account", true),

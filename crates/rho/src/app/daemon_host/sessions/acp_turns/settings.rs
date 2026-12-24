@@ -176,6 +176,15 @@ impl super::AcpTurns {
         self.keep(next)
     }
 
+    /// Runs the session just opened in `mode`, without keeping it: its
+    /// folder still holds the one a person chose.
+    pub(in crate::app::daemon_host::sessions) fn open_in(
+        &mut self,
+        mode: PermissionMode,
+    ) -> anyhow::Result<()> {
+        self.agent.set_permission_mode(mode)
+    }
+
     /// Runs later turns on `model`, kept with the session; one the session
     /// could not keep is refused. The agent refuses a model it does not
     /// offer as the next turn starts.
@@ -224,8 +233,8 @@ impl super::AcpTurns {
         self.keep(next)
     }
 
-    /// The options the session shows: the agent's model, and its mode
-    /// among those its runtime's fence takes.
+    /// The options the session shows: the agent's model, its mode among
+    /// those its runtime's fence takes, and its added directories.
     pub(in crate::app::daemon_host::sessions) fn options(&self) -> wire::SessionOptions {
         let identity = self.agent.agent().artifact_identity();
         let mut options = external_options(
@@ -239,6 +248,7 @@ impl super::AcpTurns {
             .into_iter()
             .map(wire::PermissionMode::from)
             .collect();
+        options.added_dirs = self.added_dirs.as_slice().to_vec();
         options
     }
 
@@ -294,4 +304,4 @@ impl super::AcpTurns {
 
 #[cfg(test)]
 #[path = "settings_tests.rs"]
-mod tests;
+pub(in crate::app::daemon_host::sessions) mod tests;

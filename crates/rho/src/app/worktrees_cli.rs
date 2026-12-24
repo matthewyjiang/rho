@@ -2,56 +2,153 @@
 //! or running, about the worktrees in its worktree directory (#1673).
 //! `prune` removes those that are clean and merged and prints what it did
 //! with each, or with `--dry-run` what it would do; `status` lists each
-//! with the space it takes and what pruning would free.
+//! with the space it takes and what pruning would free, and the other
+//! folders left there; `delete` deletes the ones named ([`delete`]).
 
-use std::io::IsTerminal as _;
+use std::{io::IsTerminal as _, path::PathBuf};
 
-use rho_protocol::{methods, WorktreePruneParams, WorktreeReport, WorktreeVerdict};
+use rho_protocol::{
+    methods, Client, DaemonFeature, WorktreeContents, WorktreeFolder, WorktreeHead,
+    WorktreeListParams, WorktreePruneParams, WorktreeReport, WorktreeVerdict,
+};
 
 use super::daemon_cli::{self, Reach};
 use crate::cli::WorktreesCommand;
 use crate::daemon::ConnectAs;
 
+mod delete;
+
 pub(super) async fn run(command: &WorktreesCommand) -> anyhow::Result<()> {
     match command {
         WorktreesCommand::Prune { dry_run } => {
-            let reports = ask(*dry_run, /*measure*/ false).await?;
+            let client = connect(*dry_run, ConnectAs::Command).await?;
+            let reports = ask(&client, *dry_run, /*measure*/ false).await?;
             print!("{}", prune_text(&reports, *dry_run));
         }
         WorktreesCommand::Status => {
-            let reports = ask(/*dry_run*/ true, /*measure*/ true).await?;
-            print!("{}", status_text(&reports));
+            // A frontend's connection, which alone may list the folders.
+            let client = connect(/*dry_run*/ true, ConnectAs::Frontend).await?;
+            print!("{}", status_text(rows(&client).await?));
         }
+        WorktreesCommand::Delete { worktrees, yes } => delete::run(worktrees, *yes).await?,
     }
     Ok(())
 }
 
-/// The daemon's report of a prune, removing nothing when `dry_run`, and
-/// with each worktree's size when it does and `measure`.
-async fn ask(dry_run: bool, measure: bool) -> anyhow::Result<Vec<WorktreeReport>> {
+async fn connect(dry_run: bool, connect_as: ConnectAs) -> anyhow::Result<Client> {
     // A dry run must change nothing, so it only asks a daemon already
     // running: one started here would run its own pass a minute later.
     let reach = match dry_run {
         true => Reach::Running,
         false => Reach::StartIfNeeded,
     };
-    let connection = daemon_cli::connect_with(reach, ConnectAs::Command).await?;
-    // The daemon answers once it has checked them all, which takes seconds
-    // when git's files are not in the disk cache.
-    if std::io::stderr().is_terminal() {
-        eprintln!("checking worktrees...");
-    }
-    let pruned = connection
-        .client
+    Ok(daemon_cli::connect_with(reach, connect_as).await?.client)
+}
+
+/// The daemon's report of a prune, removing nothing when `dry_run`, and
+/// with each worktree's size when it does and `measure`.
+async fn ask(client: &Client, dry_run: bool, measure: bool) -> anyhow::Result<Vec<WorktreeReport>> {
+    note_checking();
+    let pruned = client
         .request::<methods::WorktreePrune>(&WorktreePruneParams { dry_run, measure })
         .await?;
     Ok(pruned.worktrees)
 }
 
+/// Says that the daemon is at it: it answers once it has checked them all,
+/// which takes seconds when git's files are not in the disk cache.
+fn note_checking() {
+    if std::io::stderr().is_terminal() {
+        eprintln!("checking worktrees...");
+    }
+}
+
+/// A line of `rho worktrees status`.
+struct Row {
+    bytes: Option<u64>,
+    removable: bool,
+    /// What it has checked out, if it is a worktree git can read.
+    head: Option<String>,
+    path: PathBuf,
+    reason: String,
+}
+
+/// Every folder in the worktree directory, or from a daemon that can't list
+/// them every worktree a prune checks.
+async fn rows(client: &Client) -> anyhow::Result<Vec<Row>> {
+    if !client
+        .daemon_features()
+        .contains(&DaemonFeature::WorktreeDelete)
+    {
+        let reports = ask(client, /*dry_run*/ true, /*measure*/ true).await?;
+        return Ok(reports.iter().map(Row::of_report).collect());
+    }
+    note_checking();
+    let listed = client
+        .request::<methods::WorktreeList>(&WorktreeListParams::new(/*measure*/ true))
+        .await?;
+    Ok(listed.folders.iter().map(Row::of_folder).collect())
+}
+
+impl Row {
+    fn of_report(report: &WorktreeReport) -> Self {
+        Self {
+            bytes: report.bytes,
+            removable: report.verdict.removes(),
+            head: Some(report.worktree.branch.clone()),
+            path: report.worktree.path.clone(),
+            reason: reason(
+                &report.verdict,
+                report.detached,
+                report.stale,
+                report.job.is_some(),
+            ),
+        }
+    }
+
+    fn of_folder(folder: &WorktreeFolder) -> Self {
+        let row = |head, removable, reason| Self {
+            bytes: folder.bytes,
+            removable,
+            head,
+            path: folder.path.clone(),
+            reason,
+        };
+        let kept_by = delete::kept_by(&folder.deletion);
+        match &folder.contents {
+            WorktreeContents::Worktree {
+                head,
+                verdict,
+                stale,
+                ..
+            } => {
+                let owned = folder.session.is_some();
+                let (head, detached) = match head {
+                    WorktreeHead::Branch { name } => (name.clone(), false),
+                    // A session keeps the branch made for it.
+                    WorktreeHead::Detached { commit } => {
+                        (commit.chars().take(12).collect(), !owned)
+                    }
+                    _ => ("unknown".to_owned(), false),
+                };
+                let reason = reason(verdict, detached, *stale, owned);
+                row(Some(head), verdict.removes(), reason)
+            }
+            WorktreeContents::Leftover => {
+                let more =
+                    kept_by.unwrap_or_else(|| "`rho worktrees delete` deletes it".to_owned());
+                let reason = format!("left over, no longer a git worktree; {more}");
+                row(None, /*removable*/ false, reason)
+            }
+            _ => row(None, /*removable*/ false, kept_by.unwrap_or_default()),
+        }
+    }
+}
+
 /// Why a prune removes the worktree, or keeps it.
-fn reason(report: &WorktreeReport) -> String {
-    let reason = match &report.verdict {
-        WorktreeVerdict::Merged { base } if report.detached => {
+fn reason(verdict: &WorktreeVerdict, detached: bool, stale: bool, owned: bool) -> String {
+    let reason = match verdict {
+        WorktreeVerdict::Merged { base } if detached => {
             format!("clean and merged into {base}; detached, so no branch stays")
         }
         WorktreeVerdict::Merged { base } => {
@@ -65,15 +162,13 @@ fn reason(report: &WorktreeReport) -> String {
         WorktreeVerdict::Locked => "locked with `git worktree lock`".to_owned(),
         WorktreeVerdict::Dirty => "uncommitted or untracked changes".to_owned(),
         WorktreeVerdict::Unmerged { base } => format!("not merged into {base}"),
-        WorktreeVerdict::Failed { error } => error.clone(),
+        // It may name files, and quote what git printed on several lines.
+        WorktreeVerdict::Failed { error } => delete::shown(error),
         // `WorktreeVerdict` is non-exhaustive: a newer daemon's.
         _ => "the daemon gave a reason this rho does not know".to_owned(),
     };
-    let stale = if report.stale { "; stale" } else { "" };
-    let unowned = match report.job {
-        Some(_) => "",
-        None => "; no session owns it",
-    };
+    let stale = if stale { "; stale" } else { "" };
+    let unowned = if owned { "" } else { "; no session owns it" };
     format!("{reason}{stale}{unowned}")
 }
 
@@ -94,41 +189,43 @@ fn prune_text(reports: &[WorktreeReport], dry_run: bool) -> String {
                 "{action:<12} {} {}: {}\n",
                 report.worktree.branch,
                 report.worktree.path.display(),
-                reason(report)
+                Row::of_report(report).reason
             )
         })
         .collect()
 }
 
-/// One line per worktree, largest first: its size, whether `rho worktrees
-/// prune` would remove it, its branch and path, and why; then the totals.
-fn status_text(reports: &[WorktreeReport]) -> String {
-    if reports.is_empty() {
+/// One line per folder, largest first: its size, whether `rho worktrees
+/// prune` would remove it, what it has checked out, its path, and why; then
+/// the totals.
+fn status_text(mut rows: Vec<Row>) -> String {
+    if rows.is_empty() {
         return "no worktrees\n".to_owned();
     }
-    let mut rows: Vec<_> = reports.iter().collect();
-    rows.sort_by_key(|report| std::cmp::Reverse(report.bytes));
+    rows.sort_by_key(|row| std::cmp::Reverse(row.bytes));
     let mut text = String::new();
     let mut total = Bytes::default();
     let mut freed = Bytes::default();
     let mut removable = 0;
-    for report in rows {
-        let removes = report.verdict.removes();
-        total.add(report.bytes);
-        if removes {
-            freed.add(report.bytes);
+    for row in &rows {
+        total.add(row.bytes);
+        if row.removable {
+            freed.add(row.bytes);
             removable += 1;
         }
-        let size = report.bytes.map_or_else(|| "?".to_owned(), human_bytes);
-        let action = if removes { "removable" } else { "kept" };
+        let size = row.bytes.map_or_else(|| "?".to_owned(), human_bytes);
+        let action = if row.removable { "removable" } else { "kept" };
+        let head = row
+            .head
+            .as_ref()
+            .map_or_else(String::new, |head| format!("{head} "));
         text += &format!(
-            "{size:>10}  {action:<9} {} {}: {}\n",
-            report.worktree.branch,
-            report.worktree.path.display(),
-            reason(report)
+            "{size:>10}  {action:<9} {head}{}: {}\n",
+            row.path.display(),
+            row.reason
         );
     }
-    let count = reports.len();
+    let count = rows.len();
     let worktrees = if count == 1 { "worktree" } else { "worktrees" };
     text += &format!(
         "\n{count} {worktrees}, {total}; {removable} removable, {freed} (run `rho worktrees prune`)\n"

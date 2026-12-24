@@ -18,7 +18,7 @@ use tempfile::TempDir;
 use tokio::sync::oneshot;
 
 use super::{AllowedForSession, TurnAsks};
-use crate::acp_runtime::person::{Asked, PersonAnswer, PersonAsk};
+use crate::acp_runtime::person::{Asked, AskedCall, PersonAnswer, PersonAsk};
 use crate::app::{
     daemon_host::{
         jobs::{JobRegistry, JobStore},
@@ -200,7 +200,10 @@ async fn an_answer_reaches_the_agent_once_its_turn_holds_a_slot_again() {
     let (reply, mut heard) = oneshot::channel();
     let ask = PersonAsk::Tool {
         tool_call: "toolu_bash".to_owned(),
-        title: Some("touch go".to_owned()),
+        asked: AskedCall {
+            title: Some("touch go".to_owned()),
+            covers: Some("touch go".to_owned()),
+        },
     };
     asks.put(&session, Asked { ask, reply }, &allowed);
     assert!(running.as_mut().now_or_never().is_none());
@@ -247,7 +250,10 @@ async fn an_ask_the_agent_withdraws_closes_and_takes_the_slot_back() {
     let (reply, heard) = oneshot::channel();
     let ask = PersonAsk::Tool {
         tool_call: "toolu_bash".to_owned(),
-        title: Some("touch go".to_owned()),
+        asked: AskedCall {
+            title: Some("touch go".to_owned()),
+            covers: Some("touch go".to_owned()),
+        },
     };
     asks.put(
         &session,

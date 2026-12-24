@@ -7,7 +7,8 @@ pub(super) use render::inline_choice_frame;
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct InlineChoiceOption {
     pub(super) value: String,
-    pub(super) shortcut: char,
+    /// The letter that picks it; none in a choice only Enter answers.
+    pub(super) shortcut: Option<char>,
     alternate_shortcut: Option<char>,
     pub(super) label: String,
     pub(super) detail: String,
@@ -23,10 +24,24 @@ impl InlineChoiceOption {
     ) -> Self {
         Self {
             value: value.into(),
-            shortcut,
+            shortcut: Some(shortcut),
             alternate_shortcut: None,
             label: label.into(),
             detail: detail.into(),
+            available: true,
+        }
+    }
+
+    /// An option no typed key picks. In a choice of only these, typed or
+    /// pasted text does nothing: Enter answers, once the arrows moved to
+    /// the option.
+    pub(super) fn without_shortcut(value: impl Into<String>, label: impl Into<String>) -> Self {
+        Self {
+            value: value.into(),
+            shortcut: None,
+            alternate_shortcut: None,
+            label: label.into(),
+            detail: String::new(),
             available: true,
         }
     }
@@ -70,6 +85,8 @@ pub(super) enum ChoiceLayout {
         verb: &'static str,
         hints: Vec<String>,
     },
+    /// Something to read, with nothing to pick: only Esc closes it.
+    Notice,
 }
 
 /// What a [`ChoiceLayout::Confirm`] choice answers when Enter says yes.
@@ -98,16 +115,6 @@ pub(super) enum InlineChoicePending {
     ClaudeCodeLogin,
     ClaudeCodeRelogin,
     ClaudeCodeLogout,
-    DeleteSession {
-        target: crate::session::SessionTarget,
-    },
-    DeleteDirectorySessions {
-        cwd: std::path::PathBuf,
-        targets: Vec<crate::session::SessionTarget>,
-    },
-    CleanupMissingSessionDirectories {
-        targets: Vec<crate::session::SessionTarget>,
-    },
     DeleteAgent(crate::agent::UserAgentFile),
     DeleteWorkflowPlan {
         plan_id: String,
@@ -124,6 +131,27 @@ pub(super) enum InlineChoicePending {
     /// A model switch that hands the conversation off, which waits for a
     /// yes.
     SwitchModel(super::model_switch::PendingSwitch),
+    /// A choice on a `/machines` page.
+    Machines(super::machines::MachinesChoice),
+}
+
+impl InlineChoicePending {
+    /// Whether the choice can be answered while a turn runs.
+    pub(super) fn resolves_during_turn(&self) -> bool {
+        match self {
+            Self::SwitchModel(_) | Self::Machines(_) => true,
+            Self::ProxyApi(_)
+            | Self::CredentialStore { .. }
+            | Self::ClaudeCodeLogin
+            | Self::ClaudeCodeRelogin
+            | Self::ClaudeCodeLogout
+            | Self::DeleteAgent(_)
+            | Self::DeleteWorkflowPlan { .. }
+            | Self::DeleteWorkflowRun { .. }
+            | Self::ClearPromptHistory
+            | Self::LowerPromptHistoryLimit { .. } => false,
+        }
+    }
 }
 
 impl InlineChoice {
@@ -161,6 +189,17 @@ impl InlineChoice {
         }
     }
 
+    /// Something to read (see [`ChoiceLayout::Notice`]).
+    pub(super) fn notice(title: impl Into<String>, description: impl Into<String>) -> Self {
+        Self {
+            title: title.into(),
+            description: description.into(),
+            options: Vec::new(),
+            active: 0,
+            layout: ChoiceLayout::Notice,
+        }
+    }
+
     pub(super) fn selected_value(&self) -> &str {
         &self.options[self.active].value
     }
@@ -189,11 +228,22 @@ impl InlineChoice {
                 (_, KeyCode::Esc) => InlineChoiceKeyOutcome::Cancelled,
                 _ => InlineChoiceKeyOutcome::Handled,
             },
+            ChoiceLayout::Notice => match key.code {
+                KeyCode::Esc => InlineChoiceKeyOutcome::Cancelled,
+                _ => InlineChoiceKeyOutcome::Handled,
+            },
         }
+    }
+
+    /// Whether typed keys answer it (see
+    /// [`InlineChoiceOption::without_shortcut`]).
+    fn takes_typed_keys(&self) -> bool {
+        self.options.iter().any(|option| option.shortcut.is_some())
     }
 
     fn handle_option_key(&mut self, key: KeyEvent) -> InlineChoiceKeyOutcome {
         match (key.modifiers, key.code) {
+            (_, KeyCode::Char(_)) if !self.takes_typed_keys() => InlineChoiceKeyOutcome::Handled,
             (KeyModifiers::NONE, KeyCode::Enter | KeyCode::Char(' ')) => {
                 InlineChoiceKeyOutcome::Selected(self.selected_value().to_string())
             }
@@ -201,10 +251,10 @@ impl InlineChoice {
                 let normalized = key.to_ascii_lowercase();
                 let Some(index) = self.options.iter().position(|option| {
                     option.available
-                        && (option.shortcut.eq_ignore_ascii_case(&normalized)
-                            || option
-                                .alternate_shortcut
-                                .is_some_and(|shortcut| shortcut.eq_ignore_ascii_case(&normalized)))
+                        && [option.shortcut, option.alternate_shortcut]
+                            .into_iter()
+                            .flatten()
+                            .any(|shortcut| shortcut.eq_ignore_ascii_case(&normalized))
                 }) else {
                     return InlineChoiceKeyOutcome::Handled;
                 };

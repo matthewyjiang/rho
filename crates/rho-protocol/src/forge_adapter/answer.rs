@@ -4,7 +4,10 @@
 use schemars::JsonSchema;
 use serde::{Deserialize, Deserializer, Serialize};
 
-use super::{CommitId, OrLater, Repo, Timestamp, WebUrl, PROTOCOL};
+use super::{
+    CommitId, CustomAction, CustomGroup, LinkHost, Mergeable, OrLater, Repo, RepoHead, Review,
+    Timestamp, WebUrl, PROTOCOL,
+};
 
 /// What `describe` answers: who the adapter is and what it can do.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -21,12 +24,57 @@ pub struct Description {
     #[serde(default, deserialize_with = "null_as_default")]
     #[schemars(with = "Option<Vec<OrLater<OptionalVerb>>>")]
     pub verbs: Vec<OrLater<OptionalVerb>>,
-    /// What the adapter's `act` can do. With none, rho never runs `act`.
+    /// What the adapter's `act` can do. With none, and no `custom_actions`,
+    /// rho never runs `act`.
     /// `merge` needs the verb `detail`, whose `merge_methods` rho offers.
     /// rho ignores an action it does not know.
     #[serde(default, deserialize_with = "null_as_default")]
     #[schemars(with = "Option<Vec<OrLater<ActionKind>>>")]
     pub actions: Vec<OrLater<ActionKind>>,
+    /// What the forge can do that `actions` can't say, each with the id
+    /// `act` gets back as `{"kind": "custom", "id": ...}`. rho keeps the
+    /// first of two with one id.
+    #[serde(default, deserialize_with = "null_as_default")]
+    #[schemars(with = "Option<Vec<CustomAction>>")]
+    pub custom_actions: Vec<CustomAction>,
+    /// The menus `custom_actions` show in. `merge` need not be listed: it
+    /// is the merge control, and listing it names its button.
+    #[serde(default, deserialize_with = "null_as_default")]
+    #[schemars(with = "Option<Vec<CustomGroup>>")]
+    pub groups: Vec<CustomGroup>,
+    /// The hosts of the forge's links to its pull requests, when they are
+    /// not rho's forms on the forge's own host. rho asks `resolve` about a
+    /// link on one of them. Needs the verb `resolve`.
+    #[serde(default, deserialize_with = "null_as_default")]
+    #[schemars(with = "Option<Vec<LinkHost>>")]
+    pub link_hosts: Vec<LinkHost>,
+    /// A regular expression, of up to 512 characters, that the forge's
+    /// bare ids for a pull request match whole, such as `PR-[0-9]+`. rho
+    /// asks `resolve` about a reference it matches, trimmed. Needs the verb
+    /// `resolve`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reference_pattern: Option<String>,
+    /// What `branch` finds a pull request by. Absent: `branch`.
+    #[serde(default, deserialize_with = "null_as_default")]
+    #[schemars(with = "Option<Lookup>")]
+    pub lookup: Lookup,
+}
+
+/// What an adapter's `branch` finds a pull request by.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+#[non_exhaustive]
+pub enum Lookup {
+    /// The branch's name. rho asks `branch` only for a branch other than
+    /// `origin`'s default.
+    #[default]
+    Branch,
+    /// The branch's name or the commit, `head_oid`, for a forge whose
+    /// reviews come from commits rather than branches. rho sends `head_oid`
+    /// each time, and also asks for a detached head, without `branch`, and
+    /// for the default branch, when the head has a commit `origin`'s
+    /// default branch doesn't.
+    Commit,
 }
 
 /// A verb an adapter may leave out.
@@ -36,6 +84,9 @@ pub struct Description {
 pub enum OptionalVerb {
     Detail,
     Status,
+    /// Turns a link or id of `link_hosts` or `reference_pattern` into a
+    /// pull request.
+    Resolve,
 }
 
 /// The `kind` of an action `act` can do.
@@ -69,11 +120,14 @@ pub struct Summary {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub rollup: Option<Rollup>,
     /// The commit its head branch is at. Required while it is open or a
-    /// draft when the adapter can `merge`.
+    /// draft when the adapter can `merge`, and in each state the adapter
+    /// offers a `pinned` custom action for.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub head_oid: Option<CommitId>,
     /// When it last changed, which a new comment does too. rho reads the
-    /// detail again when this, `head_oid` or `rollup` changes.
+    /// detail again when this, `head_oid` or `rollup` changes, or when
+    /// `mergeable` says something else than the detail did, other than
+    /// `undetermined`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub updated_at: Option<Timestamp>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -81,6 +135,21 @@ pub struct Summary {
     /// When it merged. Absent while it has not.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub merged_at: Option<Timestamp>,
+    /// Whether it merges into its base, which a list of pull requests
+    /// shows. Absent when the adapter does not say.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mergeable: Option<Mergeable>,
+    /// Where its review is, which a list of pull requests shows. Absent when
+    /// the adapter does not say, which is not the same as `none`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub review: Option<Review>,
+    /// Each repository the pull request changes, each once, with its head
+    /// there, when it changes more than one. Each `head_oid` is required
+    /// when `head_oid` is. rho reads the detail again when any of them
+    /// changes, and a pinned action is refused when any has moved.
+    #[serde(default, deserialize_with = "null_as_default")]
+    #[schemars(with = "Option<Vec<RepoHead>>")]
+    pub repos: Vec<RepoHead>,
 }
 
 /// Where a pull request is.

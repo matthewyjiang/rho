@@ -123,6 +123,16 @@ impl Declared {
 }
 
 impl Declared {
+    pub(crate) fn permit_change(&self, change: &SessionChange) -> Result<(), RpcError> {
+        if change.for_started_sessions() && !self.capabilities.contains(&ClientCapability::Answer) {
+            return Err(RpcError::new(
+                ErrorCode::CapabilityRequired,
+                format!("{SESSION_CONFIGURE} for started sessions needs capability `answer`"),
+            ));
+        }
+        Ok(())
+    }
+
     /// A plain runtime list only looks up programs. Running one on the
     /// client's behalf needs a person's frontend, as a host call does.
     pub(crate) fn permit_runtime_list(&self, params: &RuntimeListParams) -> Result<(), RpcError> {
@@ -197,7 +207,7 @@ fn may_declare(role: ClientRole, capability: ClientCapability) -> bool {
 /// tune the sessions they run. A role is declared, not authenticated, so a
 /// gate keeps a client to its part; it stops no process that opens the
 /// socket or reads the credential store or `config.toml` itself. Custom
-/// per-method permissions may come after the beta (#1810).
+/// per-method permissions may come later (#1810).
 ///
 /// Every host call needs `answer` too ([`HostCall::handles`]): host calls
 /// read and write the user's files and read their environment, which may
@@ -277,6 +287,10 @@ const NEEDS_ANSWER: &[&str] = &[
     MESH_REMOVE_EVERYWHERE,
     MESH_RENAME,
     MESH_UNLINK,
+    // A per-model prompt joins the system prompt of the model's later
+    // sessions, so a model must not write one for itself.
+    MODEL_PROMPTS_FILE_DELETE,
+    MODEL_PROMPTS_FILE_SET,
     // A plugin brings MCP servers, skills and agents to later sessions, so
     // which ones are installed and enabled is a person's choice.
     PLUGINS_INSTALL,
@@ -296,22 +310,41 @@ const NEEDS_ANSWER: &[&str] = &[
     SESSION_EXPORT_CLOSE,
     SESSION_EXPORT_READ,
     SESSION_HOLD,
+    // Following a starter can loosen the mode of future children.
+    SESSION_STARTED_INHERIT,
     SESSION_SURFACE_ACTION,
+    // Only a person's client may inspect, follow or change shared settings.
+    SHARED_FOLLOW,
+    SHARED_GET,
+    SHARED_ONLY_HERE,
+    SHARED_SET,
+    SHARED_START,
+    SHARED_STOP,
+    // A skill tells every later session what to do, so a model must not write
+    // one for itself, and deleting one cannot be undone.
+    SKILLS_DELETE,
+    SKILLS_FILE_SET,
     // Exporting hands saved keys to whoever made the recipient key, and
     // comparing tells whether a guessed secret is right.
     SYNC_COMPARE,
     SYNC_EXPORT,
     // Reveals activity across the entire home, not just the caller's sessions.
     USAGE_HISTORY_READ,
+    // A delete takes uncommitted work with it, after a person saw what it
+    // loses; the list is what they see, and hands out what a delete needs.
+    WORKTREE_DELETE,
+    WORKTREE_LIST,
 ];
 
 /// The methods a linked machine's connection may call, in name order: session
 /// control, as the `sessions` tool makes it, what it reads, what keeps
 /// the link itself, vouched devices' and machines' codes, the removal of a
-/// machine and a device's revoke. No terminal, file, setting, secret,
-/// pairing of its own choosing or sync: a link lets another machine run
-/// and talk to sessions here, vouch for a device or a machine as this
-/// machine allows, and take a link or a device away, nothing more. The
+/// machine and a device's revoke, and the settings a person shares. No
+/// terminal, file, secret, pairing of its own choosing or sync, and no
+/// setting but a shared one: a link lets another machine run and talk to
+/// sessions here, vouch for a device or a machine as this machine allows,
+/// take a link or a device away, and pass on what a person set for all
+/// their machines, nothing more. The
 /// calls that start or drive a session run through
 /// [`crate::LinkedService`], which holds each to the link's grant here;
 /// the mints are held to this machine's vouch rules
@@ -336,6 +369,11 @@ const FOR_LINKED_MACHINES: &[&str] = &[
     // The rest of what two linked machines say over their live link.
     MESH_NOTICES,
     MESH_PING,
+    // The settings a person shares between machines, which this machine
+    // takes only while a person has sharing on here, whom a person asked to
+    // stop, both only by way of machines it lets do all a new link may, and
+    // whether the caller shares, which gives it no rights.
+    MESH_SHARED_EXCHANGE,
     // A machine the caller removed from every machine, which this one
     // unlinks: taking access away only narrows what any machine may do.
     MESH_UNLINK_PEER,

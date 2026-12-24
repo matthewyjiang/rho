@@ -12,7 +12,7 @@
 use std::path::{Path, PathBuf};
 
 use rho_protocol::{
-    self as wire, Cursor, DetachReason, ErrorCode, RpcError, SessionAttachAnswer, Subscription,
+    self as wire, Cursor, DetachReason, RpcError, SessionAttachAnswer, Subscription,
 };
 use rho_sdk::SessionId;
 
@@ -21,7 +21,7 @@ use super::{
     attach_response,
     child_feeds::turn_end,
     feed::Feed,
-    options,
+    reopen::unknown_engine,
     store::{store_blocking, store_failed},
 };
 use crate::{
@@ -31,7 +31,6 @@ use crate::{
             subagents::{outcome, run_end},
         },
         session_events::{external_options, ExternalEvents},
-        session_runtime::StartedSessions,
     },
     run_artifacts::{AttachmentEvent, AttachmentReader},
     session::{
@@ -58,6 +57,7 @@ pub(super) async fn saved_engine(
 /// how a handoff to that engine left it, if one did; `last_job` is the job
 /// of the run that wrote it, if the daemon still knows it.
 pub(super) async fn read(
+    sessions: &super::Sessions,
     id: &SessionId,
     workspace: &Path,
     engine: SessionEngine,
@@ -85,7 +85,15 @@ pub(super) async fn read(
                 Ok((status, read_journal(&directory)?))
             })
             .await?;
-            replay(&status, &events, &[], workspace, permission_mode, ended)
+            replay(
+                &status,
+                &events,
+                &[],
+                workspace,
+                permission_mode,
+                /*added_dirs*/ Vec::new(),
+                ended,
+            )
         }
         SessionEngine::AcpSession {
             artifacts,
@@ -106,7 +114,7 @@ pub(super) async fn read(
                 Ok((folder, directory, run))
             })
             .await?;
-            let feed = match (run, &handed_off) {
+            match (run, &handed_off) {
                 // Its title is the session's, which its agent's runs leave
                 // to the session.
                 (Some((status, events)), handed_off) => {
@@ -117,7 +125,15 @@ pub(super) async fn read(
                     let earlier = handed_off
                         .as_ref()
                         .map_or(&[][..], |handed_off| &handed_off.earlier[..]);
-                    replay(&status, &events, earlier, workspace, folder.mode, ended)
+                    replay(
+                        &status,
+                        &events,
+                        earlier,
+                        workspace,
+                        folder.mode,
+                        folder.added_dirs,
+                        ended,
+                    )
                 }
                 // A session a handoff moved to an agent has no run until the
                 // agent's first turn.
@@ -127,6 +143,7 @@ pub(super) async fn read(
                     handed_off.agent.as_str(),
                     workspace,
                     folder.mode,
+                    folder.added_dirs,
                 ),
                 (None, None) => {
                     return Err(store_failed(
@@ -134,17 +151,13 @@ pub(super) async fn read(
                         &no_status(&directory),
                     ))
                 }
-            };
-            feed.seed_started_session_defaults(options::started_session_defaults(&folder.started));
-            feed
+            }
         }
         SessionEngine::Unknown => {
-            return Err(RpcError::new(
-                ErrorCode::SessionOpenFailed,
-                format!("session {id} ran on an engine this daemon does not know"),
-            ));
+            return Err(unknown_engine(id));
         }
     };
+    sessions.seed_unloaded(id, &feed).await?;
     feed.close(DetachReason::NotLoaded);
     Ok(attach_response(
         workspace,
@@ -171,10 +184,10 @@ fn no_status(directory: &Path) -> anyhow::Error {
 /// session reads it: what does not read fails closed for the sessions it
 /// starts, and leaves the title out.
 struct SessionFolder {
-    /// What the sessions it starts open with.
-    started: StartedSessions,
     /// The permission mode it runs in.
     mode: wire::PermissionMode,
+    /// The directories it added beside its workspace.
+    added_dirs: Vec<PathBuf>,
     title: Option<String>,
 }
 
@@ -188,8 +201,21 @@ impl SessionFolder {
         created_in: wire::PermissionMode,
     ) -> Self {
         Self {
-            started: acp_turns::started::kept_or_saved(directory, cwd, id.as_str()),
             mode: acp_turns::settings::kept_permission_mode(directory).unwrap_or(created_in),
+            added_dirs: StoredSession::session_metadata_by_id(
+                cwd,
+                id.as_str(),
+                crate::added_dirs::METADATA_KEY,
+            )
+            .map(|encoded| {
+                let mut dirs = crate::added_dirs::saved_dirs(encoded.as_deref());
+                dirs.retain(|dir| dir.is_dir());
+                dirs
+            })
+            .unwrap_or_else(|error| {
+                tracing::warn!(%error, "could not read the session's added directories");
+                Vec::new()
+            }),
             title: StoredSession::title(cwd, id.as_str()).unwrap_or_else(|error| {
                 tracing::debug!(%error, "could not read the session's title");
                 None
@@ -199,25 +225,27 @@ impl SessionFolder {
 }
 
 /// The stream of a run whose `status` and recorded `events` the run left,
-/// in permission mode `mode`, as its live stream showed it, framed as one
-/// turn, which ended as `ended` says, or as its status does when the daemon
-/// no longer knows its job. A daemon session's journal holds every turn,
-/// each from its prompt, so its replay shows them all, under that one
-/// turn's id, ending as its last turn did. A run whose status never ended
-/// was cut short by a daemon that stopped.
+/// in permission mode `mode` with `added_dirs`, as its live stream showed
+/// it, framed as one turn, which ended as `ended` says, or as its status
+/// does when the daemon no longer knows its job. A daemon session's journal
+/// holds every turn, each from its prompt, so its replay shows them all,
+/// under that one turn's id, ending as its last turn did. A run whose status
+/// never ended was cut short by a daemon that stopped.
 fn replay(
     status: &RunStatus,
     events: &[AttachmentEvent],
     earlier: &[ProjectedMessage],
     workspace: &Path,
     mode: wire::PermissionMode,
+    added_dirs: Vec<PathBuf>,
     ended: Option<TurnEnd>,
 ) -> Feed {
-    let options = external_options(
+    let mut options = external_options(
         status.provider.as_deref().unwrap_or_default(),
         status.model.as_deref(),
         mode,
     );
+    options.added_dirs = added_dirs;
     let turn = wire::TurnId::new(uuid::Uuid::new_v4().hyphenated().to_string());
     let feed = Feed::new(
         wire::JobState::Running,
@@ -239,21 +267,24 @@ fn replay(
 }
 
 /// The stream of a session titled `title` a handoff moved to `agent`, in
-/// permission mode `mode`, before the agent's first turn: what it showed
-/// before the handoff, `earlier`, saved in `workspace`, and settled, with
-/// no turn.
+/// permission mode `mode` with `added_dirs`, before the agent's first turn:
+/// what it showed before the handoff, `earlier`, saved in `workspace`, and
+/// settled, with no turn.
 fn before_first_turn(
     earlier: &[ProjectedMessage],
     title: Option<String>,
     agent: &str,
     workspace: &Path,
     mode: wire::PermissionMode,
+    added_dirs: Vec<PathBuf>,
 ) -> Feed {
+    let mut options = external_options("", /*model*/ None, mode);
+    options.added_dirs = added_dirs;
     let feed = Feed::new(
         wire::JobState::Idle,
         /*turn*/ None,
         title,
-        external_options("", /*model*/ None, mode),
+        options,
         agent.to_owned(),
     );
     handed_off::publish_earlier(&feed, earlier, workspace);

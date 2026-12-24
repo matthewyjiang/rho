@@ -32,6 +32,7 @@ pub(super) enum Initialized {
         version: String,
         mcp_over_acp: bool,
         image: bool,
+        added_dirs: bool,
     },
     /// The agent answered v1, at `version` (`agentInfo.version`), taking
     /// images or not: this connection cannot carry it.
@@ -83,6 +84,11 @@ pub(super) async fn initialize(
                 .as_ref()
                 .and_then(|session| session.prompt.as_ref())
                 .is_some_and(|prompt| prompt.image.is_some()),
+            added_dirs: response
+                .capabilities
+                .session
+                .as_ref()
+                .is_some_and(|session| session.additional_directories.is_some()),
         }),
         InitializeOutcome::LowerVersion(mismatch) => match mismatch.response {
             SelectedInitializeResponse::V1(response) => Ok(Initialized::SpeaksV1 {

@@ -6,7 +6,9 @@
 
 use std::{borrow::Cow, cmp::Ordering, num::NonZeroUsize, path::Path};
 
-use super::{index, session_root, Session, SessionListing, SessionSummary, SessionTarget};
+use super::{
+    index, layout::session_dir_in_root, session_root, Session, SessionSummary, SessionTarget,
+};
 
 /// Sessions per page unless a caller asks for another size. Zed's thread
 /// import walks every page, and each page reads the whole session index
@@ -50,6 +52,22 @@ pub(crate) fn list(
 ) -> Result<CatalogPage, CatalogError> {
     let root = session_root().map_err(CatalogError::Store)?;
     list_in_root(&root, cwd, cursor, limit)
+}
+
+/// The id of the newest session [`list`] lists for workspace `cwd`. Unlike
+/// a listing, it creates neither the session index nor the workspace's
+/// directory when nothing was ever saved there, so it can run before the
+/// first prompt and under `--no-save`. Blocking, as [`list`] is.
+pub(crate) fn newest(cwd: &Path) -> Result<Option<String>, CatalogError> {
+    let root = session_root().map_err(CatalogError::Store)?;
+    let Ok(cwd) = crate::paths::canonicalize(cwd) else {
+        return Ok(None);
+    };
+    if !session_dir_in_root(&root, &cwd).is_dir() {
+        return Ok(None);
+    }
+    let page = list_in_root(&root, Some(&cwd), None, NonZeroUsize::MIN)?;
+    Ok(page.sessions.into_iter().next().map(|newest| newest.id))
 }
 
 /// The page of at most `limit` of the sessions session `owner` owns after
@@ -135,12 +153,10 @@ fn saved_in_root(root: &Path, cwd: Option<&Path>) -> Result<Vec<SessionSummary>,
         Some(cwd) => match crate::paths::canonicalize(cwd) {
             // Checked before listing, which creates the workspace's session
             // directory; a session in a missing workspace cannot load anyway.
-            Ok(cwd) if cwd.is_dir() => {
-                Session::list_in_root(root, &cwd, SessionListing::PersonFacing)
-            }
+            Ok(cwd) if cwd.is_dir() => Session::list_in_root(root, &cwd),
             Ok(_) | Err(_) => Ok(Vec::new()),
         },
-        None => Session::list_all_in_root(root, SessionListing::PersonFacing),
+        None => Session::list_all_in_root(root),
     }
     .map_err(CatalogError::Store)
 }

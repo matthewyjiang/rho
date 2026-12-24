@@ -1,20 +1,25 @@
 //! The instructions rho gives an agent that runs a daemon session on
-//! another runtime (Claude Code, Antigravity): its session definition's
-//! own text, then, for an agent of rho's, which tools stand in for those it
-//! names, then how to write for rho's clients, then how to use the
-//! tools rho serves it, if any, then the AGENTS.md files the agent does not
-//! read itself, then the skills it does not find itself.
+//! another runtime (Claude Code, Antigravity, Devin, Kiro): its session
+//! definition's own text, then, for an agent of rho's, which tools stand in
+//! for those it names, then how to write for rho's clients, then how to use
+//! the tools rho serves it, if any, then the directories the session added,
+//! then the AGENTS.md files the agent does not read itself, then the skills
+//! it does not find itself.
 //!
 //! The agent keeps its own system prompt and tools, so rho's base prompt,
 //! per-model prompt files and the guidance for tools rho does not serve it
 //! stay out.
 
-use std::{collections::BTreeMap, path::Path};
+use std::{
+    collections::BTreeMap,
+    path::{Path, PathBuf},
+};
 
 use super::{
-    agent_instruction_paths, project_instructions::AGENTS_MD_HEADER, push_context_file,
-    push_delegation_guidance, read_existing_files, skill_listing, AGENT_OR_SESSION_GUIDANCE,
-    RENDERING_GUIDANCE,
+    agent_instruction_paths,
+    project_instructions::{agents_md_header, push_added_dirs},
+    push_context_file, push_delegation_guidance, read_existing_files, skill_listing,
+    AGENT_OR_SESSION_GUIDANCE, RENDERING_GUIDANCE,
 };
 use crate::{
     acp_runtime::agent_tools::McpToolNaming,
@@ -158,12 +163,13 @@ fn ui_tool(naming: McpToolNaming) -> String {
 }
 
 /// The instructions for an agent whose session `definition` text describes,
-/// working in `cwd`, with `home`'s `~/.rho/AGENTS.md`, served `served` of
-/// rho's tools, if any, on a runtime that reads `project` and `skills` as
-/// they say.
+/// working in `cwd` with `added_dirs` beside it, with `home`'s
+/// `~/.rho/AGENTS.md`, served `served` of rho's tools, if any, on a runtime
+/// that reads `project` and `skills` as they say.
 pub(crate) fn agent_session_instructions(
     definition: &str,
     cwd: &Path,
+    added_dirs: &[PathBuf],
     home: Option<&Path>,
     project: ProjectInstructionFiles,
     served: Option<&ServedToolGuide>,
@@ -192,14 +198,21 @@ pub(crate) fn agent_session_instructions(
         }
     }
     let paths = match project {
-        ProjectInstructionFiles::FromRho => agent_instruction_paths(cwd, &[], home),
+        ProjectInstructionFiles::FromRho => agent_instruction_paths(cwd, added_dirs, home),
         ProjectInstructionFiles::ReadByAgent => {
-            home.map(crate::paths::user_agents_md).into_iter().collect()
+            // It reads its own directory's files, not the added ones'.
+            let read = agent_instruction_paths(cwd, &[], /*home*/ None);
+            let added = agent_instruction_paths(cwd, added_dirs, /*home*/ None);
+            home.map(crate::paths::user_agents_md)
+                .into_iter()
+                .chain(added.into_iter().filter(|path| !read.contains(path)))
+                .collect()
         }
     };
+    push_added_dirs(&mut text, added_dirs);
     let files = read_existing_files(paths);
     if !files.is_empty() {
-        text.push_str(AGENTS_MD_HEADER);
+        text.push_str(agents_md_header(added_dirs));
         for (path, contents) in &files {
             push_context_file(&mut text, "agents_instructions", path, contents);
         }

@@ -191,13 +191,12 @@ pub(crate) const DECISION_QUESTION_ID: &str = "decision";
 pub(crate) const FEEDBACK_QUESTION_ID: &str = "feedback";
 const NO_FEEDBACK: &str = "no_feedback";
 
-/// The plan approval both TUIs ask: the decision, then feedback for the
-/// model, which may be skipped. `help` goes under the decision.
+/// The plan approval the TUI asks: the decision, then feedback for the
+/// model, which may be skipped.
 pub(crate) fn questionnaire(
     targets: &[PermissionMode],
-    help: &str,
 ) -> Result<HostInputRequest, rho_sdk::Error> {
-    let question = decision_question(targets)?.with_help(help);
+    let question = decision_question(targets)?;
     // Feedback can contain arbitrary text, including reserved decision values.
     // Only the closed decision question authorizes a permission change.
     let feedback = HostQuestion::new(

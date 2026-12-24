@@ -46,7 +46,7 @@ impl Drop for Wizard {
         // a late validation without holding the composer for an acknowledgement.
         let _ = self
             .link
-            .request::<MonitorGet>(&MonitorGetParams::default())
+            .ask::<MonitorGet>(&MonitorGetParams::default())
             .now_or_never();
     }
 }
@@ -258,10 +258,7 @@ impl Step {
 }
 
 async fn inspect(link: &Link, base: &str) -> Result<MonitorState, &'static str> {
-    match link
-        .request::<MonitorGet>(&MonitorGetParams::default())
-        .await
-    {
+    match link.ask::<MonitorGet>(&MonitorGetParams::default()).await {
         Ok(current) if current.inference_base.as_deref() != Some(base) => Err(CHANGED),
         Ok(current)
             if matches!(
@@ -284,7 +281,7 @@ async fn preview(
     expected: MonitorState,
     params: MonitorGetParams,
 ) -> Step {
-    match link.request::<MonitorGet>(&params).await {
+    match link.ask::<MonitorGet>(&params).await {
         Ok(MonitorGetResponse {
             state,
             inference_base: Some(profile),
@@ -307,7 +304,7 @@ async fn validate(
     destination: String,
     params: MonitorValidateParams,
 ) -> Step {
-    match link.request::<MonitorValidate>(&params).await {
+    match link.ask::<MonitorValidate>(&params).await {
         Ok(MonitorValidateResponse::Ready {
             validation,
             eligible,
@@ -331,7 +328,7 @@ async fn validate(
 }
 
 async fn enable(link: Arc<Link>, base: String, params: MonitorEnableParams) -> Step {
-    match link.request::<MonitorEnable>(&params).await {
+    match link.ask::<MonitorEnable>(&params).await {
         Ok(saved) if saved.cleanup_pending => Step::Done(
             "Monitoring enabled. Check the credential store for incomplete cleanup.".into(),
         ),

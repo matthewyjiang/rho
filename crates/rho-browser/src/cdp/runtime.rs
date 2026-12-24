@@ -1,6 +1,8 @@
 //! The `Runtime` domain.
+//!
+//! Its commands work without [`Enable`], which a page can notice.
 
-use super::Command;
+use super::{Command, Empty, EventKind};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
@@ -115,4 +117,56 @@ pub struct ExceptionDetails {
     /// message and stack.
     #[serde(default)]
     pub exception: Option<RemoteObject>,
+    #[serde(default)]
+    pub url: Option<String>,
+    /// From 0, as is `column_number`.
+    #[serde(default)]
+    pub line_number: Option<i64>,
+    #[serde(default)]
+    pub column_number: Option<i64>,
+}
+
+/// `Runtime.enable`: send [`ExceptionThrown`] for each exception, and first
+/// for up to the last 1,000 messages and exceptions of the current document
+/// (chrome-headless-shell 158). A page can tell that this is on, and that
+/// it was: it formats the stack of each error the page logged or threw.
+#[derive(Debug, Clone, Serialize)]
+pub struct Enable {}
+
+impl Command for Enable {
+    const METHOD: &'static str = "Runtime.enable";
+    type Response = Empty;
+}
+
+/// `Runtime.disable`: ends what [`Enable`] started.
+#[derive(Debug, Clone, Serialize)]
+pub struct Disable {}
+
+impl Command for Disable {
+    const METHOD: &'static str = "Runtime.disable";
+    type Response = Empty;
+}
+
+/// `Runtime.runIfWaitingForDebugger`: lets a target go that auto-attach
+/// paused as it opened.
+#[derive(Debug, Clone, Serialize)]
+pub struct RunIfWaitingForDebugger {}
+
+impl Command for RunIfWaitingForDebugger {
+    const METHOD: &'static str = "Runtime.runIfWaitingForDebugger";
+    type Response = Empty;
+}
+
+/// `Runtime.exceptionThrown`: an exception no script caught, or a promise
+/// rejection none handled. Sent only while [`Enable`] is on.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ExceptionThrown {
+    /// Milliseconds since the Unix epoch.
+    pub timestamp: f64,
+    pub exception_details: ExceptionDetails,
+}
+
+impl EventKind for ExceptionThrown {
+    const METHOD: &'static str = "Runtime.exceptionThrown";
 }

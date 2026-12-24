@@ -1,15 +1,20 @@
+use crate::capture::Capture;
 use crate::cdp::{self, Command, EventKind, SessionId, TargetId};
 use crate::{CdpError, CloseReason};
+use serde::de::DeserializeOwned;
+use serde_json::value::RawValue;
 use serde_json::{json, Value};
-use shared::{Reply, Shared};
+use shared::{Answer, Reply, Shared};
 use std::io::{Read, Write};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{mpsc, Arc};
-use tokio::sync::oneshot;
+use tokio::sync::mpsc as mpsc_async;
+use tokio::sync::{oneshot, OnceCell};
 
 pub use events::{EventStream, StreamEnd, EVENT_BUFFER};
 
 mod events;
+pub(crate) mod json;
 mod shared;
 mod wire;
 
@@ -33,6 +38,8 @@ struct Inner {
     next_id: AtomicU64,
     frames: mpsc::Sender<Vec<u8>>,
     shared: Arc<Shared>,
+    /// The capture of the browser's tabs, once something asked for it.
+    capture: OnceCell<Capture>,
 }
 
 /// Where a call goes and whose events a subscriber gets: the browser itself,
@@ -51,6 +58,29 @@ pub struct Event {
     session: Option<SessionId>,
 }
 
+/// The answer to a [`PageSession::call_among_events`], in its place among the
+/// target's events. rho makes it, not the browser.
+pub(crate) struct Answered;
+
+impl Answered {
+    const METHOD: &'static str = "rho.answered";
+
+    fn event(scope: &Scope) -> Event {
+        Event {
+            method: Self::METHOD.to_owned(),
+            params: Value::Null,
+            session: match scope {
+                Scope::Browser => None,
+                Scope::Session(session) => Some(session.clone()),
+            },
+        }
+    }
+
+    pub(crate) fn is(event: &Event) -> bool {
+        event.method == Self::METHOD
+    }
+}
+
 impl Event {
     /// A browser-level event, for tests that feed events to a consumer.
     #[cfg(test)]
@@ -60,6 +90,11 @@ impl Event {
             params,
             session: None,
         }
+    }
+
+    /// The session the event came on; `None` for the browser's own.
+    pub(crate) fn session(&self) -> Option<&SessionId> {
+        self.session.as_ref()
     }
 
     /// Decodes the event as `E`, or returns `None` when it is another event.
@@ -118,18 +153,23 @@ impl Connection {
                 next_id: AtomicU64::new(1),
                 frames,
                 shared,
+                capture: OnceCell::new(),
             }),
         })
     }
 
     /// Sends a browser-level command and decodes its result.
     pub async fn call<C: Command>(&self, command: &C) -> Result<C::Response, CdpError> {
-        self.call_in(&Scope::Browser, command).await
+        self.call_in(&Scope::Browser, command, Answer::ToCaller)
+            .await
     }
 
     /// Sends a browser-level command outside the typed subset in [`cdp`].
     pub async fn call_raw(&self, method: &str, params: Value) -> Result<Value, CdpError> {
-        self.request(&Scope::Browser, method, params).await
+        let result = self
+            .request(&Scope::Browser, method, params, Answer::ToCaller)
+            .await?;
+        decode(method, &result)
     }
 
     /// Why the connection closed, such as the browser exiting, or `None`
@@ -159,11 +199,28 @@ impl Connection {
                 target_id: target_id.clone(),
             })
             .await?;
-        Ok(PageSession {
+        Ok(self.session(target_id, &attached.session_id))
+    }
+
+    /// The session `session_id`, which the browser attached to `target_id`.
+    pub(crate) fn session(&self, target_id: &TargetId, session_id: &SessionId) -> PageSession {
+        PageSession {
             connection: self.clone(),
             target_id: target_id.clone(),
-            session_id: attached.session_id,
-        })
+            session_id: session_id.clone(),
+        }
+    }
+
+    pub(crate) fn capture_cell(&self) -> &OnceCell<Capture> {
+        &self.inner.capture
+    }
+
+    /// The `Target.attachedToTarget` event of each target the browser pauses
+    /// from now on, whichever session it comes on. It never lags, as an
+    /// [`EventStream`] does: a target whose event was lost would stay paused,
+    /// and hold up the page that opened it.
+    pub(crate) fn paused_targets(&self) -> mpsc_async::UnboundedReceiver<Event> {
+        self.inner.shared.paused_targets()
     }
 
     /// A handle that can close this connection without keeping its pipe
@@ -176,19 +233,23 @@ impl Connection {
         &self,
         scope: &Scope,
         command: &C,
+        answer: Answer,
     ) -> Result<C::Response, CdpError> {
         let params = serde_json::to_value(command).map_err(|error| CdpError::Encode {
             method: C::METHOD.to_owned(),
             detail: error.to_string(),
         })?;
-        let result = self.request(scope, C::METHOD, params).await?;
-        serde_json::from_value(result).map_err(|error| CdpError::Decode {
-            method: C::METHOD.to_owned(),
-            detail: error.to_string(),
-        })
+        let result = self.request(scope, C::METHOD, params, answer).await?;
+        decode(C::METHOD, &result)
     }
 
-    async fn request(&self, scope: &Scope, method: &str, params: Value) -> Result<Value, CdpError> {
+    async fn request(
+        &self,
+        scope: &Scope,
+        method: &str,
+        params: Value,
+        answer: Answer,
+    ) -> Result<Box<RawValue>, CdpError> {
         let id = self.inner.next_id.fetch_add(1, Ordering::Relaxed);
         let mut message = json!({ "id": id, "method": method, "params": params });
         if let Scope::Session(session) = scope {
@@ -200,7 +261,7 @@ impl Connection {
         };
         let mut frame = message.to_string().into_bytes();
         frame.push(0);
-        let reply = match self.inner.shared.register(id, scope) {
+        let reply = match self.inner.shared.register(id, scope, answer) {
             Ok(receiver) => {
                 // Forgets the call if this future is dropped before the reply.
                 let _forget = Forget {
@@ -231,6 +292,15 @@ impl Connection {
             Err(_) => Err(closed(CloseReason::PipeClosed)),
         }
     }
+}
+
+/// Decodes the result of `method`. An answer that does not fit its type fails
+/// that call alone.
+fn decode<T: DeserializeOwned>(method: &str, result: &RawValue) -> Result<T, CdpError> {
+    json::decode(result.get().as_bytes()).map_err(|error| CdpError::Decode {
+        method: method.to_owned(),
+        detail: error.to_string(),
+    })
 }
 
 /// Removes a call from the waiting calls when dropped. After the reply has
@@ -281,15 +351,42 @@ impl PageSession {
     /// Sends a command to this target and decodes its result.
     pub async fn call<C: Command>(&self, command: &C) -> Result<C::Response, CdpError> {
         self.connection
-            .call_in(&Scope::Session(self.session_id.clone()), command)
+            .call_in(
+                &Scope::Session(self.session_id.clone()),
+                command,
+                Answer::ToCaller,
+            )
+            .await
+    }
+
+    /// As [`PageSession::call`]; this target's events also get an
+    /// [`Answered`] when the answer comes, so that a subscriber knows which
+    /// of them came before it.
+    pub(crate) async fn call_among_events<C: Command>(
+        &self,
+        command: &C,
+    ) -> Result<C::Response, CdpError> {
+        self.connection
+            .call_in(
+                &Scope::Session(self.session_id.clone()),
+                command,
+                Answer::AmongEvents,
+            )
             .await
     }
 
     /// Sends a command to this target outside the typed subset in [`cdp`].
     pub async fn call_raw(&self, method: &str, params: Value) -> Result<Value, CdpError> {
-        self.connection
-            .request(&Scope::Session(self.session_id.clone()), method, params)
-            .await
+        let result = self
+            .connection
+            .request(
+                &Scope::Session(self.session_id.clone()),
+                method,
+                params,
+                Answer::ToCaller,
+            )
+            .await?;
+        decode(method, &result)
     }
 
     /// This target's events from now on, with the same lag rule as

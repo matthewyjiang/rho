@@ -38,6 +38,13 @@
 //! answer waits to go back, as for a slot in the agent budget, would reach
 //! the agent ahead of it.
 //!
+//! Nor is anything sent into a turn that marked a report to the session's
+//! starter whose text the agent has yet to write (see
+//! `app::starter_report`), so that text ends the agent's turn. Results wait
+//! for the session's next turn, and a person's steer goes as the agent's
+//! next turn in this one, by when the report is taken
+//! ([`ParentMessageInbox::hold_while`]).
+//!
 //! How the session waits follows from whether the daemon wakes it
 //! ([`IdleDelivery`], decided as it opens; see [`idle_delivery`]):
 //!
@@ -64,6 +71,7 @@ use crate::{
         notification_delivery,
         peer_sessions::PeerInbox,
         session_runtime::BackgroundWait,
+        starter_report::StarterReport,
     },
     cli_runtime::parent_messages::{
         message_channel, DeliveryReceipt, ParentMessage, ParentMessageHandle, ParentMessageInbox,
@@ -268,22 +276,31 @@ pub(super) struct TurnDelivery {
     /// What the agent does with the served tools, which holds back what is
     /// sent mid-turn.
     activity: AgentActivity,
+    /// Where the turn makes its reports, for a session that reports to its
+    /// starter.
+    report: Option<StarterReport>,
 }
 
 impl TurnDelivery {
     /// Starts delivering `delivery` into a turn whose agent's use of the
-    /// served tools `activity` tells: the turn's side, and what its run
-    /// takes, with what waits rendered for its prompt.
+    /// served tools `activity` tells, and which makes its reports, if any,
+    /// in `report`: the turn's side, and what its run takes, with what
+    /// waits rendered for its prompt.
     pub(super) fn start(
         delivery: BackgroundDelivery,
         activity: AgentActivity,
+        report: Option<StarterReport>,
     ) -> (Self, TurnMailbox) {
-        let (messages, inbox) = message_channel();
+        let (messages, mut inbox) = message_channel();
+        if let Some(report) = report.clone() {
+            inbox.hold_while(move || report.is_writing());
+        }
         let mut turn = Self {
             delivery,
             messages: messages.clone(),
             in_flight: None,
             activity,
+            report,
         };
         let prompt_results = turn.due(Moment::TurnStart).map(|(message, in_flight)| {
             turn.in_flight = Some(in_flight);
@@ -301,7 +318,8 @@ impl TurnDelivery {
 
     /// Sends each result into the turn as it arrives, one at a time, each
     /// committed once the run delivered it, and none while the served tools
-    /// are busy. Returns once the run takes no more; cancel-safe, since a
+    /// are busy. Returns once the run takes no more, or the turn marked a
+    /// report, which what arrives from then on waits behind; cancel-safe, since a
     /// delivery in flight stays for [`Self::finish`].
     async fn deliver(&mut self) {
         loop {
@@ -321,6 +339,9 @@ impl TurnDelivery {
             self.activity
                 .until(|activity| !activity.served_tools_busy())
                 .await;
+            if self.report.as_ref().is_some_and(StarterReport::is_writing) {
+                return;
+            }
             // Subscribed before the look, so a result in between still
             // wakes the wait.
             let arrived = self.delivery.arrivals();
@@ -414,7 +435,9 @@ fn shown(display: DisplayTranscript) -> Vec<AttachmentEvent> {
             DisplayRow::Notification(row) => Some(AttachmentEvent::Message(Box::new(row.card))),
             DisplayRow::Notice(text) => Some(AttachmentEvent::Notice(text)),
             // A delivery renders none.
-            DisplayRow::Compaction(_) | DisplayRow::Handoff { .. } => None,
+            DisplayRow::Compaction(_)
+            | DisplayRow::Handoff { .. }
+            | DisplayRow::InstructionsUpdated => None,
         })
         .collect()
 }

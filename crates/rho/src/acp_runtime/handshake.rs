@@ -1,6 +1,8 @@
 //! Bounded setup steps. Prompt turns themselves have no runtime time limit.
 
 use super::{
+    connection::classified,
+    latest_options::LatestOptions,
     person::Attendance,
     policy::{AcpAgentPolicy, AcpProtocol, SessionConfigChoice},
     reopen::Reopen,
@@ -11,10 +13,10 @@ use agent_client_protocol::{
     v1::schema::{
         AuthenticateRequest, ClientCapabilities, ElicitationCapabilities,
         ElicitationFormCapabilities, Implementation, InitializeRequest, LoadSessionResponse,
-        NewSessionRequest, NewSessionResponse, ResumeSessionResponse, SessionConfigKind,
-        SessionConfigOption, SessionConfigOptionCategory, SessionConfigSelectOptions,
-        SessionConfigValueId, SessionModeId, SessionModeState, SessionUpdate,
-        SetSessionConfigOptionRequest, SetSessionModeRequest,
+        NewSessionRequest, NewSessionResponse, ResumeSessionResponse, SessionConfigId,
+        SessionConfigKind, SessionConfigOption, SessionConfigOptionCategory,
+        SessionConfigSelectOptions, SessionConfigValueId, SessionModeId, SessionModeState,
+        SessionUpdate, SetSessionConfigOptionRequest, SetSessionModeRequest,
     },
     v1::{ActiveSession, ConnectionTo, SessionSetup},
     Agent, Error,
@@ -38,8 +40,9 @@ pub(super) fn error(message: impl Into<String>) -> Error {
 /// carry it too, which only drops the `acp:` prefix from its message.
 const REFUSAL: &str = "rho/refusal";
 
-/// An error that tells people why the run can't start and what to do, as a
-/// policy's [`super::policy::SessionDefault`] gives it: the run reports its
+/// An error that tells people why the run can't start and what to do, in the
+/// words of its policy, such as a [`super::policy::SessionDefault`]'s or
+/// [`AcpAgentPolicy::opened`]'s: the run reports its
 /// message without the `acp:` prefix of the driver's own errors.
 pub(super) fn refusal(message: String) -> Error {
     error(message).data(serde_json::json!({ REFUSAL: true }))
@@ -63,10 +66,35 @@ pub(super) async fn bounded<T>(
     step: &str,
     future: impl Future<Output = Result<T, Error>>,
 ) -> Result<T, Error> {
-    tokio::time::timeout(HANDSHAKE_STEP_BUDGET, future)
-        .await
-        .map_err(|_| error(format!("acp: {step} exceeded handshake step budget 10 s")))?
+    within(HANDSHAKE_STEP_BUDGET, step, future)
+        .await?
         .map_err(|source| refused(step, &source))
+}
+
+/// [`bounded`] by the policy's own budget ([`AcpAgentPolicy::step_budget`]),
+/// for a request whose refusal the policy reads ([`classified`]).
+pub(super) async fn bounded_by<P: AcpAgentPolicy, T>(
+    policy: &Mutex<P>,
+    step: &str,
+    future: impl Future<Output = Result<T, Error>>,
+) -> Result<T, Error> {
+    let budget = policy.lock().expect("ACP policy").step_budget();
+    within(budget, step, future)
+        .await?
+        .map_err(|source| refused(step, &classified(policy, source)))
+}
+
+async fn within<T>(
+    budget: Duration,
+    step: &str,
+    future: impl Future<Output = T>,
+) -> Result<T, Error> {
+    tokio::time::timeout(budget, future).await.map_err(|_| {
+        error(format!(
+            "acp: {step} exceeded handshake step budget {} s",
+            budget.as_secs()
+        ))
+    })
 }
 
 /// The run's error for `step`, which the agent refused with `source`. It
@@ -96,10 +124,14 @@ pub(super) fn initialize_request(attendance: Attendance) -> InitializeRequest {
     }
 }
 
-/// Optional agent extensions the driver uses, read from `initialize`.
-#[derive(Clone, Copy, Debug, Default)]
+/// What the driver uses of the agent's `initialize`: its version and optional
+/// extensions.
+#[derive(Clone, Debug, Default)]
 pub(super) struct AgentFeatures {
-    pub(super) steering: bool,
+    /// The version the agent named itself with.
+    pub(super) version: Option<String>,
+    /// How the agent takes a message mid-turn; `None` when it does not.
+    pub(super) steering: Option<super::steering::Dialect>,
     /// How the agent reopens a session it set up earlier, in another
     /// process too; `None` when it cannot.
     pub(super) reopen: Option<Reopen>,
@@ -109,20 +141,22 @@ pub(super) struct AgentFeatures {
     /// The agent takes image content blocks in `session/prompt`
     /// (`promptCapabilities.image`).
     pub(super) image: bool,
+    /// The agent takes directories beside its session's own
+    /// (`sessionCapabilities.additionalDirectories`).
+    pub(super) added_dirs: bool,
 }
 
-/// What a session set up with, new or reopened: the modes and config
-/// options the policy's requirements are checked against.
+/// What a session set up with, new or reopened: the modes the policy's
+/// required one must be among. Its config options are
+/// [`LatestOptions`]'s, as they change while it sets up.
 pub(super) struct SetUp {
     modes: Option<SessionModeState>,
-    config_options: Option<Vec<SessionConfigOption>>,
 }
 
 impl From<NewSessionResponse> for SetUp {
     fn from(response: NewSessionResponse) -> Self {
         Self {
             modes: response.modes,
-            config_options: response.config_options,
         }
     }
 }
@@ -131,7 +165,6 @@ impl From<ResumeSessionResponse> for SetUp {
     fn from(response: ResumeSessionResponse) -> Self {
         Self {
             modes: response.modes,
-            config_options: response.config_options,
         }
     }
 }
@@ -140,26 +173,36 @@ impl From<LoadSessionResponse> for SetUp {
     fn from(response: LoadSessionResponse) -> Self {
         Self {
             modes: response.modes,
-            config_options: response.config_options,
         }
     }
 }
 
 /// Open a new session with `request`, within the step budget, and show the
 /// policy the select options it offered ([`AcpAgentPolicy::config_seen`])
-/// before anything sets one. Every `session/new` goes through here.
+/// before anything sets one, then ask it whether the session may be used
+/// ([`AcpAgentPolicy::opened`]). Every `session/new` goes through here.
 pub(super) async fn new_session<P: AcpAgentPolicy>(
     cx: &ConnectionTo<Agent>,
     request: NewSessionRequest,
     policy: &Mutex<P>,
+    features: &AgentFeatures,
 ) -> Result<SessionSetup<'static, Agent, NewSessionResponse>, Error> {
-    let setup = bounded(
+    let setup = bounded_by(
+        policy,
         "session/new",
         cx.build_session_from(request).block_task().start_session(),
     )
     .await?;
     let offered = setup.response.config_options.as_deref().unwrap_or_default();
-    policy.lock().expect("ACP policy").config_seen(offered);
+    let policy = policy.lock().expect("ACP policy");
+    policy.config_seen(offered);
+    policy
+        .opened(
+            &setup.session.session_id().to_string(),
+            features.version.as_deref(),
+        )
+        .map_err(refusal)?;
+    drop(policy);
     Ok(setup)
 }
 
@@ -171,7 +214,8 @@ pub(super) async fn initialize<P: AcpAgentPolicy>(
     attendance: Attendance,
     adapter: Option<super::adapters::Adapter<'_>>,
 ) -> Result<AgentFeatures, Error> {
-    let response = bounded(
+    let response = bounded_by(
+        policy,
         "initialize",
         cx.send_request(initialize_request(attendance)).block_task(),
     )
@@ -192,30 +236,40 @@ pub(super) async fn initialize<P: AcpAgentPolicy>(
         }
     };
     let image = response.agent_capabilities.prompt_capabilities.image;
+    let version = response
+        .agent_info
+        .as_ref()
+        .map(|info| info.version.clone());
     if let Some(adapter) = adapter {
-        let version = response
-            .agent_info
-            .as_ref()
-            .map(|info| info.version.clone());
-        adapter.initialized(AcpProtocol::V1, AcpProtocol::V1, version, image);
+        adapter.initialized(AcpProtocol::V1, AcpProtocol::V1, version.clone(), image);
     }
-    let method = policy
-        .lock()
-        .expect("ACP policy")
-        .auth_method(&response.auth_methods);
+    let method = {
+        let policy = policy.lock().expect("ACP policy");
+        policy.recognize(&response).map_err(refusal)?;
+        policy.auth_method(&response.auth_methods)
+    };
     if let Some(method) = method {
-        bounded(
+        bounded_by(
+            policy,
             "authenticate",
             cx.send_request(AuthenticateRequest::new(method))
                 .block_task(),
         )
         .await?;
     }
+    let dialect = policy.lock().expect("ACP policy").steering();
+    let steers = dialect.supported(response.meta.as_ref());
     Ok(AgentFeatures {
-        steering: super::steering::supported(response.meta.as_ref()),
+        version,
+        steering: steers.then_some(dialect),
         reopen: Reopen::offered(&response.agent_capabilities),
         mcp_over_acp: response.agent_capabilities.mcp_capabilities.acp,
         image,
+        added_dirs: response
+            .agent_capabilities
+            .session_capabilities
+            .additional_directories
+            .is_some(),
     })
 }
 
@@ -253,7 +307,8 @@ pub(super) async fn require_mode<P: AcpAgentPolicy>(
                 "acp: session/set_mode: required mode `{mode}` is not advertised"
             )));
         }
-        bounded(
+        bounded_by(
+            policy,
             &format!("session/set_mode `{mode}`"),
             session
                 .connection()
@@ -268,26 +323,61 @@ pub(super) async fn require_mode<P: AcpAgentPolicy>(
     Ok(())
 }
 
-/// Set each of the run's `options`, then each policy-required select
-/// option, after checking the agent advertised it with that value: the
-/// policy's land last, so an option that moves another cannot move the
-/// model it chose. Already-current values are not re-sent. Each response
-/// carries the full option set (one change can move others), so later
-/// choices are checked against the latest one.
+/// Set each policy-required select option, then each of the run's
+/// `options`, after checking the agent advertised it with that value. The
+/// policy's go first, as an agent can offer an option only once its model is
+/// set, and are checked again after the run's, so an option that moves
+/// another cannot move the model the policy chose. Already-current values
+/// are not re-sent. One change can move others, so each choice is checked
+/// against `latest`. Returns the options left out, as the model the run is
+/// on does not take them ([`AcpAgentPolicy::offers_by_model`]).
 pub(super) async fn require_config<P: AcpAgentPolicy>(
     session: &ActiveSession<'_, Agent>,
-    created: &SetUp,
+    latest: &LatestOptions,
     policy: &Mutex<P>,
     options: &RuntimeOptions,
-) -> Result<(), Error> {
-    let own = policy.lock().expect("ACP policy").session_config();
-    let mut offered = created.config_options.clone().unwrap_or_default();
+) -> Result<Vec<SessionConfigId>, Error> {
+    let (mut own, if_offered, late) = {
+        let policy = policy.lock().expect("ACP policy");
+        let own = policy.session_config();
+        let late = own.iter().map(|choice| choice.id.clone());
+        let late: Vec<_> = late
+            .filter(|id| policy.offers_late(&id.to_string()))
+            .collect();
+        (own, policy.config_if_offered(), late)
+    };
+    for id in late {
+        let step = format!("waiting for the agent to offer `{id}`");
+        bounded_by(policy, &step, latest.offered(&id)).await?;
+    }
+    let offered = latest.current();
+    own.extend(
+        if_offered
+            .into_iter()
+            .filter(|choice| offered.iter().any(|option| option.id == choice.id)),
+    );
     let chosen = runtime_choices(&own, &offered, options)?;
-    for choice in chosen.into_iter().chain(own) {
+    let again = if chosen.is_empty() {
+        Vec::new()
+    } else {
+        own.clone()
+    };
+    let mut left_out = Vec::new();
+    for choice in own.into_iter().chain(chosen).chain(again) {
+        let offered = latest.current();
+        let by_model = || {
+            let policy = policy.lock().expect("ACP policy");
+            policy.offers_by_model(&choice.id.to_string())
+        };
+        if !offered.iter().any(|option| option.id == choice.id) && by_model() {
+            left_out.push(choice.id);
+            continue;
+        }
         if !needs_setting(&offered, &choice)? {
             continue;
         }
-        offered = bounded(
+        bounded_by(
+            policy,
             &config_step(&choice),
             session
                 .connection()
@@ -298,16 +388,16 @@ pub(super) async fn require_config<P: AcpAgentPolicy>(
                 ))
                 .block_task(),
         )
-        .await?
-        .config_options;
+        .await?;
     }
-    Ok(())
+    Ok(left_out)
 }
 
-/// The choices that set a run's runtime `options`, set before the policy's
-/// `own`, among `offered`, the agent's select options. One the policy sets
-/// itself, or of category `model` or `mode`, is the run's model or
-/// permission mode, which fences it, and fails the run before its prompt.
+/// The choices that set a run's runtime `options`, beside the policy's `own`,
+/// among `offered`, the agent's select options; the caller orders the two.
+/// One the policy sets itself, or of category `model` or `mode`, is the run's
+/// model or permission mode, which fences it, and fails the run before its
+/// prompt.
 pub(super) fn runtime_choices(
     own: &[SessionConfigChoice],
     offered: &[SessionConfigOption],

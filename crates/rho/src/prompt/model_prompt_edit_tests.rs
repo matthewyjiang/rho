@@ -1,4 +1,5 @@
 use super::*;
+use crate::config_writer::meanwhile::before_next;
 use pretty_assertions::assert_eq;
 
 fn document(provider: &str, model: &str, body: &str) -> Vec<u8> {
@@ -77,6 +78,7 @@ fn unchanged_drafts_do_not_publish_or_rewrite_files() {
 fn concurrent_catalog_changes_reject_commit_and_preserve_draft() {
     enum Change {
         Rewrite,
+        RewriteDuringTheSave,
         Delete,
         Directory,
         Duplicate,
@@ -85,6 +87,7 @@ fn concurrent_catalog_changes_reject_commit_and_preserve_draft() {
     }
     for change in [
         Change::Rewrite,
+        Change::RewriteDuringTheSave,
         Change::Delete,
         Change::Directory,
         Change::Duplicate,
@@ -104,10 +107,13 @@ fn concurrent_catalog_changes_reject_commit_and_preserve_draft() {
         let edited = document("p", "m", "edited\n");
         fs::write(&draft, &edited).unwrap();
         let mut lock = None;
+        let concurrent = document("p", "m", "concurrent\n");
         match change {
-            Change::Rewrite => {
-                fs::write(&original_path, document("p", "m", "concurrent\n")).unwrap()
+            Change::RewriteDuringTheSave => {
+                let (path, theirs) = (original_path.clone(), concurrent.clone());
+                before_next(move || fs::write(path, theirs).unwrap());
             }
+            Change::Rewrite => fs::write(&original_path, &concurrent).unwrap(),
             Change::Delete => fs::remove_file(&original_path).unwrap(),
             Change::Directory => {
                 fs::remove_file(&original_path).unwrap();
@@ -117,7 +123,10 @@ fn concurrent_catalog_changes_reject_commit_and_preserve_draft() {
             Change::NewIdentity => fs::write(&original_path, &original).unwrap(),
             Change::Locked => lock = Some(lock_catalog(&directory).unwrap()),
         }
-        let before = fs::read(&original_path).ok();
+        let before = match change {
+            Change::RewriteDuringTheSave => Some(concurrent),
+            _ => fs::read(&original_path).ok(),
+        };
         let error = edit.finish().unwrap_err();
         // Recovery location is part of the data-loss prevention contract, not UI copy.
         assert!(format!("{error:#}").contains(&draft.display().to_string()));
@@ -196,10 +205,10 @@ fn invalid_drafts_never_replace_live_prompt() {
 
 #[cfg(unix)]
 #[test]
-fn saves_preserve_permissions_and_refuse_readonly_or_symlink_targets() {
+fn saves_keep_permissions_and_links_and_refuse_readonly_files() {
     use std::os::unix::fs::{symlink, PermissionsExt};
 
-    for (mode, link) in [(0o640, false), (0o440, false), (0o640, true)] {
+    for (mode, link) in [(0o640, false), (0o440, false), (0o640, true), (0o440, true)] {
         let home = tempfile::tempdir().unwrap();
         let directory = home.path().join(".rho/model-prompts");
         fs::create_dir_all(&directory).unwrap();
@@ -212,10 +221,9 @@ fn saves_preserve_permissions_and_refuse_readonly_or_symlink_targets() {
         }
         fs::set_permissions(&live, fs::Permissions::from_mode(mode)).unwrap();
         let prepared = ModelPromptEdit::prepare(home.path(), "p", "m");
-        if link || mode == 0o440 {
+        if mode == 0o440 {
             assert!(prepared.is_err());
             assert_eq!(fs::read(&live).unwrap(), original);
-            assert_eq!(fs::symlink_metadata(&live).unwrap().is_symlink(), link);
         } else {
             let edit = prepared.unwrap();
             let bytes = document("p", "m", "edited");
@@ -227,6 +235,7 @@ fn saves_preserve_permissions_and_refuse_readonly_or_symlink_targets() {
                 mode
             );
         }
+        assert_eq!(live.is_symlink(), link);
     }
 }
 

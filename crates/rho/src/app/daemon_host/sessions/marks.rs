@@ -324,21 +324,23 @@ enum Said {
     /// Nothing of the session's: it answered without a report, ended before
     /// it began, or the daemon's stop cut it short.
     Nothing,
-    /// Anything else: another kind of report, or an end it could not
-    /// report from, as a failure, which leaves its starter to decide.
+    /// Anything else: another kind of report, one left blank, or an end it
+    /// could not report from, as a failure or a content filter's stop, which
+    /// leaves its starter to decide.
     Other,
 }
 
 impl Said {
-    /// What a turn that ended as `close` says, having marked `report`,
+    /// What a turn that ended as `close` says, `report` the last it made,
     /// told the session's starter, at `at` (unix seconds).
     fn of(close: &TurnClose<'_>, report: Option<ReportKind>, at: u64) -> Self {
         if !close.began {
             return Self::Nothing;
         }
         match super::peer_wake::turn_end(close.end, close.outcome, report) {
-            PeerTurnEnd::Answered { report, .. } => match report {
+            PeerTurnEnd::Answered { report, stop, .. } => match report {
                 Some(ReportKind::Done) => Self::Done { at },
+                None if stop == wire::AnswerStop::Refusal => Self::Other,
                 None => Self::Nothing,
                 Some(ReportKind::NeedsDecision | ReportKind::Blocked) => Self::Other,
             },
@@ -382,9 +384,15 @@ pub(super) fn turn_ended(
     let told = marked
         .pull_requests
         .and_then(PullRequestInbox::take_merge_told);
-    let said = marked
-        .report
-        .map(|report| Said::of(close, report.marked(), unix_ms() / 1000));
+    let said = marked.report.map(|report| match close.outcome {
+        // Its starter is told that the report it called for is missing.
+        Some(wire::TurnOutcome::Answered { text, .. })
+            if report.is_writing() && text.trim().is_empty() =>
+        {
+            Said::Other
+        }
+        _ => Said::of(close, report.last(), unix_ms() / 1000),
+    });
     let over = match said {
         Some(_) => WorkOver::Reported,
         None => WorkOver::Merged,

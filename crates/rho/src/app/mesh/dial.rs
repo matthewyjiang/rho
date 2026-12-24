@@ -39,6 +39,7 @@ use tokio_tungstenite::tungstenite::{
 use super::{
     dial_budget::{Answer, DialBudget, DialStop, FarBridge, Stalled, Unsent},
     store::DialToken,
+    supervisor::Halves,
 };
 use crate::{
     app::daemon_http::peer::{
@@ -222,16 +223,16 @@ pub(super) async fn connect(
         failed => failed,
     };
     let close = CancellationToken::new();
-    let mut parts = JoinSet::new();
+    let mut halves = Halves::default();
     let ws = dial(url, Endpoint::Client, token.secret(), budget)
         .await
         .map_err(outdated)?;
     let (local, remote) = tokio::io::duplex(DUPLEX_BYTES);
-    parts.spawn({
+    halves.asking.spawn({
         let (peer, close) = (peer.clone(), close.clone());
         async move { peer::carry_client(ws, remote, &peer, close.cancelled()).await }
     });
-    let (client, notifications) = handshake(local, &peer.id, &mut parts, budget)
+    let (client, notifications) = handshake(local, &peer.id, &mut halves.asking, budget)
         .await
         .map_err(outdated)?;
     let reverse = dial(url, Endpoint::Reverse, token.secret(), budget)
@@ -242,7 +243,7 @@ pub(super) async fn connect(
     let daemon = crate::daemon::connect_raw(&paths).await.map_err(|error| {
         DialFailed::Unreachable(format!("could not reach this daemon: {error}"))
     })?;
-    parts.spawn({
+    halves.answering.spawn({
         let (peer, close, host_env) = (peer.clone(), close.clone(), host_env.clone());
         async move {
             peer::serve_reverse(reverse, daemon, &peer, &host_env, close.cancelled()).await;
@@ -253,7 +254,7 @@ pub(super) async fn connect(
         notifications,
         opened_by: LinkOpener::ThisMachine,
         dialer: this.clone(),
-        parts,
+        halves,
         close,
     })
 }
@@ -266,14 +267,14 @@ pub(super) async fn accept(
     peer: &DaemonIdentity,
     budget: DialBudget,
 ) -> Result<Opened, DialFailed> {
-    let mut parts = JoinSet::new();
-    let (client, notifications) = handshake(stream, &peer.id, &mut parts, budget).await?;
+    let mut halves = Halves::default();
+    let (client, notifications) = handshake(stream, &peer.id, &mut halves.asking, budget).await?;
     Ok(Opened {
         client,
         notifications,
         opened_by: LinkOpener::Peer,
         dialer: peer.id.clone(),
-        parts,
+        halves,
         close: CancellationToken::new(),
     })
 }
@@ -285,8 +286,8 @@ pub(super) struct Opened {
     pub(super) opened_by: LinkOpener,
     /// The daemon that dialed: this one or the peer.
     pub(super) dialer: DaemonId,
-    /// The tasks it runs on: its I/O and relays. The first to end ends it.
-    pub(super) parts: JoinSet<()>,
+    /// The tasks it runs on: its I/O and relays.
+    pub(super) halves: Halves,
     /// Ends the relays gracefully.
     pub(super) close: CancellationToken,
 }

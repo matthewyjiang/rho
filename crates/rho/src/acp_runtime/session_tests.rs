@@ -196,6 +196,45 @@ async fn session_parameters_reach_the_agent_before_the_prompt() {
     );
 }
 
+// Covers: a run's own option that moves the model does not leave the run on
+// another one than its policy chose: the policy's options are set again after.
+// Owner: ACP handshake (order of the policy's options and the run's).
+#[tokio::test]
+async fn a_runs_option_cannot_move_the_model_its_policy_chose() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut policy = TestPolicy::new(dir.path());
+    policy.config = vec![choice("model", "fast")];
+    let mut request = request(dir.path(), None);
+    request.overrides.runtime_options =
+        std::collections::BTreeMap::from([("tier".to_owned(), "high".to_owned())]).into();
+    let options = || {
+        vec![
+            // Every change moves the model back.
+            select("model", "slow", &["slow", "fast"]),
+            select("tier", "low", &["low", "high"]),
+        ]
+    };
+    let record = exercise(
+        request,
+        policy,
+        Script {
+            config_options: options(),
+            config_options_after_set: options(),
+            ..script(vec![vec![text("answer"), stop()]])
+        },
+    )
+    .await;
+    let set: Vec<_> = record
+        .lock()
+        .unwrap()
+        .requests
+        .iter()
+        .filter(|request| request["method"] == "session/set_config_option")
+        .map(|request| request["params"]["configId"].clone())
+        .collect();
+    assert_eq!(set, ["model", "tier", "model"]);
+}
+
 // Covers: a rejected request answers with the agent's own reject option id,
 // and the agent's later `completed` update for that call cannot masquerade as
 // a successful tool run. The allow path is covered end to end by the

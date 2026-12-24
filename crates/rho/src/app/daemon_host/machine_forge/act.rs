@@ -39,11 +39,16 @@ pub(super) async fn act_by_host(
     let ForgeActParams {
         mut pull_request,
         action,
+        seen,
         ..
     } = params;
     pull_request.host.make_ascii_lowercase();
     log_act(&caller, FORGE_ACT, &pull_request, &action, None);
-    let pr = pr(action.clone())?;
+    // Only an adapter offers custom actions, which `gh` is refused below.
+    let pr = match &action {
+        ForgePullRequestAction::Custom { .. } => None,
+        _ => Some(pr(action.clone())?),
+    };
     within_deadline(async {
         let host = pull_request.host.as_str();
         let (environment, origin) = machine.login_environment_and_origin().await;
@@ -74,10 +79,16 @@ pub(super) async fn act_by_host(
                     },
                     number: pull_request.number,
                 };
-                let acted = adapter.act(&id, action).await;
+                let acted = adapter.act(&id, action, seen).await;
                 return acted.map_err(|error| failed(error.message));
             }
         };
+        let pr = pr.ok_or_else(|| {
+            RpcError::new(
+                ErrorCode::InvalidParams,
+                format!("The forge for {host} offers no custom actions."),
+            )
+        })?;
         let gh = locate(program).await?;
         run(&gh, &environment, &pull_request, pr).await
     })
@@ -171,6 +182,7 @@ fn kind(action: &ForgePullRequestAction) -> &'static str {
         ForgePullRequestAction::Ready => "ready",
         ForgePullRequestAction::Draft => "draft",
         ForgePullRequestAction::Merge { .. } => "merge",
+        ForgePullRequestAction::Custom { .. } => "custom",
         _ => "unknown",
     }
 }
@@ -211,6 +223,12 @@ fn pr(action: ForgePullRequestAction) -> Result<Pr, RpcError> {
             whole_commit(&head_oid)?;
             let options = vec![method.to_owned(), format!("--match-head-commit={head_oid}")];
             ("merge", options, None)
+        }
+        ForgePullRequestAction::Custom { .. } => {
+            return Err(RpcError::new(
+                ErrorCode::InvalidParams,
+                "gh offers no custom actions.",
+            ))
         }
         _ => return Err(unknown("action")),
     };

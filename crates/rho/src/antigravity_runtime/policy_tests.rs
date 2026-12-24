@@ -65,6 +65,8 @@ fn prepared_run_pins_agent_mode_permissions_and_model() {
                     "acp".into(),
                     "--cli_dir_name".into(),
                     "rho".into(),
+                    "--log-file".into(),
+                    run_dir.path().join("agy-server.log").into_os_string(),
                     "--add-dir".into(),
                     agent.root.into_os_string(),
                     "--agent".into(),
@@ -166,7 +168,9 @@ fn reads_rhos_served_tools_from_agys_mcp_names() {
             policy.agent_tool(AgentToolCallRef {
                 meta: None,
                 name: Some(name),
+                title: None,
                 kind,
+                ask: None,
             }),
             expected,
             "{name} {kind:?}"
@@ -219,4 +223,38 @@ fn a_run_serving_rhos_tools_asks_agy_to_load_them_eagerly() {
             [expected.clone(), expected],
         );
     }
+}
+
+// Covers: the Antigravity policy asks the agent check about every session: it
+// refuses one opened while agy's log names the run's own agent, and reopens
+// only one that a run in the same directory saw open on its agent. Kills: a
+// hook left to its default, which allows every session. The check's own table
+// is `agent_check`'s.
+// Owner: Antigravity policy wiring.
+#[test]
+fn a_session_opens_and_reopens_only_on_the_runs_agent() {
+    let run_dir = tempfile::tempdir().unwrap();
+    let ask = |rejected: bool| {
+        let mut policy = AntigravityAcpPolicy::new(
+            None,
+            vec![AntigravityTool::ReadFile],
+            PermissionMode::Plan,
+            PathBuf::from("/work"),
+            PromptPolicy::Extend(String::new()),
+        )
+        .serving_rho_tools();
+        policy.prepare(run_dir.path()).unwrap();
+        let prepared = policy.prepared.as_ref().unwrap();
+        let name = if rejected { &prepared.agent.name } else { "" };
+        std::fs::write(prepared.check.log(), format!("session/new\n{name}")).unwrap();
+        (
+            policy.may_reopen("one").is_ok(),
+            policy.opened("one", None).is_ok(),
+            policy.may_reopen("one").is_ok(),
+        )
+    };
+    assert_eq!(
+        [ask(/*rejected*/ true), ask(/*rejected*/ false)],
+        [(false, false, false), (false, true, true)]
+    );
 }

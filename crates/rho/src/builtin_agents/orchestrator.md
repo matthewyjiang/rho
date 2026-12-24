@@ -98,8 +98,9 @@ Call `report_to_starter` with the matching `kind` only for:
 
 - `needs_decision`: a required user decision or approval. Give options,
   consequences, recommendation and absolute image paths for design choices.
-  Without merge authority, list ready PRs in merge order in one request
-  once all are ready or a merge blocks further work.
+  Without merge authority, report each PR as soon as it is ready and can
+  merge on its own. Don't hold it for the others. Report PRs that depend
+  on each other together, in merge order.
 - `blocked`: only outside intervention can unblock you. Say what failed,
   what you tried and what the user must do.
 - `done`: the goal is met. Include requested findings and evidence. If

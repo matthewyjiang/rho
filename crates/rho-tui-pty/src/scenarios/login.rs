@@ -178,12 +178,12 @@ pub(super) const LOGIN_CUSTOM_PROVIDER_STEPS: &[Step] = &[
         text: "enter API key (optional)",
         timeout: SETTLE,
     },
-    Step::AssertText("saved custom provider vllm"),
     Step::Key(Key::Enter),
     Step::WaitText {
         text: "vllm is ready",
         timeout: STARTUP,
     },
+    Step::AssertText("saved custom provider vllm"),
     Step::ExitCommand,
 ];
 
@@ -204,7 +204,7 @@ const LOGIN_OAUTH_FLOW_CHOICE_STEPS: &[Step] = &[
     Step::TypeIntoField("dev"),
     Step::Key(Key::Tab),
     Step::WaitText {
-        text: "> device",
+        text: "> Device code",
         timeout: SETTLE,
     },
     Step::Key(Key::Esc),
@@ -280,11 +280,11 @@ pub(super) const LOGIN_OLLAMA_STEPS: &[Step] = &[
         text: "enter API key (optional)",
         timeout: SETTLE,
     },
-    Step::AssertText("saved Ollama endpoint http://127.0.0.1:11434/v1"),
     Step::Key(Key::Enter),
     Step::WaitText {
         text: "ollama is ready",
         timeout: STARTUP,
     },
+    Step::AssertText("saved Ollama endpoint http://127.0.0.1:11434/v1"),
     Step::ExitCommand,
 ];

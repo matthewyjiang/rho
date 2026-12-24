@@ -10,10 +10,10 @@ use agent_client_protocol::{
         InitializeRequest, InitializeResponse, LoadSessionRequest, McpCapabilities,
         NewSessionRequest, NewSessionResponse, PermissionOption, PromptCapabilities, PromptRequest,
         PromptResponse, RequestPermissionRequest, ResumeSessionRequest, ResumeSessionResponse,
-        SessionCapabilities, SessionConfigOption, SessionMode, SessionModeState,
-        SessionNotification, SessionResumeCapabilities, SessionUpdate,
-        SetSessionConfigOptionRequest, SetSessionConfigOptionResponse, SetSessionModeRequest,
-        SetSessionModeResponse, StopReason, ToolCallUpdate,
+        SessionAdditionalDirectoriesCapabilities, SessionCapabilities, SessionConfigOption,
+        SessionMode, SessionModeState, SessionNotification, SessionResumeCapabilities,
+        SessionUpdate, SetSessionConfigOptionRequest, SetSessionConfigOptionResponse,
+        SetSessionModeRequest, SetSessionModeResponse, StopReason, ToolCallUpdate,
     },
     v1::{ConnectionTo, Responder},
     Agent, Client, ConnectTo, Error, Handled, UntypedMessage,
@@ -32,9 +32,11 @@ use std::{
 };
 use tokio::sync::{mpsc, Notify};
 
+mod kiro;
 mod load;
 mod stdio_mcp;
 mod v2;
+pub(crate) use kiro::KiroScript;
 pub(crate) use load::LoadScript;
 use stdio_mcp::SharedStdio;
 #[cfg(test)]
@@ -95,6 +97,10 @@ pub(crate) struct Script {
     /// `session/prompt`, as `claude-agent-acp` and `agy` do.
     #[serde(default)]
     pub(crate) image_prompts: bool,
+    /// Advertise `sessionCapabilities.additionalDirectories`, as
+    /// claude-agent-acp does.
+    #[serde(default)]
+    pub(crate) added_dirs: bool,
     /// `mcp/message` envelopes sent, in order, before `session/new` is
     /// answered, as claude-agent-acp discovers and lists a server while it
     /// sets the session up; `"$server"` as in [`Step::Mcp`].
@@ -124,6 +130,10 @@ pub(crate) struct Script {
     /// above is the v1 dialect's.
     #[serde(default)]
     pub(crate) v2: Option<V2Script>,
+    /// Answer as `kiro-cli acp` does, as this script says, instead of the
+    /// generic v1 agent above, whose `turns` it plays.
+    #[serde(default)]
+    pub(crate) kiro: Option<KiroScript>,
 }
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -298,6 +308,9 @@ impl ScriptedAgent {
         if let Some(v2) = script.v2 {
             return v2::run(v2, script.wants_sign_in_at, record, signals, transport).await;
         }
+        if let Some(kiro) = script.kiro {
+            return kiro::run(kiro, script.turns, record, signals, transport).await;
+        }
         let closed = RunCancellation::new();
         let cancelled = RunCancellation::new();
         let initialize_record = Arc::clone(&record);
@@ -349,6 +362,7 @@ impl ScriptedAgent {
         let advertise_steering = script.steering;
         let mcp_over_acp = script.mcp_over_acp;
         let image_prompts = script.image_prompts;
+        let added_dirs = script.added_dirs;
         let new_stdio_script = script.stdio_mcp;
         let resume_stdio_script = new_stdio_script.clone();
         let stdio: SharedStdio = Arc::default();
@@ -385,9 +399,13 @@ impl ScriptedAgent {
                                     AgentCapabilities::new()
                                         .load_session(loads)
                                         .session_capabilities(
-                                            SessionCapabilities::new().resume(
-                                                resumes.then(SessionResumeCapabilities::new),
-                                            ),
+                                            SessionCapabilities::new()
+                                                .resume(
+                                                    resumes.then(SessionResumeCapabilities::new),
+                                                )
+                                                .additional_directories(added_dirs.then(
+                                                    SessionAdditionalDirectoriesCapabilities::new,
+                                                )),
                                         )
                                         .mcp_capabilities(McpCapabilities::new().acp(mcp_over_acp))
                                         .prompt_capabilities(

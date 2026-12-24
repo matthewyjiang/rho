@@ -33,6 +33,7 @@ fn a_replayed_run_ends_as_its_job_or_status_did() {
             &[],
             Path::new("/work"),
             wire::PermissionMode::Bypass,
+            /*added_dirs*/ Vec::new(),
             job,
         )
         .attach(crate::app::daemon_host::sessions::feed::ResumeFrom::default())
@@ -89,6 +90,7 @@ fn a_replay_closes_the_calls_a_cut_off_journal_left_running() {
             /*earlier*/ &[],
             Path::new("/work"),
             wire::PermissionMode::Bypass,
+            /*added_dirs*/ Vec::new(),
             /*ended*/ None,
         )
         .buffered_for_tests()
@@ -151,6 +153,7 @@ fn a_replayed_journal_shows_no_terminal_of_a_served_process() {
         /*earlier*/ &[],
         Path::new("/work"),
         wire::PermissionMode::Bypass,
+        /*added_dirs*/ Vec::new(),
         /*ended*/ None,
     )
     .buffered_for_tests()
@@ -182,6 +185,7 @@ fn a_replayed_journal_shows_a_steer_as_a_plain_user_message() {
         /*earlier*/ &[],
         Path::new("/work"),
         wire::PermissionMode::Bypass,
+        /*added_dirs*/ Vec::new(),
         /*ended*/ None,
     )
     .buffered_for_tests()
@@ -240,6 +244,7 @@ fn a_handed_off_sessions_replay_starts_with_what_rho_showed() {
     .enumerate()
     .map(|(row, message)| ProjectedMessage {
         message_origin: None,
+        output: None,
         origin: Some(DisplayRowOrigin {
             node: node.clone(),
             row,
@@ -266,6 +271,7 @@ fn a_handed_off_sessions_replay_starts_with_what_rho_showed() {
         "antigravity",
         workspace,
         wire::PermissionMode::Plan,
+        /*added_dirs*/ Vec::new(),
     );
     let after = replay(
         &status,
@@ -273,6 +279,7 @@ fn a_handed_off_sessions_replay_starts_with_what_rho_showed() {
         &earlier,
         workspace,
         wire::PermissionMode::Plan,
+        /*added_dirs*/ Vec::new(),
         /*ended*/ None,
     );
 

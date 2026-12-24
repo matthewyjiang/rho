@@ -51,7 +51,9 @@ mod live;
 mod message_ids;
 mod origins;
 pub(crate) mod outcome;
+mod provider_retry;
 mod replay;
+mod script_surfaces;
 #[cfg(test)]
 mod test_support;
 mod tools;
@@ -64,8 +66,8 @@ pub(crate) use live::{CompactionEnd, LiveEvents};
 pub(crate) use message_ids::user_message_id;
 pub(crate) use origins::{RESUME_NOTE, RESUME_NOTICE};
 pub(crate) use replay::{
-    newest_fitting, row_locations, row_user_message_id, Boundary, NewestTurns, SavedTranscript,
-    SavedTurn,
+    newest_fitting, row_locations, row_user_message_id, Boundary, NewestTurns, OwedSurfaces,
+    SavedSurfaces, SavedTranscript, SavedTurn, WholeSurfaces,
 };
 pub(crate) use tools::{Link, LinkSources};
 
@@ -397,9 +399,10 @@ fn card(row: &DisplayRow) -> FeedEvent {
             Some(Box::new(row.card.clone())),
             row.info.clone().map(Box::new),
         ),
-        DisplayRow::Notice(_) | DisplayRow::Compaction(_) | DisplayRow::Handoff { .. } => {
-            (None, None)
-        }
+        DisplayRow::Notice(_)
+        | DisplayRow::Compaction(_)
+        | DisplayRow::Handoff { .. }
+        | DisplayRow::InstructionsUpdated => (None, None),
     };
     FeedEvent {
         event: WireEvent::Card {
@@ -428,9 +431,10 @@ fn card_tone(row: &DisplayRow) -> CardTone {
             // `Unknown`, or a tone a newer protocol adds.
             _ => CardTone::Neutral,
         },
-        DisplayRow::Notice(_) | DisplayRow::Compaction(_) | DisplayRow::Handoff { .. } => {
-            CardTone::Neutral
-        }
+        DisplayRow::Notice(_)
+        | DisplayRow::Compaction(_)
+        | DisplayRow::Handoff { .. }
+        | DisplayRow::InstructionsUpdated => CardTone::Neutral,
     }
 }
 

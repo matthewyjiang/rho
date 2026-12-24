@@ -1,9 +1,12 @@
 //! What an adapter's `detail` answers.
 
 use schemars::JsonSchema;
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Serialize, Serializer};
 
-use super::{answer::null_as_default, CommitId, MergeMethod, OrLater, Summary, Timestamp, WebUrl};
+use super::{
+    answer::null_as_default, CommitId, CustomAvailability, MergeMethod, OrLater, Scheduled,
+    Summary, Timestamp, WebUrl,
+};
 
 /// What `detail` answers: the summary's fields, as `summary` gives them, and
 /// any of these.
@@ -12,7 +15,9 @@ use super::{answer::null_as_default, CommitId, MergeMethod, OrLater, Summary, Ti
 pub struct Detail {
     // Read it with `read_detail`: serde loses a flattened field's name in
     // an error, and that puts it back.
-    #[serde(flatten)]
+    // `mergeable` and `review` are in both, so only the detail's are
+    // written, and only `read_detail` reads the summary's.
+    #[serde(flatten, serialize_with = "without_merge_state")]
     pub summary: Summary,
     /// The login that opened it. Absent for a deleted account.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -36,9 +41,16 @@ pub struct Detail {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub changed_files: Option<u32>,
     /// Absent when the adapter does not say, which is not the same as `none`.
+    ///
+    /// # Next major
+    ///
+    /// NEXT_MAJOR(rho-protocol): remove forge_adapter::Detail::{review, mergeable}, which its summary has.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub review: Option<Review>,
-    /// Absent: `undetermined`.
+    // `summary.mergeable` says whether it was absent.
+    /// Absent when the adapter does not say, which is not the same as
+    /// `undetermined`: after that, rho reads the detail again once the
+    /// summary says.
     #[serde(default, deserialize_with = "null_as_default")]
     #[schemars(with = "Option<Mergeable>")]
     pub mergeable: Mergeable,
@@ -83,6 +95,24 @@ pub struct Detail {
     /// The commit it merged as.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub merge_commit: Option<CommitId>,
+    /// Which of `describe`'s `custom_actions` the account can't do to it
+    /// now, and why. One left out is available.
+    #[serde(default, deserialize_with = "null_as_default")]
+    #[schemars(with = "Option<Vec<CustomAvailability>>")]
+    pub custom_actions: Vec<CustomAvailability>,
+    /// What the forge will do to it on its own, such as a merge once its
+    /// pipeline passes.
+    #[serde(default, deserialize_with = "null_as_default")]
+    #[schemars(with = "Option<Vec<Scheduled>>")]
+    pub scheduled: Vec<Scheduled>,
+}
+
+/// Writes a detail's summary without the fields the detail has too.
+fn without_merge_state<S: Serializer>(summary: &Summary, serializer: S) -> Result<S::Ok, S::Error> {
+    let mut summary = summary.clone();
+    summary.mergeable = None;
+    summary.review = None;
+    summary.serialize(serializer)
 }
 
 /// Where a pull request's review is.
@@ -105,8 +135,7 @@ pub enum Review {
 pub enum Mergeable {
     Clean,
     Conflicting,
-    /// The forge does not say, has not worked it out yet, or the pull
-    /// request is closed.
+    /// The forge has not worked it out yet, or the pull request is closed.
     #[default]
     Undetermined,
 }

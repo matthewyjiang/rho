@@ -13,6 +13,7 @@
 //! - Sign-in belongs to agy and is shared with the agy CLI; `agy acp --login`
 //!   signs in from a terminal ([`auth`]).
 
+mod agent_check;
 pub(crate) mod agent_file;
 pub(crate) mod auth;
 pub(crate) mod executable;

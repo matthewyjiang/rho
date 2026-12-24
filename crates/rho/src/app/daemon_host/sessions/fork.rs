@@ -94,7 +94,10 @@ impl Sessions {
         let with = OpenWith::under(opening, &environment, setup)?;
         let global = config_for_new(&self.settings).await?;
         let job = JobId::generate();
-        let opened = open_session(
+        // Until its job names the folder.
+        let _opening = crate::worktree::opening(stored.cwd());
+        let choice = self.fork_choice(source.clone()).await?;
+        let mut opened = open_session(
             Opening::Fork(stored),
             &with,
             &self.subagents,
@@ -109,6 +112,9 @@ impl Sessions {
         .await?;
         // Held before the fork is added, so even a prompt from a client that
         // found it in the job list first sends it.
+        if let super::engine::Engine::Rho(runtime) = &mut opened.engine {
+            runtime.restore_child_choice(choice);
+        }
         let opened = OpenedSession {
             held_context: PromptContext::of(MODEL_CONTEXT),
             ..opened

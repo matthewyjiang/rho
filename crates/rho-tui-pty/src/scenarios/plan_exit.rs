@@ -8,6 +8,7 @@ use super::{
 use crate::{
     env::IsolatedHome,
     keys::Key,
+    pty::PtySize,
     scenario::{Scenario, Step},
     PtyHarness,
 };
@@ -88,12 +89,12 @@ fn assert_no_implementation(harness: &mut PtyHarness) -> Result<()> {
     assert_config_unchanged(harness)
 }
 
-fn assert_plan_collapsed(harness: &mut PtyHarness) -> Result<()> {
+fn assert_plan_end_below(harness: &mut PtyHarness) -> Result<()> {
     ensure!(
         !harness
             .screen()
             .contains_text("Verify the final safety step."),
-        "long plan was not collapsed before expansion"
+        "the plan's end shows before it is scrolled to"
     );
     Ok(())
 }
@@ -178,6 +179,10 @@ const QUEUED_CYCLE_STEPS: &[Step] = &[
         text: "Plan ready. How should Rho continue?",
         timeout: STREAM,
     },
+    Step::WaitText {
+        text: "Enter next",
+        timeout: STREAM,
+    },
     Step::Key(Key::Enter),
     Step::WaitText {
         text: "Optional feedback for the plan",
@@ -250,6 +255,10 @@ pub(super) const IDLE_COMPLETION_SCENARIO: Scenario = Scenario::new(
             text: "Plan ready. How should Rho continue?",
             timeout: STREAM,
         },
+        Step::WaitText {
+            text: "Enter next",
+            timeout: STREAM,
+        },
         Step::Key(Key::Enter),
         Step::WaitText {
             text: "Optional feedback for the plan",
@@ -269,12 +278,13 @@ pub(super) const IDLE_COMPLETION_SCENARIO: Scenario = Scenario::new(
 .with_setup(setup)
 .with_args(&["--permission-mode", "plan"]);
 
-// Covers: questionnaire key capture must not prevent reviewing a collapsed plan.
+// Covers: a plan longer than the screen scrolls to its end with the choices
+// still under it, and Esc leaves the approval open and unanswered.
 // Owner: interactive UX (PTY).
 pub(super) const APPROVE_SCENARIO: Scenario = Scenario::new(
     "plan_exit_approve",
-    "Expand a long plan while approving, then implement without saving config",
-    DEFAULT_SIZE,
+    "Scroll a long plan while approving, step out and back, then implement without saving config",
+    PtySize { rows: 24, cols: 80 },
     APPROVE_STEPS,
     /*smoke*/ false,
 )
@@ -291,11 +301,27 @@ const APPROVE_STEPS: &[Step] = &[
         text: "Plan ready. How should Rho continue?",
         timeout: STREAM,
     },
-    Step::Custom(assert_plan_collapsed),
-    Step::Key(Key::Ctrl('o')),
+    Step::WaitText {
+        text: "Enter next",
+        timeout: STREAM,
+    },
+    Step::Custom(assert_plan_end_below),
+    Step::Key(Key::PageDown),
     Step::WaitText {
         text: "Verify the final safety step.",
         timeout: STREAM,
+    },
+    Step::AssertText("Keep planning"),
+    Step::Key(Key::Esc),
+    Step::WaitText {
+        text: "Tab answer",
+        timeout: SETTLE,
+    },
+    Step::Custom(assert_no_implementation),
+    Step::Key(Key::Tab),
+    Step::WaitText {
+        text: "Enter next",
+        timeout: SETTLE,
     },
     Step::Key(Key::Enter),
     Step::WaitText {
@@ -328,6 +354,10 @@ pub(super) const KEEP_SCENARIO: Scenario = Scenario::new(
         Step::SubmitText("fixture plan exit"),
         Step::WaitText {
             text: "Plan ready. How should Rho continue?",
+            timeout: STREAM,
+        },
+        Step::WaitText {
+            text: "Enter next",
             timeout: STREAM,
         },
         Step::Key(Key::Down),
@@ -371,6 +401,10 @@ pub(super) const FAILED_SCENARIO: Scenario = Scenario::new(
         Step::SubmitText("fixture plan exit fail"),
         Step::WaitText {
             text: "Plan ready. How should Rho continue?",
+            timeout: STREAM,
+        },
+        Step::WaitText {
+            text: "Enter next",
             timeout: STREAM,
         },
         Step::Key(Key::Enter),

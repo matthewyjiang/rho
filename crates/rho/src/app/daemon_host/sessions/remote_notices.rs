@@ -8,7 +8,8 @@
 //! starts, for a turn a restart interrupted, the daemon hands each such
 //! notice to that machine's outbox, and the job stops keeping it
 //! ([`LoadedSession::hand_over_remote`], [`Sessions::hand_over_remote`]).
-//! So does the word a session that reports to another machine's session
+//! So does each report a session made to another machine's session, ahead of
+//! the end of the turn that made it, and the word a session that reports to another machine's session
 //! owes it once it stopped without a report, and a question it asks that
 //! that session may answer ([`LoadedSession::tell_remote_questions`]).
 //!
@@ -32,7 +33,7 @@ use rho_protocol::{
 };
 
 use super::{
-    super::jobs::{Delivered, JobRegistry, StoppedWord, UntoldEnd, Word},
+    super::jobs::{Delivered, JobId, JobRegistry, StoppedWord, UntoldEnd, UntoldReport, Word},
     LoadedSession, Sessions,
 };
 use crate::app::{
@@ -50,14 +51,18 @@ use crate::app::{
 
 impl LoadedSession {
     /// Hands what the session's job owes other machines' sessions to their
-    /// outboxes: the end of its last turn, to the session that started or
-    /// prompted it, and the stop of a session that reports to one and
-    /// stopped without its report. Call once the job recorded the end or
-    /// the stop.
+    /// outboxes: each report it made, the end of its last turn, to the
+    /// session that started or prompted it, and the stop of a session that
+    /// reports to one and stopped without its report. Call once the job
+    /// recorded the end or the stop.
     pub(super) fn hand_over_remote(&self) {
         let Some(reach) = MeshReach::get() else {
             return;
         };
+        if let Some(starter) = self.peer_wake.reports_to() {
+            let reports = self.jobs.untold_reports(&self.job, starter);
+            hand_over_reports(&self.jobs, &reach.outbox, reports);
+        }
         hand_over_ends(&self.jobs, &reach.outbox, self.jobs.remote_ends(&self.job));
         let Some(owed) = self.jobs.word_of(&self.job) else {
             return;
@@ -113,7 +118,8 @@ impl LoadedSession {
 
 impl Sessions {
     /// Hands every notice the jobs owe other machines' sessions to their
-    /// outboxes, as the daemon starts: the ends of turns a restart
+    /// outboxes, as the daemon starts: the reports it could not hand over
+    /// before it ended; the ends of turns a restart
     /// interrupted, or that ended before the daemon could hand them over,
     /// but those that will continue and tell of their own end; and the stop
     /// of each session that reports to one, which the daemon's end stopped,
@@ -124,6 +130,9 @@ impl Sessions {
         };
         let loaded: Vec<rho_sdk::SessionId> = self.loaded().keys().cloned().collect();
         let continues = |session: &rho_sdk::SessionId| self.restart_resumes.waits(session);
+        let elsewhere = |to: &Addressed| to.local().is_none();
+        let reports = self.jobs.all_untold_reports(elsewhere);
+        hand_over_reports(&self.jobs, &reach.outbox, reports);
         hand_over_ends(
             &self.jobs,
             &reach.outbox,
@@ -139,6 +148,14 @@ impl Sessions {
             for stopped in self.jobs.stop_words(&starter, wakes) {
                 hand_over_stop(&self.jobs, &reach.outbox, &to, stopped);
             }
+        }
+    }
+
+    /// Hands the end of job `job`'s last turn to the outbox of the machine
+    /// it is owed on, if any.
+    pub(super) fn hand_over_end(&self, job: &JobId) {
+        if let Some(reach) = MeshReach::get() {
+            hand_over_ends(&self.jobs, &reach.outbox, self.jobs.remote_ends(job));
         }
     }
 
@@ -271,6 +288,27 @@ fn tell_kept_into(reach: &MeshReach, inbox: &PeerInbox, kept: Kept) {
     if ends {
         let address = SessionAddress::new(kept.machine.id.clone(), kept.about.clone());
         reach.expected.fulfil(&kept.to, &address);
+    }
+}
+
+/// Hands each of `reports` that goes to another machine's session to that
+/// machine's outbox, letting go of it on its job as it is kept there.
+fn hand_over_reports(jobs: &Arc<JobRegistry>, outbox: &Outbox, reports: Vec<UntoldReport>) {
+    for untold in reports {
+        let Some(to) = untold.starter.into_remote() else {
+            continue;
+        };
+        let delivered = Delivered::Report(untold.report.id.clone());
+        let owed = Owed {
+            key: format!("report/{}/{}", untold.report.id, to.session),
+            to: to.session.clone(),
+            about: wire::SessionId::new(untold.session.as_str()),
+            name: untold.title,
+            event: mesh_event(PeerTurnEnd::reported(untold.report)),
+        };
+        outbox.append(&to.machine, owed, || {
+            jobs.delivered(&untold.job, &delivered);
+        });
     }
 }
 

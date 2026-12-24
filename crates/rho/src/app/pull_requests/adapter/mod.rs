@@ -4,6 +4,9 @@
 //!
 //! - [`run`]: finds the program and runs one verb of it.
 //! - [`answer`]: its answers as the pull request service's model.
+//! - [`custom`]: its custom actions as clients get them for one pull
+//!   request.
+//! - [`links`]: the references it claims, which its `resolve` reads.
 //! - [`external`]: [`ExternalForge`], the daemon's forge for a host whose
 //!   entry in `[forges]` has a `command`.
 //!
@@ -11,10 +14,13 @@
 //! so it finds what the daemon would.
 
 pub(crate) mod answer;
+mod custom;
 mod external;
+mod links;
 pub(crate) mod run;
 
-pub(crate) use external::{ExternalForge, Look};
+pub(crate) use external::{Claim, ExternalForge, Look};
+pub(crate) use links::{too_long, web_host, Links};
 
 #[cfg(all(test, unix))]
 #[path = "adapter_tests.rs"]

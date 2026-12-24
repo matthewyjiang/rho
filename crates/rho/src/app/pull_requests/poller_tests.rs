@@ -8,7 +8,7 @@ use tempfile::TempDir;
 
 use super::{BUDGET_FLOOR, LINKED_POLL, WATCHES_PER_SESSION};
 use crate::app::pull_requests::{
-    checkout::{Checkout, Worktree},
+    checkout::{ByCommit, Checkout, Worktree},
     due::QUIET_REREAD,
     gh::ReadError,
     inbox::{
@@ -17,8 +17,9 @@ use crate::app::pull_requests::{
     },
     interest::{LISTED_POLL, SHOWN_POLL},
     model::{
-        BranchId, Budget, ChangeKey, CheckRun, CheckStatus, FetchPlan, MergeMethod, Mergeable,
-        PrDetail, PrId, PrState, PrSummary, RepoId, Review, Rollup,
+        BranchId, Budget, ChangeKey, CheckRun, CheckStatus, CustomOffers, FetchPlan, Head,
+        MergeMethod, Mergeable, PrDetail, PrId, PrState, PrSummary, RepoHead, RepoId, Review,
+        Rollup,
     },
     record::LinkOrigin,
     service::{AllMerged, Detailed, PullRequests, ShowRead, ShowTarget},
@@ -107,10 +108,13 @@ fn open(number: u32, ci: CheckStatus) -> PrDetail {
             change: ChangeKey {
                 updated_at: "2026-11-22T00:00:00Z".into(),
                 head_oid: HEAD.into(),
+                repos: Vec::new(),
                 rollup,
             },
             opened_at: None,
             merged_at: None,
+            mergeable: Some(Mergeable::Yes),
+            review: Some(Review::None),
         },
         author: "me".into(),
         head: "feature".into(),
@@ -119,7 +123,6 @@ fn open(number: u32, ci: CheckStatus) -> PrDetail {
         additions: Some(1),
         deletions: Some(1),
         changed_files: Some(1),
-        review: Review::None,
         checks: vec![check("ci", ci)],
         checks_total: 1,
         queued_workflows: 0,
@@ -128,12 +131,12 @@ fn open(number: u32, ci: CheckStatus) -> PrDetail {
         older_posts: 0,
         threads: Vec::new(),
         older_threads: 0,
-        mergeable: Mergeable::Yes,
         merge_methods: vec![MergeMethod::Squash],
         viewer: Some("me".into()),
         merged_by: None,
         merge_commit: None,
         actions: Vec::new(),
+        custom: CustomOffers::default(),
     }
 }
 
@@ -143,11 +146,18 @@ fn edited(mut detail: PrDetail) -> PrDetail {
     detail
 }
 
+/// `detail`, open, once the forge says `mergeable`: nothing in its
+/// summary's change key moves, as after a push to its base.
+fn merging(mut detail: PrDetail, mergeable: Mergeable) -> PrDetail {
+    detail.summary.mergeable = Some(mergeable);
+    detail
+}
+
 /// `detail`, merged by bob.
 fn merged(detail: PrDetail) -> PrDetail {
     let mut detail = edited(detail);
     detail.summary.state = PrState::Merged;
-    detail.mergeable = Mergeable::Unknown;
+    detail.summary.mergeable = Some(Mergeable::Unknown);
     detail.merged_by = Some("bob".into());
     detail.merge_commit = Some("9f8e7d6".into());
     detail
@@ -171,6 +181,7 @@ fn ci_failed(number: u32, seq: u64) -> News {
         end: None,
         at: TICK,
         pushed: false,
+        pushed_elsewhere: false,
         checks: Some(CheckTally {
             failed: 1,
             ..CheckTally::default()
@@ -218,7 +229,51 @@ async fn a_tick_reads_a_detail_only_when_the_watch_may_have_news() {
         queued_workflows: 1,
         ..passing.clone()
     };
+    let undetermined = merging(passing.clone(), Mergeable::Unknown);
+    let conflicting = merging(passing.clone(), Mergeable::Conflicting);
     let cases = [
+        (
+            "its base moved: whether it merges is being worked out",
+            passing.clone(),
+            undetermined.clone(),
+            TICK,
+            vec![summaries(&[12])],
+        ),
+        (
+            "it merges cleanly, which its detail came too early to say",
+            undetermined.clone(),
+            passing.clone(),
+            TICK,
+            vec![summaries(&[12]), details(&[12])],
+        ),
+        (
+            "it conflicts, which its detail came too early to say",
+            undetermined.clone(),
+            conflicting.clone(),
+            TICK,
+            vec![summaries(&[12]), details(&[12])],
+        ),
+        (
+            "it conflicts now",
+            passing.clone(),
+            conflicting.clone(),
+            TICK,
+            vec![summaries(&[12]), details(&[12])],
+        ),
+        (
+            "it conflicted, and its base moved",
+            conflicting.clone(),
+            undetermined,
+            TICK,
+            vec![summaries(&[12])],
+        ),
+        (
+            "it conflicts no more",
+            conflicting,
+            passing.clone(),
+            TICK,
+            vec![summaries(&[12]), details(&[12])],
+        ),
         (
             "quiet, its detail a minute old",
             passing.clone(),
@@ -420,37 +475,82 @@ async fn a_tick_wakes_each_session_once_with_all_its_news() {
 
 // Covers: news on a head the agent hasn't heard of says new commits came,
 // so it doesn't take earlier check results for the new head's; news on the
-// head it knows doesn't.
+// heads it knows doesn't. For a pull request that changes several
+// repositories, a push to another of them is new commits too, and says
+// they came there, its own head being the one the agent heard of.
 // Owner: PR service
 #[tokio::test]
 async fn news_on_a_new_head_says_new_commits_came() {
-    let fixture = Fixture::new();
-    let session = SessionId::new();
-    let inbox = fixture.inbox(&session);
-    fixture.forge.set(open(12, CheckStatus::Running));
-    inbox.watch(&target(12), NOW).await.unwrap();
-    fixture.forge.set(open(12, CheckStatus::Failed));
-    fixture.service.tick(TICK).await;
-    let mut pushed = open(12, CheckStatus::Failed);
-    pushed.summary.change.head_oid = "9f8e7d6c5b4a".into();
-    pushed.summary.change.updated_at = "2026-11-22T00:05:00Z".into();
-    fixture.forge.set(pushed);
+    const NEW: &str = "9f8e7d6c5b4a";
+    // `detail` at `own` in its own repository, and, when `other` is given,
+    // changing a second one too, at `other` there.
+    let at = |own: &str, other: Option<&str>, ci| {
+        let mut detail = open(12, ci);
+        detail.summary.change.head_oid = own.into();
+        detail.summary.change.repos = other.map_or_else(Vec::new, |other| {
+            [("widgets", own), ("gears", other)]
+                .map(|(name, head_oid)| RepoHead {
+                    owner: "acme".into(),
+                    name: name.into(),
+                    head_oid: head_oid.into(),
+                })
+                .into()
+        });
+        detail
+    };
+    for (name, other, own_after, other_after, told) in [
+        ("one repository", None, NEW, None, (NEW, true, false)),
+        (
+            "across, its own pushed",
+            Some(HEAD),
+            NEW,
+            Some(HEAD),
+            (NEW, true, false),
+        ),
+        (
+            "across, another pushed",
+            Some(HEAD),
+            HEAD,
+            Some(NEW),
+            (HEAD, true, true),
+        ),
+        (
+            "across, both pushed",
+            Some(HEAD),
+            NEW,
+            Some(NEW),
+            (NEW, true, false),
+        ),
+    ] {
+        let fixture = Fixture::new();
+        let session = SessionId::new();
+        let inbox = fixture.inbox(&session);
+        fixture.forge.set(at(HEAD, other, CheckStatus::Running));
+        inbox.watch(&target(12), NOW).await.unwrap();
+        fixture.forge.set(at(HEAD, other, CheckStatus::Failed));
+        fixture.service.tick(TICK).await;
+        let mut pushed = at(own_after, other_after, CheckStatus::Failed);
+        pushed.summary.change.updated_at = "2026-11-22T00:05:00Z".into();
+        fixture.forge.set(pushed);
 
-    fixture.service.tick(TICK + MINUTE).await;
+        fixture.service.tick(TICK + MINUTE).await;
 
-    let told: Vec<(Option<String>, bool)> = inbox
-        .take_news()
-        .news
-        .into_iter()
-        .map(|news| (news.head, news.pushed))
-        .collect();
-    assert_eq!(
-        told,
-        vec![
-            (Some(HEAD.into()), false),
-            (Some("9f8e7d6c5b4a".into()), true)
-        ]
-    );
+        let told_now: Vec<(Option<String>, bool, bool)> = inbox
+            .take_news()
+            .news
+            .into_iter()
+            .map(|news| (news.head, news.pushed, news.pushed_elsewhere))
+            .collect();
+        let (head, pushed, elsewhere) = told;
+        assert_eq!(
+            told_now,
+            vec![
+                (Some(HEAD.into()), false, false),
+                (Some(head.into()), pushed, elsewhere)
+            ],
+            "{name}"
+        );
+    }
 }
 
 // Covers: news survives a daemon restart until a turn that carried it was
@@ -624,6 +724,7 @@ async fn an_end_drops_the_watch_and_keeps_the_link() {
                 }),
                 at: TICK,
                 pushed: false,
+                pushed_elsewhere: false,
                 checks: Some(CheckTally {
                     passed: 1,
                     ..CheckTally::default()
@@ -868,13 +969,14 @@ async fn a_listed_branch_is_looked_up_and_kept_after_its_lease() {
     let session = SessionId::new();
     let feature = BranchId {
         repo: pr(12).repo,
-        branch: "feature".into(),
+        head: Head::Branch("feature".into()),
     };
     fixture.forge.set(open(12, CheckStatus::Passed));
     fixture.forge.set_branch(&target(12), "feature");
     let on_feature = || Checkout::Branch {
         branch: feature.clone(),
         worktree: Worktree::Shared,
+        builds_on: Vec::new(),
     };
 
     fixture.service.list(&session, on_feature(), NOW);
@@ -920,6 +1022,115 @@ async fn a_listed_branch_is_looked_up_and_kept_after_its_lease() {
     );
 }
 
+// Covers: a checkout looked up by commit keeps the pull request found for a
+// commit below HEAD, through ticks, while HEAD's own lookup finds none, as
+// after another local commit on a review; once HEAD no longer builds on that
+// commit, as after a rebase, it shows none. Owner: PR service
+#[tokio::test]
+async fn a_pull_request_found_below_head_is_kept_while_head_builds_on_it() {
+    const FIRST: &str = "1111111111111111111111111111111111111111";
+    const SECOND: &str = "2222222222222222222222222222222222222222";
+    const REBASED: &str = "3333333333333333333333333333333333333333";
+    let fixture = Fixture::new();
+    let session = SessionId::new();
+    let at = |oid: &str| BranchId {
+        repo: pr(12).repo,
+        head: Head::Commit {
+            oid: oid.into(),
+            branch: None,
+        },
+    };
+    let detached = |oid: &str, builds_on: &[&str]| Checkout::Detached {
+        commit: oid[..7].into(),
+        lookup: Some(ByCommit {
+            branch: at(oid),
+            builds_on: builds_on.iter().map(|&below| below.to_owned()).collect(),
+        }),
+    };
+    fixture.forge.set(open(12, CheckStatus::Passed));
+    fixture.forge.set_lookup(&target(12), at(FIRST));
+    let lookup = |now| {
+        let view = fixture.service.view(&session, now);
+        view.branch.map(|branch| branch.lookup)
+    };
+
+    fixture.service.list(&session, detached(FIRST, &[]), NOW);
+    fixture.service.tick(NOW).await;
+    let found = lookup(NOW);
+    let second = NOW + millis(LISTED_POLL);
+    fixture
+        .service
+        .list(&session, detached(SECOND, &[FIRST]), second);
+    fixture.service.tick(second).await;
+    let kept = lookup(second);
+    let rebased = second + millis(LISTED_POLL);
+    fixture
+        .service
+        .list(&session, detached(REBASED, &[]), rebased);
+    fixture.service.tick(rebased).await;
+    let gone = lookup(rebased);
+
+    let pr_12 = wire::BranchLookup::Found {
+        pull_request: Box::new((&open(12, CheckStatus::Passed).summary).into()),
+    };
+    assert_eq!(
+        (found, kept, gone),
+        (
+            Some(pr_12.clone()),
+            Some(pr_12),
+            Some(wire::BranchLookup::Detached {
+                commit: "3333333".into(),
+            }),
+        )
+    );
+}
+
+// Covers: a listed session's link says whether it merges as the forge last
+// answered, without a detail read, and one the forge is still working out is
+// read each minute until it says. Otherwise a list loses its conflicts for 5
+// minutes after each push to the base.
+// Owner: PR service
+#[tokio::test]
+async fn a_listed_link_says_whether_it_merges() {
+    use wire::PullRequestMergeable::{Clean, Conflicting, Undetermined};
+    let fixture = Fixture::new();
+    let session = SessionId::new();
+    let inbox = fixture.inbox(&session);
+    let passing = open(12, CheckStatus::Passed);
+    fixture.forge.set(passing.clone());
+    let linked = inbox.link(&target(12), LinkOrigin::User, NOW).await;
+    linked.unwrap();
+    // The minute, how the pull request merges by then, what the list says,
+    // and whether that took a read.
+    let ticks = [
+        (0, Mergeable::Yes, Clean, true),
+        (1, Mergeable::Unknown, Clean, false),
+        (5, Mergeable::Unknown, Undetermined, true),
+        (6, Mergeable::Unknown, Undetermined, true),
+        (7, Mergeable::Conflicting, Conflicting, true),
+        (8, Mergeable::Conflicting, Conflicting, false),
+        (12, Mergeable::Conflicting, Conflicting, true),
+    ];
+    for (minute, mergeable, says, reads) in ticks {
+        let at = NOW + minute * MINUTE;
+        fixture.forge.set(merging(passing.clone(), mergeable));
+        fixture.service.list(&session, Checkout::NotGit, at);
+        fixture.service.tick(at).await;
+        let link = fixture.service.view(&session, at).linked.remove(0);
+        let said = link.summary.and_then(|summary| summary.mergeable);
+        let expected = if reads {
+            vec![summaries(&[12])]
+        } else {
+            vec![]
+        };
+        assert_eq!(
+            (said, fixture.forge.take_asked()),
+            (Some(says), expected),
+            "minute {minute}"
+        );
+    }
+}
+
 /// What a case's session does to PR 12 once its branch was looked up.
 #[derive(Clone, Copy, Debug)]
 enum Adds {
@@ -943,11 +1154,12 @@ async fn a_link_or_a_new_watch_looks_the_branch_up_again() {
         let inbox = fixture.inbox(&session);
         let feature = BranchId {
             repo: pr(12).repo,
-            branch: "feature".into(),
+            head: Head::Branch("feature".into()),
         };
         let on_feature = || Checkout::Branch {
             branch: feature.clone(),
             worktree: Worktree::Shared,
+            builds_on: Vec::new(),
         };
         fixture.forge.set(open(12, CheckStatus::Passed));
         match adds {
@@ -1282,11 +1494,12 @@ async fn a_shown_branch_that_finds_a_pull_request_reads_its_detail() {
     let session = SessionId::new();
     let feature = BranchId {
         repo: pr(12).repo,
-        branch: "feature".into(),
+        head: Head::Branch("feature".into()),
     };
     let on_feature = || Checkout::Branch {
         branch: feature.clone(),
         worktree: Worktree::Shared,
+        builds_on: Vec::new(),
     };
     fixture.forge.set(open(12, CheckStatus::Passed));
     let before = fixture
@@ -1357,9 +1570,10 @@ async fn each_open_pull_request_of_a_listed_branch_counts_until_it_merges_or_clo
     let checkout = |branch: &str| Checkout::Branch {
         branch: BranchId {
             repo: pr(0).repo,
-            branch: branch.into(),
+            head: Head::Branch(branch.into()),
         },
         worktree: Worktree::Own { added_at },
+        builds_on: Vec::new(),
     };
     let opened = |mut detail: PrDetail, at: u64| {
         detail.summary.opened_at = Some(i64::try_from(at).unwrap());

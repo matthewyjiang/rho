@@ -194,6 +194,7 @@ fn enums_marked_open_read_unknown_values_as_unknown() {
             reads_as(unseen_kind(), FsReadContent::Unknown),
         ),
         ("FsResolved", reads_as(unseen_kind(), FsResolved::Unknown)),
+        ("FsWrite", reads_as(unseen_kind(), FsWrite::Unknown)),
         ("GhAuth", reads_as(unseen_kind(), GhAuth::Unknown)),
         ("GhFoundBy", reads_as(unseen(), GhFoundBy::Unknown)),
         ("GhState", reads_as(unseen_kind(), GhState::Unknown)),
@@ -300,6 +301,14 @@ fn enums_marked_open_read_unknown_values_as_unknown() {
             reads_as(unseen_kind(), MessageOrigin::Unknown),
         ),
         ("ModelListKind", reads_as(unseen(), ModelListKind::Unknown)),
+        (
+            "ModelPromptMode",
+            reads_as(unseen(), ModelPromptMode::Unknown),
+        ),
+        (
+            "ModelPromptStatus",
+            reads_as(unseen_tag(), ModelPromptStatus::Unknown),
+        ),
         (
             "ModelRefreshOutcome",
             reads_as(unseen_tag(), ModelRefreshOutcome::Unknown),
@@ -519,6 +528,26 @@ fn enums_marked_open_read_unknown_values_as_unknown() {
         ),
         ("SettingKind", reads_as(unseen_kind(), SettingKind::Unknown)),
         (
+            "SharedEffect",
+            reads_as(unseen_kind(), SharedEffect::Unknown),
+        ),
+        (
+            "SharedSettings",
+            reads_as(unseen_kind(), SharedSettings::Unknown),
+        ),
+        (
+            "SharedStatus",
+            reads_as(unseen_kind(), SharedStatus::Unknown),
+        ),
+        (
+            "SharedUnavailable",
+            reads_as(unseen_kind(), SharedUnavailable::Unknown),
+        ),
+        ("SkillAccess", reads_as(unseen(), SkillAccess::Unknown)),
+        ("SkillFolder", reads_as(unseen(), SkillFolder::Unknown)),
+        ("SkillSource", reads_as(unseen_tag(), SkillSource::Unknown)),
+        ("SkillStatus", reads_as(unseen_tag(), SkillStatus::Unknown)),
+        (
             "StoreSelectedBy",
             reads_as(unseen(), StoreSelectedBy::Unknown),
         ),
@@ -588,6 +617,30 @@ fn enums_marked_open_read_unknown_values_as_unknown() {
         (
             "VouchedLinkOutcome",
             reads_as(unseen_kind(), VouchedLinkOutcome::Unknown),
+        ),
+        (
+            "WorktreeContents",
+            reads_as(unseen_kind(), WorktreeContents::Unknown),
+        ),
+        (
+            "WorktreeDeleteOutcome",
+            reads_as(unseen_kind(), WorktreeDeleteOutcome::Unknown),
+        ),
+        (
+            "WorktreeDeletion",
+            reads_as(unseen_kind(), WorktreeDeletion::Unknown),
+        ),
+        (
+            "WorktreeHead",
+            reads_as(unseen_kind(), WorktreeHead::Unknown),
+        ),
+        (
+            "WorktreeLoss",
+            reads_as(unseen_kind(), WorktreeLoss::Unknown),
+        ),
+        (
+            "WorktreeRefusal",
+            reads_as(unseen_kind(), WorktreeRefusal::Unknown),
         ),
         (
             "WorktreeVerdict",

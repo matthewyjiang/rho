@@ -9,7 +9,7 @@ use std::{
 
 use rho_protocol::{methods::MeshAway, AwayReason, Client, ClientError, DaemonId, MeshAwayParams};
 
-use super::{answers, unix_now, Conn, Down, Links};
+use super::{answers, unix_now, Conn, Down, Links, PeerLink};
 
 /// The longest a goodbye waits for the machines it goes to, all at once.
 //
@@ -102,22 +102,21 @@ impl Links {
             reason,
             heard: Instant::now(),
         };
-        let (live_id, client, closed) = {
+        let (live_id, client, signals) = {
             let mut peers = self.peers();
             let Some(Conn::Live(live)) = peers.by_id.get_mut(machine).map(|peer| &mut peer.conn)
             else {
                 return;
             };
             live.away = Some(away);
-            (live.id, Arc::clone(&live.client), live.close.clone())
+            (live.id, Arc::clone(&live.link.client), live.signals.clone())
         };
         let links = self.clone();
         let machine = machine.clone();
         tokio::spawn(async move {
             tokio::select! {
                 () = links.check_gone(&machine, live_id, away, &client) => {}
-                () = closed.cancelled() => {}
-                () = links.0.stop.cancelled() => {}
+                () = signals.ended() => {}
             }
         });
     }
@@ -152,12 +151,12 @@ impl Links {
     /// it anyway, as its answer may be lost to a network going down as this
     /// machine sleeps.
     pub(crate) async fn say_away(&self, reason: AwayReason) {
-        let connected: Vec<(String, Arc<Client>)> = self
+        let connected: Vec<(String, PeerLink)> = self
             .peers()
             .by_id
             .values()
             .filter_map(|peer| match &peer.conn {
-                Conn::Live(live) => Some((peer.identity.name.clone(), Arc::clone(&live.client))),
+                Conn::Live(live) => Some((peer.identity.name.clone(), live.link.clone())),
                 Conn::Down(_) => None,
             })
             .collect();
@@ -166,8 +165,8 @@ impl Links {
         }
         let params = MeshAwayParams::new(reason);
         let started = Instant::now();
-        let answers = futures_util::future::join_all(connected.iter().map(|(_, client)| {
-            tokio::time::timeout(AWAY_TIMEOUT, client.request::<MeshAway>(&params))
+        let answers = futures_util::future::join_all(connected.iter().map(|(_, link)| {
+            tokio::time::timeout(AWAY_TIMEOUT, link.client.request::<MeshAway>(&params))
         }))
         .await;
         let elapsed_ms = started.elapsed().as_millis();

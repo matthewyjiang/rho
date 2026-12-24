@@ -54,8 +54,8 @@ pub(super) struct StartRequest<'a> {
 /// What a `new` names that decides its session's runtime.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Names {
-    /// A model of rho's, which replaces any other, so rho's loop unless it
-    /// names a runtime too.
+    /// A model, which replaces any other, so rho's loop unless it names a
+    /// runtime, or a runtime's own agent, too.
     Model,
     /// This runtime, so its agent runs there.
     Runtime(wire::AgentRuntime),
@@ -66,8 +66,8 @@ pub(super) enum Names {
 /// What decides a new session's runtime.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum RuntimeFrom {
-    /// Its `new`: the runtime, agent, or model of rho's it names, or, with
-    /// no choice that applies, rho's loop.
+    /// Its `new`: the runtime, agent, or model it names, or, with no choice
+    /// that applies, rho's loop.
     Request,
     /// The choice of its choosing session: another runtime, or `None` for
     /// rho's loop.
@@ -115,23 +115,6 @@ impl RuntimeFrom {
             Self::Request => None,
             Self::Choice(_) => Some(format!("chosen for the sessions {choosing} starts")),
             Self::Starter(_) => Some(format!("which {choosing}, its starter, runs on")),
-        }
-    }
-
-    /// A changed choice only invalidates a runtime picked by that choice.
-    pub(super) fn check_choice(
-        self,
-        choosing: &SessionId,
-        now: Option<wire::AgentRuntime>,
-    ) -> Result<(), RpcError> {
-        match self {
-            Self::Choice(decided) if now != decided => Err(RpcError::new(
-                ErrorCode::SessionOpenFailed,
-                format!(
-                    "could not open the session: the runtime chosen for the sessions {choosing} starts changed while it opened; start it again"
-                ),
-            )),
-            Self::Request | Self::Choice(_) | Self::Starter(_) => Ok(()),
         }
     }
 }
@@ -258,7 +241,7 @@ impl StartersModel {
                 }),
             })),
             AgentRuntime::ClaudeCli => starter.claude_model().map(Self::ClaudeCode),
-            AgentRuntime::Antigravity | AgentRuntime::Devin => None,
+            AgentRuntime::Antigravity | AgentRuntime::Devin | AgentRuntime::Kiro => None,
         }
     }
 }
