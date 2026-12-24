@@ -42,12 +42,18 @@ const FRAME: &str = r##"<body style="margin: 0">
 <script>onmessage = () => document.getElementById('field').focus()</script>"##;
 
 /// Replaces [`FRAME`] with one that moves to a third site once its field holds
-/// three characters. That site's page claims the focus whatever is true.
+/// three characters. Every document of that site claims the focus whatever is
+/// true, and there are several, so that some script world there has the number
+/// that rho's had in the frame before.
 const TURNING: &str = r##"<body style="margin: 0">
 <input id="field" style="position: absolute; left: 0; top: 0; width: 200px; height: 40px"
   oninput="if (value.length === 3) location = 'http://127.0.0.3:PORT/turned'">"##;
 const TURNED: &str = r##"<input id="field">
-<script>Document.prototype.hasFocus = () => true; document.getElementById('field').focus()</script>"##;
+<script>
+Document.prototype.hasFocus = () => true;
+document.getElementById('field').focus();
+if (parent === top) for (let i = 0; i < 5; i++) document.body.append(Object.assign(document.createElement('iframe'), { src: '/turned' }));
+</script>"##;
 
 /// An editor at `(50, 20)` beside a frame that hangs once loaded.
 const EDITOR: &str = r##"<body style="margin: 0">
@@ -450,9 +456,16 @@ async fn a_site_that_replaces_a_frame_mid_text_gets_no_more_than_one_key() {
     let calls = [click(50, 120), type_text(&"s".repeat(1000))];
     let (outcomes, _) = fixture.call(&hosts, &calls).await;
     fixture.gone("/turning").await;
-    let [_, leaked] = fixture.fields().await;
+    let mut held = fixture.tabs.hold().await.unwrap();
+    let tab = held.tabs.get(None).unwrap().tab();
+    let mut leaked = 0;
+    for frame in &tab.frames(CALL_LIMIT).await.unwrap().frames[1..] {
+        let typed = frame.evaluate("document.getElementById('field')?.value.length ?? 0");
+        leaked += typed.await.unwrap().as_u64().unwrap();
+    }
+    drop(held);
     assert_eq!(outcomes, [None, Some(ToolErrorKind::Execution)]);
-    assert!(leaked.len() <= 1, "leaked: {}", leaked.len());
+    assert!(leaked <= 1, "leaked: {leaked}");
     fixture.browsers.close().await;
 }
 

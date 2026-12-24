@@ -215,10 +215,10 @@ impl Connection {
         &self.inner.capture
     }
 
-    /// The `Target.attachedToTarget` event of each target the browser attaches
-    /// to by itself from now on, whichever session it comes on. It never lags,
-    /// as an [`EventStream`] does: most of these targets are paused, and one
-    /// whose event was lost would stay so, and hold up the page that opened it.
+    /// The `Target.attachedToTarget` event of each target the browser pauses
+    /// from now on, and of each frame, whichever session it comes on. It never
+    /// lags, as an [`EventStream`] does: a paused target whose event was lost
+    /// would stay so, and hold up the page that opened it.
     pub(crate) fn attached_targets(&self) -> mpsc_async::UnboundedReceiver<Event> {
         self.inner.shared.attached_targets()
     }

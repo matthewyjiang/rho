@@ -63,7 +63,7 @@ struct State {
     /// arrive on the reader thread in order, so a session's events never
     /// race its route.
     routes: HashMap<Scope, Vec<Subscriber>>,
-    /// Told of each target the browser attaches to by itself.
+    /// Told of each target the browser pauses as it opens, and each frame.
     attached: Option<mpsc::UnboundedSender<Event>>,
     /// The process watcher that owns the browser, if rho launched it.
     watcher: Watcher,
@@ -247,14 +247,16 @@ impl Shared {
             }
             Incoming::Event(event) => {
                 track_session(&mut state, &event);
-                // Rho attaches to a tab at the browser's level, unpaused. On a
-                // session, only the browser attaches, and it doesn't pause a
-                // sandboxed `srcdoc` frame that moves to its own process.
+                // The browser doesn't pause a sandboxed `srcdoc` frame that
+                // moves to its own process. Of the other targets that aren't
+                // paused, rho attached to the tabs, and a running worker isn't
+                // the tab's own.
                 //
                 // Read from the raw event, so that one with a field this crate
                 // does not expect still reaches who lets the target go.
                 if event.method == AttachedToTarget::METHOD
-                    && (event.session.is_some() || event.params["waitingForDebugger"] == true)
+                    && (event.params["waitingForDebugger"] == true
+                        || event.params["targetInfo"]["type"] == "iframe")
                 {
                     if let Some(attached) = &state.attached {
                         let _ = attached.send(event.clone());
