@@ -97,13 +97,14 @@ fn configured_provider_rebuild_uses_selected_auth_mode() {
 fn a_legacy_choice_stays_until_the_default_config_has_one() {
     use CredentialStoreBackend::{File, Os};
     let _guard = env_lock();
-    let rho_dir = tempfile::tempdir().unwrap();
+    // A relative `RHO_HOME`, while a start makes its config's path absolute.
+    let rho_dir = tempfile::tempdir_in(std::env::current_dir().unwrap()).unwrap();
     let legacy_path = rho_dir.path().join(LEGACY_POLICY_FILE);
     let previous = std::env::var_os("RHO_HOME");
-    std::env::set_var("RHO_HOME", rho_dir.path());
+    std::env::set_var("RHO_HOME", rho_dir.path().file_name().unwrap());
 
     let result = std::panic::catch_unwind(|| {
-        let default = Config::default_path().unwrap();
+        let default = rho_dir.path().join("config.toml");
         let other = rho_dir.path().join("other.toml");
         // What the start uses, what config then says, and whether the file stays.
         let start = |path: &Path| {

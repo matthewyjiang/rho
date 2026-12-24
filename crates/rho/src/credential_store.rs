@@ -587,7 +587,14 @@ fn read_legacy_policy_file() -> CredentialResult<Option<CredentialStoreBackend>>
 /// the default config, which the file belongs to. A file left behind loses to
 /// that choice.
 fn retire_legacy_policy(config_path: &Path) {
-    if !Config::default_path().is_ok_and(|default| default == config_path) {
+    // `RHO_HOME` may be relative, while a start makes its config's path absolute.
+    let is_default = Config::default_path().is_ok_and(|default| {
+        matches!(
+            (std::path::absolute(default), std::path::absolute(config_path)),
+            (Ok(default), Ok(used)) if default == used
+        )
+    });
+    if !is_default {
         return;
     }
     let removed = legacy_policy_path().and_then(|path| match std::fs::remove_file(path) {
