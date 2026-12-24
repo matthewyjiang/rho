@@ -83,6 +83,13 @@ fn leak_str(value: String) -> &'static str {
 /// `catalog` is `None` when the host has no `catalog` override, in which case
 /// it borrows nothing and its own name is the metadata slug. [`Self::new`]
 /// defaults lookup to slug and the wire API to Chat Completions.
+///
+/// # Next major
+///
+/// NEXT_MAJOR(rho-providers): mark CustomProviderSpec #[non_exhaustive].
+///
+/// Without it, a field added in a minor breaks a struct literal; build it with
+/// [`Self::new`] and the `with_*` methods until then.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct CustomProviderSpec<'a> {
     pub name: &'a str,
@@ -94,6 +101,7 @@ pub struct CustomProviderSpec<'a> {
 
 /// How a custom host is signed in to.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum CustomHostAuth {
     /// Keyless, or a key stored with `/login` (`none` and `{name}-api-key`).
     #[default]
