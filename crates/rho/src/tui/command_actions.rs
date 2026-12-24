@@ -86,9 +86,10 @@ impl App {
         }
         match invocation.id {
             // These read what only an opened session has: its context,
-            // hooks, and MCP servers. Asking opens a new session as its
-            // first prompt would. It saves nothing until prompted, so the
-            // daemon discards it once this TUI no longer follows it.
+            // hooks, MCP servers, and child settings. Asking opens a new
+            // session as its first prompt would. It saves nothing until
+            // prompted or its child settings change, so the daemon discards
+            // it once this TUI no longer follows it.
             CommandId::Context | CommandId::Hooks | CommandId::Mcp | CommandId::ChildSessions
                 if self.ensure_daemon_session(terminal).await?.is_none() =>
             {
