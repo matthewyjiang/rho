@@ -17,10 +17,10 @@ use tokio_tungstenite::{
     WebSocketStream,
 };
 
-use crate::app::server_log::ServerLog;
+use crate::{app::server_log::ServerLog, daemon::Opener};
 
 use super::{
-    close_frame, prepare_daemon_line, relay_websocket, Flow, Opener, Relayed as Relay, TooLarge,
+    close_frame, prepare_daemon_line, relay_websocket, Flow, Relayed as Relay, TooLarge,
     CUT_OFF_DRAIN, ENVIRONMENT_METHODS, IDLE_TIMEOUT,
 };
 

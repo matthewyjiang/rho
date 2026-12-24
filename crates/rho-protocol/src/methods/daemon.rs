@@ -812,6 +812,11 @@ pub struct DaemonStatusAnswer {
     /// [`crate::Service::answer_status`] left it empty.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub identity: Option<super::DaemonIdentity>,
+    /// Where the daemon itself listens for other machines. Absent from a
+    /// daemon that was not set to, whose bridge and MCP server, if any, are
+    /// processes of their own, and from one that predates it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub network: Option<super::NetworkStatus>,
 }
 
 impl DaemonStatusAnswer {
@@ -822,6 +827,7 @@ impl DaemonStatusAnswer {
             status,
             clients,
             identity: None,
+            network: None,
         }
     }
 }

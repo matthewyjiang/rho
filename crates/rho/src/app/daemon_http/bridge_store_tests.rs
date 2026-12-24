@@ -1,9 +1,12 @@
 use std::net::SocketAddr;
 
 use pretty_assertions::assert_eq;
-use rho_providers::credentials::CredentialStoreBackend::{self, File, Os};
+use rho_providers::credentials::{
+    CredentialStore as _,
+    CredentialStoreBackend::{self, File, Os},
+};
 
-use super::{record, recorded, running, Listener, Recorded, Recording};
+use super::{record, recorded, running, withdraw, Listener, OpenedOnUse, Recorded, Recording};
 
 /// Where the first bridge here listens.
 fn overlay() -> SocketAddr {
@@ -56,17 +59,17 @@ fn the_daemon_reads_the_store_only_a_running_bridge_recorded() {
     let before = running(dir).unwrap();
 
     let stopped = exited_pid();
-    record(dir, fresh(Os, stopped), overlay()).unwrap();
+    record(dir, fresh(Os, stopped), &[overlay()]).unwrap();
     let after_it_stopped = running(dir).unwrap();
 
     // This test's own process stands for a bridge that runs.
     let live = std::process::id();
-    record(dir, fresh(File, live), overlay()).unwrap();
+    record(dir, fresh(File, live), &[overlay()]).unwrap();
     // Another bridge, starting while that one runs, and since exited.
     let another = exited_pid();
-    record(dir, fresh(File, another), loopback()).unwrap();
+    record(dir, fresh(File, another), &[loopback()]).unwrap();
     let kept = recorded(dir).unwrap();
-    let other_store = record(dir, fresh(Os, another), loopback());
+    let other_store = record(dir, fresh(Os, another), &[loopback()]);
     assert_eq!(
         (
             before,
@@ -101,7 +104,7 @@ fn the_daemon_reads_the_store_only_a_running_bridge_recorded() {
         predecessor: Some(live),
         ..fresh(Os, another)
     };
-    record(dir, upgrade, overlay()).unwrap();
+    record(dir, upgrade, &[overlay()]).unwrap();
     assert_eq!(
         recorded(dir).unwrap(),
         Some(Recorded {
@@ -143,14 +146,14 @@ fn a_bridge_serves_where_it_recorded_while_it_runs() {
         ),
     );
     let later = running(dir).unwrap().unwrap();
-    let other_store = record(dir, fresh(Os, exited_pid()), overlay());
+    let other_store = record(dir, fresh(Os, exited_pid()), &[overlay()]);
 
     write_record(
         dir,
         format!(r#"{{"credential_store":"file","pid":{live}}}"#),
     );
     let joining = exited_pid();
-    record(dir, fresh(File, joining), loopback()).unwrap();
+    record(dir, fresh(File, joining), &[loopback()]).unwrap();
     let earlier = recorded(dir).unwrap().unwrap();
 
     assert_eq!(
@@ -209,4 +212,48 @@ fn other_machines_reach_a_running_bridge_off_loopback() {
         cases.map(|recorded| recorded.reachable()),
         [None, None, None, Some(overlay()), None]
     );
+}
+
+// Covers: a daemon that recorded the addresses it listens on, all of them,
+// takes them back while it runs on, as before a restart that keeps its pid:
+// no bridge runs then, but the store it read stays named for the links kept
+// there. Another bridge's record stands, and one that recorded nothing
+// takes nothing back.
+// Owner: daemon_http::bridge_store.
+#[test]
+fn a_daemon_takes_back_only_its_own_addresses() {
+    let state = tempfile::tempdir().unwrap();
+    let dir = state.path();
+    let daemon = std::process::id();
+    withdraw(dir, daemon).unwrap();
+    assert_eq!(recorded(dir).unwrap(), None);
+
+    record(dir, fresh(File, daemon), &[overlay(), loopback()]).unwrap();
+    let listening = running(dir)
+        .unwrap()
+        .map(|bridges| [overlay(), loopback()].map(|address| bridges.listening_on(address)));
+    assert_eq!(listening, Some([Some(daemon); 2]));
+
+    withdraw(dir, daemon).unwrap();
+    let left = recorded(dir).unwrap().map(|recorded| recorded.backend);
+    assert_eq!((running(dir).unwrap(), left), (None, Some(File)));
+
+    record(dir, fresh(File, daemon), &[overlay()]).unwrap();
+    withdraw(dir, exited_pid()).unwrap();
+    assert!(running(dir).unwrap().is_some());
+}
+
+// Covers: a store that cannot be opened when a daemon starts to listen fails
+// what asks it, and answers once it can be, without another start.
+// Owner: bridge_store's `OpenedOnUse`.
+#[test]
+fn a_store_that_could_not_be_opened_is_tried_again() {
+    let home = tempfile::tempdir().unwrap();
+    let in_its_place = home.path().join("credentials");
+    std::fs::write(&in_its_place, "").unwrap();
+    let store = OpenedOnUse::new(home.path().to_owned(), File);
+    assert!(store.get_secret_fresh("tokens").is_err());
+
+    std::fs::remove_file(&in_its_place).unwrap();
+    assert_eq!(store.get_secret_fresh("tokens").unwrap(), None);
 }

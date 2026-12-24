@@ -5040,6 +5040,17 @@
           "minimum": 0,
           "type": "integer"
         },
+        "network": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/NetworkStatus"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Where the daemon itself listens for other machines. Absent from a\ndaemon that was not set to, whose bridge and MCP server, if any, are\nprocesses of their own, and from one that predates it."
+        },
         "pid": {
           "format": "uint32",
           "minimum": 0,
@@ -14780,6 +14791,82 @@
         }
       ],
       "description": "Counts refer to advertised plugin coverage, not successful quota reads."
+    },
+    "NetworkAddress": {
+      "description": "One address a daemon was set to listen on.",
+      "properties": {
+        "address": {
+          "description": "The IP address and port, such as `100.101.102.103:8766`.",
+          "type": "string"
+        },
+        "listening": {
+          "description": "Whether it takes connections there now.",
+          "type": "boolean"
+        },
+        "problem": {
+          "description": "What is wrong there, as a person reads it: why it does not listen, or\nfor one that does, why it refuses every connection, as while the\ncredential store is locked, or what it does not serve.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "serves": {
+          "description": "What it was set to serve there.",
+          "items": {
+            "$ref": "#/$defs/NetworkService"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "address",
+        "serves",
+        "listening"
+      ],
+      "type": "object"
+    },
+    "NetworkService": {
+      "anyOf": [
+        {
+          "const": "bridge",
+          "description": "The bridge: this protocol over WebSockets, for paired devices and\nlinked machines.",
+          "type": "string"
+        },
+        {
+          "const": "mcp",
+          "description": "rho's MCP server.",
+          "type": "string"
+        },
+        {
+          "description": "Any other value: one a later protocol minor adds.",
+          "type": "string",
+          "x-rho-other": true
+        }
+      ],
+      "description": "Something a daemon serves on an address it listens on. Protocol minors\nmay add values."
+    },
+    "NetworkStatus": {
+      "description": "The addresses a daemon was set to listen on itself, and how that goes.",
+      "properties": {
+        "addresses": {
+          "description": "Each address, in the order they were set. Empty when `problem` is\nthat they could not be read.",
+          "items": {
+            "$ref": "#/$defs/NetworkAddress"
+          },
+          "type": "array"
+        },
+        "problem": {
+          "description": "What keeps every address from listening, as a person reads it.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "addresses"
+      ],
+      "type": "object"
     },
     "NewSessionMark": {
       "description": "The mark [`SESSION_MARK`] sets, each kind as [`SessionMark`]'s of the\nsame name. The daemon stamps the time a mark is `at`; only a snooze's\nend is the client's.",

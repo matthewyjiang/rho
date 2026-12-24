@@ -240,6 +240,12 @@ impl Progress {
         }
     }
 
+    /// Whether part of a request arrived and the rest has not, so nothing
+    /// was done for it yet.
+    pub(crate) fn is_arriving(&self) -> bool {
+        matches!(*lock(&self.0.state), State::Sending { .. })
+    }
+
     /// Runs `handling` a request, whose end is when the server has its answer:
     /// from then on it is up to the client again, to read it or to send
     /// another.

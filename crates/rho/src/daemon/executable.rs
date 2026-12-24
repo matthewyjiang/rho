@@ -107,6 +107,25 @@ impl Executable {
         (identity != started && Some(identity) != self.running).then_some(Replacement { identity })
     }
 
+    /// Whether the binary at the daemon's path takes the network sockets a
+    /// restarting daemon hands on: the one this process runs, or a later
+    /// release. An earlier one would not start with a token that names them,
+    /// and one of this version may be another build from before they were
+    /// handed on, so neither is given any.
+    pub(crate) async fn takes_network_sockets(&self) -> bool {
+        let at_path = identity(&self.path);
+        if at_path.is_some() && at_path == self.running {
+            return true;
+        }
+        match self.probe().await {
+            Ok(version) => crate::update::version_is_newer(&version, env!("CARGO_PKG_VERSION")),
+            Err(error) => {
+                tracing::warn!(%error, "could not ask the daemon's executable its version");
+                false
+            }
+        }
+    }
+
     /// Runs the binary at the daemon's path with `--version` and returns
     /// the rho version it prints.
     pub(crate) async fn probe(&self) -> Result<String, ProbeError> {

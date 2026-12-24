@@ -23,18 +23,24 @@
 //! [`Listener`]s, so the record runs while any of them does, and setup
 //! learns a bridge serves an address without asking it (`self_check`).
 //!
+//! A daemon that listens on the network itself records itself the same way,
+//! as the bridge it then is, and takes that back as it stops serving
+//! ([`withdraw`]): a restart keeps its pid, and the rho it restarts onto may
+//! not listen.
+//!
 //! A pid the OS gave to another process since reads as running, as
 //! `process_runs` says, keeping a stale record until that process exits.
 
 use std::{
     net::SocketAddr,
     path::{Path, PathBuf},
-    sync::Arc,
+    sync::{Arc, OnceLock},
 };
 
 use anyhow::Context as _;
 use rho_providers::credentials::{
-    open_credential_store, CredentialStore, CredentialStoreBackend, FileCredentialStore,
+    open_credential_store, CredentialResult, CredentialStore, CredentialStoreBackend,
+    FileCredentialStore,
 };
 use serde::{Deserialize, Serialize};
 
@@ -143,27 +149,22 @@ pub(crate) struct Recording {
     pub(crate) predecessor: Option<u32>,
 }
 
+/// The pid of a record that no bridge wrote as running: no process has it,
+/// as every rho that reads the record finds.
+const NOBODY: u32 = 0;
+
 /// Records that the `bridge` reads its tokens from its store, unless
 /// another running bridge recorded the same store, and that it listens on
-/// `listening`; refused when one recorded another store. Bridges starting
-/// at once take turns, so two on different stores never both find none
-/// running.
-pub(super) fn record(
+/// each address of `listening` and no other; refused when one recorded
+/// another store. Bridges starting at once take turns, so two on different
+/// stores never both find none running.
+pub(crate) fn record(
     state_dir: &Path,
     bridge: Recording,
-    listening: SocketAddr,
+    listening: &[SocketAddr],
 ) -> anyhow::Result<()> {
     let backend = bridge.backend;
-    let lock = path(state_dir).with_extension("lock");
-    let lock = std::fs::OpenOptions::new()
-        .create(true)
-        .truncate(false)
-        .write(true)
-        .open(&lock)
-        .with_context(|| format!("could not open {}", lock.display()))?;
-    // Held only for the check and the write, and released when `lock`
-    // drops, also if this process dies.
-    fs2::FileExt::lock_exclusive(&lock).context("could not lock the bridge's record")?;
+    let _lock = lock(state_dir)?;
     let ours = |pid| pid == bridge.pid || Some(pid) == bridge.predecessor;
     let others = |pid| !ours(pid) && process_runs(pid);
     let (earlier, mut listeners) = match recorded(state_dir)? {
@@ -187,18 +188,70 @@ pub(super) fn record(
         }
         None => (None, Vec::new()),
     };
-    listeners.push(Listener {
+    listeners.extend(listening.iter().map(|&address| Listener {
         pid: bridge.pid,
-        address: listening,
-    });
+        address,
+    }));
+    write(state_dir, backend, earlier, listeners)
+}
+
+/// Takes back what the bridge running as `pid` recorded, for one that
+/// stops serving while its process, or one that takes its pid over, runs
+/// on: the daemon. The store it read stays named, as [`open_recorded`]
+/// reads it once no bridge runs.
+pub(crate) fn withdraw(state_dir: &Path, pid: u32) -> anyhow::Result<()> {
+    let _lock = lock(state_dir)?;
+    let Some(recorded) = recorded(state_dir)? else {
+        return Ok(());
+    };
+    if recorded.pids().all(|recorded| recorded != pid) {
+        return Ok(());
+    }
+    let others = |other: &u32| *other != pid;
+    let listeners = recorded
+        .listening
+        .iter()
+        .copied()
+        .filter(|listener| others(&listener.pid))
+        .collect();
+    write(
+        state_dir,
+        recorded.backend,
+        recorded.earlier.filter(others),
+        listeners,
+    )
+}
+
+/// The lock a change of the record holds for its read and its write,
+/// released when the file drops, also if this process dies.
+fn lock(state_dir: &Path) -> anyhow::Result<std::fs::File> {
+    let lock = path(state_dir).with_extension("lock");
+    let lock = std::fs::OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .write(true)
+        .open(&lock)
+        .with_context(|| format!("could not open {}", lock.display()))?;
+    fs2::FileExt::lock_exclusive(&lock).context("could not lock the bridge's record")?;
+    Ok(lock)
+}
+
+fn write(
+    state_dir: &Path,
+    backend: CredentialStoreBackend,
+    earlier: Option<u32>,
+    listening: Vec<Listener>,
+) -> anyhow::Result<()> {
     // An earlier rho's bridge that runs stays out of the listeners, so it
     // keeps counting wherever it listens; else the first listener, which
     // runs.
-    let pid = earlier.unwrap_or(listeners[0].pid);
+    let pid = earlier
+        .or_else(|| listening.first().map(|listener| listener.pid))
+        .unwrap_or(NOBODY);
     let record = Record {
         credential_store: backend.as_str().to_owned(),
         pid,
-        listening: listeners,
+        listening,
     };
     let path = path(state_dir);
     crate::config_writer::write_atomically(&path, &serde_json::to_string(&record)?).with_context(
@@ -256,7 +309,7 @@ pub(super) fn running_on(rho_home: &Path) -> anyhow::Result<Option<Recorded>> {
 /// and push. `None` when no bridge that recorded one runs.
 pub(crate) fn open(rho_home: &Path) -> anyhow::Result<Option<Arc<dyn CredentialStore>>> {
     running(&crate::daemon::state_dir(rho_home))?
-        .map(|running| open_backend(rho_home, running.backend))
+        .map(|running| Ok(open_backend(rho_home, running.backend)?))
         .transpose()
 }
 
@@ -266,18 +319,68 @@ pub(crate) fn open(rho_home: &Path) -> anyhow::Result<Option<Arc<dyn CredentialS
 /// bridge that records one has started there.
 pub(crate) fn open_recorded(rho_home: &Path) -> anyhow::Result<Option<Arc<dyn CredentialStore>>> {
     recorded(&crate::daemon::state_dir(rho_home))?
-        .map(|recorded| open_backend(rho_home, recorded.backend))
+        .map(|recorded| Ok(open_backend(rho_home, recorded.backend)?))
         .transpose()
 }
 
+/// The `backend` store of `rho_home`, whichever this process's config selects.
 fn open_backend(
     rho_home: &Path,
     backend: CredentialStoreBackend,
-) -> anyhow::Result<Arc<dyn CredentialStore>> {
+) -> CredentialResult<Arc<dyn CredentialStore>> {
     Ok(match backend {
         CredentialStoreBackend::File => Arc::new(FileCredentialStore::with_rho_home(rho_home)?),
         CredentialStoreBackend::Os => open_credential_store(CredentialStoreBackend::Os)?,
     })
+}
+
+/// The `backend` store of `rho_home`, opened once something first asks it, and
+/// tried again by the next that asks if that failed: a store that cannot be
+/// opened as the daemon starts then fails as one that is locked does.
+pub(crate) struct OpenedOnUse {
+    rho_home: PathBuf,
+    backend: CredentialStoreBackend,
+    opened: OnceLock<Arc<dyn CredentialStore>>,
+}
+
+impl OpenedOnUse {
+    pub(crate) fn new(rho_home: PathBuf, backend: CredentialStoreBackend) -> Self {
+        Self {
+            rho_home,
+            backend,
+            opened: OnceLock::new(),
+        }
+    }
+
+    fn store(&self) -> CredentialResult<&dyn CredentialStore> {
+        if self.opened.get().is_none() {
+            // One that another opened meanwhile is as good.
+            let _ = self.opened.set(open_backend(&self.rho_home, self.backend)?);
+        }
+        Ok(&**self.opened.get().expect("just opened"))
+    }
+}
+
+impl CredentialStore for OpenedOnUse {
+    fn environment_variable(&self, name: &str) -> Option<String> {
+        self.store().ok()?.environment_variable(name)
+    }
+
+    fn get_secret(&self, account: &str) -> CredentialResult<Option<String>> {
+        self.store()?.get_secret(account)
+    }
+
+    fn get_secret_fresh(&self, account: &str) -> CredentialResult<Option<String>> {
+        self.store()?.get_secret_fresh(account)
+    }
+
+    fn set_secret(&self, account: &str, secret: &str) -> CredentialResult<()> {
+        self.store()?.set_secret(account, secret)
+    }
+
+    fn delete_secret(&self, account: &str) -> CredentialResult<bool> {
+        self.store()?.delete_secret(account)
+    }
 }
 
 #[cfg(test)]

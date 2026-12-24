@@ -1,5 +1,5 @@
 //! Restarting in place (#1713): the daemon re-executes its binary as the
-//! same process and hands it its lock and its listening socket, as open
+//! same process and hands it its lock and its listening sockets, as open
 //! descriptors the exec keeps.
 //!
 //! Holding both through the exec is what makes the restart invisible: no
@@ -12,6 +12,7 @@ use std::{
     fmt,
     fs::{self, File},
     io,
+    net::TcpListener,
     os::{
         fd::{AsFd, AsRawFd, BorrowedFd, FromRawFd, OwnedFd, RawFd},
         unix::{fs::MetadataExt, net::UnixListener as StdUnixListener, process::CommandExt},
@@ -24,20 +25,27 @@ use std::{
 use tokio::net::UnixListener;
 
 use super::endpoint::Listener;
-use crate::daemon::{paths::DaemonPaths, server::Restarting};
+use crate::daemon::{paths::DaemonPaths, platform::TakenOver, server::Restarting};
 
 /// The descriptors a re-executed daemon inherits, as the handoff token
 /// `<lock>:<socket>` names them, in the form its [`fmt::Display`] and
-/// [`FromStr`] agree on.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+/// [`FromStr`] agree on. A daemon that listens on the network adds those
+/// sockets, `<lock>:<socket>:<fd>,<fd>`; without any the token is the one
+/// every rho reads, since one before 3.33 reads no other.
+#[derive(Clone, Debug, PartialEq, Eq)]
 struct Handoff {
     lock: RawFd,
     socket: RawFd,
+    network: Vec<RawFd>,
 }
 
 impl fmt::Display for Handoff {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(formatter, "{}:{}", self.lock, self.socket)
+        write!(formatter, "{}:{}", self.lock, self.socket)?;
+        for (at, fd) in self.network.iter().enumerate() {
+            write!(formatter, "{}{fd}", if at == 0 { ':' } else { ',' })?;
+        }
+        Ok(())
     }
 }
 
@@ -51,23 +59,30 @@ impl FromStr for Handoff {
                 .filter(|fd| *fd > 2)
                 .ok_or_else(|| format!("{fd:?} is not an inherited descriptor"))
         };
-        let (lock, socket) = value
+        let (lock, sockets) = value
             .split_once(':')
             .ok_or_else(|| format!("expected <lock>:<socket>, got {value:?}"))?;
+        let (socket, network) = match sockets.split_once(':') {
+            Some((socket, network)) => (socket, network.split(',').map(parse).collect()),
+            None => (sockets, Ok(Vec::new())),
+        };
         Ok(Self {
             lock: parse(lock)?,
             socket: parse(socket)?,
+            network: network?,
         })
     }
 }
 
 /// Re-executes `executable` as this process with the arguments `args` makes
-/// of the handoff token that passes it the daemon lock and the listening
-/// socket. Returns only if that failed, once it released the lock and
-/// removed the socket, so the next client starts a new daemon.
+/// of the handoff token that passes it the daemon lock, the listening
+/// socket and the `network` sockets. Returns only if that failed, once it
+/// released the lock and removed the socket, so the next client starts a new
+/// daemon.
 pub(in crate::daemon) fn relaunch(
     restarting: Restarting,
     executable: &Path,
+    network: Vec<TcpListener>,
     args: impl FnOnce(Option<String>) -> Vec<OsString>,
 ) -> io::Result<()> {
     let lock = AsRef::<File>::as_ref(&restarting.lock).as_fd();
@@ -75,8 +90,12 @@ pub(in crate::daemon) fn relaunch(
     let handoff = Handoff {
         lock: lock.as_raw_fd(),
         socket: socket.as_raw_fd(),
+        network: network.iter().map(AsRawFd::as_raw_fd).collect(),
     };
-    let kept = set_close_on_exec(socket, false).and_then(|()| set_close_on_exec(lock, false));
+    let kept = [socket, lock]
+        .into_iter()
+        .chain(network.iter().map(AsFd::as_fd))
+        .try_for_each(|fd| set_close_on_exec(fd, /*close*/ false));
     let error = match kept {
         Ok(()) => {
             reap_exited_children();
@@ -92,6 +111,7 @@ pub(in crate::daemon) fn relaunch(
         %error,
         "could not re-execute the rho daemon; exiting"
     );
+    drop(network);
     restarting.release();
     Err(error)
 }
@@ -114,14 +134,25 @@ pub(crate) fn reap_exited_children() {
 /// names, for the daemon re-executed with it, before anything else this
 /// process starts could inherit them. The lock file is this home's, and the
 /// socket is the one of `paths`; connections that waited in its backlog
-/// meanwhile are accepted first.
-pub(in crate::daemon) fn take_handoff(
-    paths: &DaemonPaths,
-    token: &str,
-) -> io::Result<(File, Option<Listener>)> {
+/// meanwhile are accepted first. A network socket that cannot be taken over
+/// is left out, as the daemon can listen on its address anew.
+pub(in crate::daemon) fn take_handoff(paths: &DaemonPaths, token: &str) -> io::Result<TakenOver> {
     let handoff: Handoff = token
         .parse()
         .map_err(|error: String| io::Error::new(io::ErrorKind::InvalidInput, error))?;
+    // First, so that a daemon that fails here leaves none of them open in
+    // what it starts.
+    let network = handoff
+        .network
+        .iter()
+        .filter_map(|fd| {
+            adopt_network_socket(*fd)
+                .inspect_err(|error| {
+                    tracing::warn!(%error, fd, "could not take over a network socket");
+                })
+                .ok()
+        })
+        .collect();
     let lock = File::from(adopt(handoff.lock)?);
     let inherited = lock.metadata()?;
     let on_disk = fs::symlink_metadata(&paths.lock)?;
@@ -142,7 +173,18 @@ pub(in crate::daemon) fn take_handoff(
     }
     listener.set_nonblocking(true)?;
     let listener = Listener::serving(UnixListener::from_std(listener)?);
-    Ok((lock, Some(listener)))
+    Ok(TakenOver {
+        lock,
+        socket: Some(listener),
+        network,
+    })
+}
+
+fn adopt_network_socket(fd: RawFd) -> io::Result<TcpListener> {
+    let listener = TcpListener::from(adopt(fd)?);
+    listener.local_addr()?;
+    listener.set_nonblocking(true)?;
+    Ok(listener)
 }
 
 /// Takes ownership of inherited descriptor `fd`, once it is open, and marks

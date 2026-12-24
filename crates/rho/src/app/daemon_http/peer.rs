@@ -34,17 +34,20 @@ use tokio_tungstenite::{
 };
 
 use super::{
-    bridge::{relay_frames, websocket_config, ClientSocket, Flow, Opener, Relayed},
+    bridge::{relay_frames, websocket_config, ClientSocket, Flow, Relayed},
     device_pair::host_name,
     redeem::json_answer,
     server::{refusal, Body},
 };
-use crate::app::{
-    mesh::{
-        dial_budget::{DialBudget, DialStop, Stalled},
-        identity,
+use crate::{
+    app::{
+        mesh::{
+            dial_budget::{DialBudget, DialStop, Stalled},
+            identity,
+        },
+        server_log::ServerLog,
     },
-    server_log::ServerLog,
+    daemon::Opener,
 };
 
 /// The bridge's own WebSocket, where a linked machine is this daemon's

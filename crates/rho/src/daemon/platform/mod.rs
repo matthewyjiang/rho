@@ -41,7 +41,8 @@
 //!   in; both are `None` elsewhere.
 //! - **Restart.** [`relaunch`] replaces a daemon that stopped serving with a
 //!   new run of its executable. A platform that can keep the lock and the
-//!   listener across the restart passes them as a handoff token, which the
+//!   listener across the restart, and the sockets the daemon listens on for
+//!   the network, passes them as a handoff token, which the
 //!   new run gives back to [`take_handoff`]; clients then wait in the
 //!   endpoint's backlog. One that cannot releases both and starts another
 //!   process, whose token names what [`take_handoff`] waits for before it
@@ -90,6 +91,17 @@ pub(super) use imp::{
     relaunch, reload_services, remove_endpoint, request_stop, running_identity, spawn_detached,
     start_service, stop_service, take_handoff, Listener, MACHINE_VARIABLES,
 };
+
+/// What [`take_handoff`] took over from the daemon this one restarted from.
+pub(super) struct TakenOver {
+    /// The daemon's lock file, open.
+    pub(super) lock: std::fs::File,
+    /// The daemon's listener, where the restart kept it.
+    pub(super) socket: Option<Listener>,
+    /// The sockets the daemon listened on for the network, where the restart
+    /// passed them.
+    pub(super) network: Vec<std::net::TcpListener>,
+}
 
 #[cfg(test)]
 pub(crate) use imp::test_support::StopTarget;
