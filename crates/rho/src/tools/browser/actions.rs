@@ -339,6 +339,10 @@ async fn point(
     };
     let allowed = open.recipient_at(x, y).await?;
     allowed.ask(&asks).await?;
+    if allowed.is_foreign() {
+        // A person may have taken long to answer, and a hover is an action too.
+        open.recipient_at(x, y).await?.still(&allowed)?;
+    }
     let mut frame = allowed.frame.clone();
     let watch = open.watch();
     let mouse = |kind, button, click_count| DispatchMouseEvent {
@@ -363,8 +367,8 @@ async fn point(
         None => {}
         Some((button, count)) => {
             for click in 1..=count {
-                // Asking took time, and a page can put a frame under the
-                // pointer when it moves or clicks.
+                // A page can put a frame under the pointer when it moves or
+                // clicks.
                 let now = open.recipient_at(x, y).await?;
                 now.still(&allowed)?;
                 open.acts_in(&now);
