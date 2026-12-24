@@ -273,6 +273,7 @@ pub(super) enum PanelOverlay {
     Background(Box<super::background_view::BackgroundView>),
     Sessions(Box<super::sessions_view::SessionsView>),
     Triggers(Box<super::triggers_view::TriggersView>),
+    PullRequest(Box<super::pull_request_view::PullRequestView>),
 }
 
 impl ComposerMode {

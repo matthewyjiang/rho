@@ -210,6 +210,7 @@ mod prompt_history_search;
 mod provider_actions;
 mod provider_attempt;
 mod provider_picker;
+mod pull_request_view;
 mod pull_requests;
 mod questionnaire;
 mod questionnaire_input;
@@ -686,6 +687,7 @@ struct App {
     daemon_rail: daemon_jobs::DaemonRail,
     /// The session's pull requests, and when to ask for them again.
     pull_requests: pull_requests::PullRequests,
+    pull_request_acts: pull_request_view::Acts,
     /// The interactive login the daemon runs for this TUI, if any.
     daemon_login: Option<daemon_login::DaemonLogin>,
     /// The daemon's settings, once read.

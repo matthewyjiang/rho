@@ -128,6 +128,7 @@ impl App {
                 Ok(())
             }
             CommandId::Triggers => self.execute_triggers_command(),
+            CommandId::PullRequest => self.execute_pull_request_command(&invocation.args),
             CommandId::Export => self.execute_export_command(&invocation),
             CommandId::Mcp => {
                 let command = super::mcp_actions::McpCommand::parse(&invocation.args);

@@ -41,6 +41,11 @@ pub(in crate::tui) enum KeyHold {
 }
 
 impl KeyHold {
+    /// For a question opened at `now` by a key, which is drawn at once.
+    pub(in crate::tui) fn opened(now: Instant) -> Self {
+        Self::Until(now + KEY_HOLD)
+    }
+
     pub(in crate::tui) fn holds(self, now: Instant) -> bool {
         match self {
             Self::Released => false,
