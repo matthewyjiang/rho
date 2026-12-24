@@ -2,7 +2,10 @@ use std::{
     collections::VecDeque,
     future::Future,
     pin::Pin,
-    sync::{atomic::AtomicU64, Arc, Mutex},
+    sync::{
+        atomic::{AtomicU64, Ordering},
+        Arc, Mutex,
+    },
 };
 
 use agent_client_protocol::{
@@ -26,7 +29,7 @@ use crate::{
     app::{
         acp::{
             daemon,
-            host_features::HostFeatures,
+            host_features::{HostFeatures, Turns},
             inputs::{Asking, InputContext, QuestionTimeouts},
             sessions::{
                 Accept, Attacher, Attachment, Control, Inbound, Opening, ReplayFrom, Resync,
@@ -144,6 +147,8 @@ impl AcpClientPort for Host {
 struct Script {
     answers: Mutex<VecDeque<Result<SessionAttachResponse, AcpError>>>,
     after: Mutex<Vec<Option<Seq>>>,
+    /// How often the session was reported as seen.
+    seen: AtomicU64,
 }
 
 impl Attacher for Script {
@@ -181,6 +186,10 @@ impl Attacher for Script {
         _from: u64,
     ) -> Pin<Box<dyn Future<Output = Option<wire::ProcessOutput>> + Send + 'a>> {
         Box::pin(std::future::ready(None))
+    }
+
+    fn mark_seen(self: Arc<Self>, _session: SessionId) {
+        self.seen.fetch_add(1, Ordering::Relaxed);
     }
 }
 
@@ -248,6 +257,11 @@ impl Pump {
     /// A pump started on the opening attach `response`, whose replay the
     /// host already has.
     fn opening(response: SessionAttachResponse, script: Script) -> Self {
+        Self::told_of(Turns::default(), response, script)
+    }
+
+    /// As [`Self::opening`], for a host that can be told of `turns`.
+    fn told_of(turns: Turns, response: SessionAttachResponse, script: Script) -> Self {
         let host = Arc::new(Host::default());
         let script = Arc::new(script);
         let shared = Arc::new(Shared {
@@ -261,7 +275,10 @@ impl Pump {
             session: SessionId::new(SESSION),
             acp_id: AcpSessionId::new(SESSION),
             port,
-            features: HostFeatures::default(),
+            features: HostFeatures {
+                turns,
+                ..HostFeatures::default()
+            },
             placeholders: Arc::new(AtomicU64::new(0)),
             asks: Default::default(),
             cancels: Default::default(),
@@ -780,6 +797,44 @@ async fn the_turn_running_at_attach_reports_its_end() {
         }
         pump.flush().await;
         assert_eq!(*pump.host.turns.lock().unwrap(), expected, "{label}");
+    }
+}
+
+// Covers: a session read in an editor stayed unread everywhere else. It is
+// seen when the host is told how a turn ended: its own prompt's, and over ACP
+// v2 also another client's; not when an ACP v1 host never hears that end, nor
+// when the pump fell behind and the end is no longer replayed.
+// Owner: ACP session pump
+#[tokio::test]
+async fn a_session_is_seen_once_the_host_hears_a_turn_end() {
+    let end = || Routed::Event {
+        seq: Seq(2),
+        event: ended("t1", answered("a")),
+        after_entry: None,
+        origin: None,
+        subject: None,
+    };
+    for (name, turns, prompted, last, seen) in [
+        ("own prompt", Turns::Prompted, true, end(), 1),
+        ("another's turn, v1", Turns::Prompted, false, end(), 0),
+        ("another's turn, v2", Turns::Any, false, end(), 1),
+        (
+            "end not replayed",
+            Turns::Any,
+            true,
+            Routed::Detached(DetachReason::Lagged),
+            0,
+        ),
+    ] {
+        let idle = || attach_response(Replay::Reset, 0, JobState::Idle, None);
+        let script = Script::default();
+        script.answers.lock().unwrap().push_back(Ok(idle()));
+        let mut pump = Pump::told_of(turns, idle(), script);
+        let _prompt = prompted.then(|| pump.arm(Some("t1")));
+        pump.live(running("t1"));
+        pump.routed(last);
+        pump.flush().await;
+        assert_eq!(pump.script.seen.load(Ordering::Relaxed), seen, "{name}");
     }
 }
 

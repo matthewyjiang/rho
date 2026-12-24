@@ -38,7 +38,7 @@ use tokio::sync::oneshot;
 use super::{
     daemon,
     requests::DaemonBuild,
-    sessions::{Accept, Busy, Control, Live, Waiter},
+    sessions::{Accept, Attacher as _, Busy, Control, Live, Waiter},
     Adapter,
 };
 pub(super) use hold::{Entry, Holds, Place};
@@ -238,7 +238,10 @@ impl Adapter {
         if live.deliver(&link, Control::Flush(flushed)).await.is_ok() {
             let _ = done.await;
         }
+        // The turn ended before it began. The host hears that here, where the
+        // pump may take the turn for another client's.
         if let Some(outcome) = error.turn_ended() {
+            Arc::clone(&self.daemon).mark_seen(live.id.clone());
             return Ok(Prompted::Ended(stop_reason(outcome)?));
         }
         Err(match error.error_code() {

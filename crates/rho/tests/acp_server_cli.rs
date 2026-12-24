@@ -56,6 +56,9 @@ mod questions;
 #[path = "support/acp_session_lifecycle_tests.rs"]
 mod session_lifecycle;
 
+#[path = "support/seen_state.rs"]
+mod seen_state;
+
 #[path = "support/acp_session_titles_tests.rs"]
 mod session_titles;
 

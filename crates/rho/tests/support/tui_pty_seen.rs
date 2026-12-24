@@ -1,72 +1,16 @@
-//! The TUI tells the daemon when the person saw the session
+//! The TUI and `rho attach` tell the daemon when the person saw the session
 //! (`rho/session/seen`), as another client of the daemon reads it.
 
 use std::path::PathBuf;
 
-use rho_protocol::{
-    methods::JobListQueried, Client, ClientHello, ClientInfo, DaemonNotification, FinishedJobs,
-    JobListQuery, JobListResponse, Notifications, SessionSeen,
-};
+use rho_protocol::SessionSeen;
 use rho_tui_pty::{IsolatedHome, PtyHarness, PtySize, RhoLaunchPlan, WaitTimeout};
+
+use super::seen_state::{seen, OtherClient};
 
 const WAIT: WaitTimeout = WaitTimeout::secs(20, "the turn's reply");
 const FOCUS_LOST: &[u8] = b"\x1b[O";
 const FOCUS_GAINED: &[u8] = b"\x1b[I";
-
-/// Another client of the sandbox's daemon, following its jobs.
-struct OtherClient {
-    /// Kept open: dropping it ends the follow.
-    _client: Client,
-    notifications: Notifications,
-    jobs: JobListResponse,
-}
-
-impl OtherClient {
-    async fn connect(home: &IsolatedHome) -> Self {
-        let socket = home.daemon_socket().expect("the TUI started a daemon");
-        let stream = tokio::net::UnixStream::connect(socket).await.unwrap();
-        let hello = ClientHello::frontend(ClientInfo {
-            name: "tui-seen-test".into(),
-            version: "0".into(),
-        });
-        let (client, notifications, _) = Client::handshake(stream, hello).await.unwrap();
-        let jobs = client
-            .request::<JobListQueried>(&JobListQuery::following(FinishedJobs::Include))
-            .await
-            .unwrap();
-        Self {
-            _client: client,
-            notifications,
-            jobs,
-        }
-    }
-
-    /// The seen state of the one session, once `holds` is true of it.
-    async fn seen_once(&mut self, what: &str, holds: impl Fn(SessionSeen) -> bool) -> SessionSeen {
-        let wait = async {
-            loop {
-                if let Some(job) = self.jobs.jobs.iter().find(|job| job.session.is_some()) {
-                    if holds(job.seen) {
-                        return job.seen;
-                    }
-                }
-                let next = self.notifications.recv().await;
-                if let DaemonNotification::JobChanged(changed) =
-                    next.expect("the connection stays open")
-                {
-                    self.jobs.apply(changed);
-                }
-            }
-        };
-        tokio::time::timeout(WAIT.duration, wait)
-            .await
-            .unwrap_or_else(|_| panic!("the daemon never said the session was {what}"))
-    }
-}
-
-fn seen(seen: SessionSeen) -> bool {
-    seen.seen_at_ms.is_some()
-}
 
 /// Whether a turn after `last` ended: the followed jobs still say how the
 /// turn before ended until the daemon's change arrives.
@@ -116,6 +60,46 @@ async fn the_session_is_seen_when_the_person_looks_at_it() {
     tui.wait_for_text("fixture response: three", WAIT).unwrap();
     other.seen_once("seen once opened again", seen).await;
     assert_eq!(tui.quit_with_exit_command().unwrap(), 0);
+}
+
+// Covers: a session read to its turn's end in `rho attach` stayed unread for
+// other clients; it is seen on a terminal, and not when the output goes to a
+// pipe, where nobody may look.
+// Owner: rho attach CLI, as a daemon client. Only a real terminal shows it.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn rho_attach_sees_the_session_only_on_a_terminal() {
+    let home = IsolatedHome::new().unwrap();
+    let rho = PathBuf::from(env!("CARGO_BIN_EXE_rho"));
+    let started = home
+        .command(&rho)
+        .env("RHO_TUI_TEST_MODE", "matrix")
+        .args(["run", "--detach", "one"])
+        .output()
+        .unwrap();
+    assert!(started.status.success(), "{started:?}");
+    let session = String::from_utf8(started.stdout).unwrap();
+    let mut other = OtherClient::connect(&home).await;
+    let ended = ended_after(SessionSeen::default());
+    other.seen_once("at rest", ended).await;
+
+    let args = ["attach", session.trim()];
+    let piped = home.command(&rho).args(args).output().unwrap();
+    assert!(piped.status.success(), "{piped:?}");
+    // It exits after the daemon answered what it asked.
+    let mut other = OtherClient::connect(&home).await;
+    let after_pipe = other.seen_once("listed", |_| true).await;
+    assert!(after_pipe.ended_unseen(), "{after_pipe:?}");
+
+    let size = PtySize {
+        rows: 28,
+        cols: 100,
+    };
+    let env = home.command_env();
+    let cwd = Some(home.workspace.as_path());
+    let mut attach =
+        PtyHarness::spawn_command(&rho, &args, size, &env, cwd, "attach_seen").unwrap();
+    assert_eq!(attach.wait_for_exit(WAIT).unwrap(), 0);
+    other.seen_once("seen in rho attach", seen).await;
 }
 
 fn wait_for_receipts(tui: &mut PtyHarness, turns: usize) {

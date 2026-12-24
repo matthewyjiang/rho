@@ -27,6 +27,8 @@ mod key_checking_provider;
 mod login;
 #[path = "support/tui_pty_seen.rs"]
 mod seen;
+#[path = "support/seen_state.rs"]
+mod seen_state;
 #[path = "support/tui_pty_session_calls.rs"]
 mod session_calls;
 #[path = "support/tui_pty_session_engine.rs"]

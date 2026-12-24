@@ -65,7 +65,7 @@ use super::{
     prompt::{Holds, Place},
     requests, AcpClientPort, Adapter, Foreground,
 };
-use crate::app::daemon_client::{Daemon, Link, Routed, SessionRoute};
+use crate::app::daemon_client::{self, Daemon, Link, Routed, SessionRoute};
 
 pub(super) use close::Close;
 use close::Wait;
@@ -234,9 +234,9 @@ struct Shared {
     attachment: watch::Sender<Attachment>,
 }
 
-/// Attaches sessions on the daemon for their pumps, and reads their
-/// background processes' output: the daemon itself, or a fake in the
-/// pump's tests. Implementors answer with the daemon's response
+/// Attaches sessions on the daemon for their pumps, reads their background
+/// processes' output, and reports them, for prompts too, as seen: the daemon
+/// itself, or a fake in the pump's tests. Implementors answer with the daemon's response
 /// or the ACP error a refused or failed attach answers.
 pub(super) trait Attacher: Send + Sync {
     /// Attaches `session` with `setup`, resuming after `after` when the
@@ -265,6 +265,10 @@ pub(super) trait Attacher: Send + Sync {
         process: &'a str,
         from: u64,
     ) -> Pin<Box<dyn Future<Output = Option<ProcessOutput>> + Send + 'a>>;
+
+    /// Reports that the person saw `session`, without waiting for the
+    /// daemon's answer.
+    fn mark_seen(self: Arc<Self>, session: SessionId);
 }
 
 impl Attacher for Daemon {
@@ -331,6 +335,14 @@ impl Attacher for Daemon {
                 }
             }
         })
+    }
+
+    fn mark_seen(self: Arc<Self>, session: SessionId) {
+        tokio::spawn(async move {
+            if let Some(link) = self.current().await {
+                daemon_client::mark_seen(link.client(), session).await;
+            }
+        });
     }
 }
 

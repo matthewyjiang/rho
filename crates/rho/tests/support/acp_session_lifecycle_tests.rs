@@ -5,7 +5,11 @@
 use pretty_assertions::assert_eq;
 use serde_json::{json, Value};
 
-use super::{read_the_extra_file, AcpServer, Workspace};
+use super::{
+    read_the_extra_file,
+    seen_state::{seen, OtherClient},
+    AcpServer, Workspace,
+};
 
 /// Starts a server and completes `initialize`, returning its result.
 fn initialized(workspace: &Workspace) -> (AcpServer, Value) {
@@ -217,4 +221,26 @@ fn a_session_open_in_one_process_loads_in_another() {
     // `prompt` panics unless the turn ends; a deleted or unloaded session
     // would refuse it.
     second.prompt(&session_id, "still here?");
+}
+
+// Covers: a prompt the daemon refuses before its turn begins, such as a
+// command only the TUI runs, left the session listed as failed and unread
+// for other clients, though the editor that sent it was told so.
+// Owner: ACP v1 prompt, against the daemon that records the turn's end
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_prompt_refused_before_it_began_is_seen() {
+    let workspace = Workspace::new();
+    let (mut server, _) = initialized(&workspace);
+    let session_id = new_session(&mut server, &workspace, json!([]));
+    let (reply, _) = server.request(
+        "session/prompt",
+        json!({
+            "sessionId": session_id,
+            "prompt": [{"type": "text", "text": "/model"}],
+        }),
+    );
+    assert!(reply.is_err(), "{reply:?}");
+
+    let mut other = OtherClient::connect(&workspace.home).await;
+    other.seen_once("seen by the editor", seen).await;
 }
