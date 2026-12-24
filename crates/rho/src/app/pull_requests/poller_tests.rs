@@ -228,8 +228,6 @@ async fn a_tick_reads_a_detail_only_when_the_watch_may_have_news() {
     };
     let undetermined = merging(passing.clone(), Mergeable::Unknown);
     let conflicting = merging(passing.clone(), Mergeable::Conflicting);
-    let mut approved = passing.clone();
-    approved.summary.review = Some(Review::Approved);
     let cases = [
         (
             "its base moved: whether it merges is being worked out",
@@ -270,13 +268,6 @@ async fn a_tick_reads_a_detail_only_when_the_watch_may_have_news() {
             "it conflicts no more",
             conflicting,
             passing.clone(),
-            TICK,
-            vec![summaries(&[12]), details(&[12])],
-        ),
-        (
-            "it was approved, and nothing else moved",
-            passing.clone(),
-            approved,
             TICK,
             vec![summaries(&[12]), details(&[12])],
         ),
@@ -982,10 +973,9 @@ async fn a_listed_branch_is_looked_up_and_kept_after_its_lease() {
 }
 
 // Covers: a listed session's link says whether it merges as the forge last
-// answered, without a detail read. One the forge was still working out is
-// read once more a minute later, and only once, and its cadence stays where
-// it was. Otherwise a list loses its conflicts for 5 minutes after each push
-// to the base, or a pull request that stays undetermined is read each minute.
+// answered, without a detail read, and one the forge is still working out is
+// read each minute until it says. Otherwise a list loses its conflicts for 5
+// minutes after each push to the base.
 // Owner: PR service
 #[tokio::test]
 async fn a_listed_link_says_whether_it_merges() {
@@ -1001,13 +991,12 @@ async fn a_listed_link_says_whether_it_merges() {
     // and whether that took a read.
     let ticks = [
         (0, Mergeable::Yes, Clean, true),
+        (1, Mergeable::Unknown, Clean, false),
         (5, Mergeable::Unknown, Undetermined, true),
-        (6, Mergeable::Conflicting, Conflicting, true),
-        (7, Mergeable::Conflicting, Conflicting, false),
-        (10, Mergeable::Unknown, Undetermined, true),
-        (11, Mergeable::Unknown, Undetermined, true),
-        (12, Mergeable::Unknown, Undetermined, false),
-        (15, Mergeable::Yes, Clean, true),
+        (6, Mergeable::Unknown, Undetermined, true),
+        (7, Mergeable::Conflicting, Conflicting, true),
+        (8, Mergeable::Conflicting, Conflicting, false),
+        (12, Mergeable::Conflicting, Conflicting, true),
     ];
     for (minute, mergeable, says, reads) in ticks {
         let at = NOW + minute * MINUTE;

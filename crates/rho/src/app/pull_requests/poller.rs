@@ -151,15 +151,11 @@ impl Shared {
             plan,
             mut wants_detail,
             shown_branches,
-            early,
         }) = due::due(&self.state(), now).remove(host)
         else {
             return;
         };
-        let mut reads = Reads {
-            early,
-            ..Reads::default()
-        };
+        let mut reads = Reads::default();
         read_into(&mut reader, plan, now, &mut reads).await;
         // The PR a shown branch's lookup found wants its detail as a
         // shown PR does, though the planner may not have known it.

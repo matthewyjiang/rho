@@ -8,8 +8,8 @@
 //! because it is linked. A watched or shown one gets
 //! its detail when [`detail_due`] says so, else its summary, and its detail
 //! in the tick's second query when the summary moved; so does the PR a
-//! shown branch's lookup finds. A listed one the forge had yet to work out
-//! the merge of gets one more summary a minute later ([`Due::early`]).
+//! shown branch's lookup finds. A listed one is read as often as a watched one
+//! until the forge has worked out whether it merges ([`merge_undetermined`]).
 //!
 //! Also what a client's show reads itself before it answers
 //! ([`show_reads`]).
@@ -56,16 +56,6 @@ pub(super) struct Due {
     /// wants its detail too, though this plan did not know it. A listed
     /// branch's lookup stays summary-only.
     pub(super) shown_branches: HashSet<BranchId>,
-    /// The listed PRs of `plan.links` read once more ahead of their cadence,
-    /// about a minute after a read that found the forge still working out
-    /// whether they merge.
-    ///
-    /// Receipt (2026-12-23, matthewyjiang/rho-ui, 17 and 18 open): a minute
-    /// after a push to the base, 5 and 6 of them read so, among them those
-    /// that conflict, and none 30 s later. Without this a list would lose
-    /// its conflicts for 5 minutes after each push. One point a query,
-    /// at most one for each query at the listed cadence.
-    pub(super) early: HashSet<PrId>,
 }
 
 /// Why a tick may read one pull request.
@@ -173,25 +163,16 @@ pub(super) fn due(state: &State, now: u64) -> BTreeMap<String, Due> {
             continue;
         };
         let snapshot = state.snapshots.get(pr);
+        let unsettled = cadence == Cadence::Listed && merge_undetermined(snapshot);
+        let period = if unsettled { Cadence::Watched } else { cadence };
         let is_due =
-            want.unasked || cadence.due(snapshot.and_then(|snapshot| snapshot.asked_at), now);
+            want.unasked || period.due(snapshot.and_then(|snapshot| snapshot.asked_at), now);
         let host = pr.repo.host.as_str();
         match cadence {
             Cadence::Linked => {
                 let (prs, any_due) = linked.entry(host).or_default();
                 prs.push(pr);
                 *any_due |= is_due;
-            }
-            Cadence::Listed
-                if !is_due
-                    && snapshot.is_some_and(|snapshot| {
-                        snapshot.second_read && Cadence::Watched.due(snapshot.asked_at, now)
-                    }) =>
-            {
-                // By its number, also when a branch's lookup found it.
-                let due = hosts.entry(host.to_owned()).or_default();
-                due.plan.links.push(pr.clone());
-                due.early.insert(pr.clone());
             }
             Cadence::Shown | Cadence::Watched | Cadence::Listed if !is_due => {}
             Cadence::Shown | Cadence::Watched => {
@@ -204,7 +185,9 @@ pub(super) fn due(state: &State, now: u64) -> BTreeMap<String, Due> {
                 }
             }
             Cadence::Listed => {
-                if want.linked {
+                // One a branch's lookup found is read by its number until
+                // it settles: the lookup itself is not due.
+                if want.linked || unsettled {
                     let due = hosts.entry(host.to_owned()).or_default();
                     due.plan.links.push(pr.clone());
                 }
@@ -233,6 +216,19 @@ pub(super) fn due(state: &State, now: u64) -> BTreeMap<String, Due> {
         details.sort_by(by_number);
     }
     hosts
+}
+
+/// Whether the last read of a PR found the forge still working out whether
+/// it merges, as for a while after each push to its base.
+///
+/// Receipt (2026-12-23, matthewyjiang/rho-ui, 17 and 18 open): a minute
+/// after a push to the base, 5 and 6 of them read so, among them those that
+/// conflict, and none 30 s later. At [`super::interest::LISTED_POLL`] a
+/// list would lose its conflicts for 5 minutes after each push.
+fn merge_undetermined(snapshot: Option<&Snapshot>) -> bool {
+    snapshot
+        .and_then(|snapshot| snapshot.summary.as_ref())
+        .is_some_and(PrSummary::merge_undetermined)
 }
 
 /// How long the poll loop sleeps between ticks at `now`: [`SHOWN_POLL`]
@@ -376,8 +372,9 @@ pub(super) fn moved_since_detail(snapshot: Option<&Snapshot>, summary: &PrSummar
 }
 
 /// Whether a detail whose summary was `last` reads as `summary` does: the
-/// same change key and state, and no other word on whether it merges or on
-/// its review, so a detail read now would not differ in what either shows.
+/// same change key and state, and no other word on whether it merges, so a
+/// detail read now would not differ in what either shows. A review moves the
+/// change key.
 ///
 /// A push to the base can make it conflict, which moves nothing in its
 /// change key. For a while after each such push the forge says of every pull
@@ -390,11 +387,7 @@ pub(super) fn reads_as(last: &PrSummary, summary: &PrSummary) -> bool {
             .mergeable
             .zip(summary.mergeable)
             .is_some_and(|(last, now)| last != now);
-    let review_moved = last
-        .review
-        .zip(summary.review)
-        .is_some_and(|(last, now)| last != now);
-    last.change == summary.change && last.state == summary.state && !merge_moved && !review_moved
+    last.change == summary.change && last.state == summary.state && !merge_moved
 }
 
 /// Orders PRs by repository, then number.

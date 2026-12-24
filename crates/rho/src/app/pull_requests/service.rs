@@ -259,10 +259,6 @@ pub(super) struct Snapshot {
     /// succeeded: what its cadence counts from, so a failing read is not
     /// asked again on every tick.
     pub(super) asked_at: Option<u64>,
-    /// Whether the last read at its cadence found the forge still working
-    /// out whether it merges, and no second one was made since (see
-    /// [`due::Due::early`]).
-    pub(super) second_read: bool,
     /// When a read of it outside a tick last failed, in unix milliseconds:
     /// a cached show retries it only once the shown cadence allows since
     /// then (see [`due::show_reads`]). Kept apart from [`Self::asked_at`],
@@ -332,22 +328,14 @@ pub(crate) enum ShowTarget {
 }
 
 impl Snapshot {
-    pub(super) fn saw_summary(&mut self, mut summary: PrSummary, now: u64) {
-        // An adapter may say these in its detail alone. That stands beside
-        // its summaries while it answers for them, as on a client's screen,
-        // rather than going with each summary and coming with each detail.
-        let detail = self.newest_detail().map(|detailed| &detailed.detail);
-        if let Some(detail) = detail.filter(|detail| due::reads_as(&detail.summary, &summary)) {
-            summary.mergeable = summary.mergeable.or(detail.summary.mergeable);
-            summary.review = summary.review.or(detail.summary.review);
-        }
+    pub(super) fn saw_summary(&mut self, summary: PrSummary, now: u64) {
         self.summary = Some(summary);
         self.read_at = Some(now);
         self.trouble = None;
     }
 
     pub(super) fn saw_detail(&mut self, detail: PrDetail, now: u64) {
-        let summary = detail.summary.clone();
+        self.saw_summary(detail.summary.clone(), now);
         self.detail = Some(Detailed { detail, at: now });
         if self
             .unjudged
@@ -356,15 +344,13 @@ impl Snapshot {
         {
             self.unjudged = None;
         }
-        self.saw_summary(summary, now);
     }
 
     /// A show read `detail` of a watched PR at `now`, outside a tick: its
     /// summary is the newest, and its detail answers shows only.
     pub(super) fn saw_unjudged(&mut self, detail: PrDetail, now: u64) {
-        let summary = detail.summary.clone();
+        self.saw_summary(detail.summary.clone(), now);
         self.unjudged = Some(Detailed { detail, at: now });
-        self.saw_summary(summary, now);
     }
 
     /// The newest detail kept. On equal times the unjudged one wins: a
