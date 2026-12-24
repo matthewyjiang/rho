@@ -32,9 +32,15 @@ model = "gpt-5.5"
 auth = "api-key"
 "#;
 
+const LEVELS: &str = r#"
+[models."openai/gpt-5.5"]
+supported_reasoning_levels = ["low", "medium", "high"]
+"#;
+
 pub(super) fn run(runner: &ScenarioRunner) -> Result<ScenarioOutcome> {
     let home = IsolatedHome::new()?;
     write_daemon_config(&home)?;
+    std::fs::write(home.config_path.with_file_name("models.toml"), LEVELS)?;
     let plan = RhoLaunchPlan::matrix(&runner.binary, &home, SCENARIO.size)
         .with_env("OPENAI_API_KEY", "sk-test-matrix");
     let spawn = |plan: &RhoLaunchPlan| -> Result<PtyHarness> {
@@ -66,14 +72,27 @@ pub(super) fn run(runner: &ScenarioRunner) -> Result<ScenarioOutcome> {
         follower.wait_for_text(INHERITED, SETTLE)?;
 
         let config = std::fs::read_to_string(&home.config_path)?;
-        std::fs::write(&home.config_path, format!("{config}{CLASSIFIER}"))?;
+        // The offline catalog has one model, so this default has no known
+        // levels and the page offers them all.
+        let other_default = config.replace("gpt-5.5", "gpt-6.3-astra");
+        std::fs::write(&home.config_path, format!("{other_default}{CLASSIFIER}"))?;
         lead.submit_text("fixture gated reply")?;
         lead.wait_for_text("reply waiting for release", STREAM)?;
         lead.submit_text("/child-sessions")?;
         row(&mut lead, "Model", "Default")?;
+        lead.inject_key(&Key::Down)?;
+        lead.inject_key(&Key::Enter)?;
+        lead.wait_for_text("Extra high", SETTLE)?;
+        lead.inject_key(&Key::Esc)?;
+        lead.wait_for_text_gone("Extra high", SETTLE)?;
+        pick(&mut lead, "Reasoning", "Max")?;
+        lead.inject_key(&Key::Up)?;
         pick(&mut lead, "Model", "gpt-5.5")?;
         row(&mut follower, "Model", "gpt-5.5")?;
+        // This model lacks Max. Enter on the page as it opens keeps it.
         lead.inject_key(&Key::Down)?;
+        pick(&mut lead, "Reasoning", "")?;
+        row(&mut lead, "Reasoning", "Max")?;
         pick(&mut lead, "Reasoning", "High")?;
         row(&mut follower, "Reasoning", "High")?;
 
@@ -118,12 +137,9 @@ pub(super) fn run(runner: &ScenarioRunner) -> Result<ScenarioOutcome> {
         follower.assert_screen_contains("Bypass ·")?;
         follower.assert_screen_contains("gpt-5.5")?;
 
-        // The offline catalog has one model. Make the config fallback different
-        // from that pick before the next worker starts.
-        std::fs::write(
-            &home.config_path,
-            config.replace("gpt-5.5", "gpt-6.3-astra"),
-        )?;
+        // Make the config fallback different from the pick before the next
+        // worker starts.
+        std::fs::write(&home.config_path, other_default)?;
         // Keep the lead's turn gated until the new session has actually run.
         let id = start_child(&mut follower, "worker")?;
         let mut worker = spawn(&plan.with_arg("--resume").with_arg(&id))?;

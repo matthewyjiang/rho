@@ -2,13 +2,14 @@ use rho_protocol::{
     AgentRuntime, DaemonFeature, ModelRef, ModelSelection, PermissionMode, ReasoningLevel,
     SettingKey, SettingValue, StartedSessionDefaults,
 };
+use rho_providers::reasoning::ReasoningLevel as Level;
 
 use super::{
     catalog::{runtime_label, Catalog, Chosen},
     Edit, Field,
 };
 use crate::{
-    app::reasoning_from_wire,
+    app::{reasoning_from_wire, reasoning_to_wire},
     config::Choice,
     permission::PermissionMode as Mode,
     tui::{
@@ -152,7 +153,14 @@ impl App {
                 Field::Model => models(&catalog, saved),
                 Field::Reasoning if !reasoning => return None,
                 Field::Reasoning => std::iter::once(None)
-                    .chain(active.levels.into_iter().map(Some))
+                    .chain(
+                        Level::ALL
+                            .map(reasoning_to_wire)
+                            .into_iter()
+                            // A saved level shows even when the model lacks it.
+                            .filter(|l| saved.reasoning == Some(*l) || active.levels.contains(l))
+                            .map(Some),
+                    )
                     .map(|level| {
                         choice(
                             level_label(level).into(),
