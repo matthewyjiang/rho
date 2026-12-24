@@ -348,7 +348,7 @@ async fn execute_turn_loop(
             // have changed history since the automatic compaction policy check.
             let messages = core.project_request(&runtime, &history, &tool_specs);
             let estimate = core.advance_request_context(&history, &messages.context, &tool_specs);
-            let error = match request_valid_response(
+            let mut error = match request_valid_response(
                 request_scope,
                 &messages.messages,
                 &tool_specs,
@@ -399,8 +399,14 @@ async fn execute_turn_loop(
                             error = %recovery_error,
                             "context overflow compaction failed"
                         );
-                        if matches!(recovery_error, Error::Cancelled | Error::Interrupted { .. }) {
-                            return control.terminate(core, history, recovery_error).await;
+                        match recovery_error {
+                            Error::Cancelled | Error::Interrupted { .. } => {
+                                return control.terminate(core, history, recovery_error).await;
+                            }
+                            // Nothing will make room here later either, so why
+                            // says more than that the request was too large.
+                            Error::Provider(why) if !why.is_retryable() => error.error = why,
+                            _ => {}
                         }
                     }
                 }
@@ -459,6 +465,25 @@ async fn execute_turn_loop(
         }
         drain_commands(control.commands, control.steering);
         let was_steered = control.steering.has_staged();
+        // Only a steer goes on from a refused turn within this run. Background
+        // work must not: its results would send the refused exchange again
+        // unasked.
+        if model_stop_reason == Some(crate::model::ModelStopReason::Refusal) && !was_steered {
+            control
+                .async_jobs
+                .interrupt(control.pending_outputs, &mut history, hooks, &events)
+                .await;
+            let content = final_assistant_content(&history);
+            return terminal::complete(
+                &core,
+                history,
+                content,
+                accumulated_usage,
+                StopReason::Refusal,
+                &events,
+            )
+            .await;
+        }
         let (async_calls, sync_calls) = split_tool_calls(tool_calls, &runtime, &tool_specs);
         let spawned_async = !async_calls.is_empty();
         core.publish_in_flight_history(&history);

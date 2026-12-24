@@ -1052,3 +1052,35 @@ fn rate_limit_http_errors_carry_retry_after() {
     assert_eq!(converted.retry_after(), Some(Duration::from_secs(45)));
     assert_eq!(converted.diagnostic(), Some("slow down"));
 }
+
+// Covers: an answer that ended early says why in plain words, and free text in
+// place of a reason stays out of the public message
+// Owner: provider error sanitization
+#[test]
+fn answers_ended_early_name_a_reason_but_no_provider_text() {
+    for (reason, expected) in [
+        (
+            "content_filter",
+            "the provider's content filter stopped the answer",
+        ),
+        (
+            "max_output_tokens",
+            "the answer was cut off at the provider's output token limit",
+        ),
+        (
+            "new_reason",
+            "the provider ended the answer early: new_reason",
+        ),
+        (
+            "made-up private text",
+            "the provider ended the answer early without a known reason",
+        ),
+    ] {
+        let error = provider_error_from_model_error(ModelError::ProviderReported {
+            kind: crate::model::ProviderReportedErrorKind::InvalidResponse,
+            error_type: "response_incomplete".into(),
+            message: format!("incomplete response returned, reason: {reason}"),
+        });
+        assert_eq!((error.message(), error.is_retryable()), (expected, false));
+    }
+}
