@@ -364,7 +364,8 @@ impl TurnTask {
                 }
                 // Ended by the stop alone.
                 let stopped = stopping.is_cancelled() && !cancel.is_cancelled();
-                if let (Ok(Ran::Cancelled), true, Some(accepted)) = (&ended, stopped, accepted) {
+                let keeps = stopped && view.owes_prompt();
+                if let (Ok(Ran::Cancelled), true, Some(accepted)) = (&ended, keeps, accepted) {
                     accepted.keep(&mut view, runtime);
                 }
                 // Before the end is recorded, so the state event that
@@ -666,8 +667,8 @@ async fn run_turn(
     // prompt or calls the model, and dropping `scope` ends the prompt. From
     // here on a cancel reaches the prompt through the session's handle, as
     // the stop does once it closes that.
-    let ended = || cancel.is_cancelled() || stopping.is_cancelled();
-    if ended() {
+    let is_over = || cancel.is_cancelled() || stopping.is_cancelled();
+    if is_over() {
         return Ok(Ran::Cancelled);
     }
     let origin = match wake_prompt {
@@ -730,8 +731,9 @@ async fn run_turn(
             return start_workflow(runtime, view, &scope, input, author, start, config).await;
         }
     };
-    // An agent's rebind and a command's expansion take a while.
-    if ended() {
+    // A rebind hears no cancel, and nothing since the last look hears the stop
+    // before it closes the handle.
+    if is_over() {
         return Ok(Ran::Cancelled);
     }
     // After an agent's rebind, which may change the model; before the

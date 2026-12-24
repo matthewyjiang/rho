@@ -4,7 +4,7 @@
 //! Refused means not saved, accepted means saved or run: its sender was told
 //! yes and sends it no second time, so it joins the conversation unrun.
 
-use rho_protocol::MessageOrigin;
+use rho_protocol::{MessageOrigin, PromptAuthor};
 use rho_sdk::UserInput;
 
 use super::{DaemonView, TurnInput};
@@ -18,11 +18,14 @@ pub(super) struct AcceptedPrompt {
 }
 
 impl AcceptedPrompt {
-    /// The prompt of `input`; a turn the daemon starts has none.
+    /// The person's prompt of `input`, or another session's. A workflow start
+    /// the client sends has no user message to save, nor has a turn the
+    /// daemon starts.
     pub(super) fn of(input: &TurnInput) -> Option<Self> {
         match input {
             TurnInput::Prompt {
                 input,
+                author: PromptAuthor::Person,
                 written_by,
                 user_key,
                 ..
@@ -31,23 +34,15 @@ impl AcceptedPrompt {
                 written_by: written_by.clone(),
                 user_key: user_key.clone(),
             }),
-            TurnInput::Daemon(_) => None,
+            TurnInput::Prompt { .. } | TurnInput::Daemon(_) => None,
         }
     }
 
-    /// Saves the prompt, whose turn `view` shows and the daemon's stop
-    /// ended, if it was accepted and never begun. The turn then counts as
+    /// Saves the prompt, whose turn `view` shows. The turn then counts as
     /// begun, so a restart continues it as one interrupted later.
     pub(super) fn keep(self, view: &mut DaemonView, runtime: &mut SessionRuntime) {
-        if !view.owes_prompt() {
-            return;
-        }
         match runtime.keep_prompt(&self.person, self.written_by, self.user_key) {
-            Ok(inserted) => {
-                let shown = view.session.live().shown_prompt(&self.person, &inserted);
-                view.inserted([&shown]);
-                view.began();
-            }
+            Ok(()) => view.began(),
             Err(error) => tracing::error!(
                 job = %view.session.job,
                 error = format!("{error:#}"),

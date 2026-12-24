@@ -175,7 +175,8 @@ impl DaemonView {
 
     /// Tells the request that sent the prompt that the turn began, though
     /// it only waits for capacity: it has run nothing, so the job does not
-    /// record it begun until it does ([`Self::began`]).
+    /// record it begun until it does ([`Self::began`]), or a stop saves its
+    /// prompt first.
     pub(in crate::app::daemon_host::sessions) fn accepted(&mut self) {
         self.tell_start(PromptStart::Began);
     }
