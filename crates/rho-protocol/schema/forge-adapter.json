@@ -1245,7 +1245,7 @@
               "type": "null"
             }
           ],
-          "description": "Whether it merges into its base, for a list of pull requests. Absent\nwhen the adapter does not say. A [`super::Detail`] has its own, and\nthis one is absent there.\n\n# Next major\n\nNEXT_MAJOR(rho-protocol): drop forge_adapter::Detail::{review, mergeable}, which Summary has."
+          "description": "Whether it merges into its base, which a list of pull requests\nshows. Absent when the adapter does not say."
         },
         "merged_at": {
           "anyOf": [
@@ -1287,7 +1287,7 @@
               "type": "null"
             }
           ],
-          "description": "Where its review is, for a list of pull requests. As `mergeable`."
+          "description": "Where its review is, which a list of pull requests shows. Absent when\nthe adapter does not say, which is not the same as `none`."
         },
         "rollup": {
           "anyOf": [
