@@ -242,14 +242,7 @@ impl SharedStore {
                 let local = snapshot.values.get(key);
                 recovered |= item.intent.is_some();
                 item.recover(local);
-                if item
-                    .approved
-                    .as_ref()
-                    .is_some_and(|seen| local.is_none_or(|value| item.local(value) != *seen))
-                {
-                    item.approved = None;
-                    recovered = true;
-                }
+                recovered |= item.revoke_stale_approval(local, &active.writer, &snapshot);
             }
         }
         if recovered {

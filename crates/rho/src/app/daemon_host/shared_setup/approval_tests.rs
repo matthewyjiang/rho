@@ -192,7 +192,13 @@ async fn approval_survives_a_restart_but_not_a_new_record_or_local_edit() {
             Change::LocalEdit => {
                 let file = home.path().join("config.toml");
                 std::fs::write(&file, "[behavior]\npermission_mode = 'plan'\n").unwrap();
-                assert_eq!(get(&restarted, MODE).await.status, SharedStatus::Override);
+                let view = restarted.start().await.unwrap();
+                let status = view
+                    .items
+                    .iter()
+                    .find(|item| item.item.as_str() == MODE)
+                    .unwrap();
+                assert_eq!(status.status, SharedStatus::Override);
                 std::fs::write(file, SUPERVISED).unwrap();
                 SharedStatus::ApprovalRequired
             }
@@ -231,4 +237,53 @@ async fn an_inherited_override_does_not_approve_the_next_edit() {
         .await
         .unwrap();
     assert_eq!(get(&store, MODE).await, next);
+}
+
+#[tokio::test]
+async fn a_stale_delivery_needs_a_fresh_local_choice() {
+    let home = tempfile::tempdir().unwrap();
+    let (store, writer, base) = following(home.path()).await;
+    let file = home.path().join("config.toml");
+    std::fs::write(&file, "[behavior]\npermission_mode = 'plan'\n").unwrap();
+    let seen = get(&store, MODE).await.local.unwrap();
+    let peer = SharedWriter::new(id(), "peer".into());
+    let mut next = records::stamp(
+        &base.records,
+        peer.clone(),
+        base.item.clone(),
+        base.records[0].counts.clone(),
+        bypass(None),
+        vec![SharedOverride::new(writer.clone(), seen)],
+    )
+    .unwrap();
+    next.through.insert(peer.machine);
+    let (state, snapshot) = store.read().await.unwrap();
+    let pending = store
+        .accept(
+            state,
+            snapshot,
+            base.item,
+            vec![next.clone()],
+            apply::Source::Link,
+        )
+        .await
+        .unwrap();
+    assert_eq!(pending.status, SharedStatus::ApprovalRequired);
+    std::fs::write(&file, SUPERVISED).unwrap();
+    let delivered = store
+        .set(SharedSetParams::Deliver {
+            writer: writer.clone(),
+            record: next,
+        })
+        .await
+        .unwrap();
+    assert_eq!(delivered.status, SharedStatus::ApprovalRequired);
+    assert_eq!(delivered.local, base.local);
+    assert_eq!(get(&store, MODE).await, delivered);
+    let accepted = store
+        .set(approve(&writer, &delivered, bypass(None)))
+        .await
+        .unwrap();
+    assert_eq!(accepted.status, SharedStatus::Following);
+    assert_eq!(accepted.local.unwrap().value, bypass(None));
 }

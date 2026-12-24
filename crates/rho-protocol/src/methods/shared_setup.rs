@@ -229,6 +229,8 @@ pub enum SharedSetParams {
     },
     /// A person delivers or approves an already stamped record. Do not
     /// advance any count or treat a concurrent change as a replacement.
+    /// If its override for this machine is stale, a sensitive change
+    /// still needs approval: use `Edit` with the current local value.
     Deliver {
         writer: SharedWriter,
         record: SharedRecord,

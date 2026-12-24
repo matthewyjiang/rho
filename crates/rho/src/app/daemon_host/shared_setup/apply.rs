@@ -56,7 +56,35 @@ impl Item {
         }
     }
 
-    pub(super) fn local(&self, value: &SharedValue) -> SharedLocal {
+    pub(super) fn revoke_stale_approval(
+        &mut self,
+        current: Option<&SharedValue>,
+        writer: &SharedWriter,
+        snapshot: &Snapshot,
+    ) -> bool {
+        let Some(approved) = &self.approved else {
+            return false;
+        };
+        if current.is_some_and(|value| self.local(value) == *approved) {
+            return false;
+        }
+        self.approved = None;
+        if !self.unfinished {
+            self.pending = match (self.records.as_slice(), current) {
+                ([_], None) => Some(SharedStatus::UpdateRequired),
+                ([record], Some(local))
+                    if self.accepts(local, record, writer)
+                        && snapshot.requires_approval(&record.item, &record.value) =>
+                {
+                    Some(SharedStatus::ApprovalRequired)
+                }
+                _ => None,
+            };
+        }
+        true
+    }
+
+    fn local(&self, value: &SharedValue) -> SharedLocal {
         SharedLocal::new(
             value.clone(),
             self.applied.as_ref().map(|a| a.revision.clone()),
@@ -154,9 +182,24 @@ impl SharedStore {
                 )
             }
             SharedSetParams::Deliver { writer, mut record } => {
-                state.active(&writer)?;
+                let active = state.active(&writer)?;
+                let item = active.items.entry(record.item.clone()).or_default();
+                let stale = record.overrides.iter().any(|entry| {
+                    entry.target == writer
+                        && snapshot
+                            .values
+                            .get(&record.item)
+                            .is_none_or(|current| entry.seen != item.local(current))
+                });
                 record.through.clear();
-                (record, Source::Approved)
+                (
+                    record,
+                    if stale {
+                        Source::Edit
+                    } else {
+                        Source::Approved
+                    },
+                )
             }
             _ => return Err(invalid("Unknown shared edit")),
         };
