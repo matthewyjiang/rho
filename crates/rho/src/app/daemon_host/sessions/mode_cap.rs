@@ -14,9 +14,16 @@ use rho_protocol::{
     self as wire, DeleteWork, ErrorCode, RpcError, SessionChange, SessionConfigureParams,
     SessionDeleteParams, SessionNewResponse,
 };
+use rho_sdk::SessionId;
 
-use super::{hold::Hold, LoadedSession, Sessions, TurnSlot};
+use super::{hold::Hold, LoadedSession, SessionLimit, Sessions, TurnSlot};
 use crate::{caller_context::ModeCap, permission::PermissionMode};
+
+/// Whose cap a linked machine's limit is, as a refusal names it.
+pub(super) const THIS_MACHINE: &str = "this machine";
+
+/// Whose cap a prompt's grant carries, as a refusal names it.
+const PROMPTERS_GRANT: &str = "its prompter's grant";
 
 impl Sessions {
     /// Puts `opened`, a session just opened under `cap`, in a mode within
@@ -146,17 +153,48 @@ pub(super) fn above_cap(session: &LoadedSession, cap: ModeCap, set_by: &str) -> 
     let current = session.feed.options().permission_mode.current;
     match PermissionMode::try_from(current) {
         Ok(mode) if cap.allows(mode) => None,
-        Ok(mode) => Some(format!(
-            "session {} runs in {}, more permissive than the {} {set_by} allows",
-            session.id,
-            mode.as_str(),
-            cap.0.as_str()
-        )),
+        Ok(mode) => Some(above(&session.id, mode, cap, set_by)),
         Err(_) => Some(format!(
             "session {} runs in a permission mode this rho does not know",
             session.id
         )),
     }
+}
+
+/// That session `id` runs in `mode`, above the `cap` `set_by` names.
+fn above(id: &SessionId, mode: PermissionMode, cap: ModeCap, set_by: &str) -> String {
+    format!(
+        "session {id} runs in {}, more permissive than the {} {set_by} allows",
+        mode.as_str(),
+        cap.0.as_str()
+    )
+}
+
+/// What a prompt of session `id`, which is not loaded and was last in
+/// `mode`, is refused with before it reopens the session, under `cap`, its
+/// grant's, and `limit`, its linked machine's. Refused only afterwards
+/// ([`refuse_above`]), it would leave the session open, taking turns the
+/// daemon starts in that mode. A session whose file keeps no settings opens
+/// in the config's mode instead, which only that later check sees.
+pub(super) fn refuse_closed_above(
+    id: &SessionId,
+    ModeCap(mode): ModeCap,
+    cap: ModeCap,
+    limit: Option<&SessionLimit>,
+) -> Result<(), RpcError> {
+    if let Some(limit) = limit {
+        let machines = ModeCap(limit.max_mode);
+        if !machines.allows(mode) {
+            return Err(limit.refused(above(id, mode, machines, THIS_MACHINE)));
+        }
+    }
+    if cap.allows(mode) {
+        return Ok(());
+    }
+    Err(RpcError::new(
+        ErrorCode::InvalidParams,
+        above(id, mode, cap, PROMPTERS_GRANT),
+    ))
 }
 
 /// Refuses `asked`, the mode a new session's `rho/session/new` asks it to
@@ -185,7 +223,7 @@ pub(super) fn refuse_above(
     turn: &TurnSlot,
     cap: ModeCap,
 ) -> Result<(), RpcError> {
-    if let Some(why) = above_cap(session, cap, "its prompter's grant") {
+    if let Some(why) = above_cap(session, cap, PROMPTERS_GRANT) {
         return Err(RpcError::new(ErrorCode::InvalidParams, why));
     }
     settled_mode(session, turn)

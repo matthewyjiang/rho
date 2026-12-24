@@ -26,6 +26,12 @@
 //!   to another provider.
 //! - It asks questions and for secrets, and draws surfaces, only if it did.
 //!
+//! A prompt another session sends an unloaded one through session control has
+//! no client there either. It is somebody's request, so it opens the session
+//! itself, in its own environment and under its own trust and grant, whether
+//! or not the session takes turns the daemon starts. Only what the session
+//! can do comes from its last opening ([`Sessions::last_setup`]).
+//!
 //! What is saved holds no secret: [`SavedOpening`] has no field that could.
 //! A session with none saved, or one this daemon cannot read, is not
 //! opened, nor is one that takes no turns the daemon starts.
@@ -47,11 +53,11 @@ use serde::{Deserialize, Deserializer, Serialize};
 use super::{
     super::jobs::{JobRecord, SessionJob},
     engine::Engine,
-    mode_cap::{within_cap, Unoffered},
+    mode_cap::{refuse_closed_above, within_cap, Unoffered},
     open::{config_for_saved, OpenWith, OpenedSession},
     open_failed,
     reopen::FirstTurn,
-    writing, LoadedSession, Sessions,
+    writing, LoadedSession, SessionLimit, Sessions,
 };
 use crate::{
     app::{mesh::addressed::Addressed, session_options, session_runtime::CurrentModel},
@@ -259,20 +265,25 @@ impl SavedOpening {
         login: &ClientEnvironment,
         grant: CallerContext,
     ) -> Result<OpenWith, RpcError> {
+        // The login's own `RHO_SESSION_*` give way to the grant's.
+        Ok(OpenWith::under(grant, login, self.setup())?.holding(self.project_trust))
+    }
+
+    /// The setup the session opened with, but for what [`Self::of_setup`]
+    /// leaves out.
+    fn setup(&self) -> SessionSetup {
         let without = match self.questions {
             true => Default::default(),
             false => [SessionPart::Questions].into(),
         };
-        let setup = SessionSetup {
+        SessionSetup {
             without,
             child_threads: self.child_threads,
             idle_wake: self.idle_wake,
             surfaces: self.surfaces,
             session_secret_asks: self.session_secret_asks,
             ..SessionSetup::default()
-        };
-        // The login's own `RHO_SESSION_*` give way to the grant's.
-        Ok(OpenWith::under(grant, login, setup)?.holding(self.project_trust))
+        }
     }
 }
 
@@ -401,6 +412,49 @@ impl Sessions {
                 }
                 error
             })
+    }
+
+    /// The setup a prompt from session control reopens session `id` with:
+    /// what its job saved of its last opening, and its client's MCP servers
+    /// while the daemon still holds them. The default one for a session with
+    /// nothing saved, or whose children its client's host ran: that host is
+    /// not there to run any.
+    pub(super) fn last_setup(&self, id: &SessionId) -> SessionSetup {
+        match self.last_opening(id) {
+            Some(saved) if saved.child_threads == ChildThreads::Daemon => SessionSetup {
+                mcp_servers: self.pull_requests.kept_mcp_servers(id),
+                ..saved.setup()
+            },
+            Some(_) | None => SessionSetup::default(),
+        }
+    }
+
+    /// Refuses a prompt of session `id` before it reopens the session, when
+    /// that was last in a mode above `cap` or `limit`
+    /// ([`refuse_closed_above`]). One that is loaded is checked as its turn
+    /// starts.
+    pub(super) fn refuse_closed_above(
+        &self,
+        id: &SessionId,
+        cap: ModeCap,
+        limit: Option<&SessionLimit>,
+    ) -> Result<(), RpcError> {
+        if self.loaded().contains_key(id) {
+            return Ok(());
+        }
+        match self.last_opening(id) {
+            Some(saved) => refuse_closed_above(id, saved.permission_mode, cap, limit),
+            None => Ok(()),
+        }
+    }
+
+    /// What session `id`'s job saved of its last opening, while no other job
+    /// writes the session.
+    fn last_opening(&self, id: &SessionId) -> Option<SavedOpening> {
+        match self.jobs.session_job(id) {
+            SessionJob::Last(job) => job.opening,
+            SessionJob::Busy(_) | SessionJob::New => None,
+        }
     }
 
     /// Whether session `id`'s client asked for no turns the daemon starts.

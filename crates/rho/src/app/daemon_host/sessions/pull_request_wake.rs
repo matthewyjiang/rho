@@ -42,7 +42,7 @@ use std::{
     time::Duration,
 };
 
-use rho_protocol::RpcError;
+use rho_protocol::{McpServer, RpcError};
 use rho_sdk::SessionId;
 
 use super::{
@@ -126,6 +126,16 @@ impl PullRequestWake {
     /// The opening kept for session `id`, taken, if any.
     pub(super) fn take_opening(&self, id: &SessionId) -> Option<OpenWith> {
         self.kept().get_mut(id)?.opening.take()
+    }
+
+    /// The MCP servers of the client that opened session `id`, while its
+    /// opening is kept, which this leaves in place.
+    pub(super) fn kept_mcp_servers(&self, id: &SessionId) -> Vec<McpServer> {
+        self.kept()
+            .get(id)
+            .and_then(|kept| kept.opening.as_ref())
+            .map(|opening| opening.setup.mcp_servers.clone())
+            .unwrap_or_default()
     }
 
     /// Whether session `id` has news no reopen was for yet, which counts as

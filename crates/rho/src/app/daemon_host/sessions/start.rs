@@ -164,8 +164,8 @@ impl Sessions {
                 format!("could not read the prompt: {error}"),
             )
         })?;
-        // A prompt carries no setup, so a session it reopens opens with what
-        // its file keeps alone.
+        // A client's prompt carries no setup, so it reopens a session with
+        // only what its file keeps.
         let mut with = OpenWith::under(
             grant::asked(params.grant, &params.environment)?,
             &params.environment,
@@ -178,6 +178,15 @@ impl Sessions {
         } else {
             marks::Sender::SessionControl
         };
+        // Behind session control's there is no client to choose one, so the
+        // session reopens able to do what it could.
+        if sender == marks::Sender::SessionControl {
+            let id = parse_session(&params.session)?;
+            if let Some(cap) = with.grant.scope.max_mode {
+                self.refuse_closed_above(&id, cap, limit)?;
+            }
+            with.setup = self.last_setup(&id);
+        }
         // The session whose turn sends the prompt, whose hops it may count
         // (see `peer_hops`). Only session control names one: a person's
         // prompt is theirs, whatever it says.
