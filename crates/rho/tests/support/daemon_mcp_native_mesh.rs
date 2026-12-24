@@ -18,11 +18,12 @@ use serde_json::{json, Value};
 
 use super::{ask, job_of, native, started};
 use crate::{
-    devices::{serve_bridge, serve_bridge_at},
+    devices::{serve_bridge_at, serve_restartable_bridge},
     mcp::{
         bash, call, http_client, http_server, rotate, stdio_server, McpClient, Sandbox, BLOCKED,
     },
     mesh::online,
+    serve_http::HeldAddress,
 };
 
 /// Two linked machines, `a` and `b`, named so; `a`'s agent session, or an
@@ -41,7 +42,7 @@ struct Linked {
     b_id: DaemonIdentity,
     /// `b`'s bridge, which `a` dials, and where it listens.
     bridge: tokio::process::Child,
-    bridge_address: String,
+    bridge_address: HeldAddress,
 }
 
 /// Who calls session control on `a`.
@@ -110,7 +111,7 @@ impl Linked {
         let b_client = b.start_titling_daemon("tool-call").await;
         // Both sandboxes run on this host, whose name each takes.
         let b_id = named(&b_client, "b").await;
-        let (bridge, bridge_address) = serve_bridge(&b).await;
+        let (bridge, bridge_address) = serve_restartable_bridge(&b).await;
         let a = Sandbox::new();
         a.set_permission_mode("bypass");
         let a_client = a.start_daemon("tool-call").await;

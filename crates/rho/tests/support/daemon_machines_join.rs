@@ -63,7 +63,7 @@ impl App {
     /// What `machine`'s bridge answers the device's `token`: 426, an
     /// upgrade wanted, for a token it takes, 401 for one it doesn't.
     async fn upgrade(&self, machine: &Machine, token: &str) -> u16 {
-        let address = machine.address.as_ref().expect("a bridge");
+        let address = machine.address.as_deref().expect("a bridge");
         self.http
             .get(format!("http://{address}/ws"))
             .bearer_auth(token)
