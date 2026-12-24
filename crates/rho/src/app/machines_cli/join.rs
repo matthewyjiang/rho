@@ -29,8 +29,8 @@ use rho_protocol::{
 };
 
 use super::{
-    by_id, could_not, could_not_say, link, machines, need, pair, qr, reported_join_once, text,
-    Clock, Reader, WAIT_POLL,
+    by_id, could_not, could_not_say, devices, link, machines, need, pair, qr, reported_join_once,
+    text, Clock, Reader, WAIT_POLL,
 };
 
 /// The longest `link --all` waits for the machine it joins through to
@@ -191,9 +191,36 @@ impl Waiting {
     }
 }
 
+/// Whether `device` is still paired here, directly, as when it paired.
+async fn still_paired(client: &Client, device: &Device) -> Result<bool, ClientError> {
+    Ok(devices(client).await?.iter().any(|current| {
+        current.name == device.name
+            && current.client_id == device.client_id
+            && current.paired_at == device.paired_at
+            && current.vouched_by.is_none()
+    }))
+}
+
+/// Has this machine vouch as `asked`, `None` once `device` is no longer
+/// paired here. A vouch on the daemon's own socket needs no pairing, but
+/// `pair --all` acts for the device it paired, so this checks before asking
+/// and again before handing out the code.
+async fn vouch_while_paired(
+    client: &Client,
+    device: &Device,
+    asked: &DeviceVouchParams,
+) -> Result<Option<VouchedPairing>, ClientError> {
+    if !still_paired(client, device).await? {
+        return Ok(None);
+    }
+    let vouched = client.request::<DeviceVouch>(asked).await?;
+    Ok(still_paired(client, device).await?.then_some(vouched))
+}
+
 /// Has this machine vouch for `device`, of client `client_id`, to
 /// `machine`, printing that machine's pairing string for it, or why there
-/// is none; fails only when this machine's daemon can't be asked.
+/// is none. Fails when `device` is no longer paired here, or this machine's
+/// daemon can't be asked.
 async fn add(
     client: &Client,
     device: &Device,
@@ -201,11 +228,15 @@ async fn add(
     machine: &LinkedMachine,
 ) -> anyhow::Result<Added> {
     let asked = DeviceVouchParams::new(machine.identity.id.as_str(), client_id.clone());
-    let error = match client.request::<DeviceVouch>(&asked).await {
-        Ok(vouched) => {
+    let error = match vouch_while_paired(client, device, &asked).await {
+        Ok(Some(vouched)) => {
             hand_out(&device.name, &machine.name, &vouched);
             return Ok(Added::Handed);
         }
+        Ok(None) => anyhow::bail!(
+            "{} is no longer paired here as before; stopping `rho machines pair --all`",
+            device.name
+        ),
         Err(ClientError::Rpc { error, .. }) => error,
         Err(error) => {
             return Err(could_not(

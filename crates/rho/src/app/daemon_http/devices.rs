@@ -21,7 +21,10 @@ use super::{
     push_registrations::{self, NewRegistration, NotPaired, PushRegistrations},
     tokens::{unix_now, DaemonTokenSet},
 };
-use crate::app::{mcp_server::token_store, mesh::store::LinkSet};
+use crate::app::{
+    mcp_server::token_store::{self, Accounts},
+    mesh::store::LinkSet,
+};
 
 /// What has a connection open through the bridge now.
 #[derive(Debug, Default)]
@@ -139,7 +142,7 @@ fn named(
 }
 
 /// Deletes the token of every device client `client_id` paired as in
-/// `store`, after taking each code vouched for it not yet redeemed, then
+/// `accounts`, after taking each code vouched for it not yet redeemed, then
 /// forgetting their vouches, so none pairs it again: the names of the
 /// devices revoked. Their connections close once the bridge reads the
 /// tokens again.
@@ -149,22 +152,22 @@ fn named(
 /// first pairs nothing at a bridge of this rho, but would pair as a
 /// device paired directly at an earlier one.
 pub(crate) fn revoke_client(
-    store: &dyn CredentialStore,
+    accounts: &Accounts,
     client_id: &DeviceClientId,
 ) -> anyhow::Result<Vec<String>> {
-    let vouched = token_store::load::<DeviceOrigins>(store)?.vouched_codes(client_id);
+    let vouched = accounts.load::<DeviceOrigins>()?.vouched_codes(client_id);
     if !vouched.is_empty() {
-        token_store::update_in(store, |codes: &mut PairingCodeSet| {
+        accounts.update(|codes: &mut PairingCodeSet| {
             codes.forget(&vouched);
             Ok(())
         })?;
     }
-    token_store::update_in(store, |origins: &mut DeviceOrigins| {
+    accounts.update(|origins: &mut DeviceOrigins| {
         origins.forget_vouched(client_id);
         Ok(())
     })?;
-    token_store::update_in(store, |tokens: &mut DaemonTokenSet| {
-        let revoked = named(token_store::load(store)?, tokens, client_id);
+    accounts.update(|tokens: &mut DaemonTokenSet| {
+        let revoked = named(accounts.load()?, tokens, client_id);
         for device in &revoked {
             tokens.revoke(device);
         }

@@ -601,7 +601,7 @@ impl App {
             ComposerMode::Approval(_)
             | ComposerMode::Questionnaire(_)
             | ComposerMode::SecretAsk(_) => None,
-            _ => self.turn.provider_retry(),
+            _ => self.turn.provider_retry_at(Instant::now()),
         };
         ActivityStatus::from_parent_and_background(
             self.loading_active().then_some((phase, retry)),
