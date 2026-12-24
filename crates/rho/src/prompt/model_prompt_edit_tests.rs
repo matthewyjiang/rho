@@ -1,4 +1,5 @@
 use super::*;
+use crate::config_writer::meanwhile::before_next;
 use pretty_assertions::assert_eq;
 
 fn document(provider: &str, model: &str, body: &str) -> Vec<u8> {
@@ -77,6 +78,7 @@ fn unchanged_drafts_do_not_publish_or_rewrite_files() {
 fn concurrent_catalog_changes_reject_commit_and_preserve_draft() {
     enum Change {
         Rewrite,
+        RewriteDuringTheSave,
         Delete,
         Directory,
         Duplicate,
@@ -85,6 +87,7 @@ fn concurrent_catalog_changes_reject_commit_and_preserve_draft() {
     }
     for change in [
         Change::Rewrite,
+        Change::RewriteDuringTheSave,
         Change::Delete,
         Change::Directory,
         Change::Duplicate,
@@ -104,10 +107,13 @@ fn concurrent_catalog_changes_reject_commit_and_preserve_draft() {
         let edited = document("p", "m", "edited\n");
         fs::write(&draft, &edited).unwrap();
         let mut lock = None;
+        let concurrent = document("p", "m", "concurrent\n");
         match change {
-            Change::Rewrite => {
-                fs::write(&original_path, document("p", "m", "concurrent\n")).unwrap()
+            Change::RewriteDuringTheSave => {
+                let (path, theirs) = (original_path.clone(), concurrent.clone());
+                before_next(move || fs::write(path, theirs).unwrap());
             }
+            Change::Rewrite => fs::write(&original_path, &concurrent).unwrap(),
             Change::Delete => fs::remove_file(&original_path).unwrap(),
             Change::Directory => {
                 fs::remove_file(&original_path).unwrap();
@@ -117,7 +123,10 @@ fn concurrent_catalog_changes_reject_commit_and_preserve_draft() {
             Change::NewIdentity => fs::write(&original_path, &original).unwrap(),
             Change::Locked => lock = Some(lock_catalog(&directory).unwrap()),
         }
-        let before = fs::read(&original_path).ok();
+        let before = match change {
+            Change::RewriteDuringTheSave => Some(concurrent),
+            _ => fs::read(&original_path).ok(),
+        };
         let error = edit.finish().unwrap_err();
         // Recovery location is part of the data-loss prevention contract, not UI copy.
         assert!(format!("{error:#}").contains(&draft.display().to_string()));
