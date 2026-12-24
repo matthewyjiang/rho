@@ -20,7 +20,7 @@ use tempfile::TempPath;
 
 use super::{link_destination, replace_file, write_temp_file, WriteDurability};
 
-/// What became of [`replace_unchanged`].
+/// What became of [`replace_if_unchanged`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[must_use = "a file that changed was not replaced"]
 pub(crate) enum Replacement {
@@ -35,9 +35,9 @@ pub(crate) enum ReplaceError {
     /// The file is as it was.
     #[error(transparent)]
     Io(#[from] io::Error),
-    /// The file may hold the new contents, and what someone else saved
-    /// meanwhile is only in the file `kept`.
-    #[error("someone changed it meanwhile, and what they saved is now in {}, since it could not be put back: {error}", kept.display())]
+    /// The file may hold the new contents or be gone, and what it held is
+    /// only in the file `kept`.
+    #[error("what it held is now in {}, since it could not be put back: {error}", kept.display())]
     Stranded { kept: PathBuf, error: io::Error },
 }
 
@@ -70,6 +70,8 @@ fn replace_with(
     let Some(expected) = expected else {
         return create(&temp, path);
     };
+    // Compared before the swap too, so that a file already seen to have
+    // changed never shows rho's text, not even for a moment.
     let replaced = match holds(path, expected).then(|| displace(&temp, path)) {
         None => Ok(Replacement::Changed),
         Some(Ok(old)) if holds(&old, expected) => {
@@ -149,15 +151,10 @@ fn create(temp: &Path, path: &Path) -> Result<Replacement, ReplaceError> {
 
 /// Moves `from` to `to` unless a file is there; `from` stays when it fails.
 fn move_to_free_path(from: &Path, to: &Path) -> io::Result<()> {
-    TempPath::try_from_path(from)?
-        .persist_noclobber(to)
-        .map_err(|refused| {
-            let error = refused.error;
-            match refused.path.keep() {
-                Ok(_) => error,
-                Err(kept) => kept.error,
-            }
-        })
+    let mut from = TempPath::try_from_path(from)?;
+    // `from` can be the only copy of someone's file.
+    from.disable_cleanup(true);
+    from.persist_noclobber(to).map_err(|refused| refused.error)
 }
 
 /// Removes a file of rho's own, if it is still there.

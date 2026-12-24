@@ -13,9 +13,7 @@ use rho_protocol::{ConfigRevision, ErrorCode, McpConfigGetResponse, RpcError};
 use tokio::sync::MutexGuard;
 
 use super::{change_error, file, AgentFile, ConfigStore};
-use crate::config::{
-    mcp_server_entries, mcp_servers_revision, ChangeError, Config, ConfigDocument, ConfigWarning,
-};
+use crate::config::{mcp_server_entries, mcp_servers_revision, ChangeError, ConfigDocument};
 
 impl ConfigStore {
     /// `config.toml` as it is now, whether or not it loads.
@@ -86,11 +84,11 @@ impl<'a> McpEdit<'a> {
         &self.edit.doc
     }
 
-    /// Applies `change`, which edits the document and returns what it now
-    /// loads as, or leaves it as it was and says why not.
-    pub(in crate::app::daemon_host) fn apply(
+    /// Applies `change`, which edits the document, or leaves it as it was
+    /// and says why not.
+    pub(in crate::app::daemon_host) fn apply<T>(
         mut self,
-        change: impl FnOnce(&mut ConfigDocument) -> Result<(Config, Vec<ConfigWarning>), ChangeError>,
+        change: impl FnOnce(&mut ConfigDocument) -> Result<T, ChangeError>,
     ) -> Result<AppliedMcpEdit<'a>, RpcError> {
         change(&mut self.edit.doc).map_err(change_error)?;
         Ok(AppliedMcpEdit { open: self })
@@ -120,17 +118,14 @@ impl AppliedMcpEdit<'_> {
         Ok(meant)
     }
 
-    /// Whether the file may hold the change, also after a failed
-    /// [`Self::save`].
-    pub(in crate::app::daemon_host) fn may_have_saved(&self) -> bool {
-        self.open.edit.may_have_saved()
-    }
-
-    /// Takes back what [`Self::save`] saved, keeping what anyone else saved
-    /// since, and publishes the config the file loads as. The file stays
-    /// locked.
+    /// Takes back what [`Self::save`] saved, or may have saved before it
+    /// failed, keeping what anyone else saved since, and publishes the
+    /// config the file loads as. The file stays locked.
     pub(in crate::app::daemon_host) fn undo(&mut self) -> Result<(), RpcError> {
         let open = &mut self.open;
+        if !open.edit.may_have_saved() {
+            return Ok(());
+        }
         open.edit.take_back()?;
         open.store.refresh_agent_blocking(&mut open.file.seen);
         Ok(())

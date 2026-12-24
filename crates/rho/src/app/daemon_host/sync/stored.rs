@@ -98,6 +98,17 @@ pub(super) fn journaled(
     Ok(read)
 }
 
+/// Takes the change out of the file after a save that failed, which may
+/// have left it there. Returns whether the file is now without it.
+fn undo_failed_save(applied: &mut AppliedMcpEdit<'_>) -> bool {
+    applied
+        .undo()
+        .inspect_err(|error| {
+            tracing::warn!(error = %error.message, "could not take back an MCP write that failed");
+        })
+        .is_ok()
+}
+
 impl SecretSync {
     /// Saves `applied` with `changes`, the stored secrets of the servers it
     /// edits. A step that fails takes back the ones before it. The file
@@ -110,7 +121,7 @@ impl SecretSync {
         if changes.is_empty() {
             return applied.save().map_err(|error| NotSaved {
                 error,
-                put_back: !applied.may_have_saved(),
+                put_back: undo_failed_save(&mut applied),
             });
         }
         let changes = Arc::new(changes);
@@ -139,9 +150,8 @@ impl SecretSync {
         }
         let revision = match applied.save() {
             Ok(revision) => revision,
-            // The new servers may be in the file, where the old secrets must
-            // not join them.
-            Err(error) if applied.may_have_saved() => {
+            // The old secrets must not join new servers left in the file.
+            Err(error) if !undo_failed_save(applied) => {
                 return Err(NotSaved {
                     error,
                     put_back: false,

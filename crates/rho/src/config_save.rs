@@ -19,7 +19,7 @@ pub(crate) enum SaveError {
     #[error(transparent)]
     Read(io::Error),
     /// Someone else is still saving the file.
-    #[error("it is still being saved; try again")]
+    #[error("{}", settled_file::still_saving())]
     Saving,
     #[error(transparent)]
     Replace(#[from] ReplaceError),

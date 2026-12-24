@@ -29,7 +29,7 @@ use std::{
 };
 
 use crate::{
-    config::{permission_mode_in, FileMode, SaveError},
+    config::{permission_mode_in, FileMode},
     config_writer::{replace_if_unchanged, ReplaceError, Replacement},
 };
 
@@ -161,14 +161,12 @@ pub(crate) fn still_saving() -> io::Error {
     )
 }
 
-/// Whether `error`, of loading or saving a settings file, is
-/// [`still_saving`].
+/// Whether `error`, of loading a settings file, is [`still_saving`].
 pub(crate) fn is_still_saving(error: &anyhow::Error) -> bool {
     error.chain().any(|cause| {
-        matches!(cause.downcast_ref(), Some(SaveError::Saving))
-            || cause
-                .downcast_ref::<io::Error>()
-                .is_some_and(|error| error.kind() == io::ErrorKind::ResourceBusy)
+        cause
+            .downcast_ref::<io::Error>()
+            .is_some_and(|error| error.kind() == io::ErrorKind::ResourceBusy)
     })
 }
 
