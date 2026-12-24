@@ -97,15 +97,16 @@ impl AgentLogin {
     /// The sign-in of the agent sessions on `runtime` run from
     /// `environment`, found as they find it.
     fn find(runtime: rho_protocol::AgentRuntime, environment: &Ambient) -> Result<Self, RpcError> {
+        let not_served = || {
+            RpcError::new(
+                ErrorCode::InvalidParams,
+                "this daemon can only sign in the agents of the runtimes `claude-cli` and `antigravity`",
+            )
+        };
         let sign_in = AgentRuntime::try_from(runtime)
             .ok()
             .and_then(SignIn::of)
-            .ok_or_else(|| {
-                RpcError::new(
-                    ErrorCode::InvalidParams,
-                    "this daemon can only sign in the agents of the runtimes `claude-cli` and `antigravity`",
-                )
-            })?;
+            .ok_or_else(not_served)?;
         match sign_in {
             SignIn::ClaudeCode => Ok(Self {
                 sign_in,
@@ -122,6 +123,7 @@ impl AgentLogin {
                 hosts: &["accounts.google.com"],
                 asks_again: None,
             }),
+            SignIn::Kiro => Err(not_served()),
         }
     }
 
@@ -129,7 +131,7 @@ impl AgentLogin {
     /// to update it. One that does not tell its version may try.
     async fn check_version(&self, environment: &Ambient) -> Result<(), RpcError> {
         match self.sign_in {
-            SignIn::ClaudeCode => Ok(()),
+            SignIn::ClaudeCode | SignIn::Kiro => Ok(()),
             SignIn::Antigravity => {
                 match antigravity_runtime::auth::supported_version(&self.program, environment).await
                 {

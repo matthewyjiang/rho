@@ -358,6 +358,11 @@
           "type": "string"
         },
         {
+          "const": "kiro",
+          "description": "Kiro, through `kiro-cli acp`.",
+          "type": "string"
+        },
+        {
           "description": "Any other value: one a later protocol minor adds.",
           "type": "string",
           "x-rho-other": true
@@ -18998,7 +19003,7 @@
           "description": "The asking client's environment, whose `PATH` the daemon looks for\neach runtime's program on, as a session that client opens runs it."
         },
         "probe_sign_in": {
-          "description": "Allow the daemon to run `devin auth status` from this environment\nin the background and report its last result in [`RuntimeInfo::signed_out`].\nRequires [`ClientCapability::Answer`](super::ClientCapability::Answer).",
+          "description": "Allow the daemon to run `devin auth status` and `kiro-cli whoami`\nfrom this environment in the background and report their last results\nin [`RuntimeInfo::signed_out`].\nRequires [`ClientCapability::Answer`](super::ClientCapability::Answer).",
           "type": "boolean"
         }
       },
