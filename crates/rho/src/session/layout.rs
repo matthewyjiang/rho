@@ -1,5 +1,5 @@
 use std::{
-    fs,
+    fs, io,
     path::{Path, PathBuf},
     time::{SystemTime, UNIX_EPOCH},
 };
@@ -149,6 +149,31 @@ pub(super) fn resolve_transcript_path(path: &Path) -> Option<PathBuf> {
 /// A folder name or the stem of a legacy transcript, without probing disk.
 pub(super) fn unit_id(name: &str) -> Option<&str> {
     name.rsplit_once('_').map(|(_, id)| id)
+}
+
+/// The transcript saved under exactly `id` in workspace directory `dir`,
+/// whether or not it can be read; `None` only when none is there. Fails when
+/// that cannot be told.
+pub(super) fn transcript_on_disk(dir: &Path, id: &str) -> io::Result<Option<PathBuf>> {
+    let entries = match fs::read_dir(dir) {
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
+        entries => entries?,
+    };
+    for entry in entries {
+        let path = entry?.path();
+        let unit = if is_legacy_transcript(&path) {
+            SessionUnit::LegacyFile { path }
+        } else if path.is_dir() {
+            SessionUnit::Folder { dir: path }
+        } else {
+            continue;
+        };
+        let transcript = unit.transcript_path();
+        if unit.id().as_deref() == Some(id) && transcript.try_exists()? {
+            return Ok(Some(transcript));
+        }
+    }
+    Ok(None)
 }
 
 pub(super) fn session_id_from_path(path: &Path) -> Option<String> {

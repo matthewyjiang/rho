@@ -694,6 +694,39 @@ fn an_exact_id_finds_its_workspace_even_before_it_is_indexed() {
     );
 }
 
+// Covers: a session that is saved but cannot be read is a failure to look it
+// up, never "nothing is saved", whether its transcript or its folder is what
+// does not read; once deleted, nothing is.
+// Kills: forgetting a session's queued messages over a read error.
+// Owner: session lookup by exact id.
+#[test]
+fn a_session_that_cannot_be_read_is_not_reported_gone() {
+    let id = "unread-session";
+    let lookups = |root: &TempDir, cwd: &TempDir| {
+        [
+            SessionStore::workspace_of(root.path(), id).map(|found| found.is_some()),
+            SessionStore::workspaces_of(root.path(), &[id.to_owned()])
+                .remove(0)
+                .map(|found| found.is_some()),
+            SessionStore::new(root.path(), cwd.path())
+                .resolve_exact_local(id)
+                .map(|found| found.is_some()),
+        ]
+        .map(Result::ok)
+    };
+    // The transcript, legacy or in its session's folder, is a directory:
+    // it is there, and does not read on any system.
+    for transcript in [format!("10_{id}.jsonl"), format!("10_{id}/session.jsonl")] {
+        let (root, cwd) = (TempDir::new().unwrap(), TempDir::new().unwrap());
+        let workspace = session_dir_in_root(root.path(), cwd.path());
+        fs::create_dir_all(workspace.join(&transcript)).unwrap();
+        assert_eq!(lookups(&root, &cwd), [None; 3], "{transcript}");
+
+        fs::remove_dir_all(&workspace).unwrap();
+        assert_eq!(lookups(&root, &cwd), [Some(false); 3], "{transcript}");
+    }
+}
+
 // Covers: global listing must return one canonical summary when two index rows
 // point at one physical session and reconcile cannot repair the stale row.
 // Owner: session index

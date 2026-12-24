@@ -8,6 +8,7 @@ use std::{
 #[cfg(unix)]
 use std::os::unix::fs::OpenOptionsExt;
 
+use anyhow::Context;
 use serde::{Deserialize, Serialize};
 
 #[cfg(test)]
@@ -32,8 +33,8 @@ use super::id_match::{matching_session_files, session_id, single_match, single_w
 pub(super) use super::layout::{
     ensure_session_dir, parse_timestamp, resolve_transcript_path, session_dir_in_root,
     session_id_from_path, session_root, session_root_in, set_private_dir_permissions,
-    set_private_file_permissions, timestamp, unix_timestamp_secs, workspace_key, SessionUnit,
-    SESSION_TRANSCRIPT_FILE_NAME,
+    set_private_file_permissions, timestamp, transcript_on_disk, unix_timestamp_secs,
+    workspace_key, SessionUnit, SESSION_TRANSCRIPT_FILE_NAME,
 };
 
 /// Oldest session version this binary opens: the first whose files hold only
@@ -125,7 +126,8 @@ impl SessionStore {
     /// The workspace of the session saved under exactly `id`, in whichever
     /// workspace it is, or `None` when nothing is. The index is reconciled
     /// once on a miss, so a session another process saved before indexing it
-    /// is still found.
+    /// is still found. One that is saved but cannot be read is a failure, not
+    /// `None`: callers forget what they keep for a session that is gone.
     pub(super) fn workspace_of(root: &Path, id: &str) -> anyhow::Result<Option<PathBuf>> {
         Ok(find_indexed(root, id)?.map(|found| found.cwd))
     }
@@ -156,7 +158,12 @@ impl SessionStore {
                 continue;
             }
             *found = match &reconciled {
-                Ok(()) => indexed_workspace(root, id),
+                Ok(()) => indexed_workspace(root, id).and_then(|found| {
+                    if found.is_none() {
+                        ensure_gone(root, id)?;
+                    }
+                    Ok(found)
+                }),
                 Err(why) => Err(anyhow::anyhow!(
                     "could not reconcile the session index: {why}"
                 )),
@@ -166,9 +173,15 @@ impl SessionStore {
     }
 
     /// The session saved under exactly `id` in this workspace, if any. Unlike
-    /// [`Self::resolve_local`], `id` is never read as a prefix.
+    /// [`Self::resolve_local`], `id` is never read as a prefix, and a session
+    /// that is saved but cannot be read is a failure.
     pub(super) fn resolve_exact_local(&self, id: &str) -> anyhow::Result<Option<ResolvedSession>> {
-        self.resolve_local_where(id, |path| session_id_from_path(path).as_deref() == Some(id))
+        let found =
+            self.resolve_local_where(id, |path| session_id_from_path(path).as_deref() == Some(id))?;
+        if found.is_none() {
+            ensure_gone_from(&session_dir_in_root(&self.root, &self.cwd), id)?;
+        }
+        Ok(found)
     }
 
     /// The one session in this workspace whose id `id_prefix` prefixes and
@@ -598,7 +611,44 @@ fn find_indexed(root: &Path, id: &str) -> anyhow::Result<Option<ResolvedSession>
         return Ok(Some(found));
     }
     index::reconcile_all_workspaces(root)?;
-    indexed(root, id)
+    let found = indexed(root, id)?;
+    if found.is_none() {
+        ensure_gone(root, id)?;
+    }
+    Ok(found)
+}
+
+/// Fails unless no workspace of `root` has a session saved under exactly
+/// `id`. The index names only sessions it could read, so one it misses may
+/// still be there.
+fn ensure_gone(root: &Path, id: &str) -> anyhow::Result<()> {
+    if !root.is_dir() {
+        return Ok(());
+    }
+    for entry in fs::read_dir(root)? {
+        let dir = entry?.path();
+        if dir.is_dir() {
+            ensure_gone_from(&dir, id)?;
+        }
+    }
+    Ok(())
+}
+
+/// [`ensure_gone`], for the one workspace directory `dir`.
+fn ensure_gone_from(dir: &Path, id: &str) -> anyhow::Result<()> {
+    let on_disk = transcript_on_disk(dir, id)
+        .with_context(|| format!("could not look for session {id} in {}", dir.display()))?;
+    let Some(transcript) = on_disk else {
+        return Ok(());
+    };
+    let path = transcript.display();
+    match read_session_cwd(&transcript) {
+        Ok(cwd) => anyhow::bail!(
+            "session {id} is saved in {path}, which is not the place for its workspace {}",
+            cwd.display()
+        ),
+        Err(error) => Err(error.context(format!("could not read session {id} from {path}"))),
+    }
 }
 
 /// The session indexed under exactly `id`, in whichever workspace it is.
