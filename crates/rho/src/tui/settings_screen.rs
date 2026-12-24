@@ -106,10 +106,7 @@ impl App {
         {
             self.read_sync();
         }
-        if let Some(mut picker) = self.config_page_picker(&ConfigPage::Root) {
-            if let Some(why) = self.sync_trouble() {
-                picker.show_error(why.text());
-            }
+        if let Some(picker) = self.config_page_picker(&ConfigPage::Root) {
             self.input_ui.set_composer(ComposerMode::Picker(picker));
         }
     }
@@ -146,7 +143,8 @@ impl App {
             ConfigPage::Linking => self.linking_picker()?,
         };
         match page {
-            // A page of values opens on the one in force, so Enter keeps it.
+            // A page of values opens on the one in force, so Enter keeps it,
+            // or shares it while no machine did.
             // The session's pages do it themselves, as `/model` and
             // `/permissions` open them too.
             ConfigPage::Setting { .. }
