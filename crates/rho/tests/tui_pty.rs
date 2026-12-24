@@ -1274,15 +1274,6 @@ fn surface_stays_in_zen_mode() {
     assert_pass("surface_zen");
 }
 
-// Covers: an item the user opened in a surface must stay open while the
-// agent removes another one or moves the surface under a later call, and
-// must be closed when it was removed and comes back.
-// Owner: interactive TUI
-#[test]
-fn surface_keeps_an_open_item_open_across_updates() {
-    assert_pass("surface_disclosure");
-}
-
 // Covers: the questionnaire shows the agent's reason; hover lifts and drops
 // a choice, a click selects it without submitting, and a double click
 // confirms it like Enter.

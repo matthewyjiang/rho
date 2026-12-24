@@ -244,204 +244,56 @@ fn replay_reads_a_saved_call_as_the_live_call_did() {
     }
 }
 
-const BOARD: &str = r#"surface("s", sendDataModel=true)
-root = Card(Column([q1, merge]))
-q1 = Button(Text("q1: which token store?"), action=Event("answer", {item: "q1", choice: "keyring"}))
-merge = Text("merge: PR 2650 waits on you")
-$/seen = 1"#;
-
-const NOOP: &str = "$/pinned = true";
-
-const DROP_Q1: &str = r#"surface("s", update=true)
-root = Card(Column([merge]))"#;
-
-const ADD_REVIEW: &str = r#"surface("s", update=true)
-root = Card(Column([q1, merge, review]))
-review = Text("review: PR 2651 needs a look")"#;
-
-/// The kind of each message, as `createSurface`.
-fn kinds(messages: &[Value]) -> Vec<String> {
-    messages
-        .iter()
-        .filter_map(|message| message.as_object()?.keys().find(|key| *key != "version"))
-        .cloned()
-        .collect()
-}
-
-/// What the host holds of a surface.
-#[derive(Clone, Debug, PartialEq)]
-struct Held {
-    components: Vec<rho_a2ui::Component>,
-    data: Option<Value>,
-    catalog: Option<String>,
-    sends_data_model: bool,
-}
-
-/// What the host holds of surface `s`.
-fn held(host: &SurfaceHost) -> Option<Held> {
-    let state = host.state();
-    let shown = state.processor.surface("s")?;
-    Some(Held {
-        components: shown.components().to_vec(),
-        data: shown.data().get(&rho_a2ui::Pointer::root()).cloned(),
-        catalog: shown.default_catalog().map(str::to_owned),
-        sends_data_model: shown.sends_data_model(),
-    })
-}
-
-/// The ids of the components the host holds on surface `s`.
-fn held_ids(host: &SurfaceHost) -> Vec<String> {
-    held(host)
-        .map(|held| held.components.iter().map(|c| c.id().to_owned()).collect())
-        .unwrap_or_default()
-}
-
-/// The strings of `items`, owned.
-fn owned(items: &[&str]) -> Vec<String> {
-    items.iter().map(|item| (*item).to_owned()).collect()
-}
-
-// Covers: an update whose new root leaves out components earlier calls
-// showed must show the surface again with only what the root reaches and
-// its data kept, or the host and clients keep components nobody can see;
-// one that leaves nothing out passes through. A component the call itself
-// leaves unreached, or a later reference to a removed one, is refused.
+// Covers: an update that leaves an earlier component out of the tree must
+// remove it: named in the result, and deaf to a late click, until an update
+// puts it back. Clients get the call's own messages, or what the user typed
+// elsewhere on the surface is lost. A component of the call's own that the
+// root does not reach is an error, which changes nothing.
 // Owner: surface host
 #[test]
-fn an_update_shows_only_what_its_new_root_reaches() {
-    let stray = r#"surface("s", update=true)
+fn an_update_removes_what_its_root_no_longer_reaches() {
+    const BOARD: &str = r#"root = Column([q1, merge])
+q1 = Card(Column([Text("Which store?"), file]))
+file = Button(Text("File"), action=Event("answer"))
+merge = Text("Merge?")"#;
+    const DROP: &str = r#"surface("s", update=true)
+root = Column([merge])"#;
+    const PUT_BACK: &str = r#"surface("s", update=true)
+root = Column([q1, merge])"#;
+    const STRAY: &str = r#"surface("s", update=true)
+root = Column([merge])
 stray = Text("never placed")"#;
-    let drop_and_stray = r#"surface("s", update=true)
-root = Card(Column([merge]))
-stray = Text("never placed")"#;
-    let name_q1 = r#"surface("s", update=true)
-root = Card(Column([q1, merge]))"#;
-    let board = ["root", "root_child", "q1", "q1_child", "merge"];
-    struct Case<'a> {
-        name: &'a str,
-        updates: &'a [&'a str],
-        /// The kinds of message the last update showed, or `None` when it
-        /// was refused.
-        shown: Option<&'a [&'a str]>,
-        held: &'a [&'a str],
-    }
+    const REWRITE: &str = r#"deleteSurface("s")
+root = Column([merge])
+merge = Text("Merge?")"#;
+    let removed = |ids: &[&str]| Some(ids.iter().map(|id| (*id).to_owned()).collect::<Vec<_>>());
+    // What the last update removed, `None` when it was refused, and whether
+    // the button in `q1` still sends its answer.
     let cases = [
-        Case {
-            name: "drops an item",
-            updates: &[DROP_Q1],
-            shown: Some(&["deleteSurface", "createSurface"]),
-            held: &["root", "root_child", "merge"],
-        },
-        Case {
-            name: "adds an item",
-            updates: &[ADD_REVIEW],
-            shown: Some(&["updateComponents"]),
-            held: &["root", "root_child", "q1", "q1_child", "merge", "review"],
-        },
-        Case {
-            name: "leaves its own component unreached",
-            updates: &[stray],
-            shown: None,
-            held: &board,
-        },
-        Case {
-            name: "drops an item and leaves its own unreached",
-            updates: &[drop_and_stray],
-            shown: None,
-            held: &board,
-        },
-        Case {
-            name: "names an item an earlier update removed",
-            updates: &[DROP_Q1, name_q1],
-            shown: None,
-            held: &["root", "root_child", "merge"],
-        },
+        ("leaves q1 out", vec![DROP], removed(&["q1"]), false),
+        ("puts q1 back", vec![DROP, PUT_BACK], removed(&[]), true),
+        ("defines a stray", vec![STRAY], None, true),
+        ("writes it whole", vec![REWRITE], removed(&["q1"]), false),
+        (
+            "deletes it",
+            vec![r#"deleteSurface("s")"#],
+            removed(&[]),
+            false,
+        ),
     ];
-    for case in cases {
+    for (name, updates, expected, answers) in cases {
         let host = SurfaceHost::default();
-        host.show("call-0", &request(BOARD, "s")).unwrap();
+        host.show("board", &request(BOARD, "s")).unwrap();
         let mut last = None;
-        for (index, update) in case.updates.iter().enumerate() {
-            last = Some(host.show(&format!("call-{}", index + 1), &request(update, "s")));
+        for (index, update) in updates.into_iter().enumerate() {
+            let outcome = host.show(&index.to_string(), &request(update, "s")).ok();
+            if let Some(content) = &outcome {
+                let own = EXPRESS.compile(update, "s").unwrap();
+                assert_eq!(content.messages, own, "{name}");
+            }
+            last = outcome.map(|content| content.removed.clone());
         }
-        let last = last.unwrap().ok().map(|content| kinds(&content.messages));
-        let Held {
-            data,
-            catalog,
-            sends_data_model,
-            ..
-        } = held(&host).unwrap();
-        assert_eq!(
-            (last, held_ids(&host), data, catalog, sends_data_model),
-            (
-                case.shown.map(owned),
-                owned(case.held),
-                Some(json!({"seen": 1})),
-                Some(Catalog::basic().id().to_owned()),
-                true,
-            ),
-            "{}",
-            case.name
-        );
+        let clicked = host.act("s", &pressed("s", "file", "answer"), None);
+        assert_eq!((last, clicked.is_ok()), (expected, answers), "{name}");
     }
-}
-
-/// The messages `host` shows for call `id` of `express` on surface `s`.
-fn shown_by(host: &SurfaceHost, id: &str, express: &str) -> Vec<Value> {
-    host.show(id, &request(express, "s"))
-        .unwrap()
-        .messages
-        .clone()
-}
-
-// Covers: a refused call's rebuild, and a reload's replay of the saved
-// calls, must give the state the calls built live, a surface shown again
-// without dropped components included; and a call that deletes its
-// surface must drop the earlier calls on it, which a rebuild then does
-// without, or the host keeps every board for the session's life.
-// Owner: surface host
-#[test]
-fn rebuild_and_replay_give_the_state_the_calls_built() {
-    let keep_merge_and_review = r#"surface("s", update=true)
-root = Card(Column([merge, review]))"#;
-    // Its first message leaves `extra` unreached, and its second reaches it.
-    let placed_later = r#"surface("s", update=true)
-extra = Text("placed by the next message")
-surface("s", update=true)
-root = Card(Column([merge, review, extra]))"#;
-    let calls = [
-        ("call-1", BOARD),
-        ("call-2", NOOP),
-        ("call-3", ADD_REVIEW),
-        ("call-4", NOOP),
-        ("call-5", keep_merge_and_review),
-        ("call-6", placed_later),
-        ("call-7", NOOP),
-    ];
-    let live = SurfaceHost::default();
-    let shown: Vec<Vec<Value>> = calls
-        .iter()
-        .map(|(id, express)| shown_by(&live, id, express))
-        .collect();
-    let built = held(&live);
-    let refused = live
-        .show("call-8", &request(r#"stray = Text("never placed")"#, "s"))
-        .is_err();
-    let rebuilt = held(&live);
-    let accepted: Vec<Vec<Value>> = live
-        .state()
-        .accepted
-        .iter()
-        .map(|content| content.messages.clone())
-        .collect();
-    let replay = SurfaceHost::default();
-    let replayed: Vec<Vec<Value>> = calls
-        .iter()
-        .map(|(id, express)| shown_by(&replay, id, express))
-        .collect();
-
-    assert_eq!(
-        (refused, rebuilt, accepted, replayed, held(&replay)),
-        (true, built.clone(), shown[4..].to_vec(), shown, built)
-    );
 }

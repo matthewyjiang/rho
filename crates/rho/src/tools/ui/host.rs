@@ -27,7 +27,7 @@ use serde_json::Value;
 use sha2::{Digest, Sha256};
 use tokio::sync::{oneshot, Notify};
 
-use super::rewrite::{self, Orphans};
+use super::reach::{defined, Reached};
 
 /// The messages a `ui` call may compile to. Calls to renderer functions are
 /// left out: no client answers them yet.
@@ -107,6 +107,9 @@ impl SurfaceRequest {
 pub(crate) struct SurfaceContent {
     pub(crate) surface: String,
     pub(crate) messages: Vec<Value>,
+    /// The components the call took off the surface: the top of each part
+    /// that `root` reached before it and doesn't after.
+    pub(crate) removed: Vec<String>,
 }
 
 impl SurfaceContent {
@@ -179,10 +182,8 @@ impl Drop for Waiting {
 
 struct State {
     processor: MessageProcessor,
-    /// What the calls showed, in order: what a client's processor has
-    /// applied, and what rebuilds `processor` after a call it refused. A
-    /// call that deletes its surface drops the calls before it that showed
-    /// that surface, which a rebuild no longer needs.
+    /// What every call showed, in order: what a client's processor has
+    /// applied, and what rebuilds `processor` after a call it refused.
     accepted: Vec<Arc<SurfaceContent>>,
     /// The latest call shown under each provider call id, and its outcome.
     shown: HashMap<String, (SurfaceRequest, Result<Arc<SurfaceContent>, String>)>,
@@ -215,7 +216,12 @@ impl Default for SurfaceHost {
 }
 
 fn new_processor() -> MessageProcessor {
-    let mut processor = MessageProcessor::new(Validation::Check(ValidationConfig::STRICT));
+    // An update may leave earlier components out of the tree. One that
+    // leaves out its own is refused where it is shown.
+    let mut processor = MessageProcessor::new(Validation::Check(ValidationConfig {
+        allow_orphans: true,
+        ..ValidationConfig::STRICT
+    }));
     processor
         .add_catalog(Catalog::basic().clone(), Functions::basic())
         .expect("the basic catalog compiles");
@@ -400,106 +406,47 @@ impl State {
                 format!("{error}\nTo read the notation, call this tool with `notation: true`.")
             })?;
         let surface = one_surface(&messages)?;
-        let messages = match self.applied(&surface, messages, shows) {
-            Ok(messages) => messages,
-            Err(refused) => {
-                // A message the processor took before the one it refused
-                // stays applied, so start over from what the calls before
-                // showed, applied as they were.
-                self.processor = new_processor();
-                for content in &self.accepted {
-                    let _ = self
-                        .processor
-                        .process_with(&Value::Array(content.messages.clone()), rewrite::APPLYING);
-                }
-                return Err(refused);
-            }
-        };
-        let content = Arc::new(SurfaceContent { surface, messages });
-        if rewrite::deletes(&content.messages) {
-            self.accepted
-                .retain(|earlier| earlier.surface != content.surface);
-        }
-        self.accepted.push(Arc::clone(&content));
-        Ok(content)
-    }
-
-    /// Applies `messages` about `surface`, and returns the messages that
-    /// show what they left, for clients to apply. The error is written for
-    /// the model; the processor may hold part of a refused call.
-    fn applied(
-        &mut self,
-        surface: &str,
-        messages: Vec<Value>,
-        shows: Shows,
-    ) -> Result<Vec<Value>, String> {
-        self.processed(&messages, rewrite::APPLYING)?;
-        if shows == Shows::ToActOn && self.processor.surface(surface).is_none() {
-            return Err(format!(
-                "the block leaves no surface `{surface}`, so there is nothing to wait on; \
-                 call again without `wait`"
-            ));
-        }
-        let messages = self.without_orphans(surface, messages)?;
-        match self.unresolved(surface) {
-            Some(refused) => Err(refused),
-            None => Ok(messages),
-        }
-    }
-
-    /// Applies `messages` to the processor with `validation`; the error
-    /// names what it refused.
-    fn processed(&mut self, messages: &[Value], validation: Validation) -> Result<(), String> {
-        let refused = self
-            .processor
-            .process_with(&Value::Array(messages.to_vec()), validation)
+        let before = Reached::on(self.processor.surface(&surface));
+        let processed = self.processor.process(&Value::Array(messages.clone()));
+        let refused = processed
             .errors()
             .map(|error| match error.path() {
                 Some(path) if !path.is_empty() => format!("{} (at {path})", error.message()),
                 _ => error.message().to_owned(),
             })
             .collect::<Vec<_>>();
-        if refused.is_empty() {
-            Ok(())
+        let shown = self.processor.surface(&surface);
+        let after = Reached::on(shown);
+        let refused = if !refused.is_empty() {
+            Some(refused.join("; "))
+        } else if shows == Shows::ToActOn && shown.is_none() {
+            Some(format!(
+                "the block leaves no surface `{surface}`, so there is nothing to wait on; \
+                 call again without `wait`"
+            ))
+        } else if let Some(id) = defined(&messages).find(|id| !after.contains(id)) {
+            Some(format!("Component '{id}' is not reachable from 'root'"))
         } else {
-            Err(refused.join("; "))
-        }
-    }
-
-    /// The messages that show what `messages`, just applied, left on
-    /// `surface`: themselves, or, when the root no longer reaches components
-    /// that earlier calls showed, the surface created again without them,
-    /// which the processor then holds. A component of the call's own that
-    /// the root does not reach is the call's error.
-    fn without_orphans(
-        &mut self,
-        surface: &str,
-        messages: Vec<Value>,
-    ) -> Result<Vec<Value>, String> {
-        match rewrite::orphans(&self.processor, surface, &messages) {
-            Orphans::None => Ok(messages),
-            Orphans::Own(id) => Err(format!("Component '{id}' is not reachable from 'root'")),
-            Orphans::Earlier => {
-                let written = self
-                    .accepted
-                    .iter()
-                    .filter(|earlier| earlier.surface == surface)
-                    .flat_map(|earlier| &earlier.messages)
-                    .chain(&messages);
-                let recreated = self
+            self.unresolved(&surface)
+        };
+        if let Some(refused) = refused {
+            // A message the processor took before the one it refused stays
+            // applied, so start over from what the calls before showed.
+            self.processor = new_processor();
+            for content in &self.accepted {
+                let _ = self
                     .processor
-                    .surface(surface)
-                    .and_then(|shown| rewrite::recreated(shown, written))
-                    .ok_or_else(|| {
-                        format!(
-                            "could not show surface `{surface}` again without the components \
-                             its root no longer reaches"
-                        )
-                    })?;
-                self.processed(&recreated, Validation::Check(ValidationConfig::STRICT))?;
-                Ok(recreated)
+                    .process(&Value::Array(content.messages.clone()));
             }
+            return Err(refused);
         }
+        let content = Arc::new(SurfaceContent {
+            surface,
+            messages,
+            removed: before.removed(&after),
+        });
+        self.accepted.push(Arc::clone(&content));
+        Ok(content)
     }
 
     /// The first binding of `surface` that fails to resolve, walking from
@@ -548,7 +495,10 @@ impl State {
         let (Some(name), Some(source)) = (text("name"), text("sourceComponentId")) else {
             return Err("the action lacks its `name` or `sourceComponentId`".to_owned());
         };
-        let Some(component) = shown.component(source) else {
+        // A click on a part that an update has just removed comes too late.
+        let reached = Reached::on(Some(shown));
+        let component = shown.component(source).filter(|_| reached.contains(source));
+        let Some(component) = component else {
             return Err(format!("surface `{surface}` has no component `{source}`"));
         };
         if !component

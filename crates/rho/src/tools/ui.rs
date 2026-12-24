@@ -21,7 +21,7 @@ use super::sdk_registry::{IdleDelivery, ToolBundle, ToolCaller};
 
 mod host;
 mod notation;
-mod rewrite;
+mod reach;
 
 #[cfg(test)]
 pub(crate) use host::express_prompt;
@@ -239,10 +239,11 @@ impl Tool for UiTool {
                 .map_err(|error| ToolError::new(ToolErrorKind::Execution, error.to_string()))?;
             let metadata = ToolMetadata::new().asset(ToolAsset::new(SURFACE_MEDIA_TYPE, shown));
             let Some(mut waiting) = waiting else {
-                return Ok(
-                    ToolOutput::text(json!({ "surfaceId": content.surface }).to_string())
-                        .metadata(metadata),
-                );
+                let mut result = json!({ "surfaceId": content.surface });
+                if !content.removed.is_empty() {
+                    result["removed"] = json!(content.removed);
+                }
+                return Ok(ToolOutput::text(result.to_string()).metadata(metadata));
             };
             // The user has to see the surface to act on it, so clients get
             // it now, while the call still runs.
@@ -281,13 +282,13 @@ fn external_agent_description(idle: IdleDelivery) -> String {
      such as a confirmation, a form or a result card, written in A2UI Express, and optionally \
      wait for what they do on it.\n\n\
      One call shows or updates one surface. The `surface` argument names the block's default \
-     surface; without it a new surface gets an id, which the result returns as `surfaceId`. With \
-     `wait: true` the result is the user's next action on the surface instead: its `name`, \
+     surface; without it a new surface gets an id, which the result returns as `surfaceId`. An \
+     update removes the components that `root` no longer reaches, and the result's `removed` names \
+     them. With `wait: true` the result is the user's next action on the surface instead: its `name`, \
      `sourceComponentId` and resolved `context`. Give each button an event action, so the action \
-     tells you what the user chose. Use `wait: true` whenever you need the user's answer now: an \
-     action taken after the call returned is delivered as a result naming the surface. \
-     {delivery} Function calls to the client are not available. An update whose new `root` no \
-     longer reaches components that earlier calls showed removes them.\n\n\
+     tells you what the user chose. An action taken after the call returned is delivered as a \
+     result naming the surface. \
+     {delivery} Function calls to the client are not available.\n\n\
      {notation}"
     )
 }
@@ -326,11 +327,11 @@ fn rho_loop_description() -> String {
     String::from(
         "Show the user a confirmation, form or result card in the transcript, written in \
          A2UI Express. One call shows or updates one surface; the result returns its \
-         `surfaceId`. With `wait: true` it returns the user's next action instead: its \
+         `surfaceId`. An update removes the components that `root` no longer reaches, and \
+         the result's `removed` names them. With `wait: true` it returns the user's next action instead: its \
          `name`, `sourceComponentId` and `context`. Give each button an event action. An \
          action taken later reaches you as a message naming the surface. Client function \
-         calls are not available. An update whose new `root` no longer reaches components \
-         that earlier calls showed removes them.\n\n\
+         calls are not available.\n\n\
          Call `ui` with `notation: true` once before your first surface: it returns the \
          notation and shows nothing. Call `ui` directly, not from `codemode`: a reload shows \
          again only the surfaces of direct calls.",
