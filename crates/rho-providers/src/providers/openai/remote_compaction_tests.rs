@@ -39,7 +39,8 @@ async fn codex_compaction_body_streams_trailing_trigger_without_tools() {
             prompt_cache_key: None,
         },
     )
-    .unwrap();
+    .unwrap()
+    .json();
 
     assert_eq!(body["stream"], true);
     assert_eq!(body["store"], false);
@@ -105,8 +106,8 @@ fn astra_compaction_preserves_reasoning_baseline() {
     )
     .unwrap();
 
-    assert_eq!(created.body["reasoning"]["effort"], "low");
-    assert!(created.body["input"]
+    assert_eq!(created.body.json()["reasoning"]["effort"], "low");
+    assert!(created.body.json()["input"]
         .as_array()
         .unwrap()
         .iter()

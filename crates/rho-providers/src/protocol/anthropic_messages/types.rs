@@ -1,5 +1,7 @@
 use serde::{Deserialize, Serialize};
 
+use crate::protocol::shared_content::SharedText;
+
 fn is_false(value: &bool) -> bool {
     !*value
 }
@@ -128,7 +130,7 @@ pub(crate) enum AnthropicContentBlock {
     #[serde(rename = "tool_result")]
     ToolResult {
         tool_use_id: String,
-        content: String,
+        content: SharedText,
         #[serde(default, skip_serializing_if = "is_false")]
         is_error: bool,
         #[serde(skip_serializing_if = "Option::is_none")]
@@ -141,7 +143,7 @@ pub(crate) struct AnthropicImageSource {
     #[serde(rename = "type")]
     pub(crate) kind: String,
     pub(crate) media_type: String,
-    pub(crate) data: String,
+    pub(crate) data: SharedText,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
