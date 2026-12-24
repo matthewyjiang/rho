@@ -17,12 +17,12 @@ use crate::{
 pub(super) const MODE: &str = "behavior.permission_mode";
 
 /// `text` from another machine or the config file, on one line.
-pub(super) fn plain(text: &str) -> String {
+pub(crate) fn plain(text: &str) -> String {
     escape_controls(text, LineBreaks::Escape)
 }
 
 /// This machine's settings, in the order `/config` lists them.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub(super) struct Labels(Vec<SettingSpec>);
 
 impl Labels {
@@ -55,7 +55,7 @@ impl Labels {
     }
 
     /// What `change` leaves the setting at here: a reset leaves the default.
-    fn effect<'a>(&'a self, change: &'a SettingChange) -> Option<&'a SettingValue> {
+    pub(super) fn effect<'a>(&'a self, change: &'a SettingChange) -> Option<&'a SettingValue> {
         match change {
             SettingChange::Set { value, .. } => Some(value),
             SettingChange::Reset { key } => self.spec(key)?.default.as_ref(),

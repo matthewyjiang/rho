@@ -15,7 +15,7 @@ use crate::app::mesh::vouch::full_grant;
 
 /// The shared setup as this machine's daemon last told it, with the
 /// machines linked with this one, their names safe to write to a terminal.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub(crate) struct View {
     pub(super) setup: SharedSetup,
     pub(super) labels: Labels,

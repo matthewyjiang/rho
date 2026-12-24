@@ -16,15 +16,19 @@
 //! safe to write to a terminal as they are.
 
 mod decision;
+mod keys;
 mod labels;
 mod steps;
 mod view;
 
 pub(crate) use decision::Decision;
+pub(crate) use labels::plain;
 pub(crate) use steps::{
     decide, follow_the_same, read_until, set_up, share, stop, Outcome, Started, Stop, SyncError,
 };
-pub(crate) use view::{is_near, Allows, Counts, Setting, Standing, Unreadable, View, Waiting};
+pub(crate) use view::{
+    is_near, Allows, Counts, Setting, Side, Standing, Unreadable, View, Waiting,
+};
 
 #[cfg(test)]
 #[path = "machines_sync_tests.rs"]
