@@ -72,11 +72,12 @@ impl Item {
         if !self.unfinished {
             self.pending = match (self.records.as_slice(), current) {
                 ([_], None) => Some(SharedStatus::UpdateRequired),
-                ([record], Some(local))
-                    if self.accepts(local, record, writer)
-                        && snapshot.requires_approval(&record.item, &record.value) =>
-                {
-                    Some(SharedStatus::ApprovalRequired)
+                ([record], Some(local)) if self.accepts(local, record, writer) => {
+                    if snapshot.requires_approval(&record.item, &record.value) {
+                        Some(SharedStatus::ApprovalRequired)
+                    } else {
+                        self.pending.take()
+                    }
                 }
                 _ => None,
             };

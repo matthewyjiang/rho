@@ -163,8 +163,14 @@ async fn approval_survives_a_restart_but_not_a_new_record_or_local_edit() {
         Restart,
         NewRecord,
         LocalEdit,
+        MatchingEdit,
     }
-    for change in [Change::Restart, Change::NewRecord, Change::LocalEdit] {
+    for change in [
+        Change::Restart,
+        Change::NewRecord,
+        Change::LocalEdit,
+        Change::MatchingEdit,
+    ] {
         let home = tempfile::tempdir().unwrap();
         let (first, writer, base) = following(home.path()).await;
         let waiting = linked(&first, &base, "gpt-5.5").await;
@@ -185,6 +191,10 @@ async fn approval_survives_a_restart_but_not_a_new_record_or_local_edit() {
         restarted.test_auths = Some(vec!["api-key".into()]);
         let expected = match change {
             Change::Restart => SharedStatus::Following,
+            Change::MatchingEdit => {
+                std::fs::write(home.path().join("config.toml"), "[internal_agents.permission-classifier]\nprovider = 'openai'\nmodel = 'gpt-5.5'\n").unwrap();
+                SharedStatus::Following
+            }
             Change::NewRecord => {
                 linked(&restarted, &approved, "gpt-5.5").await;
                 SharedStatus::ApprovalRequired
