@@ -262,11 +262,8 @@ pub enum SessionEvent {
     /// output sends [`Self::ResponseDiscarded`] first.
     ProviderRetry {
         reason: RetryReason,
-        /// How long the turn waits, from this event, before it asks again:
-        /// the whole wait, whether the provider named one or not. Absent
-        /// when it asks again at once. An older daemon sends what the provider
-        /// asked for instead, which the turn may outwait or cut short, and
-        /// nothing when it named none.
+        /// How long the turn waits, from this event, before it asks again.
+        /// Absent when it asks at once.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         retry_after_ms: Option<u64>,
     },
