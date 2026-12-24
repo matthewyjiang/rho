@@ -126,7 +126,7 @@ impl App {
     /// its own use for Ctrl+C, as a form that the second one dismisses.
     pub(super) fn left_view_by_ctrl_c(&mut self, view: &str) {
         if matches!(self.input_ui.composer(), ComposerMode::Input) {
-            self.notify_status(format!("left {view}; press ctrl-c again to quit"));
+            self.notify_status(format!("left {view}; press Ctrl+C again to quit"));
             self.ctrl_c_streak = 1;
         } else {
             self.notify_status(format!("left {view}"));
