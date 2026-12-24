@@ -39,7 +39,7 @@ impl ProxyLogin {
         credential_store::activate_from_config(&config, &repository.configured_path()?)?;
         let selection = credential_store::StoreSelection::resolve(
             credential_store::environment_backend()?,
-            config.credential_store,
+            credential_store::chosen_backend(config.credential_store)?,
         );
         let mut providers = config.providers;
         setup.apply(&mut providers)?;
@@ -121,7 +121,7 @@ impl ProxyLogin {
         }
         let providers = repository.update(|config| {
             let environment = credential_store::environment_backend()?;
-            let selected = credential_store::StoreSelection::resolve(environment, config.credential_store);
+            let selected = credential_store::StoreSelection::resolve(environment, credential_store::chosen_backend(config.credential_store)?);
             let same_store = credential_store::wire::kind(selected.backend) == daemon_store.store;
             if same_store && daemon_store.unreachable.is_some() && (!key.is_empty() || matches!(self.blank, Blank::Keep(_))) {
                 anyhow::bail!("the daemon cannot reach the credential store; check the selected store and restart login");
