@@ -164,7 +164,7 @@ impl Labels {
             .join(", ")
     }
 
-    fn text(&self, change: &SettingChange) -> String {
+    pub(super) fn text(&self, change: &SettingChange) -> String {
         match (self.spec(change.key()), change) {
             (Some(spec), _) => plain(&setting_value_text(
                 spec,

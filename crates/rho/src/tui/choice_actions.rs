@@ -58,6 +58,7 @@ impl App {
                     | InlineChoicePending::Machines(_)
                     | InlineChoicePending::SyncAnswer(_)
                     | InlineChoicePending::SyncStart(_)
+                    | InlineChoicePending::SyncShareKept(_)
                     | InlineChoicePending::SyncStop(_) => {
                         self.restore_choice_parent_picker(modal.parent_picker);
                     }
@@ -185,6 +186,9 @@ impl App {
                 self.submit_sync_answer(&value, *setting, modal.parent_picker);
             }
             InlineChoicePending::SyncStart(shown) => self.turn_sync_on(shown, modal.parent_picker),
+            InlineChoicePending::SyncShareKept(settles) => {
+                self.submit_share_kept(&value, settles, modal.parent_picker);
+            }
             InlineChoicePending::SyncStop(view) => {
                 self.submit_sync_stop(&value, *view, modal.parent_picker);
             }

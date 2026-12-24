@@ -134,9 +134,6 @@ impl App {
             SyncRow::Settings => {
                 self.config_scope = Some(ConfigScope::AllMachines);
                 self.open_config_page(ConfigPage::Root);
-                if let Some(trouble) = self.sync_trouble() {
-                    self.show_settings_error(trouble.text());
-                }
             }
             SyncRow::Stop => {
                 if let Some(view) = self.syncing().cloned() {

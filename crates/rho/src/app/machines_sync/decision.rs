@@ -36,8 +36,13 @@ pub(crate) enum Decision {
     /// Make this change on all machines, and nothing else of its group. One
     /// with an override keeps it, this one too, unless that is the value it
     /// has. A conflict or an approval is to be answered first: the rest of
-    /// the group would go along unseen.
+    /// the group would go along unseen. So would values this machine keeps
+    /// for itself ([`Setting::keeps_group`]): see [`Self::ForAllWithKept`].
     ForAll(SettingChange),
+    /// [`Self::ForAll`], after the person agreed that the values this machine
+    /// keeps for itself are shared. It goes on keeping them, whatever they
+    /// are.
+    ForAllWithKept(SettingChange),
     /// Make this change on this machine only, as an override.
     OnlyHere(SettingChange),
 }
@@ -98,7 +103,8 @@ impl Decision {
                 let local = item.local.as_ref()?;
                 only_here(local, replaced(&local.value, change)?)
             }
-            Self::ForAll(change) => match setting.standing {
+            Self::ForAll(_) if setting.keeps_group() => return None,
+            Self::ForAll(change) | Self::ForAllWithKept(change) => match setting.standing {
                 Standing::Conflict { .. } | Standing::Approval { .. } => return None,
                 // The first to share it, and with it the rest of its group.
                 Standing::NotShared => publish(replaced(setting.here()?, change)?, None),
@@ -129,7 +135,9 @@ impl Decision {
             // The rest of its group may still wait for a person here, so
             // only when the change is all that differs.
             Self::ForAll(change) => (replaced(&local.value, change)?, local.value == *value),
-            Self::UseShared | Self::KeepMine | Self::OnlyHere(_) => return None,
+            Self::ForAllWithKept(_) | Self::UseShared | Self::KeepMine | Self::OnlyHere(_) => {
+                return None
+            }
         };
         let waits = match now.standing {
             Standing::Undecided { .. } | Standing::Approval { .. } => true,
