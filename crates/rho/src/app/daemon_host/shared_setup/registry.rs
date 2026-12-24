@@ -267,6 +267,17 @@ impl Snapshot {
                 };
                 let old = self.doc.get_at(&path).and_then(|v| v.as_str());
                 if old != restored.get_at(&path).and_then(|v| v.as_str()) {
+                    // A change writes the sign-in a hand-written entry left
+                    // out, and undoing it would not remove that line again.
+                    let missing = agent
+                        .filter(|_| field == "auth" && old.is_none())
+                        .and_then(|id| Some((id, self.config.internal_agent_model(id)?.rho()?)));
+                    if let Some((id, rho)) = missing {
+                        return Err(invalid(&format!(
+                            "[internal_agents.{id}] in this machine's config.toml has no auth line, so rho could not undo this change. Add auth = \"{}\" there.",
+                            rho.auth
+                        )));
+                    }
                     return Err(invalid(
                         "this change would discard a local model or sign-in choice",
                     ));

@@ -298,3 +298,45 @@ async fn a_conversation_model_approval_cannot_survive_changed_classifier_inherit
         assert_eq!(held.local, proposal.local);
     }
 }
+
+// Covers: a classifier written by hand without its sign-in refuses even a
+// stricter mode, so the refusal must name the line that lets it through.
+// Owner: shared setup's local assessment.
+#[tokio::test]
+async fn a_classifier_without_auth_says_which_line_to_add() {
+    let home = tempfile::tempdir().unwrap();
+    let classifier = format!("[{MODEL}]\nprovider = 'openai'\nmodel = 'gpt-5.4'\n");
+    let config = format!("{SUPERVISED}{classifier}");
+    let (mut store, writer, base) = following(home.path(), &config).await;
+    store.test_auths = Some(vec!["api-key".into()]);
+    let mut stricter = base.local.clone().unwrap().value;
+    stricter[0] = SettingChange::Set {
+        key: SettingKey::new(MODE),
+        value: SettingValue::Text("plan".into()),
+    };
+    let record = records::stamp(
+        &base.records,
+        SharedWriter::new(id(), "peer".into()),
+        base.item.clone(),
+        base.records[0].counts.clone(),
+        stricter.clone(),
+    )
+    .unwrap();
+    let refused = store
+        .set(SharedSetParams::Deliver { writer, record })
+        .await
+        .unwrap();
+    let SharedStatus::Invalid { message } = refused.status else {
+        panic!("expected a refusal, got {:?}", refused.status);
+    };
+    let line = "auth = \"api-key\"";
+    assert!(message.contains(&format!("[{MODEL}]")), "{message}");
+    assert!(message.contains(line), "{message}");
+    let file = home.path().join("config.toml");
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), config);
+
+    std::fs::write(&file, format!("{config}{line}\n")).unwrap();
+    let applied = get(&store, MODE).await;
+    assert_eq!(applied.status, SharedStatus::Following);
+    assert_eq!(applied.local.unwrap().value, stricter);
+}
