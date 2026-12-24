@@ -40,6 +40,19 @@ impl SurfaceFocus {
     /// The control the keyboard was on is gone, or stands for something else.
     pub(super) const LOST: Self = Self::Disarmed { pressed: None };
 
+    /// Whether a surface that waits for the user may take the keyboard: it
+    /// is on the composer, and no key held since an answer would press what
+    /// comes into view.
+    pub(super) fn is_free(&self, now: Instant) -> bool {
+        match self {
+            Self::Idle => true,
+            Self::Disarmed { pressed } => {
+                pressed.is_some_and(|last| now.duration_since(last) >= LET_GO)
+            }
+            Self::Navigating { .. } | Self::Editing { .. } => false,
+        }
+    }
+
     /// Whether Enter or Space at `now` is still meant for a control that is
     /// gone, and so must not send the composer's draft.
     pub(super) fn ignores_press(&mut self, now: Instant) -> bool {

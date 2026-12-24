@@ -42,11 +42,7 @@ impl App {
             // first, whether or not it waited.
             let composer_free = matches!(self.input_ui.composer(), ComposerMode::Input)
                 && !self.input_ui.has_pending_draft();
-            if first
-                && !replayed
-                && composer_free
-                && matches!(self.surfaces.focus, SurfaceFocus::Idle)
-            {
+            if first && !replayed && composer_free && self.surfaces.focus.is_free(Instant::now()) {
                 self.surfaces.focus = SurfaceFocus::Navigating {
                     surface: entry.surface.clone(),
                     index: 0,
@@ -315,6 +311,22 @@ impl App {
         true
     }
 
+    /// Whether `key` is an Enter or Space still meant for a control that took
+    /// an answer or is gone. Any other key is the composer's, and so is what
+    /// follows it. Comes before the composer collects typed text.
+    pub(in crate::tui) fn ignores_stale_press(&mut self, key: KeyEvent, now: Instant) -> bool {
+        if !matches!(self.input_ui.composer(), ComposerMode::Input)
+            || !matches!(self.surfaces.focus, SurfaceFocus::Disarmed { .. })
+        {
+            return false;
+        }
+        if NavKey::of(key) == Some(NavKey::Activate) && self.surfaces.focus.ignores_press(now) {
+            return true;
+        }
+        self.surfaces.focus = SurfaceFocus::Idle;
+        false
+    }
+
     /// Handles `key` while the keyboard is on a surface. Of the keys the
     /// surface has no use for, chords such as Ctrl+C go on to the rest
     /// of the TUI, and the others are dropped, so none edits the
@@ -322,14 +334,6 @@ impl App {
     pub(in crate::tui) async fn handle_surface_key(&mut self, key: KeyEvent) -> bool {
         if !matches!(self.input_ui.composer(), ComposerMode::Input) {
             return false;
-        }
-        if matches!(self.surfaces.focus, SurfaceFocus::Disarmed { .. }) {
-            if NavKey::of(key) == Some(NavKey::Activate)
-                && self.surfaces.focus.ignores_press(Instant::now())
-            {
-                return true;
-            }
-            self.surfaces.focus = SurfaceFocus::Idle;
         }
         let Some((surface, index)) = self.surfaces.focus.place() else {
             return false;

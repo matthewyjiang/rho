@@ -106,7 +106,9 @@ impl App {
         key: KeyEvent,
         terminal: &mut DefaultTerminal,
     ) -> anyhow::Result<()> {
-        if self.handle_paste_burst_key(key) {
+        if self.ignores_stale_press(key, std::time::Instant::now())
+            || self.handle_paste_burst_key(key)
+        {
             return Ok(());
         }
 
