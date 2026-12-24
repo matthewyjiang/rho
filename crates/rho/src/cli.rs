@@ -25,7 +25,7 @@ pub use daemon::{
     DaemonTokenCommand, ProxyMonitorCommand,
 };
 pub use forge::ForgeCommand;
-pub use machines::{MachinesCommand, VouchSetting};
+pub use machines::{MachinesCommand, SyncCommand, VouchSetting};
 pub use mcp::{
     McpCommand, McpRemoteCommand, McpSecretCommand, McpServeArgs, McpTokenCommand, McpTokenScope,
     McpWebhookCommand,
