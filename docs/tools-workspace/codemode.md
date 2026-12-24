@@ -173,7 +173,8 @@ exited nonzero, an MCP `isError` response, a missing file, a request that timed
 out, a click on an element that is gone, arguments the tool rejects, and an action
 the tool itself refuses, such as `sessions` for a workspace outside the session's
 scope. A script that ignores `"is_error"` therefore runs to its end, so check it
-before a call that depends on the last one.
+before a call that depends on the last one. If it also prints and returns
+nothing, the model gets the names of the calls that failed and the first error.
 
 These stop the script instead:
 

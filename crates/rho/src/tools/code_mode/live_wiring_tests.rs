@@ -213,6 +213,65 @@ async fn nested_outcomes_preserve_values_and_failure_status() {
     );
 }
 
+// Covers: a script that ends with nothing for the model to read, after calls
+// failed that it did not check, says which failed and the first one's whole
+// error, within the output limit; one that printed or returned something, or
+// whose calls all succeeded, says nothing of them.
+// Owner: codemode ToolHost output boundary.
+#[tokio::test]
+async fn a_silent_script_says_which_calls_failed() {
+    let limit = rho_tools::DEFAULT_MAX_OUTPUT_BYTES;
+    let error = format!("broken block\n{} at line 7", "x".repeat(200));
+    let long = format!("broken block\n{}", "é".repeat(limit));
+    let calls = r#"call_tools([("fine", {"path": "f"}), ("bad", {"path": "a"}), ("worse", {"path": "b"})])"#;
+    for (name, error, source, reported) in [
+        ("silent", &error, calls.to_owned(), true),
+        ("long error", &long, calls.to_owned(), true),
+        ("printed", &error, format!("{calls}\nprint(1)"), false),
+        ("returned", &error, format!("{calls}\nresult = 1"), false),
+        ("succeeded", &error, "call_tool(\"fine\")".to_owned(), false),
+    ] {
+        let tools: [Arc<dyn Tool>; 3] = [
+            Arc::new(StubTool {
+                name: "fine",
+                ..StubTool::output(ToolOutput::text("ok"))
+            }),
+            Arc::new(StubTool {
+                name: "bad",
+                ..StubTool::output(ToolOutput::text(error.clone()).failed())
+            }),
+            Arc::new(StubTool {
+                name: "worse",
+                ..StubTool::output(ToolOutput::text("later error").failed())
+            }),
+        ];
+        let host = ToolHost::builder()
+            .tool(CodeModeTool::new(surface(tools.into())))
+            .build()
+            .unwrap();
+
+        let output = host
+            .invoke(ToolHostCall::new(
+                CODEMODE_TOOL_NAME,
+                json!({"script": source}),
+            ))
+            .await
+            .unwrap();
+
+        let content = output.content();
+        let says = |text: &str| content.contains(text);
+        assert_eq!(
+            (says("bad a"), says("worse b"), says("broken block")),
+            (reported, reported, reported),
+            "{name}: {content:.300}"
+        );
+        assert!(!says("fine") && !says("later error"), "{name}");
+        assert_eq!(says(error), reported && error.len() < limit, "{name}");
+        assert!(content.len() <= limit, "{name}: {}", content.len());
+        assert!(!output.is_failure(), "{name}");
+    }
+}
+
 #[derive(Clone)]
 struct DiscoveryDefinition {
     spec: ToolSpec,
