@@ -513,7 +513,7 @@ impl App {
             (_, KeyCode::Esc) | (KeyModifiers::CONTROL, KeyCode::Char('c')) => {
                 let origin = search.origin;
                 if let Some(target) = search.opened.take() {
-                    self.set_card_open(&target, false);
+                    self.set_card_open(&target, /*open*/ false);
                 }
                 self.close_transcript_search();
                 self.history.scroll_chrome_mut().restore(origin);

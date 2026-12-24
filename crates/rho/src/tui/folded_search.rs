@@ -43,10 +43,10 @@ impl FoldedRows {
             let links = &mut PathLinker::off();
             paint_entry_sections(tool, open, inner, max_tool_output_lines, links).sections
         };
-        let folded = paint(false);
+        let folded = paint(/*open*/ false);
         let at = folded.hidden_at;
         let after = folded.body.len() - at.end;
-        let mut open = paint(true);
+        let mut open = paint(/*open*/ true);
         let mut hidden = open
             .facts
             .split_off(folded.facts.len().min(open.facts.len()));
@@ -254,10 +254,10 @@ impl App {
             return false;
         }
         if let Some(target) = opened.as_ref().filter(|_| next != opened) {
-            self.set_card_open(target, false);
+            self.set_card_open(target, /*open*/ false);
         }
         if let Some(target) = &next {
-            self.set_card_open(target, true);
+            self.set_card_open(target, /*open*/ true);
         }
         if let ComposerMode::TranscriptSearch(search) = self.input_ui.composer_mut() {
             search.opened = next;
