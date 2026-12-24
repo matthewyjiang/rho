@@ -39,6 +39,7 @@ mod vouching;
 
 use std::sync::{Arc, Weak};
 
+use futures_util::future::BoxFuture;
 use rho_protocol::{
     methods::SharedExchange, Caller, DaemonIdentity, ErrorCode, LinkedMachine, ListenRefusal,
     MeshAcceptVouchedParams, MeshAcceptVouchedResponse, MeshAwayParams, MeshAwayResponse,
@@ -77,7 +78,7 @@ use crate::{
             identity::{MachineName, ThisMachine},
             link::{self, reported_grant, LinkFailed, Redeeming},
             outbox::Outbox,
-            reach::{HopCount, MeshReach, RemoteHops},
+            reach::{ChildModes, HopCount, MeshReach, RemoteHops},
             received::Received,
             store::{AlreadyLinked, LinkRecord, LinkSet, NotLinked, Unlink, Unlinker},
             supervisor::{Gone, Links, LoadLinks, Loaded},
@@ -86,6 +87,7 @@ use crate::{
     },
     credential_store::UntrackedCredentialStore,
     daemon::DaemonPaths,
+    permission::PermissionMode,
 };
 
 /// The daemon's answers to `rho/mesh/*`, and to a linked machine's
@@ -172,7 +174,8 @@ impl Mesh {
             this: this_machine.clone(),
             links: links.clone(),
             children,
-            hops: Arc::new(SessionHops(Arc::downgrade(&sessions))),
+            hops: Arc::new(ThisSessions(Arc::downgrade(&sessions))),
+            child_modes: Arc::new(ThisSessions(Arc::downgrade(&sessions))),
             outbox: outbox.clone(),
             received,
             expected: ExpectedTurns::default(),
@@ -709,11 +712,11 @@ impl MeshService for Mesh {
     }
 }
 
-/// The daemon's sessions, as the tripwire on their peer conversations
-/// across machines checks them.
-struct SessionHops(Weak<Sessions>);
+/// The daemon's sessions, as session control asks them about a call to
+/// another machine.
+struct ThisSessions(Weak<Sessions>);
 
-impl RemoteHops for SessionHops {
+impl RemoteHops for ThisSessions {
     fn check(&self, from: &SessionId, to: &SessionAddress) -> Result<Option<HopCount>, String> {
         let Some(sessions) = self.0.upgrade() else {
             return Ok(None);
@@ -725,6 +728,21 @@ impl RemoteHops for SessionHops {
             .remote_hop(&from, to)
             .map_err(|refused| refused.message)?;
         Ok(hop.map(|hop| -> HopCount { Box::new(move || sessions.count_remote_hop(&hop)) }))
+    }
+}
+
+impl ChildModes for ThisSessions {
+    fn chosen<'a>(
+        &'a self,
+        starter: &'a SessionId,
+    ) -> BoxFuture<'a, Result<Option<PermissionMode>, String>> {
+        Box::pin(async move {
+            let sessions = self.0.upgrade().ok_or("the rho daemon is stopping")?;
+            sessions
+                .linked_child_mode(starter)
+                .await
+                .map_err(|error| error.message)
+        })
     }
 }
 
