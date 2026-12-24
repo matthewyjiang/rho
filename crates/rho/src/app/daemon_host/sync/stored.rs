@@ -150,14 +150,17 @@ impl SecretSync {
         }
         let revision = match applied.save() {
             Ok(revision) => revision,
-            // The old secrets must not join new servers left in the file.
-            Err(error) if !undo_failed_save(applied) => {
-                return Err(NotSaved {
-                    error,
-                    put_back: false,
-                })
+            Err(error) => {
+                // The old secrets must not join new servers left in the file.
+                return Err(if undo_failed_save(applied) {
+                    self.put_back(changes, error).await
+                } else {
+                    NotSaved {
+                        error,
+                        put_back: false,
+                    }
+                });
             }
-            Err(error) => return Err(self.put_back(changes, error).await),
         };
         let written = self
             .each(changes, |change, store| match &change.next {

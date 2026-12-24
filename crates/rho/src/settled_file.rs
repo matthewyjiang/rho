@@ -163,11 +163,10 @@ pub(crate) fn still_saving() -> io::Error {
 
 /// Whether `error`, of loading a settings file, is [`still_saving`].
 pub(crate) fn is_still_saving(error: &anyhow::Error) -> bool {
-    error.chain().any(|cause| {
-        cause
-            .downcast_ref::<io::Error>()
-            .is_some_and(|error| error.kind() == io::ErrorKind::ResourceBusy)
-    })
+    error
+        .chain()
+        .filter_map(|cause| cause.downcast_ref::<io::Error>())
+        .any(|error| error.kind() == io::ErrorKind::ResourceBusy)
 }
 
 /// Replaces the settings file `path` with `text` at once, so no reader sees

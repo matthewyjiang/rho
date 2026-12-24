@@ -18,7 +18,7 @@ use std::{
 
 use tempfile::TempPath;
 
-use super::{link_destination, replace_file, write_temp_file, WriteDurability};
+use super::{link_destination, replace_file, StagedAccess, StagedFile, WriteDurability};
 
 /// What became of [`replace_if_unchanged`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -61,12 +61,16 @@ fn replace_with(
     contents: &[u8],
 ) -> Result<Replacement, ReplaceError> {
     let path = &link_destination(path);
-    let temp = write_temp_file(
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent)?;
+    }
+    let temp = StagedFile::beside(
         path,
         contents,
-        /*permissions*/ None,
+        StagedAccess::Private,
         WriteDurability::Durable,
-    )?;
+    )?
+    .into_path()?;
     let Some(expected) = expected else {
         return create(&temp, path);
     };

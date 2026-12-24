@@ -100,3 +100,22 @@ fn a_change_lands_on_what_someone_else_saved_meanwhile() {
         );
     }
 }
+
+// Covers: undoing a change when the file is gone leaves it gone, instead of
+// making one that holds only the entries the change had removed.
+// Owner: settings file saves
+#[test]
+fn undoing_a_change_does_not_bring_back_a_file_that_is_gone() {
+    let home = tempfile::tempdir().unwrap();
+    let path = home.path().join("config.toml");
+    let read = "[behavior]\npermission_mode = \"plan\"\n\n[mcp.servers.docs]\ncommand = \"docs\"\n";
+    std::fs::write(&path, read).unwrap();
+    let mut doc = ConfigDocument::parse(read).unwrap();
+    doc.set_item_at(&["mcp"], None);
+    doc.save(&path, |_| Ok(())).unwrap();
+    std::fs::remove_file(&path).unwrap();
+
+    doc.take_back(&path).unwrap();
+
+    assert!(!path.exists());
+}

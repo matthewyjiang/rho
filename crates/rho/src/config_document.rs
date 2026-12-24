@@ -135,8 +135,11 @@ impl ConfigDocument {
     }
 
     /// Takes back at `path` what [`Self::save`] saved there, keeping what
-    /// anyone else saved since.
+    /// anyone else saved since. A file that is gone stays gone.
     pub(crate) fn take_back(&self, path: &Path) -> Result<(), SaveError> {
+        if !path.try_exists().map_err(SaveError::Read)? {
+            return Ok(());
+        }
         save_change(path, &self.text(), self.source(), |_| Ok(())).map(drop)
     }
 

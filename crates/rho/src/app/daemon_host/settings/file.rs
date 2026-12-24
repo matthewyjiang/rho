@@ -194,10 +194,13 @@ impl Edit {
 }
 
 fn write_error(path: &Path, error: &SaveError) -> RpcError {
-    RpcError::new(
-        save_error_code(error),
-        format!("could not write {}: {error}", path.display()),
-    )
+    let message = match error {
+        // As for any other change the settings cannot take: a client names
+        // the file itself.
+        SaveError::Unusable(_) => error.to_string(),
+        _ => format!("could not write {}: {error}", path.display()),
+    };
+    RpcError::new(save_error_code(error), message)
 }
 
 /// How a client takes a change that was not saved. It can retry a conflict
