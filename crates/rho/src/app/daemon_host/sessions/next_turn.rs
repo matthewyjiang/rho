@@ -42,18 +42,22 @@ impl LoadedSession {
     }
 
     /// The config the turn about to start on `runtime` reads: the session's,
-    /// with the next-turn settings of the global config as it is now,
-    /// applied to `runtime` when they changed since the session's last
-    /// turn. Tells the session's clients what the model was told, and what
-    /// could not be applied, which leaves the session as it was until a
-    /// later turn applies it.
-    pub(super) async fn config_for_turn(&self, runtime: &mut SessionRuntime) -> Arc<Config> {
+    /// with the next-turn settings of `global`, the global config as it is
+    /// now, applied to `runtime` when they changed since the session's last
+    /// turn. `None`, when none was read, leaves the session as it is. Tells
+    /// the session's clients what the model was told, and what could not be
+    /// applied, which leaves the session as it was until a later turn applies
+    /// it.
+    pub(super) async fn config_for_turn(
+        &self,
+        runtime: &mut SessionRuntime,
+        global: Option<Arc<Config>>,
+    ) -> Arc<Config> {
         let (current, applied) = {
             let config = self.lock_config();
             (Arc::clone(&config.config), Arc::clone(&config.applied))
         };
-        // No config loaded yet: the session keeps the one it opened with.
-        let Ok(global) = self.settings.agent_config().await else {
+        let Some(global) = global else {
             return current;
         };
         if Arc::ptr_eq(&global, &applied) {

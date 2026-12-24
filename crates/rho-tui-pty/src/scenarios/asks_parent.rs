@@ -12,7 +12,8 @@ use crate::{
 };
 
 const FOCUS_LOST: &[u8] = b"\x1b[O";
-const ASKED_THE_USER: &[u8] = b"\x1b]9;rho: waiting for your answers\x07";
+const ASKED_THE_USER: &[u8] =
+    b"\x1b]9;rho: waiting for your answers \xc2\xb7 Fixture session title\x07";
 /// What the fixture model replies to the turn that delivers the notice.
 const WOKEN_REPLY: &str = "sessions notification seen";
 /// The title the fixture gives the session the turn starts.

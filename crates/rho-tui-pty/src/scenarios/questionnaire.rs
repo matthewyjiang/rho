@@ -28,6 +28,11 @@ const QUESTIONNAIRE_STEPS: &[Step] = &[
         text: "A warm primary color",
         timeout: STREAM,
     },
+    // The key hints show once the form takes keys.
+    Step::WaitText {
+        text: "Enter submit",
+        timeout: STREAM,
+    },
     Step::Key(Key::Down),
     Step::Key(Key::Enter),
     Step::WaitText {

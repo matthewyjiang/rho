@@ -13,7 +13,7 @@ use crate::{
         },
         pull_requests::ScriptedForge,
     },
-    git::test_git::git,
+    git::test_git::{git, hide_edit_git_records_as_none},
     worktree::Aside,
 };
 
@@ -313,8 +313,7 @@ fn unused_for_days(worktree: &Path) {
 #[tokio::test]
 async fn a_prune_keeps_work_git_status_hides() {
     fn hide(path: &Path, mark: &str) {
-        git(path, &["update-index", mark, "tracked.txt"]);
-        std::fs::write(path.join("tracked.txt"), "an edit").unwrap();
+        hide_edit_git_records_as_none(path, "tracked.txt", mark);
     }
     fn repository_at(path: &Path) {
         std::fs::create_dir_all(path).unwrap();

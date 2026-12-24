@@ -75,6 +75,7 @@ mod pump;
 mod saved_settings;
 mod session_tools;
 mod settings;
+mod shown_outputs;
 mod started_sessions;
 mod subagent_links;
 mod switch;

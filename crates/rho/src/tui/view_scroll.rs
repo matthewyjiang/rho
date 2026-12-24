@@ -219,7 +219,7 @@ impl App {
         if matches!(self.history.scroll(), HistoryScroll::Bottom) {
             return activity::JumpChipState::Neutral;
         }
-        match self.input_ui.composer() {
+        match self.input_ui.request_or_composer() {
             ComposerMode::Approval(_) => activity::JumpChipState::ApprovalNeeded,
             ComposerMode::Questionnaire(_) | ComposerMode::SecretAsk(_) => {
                 activity::JumpChipState::InputNeeded

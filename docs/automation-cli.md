@@ -421,7 +421,7 @@ API-key providers are usually easier to configure interactively with `/login` in
 
 ## `rho update`
 
-`rho update` checks the latest GitHub release and dispatches to the detected installation method:
+`rho update` looks up the latest Rho release and dispatches to the detected installation method. It asks GitHub's website first, which doesn't count against the GitHub API's hourly limit, and the API only when the website names no complete release. It never offers a release whose files for your machine aren't published yet. If the lookup fails, the error says why, such as no connection to GitHub, or that the limit is used up and when it ends.
 
 - Cargo installs run `cargo install rho-coding-agent --locked`, adding `--root <cargo-root>` when the current executable is from a non-default Cargo install root.
 - mise installs run `mise upgrade --global <tool>` for the tool that installed the current executable, such as `github:matthewyjiang/rho`, found with `mise ls --installed --json`. mise keeps that tool's configured version request, so a pinned version stays pinned, and `--global` (mise 2026.10.7 or newer) ignores a project's own request for the same tool.

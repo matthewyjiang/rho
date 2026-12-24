@@ -156,6 +156,11 @@ impl ContextAccounting {
         self.current
     }
 
+    /// The estimate as last accounted, without revalidating request metadata.
+    pub(crate) const fn latest(&self) -> ContextEstimate {
+        self.current
+    }
+
     /// SDK working history is append-only between explicit replacements. Reuse
     /// its measured prefix and count only new messages. Host-proposed histories
     /// must use `estimate` instead; equal length does not prove equal content.

@@ -8,6 +8,7 @@
 
 use super::super::event_adapter::{SdkEventAdapter, ViewEvent, ViewModelEvent};
 use crate::run_artifacts::AttachmentEvent;
+use rho_protocol::display::{Presentation, ToolFact};
 
 /// Test-only helper that records Rho SDK run events into a journal writer.
 ///
@@ -49,14 +50,94 @@ pub(crate) fn translate_run_event(
     adapter: &mut SdkEventAdapter,
     event: &rho_sdk::RunEvent,
 ) -> Vec<AttachmentEvent> {
+    match event {
+        rho_sdk::RunEvent::ToolFinished { result, .. } => match questionnaire_outcome(result) {
+            Some(outcome) => translate_with_fact(adapter, event.clone(), outcome),
+            None => translate(adapter, event.clone()),
+        },
+        _ => translate(adapter, event.clone()),
+    }
+}
+
+/// Whether a running call waits for an answer to a question it asked.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum CallWaits {
+    ForAnswer,
+    No,
+}
+
+/// The card of the running call `call_id` at its last `progress`, saying so
+/// while it `waits` for an answer.
+pub(crate) fn translate_running_call(
+    adapter: &mut SdkEventAdapter,
+    call_id: rho_sdk::ToolCallId,
+    progress: rho_sdk::tool::ToolProgress,
+    waits: CallWaits,
+) -> Vec<AttachmentEvent> {
+    let event = rho_sdk::RunEvent::ToolUpdated { call_id, progress };
+    match waits {
+        CallWaits::ForAnswer => {
+            translate_with_fact(adapter, event, "waiting for an answer in the parent")
+        }
+        CallWaits::No => translate(adapter, event),
+    }
+}
+
+/// How the questionnaire `result` ends got its answers; `None` when it got
+/// none, or is another call's.
+fn questionnaire_outcome(result: &rho_sdk::ToolCompletion) -> Option<&'static str> {
+    use crate::questionnaire::{QuestionnaireResponse, TOOL_NAME};
+    use rho_sdk::{tool::OperationKind, HostInputSource};
+
+    let rho_sdk::ToolCompletion::Completed(output) = result else {
+        return None;
+    };
+    match output.presentation().operation_kind() {
+        Some(OperationKind::Other(kind)) if kind == TOOL_NAME => {}
+        _ => return None,
+    }
+    let response: QuestionnaireResponse = serde_json::from_str(output.content()).ok()?;
+    Some(match response.source {
+        // Nobody answered: the form's own fallback answers were sent.
+        HostInputSource::TimeoutFallback => "timed out",
+        HostInputSource::User | HostInputSource::Session | HostInputSource::Agent => "answered",
+        // `HostInputSource` is non-exhaustive: whoever it was, it answered.
+        _ => "answered",
+    })
+}
+
+/// [`translate`], with `fact` first on the call's card, where a collapsed
+/// card still shows it.
+fn translate_with_fact(
+    adapter: &mut SdkEventAdapter,
+    event: rho_sdk::RunEvent,
+    fact: &str,
+) -> Vec<AttachmentEvent> {
+    let mut attachments = translate(adapter, event);
+    for attachment in &mut attachments {
+        if let AttachmentEvent::ToolUpdated { card, .. }
+        | AttachmentEvent::ToolFinished {
+            presentation: Presentation::Card(card),
+            ..
+        } = attachment
+        {
+            card.facts.insert(0, ToolFact::Text { text: fact.into() });
+        }
+    }
+    attachments
+}
+
+fn translate(adapter: &mut SdkEventAdapter, event: rho_sdk::RunEvent) -> Vec<AttachmentEvent> {
     adapter
-        .translate(event.clone())
+        .translate(event)
         .into_iter()
         .filter_map(|view_event| match view_event {
             ViewEvent::Update(update) => attachment_update(adapter, update),
             ViewEvent::Notice(notice) => Some(AttachmentEvent::Notice(notice)),
+            // Asked by no call; a call's card says it waits instead
+            // ([`translate_running_call`]).
             ViewEvent::Questionnaire { request } => Some(AttachmentEvent::Notice(format!(
-                "input requested but unavailable in a delegated agent: {}",
+                "asks in the parent: {}",
                 request.title()
             ))),
             ViewEvent::Completed => {

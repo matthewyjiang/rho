@@ -21,7 +21,6 @@ use super::{
     document::{shown, ConfigDocument},
     migrate_2x::{migrate_2x, Change, MigratedFile},
 };
-use crate::config_writer::write_bytes_atomically;
 
 /// What one upgrade did, for the startup notice and the TUI's note.
 #[derive(Debug, PartialEq, Eq)]
@@ -55,17 +54,38 @@ pub(crate) fn upgrade_2x(
         &[(WebSearchCredential, String)],
     ) -> anyhow::Result<Vec<WebSearchCredential>>,
 ) -> anyhow::Result<Option<Upgraded>> {
-    let Some(original) = read(config_path)? else {
-        return Ok(None);
-    };
     // Loading reports a file that does not parse.
-    let Ok(doc) = original.parse::<DocumentMut>() else {
+    let from_2x = |text: &str| {
+        let migrated = migrate_2x(text.parse::<DocumentMut>().ok()?);
+        (!migrated.report.is_empty()).then_some(migrated)
+    };
+    // Every command passes here, so only a file to upgrade is waited for.
+    // One that is not text, as when cut inside a character, is reported or
+    // waited for by loading.
+    match std::fs::read_to_string(config_path) {
+        Ok(text) if from_2x(&text).is_some() => {}
+        Err(error)
+            if !matches!(
+                error.kind(),
+                std::io::ErrorKind::NotFound | std::io::ErrorKind::InvalidData
+            ) =>
+        {
+            return Err(error).with_context(|| format!("failed to read {}", config_path.display()))
+        }
+        _ => return Ok(None),
+    }
+    // A half-written file is not upgraded, which would save it cut off.
+    let original = match crate::settled_file::read(config_path) {
+        Ok(original) => original.unwrap_or_default(),
+        // Loading reports it.
+        Err(error) if error.kind() == std::io::ErrorKind::ResourceBusy => return Ok(None),
+        Err(error) => {
+            return Err(error).with_context(|| format!("failed to read {}", config_path.display()))
+        }
+    };
+    let Some(migrated) = from_2x(&original) else {
         return Ok(None);
     };
-    let migrated = migrate_2x(doc);
-    if migrated.report.is_empty() {
-        return Ok(None);
-    }
 
     let backup = back_up(config_path, &original)?;
     let mut already_set = Vec::new();
@@ -287,7 +307,7 @@ fn read(path: &Path) -> anyhow::Result<Option<String>> {
 }
 
 fn write(path: &Path, text: &str) -> anyhow::Result<()> {
-    write_bytes_atomically(path, text.as_bytes())
+    crate::settled_file::write(path, text)
         .with_context(|| format!("failed to write {}", path.display()))
 }
 

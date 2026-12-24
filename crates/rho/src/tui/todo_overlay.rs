@@ -1,6 +1,6 @@
 //! Current task progress, independent of where its tool card is in the transcript.
 
-use std::time::Instant;
+use std::{borrow::Cow, time::Instant};
 
 use ratatui::{
     style::Modifier,
@@ -80,8 +80,8 @@ impl PanelBody for TodoOverlay {
         "Task progress"
     }
 
-    fn footer(&self) -> &str {
-        "↑↓ scroll · PgUp/PgDn · Enter/Esc close"
+    fn footer(&self, _width: usize) -> Cow<'_, str> {
+        "↑↓ scroll · PgUp/PgDn · Enter/Esc close".into()
     }
 
     fn body_lines(&self, width: usize, _now: Instant) -> Vec<Line<'static>> {

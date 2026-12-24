@@ -1,5 +1,12 @@
 # Changelog
 
+## [6.9.1](https://github.com/matthewyjiang/rho/compare/rho-sdk-v6.9.0...rho-sdk-v6.9.1) (2026-12-23)
+
+
+### Bug Fixes
+
+* **sdk:** retry a compaction the provider refuses ([#2697](https://github.com/matthewyjiang/rho/issues/2697)) ([75bb1fe](https://github.com/matthewyjiang/rho/commit/75bb1fe2e4ef9943625d02d76e67bb78a3bbeead))
+
 ## [6.9.0](https://github.com/matthewyjiang/rho/compare/rho-sdk-v6.8.0...rho-sdk-v6.9.0) (2026-12-23)
 
 

@@ -15,6 +15,14 @@ pub(crate) fn canonicalize(path: &Path) -> io::Result<PathBuf> {
     fs::canonicalize(path).map(without_verbatim_prefix)
 }
 
+/// The last component of `path`, which names a workspace well enough.
+pub(crate) fn dir_name(path: &Path) -> String {
+    path.file_name()
+        .unwrap_or(path.as_os_str())
+        .to_string_lossy()
+        .into_owned()
+}
+
 /// The longest path Windows takes without the verbatim prefix (`MAX_PATH`),
 /// in UTF-16 units, counting the terminator.
 const MAX_PLAIN_PATH: usize = 260;

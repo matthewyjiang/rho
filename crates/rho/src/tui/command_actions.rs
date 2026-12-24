@@ -151,18 +151,6 @@ impl App {
         }
     }
 
-    pub(super) fn report_unknown_command(&mut self, name: &str) {
-        self.insert_entry(&Entry::Error(format!(
-            "unknown command '/{name}'. Type / to choose one of: {}",
-            super::commands::COMMANDS
-                .iter()
-                .map(|command| command.usage)
-                .collect::<Vec<_>>()
-                .join(", ")
-        )));
-        self.set_status("unknown command");
-    }
-
     pub(super) fn execute_exit_command(&mut self) -> anyhow::Result<()> {
         self.should_quit = true;
         self.set_status("exiting rho");

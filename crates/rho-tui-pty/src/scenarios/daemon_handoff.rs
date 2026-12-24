@@ -4,10 +4,11 @@
 use anyhow::{ensure, Result};
 
 use super::{
-    fixture_release::release_summary_fixture, pickers::OPENAI_AND_XAI_KEY_ENV, SETTLE, STARTUP,
-    STREAM,
+    context_overlay::meter_agrees_with_context, fixture_release::release_summary_fixture,
+    pickers::OPENAI_AND_XAI_KEY_ENV, SETTLE, STARTUP, STREAM, TURN_IDLE,
 };
 use crate::{
+    env::IsolatedHome,
     keys::Key,
     pty::PtySize,
     scenario::{Scenario, Step},
@@ -16,10 +17,12 @@ use crate::{
 
 // Covers: a `/model` switch, once agreed to, hands off as a card that runs
 // while the summary is written, then shows what it did, and Ctrl+O opens the
-// summary; the next turn runs on the new model. `/handoff` starts the
+// summary; the context meter agrees with `/context` before the next turn,
+// which runs on the new model. `/handoff` starts the
 // session over on its own model as the same card, without its command row or
 // reply. A handoff that fails says why and which model the session is still
-// on. A switch sent during a turn says it hands off once the turn ends.
+// on. A switch sent during a turn says it hands off once the turn ends. A
+// model picked before anything is said has the meter use its window.
 // Owner: interactive TUI as a daemon client
 pub(super) const SCENARIO: Scenario = Scenario::new(
     "daemon_handoff",
@@ -63,6 +66,12 @@ pub(super) const SCENARIO: Scenario = Scenario::new(
             text: "deterministic compacted conversation summary",
             timeout: SETTLE,
         },
+        Step::Phase("meter_after_the_switch"),
+        Step::WaitText {
+            text: "· grok-4.6 ·",
+            timeout: SETTLE,
+        },
+        Step::Custom(meter_agrees_with_context),
         Step::Phase("next_turn_on_the_new_model"),
         Step::SubmitText("after the switch"),
         Step::WaitText {
@@ -134,11 +143,37 @@ pub(super) const SCENARIO: Scenario = Scenario::new(
             text: "still on openai/gpt-5.5",
             timeout: SETTLE,
         },
+        Step::Phase("meter_after_a_switch_with_nothing_said"),
+        Step::SubmitText("/new"),
+        Step::SubmitText("/model xai/grok-4.6"),
+        Step::WaitText {
+            text: "model switched to xai/grok-4.6",
+            timeout: SETTLE,
+        },
+        Step::SubmitText("first on grok"),
+        Step::WaitText {
+            text: "fixture response: first on grok",
+            timeout: STREAM,
+        },
+        TURN_IDLE,
+        Step::Custom(meter_agrees_with_context),
         Step::ExitCommand,
     ],
     /*smoke*/ false,
 )
-.with_env(OPENAI_AND_XAI_KEY_ENV);
+.with_env(OPENAI_AND_XAI_KEY_ENV)
+.with_setup(give_the_models_their_own_windows);
+
+/// Windows apart enough that a meter against the wrong one shows another
+/// percent.
+fn give_the_models_their_own_windows(home: &IsolatedHome) -> Result<()> {
+    std::fs::write(
+        home.home.join(".rho/models.toml"),
+        "[models.\"openai/gpt-5.5\"]\nusable_context_window = 400000\n\
+         [models.\"xai/grok-4.6\"]\nusable_context_window = 100000\n",
+    )?;
+    Ok(())
+}
 
 /// `/handoff`'s turn is its card: the command's row and its reply, which
 /// says again what the card shows, do not show.
