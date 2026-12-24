@@ -79,6 +79,7 @@ mod mcp_status;
 mod mesh;
 mod models;
 mod monitor;
+mod outside_wakes;
 mod plugins;
 mod providers;
 mod push;
@@ -319,15 +320,6 @@ impl DaemonHost {
     /// Deletes the sync journal if it expired while the daemon was down.
     pub(super) async fn sweep_sync_journal(&self) {
         self.sync.sweep_journal().await;
-    }
-
-    /// Polls the sessions' pull requests, tells their clients when they
-    /// change, and marks a session done when the last of those linked to it
-    /// merges, and runs the machine's triggers, until the daemon starts
-    /// stopping. Neither opens a session until clients had `reconnect` to
-    /// come back after the daemon's start.
-    pub(super) async fn wake_from_outside(&self, reconnect: Duration) {
-        self.sessions.wake_from_outside(reconnect).await;
     }
 
     /// Finishes or undoes the deletes of worktrees the last daemon left

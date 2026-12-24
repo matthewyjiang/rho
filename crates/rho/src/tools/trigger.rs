@@ -3,7 +3,8 @@
 //!
 //! A check asks for exactly what running it through the shell tool would.
 //! Sending to another session, or to new ones, asks for what the `sessions`
-//! tool's `prompt` and `new` do, by the same rules.
+//! tool's `prompt` and `new` do, by the same rules. So does pausing or
+//! removing a trigger that is none of this session's.
 
 use std::{path::PathBuf, sync::Arc};
 
@@ -14,7 +15,7 @@ use rho_sdk::{
         PreparedToolInvocation, Tool, ToolError, ToolErrorKind, ToolInvocation, ToolMetadata,
         ToolOutput, ToolPreparationContext, ToolPrepareFuture, ToolSecurity,
     },
-    CapabilityKind, CapabilityRequest, CapabilitySource,
+    CapabilityKind, CapabilityRequest, CapabilitySource, SessionControlTarget,
 };
 use serde::Deserialize;
 use serde_json::{json, Value};
@@ -73,8 +74,8 @@ enum Call {
     List,
     Run(Box<Trigger>),
     Resume(Box<Trigger>),
-    Pause { name: String },
-    Remove { name: String },
+    Pause(Box<Trigger>),
+    Remove(Box<Trigger>),
 }
 
 struct TriggerTool {
@@ -143,8 +144,8 @@ impl TriggerTool {
             Action::Add => Call::Add(Box::new(self.trigger(name, arguments)?)),
             Action::Run => Call::Run(self.saved(&name)?),
             Action::Resume => Call::Resume(self.saved(&name)?),
-            Action::Pause => Call::Pause { name },
-            Action::Remove => Call::Remove { name },
+            Action::Pause => Call::Pause(self.saved(&name)?),
+            Action::Remove => Call::Remove(self.saved(&name)?),
             Action::List => Call::List,
         })
     }
@@ -185,9 +186,25 @@ impl TriggerTool {
         Ok(trigger)
     }
 
-    /// What adding, running or resuming `trigger` does on the agent's behalf, for the
-    /// session's permissions to decide.
-    async fn capabilities(&self, trigger: &Trigger) -> Result<Vec<CapabilityRequest>, ToolError> {
+    /// What `call` does on the agent's behalf, for the session's permissions
+    /// to decide.
+    async fn asks(&self, call: &Call) -> Result<Vec<CapabilityRequest>, ToolError> {
+        match call {
+            Call::List => Ok(Vec::new()),
+            Call::Add(trigger) | Call::Run(trigger) | Call::Resume(trigger) => {
+                self.asks_to_run(trigger).await
+            }
+            Call::Pause(trigger) | Call::Remove(trigger) if self.inbox.owns(&trigger.name) => {
+                Ok(Vec::new())
+            }
+            Call::Pause(trigger) => Ok(vec![self.asks_to_end(trigger, "Pause").await?]),
+            Call::Remove(trigger) => Ok(vec![self.asks_to_end(trigger, "Remove").await?]),
+        }
+    }
+
+    /// What a run of `trigger` does: its check, and the session it goes to
+    /// unless that is this one.
+    async fn asks_to_run(&self, trigger: &Trigger) -> Result<Vec<CapabilityRequest>, ToolError> {
         let triggers = self.inbox.triggers();
         let folder = triggers.folder(&trigger.target).map_err(refused)?;
         let mut capabilities = Vec::new();
@@ -204,27 +221,54 @@ impl TriggerTool {
             ));
         }
         let own = self.inbox.session();
-        if matches!(&trigger.target, TriggerTarget::Session { session } if session == own) {
-            return Ok(capabilities);
+        if !matches!(&trigger.target, TriggerTarget::Session { session } if session == own) {
+            capabilities.push(self.asks_to_reach(trigger).await?);
         }
-        if !self.may_reach_sessions {
-            return Err(ToolError::new(
-                ToolErrorKind::PolicyDenied,
-                "this session may not act on other sessions, so its triggers run in it",
-            ));
-        }
+        Ok(capabilities)
+    }
+
+    /// Sending to the other session, or the new ones, that `trigger` names.
+    async fn asks_to_reach(&self, trigger: &Trigger) -> Result<CapabilityRequest, ToolError> {
+        self.may_reach()?;
         let to = sessions::trigger_target(
-            own,
+            self.inbox.session(),
             &self.environment,
             self.max_session_depth,
             &trigger.target,
             &trigger.prompt,
         );
-        capabilities.push(CapabilityRequest::session_control(
-            to.await?,
-            CapabilitySource::built_in_tool(crate::session::search::TOOL_NAME),
-        ));
-        Ok(capabilities)
+        Ok(session_request(to.await?))
+    }
+
+    /// Pausing or removing, as `verb` says, a `trigger` that is none of this
+    /// session's.
+    async fn asks_to_end(
+        &self,
+        trigger: &Trigger,
+        verb: &str,
+    ) -> Result<CapabilityRequest, ToolError> {
+        self.may_reach()?;
+        let act = format!(
+            "{verb} trigger `{}`. Nothing is sent or started.",
+            trigger.name
+        );
+        let to = sessions::ended_trigger_target(
+            self.inbox.session(),
+            &self.environment,
+            &trigger.target,
+            &act,
+        );
+        Ok(session_request(to.await?))
+    }
+
+    fn may_reach(&self) -> Result<(), ToolError> {
+        if !self.may_reach_sessions {
+            return Err(ToolError::new(
+                ToolErrorKind::PolicyDenied,
+                "this session may not act on other sessions, nor on triggers that run there",
+            ));
+        }
+        Ok(())
     }
 
     /// What `call` answers the model, and, for one that changed a trigger,
@@ -248,20 +292,28 @@ impl TriggerTool {
                 (listed.unwrap_or_default(), None)
             }
             Call::Run(trigger) => (ran(&triggers.run(&trigger.name, None).await?), None),
-            Call::Pause { name } => {
-                triggers.pause(&name, /*paused*/ true, by)?;
-                done(format!("Paused trigger {name}"))
+            Call::Pause(trigger) => {
+                triggers.pause(&trigger.name, /*paused*/ true, by)?;
+                done(format!("Paused trigger {}", trigger.name))
             }
             Call::Resume(trigger) => {
                 triggers.pause(&trigger.name, /*paused*/ false, by)?;
                 done(format!("Resumed trigger {}", trigger.name))
             }
-            Call::Remove { name } => {
-                triggers.remove(&name)?;
-                done(format!("Removed trigger {name}"))
+            Call::Remove(trigger) => {
+                triggers.remove(&trigger.name)?;
+                done(format!("Removed trigger {}", trigger.name))
             }
         })
     }
+}
+
+/// Asks for what the `sessions` tool would to act on `to`.
+fn session_request(to: SessionControlTarget) -> CapabilityRequest {
+    CapabilityRequest::session_control(
+        to,
+        CapabilitySource::built_in_tool(crate::session::search::TOOL_NAME),
+    )
 }
 
 /// What a call shows as it starts.
@@ -272,9 +324,9 @@ fn summary(call: &Call) -> String {
         }
         Call::List => "list".into(),
         Call::Run(trigger) => format!("run {}", trigger.name),
-        Call::Pause { name } => format!("pause {name}"),
+        Call::Pause(trigger) => format!("pause {}", trigger.name),
         Call::Resume(trigger) => format!("resume {}", trigger.name),
-        Call::Remove { name } => format!("remove {name}"),
+        Call::Remove(trigger) => format!("remove {}", trigger.name),
     }
 }
 
@@ -336,12 +388,7 @@ impl Tool for TriggerTool {
     ) -> ToolPrepareFuture<'a> {
         Box::pin(async move {
             let call = self.parse(invocation.into_arguments())?;
-            let capabilities = match &call {
-                Call::Add(trigger) | Call::Run(trigger) | Call::Resume(trigger) => {
-                    self.capabilities(trigger).await?
-                }
-                Call::List | Call::Pause { .. } | Call::Remove { .. } => Vec::new(),
-            };
+            let capabilities = self.asks(&call).await?;
             let summary = summary(&call);
             let metadata = ToolMetadata::new().command_summary(summary.clone());
             Ok(PreparedToolInvocation::exclusive_with_capabilities(

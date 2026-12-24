@@ -61,7 +61,7 @@ rho triggers add deploy "Read this deploy log and tell me if anything is wrong."
 ./deploy.sh 2>&1 | tail -n 200 | rho triggers run deploy --stdin
 ```
 
-A trigger without `--every` and `--at` runs only this way. A cron job or git hook that has nothing to send adds `</dev/null`.
+A trigger without `--every` and `--at` runs only this way.
 
 ## Watch them
 
@@ -83,6 +83,10 @@ Deleting a session deletes the triggers that run in it and those its agent added
 
 ## What an agent may do
 
-A check asks for the same permission as running its command would, when the trigger is added or changed, so plan mode refuses it. A trigger that runs in another session, or in new ones, asks for what [starting or prompting a session](/sessions#starting-and-driving-other-sessions) does, by the same rules. Running or resuming one asks again. A run has the permissions of the session it runs in, and shares the [agent budget](/daemon#subagents) when it gets a new one.
+A check asks for the same permission as running its command would, when the trigger is added or changed, so plan mode refuses it. A trigger that runs in another session, or in new ones, asks for what [starting or prompting a session](/sessions#starting-and-driving-other-sessions) does, by the same rules. Running or resuming one asks again.
+
+An agent may always pause or remove a trigger that runs in its session, that it added, or whose latest run went to its session, so "until CI is green" works. Pausing or removing any other asks for what prompting the session it runs in, or starting one, does, and plan mode refuses it. Allowing that doesn't allow a run.
+
+A run has the permissions of the session it runs in, and shares the [agent budget](/daemon#subagents) when it gets a new one.
 
 A machine has at most 25 triggers, one runs at most once a minute, and at most 50 times in 24 hours; a check that finds nothing new doesn't count, unless a run that couldn't start is tried again. Triggers that are due together start 2 seconds apart.

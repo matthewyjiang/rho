@@ -286,6 +286,29 @@ pub(in crate::tools) async fn trigger_target(
     }
 }
 
+/// What pausing or removing a trigger that sends to `target` asks `session`
+/// to approve. `act` says what is done, in place of the prompt, so allowing
+/// it for the session doesn't allow a run as well. The rights are those
+/// [`trigger_target`] asks for, but no session starts, so the folder may be
+/// gone and the nesting depth doesn't count.
+pub(in crate::tools) async fn ended_trigger_target(
+    session: &SessionId,
+    environment: &SessionEnvironment,
+    target: &TriggerTarget,
+    act: &str,
+) -> Result<SessionControlTarget, ToolError> {
+    let TriggerTarget::Workspace { path } = target else {
+        return trigger_target(session, environment, /*max_depth*/ 0, target, act).await;
+    };
+    let grant = caller(session.clone(), environment, Limits::NONE)?.grant;
+    let workspace = path.canonicalize().unwrap_or_else(|_| path.clone());
+    grant
+        .permit(Action::New)
+        .and_then(|()| grant.reach(&workspace))
+        .map_err(|refusal| tool_error(refusal.into()))?;
+    Ok(SessionControlTarget::start(workspace, act))
+}
+
 /// Adds the core's actions to the history `schema`, with each action's
 /// arguments as the core's own schema has them, so the tool and `rho mcp
 /// serve` take the same arguments. An argument several actions take names

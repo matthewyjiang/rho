@@ -43,9 +43,7 @@ pub enum TriggersCommand {
         #[arg(value_name = "NAME")]
         name: String,
         /// Send the text on stdin with the prompt, and don't run the check.
-        ///
-        /// Required when stdin is a pipe or redirected file, as for `rho
-        /// run`.
+        /// Without this, stdin is not read.
         #[arg(long)]
         stdin: bool,
     },

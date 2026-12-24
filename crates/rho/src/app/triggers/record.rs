@@ -186,6 +186,18 @@ impl Record {
         self
     }
 
+    /// Whether it is `session`'s too, whose agent then pauses and removes it
+    /// unasked: it runs there, that agent added it, or a run of it is, or was
+    /// last, that session's.
+    pub(super) fn belongs_to(&self, session: &SessionId) -> bool {
+        self.destination() == Some(session)
+            || self.added_by.as_ref() == Some(session)
+            || self
+                .last_run
+                .as_ref()
+                .is_some_and(|run| run.session == *session)
+    }
+
     /// Whether it sends to `session` each time.
     pub(super) fn targets(&self, session: &SessionId) -> bool {
         matches!(&self.trigger.target, TriggerTarget::Session { session: to } if to == session)

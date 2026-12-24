@@ -18,14 +18,6 @@ use crate::{cli::TriggersCommand, daemon::ConnectAs, subagent::unix_now_secs};
 /// Runs `command`; without one, lists, as JSON when `json`.
 pub(super) async fn run(command: Option<TriggersCommand>, json: bool) -> anyhow::Result<()> {
     let command = command.unwrap_or(TriggersCommand::List { json });
-    // Checked before a daemon is asked, or started.
-    if let TriggersCommand::Run { stdin: false, .. } = &command {
-        if crate::stdio::stdin_is_redirected() {
-            anyhow::bail!(
-                "stdin is redirected but --stdin was not set; pass --stdin to send it, or add </dev/null to run without it"
-            );
-        }
-    }
     let client = connect().await?;
     ask(&client, command)
         .await

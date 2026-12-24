@@ -45,6 +45,12 @@ impl TriggerInbox {
         self.triggers.book().waits_for(&self.session)
     }
 
+    /// Whether the session's agent may pause and remove the trigger `name`
+    /// unasked.
+    pub(crate) fn owns(&self, name: &str) -> bool {
+        self.triggers.book().belongs_to(name, &self.session)
+    }
+
     /// Whether a trigger runs in the session, if only by hand.
     pub(crate) fn may_get_runs(&self) -> bool {
         self.triggers.book().targets(&self.session)

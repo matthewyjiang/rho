@@ -25,7 +25,7 @@
 //! deleted, and when the daemon stops. It holds the client's environment, credentials included, so it
 //! lives only here, in memory, is never logged, and has no `Debug`.
 //!
-//! After the daemon starts, news opens no session until clients had time to
+//! After the daemon starts, news opens no closed session until clients had time to
 //! come back: one that attaches first opens its session with its own
 //! environment and MCP servers. News an earlier daemon left undelivered is
 //! tried then too.
@@ -148,11 +148,11 @@ impl Sessions {
     /// tells loaded sessions' clients their pull requests as they change,
     /// and forgets those of sessions deleted behind the daemon's back,
     /// until the daemon starts stopping; then drops every kept opening.
-    /// News opens no session for the first `reconnect`, which is what a
+    /// News opens no closed session for the first `reconnect`, which is what a
     /// client may take to come back to a daemon that restarted: the time a
     /// session sits idle before it unloads, sized for the same (see
     /// `UNLOAD_IDLE_AFTER`).
-    pub(super) async fn poll_pull_requests(&self, reconnect: Duration) {
+    pub(in crate::app::daemon_host) async fn poll_pull_requests(&self, reconnect: Duration) {
         tokio::join!(
             self.pull_requests.service.run(self.stopping.cancelled()),
             self.wake_unloaded(reconnect),

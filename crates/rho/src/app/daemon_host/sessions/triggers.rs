@@ -172,26 +172,13 @@ impl Sessions {
             .collect()
     }
 
-    /// Polls the sessions' pull requests and runs the machine's triggers, the
-    /// two that open a session with no client, until the daemon starts
-    /// stopping.
-    pub(in crate::app::daemon_host) async fn wake_from_outside(
-        self: &Arc<Self>,
-        reconnect: Duration,
-    ) {
-        tokio::join!(
-            self.poll_pull_requests(reconnect),
-            self.run_triggers(reconnect)
-        );
-    }
-
     /// Runs the triggers as they come due, hands their runs to sessions, and
     /// tells the clients that follow them how they stand, until the daemon
     /// starts stopping. Checks run beside each other and beside the opening
     /// of sessions, so one that is slow holds up no other. For the first
     /// `reconnect` a run opens no closed session, as pull request news
     /// ([`Self::poll_pull_requests`]).
-    async fn run_triggers(self: &Arc<Self>, reconnect: Duration) {
+    pub(in crate::app::daemon_host) async fn run_triggers(self: &Arc<Self>, reconnect: Duration) {
         let clients_are_back = Instant::now() + reconnect;
         let mut tasks: JoinSet<Option<Unnamed>> = JoinSet::new();
         // Runs that waited while Rho was off open their sessions one by one

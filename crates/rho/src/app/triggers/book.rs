@@ -418,6 +418,13 @@ impl Book {
         })
     }
 
+    /// Whether the trigger `name` is `session`'s too
+    /// ([`Record::belongs_to`]).
+    pub(super) fn belongs_to(&self, name: &str, session: &SessionId) -> bool {
+        self.get(name)
+            .is_ok_and(|record| record.belongs_to(session))
+    }
+
     /// Whether a trigger sends to `session` each time it runs.
     pub(super) fn targets(&self, session: &SessionId) -> bool {
         self.triggers.iter().any(|record| record.targets(session))
