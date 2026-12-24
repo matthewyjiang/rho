@@ -12,11 +12,12 @@ use ratatui::text::Line;
 
 use super::{
     frame_context::FrameContext,
+    older_rows::MEASURE_SLICE,
     path_links::PathLinker,
     render::{display_width, padded_content_width},
     tool_card_hover::ToolCardTarget,
     tool_card_render::paint_entry_sections,
-    transcript_search::{scan_line, Needle, ScanBuffers, TranscriptMatch, INDEX_SLICE},
+    transcript_search::{scan_line, Needle, ScanBuffers, TranscriptMatch},
     App, ComposerMode, Entry, ToolEntry,
 };
 
@@ -157,9 +158,9 @@ impl ToolEntry {
 
 impl App {
     /// Paints what the cards from entry `from` back to the first one hide,
-    /// newest first, for one [`INDEX_SLICE`]. Returns the entry it got to.
+    /// newest first, for one [`MEASURE_SLICE`]. Returns the entry it got to.
     pub(super) fn index_folded_cards(&mut self, ctx: &FrameContext, from: usize) -> usize {
-        let deadline = Instant::now() + INDEX_SLICE;
+        let deadline = Instant::now() + MEASURE_SLICE;
         let entries = self.history.entries_mut();
         for index in (0..from.min(entries.len())).rev() {
             if ctx.settings.hides_entry(&entries[index]) {

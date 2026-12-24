@@ -10,10 +10,7 @@
 //! streaming text and live tool rows stay current, then applies the step.
 //! Live rows are rescanned every frame; measured rows only when they change.
 
-use std::{
-    ops::Range,
-    time::{Duration, Instant},
-};
+use std::ops::Range;
 
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use ratatui::{backend::Backend, buffer::Buffer, layout::Rect, style::Style, text::Line, Terminal};
@@ -31,12 +28,6 @@ use super::{
     view_composer::{editor_frame, ComposerFrame},
     App, ComposerMode, HistoryScroll, Theme,
 };
-
-/// Measuring time per frame while search indexes a lazily measured resume:
-/// one 60 Hz frame, so keys typed meanwhile still land within a frame or so.
-/// One entry can overrun it; the slowest measured on a real 957-entry resume
-/// took 14 ms (release).
-pub(super) const INDEX_SLICE: Duration = Duration::from_millis(16);
 
 /// One hit: an absolute history row and the display columns it covers.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -144,10 +135,10 @@ impl TranscriptSearch {
     /// Move every stored row down by `rows` inserted above them, then add the
     /// hits found in those rows.
     fn shift_down(&mut self, rows: usize, hits_above: Vec<TranscriptMatch>) {
-        self.anchor_line = self.anchor_line.saturating_add(rows);
-        if let HistoryScroll::Manual { top_line } = &mut self.origin {
-            *top_line = top_line.saturating_add(rows);
+        if self.origin != HistoryScroll::Top {
+            self.anchor_line = self.anchor_line.saturating_add(rows);
         }
+        self.origin = self.origin.moved(rows as isize);
         if let Some(searched) = &mut self.searched {
             searched.static_len = searched.static_len.saturating_add(rows);
         }
@@ -386,29 +377,22 @@ impl App {
         Ok(())
     }
 
-    /// Search is open and has older rows to measure, or folded cards to look
-    /// into. The event loops keep painting frames until this clears.
-    pub(super) fn transcript_search_indexing(&self) -> bool {
+    /// Find is open and has folded cards to look into.
+    pub(super) fn folded_cards_due(&self) -> bool {
         match self.input_ui.composer() {
             ComposerMode::TranscriptSearch(search) => {
-                self.history.has_unmeasured_prefix()
-                    || (search.folds_from > 0 && !search.editor.value.is_empty())
+                search.folds_from > 0 && !search.editor.value.is_empty()
             }
             _ => false,
         }
     }
 
-    /// Frame context for one paint. While search is open this first measures
-    /// up to [`INDEX_SLICE`] of older rows, then brings matches up to date.
+    /// Frame context for one paint. While search is open this also brings
+    /// matches up to date.
     pub(super) fn search_frame_context(&mut self, area: Rect) -> FrameContext {
-        let mut ctx = self.frame_context(area);
+        let mut ctx = self.paint_context(area);
         if !matches!(self.input_ui.composer(), ComposerMode::TranscriptSearch(_)) {
             return ctx;
-        }
-        if self.history.has_unmeasured_prefix() {
-            let deadline = Instant::now() + INDEX_SLICE;
-            self.measure_history_prefix_until(&ctx.layout, ctx.settings, deadline);
-            ctx = self.frame_context(area);
         }
         let shifted = self.follow_measured_prefix(&ctx);
         let relabeled = self.advance_folded_index(&ctx);

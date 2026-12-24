@@ -20,6 +20,7 @@ use rho_sdk::ToolCallId;
 use super::{
     composer_chrome::join_footer_parts,
     frame_context::FrameContext,
+    older_rows::Wanted,
     render::{styled_line, truncate_one_line, LineFill},
     tool_card_hover::ToolCardTarget,
     tool_output_ui::{card_has_output, card_output, tool_output_toggleable},
@@ -154,12 +155,6 @@ impl CardSelection {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Step {
-    Older,
-    Newer,
-}
-
 impl App {
     /// Moves the keyboard to the lowest card on screen, or else to the
     /// nearest one above, or below.
@@ -175,20 +170,66 @@ impl App {
         }
         // Keys still pending as a paste belong to the message.
         self.flush_pending_paste_burst();
-        let ctx = self.card_context(terminal)?;
-        let bottom = self
-            .visible_history_start(ctx.history_len, view_height(&ctx))
-            .saturating_add(view_height(&ctx));
-        let Some(card) = self.card_near(&ctx, bottom.saturating_sub(1)) else {
+        if self.history.scroll() == HistoryScroll::Top {
+            // The rows in view stay, not the place at the top.
+            self.history
+                .scroll_chrome_mut()
+                .restore(HistoryScroll::Manual { top_line: 0 });
+        }
+        self.go_to(Wanted::Card, terminal_area(terminal)?);
+        Ok(())
+    }
+
+    /// Selects the lowest card on screen or the nearest one above, or, with
+    /// every row measured, below. Returns false while older rows may have it.
+    pub(super) fn reach_card(&mut self, ctx: &FrameContext, area: Rect) -> bool {
+        if !matches!(self.input_ui.composer(), ComposerMode::Input) {
+            return true;
+        }
+        let height = view_height(ctx);
+        let bottom = self.visible_history_start(ctx.history_len, height) + height;
+        let above = self.cards(ctx).rev().find(|card| card.lines.start < bottom);
+        let above = above.filter(|card| self.measured_above(ctx, card.lines.start));
+        if above.is_none() && self.history.has_unmeasured_prefix() {
+            return false;
+        }
+        let Some(card) = above.or_else(|| self.cards(ctx).next()) else {
             self.set_status("no cards yet");
-            return Ok(());
+            return true;
         };
         let follow_end = self.history.scroll() == HistoryScroll::Bottom;
+        self.show_card(card, follow_end, area);
+        true
+    }
+
+    /// Selects the card before the selected one. Returns false when no
+    /// measured row has it.
+    pub(super) fn reach_older_card(&mut self, ctx: &FrameContext, area: Rect) -> bool {
+        // What happened since the last frame may have moved it.
+        self.sync_card_selection(ctx);
+        let ComposerMode::Cards(CardSelection {
+            place: Some(place),
+            follow_end,
+            ..
+        }) = self.input_ui.composer()
+        else {
+            return true;
+        };
+        let (line, follow_end) = (place.lines.start, *follow_end);
+        let card = self.cards(ctx).rev().find(|card| card.lines.start < line);
+        let card = card.filter(|card| self.measured_above(ctx, card.lines.start));
+        let Some(card) = card else {
+            return false;
+        };
+        self.show_card(card, follow_end, area);
+        true
+    }
+
+    fn show_card(&mut self, card: Card, follow_end: bool, area: Rect) {
         self.input_ui
             .set_composer(ComposerMode::Cards(CardSelection::new(card, follow_end)));
-        let ctx = self.card_context(terminal)?;
+        let ctx = self.frame_context(area);
         self.sync_card_selection(&ctx);
-        Ok(())
     }
 
     /// Keys while the keyboard is on the cards. Scrolling keys are routed
@@ -222,8 +263,8 @@ impl App {
             self.input_ui.resume_request();
         } else if plain {
             match key.code {
-                KeyCode::Up => self.step_card(Step::Older, terminal)?,
-                KeyCode::Down => self.step_card(Step::Newer, terminal)?,
+                KeyCode::Up => self.go_to(Wanted::OlderCard, terminal_area(terminal)?),
+                KeyCode::Down => self.select_newer_card(terminal_area(terminal)?),
                 KeyCode::Char('c') => self.copy_selected_card(terminal)?,
                 // To a request that waits, as from the message.
                 KeyCode::Tab if self.input_ui.request_above_message().is_some() => {
@@ -273,7 +314,7 @@ impl App {
             if place.scroll != scroll {
                 // The person scrolled.
                 selection.follow_end = false;
-            } else if scroll != HistoryScroll::Bottom {
+            } else if matches!(scroll, HistoryScroll::Manual { .. }) {
                 top = line.saturating_add_signed(-place.row);
                 // A request that opened, or a smaller window, took its row.
                 let row = usize::try_from(place.row).ok();
@@ -290,7 +331,8 @@ impl App {
         let held = HistoryScroll::Manual {
             top_line: top.min(ctx.history_len.saturating_sub(height)),
         };
-        let moved = reveal.is_some() || (scroll != HistoryScroll::Bottom && scroll != held);
+        let moved =
+            reveal.is_some() || (matches!(scroll, HistoryScroll::Manual { .. }) && scroll != held);
         if chosen.is_some() && top != current {
             // The person went to a card elsewhere.
             selection.follow_end = false;
@@ -322,6 +364,43 @@ impl App {
                 ..
             }) => Some(place.lines.start),
             _ => None,
+        }
+    }
+
+    /// The transcript entry of the selected card.
+    pub(super) fn selected_entry(&self) -> Option<usize> {
+        match self.input_ui.composer() {
+            ComposerMode::Cards(CardSelection {
+                target:
+                    CardTarget::Tool(ToolCardTarget::Transcript(entry))
+                    | CardTarget::Block { entry, .. },
+                ..
+            }) => Some(*entry),
+            _ => None,
+        }
+    }
+
+    /// Moves the selected card's place by `rows`, and the view it was in by
+    /// `view`.
+    pub(super) fn move_selected_card(&mut self, rows: isize, view: isize) {
+        if let ComposerMode::Cards(CardSelection {
+            place: Some(place), ..
+        }) = self.input_ui.composer_mut()
+        {
+            place.lines.start = place.lines.start.saturating_add_signed(rows);
+            place.lines.end = place.lines.end.saturating_add_signed(rows);
+            place.scroll = place.scroll.moved(view);
+        }
+    }
+
+    /// Every row was measured again, and the view kept the text at its top. A
+    /// selected card that starts above it may be another number of rows away
+    /// now, so the next frame takes its new place. Not if the person scrolled
+    /// since the last frame, which its old place still tells.
+    pub(super) fn let_go_of_card_above_view(&mut self) {
+        let scroll = self.history.scroll();
+        if let ComposerMode::Cards(selection) = self.input_ui.composer_mut() {
+            (selection.place).take_if(|place| place.row < 0 && place.scroll == scroll);
         }
     }
 
@@ -391,33 +470,23 @@ impl App {
         }
     }
 
-    fn step_card<B: Backend>(
-        &mut self,
-        step: Step,
-        terminal: &mut Terminal<B>,
-    ) -> Result<(), B::Error> {
-        let ctx = self.card_context(terminal)?;
+    fn select_newer_card(&mut self, area: Rect) {
+        let ctx = self.frame_context(area);
         // What happened since the last frame may have moved it.
         self.sync_card_selection(&ctx);
-        let ComposerMode::Cards(selection) = self.input_ui.composer() else {
-            return Ok(());
+        let ComposerMode::Cards(CardSelection {
+            place: Some(place),
+            follow_end,
+            ..
+        }) = self.input_ui.composer()
+        else {
+            return;
         };
-        let Some(place) = &selection.place else {
-            return Ok(());
-        };
-        let line = place.lines.start;
-        let follow_end = selection.follow_end;
-        let next = match step {
-            Step::Older => self.cards(&ctx).rev().find(|card| card.lines.start < line),
-            Step::Newer => self.cards(&ctx).find(|card| card.lines.start > line),
-        };
+        let (line, follow_end) = (place.lines.start, *follow_end);
+        let next = self.cards(&ctx).find(|card| card.lines.start > line);
         if let Some(card) = next {
-            *self.input_ui.composer_mut() =
-                ComposerMode::Cards(CardSelection::new(card, follow_end));
-            let ctx = self.card_context(terminal)?;
-            self.sync_card_selection(&ctx);
+            self.show_card(card, follow_end, area);
         }
-        Ok(())
     }
 
     /// Leaving the cards, if the keyboard is on them, keeps the view where it
@@ -485,8 +554,7 @@ impl App {
         &mut self,
         terminal: &mut Terminal<B>,
     ) -> Result<FrameContext, B::Error> {
-        let size = terminal.size()?;
-        Ok(self.frame_context(Rect::new(0, 0, size.width, size.height)))
+        Ok(self.frame_context(terminal_area(terminal)?))
     }
 
     /// The card at `line`, or the closest before it, or else the first.
@@ -562,6 +630,11 @@ impl App {
             Entry::Surface(_) => Vec::new(),
         }
     }
+}
+
+fn terminal_area<B: Backend>(terminal: &Terminal<B>) -> Result<Rect, B::Error> {
+    let size = terminal.size()?;
+    Ok(Rect::new(0, 0, size.width, size.height))
 }
 
 /// The cards of the live batch, whose rows end the document.

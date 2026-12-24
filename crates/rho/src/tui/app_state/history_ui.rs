@@ -5,6 +5,7 @@ use std::time::{Duration, Instant};
 use crate::tui::{
     history_cache::HistoryLineCache,
     markdown_image,
+    older_rows::{Anchor, Wanted},
     scrollbar::{HistoryScrollChrome, HistoryScrollbarDrag},
     text_selection::{CopyNotice, TextSelection},
     Entry, HistoryScroll, SessionHeaderCache,
@@ -28,6 +29,12 @@ pub(in crate::tui) struct HistoryUi {
     text_selection: Option<TextSelection>,
     copy_notice: Option<CopyNotice>,
     session_header_cache: Option<SessionHeaderCache>,
+    /// The last frame left older rows to measure.
+    older_rows_due: bool,
+    /// What a key asked for and the rows measured so far don't have.
+    wanted: Option<Wanted>,
+    /// The place of the view when its rows were dropped, for the next layout.
+    held_anchor: Option<Anchor>,
 }
 
 impl HistoryUi {
@@ -102,6 +109,42 @@ impl HistoryUi {
         self.lines.has_unmeasured_prefix()
     }
 
+    pub(in crate::tui) fn older_rows_due(&self) -> bool {
+        self.older_rows_due
+    }
+
+    pub(in crate::tui) fn set_older_rows_due(&mut self, due: bool) {
+        self.older_rows_due = due;
+    }
+
+    /// Keeps `anchor` for the next layout, over rows that are dropped.
+    pub(in crate::tui) fn hold_anchor(&mut self, anchor: Anchor) {
+        self.held_anchor = Some(anchor);
+    }
+
+    pub(in crate::tui) fn take_held_anchor(&mut self) -> Option<Anchor> {
+        self.held_anchor.take()
+    }
+
+    pub(in crate::tui) fn wanted(&self) -> Option<Wanted> {
+        self.wanted
+    }
+
+    pub(in crate::tui) fn set_wanted(&mut self, wanted: Option<Wanted>) {
+        self.wanted = wanted;
+    }
+
+    /// Moves marks in the text by `rows` and the view by `view`.
+    pub(in crate::tui) fn move_rows(&mut self, rows: isize, view: isize) {
+        self.scroll.move_rows(rows, view);
+        if let Some(selection) = &mut self.text_selection {
+            selection.move_rows(rows);
+        }
+        if let Some(line) = &mut self.hovered_code_block_copy {
+            *line = line.saturating_add_signed(rows);
+        }
+    }
+
     pub(in crate::tui) fn measured_from(&self) -> usize {
         self.lines.measured_from()
     }
@@ -140,6 +183,7 @@ impl HistoryUi {
     }
 
     pub(in crate::tui) fn scroll_to_bottom(&mut self) {
+        self.wanted = None;
         self.scroll.scroll_to_bottom();
     }
 

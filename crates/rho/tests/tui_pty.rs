@@ -1494,6 +1494,14 @@ fn text_selection_highlight_follows_drag_before_release() {
     assert_pass("text_selection_drag");
 }
 
+// Covers: scrolling a resumed session reaches its first rows and the header,
+// and find reaches the header and returns to the same rows.
+// Owner: interactive TUI
+#[test]
+fn resume_scrollback() {
+    assert_pass("resume_scrollback");
+}
+
 // Covers: find steps through matches, and Esc and Enter leave it as they say.
 // Owner: interactive TUI
 #[test]

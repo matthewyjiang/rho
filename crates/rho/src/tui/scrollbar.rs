@@ -68,6 +68,7 @@ impl HistoryScrollChrome {
         let max_start = content_len.saturating_sub(viewport_len);
         match self.scroll {
             HistoryScroll::Bottom => max_start,
+            HistoryScroll::Top => 0,
             HistoryScroll::Manual { top_line } => top_line.min(max_start),
         }
     }
@@ -82,11 +83,18 @@ impl HistoryScrollChrome {
     pub(super) fn restore(&mut self, scroll: HistoryScroll) {
         match scroll {
             HistoryScroll::Bottom => self.scroll_to_bottom(),
-            HistoryScroll::Manual { .. } => {
+            HistoryScroll::Top | HistoryScroll::Manual { .. } => {
                 self.scroll = scroll;
                 self.drag = None;
             }
         }
+    }
+
+    /// Moves the view by `view` after `rows` came in above, or went.
+    pub(super) fn move_rows(&mut self, rows: isize, view: isize) {
+        self.scroll = self.scroll.moved(view);
+        // Not rows that shrank or grew, as `clamp` would take them for.
+        self.clamped_content_len = self.clamped_content_len.saturating_add_signed(rows);
     }
 
     pub(super) fn scroll_by(&mut self, content_len: usize, viewport_len: usize, delta: isize) {
@@ -164,6 +172,7 @@ impl HistoryScrollChrome {
         let max_start = content_len.saturating_sub(viewport_len);
         match self.scroll {
             HistoryScroll::Bottom => self.drag = None,
+            HistoryScroll::Top => {}
             HistoryScroll::Manual { top_line } if top_line > max_start && shrank => {
                 self.scroll = HistoryScroll::Bottom;
                 self.hide();
@@ -492,37 +501,6 @@ impl HistoryScrollbar {
 
     fn max_top_line(&self) -> usize {
         self.content_len.saturating_sub(self.viewport_len)
-    }
-}
-
-/// Extra unmeasured rows to wrap when scrolling up through a suffix-lazy transcript.
-///
-/// While a prefix is unmeasured the session header is not in the scroll
-/// document, so line 0 is the measured body start.
-pub(super) fn unmeasured_prefix_scroll_need(
-    start: usize,
-    delta: isize,
-    has_unmeasured_prefix: bool,
-) -> usize {
-    if delta >= 0 || !has_unmeasured_prefix {
-        return 0;
-    }
-    delta.unsigned_abs().saturating_sub(start)
-}
-
-/// Extra unmeasured rows to wrap when the scrollbar sits at the measured top.
-///
-/// Same bound as one page-up: a long resume must not wrap the whole transcript
-/// on a single click. Continued drag at line 0 pulls the next pane.
-pub(super) fn unmeasured_prefix_scrollbar_top_need(
-    start: usize,
-    has_unmeasured_prefix: bool,
-    viewport: usize,
-) -> usize {
-    if start > 0 || !has_unmeasured_prefix {
-        0
-    } else {
-        viewport.max(1)
     }
 }
 

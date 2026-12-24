@@ -99,6 +99,8 @@ impl App {
         }
         self.sync_path_workspace();
         self.settle_draft();
+        // Only a drawn transcript measures more of itself.
+        self.history.set_older_rows_due(false);
         self.draw_frame(terminal)?;
         // Rendering queued the path mentions it met; check them off the UI thread.
         self.start_path_check();

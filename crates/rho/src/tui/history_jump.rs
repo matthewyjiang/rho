@@ -3,8 +3,9 @@
 use std::time::Instant;
 
 use crossterm::event::KeyEvent;
+use ratatui::layout::Rect;
 
-use super::{frame_context::FrameContext, App, Entry, HistoryScroll};
+use super::{frame_context::FrameContext, older_rows::Wanted, App, Entry, HistoryScroll};
 
 /// Where a key takes the transcript.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -29,27 +30,49 @@ impl App {
     /// Goes to the start, or puts a message the person sent on the first row.
     /// The view stays there while a reply streams in, except past the last
     /// message, where it follows the end again.
-    pub(super) fn jump_history(&mut self, ctx: &FrameContext, jump: HistoryJump) {
+    pub(super) fn jump_history(&mut self, area: Rect, jump: HistoryJump) {
         self.reveal_history_scrollbar(Instant::now());
         self.history.set_scrollbar_drag(None);
-        let height = ctx.layout.history_content.height as usize;
+        match jump {
+            HistoryJump::Top => {
+                let ctx = self.frame_context(area);
+                if !fits(&ctx) {
+                    self.history.scroll_chrome_mut().restore(HistoryScroll::Top);
+                }
+            }
+            // Nothing is above it.
+            HistoryJump::PreviousMessage if self.history.scroll() == HistoryScroll::Top => {}
+            HistoryJump::PreviousMessage => self.go_to(Wanted::PreviousMessage, area),
+            HistoryJump::NextMessage => {
+                let ctx = self.frame_context(area);
+                let height = usize::from(ctx.layout.history_content.height);
+                let start = self.visible_history_start(ctx.history_len, height);
+                let last_top = ctx.history_len.saturating_sub(height);
+                let next = self.message_rows(&ctx).find(|line| *line > start);
+                match next.filter(|line| *line < last_top) {
+                    Some(line) => self.show_from_message(&ctx, line),
+                    None => self.scroll_history_to_bottom(),
+                }
+            }
+        }
+    }
+
+    /// Goes to the message before the view, if a measured row has one.
+    pub(super) fn reach_previous_message(&mut self, ctx: &FrameContext) -> bool {
+        let height = usize::from(ctx.layout.history_content.height);
         let start = self.visible_history_start(ctx.history_len, height);
-        let line = match jump {
-            HistoryJump::Top => Some(0),
-            HistoryJump::PreviousMessage => self.message_rows(ctx).rev().find(|line| *line < start),
-            HistoryJump::NextMessage => self
-                .message_rows(ctx)
-                .find(|line| *line > start)
-                .filter(|line| *line < ctx.history_len.saturating_sub(height)),
-        };
-        match line {
-            // With all of it on screen, every row already shows.
-            Some(line) if ctx.history_len > height => self
-                .history
+        let line = self.message_rows(ctx).rev().find(|line| *line < start);
+        if let Some(line) = line {
+            self.show_from_message(ctx, line);
+        }
+        line.is_some()
+    }
+
+    fn show_from_message(&mut self, ctx: &FrameContext, line: usize) {
+        if !fits(ctx) {
+            self.history
                 .scroll_chrome_mut()
-                .restore(HistoryScroll::Manual { top_line: line }),
-            None if jump == HistoryJump::NextMessage => self.scroll_history_to_bottom(),
-            _ => {}
+                .restore(HistoryScroll::Manual { top_line: line });
         }
     }
 
@@ -65,4 +88,9 @@ impl App {
             .filter_map(|(index, _)| rows.entry_line_range(index))
             .map(move |range| header + range.start)
     }
+}
+
+/// With all of it on screen, every row already shows.
+fn fits(ctx: &FrameContext) -> bool {
+    ctx.history_len <= usize::from(ctx.layout.history_content.height)
 }

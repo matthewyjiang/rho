@@ -271,7 +271,6 @@ impl App {
                         now,
                         super::HISTORY_SCROLLBAR_REVEAL_DURATION,
                     );
-                    self.reveal_unmeasured_history_at_scrollbar_top(&layout, settings);
                 } else if layout.jump_to_bottom.is_some_and(|rect| {
                     rect.contains(ratatui::layout::Position { x: column, y: row })
                 }) {
@@ -356,7 +355,6 @@ impl App {
                     self.clear_hovered_copy_buttons();
                     if let Some(scrollbar) = layout.history_scrollbar {
                         self.history.scroll_chrome_mut().drag_to(scrollbar, row);
-                        self.reveal_unmeasured_history_at_scrollbar_top(&layout, settings);
                     }
                 } else if self.input_ui.selection_dragging() {
                     if let Some(index) =

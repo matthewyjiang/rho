@@ -5,6 +5,7 @@ use ratatui::text::Line;
 mod code_blocks;
 mod incremental;
 mod links;
+mod unmeasured;
 
 use incremental::IncrementalEntryCache;
 
@@ -130,8 +131,8 @@ impl HistoryRenderSettings {
 #[derive(Default)]
 pub(super) struct HistoryLineCache {
     settings: Option<HistoryRenderSettings>,
-    /// First transcript index stored in [`Self::entries`]. Earlier entries stay
-    /// unmeasured until scroll asks for them.
+    /// First transcript index stored in [`Self::entries`]. Earlier entries are
+    /// not measured yet; see [`unmeasured`].
     measured_from: usize,
     /// Rendered payload for `transcript[measured_from..]`.
     entries: Vec<CachedEntry>,
@@ -166,24 +167,6 @@ pub(super) struct HistoryLineCache {
 }
 
 impl HistoryLineCache {
-    /// Drop measured rows and treat `len` as the next unmeasured transcript
-    /// length. The next paint measures a suffix instead of wrapping 0..len.
-    pub(super) fn mark_unmeasured(&mut self, len: usize) {
-        self.measured_from = len;
-        self.clear_rendered();
-        self.dirty_from = None;
-    }
-
-    /// Earlier transcript entries exist but have no wrapped rows yet.
-    pub(super) fn has_unmeasured_prefix(&self) -> bool {
-        self.measured_from > 0
-    }
-
-    /// First transcript entry with wrapped rows; entries before it are unmeasured.
-    pub(super) fn measured_from(&self) -> usize {
-        self.measured_from
-    }
-
     /// Changes whenever measured rows change other than by prepending older
     /// entries; see the `revision` field.
     pub(super) fn revision(&self) -> u64 {
@@ -216,6 +199,9 @@ impl HistoryLineCache {
     /// hidden: a hidden run's summary row is only refreshed by suffix rebuilds.
     pub(super) fn resplice_entries(&mut self, indices: impl IntoIterator<Item = usize>) {
         self.appended_entry = None;
+        // An unmeasured entry has no rows to replace.
+        let measured_from = self.measured_from;
+        let indices = indices.into_iter().filter(|index| *index >= measured_from);
         if self.dirty_from.is_some() {
             // Already doing a suffix rebuild; fold the earliest index into it.
             for index in indices {
@@ -267,63 +253,6 @@ impl HistoryLineCache {
     ) -> usize {
         self.ensure_current(entries, settings, image_resolver);
         self.total_lines()
-    }
-
-    /// Measure from the tail until `min_lines` rows exist or the transcript
-    /// starts. Leaves earlier entries unmeasured.
-    pub(super) fn ensure_suffix(
-        &mut self,
-        entries: &[Entry],
-        settings: HistoryRenderSettings,
-        min_lines: usize,
-        image_resolver: EntryImageResolver<'_>,
-    ) {
-        self.ensure_current(entries, settings, image_resolver);
-        if self.total_lines() >= min_lines || self.measured_from == 0 {
-            return;
-        }
-        self.grow_prefix(
-            entries,
-            settings,
-            min_lines.saturating_sub(self.total_lines()),
-            image_resolver,
-        );
-    }
-
-    /// Render earlier entries until `extra_lines` more rows exist or the
-    /// transcript starts. Returns how many lines were prepended.
-    pub(super) fn grow_prefix(
-        &mut self,
-        entries: &[Entry],
-        settings: HistoryRenderSettings,
-        extra_lines: usize,
-        image_resolver: EntryImageResolver<'_>,
-    ) -> usize {
-        if extra_lines == 0 || self.measured_from == 0 {
-            return 0;
-        }
-        self.ensure_current(entries, settings, image_resolver);
-        let before = self.total_lines();
-        let target = before.saturating_add(extra_lines);
-        let mut prepended = Vec::new();
-        let mut added_lines = 0usize;
-        while self.measured_from > 0 && before.saturating_add(added_lines) < target {
-            let Some(cached) =
-                self.take_previous_unmeasured_entry(entries, settings, image_resolver)
-            else {
-                break;
-            };
-            added_lines = added_lines.saturating_add(cached.lines.len());
-            prepended.push(cached);
-        }
-        if prepended.is_empty() {
-            return 0;
-        }
-        prepended.reverse();
-        prepended.append(&mut self.entries);
-        self.entries = prepended;
-        self.recompute_ranges();
-        self.total_lines().saturating_sub(before)
     }
 
     /// Absolute-line code-block projection, sorted by line. Test helper for
@@ -508,7 +437,14 @@ impl HistoryLineCache {
         visible
     }
 
-    fn total_lines(&self) -> usize {
+    /// The last entry with cached rows.
+    pub(super) fn last_measured_entry(&self) -> Option<usize> {
+        let last = self.entries.len().checked_sub(1)?;
+        Some(self.measured_from + last)
+    }
+
+    /// Measured transcript rows.
+    pub(super) fn total_lines(&self) -> usize {
         self.entry_ranges.last().map_or(0, |range| range.end)
     }
 
@@ -547,33 +483,6 @@ impl HistoryLineCache {
 
     fn cache_index(&self, transcript_index: usize) -> Option<usize> {
         transcript_index.checked_sub(self.measured_from)
-    }
-
-    fn take_previous_unmeasured_entry(
-        &mut self,
-        entries: &[Entry],
-        settings: HistoryRenderSettings,
-        image_resolver: EntryImageResolver<'_>,
-    ) -> Option<CachedEntry> {
-        let index = self.measured_from.checked_sub(1)?;
-        if index >= entries.len() {
-            self.measured_from = 0;
-            return None;
-        }
-        #[cfg(test)]
-        {
-            self.entry_renders = self.entry_renders.saturating_add(1);
-        }
-        let cached = render_cache_entry(
-            entries,
-            index,
-            settings,
-            self.open_stream_tail,
-            self.paths.as_mut(),
-            image_resolver,
-        );
-        self.measured_from = index;
-        Some(cached)
     }
 
     fn soft_resplice_indices(&self, delta: SoftSettingsDelta, entries: &[Entry]) -> Vec<usize> {

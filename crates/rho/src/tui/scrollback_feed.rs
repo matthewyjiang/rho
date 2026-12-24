@@ -301,8 +301,6 @@ struct SettledFeed {
     mark_row: usize,
     /// Rows at the top of the screen to push back into scrollback first.
     foreign_rows: u16,
-    /// Whether entries were measured, which changes the frame's history.
-    measured: bool,
 }
 
 impl App {
@@ -348,12 +346,9 @@ impl App {
         if !self.surfaces.has_keyboard() {
             self.scroll_history_to_bottom();
         }
-        let mut ctx = self.frame_context(area);
+        let ctx = self.frame_context(area);
         let settings = ctx.settings;
         let settled = self.settle_feed_mark(settings, size);
-        if settled.measured {
-            ctx = self.frame_context(area);
-        }
         let document = settled.document;
         let (mut rows, end) = match feed_rows {
             FeedRows::Write => {
@@ -456,10 +451,9 @@ impl App {
     }
 
     /// Brings the mark up to date with the transcript ([`FeedMark::rewound`])
-    /// and the last paint's width ([`FeedMark::rewrapped`]), measures every
-    /// entry from it on, so its rows have numbers, then follows a resize
-    /// since the last paint ([`ScrollbackFeed::rewind_after_resize`]). Takes
-    /// `size` and `settings` as the last paint's from then on.
+    /// and the last paint's width ([`FeedMark::rewrapped`]), then follows a
+    /// resize since the last paint ([`ScrollbackFeed::rewind_after_resize`]).
+    /// Takes `size` and `settings` as the last paint's from then on.
     fn settle_feed_mark(&mut self, settings: HistoryRenderSettings, size: Size) -> SettledFeed {
         let operated = self.surfaces.operated_entry(self.history.entries());
         let removed_from = self.history.take_removed_from();
@@ -486,15 +480,6 @@ impl App {
                 feed.mark = feed.mark.rewrapped(&old, &new);
             }
         }
-        let first = match self.feed_mut().mark {
-            FeedMark::Entry { index, .. } => index,
-            FeedMark::Header(_) => 0,
-        };
-        let measured = self.history.measured_from() > first;
-        if measured {
-            // In one pass: each prepend rebuilds the cache's ranges.
-            self.grow_measured_history_prefix(settings, /*extra_lines*/ usize::MAX);
-        }
         let header_len = self.visible_session_header_len(settings.width);
         let document = FeedDocument {
             header_len,
@@ -518,7 +503,6 @@ impl App {
             document,
             mark_row: rewind.mark_row,
             foreign_rows: rewind.foreign_rows,
-            measured,
         }
     }
 
