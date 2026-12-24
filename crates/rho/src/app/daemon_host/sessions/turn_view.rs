@@ -180,6 +180,12 @@ impl DaemonView {
         self.tell_start(PromptStart::Began);
     }
 
+    /// Whether the turn's prompt was accepted ([`Self::accepted`]) and the
+    /// turn has yet to begin it ([`Self::began`]), so nothing of it is saved.
+    pub(super) fn owes_prompt(&self) -> bool {
+        *self.start.borrow() == PromptStart::Began && self.message.is_pending()
+    }
+
     /// Takes the model turn's events until it drops its sender, opening
     /// and withdrawing input requests whose answers go to `control`. Holds
     /// `control` until then: a turn whose control channel closes fails, and

@@ -5,24 +5,26 @@
 //! interrupts, if the turn may be continued (see `jobs`): only a turn that
 //! began, with no time limit, of a session whose client takes the turns the
 //! daemon starts (`idle_wake: turn`, see [`super::idle_wake`]), as its setup
-//! records. One the stop cut short before it saved its prompt has nothing
-//! to continue: a prompt still waiting for its turn to begin is refused as
+//! records. One the stop cut short before it saved its prompt has nothing to
+//! continue: a prompt still waiting for its turn to begin is refused as
 //! stopping, which a client such as the TUI sends again to the restarted
 //! daemon. A prompt answered before its turn began, as one queued for
-//! capacity or waiting on a handoff (`DaemonView::accepted`), is lost with
-//! the turn either way. A continuing turn counts as begun from its start,
-//! since it carries on the interrupted turn's work. The turn that
-//! continues it is one the daemon starts, with no limit, so a session
-//! opened to take no such turns, as `rho run --detach`'s is, or a turn
-//! that had a limit, stays interrupted. The daemon the restart re-executes
-//! takes the marks as it starts, and every daemon start clears them, so a
-//! turn is continued at most once and only right after the restart that
-//! cut it short: a stop, a crash, a signal, or a client's cancel never
-//! continues one. A session session control opened has no client to
-//! attach, so its turn stays interrupted, even one the daemon takes turns
-//! for since it reports to its starter; the session that started that
-//! turn is told so (see `peer_wake`). A continuing turn tells the session that
-//! started the interrupted one of its end, as that turn would have.
+//! capacity or waiting on a handoff (`DaemonView::accepted`), is saved as
+//! the stop ends its turn, which then counts as begun; in a session on
+//! another runtime it is lost with the turn. A continuing turn counts as
+//! begun from its start, since it carries on the interrupted turn's work.
+//! The turn that continues it is one the daemon starts, with no limit, so a
+//! session opened to take no such turns, as `rho run --detach`'s is, or a
+//! turn that had a limit, stays interrupted. The daemon the restart
+//! re-executes takes the marks as it starts, and every daemon start clears
+//! them, so a turn is continued at most once and only right after the
+//! restart that cut it short: a stop, a crash, a signal, or a client's
+//! cancel never continues one. A session session control opened has no
+//! client to attach, so its turn stays interrupted, even one the daemon
+//! takes turns for since it reports to its starter; the session that started
+//! that turn is told so (see `peer_wake`). A continuing turn tells the
+//! session that started the interrupted one of its end, as that turn would
+//! have.
 //!
 //! A session's idle watcher, which starts as the attach adds the session,
 //! can find a result waiting before the attach takes the turn lock, such as
