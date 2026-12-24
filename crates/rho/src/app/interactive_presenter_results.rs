@@ -76,10 +76,6 @@ pub(super) fn shell_result_card(
             None => format!("exit {status}"),
         };
         card.push_fact(ToolFact::Meta { text });
-    } else if parsed.running {
-        card.push_fact(ToolFact::Meta {
-            text: "running".into(),
-        });
     } else if let Some(ms) = parsed.duration_ms {
         // Success omits `exit code: 0` on the wire; the card still shows timing.
         card.push_fact(ToolFact::Exit {

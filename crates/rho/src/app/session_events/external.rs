@@ -199,7 +199,7 @@ impl ExternalEvents {
         std::mem::take(&mut self.open)
             .into_iter()
             .map(|(id, mut card)| {
-                card.status = status;
+                crate::presentation::close_running_card(&mut card, status);
                 WireEvent::tool_call(ToolCallUpdate {
                     display: Some(Presentation::Card(card)),
                     ..status_update(id, tool_status(status))

@@ -101,7 +101,7 @@ impl EventRenderer {
         let mut effects = self.release_held();
         let mut cut_off = Vec::new();
         for (id, mut card) in self.open_cards.take() {
-            card.status = ToolCardStatus::Interrupted;
+            crate::presentation::close_running_card(&mut card, ToolCardStatus::Interrupted);
             cut_off.push(StreamEffect::Attachment(AttachmentEvent::ToolFinished {
                 key: Some(id.to_string()),
                 presentation: card.into(),
