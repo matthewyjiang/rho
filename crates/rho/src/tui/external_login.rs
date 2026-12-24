@@ -16,6 +16,7 @@ use crate::cli_runtime::CliExecutable;
 use super::external_editor;
 use super::{
     background_tasks::{SessionOutput, TaskId},
+    setup_screen::NoticeTone,
     App, Entry,
 };
 
@@ -123,8 +124,7 @@ impl App {
                     Ok(())
                 }
                 Err(error) => {
-                    self.insert_entry(&Entry::Error(error.to_string()));
-                    self.set_status(failed_status);
+                    self.fail_sign_in(failed_status, error.to_string());
                     Ok(())
                 }
             },
@@ -180,7 +180,7 @@ impl App {
             })
             .await;
         self.terminal_session = Some(terminal_session);
-        self.program_status.invalidate();
+        self.terminal_returned();
         self.ctrl_c_streak = 0;
         self.input_ui.clear_paste_burst();
         if let Err(resume_error) = suspended_run.resume_result {
@@ -193,7 +193,9 @@ impl App {
 
         // The check can take seconds, and input must work meanwhile.
         let status_line_prefix = spec.copy.status_line_prefix;
-        self.set_status(format!("checking {status_line_prefix}"));
+        let checking = format!("checking {status_line_prefix}");
+        self.note_in_setup(NoticeTone::Info, checking.clone());
+        self.set_status(checking);
         let task = TaskId::ExternalLoginCheck(spec.login);
         self.tasks.abort(|id| *id == task);
         self.tasks.spawn(
@@ -226,6 +228,7 @@ impl App {
         let (message, suffix) = match checked.outcome {
             LoginAuthOutcome::Complete { notice } => {
                 self.set_status(&notice);
+                self.note_in_setup(NoticeTone::Info, notice.clone());
                 if matches!(checked.announcement, CompleteAnnouncement::NoticeAndStatus) {
                     self.insert_entry(&Entry::Notice(notice));
                 }
@@ -234,8 +237,7 @@ impl App {
             LoginAuthOutcome::Incomplete { message } => (message, "incomplete"),
             LoginAuthOutcome::Failed { message } => (message, "failed"),
         };
-        self.insert_entry(&Entry::Error(message));
-        self.set_status(format!("{} {suffix}", checked.status_line_prefix));
+        self.fail_sign_in(format!("{} {suffix}", checked.status_line_prefix), message);
     }
 }
 

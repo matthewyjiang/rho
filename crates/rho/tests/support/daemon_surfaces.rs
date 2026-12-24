@@ -4,14 +4,15 @@
 
 use pretty_assertions::assert_eq;
 use rho_protocol::{
-    methods::{SessionCancel, SessionSurfaceAction},
-    Client, IdleWake, JobState, PromptedBy, Seq, SessionAttachResponse, SessionCancelParams,
+    methods::{SessionAttachQueried, SessionCancel, SessionSurfaceAction},
+    Client, DaemonNotification, IdleWake, JobState, PromptedBy, ReplayWindow, Seq,
+    SessionAttachParams, SessionAttachQuery, SessionAttachResponse, SessionCancelParams,
     SessionEvent, SessionId, SessionSetup, SessionSurfaceActionParams, Surfaces, ToolCallId,
     ToolContent, ToolStatus,
 };
 use serde_json::{json, Value};
 
-use super::sessions::{is_state, settled_job, Follower, Sandbox, UNLOAD_SOON};
+use super::sessions::{is_state, settled_job, Follower, Sandbox, DEADLINE, UNLOAD_SOON};
 
 /// The provider id of the `ui` call every test here prompts.
 const CALL: &str = "show";
@@ -451,6 +452,80 @@ async fn a_cancelled_wait_keeps_its_surface_after_a_reload() {
             surface(&replayed_content).cloned(),
         ),
         (true, Some(ToolStatus::Failed), waiting.clone(), waiting),
+        "log:\n{}",
+        sandbox.isolated.daemon_log()
+    );
+}
+
+// Covers: a client that a window cut off from a surface must get it whole
+// with the next live call that updates it, while a client beside it that
+// has the surface gets the same call as it was made
+// Owner: daemon session feed, over the wire
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_live_update_builds_the_surface_for_the_client_a_window_cut_off() {
+    let ui = |id: &str, surface: &str, express: &str| json!({"id": id, "name": "ui", "arguments": {"surface": surface, "express": express}});
+    let sandbox = Sandbox::new();
+    let client = sandbox.start_daemon("tool-call").await;
+    let session = sandbox.new_session_with_setup(&client, drawing()).await;
+    let (mut uncut, _) = follow(&sandbox, &session).await;
+    for call in [
+        ui("make", "form", "root = Text($/n)\n$/n = 1"),
+        ui("other", "other", "root = Text(\"other\")"),
+    ] {
+        sandbox.prompt_tool_call(&client, &session, &call).await;
+        settled_job(&sandbox, &client, &session).await;
+    }
+    let (cut, mut notifications) = sandbox.connect_following().await;
+    let query = SessionAttachQuery::new(SessionAttachParams {
+        session: session.clone(),
+        after: None,
+        environment: sandbox.client_environment(),
+        setup: drawing(),
+    })
+    .with_window(ReplayWindow::new(1));
+    let attached = cut.request::<SessionAttachQueried>(&query).await.unwrap();
+
+    let update = ui("update", "form", "$/n = 2");
+    sandbox.prompt_tool_call(&client, &session, &update).await;
+    let mut events = Vec::new();
+    while shown_of("update", &events).0 != Some(ToolStatus::Completed) {
+        let notification = tokio::time::timeout(DEADLINE, notifications.recv())
+            .await
+            .expect("the daemon sends the update")
+            .expect("the connection stays open");
+        if let DaemonNotification::SessionEvent(params) = notification {
+            events.push((params.seq, params.event));
+        }
+    }
+    uncut
+        .read_until(|event| {
+            matches!(event, SessionEvent::ToolCall(update)
+                if update.id == ToolCallId::new("update")
+                    && update.status == Some(ToolStatus::Completed))
+        })
+        .await;
+
+    let kinds = |events: &[(Seq, SessionEvent)]| -> Vec<String> {
+        let (_, content) = shown_of("update", events);
+        let Some(ToolContent::Surface { messages, .. }) = surface(&content) else {
+            panic!("expected a surface, got {content:?}");
+        };
+        let keys = messages.iter().flat_map(|m| m.as_object().unwrap().keys());
+        keys.filter(|key| *key != "version").cloned().collect()
+    };
+    assert_eq!(
+        (
+            attached.earlier.is_some(),
+            kinds(&events),
+            kinds(&uncut.events)
+        ),
+        (
+            true,
+            ["deleteSurface", "createSurface", "updateDataModel"]
+                .map(str::to_owned)
+                .to_vec(),
+            vec!["updateDataModel".to_owned()],
+        ),
         "log:\n{}",
         sandbox.isolated.daemon_log()
     );

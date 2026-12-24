@@ -136,6 +136,83 @@ pub(super) const REQUEST_KEEPS_DRAFT_SCENARIO: Scenario = Scenario::new(
     /*smoke*/ false,
 );
 
+/// A form with two questions, neither answered yet.
+const TWO_QUESTIONS: &str = r#"fixture tools call [{"tool":"questionnaire","arguments":{"title":"Migration","questions":[{"id":"db","question":"Which database?","type":"choice","choices":["production","staging"]},{"id":"run","question":"Run it now?","type":"confirm"}]}}]"#;
+
+// Covers: Esc on a question goes to the message box and leaves the form open
+// with what was chosen, and Tab goes back to it; the transcript then shows each
+// answer with its question; dismissing a form lets the turn go on.
+// Owner: interactive TUI (PTY).
+pub(super) const QUESTION_ESC_SCENARIO: Scenario = Scenario::new(
+    "question_esc_keeps_answers",
+    "Step out of a question and back, answer it, then dismiss another",
+    PtySize { rows: 24, cols: 80 },
+    &[
+        Step::WaitText {
+            text: "gpt-5.5",
+            timeout: STARTUP,
+        },
+        Step::SubmitText(TWO_QUESTIONS),
+        Step::WaitText {
+            text: "Enter next",
+            timeout: STREAM,
+        },
+        Step::Phase("esc_keeps_the_answer"),
+        Step::Key(Key::Down),
+        Step::WaitText {
+            text: "→ ● staging",
+            timeout: SETTLE,
+        },
+        Step::Key(Key::Esc),
+        Step::WaitText {
+            text: "Tab answer",
+            timeout: SETTLE,
+        },
+        Step::WaitText {
+            text: "esc abort",
+            timeout: SETTLE,
+        },
+        Step::AssertText("→ ● staging"),
+        Step::Key(Key::Tab),
+        Step::WaitText {
+            text: "Enter next",
+            timeout: SETTLE,
+        },
+        Step::AssertText("→ ● staging"),
+        Step::Phase("answers_follow_their_questions"),
+        Step::Key(Key::Enter),
+        Step::WaitText {
+            text: "Enter submit",
+            timeout: SETTLE,
+        },
+        Step::Key(Key::Enter),
+        Step::WaitText {
+            text: "Which database? → staging",
+            timeout: STREAM,
+        },
+        Step::WaitText {
+            text: "Run it now? → yes",
+            timeout: SETTLE,
+        },
+        super::TURN_IDLE,
+        Step::Phase("dismissed_turn_goes_on"),
+        Step::SubmitText(TWO_QUESTIONS),
+        Step::WaitText {
+            text: "Ctrl+C dismiss",
+            timeout: STREAM,
+        },
+        Step::Key(Key::Ctrl('c')),
+        Step::Key(Key::Ctrl('c')),
+        Step::WaitText {
+            text: "tools calls complete: 1: the user dismissed",
+            timeout: STREAM,
+        },
+        super::TURN_IDLE,
+        Step::ExitCommand,
+    ],
+    /*smoke*/ false,
+);
+
 // Covers: a message whose first word is a path or no command at all is sent
 // as typed, as it is from any other client; a mistyped command says which
 // one was meant and leaves the message as it was.

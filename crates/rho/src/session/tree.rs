@@ -1,5 +1,5 @@
 use std::{
-    collections::{BTreeMap, HashMap, HashSet},
+    collections::{BTreeMap, HashMap},
     fmt, fs,
     io::{BufRead, BufReader},
     path::{Path, PathBuf},
@@ -415,18 +415,19 @@ impl SessionTree {
         mut visit: impl FnMut(&SessionEntry) -> anyhow::Result<()>,
     ) -> anyhow::Result<Self> {
         let mut tree = Self::default();
-        let mut line = String::new();
+        // Bytes: a save cut off within a character is no text yet.
+        let mut line = Vec::new();
 
         loop {
             line.clear();
-            if reader.read_line(&mut line)? == 0 {
+            if reader.read_until(b'\n', &mut line)? == 0 {
                 break;
             }
-            if line.trim().is_empty() {
+            if line.trim_ascii().is_empty() {
                 continue;
             }
-            let terminated = line.ends_with('\n');
-            let entry = match serde_json::from_str::<SessionEntry>(&line) {
+            let terminated = line.ends_with(b"\n");
+            let entry = match serde_json::from_slice::<SessionEntry>(&line) {
                 Ok(entry) => entry,
                 Err(error) if !terminated && error.is_eof() => break,
                 Err(error) => return Err(error.into()),
@@ -521,15 +522,15 @@ impl SessionTree {
     pub(crate) fn path_to(&self, target_id: &NodeId) -> anyhow::Result<Vec<&RestoredNode>> {
         let mut id = target_id;
         let mut path = Vec::new();
-        let mut seen = HashSet::new();
         loop {
-            if !seen.insert(id.clone()) {
-                anyhow::bail!("session tree contains a cycle at node '{id}'");
-            }
             let node = self
                 .nodes
                 .get(id)
                 .ok_or_else(|| anyhow::anyhow!("session tree is missing node '{id}'"))?;
+            // The path has every node already, so this one is a repeat.
+            if path.len() == self.nodes.len() {
+                anyhow::bail!("session tree contains a cycle at node '{id}'");
+            }
             path.push(node);
             let Some(parent_id) = node.parent_id() else {
                 break;
@@ -627,6 +628,21 @@ impl SessionTree {
     /// session's turns from it on; `None` when no handoff there.
     pub(super) fn latest_handoff(&self) -> anyhow::Result<Option<&rho_protocol::ContextHandoff>> {
         Ok(latest_handoff_on(self.active_path()?))
+    }
+
+    /// The runtime the file names for the session's turns: the one the
+    /// latest handoff moved them to, else the header's.
+    fn named_runtime(&self) -> anyhow::Result<Option<rho_protocol::AgentRuntime>> {
+        let moved = self.latest_handoff()?.map(|handoff| handoff.to.runtime);
+        Ok(moved.or(self.runtime))
+    }
+
+    /// The runtime that runs the session's turns: the one its file names,
+    /// else its agent's. Not for a single run's file, whose status names it
+    /// ([`SessionEngine::Acp`]).
+    pub(super) fn runtime(&self) -> anyhow::Result<rho_protocol::AgentRuntime> {
+        let agent = || crate::agent::session_engine(self.agent.as_deref()).into();
+        Ok(self.named_runtime()?.unwrap_or_else(agent))
     }
 
     /// As [`Self::latest_handoff`], for the conversation at `target_id`.
@@ -766,10 +782,7 @@ impl SessionTree {
                 origin: self.origin,
                 agent: self.agent.clone(),
                 started_by: self.started_by.clone(),
-                runs_on: self
-                    .latest_handoff()?
-                    .map(|handoff| handoff.to.runtime)
-                    .or(self.runtime),
+                runs_on: self.named_runtime()?,
                 mark: None,
             },
             file_size,

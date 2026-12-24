@@ -557,5 +557,16 @@ fn cycling_the_mode_never_skips_auto_for_a_config_not_read() {
             "{on_disk:?} from {current:?}"
         );
         assert!(app.daemon_permission_picker().is_some());
+        // Picking Auto shows the same error, rather than ask for a
+        // classifier the file may name.
+        app.set_daemon_permission(PermissionMode::Auto).unwrap();
+        assert!(matches!(
+            app.history.last(),
+            Some(crate::tui::Entry::Error(_))
+        ));
+        assert!(matches!(
+            app.input_ui.composer(),
+            crate::tui::ComposerMode::Input
+        ));
     }
 }

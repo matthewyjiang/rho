@@ -248,10 +248,12 @@ impl App {
                     }
                     self.show_daemon_jobs(jobs);
                 }
+                DaemonView::SessionCalls(calls) => self.show_session_calls(calls),
                 DaemonView::PullRequests(set) => self.show_daemon_pull_requests(*set),
                 DaemonView::Processes { asked, result } => {
                     self.show_daemon_processes(asked, result);
                 }
+                DaemonView::Background(update) => self.show_background_update(update, terminal),
                 DaemonView::SettingsLoaded(Ok(settings)) => {
                     self.show_daemon_settings(SettingsUpdate::Loaded(settings));
                 }
@@ -467,18 +469,16 @@ impl App {
     /// only tidies those.
     ///
     /// Pending work settles as an in-process turn's does: an interrupted
-    /// turn hands it back to the composer, unless the person's cancel of
-    /// questions ended it; any other keeps steers it never applied as
-    /// follow-ups, and a completed one, or a `/compact` whose compaction
-    /// failed, arms the next follow-up, which the app loop sends once the
-    /// composer is free.
+    /// turn hands it back to the composer; any other keeps steers it never
+    /// applied as follow-ups, and a completed one, or a `/compact` whose
+    /// compaction failed, arms the next follow-up, which the app loop sends
+    /// once the composer is free.
     async fn end_daemon_turn(&mut self, rest: Rest, end: Option<TurnEnd>) {
         // What the stream still holds of the reply shows before the turn's
         // closing rows, and nothing of it outlasts the turn.
         self.finish_streams();
         self.reset_streams();
         let compact_turn = self.daemon_compact_turn.take();
-        let questions_cancelled = self.take_questions_cancelled_turn();
         // The daemon withdrew the turn's own requests before it said the
         // turn ended. A prompt still open is a subagent's question, which
         // outlives the turn.
@@ -501,7 +501,7 @@ impl App {
         self.daemon_turn_rested_for_info();
         // Read before `stop_loading` clears the turn clock.
         let took = self.turn.elapsed_at(Instant::now());
-        if matches!(rest, Rest::Interrupted) && !questions_cancelled {
+        if matches!(rest, Rest::Interrupted) {
             self.restore_pending_work_to_input();
         } else {
             self.preserve_unapplied_steering_as_follow_ups();
@@ -533,12 +533,11 @@ impl App {
                 // Said only here, after queued work is back in the composer:
                 // a person told sooner could clear or type into it first
                 // (#2712).
-                let status = if questions_cancelled {
-                    "questionnaire cancelled"
-                } else {
-                    "model interrupted"
-                };
-                (Some(status.to_owned()), ProgramStatus::Idle, None)
+                (
+                    Some("model interrupted".to_owned()),
+                    ProgramStatus::Idle,
+                    None,
+                )
             }
             Rest::Failed { error } => {
                 self.end_busy_ui();

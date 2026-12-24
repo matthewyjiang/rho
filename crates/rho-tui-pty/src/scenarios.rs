@@ -9,6 +9,7 @@ mod assert_helpers;
 mod attach_picker;
 mod attach_view;
 mod background_agents;
+mod background_work;
 mod basic_steps;
 mod boundary_notifications;
 mod calibrated_context;
@@ -400,6 +401,8 @@ const ALL_SCENARIOS: &[Scenario] = &[
     questionnaire::APPROVAL_CLICK_SCENARIO,
     #[cfg(unix)]
     request_draft::REQUEST_KEEPS_DRAFT_SCENARIO,
+    #[cfg(unix)]
+    request_draft::QUESTION_ESC_SCENARIO,
     #[cfg(unix)]
     request_draft::SLASH_WORD_SCENARIO,
     inline_choice_click::INLINE_CHOICE_CLICK_SCENARIO,
@@ -849,6 +852,7 @@ const ALL_SCENARIOS: &[Scenario] = &[
     keep_warm::KEEP_WARM_DAEMON_GONE_SCENARIO,
     keep_warm::KEEP_WARM_OFF_SCENARIO,
     PROCESS_RAIL_SCENARIO,
+    background_work::BACKGROUND_WORK_SCENARIO,
     ENDED_SERVICE_RAIL_SCENARIO,
     PROCESS_RAIL_PEEK_SCENARIO,
     PENDING_INPUT_BELOW_ACTIVITY_SCENARIO,

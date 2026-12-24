@@ -13,6 +13,7 @@ mod actions;
 mod calls;
 mod captured;
 mod cursor;
+mod downloads;
 mod inputs;
 mod keys;
 mod opt_in;

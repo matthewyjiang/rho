@@ -212,3 +212,19 @@ fn text_a_form_cannot_use_still_pauses_its_countdown() {
         }
     }
 }
+
+// Covers: a first Ctrl+C counts only where it was pressed, so one in the
+// message box never makes the next dismiss a form, nor one in a form the next
+// quit rho.
+// Owner: pure key policy across a focus change.
+#[test]
+fn a_first_ctrl_c_does_not_follow_the_keyboard() {
+    let mut app = test_app();
+    app.ctrl_c_streak = 1;
+    app.open_request(confirm_form());
+    assert_eq!(app.ctrl_c_streak, 0, "into the form");
+
+    app.ctrl_c_streak = 1;
+    app.go_to_message();
+    assert_eq!(app.ctrl_c_streak, 0, "into the message box");
+}

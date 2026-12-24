@@ -242,6 +242,9 @@ fn config_error(error: anyhow::Error) -> RpcError {
     {
         return conflict();
     }
+    if let Some(save) = error.downcast_ref() {
+        return RpcError::new(super::settings::save_error_code(save), format!("{error:#}"));
+    }
     if crate::settled_file::is_still_saving(&error) {
         return RpcError::new(ErrorCode::ConfigConflict, format!("{error:#}"));
     }

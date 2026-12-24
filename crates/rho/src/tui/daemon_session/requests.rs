@@ -103,6 +103,13 @@ impl DaemonSession {
             .request_jobs()
     }
 
+    /// Look again whether the sessions that call the person are still there.
+    pub(in crate::tui) fn recheck_session_calls(&self) {
+        if let Some(requests) = &self.requests {
+            requests.recheck_session_calls();
+        }
+    }
+
     /// Ask for the session's processes, and one's output from a cursor on,
     /// without waiting for the active turn; they arrive as
     /// `DaemonView::Processes`.
@@ -115,6 +122,30 @@ impl DaemonSession {
             .as_ref()
             .expect("attached session has requests")
             .request_processes(output)
+    }
+
+    /// Ask for the session's ended background work without waiting for the
+    /// active turn; it arrives as `BackgroundUpdate::Ended`.
+    pub(in crate::tui) fn request_background_ended(&self) -> anyhow::Result<()> {
+        self.ensure_followed()?;
+        self.requests
+            .as_ref()
+            .expect("attached session has requests")
+            .request_background_ended()
+    }
+
+    /// Ask the daemon to stop `item` of the session's background work
+    /// without waiting for the active turn. Its `Background` event says the
+    /// work ended; a refusal arrives as `BackgroundUpdate::NotStopped`.
+    pub(in crate::tui) fn stop_background(
+        &self,
+        item: rho_protocol::BackgroundItem,
+    ) -> anyhow::Result<()> {
+        self.ensure_followed()?;
+        self.requests
+            .as_ref()
+            .expect("attached session has requests")
+            .stop_background(item)
     }
 
     /// A blocking delete of saved sessions through the daemon, which can

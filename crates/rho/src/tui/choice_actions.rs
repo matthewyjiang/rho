@@ -39,8 +39,10 @@ impl App {
                         }
                     }
                     InlineChoicePending::ClaudeCodeLogin
-                    | InlineChoicePending::ClaudeCodeRelogin
-                    | InlineChoicePending::ClaudeCodeLogout => {
+                    | InlineChoicePending::ClaudeCodeRelogin => {
+                        self.restore_after_cancelled_login();
+                    }
+                    InlineChoicePending::ClaudeCodeLogout => {
                         self.set_status(self.busy_status_label());
                     }
                     InlineChoicePending::DeleteSession { .. }
@@ -115,6 +117,7 @@ impl App {
                 }
                 self.submit_credential_store_choice(modal.choice, next, terminal)
                     .await?;
+                self.close_ended_setup_choice();
             }
             InlineChoicePending::ClaudeCodeLogin => {
                 self.submit_claude_code_login_choice(modal.choice, terminal)

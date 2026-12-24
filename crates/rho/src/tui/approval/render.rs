@@ -9,6 +9,7 @@ use crate::{
     tui::{
         composer_pointer::ComposerHit,
         render::{push_wrapped_text, truncate_one_line, LineFill},
+        request_band::REQUEST_FRAME_ROWS,
         request_focus::RequestKeys,
         theme::Theme,
     },
@@ -16,9 +17,7 @@ use crate::{
 
 /// Fixed composer rows outside the detail window: title, choices, status, footer.
 const APPROVAL_FIXED_COMPOSER_ROWS: usize = 1 + ApprovalChoice::ALL.len() + 2;
-/// Frame around the composer: minimum history, dividers, and statusline.
-const APPROVAL_FRAME_ROWS: usize = 6;
-const APPROVAL_DETAIL_CHROME_ROWS: usize = APPROVAL_FIXED_COMPOSER_ROWS + APPROVAL_FRAME_ROWS;
+const APPROVAL_DETAIL_CHROME_ROWS: usize = APPROVAL_FIXED_COMPOSER_ROWS + REQUEST_FRAME_ROWS;
 const MIN_DETAIL_PAGE_LINES: usize = 3;
 
 /// Body rows for an approval prompt: the thing being approved, then dim context.
@@ -155,7 +154,7 @@ pub(super) fn approval_frame_for_position(
             &keys.hints(crate::tui::composer_chrome::join_footer_parts([
                 "Enter confirm",
                 "arrows choose",
-                "Esc deny & cancel",
+                "Esc message",
             ])),
             width,
         ),
