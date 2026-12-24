@@ -40,8 +40,8 @@ pub(super) struct JobsFollow {
     followed: tokio::sync::Mutex<Option<Followed>>,
 }
 
-/// A followed list, and the task that applies its changes until the
-/// connection ends.
+/// A followed list, and the task that applies its changes, and says which
+/// sessions call, until the connection ends.
 struct Followed {
     list: Arc<Mutex<JobListResponse>>,
     /// Wakes what says which sessions call.
