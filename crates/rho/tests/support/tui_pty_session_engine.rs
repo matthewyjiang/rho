@@ -1,0 +1,154 @@
+//! A session on another runtime says what it cannot do.
+
+use std::path::PathBuf;
+
+use rho_tui_pty::{IsolatedHome, Key, PtyHarness, PtySize, RhoLaunchPlan, WaitTimeout};
+
+use super::{acp_e2e, claude_e2e::FAKE_CLAUDE, setup_resume::start_claude_session};
+
+const WAIT: WaitTimeout = WaitTimeout::secs(20, "the TUI's answer");
+/// Shift+Tab, as a terminal without the kitty keyboard protocol sends it.
+const SHIFT_TAB: &[u8] = b"\x1b[Z";
+
+// Covers: a session on Claude Code offers no command its runtime can't run,
+// answers one typed in full, a key, and a change the daemon refuses with the
+// daemon's reason, without the protocol's method or code, and `/info`
+// does not call it metered and shows no reasoning level.
+// Owner: interactive commands of a session on another runtime.
+#[test]
+fn a_session_on_another_runtime_says_what_it_cannot_do() {
+    let binary = PathBuf::from(env!("CARGO_BIN_EXE_rho"));
+    let home = IsolatedHome::new().unwrap();
+    let fake = FAKE_CLAUDE.install_script(
+        &home.path().join("fake-claude"),
+        &binary,
+        "session_replies.json",
+    );
+    let path = acp_e2e::path_with_fake(&fake.bin_dir);
+    let session = start_claude_session(&home, &binary, &path, "hello claude");
+    let size = PtySize {
+        rows: 40,
+        cols: 120,
+    };
+    let plan = RhoLaunchPlan::matrix(&binary, &home, size)
+        .with_env("PATH", path)
+        .with_arg("--resume")
+        .with_arg(session);
+    let mut tui = PtyHarness::spawn_named(&plan, "session_engine").unwrap();
+    tui.wait_for_text("rho-claude-replies-first", WAIT).unwrap();
+    let start = tui.screen().contents();
+    assert!(
+        start.contains("Cycle pinned models") && !start.contains("Cycle reasoning level"),
+        "the hints offer a reasoning level:\n{start}"
+    );
+
+    tui.type_text("/h").unwrap();
+    tui.wait_for_text("/help", WAIT).unwrap();
+    let palette = tui.screen().contents();
+    for hidden in ["/hooks", "/handoff"] {
+        assert!(!palette.contains(hidden), "{hidden} is offered:\n{palette}");
+    }
+    clear_composer(&mut tui, "/h");
+
+    for (command, reason) in [
+        ("/hooks", "hooks don't run inside Claude Code"),
+        ("/compact", "Claude Code compacts its own context"),
+    ] {
+        tui.submit_text(command).unwrap();
+        tui.wait_for_text(reason, WAIT).unwrap();
+        // What was not sent stays to be edited.
+        clear_composer(&mut tui, command);
+    }
+    // The daemon's refusal of the output as context.
+    tui.submit_text("!true").unwrap();
+    tui.wait_for_text("Claude Code reads only what its prompts say", WAIT)
+        .unwrap();
+    tui.inject_bytes(SHIFT_TAB).unwrap();
+    tui.wait_for_text("sets its model's reasoning itself", WAIT)
+        .unwrap();
+    let screen = tui.screen().contents();
+    for protocol in ["rho/session", "(code"] {
+        assert!(!screen.contains(protocol), "{protocol} shows:\n{screen}");
+    }
+
+    tui.submit_text("/info").unwrap();
+    tui.wait_for_text("Claude Code subscription", WAIT).unwrap();
+    let info = tui.screen().contents();
+    assert!(!info.contains("Reasoning"), "a level shows:\n{info}");
+    tui.inject_key(&Key::Esc).unwrap();
+    assert_eq!(tui.quit_with_exit_command().unwrap(), 0);
+}
+
+// Covers: the list of sessions answers a message a running Claude Code turn
+// can't take with the daemon's reason, without the protocol's method or code,
+// and keeps the text; a rename, which any session takes, still works.
+// Owner: the list of sessions, for a session on another runtime.
+#[test]
+fn the_list_says_what_a_session_on_another_runtime_cannot_do() {
+    let binary = PathBuf::from(env!("CARGO_BIN_EXE_rho"));
+    let home = IsolatedHome::new().unwrap();
+    let fake = FAKE_CLAUDE.install_script(
+        &home.path().join("fake-claude"),
+        &binary,
+        "session_restart_sent.json",
+    );
+    let path = acp_e2e::path_with_fake(&fake.bin_dir);
+    let session = start_claude_session(&home, &binary, &path, "hello claude");
+    let size = PtySize {
+        rows: 40,
+        cols: 140,
+    };
+    let plan = RhoLaunchPlan::matrix(&binary, &home, size)
+        .with_env("PATH", path)
+        .with_arg("--resume")
+        .with_arg(session);
+    let mut tui = PtyHarness::spawn_named(&plan, "session_engine_list").unwrap();
+    tui.wait_for_text("rho-claude-restart-first", WAIT).unwrap();
+    // The turn hangs until it is stopped.
+    tui.submit_text("hold on").unwrap();
+    tui.inject_key(&Key::Ctrl('t')).unwrap();
+    tui.wait_for_text("Tab actions", WAIT).unwrap();
+    tui.inject_key(&Key::Tab).unwrap();
+    tui.wait_for_text("s stop", WAIT).unwrap();
+    tui.type_text("m").unwrap();
+    tui.wait_for_text("Enter send", WAIT).unwrap();
+    tui.submit_text("one more thing").unwrap();
+    tui.wait_for_text("Claude Code takes a message mid-turn only", WAIT)
+        .unwrap();
+    let screen = tui.screen().contents();
+    for protocol in ["rho/session", "(code"] {
+        assert!(!screen.contains(protocol), "{protocol} shows:\n{screen}");
+    }
+    tui.type_text("m").unwrap();
+    tui.wait_for_text("one more thing", WAIT).unwrap();
+    tui.inject_key(&Key::Esc).unwrap();
+    tui.wait_for_text("r rename", WAIT).unwrap();
+    tui.type_text("r").unwrap();
+    tui.wait_for_text("Enter rename", WAIT).unwrap();
+    tui.type_into_field(" renamed").unwrap();
+    tui.inject_key(&Key::Enter).unwrap();
+    tui.wait_for_screen("the new title in the list", WAIT, |screen| {
+        let screen = screen.contents();
+        screen.contains(" renamed") && !screen.contains("Enter rename")
+    })
+    .unwrap();
+
+    tui.type_text("s").unwrap();
+    tui.wait_for_text("Enter stop", WAIT).unwrap();
+    tui.inject_key(&Key::Enter).unwrap();
+    // Out of the letters, then out of the list.
+    tui.inject_key(&Key::Esc).unwrap();
+    tui.wait_for_text("Esc close", WAIT).unwrap();
+    tui.inject_key(&Key::Esc).unwrap();
+    // The closed list leaves what was not sent in the message box.
+    tui.wait_for_text("> one more thing", WAIT).unwrap();
+    clear_composer(&mut tui, "one more thing");
+    assert_eq!(tui.quit_with_exit_command().unwrap(), 0);
+}
+
+fn clear_composer(tui: &mut PtyHarness, typed: &str) {
+    for _ in typed.chars() {
+        tui.inject_key(&Key::Backspace).unwrap();
+    }
+    tui.wait_for_text("Type a message", WAIT).unwrap();
+}

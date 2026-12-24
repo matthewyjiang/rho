@@ -3,7 +3,7 @@
 //! Only attach and session events update displayed state. No provider is
 //! replaced here and no local config default is written on behalf of a session.
 
-use rho_protocol::{ModelRef, SessionChange, SessionOptions};
+use rho_protocol::{ModelRef, SessionCapability, SessionChange, SessionOptions};
 use rho_providers::model::favorites::{CycleDirection, FavoriteModel};
 
 use super::{
@@ -13,7 +13,6 @@ use super::{
     App, CommandId, CommandInvocation, ComposerMode, Entry, UiPicker,
 };
 use crate::{
-    agent::AgentRuntime,
     app::{reasoning_from_wire, OfferedModels},
     permission::PermissionMode,
 };
@@ -69,13 +68,6 @@ pub(super) fn change_failure(change: &SessionChange) -> String {
         }
         _ => format!("could not change the {}", setting_name(change)),
     }
-}
-
-/// Whether offering Auto needs the classifier `config.toml` names: only
-/// Rho's own loop has one, and a session in Auto keeps it.
-fn auto_needs_a_classifier(options: &SessionOptions) -> bool {
-    AgentRuntime::of_model_provider(&options.model.current.provider) == AgentRuntime::Rho
-        && options.permission_mode.current != rho_protocol::PermissionMode::Auto
 }
 
 fn next_choice<T: Copy + PartialEq>(current: T, available: &[T]) -> Option<T> {
@@ -545,6 +537,9 @@ impl App {
     }
 
     pub(super) fn cycle_daemon_reasoning(&mut self) -> anyhow::Result<()> {
+        if self.refuse_capability(SessionCapability::ModelSettings) {
+            return Ok(());
+        }
         let Some(reasoning) = self
             .daemon_options
             .as_ref()
@@ -576,6 +571,15 @@ impl App {
         Ok(())
     }
 
+    /// Whether offering Auto needs the classifier `config.toml` names: only
+    /// Rho's own loop has one, and a session in Auto keeps it.
+    fn auto_needs_a_classifier(&self) -> bool {
+        self.session_engine.is_rho()
+            && self.daemon_options.as_ref().is_some_and(|options| {
+                options.permission_mode.current != rho_protocol::PermissionMode::Auto
+            })
+    }
+
     /// Only Rho's own loop gates Auto on the saved classifier. Keep restricted
     /// offers intact: a full native list can be missing only Auto for this reason.
     /// A config that does not load leaves Auto in: picking it reads the
@@ -584,7 +588,7 @@ impl App {
         let options = self.daemon_options.as_ref()?;
         let mut modes = options.permission_mode.clone();
         let mut classifier_unknown = None;
-        if auto_needs_a_classifier(options) {
+        if self.auto_needs_a_classifier() {
             let auto = rho_protocol::PermissionMode::Auto;
             let loaded = self.load_permission_classifier_models();
             if !self.permission_classifier_model_configured() {
@@ -606,6 +610,9 @@ impl App {
     }
 
     pub(super) fn cycle_daemon_permission(&mut self) -> anyhow::Result<()> {
+        if self.refuse_capability(SessionCapability::PermissionMode) {
+            return Ok(());
+        }
         match self.next_permission_mode() {
             Ok(Some(mode)) => {
                 self.configure_daemon(SessionChange::PermissionMode { mode: mode.into() })
@@ -631,11 +638,7 @@ impl App {
     /// a wait would each move a mode after it, unseen. A file that lost text
     /// long ago still holds up one press for a quarter of a second.
     fn next_permission_mode(&mut self) -> anyhow::Result<Option<PermissionMode>> {
-        if self
-            .daemon_options
-            .as_ref()
-            .is_some_and(auto_needs_a_classifier)
-        {
+        if self.auto_needs_a_classifier() {
             let path = self.info.services.config_repository.configured_path()?;
             if crate::settled_file::is_being_saved(&path) {
                 anyhow::bail!("{} is still being saved; try again", path.display());

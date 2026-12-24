@@ -298,6 +298,12 @@ impl App {
         if self.submission_waits_for_attachments() {
             return Ok(());
         }
+        // Queued, it would reach the session's runtime as a prompt.
+        if let Ok(Some(invocation)) = commands::parse_command(self.input_ui.text()) {
+            if self.refuse_command(&invocation) {
+                return Ok(());
+            }
+        }
         let prompt = self.expanded_input().trim().to_string();
         let display_prompt = self.input_ui.text().to_string();
         let paste_segments = self.input_ui.paste_segments().to_vec();
@@ -338,6 +344,10 @@ impl App {
 
     /// Says why `invocation` cannot run while a turn does; false when it can.
     fn refuse_command_during_turn(&mut self, invocation: &CommandInvocation) -> bool {
+        // First, as waiting for the turn's end would not help.
+        if self.refuse_command(invocation) {
+            return true;
+        }
         let command = match invocation.id {
             id if super::daemon_gate::command_route(id)
                 == super::daemon_gate::CommandRoute::Prompt =>

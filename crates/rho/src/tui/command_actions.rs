@@ -68,6 +68,9 @@ impl App {
             media,
             paste_segments,
         } = submission;
+        if self.refuse_command(&invocation) {
+            return Ok(());
+        }
         match command_route(invocation.id) {
             CommandRoute::Options => return self.execute_daemon_option_command(&invocation),
             CommandRoute::Prompt => {

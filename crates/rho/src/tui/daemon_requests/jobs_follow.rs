@@ -15,7 +15,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 
 use rho_protocol::{
     methods::{JobList, JobListQueried},
-    ClientError, DaemonFeature, FinishedJobs, JobListParams, JobListQuery, JobListResponse,
+    DaemonFeature, FinishedJobs, JobListParams, JobListQuery, JobListResponse,
 };
 use tokio::{
     sync::{mpsc, watch},
@@ -28,7 +28,9 @@ use super::{
 };
 use crate::{
     app::daemon_client::{Daemon, Link},
-    tui::{daemon_events::DaemonView, daemon_jobs::apply_job_change},
+    tui::{
+        daemon_events::DaemonView, daemon_failure::DaemonFailure, daemon_jobs::apply_job_change,
+    },
 };
 
 /// The control worker's job reads: the list a follow keeps current, while
@@ -73,8 +75,8 @@ impl JobsFollow {
         // No session follows the daemon yet, so nothing else says why it
         // cannot be reached.
         if matches!(*target.borrow(), Target::Unopened) {
-            if let Err(error) = daemon.link().await {
-                return DaemonView::Jobs(Err(error.reason().to_owned()));
+            if let Err(error) = daemon.reach().await {
+                return DaemonView::Jobs(Err(error.brief()));
             }
         }
         let answer = {
@@ -127,16 +129,16 @@ async fn ask(
     link: Arc<Link>,
     target: watch::Receiver<Target>,
     views: &mpsc::UnboundedSender<DaemonView>,
-) -> Result<Listed, ClientError> {
+) -> Result<Listed, DaemonFailure> {
     if !link.follows_jobs() {
-        let list = link.request::<JobList>(&JobListParams {}).await?;
+        let list = link.ask::<JobList>(&JobListParams {}).await?;
         return Ok(Listed::Once(list));
     }
     // Routed before asking, so no change sent after the answer is lost.
     let (sender, mut changes) = mpsc::unbounded_channel();
     daemon.route_jobs(sender);
     let answer = link
-        .request::<JobListQueried>(&JobListQuery::following(FinishedJobs::Include))
+        .ask::<JobListQueried>(&JobListQuery::following(FinishedJobs::Include))
         .await?;
     let list = Arc::new(Mutex::new(answer));
     let wake = Arc::new(Wake::default());

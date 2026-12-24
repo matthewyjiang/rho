@@ -63,7 +63,7 @@ pub(in crate::app::login) async fn configure_proxy(
                 environment,
             })
             .await
-            .map_err(|error| login.key_failure(repository, &error.into()))?;
+            .map_err(|error| login.key_failure(repository, error.error_code()))?;
         if let Some(unchecked) = saved.unchecked {
             eprintln!(
                 "saved the CLIProxyAPI key without checking it: {}",
