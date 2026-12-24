@@ -23,7 +23,7 @@ use rho_browser::cdp::target::{CloseTarget, GetTargets, TargetInfo};
 use rho_browser::cdp::Command;
 use rho_browser::cdp::{BackendNodeId, BrowserContextId, TargetId};
 use rho_browser::downloads::Downloads;
-use rho_browser::frames::{Argument, Frame, FramePath};
+use rho_browser::frames::{Argument, DocumentId, Frame, FramePath};
 use rho_browser::manager::Context;
 use rho_browser::tab::{Dialogs, LoadError, Step, Tab, Viewport, Watch};
 use rho_browser::CdpError;
@@ -670,6 +670,14 @@ impl OpenTab {
             .await
             .map(|info| info.url)
             .unwrap_or_default()
+    }
+
+    /// The document the tab shows.
+    pub(super) async fn page(&self) -> Result<DocumentId, ToolError> {
+        answer(self.tab.page_frame())
+            .await
+            .map(|page| page.document)
+            .map_err(|error| execution(format!("the browser could not read the page: {error}")))
     }
 
     /// The dialogs the page opened, and the tab dismissed, since the last

@@ -8,6 +8,7 @@ use super::tabs::{answer, execution, on_node, Node, OpenTab};
 use super::text::{self, READ_LIMIT};
 use rho_browser::cdp::dom::SetFileInputFiles;
 use rho_browser::cdp::runtime::{CallFunctionOn, Evaluate, Evaluated, ReleaseObject, RemoteObject};
+use rho_browser::frames::DocumentId;
 use rho_sdk::tool::ToolError;
 use serde::Deserialize;
 use serde_json::Value;
@@ -118,11 +119,12 @@ pub(super) async fn upload(node: &Node<'_>, files: &Uploads) -> Result<String, T
 }
 
 /// Runs `script` in the page's own world and returns its value as text,
-/// framed as that of the page at `url`, which the tab shows now: the script
-/// may lead to another.
+/// framed as that of `page`, whose address is `url`. Fails when the tab showed
+/// another page by the time the script ran: nothing ties a script to a page.
 pub(super) async fn run_script(
     open: &mut OpenTab,
     script: &str,
+    page: &DocumentId,
     url: &str,
 ) -> Result<String, ToolError> {
     let evaluate = Evaluate {
@@ -134,13 +136,23 @@ pub(super) async fn run_script(
         await_promise: true,
         timeout: Some(SCRIPT_LIMIT.as_millis() as u64),
     };
-    let evaluated = open.call(&evaluate).await.map_err(|error| {
+    // Sent in this order, so the page is looked at once the script has run,
+    // and before one that it leads to can show.
+    let (evaluated, now) = tokio::join!(open.call(&evaluate), open.page());
+    let evaluated = evaluated.map_err(|error| {
         execution(format!(
             "{} A script, or a promise it returns, has {} s.",
             error.message(),
             SCRIPT_LIMIT.as_secs()
         ))
     })?;
+    if now? != *page {
+        return Err(execution(
+            "The tab went to another page as the script was sent, so it may have run there. \
+             What it returned is not shown. Look at the page before you run it again."
+                .to_owned(),
+        ));
+    }
     let text = match script_value(&evaluated) {
         Ok(Shown::Text(text)) => text,
         Ok(Shown::Object(object)) => object_text(open, &object).await,

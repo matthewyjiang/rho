@@ -166,13 +166,17 @@ const CLICKS: &str = r##"<title>start</title>
 <label style="position: absolute; left: 500px; top: 120px">
 <input id="agree" type="checkbox" style="position: absolute; opacity: 0; width: 30px; height: 30px; margin: 0">
 <a href="/next" style="display: block; position: relative; width: 30px; height: 30px">terms</a></label>
+<label style="position: absolute; left: 500px; top: 160px">
+<input id="outer" type="checkbox" style="position: absolute; opacity: 0; width: 30px; height: 30px; margin: 0">
+<label for="far" style="display: block; position: relative; width: 30px; height: 30px">far</label></label>
 <div style="height: 3000px"></div>
 <button id="far" onclick="document.title = 'far'">far</button>"##;
 
 // Covers: a click on a ref lands on that element, with the click count,
 // button and modifiers asked for, and a hover moves over it; an element
 // off screen is scrolled to first, one inside a link clicks the link, and a
-// checkbox takes a click on what its label draws over it, but not on a link;
+// checkbox takes a click on what its label draws over it, but not on a
+// link or another control's label;
 // a click on a covered or hidden element fails rather than landing
 // elsewhere; a click by coordinate lands there; a click on a link returns
 // once the next page is ready.
@@ -199,6 +203,7 @@ async fn a_click_lands_on_its_target_or_fails() {
         ("#far", Pointer::Left, Modifiers::NONE, true, "far"),
         ("#check", Pointer::Left, Modifiers::NONE, true, "checked"),
         ("#agree", Pointer::Left, Modifiers::NONE, false, "start"),
+        ("#outer", Pointer::Left, Modifiers::NONE, false, "start"),
         ("#link", Pointer::Left, Modifiers::NONE, true, "next"),
         ("#under", Pointer::Left, Modifiers::NONE, false, "start"),
         ("#hidden", Pointer::Left, Modifiers::NONE, false, "start"),

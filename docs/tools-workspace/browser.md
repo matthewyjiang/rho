@@ -236,7 +236,9 @@ starts after the change gets them, and the running browser keeps going.
   an element or a function as the browser console describes it. A script,
   and a promise it returns, get 10 seconds; the page stops a script still
   running then, so a runaway loop cannot keep the tab busy. A script that
-  throws fails with what it threw. A script that navigates returns once the next page is ready.
+  throws fails with what it threw. A script that navigates returns once the
+  next page is ready. If the tab goes to another page just as the script is
+  sent, the call fails and says so, as the script may have run there.
 - **`file_upload`**, with `upload_dir` set. It sets the files of an
   `<input type="file">` the model names by ref, from paths absolute or
   relative to `upload_dir`. A path that leads outside that directory, after
