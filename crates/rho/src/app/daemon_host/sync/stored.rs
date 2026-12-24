@@ -110,7 +110,7 @@ impl SecretSync {
         if changes.is_empty() {
             return applied.save().map_err(|error| NotSaved {
                 error,
-                put_back: true,
+                put_back: !applied.may_have_saved(),
             });
         }
         let changes = Arc::new(changes);
@@ -139,6 +139,14 @@ impl SecretSync {
         }
         let revision = match applied.save() {
             Ok(revision) => revision,
+            // The new servers may be in the file, where the old secrets must
+            // not join them.
+            Err(error) if applied.may_have_saved() => {
+                return Err(NotSaved {
+                    error,
+                    put_back: false,
+                })
+            }
             Err(error) => return Err(self.put_back(changes, error).await),
         };
         let written = self

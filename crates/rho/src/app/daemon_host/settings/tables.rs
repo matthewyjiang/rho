@@ -48,12 +48,11 @@ impl ConfigStore {
                 "the table changed since that revision; read it again",
             ));
         }
-        let loaded =
-            apply_table_changes(&mut edit.doc, table, &params.changes).map_err(change_error)?;
-        self.save_agent(&mut file, &mut edit, loaded)?;
-        Ok(ConfigTableSetResponse::new(table_revision(
-            &edit.doc, table,
-        )))
+        apply_table_changes(&mut edit.doc, table, &params.changes).map_err(change_error)?;
+        // The table meant, as [`Self::save_agent`] answers for settings.
+        let meant = table_revision(&edit.doc, table);
+        self.save_agent(&mut file, &mut edit)?;
+        Ok(ConfigTableSetResponse::new(meant))
     }
 }
 

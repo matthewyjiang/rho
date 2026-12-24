@@ -161,7 +161,7 @@ pub use web_search::{
 
 #[path = "config_load.rs"]
 mod load;
-pub(crate) use load::{loads, resolve as resolve_document};
+pub(crate) use load::{check_loads, resolve as resolve_document};
 
 pub(crate) use provider_config::{ProviderConfigs, ProxySetup};
 
@@ -663,8 +663,8 @@ impl Config {
                 load::errors_error(&errors).context("the change was not saved")
             }
         })?;
-        doc.save(path, loads)
-            .with_context(|| format!("failed to write config file {}", path.display()))?;
+        doc.save(path, check_loads)
+            .with_context(|| format!("could not write config file {}", path.display()))?;
         Ok(value)
     }
 

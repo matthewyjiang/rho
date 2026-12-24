@@ -2,6 +2,7 @@
 //! while the daemon runs.
 
 use pretty_assertions::assert_eq;
+use rho_protocol::SettingChange;
 
 use super::*;
 
@@ -110,20 +111,47 @@ async fn undoing_a_change_keeps_an_edit_saved_since() {
     );
 }
 
-// Covers: a write that lands on top of someone else's edit ends its
-// writer's run, whose next change could else replace that edit unseen.
-// Owner: settings files
-#[test]
-fn an_edit_knows_when_it_landed_on_someone_elses() {
-    for (edited_meanwhile, met) in [(false, false), (true, true)] {
+// Covers: a client whose change landed on top of someone else's edit has
+// its next change refused when that edit touched settings it has not seen,
+// even one sent with the revision the first was answered with; an edit that
+// changed no setting refuses nothing.
+// Owner: settings store
+#[tokio::test]
+async fn a_change_after_one_that_met_an_edit_is_refused_until_read() {
+    for (edited, refused) in [
+        (READ.replace("10000", "20000"), true),
+        (format!("{READ}# a comment\n"), false),
+    ] {
         let home = home();
+        let mut file = home.store.agent_to_edit().await.unwrap();
         let mut edit = Edit::open(&home.path).unwrap();
         edit.doc
             .set_value("compaction.compact_threshold_percent", 90.into());
-        if edited_meanwhile {
-            std::fs::write(&home.path, READ.replace("10000", "20000")).unwrap();
-        }
-        edit.write(loads).unwrap();
-        assert_eq!(edit.met_another(), met);
+        std::fs::write(&home.path, &edited).unwrap();
+        let revision = home.store.save_agent(&mut file, &mut edit).unwrap();
+        drop((edit, file));
+
+        let next = home
+            .store
+            .set(ConfigSetParams {
+                namespace: ConfigNamespace::Agent,
+                layer: ConfigLayer::Global,
+                revision,
+                writer: None,
+                changes: vec![SettingChange::Reset {
+                    key: SettingKey::new("output.max_output_bytes"),
+                }],
+            })
+            .await;
+
+        assert_eq!(
+            next.map(drop).map_err(|error| error.error_code()),
+            if refused {
+                Err(Some(ErrorCode::ConfigConflict))
+            } else {
+                Ok(())
+            },
+            "{edited}"
+        );
     }
 }

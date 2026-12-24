@@ -85,7 +85,7 @@ fn a_change_lands_on_what_someone_else_saved_meanwhile() {
         let saved = saved.map(|doc| doc.text()).map_err(|error| match error {
             SaveError::Overlap(key) => Some(key),
             SaveError::Unusable(_) => None,
-            SaveError::Io(error) => panic!("{}: {error}", case.name),
+            error => panic!("{}: {error}", case.name),
         });
         let expected = case.after.map_err(|key| key.map(str::to_owned));
         let left = std::fs::read_to_string(&path).unwrap();

@@ -9,6 +9,7 @@ use std::{
 use pretty_assertions::assert_eq;
 
 use super::{clock, last_change, read, replace, PATIENCE, QUIET, QUIET_WITHOUT_MODE, STEP};
+use crate::config_writer::Replacement;
 
 const SUPERVISED: &str =
     "[model]\nprovider = \"xai\"\n\n[behavior]\npermission_mode = \"supervised\"\n";
@@ -197,12 +198,13 @@ fn only_a_file_that_may_be_changing_is_waited_for() {
     assert_eq!(future.read_alone(), (Ok(Some(CUT.into())), QUIET));
     assert_eq!(future.read_alone(), (Ok(Some(CUT.into())), none));
 
-    let _ = replace(
+    let replaced = replace(
         &future.path,
         Some(&fs::read_to_string(&future.path).unwrap()),
         SUPERVISED,
     )
     .unwrap();
+    assert_eq!(replaced, Replacement::Done);
     assert_eq!(future.read_alone(), (Ok(Some(SUPERVISED.into())), none));
 }
 

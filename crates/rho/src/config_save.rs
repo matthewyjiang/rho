@@ -8,19 +8,34 @@ use std::{io, path::Path};
 use toml_edit::{Item, TableLike};
 
 use super::{rendered, same_value, ConfigDocument};
-use crate::{config_writer::Replacement, settled_file};
+use crate::{
+    config_writer::{ReplaceError, Replacement},
+    settled_file,
+};
 
-/// Why a change was not saved. The file is as someone else left it.
+/// Why a change was not saved.
 #[derive(Debug, thiserror::Error)]
 pub(crate) enum SaveError {
     #[error(transparent)]
-    Io(#[from] io::Error),
+    Read(io::Error),
+    /// Someone else is still saving the file.
+    #[error("it is still being saved; try again")]
+    Saving,
+    #[error(transparent)]
+    Replace(#[from] ReplaceError),
     /// Someone changed the very key rho was changing.
-    #[error("`{0}` was changed in the file at the same time; rho kept that and did not save its own change")]
+    #[error("`{0}` was changed in the file meanwhile, and stays as it is there")]
     Overlap(String),
     /// What someone saved meanwhile cannot take the change.
-    #[error("the file was edited at the same time, and rho could not add its own change: {0}")]
+    #[error("the file was changed meanwhile and cannot take this change: {0}")]
     Unusable(String),
+}
+
+impl SaveError {
+    /// Whether the file may hold rho's change all the same.
+    pub(crate) fn may_have_saved(&self) -> bool {
+        matches!(self, Self::Replace(ReplaceError::Stranded { .. }))
+    }
 }
 
 /// Makes at `path` the change from the text `from` to the text `to`.
@@ -38,7 +53,10 @@ pub(super) fn save_change(
     check: impl Fn(&ConfigDocument) -> Result<(), String>,
 ) -> Result<ConfigDocument, SaveError> {
     loop {
-        let found = settled_file::read(path)?;
+        let found = settled_file::read(path).map_err(|error| match error.kind() {
+            io::ErrorKind::ResourceBusy => SaveError::Saving,
+            _ => SaveError::Read(error),
+        })?;
         let now = found.as_deref().unwrap_or_default();
         let next = if now == from {
             to.to_owned()

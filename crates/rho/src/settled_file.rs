@@ -29,8 +29,8 @@ use std::{
 };
 
 use crate::{
-    config::{permission_mode_in, FileMode},
-    config_writer::{replace_unchanged, Replacement},
+    config::{permission_mode_in, FileMode, SaveError},
+    config_writer::{replace_if_unchanged, ReplaceError, Replacement},
 };
 
 /// How long a file must stay the same. The longest a half-written file was
@@ -161,19 +161,26 @@ pub(crate) fn still_saving() -> io::Error {
     )
 }
 
-/// Whether `error`, of loading a settings file, is [`still_saving`].
+/// Whether `error`, of loading or saving a settings file, is
+/// [`still_saving`].
 pub(crate) fn is_still_saving(error: &anyhow::Error) -> bool {
-    error
-        .chain()
-        .filter_map(|cause| cause.downcast_ref::<io::Error>())
-        .any(|error| error.kind() == io::ErrorKind::ResourceBusy)
+    error.chain().any(|cause| {
+        matches!(cause.downcast_ref(), Some(SaveError::Saving))
+            || cause
+                .downcast_ref::<io::Error>()
+                .is_some_and(|error| error.kind() == io::ErrorKind::ResourceBusy)
+    })
 }
 
 /// Replaces the settings file `path` with `text` at once, so no reader sees
 /// half of it, if it still holds `read`; `None` expects no file there.
 /// Reading back what it wrote waits for nothing here.
-pub(crate) fn replace(path: &Path, read: Option<&str>, text: &str) -> io::Result<Replacement> {
-    let replaced = replace_unchanged(path, read.map(str::as_bytes), text.as_bytes())?;
+pub(crate) fn replace(
+    path: &Path,
+    read: Option<&str>,
+    text: &str,
+) -> Result<Replacement, ReplaceError> {
+    let replaced = replace_if_unchanged(path, read.map(str::as_bytes), text.as_bytes())?;
     if replaced == Replacement::Done {
         let written = Look {
             text: Some(text.as_bytes().to_vec()),

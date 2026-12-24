@@ -21,7 +21,8 @@ pub(crate) use save::SaveError;
 #[derive(Clone, Debug, Default)]
 pub(crate) struct ConfigDocument {
     doc: DocumentMut,
-    /// The text it was parsed from, to say where in it a problem is.
+    /// The text it was parsed from: says where in it a problem is, and is
+    /// what [`Self::save`] makes its change against.
     source: Option<Arc<str>>,
 }
 
@@ -104,20 +105,24 @@ impl ConfigDocument {
         self.doc.to_string()
     }
 
-    /// The text this document was read from; empty for a missing file.
+    /// The text this document was read from; empty for a missing file and a
+    /// document made here.
     pub(crate) fn source(&self) -> &str {
         self.source.as_deref().unwrap_or_default()
     }
 
-    /// Whether anything was edited since the document was read.
+    /// Whether anything was edited since the document was read. Compared as
+    /// parsed: `toml_edit` writes no `\r`, so a file with Windows line ends
+    /// would always differ from its text.
     fn is_edited(&self) -> bool {
         toml_text::document(self.source()).map_or(true, |read| read.to_string() != self.text())
     }
 
     /// Saves to `path` what was edited since this document was read from
-    /// there, and nothing when nothing was. An edit someone else saved
-    /// meanwhile stays: see [`save_change`], which `check` goes to. Returns
-    /// the document the file then held.
+    /// there. An edit someone else saved meanwhile stays: see
+    /// [`save_change`], which `check` goes to. Returns the document the file
+    /// then held; when nothing was edited, nothing is saved, and that is the
+    /// one read.
     pub(crate) fn save(
         &self,
         path: &Path,

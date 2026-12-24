@@ -184,7 +184,7 @@ pub(super) fn errors_error(errors: &[ConfigError]) -> anyhow::Error {
 
 /// Whether `doc` loads, or every problem that keeps it from loading, one
 /// per line.
-pub(crate) fn loads(doc: &ConfigDocument) -> Result<(), String> {
+pub(crate) fn check_loads(doc: &ConfigDocument) -> Result<(), String> {
     resolve(doc)
         .map(drop)
         .map_err(|errors| errors_error(&errors).to_string())

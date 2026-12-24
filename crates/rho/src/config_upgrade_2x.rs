@@ -309,12 +309,14 @@ fn read(path: &Path) -> anyhow::Result<Option<String>> {
 
 /// Replaces `path`, which was read as `read`, with `text`. An edit someone
 /// saved since stays, and fails the upgrade: the next start runs it again
-/// on what the file then holds.
+/// on what the file then holds. Another rho upgrading the file at the same
+/// time leaves the same text, which is as good.
 fn replace(path: &Path, read: Option<&str>, text: &str) -> anyhow::Result<()> {
     let replaced = crate::settled_file::replace(path, read, text)
         .with_context(|| format!("failed to write {}", path.display()))?;
     match replaced {
         Replacement::Done => Ok(()),
+        Replacement::Changed if self::read(path)?.as_deref() == Some(text) => Ok(()),
         Replacement::Changed => anyhow::bail!(
             "{} was edited while rho updated it from the 2.x layout; start rho again",
             path.display()

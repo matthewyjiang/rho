@@ -8,7 +8,8 @@
 //! editor that writes into the file it already has open, rather than
 //! renaming a new one over it, and is still writing when the step comes: it
 //! goes on writing the old file. A file system that cannot do the step
-//! leaves the moment between the last read and the rename open too.
+//! leaves the moment between the last read and the rename open too, and so
+//! does Windows when it puts back a file that another program has open.
 
 use std::{
     fs, io,
@@ -28,13 +29,37 @@ pub(crate) enum Replacement {
     Changed,
 }
 
+/// Why a file was not replaced.
+#[derive(Debug, thiserror::Error)]
+pub(crate) enum ReplaceError {
+    /// The file is as it was.
+    #[error(transparent)]
+    Io(#[from] io::Error),
+    /// The file may hold the new contents, and what someone else saved
+    /// meanwhile is only in the file `kept`.
+    #[error("someone changed it meanwhile, and what they saved is now in {}, since it could not be put back: {error}", kept.display())]
+    Stranded { kept: PathBuf, error: io::Error },
+}
+
 /// Atomically replaces the file at `path`, or the one it links to, with
 /// `contents` if it still holds `expected`; `None` expects no file there.
-pub(crate) fn replace_unchanged(
+/// The new file is private to its owner.
+pub(crate) fn replace_if_unchanged(
     path: &Path,
     expected: Option<&[u8]>,
     contents: &[u8],
-) -> io::Result<Replacement> {
+) -> Result<Replacement, ReplaceError> {
+    replace_with(displace, path, expected, contents)
+}
+
+/// [`replace_if_unchanged`] through `displace`, which a test wraps to have
+/// someone save between two of its steps.
+fn replace_with(
+    displace: impl Fn(&Path, &Path) -> Result<PathBuf, ReplaceError>,
+    path: &Path,
+    expected: Option<&[u8]>,
+    contents: &[u8],
+) -> Result<Replacement, ReplaceError> {
     let path = &link_destination(path);
     let temp = write_temp_file(
         path,
@@ -43,49 +68,96 @@ pub(crate) fn replace_unchanged(
         WriteDurability::Durable,
     )?;
     let Some(expected) = expected else {
-        return match TempPath::try_from_path(temp)?.persist_noclobber(path) {
-            Ok(()) => Ok(Replacement::Done),
-            Err(error) if error.error.kind() == io::ErrorKind::AlreadyExists => {
-                Ok(Replacement::Changed)
-            }
-            Err(error) => Err(error.error),
-        };
+        return create(&temp, path);
     };
-    let holds = |path: &Path| fs::read(path).is_ok_and(|found| found == expected);
-    let replaced = match displace(&temp, path) {
-        Ok(old) if holds(&old) => {
+    let replaced = match holds(path, expected).then(|| displace(&temp, path)) {
+        None => Ok(Replacement::Changed),
+        Some(Ok(old)) if holds(&old, expected) => {
             discard(&old);
             return Ok(Replacement::Done);
         }
-        // Someone saved it since: what they saved goes back.
-        Ok(old) => match displace(&old, path) {
-            Ok(new) => {
-                discard(&new);
-                return Ok(Replacement::Changed);
-            }
-            // The only copy of what they saved, so it stays.
-            Err(error) => {
-                return Err(io::Error::new(
-                    error.kind(),
-                    format!(
-                        "it changed while rho saved it, and could not be put back: {error}; what it held is in {}",
-                        old.display()
-                    ),
-                ))
-            }
+        // Edited just before the swap.
+        Some(Ok(old)) => return put_back(displace, old, path, contents),
+        Some(Err(ReplaceError::Io(error))) => match error.kind() {
+            io::ErrorKind::NotFound => Ok(Replacement::Changed),
+            io::ErrorKind::Unsupported if holds(path, expected) => replace_file(&temp, path)
+                .map(|()| Replacement::Done)
+                .map_err(ReplaceError::from),
+            io::ErrorKind::Unsupported => Ok(Replacement::Changed),
+            _ => Err(error.into()),
         },
-        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(Replacement::Changed),
-        Err(error) if error.kind() == io::ErrorKind::Unsupported => {
-            if holds(path) {
-                replace_file(&temp, path).map(|()| Replacement::Done)
-            } else {
-                Ok(Replacement::Changed)
-            }
-        }
-        Err(error) => Err(error),
+        Some(Err(stranded)) => Err(stranded),
     };
     discard(&temp);
     replaced
+}
+
+/// Puts `taken`, which someone saved, back at `path`, where rho has just
+/// put `placed`. Whatever that takes out is compared too: a newer save goes
+/// back in its turn, so only a file rho itself put there is removed.
+fn put_back(
+    displace: impl Fn(&Path, &Path) -> Result<PathBuf, ReplaceError>,
+    mut taken: PathBuf,
+    path: &Path,
+    placed: &[u8],
+) -> Result<Replacement, ReplaceError> {
+    let mut placed = placed.to_owned();
+    loop {
+        let stranded = |error: ReplaceError| ReplaceError::Stranded {
+            kept: taken.clone(),
+            error: io::Error::other(error.to_string()),
+        };
+        let text = fs::read(&taken).map_err(|error| stranded(error.into()))?;
+        let out = match displace(&taken, path) {
+            Ok(out) => out,
+            // Windows does not swap in a file another program has open, but
+            // renames it.
+            Err(ReplaceError::Io(_)) if holds(path, &placed) => {
+                fs::rename(&taken, path).map_err(|error| stranded(error.into()))?;
+                return Ok(Replacement::Changed);
+            }
+            Err(error) => return Err(stranded(error)),
+        };
+        if holds(&out, &placed) {
+            discard(&out);
+            return Ok(Replacement::Changed);
+        }
+        (placed, taken) = (text, out);
+    }
+}
+
+fn holds(path: &Path, contents: &[u8]) -> bool {
+    fs::read(path).is_ok_and(|found| found == contents)
+}
+
+/// Moves `temp` to `path`, where no file is expected.
+fn create(temp: &Path, path: &Path) -> Result<Replacement, ReplaceError> {
+    let Err(error) = move_to_free_path(temp, path) else {
+        return Ok(Replacement::Done);
+    };
+    // Not every file system can refuse to replace a file.
+    let created = if error.kind() == io::ErrorKind::AlreadyExists || path.exists() {
+        Ok(Replacement::Changed)
+    } else {
+        replace_file(temp, path)
+            .map(|()| Replacement::Done)
+            .map_err(ReplaceError::from)
+    };
+    discard(temp);
+    created
+}
+
+/// Moves `from` to `to` unless a file is there; `from` stays when it fails.
+fn move_to_free_path(from: &Path, to: &Path) -> io::Result<()> {
+    TempPath::try_from_path(from)?
+        .persist_noclobber(to)
+        .map_err(|refused| {
+            let error = refused.error;
+            match refused.path.keep() {
+                Ok(_) => error,
+                Err(kept) => kept.error,
+            }
+        })
 }
 
 /// Removes a file of rho's own, if it is still there.
@@ -101,11 +173,12 @@ fn discard(path: &Path) {
 /// there, and returns where that is now. [`io::ErrorKind::Unsupported`]
 /// where the file system cannot.
 #[cfg(any(target_os = "linux", target_os = "macos"))]
-fn displace(new: &Path, path: &Path) -> io::Result<PathBuf> {
+fn displace(new: &Path, path: &Path) -> Result<PathBuf, ReplaceError> {
     use std::{ffi::CString, os::unix::ffi::OsStrExt};
 
-    let from = CString::new(new.as_os_str().as_bytes())?;
-    let to = CString::new(path.as_os_str().as_bytes())?;
+    let [from, to] =
+        [new, path].map(|path| CString::new(path.as_os_str().as_bytes()).map_err(io::Error::from));
+    let (from, to) = (from?, to?);
     // SAFETY: both are NUL-terminated paths that outlive the call.
     #[cfg(target_os = "linux")]
     let result = unsafe {
@@ -128,45 +201,31 @@ fn displace(new: &Path, path: &Path) -> io::Result<PathBuf> {
     let error = io::Error::last_os_error();
     Err(match error.raw_os_error() {
         Some(libc::EINVAL | libc::ENOSYS | libc::ENOTSUP) => {
-            io::Error::new(io::ErrorKind::Unsupported, error)
+            io::Error::new(io::ErrorKind::Unsupported, error).into()
         }
-        _ => error,
+        _ => error.into(),
     })
 }
 
 /// `ReplaceFileW` keeps the file it replaces under a third name, where it
 /// stays: moving it again could be refused while a program has it open.
 #[cfg(windows)]
-fn displace(new: &Path, path: &Path) -> io::Result<PathBuf> {
-    use windows_sys::Win32::Storage::FileSystem::{ReplaceFileW, REPLACEFILE_WRITE_THROUGH};
-
+fn displace(new: &Path, path: &Path) -> Result<PathBuf, ReplaceError> {
     let old = super::unique_temp_path(path);
-    let [from, to, kept] = [new, path, &old].map(super::wide);
-    // SAFETY: the three paths are NUL-terminated and outlive the call.
-    let result = unsafe {
-        ReplaceFileW(
-            to.as_ptr(),
-            from.as_ptr(),
-            kept.as_ptr(),
-            REPLACEFILE_WRITE_THROUGH,
-            std::ptr::null_mut(),
-            std::ptr::null_mut(),
-        )
-    };
-    if result != 0 {
+    let Err(error) = super::replace_file_w(new, path, Some(&old)) else {
         return Ok(old);
-    }
-    let error = io::Error::last_os_error();
+    };
     // It can fail after it moved the file at `path` away.
-    if old.exists() && !path.exists() {
-        fs::rename(&old, path)?;
+    if old.exists() {
+        move_to_free_path(&old, path)
+            .map_err(|error| ReplaceError::Stranded { kept: old, error })?;
     }
-    Err(error)
+    Err(error.into())
 }
 
 #[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
-fn displace(_new: &Path, _path: &Path) -> io::Result<PathBuf> {
-    Err(io::ErrorKind::Unsupported.into())
+fn displace(_new: &Path, _path: &Path) -> Result<PathBuf, ReplaceError> {
+    Err(io::Error::from(io::ErrorKind::Unsupported).into())
 }
 
 #[cfg(test)]

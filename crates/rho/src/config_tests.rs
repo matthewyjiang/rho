@@ -617,8 +617,8 @@ fn next_turn_settings_take_only_what_changed_globally() {
     );
 }
 
-// Covers: what an editor saves while the CLI or the TUI saves a setting
-// stays in the file.
+// Covers: a save from the CLI or the TUI goes through the merge of
+// `config_save.rs`, so what an editor saves meanwhile stays.
 // Owner: config
 #[test]
 fn an_edit_saved_during_rhos_own_is_kept() {

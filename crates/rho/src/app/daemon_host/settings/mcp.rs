@@ -92,16 +92,14 @@ impl<'a> McpEdit<'a> {
         mut self,
         change: impl FnOnce(&mut ConfigDocument) -> Result<(Config, Vec<ConfigWarning>), ChangeError>,
     ) -> Result<AppliedMcpEdit<'a>, RpcError> {
-        let loaded = change(&mut self.edit.doc).map_err(change_error)?;
-        Ok(AppliedMcpEdit { open: self, loaded })
+        change(&mut self.edit.doc).map_err(change_error)?;
+        Ok(AppliedMcpEdit { open: self })
     }
 }
 
 /// An edit of the MCP servers with its change applied, ready to save.
 pub(in crate::app::daemon_host) struct AppliedMcpEdit<'a> {
     open: McpEdit<'a>,
-    /// What the changed file loads as.
-    loaded: (Config, Vec<ConfigWarning>),
 }
 
 impl AppliedMcpEdit<'_> {
@@ -110,15 +108,22 @@ impl AppliedMcpEdit<'_> {
         self.open.doc()
     }
 
-    /// Saves the change, publishing the config it loads as, and returns
-    /// the servers' new revision. The file stays locked against every other
-    /// writer until this edit is dropped, so what the caller writes next
-    /// lands beside the servers it saved.
+    /// Saves the change, publishing the config the file then loads as, and
+    /// returns the revision of the servers it meant to leave, as
+    /// [`ConfigStore::save_agent`] does for settings. The file stays locked
+    /// against every other rho until this edit is dropped, so what the
+    /// caller writes next lands beside the servers it saved.
     pub(in crate::app::daemon_host) fn save(&mut self) -> Result<ConfigRevision, RpcError> {
         let open = &mut self.open;
-        open.store
-            .save_agent(&mut open.file, &mut open.edit, self.loaded.clone())?;
-        Ok(mcp_revision(open.doc()))
+        let meant = mcp_revision(open.doc());
+        open.store.save_agent(&mut open.file, &mut open.edit)?;
+        Ok(meant)
+    }
+
+    /// Whether the file may hold the change, also after a failed
+    /// [`Self::save`].
+    pub(in crate::app::daemon_host) fn may_have_saved(&self) -> bool {
+        self.open.edit.may_have_saved()
     }
 
     /// Takes back what [`Self::save`] saved, keeping what anyone else saved

@@ -25,6 +25,7 @@
 
 mod clients;
 mod file;
+pub(super) use file::save_error_code;
 mod mcp;
 pub(super) use mcp::AppliedMcpEdit;
 mod tables;
@@ -45,14 +46,14 @@ use tokio::sync::watch;
 
 use self::{
     clients::Clients,
-    file::{Contents, Edit, StillSaving},
+    file::{Contents, Edit},
     writer_run::WriterRun,
 };
 use crate::{
     app::agent_concurrency::AgentConcurrency,
     config::{
-        agent_revision, agent_schema, agent_values, apply_agent_changes, apply_config_edit, loads,
-        resolve_document, ChangeError, Config, ConfigDocument, ConfigError, ConfigWarning,
+        agent_revision, agent_schema, agent_values, apply_agent_changes, apply_config_edit,
+        check_loads, resolve_document, ChangeError, Config, ConfigDocument, ConfigError,
     },
 };
 
@@ -221,18 +222,13 @@ impl ConfigStore {
         // Locked before the revision check, so the file the client read is
         // the one changed.
         let mut edit = Edit::open(path)?;
-        self.refresh_agent(&mut file.seen)
-            .await
+        self.take_read(&mut file.seen, Contents::of(&edit.doc))
             .map_err(being_saved)?;
         let current = self.agent_state.borrow().revision.clone();
         let admitted = file.run.admit(current, &revision, writer)?;
-        let loaded = apply_agent_changes(&mut edit.doc, &changes).map_err(change_error)?;
-        let revision = self.save_agent(&mut file, &mut edit, loaded)?;
-        // On top of someone else's edit, the writer's next change must not
-        // pass for one made knowing it.
-        if !edit.met_another() {
-            file.run.landed(admitted, revision.clone());
-        }
+        apply_agent_changes(&mut edit.doc, &changes).map_err(change_error)?;
+        let revision = self.save_agent(&mut file, &mut edit)?;
+        file.run.landed(admitted, revision.clone());
         Ok(ConfigSetResponse { revision })
     }
 
@@ -249,32 +245,31 @@ impl ConfigStore {
         let mut file = self.agent_to_edit().await?;
         // Locked before the read, so the change lands on the file as it is.
         let mut opened = Edit::open(&self.agent_path)?;
-        let ((), loaded) = apply_config_edit(&mut opened.doc, edit).map_err(change_error)?;
-        self.save_agent(&mut file, &mut opened, loaded)?;
+        apply_config_edit(&mut opened.doc, edit).map_err(change_error)?;
+        self.save_agent(&mut file, &mut opened)?;
         Ok(self
             .config()
             .clone()
             .expect("a saved config was just published"))
     }
 
-    /// Saves a change to `config.toml` that loads as `loaded`, under the
-    /// agent lock `file`, and publishes the agent namespace's new state,
-    /// with what someone else saved meanwhile. Returns the namespace's
-    /// revision. The file stays locked until `edit` is dropped.
+    /// Saves a change to `config.toml`, under the agent lock `file`, and
+    /// publishes the agent namespace's new state, with what someone else
+    /// saved meanwhile. The file stays locked until `edit` is dropped.
+    ///
+    /// Returns the revision of the settings `edit` meant to leave. When the
+    /// other edit changed settings too, that is not the one in force, so the
+    /// client's next change conflicts until it has read them.
     fn save_agent(
         &self,
         file: &mut AgentFile,
         edit: &mut Edit,
-        (config, warnings): (Config, Vec<ConfigWarning>),
     ) -> Result<ConfigRevision, RpcError> {
-        edit.write(loads)?;
-        file.seen = Some(Contents::read_as(&edit.doc));
-        log_warnings(&self.agent_path, &warnings);
-        // Loaded again: an MCP server that does not load says its place in
-        // the file, which the edit may have moved, and the file also holds
-        // what someone else saved meanwhile.
-        let config = resolve_document(&edit.doc).map_or(config, |(config, _)| config);
-        Ok(self.publish_loaded(&edit.doc, config))
+        let meant = agent_revision(&edit.doc);
+        edit.write(check_loads)?;
+        self.take_read(&mut file.seen, Contents::of(&edit.doc))
+            .map_err(being_saved)?;
+        Ok(meant)
     }
 
     /// The agent lock, once `config.toml` was read again if it changed. A
@@ -310,16 +305,12 @@ impl ConfigStore {
         let _ = self.take_read(seen, Contents::read(&self.agent_path));
     }
 
-    /// Publishes what `read`, a read of `config.toml`, gave, unless `seen`
-    /// had it. One still being saved changes nothing, unless no config
+    /// Publishes `now`, what `config.toml` holds, unless it held that at
+    /// `seen`. One still being saved changes nothing, unless no config
     /// loaded yet: the defaults published until then must not pass for the
     /// file's.
-    fn take_read(
-        &self,
-        seen: &mut Option<Contents>,
-        read: Result<Contents, StillSaving>,
-    ) -> Result<(), ConfigUnloaded> {
-        let Ok(now) = read else {
+    fn take_read(&self, seen: &mut Option<Contents>, now: Contents) -> Result<(), ConfigUnloaded> {
+        if now == Contents::Saving {
             *seen = None;
             if self.config().is_none() {
                 self.publish_errors(vec![WireError {
@@ -328,7 +319,7 @@ impl ConfigStore {
                 }]);
             }
             return Err(self.saving());
-        };
+        }
         if seen.as_ref() == Some(&now) {
             return Ok(());
         }

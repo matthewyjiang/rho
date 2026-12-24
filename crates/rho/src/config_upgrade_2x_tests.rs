@@ -354,3 +354,23 @@ fn an_edit_saved_during_the_upgrade_stays() {
         (true, Some(edited))
     );
 }
+
+// Covers: two rho processes that upgrade the same file at once both start.
+// Owner: config upgrade
+#[test]
+fn an_upgrade_finished_by_another_rho_is_as_good() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("config.toml");
+    write(
+        dir.path(),
+        "config.toml",
+        "web_search_exa_api_key = \"exa-key\"\n",
+    );
+
+    let upgraded = upgrade_2x(&path, dir.path(), |_, _| {
+        upgrade_2x(&path, dir.path(), |_, _| Ok(Vec::new())).unwrap();
+        Ok(Vec::new())
+    });
+
+    assert!(upgraded.unwrap().is_some());
+}

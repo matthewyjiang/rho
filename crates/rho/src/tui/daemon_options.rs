@@ -607,13 +607,13 @@ impl App {
             }
             Ok(None) => Ok(()),
             Err(error) => {
-                self.show_permission_mode_kept(&error);
+                self.show_permission_mode_error(&error);
                 Ok(())
             }
         }
     }
 
-    fn show_permission_mode_kept(&mut self, error: &anyhow::Error) {
+    fn show_permission_mode_error(&mut self, error: &anyhow::Error) {
         self.insert_entry(&Entry::Error(format!(
             "could not change the permission mode: {error:#}"
         )));
@@ -709,7 +709,7 @@ impl App {
             if !self.permission_classifier_model_configured() {
                 match loaded {
                     Ok(()) => self.offer_auto_classifier_setup(),
-                    Err(error) => self.show_permission_mode_kept(&error),
+                    Err(error) => self.show_permission_mode_error(&error),
                 }
                 return Ok(());
             }

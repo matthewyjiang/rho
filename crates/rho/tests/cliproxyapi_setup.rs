@@ -33,21 +33,18 @@ enum Reversal {
 /// Prints what tells apart why a turn ran on another endpoint than the file
 /// names, when the test fails: `config.toml` as it ended, and the daemon's
 /// log, which says when it loaded the file and when the session took it.
-/// Every key here is a fixture. Declared after the home, so it drops first.
-struct FailureEvidence {
-    rho_home: std::path::PathBuf,
+/// Every key here is a fixture.
+struct FailureEvidence<'a> {
+    home: &'a IsolatedHome,
     passed: bool,
 }
 
-impl Drop for FailureEvidence {
+impl Drop for FailureEvidence<'_> {
     fn drop(&mut self) {
-        if self.passed {
-            return;
-        }
-        for file in ["config.toml", "logs/daemon.log"] {
-            let text = std::fs::read_to_string(self.rho_home.join(file))
-                .unwrap_or_else(|error| error.to_string());
-            eprintln!("--- {file}\n{text}");
+        if !self.passed {
+            let config = std::fs::read_to_string(&self.home.config_path);
+            eprintln!("--- config.toml\n{}", config.unwrap_or_default());
+            eprintln!("--- daemon log\n{}", self.home.daemon_log());
         }
     }
 }
@@ -55,7 +52,7 @@ impl Drop for FailureEvidence {
 async fn exercise(reversal: Reversal) -> anyhow::Result<()> {
     let home = IsolatedHome::new()?;
     let mut evidence = FailureEvidence {
-        rho_home: home.rho_home(),
+        home: &home,
         passed: false,
     };
     std::fs::write(&home.config_path, "behavior.credential_store = 'file'\n")?;

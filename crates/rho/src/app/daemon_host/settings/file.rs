@@ -25,42 +25,41 @@ use crate::{
 pub(super) enum Contents {
     /// The file's text; empty for a missing file.
     Text(String),
+    /// Someone else is still saving it, so what it holds is not settings.
+    Saving,
     /// The file could not be read, for this reason.
     Unreadable(String),
 }
 
-/// Someone else is still saving the file, so what it holds is not settings.
-#[derive(Debug)]
-pub(super) struct StillSaving;
-
 impl Contents {
     /// What the file at `path` holds, once no save of it is under way
     /// ([`crate::settled_file`]).
-    pub(super) fn read(path: &Path) -> Result<Self, StillSaving> {
+    pub(super) fn read(path: &Path) -> Self {
         Self::settled(crate::settled_file::read(path))
     }
 
     /// [`Self::read`], waiting out a save without blocking the thread.
-    pub(super) async fn read_async(path: &Path) -> Result<Self, StillSaving> {
+    pub(super) async fn read_async(path: &Path) -> Self {
         Self::settled(crate::settled_file::read_async(path).await)
     }
 
-    fn settled(text: io::Result<Option<String>>) -> Result<Self, StillSaving> {
+    fn settled(text: io::Result<Option<String>>) -> Self {
         match text {
-            Ok(text) => Ok(Self::Text(text.unwrap_or_default())),
-            Err(error) if error.kind() == io::ErrorKind::ResourceBusy => Err(StillSaving),
-            Err(error) => Ok(Self::Unreadable(error.to_string())),
+            Ok(text) => Self::Text(text.unwrap_or_default()),
+            Err(error) if error.kind() == io::ErrorKind::ResourceBusy => Self::Saving,
+            Err(error) => Self::Unreadable(error.to_string()),
         }
     }
 
     /// What the file held as `doc` was read from it.
-    pub(super) fn read_as(doc: &ConfigDocument) -> Self {
+    pub(super) fn of(doc: &ConfigDocument) -> Self {
         Self::Text(doc.source().to_owned())
     }
 
     pub(super) fn document(&self) -> Result<ConfigDocument, ReadError> {
         match self {
             Self::Text(text) => ConfigDocument::parse(text).map_err(ReadError::Parse),
+            Self::Saving => Err(ReadError::Saving),
             Self::Unreadable(reason) => Err(ReadError::Io(reason.clone())),
         }
     }
@@ -89,9 +88,7 @@ impl ReadError {
 /// The document at `path`, once no save of it is under way; a missing file
 /// is an empty one.
 pub(super) fn read(path: &Path) -> Result<ConfigDocument, ReadError> {
-    Contents::read(path)
-        .map_err(|StillSaving| ReadError::Saving)?
-        .document()
+    Contents::read(path).document()
 }
 
 /// Why nothing can start on the settings file shown as `path`, for a person.
@@ -121,7 +118,7 @@ pub(super) struct Edit {
     /// The file as it was read; the change edits it in place, and
     /// [`Edit::write`] makes it what the file then holds.
     pub(super) doc: ConfigDocument,
-    /// `doc` as [`Edit::write`] found it, once it saved.
+    /// `doc` as [`Edit::write`] found it, once the file may hold its change.
     saved: Option<ConfigDocument>,
 }
 
@@ -170,16 +167,18 @@ impl Edit {
         let now = self
             .doc
             .save(&self.path, check)
+            .inspect_err(|error| {
+                self.saved = error.may_have_saved().then(|| self.doc.clone());
+            })
             .map_err(|error| write_error(&self.path, &error))?;
         self.saved = Some(std::mem::replace(&mut self.doc, now));
         Ok(())
     }
 
-    /// Whether [`Self::write`] saved the change on top of someone else's.
-    pub(super) fn met_another(&self) -> bool {
-        self.saved
-            .as_ref()
-            .is_some_and(|saved| saved.text() != self.doc.text())
+    /// Whether the file may hold the change: after [`Self::write`] worked,
+    /// and after it failed too late to leave the file as it was.
+    pub(super) fn may_have_saved(&self) -> bool {
+        self.saved.is_some()
     }
 
     /// Takes back the change after [`Self::write`] saved it, keeping what
@@ -194,18 +193,21 @@ impl Edit {
     }
 }
 
-/// Why a change was not saved. A client can retry a conflict after reading
-/// the settings again.
 fn write_error(path: &Path, error: &SaveError) -> RpcError {
-    let code = match error {
-        SaveError::Io(error) if error.kind() == io::ErrorKind::ResourceBusy => {
-            ErrorCode::ConfigConflict
-        }
-        SaveError::Io(_) => ErrorCode::InternalError,
-        SaveError::Overlap(_) => ErrorCode::ConfigConflict,
+    RpcError::new(
+        save_error_code(error),
+        format!("could not write {}: {error}", path.display()),
+    )
+}
+
+/// How a client takes a change that was not saved. It can retry a conflict
+/// after reading the settings again.
+pub(in crate::app::daemon_host) fn save_error_code(error: &SaveError) -> ErrorCode {
+    match error {
+        SaveError::Read(_) | SaveError::Replace(_) => ErrorCode::InternalError,
+        SaveError::Saving | SaveError::Overlap(_) => ErrorCode::ConfigConflict,
         SaveError::Unusable(_) => ErrorCode::ConfigInvalid,
-    };
-    RpcError::new(code, format!("could not write {}: {error}", path.display()))
+    }
 }
 
 /// The revision of `values`: the SHA-256 of their JSON, so equal values
