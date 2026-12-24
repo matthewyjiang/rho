@@ -31,7 +31,7 @@ mod todo_format;
 #[path = "interactive_presenter_tool_search.rs"]
 mod tool_search_format;
 use format::*;
-pub(crate) use format::{call_header, hosted_activity_card};
+pub(crate) use format::{call_header, hosted_activity_card, surface_card};
 pub(crate) use sessions_format::title_target as sessions_title_target;
 
 #[derive(Clone, Debug, PartialEq, Eq)]

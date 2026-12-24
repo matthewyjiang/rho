@@ -72,6 +72,7 @@ fn finished_card_is_the_script() {
         newer: 0,
         diff: None,
         script_calls: Some(3),
+        surfaces: Vec::new(),
     };
     for (shown, count) in [(Some(&saved), Some("3 calls")), (None, None)] {
         let replayed = presenter.historical(&call, /*ok*/ true, "printed line", shown);

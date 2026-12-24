@@ -158,6 +158,13 @@ impl TurnRecorder<'_> {
             self.checkpoint.record_finished(finished);
         }
     }
+
+    /// Records the scripts the run settled without reporting it.
+    fn record_unfinished(&mut self) {
+        for settled in self.watcher.unfinished() {
+            self.checkpoint.record_finished(settled);
+        }
+    }
 }
 
 /// A plan approval or secret ask the host may still answer. It ends with
@@ -233,6 +240,9 @@ pub(super) async fn pump(sources: PumpSources<'_>, io: &mut TurnIo) -> anyhow::R
             event = events.next(), if events_open => {
                 let Some(event) = event else {
                     events_open = false;
+                    if let Some(recorder) = recorder.as_mut() {
+                        recorder.record_unfinished();
+                    }
                     withdraw_questions(&mut pending, io);
                     io.emit(SessionEvent::RunClosed);
                     continue;

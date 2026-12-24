@@ -52,6 +52,7 @@ mod message_ids;
 mod origins;
 pub(crate) mod outcome;
 mod replay;
+mod script_surfaces;
 #[cfg(test)]
 mod test_support;
 mod tools;
