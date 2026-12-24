@@ -351,7 +351,7 @@ pub enum RunEvent {
         revision: Revision,
     },
     /// Accepted steering crossed into conversation history, for the next model
-    /// step, or as the run fails or is cancelled when the provider had taken it.
+    /// step, or as the run ends when the provider had taken it.
     SteeringApplied {
         ids: Vec<SteeringId>,
     },
