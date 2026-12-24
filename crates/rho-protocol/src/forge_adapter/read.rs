@@ -42,9 +42,11 @@ pub fn read_summary(stdout: &[u8]) -> Result<Summary, AnswerError> {
 
 /// Reads what `detail` printed.
 pub fn read_detail(stdout: &[u8]) -> Result<Detail, AnswerError> {
-    // First as a summary, whose fields serde can't name once flattened.
-    read_summary(stdout)?;
-    read(stdout)
+    // First as a summary, whose fields serde can't name once flattened, and
+    // which loses to the detail those that both have.
+    let summary = read_summary(stdout)?;
+    let detail: Detail = read(stdout)?;
+    Ok(Detail { summary, ..detail })
 }
 
 /// Reads what `resolve` printed: `None` when the reference is not one of

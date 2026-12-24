@@ -624,7 +624,7 @@ impl Watched {
             rollup: detail.summary.change.rollup,
             gate,
             gate_checks,
-            mergeable: detail.mergeable,
+            mergeable: detail.mergeable(),
             comments,
             unresolved_threads: u32::try_from(
                 detail
