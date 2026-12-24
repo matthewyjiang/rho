@@ -25106,6 +25106,69 @@
     "SharedChangedParams": {
       "type": "object"
     },
+    "SharedChoice": {
+      "description": "A proposal as assessed on this machine. None means it cannot be\nassessed here, unlike Some([]), which needs no additional approval.",
+      "properties": {
+        "allows": {
+          "items": {
+            "$ref": "#/$defs/SharedEffect"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        },
+        "value": {
+          "items": {
+            "$ref": "#/$defs/SettingChange"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "value"
+      ],
+      "type": "object"
+    },
+    "SharedClassifier": {
+      "properties": {
+        "allow_threshold_percent": {
+          "format": "uint8",
+          "maximum": 255,
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "auth": {
+          "description": "Authentication method, never a credential.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "kind": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "model": {
+          "$ref": "#/$defs/ModelSelection"
+        },
+        "reasoning": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "model"
+      ],
+      "type": "object"
+    },
     "SharedCount": {
       "description": "One entry per writer that has changed this item. Absence means zero.",
       "properties": {
@@ -25123,6 +25186,111 @@
         "count"
       ],
       "type": "object"
+    },
+    "SharedEffect": {
+      "anyOf": [
+        {
+          "properties": {
+            "from": {
+              "type": "string"
+            },
+            "key": {
+              "$ref": "#/$defs/SettingKey"
+            },
+            "kind": {
+              "const": "mode",
+              "type": "string"
+            },
+            "to": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "key",
+            "from",
+            "to"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "from": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/SharedClassifier"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "key": {
+              "$ref": "#/$defs/SettingKey"
+            },
+            "kind": {
+              "const": "classifier",
+              "type": "string"
+            },
+            "to": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/SharedClassifier"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            }
+          },
+          "required": [
+            "kind",
+            "key"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "from": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "key": {
+              "$ref": "#/$defs/SettingKey"
+            },
+            "kind": {
+              "const": "endpoint",
+              "type": "string"
+            },
+            "to": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "kind",
+            "key"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Any other value: one a later protocol minor adds.",
+          "properties": {
+            "kind": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object",
+          "x-rho-other": true
+        }
+      ]
     },
     "SharedExchange": {
       "description": "Params and result of [`MESH_SHARED_EXCHANGE`]. Neither direction carries\nlocal settings or pending reasons. A stopped machine can still pass on stops.",
@@ -25156,12 +25324,53 @@
       ],
       "type": "object"
     },
+    "SharedFollowParams": {
+      "description": "Follow exactly these records, replacing exactly this local value.",
+      "properties": {
+        "allows": {
+          "items": {
+            "$ref": "#/$defs/SharedEffect"
+          },
+          "type": "array"
+        },
+        "item": {
+          "$ref": "#/$defs/SettingKey"
+        },
+        "local": {
+          "$ref": "#/$defs/SharedLocal"
+        },
+        "seen": {
+          "items": {
+            "$ref": "#/$defs/SharedRecord"
+          },
+          "type": "array"
+        },
+        "writer": {
+          "$ref": "#/$defs/SharedWriter"
+        }
+      },
+      "required": [
+        "writer",
+        "item",
+        "seen",
+        "local",
+        "allows"
+      ],
+      "type": "object"
+    },
     "SharedGetParams": {
       "type": "object"
     },
     "SharedItem": {
       "description": "This machine's view. An unusable record stays in `records`, not in the file.",
       "properties": {
+        "choices": {
+          "description": "One assessment per distinct value. Never forwarded to another machine.",
+          "items": {
+            "$ref": "#/$defs/SharedChoice"
+          },
+          "type": "array"
+        },
         "item": {
           "$ref": "#/$defs/SettingKey"
         },
@@ -25185,12 +25394,18 @@
         },
         "status": {
           "$ref": "#/$defs/SharedStatus"
+        },
+        "unanswered": {
+          "description": "This machine joined with a different value and hasn't answered yet.",
+          "type": "boolean"
         }
       },
       "required": [
         "item",
         "records",
-        "status"
+        "status",
+        "choices",
+        "unanswered"
       ],
       "type": "object"
     },
@@ -25212,6 +25427,22 @@
       },
       "required": [
         "value"
+      ],
+      "type": "object"
+    },
+    "SharedMachine": {
+      "description": "A known participant and whether this machine has received its setup\nsince joining, even if there were no records or all were refused.",
+      "properties": {
+        "received": {
+          "type": "boolean"
+        },
+        "writer": {
+          "$ref": "#/$defs/SharedWriter"
+        }
+      },
+      "required": [
+        "writer",
+        "received"
       ],
       "type": "object"
     },
@@ -25249,22 +25480,6 @@
       ],
       "type": "object"
     },
-    "SharedOverride": {
-      "description": "Permission to replace this exact local value on this machine only.",
-      "properties": {
-        "seen": {
-          "$ref": "#/$defs/SharedLocal"
-        },
-        "target": {
-          "$ref": "#/$defs/SharedWriter"
-        }
-      },
-      "required": [
-        "target",
-        "seen"
-      ],
-      "type": "object"
-    },
     "SharedRecord": {
       "description": "One change stamped once, wherever it is delivered. `item` is a setting\nkey, or the group's leading key (threshold, permission mode or model).",
       "properties": {
@@ -25276,13 +25491,6 @@
         },
         "item": {
           "$ref": "#/$defs/SettingKey"
-        },
-        "overrides": {
-          "description": "Includes unfulfilled replacements carried forward for sleeping machines.",
-          "items": {
-            "$ref": "#/$defs/SharedOverride"
-          },
-          "type": "array"
         },
         "through": {
           "description": "Machines this copy came through. The receiver adds the authenticated\nsender itself, never relying on the sender to name itself.",
@@ -25307,7 +25515,6 @@
         "value",
         "writer",
         "counts",
-        "overrides",
         "through"
       ],
       "type": "object"
@@ -25316,20 +25523,25 @@
       "description": "`writer` is the receiving machine's current writer in both cases.",
       "oneOf": [
         {
-          "description": "Stamp a change against all counts the person saw, concatenating\nconcurrent records' counts without removing duplicates. Refuse\na stale view with [`crate::ErrorCode::ConfigConflict`]. To approve a\nsensitive change here, include this machine and its current local\nvalue in this edit’s `overrides`. An inherited entry is not approval.",
+          "description": "Stamp a change against all counts the person saw, concatenating\nconcurrent records' counts without removing duplicates. Refuse\na stale view with [`crate::ErrorCode::ConfigConflict`].",
           "properties": {
             "item": {
               "$ref": "#/$defs/SettingKey"
             },
+            "local": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/SharedLocal"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Required when publishing this machine's displayed value."
+            },
             "op": {
               "const": "edit",
               "type": "string"
-            },
-            "overrides": {
-              "items": {
-                "$ref": "#/$defs/SharedOverride"
-              },
-              "type": "array"
             },
             "seen": {
               "items": {
@@ -25352,13 +25564,12 @@
             "writer",
             "item",
             "seen",
-            "value",
-            "overrides"
+            "value"
           ],
           "type": "object"
         },
         {
-          "description": "A person delivers or approves an already stamped record. Do not\nadvance any count or treat a concurrent change as a replacement.\nIf its override for this machine is stale, a sensitive change\nstill needs approval: use `Edit` with the current local value.",
+          "description": "Pass on the same change without approval or advancing counts.",
           "properties": {
             "op": {
               "const": "deliver",
@@ -25380,25 +25591,80 @@
         }
       ]
     },
+    "SharedSettings": {
+      "anyOf": [
+        {
+          "properties": {
+            "items": {
+              "items": {
+                "$ref": "#/$defs/SharedItem"
+              },
+              "type": "array"
+            },
+            "kind": {
+              "const": "available",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "items"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "kind": {
+              "const": "unavailable",
+              "type": "string"
+            },
+            "reason": {
+              "$ref": "#/$defs/SharedUnavailable"
+            }
+          },
+          "required": [
+            "kind",
+            "reason"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Any other value: one a later protocol minor adds.",
+          "properties": {
+            "kind": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object",
+          "x-rho-other": true
+        }
+      ]
+    },
     "SharedSetup": {
       "description": "Result of [`SHARED_GET`] and [`SHARED_START`].",
       "properties": {
         "can_undo": {
-          "description": "This machine can still restore values with `undo` when stopping.",
           "type": "boolean"
         },
-        "items": {
+        "machines": {
+          "description": "This writer if active, and every linked machine last known to share,\neven restricted or sleeping ones. Listing grants no right to stop one.",
           "items": {
-            "$ref": "#/$defs/SharedItem"
+            "$ref": "#/$defs/SharedMachine"
           },
           "type": "array"
         },
-        "machines": {
-          "description": "This machine and the last known writers of sharing peers, even offline.",
+        "not_syncing": {
+          "description": "Peers that said they do not share since connecting. Others are unknown.",
           "items": {
-            "$ref": "#/$defs/SharedWriter"
+            "$ref": "#/$defs/DaemonId"
           },
           "type": "array"
+        },
+        "settings": {
+          "$ref": "#/$defs/SharedSettings"
         },
         "writer": {
           "anyOf": [
@@ -25413,7 +25679,10 @@
         }
       },
       "required": [
-        "items"
+        "settings",
+        "machines",
+        "not_syncing",
+        "can_undo"
       ],
       "type": "object"
     },
@@ -25597,6 +25866,67 @@
         "skipped"
       ],
       "type": "object"
+    },
+    "SharedUnavailable": {
+      "anyOf": [
+        {
+          "properties": {
+            "kind": {
+              "const": "saving",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "kind": {
+              "const": "displaced",
+              "type": "string"
+            },
+            "message": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "message"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "kind": {
+              "const": "unreadable",
+              "type": "string"
+            },
+            "message": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "message"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Any other value: one a later protocol minor adds.",
+          "properties": {
+            "kind": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object",
+          "x-rho-other": true
+        }
+      ]
     },
     "SharedWriter": {
       "description": "A machine gets a fresh random generation each time it joins. Delayed\noverrides and stops for a previous generation cannot target this one.",
@@ -31874,6 +32204,14 @@
       },
       "result": {
         "$ref": "#/$defs/SessionControlActResponse"
+      }
+    },
+    "rho/shared/follow": {
+      "params": {
+        "$ref": "#/$defs/SharedFollowParams"
+      },
+      "result": {
+        "$ref": "#/$defs/SharedItem"
       }
     },
     "rho/shared/get": {
