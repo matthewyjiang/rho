@@ -913,7 +913,7 @@ fn run(root: &TempDir, mode: &str, args: &[&str], input: Option<&str>) -> Output
 
 /// The conversation model the fixture provider answers as, which a test's
 /// own `config.toml` names, or [`command`] writes for one that has none.
-const MODEL: &str = "[model]\nprovider = \"openai\"\nmodel = \"gpt-5.5\"\n";
+const MODEL: &str = "[model]\nprovider = \"openai\"\nmodel = \"gpt-5.5\"\n\n[behavior]\npermission_mode = \"bypass\"\n";
 
 fn command(root: &TempDir, mode: &str) -> Command {
     let config = root.path().join("config.toml");

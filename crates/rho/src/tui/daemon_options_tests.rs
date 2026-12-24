@@ -3,7 +3,7 @@ use rho_protocol::{ModelChoice, ModelOptions, ModelRef};
 
 use rho_providers::model::favorites::CycleDirection;
 
-use super::{model_choice, next_choice, next_pinned_model, PermissionMode};
+use super::{model_choice, next_choice, next_pinned_model, App, PermissionMode};
 
 // Covers: a bare id shared by two providers must not silently select the
 // wrong provider; fully qualified choices work without any local catalog.
@@ -496,69 +496,50 @@ fn a_switch_says_where_it_landed_whenever_its_request_finished() {
     }
 }
 
-// Covers: cycling the permission mode while `config.toml` is caught cut off
-// goes from Allow edits to Auto, whose classifier the finished file names,
-// not to Bypass. A file that keeps changing, or does not parse, cannot say
-// whether Auto comes next: cycling stops there with its error, and nowhere
-// else, and the picker still offers the session's modes.
+/// An app on Rho's own loop in `current`, with no classifier read yet, and
+/// the path of its config.
+fn app_in(current: rho_protocol::PermissionMode) -> (App, std::path::PathBuf) {
+    use rho_protocol::PermissionMode::{AllowEdits, Auto, Bypass, Plan, Supervised};
+    let mut app = crate::tui::tests::test_app();
+    app.info.runtime.internal_agents.clear();
+    let path = app
+        .info
+        .services
+        .config_repository
+        .configured_path()
+        .unwrap();
+    let mut options = options_on("openai", "api-key");
+    options.permission_mode = rho_protocol::PermissionModeOptions {
+        current,
+        available: vec![Plan, Supervised, AllowEdits, Auto, Bypass],
+    };
+    app.daemon_options = Some(options);
+    (app, path)
+}
+
+// Covers: a config that does not parse cannot say whether Auto comes next:
+// cycling stops there with its error, and nowhere else, the picker still
+// offers the session's modes, and picking Auto shows the same error rather
+// than ask for a classifier the file may name.
 // Owner: tui daemon session options
 #[test]
 fn cycling_the_mode_never_skips_auto_for_a_config_not_read() {
-    use rho_protocol::PermissionMode::{AllowEdits, Auto, Bypass, Plan, Supervised};
-    const SAVED: &str = "[web_search]\nmode = \"off\"\n\n[internal_agents.permission-classifier]\nprovider = \"xai\"\nmodel = \"judge\"\nauth = \"xai-oauth\"\n";
-    let saves = |write: fn(i32) -> Option<String>| write;
-    for (on_disk, write, current, next) in [
-        (
-            "",
-            saves(|look| (look == 1).then(|| SAVED.into())),
-            AllowEdits,
-            Ok(Some(PermissionMode::Auto)),
-        ),
-        (
-            "",
-            saves(|look| Some(format!("# {look}\n"))),
-            AllowEdits,
-            Err(()),
-        ),
-        ("[behav", saves(|_| None), AllowEdits, Err(())),
-        (
-            "[behav",
-            saves(|_| None),
-            Supervised,
-            Ok(Some(PermissionMode::AllowEdits)),
-        ),
+    use rho_protocol::PermissionMode::{AllowEdits, Supervised};
+    for (current, next) in [
+        (AllowEdits, Err(())),
+        (Supervised, Ok(Some(PermissionMode::AllowEdits))),
     ] {
-        let mut app = crate::tui::tests::test_app();
-        app.info.runtime.internal_agents.clear();
-        let path = app
-            .info
-            .services
-            .config_repository
-            .configured_path()
-            .unwrap();
-        let mut options = options_on("openai", "api-key");
-        options.permission_mode = rho_protocol::PermissionModeOptions {
-            current,
-            available: vec![Plan, Supervised, AllowEdits, Auto, Bypass],
-        };
-        app.daemon_options = Some(options);
-
-        std::fs::write(&path, on_disk).unwrap();
-        let mut look = 0;
-        crate::settled_file::clock::on_pause(move |_| {
-            look += 1;
-            if let Some(text) = write(look) {
-                std::fs::write(&path, text).unwrap();
-            }
-        });
+        let (mut app, path) = app_in(current);
+        std::fs::write(&path, "[behav").unwrap();
+        crate::settled_file::clock::set_now(
+            std::time::SystemTime::now() + std::time::Duration::from_secs(3600),
+        );
         assert_eq!(
             app.next_permission_mode().map_err(|_| ()),
             next,
-            "{on_disk:?} from {current:?}"
+            "from {current:?}"
         );
         assert!(app.daemon_permission_picker().is_some());
-        // Picking Auto shows the same error, rather than ask for a
-        // classifier the file may name.
         app.set_daemon_permission(PermissionMode::Auto).unwrap();
         assert!(matches!(
             app.history.last(),
@@ -569,4 +550,35 @@ fn cycling_the_mode_never_skips_auto_for_a_config_not_read() {
             crate::tui::ComposerMode::Input
         ));
     }
+}
+
+// Covers: presses while `config.toml` is being saved neither wait, so none
+// queue up to move several modes at once, nor move a mode; each says why.
+// Once the save is done, a press goes to Auto, whose classifier the file
+// names.
+// Owner: tui daemon session options
+#[test]
+fn pressing_for_the_next_mode_during_a_save_moves_none() {
+    use crate::settled_file::clock;
+    const SAVED: &str = "[internal_agents.permission-classifier]\nprovider = \"xai\"\nmodel = \"judge\"\nauth = \"xai-oauth\"\n";
+    let (mut app, path) = app_in(rho_protocol::PermissionMode::AllowEdits);
+    std::fs::write(&path, "").unwrap();
+    clock::on_pause(|_| panic!("a press waits"));
+
+    for _ in 0..2 {
+        app.history.set_entries(Vec::new());
+        app.cycle_daemon_permission().unwrap();
+        assert!(matches!(
+            app.history.last(),
+            Some(crate::tui::Entry::Error(_))
+        ));
+        assert!(app.daemon_option_requests.is_empty());
+    }
+
+    std::fs::write(&path, SAVED).unwrap();
+    clock::set_now(std::time::SystemTime::now() + std::time::Duration::from_secs(3600));
+    assert_eq!(
+        app.next_permission_mode().unwrap(),
+        Some(PermissionMode::Auto)
+    );
 }

@@ -5,7 +5,8 @@
 //! valid TOML, with every later setting at its default: a permission mode of
 //! Bypass, another credential store. So a file that changed since rho last
 //! read it counts only once it has stayed the same for [`QUIET`], or
-//! [`QUIET_WITHOUT_MODE`] when it lost its permission mode. A file that keeps
+//! [`QUIET_WITHOUT_MODE`] when it lost its permission mode or, in a process
+//! that has not read it before, sets none. A file that keeps
 //! changing past the wait is an error, never settings.
 //!
 //! A file unchanged since rho read it costs one read, and so does one whose
@@ -17,14 +18,14 @@
 //! What this cannot catch: a program that stops for longer than the wait
 //! with a file on disk that loads, and a cut-off file whose times wrongly say
 //! it is old, unless it lost something since the last read. A process that
-//! has not read the file before cannot tell that a mode is gone, so it waits
-//! only [`QUIET`].
+//! has not read the file before waits only [`QUIET`] for one that is
+//! missing: the times of its directory tell little about it.
 
 use std::{
     collections::HashMap,
     io,
     path::{Path, PathBuf},
-    sync::{Mutex, MutexGuard, OnceLock, PoisonError},
+    sync::{LazyLock, Mutex, MutexGuard, PoisonError},
     time::{Duration, SystemTime},
 };
 
@@ -38,14 +39,17 @@ use crate::{
 /// `std::fs::write` on an idle and on an overloaded machine, was 65 ms.
 const QUIET: Duration = Duration::from_millis(250);
 
-/// The quiet time of a file that lost its stricter permission mode, which
-/// would leave new sessions in Bypass. A file last written longer ago than
-/// this waits only [`QUIET`].
+/// The quiet time of a file that may not have its stricter permission mode
+/// yet, which would leave new sessions in Bypass. A file last written longer
+/// ago than this waits only [`QUIET`].
 const QUIET_WITHOUT_MODE: Duration = Duration::from_secs(2);
 
 /// How much longer than its quiet time a file that keeps changing is waited
 /// for.
 const PATIENCE: Duration = Duration::from_secs(2);
+
+/// The coarsest step a file system keeps times in: FAT's.
+const COARSE: Duration = Duration::from_secs(2);
 
 /// How often a waiting read looks at the file.
 const STEP: Duration = Duration::from_millis(50);
@@ -66,7 +70,7 @@ struct Look {
     text: Option<Vec<u8>>,
     /// When it last changed, or, with no file there, its directory did;
     /// `None` when unknown, or it changed during the look.
-    changed: Option<SystemTime>,
+    changed: Option<Times>,
 }
 
 /// The text of the settings file `path`, or `None` when no file is there,
@@ -92,12 +96,38 @@ pub(crate) async fn read_async(path: &Path) -> io::Result<Option<String>> {
     reading.finish()
 }
 
+/// Fails with [`still_saving`] where [`read`] would wait for the file at
+/// `path`. A file that stays the same from one call to a later one for its
+/// quiet time is taken, so asking again gets an answer.
+pub(crate) fn check_settled(path: &Path) -> io::Result<()> {
+    static WAITING: LazyLock<Mutex<HashMap<PathBuf, (Look, SystemTime)>>> =
+        LazyLock::new(Mutex::default);
+    let reading = Reading::start(path)?;
+    let now = clock::now();
+    let mut waiting = WAITING.lock().unwrap_or_else(PoisonError::into_inner);
+    let same_for = waiting
+        .get(path)
+        .filter(|(look, _)| look.found_the_same_as(&reading.look))
+        .and_then(|(_, since)| now.duration_since(*since).ok());
+    if same_for.unwrap_or_default() >= reading.quiet {
+        waiting.remove(path);
+        remember(path, &reading.look);
+        return Ok(());
+    }
+    if same_for.is_none() {
+        waiting.insert(path.to_owned(), (reading.look, now));
+    }
+    Err(still_saving())
+}
+
 /// A read under way, which looks at the file every [`STEP`].
 struct Reading<'a> {
     path: &'a Path,
     look: Look,
     /// How long the file must stay as `look` has it.
     quiet: Duration,
+    /// Whether this process has not read the file before.
+    first: bool,
     same_for: Duration,
     waited: Duration,
 }
@@ -107,27 +137,48 @@ impl<'a> Reading<'a> {
         let look = Look::at(path)?;
         let settled = settled();
         let last = settled.get(path);
-        let waits = !last.is_some_and(|last| look.found_the_same_as(&last.look))
-            && (look.changed_within(QUIET) || last.is_some_and(|last| look.lost_some_of(last)));
-        Ok(Self {
-            path,
-            quiet: if waits {
-                quiet_for(last, &look)
+        let quiet = if last.is_some_and(|last| look.found_the_same_as(&last.look)) {
+            Duration::ZERO
+        } else {
+            let quiet = quiet_for(last, &look);
+            let waits =
+                look.changed_within(quiet) || last.is_some_and(|last| look.lost_some_of(last));
+            if waits {
+                quiet
             } else {
                 Duration::ZERO
+            }
+        };
+        Ok(Self {
+            path,
+            quiet,
+            first: last.is_none(),
+            // Nothing else tells a first read how long the file has stayed
+            // the same. Times seen to change meanwhile are not trusted.
+            same_for: match (last, look.changed) {
+                (None, Some(times)) => times.age(clock::now()).unwrap_or_default(),
+                _ => Duration::ZERO,
             },
             look,
-            same_for: Duration::ZERO,
             waited: Duration::ZERO,
         })
     }
 
     /// Whether the text counts now; an error once the wait is over.
+    ///
+    /// A first read waits for a missing mode no longer than
+    /// [`QUIET_WITHOUT_MODE`] in all, also when the file changes meanwhile:
+    /// after that, [`QUIET`] since the last change is enough.
     fn settled(&self) -> io::Result<bool> {
-        if self.same_for >= self.quiet {
+        let quiet = if self.first && self.waited >= QUIET_WITHOUT_MODE {
+            QUIET
+        } else {
+            self.quiet
+        };
+        if self.same_for >= quiet {
             return Ok(true);
         }
-        if self.waited >= self.quiet + PATIENCE {
+        if self.waited >= quiet + PATIENCE {
             return Err(still_saving());
         }
         Ok(false)
@@ -207,9 +258,7 @@ impl Look {
     /// anew, within the last `time`.
     fn changed_within(&self, time: Duration) -> bool {
         match self.changed {
-            Some(changed) => !clock::now()
-                .duration_since(changed)
-                .is_ok_and(|age| age >= time),
+            Some(changed) => changed.age(clock::now()).is_none_or(|age| age < time),
             None => self.text.is_some(),
         }
     }
@@ -223,15 +272,20 @@ impl Look {
 
     fn lost_some_of(&self, last: &Settled) -> bool {
         let len = |text: &Option<Vec<u8>>| text.as_ref().map_or(0, Vec::len);
-        len(&self.text) < len(&last.look.text) || self.lost_the_mode_of(last)
+        len(&self.text) < len(&last.look.text) || self.may_miss_its_mode(Some(last))
     }
 
-    fn lost_the_mode_of(&self, last: &Settled) -> bool {
-        last.restricted
-            && matches!(
-                self.text.as_deref().map(permission_mode_in),
-                None | Some(FileMode::Unset | FileMode::Unreadable)
-            )
+    /// Whether the text may be without a stricter permission mode only
+    /// because it is not whole: it had one in the last read, or, with no
+    /// such read, it names none. A file that is not there says nothing of
+    /// what it held.
+    fn may_miss_its_mode(&self, last: Option<&Settled>) -> bool {
+        match (self.text.as_deref().map(permission_mode_in), last) {
+            (Some(FileMode::Stricter | FileMode::Default), _) => false,
+            (Some(FileMode::Unset | FileMode::Unreadable) | None, Some(last)) => last.restricted,
+            (Some(FileMode::Unset | FileMode::Unreadable), None) => true,
+            (None, None) => false,
+        }
     }
 }
 
@@ -246,30 +300,59 @@ fn directory(path: &Path) -> Option<PathBuf> {
     })
 }
 
-/// When the file at `path` last changed, by the later of its times: a sync
-/// that sets the modification time back cannot set back the change time
-/// Unix keeps.
-fn last_change(path: &Path) -> Option<SystemTime> {
-    let metadata = std::fs::metadata(path).ok()?;
-    let modified = metadata.modified().ok()?;
+/// The times a file system keeps of a file's last change.
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct Times {
+    modified: SystemTime,
+    /// Unix's change time, which a sync that sets the modification time
+    /// cannot set.
     #[cfg(unix)]
-    {
-        use std::os::unix::fs::MetadataExt;
-        let changed = SystemTime::UNIX_EPOCH
+    changed: SystemTime,
+}
+
+impl Times {
+    /// How long ago the file last changed, by the latest of its times that
+    /// is not in the future; `None` when all are. A time in whole seconds
+    /// may be up to [`COARSE`] too early.
+    fn age(self, now: SystemTime) -> Option<Duration> {
+        [
+            self.modified,
+            #[cfg(unix)]
+            self.changed,
+        ]
+        .into_iter()
+        .filter_map(|time| {
+            let age = now.duration_since(time).ok()?;
+            let whole = time
+                .duration_since(SystemTime::UNIX_EPOCH)
+                .is_ok_and(|since| since.subsec_nanos() == 0);
+            Some(if whole {
+                age.saturating_sub(COARSE)
+            } else {
+                age
+            })
+        })
+        .min()
+    }
+}
+
+fn last_change(path: &Path) -> Option<Times> {
+    let metadata = std::fs::metadata(path).ok()?;
+    #[cfg(unix)]
+    use std::os::unix::fs::MetadataExt;
+    Some(Times {
+        modified: metadata.modified().ok()?,
+        #[cfg(unix)]
+        changed: SystemTime::UNIX_EPOCH
             + Duration::new(
                 u64::try_from(metadata.ctime()).ok()?,
                 u32::try_from(metadata.ctime_nsec()).ok()?,
-            );
-        Some(modified.max(changed))
-    }
-    #[cfg(not(unix))]
-    Some(modified)
+            ),
+    })
 }
 
 fn quiet_for(last: Option<&Settled>, look: &Look) -> Duration {
-    if last.is_some_and(|last| look.lost_the_mode_of(last))
-        && look.changed_within(QUIET_WITHOUT_MODE)
-    {
+    if look.may_miss_its_mode(last) && look.changed_within(QUIET_WITHOUT_MODE) {
         QUIET_WITHOUT_MODE
     } else {
         QUIET
@@ -284,11 +367,8 @@ fn text(text: Option<Vec<u8>>) -> io::Result<Option<String>> {
 
 /// What each settings file held when rho last used it.
 fn settled() -> MutexGuard<'static, HashMap<PathBuf, Settled>> {
-    static SETTLED: OnceLock<Mutex<HashMap<PathBuf, Settled>>> = OnceLock::new();
-    SETTLED
-        .get_or_init(Mutex::default)
-        .lock()
-        .unwrap_or_else(PoisonError::into_inner)
+    static SETTLED: LazyLock<Mutex<HashMap<PathBuf, Settled>>> = LazyLock::new(Mutex::default);
+    SETTLED.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
 fn remember(path: &Path, look: &Look) {
