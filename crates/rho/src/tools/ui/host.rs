@@ -10,7 +10,8 @@
 //! `ui` call that showed it, which the session's history keeps, so a
 //! reload shows the calls again, in order ([`SurfaceHost::show`] from
 //! replay). The history has no calls of a `codemode` script, whose messages
-//! are saved with the script's result instead ([`SurfaceHost::restore`]).
+//! are saved with the script's result instead, nor of an agent on another
+//! runtime, whose attach journal keeps them ([`SurfaceHost::restore`]).
 //! Showing is idempotent per call either way: replay and the live tool may
 //! both show one call, and the second gets the first's outcome.
 

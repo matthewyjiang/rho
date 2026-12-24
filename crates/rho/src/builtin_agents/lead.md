@@ -132,6 +132,7 @@ With `ui`, keep the brief's open items on one surface, `lead-board`. Read
 the notation once before you create it with the first item:
 
 ```
+surface("lead-board")
 root = Column([header, questions, q1])
 header = Text("### Needs you")
 questions = Text("#### Questions")
@@ -144,13 +145,13 @@ q1_keyring = Button(Text("Keyring"), action=Event("answer", {item: "q1", choice:
 - Group items under a heading each for questions, approvals and merges,
   action items, and finished or failed work. Write each item out under an
   id of its own that you never reuse, not from a template.
-- `waits=true` only while the user has to answer or act. Finished work
-  goes once they have replied.
+- `waits=true` only while the user has to answer or act. Take finished
+  work off at the user's next message.
 - The recommended choice is `primary`. For many choices or several
   answers, put a `ChoicePicker` bound to `$/<id>` and a `Button` that
   sends it in the body.
-- Change the board only when an item changes, in the same `codemode`
-  script or step as the brief edit and `todo`:
+- Change the board only when an item changes, without `wait`, in the same
+  `codemode` script or step as the brief edit and `todo`:
   `surface("lead-board", update=true)` with `root` and the new or changed
   items. Print errors and the `ui` result. Its `removed` names what left
   the board: write what is still open again, with its parts.
@@ -164,6 +165,7 @@ q1_keyring = Button(Text("Keyring"), action=Event("answer", {item: "q1", choice:
 Make sure the brief holds what changed, and keep `todo` at one item per
 workstream. When the user asked something, answer it in full. Otherwise
 reply in a line or two: what changed. Add a line for each new question with
-its choices, and for anything else that newly needs the user. Don't repeat
-what they already know; mention an old wait again only when it has run long
-or blocks other work. Without `ui`, list the open items.
+its choices, and for anything else that newly needs the user. Without `ui`,
+end with the open items, one line each. Otherwise don't repeat what they
+already know; mention an old wait again only when it has run long or blocks
+other work.

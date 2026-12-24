@@ -676,10 +676,11 @@ impl ServedTools {
     /// Has `ui` hold the surfaces a journal's `events` showed, so that it
     /// takes actions on them and updates to them.
     pub(super) fn restore_surfaces(&self, events: &[AttachmentEvent]) {
-        let surfaces = self.set.surfaces();
+        let Some(surfaces) = self.set.surfaces() else {
+            return;
+        };
         for event in events {
-            let (Some(surfaces), AttachmentEvent::ToolContent { key, content }) = (surfaces, event)
-            else {
+            let AttachmentEvent::ToolContent { key, content } = event else {
                 continue;
             };
             for content in content {

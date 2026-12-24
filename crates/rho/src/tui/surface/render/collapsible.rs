@@ -2,11 +2,8 @@
 //! right edge, whose width the actions of each item share equally.
 
 use super::{
-    block_width, buttons::EDGE, frame_inner, icon_glyph, Block, Node, Painter, Theme, MAX_WIDTH,
-    ROW_GAP,
-};
-use crate::tui::markdown::{
-    push_wrapped_markdown_without_copy_button, CodeFenceState, StreamLineStart,
+    block_width, buttons::EDGE, frame_inner, icon_glyph, Block, Node, Painter, TextRole, Theme,
+    MAX_WIDTH, ROW_GAP,
 };
 use ratatui::text::{Line, Span};
 
@@ -109,14 +106,7 @@ impl Painter<'_> {
     }
 
     fn title(&self, focus: Option<usize>, title: &str, width: usize) -> Vec<Line<'static>> {
-        let mut lines = Vec::new();
-        push_wrapped_markdown_without_copy_button(
-            &mut lines,
-            title,
-            width,
-            &mut CodeFenceState::default(),
-            StreamLineStart::Fresh,
-        );
+        let mut lines = self.text(title, TextRole::Body, width);
         if lines.is_empty() {
             lines.push(Line::default());
         }
