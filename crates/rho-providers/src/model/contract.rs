@@ -16,6 +16,14 @@ pub enum ProviderReportedErrorKind {
     InvalidResponse,
 }
 
+/// Why a model request failed.
+///
+/// # Next major
+///
+/// NEXT_MAJOR(rho-providers): mark ModelError #[non_exhaustive].
+///
+/// Without it, a variant added in a minor breaks a `match` that names every
+/// variant; keep a wildcard arm until then.
 #[derive(Debug, Error)]
 pub enum ModelError {
     /// Missing API key, OAuth token, or other provider credentials.

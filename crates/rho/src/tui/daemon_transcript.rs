@@ -243,7 +243,7 @@ impl App {
                 DaemonView::McpReloaded(result) => self.show_daemon_mcp_reloaded(result),
                 DaemonView::ToolSourcesLoaded => self.show_daemon_tool_sources_loaded(),
                 DaemonView::Report { report, result } => self.show_daemon_report(report, result),
-                DaemonView::HooksNotReloaded(reason) => self.show_hooks_not_reloaded(&reason),
+                DaemonView::HooksReloaded { refused } => self.show_hooks_reload(refused),
                 DaemonView::Login(update) => self.show_daemon_login(update, terminal).await?,
                 DaemonView::SubagentAdded(parent) => {
                     if self.info.session.daemon.id() == Some(parent.as_str()) {
@@ -449,6 +449,7 @@ impl App {
         // runs the session.
         self.session_engine = Arc::default();
         self.set_history_entries(Vec::new());
+        self.hooks_refusal_shown = None;
         self.turn.clear_tool_calls();
         self.clear_surfaces();
         self.set_todo_list(None);

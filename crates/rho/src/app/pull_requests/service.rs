@@ -698,7 +698,7 @@ impl PullRequests {
     pub(crate) async fn show(
         &self,
         session: &SessionId,
-        checkout: Checkout,
+        mut checkout: Checkout,
         target: ShowTarget,
         read: ShowRead,
         now: u64,
@@ -719,29 +719,22 @@ impl PullRequests {
                     Shown::Linked(pr)
                 }
             };
-        let of = match (&shown, checkout.branch()) {
-            (Shown::Linked(pr), _) => Some(ShowOf::Linked(pr)),
-            (Shown::Branch, Some(branch)) => Some(ShowOf::Branch(branch)),
-            // On no branch of a repository on a served host: nothing to
-            // look up.
-            (Shown::Branch, None) => None,
-        };
-        let reads = of.is_some_and(|of| due::show_reads(&self.0.state(), of, read, now));
-        let fresh = match of {
-            Some(ShowOf::Linked(pr)) if reads => self
+        let reads = show_of(&shown, &checkout)
+            .is_some_and(|of| due::show_reads(&self.0.state(), of, read, now));
+        let fresh = match &shown {
+            Shown::Linked(pr) if reads => self
                 .0
                 .read_detail(pr, now)
                 .await
                 .ok()
                 .map(|detail| Detailed { detail, at: now }),
-            Some(ShowOf::Branch(branch)) if reads => self.0.read_branch(branch, now).await,
-            Some(ShowOf::Linked(_) | ShowOf::Branch(_)) | None => None,
+            Shown::Branch if reads => self.0.read_branch(&mut checkout, read, now).await,
+            Shown::Linked(_) | Shown::Branch => None,
         };
-        let detail = match (fresh, of) {
-            (Some(fresh), _) => Some(fresh),
-            (None, Some(of)) => kept_detail(&self.0.state(), of, &checkout),
-            (None, None) => None,
-        };
+        let detail = fresh.or_else(|| {
+            let of = show_of(&shown, &checkout)?;
+            kept_detail(&self.0.state(), of, &checkout)
+        });
         let lease = self
             .0
             .update(|state| state.interest.show(session, checkout, shown, now));
@@ -775,6 +768,15 @@ impl PullRequests {
                 tracing::warn!(%session, %error, "could not delete the session's pull request record");
             }
         }
+    }
+}
+
+/// What a show of `shown` reads; `None` for the branch of a `checkout` with
+/// nothing to look up, such as one of a repository on no served host.
+fn show_of<'a>(shown: &'a Shown, checkout: &'a Checkout) -> Option<ShowOf<'a>> {
+    match shown {
+        Shown::Linked(pr) => Some(ShowOf::Linked(pr)),
+        Shown::Branch => checkout.branch().map(ShowOf::Branch),
     }
 }
 

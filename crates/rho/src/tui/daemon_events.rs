@@ -56,24 +56,6 @@ use crate::{
     tools::todo::{TodoItem, TodoList, TodoStatus},
 };
 
-/// Why the daemon did not answer a report.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(super) struct ReportRefusal {
-    pub(super) message: String,
-    /// The session was in a turn or a change: the report can be read once
-    /// that ends.
-    pub(super) busy: bool,
-}
-
-impl From<String> for ReportRefusal {
-    fn from(message: String) -> Self {
-        Self {
-            message,
-            busy: false,
-        }
-    }
-}
-
 /// Why the TUI asked the daemon for a rewind preview, which decides what
 /// its answer tells the person.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -203,11 +185,13 @@ pub(super) enum DaemonView {
     /// A report the person asked for, as the daemon presents it.
     Report {
         report: rho_protocol::SessionReport,
-        result: Result<serde_json::Value, ReportRefusal>,
+        result: Result<serde_json::Value, super::daemon_reports::ReportRefusal>,
     },
-    /// `/hooks` could not reload the session's hooks, which it keeps, and
-    /// why; the hooks report follows.
-    HooksNotReloaded(String),
+    /// The daemon answered `/hooks`' reload: `refused` says why the session
+    /// keeps the hooks it had. The hooks report follows.
+    HooksReloaded {
+        refused: Option<String>,
+    },
     /// What the interactive login the TUI started in the daemon did.
     Login(LoginUpdate),
     /// A push added a subagent to this session's followed job list.
