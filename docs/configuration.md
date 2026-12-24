@@ -14,6 +14,8 @@ Unknown keys and out-of-range values in any of these files are load errors. Rho 
 
 Rho 2.x kept every setting in `config.toml`. Rho 3 splits them across three [files](#file-layout). When Rho 3 starts and finds 2.x keys, it moves them and prints what it moved. The next TUI you open shows that summary once.
 
+If `config.toml` links to a file in a read-only folder, such as the Nix store, Rho cannot move the keys there and stops with an error that names the file. Change the keys below in the source of that file yourself, then start Rho again.
+
 | 2.x key | Rho 3 location |
 | --- | --- |
 | Every `[display]` key except `theme` | Top level of `clients/tui.toml` |
