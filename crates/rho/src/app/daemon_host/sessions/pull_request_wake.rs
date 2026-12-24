@@ -36,13 +36,15 @@
 use std::{
     collections::{HashMap, HashSet},
     path::Path,
-    sync::{Mutex, MutexGuard, PoisonError},
+    sync::{Arc, Mutex, MutexGuard, PoisonError},
     time::Duration,
 };
 
 use rho_sdk::SessionId;
 
-use super::{open::OpenWith, store::store_blocking, LoadedSession, Sessions};
+use super::{
+    super::machine_git::FolderRepos, open::OpenWith, store::store_blocking, LoadedSession, Sessions,
+};
 #[cfg(test)]
 use crate::app::pull_requests::ScriptedForge;
 use crate::{
@@ -54,6 +56,10 @@ use crate::{
 /// keeps to wake the unloaded sessions its news is for.
 pub(super) struct PullRequestWake {
     service: PullRequests,
+    /// The searches of the folders sessions are in for the repositories
+    /// they hold, whose pull requests clients see too; shared with the host
+    /// calls.
+    folder_repos: Arc<FolderRepos>,
     /// By session; see [`Kept`].
     kept: Mutex<HashMap<SessionId, Kept>>,
 }
@@ -74,6 +80,7 @@ impl PullRequestWake {
     pub(super) fn open(rho_home: &Path, forges: impl Into<ForgeRegistry>) -> Self {
         Self {
             service: PullRequests::open(&rho_home.join("daemon"), forges),
+            folder_repos: Arc::default(),
             kept: Mutex::default(),
         }
     }
@@ -87,6 +94,12 @@ impl PullRequestWake {
     /// requests through (see `pull_requests`).
     pub(super) fn service(&self) -> &PullRequests {
         &self.service
+    }
+
+    /// The searches of the folders sessions are in for the repositories they
+    /// hold.
+    pub(super) fn folder_repos(&self) -> &Arc<FolderRepos> {
+        &self.folder_repos
     }
 
     /// Session `id` was deleted: its links, watches, news and kept opening

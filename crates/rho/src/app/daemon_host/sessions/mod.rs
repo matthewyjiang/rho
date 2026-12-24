@@ -249,9 +249,6 @@ pub(super) struct Sessions {
     rho_home: PathBuf,
     /// The folders the daemon made for sessions (see [`dropped_folder`]).
     made_folders: Arc<super::machine_fs::MadeFolders>,
-    /// The searches of the folders sessions are in for the repositories
-    /// they hold, shared with the host calls.
-    folder_repos: Arc<super::machine_git::FolderRepos>,
     /// Where the sessions' T3 wake watchers keep their files (see
     /// [`t3_wake`]).
     wakes: WakeDir,
@@ -785,7 +782,6 @@ impl Sessions {
             unloading: tokio::sync::RwLock::new(()),
             rho_home: rho_home.to_path_buf(),
             made_folders: Arc::new(super::machine_fs::MadeFolders::new(rho_home)),
-            folder_repos: Arc::default(),
             wakes: WakeDir::in_home(rho_home),
             worktrees: worktree::Folders::new(rho_home),
             restart_resumes: RestartResumes::default(),

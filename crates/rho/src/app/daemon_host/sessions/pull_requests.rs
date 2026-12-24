@@ -84,7 +84,7 @@ impl Sessions {
     /// The searches of the folders the daemon's sessions are in for the
     /// repositories they hold.
     pub(in crate::app::daemon_host) fn folder_repos(&self) -> &Arc<FolderRepos> {
-        &self.folder_repos
+        self.pull_requests.folder_repos()
     }
 
     /// Which forge serves a host.
@@ -140,7 +140,7 @@ impl Sessions {
         // time.
         let looks = workspaces
             .iter()
-            .map(|(workspace, _)| self.folder_repos.look(forges, workspace));
+            .map(|(workspace, _)| self.folder_repos().look(forges, workspace));
         let looked = future::join_all(looks).await;
         let checkouts: Vec<Checkout> = stream::iter(looked.into_iter().zip(workspaces))
             .map(|(looked, (workspace, worktree))| async move {
@@ -201,7 +201,7 @@ impl Sessions {
             .flatten();
         let worktree = worktree_of(&workspace, own.as_ref());
         let checkout = self
-            .folder_repos
+            .folder_repos()
             .look(service.forges(), &workspace)
             .await
             .checkout(service.forges(), &workspace, worktree)
