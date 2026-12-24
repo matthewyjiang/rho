@@ -1,0 +1,829 @@
+use std::{
+    collections::BTreeMap,
+    path::{Path, PathBuf},
+    sync::{
+        atomic::{AtomicUsize, Ordering},
+        Arc,
+    },
+    time::{Duration, SystemTime},
+};
+
+use pretty_assertions::assert_eq;
+use rho_protocol::{
+    SessionWorktree, WorktreeContents, WorktreeDeleteOutcome, WorktreeDeletion, WorktreeFolder,
+    WorktreeHead, WorktreeRefusal, WorktreeToDelete,
+};
+use tempfile::TempDir;
+
+use super::*;
+use crate::{
+    app::{
+        daemon_host::{
+            jobs::{JobId, JobRegistry, JobStore, RemovedWorktree},
+            sessions::{test_sessions::files, Pass, Prune},
+        },
+        pull_requests::ScriptedForge,
+    },
+    git::test_git::git,
+};
+
+const NAME: &str = "shop-1a2b3c4d";
+const BRANCH: &str = "rho/shop-1a2b3c4d";
+/// Where each repository is in the shop, and its worktree in the folder. One
+/// is deeper than the others.
+const PLACES: [&str; 3] = ["api", "libs/auth", "web"];
+
+/// Three repositories in a folder that is none, and a folder of the worktree
+/// directory with a worktree of each on one new branch.
+struct Shop {
+    home: TempDir,
+    root: PathBuf,
+    shop: PathBuf,
+    folder: PathBuf,
+    sessions: Arc<Sessions>,
+}
+
+impl Shop {
+    /// With a session the folder was added for.
+    fn new() -> Self {
+        let shop = Self::unowned();
+        let worktree = SessionWorktree {
+            branch: BRANCH.to_owned(),
+            path: shop.folder.clone(),
+            origin: shop.shop.clone(),
+        };
+        let session = rho_sdk::SessionId::new();
+        let record = JobRecord {
+            worktree: Some(worktree),
+            ..JobRecord::new_session(JobId::generate(), shop.folder.clone(), session)
+        };
+        shop.sessions.jobs.register(record).unwrap();
+        shop
+    }
+
+    /// Unused for days, with no session.
+    fn unowned() -> Self {
+        let home = TempDir::new().unwrap();
+        let root = crate::paths::canonicalize(home.path()).unwrap();
+        let shop = Self {
+            sessions: daemon(&home),
+            home,
+            shop: root.join("shop"),
+            folder: root.join("worktrees").join(NAME),
+            root,
+        };
+        for place in PLACES {
+            let repository = shop.repository(place);
+            std::fs::create_dir_all(&repository).unwrap();
+            git(&repository, &["init", "--quiet", "--initial-branch=main"]);
+            git(&repository, &["config", "core.autocrlf", "false"]);
+            std::fs::write(repository.join(".gitignore"), "ignored/\n").unwrap();
+            for name in ["one.txt", "two.txt"] {
+                std::fs::write(repository.join(name), format!("{name} of {place}\n")).unwrap();
+            }
+            git(&repository, &["add", "."]);
+            git(&repository, &["commit", "--quiet", "-m", "base"]);
+            shop.add(place, place, &["-b", BRANCH]);
+        }
+        shop
+    }
+
+    fn repository(&self, place: &str) -> PathBuf {
+        self.shop.join(place)
+    }
+
+    fn at(&self, place: &str) -> PathBuf {
+        self.folder.join(place)
+    }
+
+    /// Adds a worktree of `repository` at `place` as `git worktree add` does.
+    fn add(&self, repository: &str, place: &str, head: &[&str]) -> PathBuf {
+        let at = self.at(place);
+        let path = at.to_str().unwrap();
+        let add = ["worktree", "add", "--quiet"];
+        let args = [&add[..], head, &[path]].concat();
+        git(&self.repository(repository), &args);
+        let admin = PathBuf::from(git(&at, &["rev-parse", "--absolute-git-dir"]));
+        let then = SystemTime::now() - Duration::from_secs(3 * 24 * 60 * 60);
+        for file in ["HEAD", "logs/HEAD"] {
+            let file = std::fs::File::options().write(true).open(admin.join(file));
+            file.unwrap().set_modified(then).unwrap();
+        }
+        at
+    }
+
+    /// The daemon that starts after this one ended.
+    async fn restarted(&self) -> Arc<Sessions> {
+        let sessions = daemon(&self.home);
+        sessions.recover_worktree_deletes().await;
+        sessions.sweep_deleted_worktrees().await;
+        sessions
+    }
+
+    /// Runs `act` in a daemon that dies the `nth` time it gets to `step`.
+    async fn dies_at<T: Send + 'static, F: Future<Output = T> + Send + 'static>(
+        &self,
+        step: Step,
+        nth: usize,
+        act: impl FnOnce(Arc<Sessions>) -> F,
+    ) {
+        let times = AtomicUsize::new(0);
+        self.on_step(move |reached| {
+            let dies = reached == step && times.fetch_add(1, Ordering::Relaxed) + 1 == nth;
+            assert!(!dies, "the daemon dies here");
+        });
+        let died = tokio::spawn(act(Arc::clone(&self.sessions))).await;
+        assert!(died.is_err(), "it never got to {step:?} {nth} times");
+    }
+
+    fn on_step(&self, act: impl Fn(Step) + Send + 'static) {
+        *self.sessions.worktrees.at_delete_step.lock().unwrap() = Some(Box::new(act));
+    }
+
+    /// What is in the worktree directory, folders set aside too.
+    fn folders(&self) -> Vec<String> {
+        let mut names: Vec<String> = std::fs::read_dir(self.root.join("worktrees"))
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name().into_string().unwrap())
+            .collect();
+        names.sort();
+        names
+    }
+
+    /// The worktrees git knows of each repository, and its branches.
+    fn known(&self) -> BTreeMap<&'static str, (usize, String)> {
+        let known = |place| {
+            let repository = self.repository(place);
+            let listed = git(&repository, &["worktree", "list", "--porcelain"]);
+            let worktrees = listed.lines().filter(|line| line.starts_with("worktree "));
+            let branches = git(&repository, &["for-each-ref", "refs/heads/"]);
+            (place, (worktrees.count() - 1, branches))
+        };
+        PLACES.into_iter().map(known).collect()
+    }
+}
+
+fn daemon(home: &TempDir) -> Arc<Sessions> {
+    let jobs = Arc::new(JobRegistry::open(JobStore::open(home.path()).unwrap()));
+    Sessions::new(jobs, home.path(), ScriptedForge::new())
+}
+
+fn job(sessions: &Sessions) -> JobRecord {
+    sessions.jobs.list().remove(0)
+}
+
+fn commit(worktree: &Path, name: &str) -> String {
+    std::fs::write(worktree.join(name), format!("{name}\n")).unwrap();
+    git(worktree, &["add", name]);
+    git(worktree, &["commit", "--quiet", "-m", name]);
+    git(worktree, &["rev-parse", "HEAD"])
+}
+
+async fn listed(sessions: &Sessions) -> WorktreeFolder {
+    let folders = sessions.list_worktree_folders(/*measure*/ false).await;
+    let mut folders = folders.unwrap();
+    assert_eq!(folders.len(), 1, "{folders:?}");
+    folders.remove(0)
+}
+
+/// What the list says deleting the folder loses, and the `seen` it gives.
+async fn allowed(sessions: &Sessions) -> (WorktreeLoss, String) {
+    match listed(sessions).await.deletion {
+        WorktreeDeletion::Allowed { loss, seen } => (loss, seen),
+        other => panic!("{other:?}"),
+    }
+}
+
+async fn delete(sessions: &Sessions, seen: String) -> WorktreeDeleteOutcome {
+    let asked = vec![WorktreeToDelete::new(NAME.to_owned(), seen)];
+    let mut results = sessions.delete_worktree_folders(asked).await.unwrap();
+    results.remove(0).outcome
+}
+
+async fn reopen(sessions: &Sessions) -> Result<Restored, String> {
+    let restored = sessions.restore_worktree(&mut job(sessions), Restore::Turns);
+    restored.await.map_err(|error| error.message)
+}
+
+fn within(path: &str, why: WorktreeVerdict) -> WorktreeVerdict {
+    WorktreeVerdict::InWorktree {
+        path: path.into(),
+        why: Box::new(why),
+    }
+}
+
+/// `verdict` without the words of a failure.
+fn wordless(verdict: WorktreeVerdict) -> WorktreeVerdict {
+    match verdict {
+        WorktreeVerdict::Failed { .. } => WorktreeVerdict::Failed {
+            error: String::new(),
+        },
+        WorktreeVerdict::InWorktree { path, why } => WorktreeVerdict::InWorktree {
+            path,
+            why: Box::new(wordless(*why)),
+        },
+        other => other,
+    }
+}
+
+// Covers: a folder of worktrees goes, whole, only when every worktree in it
+// is clean, merged and unlocked, one added later by hand included, and
+// nothing else is in it: neither a loose file nor a repository of its own.
+// Else all of it stays as it was, and the report says what keeps it. The
+// same with and without a session; build output in a read-only folder goes
+// with it.
+// Owner: daemon worktree cleanup (folders of worktrees).
+#[tokio::test]
+async fn a_folder_goes_only_when_all_in_it_may() {
+    type Edit = fn(&Shop);
+    let failed = || WorktreeVerdict::Failed {
+        error: String::new(),
+    };
+    let unmerged = || WorktreeVerdict::Unmerged {
+        base: "main".to_owned(),
+    };
+    let merged = || WorktreeVerdict::Merged {
+        base: "main".to_owned(),
+    };
+    let cases: [(&str, Edit, WorktreeVerdict); 11] = [
+        ("nothing", |_| {}, merged()),
+        (
+            "read-only build output",
+            |shop| {
+                let output = shop.at("api/ignored/output");
+                std::fs::create_dir_all(&output).unwrap();
+                std::fs::write(output.join("made"), "made").unwrap();
+                let mut permissions = std::fs::metadata(&output).unwrap().permissions();
+                permissions.set_readonly(true);
+                std::fs::set_permissions(&output, permissions).unwrap();
+            },
+            merged(),
+        ),
+        (
+            "one merged by a commit of its own",
+            |shop| {
+                commit(&shop.at("web"), "work.txt");
+                let merge = ["merge", "--quiet", "--ff-only", BRANCH];
+                git(&shop.repository("web"), &merge);
+            },
+            merged(),
+        ),
+        (
+            "an edit",
+            |shop| std::fs::write(shop.at("libs/auth/one.txt"), "edit").unwrap(),
+            within("libs/auth", WorktreeVerdict::Dirty),
+        ),
+        (
+            "a commit",
+            |shop| drop(commit(&shop.at("web"), "work.txt")),
+            within("web", unmerged()),
+        ),
+        (
+            "a lock",
+            |shop| {
+                let at = shop.at("web");
+                let lock = ["worktree", "lock", at.to_str().unwrap()];
+                git(&shop.repository("web"), &lock);
+            },
+            within("web", WorktreeVerdict::Locked),
+        ),
+        (
+            "a second worktree of one repository, added by hand",
+            |shop| {
+                let added = shop.add("api", "libs/api-2", &["--detach"]);
+                std::fs::write(added.join("notes.txt"), "notes").unwrap();
+            },
+            within("libs/api-2", WorktreeVerdict::Dirty),
+        ),
+        (
+            "a loose file",
+            |shop| std::fs::write(shop.at("libs/notes.txt"), "notes").unwrap(),
+            WorktreeVerdict::LooseFiles { files: 1 },
+        ),
+        (
+            "a worktree whose repository is gone",
+            |shop| std::fs::rename(shop.repository("web"), shop.root.join("moved")).unwrap(),
+            // Its `.git` file too.
+            WorktreeVerdict::LooseFiles { files: 4 },
+        ),
+        (
+            "a clone",
+            |shop| {
+                let from = shop.repository("api");
+                let clone = ["clone", "--quiet", from.to_str().unwrap(), "libs/clone"];
+                git(&shop.folder, &clone);
+            },
+            failed(),
+        ),
+        (
+            "a worktree of a clone among ignored files",
+            |shop| {
+                let from = shop.repository("api");
+                let clone = ["clone", "--quiet", from.to_str().unwrap(), "ignored/clone"];
+                git(&shop.at("api"), &clone);
+                let at = shop.at("extra");
+                let add = ["worktree", "add", "--quiet", at.to_str().unwrap()];
+                git(&shop.at("api/ignored/clone"), &add);
+            },
+            within("extra", failed()),
+        ),
+    ];
+    let mut found = Vec::new();
+    let mut wanted = Vec::new();
+    for (case, edit, verdict) in cases {
+        for owned in [true, false] {
+            // A worktree rho can't read makes no folder of worktrees it
+            // knows, and with no session it checks none.
+            if !owned && case.contains("clone among") {
+                continue;
+            }
+            let shop = match owned {
+                true => Shop::new(),
+                false => Shop::unowned(),
+            };
+            edit(&shop);
+            let before = files(&shop.folder);
+            let known = shop.known_there();
+            // Rho removes none without a session on Windows.
+            let verdict = match cfg!(windows) && !owned {
+                true => failed(),
+                false => verdict.clone(),
+            };
+            for prune in [Prune::DryRun, Prune::Now] {
+                let pass = Pass {
+                    prune,
+                    measure: false,
+                };
+                let mut reports = shop.sessions.prune_worktrees(pass).await.unwrap();
+                assert_eq!(reports.len(), 1, "{case}");
+                let report = reports.remove(0);
+                let gone = !shop.folder.exists();
+                let after = match gone {
+                    true => (shop.folders().len(), shop.known_there()),
+                    false => {
+                        assert_eq!(files(&shop.folder), before, "{case}");
+                        (1, shop.known_there())
+                    }
+                };
+                found.push((case, owned, prune, wordless(report.verdict), gone, after));
+                let goes = verdict.removes() && prune == Prune::Now;
+                let after = match goes {
+                    true => (0, [0, 0, 0]),
+                    false => (1, known),
+                };
+                wanted.push((case, owned, prune, verdict.clone(), goes, after));
+            }
+        }
+    }
+    assert_eq!(found, wanted);
+}
+
+impl Shop {
+    /// How many worktrees each repository still in the shop has.
+    fn known_there(&self) -> [usize; 3] {
+        PLACES.map(|place| {
+            let kept = self.repository(place).join(".git/worktrees");
+            std::fs::read_dir(kept).map_or(0, Iterator::count)
+        })
+    }
+}
+
+// Covers: a process that works in the folder itself, or in one of its
+// worktrees, keeps all of it.
+// Owner: daemon worktree cleanup (folders of worktrees).
+#[cfg(any(target_os = "linux", target_os = "android", target_os = "macos"))]
+#[tokio::test]
+async fn a_process_anywhere_in_a_folder_keeps_it() {
+    for place in ["", "libs/auth"] {
+        let shop = Shop::new();
+        let mut process = std::process::Command::new("cat")
+            .current_dir(shop.at(place))
+            .stdin(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::null())
+            .spawn()
+            .unwrap();
+
+        let refused = listed(&shop.sessions).await.deletion;
+        drop(process.stdin.take());
+        process.wait().unwrap();
+
+        let why = WorktreeRefusal::Occupied;
+        assert_eq!(refused, WorktreeDeletion::Refused { why }, "{place:?}");
+    }
+}
+
+// Covers: the list says by repository where each worktree came from, what is
+// checked out and what a delete loses of it, and how many files are beside
+// them. Whatever changes after, in any of them, among them or beside them,
+// keeps the folder until it is seen again; then exactly what was said goes,
+// every branch stays, and the session gets each worktree back as it was
+// checked out, one on no branch too.
+// Owner: deleting a folder of worktrees.
+#[tokio::test]
+async fn a_delete_takes_what_was_listed_by_repository_and_all_come_back() {
+    let shop = Shop::new();
+    let ahead = commit(&shop.at("api"), "ahead.txt");
+    std::fs::write(shop.at("libs/auth/one.txt"), "edit").unwrap();
+    std::fs::write(shop.at("Makefile"), "all:").unwrap();
+    git(&shop.at("web"), &["checkout", "--quiet", "--detach"]);
+    let second = shop.add("api", "api-2", &["-b", "second"]);
+    let web = git(&shop.at("web"), &["rev-parse", "HEAD"]);
+
+    let folder = listed(&shop.sessions).await;
+
+    let named = |name: &str| WorktreeHead::Branch {
+        name: name.to_owned(),
+    };
+    let one = |path: &str, repository: &str, head, verdict| {
+        let verdict = Some(verdict);
+        WorktreeInFolder::new(path.into(), shop.repository(repository), head, verdict)
+    };
+    let main = || "main".to_owned();
+    let unmerged = WorktreeVerdict::Unmerged { base: main() };
+    let merged = || WorktreeVerdict::Merged { base: main() };
+    let detached = WorktreeHead::Detached {
+        commit: web.clone(),
+    };
+    assert_eq!(
+        folder.contents,
+        WorktreeContents::Worktrees {
+            worktrees: vec![
+                one("api", "api", named(BRANCH), unmerged.clone()),
+                one("api-2", "api", named("second"), merged()),
+                one(
+                    "libs/auth",
+                    "libs/auth",
+                    named(BRANCH),
+                    WorktreeVerdict::Dirty
+                ),
+                one("web", "web", detached, merged()),
+            ],
+            verdict: within("api", unmerged),
+            stale: false,
+        }
+    );
+    let lost = |path: &str, changed, commits| {
+        let untracked = 0;
+        let loss = WorktreeLoss::Worktree {
+            changed,
+            untracked,
+            commits,
+        };
+        rho_protocol::WorktreeLossInFolder::new(path.into(), loss)
+    };
+    let (loss, mut seen) = allowed(&shop.sessions).await;
+    assert_eq!(
+        loss,
+        WorktreeLoss::Worktrees {
+            worktrees: vec![
+                lost("api", 0, 1),
+                lost("api-2", 0, 0),
+                lost("libs/auth", 1, 0),
+                lost("web", 0, 0),
+            ],
+            loose_files: 1,
+        }
+    );
+
+    let edits: [&dyn Fn(); 4] = [
+        &|| std::fs::write(shop.at("Makefile"), "none").unwrap(),
+        &|| std::fs::write(shop.at("libs/auth/one.txt"), "again").unwrap(),
+        &|| drop(shop.add("web", "web-2", &["--detach"])),
+        &|| {
+            let at = shop.at("web-2");
+            let remove = ["worktree", "remove", at.to_str().unwrap()];
+            git(&shop.repository("web"), &remove);
+        },
+    ];
+    for (number, edit) in edits.iter().enumerate() {
+        edit();
+        let outcome = delete(&shop.sessions, seen.clone()).await;
+        assert!(
+            matches!(outcome, WorktreeDeleteOutcome::Changed { .. }),
+            "{number}: {outcome:?}"
+        );
+        seen = allowed(&shop.sessions).await.1;
+    }
+    let before = shop.known();
+    assert_eq!(
+        delete(&shop.sessions, seen).await,
+        WorktreeDeleteOutcome::Deleted
+    );
+    let after = shop.known();
+    for (place, (_, branches)) in &before {
+        assert_eq!(after[place], (0, branches.clone()), "{place}");
+    }
+    assert_eq!(shop.folders(), Vec::<String>::new());
+
+    // A later daemon reads what is to come back from the job's file.
+    let restarted = shop.restarted().await;
+    assert_eq!(reopen(&restarted).await, Ok(Restored::OnBranch));
+    let checked_out = |at: &Path| {
+        let branch = git(at, &["branch", "--show-current"]);
+        (branch, git(at, &["rev-parse", "HEAD"]))
+    };
+    assert_eq!(
+        (
+            checked_out(&shop.at("api")),
+            checked_out(&second).0,
+            checked_out(&shop.at("web")),
+            std::fs::read_to_string(shop.at("libs/auth/one.txt")).unwrap(),
+            job(&restarted).removed_worktree(),
+        ),
+        (
+            (BRANCH.to_owned(), ahead),
+            "second".to_owned(),
+            (String::new(), web),
+            "one.txt of libs/auth\n".to_owned(),
+            None,
+        )
+    );
+}
+
+// Covers: whatever step a delete dies at, between two repositories too, the
+// next daemon either has the folder back as it was, or finishes: nothing is
+// left of it, git forgot every worktree, and the session gets all of them
+// back.
+// Owner: deleting a folder of worktrees (recovery at the daemon's start).
+#[tokio::test]
+async fn a_folder_delete_cut_short_at_any_step_recovers() {
+    for (step, nth, put_back) in [
+        (Step::Checked, 1, true),
+        (Step::SetAside, 1, true),
+        (Step::Deleted, 1, false),
+        (Step::Recorded, 1, false),
+        (Step::Forgotten, 1, false),
+        (Step::Forgotten, 2, false),
+        (Step::Forgotten, 3, false),
+    ] {
+        let case = format!("{step:?} {nth}");
+        let shop = Shop::new();
+        std::fs::write(shop.at("web/one.txt"), "edit").unwrap();
+        std::fs::write(shop.at("notes.txt"), "notes").unwrap();
+        let (_, seen) = allowed(&shop.sessions).await;
+        let before = files(&shop.folder);
+        let asked = seen.clone();
+        shop.dies_at(step, nth, |sessions| async move {
+            delete(&sessions, asked).await
+        })
+        .await;
+
+        let restarted = shop.restarted().await;
+
+        if put_back {
+            assert_eq!(
+                (files(&shop.folder), allowed(&restarted).await.1),
+                (before, seen),
+                "{case}"
+            );
+            assert_eq!(job(&restarted).removed_worktree(), None, "{case}");
+            continue;
+        }
+        assert_eq!(
+            (shop.folders(), shop.known_there()),
+            (Vec::new(), [0, 0, 0]),
+            "{case}"
+        );
+        assert_eq!(reopen(&restarted).await, Ok(Restored::OnBranch), "{case}");
+        for place in PLACES {
+            let branch = git(&shop.at(place), &["branch", "--show-current"]);
+            assert_eq!(branch, BRANCH, "{case} {place}");
+        }
+    }
+}
+
+// Covers: when git can't forget the last worktree of a folder, those it
+// forgot before are put back, with what was staged in them, and the folder
+// stays as it was. When the daemon had died after the first, nothing can be:
+// the folder then waits for a daemon that can finish.
+// Owner: deleting a folder of worktrees (undoing it).
+#[tokio::test]
+async fn a_folder_git_does_not_wholly_forget_is_not_half_deleted() {
+    let staged = |shop: &Shop| {
+        std::fs::write(shop.at("api/one.txt"), "staged").unwrap();
+        git(&shop.at("api"), &["add", "one.txt"]);
+        std::fs::write(shop.at("api/one.txt"), "edited after").unwrap();
+    };
+    let lock = |repository: &Path, at: &Path, lock: &str| {
+        git(repository, &["worktree", lock, at.to_str().unwrap()]);
+    };
+    let shop = Shop::new();
+    staged(&shop);
+    let (_, seen) = allowed(&shop.sessions).await;
+    let before = (files(&shop.folder), shop.known());
+    let (repository, at) = (shop.repository("web"), shop.at("web"));
+    shop.on_step(move |step| {
+        if step == Step::Recorded {
+            lock(&repository, &at, "lock");
+        }
+    });
+
+    let outcome = delete(&shop.sessions, seen.clone()).await;
+
+    assert!(
+        matches!(outcome, WorktreeDeleteOutcome::Failed { .. }),
+        "{outcome:?}"
+    );
+    lock(&shop.repository("web"), &shop.at("web"), "unlock");
+    let after = (files(&shop.folder), shop.known());
+    assert_eq!(after, before);
+    assert_eq!(allowed(&shop.sessions).await.1, seen);
+    assert_eq!(job(&shop.sessions).removed_worktree(), None);
+
+    let shop = Shop::new();
+    staged(&shop);
+    let (_, seen) = allowed(&shop.sessions).await;
+    shop.dies_at(Step::Forgotten, 1, |sessions| async move {
+        delete(&sessions, seen).await
+    })
+    .await;
+    lock(&shop.repository("web"), &shop.at("web"), "lock");
+    shop.restarted().await;
+    let waits = (shop.folders().len(), shop.known_there());
+    lock(&shop.repository("web"), &shop.at("web"), "unlock");
+    let restarted = shop.restarted().await;
+
+    assert_eq!(waits, (1, [0, 0, 1]));
+    assert_eq!((shop.folders().len(), shop.known_there()), (0, [0, 0, 0]));
+    assert_eq!(reopen(&restarted).await, Ok(Restored::OnBranch));
+}
+
+// Covers: a session whose worktrees can't all come back doesn't open, and
+// neither does a fork of it there; what is back stays, work done in it
+// since included, and once the cause is gone the next try brings the rest.
+// The cause may be a repository that moved, a branch checked out elsewhere,
+// files in the way, or a daemon that died, also in the middle of a checkout.
+// Owner: adding back a folder of worktrees.
+#[tokio::test]
+async fn a_folder_comes_back_whole_or_the_session_stays_shut() {
+    type Act = fn(&Shop);
+    let shared: Act = |shop| {
+        let elsewhere = shop.root.join("elsewhere");
+        let add = ["worktree", "add", "--quiet"];
+        let at = elsewhere.to_str().unwrap();
+        git(&shop.repository("web"), &[&add[..], &[at, BRANCH]].concat());
+    };
+    // As git leaves one it was killed in: locked, some files there, the index
+    // not written yet.
+    let half: Act = |shop| {
+        let at = shop.at("web");
+        let path = at.to_str().unwrap();
+        let repository = shop.repository("web");
+        let add = ["worktree", "add", "--quiet", "--no-checkout", path, BRANCH];
+        git(&repository, &add);
+        git(&repository, &["worktree", "lock", path]);
+        std::fs::copy(repository.join("one.txt"), at.join("one.txt")).unwrap();
+    };
+    let half_edited: Act = |shop| {
+        let at = shop.at("web");
+        let path = at.to_str().unwrap();
+        let add = ["worktree", "add", "--quiet", "--no-checkout", path, BRANCH];
+        git(&shop.repository("web"), &add);
+        std::fs::write(at.join("one.txt"), "someone's work").unwrap();
+    };
+    // What is in the way, whether the first try fails for it, and what takes
+    // it out of the way.
+    let cases: [(&str, Act, bool, Act); 5] = [
+        (
+            "moved",
+            |shop| std::fs::rename(shop.repository("web"), shop.root.join("moved")).unwrap(),
+            true,
+            |shop| std::fs::rename(shop.root.join("moved"), shop.repository("web")).unwrap(),
+        ),
+        ("branch elsewhere", shared, true, |shop| {
+            let elsewhere = shop.root.join("elsewhere");
+            let remove = ["worktree", "remove", elsewhere.to_str().unwrap()];
+            git(&shop.repository("web"), &remove);
+        }),
+        ("cut short", half, false, |_| {}),
+        ("cut short, and worked in", half_edited, true, |shop| {
+            std::fs::rename(shop.at("web"), shop.root.join("kept")).unwrap()
+        }),
+        ("nothing", |_| {}, false, |_| {}),
+    ];
+    for (case, block, fails, unblock) in cases {
+        let shop = Shop::new();
+        let (_, seen) = allowed(&shop.sessions).await;
+        assert_eq!(
+            delete(&shop.sessions, seen).await,
+            WorktreeDeleteOutcome::Deleted
+        );
+        // The first worktree comes back, then the daemon dies.
+        shop.dies_at(Step::BroughtBack, 1, |sessions| async move {
+            reopen(&sessions).await
+        })
+        .await;
+        let sessions = shop.restarted().await;
+        std::fs::write(shop.at("api/one.txt"), "done since").unwrap();
+        block(&shop);
+        let forked = sessions.refuse_half_back(&shop.at("api"));
+        assert!(forked.is_err(), "{case}");
+
+        if fails {
+            let refused = reopen(&sessions).await.unwrap_err();
+            // The repository by its path, whatever git's own words are.
+            let named = shop.repository("web");
+            assert!(
+                refused.contains(named.to_str().unwrap()),
+                "{case}: {refused}"
+            );
+            assert!(shop.at("libs/auth/one.txt").exists(), "{case}");
+            assert!(sessions.refuse_half_back(&shop.folder).is_err(), "{case}");
+            unblock(&shop);
+        }
+        assert_eq!(reopen(&sessions).await, Ok(Restored::OnBranch), "{case}");
+
+        assert!(sessions.refuse_half_back(&shop.folder).is_ok(), "{case}");
+        let status = PLACES.map(|place| git(&shop.at(place), &["status", "--porcelain"]));
+        assert_eq!(status, ["M one.txt", "", ""], "{case}");
+        assert_eq!(shop.folders(), [NAME], "{case}");
+        // None of them is left locked, which would keep the folder for good.
+        allowed(&sessions).await;
+    }
+}
+
+// Covers: a session is read without any worktree being checked out, in a
+// directory that is gone again after; a folder deleted while only part of it
+// was back still brings all of it back.
+// Owner: adding back a folder of worktrees.
+#[tokio::test]
+async fn a_read_checks_nothing_out_and_a_half_folder_forgets_none() {
+    let shop = Shop::new();
+    let sessions = &shop.sessions;
+    let (_, seen) = allowed(sessions).await;
+    delete(sessions, seen).await;
+    let mut record = job(sessions);
+
+    let read = sessions
+        .restore_worktree(&mut record, Restore::Reading)
+        .await
+        .unwrap();
+    let during = files(&shop.folder);
+    Sessions::end_read_checkout(&record).await;
+
+    assert_eq!(
+        (read, during, shop.folder.exists()),
+        (Restored::ForReading, BTreeMap::new(), false)
+    );
+
+    shop.dies_at(Step::BroughtBack, 1, |sessions| async move {
+        reopen(&sessions).await
+    })
+    .await;
+    let restarted = shop.restarted().await;
+    let (_, seen) = allowed(&restarted).await;
+    assert_eq!(
+        delete(&restarted, seen).await,
+        WorktreeDeleteOutcome::Deleted
+    );
+    assert_eq!(reopen(&restarted).await, Ok(Restored::OnBranch));
+    assert!(PLACES.iter().all(|place| shop.at(place).exists()));
+}
+
+// Covers: the removal of a single worktree is read from, and written to, the
+// fields an older rho has, and that of a folder is in none of them: an older
+// rho would add one worktree where the folder was.
+// Owner: the job record (compatibility with an older daemon).
+#[test]
+fn an_older_daemon_finds_only_the_removal_of_a_single_worktree() {
+    let mut record = JobRecord::new_session(
+        JobId::generate(),
+        "/worktrees/shop".into(),
+        rho_sdk::SessionId::new(),
+    );
+    record.worktree = Some(SessionWorktree {
+        branch: "own".to_owned(),
+        path: "/worktrees/shop".into(),
+        origin: "/shop".into(),
+    });
+    let single = Removed::Worktree(RemovedWorktree {
+        commit: "abc".to_owned(),
+        branch: Some("switched".to_owned()),
+        git_dir: Some("/shop/.git".into()),
+    });
+    let folder = Removed::Folder(vec![RemovedInFolder {
+        place: "api".into(),
+        git_dir: "/shop/api/.git".into(),
+        commit: "abc".to_owned(),
+        branch: None,
+    }]);
+    let mut wrote = |removed: &Removed| {
+        record.set_removed_worktree(Some(removed.clone()));
+        let mut written = serde_json::to_value(&record).unwrap();
+        let read: JobRecord = serde_json::from_value(written.clone()).unwrap();
+        let older = ["worktree_removed_at", "worktree_branch", "worktree_git_dir"]
+            .map(|field| written[field].take());
+        (read.removed_worktree(), older)
+    };
+
+    assert_eq!(
+        [wrote(&folder), wrote(&single)],
+        [
+            (Some(folder), [const { serde_json::Value::Null }; 3]),
+            (
+                Some(single),
+                ["abc", "switched", "/shop/.git"].map(serde_json::Value::from)
+            ),
+        ]
+    );
+}

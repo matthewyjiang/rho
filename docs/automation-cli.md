@@ -283,6 +283,11 @@ output from notebooks, what it left out of your commits goes too.
 If you reopen a daemon session later, the daemon restores its worktree on the
 branch. A worktree no session owns doesn't come back.
 
+A folder there that holds worktrees of several repositories is
+[one thing](/daemon#sessions-in-worktrees): it goes only when all of this is
+true of every worktree in it, and it holds no files outside them. `status`
+lists each of its worktrees on a line below it.
+
 On Windows, Rho can't see which processes work in a worktree, so it keeps
 those no session owns. To keep any worktree,
 lock it with `git worktree lock`.
@@ -332,6 +337,8 @@ Delete 1 worktree? [y/N]
   what it holds now.
 - Folders left over in `~/.rho/worktrees/` that are no longer git worktrees can
   be deleted too.
+- A folder that holds worktrees of several repositories is deleted whole. Rho
+  says what each of them loses, and how many files outside them go.
 - `--yes` skips the question. Without a terminal to ask at, it is required.
 
 A worktree stays when its session is open, running, or opening, when a process

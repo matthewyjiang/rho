@@ -9,6 +9,11 @@
 //! each folder there loses, and [`WORKTREE_DELETE`], which deletes only what
 //! that list showed. A daemon serves both once it names
 //! [`super::DaemonFeature::WorktreeDelete`].
+//!
+//! A folder there may hold worktrees of several repositories, each at a path
+//! of its own in it. It is one thing: removed, deleted and added back whole.
+//! A client that knows no such folder reads its contents and its loss as
+//! `Unknown`, and must not offer to delete what it can't say the loss of.
 
 use std::path::PathBuf;
 
@@ -51,12 +56,15 @@ pub struct WorktreeReport {
     /// The job of the session the worktree was added for; absent for one
     /// no daemon session owns. For that one, `worktree` names the branch
     /// checked out, or the commit when [`Self::detached`], and as its
-    /// `origin` the repository's main checkout.
+    /// `origin` the repository's main checkout; for a folder of worktrees,
+    /// every branch or commit checked out in it, and the folder all their
+    /// main checkouts are in.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub job: Option<JobId>,
     pub worktree: SessionWorktree,
     /// Whether the worktree has a commit checked out alone, on no branch:
     /// `worktree.branch` names the commit, and removing it keeps no branch.
+    /// For a folder of worktrees, whether each of them does.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub detached: bool,
     pub verdict: WorktreeVerdict,
@@ -80,7 +88,16 @@ pub enum WorktreeVerdict {
     /// Clean, and its branch is merged into `base`, the current `HEAD` of
     /// the checkout it was added from: removed with its branch kept, or, in
     /// a dry run, would be. A [`WorktreeReport::detached`] one has no branch
-    /// to keep: `base` has its changes, but maybe not its commits.
+    /// to keep: `base` has its changes, but maybe not its commits. A folder
+    /// of worktrees is when each of them is, and `base` then names each
+    /// base once, with commas between.
+    ///
+    /// # Next major
+    ///
+    /// NEXT_MAJOR(rho-protocol): report a merged folder of worktrees with the base of each worktree, not as `Merged` with their names in one string.
+    ///
+    /// An older client takes only `Merged` for removed, so a kind of its own
+    /// would have it say that the folder stayed.
     Merged { base: String },
     /// Its session is loaded, or a job in it is under way.
     InUse,
@@ -102,6 +119,15 @@ pub enum WorktreeVerdict {
     /// would lose, saying `error`: git failed, it holds another repository,
     /// or rho cannot see which processes work in it on this platform.
     Failed { error: String },
+    /// It is a folder of worktrees, and the one at `path` in it keeps it,
+    /// for `why`. Others in it may too.
+    InWorktree {
+        path: PathBuf,
+        why: Box<WorktreeVerdict>,
+    },
+    /// It is a folder of worktrees that holds this many files outside them,
+    /// which no commit has.
+    LooseFiles { files: u64 },
     /// A verdict a newer daemon sends that this crate does not know.
     #[serde(other)]
     #[schemars(extend("x-rho-other" = true))]
@@ -121,6 +147,8 @@ impl WorktreeVerdict {
             | Self::Dirty
             | Self::Unmerged { .. }
             | Self::Failed { .. }
+            | Self::InWorktree { .. }
+            | Self::LooseFiles { .. }
             | Self::Unknown => false,
         }
     }
@@ -236,6 +264,17 @@ pub enum WorktreeContents {
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         stale: bool,
     },
+    /// A folder that is no git worktree itself and holds some, of one
+    /// repository or several.
+    Worktrees {
+        /// Each of them, by its path.
+        worktrees: Vec<WorktreeInFolder>,
+        /// What a [`WORKTREE_PRUNE`] dry run says of the folder.
+        verdict: WorktreeVerdict,
+        /// As [`Self::Worktree`] has it.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        stale: bool,
+    },
     /// Files left where a worktree was: no longer a git worktree.
     Leftover,
     /// Rho couldn't tell what it is, so it can't be deleted.
@@ -244,6 +283,40 @@ pub enum WorktreeContents {
     #[serde(other)]
     #[schemars(extend("x-rho-other" = true))]
     Unknown,
+}
+
+/// A git worktree in a folder that holds several
+/// ([`WorktreeContents::Worktrees`]).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[non_exhaustive]
+pub struct WorktreeInFolder {
+    /// Where it is, relative to the folder.
+    pub path: PathBuf,
+    /// Its repository's main checkout.
+    pub origin: PathBuf,
+    pub head: WorktreeHead,
+    /// What it would be to a [`WORKTREE_PRUNE`] on its own. Absent when
+    /// something keeps the folder before each worktree in it is checked,
+    /// which the folder's own verdict says.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub verdict: Option<WorktreeVerdict>,
+}
+
+impl WorktreeInFolder {
+    /// Builds it from each of its fields.
+    pub fn new(
+        path: PathBuf,
+        origin: PathBuf,
+        head: WorktreeHead,
+        verdict: Option<WorktreeVerdict>,
+    ) -> Self {
+        Self {
+            path,
+            origin,
+            head,
+            verdict,
+        }
+    }
 }
 
 /// What a worktree has checked out.
@@ -299,10 +372,34 @@ pub enum WorktreeLoss {
     },
     /// Every file in it.
     Leftover { files: u64 },
+    /// Of a [`WorktreeContents::Worktrees`].
+    Worktrees {
+        /// What each of them loses, in the order of the contents.
+        worktrees: Vec<WorktreeLossInFolder>,
+        /// Files outside them, ignored by no repository.
+        loose_files: u64,
+    },
     /// A value a newer daemon sends that this crate does not know.
     #[serde(other)]
     #[schemars(extend("x-rho-other" = true))]
     Unknown,
+}
+
+/// What deleting a folder loses of one worktree in it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[non_exhaustive]
+pub struct WorktreeLossInFolder {
+    /// Its [`WorktreeInFolder::path`].
+    pub path: PathBuf,
+    /// As for a folder that is that worktree.
+    pub loss: WorktreeLoss,
+}
+
+impl WorktreeLossInFolder {
+    /// Builds it from each of its fields.
+    pub fn new(path: PathBuf, loss: WorktreeLoss) -> Self {
+        Self { path, loss }
+    }
 }
 
 /// Why a [`WorktreeFolder`] can't be deleted.
@@ -327,6 +424,12 @@ pub enum WorktreeRefusal {
     NotOurs,
     /// Git or rho couldn't read it, so rho can't say what would be lost.
     Unreadable { error: String },
+    /// It is a folder of worktrees, and the one at `path` in it can't be
+    /// deleted, for `why`, whose own paths are relative to that worktree.
+    InWorktree {
+        path: PathBuf,
+        why: Box<WorktreeRefusal>,
+    },
     /// A value a newer daemon sends that this crate does not know.
     #[serde(other)]
     #[schemars(extend("x-rho-other" = true))]

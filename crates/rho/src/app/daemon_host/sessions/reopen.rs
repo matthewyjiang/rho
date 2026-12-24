@@ -140,6 +140,7 @@ impl Sessions {
             let _: Restored = self.restore_worktree(record, Restore::Turns).await?;
         }
         let stored = saved_session(id, SavedFor::Turns).await?;
+        self.refuse_half_back(stored.cwd())?;
         // Until it is loaded: its folder may be another session's worktree.
         let _opening = crate::worktree::opening(stored.cwd());
         let global = config_for_saved(&self.settings).await?;

@@ -802,7 +802,10 @@ async fn a_delete_cut_short_at_any_step_recovers() {
             (
                 folders,
                 fixture.known_to_git(),
-                job.removed_worktree().map(|removed| removed.commit)
+                match job.removed_worktree() {
+                    Some(Removed::Worktree(removed)) => Some(removed.commit),
+                    _ => None,
+                }
             ),
             (Vec::<String>::new(), 0, Some(head.clone())),
             "{dies_at:?}"

@@ -9,7 +9,7 @@ use std::{io::IsTerminal as _, path::PathBuf};
 
 use rho_protocol::{
     methods, Client, DaemonFeature, WorktreeContents, WorktreeFolder, WorktreeHead,
-    WorktreeListParams, WorktreePruneParams, WorktreeReport, WorktreeVerdict,
+    WorktreeInFolder, WorktreeListParams, WorktreePruneParams, WorktreeReport, WorktreeVerdict,
 };
 
 use super::daemon_cli::{self, Reach};
@@ -71,6 +71,8 @@ struct Row {
     head: Option<String>,
     path: PathBuf,
     reason: String,
+    /// A line for each worktree in it, for a folder that holds several.
+    within: Vec<String>,
 }
 
 /// Every folder in the worktree directory, or from a daemon that can't list
@@ -103,6 +105,7 @@ impl Row {
                 report.stale,
                 report.job.is_some(),
             ),
+            within: Vec::new(),
         }
     }
 
@@ -113,6 +116,7 @@ impl Row {
             head,
             path: folder.path.clone(),
             reason,
+            within: Vec::new(),
         };
         let kept_by = delete::kept_by(&folder.deletion);
         match &folder.contents {
@@ -123,17 +127,28 @@ impl Row {
                 ..
             } => {
                 let owned = folder.session.is_some();
-                let (head, detached) = match head {
-                    WorktreeHead::Branch { name } => (name.clone(), false),
-                    // A session keeps the branch made for it.
-                    WorktreeHead::Detached { commit } => {
-                        (commit.chars().take(12).collect(), !owned)
-                    }
-                    _ => ("unknown".to_owned(), false),
-                };
+                // A session keeps the branch made for it.
+                let detached = !owned && matches!(head, WorktreeHead::Detached { .. });
                 let reason = reason(verdict, detached, *stale, owned);
-                row(Some(head), verdict.removes(), reason)
+                row(Some(head_name(head)), verdict.removes(), reason)
             }
+            WorktreeContents::Worktrees {
+                worktrees,
+                verdict,
+                stale,
+            } => Self {
+                within: worktrees.iter().map(within).collect(),
+                ..row(
+                    None,
+                    verdict.removes(),
+                    reason(
+                        verdict,
+                        /*detached*/ false,
+                        *stale,
+                        folder.session.is_some(),
+                    ),
+                )
+            },
             WorktreeContents::Leftover => {
                 let more =
                     kept_by.unwrap_or_else(|| "`rho worktrees delete` deletes it".to_owned());
@@ -145,9 +160,39 @@ impl Row {
     }
 }
 
+/// What a worktree has checked out: its branch, or its commit in short.
+fn head_name(head: &WorktreeHead) -> String {
+    match head {
+        WorktreeHead::Branch { name } => name.clone(),
+        WorktreeHead::Detached { commit } => commit.chars().take(12).collect(),
+        _ => "unknown".to_owned(),
+    }
+}
+
+/// The line of one worktree in a folder that holds several.
+fn within(worktree: &WorktreeInFolder) -> String {
+    let detached = matches!(worktree.head, WorktreeHead::Detached { .. });
+    let found = worktree.verdict.as_ref();
+    let found = found.map(|verdict| format!(": {}", verdict_text(verdict, detached)));
+    format!(
+        "{} {} of {}{}",
+        delete::shown(&worktree.path.display().to_string()),
+        head_name(&worktree.head),
+        delete::shown(&worktree.origin.display().to_string()),
+        found.unwrap_or_default()
+    )
+}
+
 /// Why a prune removes the worktree, or keeps it.
 fn reason(verdict: &WorktreeVerdict, detached: bool, stale: bool, owned: bool) -> String {
-    let reason = match verdict {
+    let reason = verdict_text(verdict, detached);
+    let stale = if stale { "; stale" } else { "" };
+    let unowned = if owned { "" } else { "; no session owns it" };
+    format!("{reason}{stale}{unowned}")
+}
+
+fn verdict_text(verdict: &WorktreeVerdict, detached: bool) -> String {
+    match verdict {
         WorktreeVerdict::Merged { base } if detached => {
             format!("clean and merged into {base}; detached, so no branch stays")
         }
@@ -164,12 +209,17 @@ fn reason(verdict: &WorktreeVerdict, detached: bool, stale: bool, owned: bool) -
         WorktreeVerdict::Unmerged { base } => format!("not merged into {base}"),
         // It may name files, and quote what git printed on several lines.
         WorktreeVerdict::Failed { error } => delete::shown(error),
+        WorktreeVerdict::InWorktree { path, why } => format!(
+            "{}: {}",
+            delete::shown(&path.display().to_string()),
+            verdict_text(why, /*detached*/ false)
+        ),
+        WorktreeVerdict::LooseFiles { files } => {
+            format!("{} outside its worktrees", delete::counted(*files, "file"))
+        }
         // `WorktreeVerdict` is non-exhaustive: a newer daemon's.
         _ => "the daemon gave a reason this rho does not know".to_owned(),
-    };
-    let stale = if stale { "; stale" } else { "" };
-    let unowned = if owned { "" } else { "; no session owns it" };
-    format!("{reason}{stale}{unowned}")
+    }
 }
 
 /// One line per worktree: what happened to it, its branch and path, and why.
@@ -196,7 +246,8 @@ fn prune_text(reports: &[WorktreeReport], dry_run: bool) -> String {
 }
 
 /// One line per folder, largest first: its size, whether `rho worktrees
-/// prune` would remove it, what it has checked out, its path, and why; then
+/// prune` would remove it, what it has checked out, its path, and why, with
+/// a line below it for each worktree of a folder that holds several; then
 /// the totals.
 fn status_text(mut rows: Vec<Row>) -> String {
     if rows.is_empty() {
@@ -224,6 +275,9 @@ fn status_text(mut rows: Vec<Row>) -> String {
             row.path.display(),
             row.reason
         );
+        for within in &row.within {
+            text += &format!("{:>10}  {within}\n", "");
+        }
     }
     let count = rows.len();
     let worktrees = if count == 1 { "worktree" } else { "worktrees" };

@@ -18,6 +18,10 @@
 //! those back. It never removes one a process works in, one holding work
 //! nobody merged, nor one `git worktree lock` locked.
 //!
+//! A folder there may also hold worktrees of several repositories, each at a
+//! place of its own in it ([`Folder::Worktrees`]). It is removed, deleted and
+//! added back whole: never one of them alone.
+//!
 //! A person can delete one of those too, after seeing what it loses:
 //! [`survey`] says so, and [`Aside`] is where the folder goes meanwhile.
 
@@ -34,18 +38,26 @@ use rho_protocol::SessionWorktree;
 use crate::{config::Config, process_tree::supervised_output};
 
 mod aside;
+mod bring_back;
 mod folder;
+mod forget;
 mod mounts;
 mod opening;
 mod repository;
+mod scan;
 mod size;
 mod squash;
 mod unowned;
 
 pub(crate) use aside::{is_held_open, remove_tree, Aside};
-pub(crate) use folder::{identify, survey, Folder, Head, Linked, Survey, Unfit};
+pub(crate) use bring_back::ToBringBack;
+pub(crate) use folder::{identify, left_of, survey, Folder, Head, InFolder, Linked, Survey, Unfit};
+pub(crate) use forget::{forget_all, NotForgotten};
 pub(crate) use opening::{is_opening_in, opening, Opening};
-pub(crate) use repository::{for_restore, git_dir_of, lists, merge_origin, present, tip_of};
+pub(crate) use repository::{
+    for_restore, git_dir_of, in_repository, lists, merge_origin, place_in_repository, present,
+    tip_of,
+};
 pub(crate) use size::size;
 pub(crate) use unowned::{read, unowned, Unowned};
 
@@ -209,26 +221,7 @@ pub(crate) async fn add(
     workspace: &Path,
     start: Start,
 ) -> Result<Added, WorktreeError> {
-    // In English, which the refusal below reads.
-    let toplevel = match git(
-        workspace,
-        ["rev-parse", "--show-toplevel"],
-        &[("LC_ALL", "C")],
-    )
-    .await?
-    {
-        Ran::Succeeded(stdout) => canonical(Path::new(&stdout))?,
-        Ran::Failed { stderr, .. } if stderr.contains("not a git repository") => {
-            return Err(WorktreeError::NotARepository(workspace.to_path_buf()));
-        }
-        Ran::Failed { stderr: detail, .. } => {
-            return Err(WorktreeError::Git {
-                action: "rev-parse".to_owned(),
-                repository: workspace.to_path_buf(),
-                detail,
-            });
-        }
-    };
+    let toplevel = repository::toplevel(workspace).await?;
     let repository_name = toplevel.file_name().map(|name| name.to_string_lossy());
     let name = format!(
         "{}-{}",

@@ -36,6 +36,9 @@
 //! a session's worktree has no job naming it until the session opens, and
 //! an agent works in its own between commands. Nothing gives one of those
 //! back once removed.
+//!
+//! A folder in the directory that holds worktrees of several repositories is
+//! checked, removed and added back as one (see [`super::worktree_folder`]).
 
 use std::{
     future::Future,
@@ -45,18 +48,22 @@ use std::{
 
 use futures_util::future::join_all;
 use rho_protocol::{
-    ErrorCode, RpcError, SessionWorktree, WorktreeRefusal, WorktreeReport, WorktreeVerdict,
+    ErrorCode, RpcError, SessionWorktree, WorktreeHead, WorktreeRefusal, WorktreeReport,
+    WorktreeVerdict,
 };
 
 use super::{
     keyed_locks::KeyedLocks,
     open::Workspace,
     worktree_delete::{Checked, NotTaken},
+    worktree_folder::{kept_by_changes, verdicts},
     Sessions,
 };
 use crate::{
-    app::daemon_host::jobs::{unix_now, JobId, JobRecord, JobSubject, RemovedWorktree},
-    worktree::{Checkout, Folder, Merge, Opening, Start, Started, Unowned},
+    app::daemon_host::jobs::{unix_now, JobId, JobRecord, JobSubject, Removed},
+    worktree::{
+        Checkout, Folder, Head, Merge, Opening, Start, Started, Survey, Unowned, WorktreeError,
+    },
 };
 
 /// How long a worktree sits on disk unused before it is stale: no change
@@ -239,8 +246,9 @@ pub(super) enum Restored {
     Nothing,
     /// Added it back on its branch, for good.
     OnBranch,
-    /// Checked its commit out alone for a read, which removes it again
-    /// after ([`Sessions::end_read_checkout`]); it still counts as removed.
+    /// Checked its commit out alone for a read, or for a folder of worktrees
+    /// made only the directory, which the read removes again after
+    /// ([`Sessions::end_read_checkout`]); it still counts as removed.
     ForReading,
 }
 
@@ -256,6 +264,15 @@ impl Sessions {
     ) -> Result<Restored, RpcError> {
         let (Some(own), Some(removed)) = (&record.worktree, record.removed_worktree()) else {
             return Ok(Restored::Nothing);
+        };
+        let removed = match removed {
+            Removed::Worktree(removed) => removed,
+            Removed::Folder(worktrees) => {
+                let folder = own.path.clone();
+                return self
+                    .restore_folder(record, &folder, &worktrees, purpose)
+                    .await;
+            }
         };
         // The session may have switched from the branch made for it.
         let worktree = SessionWorktree {
@@ -324,9 +341,14 @@ impl Sessions {
         let Some(worktree) = &record.worktree else {
             return;
         };
-        let git_dir = record
-            .removed_worktree()
-            .and_then(|removed| removed.git_dir);
+        let git_dir = match record.removed_worktree() {
+            Some(Removed::Folder(_)) => {
+                Self::end_folder_read(&record.workspace, &worktree.path);
+                return;
+            }
+            Some(Removed::Worktree(removed)) => removed.git_dir,
+            None => None,
+        };
         let cleanup = async {
             let resolved = crate::worktree::for_restore(worktree, git_dir.as_deref()).await?;
             crate::worktree::remove(&resolved).await
@@ -551,7 +573,7 @@ impl Sessions {
     /// [`JobRegistry::set_worktree_removed`](crate::app::daemon_host::jobs::JobRegistry::set_worktree_removed)
     /// for a worktree already removed, or added back: nothing undoes that
     /// when the record can't be saved, so it is logged.
-    pub(super) fn record_removed(&self, job: &JobId, removed: Option<RemovedWorktree>) {
+    pub(super) fn record_removed(&self, job: &JobId, removed: Option<Removed>) {
         if let Err(error) = self.jobs.set_worktree_removed(job, removed) {
             tracing::error!(%job, %error, "could not save what became of a session's worktree");
         }
@@ -590,15 +612,11 @@ impl Sessions {
             return failed(STOPPING);
         };
         let removable = self.unless_stopping(self.removable(worktree, job, &checked));
-        let Removable {
-            base,
-            commit,
-            folder,
-            seen,
-        } = match removable.await.unwrap_or_else(|| Err(failed(STOPPING))) {
-            Ok(removable) => removable,
-            Err(kept) => return kept,
-        };
+        let Removable { base, folder, seen } =
+            match removable.await.unwrap_or_else(|| Err(failed(STOPPING))) {
+                Ok(removable) => removable,
+                Err(kept) => return kept,
+            };
         match act {
             Act::Report => return WorktreeVerdict::Merged { base },
             Act::Remove => {}
@@ -610,11 +628,9 @@ impl Sessions {
         let deleted = match self.take_folder(path, folder, seen, job).await {
             Ok(deleted) => deleted,
             Err(NotTaken::Refused(why)) => return kept_by(&why),
-            Err(NotTaken::Changed(survey)) if survey.has_changes() => {
-                return WorktreeVerdict::Dirty;
-            }
-            Err(NotTaken::Changed(_)) => {
-                return failed("it changed while rho was removing it");
+            Err(NotTaken::Changed(survey)) => {
+                return kept_by_changes(&survey.loss)
+                    .unwrap_or_else(|| failed("it changed while rho was removing it"));
             }
             Err(NotTaken::Failed(error)) => {
                 // It may wait where it was set aside, and nobody reads what
@@ -627,7 +643,7 @@ impl Sessions {
             branch = %worktree.branch,
             path = %path.display(),
             %base,
-            %commit,
+            commits = ?commits_of(folder),
             "removed a merged worktree"
         );
         // Removed even when some of its files are left, which is logged: every
@@ -654,38 +670,51 @@ impl Sessions {
         job: Option<&JobRecord>,
         checked: &'a Checked,
     ) -> Result<Removable<'a>, WorktreeVerdict> {
-        if let Some(kept) = checked
-            .folder
-            .as_ref()
-            .and_then(|folder| self.keeps_unowned(&worktree.path, job, folder))
-        {
-            return Err(kept);
-        }
-        let survey = checked.deletion.as_ref().map_err(kept_by)?;
-        let Some(folder @ Folder::Worktree(linked, head)) = &checked.folder else {
-            return Err(failed("it is no longer a git worktree"));
+        let (folder, survey) = self.keeps(&worktree.path, job, checked)?;
+        let verdict = match folder {
+            Folder::Worktree(linked, head) => {
+                if let Some(kept) = kept_by_changes(&survey.loss) {
+                    return Err(kept);
+                }
+                merge_verdict(async {
+                    let origin = match job {
+                        Some(_) => crate::worktree::merge_origin(worktree, linked).await?,
+                        None => worktree.origin.clone(),
+                    };
+                    crate::worktree::merge_of(&origin, head.commit()).await
+                })
+                .await
+            }
+            Folder::Worktrees(worktrees) => verdicts(worktrees, &survey.loss).await.0,
+            Folder::Leftover => failed("it is no longer a git worktree"),
         };
-        self.place_of(&worktree.path).map_err(failed)?;
-        if survey.has_changes() {
-            return Err(WorktreeVerdict::Dirty);
-        }
-        let merge = async {
-            let origin = match job {
-                Some(_) => crate::worktree::merge_origin(worktree, linked).await?,
-                None => worktree.origin.clone(),
-            };
-            crate::worktree::merge_of(&origin, head.commit()).await
-        };
-        match merge.await {
-            Ok(Merge::Merged { base }) => Ok(Removable {
+        match verdict {
+            WorktreeVerdict::Merged { base } => Ok(Removable {
                 base,
-                commit: head.commit(),
                 folder,
                 seen: &survey.seen,
             }),
-            Ok(Merge::Unmerged { base }) => Err(WorktreeVerdict::Unmerged { base }),
-            Err(error) => Err(failed(error)),
+            kept => Err(kept),
         }
+    }
+
+    /// What the folder at `path`, which `job`'s session, if any, owns, was
+    /// `checked` to be and to lose, or the verdict that keeps it before
+    /// cleanup looks at what is merged.
+    pub(super) fn keeps<'a>(
+        &self,
+        path: &Path,
+        job: Option<&JobRecord>,
+        checked: &'a Checked,
+    ) -> Result<(&'a Folder, &'a Survey), WorktreeVerdict> {
+        let folder = checked.folder.as_ref();
+        if let Some(kept) = folder.and_then(|folder| self.keeps_unowned(path, job, folder)) {
+            return Err(kept);
+        }
+        let survey = checked.deletion.as_ref().map_err(kept_by)?;
+        let folder = folder.ok_or_else(|| failed("it is no longer a git worktree"))?;
+        self.place_of(path).map_err(failed)?;
+        Ok((folder, survey))
     }
 
     /// The verdict that keeps the worktree at `path`, found to be `folder`,
@@ -699,14 +728,15 @@ impl Sessions {
         job: Option<&JobRecord>,
         folder: &Folder,
     ) -> Option<WorktreeVerdict> {
-        let (None, Folder::Worktree(linked, _)) = (job, folder) else {
-            return None;
-        };
+        match (job, folder) {
+            (None, Folder::Worktree(..) | Folder::Worktrees(_)) => {}
+            (Some(_), _) | (None, Folder::Leftover) => return None,
+        }
         let records = self.jobs.list();
         if self.worktrees_in_use(&records).holds(path) {
             return Some(WorktreeVerdict::InUse);
         }
-        let used_at = used_at(&records, path, linked.moved_at());
+        let used_at = used_at(&records, path, folder.moved_at());
         if used_at.is_some_and(|at| unix_now().saturating_sub(at) < QUIET_BEFORE_DAILY.as_secs()) {
             return Some(WorktreeVerdict::Recent);
         }
@@ -724,7 +754,6 @@ impl Sessions {
 pub(super) struct Removable<'a> {
     /// What has its changes.
     pub(super) base: String,
-    commit: &'a str,
     folder: &'a Folder,
     /// Stands for what the check found in it, as [`super::worktree_delete`]
     /// says.
@@ -734,7 +763,38 @@ pub(super) struct Removable<'a> {
 /// Why a prune keeps the worktrees it did not get to.
 const STOPPING: &str = "the daemon is stopping";
 
-fn failed(error: impl ToString) -> WorktreeVerdict {
+/// What `merge` finds of a worktree without changes.
+pub(super) async fn merge_verdict(
+    merge: impl Future<Output = Result<Merge, WorktreeError>>,
+) -> WorktreeVerdict {
+    match merge.await {
+        Ok(Merge::Merged { base }) => WorktreeVerdict::Merged { base },
+        Ok(Merge::Unmerged { base }) => WorktreeVerdict::Unmerged { base },
+        Err(error) => failed(error),
+    }
+}
+
+/// `head` as a client is told it.
+pub(super) fn wire_head(head: &Head) -> WorktreeHead {
+    match head.clone() {
+        Head::Branch { name, .. } => WorktreeHead::Branch { name },
+        Head::Detached { commit } => WorktreeHead::Detached { commit },
+    }
+}
+
+/// The commits the worktrees of `folder` have checked out.
+fn commits_of(folder: &Folder) -> Vec<&str> {
+    match folder {
+        Folder::Worktree(_, head) => vec![head.commit()],
+        Folder::Worktrees(worktrees) => worktrees
+            .iter()
+            .map(|worktree| worktree.head.commit())
+            .collect(),
+        Folder::Leftover => Vec::new(),
+    }
+}
+
+pub(super) fn failed(error: impl ToString) -> WorktreeVerdict {
     WorktreeVerdict::Failed {
         error: error.to_string(),
     }
@@ -751,6 +811,10 @@ fn kept_by(why: &WorktreeRefusal) -> WorktreeVerdict {
             path.display()
         )),
         WorktreeRefusal::Unreadable { error } => failed(error),
+        WorktreeRefusal::InWorktree { path, why } => WorktreeVerdict::InWorktree {
+            path: path.clone(),
+            why: Box::new(kept_by(why)),
+        },
         // `WorktreeRefusal` is non-exhaustive; no check of a folder gives
         // the others.
         _ => failed("rho can't tell what removing it would lose"),

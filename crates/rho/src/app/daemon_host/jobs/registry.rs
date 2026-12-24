@@ -14,7 +14,7 @@ use super::{
     retention::{self, ENDED_RUNS_KEPT},
     state::TransitionRefused,
     unix_now, Admission, JobAgent, JobEvent, JobId, JobRecord, JobState, JobStore, JobSubject,
-    Keeping, RemovedWorktree, SentSteer, TurnEnd, TurnRecord,
+    Keeping, Removed, SentSteer, TurnEnd, TurnRecord,
 };
 use crate::{
     app::mesh::addressed::Addressed,
@@ -473,7 +473,7 @@ impl JobRegistry {
     pub(in crate::app::daemon_host) fn set_worktree_removed(
         &self,
         id: &JobId,
-        removed: Option<RemovedWorktree>,
+        removed: Option<Removed>,
     ) -> io::Result<()> {
         let mut jobs = self.lock();
         let Some(record) = jobs.get_mut(id) else {

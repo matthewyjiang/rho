@@ -174,6 +174,15 @@ pub(super) fn kept_by(deletion: &WorktreeDeletion) -> Option<String> {
             loss: WorktreeLoss::Worktree { .. } | WorktreeLoss::Leftover { .. },
             ..
         } => None,
+        WorktreeDeletion::Allowed {
+            loss: WorktreeLoss::Worktrees { worktrees, .. },
+            ..
+        } if worktrees
+            .iter()
+            .all(|lost| matches!(lost.loss, WorktreeLoss::Worktree { .. })) =>
+        {
+            None
+        }
         // Nothing goes that the person was not told of.
         WorktreeDeletion::Allowed { .. } => {
             Some("this rho is older than the daemon and can't say what it would lose".to_owned())
@@ -253,41 +262,74 @@ fn describe(
             .chain([human_bytes(*size)])
             .collect();
         text += &format!("{}\n", heading.join("  "));
-        let (loses, keeps) = effects(&folder.contents, loss);
-        text += &format!("  {loses}\n");
-        if let Some(keeps) = keeps {
-            text += &format!("  {keeps}\n");
+        for line in effects(&folder.contents, loss) {
+            text += &format!("  {line}\n");
         }
     }
-    let ignores = |picked: &Picked| matches!(picked.loss, WorktreeLoss::Worktree { .. });
+    let ignores = |picked: &Picked| !matches!(picked.loss, WorktreeLoss::Leftover { .. });
     if picked.iter().any(ignores) {
         text += "Files git ignores, such as build output and .env files, are deleted too.\n";
     }
     text
 }
 
-/// What deleting a folder loses, and what it keeps.
-fn effects(contents: &WorktreeContents, loss: &WorktreeLoss) -> (String, Option<String>) {
-    let head = match contents {
-        WorktreeContents::Worktree { head, .. } => Some(head),
-        _ => None,
-    };
-    let (changed, untracked, commits) = match loss {
-        WorktreeLoss::Worktree {
-            changed,
-            untracked,
-            commits,
-        } => (*changed, *untracked, *commits),
-        WorktreeLoss::Leftover { files } => {
-            let files = counted(*files, "file");
-            return (
-                format!("loses {files}; it is no longer a git worktree"),
-                None,
-            );
+/// What deleting a folder loses, and what it keeps, a line for each; for one
+/// that holds several worktrees by each of them.
+fn effects(contents: &WorktreeContents, loss: &WorktreeLoss) -> Vec<String> {
+    match (contents, loss) {
+        (WorktreeContents::Worktree { head, .. }, loss) => {
+            let (loses, keeps) = worktree_effects(Some(head), loss);
+            [loses].into_iter().chain(keeps).collect()
         }
+        (_, WorktreeLoss::Leftover { files }) => {
+            let files = counted(*files, "file");
+            vec![format!("loses {files}; it is no longer a git worktree")]
+        }
+        (
+            contents,
+            WorktreeLoss::Worktrees {
+                worktrees,
+                loose_files,
+            },
+        ) => {
+            let known = match contents {
+                WorktreeContents::Worktrees { worktrees, .. } => worktrees.as_slice(),
+                _ => &[],
+            };
+            let within = worktrees.iter().map(|lost| {
+                let head = known
+                    .iter()
+                    .find(|worktree| worktree.path == lost.path)
+                    .map(|worktree| &worktree.head);
+                let (loses, keeps) = worktree_effects(head, &lost.loss);
+                let keeps = keeps.map_or_else(String::new, |keeps| format!("; {keeps}"));
+                format!(
+                    "{}: {loses}{keeps}",
+                    shown(&lost.path.display().to_string())
+                )
+            });
+            let loose = (*loose_files > 0).then(|| {
+                let files = counted(*loose_files, "file");
+                format!("loses {files} outside its worktrees")
+            });
+            within.chain(loose).collect()
+        }
+        (_, loss) => vec![worktree_effects(None, loss).0],
+    }
+}
+
+/// What deleting a worktree with `head` checked out loses, and what it keeps.
+fn worktree_effects(head: Option<&WorktreeHead>, loss: &WorktreeLoss) -> (String, Option<String>) {
+    let WorktreeLoss::Worktree {
+        changed,
+        untracked,
+        commits,
+    } = loss
+    else {
         // Kept, by `kept_by`.
-        _ => return ("loses what this rho can't say".to_owned(), None),
+        return ("loses what this rho can't say".to_owned(), None);
     };
+    let (changed, untracked, commits) = (*changed, *untracked, *commits);
     let files = match (changed, untracked) {
         (0, 0) => None,
         (changed, 0) => Some(counted(changed, "changed file")),
@@ -322,7 +364,7 @@ fn effects(contents: &WorktreeContents, loss: &WorktreeLoss) -> (String, Option<
 }
 
 /// `count` of `what`, in the plural unless it is one.
-fn counted(count: u64, what: &str) -> String {
+pub(super) fn counted(count: u64, what: &str) -> String {
     let plural = if count == 1 { "" } else { "s" };
     format!("{count} {what}{plural}")
 }
@@ -351,6 +393,9 @@ fn refusal(why: &WorktreeRefusal) -> String {
         WorktreeRefusal::NotOurs => "it is not a folder in rho's worktree directory".to_owned(),
         WorktreeRefusal::Unreadable { error } => {
             format!("rho can't tell what would be lost: {}", shown(error))
+        }
+        WorktreeRefusal::InWorktree { path, why } => {
+            format!("{}: {}", shown(&path.display().to_string()), refusal(why))
         }
         _ => "the daemon gave a reason this rho does not know".to_owned(),
     }

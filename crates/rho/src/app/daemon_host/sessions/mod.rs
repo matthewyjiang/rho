@@ -180,6 +180,7 @@ pub(super) mod uploads;
 mod workflows;
 mod worktree;
 mod worktree_delete;
+mod worktree_folder;
 
 use super::settings::ConfigStore;
 use background::SessionBackground;

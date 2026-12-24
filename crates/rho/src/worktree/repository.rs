@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 
 use rho_protocol::SessionWorktree;
 
-use super::{answered, canonical, succeeded, unowned, Linked, WorktreeError};
+use super::{answered, canonical, git, succeeded, unowned, Linked, Ran, WorktreeError};
 
 pub(crate) fn present(path: &Path) -> Result<bool, WorktreeError> {
     match std::fs::symlink_metadata(path) {
@@ -24,6 +24,34 @@ fn invalid(path: &Path, detail: &str) -> WorktreeError {
         repository: path.to_owned(),
         detail: detail.to_owned(),
     }
+}
+
+/// The top of the checkout `path` is in, canonical.
+pub(super) async fn toplevel(path: &Path) -> Result<PathBuf, WorktreeError> {
+    // In English, which the refusal below reads.
+    let args = ["rev-parse", "--show-toplevel"];
+    match git(path, args, &[("LC_ALL", "C")]).await? {
+        Ran::Succeeded(stdout) => canonical(Path::new(&stdout)),
+        Ran::Failed { stderr, .. } if stderr.contains("not a git repository") => {
+            Err(WorktreeError::NotARepository(path.to_path_buf()))
+        }
+        Ran::Failed { stderr, .. } => Err(invalid(path, &stderr)),
+    }
+}
+
+/// Whether `path` is in a git repository, also when rho can't tell.
+pub(crate) async fn in_repository(path: &Path) -> bool {
+    !matches!(toplevel(path).await, Err(WorktreeError::NotARepository(_)))
+}
+
+/// Where `path`, canonical, is in the checkout it is in: also where a
+/// session asked to work there does in a worktree of its own.
+pub(crate) async fn place_in_repository(path: &Path) -> Result<PathBuf, WorktreeError> {
+    let toplevel = toplevel(path).await?;
+    let place = path.strip_prefix(&toplevel);
+    place
+        .map(Path::to_owned)
+        .map_err(|_| invalid(path, "git gives a checkout that does not hold it"))
 }
 
 pub(super) struct Repository {
@@ -107,13 +135,19 @@ pub(crate) async fn for_restore(
             ));
         }
     } else {
-        let admin = succeeded(common, "rev-parse", ["rev-parse", "--absolute-git-dir"]).await?;
-        if canonical(Path::new(&admin))? != common {
-            return Err(invalid(common, "not the recorded Git directory"));
-        }
+        is_git_dir(common).await?;
         resolved.origin = common.to_owned();
     }
     Ok(resolved)
+}
+
+/// Refuses a recorded `common` that no longer is a Git directory itself.
+pub(super) async fn is_git_dir(common: &Path) -> Result<(), WorktreeError> {
+    let admin = succeeded(common, "rev-parse", ["rev-parse", "--absolute-git-dir"]).await?;
+    match canonical(Path::new(&admin))? == common {
+        true => Ok(()),
+        false => Err(invalid(common, "not the recorded Git directory")),
+    }
 }
 
 /// The canonical Git directory every worktree of the repository at `path`
