@@ -171,7 +171,8 @@ impl From<SessionSteerParams> for SessionSteerQuery {
 /// Result of [`SESSION_STEER`](super::SESSION_STEER): the running turn accepted the input, which
 /// applies at the turn's next model request as a
 /// [`SessionEvent::UserMessage`] carrying `id`. A turn that ends first drops
-/// it: a client that never saw it apply can offer it again.
+/// it, unless the provider already took it: a client that never saw it apply
+/// can offer it again.
 ///
 /// No model request taking input is [`crate::ErrorCode::NotSteerable`], as
 /// is a turn that ended before it accepted the input.

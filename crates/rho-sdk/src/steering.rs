@@ -41,8 +41,16 @@ struct StagedSteering {
 
 enum Delivery {
     Staged,
+    /// Offered to the running request's provider, whose claim says whether
+    /// it accepted the input.
     Offered(Arc<std::sync::Mutex<ClaimState>>),
-    Delivered,
+}
+
+impl StagedSteering {
+    /// Whether the running request's provider accepted it.
+    fn delivered(&self) -> bool {
+        matches!(&self.delivery, Delivery::Offered(claim) if is_accepted(claim))
+    }
 }
 
 impl SteeringQueue {
@@ -77,7 +85,6 @@ impl SteeringQueue {
             && match &entry.delivery {
                 Delivery::Staged => true,
                 Delivery::Offered(claim) => try_retract_claim(claim),
-                Delivery::Delivered => false,
             };
         if retracted {
             self.staged.remove(index);
@@ -111,9 +118,7 @@ impl SteeringQueue {
     }
 
     pub(crate) fn has_delivered(&self) -> bool {
-        self.staged
-            .iter()
-            .any(|entry| matches!(entry.delivery, Delivery::Delivered))
+        self.staged.iter().any(StagedSteering::delivered)
     }
 
     /// Applies delivered entries when any exist; otherwise applies every staged entry.
@@ -179,38 +184,22 @@ impl SteeringQueue {
         }
     }
 
-    pub(crate) fn mark_delivered(&mut self, id: &SteeringId) {
-        if let Some(entry) = self.staged.iter_mut().find(|entry| &entry.id == id) {
-            entry.delivery = Delivery::Delivered;
-            entry.taken = true;
-        }
-    }
-
     pub(crate) fn mark_released(&mut self, id: &SteeringId) {
         if let Some(entry) = self.staged.iter_mut().find(|entry| &entry.id == id) {
-            if matches!(entry.delivery, Delivery::Delivered) {
-                return;
-            }
             entry.delivery = Delivery::Staged;
         }
     }
 
     pub(crate) fn reset_delivery(&mut self) {
         for entry in &mut self.staged {
-            // The request may end before its acceptance was handled.
-            entry.taken |=
-                matches!(&entry.delivery, Delivery::Offered(claim) if is_accepted(claim));
+            entry.taken |= entry.delivered();
             entry.delivery = Delivery::Staged;
         }
     }
 }
 
 fn should_apply(entry: &StagedSteering, delivered_only: bool) -> bool {
-    if delivered_only {
-        matches!(entry.delivery, Delivery::Delivered)
-    } else {
-        true
-    }
+    !delivered_only || entry.delivered()
 }
 
 fn user_blocks(message: &Message) -> Vec<ContentBlock> {

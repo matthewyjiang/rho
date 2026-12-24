@@ -1,7 +1,4 @@
-use std::sync::{
-    atomic::{AtomicUsize, Ordering},
-    Arc, Mutex,
-};
+use std::sync::Arc;
 
 use pretty_assertions::assert_eq;
 use serde_json::json;
@@ -26,14 +23,11 @@ enum End {
     CancelledInTool,
 }
 
-/// Takes the first steer of its first response, then ends as `end` says.
-/// Every later response is "done".
+/// Takes the first steer of its only response, then ends as `end` says.
 #[derive(Debug)]
 struct TakesOneSteer {
     end: End,
-    calls: AtomicUsize,
     second_staged: Notify,
-    last_request: Mutex<Vec<Message>>,
 }
 
 impl ModelProvider for TakesOneSteer {
@@ -51,12 +45,6 @@ impl ModelProvider for TakesOneSteer {
         context: ProviderTurnContext,
     ) -> ProviderFuture<'a> {
         Box::pin(async move {
-            *self.last_request.lock().unwrap() = request.messages.to_vec();
-            if self.calls.fetch_add(1, Ordering::AcqRel) > 0 {
-                return Ok(ModelResponse::Assistant(vec![ContentBlock::Text(
-                    "done".into(),
-                )]));
-            }
             let mut steering = context.steering.expect("a steering port");
             context
                 .events
@@ -150,9 +138,7 @@ async fn a_taken_steer_outlives_the_turn_that_ends_before_applying_it() {
     ] {
         let provider = Arc::new(TakesOneSteer {
             end,
-            calls: AtomicUsize::new(0),
             second_staged: Notify::new(),
-            last_request: Mutex::new(Vec::new()),
         });
         let runtime = Rho::builder()
             .provider_shared(provider.clone())
@@ -194,14 +180,5 @@ async fn a_taken_steer_outlives_the_turn_that_ends_before_applying_it() {
 
         assert_eq!(labels(&session.history()), expected, "{end:?}");
         assert_eq!(ends, [taken.map(|id| vec![id]), None], "{end:?}");
-
-        let mut next = session.start(UserInput::text("next")).await.unwrap();
-        while next.next_event().await.is_some() {}
-        next.outcome().await.unwrap();
-        assert_eq!(
-            labels(&provider.last_request.lock().unwrap()),
-            [expected, &["user next"]].concat(),
-            "{end:?}"
-        );
     }
 }

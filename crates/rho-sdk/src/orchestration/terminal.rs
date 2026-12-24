@@ -30,12 +30,6 @@ pub(super) async fn complete(
     Ok(outcome)
 }
 
-/// Cooperative terminal outcome that commits recoverable candidate history.
-pub(super) enum TerminalKind {
-    Cancelled,
-    Failed(Error),
-}
-
 /// Commit candidate history after a cooperative terminal outcome.
 ///
 /// Cancel and failure share one path: bump the revision, emit the matching
@@ -44,17 +38,17 @@ pub(super) enum TerminalKind {
 pub(super) async fn commit_terminal_history(
     core: Arc<SessionCore>,
     history: Vec<Message>,
-    kind: TerminalKind,
+    error: Error,
     events: &mpsc::Sender<RunEvent>,
 ) -> Result<RunOutcome, Error> {
     let revision = core.commit(history)?;
-    match kind {
-        TerminalKind::Cancelled => {
+    match error {
+        Error::Cancelled => {
             core.set_state(SessionState::Cancelling);
             send_terminal(events, RunEvent::Cancelled { revision }).await;
             Err(Error::Cancelled)
         }
-        TerminalKind::Failed(error) => {
+        error => {
             core.set_state(SessionState::Failed);
             emit_failure(events, &error, revision).await;
             Err(error)

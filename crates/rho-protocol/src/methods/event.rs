@@ -183,9 +183,10 @@ pub enum SessionEvent {
         message: MessageId,
         content: Vec<ContentBlock>,
         /// Present when the message is a steer that just applied: it crossed
-        /// into the conversation for the turn's next model request, under
-        /// the id [`super::SESSION_STEER`] answered with. Replayed history
-        /// carries none.
+        /// into the conversation, for the turn's next model request or as
+        /// [`Self::SteeringDelivered`] says, under the id
+        /// [`super::SESSION_STEER`] answered with. Replayed history carries
+        /// none.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         steer: Option<SteerId>,
     },

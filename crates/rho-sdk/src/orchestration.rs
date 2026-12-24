@@ -60,7 +60,7 @@ pub(in crate::orchestration) use steering_control::{
     handle_outcome as handle_steering_outcome,
 };
 use stream_capture::{capture_provider_event, StreamCapture};
-use terminal::{commit_terminal_history, send_terminal, TerminalKind};
+use terminal::{commit_terminal_history, send_terminal};
 use tool_turn::{final_assistant_content, run_staged_tool_turn, split_tool_calls, StagedToolTurn};
 
 /// Runs one turn loop and reports its terminal outcome to lifecycle hooks.
@@ -126,7 +126,7 @@ async fn execute_turn_loop(
     {
         Ok(()) => {}
         Err(Error::Cancelled) => {
-            return commit_terminal_history(core, history, TerminalKind::Cancelled, &events).await;
+            return commit_terminal_history(core, history, Error::Cancelled, &events).await;
         }
         Err(error) => return Err(error),
     }
@@ -405,12 +405,13 @@ async fn execute_turn_loop(
                     }
                 }
             }
-            let kind = if cancellation.is_cancelled() {
-                TerminalKind::Cancelled
+            let RequestFailure { error, capture } = *error;
+            let error = if cancellation.is_cancelled() {
+                Error::Cancelled
             } else {
-                TerminalKind::Failed(Error::from(error.error))
+                error.into()
             };
-            return control.end(core, history, error.capture, kind).await;
+            return control.end(core, history, capture, error).await;
         };
         accumulated_usage = accumulated_usage.saturating_add(capture.usage());
         // Delivered steering can change the physical request outside this
@@ -614,42 +615,35 @@ pub(super) struct RunControl<'a> {
 }
 
 impl RunControl<'_> {
-    /// Ends the run on `error`, between model responses. Event-consumer
-    /// interrupts settle detached jobs but stay uncommitted.
+    /// Ends the run on `error`, between model responses.
     async fn terminate(
         &mut self,
         core: Arc<SessionCore>,
-        mut history: Vec<Message>,
+        history: Vec<Message>,
         error: Error,
     ) -> Result<RunOutcome, Error> {
-        let kind = match error {
-            Error::Cancelled => TerminalKind::Cancelled,
-            Error::Interrupted { .. } => {
-                self.async_jobs
-                    .interrupt(self.pending_outputs, &mut history, self.hooks, self.events)
-                    .await;
-                return Err(error);
-            }
-            error => TerminalKind::Failed(error),
-        };
-        self.end(core, history, StreamCapture::default(), kind)
+        self.end(core, history, StreamCapture::default(), error)
             .await
     }
 
-    /// Commits a cancelled or failed run: the user turn and any completed
+    /// Ends a cancelled or failed run. Commits the user turn and any completed
     /// steps, results for detached jobs, what streamed of an unfinished
     /// response as `AbortedAssistant`, and then the steers the provider took,
-    /// which no later request of the run applies.
+    /// which no later request of the run applies. Event-consumer interrupts
+    /// stay uncommitted.
     async fn end(
         &mut self,
         core: Arc<SessionCore>,
         mut history: Vec<Message>,
         capture: StreamCapture,
-        kind: TerminalKind,
+        error: Error,
     ) -> Result<RunOutcome, Error> {
         self.async_jobs
             .interrupt(self.pending_outputs, &mut history, self.hooks, self.events)
             .await;
+        if matches!(error, Error::Interrupted { .. }) {
+            return Err(error);
+        }
         if let Some(aborted) = capture.into_aborted_assistant() {
             history.push(Message::AbortedAssistant(Arc::new(aborted)));
         }
@@ -657,7 +651,7 @@ impl RunControl<'_> {
         if !ids.is_empty() {
             send_terminal(self.events, RunEvent::SteeringApplied { ids }).await;
         }
-        commit_terminal_history(core, history, kind, self.events).await
+        commit_terminal_history(core, history, error, self.events).await
     }
 }
 

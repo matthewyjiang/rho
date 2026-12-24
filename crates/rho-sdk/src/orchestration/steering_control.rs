@@ -17,7 +17,6 @@ pub(in crate::orchestration) async fn handle_outcome(
 ) -> Result<(), Error> {
     match outcome {
         ProviderSteeringOutcome::Accepted => {
-            steering.mark_delivered(&id);
             emit(events, cancellation, RunEvent::SteeringDelivered { id }).await
         }
         ProviderSteeringOutcome::Released => {
