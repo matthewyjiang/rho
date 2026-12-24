@@ -158,7 +158,7 @@ merge = Button(Text("Merge"), "primary", Event("merge"))
 hold = Button(Text("Hold"), action=Event("hold"))
 ```
 
-`open=true` starts it expanded. After that the reader decides, even across updates, until an entire call leaves the component out. `waits=true` marks an item that needs an answer or action, not finished work. Both default to false.
+`open=true` starts it expanded. After that the reader decides, even across updates, until the component is out of reach from `root` after a call. Template rows have no individual IDs, so changing their list resets their state. `waits=true` marks an item that needs an answer or action, not finished work. Both default to false.
 
 ### Surfaces in the terminal UI
 

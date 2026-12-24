@@ -90,6 +90,7 @@ impl SurfaceStore {
             .filter(|local| {
                 !local.answers.is_empty()
                     || local.sections.keys().any(|t| t.scope.index().is_some())
+                    || local.selections.keys().any(|t| t.scope.index().is_some())
             })
             .and_then(|_| Snapshot::read(&self.processor, surface));
         let processed = self.processor.process(&Value::Array(messages.to_vec()));
@@ -120,9 +121,8 @@ impl SurfaceStore {
             action,
         )
     }
-    pub(super) fn item(&self, surface: &str, scope: &Scope) -> Option<&Value> {
-        scope.index()?;
-        self.read(surface, &Pointer::parse(scope.path()).ok()?)
+    pub(super) fn template_list(&self, surface: &str, scope: &Scope) -> Option<&Value> {
+        self.read(surface, &Pointer::parse(reconcile::list_path(scope)?).ok()?)
     }
 
     pub(super) fn open_section(&mut self, surface: &str, target: &Target, open: bool) {

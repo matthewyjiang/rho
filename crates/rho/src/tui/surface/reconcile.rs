@@ -8,7 +8,7 @@ use rho_a2ui::{
 };
 use serde_json::Value;
 use std::{
-    collections::{BTreeMap, HashMap, HashSet},
+    collections::{HashMap, HashSet},
     sync::LazyLock,
 };
 
@@ -35,13 +35,16 @@ pub(super) fn payload(surface: &Surface, scope: &Scope, action: &Action) -> Opti
     Some(serde_json::json!([args, message]))
 }
 
-/// Only the properties the row uses distinguish it from its siblings.
-type Item = BTreeMap<(String, String), Value>;
+/// Template occurrences have positions, not stable IDs.
+pub(super) fn list_path(scope: &Scope) -> Option<&str> {
+    scope.index()?;
+    Some(scope.path().rsplit_once('/')?.0)
+}
 
 #[derive(Default)]
 pub(super) struct Snapshot {
     nodes: HashMap<Target, ResolvedComponent>,
-    items: HashMap<Scope, Item>,
+    lists: HashMap<String, Value>,
 }
 
 impl Snapshot {
@@ -58,7 +61,15 @@ impl Snapshot {
                 continue;
             }
             let mut node = processor.resolve(id, &target.component, &target.scope)?;
-            for (name, value) in &mut node.properties {
+            if let Some(path) = list_path(&target.scope) {
+                if !graph.lists.contains_key(path) {
+                    let pointer = rho_a2ui::Pointer::parse(path).ok()?;
+                    graph
+                        .lists
+                        .insert(path.to_owned(), surface.data().get(&pointer)?.clone());
+                }
+            }
+            for value in node.properties.values_mut() {
                 surface_children(value, &mut pending);
                 if let Resolved::Action(action) = value {
                     if let (Some(context), Action::Event(event)) =
@@ -67,23 +78,6 @@ impl Snapshot {
                         event.context = Expr::Literal(context);
                     }
                 }
-                if target.scope.index().is_some() {
-                    let observed = match value {
-                        Resolved::Value(value) => value.clone(),
-                        Resolved::Action(Action::Event(event)) => {
-                            let Expr::Literal(context) = &event.context else {
-                                continue;
-                            };
-                            serde_json::json!([event.name, context])
-                        }
-                        _ => continue,
-                    };
-                    graph
-                        .items
-                        .entry(target.scope.clone())
-                        .or_default()
-                        .insert((target.component.clone(), name.clone()), observed);
-                }
             }
             graph.nodes.insert(target, node);
         }
@@ -91,9 +85,17 @@ impl Snapshot {
     }
 
     pub(super) fn reconcile(self, before: Option<Self>, local: &mut LocalState) {
-        if let Some(mut previous) = before {
-            previous.follow_items(&self, local);
-            local.answers.retain(|group, _| {
+        if let Some(previous) = before {
+            let kept = |target: &Target| {
+                list_path(&target.scope)
+                    .is_none_or(|path| previous.lists.get(path) == self.lists.get(path))
+            };
+            local.sections.retain(|target, _| kept(target));
+            local.selections.retain(|target, _| kept(target));
+            local.answers.retain(|group, answer| {
+                if !kept(group) || !kept(answer) {
+                    return false;
+                }
                 if local.sections.contains_key(group) {
                     self.unchanged(group, &previous)
                 } else {
@@ -140,99 +142,5 @@ impl Snapshot {
             }
         }
         true
-    }
-
-    /// Scopes are array positions. Move state with an unambiguous unchanged
-    /// item, never onto its replacement. An in-place data edit alone is not
-    /// a reason to reset reader choices or unlock an unchanged section.
-    fn follow_items(&mut self, after: &Self, local: &mut LocalState) {
-        if self.items == after.items {
-            return;
-        }
-        let old = positions(&self.items);
-        let new = positions(&after.items);
-        let mut moves = HashMap::new();
-        for (scope, value) in &self.items {
-            let list = list_path(scope);
-            let current = after.items.get(scope);
-            if current == Some(value) {
-                continue;
-            }
-            if let Some(Some(next)) = new
-                .get(&(list, value))
-                .filter(|_| old[&(list, value)].is_some())
-            {
-                moves.insert(scope.clone(), Some((*next).clone()));
-            } else if current.is_none_or(|item| old.contains_key(&(list, item))) {
-                moves.insert(scope.clone(), None);
-            }
-        }
-        if moves.is_empty() {
-            return;
-        }
-        let relocate = |mut target: Target| {
-            if let Some(scope) = moves.get(&target.scope) {
-                target.scope = scope.clone()?;
-            }
-            Some(target)
-        };
-        local.sections = local
-            .sections
-            .drain()
-            .filter_map(|(t, v)| Some((relocate(t)?, v)))
-            .collect();
-        local.selections = local
-            .selections
-            .drain()
-            .filter_map(|(t, v)| Some((relocate(t)?, v)))
-            .collect();
-        local.answers = local
-            .answers
-            .drain()
-            .filter_map(|(t, v)| Some((relocate(t)?, relocate(v)?)))
-            .collect();
-        self.nodes = self
-            .nodes
-            .drain()
-            .filter_map(|(target, mut node)| {
-                let target = relocate(target)?;
-                for property in node.properties.values_mut() {
-                    move_children(property, &moves);
-                }
-                Some((target, node))
-            })
-            .collect();
-    }
-}
-
-fn list_path(scope: &Scope) -> &str {
-    scope.path().rsplit_once('/').map_or("", |(list, _)| list)
-}
-
-fn positions(items: &HashMap<Scope, Item>) -> HashMap<(&str, &Item), Option<&Scope>> {
-    let mut positions = HashMap::new();
-    for (scope, item) in items {
-        positions
-            .entry((list_path(scope), item))
-            .and_modify(|position| *position = None)
-            .or_insert(Some(scope));
-    }
-    positions
-}
-
-fn move_children(property: &mut Resolved, moves: &HashMap<Scope, Option<Scope>>) {
-    let adjust = |child: &mut rho_a2ui::ChildRef| {
-        if let Some(Some(scope)) = moves.get(&child.scope) {
-            child.scope = scope.clone();
-        }
-    };
-    match property {
-        Resolved::Child(child) => adjust(child),
-        Resolved::Children(children) => children.iter_mut().for_each(adjust),
-        Resolved::List(items) => items.iter_mut().for_each(|item| move_children(item, moves)),
-        Resolved::Object(items) => items
-            .values_mut()
-            .for_each(|item| move_children(item, moves)),
-        Resolved::Value(_) | Resolved::Action(_) => {}
     }
 }

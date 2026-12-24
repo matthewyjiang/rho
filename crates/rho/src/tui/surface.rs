@@ -46,7 +46,7 @@ pub(super) struct SurfaceView {
     tree: std::sync::Arc<SurfaceTree>,
     keyboard: Keyboard,
     /// A template's index can survive replacement of the item at it.
-    focused_item: Option<serde_json::Value>,
+    focused_list: Option<serde_json::Value>,
     focused_context: Option<serde_json::Value>,
 }
 
@@ -86,21 +86,17 @@ pub(super) struct Surfaces {
 }
 
 impl Surfaces {
-    /// The surfaces of calls still running, as the rows under their live
-    /// cards, each followed by the blank row a transcript entry ends with.
-    pub(super) fn append_live(
-        &self,
-        lines: &mut Vec<ratatui::text::Line<'static>>,
-        width: usize,
-    ) -> Option<std::ops::Range<usize>> {
+    /// Surfaces follow live tool cards, even in zen mode where the cards
+    /// themselves are hidden. Their focus rows are relative to the feed.
+    pub(super) fn append_live(&self, live: &mut super::view::LiveHistory, width: usize) {
         use super::render::{pad_line_with_gutter, padded_content_width, styled_blank_line};
         let inner_width = padded_content_width(width);
         let gutter = leading_gutter(inner_width);
-        let mut focus = None;
+        let lines = &mut live.lines;
         for view in self.live.iter().filter_map(|entry| entry.view.as_ref()) {
             let block = render::surface_layout(view, inner_width);
             if let Some(range) = block.focus {
-                focus = Some(lines.len() + range.start..lines.len() + range.end);
+                live.surface_focus = Some(lines.len() + range.start..lines.len() + range.end);
             }
             lines.extend(
                 block
@@ -110,7 +106,6 @@ impl Surfaces {
             );
             lines.push(styled_blank_line(width, ratatui::style::Style::default()));
         }
-        focus
     }
 
     /// Whether the keyboard is on a surface, not the composer.

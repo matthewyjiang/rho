@@ -150,8 +150,8 @@ impl App {
                     matches!(view.keyboard, Keyboard::On { index: old, .. } if old == index);
                 if same_stop
                     && ((incoming
-                        && view.focused_item.as_ref()
-                            != store.item(surface, &previous.target.scope))
+                        && view.focused_list.as_ref()
+                            != store.template_list(surface, &previous.target.scope))
                         || view.focused_context != store.event_context(surface, previous))
                 {
                     self.surfaces.focus = SurfaceFocus::Disarmed;
@@ -207,8 +207,8 @@ impl App {
                 Keyboard::Away { .. } => None,
             };
             Some(SurfaceView {
-                focused_item: focused
-                    .and_then(|f| store.item(&entry.surface, &f.target.scope))
+                focused_list: focused
+                    .and_then(|f| store.template_list(&entry.surface, &f.target.scope))
                     .cloned(),
                 focused_context: focused.and_then(|f| store.event_context(&entry.surface, f)),
                 tree,
