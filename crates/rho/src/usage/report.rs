@@ -4,8 +4,8 @@
 //! [`load_spend_reports`] reads the ledger once in read-only mode, prices each
 //! request, and folds it straight into a [`SpendReport`] for every
 //! [`SpendRange`], so memory grows with the number of models and providers,
-//! not requests. [`load_session_spend`] prices one session's requests the
-//! same way.
+//! not requests. [`SessionSpends`] prices one session's requests the same
+//! way.
 //!
 //! A request's dollar value is its actual cost (as the provider reported it)
 //! when present, else a cost computed from catalog prices as of today. Local
@@ -33,6 +33,9 @@ use crate::sqlite_support::BUSY_TIMEOUT;
 #[path = "history.rs"]
 mod history;
 pub(crate) use history::load_usage_history;
+#[path = "session_spend.rs"]
+mod session_spend;
+pub(crate) use session_spend::SessionSpends;
 
 /// Time window a [`SpendReport`] covers. Windows other than
 /// [`Self::AllTime`] start at local midnight.
@@ -202,35 +205,6 @@ pub(crate) fn load_spend_reports<Tz: TimeZone>(
         }
         Ok::<_, UsageLedgerError>(())
     })
-}
-
-/// Spend of session `session_id` across every purpose (agent turns,
-/// compaction, titles, advisor, classifier) plus the requests of sessions it
-/// started directly, such as subagents. Each request is priced as
-/// [`load_spend_reports`] prices it, except that a route without its own
-/// price borrows only from the session's routes: pricing every route in the
-/// ledger costs a full scan, too slow for each model step. A missing ledger
-/// has no spend.
-pub(crate) fn load_session_spend(
-    path: &Path,
-    session_id: &str,
-    mut price_route: impl FnMut(&str, &str) -> RoutePricing,
-) -> Result<SpendTotals, UsageLedgerError> {
-    let Some(connection) = open_ledger(path)? else {
-        return Ok(SpendTotals::default());
-    };
-    let scope = LedgerRows::Session(session_id);
-    let pricing = resolve_route_pricing(&connection, scope, &mut price_route)?;
-    let mut statement = connection.prepare(&format!(
-        "SELECT {PRICED_COLUMNS} FROM usage_events{}",
-        scope.filter()
-    ))?;
-    let mut rows = statement.query(scope.params())?;
-    let mut totals = SpendTotals::default();
-    while let Some(row) = rows.next()? {
-        totals += priced_row(row, &pricing)?.totals();
-    }
-    Ok(totals)
 }
 
 /// Opens the ledger at `path` read-only, without creating or migrating it.

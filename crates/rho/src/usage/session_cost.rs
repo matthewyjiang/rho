@@ -5,7 +5,11 @@
 //! it survives a restart and `session/load`, and every provider request
 //! (retried attempts, compaction, titles, subagents) counts exactly once.
 
-use super::report::{catalog_route_pricing, load_session_spend, Valuation};
+use std::sync::LazyLock;
+
+use super::report::{catalog_route_pricing, SessionSpends, Valuation};
+
+static SPENDS: LazyLock<SessionSpends> = LazyLock::new(SessionSpends::default);
 
 /// Cumulative spend of `session_id`, priced like `/spend`.
 ///
@@ -20,10 +24,9 @@ pub(crate) async fn session_valuation(session_id: &rho_sdk::SessionId) -> Valuat
         return Valuation::Unpriced;
     };
     let session_id = session_id.to_string();
-    let spend = tokio::task::spawn_blocking(move || {
-        load_session_spend(&path, &session_id, catalog_route_pricing)
-    })
-    .await;
+    let spend =
+        tokio::task::spawn_blocking(move || SPENDS.read(&path, &session_id, catalog_route_pricing))
+            .await;
     match spend {
         Ok(Ok(totals)) => totals.valuation(),
         Ok(Err(error)) => {

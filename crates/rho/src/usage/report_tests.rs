@@ -329,7 +329,11 @@ fn session_spend_counts_the_session_and_its_children_once() {
         ],
     );
 
-    let spend = |session_id| load_session_spend(&path, session_id, pricing).unwrap();
+    let spend = |session_id| {
+        SessionSpends::default()
+            .read(&path, session_id, pricing)
+            .unwrap()
+    };
     assert_eq!(
         [spend("main"), spend("unpriced"), spend("none")]
             .map(|totals| (totals, totals.valuation())),
@@ -344,7 +348,9 @@ fn session_spend_counts_the_session_and_its_children_once() {
     );
     let missing = directory.path().join("missing.sqlite3");
     assert_eq!(
-        load_session_spend(&missing, "main", pricing).unwrap(),
+        SessionSpends::default()
+            .read(&missing, "main", pricing)
+            .unwrap(),
         SpendTotals::default()
     );
 }
