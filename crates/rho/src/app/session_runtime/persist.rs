@@ -217,7 +217,16 @@ impl SessionRuntime {
         origin: Option<MessageOrigin>,
     ) -> anyhow::Result<TurnCheckpoint> {
         let (stored, rollback) = match self.saved_start()? {
-            Some((stored, base)) => (Some(stored.clone()), Rollback::ToNode { stored, base }),
+            Some((stored, base)) => {
+                let rolled_back = Box::new(stored.clone());
+                (
+                    Some(stored),
+                    Rollback::ToNode {
+                        stored: rolled_back,
+                        base,
+                    },
+                )
+            }
             None => (None, Rollback::LiveHistory),
         };
         let display = TurnDisplay::new(
@@ -571,7 +580,10 @@ impl TurnCheckpoint {
 /// What a refusal of one turn rolls back to.
 enum Rollback {
     /// `stored`'s node before the turn; see [`turn_base`].
-    ToNode { stored: StoredSession, base: NodeId },
+    ToNode {
+        stored: Box<StoredSession>,
+        base: NodeId,
+    },
     /// The live history before the prompt, for an ephemeral session.
     LiveHistory,
     /// Nothing: a continuation added no prompt.
