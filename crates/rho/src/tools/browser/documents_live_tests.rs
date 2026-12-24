@@ -196,3 +196,26 @@ async fn frames_are_read_where_a_person_could_see_them() {
     );
     fixture.browsers.close().await;
 }
+
+// Covers: when the page goes to another site while it is read, the read fails
+// rather than show what the old page said under the new one's address.
+// Otherwise a page can speak for any site.
+// Owner: browser page reads
+#[tokio::test]
+#[ignore = "needs chrome-headless-shell in RHO_BROWSER_EXECUTABLE"]
+async fn a_page_that_navigates_mid_read_does_not_speak_for_the_next() {
+    let fixture = Fixture::new(/*isolated*/ true, "/leaves").await;
+    let mut held = fixture.tabs.hold().await.unwrap();
+    let open = held.tabs.get(None).unwrap();
+    // The hung frame keeps the read waiting long after the page is gone.
+    fixture.moves.go.notify_one();
+    let read = reads::read_page(open, Filter::All, /*depth*/ 15, None, READ_LIMIT).await;
+    let text = read.map(|reply| reply.text).unwrap_or_default();
+    let moved = fixture.address("127.0.0.3", "/moved");
+    assert!(
+        !(text.contains("Old page") && text.contains(&moved)),
+        "{text}"
+    );
+    drop(held);
+    fixture.browsers.close().await;
+}

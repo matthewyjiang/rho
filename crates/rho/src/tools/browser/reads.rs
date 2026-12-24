@@ -57,7 +57,7 @@ pub(super) async fn read_page(
     }
     let from = match &documents.all[root].site {
         Some(site) => site.origin.clone(),
-        None => open.url().await,
+        None => documents.url.clone(),
     };
     Ok(Reply::text(text::fit_with_notes(
         text::framed(&from, body.trim_end()),
@@ -107,8 +107,7 @@ pub(super) async fn find(
     };
     let mut notes = snapshot::unread(&documents.all, &mut open.refs).note();
     notes.push_str(&documents.missing.note());
-    let url = open.url().await;
-    let text = text::framed(&url, &body);
+    let text = text::framed(&documents.url, &body);
     Ok(Reply::text(text::fit_with_notes(text, &notes, limit, "")))
 }
 
@@ -117,6 +116,8 @@ pub(super) async fn find(
 /// which site it is from.
 pub(super) async fn page_text(open: &mut OpenTab, limit: usize) -> Result<Reply, ToolError> {
     let value = open.evaluate(PAGE_TEXT).await?;
+    // At once, as the page may navigate while its frames are counted.
+    let url = open.url().await;
     let body = value.as_str().unwrap_or_default().trim();
     // The text stands without the count.
     let counted = count_frames(open).await;
@@ -131,7 +132,6 @@ pub(super) async fn page_text(open: &mut OpenTab, limit: usize) -> Result<Reply,
     if let Ok((_, missing)) = counted {
         note.push_str(&missing.note());
     }
-    let url = open.url().await;
     Ok(Reply::text(text::fit_with_notes(
         text::framed(&url, body),
         &note,

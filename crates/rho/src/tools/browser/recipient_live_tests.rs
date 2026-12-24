@@ -126,8 +126,8 @@ const MOVED: &str = r##"<title>after</title><input id="field"><input id="file" t
 
 /// When the page of [`MOVES`] goes, and when it has.
 #[derive(Default)]
-struct Moves {
-    go: Notify,
+pub(in super::super) struct Moves {
+    pub(in super::super) go: Notify,
     arrived: Notify,
 }
 
@@ -161,6 +161,10 @@ const GIVES: &str = r##"<input id="field"
   oninput="if (value.length === 3) { document.querySelector('iframe').focus(); focus() }">
 <iframe src="http://127.0.0.2:PORT/frame"></iframe>"##;
 
+/// A page that goes to another site while a frame that hangs holds up its read.
+const LEAVES: &str = r##"<h1>Old page</h1><iframe src="http://127.0.0.2:PORT/hangs"></iframe>
+<script>fetch('/go').then(() => location = 'http://127.0.0.3:PORT/moved')</script>"##;
+
 async fn serve(moves: Arc<Moves>) -> u16 {
     let listener = tokio::net::TcpListener::bind("0.0.0.0:0").await.unwrap();
     let port = listener.local_addr().unwrap().port();
@@ -192,6 +196,7 @@ async fn serve(moves: Arc<Moves>) -> u16 {
                     Some("/button") => BUTTON,
                     Some("/places") => PLACES,
                     Some("/gives") => GIVES,
+                    Some("/leaves") => LEAVES,
                     Some("/moves") => MOVES,
                     Some("/moved") => MOVED,
                     Some("/go") => {
@@ -238,7 +243,7 @@ pub(in super::super) struct Fixture {
     pub(in super::super) browsers: Arc<Browsers>,
     pub(in super::super) tabs: Arc<SessionTabs>,
     port: u16,
-    moves: Arc<Moves>,
+    pub(in super::super) moves: Arc<Moves>,
 }
 
 impl Fixture {

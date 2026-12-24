@@ -85,7 +85,8 @@ Iframe "Card details" from "https://pay.example" [ref_12]
   transparent, under 10 pixels wide or high, or off the page's top or left. A read
   of the viewport also leaves out frames outside it. Reading such a frame by its
   reference says that it has nothing to show. A frame that something else covers
-  still shows.
+  still shows. One marked `aria-hidden` doesn't even show its line, like any
+  such element.
 - **Limits.** One frame, with the frames in it, adds at most 5,000 bytes, and all
   frames together 20,000, so that none crowds out the page. The reply says where
   something was cut. A read that starts at the frame's reference, or at one inside

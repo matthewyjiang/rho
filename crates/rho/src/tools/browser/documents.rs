@@ -192,6 +192,8 @@ struct Shown {
 
 /// The documents a tab shows.
 pub(super) struct Documents {
+    /// The page's address.
+    pub(super) url: String,
     /// The page's first. One that could not be read has no nodes.
     pub(super) all: Vec<Document>,
     /// Why, for the documents that could not be read.
@@ -373,13 +375,22 @@ pub(super) async fn gather(open: &mut OpenTab, filter: Filter) -> Result<Documen
             }),
     );
     let trees = join_all(shown[1..].iter().map(|shown| soon(tree_of(&shown.frame))));
-    let (page_tree, boxes, trees) = tokio::join!(page_tree, boxes, trees);
+    let (page_tree, boxes, trees, url) = tokio::join!(page_tree, boxes, trees, open.url());
     let boxes: HashMap<_, _> = boxes.into_iter().collect();
     let page_tree = page_tree.map_err(failed)?;
     let trees: Vec<_> = std::iter::once(Ok(page_tree)).chain(trees).collect();
-    // A frame that navigated meanwhile may have been read under the name of
-    // the site it showed before.
+    // A page or frame that navigated meanwhile may have been read under the
+    // name of another site.
     let still = answer(open.tab().frames(ANSWER_LIMIT)).await;
+    let page = &shown[0].frame;
+    let url = match &still {
+        Ok(still) if still.frames[0].document != page.document => {
+            return Err(failed("it navigated meanwhile. Read it again".to_owned()));
+        }
+        Ok(_) => url,
+        // Listed with the document that was read.
+        Err(_) => page.url.clone(),
+    };
 
     let mut all: Vec<Document> = Vec::with_capacity(shown.len());
     for (index, (shown, tree)) in shown.into_iter().zip(trees).enumerate() {
@@ -426,6 +437,7 @@ pub(super) async fn gather(open: &mut OpenTab, filter: Filter) -> Result<Documen
         });
     }
     Ok(Documents {
+        url,
         all,
         unread,
         missing,
