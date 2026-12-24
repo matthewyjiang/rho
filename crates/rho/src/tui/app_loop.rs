@@ -236,10 +236,10 @@ impl App {
             }
         }
         self.prompt_history.flush();
-        let queued = self.finish_drafts(terminal).await;
+        let kept_as_draft = self.finish_drafts(terminal).await;
         self.tasks.cancel_all().await;
         self.mcp_argument_completions.cancel();
-        Ok(self.exit_report(queued))
+        Ok(self.exit_report(kept_as_draft))
     }
 
     fn poll_background<'a>(
