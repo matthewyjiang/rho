@@ -10,13 +10,13 @@ use pretty_assertions::assert_eq;
 use rho_protocol::{
     methods::{
         MeshGrantUpdate, MeshLink, MeshLinkAll, MeshLinkCode, MeshLinkMint, MeshList,
-        MeshRemoveEverywhere,
+        MeshRemoveEverywhere, MeshRename,
     },
     Client, DaemonId, DaemonIdentity, JoinOutcome, JoinedMachine, LinkGrant, LinkState,
     LinkedMachine, MeshGrantUpdateParams, MeshLinkAllParams, MeshLinkCodeParams,
     MeshLinkMintParams, MeshLinkParams, MeshListParams, MeshListResponse,
-    MeshRemoveEverywhereParams, MeshRemoveEverywhereResponse, PendingRemoval, PermissionMode,
-    VouchRefusal,
+    MeshRemoveEverywhereParams, MeshRemoveEverywhereResponse, MeshRenameParams, PendingRemoval,
+    PermissionMode, VouchRefusal,
 };
 use rho_providers::credentials::{CredentialStore, FileCredentialStore};
 
@@ -39,10 +39,18 @@ pub(super) struct Machine {
 }
 
 impl Machine {
-    /// A machine with no bridge yet.
+    /// A machine with no bridge yet. It has a name of its own: the host's,
+    /// which it would go by otherwise, can be long enough to wrap the lines
+    /// a test reads.
     pub(super) async fn start() -> Self {
         let sandbox = Sandbox::new();
-        let client = sandbox.start_daemon("fixed").await;
+        let unnamed = sandbox.start_daemon("fixed").await;
+        unnamed
+            .request::<MeshRename>(&MeshRenameParams::new("machine"))
+            .await
+            .unwrap();
+        // A connection keeps the name its hello gave.
+        let client = sandbox.connect().await;
         Self {
             sandbox,
             client,
