@@ -58,7 +58,8 @@ const STEP: Duration = Duration::from_millis(50);
 /// The last look at a settings file whose text counted.
 struct Settled {
     look: Look,
-    /// What the last text that loads says of the permission mode.
+    /// What the last text that names a permission mode, or loads without one,
+    /// says of it.
     mode: ModeBefore,
 }
 
@@ -75,7 +76,7 @@ struct Look {
 /// What this process knows of the permission mode a file had.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum ModeBefore {
-    /// Nothing: a `config.toml` it has read no text of that loads.
+    /// Nothing: a `config.toml` it has read no text of that names one or loads.
     Unknown,
     /// It was stricter than the default.
     Stricter,
@@ -190,9 +191,7 @@ impl<'a> Reading<'a> {
             (ModeBefore::Open, _)
             | (_, Some(FileMode::Stricter | FileMode::Default))
             | (ModeBefore::Unknown, None) => false,
-            (ModeBefore::Stricter, None) | (_, Some(FileMode::Unset | FileMode::Unreadable)) => {
-                true
-            }
+            (ModeBefore::Stricter, None) | (_, Some(FileMode::Unset | FileMode::Unknown)) => true,
         }
     }
 
@@ -397,8 +396,8 @@ fn settled() -> MutexGuard<'static, HashMap<PathBuf, Settled>> {
     SETTLED.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
-/// Takes `look` as the last one. A text that does not load is never used,
-/// so after it the mode stays as known `before`.
+/// Takes `look` as the last one. A text that names no mode and does not load
+/// says nothing of it, so the mode stays as known `before`.
 fn remember(path: &Path, look: &Look, before: ModeBefore) {
     let mut settled = settled();
     let key = key(path);
@@ -412,7 +411,7 @@ fn remember(path: &Path, look: &Look, before: ModeBefore) {
     let mode = match look.text.as_deref().map(permission_mode_in) {
         Some(FileMode::Stricter) => ModeBefore::Stricter,
         Some(FileMode::Default | FileMode::Unset) | None => ModeBefore::Open,
-        Some(FileMode::Unreadable) => before,
+        Some(FileMode::Unknown) => before,
     };
     let look = look.clone();
     settled.insert(key, Settled { look, mode });
