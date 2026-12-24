@@ -387,6 +387,25 @@ async fn dispatch_enforces_the_handshake_and_rejects_unknown_requests() {
     let id = |id| Some(RequestId::Number(id));
     let incompatible = ProtocolVersion::new(PROTOCOL_VERSION.major + 1, 0);
     let cases: Vec<(&str, Vec<String>, Vec<Outcome>)> = vec![
+        numbered(
+            "an agent cannot change or inherit child defaults but may still configure",
+            "agent",
+            &[],
+            {
+                use serde_json::json;
+                let configure = |change, outcome| {
+                    (SESSION_CONFIGURE, Some(json!({"session": "s", "change": change})), outcome)
+                };
+                vec![
+                    configure(json!({"kind":"started_session_permission_mode"}), CAPABILITY_REQUIRED),
+                    configure(json!({"kind":"started_session_model"}), CAPABILITY_REQUIRED),
+                    configure(json!({"kind":"started_session_runtime", "runtime":"rho"}), CAPABILITY_REQUIRED),
+                    configure(json!({"kind":"started_session_reasoning"}), CAPABILITY_REQUIRED),
+                    (SESSION_STARTED_INHERIT, Some(json!({"session":"s"})), CAPABILITY_REQUIRED),
+                    configure(json!({"kind":"permission_mode", "mode":"plan"}), Err(Some(ErrorCode::MethodNotFound))),
+                ]
+            },
+        ),
         (
             "request before hello",
             vec![request_line(1, DAEMON_STATUS)],

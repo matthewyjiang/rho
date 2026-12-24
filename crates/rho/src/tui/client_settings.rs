@@ -113,7 +113,7 @@ impl TuiSettings {
         }
 
         let client_path = rho_dir.join("clients").join("tui.toml");
-        let doc = ConfigDocument::read(&client_path)?;
+        let doc = ConfigDocument::read_client(&client_path)?;
         let mut errors = unknown_keys(&doc, TUI_SETTINGS, &[]);
         load_settings(TUI_SETTINGS, &doc, &mut settings, &mut errors);
         if !errors.is_empty() {
@@ -162,7 +162,7 @@ pub(super) fn save_theme(rho_dir: &Path, id: &str) -> anyhow::Result<()> {
     let path = link_destination(&rho_dir.join("tui.toml"));
     let shown = || crate::paths::display(&path);
     let _lock = acquire_edit_lock(&path).with_context(shown)?;
-    let mut doc = ConfigDocument::read(&path)?;
+    let mut doc = ConfigDocument::read_client(&path)?;
     let before = doc.text();
     doc.set_value("theme", id.into());
     let text = doc.text();

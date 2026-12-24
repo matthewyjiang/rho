@@ -138,6 +138,25 @@ fn a_save_never_lands_during_an_agents_rewrite() {
     assert_eq!(fs::read_to_string(&file).unwrap(), "half");
 }
 
+// Covers: a file deleted just after a save's first look makes the save look
+// again, which answers `gone`, instead of failing it.
+// Owner: daemon host calls.
+#[test]
+fn a_file_deleted_during_a_save_is_looked_for_again() {
+    let dir = tempfile::tempdir().unwrap();
+    let write = Write {
+        folder: dir.path(),
+        path: dir.path().join("a.txt"),
+        text: b"mine",
+        expected: Some(sha256(b"old")),
+    };
+
+    let tried = write.replace_if_there().unwrap();
+
+    assert!(matches!(tried, Tried::Moved));
+    assert_eq!(names(dir.path()), [""; 0]);
+}
+
 /// A group the test's user is in besides the one its files get, if any.
 #[cfg(unix)]
 fn another_group(files_group: u32) -> Option<u32> {
@@ -165,7 +184,7 @@ fn groups_modes_links_and_long_names_survive_a_save() {
     let file = folder.join(&long);
     fs::write(&file, "old").unwrap();
     if let Some(group) = another_group(fs::metadata(&file).unwrap().gid()) {
-        chown(&file, None, Some(group)).unwrap();
+        chown(&file, /*uid*/ None, Some(group)).unwrap();
     }
     fs::set_permissions(&file, fs::Permissions::from_mode(0o2751)).unwrap();
     let access = |path: &Path| {

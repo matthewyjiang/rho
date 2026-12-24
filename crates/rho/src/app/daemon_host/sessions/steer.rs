@@ -160,7 +160,10 @@ impl Sessions {
         session.require(SessionCapability::Steer)?;
         match session.runtime {
             AgentRuntime::Rho => {}
-            AgentRuntime::ClaudeCli | AgentRuntime::Antigravity | AgentRuntime::Devin => {
+            AgentRuntime::ClaudeCli
+            | AgentRuntime::Antigravity
+            | AgentRuntime::Devin
+            | AgentRuntime::Kiro => {
                 let outcome = session
                     .acp_steers
                     .unsteer(&params.id)
@@ -204,7 +207,10 @@ async fn stage(
         AgentRuntime::Rho => {}
         // Its agent reads who wrote the steer; its clients see it as sent,
         // and are not told who wrote it.
-        AgentRuntime::ClaudeCli | AgentRuntime::Antigravity | AgentRuntime::Devin => {
+        AgentRuntime::ClaudeCli
+        | AgentRuntime::Antigravity
+        | AgentRuntime::Devin
+        | AgentRuntime::Kiro => {
             let prompt = |input: &UserInput| {
                 CliPrompt::from_user_input(input)
                     .map_err(|error| RpcError::new(ErrorCode::InvalidParams, error))

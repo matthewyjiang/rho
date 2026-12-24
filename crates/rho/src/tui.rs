@@ -131,6 +131,7 @@ mod info_command;
 mod info_overlay;
 mod inline_choice;
 mod inline_prompt_input;
+mod kiro_login;
 mod proxy_monitor;
 mod request_band;
 mod request_focus;

@@ -28,6 +28,7 @@ pub(super) enum ExternalLogin {
     ClaudeCode,
     Antigravity,
     Devin,
+    Kiro,
 }
 
 /// Ask before the first handoff, or hand the terminal over immediately.

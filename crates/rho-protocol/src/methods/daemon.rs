@@ -530,6 +530,15 @@ pub enum DaemonFeature {
     /// A daemon of an earlier minor refuses the change, so a front end
     /// tells one that takes it by this name until then.
     StartedSessionReasoning,
+    /// Child sessions follow their starter's choice live. Changes apply
+    /// immediately, including [`super::SESSION_STARTED_INHERIT`].
+    ///
+    /// # Next major
+    ///
+    /// NEXT_MAJOR(rho-protocol): drop the StartedSessionsInherit feature gate.
+    ///
+    /// Earlier daemons copy the choice and defer changes until turn end.
+    StartedSessionsInherit,
     /// It vouches for a person's client to the machines linked with
     /// it, and takes such a vouch: it serves [`super::DEVICE_VOUCH`],
     /// [`super::MESH_DEVICE_MINT`] and [`super::MESH_ACCEPT_VOUCHED`],

@@ -111,7 +111,7 @@ async fn a_prompt_read_after_a_change_runs_after_it_however_slow_the_change() {
     tokio::spawn(async move {
         rho_protocol::serve_connection(served, &info, service, std::future::pending()).await
     });
-    let hello = ClientHello::command(ClientInfo {
+    let hello = ClientHello::frontend(ClientInfo {
         name: "session-line-test".into(),
         version: "0".into(),
     });
@@ -153,9 +153,48 @@ async fn a_prompt_read_after_a_change_runs_after_it_however_slow_the_change() {
         .await
         .expect("the prompt's turn saves its prompt")
         .is_ok();
+    // A second ordinary change now waits behind the running prompt.
+    // A later child choice on this connection must reach that same turn.
+    let ordinary = client.request::<SessionConfigure>(&plan_mode);
+    tokio::pin!(ordinary);
+    assert!(futures_util::poll!(ordinary.as_mut()).is_pending());
+    until(
+        || session.turn().hold.is_some(),
+        "the change queued behind the turn",
+    )
+    .await;
+    let child = SessionConfigureParams {
+        session: id.clone(),
+        change: SessionChange::StartedSessionPermissionMode {
+            mode: Some(wire::PermissionMode::Bypass),
+        },
+    };
+    let options = timeout(TEST_BUDGET, client.request::<SessionConfigure>(&child))
+        .await
+        .expect("child settings don't wait for a turn")
+        .unwrap()
+        .options;
+    let start = sessions.resolve_start(&session.id, None).await.unwrap();
+    assert_eq!(
+        (options.permission_mode.current, start.permission_mode),
+        (
+            wire::PermissionMode::Plan,
+            Some(wire::PermissionMode::Bypass)
+        )
+    );
     // The turn's model call waits for a cancel: end it, which frees the
     // runtime for a change queued behind it.
     session.cancel_turn();
+    timeout(TEST_BUDGET, ordinary).await.unwrap().unwrap();
+    let engine = session.engine.lock().await;
+    let runtime = engine.as_ref().unwrap().as_rho().unwrap();
+    let stored =
+        crate::app::session_runtime::ChildChoice::saved_in(runtime.saved_file().unwrap()).unwrap();
+    assert_eq!(
+        super::super::options::started_session_defaults(&stored.local()),
+        start
+    );
+    drop(engine);
     let changed = timeout(TEST_BUDGET, configure)
         .await
         .expect("the change applies")

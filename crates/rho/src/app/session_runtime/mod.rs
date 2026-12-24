@@ -123,7 +123,8 @@ use saved_settings::SettingsPolicy;
 pub(crate) use session_tools::{NoTools, SessionTools};
 pub(crate) use settings::SettingChangeError;
 pub(crate) use started_sessions::{
-    StartedMode, StartedModel, StartedSessionDefaults, StartedSessions,
+    ChildChoice, ChoiceEditor, ChoiceWrite, StartedMode, StartedModel, StartedSessionDefaults,
+    StartedSessions,
 };
 pub(crate) use switch::{resolve_switch_reasoning, ModelSwitch};
 #[cfg(test)]
@@ -206,7 +207,7 @@ pub(crate) struct SessionRuntime {
     turn_provider: Option<std::sync::Arc<persistent::TurnProvider>>,
     continuation: persistent::Continuation,
     built: BuiltSession,
-    storage: SessionStorage,
+    storage: std::sync::Arc<SessionStorage>,
     agent: BoundAgent,
     build: SessionBuild,
     host_mcp: McpConfig,
@@ -250,7 +251,7 @@ pub(crate) struct SessionRuntime {
     settings: SettingsPolicy,
     /// What the sessions this one starts through session control open
     /// with; saved apart from its settings (see `started_sessions.rs`).
-    started_sessions: StartedSessions,
+    started_sessions: started_sessions::SharedChoice,
     /// Set once checkpoint storage failed or filled: later turns take no
     /// workspace checkpoint.
     checkpoints_paused: bool,
@@ -267,7 +268,7 @@ impl SessionRuntime {
         let OpenedSession {
             build,
             built,
-            storage,
+            mut storage,
             agent,
             auth,
             auth_origin,
@@ -277,7 +278,7 @@ impl SessionRuntime {
             credentials,
             providers,
         } = opened;
-        built.tools.bind_recall(storage.file());
+        storage.bind_tools(&built.tools);
         build.host.cache_warming.bind(built.provider.as_ref());
         let settings = SettingsPolicy::of(storage.file());
         let handle = SessionHandle::new(storage.saved_tree().clone());
@@ -286,7 +287,7 @@ impl SessionRuntime {
             turn_provider: persistent::TurnProvider::bind(&built),
             continuation: persistent::Continuation::load(&built.session.snapshot()),
             built,
-            storage,
+            storage: std::sync::Arc::new(storage),
             agent,
             build,
             host_mcp,
@@ -306,7 +307,7 @@ impl SessionRuntime {
             child_questions: None,
             settings,
             // Restored from the file a reopen or a fork reads.
-            started_sessions: StartedSessions::default(),
+            started_sessions: started_sessions::SharedChoice::default(),
             checkpoints_paused: false,
         };
         runtime.report_ignored_model_prompts();

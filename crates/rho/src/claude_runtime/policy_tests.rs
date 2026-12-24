@@ -235,7 +235,9 @@ fn asks_name_only_rho_served_tools() {
         let call = AgentToolCallRef {
             meta: meta.as_object(),
             name: None,
+            title: None,
             kind: None,
+            ask: None,
         };
         policy.agent_tool(call).map(str::to_owned)
     });

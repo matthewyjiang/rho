@@ -1,5 +1,14 @@
 # Changelog
 
+## [2.31.0](https://github.com/matthewyjiang/rho/compare/rho-agent-tools-v2.30.0...rho-agent-tools-v2.31.0) (2026-12-24)
+
+
+### Features
+
+* **protocol:** write a file's text on the daemon's machine ([#2705](https://github.com/matthewyjiang/rho/issues/2705)) ([b21fe29](https://github.com/matthewyjiang/rho/commit/b21fe2929690747cfe0878694449757acd3d1ce7))
+* **sdk:** report a compaction's whole context so the meter reads right ([#2737](https://github.com/matthewyjiang/rho/issues/2737)) ([2780cd5](https://github.com/matthewyjiang/rho/commit/2780cd542b3b930ee87679f0739998d9a1435041))
+* **tools:** refuse to overwrite a file that changed since the agent read it ([#2779](https://github.com/matthewyjiang/rho/issues/2779)) ([57d5b5a](https://github.com/matthewyjiang/rho/commit/57d5b5ab282b41c6624d9f035a45f0549524f3ea))
+
 ## [2.30.0](https://github.com/matthewyjiang/rho/compare/rho-agent-tools-v2.29.0...rho-agent-tools-v2.30.0) (2026-12-23)
 
 

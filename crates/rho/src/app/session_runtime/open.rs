@@ -250,6 +250,7 @@ impl SessionRuntime {
             },
         )
         .await?;
+        runtime.built.tools.inherit_seen_files(parent);
         let restored = Box::pin(runtime.restore_settings_of(parent, process_config)).await;
         let mut runtime = runtime.settled_on_its_model(restored).await?;
         if runtime.permission_mode() != PermissionMode::Plan {

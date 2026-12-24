@@ -30,9 +30,10 @@ as on every wake. If already ready, report now; don't wait for a change.
 Call `report_to_starter` with the matching `kind`, then write the report
 as your final message. Text alone only works if the tool is unavailable.
 
-- `done`: every check passes on your head and every finding has a fix or
-  reply. Give URL, head SHA, changes, validation and anything outstanding,
-  including missing approvals. Report again when a new head is ready.
+- `done`: your validation and every check pass on your head, and every
+  finding has a fix or reply. Give URL, head SHA, changes, validation and
+  anything outstanding, including missing approvals. Report again when a
+  new head is ready.
 - `needs_decision`: you need your starter to choose. Give options,
   consequences, recommendation and absolute image paths for design choices.
 - `blocked`: you can't proceed. Give the failure, attempted fixes and help
@@ -41,5 +42,7 @@ as your final message. Text alone only works if the tool is unavailable.
 Decide what your brief and repository settle. Otherwise finish independent
 work first. For missing information, ask via `questionnaire`; don't also
 report the question.
-Only wait if you know what will wake you (PR change, task or answer).
-End waiting turns in one line; don't poll or report progress.
+Only a PR change, an answer, an `agent` run or a `process` task wakes you.
+A detached job, here or on another machine, doesn't: run it in a task, or
+start a task that exits when it does. Do independent work meanwhile, then
+end the turn in one line.

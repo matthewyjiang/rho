@@ -8,16 +8,18 @@ use std::{
     path::Path,
 };
 
-use rho_sdk::SessionSnapshot;
+use rho_providers::model::Message;
+use rho_sdk::{CompactionState, SessionSnapshot};
 use serde::{Deserialize, Serialize};
 
 use crate::agent::{AgentDefinition, PromptPolicy};
 
 use super::{
+    child_choice::SavedChoice,
     index,
     layout::timestamp,
     persistence::{session_root, SessionEntry, SessionStore, SESSION_VERSION},
-    tree::{NodeId, SessionNode, SessionNodeKind, StoredStateTransition},
+    tree::{NodeId, SessionNode, SessionNodeKind, SessionTree, StoredStateTransition},
     Session, SessionEngine, SessionOrigin, SessionTarget,
 };
 
@@ -273,8 +275,9 @@ impl Session {
     }
 
     /// Rebinds the session to a delegated child agent, only before any
-    /// history has been persisted. An initial snapshot is committed atomically
-    /// with the identity so reload cannot observe half of the child binding.
+    /// history has been persisted. The caller's initial snapshot includes
+    /// the current settings and replaces any settings-only baseline atomically
+    /// with the identity. Without one the baseline stays as written.
     pub(crate) fn rebind_fresh_delegated_agent(
         &self,
         agent: &SavedAgent,
@@ -327,12 +330,10 @@ impl Session {
             .write_lock
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
-        let (mut entry, rest) = self.read_for_rewrite()?;
-        if !rest.iter().all(u8::is_ascii_whitespace) {
-            anyhow::bail!("cannot rebind agent: the session already has history");
-        }
+        let (mut entry, mut rest) = self.read_for_rewrite()?;
         let SessionEntry::Session {
             version,
+            origin,
             agent_id: stored_id,
             agent_fingerprint,
             agent_prompt,
@@ -343,6 +344,12 @@ impl Session {
         else {
             anyhow::bail!("session file does not start with session metadata");
         };
+        anyhow::ensure!(
+            !matches!(origin, Some(SessionOrigin::Fork | SessionOrigin::Unknown))
+                && (rest.iter().all(u8::is_ascii_whitespace)
+                    || self.settings_only_baseline(&rest)?),
+            "cannot rebind agent: the session already has history"
+        );
         // The root's identity moves aside, so a reload can bind the root
         // again and cap the child at its tools. A header already delegated
         // keeps the launch identity it has.
@@ -362,14 +369,10 @@ impl Session {
         *agent_fingerprint = Some(agent.fingerprint.clone());
         *agent_prompt = agent.prompt.clone();
         *agent_role = SessionAgentRole::Delegated;
-        if initial_snapshot.is_some() {
-            // A header-only file has no history to migrate, so its new root
-            // snapshot can use the current format.
-            *version = SESSION_VERSION;
-        }
-
-        let mut rest = Vec::new();
         if let Some(snapshot) = initial_snapshot {
+            // No history to migrate: the new root can use the current format.
+            *version = SESSION_VERSION;
+            rest.clear();
             let state = SessionEntry::Node {
                 node: SessionNode {
                     id: NodeId::new(),
@@ -397,6 +400,56 @@ impl Session {
         // persistence operation.
         let _ = index::sync_session_file(&self.session_root, &self.cwd, &self.path);
         Ok(())
+    }
+
+    /// Snapshot key of the host's settings for this session itself.
+    pub(crate) const SETTINGS_METADATA: &str = "rho.session.settings";
+
+    /// Settings saves can form a chain of snapshots and deltas before the
+    /// first prompt. Check every save, not just what the active leaf shows.
+    fn settings_only_baseline(&self, rest: &[u8]) -> anyhow::Result<bool> {
+        // Normal replay tolerates an interrupted last append. A rewrite must
+        // not discard what might be the first evidence of a turn.
+        if !rest.ends_with(b"\n") {
+            return Ok(false);
+        }
+        let mut parent = None;
+        let tree = SessionTree::load_with_entry_visitor(&self.path, |entry| {
+            match entry {
+                SessionEntry::Session { .. } => (),
+                SessionEntry::Node { node }
+                    if node.parent_id == parent
+                        && node.kind == SessionNodeKind::Commit
+                        && node.compaction_facts.is_none()
+                        && node.turn_end.is_none()
+                        && node.display_messages.is_empty()
+                        && node.display_keys.is_empty()
+                        && node.display_subagents.is_empty()
+                        && node.display_origins.is_empty()
+                        && matches!(
+                            node.transition.model_messages(),
+                            [] | [Message::System(_)]
+                        ) =>
+                {
+                    parent = Some(node.id.clone());
+                }
+                SessionEntry::Node { .. } | SessionEntry::SetLeaf { .. } => {
+                    anyhow::bail!("cannot rebind agent: the session already has history")
+                }
+            }
+            Ok(())
+        })?;
+        let uncompacted = tree.nodes_in_storage_order().all(|node| {
+            node.facts().model_len <= 1 && node.facts().compaction == CompactionState::default()
+        });
+        let choice = SavedChoice::in_tree(&tree);
+        let own = tree.newest_node_metadata(Self::SETTINGS_METADATA);
+        Ok(uncompacted
+            && (choice.record.is_some() || own.is_some())
+            && choice.is_readable()
+            && own.is_none_or(|raw| {
+                serde_json::from_str::<serde_json::Map<String, serde_json::Value>>(raw).is_ok()
+            }))
     }
 }
 

@@ -113,12 +113,14 @@ pub(super) struct Sandbox {
 impl Sandbox {
     pub(super) fn new() -> Self {
         let isolated = IsolatedHome::new().unwrap();
-        std::fs::write(&isolated.config_path, CONFIG).unwrap();
         let workspace = plain_canonical(&isolated.workspace);
-        Self {
+        let sandbox = Self {
             isolated,
             workspace,
-        }
+        };
+        // Named, so that no start waits for a mode the file may not hold yet.
+        sandbox.set_permission_mode("bypass");
+        sandbox
     }
 
     /// `config.toml` as the daemon names it in errors: under its canonical
@@ -3401,11 +3403,10 @@ async fn a_turn_that_asks_tells_the_hooks() {
 /// A sandbox whose config sets `[questionnaire] timeout_seconds`.
 fn sandbox_with_question_timeout(seconds: u64) -> Sandbox {
     let sandbox = Sandbox::new();
-    std::fs::write(
-        &sandbox.isolated.config_path,
-        format!("{CONFIG}\n[questionnaire]\ntimeout_seconds = {seconds}\n"),
-    )
-    .unwrap();
+    sandbox.set_config(
+        "bypass",
+        &format!("[questionnaire]\ntimeout_seconds = {seconds}\n"),
+    );
     sandbox
 }
 
