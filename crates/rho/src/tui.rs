@@ -19,6 +19,7 @@ mod attach_picker;
 pub(crate) mod attachment;
 mod background_polls;
 mod background_tasks;
+mod background_view;
 mod cache_stats;
 mod cache_warm;
 mod click_sequence;
@@ -45,6 +46,7 @@ mod copy_interaction;
 // The TUI as a daemon client (#1667).
 mod daemon_answers;
 mod daemon_asks;
+mod daemon_background;
 mod daemon_compaction;
 mod daemon_events;
 mod daemon_gate;
@@ -519,12 +521,12 @@ pub struct ApplicationServices {
 pub(crate) use attachment::{translate_run_event, translate_running_call, CallWaits};
 pub(crate) use daemon_launch::{DaemonLaunch, InitialSettings, LaunchChange};
 pub(crate) use daemon_session::DaemonSession;
-pub(crate) use exit_receipt::{print_exit_receipt, ExitReceipt};
+pub(crate) use exit_receipt::{print_exit_report, ExitReport};
 pub use herdr_resume::ResumeLaunchOptions;
 #[cfg(debug_assertions)]
 pub(crate) use smoke_injection::seed_matrix_model_cache;
 
-pub(crate) async fn run(mut info: TuiBootstrap) -> anyhow::Result<Option<ExitReceipt>> {
+pub(crate) async fn run(mut info: TuiBootstrap) -> anyhow::Result<ExitReport> {
     let screen = info.services.screen;
     let mut terminal = synced_backend::init(screen);
     let probe = terminal_probe::probe_terminal();

@@ -29,8 +29,7 @@ impl App {
         // `/login antigravity` does.
         if let Err(error) = executable::resolve(&Ambient::ThisProcess) {
             // The error already names devin (`devin: ...`).
-            self.insert_entry(&Entry::Error(format!("could not log in to {error}")));
-            self.set_status("devin login failed");
+            self.fail_sign_in("devin login failed", format!("could not log in to {error}"));
             return Ok(());
         }
         let flow = LoginFlow::where_browser_is(BrowserAvailability::from_process());

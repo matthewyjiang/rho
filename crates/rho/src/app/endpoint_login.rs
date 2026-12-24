@@ -92,5 +92,7 @@ pub(crate) fn forget(
     Ok(true)
 }
 
+mod host;
 mod proxy;
+pub(crate) use host::HostLogin;
 pub(crate) use proxy::ProxyLogin;

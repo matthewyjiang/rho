@@ -110,7 +110,12 @@ impl Sessions {
         session_id: &SessionId,
         capability: SessionCapability,
     ) -> Result<Arc<LoadedSession>, RpcError> {
-        let session = self.loaded_for(session_id, capability).await?;
+        self.refuse_when_stopping()?;
+        let session = self
+            .loaded_session(session_id)
+            .await?
+            .ok_or_else(not_loaded)?;
+        session.require(capability)?;
         // A turn changes what these requests read or change, and the client
         // asked now: refused, not queued behind the turn. A change or an
         // options refresh holds the runtime only briefly, so those are
@@ -135,23 +140,6 @@ impl Sessions {
             }
             SessionJob::New | SessionJob::Last(_) => {}
         }
-        Ok(session)
-    }
-
-    /// The loaded session `session_id` names, for a request that needs
-    /// `capability`, whatever the session is doing: refused, typed, when
-    /// what runs the session cannot do it.
-    pub(super) async fn loaded_for(
-        &self,
-        session_id: &SessionId,
-        capability: SessionCapability,
-    ) -> Result<Arc<LoadedSession>, RpcError> {
-        self.refuse_when_stopping()?;
-        let session = self
-            .loaded_session(session_id)
-            .await?
-            .ok_or_else(not_loaded)?;
-        session.require(capability)?;
         Ok(session)
     }
 }

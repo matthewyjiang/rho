@@ -59,7 +59,7 @@ fn assert_process_rail_peek_flow(harness: &mut PtyHarness) -> Result<()> {
     harness.mouse(MouseButton::Left, column, row, true)?;
     harness.mouse(MouseButton::Left, column, row, false)?;
     harness.wait_for_text(
-        "q back",
+        "Esc back",
         WaitTimeout::secs(10, "process click release peek"),
     )?;
     if !harness.screen().contains_text("sleep 60") {
