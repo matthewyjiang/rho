@@ -257,8 +257,10 @@ impl InputUi {
 impl App {
     /// Opens `request`, which takes the keyboard unless a draft has it.
     pub(super) fn open_request(&mut self, request: ComposerMode) {
-        // A paste burst still pending belongs to the composer it began in.
+        // A paste burst still pending belongs to the composer it began in,
+        // and so does a first Ctrl+C.
         self.flush_pending_paste_burst();
+        self.ctrl_c_streak = 0;
         let interrupted = match self.input_ui.composer() {
             ComposerMode::Input if !self.surfaces.has_keyboard() => Interrupted::Message,
             ComposerMode::Side => Interrupted::Side,
@@ -319,7 +321,6 @@ impl App {
         }
         if self.input_ui.message_below_request() && self.request_ends_at_tab(key) {
             self.go_to_message();
-            self.ctrl_c_streak = 0;
             return true;
         }
         if let ComposerMode::Questionnaire(questionnaire) = self.input_ui.composer_mut() {
@@ -327,7 +328,6 @@ impl App {
         }
         if key.code == KeyCode::Esc && self.request_ends_at_esc() {
             self.go_to_message();
-            self.ctrl_c_streak = 0;
             return true;
         }
         false
@@ -400,9 +400,11 @@ impl App {
     }
 
     /// Moves the keyboard to the message box. Keys still pending as a paste
-    /// burst go to the request they were typed into first.
+    /// burst go to the request they were typed into first, and a first
+    /// Ctrl+C there does not count here.
     pub(super) fn go_to_message(&mut self) {
         self.flush_pending_paste_burst();
+        self.ctrl_c_streak = 0;
         // A secret prompt whose request is over has nothing to come back to.
         if matches!(self.input_ui.composer(), ComposerMode::SecretAsk(ask) if !ask.asking()) {
             self.close_request();

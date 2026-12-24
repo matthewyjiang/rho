@@ -30,7 +30,7 @@ Finished rows show until their result reaches the transcript. The row leaves in 
 
 ## Watch a subagent
 
-`/attach` or a rail click opens a read-only view of a delegated run in place. The parent session keeps running. The view shows the delegated prompt, reasoning, assistant output, tool activity, usage, and final state. A question the subagent asks shows as `waiting for an answer in the parent`, where you answer it, then as `answered`, or `timed out`. It has no message box and cannot submit prompts or change the subagent environment.
+`/attach` or a rail click opens a read-only view of a delegated run in place. The parent session keeps running. The view shows the delegated prompt, reasoning, assistant output, tool activity, usage, and final state. A question the subagent asks shows as `waiting for an answer in the parent`, where you answer it, then with its answers. It has no message box and cannot submit prompts or change the subagent environment.
 
 `/attach` opens a picker of subagents from the current directory, then the sessions this session started, each under the agent it runs as. It starts on running ones: a session shows while its turn runs or it waits on you. Ctrl-R includes finished transcripts and sessions between turns. Each badge is coloured by outcome (running, done, error, stopped). The side pane shows a run card: model and reasoning, elapsed time, tokens and cost when reported, the delegated task, and the newest output, final result, or error. A session's card shows its id and how long its turn ran. `Enter` on a session follows it between turns, as a click on its rail row does, so the overflow row's `/attach` reaches every session the rail has no room for.
 

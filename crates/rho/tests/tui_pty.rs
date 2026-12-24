@@ -1414,7 +1414,7 @@ fn screen_text_selection_copies_composer_text() {
     assert_pass("screen_text_selection");
 }
 
-// Covers: Esc at a subagent's questionnaire while its parent's turn runs
+// Covers: dismissing a subagent's questionnaire while its parent's turn runs
 // dismisses only the questionnaire.
 // Owner: interactive delegated-questionnaire routing (PTY)
 #[test]
