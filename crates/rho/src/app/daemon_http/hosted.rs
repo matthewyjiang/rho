@@ -174,14 +174,20 @@ impl HostedBridge {
 
     /// Reads the tokens once, and while they cannot be read again every
     /// [`RECHECK_INTERVAL`], so [`Self::problem`] is known before a device
-    /// asks and ends without one. One that hangs is waited for, as another
-    /// could ask a person at a keychain's dialog again. Never returns.
+    /// asks and ends without one. One that hangs is waited for.
+    ///
+    /// On macOS a read can ask a person at a keychain's dialog, which one
+    /// they denied would bring back each time, so there the next read is a
+    /// device's sign-in.
     pub(crate) fn watch_tokens(&self) -> impl Future<Output = ()> + Send + 'static {
         let tokens = Arc::clone(&self.tokens);
         let mut problem = self.problem();
         async move {
             loop {
                 let _ = tokens.load().await;
+                if cfg!(target_os = "macos") {
+                    return;
+                }
                 // The sender is `tokens`, so it outlives this.
                 let _ = problem.wait_for(Option::is_some).await;
                 tokio::time::sleep(RECHECK_INTERVAL).await;
