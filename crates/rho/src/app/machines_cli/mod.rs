@@ -8,9 +8,12 @@ mod everywhere;
 mod host_key;
 mod join;
 mod link;
+mod prompt;
 mod ssh;
 mod ssh_hosts;
 mod steps;
+mod sync;
+mod sync_text;
 mod text;
 
 use std::{
@@ -31,8 +34,12 @@ use rho_protocol::{
     MeshListenParams, MeshListenResponse, MeshRenameParams, MeshUnlinkParams, PermissionMode,
 };
 
-use super::daemon_cli::{self, Reach};
+use super::{
+    daemon_cli::{self, Reach},
+    machines_sync::View,
+};
 use crate::{cli::MachinesCommand, daemon::ConnectAs};
+use sync_text::SyncState;
 use text::Listing;
 
 pub(crate) use host_key::{OfferedKey, Refused};
@@ -143,6 +150,9 @@ pub(super) async fn run(command: Option<MachinesCommand>, json: bool) -> anyhow:
         MachinesCommand::Dismiss { device, machine } => {
             everywhere::dismiss(client, &device, &machine).await?;
         }
+        MachinesCommand::Sync { command, json } => {
+            sync::run(client, &reader, command, json).await?;
+        }
         MachinesCommand::Rename { name } => {
             let renamed = client
                 .request::<MeshRename>(&MeshRenameParams::new(name))
@@ -191,7 +201,19 @@ async fn listing(client: &Client) -> anyhow::Result<Listing> {
         }
         Err(error) => return Err(could_not("list devices", error)),
     };
+    let sync = if has(client, DaemonFeature::SharedSetup) {
+        match View::read(client).await {
+            Ok(view) => Some(SyncState::of(&view)),
+            Err(error) => {
+                eprintln!("could not read whether settings sync: {error}");
+                None
+            }
+        }
+    } else {
+        None
+    };
     Ok(Listing {
+        sync,
         this_machine: mesh.this_machine,
         url: mesh.url,
         vouch_accepted: mesh.vouch_accepted,
@@ -330,7 +352,7 @@ fn go_ahead(yes: bool, question: &str, left: &str, what: &str) -> anyhow::Result
 /// Asks `question` at the terminal: whether the person said yes. Without a
 /// terminal to ask at, why not.
 fn confirm(question: &str) -> Result<bool, String> {
-    if !crate::stdio::stdin_is_terminal() || !io::stdout().is_terminal() {
+    if !prompt::Person::can_answer() {
         return Err("pass --yes to do it without a terminal to ask at".to_owned());
     }
     print!("{question}");

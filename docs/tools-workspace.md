@@ -233,6 +233,12 @@ The `process` tool starts, polls, and stops managed background shell commands ow
 
 Details: [Background processes](/tools-workspace/background-processes).
 
+## Triggers
+
+The `trigger` tool has Rho send a prompt to the session every so often, at a time of day, or when a command prints something new, such as when CI fails. The model calls it through [`codemode`](/tools-workspace/codemode). Only a session whose turns the daemon may start (`idle_wake: turn`), as in Rho's terminal UI, has it.
+
+Details: [Triggers](/tools-workspace/triggers).
+
 ## Codemode
 
 `codemode` composes native and MCP tools in a Starlark script under the same permissions and approvals as direct calls. `[codemode] mode` chooses whether native tools stay declared alongside it.

@@ -1,0 +1,606 @@
+use std::num::NonZeroU64;
+
+use pretty_assertions::assert_eq;
+use rho_protocol::{
+    methods::{
+        SharedChoice, SharedClassifier, SharedCount, SharedEffect, SharedFollowParams, SharedItem,
+        SharedLocal, SharedMachine, SharedOnlyHereParams, SharedRecord, SharedSetParams,
+        SharedSettings, SharedSetup, SharedStatus, SharedUnavailable, SharedValue, SharedWriter,
+    },
+    DaemonId, DaemonIdentity, LinkGrant, LinkedMachine, ModelSelection, SettingChange, SettingKey,
+    SettingValue,
+};
+
+use super::{decision::Request, view::Side, *};
+use crate::permission::PermissionMode;
+
+const HERE: &str = "67e55044-10b1-426f-9247-bb680e5fe0c8";
+const MAC: &str = "6f1c2a9e-4d0b-4b8e-9a51-0c77e3a2b41d";
+/// Syncs, but isn't linked with this machine.
+const FAR: &str = "0b4e7a1c-2d3f-4a5b-8c6d-7e8f9a0b1c2d";
+
+const THRESHOLD: &str = "compaction.compact_threshold_percent";
+const TARGET: &str = "compaction.compact_target_percent";
+const TIMEOUT: &str = "questionnaire.timeout_seconds";
+const NEWER: &str = "behavior.from_a_newer_rho";
+
+fn writer(id: &str) -> SharedWriter {
+    SharedWriter::new(DaemonId::new(id).unwrap(), "generation".to_owned())
+}
+
+fn set(key: &str, value: u64) -> SettingChange {
+    SettingChange::Set {
+        key: SettingKey::new(key),
+        value: SettingValue::Integer(value),
+    }
+}
+
+fn reset(key: &str) -> SettingChange {
+    SettingChange::Reset {
+        key: SettingKey::new(key),
+    }
+}
+
+/// Compact threshold and target, which change together.
+fn compaction(threshold: u64, target: u64) -> SharedValue {
+    vec![set(TARGET, target), set(THRESHOLD, threshold)]
+}
+
+fn local(value: SharedValue) -> SharedLocal {
+    SharedLocal::new(value, Some("seen".to_owned()))
+}
+
+fn record(item: &str, by: &str, value: SharedValue) -> SharedRecord {
+    let count = SharedCount::new(writer(by), NonZeroU64::MIN);
+    SharedRecord::new(SettingKey::new(item), value, writer(by), vec![count])
+}
+
+/// `key` as the daemon tells it, where no value allows anything new.
+fn item(
+    key: &str,
+    here: Option<SharedValue>,
+    records: Vec<SharedRecord>,
+    status: SharedStatus,
+) -> SharedItem {
+    let values: Vec<_> = records.iter().map(|r| r.value.clone()).collect();
+    let mut item = SharedItem::new(SettingKey::new(key), here.map(local), records, status);
+    item.choices = (values.into_iter())
+        .map(|value| SharedChoice::new(value, Some(Vec::new())))
+        .collect();
+    item
+}
+
+/// `item`, which differs here and which nobody here answered.
+fn unanswered(mut item: SharedItem) -> SharedItem {
+    item.unanswered = true;
+    item
+}
+
+/// `item`, whose every shared value has `effects` here.
+fn allowing(mut item: SharedItem, effects: Option<Vec<SharedEffect>>) -> SharedItem {
+    for choice in &mut item.choices {
+        choice.allows = effects.clone();
+    }
+    item
+}
+
+fn setting(item: SharedItem) -> Setting {
+    view(vec![item]).settings().unwrap().remove(0)
+}
+
+fn mode(from: &str, to: &str) -> SharedEffect {
+    SharedEffect::Mode {
+        key: SettingKey::new("behavior.permission_mode"),
+        from: from.to_owned(),
+        to: to.to_owned(),
+    }
+}
+
+/// workstation, linked with mac.
+fn view(items: Vec<SharedItem>) -> View {
+    let mac = LinkedMachine::new(
+        DaemonIdentity::new(DaemonId::new(MAC).unwrap(), "mac"),
+        "mac",
+        LinkGrant::default(),
+        /*linked_at*/ 0,
+    );
+    View::new(
+        SharedSetup::new(Some(writer(HERE)), items),
+        crate::config::agent_schema().schema.settings,
+        DaemonIdentity::new(DaemonId::new(HERE).unwrap(), "workstation"),
+        Ok(vec![mac]),
+    )
+}
+
+// Covers: how a setting stands is told from the records and the values, not
+// from the status alone: a group names only the members that differ, one
+// value chosen on two machines is no conflict, a value held here already
+// waits for nothing, and a setting or machine unknown here still reads. One
+// nobody answered since joining is no override, and one that may allow what
+// this rho can't name says so.
+// Owner: the view every client shows.
+#[test]
+fn each_setting_stands_as_its_records_and_values_say() {
+    use SharedStatus as Is;
+    let side = |value: SharedValue, text: &str, machine: &str| Side {
+        value,
+        text: text.to_owned(),
+        machines: vec![machine.to_owned()],
+        allows: Allows::Nothing,
+        allows_elsewhere: None,
+    };
+    let nine_from_mac = || vec![record(TIMEOUT, MAC, vec![set(TIMEOUT, 9)])];
+    let apart = |status| {
+        item(
+            TIMEOUT,
+            Some(vec![set(TIMEOUT, 5)]),
+            nine_from_mac(),
+            status,
+        )
+    };
+    let undecided = |allows| Standing::Undecided {
+        here: "5s".to_owned(),
+        shared: "9s".to_owned(),
+        allows,
+    };
+    let default = crate::config::agent_schema()
+        .schema
+        .settings
+        .into_iter()
+        .find(|spec| spec.key.as_str() == TIMEOUT)
+        .and_then(|spec| spec.default)
+        .expect("the timeout has a default");
+    let named = vec![SettingChange::Set {
+        key: SettingKey::new(TIMEOUT),
+        value: default,
+    }];
+    let cases = [
+        (
+            item(TIMEOUT, Some(vec![set(TIMEOUT, 5)]), vec![], Is::Separate),
+            Standing::NotShared,
+        ),
+        (unanswered(apart(Is::Override)), undecided(Allows::Nothing)),
+        (
+            unanswered(allowing(apart(Is::ApprovalRequired), None)),
+            undecided(Allows::Unusable),
+        ),
+        (
+            unanswered(allowing(
+                apart(Is::ApprovalRequired),
+                Some(vec![SharedEffect::Unknown]),
+            )),
+            undecided(Allows::Unknown),
+        ),
+        (
+            unanswered(item(
+                TIMEOUT,
+                Some(vec![reset(TIMEOUT)]),
+                vec![record(TIMEOUT, MAC, named)],
+                Is::Override,
+            )),
+            Standing::Same,
+        ),
+        (
+            item(
+                THRESHOLD,
+                Some(compaction(80, 50)),
+                vec![record(THRESHOLD, MAC, compaction(80, 40))],
+                Is::Override,
+            ),
+            Standing::Override {
+                here: "80%, target 50%".to_owned(),
+                shared: "80%, target 40%".to_owned(),
+                allows: Allows::Nothing,
+            },
+        ),
+        (
+            item(
+                THRESHOLD,
+                Some(compaction(80, 40)),
+                vec![
+                    record(THRESHOLD, MAC, compaction(70, 50)),
+                    record(THRESHOLD, FAR, compaction(60, 50)),
+                ],
+                Is::Conflict,
+            ),
+            Standing::Conflict {
+                here: Some("80%, target 40%".to_owned()),
+                sides: vec![
+                    side(compaction(70, 50), "70%, target 50%", "mac"),
+                    side(compaction(60, 50), "60%, target 50%", FAR),
+                ],
+            },
+        ),
+        (
+            item(
+                TIMEOUT,
+                Some(vec![set(TIMEOUT, 5)]),
+                vec![
+                    record(TIMEOUT, MAC, vec![set(TIMEOUT, 9)]),
+                    record(TIMEOUT, HERE, vec![set(TIMEOUT, 9)]),
+                ],
+                Is::Conflict,
+            ),
+            Standing::Override {
+                here: "5s".to_owned(),
+                shared: "9s".to_owned(),
+                allows: Allows::Nothing,
+            },
+        ),
+        (
+            item(
+                TIMEOUT,
+                Some(vec![set(TIMEOUT, 5)]),
+                vec![record(TIMEOUT, MAC, vec![set(TIMEOUT, 5)])],
+                Is::SignInRequired {
+                    provider: "openai".to_owned(),
+                },
+            ),
+            Standing::Same,
+        ),
+        (
+            item(
+                NEWER,
+                None,
+                vec![record(NEWER, MAC, vec![set(NEWER, 2)])],
+                Is::UpdateRequired,
+            ),
+            Standing::Waiting {
+                here: None,
+                shared: "2".to_owned(),
+                why: Waiting::Update,
+                allows: Allows::Nothing,
+            },
+        ),
+    ];
+    for (item, expected) in cases {
+        let of = item.item.clone();
+        assert_eq!(setting(item).standing, expected, "{of}");
+    }
+}
+
+// Covers: text another machine sent can't steer this terminal.
+// Owner: the view's texts.
+#[test]
+fn a_value_from_another_machine_is_shown_without_its_control_characters() {
+    let value = vec![SettingChange::Set {
+        key: SettingKey::new(NEWER),
+        value: SettingValue::Text("a\u{1b}[2Jb".to_owned()),
+    }];
+    let item = item(
+        NEWER,
+        None,
+        vec![record(NEWER, MAC, value)],
+        SharedStatus::UpdateRequired,
+    );
+    let setting = setting(item);
+    let Standing::Waiting { shared, .. } = &setting.standing else {
+        panic!("it waits: {setting:?}");
+    };
+    assert_eq!(shared, "a\\u{1b}[2Jb");
+}
+
+// Covers: a person is told what a value lets agents do here, also when that
+// reaches a setting they weren't asked about.
+// Owner: the view's texts.
+#[test]
+fn a_value_says_what_it_allows_beyond_itself() {
+    let model = |name: &str| ModelSelection::Rho {
+        provider: "openai".to_owned(),
+        model: name.to_owned(),
+    };
+    let classifier = |name: &str| {
+        let auth = Some("api-key".to_owned());
+        Some(Box::new(SharedClassifier::new(
+            model(name),
+            /*reasoning*/ None,
+            auth,
+        )))
+    };
+    let effects = vec![
+        mode("supervised", "bypass"),
+        SharedEffect::Classifier {
+            key: SettingKey::new("internal_agents.permission-classifier-screen"),
+            from: None,
+            to: classifier("small"),
+        },
+    ];
+    let item = item(
+        TIMEOUT,
+        Some(vec![set(TIMEOUT, 5)]),
+        vec![record(TIMEOUT, MAC, vec![set(TIMEOUT, 9)])],
+        SharedStatus::ApprovalRequired,
+    );
+    let setting = setting(allowing(item, Some(effects)));
+    let Standing::Approval { allows, .. } = setting.standing else {
+        panic!("it needs approval: {setting:?}");
+    };
+    assert_eq!(
+        allows,
+        Allows::More(vec![
+            crate::permission::PermissionMode::Bypass
+                .description()
+                .to_owned(),
+            "also changes Permission screen model: not set → openai/small (api-key)".to_owned(),
+        ])
+    );
+}
+
+// Covers: another machine whose settings never came isn't taken for one that
+// matches, and settings that can't be read aren't taken for none.
+// Owner: the view every client shows.
+#[test]
+fn what_is_missing_is_never_shown_as_nothing() {
+    let mut view = view(vec![]);
+    let of = |id, received| SharedMachine::new(writer(id), received);
+    view.setup.machines = vec![of(HERE, true), of(MAC, false), of(FAR, true)];
+    assert_eq!(view.others(), ["mac", FAR]);
+    assert_eq!(view.missing(), ["mac"]);
+    view.setup.machines[1].received = true;
+    assert_eq!(view.arrived(), ["mac", FAR]);
+    view.machines.as_mut().unwrap()[0].may_here.sessions = false;
+    assert_eq!(
+        (view.arrived(), view.refused()),
+        (vec![FAR.to_owned()], vec!["mac".to_owned()])
+    );
+    view.machines = Err("the keychain is locked".to_owned());
+    assert_eq!(view.arrived(), Vec::<String>::new());
+    view.setup.settings = SharedSettings::Unavailable {
+        reason: SharedUnavailable::Saving,
+    };
+    assert_eq!(view.settings(), Err(Unreadable::StillSaving));
+}
+
+// Covers: what each answer asks of the daemon, naming all the changes and
+// the value here that the person saw, so that it is refused once either
+// changed. Using a value here agrees to exactly what it was shown to allow,
+// and one this rho can't judge is never agreed to.
+// Owner: a person's decisions.
+#[test]
+fn each_decision_asks_for_exactly_what_the_person_saw() {
+    let here = vec![set(TIMEOUT, 5)];
+    let shared = vec![set(TIMEOUT, 9)];
+    let from_mac = record(TIMEOUT, MAC, shared.clone());
+    let from_far = record(TIMEOUT, FAR, vec![set(TIMEOUT, 7)]);
+    let counts = |records: &[&SharedRecord]| -> Vec<SharedCount> {
+        records.iter().flat_map(|r| r.counts.clone()).collect()
+    };
+    let publish = |value: &SharedValue, seen, local| {
+        Request::Publish(SharedSetParams::Edit {
+            writer: writer(HERE),
+            item: SettingKey::new(TIMEOUT),
+            seen,
+            value: value.clone(),
+            local,
+        })
+    };
+    let one = |status| item(TIMEOUT, Some(here.clone()), vec![from_mac.clone()], status);
+    let effects = vec![mode("supervised", "bypass")];
+    let approval = || allowing(one(SharedStatus::ApprovalRequired), Some(effects.clone()));
+    let conflict = setting(item(
+        TIMEOUT,
+        Some(here.clone()),
+        vec![from_mac.clone(), from_far.clone()],
+        SharedStatus::Conflict,
+    ));
+    let Standing::Conflict { sides, .. } = conflict.standing.clone() else {
+        panic!("two values: {conflict:?}");
+    };
+    let cases = [
+        (
+            setting(approval()),
+            Decision::UseShared,
+            Some(Request::Follow(SharedFollowParams::new(
+                writer(HERE),
+                SettingKey::new(TIMEOUT),
+                vec![from_mac.clone()],
+                local(here.clone()),
+                effects.clone(),
+            ))),
+        ),
+        (
+            setting(allowing(one(SharedStatus::ApprovalRequired), None)),
+            Decision::UseShared,
+            None,
+        ),
+        (
+            setting(one(SharedStatus::Override)),
+            Decision::ShareMine,
+            Some(publish(
+                &here,
+                counts(&[&from_mac]),
+                Some(local(here.clone())),
+            )),
+        ),
+        (
+            setting(unanswered(one(SharedStatus::Override))),
+            Decision::KeepMine,
+            Some(Request::OnlyHere(SharedOnlyHereParams::new(
+                writer(HERE),
+                SettingKey::new(TIMEOUT),
+                counts(&[&from_mac]),
+                local(here.clone()),
+                here.clone(),
+            ))),
+        ),
+        (
+            conflict,
+            Decision::Pick(sides[0].clone()),
+            Some(publish(&shared, counts(&[&from_mac, &from_far]), None)),
+        ),
+    ];
+    for (setting, decision, expected) in cases {
+        assert_eq!(
+            decision.request(&setting, &writer(HERE)),
+            expected,
+            "{decision:?}"
+        );
+    }
+}
+
+// Covers: a value just shared is used here in the same step, so that nobody
+// is asked twice, but only in place of the value the person saw, allowing
+// what they were shown. A side picked for all machines also ends the override
+// this one has.
+// Owner: a person's decisions.
+#[test]
+fn a_shared_value_is_used_here_only_as_the_person_saw_it() {
+    let bypass = || Some(vec![mode("supervised", "bypass")]);
+    let one = |here: u64, shared: &[(&str, u64)], status| {
+        let records = (shared.iter())
+            .map(|(from, value)| record(TIMEOUT, from, vec![set(TIMEOUT, *value)]))
+            .collect();
+        allowing(
+            item(TIMEOUT, Some(vec![set(TIMEOUT, here)]), records, status),
+            bypass(),
+        )
+    };
+    let seen = setting(one(5, &[(MAC, 9), (FAR, 7)], SharedStatus::Conflict));
+    let Standing::Conflict { sides, .. } = seen.standing.clone() else {
+        panic!("two values: {seen:?}");
+    };
+    let pick = Decision::Pick(sides[0].clone());
+    let waits = |here, value| one(here, &[(HERE, value)], SharedStatus::ApprovalRequired);
+    let classifier = SharedEffect::Classifier {
+        key: SettingKey::new(NEWER),
+        from: None,
+        to: None,
+    };
+    let more = bypass().map(|effects| [effects, vec![classifier]].concat());
+    let now = [
+        waits(5, 9),
+        unanswered(waits(5, 9)),
+        waits(6, 9),
+        waits(5, 7),
+        allowing(waits(5, 9), more),
+        allowing(waits(5, 9), None),
+        one(5, &[(HERE, 9)], SharedStatus::Override),
+    ];
+    assert_eq!(
+        now.map(|now| pick
+            .follow_up(&seen, &setting(now), &writer(HERE))
+            .is_some()),
+        [true, true, false, false, false, false, true]
+    );
+    // Its own value for all machines ends an override: it was shown as one.
+    let mine = setting(one(5, &[(MAC, 9)], SharedStatus::Override));
+    let after = setting(allowing(
+        one(5, &[(HERE, 5)], SharedStatus::Override),
+        Some(Vec::new()),
+    ));
+    let used = Decision::ShareMine.follow_up(&mine, &after, &writer(HERE));
+    assert!(used.is_some());
+}
+
+// Covers: sharing the rest never publishes a value a person here chose to
+// keep for this machine before anyone shared the setting.
+// Owner: the view every client shows.
+#[test]
+fn a_value_kept_here_is_not_left_to_share() {
+    let one = |status| item(TIMEOUT, Some(vec![set(TIMEOUT, 5)]), vec![], status);
+    let unshared = |status| view(vec![one(status)]).unshared().unwrap().len();
+    assert_eq!(
+        [SharedStatus::Separate, SharedStatus::Override].map(unshared),
+        [1, 0]
+    );
+}
+
+// Covers: a person is told what a looser permission mode lets agents do on
+// the other machines too, when it is this machine's own, also as the first
+// one shared, or one side of a conflict, and only once.
+// Owner: the view every client shows.
+#[test]
+fn a_looser_mode_for_other_machines_says_what_it_allows() {
+    const MODE: &str = "behavior.permission_mode";
+    let to = |mode: PermissionMode| {
+        vec![SettingChange::Set {
+            key: SettingKey::new(MODE),
+            value: SettingValue::Text(mode.to_string()),
+        }]
+    };
+    let (strict, loose) = (PermissionMode::Supervised, PermissionMode::Bypass);
+    let text = || Some(loose.description().to_owned());
+    let apart = |here, shared| {
+        let records = vec![record(MODE, MAC, to(shared))];
+        setting(item(MODE, Some(to(here)), records, SharedStatus::Override)).here_allows
+    };
+    assert_eq!([apart(loose, strict), apart(strict, loose)], [text(), None]);
+
+    let newer = vec![SettingChange::Set {
+        key: SettingKey::new(MODE),
+        value: SettingValue::Text("newer".to_owned()),
+    }];
+    let beside_newer = item(
+        MODE,
+        Some(to(loose)),
+        vec![record(MODE, MAC, newer)],
+        SharedStatus::Override,
+    );
+    assert_eq!(setting(beside_newer).here_allows, text());
+
+    let first = |here| {
+        let view = view(vec![item(
+            MODE,
+            Some(to(here)),
+            vec![],
+            SharedStatus::Separate,
+        )]);
+        let said = view.sharing_allows(&view.unshared().unwrap());
+        said.into_iter().map(|(_, _, line)| line).next()
+    };
+    assert_eq!([first(loose), first(PermissionMode::Plan)], [text(), None]);
+
+    let elsewhere = |here, effects| {
+        let records = vec![record(MODE, HERE, to(loose)), record(MODE, MAC, to(strict))];
+        let conflict = item(MODE, Some(to(here)), records, SharedStatus::Conflict);
+        match setting(allowing(conflict, Some(effects))).standing {
+            Standing::Conflict { sides, .. } => sides
+                .into_iter()
+                .map(|side| side.allows_elsewhere)
+                .collect(),
+            other => panic!("{other:?}"),
+        }
+    };
+    let said: [Vec<_>; 2] = [
+        elsewhere(loose, vec![]),
+        elsewhere(strict, vec![mode("supervised", "bypass")]),
+    ];
+    assert_eq!(said, [vec![text(), None], vec![None, None]]);
+}
+
+// Covers: a shared value that does what this machine's own does is used here
+// without asking only while it is known to allow nothing; one that allows
+// something, or whose effect nobody can tell, is a question.
+// Owner: the view every client shows.
+#[test]
+fn the_same_value_is_a_question_when_it_allows_something() {
+    let default = (crate::config::agent_schema().schema.settings.into_iter())
+        .find(|spec| spec.key.as_str() == TIMEOUT)
+        .and_then(|spec| spec.default)
+        .expect("the timeout has a default");
+    let named = vec![SettingChange::Set {
+        key: SettingKey::new(TIMEOUT),
+        value: default,
+    }];
+    let stands = |effects| {
+        let records = vec![record(TIMEOUT, MAC, named.clone())];
+        let same = item(
+            TIMEOUT,
+            Some(vec![reset(TIMEOUT)]),
+            records,
+            SharedStatus::Override,
+        );
+        let setting = setting(unanswered(allowing(same, effects)));
+        (setting.needs_no_answer(), setting.waits())
+    };
+    let effects = [
+        Some(vec![]),
+        Some(vec![mode("supervised", "bypass")]),
+        Some(vec![SharedEffect::Unknown]),
+        None,
+    ];
+    assert_eq!(
+        effects.map(stands),
+        [(true, false), (false, true), (false, true), (false, true)]
+    );
+}

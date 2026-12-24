@@ -112,6 +112,9 @@ impl Sessions {
             by_person,
         };
         let response = stage(&session, input, written_by, staging).await?;
+        if by_person {
+            self.triggers.person_spoke(&query.params.session);
+        }
         if let Some((mut keys, digest)) = keyed {
             keys.insert(digest.clone(), response.id.clone());
             let steer = response.id.clone();

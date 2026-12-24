@@ -263,6 +263,10 @@ rho mcp serve: refused 49 more requests with 400 in the last 60 s (token grok)
 
 A host that still sends its old session ID gets `404 Not Found: Session not found` instead. A JSON-RPC error, such as an unknown tool, is an answer the host reads, and is not said here, nor is the `GET` without a session ID that `mcp-remote` sends before it initializes.
 
+### Connection limits {#http-connection-limits}
+
+At most 256 connections that haven't sent a valid token stay open at once, or fewer where the system allows few open files, and a request without one has 30 seconds to arrive. Past that the server closes connections as [the bridge does](/bridge#connection-limits). A host's connection that sent a valid token doesn't count, however long it is quiet.
+
 ### Registering by URL
 
 These examples assume the token's secret is in `RHO_MCP_TOKEN`.

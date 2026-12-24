@@ -42,6 +42,9 @@ use crate::{
 /// what to do with them, which no person asked.
 const DELIVERY_PROMPT: &str = "(rho: the background results above landed while you were idle. Continue the work they belong to, or end your turn if they need nothing from you.)";
 
+/// The same, when a trigger's run is among them.
+const TRIGGER_PROMPT: &str = "(rho: a trigger ran while you were idle. Do what its prompt above asks. Continue the work any background results above belong to.)";
+
 impl AcpTurns {
     /// Runs `turn`, which the daemon started on its own and `view` shows,
     /// as one run of the agent, in `environment`, until it ends or `cancel`
@@ -96,9 +99,17 @@ impl AcpTurns {
                     }
                     return Ok(Ran::Cancelled);
                 };
+                let brings_runs = background
+                    .as_ref()
+                    .is_some_and(|(delivery, _)| delivery.brings_runs());
+                let asked = if brings_runs {
+                    TRIGGER_PROMPT
+                } else {
+                    DELIVERY_PROMPT
+                };
                 TurnPrompt {
                     save: PromptSave::OnceSent(Message::user_text(&results)),
-                    sent: CliPrompt::text(DELIVERY_PROMPT),
+                    sent: CliPrompt::text(asked),
                     record,
                 }
             }

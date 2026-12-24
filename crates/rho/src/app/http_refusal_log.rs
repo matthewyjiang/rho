@@ -1,5 +1,5 @@
-//! Logging what `POST /pair` refuses, or fails to do, without letting
-//! anyone who reaches the bridge fill its log: each [`WINDOW`] logs its
+//! Logging what an HTTP server refuses, or fails to do, without letting
+//! anyone who reaches it fill its log: each [`WINDOW`] logs its
 //! first [`REFUSALS_LOGGED`] lines, then one naming the limit, and the next
 //! window's first line says how many were left out.
 
@@ -27,7 +27,9 @@ const WINDOW: Duration = Duration::from_secs(60);
 
 /// One kind of line, such as "refused pairings", logged at most
 /// [`REFUSALS_LOGGED`] times a [`WINDOW`].
-pub(super) struct RefusalLog {
+pub(crate) struct RefusalLog {
+    /// The server, as its lines start.
+    label: &'static str,
     /// What the lines are, as the lines about the limit name them.
     what: &'static str,
     window: Mutex<Option<Window>>,
@@ -52,9 +54,11 @@ enum Logged {
 }
 
 impl RefusalLog {
-    /// Lines that are `what`, such as "refused pairings".
-    pub(super) const fn new(what: &'static str) -> Self {
+    /// Lines of the server `label` that are `what`, such as "refused
+    /// pairings".
+    pub(crate) const fn new(label: &'static str, what: &'static str) -> Self {
         Self {
+            label,
             what,
             window: Mutex::new(None),
         }
@@ -62,19 +66,19 @@ impl RefusalLog {
 
     /// Logs `line`, unless this window already logged
     /// [`REFUSALS_LOGGED`].
-    pub(super) fn log(&self, line: fmt::Arguments<'_>) {
-        let what = self.what;
+    pub(crate) fn log(&self, line: fmt::Arguments<'_>) {
+        let Self { label, what, .. } = self;
         match self.admit(Instant::now()) {
             Logged::Yes { left_out } => {
                 if left_out > 0 {
                     eprintln!(
-                        "rho daemon serve: left {left_out} more {what} out of the log, past REFUSALS_LOGGED ({REFUSALS_LOGGED}) per {WINDOW:?}"
+                        "{label}: left {left_out} more {what} out of the log, past {REFUSALS_LOGGED} per {WINDOW:?}"
                     );
                 }
-                eprintln!("rho daemon serve: {line}");
+                eprintln!("{label}: {line}");
             }
             Logged::LimitReached => eprintln!(
-                "rho daemon serve: logged REFUSALS_LOGGED ({REFUSALS_LOGGED}) {what} within {WINDOW:?}; leaving the rest of this window's out of the log, from this one on"
+                "{label}: logged {REFUSALS_LOGGED} {what} within {WINDOW:?}; leaving the rest of this window's out of the log, from this one on"
             ),
             Logged::LeftOut => {}
         }
@@ -109,5 +113,5 @@ impl RefusalLog {
 }
 
 #[cfg(test)]
-#[path = "refusals_tests.rs"]
+#[path = "http_refusal_log_tests.rs"]
 mod tests;

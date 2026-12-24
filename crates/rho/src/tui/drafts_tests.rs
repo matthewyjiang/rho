@@ -135,6 +135,36 @@ fn text_kept_while_the_file_fails_joins_the_draft_there() {
     }
 }
 
+// Covers: text that came back from memory while the file failed, and was then
+// sent, does not come back again from the file.
+// Owner: composer drafts
+#[test]
+fn text_sent_after_the_file_failed_stays_gone() {
+    let home = tempfile::tempdir().unwrap();
+    let folder = home.path().join("drafts");
+    let file = folder.join("drafts.sqlite");
+    let owner = DraftOwner::folder(home.path());
+    let typed = unsent("typed", &[], &[]);
+    std::fs::create_dir(&folder).unwrap();
+    // On screen last, and not left, as when the file fails in between.
+    DraftStore::open(&file)
+        .unwrap()
+        .save(&owner, &typed.message, "a", &typed.attachments)
+        .unwrap();
+    let aside = home.path().join("aside");
+    std::fs::rename(&folder, &aside).unwrap();
+    std::fs::write(&folder, "").unwrap();
+    let (writer, _errors) = DraftWriter::spawn(Some(file));
+    writer.leave(owner.clone(), typed.clone());
+    assert_eq!(writer.take(&owner), Some(typed));
+    std::fs::remove_file(&folder).unwrap();
+    std::fs::rename(&aside, &folder).unwrap();
+
+    writer.save(owner.clone(), Draft::default());
+
+    assert_eq!(writer.take(&owner), None);
+}
+
 // Covers: a prompt that could not be sent, held while its session's MCP
 // servers connected, replaces the draft that came back meanwhile.
 // Owner: composer drafts

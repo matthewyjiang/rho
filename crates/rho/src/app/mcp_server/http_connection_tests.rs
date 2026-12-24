@@ -18,7 +18,7 @@ use tokio::{
 };
 
 use super::{serve, Body};
-use crate::app::http_upgrade::Drain;
+use crate::app::{http_newcomers::Newcomers, http_upgrade::Drain};
 
 const CALL: &str = "POST /call HTTP/1.1\r\nhost: localhost\r\ncontent-length: 0\r\n\r\n";
 /// A call whose answer is [`LARGE`].
@@ -92,12 +92,13 @@ async fn connect(drain: &Drain, sent: &str) -> Connected {
     let client = TcpStream::connect(listener.local_addr().unwrap())
         .await
         .unwrap();
-    let (stream, _) = listener.accept().await.unwrap();
+    let (stream, peer) = listener.accept().await.unwrap();
     let stream = stream.into_std().unwrap();
     let socket = stream.try_clone().unwrap();
     let stream = TcpStream::from_std(stream).unwrap();
     let (dropped, bodies_dropped) = mpsc::unbounded_channel();
-    let serving = tokio::spawn(serve(stream, drain, move |request| {
+    let newcomer = Newcomers::new("test").admit(peer).await;
+    let serving = tokio::spawn(serve(stream, newcomer, drain, move |request| {
         ready(answer(&request, DropSignal(dropped.clone())))
     }));
     let mut connected = Connected {

@@ -342,6 +342,7 @@ impl App {
             ComposerMode::Panel(PanelOverlay::Sessions(_)) => Interrupted::Sessions,
             _ => Interrupted::Other,
         };
+        self.close_transcript_search();
         self.input_ui.open_request(request, interrupted);
     }
 
