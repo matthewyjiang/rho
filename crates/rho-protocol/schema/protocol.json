@@ -7636,10 +7636,34 @@
             }
           ],
           "description": "The repository it is in; absent outside one, as for a folder that\nis gone or one git cannot read, and with an `error`."
+        },
+        "repos": {
+          "description": "For a folder in no repository, the repositories it holds up to two\nfolders below `project`, such as `<project>/<repo>` and\n`<project>/src/<repo>`, most recently used first. Hidden folders and\nsymlinks are passed over, and a repository's own folders are not\nsearched. A client asks [`GIT_DIFF`] of each for its changes. Absent\notherwise, and from a daemon before it.",
+          "items": {
+            "$ref": "#/$defs/GitFolderRepo"
+          },
+          "type": "array"
+        },
+        "repos_cut_short": {
+          "description": "Whether the daemon's search for `repos` stopped at its time limit,\nas for a folder on a disk that stopped answering: `repos` holds\nthose found by then, and there may be more. Absent otherwise.",
+          "type": "boolean"
         }
       },
       "required": [
         "project"
+      ],
+      "type": "object"
+    },
+    "GitFolderRepo": {
+      "description": "One of the repositories in a folder that is not in a repository itself,\nsuch as `~/work/app` in `~/work`; see [`GitFolder::repos`].",
+      "properties": {
+        "folder": {
+          "$ref": "#/$defs/HostPath",
+          "description": "The repository's own folder, as an absolute path below\n[`GitFolder::project`]. A session's pull requests name the\nrepository by the same path ([`super::RepoPullRequest::folder`])."
+        }
+      },
+      "required": [
+        "folder"
       ],
       "type": "object"
     },
@@ -18032,6 +18056,23 @@
             "pull_request"
           ],
           "type": "object"
+        },
+        {
+          "description": "The pull request of the branch of one of the repositories the\nsession's folder holds, by its `folder` as\n[`SessionPullRequests::repos`] names it. One the session does not\nfollow is [`crate::ErrorCode::InvalidParams`], as is this target\nsent to a daemon before it.",
+          "properties": {
+            "folder": {
+              "$ref": "#/$defs/HostPath"
+            },
+            "kind": {
+              "const": "repo",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "folder"
+          ],
+          "type": "object"
         }
       ]
     },
@@ -18602,6 +18643,24 @@
       },
       "required": [
         "max_bytes"
+      ],
+      "type": "object"
+    },
+    "RepoPullRequest": {
+      "description": "One repository a session's workspace holds, in\n[`SessionPullRequests::repos`].",
+      "properties": {
+        "branch": {
+          "$ref": "#/$defs/BranchPullRequest",
+          "description": "The branch it has checked out, and its pull request."
+        },
+        "folder": {
+          "$ref": "#/$defs/HostPath",
+          "description": "Its folder, absolute."
+        }
+      },
+      "required": [
+        "folder",
+        "branch"
       ],
       "type": "object"
     },
@@ -24085,6 +24144,23 @@
             "$ref": "#/$defs/LinkedPullRequest"
           },
           "type": "array"
+        },
+        "repos": {
+          "description": "When the workspace is in no repository but holds some, up to two\nfolders below it, those on a branch other than their `origin`'s\ndefault, or that a forge adapter looks up by commit, most recently\nused first, as many as the daemon follows; `branch` is then [`BranchLookup::NotGit`]. Their pull requests are\nshown, never linked by the daemon. Each folder is as\n[`super::GitFolder::repos`] names it. Absent otherwise, and from a\ndaemon before it.",
+          "items": {
+            "$ref": "#/$defs/RepoPullRequest"
+          },
+          "type": "array"
+        },
+        "repos_cut_short": {
+          "description": "Whether the daemon's search for the repositories the workspace holds\nstopped at its time limit, as for a folder on a disk that stopped\nanswering: `repos` holds those found by then, and there may be more,\nor there may be some, or the workspace be in a repository itself,\nwhen `branch` says [`BranchLookup::NotGit`].\nAbsent otherwise.",
+          "type": "boolean"
+        },
+        "repos_left_out": {
+          "description": "How many more of those repositories there are past the ones the\ndaemon follows, left out of `repos`. Absent when none are.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
         }
       },
       "required": [
