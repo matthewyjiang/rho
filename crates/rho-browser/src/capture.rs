@@ -6,6 +6,10 @@
 //! waits on for a load. The tab's cross-site frames and workers are captured
 //! the same way, from the tab's session.
 //!
+//! The browser doesn't pause one kind of frame, a sandboxed `srcdoc` one that
+//! moves to its own process. The requests it sent before capture listened, and
+//! the exceptions of its first document, are missed. Its console is not.
+//!
 //! A page can tell when `Runtime.enable` is on, so capture leaves it off:
 //! `Console` and `Log` give the messages, and [`page_script.js`](self) the
 //! exceptions, without stacks. [`TabCapture::stacks`] turns it on for one
@@ -97,8 +101,8 @@ impl Capture {
             sessions: Arc::default(),
             answered: Arc::default(),
         };
-        let paused = connection.paused_targets();
-        tokio::spawn(capture.clone().run(connection.clone(), paused, redact));
+        let attached = connection.attached_targets();
+        tokio::spawn(capture.clone().run(connection.clone(), attached, redact));
         connection
             .call(&SetAutoAttach { only: Some("page") })
             .await?;
@@ -150,16 +154,16 @@ impl Capture {
         });
     }
 
-    /// Takes on each target the browser pauses, and lets it go.
+    /// Takes on each target the browser attaches to, and lets it go.
     async fn run(
         self,
         connection: Connection,
-        mut paused: UnboundedReceiver<Event>,
+        mut targets: UnboundedReceiver<Event>,
         redact: Redact,
     ) {
-        while let Some(event) = paused.recv().await {
+        while let Some(event) = targets.recv().await {
             let Some(Ok(attached)) = event.parse::<AttachedToTarget>() else {
-                tracing::warn!("could not read which target the browser paused");
+                tracing::warn!("could not read which target the browser attached to");
                 // Let go uncaptured, rather than left to hold up its opener.
                 if let Some(session) = event.params["sessionId"].as_str() {
                     let session = connection.session(&"".into(), &session.into());

@@ -5,7 +5,7 @@
 //! from another site with site isolation on, and such a frame answers only on
 //! a session of its own, which also serves the frames inside it that share its
 //! process. Those sessions are [`Capture`](crate::capture::Capture)'s, which
-//! attaches to each such frame before its first document. So a tab capture
+//! attaches to each such frame as it gets its process. So a tab capture
 //! does not cover knows only the frames in the page's process, and
 //! [`Tab::frame_at`] and [`Tab::focused_frame`] fail where another one gets
 //! the input.
