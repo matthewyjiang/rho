@@ -219,9 +219,9 @@ pub(crate) enum Severity {
 
 impl Upgraded {
     /// The lines startup prints: where the original is, what moved where,
-    /// and one warning for everything that was not carried over. An upgrade
-    /// that was not saved runs at every start, which then names only what
-    /// needs the user to act.
+    /// which settings rho no longer has, and warnings for what else was not
+    /// carried over. An upgrade that was not saved runs at every start, which
+    /// then names only what needs the user to act.
     pub(crate) fn notice(&self, config_path: &Path) -> Vec<String> {
         let (header, changes) = match &self.unsaved {
             None => (
