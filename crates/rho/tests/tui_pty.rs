@@ -1486,6 +1486,20 @@ fn text_selection_highlight_follows_drag_before_release() {
     assert_pass("text_selection_drag");
 }
 
+// Covers: find steps through matches, and Esc and Enter leave it as they say.
+// Owner: interactive TUI
+#[test]
+fn transcript_search() {
+    assert_pass("transcript_search");
+}
+
+// Covers: find reaches text that folded cards hide, also from a paste.
+// Owner: interactive TUI
+#[test]
+fn transcript_search_folded() {
+    assert_pass("transcript_search_folded");
+}
+
 // Covers: tool cards show stderr, plain text and true search counts.
 // Owner: interactive TUI
 #[test]

@@ -109,6 +109,7 @@ fn step_focus_searches_upward_and_wraps() {
         .map(|line| TranscriptMatch {
             line,
             columns: 0..1,
+            folded: None,
         })
         .collect();
     let cases = [
