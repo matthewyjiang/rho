@@ -848,6 +848,7 @@ async fn provider_turn(
                     capture,
                 ));
             }
+            control.steering.restage_unaccepted();
             Ok((response, capture))
         }
         Err(error) => {

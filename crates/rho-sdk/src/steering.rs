@@ -15,8 +15,7 @@ pub enum SteeringRetraction {
     /// The input was still staged and was removed before reaching history.
     Retracted,
     /// The provider already claimed or received the input mid-turn; it still
-    /// reaches history at the next boundary, or as the run fails or is
-    /// cancelled.
+    /// reaches history at the next boundary, or as the run ends.
     Delivered,
     /// The input was already appended to the run's conversation history.
     AlreadyApplied,
@@ -187,6 +186,16 @@ impl SteeringQueue {
     pub(crate) fn mark_released(&mut self, id: &SteeringId) {
         if let Some(entry) = self.staged.iter_mut().find(|entry| &entry.id == id) {
             entry.delivery = Delivery::Staged;
+        }
+    }
+
+    /// Restages what a completed request's provider never accepted. An
+    /// acceptance after that has no claim left to change.
+    pub(crate) fn restage_unaccepted(&mut self) {
+        for entry in &mut self.staged {
+            if !entry.delivered() {
+                entry.delivery = Delivery::Staged;
+            }
         }
     }
 

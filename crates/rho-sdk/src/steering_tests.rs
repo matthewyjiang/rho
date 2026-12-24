@@ -134,3 +134,20 @@ fn reset_delivery_restages_delivered_and_offered() {
         [ContentBlock::Text("s1".into())].as_slice()
     );
 }
+
+// Covers: a provider that kept a request past its response could still accept
+// it, which changed what the next boundary applied after it was announced
+// Owner: sdk steering queue
+#[test]
+fn accepting_after_the_request_ended_changes_nothing() {
+    let mut queue = SteeringQueue::new();
+    let (outcomes, _rx) = outcomes();
+    let first = queue.accept(UserInput::text("s1"));
+    let second = queue.accept(UserInput::text("s2"));
+    let mut held = queue.offer_unoffered(outcomes);
+
+    queue.restage_unaccepted();
+    held.remove(0).accept();
+
+    assert_eq!(queue.apply(&mut Vec::new()), [first, second]);
+}

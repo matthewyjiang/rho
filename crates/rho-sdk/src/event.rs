@@ -400,7 +400,7 @@ pub enum RunEvent {
     ///
     /// [`RunEvent::SteeringApplied`] still fires when that input crosses into
     /// conversation history: at the turn boundary, or before the run's
-    /// terminal event when it fails or is cancelled first.
+    /// terminal event when it ends first.
     SteeringDelivered {
         id: SteeringId,
     },
