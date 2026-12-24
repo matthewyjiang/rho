@@ -3,11 +3,11 @@ use std::future::Future;
 use tokio::sync::mpsc;
 
 use crate::{
-    provider::ProviderSteeringOutcome, run::RunCommand, steering::SteeringQueue, CancellationToken,
-    Error, RunEvent,
+    model::Message, provider::ProviderSteeringOutcome, run::RunCommand, steering::SteeringQueue,
+    CancellationToken, Error, RunEvent,
 };
 
-use super::emit;
+use super::{emit, terminal::send_terminal};
 
 pub(in crate::orchestration) async fn handle_outcome(
     (id, outcome): (crate::SteeringId, ProviderSteeringOutcome),
@@ -28,7 +28,7 @@ pub(in crate::orchestration) async fn handle_outcome(
 
 pub(in crate::orchestration) async fn apply_staged(
     steering: &mut SteeringQueue,
-    history: &mut Vec<crate::model::Message>,
+    history: &mut Vec<Message>,
     events: &mpsc::Sender<RunEvent>,
     cancellation: &CancellationToken,
 ) -> Result<(), Error> {
@@ -41,6 +41,19 @@ pub(in crate::orchestration) async fn apply_staged(
     emit(events, cancellation, RunEvent::SteeringApplied { ids }).await?;
     steering.apply(history);
     Ok(())
+}
+
+/// Applies the steers the provider took, for a run that makes no further
+/// request. Cancellation does not suppress the event: the steers are saved.
+pub(in crate::orchestration) async fn apply_taken(
+    steering: &mut SteeringQueue,
+    history: &mut Vec<Message>,
+    events: &mpsc::Sender<RunEvent>,
+) {
+    let ids = steering.apply_taken(history);
+    if !ids.is_empty() {
+        send_terminal(events, RunEvent::SteeringApplied { ids }).await;
+    }
 }
 
 pub(in crate::orchestration) fn accept_command(command: RunCommand, steering: &mut SteeringQueue) {

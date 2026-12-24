@@ -56,11 +56,11 @@ use provider_request::{request_valid_response, ProviderRequestScope, RequestFail
 use run_hooks::RunHooks;
 pub(in crate::orchestration) use steering_control::{
     accept_command as accept_non_tool_command, accepting_commands,
-    apply_staged as apply_staged_steering, drain_commands,
+    apply_staged as apply_staged_steering, apply_taken as apply_taken_steering, drain_commands,
     handle_outcome as handle_steering_outcome,
 };
 use stream_capture::{capture_provider_event, StreamCapture};
-use terminal::{commit_terminal_history, send_terminal};
+use terminal::commit_terminal_history;
 use tool_turn::{final_assistant_content, run_staged_tool_turn, split_tool_calls, StagedToolTurn};
 
 /// Runs one turn loop and reports its terminal outcome to lifecycle hooks.
@@ -592,6 +592,7 @@ async fn execute_turn_loop(
     async_jobs
         .interrupt(&mut pending_outputs, &mut history, hooks, &events)
         .await;
+    apply_taken_steering(&mut steering, &mut history, &events).await;
     let last_content = final_assistant_content(&history);
     terminal::complete(
         &core,
@@ -647,10 +648,7 @@ impl RunControl<'_> {
         if let Some(aborted) = capture.into_aborted_assistant() {
             history.push(Message::AbortedAssistant(Arc::new(aborted)));
         }
-        let ids = self.steering.apply_taken(&mut history);
-        if !ids.is_empty() {
-            send_terminal(self.events, RunEvent::SteeringApplied { ids }).await;
-        }
+        apply_taken_steering(self.steering, &mut history, self.events).await;
         commit_terminal_history(core, history, error, self.events).await
     }
 }
