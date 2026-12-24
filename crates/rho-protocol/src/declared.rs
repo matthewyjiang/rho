@@ -314,6 +314,7 @@ const NEEDS_ANSWER: &[&str] = &[
     SESSION_STARTED_INHERIT,
     SESSION_SURFACE_ACTION,
     // Only a person's client may inspect, follow or change shared settings.
+    SHARED_FOLLOW,
     SHARED_GET,
     SHARED_ONLY_HERE,
     SHARED_SET,

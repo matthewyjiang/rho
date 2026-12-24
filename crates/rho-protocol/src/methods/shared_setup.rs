@@ -6,7 +6,7 @@ use std::{collections::BTreeSet, num::NonZeroU64};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
-use super::{DaemonId, SettingChange, SettingKey};
+use super::{DaemonId, ModelSelection, SettingChange, SettingKey, SettingSpec};
 
 /// Read this machine's values, even before sharing, and subscribe to [`SHARED_CHANGED`].
 pub const SHARED_GET: &str = "rho/shared/get";
@@ -16,6 +16,8 @@ pub const SHARED_START: &str = "rho/shared/start";
 pub const SHARED_STOP: &str = "rho/shared/stop";
 /// Make one change for all machines, or deliver that same change here.
 pub const SHARED_SET: &str = "rho/shared/set";
+/// Use the shared value here. Only this call can approve its effects.
+pub const SHARED_FOLLOW: &str = "rho/shared/follow";
 /// Set an override on this machine alone.
 pub const SHARED_ONLY_HERE: &str = "rho/shared/only_here";
 /// Read [`SHARED_GET`] again; this machine's view changed.
@@ -76,18 +78,20 @@ impl SharedLocal {
     }
 }
 
-/// Permission to replace this exact local value on this machine only.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[non_exhaustive]
-pub struct SharedOverride {
-    pub target: SharedWriter,
-    pub seen: SharedLocal,
-}
-
-impl SharedOverride {
-    pub fn new(target: SharedWriter, seen: SharedLocal) -> Self {
-        Self { target, seen }
-    }
+/// Whether ordered values would have the same effect with these defaults.
+/// Display only: a reset and an explicit default remain different choices.
+pub fn same_shared_effect(a: &SharedValue, b: &SharedValue, specs: &[SettingSpec]) -> bool {
+    a.len() == b.len()
+        && a.iter().zip(b).all(|(a, b)| match (a, b) {
+            (SettingChange::Set { key, value }, SettingChange::Reset { key: other })
+            | (SettingChange::Reset { key: other }, SettingChange::Set { key, value }) => {
+                key == other
+                    && specs
+                        .iter()
+                        .any(|s| s.key == *key && s.default.as_ref() == Some(value))
+            }
+            _ => a == b,
+        })
 }
 
 /// One change stamped once, wherever it is delivered. `item` is a setting
@@ -99,14 +103,34 @@ pub struct SharedRecord {
     pub value: SharedValue,
     pub writer: SharedWriter,
     pub counts: Vec<SharedCount>,
-    /// Includes unfulfilled replacements carried forward for sleeping machines.
-    pub overrides: Vec<SharedOverride>,
     /// Machines this copy came through. The receiver adds the authenticated
     /// sender itself, never relying on the sender to name itself.
     pub through: BTreeSet<DaemonId>,
 }
 
 impl SharedRecord {
+    /// Records carry counts in writer order. A better route isn't a new change.
+    pub fn same_change(&self, other: &Self) -> bool {
+        self.item == other.item
+            && self.writer == other.writer
+            && self.value == other.value
+            && self.counts == other.counts
+    }
+
+    /// The same change or its causal successor. Equal clocks alone don't
+    /// establish identity after restoring a home.
+    pub fn covers(&self, other: &Self) -> bool {
+        if self.counts == other.counts {
+            return self.same_change(other);
+        }
+        self.item == other.item
+            && other.counts.iter().all(|old| {
+                self.counts
+                    .iter()
+                    .any(|c| c.writer == old.writer && c.count >= old.count)
+            })
+    }
+
     pub fn new(
         item: SettingKey,
         value: SharedValue,
@@ -118,7 +142,6 @@ impl SharedRecord {
             value,
             writer,
             counts,
-            overrides: Vec::new(),
             through: BTreeSet::new(),
         }
     }
@@ -135,6 +158,10 @@ pub struct SharedItem {
     /// All concurrent changes, not just the one that arrived last.
     pub records: Vec<SharedRecord>,
     pub status: SharedStatus,
+    /// One assessment per distinct value. Never forwarded to another machine.
+    pub choices: Vec<SharedChoice>,
+    /// This machine joined with a different value and hasn't answered yet.
+    pub unanswered: bool,
 }
 
 impl SharedItem {
@@ -149,6 +176,67 @@ impl SharedItem {
             local,
             records,
             status,
+            choices: Vec::new(),
+            unanswered: false,
+        }
+    }
+}
+
+/// A proposal as assessed on this machine. None means it cannot be
+/// assessed here, unlike Some([]), which needs no additional approval.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[non_exhaustive]
+pub struct SharedChoice {
+    pub value: SharedValue,
+    pub allows: Option<Vec<SharedEffect>>,
+}
+
+impl SharedChoice {
+    pub fn new(value: SharedValue, allows: Option<Vec<SharedEffect>>) -> Self {
+        Self { value, allows }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+#[non_exhaustive]
+pub enum SharedEffect {
+    Mode {
+        key: SettingKey,
+        from: String,
+        to: String,
+    },
+    Classifier {
+        key: SettingKey,
+        from: Option<SharedClassifier>,
+        to: Option<SharedClassifier>,
+    },
+    Endpoint {
+        key: SettingKey,
+        from: Option<String>,
+        to: Option<String>,
+    },
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[non_exhaustive]
+pub struct SharedClassifier {
+    pub model: ModelSelection,
+    pub reasoning: Option<String>,
+    /// Authentication method, never a credential.
+    pub auth: Option<String>,
+    pub kind: Option<String>,
+    pub allow_threshold_percent: Option<u8>,
+}
+
+impl SharedClassifier {
+    pub fn new(model: ModelSelection, reasoning: Option<String>, auth: Option<String>) -> Self {
+        Self {
+            model,
+            reasoning,
+            auth,
+            kind: None,
+            allow_threshold_percent: None,
         }
     }
 }
@@ -182,6 +270,21 @@ pub struct SharedGetParams {}
 #[non_exhaustive]
 pub struct SharedStartParams {}
 
+/// A known participant and whether this machine has received its setup
+/// since joining, even if there were no records or all were refused.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[non_exhaustive]
+pub struct SharedMachine {
+    pub writer: SharedWriter,
+    pub received: bool,
+}
+
+impl SharedMachine {
+    pub fn new(writer: SharedWriter, received: bool) -> Self {
+        Self { writer, received }
+    }
+}
+
 /// Result of [`SHARED_GET`] and [`SHARED_START`].
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[non_exhaustive]
@@ -189,21 +292,64 @@ pub struct SharedSetup {
     /// Absent when sharing is off.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub writer: Option<SharedWriter>,
-    pub items: Vec<SharedItem>,
-    /// This machine and the last known writers of sharing peers, even offline.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub machines: Vec<SharedWriter>,
-    /// This machine can still restore values with `undo` when stopping.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub settings: SharedSettings,
+    /// This writer if active, and every linked machine last known to share,
+    /// even restricted or sleeping ones. Listing grants no right to stop one.
+    pub machines: Vec<SharedMachine>,
+    /// Peers that said they do not share since connecting. Others are unknown.
+    pub not_syncing: Vec<DaemonId>,
     pub can_undo: bool,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+#[non_exhaustive]
+pub enum SharedSettings {
+    Available {
+        items: Vec<SharedItem>,
+    },
+    Unavailable {
+        reason: SharedUnavailable,
+    },
+    #[serde(other)]
+    #[schemars(extend("x-rho-other" = true))]
+    Unknown,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+#[non_exhaustive]
+pub enum SharedUnavailable {
+    Saving,
+    Displaced {
+        message: String,
+    },
+    Unreadable {
+        message: String,
+    },
+    #[serde(other)]
+    #[schemars(extend("x-rho-other" = true))]
+    Unknown,
+}
+
 impl SharedSetup {
+    pub fn items(&self) -> Option<&[SharedItem]> {
+        match &self.settings {
+            SharedSettings::Available { items } => Some(items),
+            SharedSettings::Unavailable { .. } | SharedSettings::Unknown => None,
+        }
+    }
+
     pub fn new(writer: Option<SharedWriter>, items: Vec<SharedItem>) -> Self {
-        let machines = writer.iter().cloned().collect();
+        let machines = writer
+            .iter()
+            .cloned()
+            .map(|w| SharedMachine::new(w, /*received*/ true))
+            .collect();
         Self {
             writer,
-            items,
+            settings: SharedSettings::Available { items },
+            not_syncing: Vec::new(),
             machines,
             can_undo: false,
         }
@@ -217,24 +363,60 @@ impl SharedSetup {
 pub enum SharedSetParams {
     /// Stamp a change against all counts the person saw, concatenating
     /// concurrent records' counts without removing duplicates. Refuse
-    /// a stale view with [`crate::ErrorCode::ConfigConflict`]. To approve a
-    /// sensitive change here, include this machine and its current local
-    /// value in this edit’s `overrides`. An inherited entry is not approval.
+    /// a stale view with [`crate::ErrorCode::ConfigConflict`].
     Edit {
         writer: SharedWriter,
         item: SettingKey,
         seen: Vec<SharedCount>,
         value: SharedValue,
-        overrides: Vec<SharedOverride>,
+        /// Required when publishing this machine's displayed value.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        local: Option<SharedLocal>,
     },
-    /// A person delivers or approves an already stamped record. Do not
-    /// advance any count or treat a concurrent change as a replacement.
-    /// If its override for this machine is stale, a sensitive change
-    /// still needs approval: use `Edit` with the current local value.
+    /// Pass on the same change without approval or advancing counts.
     Deliver {
         writer: SharedWriter,
         record: SharedRecord,
     },
+}
+
+/// Follow exactly these records, replacing exactly this local value.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[non_exhaustive]
+pub struct SharedFollowParams {
+    pub writer: SharedWriter,
+    pub item: SettingKey,
+    pub seen: Vec<SharedRecord>,
+    pub local: SharedLocal,
+    pub allows: Vec<SharedEffect>,
+}
+
+impl SharedFollowParams {
+    pub fn new(
+        writer: SharedWriter,
+        item: SettingKey,
+        seen: Vec<SharedRecord>,
+        local: SharedLocal,
+        allows: Vec<SharedEffect>,
+    ) -> Self {
+        Self {
+            writer,
+            item,
+            seen,
+            local,
+            allows,
+        }
+    }
+}
+
+/// `ConfigConflict` error data from [`SHARED_FOLLOW`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+#[non_exhaustive]
+pub enum SharedMoved {
+    Shared,
+    Local,
+    Allows,
 }
 
 /// Pin `value` here only if both the shared counts and local value still match.

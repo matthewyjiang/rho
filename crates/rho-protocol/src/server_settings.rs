@@ -87,6 +87,14 @@ pub trait SettingsService: Send + Sync {
         unsupported(SHARED_ONLY_HERE)
     }
 
+    /// Accept the shared value and its effects here. See [`SHARED_FOLLOW`].
+    fn shared_follow(
+        &self,
+        _params: SharedFollowParams,
+    ) -> impl Future<Output = Result<SharedItem, RpcError>> + Send {
+        unsupported(SHARED_FOLLOW)
+    }
+
     /// Local CLIProxyAPI monitor setup. See [`LIMITS_CLIPROXYAPI_GET`].
     fn get_monitor(
         &self,

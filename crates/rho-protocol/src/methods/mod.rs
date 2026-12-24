@@ -131,6 +131,7 @@
 //! | [`SHARED_START`] | [`SharedStartParams`] | [`SharedSetup`] |
 //! | [`SHARED_STOP`] | [`SharedStopParams`] | [`SharedStopResponse`] |
 //! | [`SHARED_SET`] | [`SharedSetParams`] | [`SharedItem`] |
+//! | [`SHARED_FOLLOW`] | [`SharedFollowParams`] | [`SharedItem`] |
 //! | [`SHARED_ONLY_HERE`] | [`SharedOnlyHereParams`] | [`SharedItem`] |
 //! | [`MODEL_LIST`] | [`ModelListParams`] | [`ModelList`] |
 //! | [`MODEL_REFRESH`] | [`ModelRefreshParams`] | [`ModelRefreshResponse`] |
@@ -847,6 +848,7 @@ protocol! {
         SharedStart = SHARED_START: SharedStartParams => SharedSetup,
         SharedStop = SHARED_STOP: SharedStopParams => SharedStopResponse,
         SharedSet = SHARED_SET: SharedSetParams => SharedItem,
+        SharedFollow = SHARED_FOLLOW: SharedFollowParams => SharedItem,
         SharedOnlyHere = SHARED_ONLY_HERE: SharedOnlyHereParams => SharedItem,
         ModelListMethod = MODEL_LIST: ModelListParams => ModelList,
         ModelRefresh = MODEL_REFRESH: ModelRefreshParams => ModelRefreshResponse,

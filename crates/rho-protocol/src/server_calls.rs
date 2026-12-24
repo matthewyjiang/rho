@@ -163,6 +163,7 @@ pub(crate) enum ServiceCall {
     SharedStop(SharedStopParams),
     SharedSet(SharedSetParams),
     SharedOnlyHere(SharedOnlyHereParams),
+    SharedFollow(SharedFollowParams),
     Sync(SyncCall),
     Browser(BrowserCall),
     Mesh(MeshCall),
@@ -200,6 +201,7 @@ impl ServiceCall {
             SHARED_STOP => decode_params::<SharedStop>(params).map(Self::SharedStop),
             SHARED_SET => decode_params::<SharedSet>(params).map(Self::SharedSet),
             SHARED_ONLY_HERE => decode_params::<SharedOnlyHere>(params).map(Self::SharedOnlyHere),
+            SHARED_FOLLOW => decode_params::<SharedFollow>(params).map(Self::SharedFollow),
             method if method.starts_with(SyncCall::PREFIX) => {
                 SyncCall::decode(method, params).map(Self::Sync)
             }
@@ -504,6 +506,7 @@ impl ServiceCall {
             | Self::SharedStop(_)
             | Self::SharedSet(_)
             | Self::SharedOnlyHere(_)
+            | Self::SharedFollow(_)
             | Self::Sync(_) => None,
         }
     }
@@ -632,6 +635,7 @@ impl ServiceCall {
             | Self::SharedStop(_)
             | Self::SharedSet(_)
             | Self::SharedOnlyHere(_)
+            | Self::SharedFollow(_)
             | Self::Sync(_)
             | Self::Mesh(_) => Schedule::OwnTask,
             Self::Host(call) if call.in_place() => Schedule::InPlace,
@@ -945,6 +949,9 @@ impl ServiceCall {
             Self::SharedSet(params) => answer::<SharedSet, _>(|| service.shared_set(params)),
             Self::SharedOnlyHere(params) => {
                 answer::<SharedOnlyHere, _>(|| service.shared_only_here(params))
+            }
+            Self::SharedFollow(params) => {
+                answer::<SharedFollow, _>(|| service.shared_follow(params))
             }
             Self::Sync(call) => call.run(service),
             Self::Mesh(call) => boxed(|| call.run(service.host().mesh(), caller.clone())),
