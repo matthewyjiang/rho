@@ -111,7 +111,17 @@ impl App {
         // One layout snapshot serves both the choice hit test and the screen
         // handler it may fall through to.
         let ctx = self.frame_context(screen);
-        if composer_owns_choices && self.handle_choice_composer_mouse(kind, &ctx, column, row, now)
+        // A press on the message goes to it from the request above it.
+        if kind == MouseEventKind::Down(MouseButton::Left)
+            && self.input_ui.message_below_request()
+            && ctx.layout.composer.contains(Position { x: column, y: row })
+        {
+            self.go_to_message();
+        }
+        let request_beside_message =
+            ctx.request.is_some() && matches!(self.input_ui.composer(), ComposerMode::Input);
+        if (composer_owns_choices || request_beside_message)
+            && self.handle_choice_composer_mouse(kind, &ctx, column, row, now)
         {
             return Ok(());
         }

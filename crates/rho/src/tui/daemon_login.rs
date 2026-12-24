@@ -527,17 +527,17 @@ impl App {
             label: heading,
             stage: PendingLoginStage::Prompted { prompt, finish },
         };
-        // An approval that took the composer meanwhile keeps it: the
-        // transcript has the URL, the browser comes back the same, and the
-        // command shows the prompt again, where Esc cancels it.
-        if !matches!(
-            self.input_ui.composer(),
-            ComposerMode::Input
-                | ComposerMode::InteractivePending(PendingLoginComposer {
-                    stage: PendingLoginStage::Preparing,
-                    ..
-                })
-        ) {
+        // An approval or a message that took the composer meanwhile keeps
+        // it: the transcript has the URL, the browser comes back the same,
+        // and the command shows the prompt again, where Esc cancels it.
+        let composer_free = match self.input_ui.composer() {
+            ComposerMode::Input => !self.input_ui.has_pending_draft(),
+            ComposerMode::InteractivePending(PendingLoginComposer { stage, .. }) => {
+                matches!(stage, PendingLoginStage::Preparing)
+            }
+            _ => false,
+        };
+        if !composer_free {
             if let Some(login) = &mut self.daemon_login {
                 login.shown = Some(composer);
                 let command = match &login.target {

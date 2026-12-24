@@ -394,6 +394,32 @@ fn picker_reserves_wrapped_footer_rows() {
     assert!(footer.iter().all(|line| !line.contains('…')));
 }
 
+// Covers: centering a surface must not add layout spaces to copied text.
+// Owner: transcript layout and selection, before terminal painting.
+#[test]
+fn surface_gutter_centers_without_indenting_copied_text() {
+    use crate::tui::text_selection::{SelectionPosition, TextSelection};
+
+    let mut selection = TextSelection::with_leading_gutter(
+        SelectionPosition { line: 0, column: 0 },
+        TRANSCRIPT_LEADING_GUTTER,
+    );
+    selection.update(SelectionPosition {
+        line: 1,
+        column: 100,
+    });
+    for (available, left) in [(60, 1), (80, 1), (81, 1), (83, 2), (120, 21)] {
+        let gutter = crate::tui::surface::leading_gutter(available);
+        let lines =
+            ["Deploy", "  staging"].map(|text| pad_line_with_gutter(Line::raw(text), gutter));
+        assert_eq!(line_text(&lines[0]).find('D'), Some(left));
+        assert_eq!(
+            selection.selected_text(&lines, 0),
+            Some("Deploy\n  staging".into())
+        );
+    }
+}
+
 // Covers: side gutters must not extend link underlines past the URL text, and
 // keep the body background band (user messages).
 // Owner: pure TUI layout policy.

@@ -175,7 +175,7 @@ impl App {
         self.restore_after_cancelled_login();
         self.fail_sign_in(
             "login failed",
-            format!("could not configure CLIProxyAPI: {error}"),
+            format!("could not configure CLIProxyAPI: {error:#}"),
         );
     }
 
@@ -199,7 +199,7 @@ impl App {
             ),
             Err(err) => self.fail_sign_in(
                 "login failed",
-                format!("could not load config before login: {err}"),
+                format!("could not load config before login: {err:#}"),
             ),
         }
     }
@@ -332,7 +332,7 @@ impl App {
         value: String,
         error: anyhow::Error,
     ) -> anyhow::Result<()> {
-        self.fail_sign_in("login failed", error.to_string());
+        self.fail_sign_in("login failed", format!("{error:#}"));
         self.edit_custom_host_step(step, value, "login failed");
         Ok(())
     }

@@ -92,9 +92,9 @@ const ACTIONS_STEPS: &[Step] = &[
         timeout: SETTLE,
     },
     Step::Key(Key::Char('/')),
-    Step::TypeText("ended"),
+    Step::TypeText("cancelled"),
     Step::WaitText {
-        text: "▸ ended",
+        text: "▸ cancelled",
         timeout: SETTLE,
     },
     Step::Key(Key::Enter),

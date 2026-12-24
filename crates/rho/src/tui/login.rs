@@ -140,7 +140,10 @@ impl App {
         crate::credential_store::AppCredentialStore::reread_external_logins();
         if invocation.args.is_empty() {
             let claude_signed_in = Self::claude_signed_in().await;
-            let config = self.info.services.config_repository.load()?;
+            let Some(config) = self.config_or_error() else {
+                self.set_status("logout failed");
+                return Ok(());
+            };
             match provider_picker::logout_provider_picker(
                 self.credential_store.as_ref(),
                 &config.providers,
@@ -202,15 +205,9 @@ impl App {
     }
 
     fn begin_store_choice_if_needed(&mut self, next: StoreChoiceNext) -> bool {
-        let config = match self.load_settings_for_login() {
-            Ok(config) => config,
-            Err(err) => {
-                self.fail_sign_in(
-                    "login failed",
-                    format!("could not load config before login: {err}"),
-                );
-                return true;
-            }
+        let Some(config) = self.config_or_error() else {
+            self.set_status("login failed");
+            return true;
         };
         let Some(request) = crate::credential_store::choice_request(&config) else {
             return false;
@@ -234,8 +231,18 @@ impl App {
         true
     }
 
-    fn load_settings_for_login(&self) -> anyhow::Result<crate::config::Config> {
-        self.info.services.config_repository.load()
+    /// The saved config, for a command that acts on it, or `None` once the
+    /// transcript says why there is none, as while it is being saved.
+    pub(super) fn config_or_error(&mut self) -> Option<crate::config::Config> {
+        match self.info.services.config_repository.load() {
+            Ok(config) => Some(config),
+            Err(error) => {
+                let reason = format!("could not load config: {error:#}");
+                self.note_in_setup(NoticeTone::Error, reason.clone());
+                self.insert_entry(&Entry::Error(reason));
+                None
+            }
+        }
     }
 
     pub(super) async fn submit_credential_store_choice(
@@ -574,12 +581,10 @@ impl App {
     pub(super) async fn logout_provider(&mut self, provider: &str) -> anyhow::Result<()> {
         let provider = provider.trim();
         if provider == provider::CliProxyApi::NAME {
-            self.info
-                .services
-                .config_repository
-                .load()?
-                .providers
-                .activate()?;
+            let Some(config) = self.config_or_error() else {
+                return Ok(());
+            };
+            config.providers.activate()?;
         }
         let Some(target) = catalog::login_target_for_provider(provider) else {
             if let Some(group) = catalog::login_group(provider) {

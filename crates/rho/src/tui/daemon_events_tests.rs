@@ -698,6 +698,8 @@ fn session_events_map_to_transcript_views() {
 fn job_states_and_steers_map_to_turn_views() {
     let cases = [
         (
+            // With no status of its own before the rest, which puts queued
+            // work back in the composer first (#2712).
             "a cancelled turn rests interrupted",
             vec![
                 state(JobState::Running),
@@ -708,7 +710,6 @@ fn job_states_and_steers_map_to_turn_views() {
             vec![
                 DaemonView::Turn(TurnState::Running),
                 text(StreamKind::Assistant, "partial", true),
-                DaemonView::Status("model interrupted".into()),
                 resting(Rest::Interrupted),
             ],
         ),
@@ -736,7 +737,7 @@ fn job_states_and_steers_map_to_turn_views() {
             ],
             vec![
                 DaemonView::Error("provider refused the request".into()),
-                DaemonView::Turn(TurnState::Running),
+                DaemonView::Turn(TurnState::Queued),
                 resting(Rest::Failed {
                     error: "the turn failed".into(),
                 }),

@@ -6,7 +6,7 @@
 //! share a column, and each argv element stays one token, so a wrapped path
 //! cannot be read as another argument.
 
-use std::time::Instant;
+use std::{borrow::Cow, time::Instant};
 
 use ratatui::{
     style::Style,
@@ -52,8 +52,8 @@ impl PanelBody for HooksOverlay {
         TITLE
     }
 
-    fn footer(&self) -> &str {
-        FOOTER
+    fn footer(&self, _width: usize) -> Cow<'_, str> {
+        FOOTER.into()
     }
 
     fn body_lines(&self, width: usize, _now: Instant) -> Vec<Line<'static>> {

@@ -14,9 +14,9 @@ use crate::tui::{
 
 /// Rows the inline list picker spends on its own chrome, matching what
 /// `list_picker_frame` emits around the item rows.
-fn list_picker_chrome_rows(picker: &UiPicker, footer_rows: usize) -> usize {
+fn list_picker_chrome_rows(detail_rows: usize, footer_rows: usize) -> usize {
     // filter + blank + count + blank + footer lines, plus detail + blank when shown.
-    4 + footer_rows + if picker.has_item_details() { 2 } else { 0 }
+    4 + footer_rows + if detail_rows > 0 { detail_rows + 1 } else { 0 }
 }
 
 /// Item rows a picker can list when it has `rows` rows for itself.
@@ -24,8 +24,8 @@ fn list_picker_chrome_rows(picker: &UiPicker, footer_rows: usize) -> usize {
 /// The list grows with its room instead of staying at the number that fits
 /// the default height fallback, so a tall window shows a long model or session
 /// list without scrolling.
-fn picker_visible_item_cap(picker: &UiPicker, rows: usize, footer_rows: usize) -> usize {
-    rows.saturating_sub(list_picker_chrome_rows(picker, footer_rows))
+fn picker_visible_item_cap(rows: usize, detail_rows: usize, footer_rows: usize) -> usize {
+    rows.saturating_sub(list_picker_chrome_rows(detail_rows, footer_rows))
         .max(1)
 }
 
@@ -54,7 +54,8 @@ pub(in crate::tui) fn list_picker_frame(
 ) -> ListPickerFrame {
     let footer_text = list_picker_footer_text(picker, width, root_escape);
     let footer_lines = list_picker_footer_lines(&footer_text, width);
-    let item_cap = picker_visible_item_cap(picker, rows, footer_text.len());
+    let detail_lines = list_picker_detail_lines(picker, width, rows, footer_text.len());
+    let item_cap = picker_visible_item_cap(rows, detail_lines.len(), footer_text.len());
     let matching_indices = picker.matching_indices();
     let mut lines = Vec::with_capacity(item_cap + 7);
     let mut hits = Vec::new();
@@ -125,22 +126,47 @@ pub(in crate::tui) fn list_picker_frame(
         LineFill::Natural,
     ));
     lines.push(Line::raw(""));
-    if picker.has_item_details() {
-        let detail = picker
-            .selected_detail()
-            .map(PickerDetail::plain_text)
-            .unwrap_or_default();
-        let detail = truncate_one_line(&detail, width.saturating_sub(2));
-        let detail = if width > 2 {
-            format!("  {detail}")
-        } else {
-            truncate_one_line(&detail, width)
-        };
-        lines.push(styled_line(detail, width, Theme::dim(), LineFill::Natural));
+    if !detail_lines.is_empty() {
+        lines.extend(detail_lines);
         lines.push(Line::raw(""));
     }
     lines.extend(footer_lines);
     ListPickerFrame { lines, hits }
+}
+
+/// The selected row's detail, cut to one line; none for a picker without
+/// details. An error wraps instead, over as many rows as leave one item row
+/// when the picker has `rows` rows for itself.
+fn list_picker_detail_lines(
+    picker: &UiPicker,
+    width: usize,
+    rows: usize,
+    footer_rows: usize,
+) -> Vec<Line<'static>> {
+    if !picker.has_item_details() {
+        return Vec::new();
+    }
+    let indent = if width > 2 { "  " } else { "" };
+    let inner_width = width - indent.len();
+    if picker.shows_error() {
+        let rows = picker_visible_item_cap(rows, /*detail_rows*/ 1, footer_rows);
+        return picker
+            .wrapped_detail_lines(inner_width)
+            .iter()
+            .take(rows)
+            .cloned()
+            .map(|mut line| {
+                line.spans.insert(0, Span::raw(indent));
+                line
+            })
+            .collect();
+    }
+    let detail = picker
+        .selected_detail()
+        .map(PickerDetail::plain_text)
+        .unwrap_or_default();
+    let detail = format!("{indent}{}", truncate_one_line(&detail, inner_width));
+    vec![styled_line(detail, width, Theme::dim(), LineFill::Natural)]
 }
 
 fn list_picker_footer_text(

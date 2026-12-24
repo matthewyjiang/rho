@@ -1,5 +1,7 @@
 //! Composer chrome rendering: input lines, cursor, divider, and palette suggestions.
 
+use std::time::Instant;
+
 use ratatui::{
     layout::Position,
     text::{Line, Span},
@@ -23,6 +25,7 @@ use super::{
     login_presentation::login_composer_view,
     palette::{ActivePalette, PaletteFrame, PaletteRow},
     questionnaire_frame,
+    request_band::TO_MESSAGE,
     secret_ask::secret_ask_frame,
     setup_screen::SETUP_ESCAPE_VERB,
     styled_line,
@@ -122,6 +125,9 @@ impl App {
     pub(super) fn divider_line(&self, width: usize, slot: ComposerDividerSlot) -> Line<'static> {
         let width = width.max(1);
         let style = match self.input_ui.composer() {
+            // The message's own rules, while the request above it has the
+            // keyboard.
+            _ if self.input_ui.message_below_request() => Theme::dim(),
             ComposerMode::Input => Theme::reasoning_input_border(self.info.runtime.reasoning),
             ComposerMode::Picker(_)
             | ComposerMode::Panel(_)
@@ -138,7 +144,14 @@ impl App {
         };
         let left = (slot == ComposerDividerSlot::Top)
             .then(|| self.composer_mode_captions())
-            .and_then(|captions| DividerCaption::new(captions, style));
+            .and_then(|captions| {
+                let style = if self.input_ui.message_below_request() {
+                    Theme::input_prompt()
+                } else {
+                    style
+                };
+                DividerCaption::new(captions, style)
+            });
         // Stay on the top rule in every composer mode so overlays do not hide
         // the reviewer. Follow the rule color; warning only when no model.
         let right = (slot == ComposerDividerSlot::Top)
@@ -159,6 +172,13 @@ impl App {
     /// Longest-first left captions for the top rule: the vim mode, the
     /// shell mode, or both, while the free-text composer is showing.
     fn composer_mode_captions(&self) -> Vec<String> {
+        if self.input_ui.message_below_request() {
+            return self
+                .tab_goes_to_message()
+                .then(|| TO_MESSAGE.to_owned())
+                .into_iter()
+                .collect();
+        }
         if !matches!(self.input_ui.composer(), ComposerMode::Input) {
             return Vec::new();
         }
@@ -184,58 +204,11 @@ impl App {
         self.refresh_composer_attachment_layout_cache(width);
         let composer_copy_hovered = self.input_ui.hovered_composer_copy();
         let in_setup = self.setup_step().is_some();
+        if self.input_ui.message_below_request() {
+            return self.message_frame(width);
+        }
         match self.input_ui.composer() {
-            ComposerMode::Input => {
-                let focused_paste = self
-                    .focused_paste_segment()
-                    .map(|segment| segment.start..segment.end());
-                let highlighted = self.input_ui.selection_range().or(focused_paste);
-                let mut lines = self.composer_attachment_lines(width);
-                let InputFrame {
-                    lines: text_lines,
-                    cursor,
-                } = input_frame(
-                    self.input_ui.text(),
-                    if self.composer_vim_mode() == Some(VimMode::Normal) {
-                        normal_cursor(self.input_ui.buffer())
-                    } else {
-                        self.input_ui.cursor()
-                    },
-                    content_width(width),
-                    highlighted,
-                );
-                let mut text_lines = text_lines;
-                for (index, line) in text_lines.iter_mut().enumerate() {
-                    line.spans.insert(
-                        0,
-                        if index == 0 {
-                            Span::styled(PROMPT_PREFIX, Theme::dim())
-                        } else {
-                            Span::raw(" ".repeat(prompt_width()))
-                        },
-                    );
-                }
-                if self.input_ui.text().is_empty() && self.input_ui.shell_mode().is_none() {
-                    let placeholder = if self.composer_shows_abort_hint() {
-                        "esc abort"
-                    } else {
-                        "Type a message"
-                    };
-                    text_lines[0]
-                        .spans
-                        .push(Span::styled(placeholder, Theme::dim()));
-                }
-                lines.extend(text_lines);
-                ComposerFrame::new(
-                    lines,
-                    Position {
-                        x: (cursor.x + prompt_width() as u16).min(width.saturating_sub(1) as u16),
-                        y: cursor
-                            .y
-                            .saturating_add(self.composer_attachment_row_count(width) as u16),
-                    },
-                )
-            }
+            ComposerMode::Input => self.message_frame(width),
             // Overlay pickers paint over the composer, so they own no rows here.
             ComposerMode::Picker(picker) => {
                 let cursor = Position {
@@ -266,7 +239,6 @@ impl App {
             }
             ComposerMode::SecretInput(secret) => secret_input_frame(secret, width),
             ComposerMode::ProxyMonitor(wizard) => wizard.frame(width),
-            ComposerMode::SecretAsk(ask) => secret_ask_frame(ask, width),
             ComposerMode::TextInput(input) => text_input_frame(input, width),
             ComposerMode::TranscriptSearch(search) => transcript_search_frame(search, width),
             ComposerMode::InteractivePending(pending) => {
@@ -282,31 +254,112 @@ impl App {
                 width,
                 /*return_to_parent*/ modal.parent_picker.is_some(),
             ),
+            request @ (ComposerMode::Questionnaire(_)
+            | ComposerMode::Approval(_)
+            | ComposerMode::SecretAsk(_)) => self
+                .request_frame(request, width, viewport_height)
+                .expect("a request has a frame"),
+            ComposerMode::Panel(_) | ComposerMode::Side => {
+                ComposerFrame::new(Vec::new(), Position { x: 0, y: 0 })
+            }
+        }
+    }
+
+    /// The message box: its attachments, then its text.
+    fn message_frame(&self, width: usize) -> ComposerFrame {
+        let focused_paste = self
+            .focused_paste_segment()
+            .map(|segment| segment.start..segment.end());
+        let highlighted = self.input_ui.selection_range().or(focused_paste);
+        let mut lines = self.composer_attachment_lines(width);
+        let InputFrame {
+            lines: text_lines,
+            cursor,
+        } = input_frame(
+            self.input_ui.text(),
+            if self.composer_vim_mode() == Some(VimMode::Normal) {
+                normal_cursor(self.input_ui.buffer())
+            } else {
+                self.input_ui.cursor()
+            },
+            content_width(width),
+            highlighted,
+        );
+        let mut text_lines = text_lines;
+        for (index, line) in text_lines.iter_mut().enumerate() {
+            line.spans.insert(
+                0,
+                if index == 0 {
+                    Span::styled(PROMPT_PREFIX, Theme::dim())
+                } else {
+                    Span::raw(" ".repeat(prompt_width()))
+                },
+            );
+        }
+        if self.input_ui.text().is_empty() && self.input_ui.shell_mode().is_none() {
+            let placeholder = if self.composer_shows_abort_hint() {
+                "esc abort"
+            } else {
+                "Type a message"
+            };
+            text_lines[0]
+                .spans
+                .push(Span::styled(placeholder, Theme::dim()));
+        }
+        lines.extend(text_lines);
+        ComposerFrame::new(
+            lines,
+            Position {
+                x: (cursor.x + prompt_width() as u16).min(width.saturating_sub(1) as u16),
+                y: cursor
+                    .y
+                    .saturating_add(self.composer_attachment_row_count(width) as u16),
+            },
+        )
+    }
+
+    /// The rows of `request`; `None` for a mode that is no request.
+    pub(super) fn request_frame(
+        &self,
+        request: &ComposerMode,
+        width: usize,
+        viewport_height: usize,
+    ) -> Option<ComposerFrame> {
+        let keys = self.input_ui.request_keys(Instant::now());
+        match request {
             ComposerMode::Questionnaire(questionnaire) => {
-                let frame = questionnaire_frame(questionnaire, width);
-                ComposerFrame {
+                let frame = questionnaire_frame(questionnaire, width, keys);
+                Some(ComposerFrame {
                     choice_hits: frame
                         .hits
                         .into_iter()
                         .map(|hit| hit.map_target(ComposerChoice::Questionnaire))
                         .collect(),
                     ..ComposerFrame::new(frame.lines, frame.cursor)
-                }
+                })
             }
             ComposerMode::Approval(approval) => {
-                let frame = approval_frame(approval, width, viewport_height);
-                ComposerFrame {
+                let frame = approval_frame(approval, width, viewport_height, keys);
+                Some(ComposerFrame {
                     choice_hits: frame
                         .hits
                         .into_iter()
                         .map(|hit| hit.map_target(ComposerChoice::Approval))
                         .collect(),
                     ..ComposerFrame::new(frame.lines, Position { x: 0, y: 0 })
-                }
+                })
             }
-            ComposerMode::Panel(_) | ComposerMode::Side => {
-                ComposerFrame::new(Vec::new(), Position { x: 0, y: 0 })
-            }
+            ComposerMode::SecretAsk(ask) => Some(secret_ask_frame(ask, width, keys)),
+            ComposerMode::Input
+            | ComposerMode::Picker(_)
+            | ComposerMode::SecretInput(_)
+            | ComposerMode::ProxyMonitor(_)
+            | ComposerMode::TextInput(_)
+            | ComposerMode::InteractivePending(_)
+            | ComposerMode::InlineChoice(_)
+            | ComposerMode::Panel(_)
+            | ComposerMode::TranscriptSearch(_)
+            | ComposerMode::Side => None,
         }
     }
 
