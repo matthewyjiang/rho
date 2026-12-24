@@ -11,9 +11,10 @@
 //! upgrade leaves a note the next TUI shows once
 //! ([`super::upgrade_2x_note`]).
 //!
-//! Where the files cannot be written, as when `config.toml` links into a
-//! read-only folder, it stays as it is and the process reads it as upgraded
-//! ([`unsaved`]). The next start tries again.
+//! A `config.toml` that cannot be written, as one that links into a
+//! read-only folder, stays as it is, and the process reads it as upgraded
+//! ([`unsaved`]). The next start tries again. The backup and the other files
+//! are there by then, so whatever saves the upgrade later loses nothing.
 
 use std::{
     collections::HashMap,
@@ -34,10 +35,10 @@ use crate::config_writer::{write_bytes_atomically, ReplaceError, Replacement};
 /// What one upgrade did, for the startup notice and the TUI's note.
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) struct Upgraded {
-    /// The 2.x `config.toml`, as it was: the backup, or the file itself when
-    /// [`Self::unsaved`].
-    pub(crate) original: PathBuf,
-    /// Why the upgrade is only in this process's memory.
+    /// The 2.x `config.toml`, as it was.
+    pub(crate) backup: PathBuf,
+    /// Why `config.toml` could not be written, so that the upgrade of it is
+    /// only in this process's memory.
     pub(crate) unsaved: Option<String>,
     /// What [`migrate_2x`] changed, in order.
     pub(crate) report: Vec<Change>,
@@ -45,7 +46,7 @@ pub(crate) struct Upgraded {
     /// store already held a different value, which was kept.
     pub(crate) already_set: Vec<String>,
     /// Why the plaintext web-search keys did not reach the credential
-    /// store. They are in [`Self::original`] only.
+    /// store. They are in [`Self::backup`] only.
     pub(crate) secrets_error: Option<String>,
 }
 
@@ -99,14 +100,7 @@ pub(crate) fn upgrade_2x(
         return Ok(None);
     };
 
-    // The first reason a file could not be written. `config.toml` then stays
-    // as it is, so that the next start does the whole upgrade.
-    let mut unsaved = None;
-    let mut original_at = config_path.to_owned();
-    match back_up(config_path, &original) {
-        Ok(backup) => original_at = backup,
-        Err(error) => unsaved = Some(error),
-    }
+    let backup = back_up(config_path, &original)?;
     let mut already_set = Vec::new();
     for (file, path, moved) in [
         (
@@ -140,16 +134,10 @@ pub(crate) fn upgrade_2x(
         if text == existing.clone().unwrap_or_default() {
             continue;
         }
-        let backed_up = existing
-            .as_deref()
-            .map_or(Ok(()), |existing| back_up(&path, existing).map(drop));
-        let written = match backed_up {
-            Ok(()) => replace(&path, existing.as_deref(), &text)?,
-            Err(error) => Written::No(error),
-        };
-        if let Written::No(error) = written {
-            unsaved.get_or_insert(error);
+        if let Some(existing) = &existing {
+            back_up(&path, existing)?;
         }
+        replace(&path, existing.as_deref(), &text)?;
     }
 
     let agent = ConfigDocument::from(migrated.agent);
@@ -181,17 +169,17 @@ pub(crate) fn upgrade_2x(
             Err(error) => secrets_error = Some(format!("{error:#}")),
         }
     }
-    if unsaved.is_none() {
-        if let Written::No(error) = replace(config_path, Some(&original), &agent.text())? {
-            unsaved = Some(error);
+    let unsaved = match replace(config_path, Some(&original), &agent.text()) {
+        Ok(()) => None,
+        // The file is as it was.
+        Err(error) if matches!(error.downcast_ref(), Some(ReplaceError::Io(_))) => {
+            Some(format!("{error:#}"))
         }
-    }
+        Err(error) => return Err(error),
+    };
     let upgraded = Upgraded {
-        original: match unsaved {
-            Some(_) => config_path.to_owned(),
-            None => original_at,
-        },
-        unsaved: unsaved.map(|error| format!("{error:#}")),
+        backup,
+        unsaved,
         report: migrated.report,
         already_set,
         secrets_error,
@@ -231,21 +219,31 @@ pub(crate) enum Severity {
 impl Upgraded {
     /// The lines startup prints: where the original is, what moved where,
     /// and one warning for everything that was not carried over. An upgrade
-    /// that was not saved runs at every start, so it is one line.
+    /// that was not saved runs at every start, which then names only what
+    /// needs the user to act.
     pub(crate) fn notice(&self, config_path: &Path) -> Vec<String> {
-        if let Some(error) = &self.unsaved {
-            return vec![format!(
-                "warning: could not update {} from the rho 2.x layout ({error}); using its settings without saving them",
-                config_path.display()
-            )];
-        }
-        let header = format!(
-            "note: updated {} from the rho 2.x layout; the original is at {}",
-            config_path.display(),
-            self.original.display()
-        );
+        let (header, changes) = match &self.unsaved {
+            None => (
+                format!(
+                    "note: updated {} from the rho 2.x layout; the original is at {}",
+                    config_path.display(),
+                    self.backup.display()
+                ),
+                self.changes(),
+            ),
+            Some(error) => (
+                format!(
+                    "warning: could not update {} from the rho 2.x layout ({error}); using its settings without saving them",
+                    config_path.display()
+                ),
+                self.changes()
+                    .into_iter()
+                    .filter(|(severity, _)| *severity == Severity::Warning)
+                    .collect(),
+            ),
+        };
         std::iter::once(header)
-            .chain(self.changes().into_iter().map(|(severity, line)| {
+            .chain(changes.into_iter().map(|(severity, line)| {
                 let prefix = match severity {
                     Severity::Note => "note",
                     Severity::Warning => "warning",
@@ -316,7 +314,7 @@ impl Upgraded {
                 format!(
                     "could not move {} to the credential store ({error}); set them again from the copy in {}",
                     stored.join(", "),
-                    self.original.display()
+                    self.backup.display()
                 ),
             )),
         }
@@ -362,27 +360,17 @@ fn read(path: &Path) -> anyhow::Result<Option<String>> {
     }
 }
 
-/// Whether [`replace`] wrote the file.
-enum Written {
-    Yes,
-    /// It cannot be, for this reason, and is as it was.
-    No(anyhow::Error),
-}
-
 /// Replaces `path`, which was read as `read`, with `text`. An edit someone
 /// saved since stays, and fails the upgrade: the next start runs it again
 /// on what the file then holds. Another rho upgrading the file at the same
 /// time leaves the same text, which is as good.
-fn replace(path: &Path, read: Option<&str>, text: &str) -> anyhow::Result<Written> {
-    let context = || format!("failed to write {}", path.display());
-    match crate::settled_file::replace(path, read, text) {
-        Ok(Replacement::Done) => Ok(Written::Yes),
-        Ok(Replacement::Changed) if self::read(path)?.as_deref() == Some(text) => Ok(Written::Yes),
-        Err(error @ ReplaceError::Io(_)) => {
-            Ok(Written::No(anyhow::Error::from(error).context(context())))
-        }
-        Err(error @ ReplaceError::Stranded { .. }) => Err(error).with_context(context),
-        Ok(Replacement::Changed) => anyhow::bail!(
+fn replace(path: &Path, read: Option<&str>, text: &str) -> anyhow::Result<()> {
+    let replaced = crate::settled_file::replace(path, read, text)
+        .with_context(|| format!("failed to write {}", path.display()))?;
+    match replaced {
+        Replacement::Done => Ok(()),
+        Replacement::Changed if self::read(path)?.as_deref() == Some(text) => Ok(()),
+        Replacement::Changed => anyhow::bail!(
             "{} was edited while rho updated it from the 2.x layout; start rho again",
             path.display()
         ),

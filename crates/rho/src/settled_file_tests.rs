@@ -247,7 +247,7 @@ fn a_first_read_waits_for_a_mode_in_a_file_just_saved() {
         (CUT, half, half),
         (CUT, QUIET_WITHOUT_MODE, Duration::ZERO),
         (SUPERVISED, Duration::ZERO, QUIET),
-        (SUPERVISED, QUIET - STEP, QUIET),
+        (CUT, QUIET - STEP, QUIET_WITHOUT_MODE - QUIET + STEP),
         ("permission_mode = \"plan\"\n", Duration::ZERO, QUIET),
         (BYPASS, Duration::ZERO, QUIET),
         (BYPASS, half, Duration::ZERO),

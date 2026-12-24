@@ -119,8 +119,8 @@ fn a_home_saved_by_2x_loads_with_its_settings() {
             TuiSettings::load(dir.path()).unwrap(),
             config.permission_mode,
             config.credential_store,
-            std::fs::read_to_string(&upgraded.original).unwrap(),
-            upgraded.original,
+            std::fs::read_to_string(&upgraded.backup).unwrap(),
+            upgraded.backup,
         ),
         (
             TuiSettings {
@@ -178,7 +178,7 @@ fn values_in_the_3_0_files_win_and_rewritten_files_are_backed_up() {
     assert_eq!(
         (
             upgraded.already_set,
-            upgraded.original,
+            upgraded.backup,
             read(dir.path(), "config.toml.2x.bak.1"),
             read(dir.path(), "config.toml.2x.bak"),
             read(dir.path(), "tui.toml"),
@@ -377,52 +377,123 @@ fn an_upgrade_finished_by_another_rho_is_as_good() {
     assert!(upgraded.unwrap().is_some());
 }
 
-// Covers: a 2.x config that links into a read-only folder does not stop rho:
-// every start uses its settings, the permission mode first, and says in one
-// line that they were not saved, without a note for the TUI. The file stays
-// as it is until rho can write it, and the next save of a setting then
-// saves the upgrade with it.
+/// A home whose `config.toml` holds `text` and links into a folder that
+/// lets nobody write.
+#[cfg(unix)]
+struct Linked {
+    home: tempfile::TempDir,
+    store: tempfile::TempDir,
+}
+
+#[cfg(unix)]
+impl Linked {
+    fn holding(text: &str) -> Self {
+        let linked = Self {
+            home: tempfile::tempdir().unwrap(),
+            store: tempfile::tempdir().unwrap(),
+        };
+        write(linked.store.path(), "config.toml", text);
+        let target = linked.store.path().join("config.toml");
+        std::os::unix::fs::symlink(target, linked.config()).unwrap();
+        linked.set_mode(0o555);
+        linked
+    }
+
+    fn config(&self) -> std::path::PathBuf {
+        self.home.path().join("config.toml")
+    }
+
+    fn set_mode(&self, mode: u32) {
+        use std::{fs::Permissions, os::unix::fs::PermissionsExt};
+
+        std::fs::set_permissions(self.store.path(), Permissions::from_mode(mode)).unwrap();
+    }
+}
+
+// Covers: a 2.x config that cannot be written does not stop rho: every start
+// uses its settings, the permission mode first, and says in one line that
+// they were not saved, without a note for the TUI. The file stays as it is
+// until rho can write it, and the next save of a setting then saves the
+// upgrade with it.
 // Owner: config upgrade
 #[cfg(unix)]
 #[test]
 fn a_config_that_cannot_be_written_is_upgraded_in_memory() {
-    use std::{fs::Permissions, os::unix::fs::PermissionsExt};
-
-    let (home, store) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
     let original = format!("# kept in a read-only folder\n{SAVED_BY_2X}");
-    write(store.path(), "config.toml", &original);
-    let path = home.path().join("config.toml");
-    std::os::unix::fs::symlink(store.path().join("config.toml"), &path).unwrap();
-    let mode = |mode| std::fs::set_permissions(store.path(), Permissions::from_mode(mode)).unwrap();
-    mode(0o555);
+    let linked = Linked::holding(&original);
+    let (home, path) = (linked.home.path(), linked.config());
 
     for _ in 0..2 {
-        let upgraded = upgrade(home.path()).expect("the file still holds 2.x keys");
-        assert_eq!(
-            (upgraded.original.as_path(), upgraded.notice(&path).len()),
-            (path.as_path(), 1)
-        );
+        let upgraded = upgrade(home).expect("the file still holds 2.x keys");
+        assert_eq!(upgraded.notice(&path).len(), 1);
     }
     let config = Config::load(Some(path.clone())).unwrap();
-    let unsaved = Config::edit(&path, |config| config.rtk = false).is_err();
+    let refused = Config::edit(&path, |config| config.rtk = false).is_err();
     let unchanged = Config::edit(&path, |_| ()).is_ok();
-    mode(0o755);
+    linked.set_mode(0o755);
     assert_eq!(
-        (config.permission_mode, unsaved, unchanged),
+        (config.permission_mode, refused, unchanged),
         (PermissionMode::Plan, true, true)
     );
-    assert!(TuiSettings::load(home.path()).unwrap().zen_mode);
-    assert_eq!(crate::config::take_upgrade_note(home.path()), None);
+    assert!(TuiSettings::load(home).unwrap().zen_mode);
+    assert_eq!(crate::config::take_upgrade_note(home), None);
     assert_eq!(
-        read(store.path(), "config.toml").as_deref(),
+        read(linked.store.path(), "config.toml").as_deref(),
         Some(original.as_str())
     );
 
     Config::edit(&path, |config| config.rtk = false).unwrap();
-    assert!(upgrade(home.path()).is_none());
+    assert!(upgrade(home).is_none());
     let config = Config::load(Some(path)).unwrap();
     assert_eq!(
         (config.permission_mode, config.rtk),
         (PermissionMode::Plan, false)
     );
+    assert_eq!(
+        read(home, "config.toml.2x.bak").as_deref(),
+        Some(original.as_str())
+    );
+}
+
+// Covers: a web-search key the credential store refuses is named at every
+// start on such a config, since web search then goes without it.
+// Owner: config upgrade
+#[cfg(unix)]
+#[test]
+fn an_unsaved_upgrade_still_says_which_keys_were_not_stored() {
+    let linked = Linked::holding("web_search_exa_api_key = \"exa-key\"\n# linked\n");
+    let path = linked.config();
+    let upgraded = upgrade_2x(&path, linked.home.path(), |_, _| {
+        anyhow::bail!("no keyring here")
+    });
+    linked.set_mode(0o755);
+    let notice = upgraded.unwrap().unwrap().notice(&path);
+    assert_eq!(notice.len(), 2);
+    assert!(notice[1].contains("web_search_exa_api_key"), "{notice:?}");
+}
+
+// Covers: without a backup of the 2.x file, or with a TUI file that cannot be
+// written, rho does not go on in memory: a later save would replace the only
+// copy of what those hold.
+// Owner: config upgrade
+#[test]
+fn an_upgrade_that_would_lose_settings_stops() {
+    for blocked in ["config.toml.2x.bak", "clients/tui.toml"] {
+        let dir = tempfile::tempdir().unwrap();
+        write(dir.path(), "config.toml", SAVED_BY_2X);
+        std::fs::create_dir_all(dir.path().join(blocked)).unwrap();
+
+        let upgraded = upgrade_2x(&dir.path().join("config.toml"), dir.path(), |_, _| {
+            Ok(Vec::new())
+        });
+
+        assert_eq!(
+            (
+                upgraded.is_err(),
+                read(dir.path(), "config.toml").as_deref()
+            ),
+            (true, Some(SAVED_BY_2X)),
+            "{blocked}"
+        );
+    }
 }

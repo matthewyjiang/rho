@@ -162,10 +162,11 @@ impl<'a> Reading<'a> {
         };
         if !last.is_some_and(|last| reading.look.found_the_same_as(&last.look)) {
             reading.quiet = reading.quiet_time();
-            // Younger than that, a save may be pausing right now: it gets the
-            // whole time from here.
+            // A save of a younger file may be pausing right now, so the short
+            // wait begins only here.
             let age = reading.look.age();
-            if age >= QUIET && !last.is_some_and(|last| reading.lost_some_of(last)) {
+            let counts = age >= QUIET || reading.quiet == QUIET_WITHOUT_MODE;
+            if counts && !last.is_some_and(|last| reading.lost_some_of(last)) {
                 reading.same_before = age;
             }
         }
@@ -203,7 +204,7 @@ impl<'a> Reading<'a> {
 
     /// Whether the text counts now; an error once the wait is over.
     ///
-    /// A first read waits for a missing mode no longer than
+    /// While the mode is unknown, a read waits for one no longer than
     /// [`QUIET_WITHOUT_MODE`] in all, also when the file changes meanwhile:
     /// after that, [`QUIET`] since the last change is enough.
     fn settled(&self) -> io::Result<bool> {
