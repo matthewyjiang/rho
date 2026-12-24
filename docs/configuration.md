@@ -90,6 +90,10 @@ cycle_permission_mode = "alt+m"
 
 `/config` and `--save` rewrite only what you changed and keep your comments and formatting. A save that would leave the file invalid writes nothing.
 
+When another program has just changed `config.toml`, Rho uses the new settings once the file has stayed the same for a quarter of a second, so it does not take a half-saved file as your settings. If the edit removed a `permission_mode` stricter than Bypass, a Rho process that had read the file before waits two seconds instead. If the file is still changing two seconds after that, new sessions and `rho run` stop with an error that names it.
+
+A program that stops halfway through a save for longer than this wait, usually a quarter of a second, can still be read too early. A slow command writing to the file can do that. A Rho process that starts during such a save has not read the file before, so it waits only the quarter of a second, and can start in Bypass if the file does not yet hold your `permission_mode`.
+
 ## Common settings
 
 | Goal | Where |
@@ -130,9 +134,12 @@ cycle_permission_mode = "alt+m"
 | Context | Auto compaction and max output bytes |
 | Tools | Inline shell, edit tool, RTK, codemode, web search, SpaceXSI image generation |
 | Git | Where session worktrees start |
+| Notifications | How long a request waits before its push notification goes |
 | Display | The TUI's own settings in `clients/tui.toml`: zen mode, reasoning display, output streaming, header hints, notifications, cache miss notices, collapsed tool-output lines, prompt history, editing mode, update check |
 
-The theme and **Clear prompt history** at the bottom apply to this terminal only. To pick the credential store, run `rho credential-store set` ([Credential store](/authentication-and-models#where-credentials-live)).
+A change the daemon refuses shows why under the list, and nothing is saved.
+
+The theme and **Clear prompt history** at the bottom are this machine's TUI's own. To pick the credential store, run `rho credential-store set` ([Credential store](/authentication-and-models#where-credentials-live)).
 
 If a hand edit breaks the file, the TUI shows the error. Open sessions keep the last good settings, and new sessions fail to open until you fix it.
 
@@ -141,7 +148,7 @@ When a change applies:
 - Immediately: the Display settings, and concurrent agents.
 - From the next turn of each loaded session: advisor mode, the advisor model and reasoning, auto compaction, and the codemode mode.
 - New sessions: everything else, including the default model, permission mode, edit tool, and web search. `/model`, `/permissions`, and `/fast` change the current session.
-- Restart: keybindings and the theme in `tui.toml`.
+- Restart: hand edits to `tui.toml`, the keybindings and the theme. `/theme` applies and saves a theme at once.
 
 `/advisor` turns the advisor on or off, and `/advisor model` picks its model. See [Advisor mode](/configuration/advisor-mode).
 
@@ -149,7 +156,7 @@ When `cache_miss_notices` is on, a completed turn that re-billed a large uncache
 
 `show_header_hints` controls the keyboard hint block under the session header. It defaults to on. Turning it off hides the shortcut list; a signed-out session still shows its `/login` hints.
 
-`notifications` defaults to on. While the terminal is unfocused, Rho notifies when an approval or questionnaire opens or a turn finishes; queued follow-ups notify once, when Rho waits for you again. iTerm2, WezTerm, Ghostty, and kitty get an OSC 9 desktop notification. Other terminals, and anything inside tmux or screen, get a terminal bell. Rho only knows the terminal is unfocused if it reports focus changes; in tmux, set `focus-events on`. Under [Herdr](/integrations/herdr) Rho sends none, because Herdr shows pane state itself.
+`notifications` defaults to on. While the terminal is unfocused, Rho notifies when an approval or questionnaire opens or a turn finishes or fails, naming the session by its title, or by its folder until it has one; a turn you stop sends none, and queued follow-ups notify once, when Rho waits for you again. iTerm2, WezTerm, Ghostty, and kitty get an OSC 9 desktop notification. Other terminals, and anything inside tmux or screen, get a terminal bell. Rho only knows the terminal is unfocused if it reports focus changes; in tmux, set `focus-events on`. Under [Herdr](/integrations/herdr) Rho sends none, because Herdr shows pane state itself.
 
 Separately from `notifications`, Rho reports its state to terminals that support the [Program Status Protocol](https://www.superlogical.com/rex/docs/build/program-status) (OSC 7501), such as Ghostty, so tabs and agent dashboards can show it:
 

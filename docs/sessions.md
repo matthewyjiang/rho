@@ -37,6 +37,8 @@ New sessions use one folder per session:
   seen-files.jsonl # which version of each file the agent last saw
 ```
 
+The transcript keeps the diff of each file change and how many tools each `codemode` script called, so the TUI shows a resumed session's tool cards as they were. They are never sent to a model. So a session file can hold file contents from edits, including a secret, also when workspace rewind is off; exports leave the diffs out. A one-line value given through [`request_secret`](/tools-workspace#secrets) is masked. Older Rho versions open these sessions without the diffs and leave them in the file.
+
 Rho still opens legacy flat transcripts directly:
 
 ```text

@@ -1,12 +1,13 @@
-//! Desktop notifications for when a turn finishes or needs the user while the
-//! terminal is unfocused.
+//! Whether the person sees the session: desktop notifications for when a turn
+//! ends or needs them while the terminal is unfocused, and when to tell the
+//! daemon they saw it (`rho/session/seen`).
 //!
-//! Owners report attention events directly: approval and questionnaire
-//! prompts call [`TerminalNotifier::user_wait`], which notifies at once, and
-//! each finished turn calls [`TerminalNotifier::turn_finished`]. A finished
-//! turn is held until the event loop is about to wait for input
-//! ([`TerminalNotifier::take_ready`]), so queued follow-ups notify once at
-//! the end instead of after every turn.
+//! Approval and questionnaire prompts notify at once. How a turn ended
+//! ([`TerminalNotifier::turn_ended`]) is held until the event loop is about
+//! to wait for input ([`TerminalNotifier::take_ready`]), so queued follow-ups
+//! notify once at the end instead of after every turn. A session at rest is
+//! held the same way until the person looks at it
+//! ([`TerminalNotifier::take_seen`]).
 
 use std::io::{self, Write};
 
@@ -47,26 +48,54 @@ impl NotificationChannel {
         }
     }
 
-    /// Bytes that deliver `body` on this channel.
-    pub(super) fn encode(self, body: &str) -> Vec<u8> {
+    /// Bytes that deliver `message` about `session` on this channel. The
+    /// name goes last, where a terminal may cut it.
+    fn encode(self, message: &str, session: &str) -> Vec<u8> {
         match self {
-            Self::Osc9 => format!("\x1b]9;rho: {body}\x07").into_bytes(),
+            Self::Osc9 => {
+                // A control character would end the sequence early.
+                let session = session.replace(char::is_control, " ");
+                format!("\x1b]9;rho: {message} · {session}\x07").into_bytes()
+            }
             Self::Bell => b"\x07".to_vec(),
         }
     }
 }
 
-/// Decides when to notify. Owned by the TUI app; holds no terminal handle.
-/// Whether notifications are enabled at all is the caller's policy.
+/// What a notification says happened in the session.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Notification {
+    TurnFinished,
+    TurnFailed,
+    /// A prompt now waits on the user.
+    Wait(UserWait),
+}
+
+impl Notification {
+    const fn message(self) -> &'static str {
+        match self {
+            Self::TurnFinished => "turn finished",
+            Self::TurnFailed => "turn failed",
+            Self::Wait(wait) => wait.message(),
+        }
+    }
+}
+
+/// Decides when to notify and when the session was seen. Owned by the TUI
+/// app; holds no terminal handle. Whether notifications are enabled at all is
+/// the caller's policy.
 #[derive(Debug)]
 pub(super) struct TerminalNotifier {
     channel: NotificationChannel,
     /// Terminals report focus changes, not the initial focus. The user just
     /// launched Rho, so start focused; terminals without focus reporting
-    /// never notify.
+    /// never notify, and count as watched.
     focused: bool,
-    /// A turn finished since the event loop last waited for input.
-    finished_turn: bool,
+    /// How the last turn ended, if the event loop has not waited for input
+    /// since.
+    ended_turn: Option<Notification>,
+    /// The session came to rest, and the person has not looked at it since.
+    unseen: bool,
 }
 
 impl TerminalNotifier {
@@ -74,7 +103,8 @@ impl TerminalNotifier {
         Self {
             channel,
             focused: true,
-            finished_turn: false,
+            ended_turn: None,
+            unseen: false,
         }
     }
 
@@ -88,26 +118,33 @@ impl TerminalNotifier {
         }
     }
 
-    pub(super) fn turn_finished(&mut self) {
-        self.finished_turn = true;
+    /// Holds what to say of the turn that just ended, in place of any turn
+    /// before it: `None` for one the user stopped.
+    pub(super) fn turn_ended(&mut self, says: Option<Notification>) {
+        self.ended_turn = says;
     }
 
-    /// Bytes for a prompt that now waits on the user.
-    pub(super) fn user_wait(&self, wait: UserWait) -> Option<Vec<u8>> {
-        self.encode(wait.message())
+    /// What to say of the last turn once the event loop is about to wait for
+    /// input.
+    pub(super) fn take_ready(&mut self) -> Option<Notification> {
+        self.ended_turn.take()
     }
 
-    /// Bytes for finished turns once the event loop is about to wait for
-    /// input. Clears them either way.
-    pub(super) fn take_ready(&mut self) -> Option<Vec<u8>> {
-        if !std::mem::take(&mut self.finished_turn) {
-            return None;
-        }
-        self.encode("turn finished")
+    /// Bytes that tell an unfocused terminal of `notification` in the
+    /// session named `session`.
+    pub(super) fn encode(&self, notification: Notification, session: &str) -> Option<Vec<u8>> {
+        (!self.focused).then(|| self.channel.encode(notification.message(), session))
     }
 
-    fn encode(&self, body: &str) -> Option<Vec<u8>> {
-        (!self.focused).then(|| self.channel.encode(body))
+    /// The followed session shows at rest: attached so, or its turn ended.
+    pub(super) fn session_rested(&mut self) {
+        self.unseen = true;
+    }
+
+    /// Whether the person now sees the session for the first time since it
+    /// came to rest. `on_screen` is whether the terminal shows it.
+    pub(super) fn take_seen(&mut self, on_screen: bool) -> bool {
+        self.focused && on_screen && std::mem::take(&mut self.unseen)
     }
 }
 

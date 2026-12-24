@@ -214,6 +214,8 @@ fn candidate_item(candidate: &AttachCandidate) -> PickerItem {
         detail: Some(candidate_detail(candidate, subagent::unix_now_secs()).into()),
         badge: Some(nav_badge(candidate)),
         selection_verb: Some("attach"),
+        // Pasted from elsewhere, such as `rho attach`.
+        search_terms: vec![candidate.run_id.clone()],
         ..PickerItem::new(
             candidate_title(candidate).to_owned(),
             candidate.run_id.clone(),
@@ -247,6 +249,7 @@ fn session_item(started: &StartedSession) -> PickerItem {
         detail: Some(session_detail(started).into()),
         badge: Some(rail_badge(started.state, None)),
         selection_verb: Some("attach"),
+        search_terms: vec![started.session.as_str().to_owned()],
         ..PickerItem::new(started.title.clone(), started.session.as_str().to_owned())
     }
 }

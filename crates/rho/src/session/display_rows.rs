@@ -117,26 +117,14 @@ impl StoredDisplayRow {
                         message,
                     },
                     _,
-                ) => Ok(StoredDisplayMessage {
-                    timestamp,
-                    message,
-                    key: None,
-                    subagent: None,
-                    message_origin: None,
-                }),
+                ) => Ok(StoredDisplayMessage::new(timestamp, message)),
                 (
                     Self::Inline {
                         timestamp: None,
                         message,
                     },
                     DisplayRowFormat::ModelRefs,
-                ) => Ok(StoredDisplayMessage {
-                    timestamp: timestamp.to_owned(),
-                    message,
-                    key: None,
-                    subagent: None,
-                    message_origin: None,
-                }),
+                ) => Ok(StoredDisplayMessage::new(timestamp.to_owned(), message)),
                 (Self::Model(index), DisplayRowFormat::ModelRefs) => {
                     let message = model.get(index).ok_or_else(|| {
                         anyhow::anyhow!(
@@ -145,13 +133,10 @@ impl StoredDisplayRow {
                             model.len()
                         )
                     })?;
-                    Ok(StoredDisplayMessage {
-                        timestamp: timestamp.to_owned(),
-                        message: message.clone(),
-                        key: None,
-                        subagent: None,
-                        message_origin: None,
-                    })
+                    Ok(StoredDisplayMessage::new(
+                        timestamp.to_owned(),
+                        message.clone(),
+                    ))
                 }
                 (
                     Self::Inline {

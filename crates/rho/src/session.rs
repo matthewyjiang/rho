@@ -18,6 +18,7 @@ mod agent_identity;
 mod append_cursor;
 pub(crate) mod catalog;
 mod delete;
+mod display_marks;
 mod display_rows;
 mod engine;
 mod engine_change;

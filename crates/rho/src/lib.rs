@@ -68,6 +68,7 @@ mod session;
 mod session_environment;
 mod session_secrets;
 mod session_temp_dir;
+mod settled_file;
 mod skills;
 mod sqlite_support;
 mod stdio;

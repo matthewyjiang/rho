@@ -270,7 +270,7 @@ const REMOVED_COMMANDS: &[(&str, &str)] = &[
 pub(crate) fn removed_command_notice(name: &str) -> Option<&'static str> {
     REMOVED_COMMANDS
         .iter()
-        .find_map(|(removed, notice)| (*removed == name).then_some(*notice))
+        .find_map(|(removed, notice)| removed.eq_ignore_ascii_case(name).then_some(*notice))
 }
 
 // Keep alphabetical by `name` so the slash palette stays sorted as commands are added.

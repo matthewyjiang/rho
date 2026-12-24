@@ -2,6 +2,7 @@ use pretty_assertions::assert_eq;
 
 use super::DaemonCompactTurn;
 use crate::tui::{
+    activity::{ActivityPhase, ActivityStatus},
     daemon_events::{Rest, TurnState},
     rewind_actions::RewindConfirmation,
     tests::test_app,
@@ -194,5 +195,33 @@ async fn a_turn_end_leaves_no_rewind_confirmation_from_before_it() {
     assert_eq!(
         (open_before, app.open_rewind_confirmation()),
         (Some(stale), None)
+    );
+}
+
+// Covers: a turn that waits in line again says so even when what it did
+// before arrives late, and goes on from that once it has its slot rather
+// than starting over.
+// Owner: daemon transcript (unit seam; a PTY cannot order the two events)
+#[tokio::test]
+async fn a_turn_back_in_line_is_queued_until_it_runs_on() {
+    let mut app = test_app();
+    app.show_daemon_turn(TurnState::Running).await;
+    app.show_daemon_turn(TurnState::Queued).await;
+    app.turn
+        .set_activity_phase(ActivityPhase::WaitingForProvider);
+    let shown = |app: &crate::tui::App| match app.activity_status() {
+        Some(ActivityStatus::Parent { phase, .. }) => Some(phase),
+        _ => None,
+    };
+
+    let in_line = shown(&app);
+    app.show_daemon_turn(TurnState::Running).await;
+
+    assert_eq!(
+        [in_line, shown(&app)],
+        [
+            Some(ActivityPhase::Queued),
+            Some(ActivityPhase::WaitingForProvider)
+        ]
     );
 }
