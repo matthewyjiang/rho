@@ -40,6 +40,7 @@ use crate::{
             wire::session_from_wire,
         },
         mesh::addressed::Addressed,
+        session_runtime::saved_model,
     },
     caller_context::ModeCap,
     session::{InUseBy, Session as StoredSession, SessionEngine, SessionInUse, SessionOrigin},
@@ -116,8 +117,8 @@ impl Sessions {
 
     /// Reopens saved session `id` from its file, with what `with` brings,
     /// and records its turns on the session's last job, or a new one when
-    /// no daemon has run it. One no client opens runs in no more permissive
-    /// a mode than `within` (see `unattended.rs`).
+    /// no daemon has run it. One no client opens runs on its own model, in
+    /// no more permissive a mode than `within` (see `unattended.rs`).
     pub(super) async fn reopen(
         &self,
         id: &SessionId,
@@ -159,6 +160,7 @@ impl Sessions {
             ..record
         });
         let job = record.job().id.clone();
+        let own_model = saved_model(&stored);
         let opened = open_session(
             Opening::Saved(stored),
             with,
@@ -177,7 +179,7 @@ impl Sessions {
         .await?;
         // Before it is added, which may start a turn.
         let opened = match within {
-            Some(cap) => opened.held_within(cap).await?,
+            Some(cap) => opened.held_to(own_model.as_ref(), cap).await?,
             None => opened,
         };
         let session = self.add(record, opened, first).await?;

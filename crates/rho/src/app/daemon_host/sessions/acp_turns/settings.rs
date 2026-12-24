@@ -304,4 +304,4 @@ impl super::AcpTurns {
 
 #[cfg(test)]
 #[path = "settings_tests.rs"]
-mod tests;
+pub(in crate::app::daemon_host::sessions) mod tests;

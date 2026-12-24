@@ -3,7 +3,7 @@ use std::{path::PathBuf, sync::Arc, time::SystemTime};
 use pretty_assertions::assert_eq;
 use rho_protocol::{
     self as wire, ContentBlock, ErrorCode, IdempotencyKey, InputAnswer, InputRequestId,
-    SessionPromptParams, TurnId,
+    SessionPromptParams, SessionSetup, TurnId,
 };
 use rho_sdk::model::Message;
 use tempfile::TempDir;
@@ -12,6 +12,7 @@ use tokio::{sync::mpsc, time::timeout};
 use super::super::{
     inputs::Asker,
     job_record::SessionJobRecord,
+    open::OpenWith,
     pull_request_wake::watch_for_tests,
     reopen::FirstTurn,
     test_events::{approval, elicitation, plan, question},
@@ -858,8 +859,9 @@ async fn a_starter_loaded_while_its_owed_turn_runs_hears_its_end_until_delivered
 // Covers: a starter that loads, as a lead does after a restart, is told
 // once that a session that reports to it and is not loaded stopped without
 // the report it owes, quoting its last answer, and hears nothing of it
-// again once that notice was delivered; but nothing of one that pull
-// request news reopens, which may still report. A miss leaves a lead
+// again once that notice was delivered, though it watches a pull request;
+// but nothing of one the idle unload took, which waits on its pull request
+// alone and may still report. A miss leaves a lead
 // waiting on a stopped workstream for good, tells it twice, or tells it a
 // session that watches its pull request stopped.
 // Owner: daemon wake for started sessions, across a restart.
@@ -868,9 +870,12 @@ async fn a_loading_starter_hears_once_of_an_unloaded_session_that_stopped_owing_
     #[derive(Debug)]
     enum Child {
         Unloaded,
-        OpensForNews,
+        KeptForNews,
+        /// A daemon's end unloaded it, with what else it waited for; the
+        /// daemon opens it should its pull request have news.
+        UnloadedWatching,
     }
-    for child in [Child::Unloaded, Child::OpensForNews] {
+    for child in [Child::Unloaded, Child::KeptForNews, Child::UnloadedWatching] {
         let (root, home) = (TempDir::new().unwrap(), TempDir::new().unwrap());
         let forge = ScriptedForge::new();
         let sessions = Sessions::new(
@@ -906,7 +911,17 @@ async fn a_loading_starter_hears_once_of_an_unloaded_session_that_stopped_owing_
             .unwrap();
         match child {
             Child::Unloaded => {}
-            Child::OpensForNews => {
+            Child::KeptForNews => {
+                let opening = OpenWith {
+                    environment: starter.environment.current(),
+                    setup: SessionSetup::default(),
+                    grant: CallerContext::ROOT,
+                };
+                sessions
+                    .pull_requests
+                    .keep_opening_for_tests(&session, opening);
+            }
+            Child::UnloadedWatching => {
                 let opening = SavedOpening::of(&starter);
                 sessions.jobs.set_opening(&id, opening);
                 let watching = sessions.pull_requests.inbox(&session, root.path());
@@ -930,8 +945,8 @@ async fn a_loading_starter_hears_once_of_an_unloaded_session_that_stopped_owing_
             },
         };
         let expected = match child {
-            Child::Unloaded => vec![stopped],
-            Child::OpensForNews => Vec::new(),
+            Child::Unloaded | Child::UnloadedWatching => vec![stopped],
+            Child::KeptForNews => Vec::new(),
         };
         assert_eq!((told, again), (expected, Vec::new()), "{child:?}");
     }

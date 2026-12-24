@@ -132,8 +132,8 @@ impl PullRequestWake {
         }
     }
 
-    /// Whether the idle unload's opening of session `id` is kept.
-    #[cfg(test)]
+    /// Whether the idle unload's opening of session `id` is kept, so pull
+    /// request news reopens it.
     pub(super) fn keeps_opening(&self, id: &SessionId) -> bool {
         self.kept()
             .get(id)
@@ -375,6 +375,12 @@ impl PullRequestWake {
     pub(super) async fn merge_for_tests(&self, forge: &ScriptedForge, minutes: u64) {
         forge.set_merged(TEST_PULL_REQUEST);
         self.service.tick(TEST_WATCHED_AT + minutes * 60_000).await;
+    }
+
+    /// Keeps `opening` for session `id`, as an idle unload does for a
+    /// session that watches a pull request.
+    pub(super) fn keep_opening_for_tests(&self, id: &SessionId, opening: OpenWith) {
+        self.kept().entry(id.clone()).or_default().opening = Some(opening);
     }
 
     /// The daemon's wake requests, the poller's and its own, which no

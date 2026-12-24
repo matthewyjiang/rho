@@ -11,7 +11,7 @@ use crate::{
 };
 
 /// Claude Code's session agent, bound as a daemon session's root is.
-fn claude_code(cwd: &std::path::Path) -> ExternalAgent {
+pub(in crate::app::daemon_host::sessions) fn claude_code(cwd: &std::path::Path) -> ExternalAgent {
     let environment = SessionEnvironment::default();
     let catalog = AgentCatalog::discover(cwd, environment.project_trust()).unwrap();
     let definition = catalog.find("claude-cli").unwrap().definition.clone();

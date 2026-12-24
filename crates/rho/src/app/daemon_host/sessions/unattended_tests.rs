@@ -1,24 +1,31 @@
 use std::{path::PathBuf, sync::Arc};
 
 use pretty_assertions::assert_eq;
+use rho_protocol::{SessionChange, SessionConfigureParams};
 use serde_json::json;
 use tempfile::TempDir;
 
 use super::*;
 use crate::{
     app::{
-        daemon_host::jobs::{StarterNotice, TurnEnd, WorkLeft},
         daemon_host::{
-            jobs::{JobId, JobRegistry, JobStore, TurnRecord, WordChange},
-            sessions::{
-                pull_request_wake::watch_for_tests,
-                test_sessions::{load, opened_unadded, Load},
+            jobs::{
+                JobId, JobRegistry, JobState, JobStore, StarterNotice, TurnEnd, TurnRecord,
+                WordChange, WorkLeft,
             },
+            sessions::{
+                acp_turns::{settings::tests::claude_code, AcpTurns},
+                pull_request_wake::watch_for_tests,
+                test_sessions::{isolated_delete_home, load, opened_unadded, Load},
+            },
+            wire::session_to_wire,
         },
         peer_sessions::{PeerEvent, PeerNotice, PeerTurnEnd},
         pull_requests::ScriptedForge,
+        session_runtime::HangUntilCancel,
     },
     caller_context::{Access, Scope, Workspaces},
+    session::{SessionOrigin, SessionProvenance},
     workspace::ProjectTrust,
 };
 
@@ -234,7 +241,7 @@ async fn a_session_opens_in_no_looser_a_mode_than_it_had() {
             home.path(),
             ScriptedForge::new(),
         );
-        let provider = Arc::new(crate::app::session_runtime::HangUntilCancel);
+        let provider = Arc::new(HangUntilCancel);
         let (_, mut opened) = opened_unadded(
             &sessions,
             &root,
@@ -251,7 +258,10 @@ async fn a_session_opens_in_no_looser_a_mode_than_it_had() {
             .await
             .unwrap();
 
-        let held = opened.held_within(ModeCap(had)).await.expect("it opens");
+        let held = opened
+            .held_to(/*own*/ None, ModeCap(had))
+            .await
+            .expect("it opens");
 
         let Engine::Rho(runtime) = &held.engine else {
             panic!("a session on Rho's loop");
@@ -262,6 +272,135 @@ async fn a_session_opens_in_no_looser_a_mode_than_it_had() {
             "opens in {opens_in:?}, was in {had:?}"
         );
     }
+}
+
+// Covers: a session another runtime's agent runs is held to the mode it was
+// last in too. A miss runs Claude Code in a looser mode with nobody there.
+// Owner: daemon opening of a session with no client.
+#[tokio::test]
+async fn an_agents_session_opens_in_no_looser_a_mode_than_it_had() {
+    let Some(home) = isolated_delete_home() else {
+        return;
+    };
+    let root = TempDir::new().unwrap();
+    let sessions = Sessions::new(
+        Arc::new(JobRegistry::open(JobStore::open(&home).unwrap())),
+        &home,
+        ScriptedForge::new(),
+    );
+    let mut agent = claude_code(root.path());
+    agent.set_permission_mode(PermissionMode::Bypass).unwrap();
+    let turns = AcpTurns::create(
+        SessionId::new(),
+        root.path().to_owned(),
+        agent,
+        SessionProvenance {
+            origin: SessionOrigin::Daemon,
+            parent: None,
+            started_by: None,
+        },
+    )
+    .unwrap();
+    let provider = Arc::new(HangUntilCancel);
+    let (_, opened) = opened_unadded(
+        &sessions,
+        &root,
+        Load::Saved,
+        provider,
+        /*parent*/ None,
+    )
+    .await;
+    let opened = OpenedSession {
+        engine: Engine::Acp(Box::new(turns)),
+        ..opened
+    };
+
+    let held = opened
+        .held_to(/*own*/ None, ModeCap(PermissionMode::Plan))
+        .await
+        .expect("it opens");
+
+    let Engine::Acp(turns) = &held.engine else {
+        panic!("a session on Claude Code");
+    };
+    assert_eq!(
+        turns.options().permission_mode.current,
+        rho_protocol::PermissionMode::Plan
+    );
+}
+
+// Covers: a session whose own model the login cannot sign in to, which
+// opened on the config's instead, is refused, as one that cannot be opened;
+// one on its own model opens. A miss sends a conversation to another
+// provider with nobody there, and leaves the session on it for good.
+// Owner: daemon opening of a session with no client.
+#[tokio::test]
+async fn a_session_opens_on_its_own_model_or_not_at_all() {
+    let mut opens = Vec::new();
+    for own_provider in ["openai", "anthropic"] {
+        let (root, home) = (TempDir::new().unwrap(), TempDir::new().unwrap());
+        let sessions = Sessions::new(
+            Arc::new(JobRegistry::open(JobStore::open(home.path()).unwrap())),
+            home.path(),
+            ScriptedForge::new(),
+        );
+        let provider = Arc::new(HangUntilCancel);
+        let (_, opened) = opened_unadded(
+            &sessions,
+            &root,
+            Load::Saved,
+            provider,
+            /*parent*/ None,
+        )
+        .await;
+        let Engine::Rho(runtime) = &opened.engine else {
+            panic!("a session on Rho's loop");
+        };
+        let own = CurrentModel {
+            provider: own_provider.into(),
+            ..runtime.current_model()
+        };
+        let held = opened
+            .held_to(Some(&own), ModeCap(PermissionMode::Bypass))
+            .await;
+        opens.push(held.map(|_| ()).map_err(|error| cannot_open(&error)));
+    }
+    assert_eq!(opens, [Ok(()), Err(true)]);
+}
+
+// Covers: a mode a person sets while the session is loaded is the one the
+// daemon opens it in later. A miss reopens a session a person put in Plan in
+// the mode it first opened in.
+// Owner: daemon opening of a session with no client.
+#[tokio::test]
+async fn a_changed_mode_is_the_one_the_session_opens_in_next() {
+    let (root, home) = (TempDir::new().unwrap(), TempDir::new().unwrap());
+    let sessions = Sessions::new(
+        Arc::new(JobRegistry::open(JobStore::open(home.path()).unwrap())),
+        home.path(),
+        ScriptedForge::new(),
+    );
+    let session = load(&sessions, &root, Load::Waking).await;
+    let saved = || sessions.jobs.get(&session.job).unwrap().opening.unwrap();
+    let opened_with = saved();
+
+    sessions
+        .configure(SessionConfigureParams {
+            session: session_to_wire(session.id.clone()),
+            change: SessionChange::PermissionMode {
+                mode: rho_protocol::PermissionMode::Plan,
+            },
+        })
+        .await
+        .unwrap();
+
+    assert_eq!(
+        saved(),
+        SavedOpening {
+            permission_mode: ModeCap(PermissionMode::Plan),
+            ..opened_with
+        }
+    );
 }
 
 // Covers: news for a session the daemon cannot open tells the session it
@@ -327,6 +466,6 @@ async fn a_starter_hears_once_that_its_session_could_not_be_opened() {
     assert_eq!(told, [vec![notice], Vec::new()]);
     assert_eq!(
         sessions.jobs.get(&id).unwrap().state,
-        crate::app::daemon_host::jobs::JobState::Ended(TurnEnd::Failed(error))
+        JobState::Ended(TurnEnd::Failed(error))
     );
 }

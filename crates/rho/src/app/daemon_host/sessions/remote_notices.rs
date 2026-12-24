@@ -138,9 +138,10 @@ impl Sessions {
             &reach.outbox,
             self.jobs.all_remote_ends(continues),
         );
-        let news_opens = self.opened_by_news();
         let wakes = |session: &rho_sdk::SessionId| {
-            loaded.contains(session) || continues(session) || news_opens.contains(session)
+            loaded.contains(session)
+                || continues(session)
+                || self.pull_requests.keeps_opening(session)
         };
         for to in self.jobs.remote_reported_to() {
             let starter = Addressed::There(to.clone());

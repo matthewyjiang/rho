@@ -6,7 +6,7 @@ use tempfile::TempDir;
 use super::*;
 use crate::{
     app::{
-        daemon_host::jobs::{JobStore, StarterNotice, WordChange},
+        daemon_host::jobs::{JobRecord, JobStore, StarterNotice, WordChange},
         mesh::addressed::Addressed,
     },
     caller_context::CallerContext,

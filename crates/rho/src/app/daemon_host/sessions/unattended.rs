@@ -17,6 +17,9 @@
 //!   `RHO_TRUST_PROJECT_*` neither add to it nor take from it, so a
 //!   client that opened the session finds it trusting what it did.
 //! - Its grant is its last turn's, held to its job's limit.
+//! - It runs on the model its file keeps, or is not opened: the login may
+//!   lack that model's key, and nobody is there to see its conversation go
+//!   to another provider.
 //! - It asks questions and for secrets, and draws surfaces, only if it did.
 //!
 //! What is saved holds no secret: [`SavedOpening`] has no field that could.
@@ -42,7 +45,7 @@ use super::{
     writing, LoadedSession, Sessions,
 };
 use crate::{
-    app::{mesh::addressed::Addressed, session_options},
+    app::{mesh::addressed::Addressed, session_options, session_runtime::CurrentModel},
     caller_context::{CallerContext, ModeCap},
     client_variables::ClientVariables,
     permission::PermissionMode,
@@ -206,14 +209,40 @@ impl LoadedSession {
 
 impl OpenedSession {
     /// This session in the most permissive mode it offers within `cap`: as
-    /// it opened, when that already is. Shut down when it cannot run in one.
-    pub(super) async fn held_within(mut self, cap: ModeCap) -> Result<Self, RpcError> {
-        match self.hold_within(cap).await {
+    /// it opened, when that already is. Shut down when it cannot run in one,
+    /// or opened on another model than `own`, the one its file keeps.
+    pub(super) async fn held_to(
+        mut self,
+        own: Option<&CurrentModel>,
+        cap: ModeCap,
+    ) -> Result<Self, RpcError> {
+        let held = match self.on_its_model(own) {
+            Ok(()) => self.hold_within(cap).await,
+            Err(error) => Err(error),
+        };
+        match held {
             Ok(()) => Ok(self),
             Err(error) => {
                 self.engine.shutdown().await;
                 Err(open_failed(error))
             }
+        }
+    }
+
+    /// Whether it runs on `own`, the model its file keeps, if it keeps one:
+    /// an open that cannot use it falls back to the config's.
+    fn on_its_model(&self, own: Option<&CurrentModel>) -> anyhow::Result<()> {
+        let runs_on = match &self.engine {
+            Engine::Rho(runtime) => runtime.current_model(),
+            // It signs in by itself, on the model its folder keeps.
+            Engine::Acp(_) => return Ok(()),
+        };
+        match own {
+            Some(own) if *own != runs_on => anyhow::bail!(
+                "Rho can't use its model, {}, by itself. Open the session to go on",
+                own.model
+            ),
+            Some(_) | None => Ok(()),
         }
     }
 
@@ -323,8 +352,8 @@ impl Sessions {
     /// Shows that session `id` could not be opened, as `error` says, on its
     /// job, and tells the session it reports to.
     fn show_not_opened(&self, id: &SessionId, error: &RpcError) {
-        // The turn a restart interrupted still continues once a client
-        // attaches, and tells of its own end.
+        // The turn a restart interrupted still continues once the session
+        // opens, and tells of its own end.
         if self.restart_resumes.waits(id) {
             return;
         }

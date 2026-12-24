@@ -9,13 +9,11 @@
 //! ([`JobRegistry::delivered`]): a daemon restart before then tells it
 //! again as the starter loads.
 
-use std::collections::HashMap;
-
 use serde::{Deserialize, Serialize};
 
 use crate::app::{mesh::addressed::Addressed, peer_sessions::Stop, starter_report::ReportId};
 
-use super::{persist, reports, JobRegistry};
+use super::{latest_session_jobs, persist, reports, JobRegistry};
 use crate::app::daemon_host::jobs::{
     JobId, JobRecord, JobState, JobStore, JobSubject, TurnEnd, TurnRecord,
 };
@@ -141,20 +139,7 @@ impl JobRegistry {
     /// completed, as the latest job of its turns recorded them. One whose
     /// last turn ended otherwise was told so.
     pub(in crate::app::daemon_host) fn reporters(&self) -> Vec<Reporter> {
-        let jobs = self.lock();
-        let mut latest: HashMap<&rho_sdk::SessionId, &JobRecord> = HashMap::new();
-        for record in jobs.values() {
-            let JobSubject::Session { session } = &record.subject else {
-                continue;
-            };
-            let later = latest
-                .get(session)
-                .is_none_or(|last| (last.created_at, &last.id) < (record.created_at, &record.id));
-            if later {
-                latest.insert(session, record);
-            }
-        }
-        latest
+        latest_session_jobs(&self.lock())
             .into_iter()
             .filter(|(_, record)| matches!(record.state, JobState::Ended(TurnEnd::Completed)))
             .filter_map(|(session, record)| {
