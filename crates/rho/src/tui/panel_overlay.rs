@@ -39,6 +39,7 @@ impl PanelOverlay {
             Self::Todo(overlay) => overlay,
             Self::Background(overlay) => overlay.as_ref(),
             Self::Sessions(overlay) => overlay.as_ref(),
+            Self::Triggers(overlay) => overlay.as_ref(),
         }
     }
 
@@ -54,6 +55,7 @@ impl PanelOverlay {
             Self::Todo(overlay) => overlay,
             Self::Background(overlay) => overlay.as_mut(),
             Self::Sessions(overlay) => overlay.as_mut(),
+            Self::Triggers(overlay) => overlay.as_mut(),
         }
     }
 
@@ -70,6 +72,7 @@ impl PanelOverlay {
             Self::Todo(overlay) => Box::new(overlay),
             Self::Background(overlay) => overlay,
             Self::Sessions(overlay) => overlay,
+            Self::Triggers(overlay) => overlay,
         }
     }
 

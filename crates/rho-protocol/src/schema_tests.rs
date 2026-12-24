@@ -584,6 +584,16 @@ fn enums_marked_open_read_unknown_values_as_unknown() {
             reads_as(unseen_kind(), TreeRowContent::Unknown),
         ),
         ("TreeTurnEnd", reads_as(unseen(), TreeTurnEnd::Unknown)),
+        ("TriggerHold", reads_as(unseen_kind(), TriggerHold::Unknown)),
+        (
+            "TriggerRunAnswer",
+            reads_as(unseen_kind(), TriggerRunAnswer::Unknown),
+        ),
+        (
+            "TriggerTarget",
+            reads_as(unseen_kind(), TriggerTarget::Unknown),
+        ),
+        ("TriggerTime", reads_as(unseen_kind(), TriggerTime::Unknown)),
         ("TurnErrorKind", reads_as(unseen(), TurnErrorKind::Unknown)),
         ("TurnOutcome", reads_as(unseen_tag(), TurnOutcome::Unknown)),
         (

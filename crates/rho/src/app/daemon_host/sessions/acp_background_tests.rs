@@ -48,6 +48,7 @@ fn sources<'a>(
         workflows,
         surfaces: None,
         pull_requests: None,
+        triggers: None,
         peer_sessions: None,
         answers: None,
     }

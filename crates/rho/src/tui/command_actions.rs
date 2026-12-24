@@ -127,6 +127,7 @@ impl App {
                 self.open_sessions_view(super::sessions_view::Scope::All);
                 Ok(())
             }
+            CommandId::Triggers => self.execute_triggers_command(),
             CommandId::Export => self.execute_export_command(&invocation),
             CommandId::Mcp => {
                 let command = super::mcp_actions::McpCommand::parse(&invocation.args);

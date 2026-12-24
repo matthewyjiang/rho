@@ -562,11 +562,12 @@ fn bind_rho_capabilities(
 fn may_omit_unavailable_tool(tool: &ToolCapability, role: AgentRole) -> bool {
     match tool {
         // Only a session whose client draws A2UI surfaces offers `ui`, and
-        // only a daemon root session offers the pull request and browser
-        // tools.
+        // only a daemon root session offers the pull request, trigger and
+        // browser tools.
         ToolCapability::Questionnaire
         | ToolCapability::Ui
         | ToolCapability::PullRequests
+        | ToolCapability::Triggers
         | ToolCapability::Browser => true,
         ToolCapability::Agent
         | ToolCapability::Agents
