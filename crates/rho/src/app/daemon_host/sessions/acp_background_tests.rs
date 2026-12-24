@@ -96,8 +96,11 @@ async fn a_turn_commits_only_the_results_its_run_delivered() {
         let manager = manager(root.path());
         let workflows = WorkflowRunTracker::new();
         workflow(&workflows, "wf-1", /*finished*/ true);
-        let delivery =
-            BackgroundDelivery::bind(SESSION_ID.to_owned(), sources(&manager, &workflows), None);
+        let delivery = BackgroundDelivery::bind(
+            SESSION_ID.to_owned(),
+            sources(&manager, &workflows),
+            /*held*/ None,
+        );
 
         let (turn, mailbox) =
             TurnDelivery::start(delivery, AgentActivity::default(), /*report*/ None);
@@ -173,8 +176,11 @@ async fn a_turn_is_sent_nothing_while_the_served_tools_are_busy() {
         let lending = budget_turn.run(budgeted, Lending::WhileAgentBlocked);
         tokio::pin!(lending);
         let activity = budget_turn.model.activity();
-        let delivery =
-            BackgroundDelivery::bind(SESSION_ID.to_owned(), sources(&manager, &workflows), None);
+        let delivery = BackgroundDelivery::bind(
+            SESSION_ID.to_owned(),
+            sources(&manager, &workflows),
+            /*held*/ None,
+        );
         let (mut turn, mut mailbox) =
             TurnDelivery::start(delivery, activity.clone(), /*report*/ None);
 
@@ -260,8 +266,11 @@ async fn a_turn_that_marked_a_report_is_sent_no_result() {
         let root = tempfile::tempdir().unwrap();
         let manager = manager(root.path());
         let workflows = WorkflowRunTracker::new();
-        let delivery =
-            BackgroundDelivery::bind(SESSION_ID.to_owned(), sources(&manager, &workflows), None);
+        let delivery = BackgroundDelivery::bind(
+            SESSION_ID.to_owned(),
+            sources(&manager, &workflows),
+            /*held*/ None,
+        );
         let report = StarterReport::to(here("starter"));
         let (mut turn, mut mailbox) =
             TurnDelivery::start(delivery, AgentActivity::default(), Some(report.clone()));

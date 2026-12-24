@@ -209,7 +209,8 @@ async fn a_steer_does_not_replace_a_claude_workers_report() {
         vec![say("noted the steer"), end()],
     ];
     stage.script_prompts_in(&folder, 1, prompts);
-    let (mut follower, _) = Follower::attach(&stage.sandbox, &worker, Vec::new(), None).await;
+    let (mut follower, _) =
+        Follower::attach(&stage.sandbox, &worker, Vec::new(), /*after*/ None).await;
     let approval = next_input(&mut follower).await;
     let steer = SessionSteerParams {
         session: worker.clone(),
