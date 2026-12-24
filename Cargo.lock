@@ -5213,7 +5213,7 @@ dependencies = [
 
 [[package]]
 name = "rho-sdk"
-version = "6.10.1"
+version = "6.11.0"
 dependencies = [
  "chrono",
  "pretty_assertions",
