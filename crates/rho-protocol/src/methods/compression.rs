@@ -53,7 +53,7 @@ pub enum Compression {
 ///
 /// # Next major
 ///
-/// NEXT_MAJOR(rho-protocol): add compression, host_info, bridge_device and bridge_peer to HelloParams and remove HelloQuery and HelloQueried.
+/// NEXT_MAJOR(rho-protocol): add compression, host_info, hooks_setting, bridge_device and bridge_peer to HelloParams and remove HelloQuery and HelloQueried.
 ///
 /// `HelloParams` has only public fields and is not `#[non_exhaustive]`, so
 /// a field is a major change. Until then the schema publishes
@@ -81,6 +81,13 @@ pub struct HelloQuery {
     /// the hello.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub host_info: bool,
+    /// The client knows the daemon's setting that trusts projects' hooks
+    /// (`behavior.trust_project_hooks`): a request of its whose
+    /// `environment` leaves out `RHO_TRUST_PROJECT_HOOKS`, or has it empty,
+    /// goes by that setting. From any other client such a request trusts no
+    /// project's hooks, as its own switch for them may be off.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub hooks_setting: bool,
     /// The bridge device whose token opened the connection: the name of
     /// the token `rho daemon serve --http` authenticated the WebSocket
     /// with, which the bridge sets on every hello it relays, replacing any
@@ -122,6 +129,7 @@ impl HelloQuery {
             params,
             compression: Vec::new(),
             host_info: false,
+            hooks_setting: false,
             bridge_device: None,
             bridge_peer: None,
         }
@@ -130,6 +138,13 @@ impl HelloQuery {
     /// Asks for the daemon's machine in the answer ([`Self::host_info`]).
     pub fn with_host_info(mut self) -> Self {
         self.host_info = true;
+        self
+    }
+
+    /// Says the client knows the daemon's hooks setting
+    /// ([`Self::hooks_setting`]).
+    pub fn with_hooks_setting(mut self) -> Self {
+        self.hooks_setting = true;
         self
     }
 

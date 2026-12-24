@@ -6,7 +6,7 @@ use std::sync::Arc;
 use rho_protocol::{
     methods::{ForgeAct, SessionPullRequestLink, SessionPullRequestUnlink},
     ForgeActParams, ForgePullRequestAction, PullRequestId, PullRequestRead, PullRequestState,
-    PullRequestTarget, SessionPullRequestLinkParams, SessionPullRequestUnlinkParams,
+    PullRequestTarget, SessionId, SessionPullRequestLinkParams, SessionPullRequestUnlinkParams,
 };
 
 use super::super::pull_requests::{Answer, Subject};
@@ -20,6 +20,8 @@ pub(in crate::tui) enum Act {
     Unlink {
         id: PullRequestId,
         url: String,
+        /// The session to unlink it from; none for the one `/pr` is of.
+        from: Option<SessionId>,
     },
     /// Have the forge do `action`.
     Forge {
@@ -39,7 +41,8 @@ pub(in crate::tui) struct Ended {
     pub(in crate::tui) act: Act,
     /// Whose pull requests `answer` and `linked` are.
     pub(in crate::tui) subject: Subject,
-    /// How often the daemon had told of their set when it was sent.
+    /// How often the daemon had told of the followed session's set when it
+    /// was sent.
     pub(in crate::tui) told: u64,
     /// What happened, or why it did not.
     pub(in crate::tui) said: Result<String, String>,
@@ -105,7 +108,7 @@ impl Act {
                     Err(error) => (Err(could_not(error.to_string())), None, None),
                 }
             }
-            (Self::Unlink { id, url }, Subject::Session(session)) => {
+            (Self::Unlink { id, url, .. }, Subject::Session(session)) => {
                 let params = SessionPullRequestUnlinkParams::new(session, url);
                 match daemon.ask::<SessionPullRequestUnlink>(&params).await {
                     Ok(unlinked) => (

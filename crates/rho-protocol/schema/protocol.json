@@ -2846,7 +2846,7 @@
       "additionalProperties": {
         "type": "string"
       },
-      "description": "A client's environment variables, which a daemon session's children\nsee in place of the daemon's own (#1659): its tools' commands and\nbackground processes (minus provider credentials), its MCP servers,\nhooks, and OpenAPI sources, its CLI subagents and Claude Code advisor\n(credentials included), and the workflow runs it starts. Values are\nsecrets: the daemon never logs or saves them.\n\nIts `RHO_TRUST_PROJECT_*` variables are the session's project trust\nwhen it opens or reopens the session: the daemon's own environment\ngrants none. A later prompt's do not change it.\n\nIts credential variables, such as `OPENAI_API_KEY`, and its\n`RHO_CREDENTIAL_STORE` are the session's too, from when it opens or\nreopens until the daemon unloads it: the session's models sign in with\nthem, and a variable in the daemon's own environment never does (#1779).\nWithout the variables the session reads the daemon's own credential\nstore.",
+      "description": "A client's environment variables, which a daemon session's children\nsee in place of the daemon's own (#1659): its tools' commands and\nbackground processes (minus provider credentials), its MCP servers,\nhooks, and OpenAPI sources, its CLI subagents and Claude Code advisor\n(credentials included), and the workflow runs it starts. Values are\nsecrets: the daemon never logs or saves them.\n\nIts `RHO_TRUST_PROJECT_*` variables are the session's project trust\nwhen it opens or reopens the session: the daemon's own environment\ngrants none. A later prompt's do not change it. Without\n`RHO_TRUST_PROJECT_HOOKS`, or with it empty, the daemon's setting\ndecides for a client that knows it ([`super::HelloQuery::hooks_setting`]),\nand any other's trusts no hooks.\n\nIts credential variables, such as `OPENAI_API_KEY`, and its\n`RHO_CREDENTIAL_STORE` are the session's too, from when it opens or\nreopens until the daemon unloads it: the session's models sign in with\nthem, and a variable in the daemon's own environment never does (#1779).\nWithout the variables the session reads the daemon's own credential\nstore.",
       "type": "object"
     },
     "ClientInfo": {
@@ -7636,10 +7636,34 @@
             }
           ],
           "description": "The repository it is in; absent outside one, as for a folder that\nis gone or one git cannot read, and with an `error`."
+        },
+        "repos": {
+          "description": "For a folder in no repository, the repositories it holds up to two\nfolders below `project`, such as `<project>/<repo>` and\n`<project>/src/<repo>`, most recently used first. Hidden folders and\nsymlinks are passed over, and a repository's own folders are not\nsearched. A client asks [`GIT_DIFF`] of each for its changes. Absent\notherwise, and from a daemon before it.",
+          "items": {
+            "$ref": "#/$defs/GitFolderRepo"
+          },
+          "type": "array"
+        },
+        "repos_cut_short": {
+          "description": "Whether the daemon's search for `repos` stopped at its time limit,\nas for a folder on a disk that stopped answering: `repos` holds\nthose found by then, and there may be more. Absent otherwise.",
+          "type": "boolean"
         }
       },
       "required": [
         "project"
+      ],
+      "type": "object"
+    },
+    "GitFolderRepo": {
+      "description": "One of the repositories in a folder that is not in a repository itself,\nsuch as `~/work/app` in `~/work`; see [`GitFolder::repos`].",
+      "properties": {
+        "folder": {
+          "$ref": "#/$defs/HostPath",
+          "description": "The repository's own folder, as an absolute path below\n[`GitFolder::project`]. A session's pull requests name the\nrepository by the same path ([`super::RepoPullRequest::folder`])."
+        }
+      },
+      "required": [
+        "folder"
       ],
       "type": "object"
     },
@@ -8048,7 +8072,7 @@
       "type": "object"
     },
     "HelloQuery": {
-      "description": "What [`super::HELLO`] reads: [`HelloParams`], flat, and what that struct\ncannot take in a protocol minor. A daemon that reads only\n[`HelloParams`] ignores the rest.\n\n# Next major\n\nNEXT_MAJOR(rho-protocol): add compression, host_info, bridge_device and bridge_peer to HelloParams and remove HelloQuery and HelloQueried.\n\n`HelloParams` has only public fields and is not `#[non_exhaustive]`, so\na field is a major change. Until then the schema publishes\n[`super::HELLO`] with this type, and a client that offers compression\nsends it with [`super::HelloQueried`].",
+      "description": "What [`super::HELLO`] reads: [`HelloParams`], flat, and what that struct\ncannot take in a protocol minor. A daemon that reads only\n[`HelloParams`] ignores the rest.\n\n# Next major\n\nNEXT_MAJOR(rho-protocol): add compression, host_info, hooks_setting, bridge_device and bridge_peer to HelloParams and remove HelloQuery and HelloQueried.\n\n`HelloParams` has only public fields and is not `#[non_exhaustive]`, so\na field is a major change. Until then the schema publishes\n[`super::HELLO`] with this type, and a client that offers compression\nsends it with [`super::HelloQueried`].",
       "properties": {
         "bridge_device": {
           "description": "The bridge device whose token opened the connection: the name of\nthe token `rho daemon serve --http` authenticated the WebSocket\nwith, which the bridge sets on every hello it relays, replacing any\nthe client sent. A client sends none itself.\n\nThe daemon cannot tell the bridge's connection from another of the\nsame user's processes, so it trusts this only as far as it trusts\nthat user: it marks the caller's own device\n([`crate::Caller::bridge_device`]), which decides only which device\na call acting for the caller's own device acts for, such as a push\nregistration ([`crate::DEVICE_PUSH_REGISTER`]), and grants nothing.",
@@ -8096,6 +8120,10 @@
             "$ref": "#/$defs/Compression"
           },
           "type": "array"
+        },
+        "hooks_setting": {
+          "description": "The client knows the daemon's setting that trusts projects' hooks\n(`behavior.trust_project_hooks`): a request of its whose\n`environment` leaves out `RHO_TRUST_PROJECT_HOOKS`, or has it empty,\ngoes by that setting. From any other client such a request trusts no\nproject's hooks, as its own switch for them may be off.",
+          "type": "boolean"
         },
         "host_info": {
           "description": "Asks the daemon to answer with what [`super::HOST_INFO`] would, as\n[`super::HelloAnswer::host_info`], saving that round trip. Only a\nperson's frontend that declares [`super::ClientCapability::Answer`]\ngets it, from a daemon that serves host calls\n([`super::DaemonFeature::Host`]); the answer waits for it as long as\n[`super::HOST_INFO`] would, holding up what the client sent after\nthe hello.",
@@ -8985,7 +9013,7 @@
       "properties": {
         "environment": {
           "$ref": "#/$defs/ClientEnvironment",
-          "description": "The asking client's environment, whose `RHO_TRUST_PROJECT_HOOKS`\ndecides whether the project's hooks file loads, as for a session that\nclient opens. Absent, it does not."
+          "description": "The asking client's environment, whose `RHO_TRUST_PROJECT_HOOKS`\ndecides whether the project's hooks file loads, as for a session that\nclient opens. Without it, the daemon's setting decides for a client\nthat knows it ([`super::HelloQuery::hooks_setting`]), and the file\ndoes not load for any other."
         },
         "workspace": {
           "description": "The directory a session would open in, whose project's hooks file\nto list. Absent, only the user's is.",
@@ -9080,6 +9108,22 @@
         }
       ],
       "description": "What a [`SESSION_HOOKS_RELOAD`] did."
+    },
+    "HooksTrustSetParams": {
+      "description": "Params of [`HOOKS_TRUST_SET`].",
+      "properties": {
+        "trusted": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "trusted"
+      ],
+      "type": "object"
+    },
+    "HooksTrustSetResponse": {
+      "description": "Result of [`HOOKS_TRUST_SET`].",
+      "type": "object"
     },
     "HostInfo": {
       "description": "Result of [`HOST_INFO`]. Protocol minors may add fields.",
@@ -15070,6 +15114,11 @@
           "type": "string"
         },
         {
+          "const": "not_loaded",
+          "description": "The session did not load something that waits for a person's choice.",
+          "type": "string"
+        },
+        {
           "const": "unreadable",
           "description": "Rho stopped watching a pull request it could not read.",
           "type": "string"
@@ -15215,6 +15264,19 @@
           "required": [
             "kind",
             "name"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "The project's hooks file, which the session did not load because\nnobody chose whether Rho trusts projects' hooks: `rho/hooks/trust/set`\nchooses. Such a card is for the person alone; no model reads it.",
+          "properties": {
+            "kind": {
+              "const": "project_hooks",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind"
           ],
           "type": "object"
         },
@@ -18032,6 +18094,23 @@
             "pull_request"
           ],
           "type": "object"
+        },
+        {
+          "description": "The pull request of the branch of one of the repositories the\nsession's folder holds, by its `folder` as\n[`SessionPullRequests::repos`] names it. One the session does not\nfollow is [`crate::ErrorCode::InvalidParams`], as is this target\nsent to a daemon before it.",
+          "properties": {
+            "folder": {
+              "$ref": "#/$defs/HostPath"
+            },
+            "kind": {
+              "const": "repo",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "folder"
+          ],
+          "type": "object"
         }
       ]
     },
@@ -18602,6 +18681,24 @@
       },
       "required": [
         "max_bytes"
+      ],
+      "type": "object"
+    },
+    "RepoPullRequest": {
+      "description": "One repository a session's workspace holds, in\n[`SessionPullRequests::repos`].",
+      "properties": {
+        "branch": {
+          "$ref": "#/$defs/BranchPullRequest",
+          "description": "The branch it has checked out, and its pull request."
+        },
+        "folder": {
+          "$ref": "#/$defs/HostPath",
+          "description": "Its folder, absolute."
+        }
+      },
+      "required": [
+        "folder",
+        "branch"
       ],
       "type": "object"
     },
@@ -24085,6 +24182,23 @@
             "$ref": "#/$defs/LinkedPullRequest"
           },
           "type": "array"
+        },
+        "repos": {
+          "description": "When the workspace is in no repository but holds some, up to two\nfolders below it, those on a branch other than their `origin`'s\ndefault, or that a forge adapter looks up by commit, most recently\nused first, as many as the daemon follows; `branch` is then [`BranchLookup::NotGit`]. Their pull requests are\nshown, never linked by the daemon. Each folder is as\n[`super::GitFolder::repos`] names it. Absent otherwise, and from a\ndaemon before it.",
+          "items": {
+            "$ref": "#/$defs/RepoPullRequest"
+          },
+          "type": "array"
+        },
+        "repos_cut_short": {
+          "description": "Whether the daemon's search for the repositories the workspace holds\nstopped at its time limit, as for a folder on a disk that stopped\nanswering: `repos` holds those found by then, and there may be more,\nor there may be some, or the workspace be in a repository itself,\nwhen `branch` says [`BranchLookup::NotGit`].\nAbsent otherwise.",
+          "type": "boolean"
+        },
+        "repos_left_out": {
+          "description": "How many more of those repositories there are past the ones the\ndaemon follows, left out of `repos`. Absent when none are.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
         }
       },
       "required": [
@@ -25846,8 +25960,15 @@
           },
           "type": "array"
         },
+        "needs_update": {
+          "description": "Peers connected now whose rho can't share. One in `machines` stays\nonly there, so no peer is in two of the lists; one in none of them is\nunknown.",
+          "items": {
+            "$ref": "#/$defs/DaemonId"
+          },
+          "type": "array"
+        },
         "not_syncing": {
-          "description": "Peers that said they do not share since connecting. Others are unknown.",
+          "description": "Peers that said they do not share since connecting.",
           "items": {
             "$ref": "#/$defs/DaemonId"
           },
@@ -25872,6 +25993,7 @@
         "settings",
         "machines",
         "not_syncing",
+        "needs_update",
         "can_undo"
       ],
       "type": "object"
@@ -31839,6 +31961,14 @@
       },
       "result": {
         "$ref": "#/$defs/HooksListResponse"
+      }
+    },
+    "rho/hooks/trust/set": {
+      "params": {
+        "$ref": "#/$defs/HooksTrustSetParams"
+      },
+      "result": {
+        "$ref": "#/$defs/HooksTrustSetResponse"
       }
     },
     "rho/host/guest/create": {

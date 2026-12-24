@@ -185,6 +185,7 @@ impl App {
             } else if self.daemon_rail.shows_runs()
                 // Lists every session's jobs, which change with no turn here.
                 || self.sessions_view_open()
+                || self.pull_request_list_open()
                 // Its times pass with nothing running.
                 || self.background_view_open()
                 || self.triggers_view_open()
@@ -680,6 +681,7 @@ impl App {
         self.tell_session_calls();
         changed |= self.refresh_pull_request_view();
         changed |= self.apply_finished_ui_tasks();
+        self.reveal_moved_pull_request(terminal);
         self.restore_tool_sources_hold_activity_if_needed();
         if self.activity_status().is_some() {
             self.turn.start_loading_if_needed();

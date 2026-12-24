@@ -250,6 +250,8 @@ const NEEDS_ANSWER: &[&str] = &[
     // whenever its event fires, so a model must not add one for itself.
     HOOKS_CONFIG_SET,
     HOOKS_FILE_SET,
+    // Trusting projects' hooks lets every project run such commands.
+    HOOKS_TRUST_SET,
     // The global instructions join every later session's system prompt, so a
     // model must not write them for itself.
     INSTRUCTIONS_FILE_SET,

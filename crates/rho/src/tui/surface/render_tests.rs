@@ -487,3 +487,12 @@ fn nested_modal_preserves_a_full_width_url() {
     let lines = rows(surface, Vec::new(), url.len() + 11);
     assert!(lines.iter().any(|line| line.contains(url)), "{lines:?}");
 }
+
+// Covers: a surface's rows register no code blocks, so a fence in its text
+// must not draw a COPY button that does nothing when clicked.
+// Owner: pure layout
+#[test]
+fn a_fence_in_surface_text_draws_no_copy_button() {
+    let fenced = text("```rust\nlet x = 1;\n```");
+    assert_eq!(drawn(fenced, 30), ["RUST", "let x = 1;"]);
+}

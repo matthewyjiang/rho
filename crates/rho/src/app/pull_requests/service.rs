@@ -23,7 +23,7 @@ use std::{
     collections::HashMap,
     fmt,
     future::Future,
-    path::Path,
+    path::{Path, PathBuf},
     sync::{Arc, Mutex, MutexGuard, PoisonError},
     time::{SystemTime, UNIX_EPOCH},
 };
@@ -176,26 +176,33 @@ impl State {
     }
 
     /// Makes `session`'s branch lookup due again when `pr`, just linked or
-    /// watched, is in its repository and the last lookup did not find it:
+    /// watched, is in its repository (or in those its workspace holds, each
+    /// branch of it) and no last lookup there found it:
     /// it may be the PR the session's agent has just opened for its branch.
     /// Otherwise clients would show it beside a branch that says it has
     /// none until the lookup's next period.
     pub(super) fn recheck_branch(&mut self, session: &SessionId, pr: &PrId) {
-        let Some(checkout) = self
+        // Each checkout of its repository: a folder may hold two clones of it.
+        let checkouts: Vec<(&BranchId, &Checkout)> = self
             .interest
             .session(session)
-            .map(|interest| interest.checkout())
-        else {
-            return;
-        };
-        let Some(branch) = checkout.branch() else {
-            return;
-        };
-        if branch.repo != pr.repo || self.found_for(checkout) == Some(pr) {
+            .into_iter()
+            .flat_map(|interest| interest.remembered())
+            .filter_map(|checkout| Some((checkout.branch()?, checkout)))
+            .filter(|(branch, _)| branch.repo == pr.repo)
+            .collect();
+        let found = |checkout| self.found_for(checkout) == Some(pr);
+        if checkouts.iter().any(|(_, checkout)| found(checkout)) {
             return;
         }
-        if let Some(read) = self.branches.get_mut(branch) {
-            read.asked_at = None;
+        let branches: Vec<BranchId> = checkouts
+            .into_iter()
+            .map(|(branch, _)| branch.clone())
+            .collect();
+        for branch in &branches {
+            if let Some(read) = self.branches.get_mut(branch) {
+                read.asked_at = None;
+            }
         }
     }
 
@@ -362,6 +369,9 @@ pub(crate) enum ShowTarget {
     /// A pull request linked to it, as [`PullRequestInbox::resolve`]
     /// resolved the client's text.
     Linked(PrId),
+    /// The pull request of the branch of the repository at this folder,
+    /// one its workspace holds.
+    Repo(PathBuf),
 }
 
 impl Snapshot {
@@ -694,7 +704,7 @@ impl PullRequests {
     /// # Errors
     ///
     /// [`PullRequestError::InvalidTarget`] when `target` is a PR not linked
-    /// to `session`.
+    /// to `session`, or a folder its workspace follows no repository at.
     pub(crate) async fn show(
         &self,
         session: &SessionId,
@@ -718,22 +728,55 @@ impl PullRequests {
                     }
                     Shown::Linked(pr)
                 }
+                ShowTarget::Repo(folder) => Shown::Repo(folder),
             };
-        let reads = show_of(&shown, &checkout)
+        // The checkout it shows. A search cut short says nothing of what it
+        // did not reach: that is as it was.
+        let own = shown.of(&checkout).cloned();
+        let mut own = own.or_else(|| {
+            let state = self.0.state();
+            let before = state.interest.session(session);
+            let before = before.filter(|_| checkout.cut_short())?;
+            before.shown_checkout(&shown).cloned()
+        });
+        if let (Shown::Repo(folder), None) = (&shown, &own) {
+            return Err(PullRequestError::InvalidTarget(format!(
+                "{} is not a repository on a branch in this session's folder{}",
+                folder.display(),
+                if checkout.cut_short() {
+                    ", as far as its search got before its time limit"
+                } else {
+                    ""
+                }
+            )));
+        }
+        let reads = show_of(&shown, own.as_ref())
             .is_some_and(|of| due::show_reads(&self.0.state(), of, read, now));
-        let fresh = match &shown {
-            Shown::Linked(pr) if reads => self
+        let fresh = match (&shown, &mut own) {
+            (Shown::Linked(pr), _) if reads => self
                 .0
                 .read_detail(pr, now)
                 .await
                 .ok()
                 .map(|detail| Detailed { detail, at: now }),
-            Shown::Branch if reads => self.0.read_branch(&mut checkout, read, now).await,
-            Shown::Linked(_) | Shown::Branch => None,
+            (Shown::Branch | Shown::Repo(_), Some(own)) if reads => {
+                let by_commit_on = own.by_commit_on().map(str::to_owned);
+                let detail = self.0.read_branch(own, read, now).await;
+                // Its host's adapter goes by branch.
+                if let (Some(host), None) = (by_commit_on, own.by_commit_on()) {
+                    checkout.go_by_branch(&host);
+                }
+                detail
+            }
+            (Shown::Linked(_) | Shown::Branch | Shown::Repo(_), _) => None,
         };
         let detail = fresh.or_else(|| {
-            let of = show_of(&shown, &checkout)?;
-            kept_detail(&self.0.state(), of, &checkout)
+            let state = self.0.state();
+            let pr = match &shown {
+                Shown::Linked(pr) => pr,
+                Shown::Branch | Shown::Repo(_) => state.found_for(own.as_ref()?)?,
+            };
+            state.snapshots.get(pr)?.answer().cloned()
         });
         let lease = self
             .0
@@ -771,23 +814,13 @@ impl PullRequests {
     }
 }
 
-/// What a show of `shown` reads; `None` for the branch of a `checkout` with
-/// nothing to look up, such as one of a repository on no served host.
-fn show_of<'a>(shown: &'a Shown, checkout: &'a Checkout) -> Option<ShowOf<'a>> {
+/// What a show of `shown` reads, whose checkout is `own` ([`Shown::of`]);
+/// `None` with nothing to look up.
+fn show_of<'a>(shown: &'a Shown, own: Option<&'a Checkout>) -> Option<ShowOf<'a>> {
     match shown {
         Shown::Linked(pr) => Some(ShowOf::Linked(pr)),
-        Shown::Branch => checkout.branch().map(ShowOf::Branch),
+        Shown::Branch | Shown::Repo(_) => own?.branch().map(ShowOf::Branch),
     }
-}
-
-/// The detail kept of what `of` names: the linked PR's, or that of the PR
-/// `checkout` shows ([`State::found_for`]).
-fn kept_detail(state: &State, of: ShowOf<'_>, checkout: &Checkout) -> Option<Detailed> {
-    let pr = match of {
-        ShowOf::Linked(pr) => pr,
-        ShowOf::Branch(_) => state.found_for(checkout)?,
-    };
-    state.snapshots.get(pr)?.answer().cloned()
 }
 
 impl fmt::Debug for PullRequests {

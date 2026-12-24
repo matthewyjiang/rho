@@ -50,12 +50,17 @@ jobs:
         run: |
           echo "The selected revision predates rho-sdk, so it cannot be a semver baseline."
           echo "This exception applies only to the commit that first introduces the crate."
+      - name: Install Rust
+        if: steps.baseline.outputs.available == 'true'
+        uses: ./.github/actions/rust
       - name: Check rho-sdk public API
         id: semver_check
         if: steps.baseline.outputs.available == 'true'
         uses: obi1kenobi/cargo-semver-checks-action@v2
         with:
           package: rho-sdk
+          # Use the default toolchain, installed above, not the newest stable.
+          rust-toolchain: manual
           baseline-rev: ${{ steps.baseline.outputs.revision }}
           feature-group: all-features
           # Only hotfixes to main stay minor-checked. daemon-v3 and the PRs

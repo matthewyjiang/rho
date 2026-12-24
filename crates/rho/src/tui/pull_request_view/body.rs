@@ -22,7 +22,7 @@ use super::{
         Theme,
     },
     listed::Listed,
-    prompt::fact_lines,
+    prompt::{fact_lines, Linker},
 };
 
 /// The widest author a post's text stands beside; a longer one is on a row
@@ -170,6 +170,19 @@ fn head_lines(
     lines.push(Line::from(spans));
     let repos = commits.into_iter().map(|at| (at, Theme::dim())).collect();
     lines.extend(fact_lines(repos, width));
+    lines
+}
+
+/// Whose the one on screen is, when it is another session's than the one
+/// `/pr` is of: who links it.
+pub(super) fn linked_by(linkers: &[Linker], width: usize) -> Vec<Line<'static>> {
+    let titles: Vec<&str> = linkers.iter().map(|linker| &*linker.title).collect();
+    if titles.is_empty() {
+        return Vec::new();
+    }
+    let text = format!("Linked by {}", titles.join(", "));
+    let mut lines = indented_wrapped_lines(&text, 1, width, Theme::dim());
+    lines.push(Line::default());
     lines
 }
 

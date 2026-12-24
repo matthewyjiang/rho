@@ -17,6 +17,7 @@ use crate::{
     server_host::{Caller, HostCall, HostService as _},
     server_mcp_status::McpStatusService as _,
     server_mesh::MeshCall,
+    server_read::Schedule,
     server_skills::SkillsCall,
     server_sync::SyncCall,
     server_triggers::TriggerService as _,
@@ -143,6 +144,7 @@ pub(crate) enum ServiceCall {
     WriteHooksFile(HooksFileSetParams),
     GetHooksConfig(HooksConfigGetParams),
     SetHooksConfig(HooksConfigSetParams),
+    SetHooksTrust(HooksTrustSetParams),
     ListAgents(AgentsListParams),
     SetAgentModel(AgentsModelSetParams),
     ReadAgentFile(AgentsFileGetParams),
@@ -173,22 +175,6 @@ pub(crate) enum ServiceCall {
     Browser(BrowserCall),
     Mesh(MeshCall),
     Host(HostCall),
-}
-
-/// How a connection runs a call it read ([`ServiceCall::schedule`]).
-pub(crate) enum Schedule {
-    /// In the connection's ordered lane, once the lane's earlier calls
-    /// answered.
-    Lane,
-    /// In a task of its own, lined up on the session it takes in turn as
-    /// it is read.
-    InTurn(SessionId),
-    /// At once, in a task of its own.
-    OwnTask,
-    /// By the connection's reader itself, before it reads the next request:
-    /// a call that must keep its place among the calls read after it, and
-    /// never waits ([`crate::ShellService`]).
-    InPlace,
 }
 
 impl ServiceCall {
@@ -360,6 +346,7 @@ impl ServiceCall {
             HOOKS_FILE_SET => decode_params::<HooksFileSet>(params).map(Self::WriteHooksFile),
             HOOKS_CONFIG_GET => decode_params::<HooksConfigGet>(params).map(Self::GetHooksConfig),
             HOOKS_CONFIG_SET => decode_params::<HooksConfigSet>(params).map(Self::SetHooksConfig),
+            HOOKS_TRUST_SET => decode_params::<HooksTrustSet>(params).map(Self::SetHooksTrust),
             AGENTS_LIST => decode_params::<AgentsList>(params).map(Self::ListAgents),
             AGENTS_MODEL_SET => decode_params::<AgentsModelSet>(params).map(Self::SetAgentModel),
             AGENTS_FILE_GET => decode_params::<AgentsFileGet>(params).map(Self::ReadAgentFile),
@@ -487,6 +474,7 @@ impl ServiceCall {
             | Self::WriteHooksFile(_)
             | Self::GetHooksConfig(_)
             | Self::SetHooksConfig(_)
+            | Self::SetHooksTrust(_)
             | Self::ListAgents(_)
             | Self::SetAgentModel(_)
             | Self::ReadAgentFile(_)
@@ -627,6 +615,7 @@ impl ServiceCall {
             | Self::WriteHooksFile(_)
             | Self::GetHooksConfig(_)
             | Self::SetHooksConfig(_)
+            | Self::SetHooksTrust(_)
             | Self::ListAgents(_)
             | Self::SetAgentModel(_)
             | Self::ReadAgentFile(_)
@@ -906,6 +895,9 @@ impl ServiceCall {
             }
             Self::SetHooksConfig(params) => {
                 answer::<HooksConfigSet, _>(|| service.write_hooks_config(params))
+            }
+            Self::SetHooksTrust(params) => {
+                answer::<HooksTrustSet, _>(|| service.set_hooks_trust(params))
             }
             Self::ListAgents(params) => answer::<AgentsList, _>(|| service.list_agents(params)),
             Self::SetAgentModel(params) => {

@@ -307,3 +307,70 @@ async fn a_hanging_adapter_holds_up_no_other_request_on_the_session() {
     let view = sessions.pull_requests.service().view(&session.id, NOW);
     assert_eq!(view.linked, []);
 }
+
+// Covers: a session in a folder that holds repositories lists the one on
+// a branch by its absolute folder, as `rho/git/repos` names it, with the
+// pull request a poll's lookup finds, and links none; a show by that
+// folder answers its detail, and one by a folder it does not follow is
+// refused. Otherwise a client can name no repository's pull request, or a
+// merge in one marks every session in the folder done.
+// Owner: daemon session pull requests.
+#[tokio::test]
+async fn a_session_in_a_folder_of_repositories_shows_each_by_its_folder() {
+    let (root, home) = (TempDir::new().unwrap(), TempDir::new().unwrap());
+    let forge = ScriptedForge::new();
+    let sessions = daemon_sessions(&home, &forge);
+    let session = load(&sessions, &root, Load::Saved).await;
+    let app = session.workspace.join("app");
+    std::fs::create_dir(&app).unwrap();
+    git(&app, &["init", "--quiet", "--initial-branch=feature"]);
+    let origin = "git@github.com:acme/widgets.git";
+    git(&app, &["remote", "add", "origin", origin]);
+    forge.set_open(TEST_PULL_REQUEST, &[], &[]);
+    forge.set_branch(TEST_PULL_REQUEST, "feature");
+    let id = session_to_wire(session.id.clone());
+    let list = wire::SessionPullRequestListParams::new(vec![id.clone()]);
+
+    sessions.pull_request_list(list.clone(), NOW).await.unwrap();
+    sessions.pull_requests.service().tick(NOW).await;
+    let listed = sessions.pull_request_list(list, NOW).await.unwrap();
+    let show = |folder: &std::path::Path| {
+        let folder = wire::HostPath::new(folder.to_str().unwrap());
+        let target = PullRequestTarget::Repo { folder };
+        sessions.pull_request_show(
+            wire::SessionPullRequestShowParams::new(id.clone(), target),
+            NOW,
+        )
+    };
+    let shown = show(&app)
+        .await
+        .unwrap()
+        .detail
+        .map(|detail| detail.summary.id.number);
+    let refused = show(&session.workspace.join("notes"))
+        .await
+        .unwrap_err()
+        .code;
+
+    let pull_requests = &listed.sessions[0].pull_requests;
+    let repos: Vec<(&str, Option<u32>)> = pull_requests
+        .repos
+        .iter()
+        .map(|repo| {
+            let number = match &repo.branch.lookup {
+                wire::BranchLookup::Found { pull_request } => Some(pull_request.id.number),
+                _ => None,
+            };
+            (repo.folder.as_str(), number)
+        })
+        .collect();
+    assert_eq!(
+        (repos, pull_requests.linked.len(), shown, refused),
+        (
+            vec![(app.to_str().unwrap(), Some(12))],
+            0,
+            Some(12),
+            wire::ErrorCode::InvalidParams.code(),
+        )
+    );
+}

@@ -6,6 +6,7 @@
 //! (`Return`, `BackSpace`, `Page_Down`). Codes follow a US keyboard.
 
 use rho_browser::cdp::input::{DispatchKeyEvent, KeyEventKind, Modifiers};
+use unicode_segmentation::UnicodeSegmentation;
 
 /// One key, pressed with `modifiers` held.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -72,7 +73,8 @@ impl Key {
 pub(super) enum Typed {
     /// A key press, for a character a key types.
     Key(Key),
-    /// Characters no key types here, inserted as an input method would.
+    /// One character no key types here, of one code point or more, inserted as
+    /// an input method would.
     Text(String),
 }
 
@@ -263,27 +265,36 @@ pub(super) fn modifiers(text: &str) -> Result<Modifiers, String> {
 }
 
 /// How `text` is typed: a key press for each character a key types, and
-/// input-method text for the rest. A line break presses Enter.
+/// input-method text for the rest, one character as a reader sees it at a
+/// time, so that the focus can be checked before each. A line break presses
+/// Enter.
+///
+/// Seven texts in five kinds of field, among them emoji, combining marks and
+/// a field with `maxlength`, ended up the same as when inserted in one go
+/// (chrome-headless-shell 158). The page gets an `input` event for each.
 pub(super) fn typing(text: &str) -> Vec<Typed> {
     let mut steps = Vec::new();
-    let mut chars = text.chars().peekable();
-    while let Some(c) = chars.next() {
-        let key = match c {
-            '\r' => {
-                if chars.peek() == Some(&'\n') {
-                    chars.next();
-                }
-                named("enter")
+    for cluster in text.graphemes(/*is_extended*/ true) {
+        let mut chars = cluster.chars();
+        let key = match chars.next() {
+            Some('\r' | '\n') => {
+                steps.push(Typed::Key(named("enter").expect("Enter has a name")));
+                // The other half of a `\r\n`.
+                continue;
             }
-            '\n' => named("enter"),
-            '\t' => named("tab"),
-            ' '..='~' => Some(character(c)),
+            Some('\t') => named("tab"),
+            Some(c @ ' '..='~') => Some(character(c)),
             _ => None,
         };
-        match (key, steps.last_mut()) {
-            (Some(key), _) => steps.push(Typed::Key(key)),
-            (None, Some(Typed::Text(text))) => text.push(c),
-            (None, _) => steps.push(Typed::Text(c.to_string())),
+        let rest = match key {
+            Some(key) => {
+                steps.push(Typed::Key(key));
+                chars.as_str()
+            }
+            None => cluster,
+        };
+        if !rest.is_empty() {
+            steps.push(Typed::Text(rest.to_owned()));
         }
     }
     steps

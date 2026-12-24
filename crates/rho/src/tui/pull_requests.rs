@@ -57,7 +57,7 @@ pub(super) const SHOW_EVERY: Duration = Duration::from_secs(30);
 /// lease lasts. A list reads no forge, only the checkout (two `git`
 /// commands of 3 to 4 ms), so this is how soon a branch switched outside
 /// the TUI is looked up.
-const LIST_EVERY: Duration = Duration::from_secs(60);
+pub(super) const LIST_EVERY: Duration = Duration::from_secs(60);
 
 /// How often a folder's saved session is asked about while its branch is
 /// looked up for the first time: no event says when that ends, as the TUI
@@ -140,7 +140,7 @@ struct Ask {
 /// What the daemon answered an [`Ask`].
 #[derive(Debug)]
 pub(super) struct Answer {
-    set: SessionPullRequests,
+    pub(super) set: SessionPullRequests,
     pub(super) detail: Option<Box<PullRequestDetail>>,
 }
 
@@ -275,6 +275,46 @@ pub(super) fn same_heads(one: &PullRequestSummary, other: &PullRequestSummary) -
     one.head_oid == other.head_oid && one.seen == other.seen
 }
 
+/// Takes `now` for the pull request it is of, wherever `set` has it.
+pub(super) fn take_summary(set: &mut SessionPullRequests, now: &PullRequestSummary) {
+    if let Some(BranchLookup::Found { pull_request }) =
+        set.branch.as_mut().map(|branch| &mut branch.lookup)
+    {
+        if pull_request.id == now.id {
+            pull_request.as_mut().clone_from(now);
+        }
+    }
+    for link in &mut set.linked {
+        if link.id == now.id {
+            link.summary = Some(now.clone());
+        }
+    }
+}
+
+/// Whether the branch of `set` is being looked up for the first time.
+pub(super) fn is_looking(set: &SessionPullRequests) -> bool {
+    set.branch
+        .as_ref()
+        .is_some_and(|branch| branch.lookup == BranchLookup::Looking && branch.trouble.is_none())
+}
+
+/// Whether nothing stands against merging `pr`, given whether it `merges`
+/// into its base and what its `review` says.
+pub(super) fn is_ready(
+    pr: &PullRequestSummary,
+    merges: PullRequestMergeable,
+    review: PullRequestReview,
+) -> bool {
+    use PullRequestRollup::{None, Passing};
+    pr.state == PullRequestState::Open
+        && matches!(pr.rollup, Passing | None)
+        && merges == PullRequestMergeable::Clean
+        && matches!(
+            review,
+            PullRequestReview::Approved | PullRequestReview::None
+        )
+}
+
 /// How `pr` stands. Only a `detail` says whether it conflicts or a reviewer
 /// objects, for as long as it [`stands`]; without one, an open pull request
 /// with passing checks may not be ready, so it is not said to be.
@@ -294,18 +334,7 @@ pub(super) fn tone(pr: &PullRequestSummary, detail: Option<&PullRequestDetail>) 
     if pr.rollup == PullRequestRollup::Failing || objected {
         return CwdExtraTone::Error;
     }
-    let checked = matches!(
-        pr.rollup,
-        PullRequestRollup::Passing | PullRequestRollup::None
-    );
-    let mergeable = detail.is_some_and(|detail| {
-        detail.mergeable == PullRequestMergeable::Clean
-            && matches!(
-                detail.review,
-                PullRequestReview::Approved | PullRequestReview::None
-            )
-    });
-    if pr.state == PullRequestState::Open && checked && mergeable {
+    if detail.is_some_and(|detail| is_ready(pr, detail.mergeable, detail.review)) {
         CwdExtraTone::Success
     } else {
         CwdExtraTone::Dim
@@ -376,9 +405,7 @@ impl PullRequests {
         else {
             return Duration::ZERO;
         };
-        let looking = self.set.branch.as_ref().is_some_and(|branch| {
-            branch.lookup == BranchLookup::Looking && branch.trouble.is_none()
-        });
+        let looking = is_looking(&self.set);
         let every = match (&ask.subject, &ask.interest) {
             (Subject::Folder(_), _) if looking => LOOKING_EVERY,
             (_, Interest::Listed) => LIST_EVERY,
@@ -413,23 +440,6 @@ impl PullRequests {
             Chosen::Branch(pr) => Some(pr.id.clone()),
             Chosen::Linked(link) => Some(link.id.clone()),
             Chosen::Unknown | Chosen::Neither => None,
-        }
-    }
-
-    /// Takes `now` for the pull request it is of, where nothing brings a
-    /// whole set any more.
-    fn summary_read(&mut self, now: &PullRequestSummary) {
-        if let Some(BranchLookup::Found { pull_request }) =
-            self.set.branch.as_mut().map(|branch| &mut branch.lookup)
-        {
-            if pull_request.id == now.id {
-                pull_request.as_mut().clone_from(now);
-            }
-        }
-        for link in &mut self.set.linked {
-            if link.id == now.id {
-                link.summary = Some(now.clone());
-            }
         }
     }
 
@@ -730,8 +740,12 @@ impl App {
 
     /// The TUI follows another session, whose pull requests are its own.
     pub(super) fn reset_pull_requests(&mut self) {
-        self.tasks
-            .abort(|id| matches!(id, TaskId::PullRequests | TaskId::PullRequestShow));
+        self.tasks.abort(|id| {
+            matches!(
+                id,
+                TaskId::PullRequests | TaskId::PullRequestShow | TaskId::PullRequestList
+            )
+        });
         self.statusline.update_cwd_extra(None);
         self.pull_requests = PullRequests::new(self.pull_requests.focus);
     }
@@ -779,7 +793,7 @@ impl App {
     /// Takes what an act of `/pr` answered after the session ended: its links
     /// stay as they were.
     pub(super) fn take_pull_request_of_ended(&mut self, detail: Box<PullRequestDetail>) {
-        self.pull_requests.summary_read(&detail.summary);
+        take_summary(&mut self.pull_requests.set, &detail.summary);
         self.keep_detail(detail);
         self.mark_pull_request();
     }

@@ -12,7 +12,7 @@ use rho_sdk::{
 
 use super::title::TitleJob;
 use crate::{
-    display_transcript::DisplayTranscript,
+    display_transcript::{DisplayTranscript, NotificationRow},
     permission::PermissionMode,
     session::tree::{DisplayRowOrigin, MessageKey},
     tools::{
@@ -183,6 +183,8 @@ pub(crate) enum SessionEvent {
     /// Something to tell the user that is not part of the run, such as a
     /// note found when the session was reopened.
     Notice { text: String },
+    /// A card for the person that no model reads.
+    Card(Box<NotificationRow>),
     /// The run's event stream ended, or the turn failed after the run
     /// started; anything it left open, such as tool calls without a result,
     /// should close. Approvals still open may follow, until each is answered
