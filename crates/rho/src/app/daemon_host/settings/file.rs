@@ -168,9 +168,8 @@ impl Edit {
             .doc
             .save(&self.path, check)
             .inspect_err(|error| {
-                // Which of someone's entries were in the file already is not
-                // known then; their whole version is in the file the error
-                // names.
+                // What the file held at the swap is not known then, so an
+                // entry someone had set the same way is taken back too.
                 self.saved = error.may_have_saved().then(|| self.doc.planned_change());
             })
             .map_err(|error| write_error(&self.path, &error))?;
@@ -186,8 +185,8 @@ impl Edit {
     }
 
     /// Takes back the change after [`Self::write`] saved it, keeping what
-    /// anyone else saved since the file was opened, also an entry they set to
-    /// the same as the change did.
+    /// anyone else saved since the file was opened, also an entry that
+    /// already said the same when this saved.
     pub(super) fn take_back(&self) -> Result<(), RpcError> {
         let Some(saved) = &self.saved else {
             return Ok(());

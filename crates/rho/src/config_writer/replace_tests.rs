@@ -111,6 +111,32 @@ fn a_link_stays_and_only_a_replaced_file_becomes_private() {
     }
 }
 
+// Covers: when a linked file cannot be saved because of the folder it is in,
+// the error names that file, and the link stays.
+// Owner: config writer
+#[cfg(unix)]
+#[test]
+fn an_error_names_the_file_behind_a_link() {
+    let directory = tempfile::tempdir().unwrap();
+    // No folder, for any user: nothing can be written in a file.
+    let store = directory.path().join("store");
+    fs::write(&store, "").unwrap();
+    let (link, target) = (
+        directory.path().join("config.toml"),
+        store.join("mine.toml"),
+    );
+    std::os::unix::fs::symlink(&target, &link).unwrap();
+
+    let error = replace_if_unchanged(&link, None, b"new").unwrap_err();
+
+    assert!(matches!(error, ReplaceError::Io(_)));
+    assert!(
+        error.to_string().contains(target.to_str().unwrap()),
+        "{error}"
+    );
+    assert_eq!(fs::read_link(&link).unwrap(), target);
+}
+
 // Covers: a save that lands just before rho's is put back, and one that
 // lands meanwhile is the one that stays; a file system that cannot swap
 // still saves and still keeps a finished edit; and when an edit cannot be

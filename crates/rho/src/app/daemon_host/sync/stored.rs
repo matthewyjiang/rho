@@ -99,7 +99,8 @@ pub(super) fn journaled(
 }
 
 /// Takes the change out of the file after a save that failed, which may
-/// have left it there. Returns whether the file is now without it.
+/// have left it there. Returns whether the file is now without what rho
+/// wrote.
 fn undo_failed_save(applied: &mut AppliedMcpEdit<'_>) -> bool {
     applied
         .undo()
@@ -151,7 +152,8 @@ impl SecretSync {
         let revision = match applied.save() {
             Ok(revision) => revision,
             Err(error) => {
-                // The old secrets must not join new servers left in the file.
+                // The old secrets must not join new servers rho left in the
+                // file. A server someone wrote there themselves stays.
                 return Err(if undo_failed_save(applied) {
                     self.put_back(changes, error).await
                 } else {

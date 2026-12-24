@@ -39,8 +39,8 @@ impl SaveError {
 }
 
 /// What a save changed in the file: the text it replaced, and its own. An
-/// entry someone else had already set the same way is in both.
-#[derive(Debug)]
+/// entry someone else had already set the same way is in both. No `Debug`:
+/// both can hold secrets.
 pub(crate) struct SavedChange {
     pub(super) before: String,
     pub(super) after: String,
@@ -50,6 +50,9 @@ impl SavedChange {
     /// Takes the change out of the file at `path` again, keeping what
     /// anyone else saved before or since. A file that is gone stays gone.
     pub(crate) fn take_back(&self, path: &Path) -> Result<(), SaveError> {
+        if self.before == self.after {
+            return Ok(());
+        }
         save_change(path, &self.after, &self.before, IfGone::Leave, |_| Ok(())).map(drop)
     }
 }

@@ -60,17 +60,17 @@ fn replace_with(
     expected: Option<&[u8]>,
     contents: &[u8],
 ) -> Result<Replacement, ReplaceError> {
-    let path = &link_destination(path);
-    if let Some(parent) = path.parent() {
-        fs::create_dir_all(parent)?;
-    }
-    let temp = StagedFile::beside(
-        path,
-        contents,
-        StagedAccess::Private,
-        WriteDurability::Durable,
-    )?
-    .into_path()?;
+    let target = &link_destination(path);
+    let temp = stage(target, contents).map_err(|error| {
+        // Someone who knows only the link would look in the wrong folder.
+        if fs::read_link(path).is_ok() {
+            let target = target.display();
+            io::Error::new(error.kind(), format!("it links to {target}: {error}"))
+        } else {
+            error
+        }
+    })?;
+    let path = target;
     let Some(expected) = expected else {
         return create(&temp, path);
     };
@@ -96,6 +96,21 @@ fn replace_with(
     };
     discard(&temp);
     replaced
+}
+
+/// Writes `contents` to a new file beside `path`, for the caller to put in
+/// place or remove.
+fn stage(path: &Path, contents: &[u8]) -> io::Result<PathBuf> {
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent)?;
+    }
+    StagedFile::beside(
+        path,
+        contents,
+        StagedAccess::Private,
+        WriteDurability::Durable,
+    )?
+    .into_path()
 }
 
 /// Puts `taken`, which someone saved, back at `path`, where rho has just
