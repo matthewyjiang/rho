@@ -26,7 +26,7 @@ impl SessionRuntime {
         prompt: &PromptScope,
         instructions: Option<String>,
     ) -> anyhow::Result<Option<SavedCompaction>> {
-        let next = self.prepare_instructions();
+        let next = self.prepare_instructions().await;
         let result = self
             .compact_and_save(prompt, instructions, /*handoff*/ None, next)
             .await;

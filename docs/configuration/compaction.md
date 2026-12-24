@@ -34,6 +34,7 @@ These keep their instructions:
 - Subagents, workflow agents, and a session you switched with `/agent:`.
 - Sessions on Claude Code, Antigravity or Devin, whose agents compact their conversations themselves. To move a lead there to a new text, start a new session.
 - A session whose agent is gone, invalid, in a project you have not trusted, or now set to another runtime.
+- A session whose agent went from `prompt: replace` to `extend`, since it runs without Rho's own prompt. Start a new session.
 
 ## What the status line counts
 

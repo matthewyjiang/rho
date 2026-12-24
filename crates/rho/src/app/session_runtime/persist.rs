@@ -195,6 +195,17 @@ impl SessionRuntime {
         self.storage.ensure_file()
     }
 
+    /// The session's file and the node the conversation goes on from, which
+    /// this saves first when nothing has, as for a new session or a fork.
+    /// `None` for an ephemeral session.
+    pub(super) fn saved_start(&mut self) -> anyhow::Result<Option<(StoredSession, NodeId)>> {
+        let Some(stored) = self.stored()?.cloned() else {
+            return Ok(None);
+        };
+        let start = turn_base(&stored, self)?;
+        Ok(Some((stored, start)))
+    }
+
     /// Saves the coming turn at every step boundary. Call while idle, with
     /// the message as shown (`display`), as the run sends it (`model`), and
     /// who wrote it when the person did not (`origin`); the returned
@@ -205,13 +216,9 @@ impl SessionRuntime {
         model: &UserInput,
         origin: Option<MessageOrigin>,
     ) -> anyhow::Result<TurnCheckpoint> {
-        let stored = self.stored()?.cloned();
-        let rollback = match &stored {
-            Some(stored) => Rollback::ToNode {
-                base: turn_base(stored, self)?,
-                stored: stored.clone(),
-            },
-            None => Rollback::LiveHistory,
+        let (stored, rollback) = match self.saved_start()? {
+            Some((stored, base)) => (Some(stored.clone()), Rollback::ToNode { stored, base }),
+            None => (None, Rollback::LiveHistory),
         };
         let display = TurnDisplay::new(
             Message::User(display.blocks().into()),
@@ -589,8 +596,10 @@ struct CheckpointStore {
     /// The session file, or `None` for an ephemeral session.
     stored: Option<StoredSession>,
     rollback: Rollback,
-    /// The session state as the turn began; only the host changes it, such
-    /// as its settings, between turns.
+    /// The session state as the turn began. Only the host changes it, such
+    /// as its settings, between turns, but for where the parts of its prompt
+    /// came from: a compaction of this turn may change its agent's, which
+    /// the save that settles the turn writes.
     state: DurableState,
     /// The session's subagents, whose runs saves link the rows of the
     /// `agent` calls that started them to.

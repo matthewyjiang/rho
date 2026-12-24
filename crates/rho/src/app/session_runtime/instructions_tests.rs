@@ -61,11 +61,11 @@ fn defined(root: &Path) -> crate::agent::AgentDefinition {
         .clone()
 }
 
-fn bound(root: &Path, config: &Config) -> BoundAgent {
+fn bound(root: &Path, role: AgentRole, config: &Config) -> BoundAgent {
     AgentBinder::bind(
         Arc::new(defined(root)),
         AgentInvocation {
-            role: AgentRole::AutomationRoot,
+            role,
             available_tools: AgentCapabilities::all_host_tools(),
         },
         config,
@@ -103,18 +103,21 @@ fn template(root: &Path) -> ModelPromptTemplate {
 /// How a test's session differs from a lead's: the daemon's, run at its
 /// root by [`AGENT`], saved with the instructions it was created with.
 struct Shape {
-    role: SessionRole,
+    role: AgentRole,
     origin: SessionOrigin,
     header_keeps_instructions: bool,
+    /// Whether its file holds the exchange, as a new fork's does not.
+    saved: bool,
     compaction: CompactionConfig,
 }
 
 impl Default for Shape {
     fn default() -> Self {
         Self {
-            role: SessionRole::Daemon,
+            role: AgentRole::DaemonRoot,
             origin: SessionOrigin::Daemon,
             header_keeps_instructions: true,
+            saved: true,
             compaction: CompactionConfig {
                 auto_compact: false,
                 ..CompactionConfig::default()
@@ -127,7 +130,7 @@ impl Default for Shape {
 /// after one exchange, its AGENTS.md and project agents loaded.
 async fn session(root: &Path, provider: &ScriptedProvider, shape: Shape) -> SessionRuntime {
     let config = config();
-    let agent = bound(root, &config);
+    let agent = bound(root, shape.role, &config);
     let provider: Arc<dyn ModelProvider> = Arc::new(provider.clone());
     let diagnostics = RuntimeDiagnostics::new(&config);
     let tools = AppToolSet::new(
@@ -140,7 +143,10 @@ async fn session(root: &Path, provider: &ScriptedProvider, shape: Shape) -> Sess
         PromptPolicy::Extend(text) => {
             let mut template = template(root);
             template.append_agent_instructions(text);
-            template.append_retained("\n\nafter the agent's");
+            // A header without them has a reopen read them to the prompt's end.
+            if shape.header_keeps_instructions {
+                template.append_retained("\n\nafter the agent's");
+            }
             let running = PromptModel::from_sdk_identity(&provider.identity());
             let prompt = ActivePrompt::from_prepared(template.build(&running).unwrap());
             (prompt, Some(template))
@@ -202,7 +208,7 @@ async fn session(root: &Path, provider: &ScriptedProvider, shape: Shape) -> Sess
     prompt.install(&diagnostics, tools.advisor());
     let mut build = test_build(&config, root);
     build.launch.agent = agent;
-    build.run.role = shape.role;
+    build.run.role = SessionRole::Daemon;
     build.host.environment = SessionEnvironment::for_reading(ProjectTrusts {
         agents: ProjectTrust::Trusted,
         ..ProjectTrusts::UNTRUSTED
@@ -223,7 +229,9 @@ async fn session(root: &Path, provider: &ScriptedProvider, shape: Shape) -> Sess
     };
     let mut runtime =
         SessionRuntime::for_tests_with(build, built, SessionStorage::saved(stored), &config);
-    runtime.save_state().unwrap();
+    if shape.saved {
+        runtime.save_state().unwrap();
+    }
     runtime
 }
 
@@ -278,14 +286,7 @@ fn runs_on(runtime: &SessionRuntime) -> RunsOn {
                 .unwrap(),
         ),
         agent: runtime.agent.prompt().clone(),
-        reopened: match reopened.prompt {
-            PromptPolicy::Extend(text) => {
-                // Read back from a rendered prompt, it may keep what this
-                // fixture adds after it.
-                PromptPolicy::Extend(text.replace("\n\nafter the agent's", ""))
-            }
-            replace => replace,
-        },
+        reopened: reopened.prompt,
         accounted: sources.iter().map(|source| source.bytes).sum::<usize>() == prompt.len(),
     }
 }
@@ -317,6 +318,7 @@ fn leaf(runtime: &SessionRuntime) -> NodeId {
 #[derive(Clone, Copy, Debug)]
 enum Compacts {
     Command,
+    CommandOnNewFork,
     CommandFails,
     Handoff,
     HandoffToClaudeCode,
@@ -333,6 +335,7 @@ enum Compacts {
 async fn a_compaction_moves_a_session_to_its_agents_current_instructions() {
     for (compacts, expected) in [
         (Compacts::Command, "new"),
+        (Compacts::CommandOnNewFork, "new"),
         (Compacts::CommandFails, "old"),
         (Compacts::Handoff, "new"),
         (Compacts::HandoffToClaudeCode, "old"),
@@ -351,6 +354,7 @@ async fn a_compaction_moves_a_session_to_its_agents_current_instructions() {
                 target_percent: 0,
                 summarizer: None,
             },
+            saved: !matches!(compacts, Compacts::CommandOnNewFork),
             ..Shape::default()
         };
         let mut runtime = session(root.path(), &provider, shape).await;
@@ -359,7 +363,7 @@ async fn a_compaction_moves_a_session_to_its_agents_current_instructions() {
 
         let config = config();
         let shown = match compacts {
-            Compacts::Command => compact(&mut runtime).await.unwrap(),
+            Compacts::Command | Compacts::CommandOnNewFork => compact(&mut runtime).await.unwrap(),
             Compacts::CommandFails => {
                 assert!(compact(&mut runtime).await.is_err());
                 false
@@ -392,6 +396,8 @@ async fn a_compaction_moves_a_session_to_its_agents_current_instructions() {
             .collect();
         let requests: &[&str] = match compacts {
             Compacts::Turn => &["old", "new"],
+            // The second try sends the conversation as a transcript.
+            Compacts::CommandFails => &["old", "none"],
             _ => &["old"],
         };
         assert_eq!(sent, requests, "{compacts:?}");
@@ -469,7 +475,7 @@ async fn a_session_without_current_instructions_of_its_own_compacts_on_the_old()
         define(root.path(), "", "old");
         let shape = match keeps {
             Keeps::WorkflowNode => Shape {
-                role: SessionRole::WorkflowNode,
+                role: AgentRole::Workflow,
                 ..Shape::default()
             },
             Keeps::SubagentsOwn => Shape {
@@ -496,7 +502,7 @@ async fn a_session_without_current_instructions_of_its_own_compacts_on_the_old()
             Keeps::Rebound => {
                 let config = config();
                 define(root.path(), "", "old");
-                runtime.agent = bound(root.path(), &config);
+                runtime.agent = bound(root.path(), AgentRole::Delegated, &config);
                 define(root.path(), "", "new");
             }
             Keeps::WorkflowNode | Keeps::SubagentsOwn => {}

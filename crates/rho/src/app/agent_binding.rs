@@ -109,6 +109,7 @@ pub(crate) struct BoundAgent {
     /// Where the catalog entry of its id came from as it was bound, whatever
     /// instructions a saved session keeps; `None` when no catalog was read.
     pub(super) origin: Option<crate::agent::AgentOrigin>,
+    role: AgentRole,
     definition: Arc<AgentDefinition>,
     fingerprint: AgentFingerprint,
     runtime: BoundRuntime,
@@ -159,10 +160,9 @@ impl BoundAgent {
         }
     }
 
-    /// Whether `other` is a copy of this binding, not one made anew, even
-    /// from the same definition.
-    pub(super) fn is_copy_of(&self, other: &Self) -> bool {
-        Arc::ptr_eq(&self.definition, &other.definition)
+    /// What it was bound to run as.
+    pub(super) fn role(&self) -> AgentRole {
+        self.role
     }
 
     pub(crate) fn runtime(&self) -> &BoundRuntime {
@@ -427,6 +427,7 @@ impl AgentBinder {
         };
         Ok(BoundAgent {
             origin: None,
+            role: invocation.role,
             definition,
             fingerprint,
             runtime,
@@ -461,6 +462,7 @@ impl AgentBinder {
             ),
             OnRuntime::ClaudeCode { config, listed } => Ok(BoundAgent {
                 origin: None,
+                role: invocation.role,
                 fingerprint: definition.fingerprint(),
                 runtime: bind_claude_runtime(
                     &definition,

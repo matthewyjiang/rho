@@ -21,11 +21,13 @@
 
 use rho_sdk::{model::Message, SessionSnapshot, SystemPrompt};
 
-use super::{SessionRole, SessionRuntime};
+use super::SessionRuntime;
 use crate::{
     agent::{AgentCatalog, AgentRuntime, PromptPolicy},
     app::{
-        active_prompt::ActivePrompt, agent_binding::BoundAgent, tools_prompt::untemplated_prompt,
+        active_prompt::ActivePrompt,
+        agent_binding::{AgentRole, BoundAgent},
+        tools_prompt::untemplated_prompt,
     },
     diagnostics::RuntimeDiagnostics,
     prompt::{agent_instructions, ModelPromptTemplate, PromptSource, PromptSourceKind},
@@ -52,10 +54,10 @@ pub(super) enum Unavailable {
     NoDefinition,
     #[error("its agent now runs on another runtime")]
     OtherRuntime,
-    #[error("its agent now extends rho's prompt, which this session was opened without")]
+    #[error("its agent now extends rho's prompt, which this session runs without")]
     NoTemplate,
-    #[error("its file could not be read")]
-    Unreadable,
+    #[error("its file could not be read or saved")]
+    File,
 }
 
 /// Instructions a session runs on: its agent with them, and the prompt that
@@ -70,8 +72,6 @@ pub(super) struct Instructions {
 /// from the rest of it, which a turn holds while it runs.
 pub(super) struct Running<'a> {
     pub(super) agent: &'a mut BoundAgent,
-    /// The agent the session launched as, of which `agent` stays a copy.
-    pub(super) launch: &'a mut BoundAgent,
     pub(super) template: &'a mut Option<ModelPromptTemplate>,
     pub(super) prompt: &'a mut ActivePrompt,
     pub(super) diagnostics: &'a RuntimeDiagnostics,
@@ -87,11 +87,10 @@ impl Running<'_> {
             prompt,
         } = next;
         let previous = Instructions {
-            agent: std::mem::replace(self.agent, agent.clone()),
+            agent: std::mem::replace(self.agent, agent),
             template: std::mem::replace(self.template, template),
             prompt: self.prompt.clone(),
         };
-        *self.launch = agent;
         self.prompt.adopt(prompt, self.diagnostics, self.advisor);
         previous
     }
@@ -136,8 +135,8 @@ impl SessionRuntime {
     /// Looks up what the session's next compaction does to its instructions
     /// and readies its compactors and its file for it. Never fails: a
     /// session that cannot take its agent's current ones compacts on its own.
-    pub(super) fn prepare_instructions(&self) -> NextInstructions {
-        let next = self.next_instructions();
+    pub(super) async fn prepare_instructions(&mut self) -> NextInstructions {
+        let next = self.next_instructions().await;
         let prompt = match &next {
             NextInstructions::Move(next) => match &next.prompt.system {
                 SystemPrompt::Custom(prompt) => Some((next.agent.prompt(), prompt)),
@@ -161,21 +160,26 @@ impl SessionRuntime {
         NextInstructions::Keep
     }
 
-    fn next_instructions(&self) -> NextInstructions {
+    async fn next_instructions(&mut self) -> NextInstructions {
         match self.follows_its_agent() {
             Ok(true) => {}
             Ok(false) => return NextInstructions::Keep,
-            Err(_) => return NextInstructions::Unavailable(Unavailable::Unreadable),
+            Err(_) => return NextInstructions::Unavailable(Unavailable::File),
         }
-        let catalog = AgentCatalog::discover(self.storage.cwd(), self.project_trust());
-        let current = catalog
-            .as_ref()
-            .ok()
-            .and_then(|catalog| catalog.find(self.agent.id().as_str()).ok());
+        let (cwd, trust) = (self.storage.cwd().to_path_buf(), self.project_trust());
+        let id = self.agent.id().clone();
+        // It reads files, maybe slow ones, which a daemon's other sessions
+        // must not wait for.
+        let current = tokio::task::spawn_blocking(move || {
+            let catalog = AgentCatalog::discover(&cwd, trust).ok()?;
+            Some(catalog.find(id.as_str()).ok()?.definition.clone())
+        })
+        .await
+        .ok()
+        .flatten();
         let Some(current) = current else {
             return NextInstructions::Unavailable(Unavailable::NoDefinition);
         };
-        let current = &current.definition;
         if current.runtime.runtime() != AgentRuntime::Rho {
             return NextInstructions::Unavailable(Unavailable::OtherRuntime);
         }
@@ -191,33 +195,22 @@ impl SessionRuntime {
     }
 
     /// Whether the session's instructions are its agent's to change: a
-    /// session the daemon hosts, run at its root by the agent it launched
-    /// as, whose prompt renders them, with a saved point before the
-    /// compaction for a return to the old ones.
-    fn follows_its_agent(&self) -> anyhow::Result<bool> {
-        match self.build.run.role {
-            SessionRole::Daemon => {}
-            SessionRole::Interactive
-            | SessionRole::Run
-            | SessionRole::Subagent { .. }
-            | SessionRole::WorkflowNode => return Ok(false),
-        }
-        if self.build.launch.left_out.system_prompt
-            || !self.agent.is_copy_of(&self.build.launch.agent)
-        {
+    /// session the daemon hosts, run at its root by the agent it was opened
+    /// as, whose prompt renders them. Saves the point it goes on from when
+    /// nothing has, for a return to the old ones.
+    fn follows_its_agent(&mut self) -> anyhow::Result<bool> {
+        // `/agent:` binds even the same agent as a delegated one.
+        if self.agent.role() != AgentRole::DaemonRoot || self.build.launch.left_out.system_prompt {
             return Ok(false);
         }
-        let Some(stored) = self.storage.file() else {
-            return Ok(match self.storage.persistence() {
-                crate::session::SessionPersistence::Ephemeral => true,
-                crate::session::SessionPersistence::Saved => false,
-            });
+        let Some((stored, _)) = self.saved_start()? else {
+            return Ok(true);
         };
         // The daemon opens these too, for a person to read or go on in.
-        if let Some(SessionOrigin::Subagent | SessionOrigin::WorkflowNode) = stored.origin()? {
-            return Ok(false);
-        }
-        stored.with_session_tree(|tree| Ok(tree.active_leaf_id().is_some()))
+        Ok(!matches!(
+            stored.origin()?,
+            Some(SessionOrigin::Subagent | SessionOrigin::WorkflowNode)
+        ))
     }
 
     /// The session's prompt and agent with `instructions` in place of its
@@ -259,7 +252,6 @@ impl SessionRuntime {
     fn running_instructions(&mut self) -> Running<'_> {
         Running {
             agent: &mut self.agent,
-            launch: &mut self.build.launch.agent,
             template: &mut self.built.prompt_template,
             prompt: &mut self.built.prompt,
             diagnostics: &self.built.diagnostics,
@@ -294,22 +286,28 @@ impl SessionRuntime {
             Some(Message::System(text)) => text.as_str(),
             _ => "",
         };
-        let instructions = match there {
-            Some(moved_to) => moved_to,
-            None => match stored
+        let created_with = match there {
+            Some(_) => None,
+            None => stored
                 .stored_agent_identity()?
-                .and_then(|agent| agent.prompt)
-            {
-                Some(created_with) => created_with,
-                // A header from before they were kept in it.
-                None => rendered_in(saved_prompt, self.agent.prompt()),
-            },
+                .and_then(|agent| agent.prompt),
+        };
+        // A header from before it kept them leaves them to the saved prompt,
+        // and one that holds none to the session's, as a reopen does.
+        let instructions = there.or(created_with).or_else(|| {
+            agent_instructions::of(saved_prompt, &[])
+                .map(|text| PromptPolicy::Extend(text.to_owned()))
+        });
+        let Some(instructions) = instructions else {
+            return Ok(None);
         };
         if instructions == *self.agent.prompt() {
             return Ok(None);
         }
         Ok(Some(self.instructions_with(&instructions).unwrap_or_else(
-            // Without a template to render them, as they were rendered then.
+            // Without a template to render them, since the session replaced
+            // rho's prompt in between: as they were rendered then. It keeps
+            // the prompt as it stands until a reopen builds the template.
             || Instructions {
                 agent: self.agent.with_prompt(instructions),
                 template: None,
@@ -324,17 +322,6 @@ impl SessionRuntime {
                 ),
             },
         )))
-    }
-}
-
-/// The instructions `system`, a prompt saved before `current` replaced
-/// them, holds. One with no section for them had none, or replaced rho's
-/// prompt whole.
-fn rendered_in(system: &str, current: &PromptPolicy) -> PromptPolicy {
-    match (agent_instructions::of(system, &[]), current) {
-        (Some(text), _) => PromptPolicy::Extend(text.to_owned()),
-        (None, PromptPolicy::Extend(_)) => PromptPolicy::Extend(String::new()),
-        (None, PromptPolicy::Replace(_)) => PromptPolicy::Replace(system.to_owned()),
     }
 }
 

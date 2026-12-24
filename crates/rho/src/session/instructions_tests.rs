@@ -40,7 +40,8 @@ fn reopens_with(session: &Session) -> Option<PromptPolicy> {
 // Covers: whichever save first writes a compacted conversation records the
 // instructions it moved to, once: not a later save or compaction on the
 // same branch, and again on one that starts before it, as the save after a
-// refused turn's rollback does. Ones the conversation does not run on are
+// refused turn's rollback does, and not ones the session was created with.
+// Ones the conversation does not run on are
 // never recorded. A reopen runs each branch on its own.
 // Owner: session store (instructions).
 #[test]
@@ -79,7 +80,12 @@ fn a_compactions_first_save_records_the_instructions_it_moved_to() {
     save(5, "new prompt", 3);
     session.set_leaf(&before).unwrap();
     let rolled_back = reopens_with(&session);
-    save(6, "new prompt", 1);
+    // The agent went back to the text the session was created with.
+    session.prepare_instructions(policy("old"), "old prompt".into());
+    save(6, "old prompt", 1);
+    session.set_leaf(&before).unwrap();
+    session.prepare_instructions(policy("new"), "new prompt".into());
+    save(7, "new prompt", 1);
 
     let (old, new) = (|| Some(policy("old")), || Some(policy("new")));
     assert_eq!(
@@ -92,6 +98,7 @@ fn a_compactions_first_save_records_the_instructions_it_moved_to() {
                 (new(), new()),
                 (None, new()),
                 (None, new()),
+                (None, old()),
                 (new(), new()),
             ]
         )

@@ -49,7 +49,8 @@ impl Session {
     }
 
     /// The prepared instructions, when `snapshot`, saved after the active
-    /// leaf of `tree`, runs on them and nothing on its branch says so yet.
+    /// leaf of `tree`, runs on them and neither its branch nor its
+    /// header says so yet.
     pub(super) fn instructions_moved_to(
         &self,
         tree: &SessionTree,
@@ -67,10 +68,14 @@ impl Session {
             snapshot.history().first(),
             Some(Message::System(text)) if text == system_prompt
         );
-        if !runs_on_them || tree.active_instructions()? == Some(instructions) {
+        if !runs_on_them {
             return Ok(None);
         }
-        Ok(Some(instructions.clone()))
+        let said = match tree.active_instructions()? {
+            Some(moved_to) => Some(moved_to.clone()),
+            None => self.stored_agent_identity()?.and_then(|agent| agent.prompt),
+        };
+        Ok((said.as_ref() != Some(instructions)).then(|| instructions.clone()))
     }
 
     /// The instructions the latest compaction on the active branch that

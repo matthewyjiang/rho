@@ -401,7 +401,7 @@ impl SessionRuntime {
             instructions,
         } = planned;
         let next = match handoff.to.runtime {
-            AgentRuntime::Rho => self.prepare_instructions(),
+            AgentRuntime::Rho => self.prepare_instructions().await,
             // Another runtime's agent goes on with the conversation.
             _ => self.keep_instructions(),
         };

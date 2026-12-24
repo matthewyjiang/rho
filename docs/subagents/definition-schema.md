@@ -251,7 +251,7 @@ Names from the earlier `agy_acp_server` runtime (`view_file`, `create_file`, `re
 | `extend` (default) | keep base coding prompt only | append body to base coding prompt |
 | `replace` | parse error | body becomes the full system prompt. Rejected on `runtime: antigravity`, `runtime: devin`, and `runtime: kiro` |
 
-An edited body, or a changed `prompt`, applies to new sessions at once and to a session already running as the agent at its [next compaction](/configuration/compaction#updated-instructions).
+An edited body applies to new sessions at once and to a session already running as the agent at its [next compaction](/configuration/compaction#updated-instructions). So does a change from `extend` to `replace`; one from `replace` to `extend` reaches new sessions only.
 
 ## JSON Schema (frontmatter)
 
