@@ -42,7 +42,7 @@ const QUIET: Duration = Duration::from_millis(250);
 
 /// The quiet time of a file that may not have its stricter permission mode
 /// yet, which would leave new sessions in Bypass. A file last written longer
-/// ago than this waits only [`QUIET`].
+/// ago than this needs only [`QUIET`].
 const QUIET_WITHOUT_MODE: Duration = Duration::from_secs(2);
 
 /// How much longer than its quiet time a file that keeps changing is waited
@@ -74,13 +74,15 @@ struct Look {
     changed: Option<Times>,
 }
 
-/// Which settings file a read is of.
+/// What this process knows of the permission mode a file had.
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum Kind {
-    /// `config.toml`, which can set a permission mode.
-    Config,
-    /// One that cannot.
-    Client,
+enum ModeBefore {
+    /// Nothing: a `config.toml` it has not read before.
+    Unknown,
+    /// It was stricter than the default.
+    Stricter,
+    /// There was none that a text without one could have lost.
+    Open,
 }
 
 /// The text of the `config.toml` at `path`, or `None` when no file is there,
@@ -88,16 +90,16 @@ enum Kind {
 /// after someone else changed the file, and fails with
 /// [`io::ErrorKind::ResourceBusy`] if it is still changing then.
 pub(crate) fn read(path: &Path) -> io::Result<Option<String>> {
-    read_blocking(path, Kind::Config)
+    read_blocking(path, ModeBefore::Unknown)
 }
 
 /// [`read`], of a client's settings, which cannot lack a permission mode.
 pub(crate) fn read_client(path: &Path) -> io::Result<Option<String>> {
-    read_blocking(path, Kind::Client)
+    read_blocking(path, ModeBefore::Open)
 }
 
-fn read_blocking(path: &Path, kind: Kind) -> io::Result<Option<String>> {
-    let mut reading = Reading::start(path, kind)?;
+fn read_blocking(path: &Path, unread: ModeBefore) -> io::Result<Option<String>> {
+    let mut reading = Reading::start(path, unread)?;
     while !reading.settled()? {
         clock::pause(STEP);
         reading.look_again()?;
@@ -107,7 +109,7 @@ fn read_blocking(path: &Path, kind: Kind) -> io::Result<Option<String>> {
 
 /// [`read`], waiting without blocking the thread.
 pub(crate) async fn read_async(path: &Path) -> io::Result<Option<String>> {
-    let mut reading = Reading::start(path, Kind::Config)?;
+    let mut reading = Reading::start(path, ModeBefore::Unknown)?;
     while !reading.settled()? {
         clock::pause_async(STEP).await;
         reading.look_again()?;
@@ -116,17 +118,12 @@ pub(crate) async fn read_async(path: &Path) -> io::Result<Option<String>> {
 }
 
 /// Whether the `config.toml` at `path` was changed too recently to be read
-/// yet. Never waits; when it answers no, the next [`read`] does not either.
+/// yet, by its times. Never waits; when it answers no, the next [`read`]
+/// waits only for text that lost something, and only [`QUIET`].
 pub(crate) fn is_being_saved(path: &Path) -> bool {
     // Why it cannot be read is for the read to say.
-    let Ok(reading) = Reading::start(path, Kind::Config) else {
-        return false;
-    };
-    if reading.look.age() < reading.quiet {
-        return true;
-    }
-    remember(path, &reading.look);
-    false
+    Reading::start(path, ModeBefore::Unknown)
+        .is_ok_and(|reading| reading.look.age() < reading.quiet)
 }
 
 /// A read under way, which looks at the file every [`STEP`].
@@ -135,30 +132,31 @@ struct Reading<'a> {
     look: Look,
     /// How long the file must stay as `look` has it.
     quiet: Duration,
-    /// Whether this process has not read the file before.
-    first: bool,
-    /// Whether a text without a permission mode may not be whole.
-    expects_mode: bool,
+    mode_before: ModeBefore,
     same_for: Duration,
     waited: Duration,
 }
 
 impl<'a> Reading<'a> {
-    fn start(path: &'a Path, kind: Kind) -> io::Result<Self> {
+    /// `unread` is what is known of a file not read before.
+    fn start(path: &'a Path, unread: ModeBefore) -> io::Result<Self> {
         let look = Look::at(path)?;
         let settled = settled();
         let last = settled.get(&key(path));
         let mut reading = Self {
             path,
             quiet: Duration::ZERO,
-            first: last.is_none(),
-            expects_mode: last.map_or(kind == Kind::Config, |last| last.restricted),
+            mode_before: match last {
+                None => unread,
+                Some(last) if last.restricted => ModeBefore::Stricter,
+                Some(_) => ModeBefore::Open,
+            },
             same_for: Duration::ZERO,
             waited: Duration::ZERO,
             look,
         };
         if !last.is_some_and(|last| reading.look.found_the_same_as(&last.look)) {
-            reading.quiet = reading.quiet_for(&reading.look);
+            reading.quiet = reading.quiet_time();
             if !last.is_some_and(|last| reading.lost_some_of(last)) {
                 reading.same_for = reading.look.age();
             }
@@ -166,29 +164,31 @@ impl<'a> Reading<'a> {
         Ok(reading)
     }
 
-    fn quiet_for(&self, look: &Look) -> Duration {
-        if self.may_miss_its_mode(look) && look.age() < QUIET_WITHOUT_MODE {
+    fn quiet_time(&self) -> Duration {
+        if self.may_miss_its_mode() && self.look.age() < QUIET_WITHOUT_MODE {
             QUIET_WITHOUT_MODE
         } else {
             QUIET
         }
     }
 
-    /// Whether what `look` found may be without a permission mode only
-    /// because it is not whole. With no earlier read, a file that is not
-    /// there says nothing of what it held.
-    fn may_miss_its_mode(&self, look: &Look) -> bool {
-        self.expects_mode
-            && match look.text.as_deref().map(permission_mode_in) {
-                Some(FileMode::Stricter | FileMode::Default) => false,
-                Some(FileMode::Unset | FileMode::Unreadable) => true,
-                None => !self.first,
+    /// Whether the file may be without a permission mode only because it is
+    /// not whole. One that is not there says nothing of what it held.
+    fn may_miss_its_mode(&self) -> bool {
+        let mode = self.look.text.as_deref().map(permission_mode_in);
+        match (self.mode_before, mode) {
+            (ModeBefore::Open, _)
+            | (_, Some(FileMode::Stricter | FileMode::Default))
+            | (ModeBefore::Unknown, None) => false,
+            (ModeBefore::Stricter, None) | (_, Some(FileMode::Unset | FileMode::Unreadable)) => {
+                true
             }
+        }
     }
 
     fn lost_some_of(&self, last: &Settled) -> bool {
         let len = |text: &Option<Vec<u8>>| text.as_ref().map_or(0, Vec::len);
-        len(&self.look.text) < len(&last.look.text) || self.may_miss_its_mode(&self.look)
+        len(&self.look.text) < len(&last.look.text) || self.may_miss_its_mode()
     }
 
     /// Whether the text counts now; an error once the wait is over.
@@ -197,7 +197,8 @@ impl<'a> Reading<'a> {
     /// [`QUIET_WITHOUT_MODE`] in all, also when the file changes meanwhile:
     /// after that, [`QUIET`] since the last change is enough.
     fn settled(&self) -> io::Result<bool> {
-        let quiet = if self.first && self.waited >= QUIET_WITHOUT_MODE {
+        let quiet = if self.mode_before == ModeBefore::Unknown && self.waited >= QUIET_WITHOUT_MODE
+        {
             QUIET
         } else {
             self.quiet
@@ -218,9 +219,9 @@ impl<'a> Reading<'a> {
         if next.found_the_same_as(&self.look) {
             self.same_for += STEP;
         } else {
-            self.same_for = Duration::ZERO;
-            self.quiet = self.quiet_for(&next);
             self.look = next;
+            self.same_for = Duration::ZERO;
+            self.quiet = self.quiet_time();
         }
         Ok(())
     }
@@ -303,11 +304,16 @@ impl Look {
 /// The directory the file at `path` is in, past any links, or would be.
 fn directory(path: &Path) -> Option<PathBuf> {
     let destination = crate::config_writer::link_destination(path);
-    let directory = destination.parent()?;
-    Some(if directory.as_os_str().is_empty() {
-        PathBuf::from(".")
-    } else {
-        directory.to_owned()
+    parent(&destination).map(Path::to_owned)
+}
+
+fn parent(path: &Path) -> Option<&Path> {
+    path.parent().map(|parent| {
+        if parent.as_os_str().is_empty() {
+            Path::new(".")
+        } else {
+            parent
+        }
     })
 }
 
@@ -369,14 +375,9 @@ fn text(text: Option<Vec<u8>>) -> io::Result<Option<String>> {
 /// The one name `path` is remembered by: the daemon and what it runs reach
 /// `config.toml` by the paths of a linked home and of the folder itself.
 fn key(path: &Path) -> PathBuf {
-    let directory = match path.parent() {
-        Some(parent) if !parent.as_os_str().is_empty() => parent,
-        _ => Path::new("."),
-    };
-    match (directory.canonicalize(), path.file_name()) {
-        (Ok(directory), Some(name)) => directory.join(name),
-        _ => path.to_owned(),
-    }
+    parent(path)
+        .and_then(|parent| Some(parent.canonicalize().ok()?.join(path.file_name()?)))
+        .unwrap_or_else(|| path.to_owned())
 }
 
 /// What each settings file held when rho last used it, by its [`key`].

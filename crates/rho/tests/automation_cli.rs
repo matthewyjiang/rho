@@ -519,7 +519,7 @@ fn startup_failure_writes_only_run_ended() {
     let root = TempDir::new().unwrap();
     std::fs::write(
         root.path().join("config.toml"),
-        "[behavior]\nprovider_max_retries = 4294967296\n",
+        "[behavior]\nprovider_max_retries = 4294967296\npermission_mode = \"bypass\"\n",
     )
     .unwrap();
     let output = run(&root, "fixed", &["run", "--output", "jsonl", "hello"], None);

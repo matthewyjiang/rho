@@ -267,26 +267,22 @@ fn a_first_read_waits_for_a_mode_in_a_file_just_saved() {
 #[test]
 fn a_first_read_waits_for_a_mode_only_so_long_in_all() {
     let late = QUIET_WITHOUT_MODE - STEP * 2;
-    for (caught, changes, text, waits) in [
-        // Caught missing, then without a mode to the end.
-        (None, vec![(STEP * 3, CUT)], CUT, QUIET_WITHOUT_MODE),
-        (Some(""), vec![(late, CUT)], CUT, late + STEP + QUIET),
+    for (missing, written_at, waits) in [
+        (true, STEP * 3, QUIET_WITHOUT_MODE),
+        (false, late, late + STEP + QUIET),
     ] {
         let file = File::holding("");
-        match caught {
-            Some(caught) => fs::write(&file.path, caught).unwrap(),
-            None => fs::remove_file(&file.path).unwrap(),
+        if missing {
+            fs::remove_file(&file.path).unwrap();
         }
         assert_eq!(
             file.read_while(move |path, pauses| {
-                for (at, text) in &changes {
-                    if *at == STEP * pauses {
-                        fs::write(path, text).unwrap();
-                    }
+                if written_at == STEP * pauses {
+                    fs::write(path, CUT).unwrap();
                 }
             }),
-            (Ok(Some(text.to_owned())), waits),
-            "caught {caught:?}"
+            (Ok(Some(CUT.to_owned())), waits),
+            "caught missing: {missing}"
         );
     }
 }
@@ -318,8 +314,9 @@ fn a_files_age_trusts_no_time_too_far() {
     }
 }
 
-// Covers: asking whether a file is being saved never waits, nor does the
-// read after a no; a file someone made shorter long ago is not being saved.
+// Covers: asking whether a file is being saved never waits, and a file
+// someone made shorter long ago is not; the read after it still waits, as
+// the file's times can be wrong.
 // Owner: settled file reads
 #[test]
 fn asking_for_a_file_being_saved_gets_an_answer_without_a_wait() {
@@ -333,7 +330,7 @@ fn asking_for_a_file_being_saved_gets_an_answer_without_a_wait() {
         is_being_saved(&file.path)
     });
     assert_eq!(asked, [true, true, false]);
-    assert_eq!(read(&file.path).unwrap().as_deref(), Some(""));
+    assert_eq!(file.read_alone(), (Ok(Some(String::new())), QUIET));
 }
 
 // Covers: a client's settings, which name no permission mode, are not waited

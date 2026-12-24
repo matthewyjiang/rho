@@ -101,7 +101,7 @@ When another program has just changed `config.toml`, Rho uses the new settings o
 
 A program that stops halfway through a save for longer than this wait, usually a quarter of a second, can still be read too early. A slow command writing to the file can do that. A Rho process that starts has not read the file before and cannot tell whether a `permission_mode` is missing. So if the file sets none and was saved less than two seconds ago, Rho waits until it has been left alone for two seconds. To start without that wait, set `permission_mode`, also if it is `bypass`.
 
-A start waits no longer than that: if the file changes during those two seconds, a quarter of a second without a change is then enough, and if there is none, Rho stops with the error above. So a save that takes longer than two seconds in all can still make Rho start in Bypass. So can a program that deletes `config.toml` and takes longer than a quarter of a second to write the new one.
+If the file changes during those two seconds, Rho then needs only a quarter of a second without a change. If it does not get one, it stops with the error above. So a save that takes longer than two seconds in all can still make Rho start in Bypass. So can a program that deletes `config.toml` and takes longer than a quarter of a second to write the new one.
 
 ## Common settings
 
