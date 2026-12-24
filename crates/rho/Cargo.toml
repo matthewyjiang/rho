@@ -46,7 +46,7 @@ uuid = { version = "1", features = ["v4"] }
 async-trait = "0.1"
 ratatui = { version = "0.30.2", default-features = false, features = ["crossterm"] }
 txm = { version = "0.1.6", default-features = false, features = ["ratatui"] }
-ratatui-image = { version = "11.0.6", default-features = false, features = ["crossterm"] }
+ratatui-image = { version = "12.0.0", default-features = false, features = ["crossterm"] }
 image = { version = "0.25.6", default-features = false, features = ["png", "jpeg", "gif", "webp"] }
 # `use-dev-tty` swaps crossterm's Unix event source from edge-triggered mio to
 # level-triggered poll. The mio source drops the rest of a readiness batch after
