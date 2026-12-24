@@ -144,7 +144,6 @@ mod request_focus;
 pub(crate) use inline_prompt_input::InlinePromptInput;
 mod inline_shell;
 mod inline_shell_config;
-mod jobs_view;
 mod key_hints;
 mod keybindings;
 mod keyboard_modes;
@@ -219,13 +218,10 @@ mod sent_message;
 mod session_actions;
 mod session_attach;
 mod session_calls;
-mod session_picker;
+mod session_labels;
 mod session_requests;
 mod session_states;
 mod session_title;
-mod sessions_hub;
-mod sessions_hub_groups;
-mod sessions_hub_tasks;
 mod sessions_view;
 mod setup_screen;
 mod shell_palette;
@@ -494,7 +490,7 @@ pub struct SessionBootstrap {
     /// Invocation-wide policy, retained when starting a new conversation.
     pub no_save: bool,
     pub session_id: Option<String>,
-    pub open_resume_picker: bool,
+    pub open_sessions_at_start: bool,
     /// Launch options the Herdr resume command repeats.
     pub resume_launch: ResumeLaunchOptions,
     /// Take-once CLI prompt. After the first frame, the TUI submits it as the
@@ -651,11 +647,9 @@ struct App {
     /// needs an optional runtime handle on shared picker Esc paths.
     pending_auto_classifier_demote: bool,
     agent_editor_session: Option<agent_editor::AgentEditSession>,
-    sessions_hub_state: sessions_hub::SessionsHubState,
-    /// Session list or delete running off the event loop.
-    pending_sessions_task: Option<sessions_hub_tasks::PendingSessionsTask>,
-    /// The child a `/jobs` that just closed asked to attach.
-    jobs_view_attach: Option<agent_rail::ChildTarget>,
+    /// What the list of sessions that just closed asked to open.
+    sessions_view_opens: Option<agent_rail::ChildTarget>,
+    sessions_leftovers: sessions_view::Leftovers,
     daemon_options: Option<rho_protocol::SessionOptions>,
     persistent_reasoning: Option<bool>,
     daemon_option_requests: daemon_options::OptionRequests,

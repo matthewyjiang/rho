@@ -74,9 +74,7 @@ use persistence::{
 
 pub(crate) use agent_identity::{SavedAgent, SavedRoot};
 pub use delete::{is_cross_project, DeleteOptions, DeleteOutcome};
-pub(crate) use delete::{
-    is_in_use, CleanupFailure, CleanupOutcome, ExactDelete, RunNotFinished, WorkspaceDeleteOutcome,
-};
+pub(crate) use delete::{BatchDeleteOutcome, CleanupOutcome, ExactDelete, RunNotFinished};
 pub(crate) use engine::{PromptRow, RunArtifacts, SessionEngine};
 pub(crate) use engine_change::{HandedOff, TurnEngine};
 pub(crate) use id_match::SavedInManyWorkspaces;
@@ -239,12 +237,12 @@ pub(crate) enum SessionPersistence {
 /// Which saved sessions a listing returns.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum SessionListing {
-    /// The sessions a person picks from: pickers, `rho sessions`,
+    /// The sessions a person picks from: the TUI's list, `rho sessions`,
     /// `--continue` and ACP lists. Only person-facing origins (see
     /// [`SessionOrigin::is_person_facing`]) and files older than origins.
     PersonFacing,
-    /// Every saved session: exact-id lookups and bulk deletes that must not
-    /// strand a hidden session's files.
+    /// Every saved session, also those a list hides.
+    #[cfg(test)]
     Everything,
 }
 
@@ -252,6 +250,7 @@ impl SessionListing {
     fn retain(self, sessions: &mut Vec<SessionSummary>) {
         match self {
             Self::PersonFacing => sessions.retain(SessionSummary::is_person_facing),
+            #[cfg(test)]
             Self::Everything => {}
         }
     }
@@ -582,10 +581,6 @@ impl Session {
         delete::list_missing_workspaces_in_root(&session_root()?)
     }
 
-    pub(crate) fn workspace_directory_is_missing(cwd: &Path) -> anyhow::Result<bool> {
-        delete::workspace_directory_is_missing(cwd)
-    }
-
     pub(crate) fn cleanup_missing_targets(
         targets: &[SessionTarget],
         options: DeleteOptions,
@@ -654,7 +649,7 @@ impl Session {
     pub(crate) fn delete_targets(
         targets: &[SessionTarget],
         options: DeleteOptions,
-    ) -> anyhow::Result<WorkspaceDeleteOutcome> {
+    ) -> anyhow::Result<BatchDeleteOutcome> {
         delete::delete_targets_in_roots(
             &session_root()?,
             &crate::paths::rho_dir()?.join("subagents"),

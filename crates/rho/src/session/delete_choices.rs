@@ -78,9 +78,7 @@ impl BatchDelete<'_> {
         let mut seen = HashSet::new();
         let mut resolved = HashMap::new();
         while let Some((root, target)) = pending.pop() {
-            if !seen.insert(target.clone())
-                || self.options.protected_session.as_ref() == Some(&target)
-            {
+            if !seen.insert(target.clone()) {
                 continue;
             }
             pending.extend(

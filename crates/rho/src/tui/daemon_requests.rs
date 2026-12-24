@@ -36,17 +36,16 @@ use std::{
 
 use rho_protocol::{
     methods::{
-        ConfigSet, SessionBackgroundStop, SessionConfigure, SessionDelete, SessionHooksReload,
-        SessionInspect, SessionMcpReload, SessionPrompt, SessionRename, SessionRewind,
-        SessionRewindPreview,
+        ConfigSet, SessionBackgroundStop, SessionConfigure, SessionHooksReload, SessionInspect,
+        SessionMcpReload, SessionPrompt, SessionRename, SessionRewind, SessionRewindPreview,
     },
     BackgroundItem, ClientEnvironment, ClientError, ConfigNamespace, ConfigSetParams,
     ConfigSetResponse, ConfigWriter, ContentBlock, ErrorCode, HooksReloadOutcome, IdempotencyKey,
     ProcessOutputParams, PromptAuthor, SessionBackgroundStopParams, SessionChange,
-    SessionConfigureParams, SessionDeleteParams, SessionHooksReloadParams, SessionId,
-    SessionInspectParams, SessionInspectResponse, SessionMcpReloadParams, SessionPromptParams,
-    SessionRenameParams, SessionReport, SessionRewindParams, SessionRewindPreviewParams,
-    SessionRewindResponse, TreeNodeId,
+    SessionConfigureParams, SessionHooksReloadParams, SessionId, SessionInspectParams,
+    SessionInspectResponse, SessionMcpReloadParams, SessionPromptParams, SessionRenameParams,
+    SessionReport, SessionRewindParams, SessionRewindPreviewParams, SessionRewindResponse,
+    TreeNodeId,
 };
 use tokio::sync::{mpsc, oneshot, watch};
 
@@ -271,11 +270,6 @@ enum Change {
     /// Reloads the session's hooks, then reads its hooks report, for
     /// `/hooks`.
     ReloadHooks,
-    /// Deletes saved sessions, in order; `result` takes each one's refusal.
-    Delete {
-        sessions: Vec<String>,
-        result: oneshot::Sender<Vec<Result<(), String>>>,
-    },
     /// A settings write, whose end `words` says.
     SetConfig {
         params: ConfigSetParams,
@@ -330,28 +324,6 @@ impl SettingsWords {
             "could not save {}: {why}",
             self.label
         )))
-    }
-}
-
-/// Deletes saved sessions through the daemon, which can let go of one it
-/// holds open: see [`DaemonRequests::deleter`].
-#[derive(Clone)]
-pub(super) struct SessionDeleter(mpsc::UnboundedSender<Control>);
-
-impl SessionDeleter {
-    /// Asks the daemon to delete each of `sessions`; one answer each, in
-    /// order, a refusal as the daemon worded it.
-    pub(super) async fn delete(&self, sessions: Vec<String>) -> Vec<Result<(), String>> {
-        let lost = vec![Err(LOST.to_owned()); sessions.len()];
-        let (result, answers) = oneshot::channel();
-        if self
-            .0
-            .send(Control::Change(Change::Delete { sessions, result }))
-            .is_err()
-        {
-            return lost;
-        }
-        answers.await.unwrap_or(lost)
     }
 }
 
@@ -540,33 +512,6 @@ impl DaemonRequests {
                         let _ = control_views.send(DaemonView::Error(format!(
                             "could not rename session: {error}"
                         )));
-                    }
-                    Change::Delete { sessions, result } => {
-                        let mut answers = Vec::with_capacity(sessions.len());
-                        for session in sessions {
-                            // A session this TUI left is no longer attached;
-                            // one a client still shows, this TUI's own
-                            // included, is not this delete's to take.
-                            let params = SessionDeleteParams {
-                                session: SessionId::new(session),
-                                unless_attached: true,
-                                work: rho_protocol::DeleteWork::Refuse,
-                            };
-                            let answer = on_connection(&mut control_target, &daemon, |link| {
-                                let params = params.clone();
-                                async move { link.request::<SessionDelete>(&params).await }
-                            })
-                            .await;
-                            answers.push(match answer {
-                                Some(Ok(_)) => Ok(()),
-                                // The daemon's own words name the session
-                                // and what holds it.
-                                Some(Err(ClientError::Rpc { error, .. })) => Err(error.message),
-                                Some(Err(error)) => Err(error.to_string()),
-                                None => Err(LOST.to_owned()),
-                            });
-                        }
-                        let _ = result.send(answers);
                     }
                     Change::SetConfig { mut params, words } => {
                         params.writer = Some(writer.clone());
@@ -810,12 +755,6 @@ impl DaemonRequests {
         self.control
             .send(Control::Change(Change::Rename(title)))
             .map_err(|_| anyhow::anyhow!(LOST))
-    }
-
-    /// A handle that deletes sessions through the daemon, for work that
-    /// outlives a borrow of the session.
-    pub(super) fn deleter(&self) -> SessionDeleter {
-        SessionDeleter(self.control.clone())
     }
 
     /// Writes settings without waiting for the active turn.

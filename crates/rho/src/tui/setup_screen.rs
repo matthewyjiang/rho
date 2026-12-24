@@ -159,7 +159,7 @@ impl App {
     ///
     /// [`SetupEntry::NoLaunchModel`] opens it only over a session that needs
     /// it: over one that runs on its own model, setup would hide the
-    /// conversation and any question it asks. While `--resume`'s picker is
+    /// conversation and any question it asks. While `--resume`'s list is
     /// yet to open, which session that is isn't known.
     ///
     /// [`SetupEntry::Auto`] picks the first step that can do anything: models
@@ -173,7 +173,8 @@ impl App {
         };
         let step = match entry {
             SetupEntry::NoLaunchModel
-                if self.info.session.open_resume_picker || self.daemon_session_names_model() =>
+                if self.info.session.open_sessions_at_start
+                    || self.daemon_session_names_model() =>
             {
                 return
             }

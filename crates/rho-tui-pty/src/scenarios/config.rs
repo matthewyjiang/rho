@@ -230,7 +230,7 @@ fn setup_resumed_auto(home: &crate::env::IsolatedHome) -> anyhow::Result<()> {
     } else {
         home.workspace.canonicalize()?
     };
-    let path = sessions_hub::write_seed_session(
+    let path = session_commands::write_seed_session(
         home,
         &workspace,
         &workspace,

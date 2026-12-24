@@ -10,7 +10,7 @@ use rho_protocol::{
     MessageOrigin, RhoNotice,
 };
 
-use super::{daemon_events::DaemonView, session_picker::short_session_id};
+use super::{daemon_events::DaemonView, session_labels::short_session_id};
 use crate::{app::RESUME_NOTICE, title::placeholder};
 
 /// Who wrote a message the person did not, as its card names them.

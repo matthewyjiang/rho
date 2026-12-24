@@ -96,13 +96,14 @@ impl App {
         // Afterwards the header and statusline carry setup state, so a
         // signed-out session needs no history entry that would scroll away.
         self.start_setup_screen(terminal);
-        // Setup that opened keeps the screen: a picker inside it would leave
+        // Setup that opened keeps the screen: a list inside it would leave
         // it over the session picked.
-        let open_resume_after_draw = std::mem::take(&mut self.info.session.open_resume_picker)
-            && self.setup_step().is_none();
-        // The picker needs a free composer; Esc in it runs the gate for the
+        let open_sessions_after_draw =
+            std::mem::take(&mut self.info.session.open_sessions_at_start)
+                && self.setup_step().is_none();
+        // The gate needs a free composer; closing the list runs it for the
         // new session, which then stays.
-        if !open_resume_after_draw {
+        if !open_sessions_after_draw {
             self.reconcile_auto_classifier_gate()?;
         }
         if self.tool_sources_pending() {
@@ -138,7 +139,7 @@ impl App {
             self.sync_herdr_session().await;
             needs_redraw |= background_ready;
             needs_redraw |= self.update_activity_panels(terminal)?;
-            needs_redraw |= self.read_jobs_unfollowed(terminal);
+            needs_redraw |= self.read_unfollowed_jobs();
             // A subagent may ask while no turn runs.
             needs_redraw |= self.answer_idle_daemon_input(terminal).await?;
             if needs_redraw {
@@ -146,8 +147,8 @@ impl App {
                 needs_redraw = false;
                 if first_frame {
                     first_frame = false;
-                    if open_resume_after_draw {
-                        self.open_resume_picker()?;
+                    if open_sessions_after_draw {
+                        self.open_sessions_at_start();
                         // Nothing to pick, so the new session stays.
                         if matches!(self.input_ui.composer(), ComposerMode::Input) {
                             self.start_setup_screen(terminal);
@@ -157,7 +158,7 @@ impl App {
                     // Only skip the first event wait when startup work still
                     // needs a loop-top poll. A blanket continue changed paste
                     // timing on ordinary launches.
-                    if open_resume_after_draw || self.info.session.startup_prompt.is_some() {
+                    if open_sessions_after_draw || self.info.session.startup_prompt.is_some() {
                         needs_redraw = true;
                         continue;
                     }
@@ -184,10 +185,9 @@ impl App {
                 Duration::from_millis(100)
             } else if self.daemon_rail.shows_runs()
                 // Lists every session's jobs, which change with no turn here.
-                || self.jobs_view_open()
+                || self.sessions_view_open()
                 // Its times pass with nothing running.
                 || self.background_view_open()
-                || self.sessions_view_open()
                 || self.process_panel.is_active()
                 || self.questionnaire_timeout_running()
             {
@@ -222,15 +222,11 @@ impl App {
                     self.show_daemon_views(views, terminal).await?;
                     needs_redraw = true;
                 }
-                () = super::panel_overlay::advance(self.input_ui.composer_mut()) => {
+                () = super::panel_overlay::advance(self.input_ui.composer_mut(), &mut self.sessions_leftovers) => {
                     needs_redraw = true;
                 }
                 outcome = media_attach::next_media_attach_completion(&mut self.media_attach_tasks), if media_attach_pending => {
                     self.finish_media_attach(outcome);
-                    needs_redraw = true;
-                }
-                output = super::sessions_hub_tasks::next_sessions_task(&mut self.pending_sessions_task) => {
-                    self.finish_sessions_task(output)?;
                     needs_redraw = true;
                 }
                 _ = tokio::time::sleep(timeout) => {

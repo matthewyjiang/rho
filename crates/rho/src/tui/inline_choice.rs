@@ -98,16 +98,6 @@ pub(super) enum InlineChoicePending {
     ClaudeCodeLogin,
     ClaudeCodeRelogin,
     ClaudeCodeLogout,
-    DeleteSession {
-        target: crate::session::SessionTarget,
-    },
-    DeleteDirectorySessions {
-        cwd: std::path::PathBuf,
-        targets: Vec<crate::session::SessionTarget>,
-    },
-    CleanupMissingSessionDirectories {
-        targets: Vec<crate::session::SessionTarget>,
-    },
     DeleteAgent(crate::agent::UserAgentFile),
     DeleteWorkflowPlan {
         plan_id: String,

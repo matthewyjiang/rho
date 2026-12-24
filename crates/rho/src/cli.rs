@@ -145,10 +145,10 @@ pub struct Cli {
     /// Keep this interactive session in memory without saving its transcript or prompt history.
     #[arg(long, conflicts_with_all = ["resume", "continue_latest"])]
     pub no_save: bool,
-    /// Resume an existing session by UUID or UUID prefix. Omit the ID to choose from a picker.
+    /// Resume an existing session by UUID or UUID prefix. Omit the ID to choose from a list.
     #[arg(short = 'R', long, value_name = "ID", num_args = 0..=1)]
     pub resume: Option<Option<String>>,
-    /// Resume the most recent session in the current workspace without a picker.
+    /// Resume the most recent session in the current workspace.
     ///
     /// Starts a new session when the workspace has no saved sessions yet.
     #[arg(short = 'c', long = "continue", conflicts_with = "resume")]

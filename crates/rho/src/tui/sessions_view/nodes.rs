@@ -13,6 +13,7 @@ use rho_protocol::{
     PullRequestState, PullRequestSummary, SessionId, SessionPullRequests,
 };
 
+use super::Scope;
 use crate::tui::{
     agent_rail::ChildTarget,
     daemon_job::{self, child_run, waits_on, ChildAgent, Waits},
@@ -22,6 +23,7 @@ use crate::tui::{
 
 /// What the daemon last said, before it is joined.
 pub(super) struct Sources<'a> {
+    pub(super) scope: &'a Scope,
     /// Oldest first, as the daemon lists them.
     pub(super) jobs: &'a [JobSummary],
     /// Newest first, as the daemon lists them.
@@ -153,6 +155,7 @@ pub(super) fn nodes(sources: &Sources<'_>) -> Vec<Node> {
             nodes.push(node(sources, &jobs, Entry::Job(job), None));
         }
     }
+    nodes.retain(|node| sources.scope.holds(node));
     let keys: HashSet<String> = nodes.iter().map(|node| node.key.clone()).collect();
     for node in &mut nodes {
         // A starter that is not listed, such as a deleted one, is none.

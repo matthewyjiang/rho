@@ -69,8 +69,8 @@ Exiting or crashing loses the conversation; it won't appear in session history
 and cannot be resumed.
 
 `rho --no-save` is interactive-only and cannot be combined with `--resume`, `-R`, `--continue`, or `-c`. To run a scripted prompt without saving, pass [`rho run --no-save`](/automation-cli#sessions-commands-and-questions).
-Inside the TUI, `/resume`, `/tree`, `/title`, `/export`, and `/rewind`
-are unavailable.
+Inside the TUI, `/resume <id>`, `/tree`, `/title`, `/export`, and `/rewind`
+are unavailable, and the list of sessions opens none.
 Use `/copy` to copy an answer, or start Rho without the flag to resume saved work.
 
 This is not a privacy or sandbox mode. Providers still receive requests, and
@@ -421,14 +421,14 @@ rho --resume <session-uuid> --prompt "continue from the last change"
 
 Resuming by id first looks in the current workspace. If no session matches there, Rho resolves the id across every workspace, so you can resume a session by id from a different directory. A session resumed this way continues under **its own** workspace, not the current directory, because its history refers to that project's files and tools. If that workspace directory no longer exists, for example after a rename, move, or delete, Rho reports where the session belongs instead of continuing against an unrelated tree. The transcript remains under `~/.rho/sessions`.
 
-You can also omit the ID to open an interactive picker for saved sessions in the current workspace:
+Without the ID, Rho starts with the [list of sessions](/interactive-tui#all-sessions) of the current workspace, when a session was saved in it:
 
 ```bash
 rho --resume
 rho -R
 ```
 
-To pick up where you left off, continue the most recently updated session in the current workspace without a picker:
+To pick up where you left off, continue the most recently updated session in the current workspace without choosing it:
 
 ```bash
 rho --continue
@@ -438,17 +438,17 @@ rho -c --prompt "keep going"
 
 If the workspace has no saved sessions yet, `-c` starts a new session instead of failing, so it is safe to use as a default launch command.
 
-The picker and `-c` skip sessions with no messages, such as one whose process was killed before its first save. `/sessions` still lists them so you can delete them.
+The list and `-c` skip sessions with no messages, such as one whose process was killed before its first save.
 
-The picker and session list stay scoped to the current workspace. Inside the TUI, use `/resume` to open the saved-session picker or `/resume <id>` to switch directly. Both reject sessions owned by another workspace. In the picker, press `Delete` (`Fn+Delete` on a Mac laptop) to remove the selected session after a confirmation prompt; `escape` cancels.
+Inside the TUI, `/resume` opens the same list, and `/resume <id>` opens a session at once. `/sessions` lists every folder's. Opening a session of another folder moves the TUI to that folder. In the list, press `Del` (`Fn+Delete` on a Mac laptop), then `Enter`, to delete the selected session. The session open in the TUI can't be deleted there.
 
-To work across every directory, use `/sessions` inside the TUI. It opens a full-width session manager that groups saved sessions by directory, with the current directory first. Worktrees of the same Git repository share one section: the current worktree lists its sessions, and each other worktree shows as one row. Directories that no longer exist collect under a final `MISSING DIRECTORIES` section. Press Enter on a session in the current directory to resume it, or on a directory row to narrow the list to that directory. You can inspect and delete sessions from other directories, but Rho asks you to start it in that directory before resuming so tools and project context cannot stay bound to the wrong workspace. Press `Delete` on a session to delete it, or on a directory row to delete the reviewed saved sessions in that directory, along with the unlisted run, subagent, and workflow node sessions saved there; both ask for confirmation. When saved sessions refer to workspace directories that no longer exist, the picker adds a cleanup row that deletes the reviewed sessions after confirmation. The current session is never deleted.
+The list leaves out sessions whose folder no longer exists; delete those with `rho sessions cleanup`. To delete all of a folder's sessions, run `rho sessions list` there and pass the ids to `rho sessions rm`.
 
 ### Leave a session
 
 You can open another session at any time, with `Ctrl+T`, `/new`, `/resume`, `/sessions`, `/jobs`, `/attach`, or a click in the activity rail. A running turn goes on in the [daemon](/daemon), and an approval or question it waits on shows again when you return.
 
-Unsent text stays with its session: the text, the cursor, and the attachments come back when you return, also after you quit or Rho crashes. A new session has no file yet, so its unsent text belongs to the folder: the next new session you open there shows it. Deleting a session deletes its unsent text, except for text on screen when another client deletes the session. Password and key fields are never saved.
+Unsent text stays with its session: the text, the cursor, and the attachments come back when you return, also after you quit or Rho crashes. A new session has no file yet, so its unsent text belongs to the folder: the next new session you open there shows it. A message you typed in the [list of sessions](/interactive-tui#all-sessions) that was not sent, or that the daemon refused after you closed the list, joins the unsent text of its session. Deleting a session deletes its unsent text, except for text on screen when another client deletes the session. Password and key fields are never saved.
 
 Messages still waiting to be sent become unsent text when you leave or quit, and Rho says how many: `1 queued message kept as draft`. That includes a message you sent into the running turn that the model hasn't read yet. They come back above what you were typing, for you to send. Nothing is sent in a session you left. A first message that still waits for MCP servers goes to the folder's unsent text, so the next new session there shows it.
 
@@ -530,7 +530,7 @@ Deleting a session also deletes the sessions it owns, such as its subagents' ses
 Delete refuses:
 
 - the current interactive session (switch or start a new session first)
-- a session open in this or another Rho process (close it first), or an open child session it would delete
+- a session open in this or another Rho process, such as one the daemon still has loaded (close it first, or delete it from the list), or an open child session it would delete
 - a session with a still-running or starting related run, unless you pass `--force` (intended only for stale artifacts left after a crash)
 - an ambiguous UUID prefix (the error lists matching ids and workspaces)
 
@@ -555,7 +555,7 @@ flowchart LR
 
 Use `/tree` to select any valid turn or compaction state in the current session. The current conversation runs down the left, oldest first, and each branch indents under the turn it split from. Press `up` or `down` to move, type to filter, press `enter` to restore, or press `escape` to cancel. Continuing after you restore an earlier state creates a branch without deleting the path you left. `/info` shows the active leaf ID, node count, and branch count.
 
-Navigation restores conversation and model state only. It does not undo file edits, shell commands, network requests, or any other tool side effects. `/export` renders the active path. The resume picker still shows one row for the whole session, and deleting a session deletes all its branches.
+Navigation restores conversation and model state only. It does not undo file edits, shell commands, network requests, or any other tool side effects. `/export` renders the active path. The list of sessions still shows one row for the whole session, and deleting a session deletes all its branches.
 
 ## Compaction and transcript history
 
@@ -573,7 +573,7 @@ Rho 3 doesn't open format 1, 2, or 3 files. Rho 0.4.0 through 1.10.x wrote them,
 this session was created by rho before 1.11 (session format v2) and can't be opened in rho 3; open it with rho 2.x
 ```
 
-Use Rho 2.x to open and continue these sessions. In Rho 3, `rho sessions list` shows them as untitled rows, the resume picker and session hub hide them, and session search skips them.
+Use Rho 2.x to open and continue these sessions. In Rho 3, `rho sessions list` shows them as untitled rows, the list of sessions in the TUI hides them, and session search skips them.
 
 Rho releases that predate format 5 refuse format 5 files rather than show an incomplete transcript. Resuming or exporting one fails with `unsupported session version 5`. Their session list may still show a row a newer Rho indexed, and their session search skips the file. Upgrade Rho to open these sessions. Releases that predate format 6 refuse format 6 files the same way, with `unsupported session version 6`, rather than reopen the session on the runtime it was created on.
 
