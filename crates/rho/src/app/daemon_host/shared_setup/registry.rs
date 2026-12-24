@@ -349,7 +349,8 @@ impl Snapshot {
             (selected || self.config.internal_agent_model(id) != Some(agent)).then_some(model)
         });
         let agents: Vec<_> = agents.collect();
-        if conversation.is_none() && agents.is_empty() {
+        // A value already in use is not written, so it needs no sign-in.
+        if self.values.get(key) == Some(value) || (conversation.is_none() && agents.is_empty()) {
             return Ok(());
         }
 

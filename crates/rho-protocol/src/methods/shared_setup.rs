@@ -188,6 +188,7 @@ impl SharedItem {
 #[non_exhaustive]
 pub struct SharedChoice {
     pub value: SharedValue,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub allows: Option<Vec<SharedEffect>>,
 }
 
@@ -208,12 +209,16 @@ pub enum SharedEffect {
     },
     Classifier {
         key: SettingKey,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
         from: Option<Box<SharedClassifier>>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
         to: Option<Box<SharedClassifier>>,
     },
     Endpoint {
         key: SettingKey,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
         from: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
         to: Option<String>,
     },
     /// An app that cannot show an effect must ask for an update, never
@@ -227,10 +232,14 @@ pub enum SharedEffect {
 #[non_exhaustive]
 pub struct SharedClassifier {
     pub model: ModelSelection,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reasoning: Option<String>,
     /// Authentication method, never a credential.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub auth: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub kind: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub allow_threshold_percent: Option<u8>,
 }
 
