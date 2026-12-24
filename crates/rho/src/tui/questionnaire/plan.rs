@@ -52,7 +52,8 @@ impl PlanView {
         }
     }
 
-    pub(super) fn scroll(&mut self, scroll: PlanScroll) {
+    /// Returns false when the whole plan is on screen.
+    pub(super) fn scroll(&mut self, scroll: PlanScroll) -> bool {
         let shown = self.shown.get_mut();
         let last_top = shown.rows.len().saturating_sub(shown.page);
         let rows = match scroll {
@@ -64,6 +65,7 @@ impl PlanView {
             .min(last_top)
             .saturating_add_signed(rows)
             .min(last_top);
+        last_top > 0
     }
 
     /// At most `height` rows, the rule under them included, which says what
@@ -125,3 +127,7 @@ impl Shown {
         };
     }
 }
+
+#[cfg(test)]
+#[path = "plan_tests.rs"]
+mod tests;

@@ -214,12 +214,10 @@ impl App {
     /// Sends the open prompt's reply to the daemon once the person gave it,
     /// or holds its request once they started on it, then shows the next
     /// waiting request; run after each terminal event the running turn
-    /// handles. While `cancelling`, as when that event cancels the turn,
-    /// nothing new shows: the turn's end closes what it still asks.
+    /// handles.
     pub(super) async fn answer_daemon_input(
         &mut self,
         terminal: &mut DefaultTerminal,
-        cancelling: bool,
     ) -> anyhow::Result<()> {
         match self.take_daemon_reaction() {
             None => self.hold_touched_daemon_input(terminal).await?,
@@ -229,11 +227,7 @@ impl App {
             }
             Some((_, Reaction::Nothing)) => {}
         }
-        // Run on every event, so requests a failed cancel left waiting
-        // show at the next key.
-        if !cancelling {
-            self.show_next_daemon_input().await;
-        }
+        self.show_next_daemon_input().await;
         Ok(())
     }
 
@@ -246,8 +240,7 @@ impl App {
     ) -> anyhow::Result<bool> {
         let shown = |app: &Self| app.daemon_answers.shown.as_ref().map(|shown| shown.id);
         let before = shown(self);
-        self.answer_daemon_input(terminal, /*cancelling*/ false)
-            .await?;
+        self.answer_daemon_input(terminal).await?;
         Ok(shown(self) != before)
     }
 
@@ -399,8 +392,8 @@ impl App {
     }
 
     /// Opens the questionnaire for `form`, the approval of `plan` when there
-    /// is one, asking for `attention`, counting
-    /// down to `timeout`'s deadline, when the daemon answers it itself.
+    /// is one, asking for `attention`, counting down to `timeout`'s
+    /// deadline, when the daemon answers it itself.
     async fn open_daemon_questionnaire(
         &mut self,
         form: HostInputRequest,

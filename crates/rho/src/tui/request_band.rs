@@ -92,7 +92,7 @@ impl App {
     }
 
     /// The wheel over an open plan approval scrolls its plan. Returns false
-    /// when the pointer is elsewhere, or another request is open.
+    /// when the pointer is elsewhere, or no plan is open that scrolls.
     pub(super) fn scroll_request_plan(
         &mut self,
         kind: MouseEventKind,

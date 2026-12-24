@@ -58,7 +58,7 @@ impl App {
         Ok(true)
     }
 
-    /// `PgUp` and `PgDn` scroll the plan of a plan approval.
+    /// `PgUp` and `PgDn` scroll a long plan of a plan approval.
     pub(super) fn handle_plan_scroll_key(&mut self, key: KeyEvent) -> bool {
         let pages = match key.code {
             KeyCode::PageUp => -1,

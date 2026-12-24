@@ -70,7 +70,8 @@ impl KeyHold {
 enum Interrupted {
     /// The message box: text not meant for the request is the message's.
     Message,
-    /// `/side`, which comes back once the request closes.
+    /// `/side`, which comes back once the request closes, unless the person
+    /// went to the message box since.
     Side,
     /// Any other prompt. Its text may be a key or a password, so it never
     /// reaches the message box.

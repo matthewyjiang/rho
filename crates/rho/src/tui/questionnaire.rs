@@ -178,13 +178,10 @@ impl QuestionnaireComposer {
         }
     }
 
-    /// Scrolls the plan; false when the form approves none.
+    /// Scrolls the plan; false when the form approves none, or shows all of
+    /// it.
     pub(super) fn scroll_plan(&mut self, scroll: PlanScroll) -> bool {
-        let Some(plan) = &mut self.plan else {
-            return false;
-        };
-        plan.scroll(scroll);
-        true
+        self.plan.as_mut().is_some_and(|plan| plan.scroll(scroll))
     }
 
     /// The questionnaire, asking for `attention`.

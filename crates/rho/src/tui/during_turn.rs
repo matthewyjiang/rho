@@ -25,9 +25,9 @@ use super::{
 /// Visible or focused overlays and non-input composer modes own Esc first,
 /// matching during-turn key routing, so background pending inline shells and
 /// shell mode cannot steal a key the overlay would handle. An approval or a
-/// question took its Esc before this ([`App::settle_request_key`]). Event handling and the empty-composer hint
-/// share this so chrome never advertises abort unless Esc would actually
-/// interrupt through the composer.
+/// question took its Esc before this ([`App::settle_request_key`]). Event
+/// handling and the empty-composer hint share this so chrome never advertises
+/// abort unless Esc would actually interrupt through the composer.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum RunningEscapeAction {
     CancelInlineShells,
@@ -526,8 +526,7 @@ impl App {
         self.observe_questionnaire_input(&first_event);
         self.notifier.observe_focus(&first_event);
         self.pull_requests.observe(&first_event, Instant::now());
-        // Only a resolution caused by this event counts; drop any left by a
-        // turn-end cancel or an interrupting Esc that returned early.
+        // Only a resolution caused by this event counts.
         self.turn.take_approval_resolved();
         let mut control = StreamControl::Continue;
         'event: {
