@@ -218,8 +218,6 @@ fn file_item(file: &ChangedFile) -> PickerItem {
         detail: Some(PickerDetail::Text("loading diff…".into())),
         badge: Some(file_badge(file, file.stats)),
         allow_filter_completion: false,
-        // The filter also matches `value`; keep it the path so typing only
-        // ever matches what the row shows.
         ..PickerItem::new(file.path.clone(), file.path.clone())
     }
 }

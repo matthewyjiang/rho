@@ -295,3 +295,55 @@ fn model_call_completed_journals_only_resolved_tokens_and_time() {
         );
     }
 }
+
+// Covers: a questionnaire call's finished card says how it got its answers,
+// and says nothing of the kind when it got none.
+// Owner: attach SDK writer
+#[test]
+fn a_finished_question_says_how_it_was_answered() {
+    use rho_protocol::display::{Presentation, ToolCardStatus, ToolFact};
+    use rho_sdk::{
+        tool::{OperationKind, ToolMetadata, ToolOutput},
+        HostInputSource, RunEvent, ToolCompletion,
+    };
+
+    let completed = |source| {
+        let response = crate::questionnaire::QuestionnaireResponse::new(Vec::new(), source);
+        ToolCompletion::Completed(
+            ToolOutput::text(crate::questionnaire::response_content(&response)).metadata(
+                ToolMetadata::new().operation(OperationKind::Other("questionnaire".into())),
+            ),
+        )
+    };
+    let shown = |result| {
+        let mut events = translate_run_event(
+            &mut SdkEventAdapter::default(),
+            &RunEvent::ToolFinished {
+                call_id: rho_sdk::ToolCallId::from_string("ask").unwrap(),
+                result,
+            },
+        );
+        match events.pop() {
+            Some(AttachmentEvent::ToolFinished {
+                presentation: Presentation::Card(card),
+                ..
+            }) => (card.status, card.facts.into_iter().next()),
+            other => panic!("no card: {other:?}"),
+        }
+    };
+    let fact = |text: &str| Some(ToolFact::Text { text: text.into() });
+
+    assert_eq!(
+        [
+            shown(completed(HostInputSource::User)),
+            shown(completed(HostInputSource::TimeoutFallback)),
+        ],
+        [
+            (ToolCardStatus::Ok, fact("answered")),
+            (ToolCardStatus::Ok, fact("timed out")),
+        ]
+    );
+    let (status, first) = shown(ToolCompletion::Unavailable);
+    assert_eq!(status, ToolCardStatus::Error);
+    assert!(![fact("answered"), fact("timed out")].contains(&first));
+}

@@ -177,6 +177,52 @@ pub(super) const PROCESS_RAIL_SCENARIO: Scenario = Scenario::new(
     /*smoke*/ false,
 );
 
+fn end_service(harness: &mut PtyHarness) -> Result<()> {
+    super::release_fixture(harness, ".rho-fixture-end-service")
+}
+
+/// Waits until the ended service's row is under a blank line: nothing runs,
+/// so nothing spins. Its result wakes no turn, so the row stays.
+fn wait_for_still_finished_row(harness: &mut PtyHarness) -> Result<()> {
+    harness.wait_for_screen("a finished row under no spinner", STREAM, |screen| {
+        let rows = screen.rows_text();
+        rows.iter()
+            .position(|line| line.contains("└ ⚙ until") && line.contains("✓ exit 0"))
+            .and_then(|row| row.checked_sub(1))
+            .is_some_and(|above| rows[above].trim().is_empty())
+    })
+}
+
+// Covers: once a service ended and nothing runs, the activity line does not
+// spin over its finished row.
+// Owner: activity rail.
+pub(super) const ENDED_SERVICE_RAIL_SCENARIO: Scenario = Scenario::new(
+    "ended_service_rail",
+    "Stop the spinner once a service process ended and nothing runs",
+    DEFAULT_SIZE,
+    &[
+        Step::Phase("startup"),
+        Step::WaitText {
+            text: "gpt-5.5",
+            timeout: STARTUP,
+        },
+        Step::Phase("start_service"),
+        Step::SubmitText(
+            r#"fixture tools call [{"tool":"process","arguments":{"action":"start","kind":"service","command":"until [ -e .rho-fixture-end-service ]; do sleep 0.05; done"}}]"#,
+        ),
+        Step::WaitText {
+            text: "Worked for",
+            timeout: STREAM,
+        },
+        // Ended within the turn, its result would reach the model there.
+        Step::Phase("service_ends_between_turns"),
+        Step::Custom(end_service),
+        Step::Custom(wait_for_still_finished_row),
+        Step::ExitCommand,
+    ],
+    /*smoke*/ false,
+);
+
 pub(super) const PROCESS_RAIL_PEEK_SCENARIO: Scenario = Scenario::new(
     "process_rail_peek",
     "Hover a process row, then click to open and leave the read-only peek view",

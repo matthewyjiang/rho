@@ -168,6 +168,9 @@ impl<'a> HeadlessView<'a> {
                 biased;
                 Some((id, answer)) = asked.pending.next() => {
                     asked.tokens.remove(&id);
+                    if let Some(reporter) = self.reporter.as_deref_mut() {
+                        reporter.question_closed(&id);
+                    }
                     let _ = control.send(TurnControl::AnswerQuestion { id, answer });
                 }
                 changed = next_change(&mut slot_wait) => match changed {

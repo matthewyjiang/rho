@@ -99,7 +99,7 @@ fn todo_cards_project_streaming_arguments_and_completion_outcomes() {
         let _ = presenter.proposed(call.clone());
         let (_, live) =
             presenter.finished(&ToolCallId::from_string("todo-1").unwrap(), &completion);
-        let replay = presenter.historical(&call, ok, content);
+        let replay = presenter.historical(&call, ok, content, /*shown*/ None);
         for actual in [live.presentation, replay.presentation] {
             pretty_assertions::assert_eq!(actual, Presentation::Card(expected.clone()));
         }
@@ -135,7 +135,12 @@ fn a_started_sessions_card_keeps_the_agent_family() {
     let mut presenter = InteractiveToolPresenter::new(PathBuf::from("."), Default::default());
     let live = presenter.proposed(call.clone()).card;
     let replay = presenter
-        .historical(&call, /*ok*/ false, "unknown agent: worker")
+        .historical(
+            &call,
+            /*ok*/ false,
+            "unknown agent: worker",
+            /*shown*/ None,
+        )
         .presentation;
     pretty_assertions::assert_eq!(
         (live, replay),
@@ -453,7 +458,12 @@ fn failed_skill_load_keeps_reason_visible() {
         "skill".into(),
         serde_json::json!({ "name": "missing" }),
     );
-    let finished = presenter.historical(&call, /*ok*/ false, "unknown skill: missing");
+    let finished = presenter.historical(
+        &call,
+        /*ok*/ false,
+        "unknown skill: missing",
+        /*shown*/ None,
+    );
     assert_eq!(
         finished.presentation,
         rho_protocol::display::Presentation::Card(

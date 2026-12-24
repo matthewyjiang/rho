@@ -65,12 +65,14 @@ pub(super) enum Action {
     ListTabs,
     SwitchTab,
     CloseTab,
+    ReadConsole,
+    ReadNetwork,
     JavascriptExec,
     FileUpload,
 }
 
 impl Action {
-    pub(super) const ALL: [Self; 24] = [
+    pub(super) const ALL: [Self; 26] = [
         Self::Navigate,
         Self::ReadPage,
         Self::Find,
@@ -93,6 +95,8 @@ impl Action {
         Self::ListTabs,
         Self::SwitchTab,
         Self::CloseTab,
+        Self::ReadConsole,
+        Self::ReadNetwork,
         Self::JavascriptExec,
         Self::FileUpload,
     ];
@@ -135,6 +139,8 @@ impl Action {
             Self::ListTabs => "list_tabs",
             Self::SwitchTab => "switch_tab",
             Self::CloseTab => "close_tab",
+            Self::ReadConsole => "read_console",
+            Self::ReadNetwork => "read_network",
             Self::JavascriptExec => "javascript_exec",
             Self::FileUpload => "file_upload",
         }
@@ -211,6 +217,12 @@ impl Action {
             Self::ListTabs => "List the open tabs, including any a page opened.".to_owned(),
             Self::SwitchTab => "Make tab_id the current tab.".to_owned(),
             Self::CloseTab => "Close tab_id.".to_owned(),
+            Self::ReadConsole => format!(
+                "Return what the tab's pages logged since it opened, oldest first: console messages, uncaught exceptions and unhandled rejections with their message, and the browser's own errors, such as a failed load. Each has its time, place and document. An exception has no stack, and a rejection no place, nor a reason when that is an object other than an error. stacks: true adds the stacks for the documents shown now, but a page can then notice that a tool reads it, so use it only when the message and place are not enough. Credentials are hidden. Output is capped at {READ_LIMIT} bytes."
+            ),
+            Self::ReadNetwork => format!(
+                "Return the requests the tab's pages made since it opened, one line each: id, method, status or failure, type, size, time and URL. With request_id, that request's headers and bodies, or a WebSocket's messages. Credentials are hidden. Output is capped at {READ_LIMIT} bytes."
+            ),
             Self::JavascriptExec => format!(
                 "Run text as JavaScript in the page, with the page's own privileges, and return the value of its last expression as text. Write an expression, not a return statement; a promise it returns is awaited, at most {} s.",
                 SCRIPT_LIMIT.as_secs()
@@ -353,6 +365,31 @@ impl Action {
                     "tab_id": tab_id,
                 }),
                 &["target", "paths"],
+            ),
+            Self::ReadConsole => (
+                json!({
+                    "level": {
+                        "type": "string",
+                        "enum": ["debug", "info", "warning", "error"],
+                        "description": "Only this level and worse; all when omitted."
+                    },
+                    "text": { "type": "string", "description": "Only entries containing this, in any case." },
+                    "after": { "type": "integer", "minimum": 0, "description": "Only what is new since an earlier read, which gave this number." },
+                    "stacks": { "type": "boolean", "default": false },
+                    "tab_id": tab_id,
+                }),
+                &[],
+            ),
+            Self::ReadNetwork => (
+                json!({
+                    "request_id": { "type": "integer", "description": "Read this one request in full. The other filters do not apply." },
+                    "failed": { "type": "boolean", "default": false, "description": "Only requests that failed or got a status of 400 or more." },
+                    "type": { "type": "string", "description": "Such as \"document\", \"script\", \"fetch\", \"xhr\" or \"websocket\"." },
+                    "text": { "type": "string", "description": "Only requests whose line contains this, in any case." },
+                    "after": { "type": "integer", "minimum": 0, "description": "Only what is new or changed since an earlier read, which gave this number." },
+                    "tab_id": tab_id,
+                }),
+                &[],
             ),
             Self::NewTab | Self::ListTabs => (json!({}), &[]),
             Self::SwitchTab | Self::CloseTab => (

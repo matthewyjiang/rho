@@ -61,7 +61,7 @@ impl ConfigStore {
     /// Opens `config.toml` to edit its MCP servers as they are now, as
     /// [`Self::edit_mcp_at`] does without the revision check.
     pub(in crate::app::daemon_host) async fn edit_mcp(&self) -> Result<McpEdit<'_>, RpcError> {
-        let file = self.agent.lock().await;
+        let file = self.agent_to_edit().await?;
         let edit = file::Edit::open(&self.agent_path)?;
         Ok(McpEdit {
             store: self,
@@ -126,8 +126,7 @@ impl AppliedMcpEdit<'_> {
     pub(in crate::app::daemon_host) fn undo(&mut self) -> Result<(), RpcError> {
         let open = &mut self.open;
         open.edit.write_original()?;
-        open.file.seen = None;
-        open.store.refresh_agent(&mut open.file.seen);
+        open.store.reread_agent(&mut open.file.seen);
         Ok(())
     }
 }
