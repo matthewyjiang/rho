@@ -781,7 +781,7 @@ fn load_links_kept() -> anyhow::Result<LinkSet> {
 }
 
 /// The links, as the store they are kept in holds them.
-fn load_links() -> Result<LinkSet, RpcError> {
+pub(super) fn load_links() -> Result<LinkSet, RpcError> {
     token_store::load(open_link_store()?.as_ref()).map_err(store_error)
 }
 

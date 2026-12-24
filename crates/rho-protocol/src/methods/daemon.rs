@@ -719,6 +719,15 @@ pub enum DaemonFeature {
     /// A daemon of an earlier minor does not serve the method, so a client
     /// tells one that does by this name until then.
     HostFsWrite,
+    /// A frontend with [`ClientCapability::Answer`] can manage shared
+    /// settings with `rho/shared/*`. This feature also gates
+    /// [`super::MESH_SHARED_EXCHANGE`] between linked machines.
+    /// It does not mean sharing is on.
+    ///
+    /// # Next major
+    ///
+    /// NEXT_MAJOR(rho-protocol): drop the SharedSetup gate once every daemon serves rho/shared/* and rho/mesh/shared/exchange.
+    SharedSetup,
     /// A feature a newer daemon names that this crate does not know.
     #[serde(other)]
     #[schemars(extend("x-rho-other" = true))]

@@ -313,6 +313,13 @@ const NEEDS_ANSWER: &[&str] = &[
     // Following a starter can loosen the mode of future children.
     SESSION_STARTED_INHERIT,
     SESSION_SURFACE_ACTION,
+    // Only a person's client may inspect, follow or change shared settings.
+    SHARED_FOLLOW,
+    SHARED_GET,
+    SHARED_ONLY_HERE,
+    SHARED_SET,
+    SHARED_START,
+    SHARED_STOP,
     // A skill tells every later session what to do, so a model must not write
     // one for itself, and deleting one cannot be undone.
     SKILLS_DELETE,
