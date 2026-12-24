@@ -123,7 +123,7 @@ impl PullRequestView {
             panel: PanelState::default(),
             painted_width: Cell::new(None),
         };
-        view.settle(0);
+        view.settle(/*at*/ 0);
         view
     }
 
@@ -257,16 +257,18 @@ impl PullRequestView {
     }
 
     /// How long from `now` until the pull request on screen is to be asked
-    /// for; `None` while nobody looks.
+    /// for; `None` while nobody looks, unless a read is owed.
     fn show_due_in(&self, looked_at: bool, now: Instant) -> Option<Duration> {
-        let asked = self
-            .asked
-            .as_ref()
-            .filter(|(id, _)| self.owed.is_none() && *id == self.shown);
-        let Some((_, at)) = asked else {
+        let Some((id, at)) = self.asked.as_ref().filter(|_| self.owed.is_none()) else {
             return Some(Duration::ZERO);
         };
-        looked_at.then(|| (*at + SHOW_EVERY).saturating_duration_since(now))
+        looked_at.then(|| {
+            if *id == self.shown {
+                (*at + SHOW_EVERY).saturating_duration_since(now)
+            } else {
+                Duration::ZERO
+            }
+        })
     }
 
     /// How long from `now` until the question on screen takes `Enter`.

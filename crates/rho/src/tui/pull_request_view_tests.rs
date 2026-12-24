@@ -19,7 +19,7 @@ use super::{
     CommentDrafts, PullRequestView,
 };
 use crate::tui::{
-    pull_requests::{Answer, Subject},
+    pull_requests::{Answer, Sent, Subject},
     tests::test_app,
     Theme,
 };
@@ -145,11 +145,57 @@ async fn an_act_of_another_session_leaves_the_pull_requests_alone() {
     app.apply_pull_request_act(Ok(Box::new(Ended {
         act: Act::Link("#15".into()),
         subject: Subject::Session(SessionId::new("left")),
+        told: app.pull_requests.told(),
         said: Ok("linked #15".into()),
         answer: Some(Answer::of(set(summary(12, "aaaa"), vec![link(15)]))),
         linked: Some(id(15)),
     })));
     assert_eq!(app.pull_requests.set(), &held);
+}
+
+// Covers: a pull request another client unlinks while an act runs is back
+// once the act ends; or what the act answers is lost to a set only read while
+// it ran, which no event corrects before the first prompt.
+// Owner: app state; as above.
+#[tokio::test]
+async fn only_a_set_told_of_since_outdoes_what_an_act_answers() {
+    let before = || set(summary(12, "aaaa"), Vec::new());
+    let after = || set(summary(12, "aaaa"), vec![link(15)]);
+    for (told_of, expected) in [(true, before()), (false, after())] {
+        let mut app = test_app();
+        let sent = Sent::Act {
+            told: app.pull_requests.told(),
+        };
+        if told_of {
+            app.show_daemon_pull_requests(before());
+        } else {
+            let changes = app.pull_requests.changes();
+            app.take_pull_requests(Answer::of(before()), Sent::Ask { changes });
+        }
+        app.take_pull_requests(Answer::of(after()), sent);
+        assert_eq!(app.pull_requests.set(), &expected, "told of: {told_of}");
+    }
+}
+
+// Covers: a terminal nobody looks at asks the forge about the pull request
+// that takes the place of one unlinked elsewhere.
+// Owner: pure logic, injected clock.
+#[test]
+fn reads_the_next_one_only_while_looked_at() {
+    let now = Instant::now();
+    let mut view = PullRequestView::new(
+        set(summary(12, "aaaa"), vec![link(15)]),
+        Some(id(15)),
+        CommentDrafts::default(),
+        None,
+    );
+    view.asked = Some((view.shown.clone(), now));
+    view.show_set(set(summary(12, "aaaa"), Vec::new()));
+    assert_eq!(view.show_due_in(/*looked_at*/ false, now), None);
+    assert_eq!(
+        view.show_due_in(/*looked_at*/ true, now),
+        Some(Duration::ZERO)
+    );
 }
 
 // Covers: letters typed into a comment act on another pull request, once the
@@ -286,7 +332,8 @@ fn leaves_out_html_comments_but_not_in_code() {
 fn the_shown_number_always_fits() {
     let ids: Vec<_> = (100..130).map(id).collect();
     let numbers: Vec<_> = ids.iter().map(|id| (id, Style::default())).collect();
-    for width in [20, 40, 58, 138] {
+    // At 25, three numbers fill the row.
+    for width in [20, 25, 40, 58, 138] {
         for (shown, id) in ids.iter().enumerate() {
             let line = strip_line(&numbers, shown, width);
             let text: String = line.spans.iter().map(|span| &*span.content).collect();

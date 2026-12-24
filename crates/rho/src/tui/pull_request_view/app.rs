@@ -12,7 +12,7 @@ use tokio::task::JoinError;
 use super::{
     super::{
         background_tasks::{OnCancel, TaskId, UiOutput},
-        pull_requests::{Answer, Subject},
+        pull_requests::{Answer, Sent, Subject},
         App, ComposerMode, Entry, PanelOverlay,
     },
     act::{Act, Ended},
@@ -91,6 +91,7 @@ impl App {
         let asking = self.tasks.contains(|id| *id == TaskId::PullRequestShow);
         let subject = self.pull_request_subject();
         let changes = self.pull_requests.changes();
+        let told = self.pull_requests.told();
         let daemon = self.info.session.daemon.daemon();
         let Some(view) = self.pull_request_view_mut() else {
             return false;
@@ -133,7 +134,7 @@ impl App {
                 Subject::Folder(self.info.session.daemon.workspace().to_path_buf())
             });
             self.pull_request_acts.under_way = Some(act.doing());
-            let act = tokio::spawn(act.run(daemon, subject));
+            let act = tokio::spawn(act.run(daemon, subject, told));
             // Once asked for it happens, whether or not the TUI goes on.
             self.tasks.track(
                 TaskId::PullRequestAct,
@@ -192,7 +193,7 @@ impl App {
         let detail = answer.as_ref().and_then(|answer| answer.detail.clone());
         let missed_changes = changes != self.pull_requests.changes();
         if let Some(answer) = answer {
-            self.take_pull_requests(answer, changes);
+            self.take_pull_requests(answer, Sent::Ask { changes });
         }
         let Some(view) = self.pull_request_view_mut() else {
             return true;
@@ -263,8 +264,7 @@ impl App {
                     view.owed = Some(PullRequestRead::Fresh);
                 }
                 if let Some(answer) = ended.answer {
-                    let changes = self.pull_requests.changes();
-                    self.take_pull_requests(answer, changes);
+                    self.take_pull_requests(answer, Sent::Act { told: ended.told });
                 }
                 if let (Some(view), Some(detail)) = (self.pull_request_view_mut(), detail) {
                     view.show_detail(detail);

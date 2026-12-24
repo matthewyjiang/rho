@@ -39,6 +39,8 @@ pub(in crate::tui) struct Ended {
     pub(in crate::tui) act: Act,
     /// Whose pull requests `answer` and `linked` are.
     pub(in crate::tui) subject: Subject,
+    /// How often the daemon had told of their set when it was sent.
+    pub(in crate::tui) told: u64,
     /// What happened, or why it did not.
     pub(in crate::tui) said: Result<String, String>,
     /// The pull requests after it, when the daemon could still say.
@@ -84,7 +86,7 @@ impl Act {
     }
 
     /// Does it, and reads the pull requests again.
-    pub(super) async fn run(self, daemon: Arc<Daemon>, subject: Subject) -> Ended {
+    pub(super) async fn run(self, daemon: Arc<Daemon>, subject: Subject, told: u64) -> Ended {
         let could_not = |why| format!("could not {}: {why}", self.verb());
         let unopened = || could_not("send a message first".to_owned());
         let asked = subject.clone();
@@ -142,6 +144,7 @@ impl Act {
         Ended {
             act: self,
             subject: asked,
+            told,
             said,
             answer,
             linked,

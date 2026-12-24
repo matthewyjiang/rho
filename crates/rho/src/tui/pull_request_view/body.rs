@@ -78,7 +78,9 @@ pub(super) fn strip_line(
         if at > shown {
             used += columns(id);
             if used > width {
-                spans.push(Span::styled("…", Theme::dim()));
+                // In place of the two columns after the last one.
+                spans.pop();
+                spans.push(Span::styled(" …", Theme::dim()));
                 return Line::from(spans);
             }
         }

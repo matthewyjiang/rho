@@ -151,6 +151,18 @@ impl Answer {
     }
 }
 
+/// When something `/pr` sent was sent, by what the TUI knew then.
+#[derive(Clone, Copy, Debug)]
+pub(super) enum Sent {
+    /// At [`PullRequests::changes`]: any set that came since is at least as
+    /// new.
+    Ask { changes: u64 },
+    /// At [`PullRequests::told`]: only a set the daemon told of since is, as
+    /// it tells of a change before it answers. One only read meanwhile may be
+    /// from before the act.
+    Act { told: u64 },
+}
+
 /// How an ask ended.
 #[derive(Debug)]
 enum Outcome {
@@ -185,6 +197,8 @@ pub(super) struct PullRequests {
     /// How often anything else replaced the set, to tell an answer sent
     /// before that.
     changes: u64,
+    /// How often the daemon told of a set unasked ([`Sent::Act`]).
+    told: u64,
     /// The last connection whose daemon serves no pull requests.
     unserved: Weak<Link>,
 }
@@ -330,6 +344,7 @@ impl PullRequests {
             asked: None,
             owed: None,
             changes: 0,
+            told: 0,
             unserved: Weak::new(),
         }
     }
@@ -382,6 +397,10 @@ impl PullRequests {
 
     pub(super) fn changes(&self) -> u64 {
         self.changes
+    }
+
+    pub(super) fn told(&self) -> u64 {
+        self.told
     }
 
     pub(super) fn is_looked_at(&self, now: Instant) -> bool {
@@ -731,6 +750,7 @@ impl App {
 
     /// The daemon said the followed session's pull requests changed.
     pub(super) fn show_daemon_pull_requests(&mut self, set: SessionPullRequests) {
+        self.pull_requests.told += 1;
         self.pull_requests.replaced(set);
         self.mark_pull_request();
         if !self.asking_pull_requests() {
@@ -740,9 +760,14 @@ impl App {
         self.owe_pull_request_view_detail();
     }
 
-    /// Takes what an ask of `/pr` answered, sent at `changes`.
-    pub(super) fn take_pull_requests(&mut self, answer: Answer, changes: u64) {
-        if changes == self.pull_requests.changes {
+    /// Takes what an ask or an act of `/pr` answered, its set unless one
+    /// that outdoes it came since it was `sent`.
+    pub(super) fn take_pull_requests(&mut self, answer: Answer, sent: Sent) {
+        let is_newest = match sent {
+            Sent::Ask { changes } => changes == self.pull_requests.changes,
+            Sent::Act { told } => told == self.pull_requests.told,
+        };
+        if is_newest {
             self.pull_requests.replaced(answer.set);
         }
         if let Some(detail) = answer.detail {
