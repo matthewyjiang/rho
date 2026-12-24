@@ -202,7 +202,18 @@ impl SessionRuntime {
         let Some(stored) = self.stored()?.cloned() else {
             return Ok(None);
         };
-        let start = turn_base(&stored, self)?;
+        let active_leaf = || stored.with_session_tree(|tree| Ok(tree.active_leaf_id().cloned()));
+        let start = match active_leaf()? {
+            Some(leaf) => leaf,
+            None => {
+                self.started_sessions
+                    .commit(self.durable_snapshot(), |snapshot| {
+                        stored.save_snapshot(snapshot, &[])
+                    })?;
+                active_leaf()?
+                    .ok_or_else(|| anyhow::anyhow!("session start was saved without a leaf"))?
+            }
+        };
         Ok(Some((stored, start)))
     }
 
@@ -513,21 +524,6 @@ impl DurableState {
     }
 }
 
-/// The node a refused turn rolls back to: the active leaf, or for a session's
-/// first turn a new session-start node holding the state before the prompt.
-fn turn_base(stored: &StoredSession, runtime: &SessionRuntime) -> anyhow::Result<NodeId> {
-    let active_leaf = || stored.with_session_tree(|tree| Ok(tree.active_leaf_id().cloned()));
-    if let Some(leaf) = active_leaf()? {
-        return Ok(leaf);
-    }
-    runtime
-        .started_sessions
-        .commit(runtime.durable_snapshot(), |snapshot| {
-            stored.save_snapshot(snapshot, &[])
-        })?;
-    active_leaf()?.ok_or_else(|| anyhow::anyhow!("session start was saved without a leaf"))
-}
-
 /// One turn's SDK checkpoint store, installed by
 /// [`SessionRuntime::install_turn_checkpoint`].
 #[derive(Clone)]
@@ -579,7 +575,8 @@ impl TurnCheckpoint {
 
 /// What a refusal of one turn rolls back to.
 enum Rollback {
-    /// `stored`'s node before the turn; see [`turn_base`].
+    /// `stored`'s node before the turn; see
+    /// [`SessionRuntime::saved_start`].
     ToNode {
         stored: Box<StoredSession>,
         base: NodeId,
@@ -611,7 +608,8 @@ struct CheckpointStore {
     /// The session state as the turn began. Only the host changes it, such
     /// as its settings, between turns, but for where the parts of its prompt
     /// came from: a compaction of this turn may change its agent's, which
-    /// the save that settles the turn writes.
+    /// the save that settles the turn writes. The choice for the sessions
+    /// it starts is shared, and may change during the turn.
     state: DurableState,
     /// The session's subagents, whose runs saves link the rows of the
     /// `agent` calls that started them to.
