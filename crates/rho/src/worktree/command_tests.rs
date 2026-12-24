@@ -8,13 +8,19 @@ use super::WorktreeCommand;
 // Owner: worktree command config.
 #[test]
 fn a_worktree_commands_program_is_never_relative() {
+    // Windows reads a path as absolute only with its drive.
+    const ABSOLUTE: &str = if cfg!(windows) {
+        r"C:\bin\make-worktree"
+    } else {
+        "/opt/bin/make-worktree"
+    };
     let cases: [(&[&str], bool); 6] = [
         (&[], false),
         (&["bin/make-worktree"], false),
         (&["./make-worktree"], false),
         (&["make-worktree", "--for", "rho"], true),
         (&["~/bin/make-worktree"], true),
-        (&["/opt/bin/make-worktree"], true),
+        (&[ABSOLUTE], true),
     ];
     for (words, takes) in cases {
         let words: Vec<String> = words.iter().map(|word| (*word).to_owned()).collect();
