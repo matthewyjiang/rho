@@ -170,7 +170,7 @@ contract and do not change with which tools a given run enables:
 
 A build with the default `browser` feature adds the [browser tools](/tools-workspace/browser):
 `close_tab`, `find`, `get_page_text`, `list_tabs`, `navigate`, `new_tab`,
-`read_page`, `screenshot`, `scroll`, `scroll_to`, `switch_tab`, `wait`, `zoom`.
+`read_console`, `read_network`, `read_page`, `screenshot`, `scroll`, `scroll_to`, `switch_tab`, `wait`, `zoom`.
 
 Each session exposes one file edit tool, `str_replace` or `apply_patch`,
 chosen by [`behavior.edit_tool`](/configuration#edit-tool) and the active

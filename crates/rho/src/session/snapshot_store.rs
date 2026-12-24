@@ -208,6 +208,7 @@ impl Session {
             display_keys: marks.display.keys,
             display_subagents: marks.display.subagents,
             display_origins: marks.display.origins,
+            display_outputs: marks.display.outputs,
             turn_end: marks.turn_end,
         };
 
