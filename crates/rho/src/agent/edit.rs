@@ -8,7 +8,7 @@ use std::{fs, io, path::Path, str::FromStr};
 
 use crate::config_writer::{
     edit_lock::{acquire_edit_lock, EditFileLock},
-    remove_if_unchanged, replace_if_unchanged, ReplaceError, ReplacedAccess, Replacement,
+    remove_if_unchanged, replace_regular_if_unchanged, ReplaceError, ReplacedAccess, Replacement,
 };
 
 use super::{
@@ -830,7 +830,7 @@ fn write_agent_file(
         }
         Ok(_) | Err(_) => {}
     }
-    saved(replace_if_unchanged(
+    saved(replace_regular_if_unchanged(
         path,
         current.map(str::as_bytes),
         contents.as_bytes(),

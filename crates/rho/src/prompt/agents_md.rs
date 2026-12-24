@@ -14,7 +14,7 @@ use crate::{
     config_writer::{
         self,
         edit_lock::{acquire_lock_file, EditFileLock},
-        replace_if_unchanged, ReplacedAccess, Replacement,
+        replace_regular_if_unchanged, ReplacedAccess, Replacement,
     },
     settled_file,
 };
@@ -54,7 +54,7 @@ fn append_once(path: &Path, text: &str) -> Result<Replacement> {
     let contents = appended_contents(existing.as_deref(), text);
     // AGENTS.md is shared project text, not a secret: a new one gets the
     // process umask, as from any editor.
-    Ok(replace_if_unchanged(
+    Ok(replace_regular_if_unchanged(
         path,
         existing.as_deref().map(str::as_bytes),
         contents.as_bytes(),

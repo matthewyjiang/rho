@@ -17,7 +17,10 @@ use super::{
     folder::Snapshot,
 };
 use crate::{
-    config_writer::edit_lock::{acquire_edit_lock, EditFileLock},
+    config_writer::{
+        edit_lock::{acquire_edit_lock, EditFileLock},
+        replace_regular_if_unchanged, ReplacedAccess,
+    },
     skills::{entry_names, parse_skill, validate_name, SkillSource, UserFolder, SKILL_FILE},
 };
 
@@ -92,10 +95,17 @@ fn add(home: &Path, dir: &Path, name: &str, text: &str) -> Result<(), RpcError> 
         io::ErrorKind::AlreadyExists => taken_by(name, dir),
         _ => text_file::not_written(&path, &error),
     })?;
-    text_file::save(&path, None, text.as_bytes()).inspect_err(|_| {
+    save(&path, /*read*/ None, text).inspect_err(|_| {
         // Only what this made: it fails when something else is in there.
         let _ = fs::remove_dir(dir);
     })
+}
+
+/// [`text_file::save`] of a `SKILL.md`, which is never written through a link.
+fn save(path: &Path, read: Option<&[u8]>, text: &str) -> Result<(), RpcError> {
+    let replaced =
+        replace_regular_if_unchanged(path, read, text.as_bytes(), ReplacedAccess::KeptOrUmask);
+    text_file::saved(path, replaced)
 }
 
 fn taken_by(name: &str, path: &Path) -> RpcError {
@@ -142,7 +152,7 @@ fn edit(
         .filter(|_| folder::has_skill_file(read, &bytes))
         .ok_or_else(|| text_file::changed(&path))?;
     if bytes != text.as_bytes() {
-        text_file::save(&path, Some(&bytes), text.as_bytes())?;
+        save(&path, Some(&bytes), text)?;
     }
     Ok(written)
 }

@@ -19,7 +19,7 @@ use crate::{
     config_writer::{
         edit_lock::{acquire_edit_lock, EditFileLock},
         link_destination, move_to_free_path, remove_if_unchanged, replace_if_unchanged,
-        ReplacedAccess, Replacement,
+        replace_regular_if_unchanged, ReplacedAccess, Replacement,
     },
     prompt_templates::{
         file_template_name, validate_entry, Contents, Definition, Definitions, Origin,
@@ -108,7 +108,12 @@ pub(super) fn set(
             let file = FileName::of(&params.name, "md");
             refuse_taken(&folder, &params.name, None)?;
             let path = folder.join(&file.0);
-            match replace_if_unchanged(&path, None, text, ReplacedAccess::KeptOrUmask) {
+            match replace_regular_if_unchanged(
+                &path,
+                /*expected*/ None,
+                text,
+                ReplacedAccess::KeptOrUmask,
+            ) {
                 // `a.MD` makes no template, so [`refuse_taken`] let it
                 // through, but it is `a.md` where case is ignored.
                 Ok(Replacement::Changed) => return Err(taken_by(&params.name, &path)),

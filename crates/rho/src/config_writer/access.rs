@@ -26,8 +26,8 @@ pub(super) fn copy_where_possible(original: &File, file: &File) -> io::Result<()
     };
     let (metadata, now) = (original.metadata()?, file.metadata()?);
     let (uid, gid) = (metadata.uid(), metadata.gid());
-    let group_kept = now.gid() == gid || fchown(file, None, Some(gid)).is_ok();
-    let owner_kept = now.uid() == uid || fchown(file, Some(uid), None).is_ok();
+    let group_kept = now.gid() == gid || fchown(file, /*uid*/ None, Some(gid)).is_ok();
+    let owner_kept = now.uid() == uid || fchown(file, Some(uid), /*gid*/ None).is_ok();
     #[cfg(target_os = "linux")]
     if group_kept {
         copy_list(original, file)?;

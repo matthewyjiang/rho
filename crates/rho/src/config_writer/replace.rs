@@ -66,9 +66,51 @@ pub(crate) fn replace_if_unchanged(
     contents: &[u8],
     access: ReplacedAccess,
 ) -> Result<Replacement, ReplaceError> {
+    replace(Links::Follow, path, expected, contents, access)
+}
+
+/// [`replace_if_unchanged`] for a file its writer refuses as a link: one that
+/// takes its place meanwhile counts as a change and is not followed.
+pub(crate) fn replace_regular_if_unchanged(
+    path: &Path,
+    expected: Option<&[u8]>,
+    contents: &[u8],
+    access: ReplacedAccess,
+) -> Result<Replacement, ReplaceError> {
+    replace(Links::Refuse, path, expected, contents, access)
+}
+
+/// What a link at the path to replace means.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Links {
+    /// The file it leads to is the one to replace.
+    Follow,
+    /// The file has changed.
+    Refuse,
+}
+
+fn replace(
+    links: Links,
+    path: &Path,
+    expected: Option<&[u8]>,
+    contents: &[u8],
+    access: ReplacedAccess,
+) -> Result<Replacement, ReplaceError> {
     #[cfg(test)]
     meanwhile::save();
-    let replaced = replace_with(displace, path, expected, contents, access);
+    let target = match links {
+        Links::Follow => link_destination(path),
+        Links::Refuse => path.to_owned(),
+    };
+    let replaced = replace_with(displace, &target, expected, contents, access);
+    // Someone who knows only the link would look in the wrong folder.
+    let replaced = replaced.map_err(|error| match error {
+        ReplaceError::Io(error) if links == Links::Follow && path.is_symlink() => {
+            let target = target.display();
+            io::Error::new(error.kind(), format!("it links to {target}: {error}")).into()
+        }
+        error => error,
+    });
     #[cfg(test)]
     let replaced = meanwhile::strand(path, replaced);
     replaced
@@ -128,8 +170,8 @@ fn remove_with(
 #[path = "replace_meanwhile.rs"]
 pub(crate) mod meanwhile;
 
-/// [`replace_if_unchanged`] through `displace`, which a test wraps to have
-/// someone save between two of its steps.
+/// [`replace`] of the entry at `path` itself, through `displace`, which a test
+/// wraps to have someone save between two of its steps.
 fn replace_with(
     displace: impl Fn(&Path, &Path) -> Result<PathBuf, ReplaceError>,
     path: &Path,
@@ -137,21 +179,13 @@ fn replace_with(
     contents: &[u8],
     access: ReplacedAccess,
 ) -> Result<Replacement, ReplaceError> {
-    let target = &link_destination(path);
-    let temp = match stage(target, contents, access, expected.is_some()) {
+    let temp = match stage(path, contents, access, expected.is_some()) {
         Ok(temp) => temp,
         Err(error) if expected.is_some() && error.kind() == io::ErrorKind::NotFound => {
             return Ok(Replacement::Changed)
         }
-        // Someone who knows only the link would look in the wrong folder.
-        Err(error) if fs::read_link(path).is_ok() => {
-            let target = target.display();
-            let error = io::Error::new(error.kind(), format!("it links to {target}: {error}"));
-            return Err(error.into());
-        }
         Err(error) => return Err(error.into()),
     };
-    let path = target;
     let Some(expected) = expected else {
         return create(&temp, path);
     };
@@ -212,33 +246,53 @@ fn put_back(
     path: &Path,
     placed: &[u8],
 ) -> Result<Replacement, ReplaceError> {
-    let mut placed = placed.to_owned();
+    let mut placed = Entry::File(placed.to_owned());
     loop {
         let stranded = |error: ReplaceError| ReplaceError::Stranded {
             kept: taken.clone(),
             error: io::Error::other(error.to_string()),
         };
-        let text = fs::read(&taken).map_err(|error| stranded(error.into()))?;
+        let entry = Entry::at(&taken).map_err(|error| stranded(error.into()))?;
         let out = match displace(&taken, path) {
             Ok(out) => out,
             // Windows does not swap in a file another program has open, but
             // renames it.
-            Err(ReplaceError::Io(_)) if holds(path, &placed) => {
+            Err(ReplaceError::Io(_)) if Entry::at(path).is_ok_and(|now| now == placed) => {
                 fs::rename(&taken, path).map_err(|error| stranded(error.into()))?;
                 return Ok(Replacement::Changed);
             }
             Err(error) => return Err(stranded(error)),
         };
-        if holds(&out, &placed) {
+        if Entry::at(&out).is_ok_and(|out| out == placed) {
             discard(&out);
             return Ok(Replacement::Changed);
         }
-        (placed, taken) = (text, out);
+        (placed, taken) = (entry, out);
     }
 }
 
+/// Whether a file at `path` holds `contents`. A link there does not, whatever
+/// it leads to.
 fn holds(path: &Path, contents: &[u8]) -> bool {
-    fs::read(path).is_ok_and(|found| found == contents)
+    matches!(Entry::at(path), Ok(Entry::File(found)) if found == contents)
+}
+
+/// What is at a path itself.
+#[derive(PartialEq, Eq)]
+enum Entry {
+    /// A file, by what it holds.
+    File(Vec<u8>),
+    /// A link, by where it leads.
+    Link(PathBuf),
+}
+
+impl Entry {
+    fn at(path: &Path) -> io::Result<Self> {
+        match fs::read_link(path) {
+            Ok(target) => Ok(Self::Link(target)),
+            Err(_) => fs::read(path).map(Self::File),
+        }
+    }
 }
 
 /// Moves `temp` to `path`, where no file is expected.
@@ -247,7 +301,8 @@ fn create(temp: &Path, path: &Path) -> Result<Replacement, ReplaceError> {
         return Ok(Replacement::Done);
     };
     // Not every file system can refuse to replace a file.
-    let created = if error.kind() == io::ErrorKind::AlreadyExists || path.exists() {
+    let created = if error.kind() == io::ErrorKind::AlreadyExists || path.symlink_metadata().is_ok()
+    {
         Ok(Replacement::Changed)
     } else {
         replace_file(temp, path)
@@ -337,7 +392,7 @@ fn displace(new: &Path, path: &Path) -> Result<PathBuf, ReplaceError> {
         return Ok(old);
     };
     // It can fail after it moved the file at `path` away.
-    if old.exists() {
+    if old.symlink_metadata().is_ok() {
         move_to_free_path(&old, path)
             .map_err(|error| ReplaceError::Stranded { kept: old, error })?;
     }

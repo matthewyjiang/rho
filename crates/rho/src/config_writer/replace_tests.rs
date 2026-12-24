@@ -122,6 +122,90 @@ fn a_link_stays_and_only_a_replaced_file_becomes_private() {
     }
 }
 
+// Covers: for a file that must not be a link, one that takes its place after the
+// writer looked is a change: it stays, and nothing is written behind it.
+// Owner: config writer
+#[cfg(unix)]
+#[test]
+fn a_link_that_takes_a_files_place_is_not_followed() {
+    for text in [Some("old"), None] {
+        let directory = tempfile::tempdir().unwrap();
+        let (path, target) = (
+            directory.path().join("AGENTS.md"),
+            directory.path().join("elsewhere"),
+        );
+        if let Some(text) = text {
+            fs::write(&target, text).unwrap();
+        }
+        std::os::unix::fs::symlink(&target, &path).unwrap();
+
+        let replaced = replace_regular_if_unchanged(
+            &path,
+            text.map(str::as_bytes),
+            b"new",
+            ReplacedAccess::KeptOrUmask,
+        );
+
+        assert_eq!(
+            (
+                replaced.unwrap(),
+                fs::read_link(&path).unwrap(),
+                fs::read_to_string(&target).ok().as_deref(),
+            ),
+            (Replacement::Changed, target, text)
+        );
+    }
+}
+
+// Covers: a link that takes the file's place just before the swap goes back,
+// also one that leads nowhere or to the same text.
+// Owner: config writer
+#[cfg(unix)]
+#[test]
+fn a_link_saved_just_before_the_swap_goes_back() {
+    for text in [Some("old"), None] {
+        let directory = tempfile::tempdir().unwrap();
+        let (path, target) = (
+            directory.path().join("AGENTS.md"),
+            directory.path().join("elsewhere"),
+        );
+        fs::write(&path, "old").unwrap();
+        if let Some(text) = text {
+            fs::write(&target, text).unwrap();
+        }
+        let steps = std::cell::Cell::new(0);
+
+        let replaced = replace_with(
+            |new, path| {
+                if steps.replace(steps.get() + 1) == 0 {
+                    fs::remove_file(path).unwrap();
+                    std::os::unix::fs::symlink(&target, path).unwrap();
+                }
+                displace(new, path)
+            },
+            &path,
+            Some(b"old"),
+            b"new",
+            ReplacedAccess::Private,
+        );
+
+        assert_eq!(
+            (
+                replaced.unwrap(),
+                fs::read_link(&path).unwrap(),
+                fs::read_to_string(&target).ok().as_deref(),
+                fs::read_dir(directory.path()).unwrap().count(),
+            ),
+            (
+                Replacement::Changed,
+                target,
+                text,
+                1 + usize::from(text.is_some())
+            )
+        );
+    }
+}
+
 // Covers: when a linked file cannot be saved because of the folder it is in,
 // the error names that file, and the link stays.
 // Owner: config writer
