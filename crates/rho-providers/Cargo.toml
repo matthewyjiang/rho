@@ -58,7 +58,7 @@ windows-sys = { version = "0.61", features = [
 ] }
 
 [target.'cfg(all(unix, not(any(target_os = "macos", target_os = "ios", target_os = "android"))))'.dev-dependencies]
-zbus = { version = "5.16", features = ["p2p"] }
+zbus = { version = "5.19", features = ["p2p"] }
 
 [dev-dependencies]
 # The `rho` binary enables this through starlark; test the same number shape.
