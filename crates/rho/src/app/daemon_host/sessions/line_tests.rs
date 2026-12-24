@@ -175,7 +175,7 @@ async fn a_prompt_read_after_a_change_runs_after_it_however_slow_the_change() {
         .unwrap()
         .options;
     let start = sessions
-        .resolve_start(&session.id, None)
+        .resolve_start(&session.id, /*cwd*/ None)
         .await
         .unwrap()
         .unwrap();

@@ -276,7 +276,10 @@ async fn an_override_pins_the_whole_choice_until_removed() {
         model: None,
     };
     assert_eq!(
-        sessions.resolve_start(&worker.id, None).await.unwrap(),
+        sessions
+            .resolve_start(&worker.id, /*cwd*/ None)
+            .await
+            .unwrap(),
         Some(pinned)
     );
     let inherit = |id: &rho_sdk::SessionId| {
@@ -294,7 +297,10 @@ async fn an_override_pins_the_whole_choice_until_removed() {
         ..Default::default()
     };
     assert_eq!(
-        sessions.resolve_start(&worker.id, None).await.unwrap(),
+        sessions
+            .resolve_start(&worker.id, /*cwd*/ None)
+            .await
+            .unwrap(),
         Some(restored.clone())
     );
     let events = worker.feed.buffered_for_tests();
