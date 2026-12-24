@@ -12,6 +12,7 @@ mod bedrock;
 mod login;
 pub(crate) use bedrock::PartialBedrockConfig;
 use bedrock::{BedrockConfig, PersistedBedrockConfig};
+pub(crate) use login::LoginRecord;
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct ProviderConfigs {

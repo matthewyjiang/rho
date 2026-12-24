@@ -26,6 +26,12 @@ pub enum ModelError {
     MissingCredentials(&'static str),
     #[error("credential store error: {0}")]
     Credentials(String),
+    /// A provider's own sign-in step could not give credentials, as when
+    /// the AWS CLI is missing or its export fails, or Bedrock has no
+    /// region. The message is Rho's, quoting only the step's error output,
+    /// and says how to fix it, so a failed turn shows it.
+    #[error("{0}")]
+    SignIn(String),
     /// Transport failed before a usable HTTP status arrived.
     #[error("request failed: {0}")]
     Request(#[source] super::TransportError),

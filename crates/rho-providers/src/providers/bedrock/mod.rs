@@ -6,9 +6,9 @@
 //! reads every request as usual, and this transport only sends it there,
 //! signed with SigV4 from the credentials `aws configure export-credentials`
 //! prints, or, signed in with a Bedrock API key (saved by `/login`, or in
-//! `AWS_BEARER_TOKEN_BEDROCK`), with that key as a bearer token. A request
-//! refused for expired or invalid credentials is signed again once with a
-//! fresh export.
+//! `AWS_BEARER_TOKEN_BEDROCK`), with that key as a bearer token. Credentials
+//! Bedrock refuses with a 401 are forgotten, so the next request exports
+//! them again.
 
 use std::time::SystemTime;
 
@@ -29,7 +29,7 @@ const SIGNING_SERVICE: &str = "bedrock";
 
 /// How requests prove the caller's identity.
 pub(crate) enum BedrockAuth {
-    SigV4(AwsCliCredentials),
+    SigV4(Box<AwsCliCredentials>),
     /// A Bedrock API key, sent as a bearer token.
     ApiKey(String),
 }
@@ -57,7 +57,7 @@ impl BedrockAuth {
     ) -> Self {
         match api_key {
             Some(key) => Self::ApiKey(key),
-            None => Self::SigV4(AwsCliCredentials::new(env, profile)),
+            None => Self::SigV4(Box::new(AwsCliCredentials::new(env, profile))),
         }
     }
 
@@ -67,9 +67,10 @@ impl BedrockAuth {
         matches!(self, Self::ApiKey(_))
     }
 
-    /// Sends `request` with authentication. When AWS refuses SigV4
-    /// credentials as expired or badly signed, as after they were rotated
-    /// before their stated expiry, exports them again and resends once.
+    /// Sends `request` with authentication. When Bedrock refuses SigV4
+    /// credentials (401, as for expired or rotated keys), they are
+    /// forgotten, so the next request exports them again; the refusal is
+    /// the caller's to report.
     pub(crate) async fn send(
         &self,
         client: &reqwest::Client,
@@ -87,11 +88,10 @@ impl BedrockAuth {
             Self::SigV4(source) => {
                 let credentials = source.credentials().await?;
                 let response = send_with(client, &request, &sign(&request, &credentials)).await?;
-                if !credentials_refused(&response) {
-                    return Ok(response);
+                if response.status() == reqwest::StatusCode::UNAUTHORIZED {
+                    source.forget().await;
                 }
-                let credentials = source.replace(&credentials).await?;
-                send_with(client, &request, &sign(&request, &credentials)).await
+                Ok(response)
             }
         }
     }
@@ -130,23 +130,6 @@ async fn send_with(
     Ok(builder.send().await?)
 }
 
-/// True for a 403 that blames the credentials rather than the policy:
-/// `ExpiredTokenException` or `InvalidSignatureException`.
-fn credentials_refused(response: &reqwest::Response) -> bool {
-    response.status() == reqwest::StatusCode::FORBIDDEN
-        && error_type(response).is_some_and(|kind| {
-            kind.starts_with("ExpiredTokenException")
-                || kind.starts_with("InvalidSignatureException")
-        })
-}
-
-fn error_type(response: &reqwest::Response) -> Option<&str> {
-    response
-        .headers()
-        .get("x-amzn-errortype")
-        .and_then(|value| value.to_str().ok())
-}
-
 /// Where Bedrock requests go and how they are signed.
 pub(crate) struct BedrockTransport {
     client: reqwest::Client,
@@ -156,20 +139,19 @@ pub(crate) struct BedrockTransport {
 }
 
 impl BedrockTransport {
-    /// `endpoint` is the configured runtime endpoint, whose host names the
-    /// region (`bedrock-runtime.{region}.…`). Without one, the region comes
-    /// from `AWS_REGION` or `AWS_DEFAULT_REGION` in `env`.
+    /// `region` is the configured one; without it the region comes from
+    /// `AWS_REGION` or `AWS_DEFAULT_REGION` in `env`.
     pub(crate) fn new(
         client: reqwest::Client,
-        endpoint: Option<Url>,
+        region: Option<&str>,
         env: &AwsEnvironment,
         auth: BedrockAuth,
     ) -> Result<Self, ModelError> {
-        let (runtime_base, region) = resolve_endpoint(endpoint, env)?;
+        let region = aws::resolve_region(region, env)?;
         Ok(Self {
             auth,
             client,
-            runtime_base,
+            runtime_base: runtime_url(&region)?,
             region,
         })
     }
@@ -223,44 +205,11 @@ impl BedrockTransport {
     }
 }
 
-/// The runtime endpoint and its region: `endpoint` when configured, whose
-/// host names the region, else the endpoint of the region the AWS settings
-/// select.
-pub(crate) fn resolve_endpoint(
-    endpoint: Option<Url>,
-    env: &AwsEnvironment,
-) -> Result<(Url, String), ModelError> {
-    match endpoint {
-        Some(endpoint) => {
-            let region = region_from_endpoint(&endpoint).ok_or_else(|| {
-                ModelError::InvalidResponse(
-                    "Bedrock endpoint host must be bedrock-runtime.<region>.<domain>".into(),
-                )
-            })?;
-            Ok((endpoint, region))
-        }
-        None => {
-            let region = aws::resolve_region(None, env)?;
-            Ok((runtime_url(&region)?, region))
-        }
-    }
-}
-
 /// The Bedrock runtime endpoint of `region`.
 pub fn runtime_url(region: &str) -> Result<Url, ModelError> {
     aws::validate_region(region)?;
     Url::parse(&aws::regional_endpoint("bedrock-runtime", region))
         .map_err(|error| ModelError::InvalidResponse(format!("invalid Bedrock endpoint: {error}")))
-}
-
-fn region_from_endpoint(endpoint: &Url) -> Option<String> {
-    let host = endpoint.host_str()?;
-    let rest = host
-        .strip_prefix("bedrock-runtime.")
-        .or_else(|| host.strip_prefix("bedrock-runtime-fips."))?;
-    let region = rest.split('.').next()?;
-    aws::validate_region(region).ok()?;
-    Some(region.to_owned())
 }
 
 #[cfg(test)]

@@ -150,12 +150,6 @@ impl App {
                 self.submit_login_flow_selection(value, *target, terminal)
                     .await
             }
-            PickerAction::BedrockLogin(step) => {
-                let PickerCommit::Idle { terminal } = commit else {
-                    unreachable!("bedrock login commit is idle-only");
-                };
-                self.submit_bedrock_selection(value, *step, terminal).await
-            }
             PickerAction::LogoutProvider => self.start_sign_out(SignInTarget::parse(value)).await,
             PickerAction::InsertSkillCommand => {
                 if matches!(commit.turn(), PickerTurn::Idle) {
@@ -365,7 +359,6 @@ impl App {
             | PickerAction::LoginGroup
             | PickerAction::LoginProvider
             | PickerAction::LoginFlow(_)
-            | PickerAction::BedrockLogin(_)
             | PickerAction::LogoutProvider
             | PickerAction::InsertSkillCommand
             | PickerAction::RecallPrompt

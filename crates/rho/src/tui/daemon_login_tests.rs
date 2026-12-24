@@ -25,6 +25,7 @@ fn a_prompt_after_esc_does_not_bring_the_login_back() {
             },
             cancelling: true,
             shown: None,
+            host: None,
         });
 
         app.show_daemon_login_prompt(rho_protocol::LoginPrompt {
@@ -60,6 +61,7 @@ fn starting_a_hidden_login_again_shows_it() {
         },
         cancelling: false,
         shown: Some(shown),
+        host: None,
     });
 
     assert!(app.refuse_second_daemon_login());

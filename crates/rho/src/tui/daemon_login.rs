@@ -76,6 +76,9 @@ pub(super) struct DaemonLogin {
     /// The composer it shows, kept so that starting it again shows it
     /// again once an approval took the composer.
     shown: Option<PendingLoginComposer>,
+    /// Settings saved for the daemon to read (Bedrock's profile and
+    /// region), put back when the login does not succeed.
+    host: Option<crate::app::endpoint_login::HostLogin>,
 }
 
 /// What a login the daemon runs signs in.
@@ -297,6 +300,7 @@ impl App {
                     },
                     cancelling: false,
                     shown: None,
+                    host: None,
                 });
                 self.show_daemon_login_composer(PendingLoginComposer {
                     label: heading,
@@ -311,6 +315,21 @@ impl App {
                 );
                 Ok(())
             }
+        }
+    }
+
+    /// Has the login just started take back `host` if it does not succeed;
+    /// `false` when none started.
+    pub(super) fn keep_host_with_daemon_login(
+        &mut self,
+        host: crate::app::endpoint_login::HostLogin,
+    ) -> bool {
+        match &mut self.daemon_login {
+            Some(login) if login.host.is_none() => {
+                login.host = Some(host);
+                true
+            }
+            _ => false,
         }
     }
 
@@ -397,6 +416,7 @@ impl App {
                     prompt: PromptSource::ShownHere { url },
                     cancelling: false,
                     shown: None,
+                    host: None,
                 });
                 Ok(())
             }
@@ -434,7 +454,13 @@ impl App {
                 refreshed,
             } if id == login.id => {
                 let (target, cancelling) = (login.target.clone(), login.cancelling);
+                let host = login.host.clone();
                 self.end_daemon_login();
+                if !matches!(outcome, LoginOutcome::Succeeded) {
+                    if let Some(host) = &host {
+                        let _ = host.undo(&self.info.services.config_repository);
+                    }
+                }
                 match outcome {
                     // Also one the provider approved before a cancel
                     // reached the daemon.
@@ -473,6 +499,9 @@ impl App {
                 }
             }
             LoginUpdate::Lost => {
+                if let Some(host) = login.host.clone() {
+                    let _ = host.undo(&self.info.services.config_repository);
+                }
                 self.end_daemon_login();
                 self.fail_daemon_login(
                     "lost the connection to the rho daemon during the login".into(),

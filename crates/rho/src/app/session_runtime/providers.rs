@@ -74,10 +74,12 @@ impl SessionRuntime {
             return Ok(());
         }
         let current = self.endpoint_model(&process_config.providers)?;
-        let host = |providers: &ProviderConfigs| providers.host(&current.provider).cloned();
+        // The host, or Bedrock's profile and region: what the session's
+        // provider was built against.
+        let host = |providers: &ProviderConfigs| providers.login_record(&current.provider);
         let (was, now) = (host(&self.providers), host(&process_config.providers));
         if was.is_some() && now.is_none() {
-            // A logged-out Ollama asks to sign in again, as before.
+            // A logged-out Ollama or Bedrock asks to sign in again.
             process_config
                 .providers
                 .require_endpoint_login(&current.provider)?;

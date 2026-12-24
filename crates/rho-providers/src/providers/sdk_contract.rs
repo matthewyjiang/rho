@@ -47,6 +47,11 @@ pub fn provider_error_from_model_error(error: ModelError) -> ProviderError {
             "credential store operation failed",
             Retryability::Permanent,
         ),
+        ModelError::SignIn(message) => ProviderError::new(
+            ProviderErrorKind::Authentication,
+            message,
+            Retryability::Permanent,
+        ),
         ModelError::Interrupted => ProviderError::interrupted("provider stream interrupted"),
         ModelError::StreamIdleTimeout { timeout } => ProviderError::new(
             ProviderErrorKind::Timeout,

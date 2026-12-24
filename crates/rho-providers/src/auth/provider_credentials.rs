@@ -74,9 +74,7 @@ impl ProviderCredentialSource for ApplicationCredentialSource {
                 SecretString::new(load_anthropic_api_key(self.store.as_ref())?),
             )),
             ProviderRuntime::Bedrock => {
-                let environment = AwsEnvironmentCredential::from_lookup(|name| {
-                    self.store.environment_variable(name)
-                });
+                let environment = AwsEnvironmentCredential::of_store(self.store.as_ref());
                 Ok(ProviderCredential::Aws(match selected.auth_kind {
                     // AWS_BEARER_TOKEN_BEDROCK, else the saved key.
                     ProviderAuthKind::ApiKey { .. } => environment.with_api_key(

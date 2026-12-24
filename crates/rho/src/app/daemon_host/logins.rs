@@ -19,8 +19,9 @@
 //! One login per auth profile runs at a time, whichever client started it,
 //! so two cannot race to save one profile or to bind one callback port.
 //! That also bounds how many run at once by the profiles that take an
-//! interactive login (seven built in: Codex, GitHub Copilot, Kimi, Meta,
-//! SpaceXSI, Ollama Cloud, and OpenRouter), so no other limit is needed.
+//! interactive login (eight built in: Codex, GitHub Copilot, Kimi, Meta,
+//! SpaceXSI, Ollama Cloud, OpenRouter, and Bedrock's AWS login), so no
+//! other limit is needed.
 //!
 //! A login ends when the provider approves or fails, a client cancels it,
 //! or the connection that started it closes. Ending drops the provider's
@@ -139,19 +140,7 @@ impl Logins {
         let slot = self.claim(LoginKey::Auth(target.auth), &login, &cancel)?;
         let (relay, stream) = login_relay();
         tracing::info!(auth = target.auth, "login started");
-        if target.signs_in_through_aws_cli() {
-            tokio::spawn(super::aws_login::run(
-                target.auth,
-                target.credentials,
-                flow,
-                cancel,
-                relay,
-                slot,
-                sessions,
-            ));
-        } else {
-            tokio::spawn(run(target, flow, cancel, relay, slot, sessions));
-        }
+        tokio::spawn(run(target, flow, cancel, relay, slot, sessions));
         Ok((AuthLoginResponse { login }, stream))
     }
 
@@ -344,26 +333,18 @@ struct LoginAuth {
     /// The credentials of the client that started the login, which the
     /// approved credential is saved to.
     credentials: Arc<dyn CredentialStore>,
+    /// For an AWS login, the profile and region `[providers.aws-bedrock]`
+    /// records.
+    aws: Option<drive::AwsLoginTarget>,
 }
 
 impl LoginAuth {
-    /// Whether it is an AWS login, which signs in through the AWS CLI
-    /// (`aws_login.rs`) rather than the provider's own flow.
-    fn signs_in_through_aws_cli(&self) -> bool {
-        matches!(
-            self.descriptor
-                .auth_mode(self.auth)
-                .map(|mode| mode.auth_kind),
-            Some(provider::ProviderAuthKind::AwsCli { .. })
-        )
-    }
-
     /// Checks that `auth` takes an interactive login whose credential the
     /// daemon's sessions would read, and that the daemon can reach the
     /// store it would save it in. Loads the config and its store first, as
     /// every credential write does. Blocks.
     fn resolve(auth: &str, credentials: Arc<dyn CredentialStore>) -> Result<Self, RpcError> {
-        credential_writes::load_config_and_store(&repository())?;
+        let config = credential_writes::load_config_and_store(&repository())?;
         let invalid = |message: String| RpcError::new(ErrorCode::InvalidParams, message);
         let Some((descriptor, mode)) = provider::resolve_auth_mode(auth) else {
             return Err(invalid(format!("unknown auth profile '{auth}'")));
@@ -394,11 +375,19 @@ impl LoginAuth {
         if !matches!(mode.auth_kind, provider::ProviderAuthKind::AwsCli { .. }) {
             credential_writes::refuse_unreachable_store(credentials.as_ref())?;
         }
+        let aws = matches!(mode.auth_kind, provider::ProviderAuthKind::AwsCli { .. }).then(|| {
+            let (region, profile) = config.providers.bedrock_login().unwrap_or_default();
+            drive::AwsLoginTarget {
+                profile: profile.map(str::to_owned),
+                region: region.map(str::to_owned),
+            }
+        });
         Ok(Self {
             auth: mode.id,
             provider_label,
             descriptor,
             credentials,
+            aws,
         })
     }
 }
@@ -508,6 +497,7 @@ async fn run(
                 auth,
                 flow_from_wire(flow),
                 BrowserAvailability::Headless,
+                target.aws.as_ref(),
                 |prompt| relay.prompt(prompt_to_wire(prompt)),
             )
             .await
@@ -542,13 +532,18 @@ async fn save(
         // A provider that sends no confirmation (Ollama Cloud's device key)
         // already told the user what to approve in its prompt.
         approval.save(descriptor, &repository(), credentials.as_ref())?;
-        Ok(config)
+        // Read back what the login recorded (Bedrock's region), so the model
+        // lists are fetched where the sessions will go.
+        Ok(repository().load().unwrap_or(config))
     })
     .await;
     let auth = target.auth;
     let saved = match saved {
         Ok(Ok(config)) => {
             tracing::info!(auth, "login saved");
+            if let Some(aws) = &target.aws {
+                super::auth::aws_login_status::signed_in_now(aws.profile.as_deref());
+            }
             Ok(refresh_after_sign_in(auth, target.credentials.as_ref(), &config).await)
         }
         Ok(Err(error)) => {

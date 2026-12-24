@@ -414,7 +414,8 @@ impl App {
             {
                 return Ok(());
             }
-            return self.start_bedrock_login(target, terminal).await;
+            self.start_bedrock_login(target);
+            return Ok(());
         }
         if self.begin_store_choice_if_needed(StoreChoiceNext::Provider(target.provider.clone())) {
             return Ok(());

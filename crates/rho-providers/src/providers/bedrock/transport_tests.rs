@@ -138,7 +138,7 @@ fn transport(base: Url) -> BedrockTransport {
         client,
         base,
         "us-west-2",
-        BedrockAuth::SigV4(AwsCliCredentials::canned(credentials.into())),
+        BedrockAuth::SigV4(Box::new(AwsCliCredentials::canned(credentials.into()))),
     )
 }
 
@@ -235,80 +235,61 @@ async fn an_api_key_is_sent_as_a_bearer_token_instead_of_signing() {
     }
 }
 
+fn unauthorized() -> Reply {
+    Reply {
+        status: 401,
+        headers: vec![],
+        body: br#"{"type":"error","error":{"type":"authentication_error"}}"#.to_vec(),
+    }
+}
+
+// Covers: a request Bedrock refuses is not sent again; after a 401 the
+// cached credentials are forgotten, so the next request exports new ones,
+// while a 403 (a policy denial) keeps them.
+// Owner: Bedrock transport
 #[tokio::test]
-async fn exports_credentials_again_once_when_they_are_refused() {
+async fn a_401_forgets_the_credentials_for_the_next_request() {
     let cases = [
         (
-            "an expired token is replaced and the request sent again",
-            vec![refused("ExpiredTokenException"), sse_reply("hi")],
-            Ok("hi"),
-            vec!["AKIDTEST", "AKIDNEXT"],
+            "a 401 exports again next time",
+            unauthorized(),
+            "http 401",
+            ["AKIDTEST", "AKIDNEXT"],
         ),
         (
-            "a signature refused twice is an error, not a loop",
-            vec![
-                refused("InvalidSignatureException"),
-                refused("InvalidSignatureException"),
-            ],
-            Err("http 403"),
-            vec!["AKIDTEST", "AKIDNEXT"],
-        ),
-        (
-            "a policy denial is not a credentials problem",
-            vec![refused("AccessDeniedException")],
-            Err("http 403"),
-            vec!["AKIDTEST"],
+            "a policy denial keeps the credentials",
+            refused("AccessDeniedException"),
+            "http 403",
+            ["AKIDTEST", "AKIDTEST"],
         ),
     ];
-    for (name, replies, expected, signers) in cases {
-        let (base, server) = serve(replies).await;
-        let response = transport(base)
-            .messages(br#"{"stream":true}"#.to_vec(), "2023-06-01", None)
-            .await
-            .unwrap();
-        let text = streamed_text(response).await;
+    for (name, first, refusal, signers) in cases {
+        let (base, server) = serve(vec![first, sse_reply("hi")]).await;
+        let transport = transport(base);
+        let mut texts = Vec::new();
+        for _ in 0..2 {
+            let response = transport
+                .messages(br#"{"stream":true}"#.to_vec(), "2023-06-01", None)
+                .await
+                .unwrap();
+            texts.push(streamed_text(response).await);
+        }
         let key_ids: Vec<String> = server
             .await
             .unwrap()
             .into_iter()
             .map(|seen| {
-                assert_eq!(seen.line, MESSAGES, "{name}");
                 let signed_by = seen.signed_by.unwrap_or_default();
                 signed_by.split(' ').next().unwrap_or_default().to_owned()
             })
             .collect();
         assert_eq!(
-            (text, key_ids),
+            (texts, key_ids),
             (
-                expected.map(String::from).map_err(String::from),
-                signers.into_iter().map(String::from).collect::<Vec<_>>()
+                vec![Err(refusal.to_owned()), Ok("hi".to_owned())],
+                signers.map(String::from).to_vec()
             ),
             "{name}"
-        );
-    }
-}
-
-#[test]
-fn reads_the_region_from_a_configured_endpoint() {
-    for (endpoint, region) in [
-        (
-            "https://bedrock-runtime.us-west-2.example.test",
-            Some("us-west-2"),
-        ),
-        (
-            "https://bedrock-runtime-fips.us-east-1.example.test",
-            Some("us-east-1"),
-        ),
-        (
-            "https://bedrock-runtime.cn-north-1.example.test.cn",
-            Some("cn-north-1"),
-        ),
-        ("https://gateway.example.test/bedrock", None),
-    ] {
-        assert_eq!(
-            region_from_endpoint(&Url::parse(endpoint).unwrap()).as_deref(),
-            region,
-            "{endpoint}"
         );
     }
 }

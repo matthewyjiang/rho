@@ -1,83 +1,31 @@
-//! `/login aws-bedrock`: Bedrock sets up from `/login` as other providers
-//! do, writing `[providers.aws-bedrock]` the way Ollama's login writes its
-//! endpoint.
+//! `/login aws-bedrock`: Bedrock sets up from `/login` as Ollama does, with
+//! prefilled text fields, and keeps its login in `[providers.aws-bedrock]`.
 //!
-//! "AWS login" picks a profile of the AWS CLI, then a region, records both
-//! here, and has the daemon run the login, which checks the profile's
-//! credentials and runs `aws sso login` when its SSO session expired; that
-//! prompt shows as any device-code login's does (`daemon_login.rs`).
-//! "Bedrock API key" picks a region, records it here, then takes the key as
-//! every API key login does. Both list the region's models when they
-//! finish. The profiles come from this process's AWS CLI, which runs with
-//! the AWS settings the daemon's login and this session's requests use.
+//! "AWS login" asks for an AWS CLI profile (blank for the CLI's default
+//! credentials) and a region, then, once confirmed, saves both and has the
+//! daemon run the login. The daemon reads them back, checks that the AWS CLI
+//! exports credentials for the profile, and runs `aws sso login` when its
+//! SSO session expired; that prompt shows as any device-code login's does
+//! (`daemon_login.rs`). "Bedrock API key" asks for a region, then the key,
+//! as Ollama asks for its address and then a key. Either way a login that
+//! fails, or is cancelled, puts back what was there before
+//! ([`HostLogin::undo`]), so it never replaces a working setup.
 
 use rho_providers::{
-    auth::{
-        aws_login::AwsLogin, browser::BrowserAvailability, login_dispatch::InteractiveLoginMode,
-    },
+    auth::{browser::BrowserAvailability, login_dispatch::InteractiveLoginMode},
     model::catalog::LoginTarget,
     provider::{resolve_auth_mode, ProviderAuthKind},
 };
 
-use super::{App, ComposerMode, DefaultTerminal, Entry, PickerItem, PickerKeyHints, UiPicker};
+use super::{
+    custom_provider_login::CustomHostStep, login::SecretInput, App, ComposerMode, DefaultTerminal,
+    InlineChoice, InlineChoiceModal, InlineChoicePending,
+};
+use crate::app::endpoint_login::HostLogin;
 
-/// Picker value for "no profile": the CLI's default credentials, or the
-/// profile `AWS_PROFILE` selects. A listed profile of this very name is
-/// left out of the picker rather than mistaken for it.
-const ENVIRONMENT_PROFILE: &str = "_environment";
-
-/// The region offered when nothing names one.
+/// The region a field offers when neither config nor the environment names
+/// one.
 const FALLBACK_REGION: &str = "us-east-1";
-
-/// Regions offered in the picker, besides the ones the AWS settings and
-/// config name, which come first. Bedrock runs in more of them over time;
-/// a region missing here is picked by setting `AWS_REGION` first.
-const REGIONS: &[&str] = &[
-    "us-east-1",
-    "us-east-2",
-    "us-west-2",
-    "us-west-1",
-    "ca-central-1",
-    "sa-east-1",
-    "mx-central-1",
-    "eu-west-1",
-    "eu-west-2",
-    "eu-west-3",
-    "eu-central-1",
-    "eu-central-2",
-    "eu-north-1",
-    "eu-south-1",
-    "eu-south-2",
-    "ap-northeast-1",
-    "ap-northeast-2",
-    "ap-northeast-3",
-    "ap-south-1",
-    "ap-south-2",
-    "ap-southeast-1",
-    "ap-southeast-2",
-    "ap-southeast-3",
-    "ap-southeast-4",
-    "ap-southeast-5",
-    "ap-southeast-7",
-    "ap-east-2",
-    "me-central-1",
-    "il-central-1",
-    "us-gov-west-1",
-    "us-gov-east-1",
-];
-
-/// Where a Bedrock login is while its picker is open.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(super) enum BedrockStep {
-    /// Choosing the AWS CLI profile of an AWS login.
-    Profile { target: LoginTarget },
-    /// Choosing the region; `profile` is the AWS login's (`None` for the
-    /// environment's, and for an API key).
-    Region {
-        target: LoginTarget,
-        profile: Option<String>,
-    },
-}
 
 /// Whether `target` is an AWS login rather than a Bedrock API key.
 fn is_aws_login(target: &LoginTarget) -> bool {
@@ -85,55 +33,25 @@ fn is_aws_login(target: &LoginTarget) -> bool {
         .is_some_and(|(_, mode)| matches!(mode.auth_kind, ProviderAuthKind::AwsCli { .. }))
 }
 
-/// The profile picker's rows: the environment's choice, then each listed
-/// profile in the CLI's order.
-pub(super) fn profile_items(profiles: &[String]) -> Vec<PickerItem> {
-    let mut items = vec![PickerItem {
-        detail: Some("The AWS CLI's default credentials, or the profile AWS_PROFILE names.".into()),
-        ..PickerItem::new("Default credentials".into(), ENVIRONMENT_PROFILE.into())
-    }];
-    items.extend(
-        profiles
-            .iter()
-            .filter(|profile| profile.as_str() != ENVIRONMENT_PROFILE)
-            .map(|profile| PickerItem::new(profile.clone(), profile.clone())),
-    );
-    items
+/// The profile a typed field names: `None` for a blank one, the CLI's
+/// default credentials.
+pub(super) fn profile_from_field(value: &str) -> Option<String> {
+    let value = value.trim();
+    (!value.is_empty()).then(|| value.to_owned())
 }
 
-/// The profile a picker row names: `None` for the environment's.
-pub(super) fn profile_from_value(value: &str) -> Option<String> {
-    (value != ENVIRONMENT_PROFILE).then(|| value.to_owned())
-}
-
-/// The region picker's rows: `first` (what config, then the AWS settings,
-/// name), then the built-in list, without repeats.
-pub(super) fn region_items(first: &[Option<&str>]) -> Vec<PickerItem> {
-    let mut regions: Vec<&str> = Vec::new();
-    for region in first
-        .iter()
-        .flatten()
-        .copied()
-        .chain(REGIONS.iter().copied())
-    {
-        if !regions.contains(&region) {
-            regions.push(region);
-        }
-    }
-    regions
-        .into_iter()
-        .map(|region| PickerItem::new(region.into(), region.into()))
-        .collect()
-}
-
-/// The region a region picker focuses first.
-pub(super) fn preferred_region<'a>(first: &[Option<&'a str>]) -> &'a str {
-    first
-        .iter()
-        .flatten()
-        .copied()
-        .next()
-        .unwrap_or(FALLBACK_REGION)
+/// The region a field starts with: the one config records, then
+/// `AWS_REGION`, then `AWS_DEFAULT_REGION`, then [`FALLBACK_REGION`].
+pub(super) fn region_prefill(
+    configured: Option<&str>,
+    env: impl Fn(&str) -> Option<String>,
+) -> String {
+    configured
+        .map(str::to_owned)
+        .or_else(|| env("AWS_REGION"))
+        .or_else(|| env("AWS_DEFAULT_REGION"))
+        .filter(|region| !region.trim().is_empty())
+        .unwrap_or_else(|| FALLBACK_REGION.to_owned())
 }
 
 /// How `aws sso login` runs when the profile needs it: the browser
@@ -146,154 +64,153 @@ fn sso_mode() -> InteractiveLoginMode {
 }
 
 impl App {
-    /// Starts `target`'s Bedrock login: an AWS login's profile picker, or
-    /// an API key's region picker.
-    pub(super) async fn start_bedrock_login(
-        &mut self,
-        target: LoginTarget,
-        terminal: &mut DefaultTerminal,
-    ) -> anyhow::Result<()> {
+    /// Starts `target`'s Bedrock login: an AWS login's profile field, or an
+    /// API key's region field.
+    pub(super) fn start_bedrock_login(&mut self, target: LoginTarget) {
         let Some(config) = self.config_or_error() else {
             self.set_status("login failed");
-            return Ok(());
+            return;
         };
-        let (configured_region, configured_profile) = config
-            .providers
-            .bedrock_login()
-            .map(|(region, profile)| (region.map(str::to_owned), profile.map(str::to_owned)))
-            .unwrap_or_default();
-        let cli = AwsLogin::for_store(self.credential_store.as_ref());
-        if !is_aws_login(&target) {
-            let region = cli.default_region(None).await;
-            let first = [configured_region.as_deref(), region.as_deref()];
-            self.open_bedrock_picker(
-                BedrockStep::Region {
+        let (region, profile) = config.providers.bedrock_login().unwrap_or_default();
+        if is_aws_login(&target) {
+            let profile = profile.unwrap_or_default().to_owned();
+            self.edit_bedrock_step(
+                CustomHostStep::BedrockProfile { target },
+                profile,
+                "enter the AWS profile, or leave blank for the default credentials",
+            );
+        } else {
+            let region = region_prefill(region, |name| std::env::var(name).ok());
+            self.edit_bedrock_step(
+                CustomHostStep::BedrockRegion {
                     target,
                     profile: None,
                 },
-                region_items(&first),
-                preferred_region(&first).to_owned(),
+                region,
+                "enter the AWS region for Bedrock",
             );
-            return Ok(());
         }
-        self.set_status("asking the AWS CLI for profiles");
-        self.paint(terminal)?;
-        let profiles = match cli.profiles().await {
-            Ok(profiles) => profiles,
-            Err(error) => {
-                self.insert_entry(&Entry::Error(format!(
-                    "could not read the AWS CLI's profiles: {error}"
-                )));
-                self.set_status("login failed");
-                return Ok(());
-            }
-        };
-        let preferred = configured_profile.unwrap_or_else(|| ENVIRONMENT_PROFILE.to_owned());
-        self.open_bedrock_picker(
-            BedrockStep::Profile { target },
-            profile_items(&profiles),
-            preferred,
+    }
+
+    /// The profile field was submitted: the region field follows.
+    pub(super) fn submit_bedrock_profile(&mut self, target: LoginTarget, value: String) {
+        let profile = profile_from_field(&value);
+        if let Some(Err(error)) = profile
+            .as_deref()
+            .map(rho_providers::auth::aws_login::validate_profile)
+        {
+            self.fail_sign_in("login failed", error.to_string());
+            self.edit_bedrock_step(
+                CustomHostStep::BedrockProfile { target },
+                value,
+                "login failed",
+            );
+            return;
+        }
+        let configured = self.config_or_error().and_then(|config| {
+            let (region, recorded) = config.providers.bedrock_login()?;
+            region
+                .map(str::to_owned)
+                .filter(|_| recorded == profile.as_deref())
+        });
+        let region = region_prefill(configured.as_deref(), |name| std::env::var(name).ok());
+        self.edit_bedrock_step(
+            CustomHostStep::BedrockRegion { target, profile },
+            region,
+            "enter the AWS region for Bedrock",
         );
-        Ok(())
     }
 
-    fn open_bedrock_picker(&mut self, step: BedrockStep, items: Vec<PickerItem>, focus: String) {
-        let (title, status) = match &step {
-            BedrockStep::Profile { .. } => ("Select AWS profile", "select AWS profile"),
-            BedrockStep::Region { .. } => ("Select AWS region", "select AWS region for Bedrock"),
-        };
-        let mut picker =
-            UiPicker::bedrock_login(title, items, step).with_key_hints(PickerKeyHints {
-                tab: super::TabKey::CompleteFilter,
-                ..Default::default()
-            });
-        App::restore_picker_position(&mut picker, &focus, String::new());
-        if matches!(self.input_ui.composer(), ComposerMode::Picker(_)) {
-            self.open_child_picker(picker);
-        } else {
-            self.input_ui.set_composer(ComposerMode::Picker(picker));
-        }
-        self.set_status(status);
-    }
-
-    /// A row of a Bedrock login's picker was chosen.
-    pub(super) async fn submit_bedrock_selection(
-        &mut self,
-        value: &str,
-        step: BedrockStep,
-        terminal: &mut DefaultTerminal,
-    ) -> anyhow::Result<()> {
-        match step {
-            BedrockStep::Profile { target } => {
-                let profile = profile_from_value(value);
-                self.set_status("asking the AWS CLI for the profile's region");
-                self.paint(terminal)?;
-                // The recorded region suits the recorded profile only.
-                let configured = self.config_or_error().and_then(|config| {
-                    let (region, recorded) = config.providers.bedrock_login()?;
-                    (recorded == profile.as_deref())
-                        .then(|| region.map(str::to_owned))
-                        .flatten()
-                });
-                let region = AwsLogin::for_store(self.credential_store.as_ref())
-                    .default_region(profile.as_deref())
-                    .await;
-                let first = [configured.as_deref(), region.as_deref()];
-                self.open_bedrock_picker(
-                    BedrockStep::Region { target, profile },
-                    region_items(&first),
-                    preferred_region(&first).to_owned(),
-                );
-                Ok(())
-            }
-            BedrockStep::Region { target, profile } => {
-                self.submit_bedrock_region(target, profile, value.to_owned(), terminal)
-                    .await
-            }
-        }
-    }
-
-    /// Records the region, and an AWS login's profile, as
-    /// `[providers.aws-bedrock]`, as Ollama's login records its endpoint
-    /// here, then signs in: the daemon runs the AWS login, which reads them
-    /// back, or checks and saves the API key.
-    async fn submit_bedrock_region(
+    /// The region field was submitted: an API key's key field follows, or
+    /// an AWS login's confirmation.
+    pub(super) fn submit_bedrock_region(
         &mut self,
         target: LoginTarget,
         profile: Option<String>,
-        region: String,
+        value: String,
+    ) {
+        let region = value.trim().to_owned();
+        let aws_login = is_aws_login(&target);
+        let repository = &self.info.services.config_repository;
+        let prepared = if aws_login {
+            HostLogin::bedrock_aws(repository, target.clone(), profile.as_deref(), &region)
+        } else {
+            HostLogin::bedrock_key(repository, target.clone(), &region)
+        };
+        let (host, target) = match prepared {
+            Ok(prepared) => prepared,
+            Err(error) => {
+                self.fail_sign_in("login failed", format!("{error:#}"));
+                self.edit_bedrock_step(
+                    CustomHostStep::BedrockRegion { target, profile },
+                    value,
+                    "login failed",
+                );
+                return;
+            }
+        };
+        if !aws_login {
+            // A key already saved stays when the field is left blank.
+            let has_key =
+                rho_providers::auth::login_dispatch::ProviderAuthentication::has_stored_credentials(
+                    self.credential_store.as_ref(),
+                    &target.auth,
+                )
+                .unwrap_or(false);
+            let secret = SecretInput::host_requiring_key(target, host, !has_key);
+            self.set_status(secret.prompt());
+            self.input_ui
+                .set_composer(ComposerMode::SecretInput(secret));
+            return;
+        }
+        let choice = InlineChoice::confirm(
+            "Sign in to AWS Bedrock?",
+            format!(
+                "Checks that the AWS CLI exports credentials for {}, signing in to SSO if its session expired",
+                host.describe()
+            ),
+            "sign in",
+            Vec::new(),
+        );
+        self.input_ui
+            .set_composer(ComposerMode::InlineChoice(InlineChoiceModal {
+                choice,
+                pending: InlineChoicePending::BedrockLogin(Box::new((host, target))),
+                parent_picker: None,
+            }));
+        self.set_status("confirm the AWS login");
+    }
+
+    /// The AWS login was confirmed: saves its profile and region, which the
+    /// daemon reads, and starts it there. The daemon login takes them back
+    /// if it fails or is cancelled.
+    pub(super) async fn confirm_bedrock_login(
+        &mut self,
+        host: HostLogin,
+        target: LoginTarget,
         terminal: &mut DefaultTerminal,
     ) -> anyhow::Result<()> {
-        let aws_login = is_aws_login(&target);
-        let recorded = self.info.services.config_repository.update(|config| {
-            if aws_login {
-                config
-                    .providers
-                    .set_bedrock_aws_login(profile.as_deref(), &region)?;
-            } else {
-                config.providers.set_bedrock_region(&region)?;
-            }
-            Ok::<_, anyhow::Error>(())
-        });
-        if let Err(error) = recorded.and_then(|recorded| recorded) {
-            self.insert_entry(&Entry::Error(format!(
-                "could not save the Bedrock settings: {error:#}"
-            )));
-            self.set_status("login failed");
+        if let Err(error) = host.save(&self.info.services.config_repository) {
+            self.fail_sign_in(
+                "login failed",
+                format!("could not save the Bedrock settings: {error:#}"),
+            );
             return Ok(());
         }
-        crate::credential_store::AppCredentialStore::note_changed();
-        let saved = match &profile {
-            Some(profile) if aws_login => format!("profile {profile}, region {region}"),
-            _ => format!("region {region}"),
-        };
-        self.insert_entry(&Entry::Notice(format!("saved AWS Bedrock {saved}")));
-        if aws_login {
-            return self
-                .start_daemon_login(target, "AWS", sso_mode(), terminal)
-                .await;
+        self.start_daemon_login(target, "AWS", sso_mode(), terminal)
+            .await?;
+        if !self.keep_host_with_daemon_login(host.clone()) {
+            // It did not start, so nothing else takes the settings back.
+            let _ = host.undo(&self.info.services.config_repository);
         }
-        self.start_login_for_target(target, terminal).await
+        Ok(())
+    }
+
+    fn edit_bedrock_step(&mut self, step: CustomHostStep, value: String, status: &str) {
+        self.input_ui.set_composer(ComposerMode::TextInput(
+            super::text_input::TextInput::custom_host(step, value),
+        ));
+        self.set_status(status);
     }
 }
 

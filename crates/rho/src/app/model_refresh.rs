@@ -167,6 +167,7 @@ fn failure(error: &ModelError) -> String {
         ModelError::Credentials(_) => "could not read the credential store".into(),
         // rho's own words, naming at most the provider, auth mode or model.
         ModelError::MissingCredentials(_)
+        | ModelError::SignIn(_)
         | ModelError::Io(_)
         | ModelError::UnsupportedReasoning { .. }
         | ModelError::UnsupportedProvider(_) => error.to_string(),

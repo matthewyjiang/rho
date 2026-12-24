@@ -11,8 +11,6 @@ pub(in crate::tui) enum PickerAction {
     LoginGroup,
     LoginProvider,
     LoginFlow(Box<crate::tui::login_flow::LoginFlowTarget>),
-    /// A step of `/login aws-bedrock`: its profile or region.
-    BedrockLogin(Box<crate::tui::bedrock_login::BedrockStep>),
     LogoutProvider,
     InsertSkillCommand,
     /// Prompt history search; confirming recalls the prompt into the composer.
@@ -84,7 +82,6 @@ impl PickerAction {
             PickerAction::LoginGroup
             | PickerAction::LoginProvider
             | PickerAction::LoginFlow(_)
-            | PickerAction::BedrockLogin(_)
             | PickerAction::LogoutProvider
             | PickerAction::InsertSkillCommand
             | PickerAction::ViewAgent
@@ -118,7 +115,6 @@ impl PickerAction {
             | PickerAction::LoginGroup
             | PickerAction::LoginProvider
             | PickerAction::LoginFlow(_)
-            | PickerAction::BedrockLogin(_)
             | PickerAction::LogoutProvider
             | PickerAction::InsertSkillCommand
             | PickerAction::RecallPrompt
@@ -187,7 +183,6 @@ impl PickerAction {
             PickerAction::LoginGroup
             | PickerAction::LoginProvider
             | PickerAction::LoginFlow(_)
-            | PickerAction::BedrockLogin(_)
             | PickerAction::LogoutProvider => DuringTurnSelect::Unavailable(
                 "that picker action is unavailable while a model turn is running",
             ),
@@ -203,7 +198,6 @@ impl PickerAction {
             | PickerAction::LoginGroup
             | PickerAction::LoginProvider
             | PickerAction::LoginFlow(_)
-            | PickerAction::BedrockLogin(_)
             | PickerAction::InsertSkillCommand
             | PickerAction::RecallPrompt
             | PickerAction::ViewAgent

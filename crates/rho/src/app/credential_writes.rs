@@ -202,9 +202,16 @@ fn write_sign_out(
         .with_context(|| format!("could not delete {auth} credentials"))
         .map_err(CredentialWriteError::Store)?;
     if let Some(descriptor) = descriptor {
-        endpoint_login::forget(repository, *descriptor)
+        let forgot = endpoint_login::forget(repository, *descriptor)
             .with_context(|| format!("could not remove the {} login", descriptor.name))
             .map_err(CredentialWriteError::Config)?;
+        // Without its table the provider is off, so no other mode of it may
+        // stay signed in: Bedrock's API key goes with its AWS login.
+        if forgot {
+            ProviderAuthentication::delete_credentials(credentials, descriptor.name)
+                .with_context(|| format!("could not delete {} credentials", descriptor.name))
+                .map_err(CredentialWriteError::Store)?;
+        }
     }
     Ok(())
 }
@@ -303,6 +310,7 @@ impl ApiKeyAuth {
                 }
             },
             ModelError::Credentials(_)
+            | ModelError::SignIn(_)
             | ModelError::Io(_)
             | ModelError::Interrupted
             | ModelError::StreamIdleTimeout { .. }

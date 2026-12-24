@@ -3,7 +3,8 @@
 //!
 //! Every value comes from an [`AwsEnvironment`] snapshot, read through the
 //! caller's credential store, so a daemon session signs with its client's
-//! AWS settings rather than the daemon's.
+//! AWS settings rather than the daemon's, and runs the AWS CLI with its
+//! client's whole environment.
 
 use std::{collections::BTreeMap, fmt};
 
@@ -14,48 +15,28 @@ pub(crate) mod sigv4;
 
 pub(crate) use credentials::{AwsCliCredentials, AwsCredentials};
 
-/// The variables Rho reads and hands to the AWS CLI, which resolves
-/// credentials from them: the profile, its files, keys in the environment,
-/// and the settings of container, web identity, and instance credentials.
-/// `PATH` and the home directory locate the CLI and `~/.aws`.
+/// The variables Rho reads itself: the region and the profile the
+/// environment selects. The AWS CLI gets the caller's whole environment.
 const VARIABLES: &[&str] = &[
-    "AWS_ACCESS_KEY_ID",
-    "AWS_SECRET_ACCESS_KEY",
-    "AWS_SESSION_TOKEN",
     "AWS_PROFILE",
     "AWS_DEFAULT_PROFILE",
     "AWS_REGION",
     "AWS_DEFAULT_REGION",
-    "AWS_CONFIG_FILE",
-    "AWS_SHARED_CREDENTIALS_FILE",
-    "AWS_CA_BUNDLE",
-    "AWS_ROLE_ARN",
-    "AWS_ROLE_SESSION_NAME",
-    "AWS_WEB_IDENTITY_TOKEN_FILE",
-    "AWS_CONTAINER_CREDENTIALS_RELATIVE_URI",
-    "AWS_CONTAINER_CREDENTIALS_FULL_URI",
-    "AWS_CONTAINER_AUTHORIZATION_TOKEN",
-    "AWS_CONTAINER_AUTHORIZATION_TOKEN_FILE",
-    "AWS_EC2_METADATA_DISABLED",
-    "AWS_EC2_METADATA_SERVICE_ENDPOINT",
     "AWS_BEARER_TOKEN_BEDROCK",
-    "HOME",
-    "USERPROFILE",
-    "PATH",
 ];
 
 /// Variables whose values are secrets and never appear in `Debug` output.
-const SECRET_VARIABLES: &[&str] = &[
-    "AWS_SECRET_ACCESS_KEY",
-    "AWS_SESSION_TOKEN",
-    "AWS_CONTAINER_AUTHORIZATION_TOKEN",
-    "AWS_BEARER_TOKEN_BEDROCK",
-];
+const SECRET_VARIABLES: &[&str] = &["AWS_BEARER_TOKEN_BEDROCK"];
 
-/// A snapshot of the AWS variables of the party a request runs for.
+/// A snapshot of the environment of the party a request runs for: the AWS
+/// variables Rho reads, and the whole environment the AWS CLI runs with.
 #[derive(Clone, Default, PartialEq, Eq)]
 pub(crate) struct AwsEnvironment {
     vars: BTreeMap<&'static str, String>,
+    /// The party's whole environment, which replaces this process's for the
+    /// AWS CLI. `None` keeps this process's own, for a process that acts for
+    /// one user.
+    full: Option<Vec<(String, String)>>,
 }
 
 impl AwsEnvironment {
@@ -68,17 +49,33 @@ impl AwsEnvironment {
                 (!value.trim().is_empty()).then(|| (*name, value.trim().to_owned()))
             })
             .collect();
-        Self { vars }
+        Self { vars, full: None }
+    }
+
+    /// The environment of whoever `store` belongs to: a daemon client's
+    /// whole environment, or this process's.
+    pub(crate) fn of_store(store: &dyn crate::credentials::CredentialStore) -> Self {
+        Self {
+            full: store.environment(),
+            ..Self::read(|name| store.environment_variable(name))
+        }
+    }
+
+    /// This snapshot with `full` as the whole environment the CLI runs with.
+    #[cfg(test)]
+    pub(crate) fn with_full(mut self, full: Option<Vec<(String, String)>>) -> Self {
+        self.full = full;
+        self
     }
 
     pub(crate) fn get(&self, name: &str) -> Option<&str> {
         self.vars.get(name).map(String::as_str)
     }
 
-    /// Each variable Rho reads, with its value in this snapshot or `None`
-    /// when the snapshot does not set it.
-    pub(crate) fn variables(&self) -> impl Iterator<Item = (&'static str, Option<&str>)> + '_ {
-        VARIABLES.iter().map(|name| (*name, self.get(name)))
+    /// The whole environment the AWS CLI runs with, when it is not this
+    /// process's.
+    pub(crate) fn full(&self) -> Option<&[(String, String)]> {
+        self.full.as_deref()
     }
 }
 
@@ -91,6 +88,10 @@ impl fmt::Debug for AwsEnvironment {
             } else {
                 map.entry(name, value);
             }
+        }
+        // The whole environment may hold any secret; only its size shows.
+        if let Some(full) = &self.full {
+            map.entry(&"environment", &format_args!("{} variables", full.len()));
         }
         map.finish()
     }
@@ -106,8 +107,9 @@ pub(crate) fn resolve_region(
         .or_else(|| env.get("AWS_REGION"))
         .or_else(|| env.get("AWS_DEFAULT_REGION"))
         .ok_or_else(|| {
-            ModelError::Credentials(
-                "no AWS region; set region under [providers.aws-bedrock] or AWS_REGION".into(),
+            ModelError::SignIn(
+                "no AWS region for Bedrock; choose one with /login aws-bedrock or set AWS_REGION"
+                    .into(),
             )
         })?;
     validate_region(region)?;
@@ -124,7 +126,7 @@ pub(crate) fn validate_region(region: &str) -> Result<(), ModelError> {
     if valid {
         Ok(())
     } else {
-        Err(ModelError::Credentials(
+        Err(ModelError::SignIn(
             "AWS region must contain only lowercase letters, digits, and dashes".into(),
         ))
     }

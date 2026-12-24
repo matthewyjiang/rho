@@ -1,74 +1,6 @@
 use super::*;
 
-fn refused(stderr: &str) -> Result<(), ExportFailure> {
-    Err(ExportFailure::Refused(stderr.to_owned()))
-}
-
 const EXPIRED: &str = "The SSO session associated with this profile has expired or is otherwise invalid. To refresh this SSO session run aws sso login with the corresponding profile";
-
-// Covers: an export that works ends the login; an expired SSO session runs
-// `aws sso login` once and exports again; a second refusal, a refusal that
-// is not about SSO, a CLI that cannot run, and a failed SSO login each end
-// it with what went wrong.
-// Owner: AWS login
-#[test]
-fn next_step_signs_in_to_sso_once_then_exports_again() {
-    let export = |after_sso, result| Observed::Export { after_sso, result };
-    let cases = [
-        ("export works", export(false, Ok(())), Step::Done),
-        (
-            "export works after the SSO login",
-            export(true, Ok(())),
-            Step::Done,
-        ),
-        (
-            "expired SSO session",
-            export(false, refused(EXPIRED)),
-            Step::SsoLogin,
-        ),
-        (
-            "still expired after the SSO login",
-            export(true, refused(EXPIRED)),
-            Step::Fail(format!(
-                "`aws configure export-credentials --profile work` failed: {EXPIRED}. The SSO login finished, but the profile still has no credentials."
-            )),
-        ),
-        (
-            "refused for another reason",
-            export(false, refused("The config profile (work) could not be found")),
-            Step::Fail(
-                "`aws configure export-credentials --profile work` failed: The config profile (work) could not be found. Check the profile with `aws configure list`, or pick another."
-                    .into(),
-            ),
-        ),
-        (
-            "refused without a word",
-            export(false, refused("")),
-            Step::Fail(
-                "`aws configure export-credentials --profile work` failed. Check the profile with `aws configure list`, or pick another."
-                    .into(),
-            ),
-        ),
-        (
-            "no CLI",
-            export(false, Err(ExportFailure::Unrunnable("no aws".into()))),
-            Step::Fail("no aws".into()),
-        ),
-        (
-            "SSO login works",
-            Observed::SsoLogin(Ok(())),
-            Step::Export { after_sso: true },
-        ),
-        (
-            "SSO login fails",
-            Observed::SsoLogin(Err("`aws sso login` failed".into())),
-            Step::Fail("`aws sso login` failed".into()),
-        ),
-    ];
-    for (name, observed, expected) in cases {
-        assert_eq!(next_step(Some("work"), observed), expected, "{name}");
-    }
-}
 
 // Covers: the CLI's ways of saying an SSO session needs a login count as
 // expired, and refusals that a login would not fix do not.
@@ -198,15 +130,10 @@ fn sso_login_arguments_follow_the_flow_and_profile() {
     }
 }
 
-// Covers: listed profiles keep the CLI's order, drop blanks and duplicates,
-// and drop a name that would read as a flag.
+// Covers: a name that would read as a flag is no profile.
 // Owner: AWS login
 #[test]
-fn profiles_are_read_from_list_profiles() {
-    assert_eq!(
-        parse_profiles(b"default\nwork\n\n--debug\nwork\n  sandbox  \n"),
-        ["default", "work", "sandbox"]
-    );
+fn a_profile_is_never_a_flag() {
     for (profile, valid) in [("work", true), ("-x", false), ("", false), (" a", false)] {
         assert_eq!(validate_profile(profile).is_ok(), valid, "{profile:?}");
     }
@@ -214,33 +141,45 @@ fn profiles_are_read_from_list_profiles() {
 
 #[cfg(unix)]
 mod cli {
-    use std::{
-        os::unix::fs::PermissionsExt,
-        path::{Path, PathBuf},
-        sync::{Arc, Mutex},
-    };
+    use std::{os::unix::fs::PermissionsExt, path::Path};
 
     use super::*;
 
-    /// A stand-in `aws` that exports credentials only once `sso login`
-    /// ran, as an expired SSO profile does, printing the device code
-    /// flow's output.
-    fn fake_cli(dir: &Path, sso_works: bool) -> PathBuf {
+    /// How the stand-in `aws` behaves.
+    #[derive(Clone, Copy, Debug)]
+    enum Cli {
+        /// Exports at once.
+        SignedIn,
+        /// The SSO session expired; `sso login` works, then exports work.
+        Expired,
+        /// The SSO session expired, and `sso login` fails.
+        ExpiredAndLoginFails,
+        /// Refuses for a reason a login would not fix.
+        Broken,
+    }
+
+    fn fake_cli(dir: &Path, cli: Cli) -> AwsLogin {
         let marker = dir.join("signed-in");
+        if matches!(cli, Cli::SignedIn) {
+            std::fs::write(&marker, "").unwrap();
+        }
+        let (sso_exit, export_refusal) = match cli {
+            Cli::ExpiredAndLoginFails => (1, EXPIRED),
+            Cli::Broken => (0, "The config profile (work) could not be found"),
+            Cli::SignedIn | Cli::Expired => (0, EXPIRED),
+        };
         let script = dir.join("aws");
-        let sso_exit = if sso_works { 0 } else { 1 };
         std::fs::write(
             &script,
             format!(
                 r#"#!/bin/sh
 case "$1 $2" in
-  "configure list-profiles") printf 'default\nwork\n' ;;
   "configure get") echo eu-west-1 ;;
   "configure export-credentials")
     if [ -f '{marker}' ]; then
       echo '{{"Version":1,"AccessKeyId":"AKIDEXAMPLE","SecretAccessKey":"s"}}'
     else
-      echo 'The SSO session associated with this profile has expired or is otherwise invalid.' >&2
+      echo '{export_refusal}' >&2
       exit 255
     fi ;;
   "sso login")
@@ -249,8 +188,7 @@ case "$1 $2" in
     echo 'Then enter the code:'
     echo 'WXYZ-1234'
     echo 'https://device.sso.us-east-1.amazonaws.com/?user_code=WXYZ-1234'
-    [ {sso_exit} = 0 ] && touch '{marker}'
-    [ {sso_exit} = 0 ] || echo 'Login timed out' >&2
+    if [ {sso_exit} = 0 ]; then touch '{marker}'; else echo 'Login timed out' >&2; fi
     exit {sso_exit} ;;
 esac
 "#,
@@ -259,66 +197,74 @@ esac
         )
         .unwrap();
         std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
-        script
+        AwsLogin::with_program(AwsEnvironment::default(), script)
     }
 
-    fn login(dir: &Path, sso_works: bool, env: &[(&str, &str)]) -> AwsLogin {
-        let env = AwsEnvironment::read(|name| {
-            env.iter()
-                .find(|(set, _)| *set == name)
-                .map(|(_, value)| (*value).to_owned())
-                .or_else(|| (name == "PATH").then(|| std::env::var("PATH").unwrap()))
-        });
-        AwsLogin::with_program(env, fake_cli(dir, sso_works))
-    }
-
-    // Covers: an expired profile signs in through `aws sso login`, whose
-    // device code reaches the prompt, then exports; a failed SSO login ends
-    // the login with the CLI's words and no prompt is lost.
-    // Owner: AWS login
-    #[tokio::test]
-    async fn sign_in_runs_sso_login_for_an_expired_profile() {
-        for (sso_works, expected) in [
-            (true, Ok(())),
-            (
-                false,
-                Err(AwsLoginError::new(
-                    "`aws sso login` failed: Login timed out",
-                )),
-            ),
-        ] {
-            let dir = tempfile::tempdir().unwrap();
-            let aws = login(dir.path(), sso_works, &[]);
-            let prompts = Arc::new(Mutex::new(Vec::new()));
-            let seen = Arc::clone(&prompts);
-            let result = aws
-                .sign_in(Some("work"), InteractiveLoginMode::Device, move |prompt| {
-                    seen.lock().unwrap().push(prompt)
-                })
-                .await;
-            assert_eq!(result, expected, "sso works: {sso_works}");
-            let prompts = prompts.lock().unwrap();
-            assert_eq!(prompts.len(), 1, "sso works: {sso_works}");
-            assert_eq!(prompts[0].user_code.as_deref(), Some("WXYZ-1234"));
+    /// How a login went: whether it prompted, with which code, and its end.
+    async fn sign_in(aws: &AwsLogin) -> (Option<String>, Result<(), AwsLoginError>) {
+        match aws.start(Some("work"), InteractiveLoginMode::Device).await {
+            Ok(AwsLoginStart::SignedIn) => (None, Ok(())),
+            Ok(AwsLoginStart::SsoLogin { prompt, finish }) => (prompt.user_code, finish.await),
+            Err(error) => (None, Err(error)),
         }
     }
 
-    // Covers: profiles come from the CLI, and the default region from
-    // AWS_REGION before the profile's own.
+    // Covers: working credentials finish with no prompt; an expired session
+    // prompts with the CLI's device code, then exports again; a failed SSO
+    // login and a refusal a login would not fix end with the CLI's words.
     // Owner: AWS login
     #[tokio::test]
-    async fn lists_profiles_and_picks_the_default_region() {
+    async fn signs_in_through_sso_only_when_the_session_expired() {
+        let cases = [
+            (Cli::SignedIn, None, Ok(())),
+            (Cli::Expired, Some("WXYZ-1234"), Ok(())),
+            (
+                Cli::ExpiredAndLoginFails,
+                Some("WXYZ-1234"),
+                Err("`aws sso login` failed: Login timed out".to_owned()),
+            ),
+            (
+                Cli::Broken,
+                None,
+                Err("`aws configure export-credentials --profile work` failed: The config profile (work) could not be found. Check the profile with `aws configure list`, or pick another".to_owned()),
+            ),
+        ];
+        for (cli, code, expected) in cases {
+            let dir = tempfile::tempdir().unwrap();
+            let (prompted, ended) = sign_in(&fake_cli(dir.path(), cli)).await;
+            assert_eq!(
+                (
+                    prompted.as_deref(),
+                    ended.map_err(|error| error.to_string())
+                ),
+                (code, expected),
+                "{cli:?}"
+            );
+        }
+    }
+
+    // Covers: the default region comes from AWS_REGION before the
+    // profile's own, and an export that works counts as signed in.
+    // Owner: AWS login
+    #[tokio::test]
+    async fn picks_the_default_region_and_reports_signed_in() {
         let dir = tempfile::tempdir().unwrap();
-        let plain = login(dir.path(), true, &[]);
-        assert_eq!(plain.profiles().await.unwrap(), ["default", "work"]);
+        let aws = fake_cli(dir.path(), Cli::SignedIn);
         assert_eq!(
-            plain.default_region(Some("work")).await.as_deref(),
+            aws.default_region(Some("work")).await.as_deref(),
             Some("eu-west-1")
         );
-        let with_env = login(dir.path(), true, &[("AWS_REGION", "us-west-2")]);
+        let with_env = AwsLogin {
+            env: AwsEnvironment::read(|name| (name == "AWS_REGION").then(|| "us-west-2".into())),
+            ..aws.clone()
+        };
         assert_eq!(
             with_env.default_region(Some("work")).await.as_deref(),
             Some("us-west-2")
         );
+        assert!(aws.signed_in(Some("work")).await);
+        let other = tempfile::tempdir().unwrap();
+        let expired = fake_cli(other.path(), Cli::Expired);
+        assert!(!expired.signed_in(Some("work")).await);
     }
 }

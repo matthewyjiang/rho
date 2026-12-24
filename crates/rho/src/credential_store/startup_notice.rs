@@ -139,6 +139,10 @@ impl CredentialStore for NotifyingCredentialStore {
     fn environment_variable(&self, name: &str) -> Option<String> {
         self.inner.environment_variable(name)
     }
+
+    fn environment(&self) -> Option<Vec<(String, String)>> {
+        self.inner.environment()
+    }
 }
 
 #[cfg(test)]

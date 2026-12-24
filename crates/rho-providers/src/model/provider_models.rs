@@ -27,7 +27,6 @@ use crate::paths;
 
 #[path = "provider_models/anthropic.rs"]
 mod anthropic;
-use anthropic::dated_parent_model as anthropic_dated_parent_model;
 #[cfg(test)]
 pub(crate) use anthropic::thinking_mode_from_value as anthropic_thinking_mode_from_value;
 pub(crate) use anthropic::{
@@ -102,11 +101,10 @@ pub enum ProviderModelEndpoint<'a> {
     #[default]
     ProviderOwned,
     OpenAiCompatible(&'a Url),
-    /// AWS Bedrock: the configured runtime endpoint, whose host names the
-    /// region, and the AWS profile to sign as. Either may be unset, leaving
-    /// the region and profile to the AWS environment.
+    /// AWS Bedrock: the configured region and the AWS profile to sign as.
+    /// Either may be unset, leaving it to the AWS environment.
     Bedrock {
-        runtime: Option<&'a Url>,
+        region: Option<&'a str>,
         profile: Option<&'a str>,
     },
 }

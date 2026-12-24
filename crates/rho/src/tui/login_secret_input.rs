@@ -89,6 +89,22 @@ impl SecretInput {
         Self::for_login(login, "")
     }
 
+    /// The key step of Bedrock's API key, whose region was just collected:
+    /// blank keeps a saved key, and is refused when `required` (none is
+    /// saved), since Bedrock takes no keyless requests.
+    pub(super) fn host_requiring_key(target: LoginTarget, host: HostLogin, required: bool) -> Self {
+        let login = KeyLogin {
+            target,
+            blank: if required {
+                BlankKey::Reject
+            } else {
+                BlankKey::LeaveUnset
+            },
+            host: Some(Box::new(host)),
+        };
+        Self::for_login(login, "")
+    }
+
     pub(super) fn with_blank(target: LoginTarget, blank: BlankKey) -> Self {
         let login = KeyLogin {
             target,

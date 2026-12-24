@@ -232,8 +232,7 @@ fn a_diagnostic_shows_unless_authentication_failed() {
 }
 
 // Covers: an authentication failure's message offers `--auth` only for the
-// provider's other keyed mode, if it has one, and sends Bedrock, which has no
-// login, to the AWS CLI.
+// provider's other keyed mode, if it has one.
 // Owner: turn outcome on the wire.
 #[test]
 fn an_authentication_failure_names_the_way_to_log_in() {
@@ -253,21 +252,54 @@ fn an_authentication_failure_names_the_way_to_log_in() {
             "xai-api-key",
             "authentication failed for xai (auth: xai-api-key); run /login xai or pass --auth xai-oauth",
         ),
-        (
-            "aws-bedrock",
-            "aws-login",
-            "authentication failed for aws-bedrock: the AWS CLI could not export credentials for the profile; run /login aws-bedrock to sign in again, or `aws configure export-credentials` to see why",
-        ),
-        (
-            "aws-bedrock",
-            "aws-bedrock-api-key",
-            "authentication failed for aws-bedrock (auth: aws-bedrock-api-key); run /login aws-bedrock or pass --auth aws-login",
-        ),
+
     ] {
         assert_eq!(
             turn_error(&error, &model(provider, auth)).message,
             expected,
             "{provider}/{auth}"
+        );
+    }
+}
+
+// Covers: a Bedrock turn that could not sign says why in Rho's words (a
+// missing CLI and an expired session differ), and one Bedrock refused says
+// it was refused, whichever auth mode the session runs on.
+// Owner: turn outcome on the wire.
+#[test]
+fn a_bedrock_authentication_failure_says_what_failed() {
+    let failed = |message: &str| {
+        anyhow::Error::new(rho_sdk::Error::Provider(rho_sdk::ProviderError::new(
+            rho_sdk::ProviderErrorKind::Authentication,
+            message,
+            rho_sdk::Retryability::Permanent,
+        )))
+    };
+    let missing =
+        "the AWS CLI (`aws`) was not found on PATH; install AWS CLI v2 to sign Bedrock requests";
+    let expired = "`aws configure export-credentials --profile work` failed: The SSO session associated with this profile has expired. Run /login aws-bedrock to sign in again";
+    for (auth, message, expected) in [
+        (
+            "aws-login",
+            missing,
+            format!("aws-bedrock could not sign the request: {missing}"),
+        ),
+        (
+            "aws-login",
+            expired,
+            format!("aws-bedrock could not sign the request: {expired}"),
+        ),
+        (
+            "aws-bedrock-api-key",
+            "HTTP 403",
+            "AWS Bedrock refused the request (HTTP 403): the credentials or API key may have expired, or may not invoke this model; run /login aws-bedrock to sign in again".to_owned(),
+        ),
+    ] {
+        let error = turn_error(&failed(message), &model("aws-bedrock", auth));
+        assert_eq!(
+            (error.kind, error.message),
+            (rho_protocol::TurnErrorKind::Authentication, expected),
+            "{auth}: {message}"
         );
     }
 }

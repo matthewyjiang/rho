@@ -2,9 +2,54 @@
 //! Ollama's endpoint and Bedrock's AWS profile and region. Every login path
 //! writes one and every logout removes it.
 
-use super::{bedrock::BedrockConfig, ProviderConfigs};
+use super::{bedrock::BedrockConfig, ProviderConfigs, ProviderEndpointConfig};
+
+/// A login record `[providers.<name>]` holds.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum LoginRecord {
+    /// An Ollama endpoint or a custom host.
+    Host(ProviderEndpointConfig),
+    /// Bedrock's AWS profile and region.
+    Bedrock(BedrockConfig),
+}
 
 impl ProviderConfigs {
+    /// The login record of `provider`: its host, or Bedrock's table.
+    pub(crate) fn login_record(&self, provider: &str) -> Option<LoginRecord> {
+        if rho_providers::provider::provider_descriptor(provider)
+            .is_some_and(|descriptor| descriptor.enabled_by_config_table())
+        {
+            return self.aws_bedrock.clone().map(LoginRecord::Bedrock);
+        }
+        self.host(provider).cloned().map(LoginRecord::Host)
+    }
+
+    /// Replaces the login record of `provider`; `None` removes it.
+    pub(crate) fn set_login_record(&mut self, provider: &str, record: Option<LoginRecord>) {
+        match record {
+            Some(LoginRecord::Bedrock(bedrock)) => self.aws_bedrock = Some(bedrock),
+            Some(LoginRecord::Host(endpoint)) => self.set_host(provider, Some(endpoint)),
+            None if rho_providers::provider::provider_descriptor(provider)
+                .is_some_and(|descriptor| descriptor.enabled_by_config_table()) =>
+            {
+                self.aws_bedrock = None;
+            }
+            None => self.set_host(provider, None),
+        }
+    }
+
+    /// Whether auth profile `auth` stores nothing and counts as signed in
+    /// only once its provider's table records the login: an AWS login
+    /// before `/login aws-bedrock`, or after `/logout`.
+    pub(crate) fn awaits_config_login(&self, auth: &str) -> bool {
+        rho_providers::provider::resolve_auth_mode(auth).is_some_and(|(descriptor, mode)| {
+            matches!(
+                mode.auth_kind,
+                rho_providers::provider::ProviderAuthKind::AwsCli { .. }
+            ) && self.awaits_endpoint_login(*descriptor)
+        })
+    }
+
     /// A built-in host whose `/login` collects an endpoint (Ollama) and that
     /// is not logged in.
     ///

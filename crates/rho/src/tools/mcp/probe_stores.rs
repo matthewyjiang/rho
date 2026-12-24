@@ -79,6 +79,10 @@ impl CredentialStore for UnsavedFirst {
         }
     }
 
+    fn environment(&self) -> Option<Vec<(String, String)>> {
+        self.saved.as_ref().and_then(|store| store.environment())
+    }
+
     fn set_secret(&self, _account: &str, _secret: &str) -> CredentialResult<()> {
         Err(refused())
     }
@@ -125,6 +129,10 @@ impl CredentialStore for ScratchTokens {
 
     fn environment_variable(&self, name: &str) -> Option<String> {
         self.store.environment_variable(name)
+    }
+
+    fn environment(&self) -> Option<Vec<(String, String)>> {
+        self.store.environment()
     }
 
     fn set_secret(&self, account: &str, secret: &str) -> CredentialResult<()> {

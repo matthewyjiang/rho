@@ -17,21 +17,22 @@ Bedrock is off until you sign in with `/login aws-bedrock`, which writes `[provi
 | Profile | `profile` in the table, else the AWS CLI's choice (`AWS_PROFILE`, then `default`) |
 | Endpoint | The region's Bedrock runtime endpoint |
 | Model source | Bedrock `ListInferenceProfiles` |
-| Metadata | [models.dev `anthropic`](https://models.dev/providers/anthropic), by the Claude model each profile serves |
+| Metadata | [models.dev `amazon-bedrock`](https://models.dev/providers/amazon-bedrock) |
 | Default model | None |
 
 ## Sign in
 
 Run `/login aws-bedrock` and pick a method.
 
-**AWS login** lists the profiles `aws configure list-profiles` prints, plus **Default credentials** (the CLI's choice: `AWS_PROFILE`, environment keys, an instance role). Then pick a region. The list starts with the one already in the table, then `AWS_REGION`, `AWS_DEFAULT_REGION`, or the profile's `region`. Rho saves the profile and region in the table and checks that `aws configure export-credentials` works for the profile:
+**AWS login** asks for an AWS CLI profile, prefilled with the one already set up; leave it blank for the CLI's default credentials (`AWS_PROFILE`, environment keys, an instance role). Then it asks for a region, prefilled with the one already set up, else `AWS_REGION` or `AWS_DEFAULT_REGION`, else `us-east-1`. Once you confirm, Rho saves both in the table and checks that `aws configure export-credentials` works for the profile:
 
-- If it works, the login is done and the region's models are listed.
+- If it works, the login is done, with no prompt, and the region's models are listed.
 - If the profile's IAM Identity Center session expired, Rho runs `aws sso login --no-browser --profile <name>` for you and shows its link, as other logins show theirs. Over SSH, or anywhere without a browser, it adds `--use-device-code` and shows the code too. Once you approve, Rho checks again and lists the models.
+- If the login fails or you cancel it, the table goes back to what it was, so a working setup stays.
 
-Rho stores no AWS credentials for an AWS login. When the profile's session expires later, `/login` lists AWS login as signed out again.
+Rho stores no AWS credentials for an AWS login. Once the profile's session expires, `/login` and other clients list AWS login as signed out again, from a check that runs in the background.
 
-**Bedrock API key** asks for a region, then the key. The key is saved in the credential store like any other provider's key. Requests send it as `Authorization: Bearer <key>` and do not run the AWS CLI. `AWS_BEARER_TOKEN_BEDROCK` overrides a saved key, as each provider's variable does.
+**Bedrock API key** asks for a region, then the key, as Ollama's login asks for its address and then a key. The key is saved in the credential store like any other provider's key. Requests send it as `Authorization: Bearer <key>` and do not run the AWS CLI. `AWS_BEARER_TOKEN_BEDROCK` overrides a saved key, as each provider's variable does.
 
 Then pick a model, for example:
 
@@ -39,9 +40,9 @@ Then pick a model, for example:
 /model aws-bedrock/us.anthropic.claude-sonnet-4-5-20250929-v1:0
 ```
 
-`/logout aws-bedrock` removes the table and the saved key, which turns Bedrock off. It does not run `aws sso logout`: your AWS CLI session stays as it was.
+`/logout aws-bedrock`, with either method, removes the table and any saved key, which turns Bedrock off. It does not run `aws sso logout`: your AWS CLI session stays as it was.
 
-`rho login aws-login` and the first-run setup sign in the same way, with the profile and region already in the table or the ones your AWS settings select. You can also write the table by hand. Both keys are optional:
+`rho login aws-login` and the first-run setup sign in the same way, with the profile and region already in the table, or the ones your AWS settings select, which the login then records. Frontends write the table through the providers config table (`aws-bedrock`). You can also write it by hand; an open session picks up a change from its next prompt. Both keys are optional:
 
 ```toml
 [providers.aws-bedrock]
@@ -57,13 +58,11 @@ Rho needs AWS CLI v2 on `PATH`. Before the first request, and again five minutes
 aws configure export-credentials --format process [--profile <profile>]
 ```
 
-For an AWS login, the command runs without a shell and must finish within 60 seconds. `--profile` is passed when the table sets `profile`. Otherwise the AWS CLI picks the profile from `AWS_PROFILE`, then `default`. Whatever the AWS CLI can sign in with works: IAM Identity Center, a role to assume (`role_arn` with `source_profile` or `credential_source`), web identity, static keys, `credential_process`, environment keys, container credentials, or the EC2 instance role. Rho reads no AWS config files itself.
+For an AWS login, the command runs without a shell, with the whole environment of whoever runs the session, and must finish within 60 seconds; stopping a login, or the time limit, stops everything the CLI started. `--profile` is passed when the table sets `profile`. Otherwise the AWS CLI picks the profile from `AWS_PROFILE`, then `default`. Whatever the AWS CLI can sign in with works: IAM Identity Center, a role to assume (`role_arn` with `source_profile` or `credential_source`), web identity, static keys, `credential_process`, environment keys, container credentials, or the EC2 instance role. Rho reads no AWS config files itself.
 
-Rho caches the exported credentials until five minutes before their `Expiration`. When Bedrock refuses a request with `ExpiredTokenException` or `InvalidSignatureException`, Rho exports again and resends the request once.
+Rho caches the exported credentials until five minutes before their `Expiration`. When Bedrock refuses a request with HTTP 401, Rho forgets them, so the next request exports again. A daemon session runs the CLI with its client's environment, not the daemon's.
 
-Rho runs the AWS CLI with the AWS variables of whoever runs the session. A daemon session uses its client's environment, not the daemon's.
-
-If the AWS CLI is missing, or the export fails (for example because an IAM Identity Center session expired), the request fails with the AWS CLI's message. Run `/login aws-bedrock` to sign in again, and retry.
+If the AWS CLI is missing, the export fails (for example because an IAM Identity Center session expired), or no region is set, the turn fails with a message that says which, with the AWS CLI's own words for a failed export. A request Bedrock refuses (HTTP 401 or 403, as for a model the role may not invoke) says so instead. Run `/login aws-bedrock` to sign in again.
 
 ## Permissions
 
@@ -71,9 +70,9 @@ The caller needs `bedrock:InvokeModel` on the models it uses, which covers strea
 
 ## Models and wire shape
 
-`/refresh-models` lists the region's system-defined inference profiles (`us.anthropic.…`, `global.anthropic.…`) and your account's application inference profiles, and keeps the active ones that serve a Claude model. An application profile is selected by its ARN. Throttled list requests are retried up to three times.
+`/refresh-models` lists the region's system-defined inference profiles (`us.anthropic.…`, `global.anthropic.…`) and keeps the active ones that serve a Claude model. Application inference profiles are not listed yet.
 
-Context window and output limit come from the models.dev `anthropic` row of the Claude model a profile serves. Bedrock has no capabilities API, so reasoning levels follow the Anthropic Models API row for that model when Rho has one cached from an `anthropic` login. Without one, a reasoning level leaves the model's default thinking.
+Context window, output limit and prices come from the models.dev `amazon-bedrock` row of each profile. Bedrock has no capabilities API, so reasoning levels follow the Anthropic Models API row for the Claude model a profile serves, when Rho has one cached from an `anthropic` login. Without one, the model offers no reasoning levels.
 
 Requests and replies are the same as the [Anthropic provider](/providers/anthropic)'s: the same body, with the Bedrock model id as `model`, the same `anthropic-version` and `anthropic-beta` headers, and the same JSON or server-sent-event replies. Prompt caching uses the same `cache_control` breakpoints.
 

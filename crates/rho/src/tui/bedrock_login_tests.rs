@@ -1,73 +1,49 @@
 use super::*;
 
-// Covers: the profile picker leads with the environment's credentials,
-// keeps the CLI's order, never offers a profile that would read as that
-// row, and maps each row back to the profile the login names.
+// Covers: a blank profile field means the CLI's default credentials, and a
+// typed one is trimmed.
 // Owner: TUI Bedrock login
 #[test]
-fn profile_rows_map_back_to_the_profile_the_login_names() {
-    let listed = [
-        "default".to_owned(),
-        "work".to_owned(),
-        ENVIRONMENT_PROFILE.to_owned(),
-    ];
-    let values: Vec<_> = profile_items(&listed)
-        .into_iter()
-        .map(|item| item.value)
-        .collect();
-    assert_eq!(values, [ENVIRONMENT_PROFILE, "default", "work"]);
-    for (value, profile) in [
-        (ENVIRONMENT_PROFILE, None),
-        ("default", Some("default")),
-        ("work", Some("work")),
-    ] {
-        assert_eq!(profile_from_value(value).as_deref(), profile, "{value}");
+fn the_profile_field_names_a_profile_or_the_defaults() {
+    for (typed, profile) in [("", None), ("   ", None), (" work ", Some("work"))] {
+        assert_eq!(profile_from_field(typed).as_deref(), profile, "{typed:?}");
     }
 }
 
-// Covers: the region picker offers config's region, then the AWS
-// settings', ahead of the built-in list without repeating either, and
-// focuses the first one named, else us-east-1.
+// Covers: the region field starts with config's region, then AWS_REGION,
+// then AWS_DEFAULT_REGION, then us-east-1.
 // Owner: TUI Bedrock login
 #[test]
-fn region_rows_lead_with_the_regions_config_and_the_environment_name() {
-    // The regions named first, the rows they lead, and the focused one.
+fn the_region_field_starts_with_the_region_already_chosen() {
+    let env = |vars: &'static [(&'static str, &'static str)]| {
+        move |name: &str| {
+            vars.iter()
+                .find(|(set, _)| *set == name)
+                .map(|(_, value)| (*value).to_owned())
+        }
+    };
+    let both: &[(&str, &str)] = &[
+        ("AWS_REGION", "us-west-2"),
+        ("AWS_DEFAULT_REGION", "eu-west-1"),
+    ];
+    // Config's region, the environment, and the field's start.
     type Case = (
-        &'static [Option<&'static str>],
-        &'static [&'static str],
+        Option<&'static str>,
+        &'static [(&'static str, &'static str)],
         &'static str,
     );
     let cases: [Case; 4] = [
-        (&[None, None], &["us-east-1", "us-east-2"], "us-east-1"),
-        (
-            &[Some("eu-west-1"), Some("us-west-2")],
-            &["eu-west-1", "us-west-2", "us-east-1"],
-            "eu-west-1",
-        ),
-        (
-            &[None, Some("us-west-2")],
-            &["us-west-2", "us-east-1", "us-east-2"],
-            "us-west-2",
-        ),
-        // A region the list lacks still leads when the settings name it.
-        (
-            &[None, Some("xx-test-9")],
-            &["xx-test-9", "us-east-1"],
-            "xx-test-9",
-        ),
+        (Some("ap-south-1"), both, "ap-south-1"),
+        (None, both, "us-west-2"),
+        (None, &[("AWS_DEFAULT_REGION", "eu-west-1")], "eu-west-1"),
+        (None, &[], "us-east-1"),
     ];
-    for (first, leading, focus) in cases {
-        let regions: Vec<_> = region_items(first)
-            .into_iter()
-            .map(|item| item.value)
-            .collect();
-        assert_eq!(&regions[..leading.len()], leading, "{first:?}");
-        let mut unique = regions.clone();
-        unique.dedup();
-        unique.sort();
-        unique.dedup();
-        assert_eq!(unique.len(), regions.len(), "{first:?}: no repeats");
-        assert_eq!(preferred_region(first), focus, "{first:?}");
+    for (configured, vars, expected) in cases {
+        assert_eq!(
+            region_prefill(configured, env(vars)),
+            expected,
+            "{configured:?} {vars:?}"
+        );
     }
 }
 

@@ -73,7 +73,9 @@ impl CredentialFailure {
                 ModelError::HttpStatus { status, .. } if matches!(status.as_u16(), 401 | 403) => {
                     Some(Self::Refused)
                 }
-                ModelError::Request(_)
+                // Rho's own words, which say how to fix it.
+                ModelError::SignIn(_)
+                | ModelError::Request(_)
                 | ModelError::HttpStatus { .. }
                 | ModelError::Io(_)
                 | ModelError::Interrupted

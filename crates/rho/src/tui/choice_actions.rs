@@ -30,7 +30,8 @@ impl App {
                 };
                 match modal.pending {
                     InlineChoicePending::ProxyApi(_)
-                    | InlineChoicePending::CredentialStore { .. } => {
+                    | InlineChoicePending::CredentialStore { .. }
+                    | InlineChoicePending::BedrockLogin(_) => {
                         if let Some(parent) = modal.parent_picker {
                             self.set_status_quiet(parent.title.clone());
                             self.input_ui.set_composer(ComposerMode::Picker(*parent));
@@ -109,6 +110,10 @@ impl App {
         };
         match modal.pending {
             InlineChoicePending::ProxyApi(setup) => self.select_proxy_api(*setup, &value),
+            InlineChoicePending::BedrockLogin(login) => {
+                let (host, target) = *login;
+                self.confirm_bedrock_login(host, target, terminal).await?;
+            }
             InlineChoicePending::CredentialStore { next } => {
                 // Resume login with its navigation context, so a subsequent
                 // flow picker can attach to the original provider picker.

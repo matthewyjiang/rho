@@ -62,6 +62,16 @@ pub(super) enum CustomHostStep {
         name: String,
     },
     ProxyUrl(Box<ProxySetup>),
+    /// The AWS CLI profile of Bedrock's AWS login; blank for the CLI's
+    /// default credentials (`bedrock_login.rs`).
+    BedrockProfile {
+        target: LoginTarget,
+    },
+    /// Bedrock's region, after an AWS login's profile or before an API key.
+    BedrockRegion {
+        target: LoginTarget,
+        profile: Option<String>,
+    },
 }
 
 impl CustomHostStep {
@@ -69,6 +79,8 @@ impl CustomHostStep {
         match self {
             Self::Name { .. } => "provider name",
             Self::CustomUrl { .. } | Self::BuiltinUrl { .. } | Self::ProxyUrl(_) => "base URL",
+            Self::BedrockProfile { .. } => "AWS profile",
+            Self::BedrockRegion { .. } => "AWS region",
         }
     }
 }
@@ -231,6 +243,14 @@ impl App {
                 self.submit_custom_provider_url(name, api, value)
             }
             CustomHostStep::BuiltinUrl { name } => self.submit_builtin_endpoint_url(name, value),
+            CustomHostStep::BedrockProfile { target } => {
+                self.submit_bedrock_profile(target, value);
+                Ok(())
+            }
+            CustomHostStep::BedrockRegion { target, profile } => {
+                self.submit_bedrock_region(target, profile, value);
+                Ok(())
+            }
         }
     }
 
@@ -320,7 +340,7 @@ impl App {
         if let Some(host) = &login.host {
             self.insert_entry(&Entry::Notice(saved_endpoint_notice(
                 host.name(),
-                host.base_url(),
+                &host.describe(),
             )));
         }
     }
@@ -345,6 +365,9 @@ impl App {
 
 fn saved_endpoint_notice(name: &str, base_url: &str) -> String {
     match provider::provider_descriptor(name) {
+        Some(descriptor) if descriptor.enabled_by_config_table() => {
+            format!("saved {} {base_url}", descriptor.display_name)
+        }
         Some(descriptor) if descriptor.collects_login_endpoint() => {
             format!("saved {} endpoint {base_url}", descriptor.display_name)
         }

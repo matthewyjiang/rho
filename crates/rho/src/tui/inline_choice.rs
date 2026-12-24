@@ -124,6 +124,14 @@ pub(super) enum InlineChoicePending {
     /// A model switch that hands the conversation off, which waits for a
     /// yes.
     SwitchModel(super::model_switch::PendingSwitch),
+    /// Bedrock's AWS login, with the profile and region it would save
+    /// (`bedrock_login.rs`).
+    BedrockLogin(
+        Box<(
+            crate::app::endpoint_login::HostLogin,
+            rho_providers::model::catalog::LoginTarget,
+        )>,
+    ),
 }
 
 impl InlineChoice {

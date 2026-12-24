@@ -1,21 +1,21 @@
-//! `/login aws-bedrock`'s AWS login: pick an AWS CLI profile and a region,
-//! check that the CLI can export credentials for the profile, and sign in
-//! to IAM Identity Center with `aws sso login` when the profile's session
-//! expired.
+//! The AWS login of `aws-bedrock` (`aws-login`): check that the AWS CLI
+//! exports credentials for a profile, and sign in to IAM Identity Center
+//! with `aws sso login` when the profile's session expired.
 //!
 //! Rho still resolves no AWS credentials itself. Every step runs the AWS
-//! CLI without a shell, with the AWS settings of whoever signs in, and
-//! nothing it prints is kept: the login records only the profile and region
-//! (in config), and requests export credentials again as they always do.
+//! CLI without a shell, with the whole environment of whoever signs in, in
+//! a process group that is stopped with the login, and nothing it prints is
+//! kept: the login records only the profile and region (in config), and
+//! requests export credentials again as they always do.
 //!
-//! [`AwsLogin::sign_in`] runs the steps [`next_step`] chooses: an export,
-//! then, when the export failed because the SSO session expired
-//! ([`sso_session_expired`]), `aws sso login --no-browser` and one more
-//! export. The CLI prints the page to open and any device code, which
-//! [`SsoPromptParser`] turns into the [`LoginPrompt`] every interactive
-//! login shows.
+//! [`AwsLogin::start`] exports once. When that works the login is done and
+//! shows no prompt. When it fails because the SSO session expired
+//! ([`sso_session_expired`]), it starts `aws sso login --no-browser` and
+//! returns once the CLI printed the page to open and any device code
+//! ([`SsoPromptParser`]), with what is left: waiting for the person, then
+//! one more export.
 
-use std::{ffi::OsString, time::Duration};
+use std::{ffi::OsString, future::Future, pin::Pin, time::Duration};
 
 use tokio::io::{AsyncBufReadExt, AsyncReadExt};
 
@@ -25,7 +25,7 @@ use crate::{
         self,
         credentials::{
             cli_command, export_arguments, parse_process_output, run_cli, spawn_error,
-            stderr_detail,
+            stderr_detail, ProcessGroup,
         },
         AwsEnvironment,
     },
@@ -33,7 +33,7 @@ use crate::{
     model::ModelError,
 };
 
-/// How long the CLI may take to list profiles, read a setting, or export.
+/// How long the CLI may take to read a setting or export.
 const CLI_TIMEOUT: Duration = Duration::from_secs(60);
 /// How long a person has to finish `aws sso login`. IAM Identity Center's
 /// device codes last ten minutes.
@@ -57,26 +57,39 @@ impl AwsLoginError {
 impl From<ModelError> for AwsLoginError {
     fn from(error: ModelError) -> Self {
         match error {
-            ModelError::Credentials(message) => Self(message),
+            ModelError::SignIn(message) | ModelError::Credentials(message) => Self(message),
             error => Self(error.to_string()),
         }
     }
 }
 
+/// What is left of a login once its prompt is out: the person signs in,
+/// then the credentials are exported again. Dropping it stops the CLI.
+pub type SsoSignIn = Pin<Box<dyn Future<Output = Result<(), AwsLoginError>> + Send>>;
+
+/// How [`AwsLogin::start`] went.
+pub enum AwsLoginStart {
+    /// The CLI exports credentials for the profile: signed in, no prompt.
+    SignedIn,
+    /// The SSO session expired, and `aws sso login` waits for the person.
+    SsoLogin {
+        prompt: LoginPrompt,
+        finish: SsoSignIn,
+    },
+}
+
 /// The AWS CLI as whoever signs in runs it.
+#[derive(Clone)]
 pub struct AwsLogin {
     env: AwsEnvironment,
     program: OsString,
 }
 
 impl AwsLogin {
-    /// The CLI with the AWS settings `store`'s environment holds: the
+    /// The CLI with the environment of whoever `store` belongs to: the
     /// signing-in client's, for a daemon.
     pub fn for_store(store: &dyn CredentialStore) -> Self {
-        Self::with_program(
-            AwsEnvironment::read(|name| store.environment_variable(name)),
-            "aws",
-        )
+        Self::with_program(AwsEnvironment::of_store(store), "aws")
     }
 
     fn with_program(env: AwsEnvironment, program: impl Into<OsString>) -> Self {
@@ -86,23 +99,8 @@ impl AwsLogin {
         }
     }
 
-    /// The profiles `aws configure list-profiles` names, in its order.
-    pub async fn profiles(&self) -> Result<Vec<String>, AwsLoginError> {
-        let output = run_cli(
-            &self.program,
-            &self.env,
-            &["configure", "list-profiles"],
-            CLI_TIMEOUT,
-        )
-        .await?;
-        if !output.status.success() {
-            return Err(failed("aws configure list-profiles", &output.stderr));
-        }
-        Ok(parse_profiles(&output.stdout))
-    }
-
-    /// The region a login to `profile` offers first: `AWS_REGION`, then
-    /// `AWS_DEFAULT_REGION`, then the profile's `region`
+    /// The region a login to `profile` uses when config names none:
+    /// `AWS_REGION`, then `AWS_DEFAULT_REGION`, then the profile's `region`
     /// (`aws configure get region`). `None` when none is set or valid.
     pub async fn default_region(&self, profile: Option<&str>) -> Option<String> {
         let from_env = ["AWS_REGION", "AWS_DEFAULT_REGION"]
@@ -130,44 +128,49 @@ impl AwsLogin {
         aws::validate_region(&region).ok().map(|()| region)
     }
 
-    /// Signs in to `profile` (the one the environment selects when `None`):
-    /// done at once when the CLI can export its credentials, else, when its
-    /// SSO session expired, after `aws sso login`, whose prompt goes to
-    /// `show`. `mode` picks that login's flow: the device code, or the
-    /// browser redirect to the CLI's loopback listener. Dropping the future
-    /// stops the CLI.
-    pub async fn sign_in(
-        &self,
-        profile: Option<&str>,
-        mode: InteractiveLoginMode,
-        mut show: impl FnMut(LoginPrompt),
-    ) -> Result<(), AwsLoginError> {
-        if let Some(profile) = profile {
-            validate_profile(profile)?;
-        }
-        let mut step = Step::Export { after_sso: false };
-        loop {
-            let observed = match step {
-                Step::Export { after_sso } => Observed::Export {
-                    after_sso,
-                    result: self.export(profile).await,
-                },
-                Step::SsoLogin => {
-                    Observed::SsoLogin(self.sso_login(profile, mode, &mut show).await)
-                }
-                Step::Done => return Ok(()),
-                Step::Fail(message) => return Err(AwsLoginError(message)),
-            };
-            step = next_step(profile, observed);
-        }
-    }
-
     /// Whether the CLI exports credentials for `profile` now: `false` once
     /// its SSO session expired, so the login shows signed out and is
     /// offered again. Nothing exported is kept.
     pub async fn signed_in(&self, profile: Option<&str>) -> bool {
         profile.is_none_or(|profile| validate_profile(profile).is_ok())
             && self.export(profile).await.is_ok()
+    }
+
+    /// Starts a login to `profile` (the one the environment selects when
+    /// `None`); see the module docs. `mode` picks the flow of
+    /// `aws sso login`: the device code, or the browser redirect to the
+    /// CLI's listener on this machine.
+    pub async fn start(
+        &self,
+        profile: Option<&str>,
+        mode: InteractiveLoginMode,
+    ) -> Result<AwsLoginStart, AwsLoginError> {
+        if let Some(profile) = profile {
+            validate_profile(profile)?;
+        }
+        let stderr = match self.export(profile).await {
+            Ok(()) => return Ok(AwsLoginStart::SignedIn),
+            Err(ExportFailure::Unrunnable(message)) => return Err(AwsLoginError(message)),
+            Err(ExportFailure::Refused(stderr)) => stderr,
+        };
+        if !sso_session_expired(&stderr) {
+            return Err(refused_export(profile, &stderr));
+        }
+        let (prompt, signed_in) = self.sso_login(profile, mode).await?;
+        let cli = self.clone();
+        let profile = profile.map(str::to_owned);
+        let finish = Box::pin(async move {
+            signed_in.await?;
+            match cli.export(profile.as_deref()).await {
+                Ok(()) => Ok(()),
+                Err(ExportFailure::Unrunnable(message)) => Err(AwsLoginError(message)),
+                Err(ExportFailure::Refused(stderr)) => Err(AwsLoginError::new(format!(
+                    "the SSO login finished, but {}",
+                    refused_export(profile.as_deref(), &stderr)
+                ))),
+            }
+        });
+        Ok(AwsLoginStart::SsoLogin { prompt, finish })
     }
 
     /// Whether the CLI exports credentials for `profile`, which are parsed
@@ -189,78 +192,79 @@ impl AwsLogin {
             .map_err(|error| ExportFailure::Unrunnable(AwsLoginError::from(error).0))
     }
 
-    /// Runs `aws sso login --no-browser` for `profile`, hands its prompt to
-    /// `show` once it printed one, and waits for it to end.
+    /// Starts `aws sso login --no-browser` for `profile` and reads its
+    /// output until it printed a prompt. Returns the prompt and the wait for
+    /// the CLI to end, which stops its whole process group when dropped.
     async fn sso_login(
         &self,
         profile: Option<&str>,
         mode: InteractiveLoginMode,
-        show: &mut impl FnMut(LoginPrompt),
-    ) -> Result<(), String> {
+    ) -> Result<(LoginPrompt, SsoSignIn), AwsLoginError> {
         let arguments = sso_login_arguments(profile, mode);
         let mut child = cli_command(&self.program, &self.env, &arguments)
             .spawn()
-            .map_err(|error| AwsLoginError::from(spawn_error(error)).0)?;
+            .map_err(|error| AwsLoginError::from(spawn_error(error)))?;
+        let group = ProcessGroup::of(&child);
         let stdout = child.stdout.take().expect("stdout is piped");
         let mut stderr = child.stderr.take().expect("stderr is piped");
-        let read_stderr = async move {
+        let mut lines = tokio::io::BufReader::new(stdout).lines();
+        let mut parser = SsoPromptParser::default();
+        let prompt = loop {
+            let line = if parser.pending() {
+                match tokio::time::timeout(PROMPT_SETTLE, lines.next_line()).await {
+                    Ok(line) => line,
+                    // Quiet after a URL: show what was printed so far.
+                    Err(_) => break parser.settle(),
+                }
+            } else {
+                lines.next_line().await
+            };
+            match line {
+                Ok(Some(line)) => {
+                    if let Some(prompt) = parser.feed(&line) {
+                        break Some(prompt);
+                    }
+                }
+                Ok(None) | Err(_) => break parser.settle(),
+            }
+        };
+        let Some(prompt) = prompt else {
+            // It printed no page to open: it ended, or failed at once.
             let mut buffer = Vec::new();
             let _ = stderr.read_to_end(&mut buffer).await;
-            buffer
+            let _ = child.wait().await;
+            group.ended();
+            return Err(failed("aws sso login", &buffer));
         };
-        let relay = async {
-            let mut lines = tokio::io::BufReader::new(stdout).lines();
-            let mut parser = SsoPromptParser::default();
-            let mut shown = false;
-            loop {
-                let line = if parser.pending() && !shown {
-                    match tokio::time::timeout(PROMPT_SETTLE, lines.next_line()).await {
-                        Ok(line) => line,
-                        // Quiet: show what was printed so far.
-                        Err(_) => {
-                            if let Some(prompt) = parser.settle() {
-                                show(prompt);
-                                shown = true;
-                            }
-                            continue;
-                        }
-                    }
-                } else {
-                    lines.next_line().await
-                };
-                match line {
-                    Ok(Some(line)) if !shown => {
-                        if let Some(prompt) = parser.feed(&line) {
-                            show(prompt);
-                            shown = true;
-                        }
-                    }
-                    Ok(Some(_)) => {}
-                    Ok(None) | Err(_) => break,
-                }
+        let finish = Box::pin(async move {
+            // Keep reading, so the CLI never blocks on a full pipe.
+            let drain = async { while let Ok(Some(_)) = lines.next_line().await {} };
+            let read_stderr = async {
+                let mut buffer = Vec::new();
+                let _ = stderr.read_to_end(&mut buffer).await;
+                buffer
+            };
+            let waited = tokio::time::timeout(SSO_LOGIN_TIMEOUT, async {
+                let ((), stderr, status) = tokio::join!(drain, read_stderr, child.wait());
+                (stderr, status)
+            })
+            .await;
+            let (stderr, status) = waited.map_err(|_| {
+                AwsLoginError::new(format!(
+                    "`aws sso login` did not finish within {} minutes",
+                    SSO_LOGIN_TIMEOUT.as_secs() / 60
+                ))
+            })?;
+            group.ended();
+            match status {
+                Ok(status) if status.success() => Ok(()),
+                Ok(_) => Err(failed("aws sso login", &stderr)),
+                Err(error) => Err(AwsLoginError::new(format!(
+                    "could not wait for `aws sso login`: {error}"
+                ))),
             }
-            if !shown {
-                if let Some(prompt) = parser.settle() {
-                    show(prompt);
-                }
-            }
-        };
-        let waited = tokio::time::timeout(SSO_LOGIN_TIMEOUT, async {
-            let (_, stderr, status) = tokio::join!(relay, read_stderr, child.wait());
-            (stderr, status)
-        })
-        .await;
-        let (stderr, status) = waited.map_err(|_| {
-            format!(
-                "`aws sso login` did not finish within {} minutes",
-                SSO_LOGIN_TIMEOUT.as_secs() / 60
-            )
-        })?;
-        match status {
-            Ok(status) if status.success() => Ok(()),
-            Ok(_) => Err(failed("aws sso login", &stderr).0),
-            Err(error) => Err(format!("could not wait for `aws sso login`: {error}")),
-        }
+        });
+        Ok((prompt, finish))
     }
 }
 
@@ -302,88 +306,27 @@ fn failed(command: &str, stderr: &[u8]) -> AwsLoginError {
     }
 }
 
-pub(crate) fn parse_profiles(stdout: &[u8]) -> Vec<String> {
-    let mut profiles: Vec<String> = Vec::new();
-    for line in String::from_utf8_lossy(stdout).lines() {
-        let profile = line.trim();
-        if validate_profile(profile).is_ok() && !profiles.iter().any(|seen| seen == profile) {
-            profiles.push(profile.to_owned());
-        }
-    }
-    profiles
+/// An export the CLI refused for a reason a sign-in would not fix.
+fn refused_export(profile: Option<&str>, stderr: &str) -> AwsLoginError {
+    let flag = profile.map_or_else(String::new, |profile| format!(" --profile {profile}"));
+    let detail = if stderr.is_empty() {
+        String::new()
+    } else {
+        format!(": {stderr}")
+    };
+    AwsLoginError::new(format!(
+        "`aws configure export-credentials{flag}` failed{detail}. Check the profile with `aws configure list`, or pick another"
+    ))
 }
 
 /// Why an export failed.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) enum ExportFailure {
+enum ExportFailure {
     /// The CLI ran and refused, printing this on stderr.
     Refused(String),
     /// The CLI could not be run, timed out, or printed no credentials:
     /// a sign-in would not help.
     Unrunnable(String),
-}
-
-/// What a login does next.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) enum Step {
-    /// Export the profile's credentials; `after_sso` once `aws sso login`
-    /// ran, so a second failure ends the login.
-    Export {
-        after_sso: bool,
-    },
-    /// Run `aws sso login`.
-    SsoLogin,
-    Done,
-    Fail(String),
-}
-
-/// What the last step gave.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) enum Observed {
-    Export {
-        after_sso: bool,
-        result: Result<(), ExportFailure>,
-    },
-    SsoLogin(Result<(), String>),
-}
-
-/// The step after `observed`, in a login to `profile`: an export that works
-/// ends it; one refused because the SSO session expired runs
-/// `aws sso login` once, then exports again; anything else fails with what
-/// the CLI said and how to fix it.
-pub(crate) fn next_step(profile: Option<&str>, observed: Observed) -> Step {
-    let flag = profile.map_or_else(String::new, |profile| format!(" --profile {profile}"));
-    match observed {
-        Observed::Export { result: Ok(()), .. } => Step::Done,
-        Observed::Export {
-            after_sso: false,
-            result: Err(ExportFailure::Refused(stderr)),
-        } if sso_session_expired(&stderr) => Step::SsoLogin,
-        Observed::Export {
-            after_sso,
-            result: Err(ExportFailure::Refused(stderr)),
-        } => {
-            let detail = if stderr.is_empty() {
-                String::new()
-            } else {
-                format!(": {stderr}")
-            };
-            let advice = if after_sso {
-                "The SSO login finished, but the profile still has no credentials"
-            } else {
-                "Check the profile with `aws configure list`, or pick another"
-            };
-            Step::Fail(format!(
-                "`aws configure export-credentials{flag}` failed{detail}. {advice}."
-            ))
-        }
-        Observed::Export {
-            result: Err(ExportFailure::Unrunnable(message)),
-            ..
-        } => Step::Fail(message),
-        Observed::SsoLogin(Ok(())) => Step::Export { after_sso: true },
-        Observed::SsoLogin(Err(message)) => Step::Fail(message),
-    }
 }
 
 /// Whether the CLI refused an export because the profile's IAM Identity

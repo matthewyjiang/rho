@@ -221,9 +221,9 @@ pub const PROVIDERS: &[ProviderDescriptor] = &[
         model_source: ProviderModelSource::CachedProviderModels,
         model_refresh: Some(ProviderModelRefreshKind::Bedrock),
         model_id_codec: ModelIdCodec::Plain,
-        // Discovery reads Anthropic rows by the Anthropic id each Bedrock id
-        // serves; no models.dev document is keyed by this name.
-        metadata_upstream: "bedrock",
+        // models.dev catalogs Bedrock's profile ids, with their prices,
+        // under `amazon-bedrock`.
+        metadata_upstream: "amazon-bedrock",
         catalog_lookup: CatalogLookupMode::Slug,
         bound_endpoint: None,
         openai_compatible_api: OpenAiCompatibleApi::ChatCompletions,

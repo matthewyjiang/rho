@@ -49,7 +49,6 @@ use crate::{
 mod agents;
 mod agents_file;
 mod auth;
-mod aws_login;
 mod bridge_calls;
 mod cliproxyapi;
 mod compression;

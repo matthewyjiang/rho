@@ -1,7 +1,9 @@
 //! Driving a provider's interactive login, for the host that runs one in
 //! its own process: the daemon's `rho/auth/login` (#1662).
 //!
-//! [`approve`] runs the provider's flow until the provider approves it;
+//! [`approve`] runs the provider's flow until the provider approves it, or
+//! for Bedrock's AWS login checks the AWS CLI's credentials, signing in to
+//! IAM Identity Center when they expired;
 //! dropping its future cancels the login, which closes a browser login's
 //! callback port, so the daemon races it against a cancel. [`Approval::save`]
 //! then saves what the provider approved. Each host keeps how it shows the
@@ -9,6 +11,7 @@
 
 use rho_providers::{
     auth::{
+        aws_login::{self, AwsLogin, AwsLoginStart},
         browser::BrowserAvailability,
         login_dispatch::{
             AuthenticationError, CompletedAuthentication, InteractiveLoginCompletion,
@@ -45,8 +48,12 @@ pub(in crate::app) async fn approve(
     auth: &str,
     mode: InteractiveLoginMode,
     availability: BrowserAvailability,
+    aws: Option<&AwsLoginTarget>,
     show: impl FnOnce(LoginPrompt),
 ) -> Result<Approval, AuthenticationError> {
+    if let Some(aws) = aws {
+        return approve_aws(credentials, aws, mode, show).await;
+    }
     let login =
         ProviderAuthentication::start_interactive_login(credentials, auth, mode, availability)
             .await?;
@@ -61,12 +68,57 @@ pub(in crate::app) async fn approve(
     }
 }
 
+/// What an AWS login signs in to: the profile and region
+/// `[providers.aws-bedrock]` records, either left to the environment when
+/// it records none.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(in crate::app) struct AwsLoginTarget {
+    pub(in crate::app) profile: Option<String>,
+    pub(in crate::app) region: Option<String>,
+}
+
+/// An AWS login: finished at once when the AWS CLI exports credentials for
+/// the profile, else after `aws sso login`, whose page and code go to
+/// `show`. A region the table lacks comes from the AWS settings, so it can
+/// be recorded.
+async fn approve_aws(
+    credentials: &dyn rho_providers::credentials::CredentialStore,
+    target: &AwsLoginTarget,
+    mode: InteractiveLoginMode,
+    show: impl FnOnce(LoginPrompt),
+) -> Result<Approval, AuthenticationError> {
+    let flow = |error: aws_login::AwsLoginError| AuthenticationError::Flow(error.to_string());
+    let cli = AwsLogin::for_store(credentials);
+    let profile = target.profile.as_deref();
+    let region = match &target.region {
+        Some(region) => region.clone(),
+        None => cli.default_region(profile).await.ok_or_else(|| {
+            AuthenticationError::Flow(
+                "no AWS region; choose one with /login aws-bedrock, or set AWS_REGION".into(),
+            )
+        })?,
+    };
+    match cli.start(profile, mode).await.map_err(flow)? {
+        AwsLoginStart::SignedIn => {}
+        AwsLoginStart::SsoLogin { prompt, finish } => {
+            show(prompt);
+            finish.await.map_err(flow)?;
+        }
+    }
+    Ok(Approval::Aws(AwsLoginTarget {
+        profile: target.profile.clone(),
+        region: Some(region),
+    }))
+}
+
 /// What a provider approved, to save.
 pub(in crate::app) enum Approval {
     Confirmed(CompletedAuthentication),
     /// The provider sends no confirmation (Ollama Cloud's device key), so
     /// the login works once the user did what its prompt says.
     Unconfirmed(UnconfirmedAuthentication),
+    /// The AWS CLI exports credentials for this profile, in this region.
+    Aws(AwsLoginTarget),
 }
 
 impl Approval {
@@ -82,6 +134,23 @@ impl Approval {
         match self {
             Self::Confirmed(completed) => completed.save(credentials)?,
             Self::Unconfirmed(authentication) => authentication.accept(credentials)?,
+            // Nothing is saved: the AWS CLI keeps the session. The profile
+            // and region are recorded, as they already are unless the
+            // environment chose them.
+            Self::Aws(target) => {
+                let region = target.region.as_deref().unwrap_or_default();
+                let changed = repository.update(|config| {
+                    let before = config.providers.login_record(descriptor.name);
+                    config
+                        .providers
+                        .set_bedrock_aws_login(target.profile.as_deref(), region)?;
+                    Ok::<_, anyhow::Error>(config.providers.login_record(descriptor.name) != before)
+                })??;
+                if changed {
+                    crate::credential_store::AppCredentialStore::note_changed();
+                }
+                return Ok(());
+            }
         }
         endpoint_login::record(repository, descriptor)
     }

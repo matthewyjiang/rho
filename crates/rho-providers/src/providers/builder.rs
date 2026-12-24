@@ -50,6 +50,8 @@ pub struct ProviderBuildOptions {
     hosted_image_generation: bool,
     /// The AWS profile Bedrock exports credentials for.
     aws_profile: Option<String>,
+    /// The AWS region Bedrock requests go to.
+    aws_region: Option<String>,
 }
 
 impl ProviderBuildOptions {
@@ -84,6 +86,7 @@ impl ProviderBuildOptions {
             async_tools: BTreeSet::new(),
             hosted_image_generation: true,
             aws_profile: None,
+            aws_region: None,
         })
     }
 
@@ -168,6 +171,19 @@ impl ProviderBuildOptions {
         Ok(self)
     }
 
+    /// Sends Bedrock requests to `region` instead of the one `AWS_REGION`
+    /// selects. Fails for providers that do not run on AWS.
+    pub fn aws_region(mut self, region: impl Into<String>) -> Result<Self, ModelError> {
+        if self.profile.provider.runtime != ProviderRuntime::Bedrock {
+            return Err(ModelError::InvalidResponse(format!(
+                "an AWS region is configurable only for aws-bedrock, not '{}'",
+                self.profile.provider_name()
+            )));
+        }
+        self.aws_region = Some(region.into());
+        Ok(self)
+    }
+
     pub(crate) fn provider(&self) -> &str {
         self.profile.provider_name()
     }
@@ -224,10 +240,20 @@ pub struct AwsEnvironmentCredential {
 
 impl AwsEnvironmentCredential {
     /// Reads each AWS variable through `lookup`, such as
-    /// `|name| std::env::var(name).ok()` for this process.
+    /// `|name| std::env::var(name).ok()` for this process, whose own
+    /// environment the AWS CLI then inherits.
     pub fn from_lookup(lookup: impl Fn(&str) -> Option<String>) -> Self {
         Self {
             environment: crate::aws::AwsEnvironment::read(lookup),
+            api_key: None,
+        }
+    }
+
+    /// The environment of whoever `store` belongs to, a daemon client's
+    /// included, which the AWS CLI runs with whole.
+    pub fn of_store(store: &dyn crate::credentials::CredentialStore) -> Self {
+        Self {
+            environment: crate::aws::AwsEnvironment::of_store(store),
             api_key: None,
         }
     }
@@ -289,7 +315,6 @@ impl ProviderBuilder {
             descriptor,
             self.options.endpoint.as_ref(),
         )?;
-        let endpoint_url = self.options.endpoint.clone();
         let endpoint = self.options.endpoint.map(|endpoint| endpoint.to_string());
 
         match (runtime, self.credential) {
@@ -335,8 +360,12 @@ impl ProviderBuilder {
                     api_key.map(SecretString::into_secret),
                     self.options.aws_profile,
                 );
-                let transport =
-                    BedrockTransport::new(client.clone(), endpoint_url, &environment, auth)?;
+                let transport = BedrockTransport::new(
+                    client.clone(),
+                    self.options.aws_region.as_deref(),
+                    &environment,
+                    auth,
+                )?;
                 Ok(Arc::new(AnthropicProvider::new_bedrock(
                     self.options.model,
                     client,

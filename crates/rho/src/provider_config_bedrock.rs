@@ -65,8 +65,13 @@ impl BedrockConfig {
     }
 
     /// The AWS CLI profile requests sign as, when the table names one.
-    pub(super) fn profile(&self) -> Option<&str> {
+    pub(crate) fn profile(&self) -> Option<&str> {
         self.profile.as_deref()
+    }
+
+    /// The region requests go to, when the table names one.
+    pub(crate) fn region(&self) -> Option<&str> {
+        self.region.as_ref().map(|(region, _)| region.as_str())
     }
 
     pub(super) fn persisted(&self) -> PersistedBedrockConfig<'_> {
@@ -148,6 +153,14 @@ impl ProviderConfigs {
         })
     }
 
+    /// The AWS region `provider` sends requests to, when it is Bedrock and
+    /// its table names one.
+    pub(crate) fn aws_region(&self, provider: &str) -> Option<&str> {
+        (provider == BedrockConfig::NAME)
+            .then(|| self.aws_bedrock.as_ref()?.region())
+            .flatten()
+    }
+
     /// The AWS CLI profile `provider` signs as, when it is Bedrock and its
     /// table names one.
     pub(crate) fn aws_profile(&self, provider: &str) -> Option<&str> {
@@ -159,7 +172,8 @@ impl ProviderConfigs {
 
 impl Config {
     /// Where model discovery for `provider` goes: `endpoint` (from
-    /// [`Self::resolved_provider_endpoint`]), with the AWS profile for Bedrock.
+    /// [`Self::resolved_provider_endpoint`]), or for Bedrock its region and
+    /// AWS profile.
     pub(crate) fn provider_model_endpoint<'a>(
         &'a self,
         provider: &str,
@@ -168,7 +182,7 @@ impl Config {
         use rho_providers::model::provider_models::ProviderModelEndpoint;
         if provider == BedrockConfig::NAME {
             return ProviderModelEndpoint::Bedrock {
-                runtime: endpoint,
+                region: self.providers.aws_region(provider),
                 profile: self.providers.aws_profile(provider),
             };
         }

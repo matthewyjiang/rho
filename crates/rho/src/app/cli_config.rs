@@ -499,21 +499,23 @@ pub(super) async fn prepare_model_metadata(
     };
     if needs_startup_capability_refresh(config, chosen, provider_refresh) {
         let endpoint = config.resolved_provider_endpoint(&chosen.provider);
-        let aws_profile = config
+        let bedrock = config
             .providers
-            .aws_profile(&chosen.provider)
-            .map(str::to_owned);
+            .bedrock_login()
+            .filter(|_| {
+                rho_providers::provider::provider_descriptor(&chosen.provider)
+                    .is_some_and(|descriptor| descriptor.enabled_by_config_table())
+            })
+            .map(|(region, profile)| (region.map(str::to_owned), profile.map(str::to_owned)));
         let provider = chosen.provider.clone();
         let auth = chosen.auth.clone();
         let runtime = tokio::runtime::Handle::current();
         // Native discovery reads the credential store as it authenticates.
         let result = tokio::task::spawn_blocking(move || {
-            // Only Bedrock has a profile; without one its discovery reads
-            // the plain endpoint like any other provider's.
-            let endpoint = if aws_profile.is_some() {
+            let endpoint = if let Some((region, profile)) = &bedrock {
                 ProviderModelEndpoint::Bedrock {
-                    runtime: endpoint.as_ref(),
-                    profile: aws_profile.as_deref(),
+                    region: region.as_deref(),
+                    profile: profile.as_deref(),
                 }
             } else {
                 endpoint.as_ref().map_or(

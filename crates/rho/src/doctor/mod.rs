@@ -88,11 +88,15 @@ pub(crate) struct DoctorInputs<'a> {
 }
 
 pub(crate) fn build_report(inputs: DoctorInputs<'_>) -> DoctorReport {
+    let providers = crate::config::Config::load(Some(inputs.config_path.to_path_buf()))
+        .map(|config| config.providers)
+        .unwrap_or_default();
     let mut rows = checks::authentication_checks(
         inputs.credential_store,
         inputs.provider,
         inputs.auth,
         &ProviderAuthentication::has_environment_override,
+        &|auth| providers.awaits_config_login(auth),
     );
     for probe in inputs.probes {
         rows.extend(probes::placeholder_checks(probe));

@@ -59,31 +59,72 @@ pub(super) fn repository() -> ConfigRepository {
 pub(super) async fn list(params: AuthListParams) -> Result<AuthListResponse, RpcError> {
     let credentials = client_credentials(&params.environment)?;
     let (config, mut signed_in) = config_and_auths(Arc::clone(&credentials)).await?;
-    signed_in.retain(|auth| !awaits_config_login(&config, auth));
-    // An AWS login stays signed in only while the AWS CLI exports its
-    // profile's credentials, so an expired SSO session offers it again.
-    if let Some(at) = signed_in.iter().position(|auth| is_aws_login(auth)) {
-        let profile = config
-            .providers
-            .bedrock_login()
-            .and_then(|(_, profile)| profile);
-        let cli = rho_providers::auth::aws_login::AwsLogin::for_store(credentials.as_ref());
-        if !cli.signed_in(profile).await {
-            signed_in.remove(at);
-        }
+    signed_in.retain(|auth| !config.providers.awaits_config_login(auth));
+    if !aws_login_status::signed_in(&config, credentials) {
+        signed_in.retain(|auth| !is_aws_login(auth));
     }
     Ok(AuthListResponse {
         auths: offered(&signed_in),
     })
 }
 
-/// Whether `auth` stores nothing and counts as signed in only once its
-/// provider's config table records the login: an AWS login before
-/// `/login aws-bedrock`, or after `/logout`.
-pub(super) fn awaits_config_login(config: &Config, auth: &str) -> bool {
-    is_aws_login(auth)
-        && rho_providers::provider::resolve_auth_mode(auth)
-            .is_some_and(|(descriptor, _)| config.providers.awaits_endpoint_login(*descriptor))
+/// Whether an AWS login still works, for `rho/auth/list`, which must not
+/// wait for the AWS CLI. It answers from the last check and starts the
+/// next in the background, one at a time, so an expired SSO session shows
+/// signed out from the list after it, and the login is offered again.
+/// Nothing runs while Bedrock is not set up, or for whoever signs in to it
+/// with an API key.
+pub(super) mod aws_login_status {
+    use std::sync::{
+        atomic::{AtomicBool, Ordering},
+        Arc, Mutex, PoisonError,
+    };
+
+    use rho_providers::{
+        auth::{aws_login::AwsLogin, login_dispatch::ProviderAuthentication},
+        credentials::CredentialStore,
+    };
+
+    use crate::config::Config;
+
+    /// The profile last checked, and whether the CLI exported its
+    /// credentials then.
+    static LAST: Mutex<Option<(Option<String>, bool)>> = Mutex::new(None);
+    static CHECKING: AtomicBool = AtomicBool::new(false);
+
+    pub(super) fn signed_in(config: &Config, credentials: Arc<dyn CredentialStore>) -> bool {
+        let Some((_, profile)) = config.providers.bedrock_login() else {
+            return false;
+        };
+        if ProviderAuthentication::has_credentials(credentials.as_ref(), "aws-bedrock-api-key")
+            .unwrap_or(false)
+        {
+            return true;
+        }
+        let profile = profile.map(str::to_owned);
+        let last = LAST
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
+            .filter(|(checked, _)| *checked == profile)
+            .is_none_or(|(_, signed_in)| signed_in);
+        if !CHECKING.swap(true, Ordering::AcqRel) {
+            tokio::spawn(async move {
+                let signed_in = AwsLogin::for_store(credentials.as_ref())
+                    .signed_in(profile.as_deref())
+                    .await;
+                *LAST.lock().unwrap_or_else(PoisonError::into_inner) = Some((profile, signed_in));
+                CHECKING.store(false, Ordering::Release);
+            });
+        }
+        last
+    }
+
+    /// An AWS login to `profile` just worked.
+    pub(in crate::app::daemon_host) fn signed_in_now(profile: Option<&str>) {
+        *LAST.lock().unwrap_or_else(PoisonError::into_inner) =
+            Some((profile.map(str::to_owned), true));
+    }
 }
 
 /// Whether `auth` signs in through the AWS CLI.

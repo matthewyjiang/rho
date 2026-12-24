@@ -39,7 +39,8 @@ pub(crate) fn turn_error(error: &anyhow::Error, model: &Config) -> TurnError {
     let message = match kind {
         // The provider's text may echo credentials, so an authentication
         // failure names only the selection and how to fix it.
-        TurnErrorKind::Authentication => authentication_message(&chosen.provider, &chosen.auth),
+        TurnErrorKind::Authentication => bedrock_authentication_message(error, &chosen.provider)
+            .unwrap_or_else(|| authentication_message(&chosen.provider, &chosen.auth)),
         TurnErrorKind::Provider => provider_message(model, &chosen.provider, &chain_message(error)),
         _ => chain_message(error),
     };
@@ -148,22 +149,31 @@ fn failure_kind(error: &anyhow::Error) -> TurnErrorKind {
     TurnErrorKind::Other
 }
 
+/// What a Bedrock authentication failure says: Rho's own words when it
+/// could not sign the request (no AWS CLI, an export that failed, with the
+/// CLI's reason, or no region), else that Bedrock refused it (an HTTP 401
+/// or 403). `None` for other providers. The words are the SDK error's
+/// public message, which never holds credentials.
+fn bedrock_authentication_message(error: &anyhow::Error, provider: &str) -> Option<String> {
+    rho_providers::provider::provider_descriptor(provider)
+        .filter(|descriptor| descriptor.enabled_by_config_table())?;
+    let message = error.chain().find_map(|cause| match cause.downcast_ref() {
+        Some(rho_sdk::Error::Provider(provider)) => Some(provider.message().to_owned()),
+        _ => None,
+    })?;
+    Some(if message.starts_with("HTTP ") {
+        format!(
+            "AWS Bedrock refused the request ({message}): the credentials or API key may have expired, or may not invoke this model; run /login {provider} to sign in again"
+        )
+    } else {
+        format!("{provider} could not sign the request: {message}")
+    })
+}
+
 /// What an authentication failure says for `provider` with `auth`: only
 /// those config identifiers and how to fix them, offering the provider's
 /// other keyed auth modes as `--auth` fixes.
 fn authentication_message(provider: &str, auth: &str) -> String {
-    // An AWS login's credentials come from the AWS CLI, whose session may
-    // have lapsed since; `/login` checks them and signs in again.
-    if rho_providers::provider::resolve_auth_mode(auth).is_some_and(|(_, mode)| {
-        matches!(
-            mode.auth_kind,
-            rho_providers::provider::ProviderAuthKind::AwsCli { .. }
-        )
-    }) {
-        return format!(
-            "authentication failed for {provider}: the AWS CLI could not export credentials for the profile; run /login {provider} to sign in again, or `aws configure export-credentials` to see why"
-        );
-    }
     let alternatives = rho_providers::provider::provider_descriptor(provider)
         .into_iter()
         .flat_map(|descriptor| descriptor.auth_modes())
