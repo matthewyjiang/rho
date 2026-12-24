@@ -191,13 +191,14 @@ pub(crate) fn check_loads(doc: &ConfigDocument) -> Result<(), String> {
 }
 
 /// Whether every key and value of `doc` is one rho takes, looked at alone.
-/// Unlike [`resolve`] it registers no provider, so it may look at a file that
-/// is still being saved.
+/// Unlike [`resolve`] it registers no provider and reads no model cache, so it
+/// may look at a file that is still being saved.
 pub(super) fn has_valid_entries(doc: &ConfigDocument) -> bool {
     read_entries(doc).is_ok()
 }
 
-/// What the keys of a file say, before what concerns more than one of them.
+/// What the keys of a file say, before what concerns more than one of them or
+/// needs the model cache.
 struct Entries {
     config: Config,
     internal_agents: BTreeMap<String, PartialInternalAgent>,
@@ -224,10 +225,7 @@ fn read_entries(doc: &ConfigDocument) -> Result<Entries, Vec<ConfigError>> {
                     .map(|aliases| config.model_aliases = aliases),
             },
             "model.favorite_models" => favorite_models(item)
-                .map(|models| {
-                    config.favorite_models =
-                        favorite_model_values(&normalized_favorite_models(&models));
-                })
+                .map(|models| config.favorite_models = models)
                 .map_err(|reason| doc.placed(&["model", "favorite_models"], reason)),
             "internal_agents" => doc
                 .decode::<BTreeMap<String, PartialInternalAgent>>(key, item)
@@ -296,6 +294,8 @@ pub(crate) fn resolve(
         internal_agents,
         mut warnings,
     } = read_entries(doc)?;
+    config.favorite_models =
+        favorite_model_values(&normalized_favorite_models(&config.favorite_models));
     let mut errors = Vec::new();
 
     // The setting is named in the message: a client shows `key` errors at

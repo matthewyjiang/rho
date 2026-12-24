@@ -16,8 +16,9 @@
 //! whatever they say.
 //!
 //! What this cannot catch: a program that stops for longer than the wait
-//! with a file on disk that loads, and a cut-off file whose times wrongly say
-//! it is old, unless it lost something since the last read. A process that
+//! with a file on disk that loads, or whose settings only don't fit together,
+//! and a cut-off file whose times wrongly say it is old, unless it lost
+//! something since the last read. A process that
 //! has not read the file before waits only [`QUIET`] for one that is
 //! missing, whose directory tells little about it, and only [`QUIET`] after
 //! the last change once it has waited [`QUIET_WITHOUT_MODE`] in all.
