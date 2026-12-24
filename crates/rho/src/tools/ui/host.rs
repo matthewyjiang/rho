@@ -212,7 +212,11 @@ impl Default for SurfaceHost {
 }
 
 fn new_processor() -> MessageProcessor {
-    let mut processor = MessageProcessor::new(Validation::Check(ValidationConfig::STRICT));
+    surface_processor(Validation::Check(ValidationConfig::STRICT))
+}
+
+pub(crate) fn surface_processor(validation: Validation) -> MessageProcessor {
+    let mut processor = MessageProcessor::new(validation);
     processor
         .add_catalog(Catalog::basic().clone(), Functions::basic())
         .expect("the basic catalog compiles");

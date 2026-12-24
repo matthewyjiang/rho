@@ -42,7 +42,11 @@ impl App {
             // first, whether or not it waited.
             let composer_free = matches!(self.input_ui.composer(), ComposerMode::Input)
                 && !self.input_ui.has_pending_draft();
-            if first && !replayed && composer_free && matches!(self.surfaces.focus, SurfaceFocus::Idle) {
+            if first
+                && !replayed
+                && composer_free
+                && matches!(self.surfaces.focus, SurfaceFocus::Idle)
+            {
                 self.surfaces.focus = SurfaceFocus::Navigating {
                     surface: entry.surface.clone(),
                     index: 0,
@@ -71,7 +75,9 @@ impl App {
     /// Start the processor over, keeping expansion choices only within
     /// the same followed session.
     pub(in crate::tui) fn clear_surfaces(&mut self) {
-        if self.surfaces.session.is_some() && self.surfaces.session.as_deref() == self.info.session.daemon.id() {
+        if self.surfaces.session.is_some()
+            && self.surfaces.session.as_deref() == self.info.session.daemon.id()
+        {
             self.surfaces.store.begin_replay();
             self.surfaces.live.clear();
             self.surfaces.focus = SurfaceFocus::Idle;
@@ -115,20 +121,39 @@ impl App {
         // The index belongs to the last painted tree, even when a local
         // edit (not an incoming call) reorders a templated list.
         if let Some((surface, index)) = self.surfaces.focus.place() {
-            let old = self.surfaces.live.iter().chain(self.history.entries().iter().rev().filter_map(|entry| match entry {
-                Entry::Surface(shown) => Some(shown),
-                _ => None,
-            })).find_map(|entry| entry.view.as_ref().filter(|_| entry.surface == surface));
+            let old = self
+                .surfaces
+                .live
+                .iter()
+                .chain(
+                    self.history
+                        .entries()
+                        .iter()
+                        .rev()
+                        .filter_map(|entry| match entry {
+                            Entry::Surface(shown) => Some(shown),
+                            _ => None,
+                        }),
+                )
+                .find_map(|entry| entry.view.as_ref().filter(|_| entry.surface == surface));
             let next = tree_of(surface);
-            if let Some((view, previous)) = old.and_then(|view| Some((view, view.tree.focusables.get(index)?))) {
-                let same_stop = matches!(view.keyboard, Keyboard::On { index: old, .. } if old == index);
-                if same_stop && matches!(previous.control, Control::Button(_)) &&
-                    view.focused_item.as_ref() != store.item(surface, &previous.target.scope) {
+            if let Some((view, previous)) =
+                old.and_then(|view| Some((view, view.tree.focusables.get(index)?)))
+            {
+                let same_stop =
+                    matches!(view.keyboard, Keyboard::On { index: old, .. } if old == index);
+                if same_stop
+                    && matches!(previous.control, Control::Button(_))
+                    && view.focused_item.as_ref() != store.item(surface, &previous.target.scope)
+                {
                     self.surfaces.focus = SurfaceFocus::Disarmed;
                 } else {
                     self.surfaces.focus.follow(previous, next.as_deref());
                 }
-            } else if next.as_ref().is_none_or(|tree| index >= tree.focusables.len()) {
+            } else if next
+                .as_ref()
+                .is_none_or(|tree| index >= tree.focusables.len())
+            {
                 self.surfaces.focus = SurfaceFocus::Disarmed;
             }
         }
@@ -161,7 +186,8 @@ impl App {
                         invalid: *invalid,
                     }),
                 },
-                SurfaceFocus::Idle | SurfaceFocus::Disarmed
+                SurfaceFocus::Idle
+                | SurfaceFocus::Disarmed
                 | SurfaceFocus::Navigating { .. }
                 | SurfaceFocus::Editing { .. } => Keyboard::Away {
                     reachable: reachable.as_deref() == Some(entry.surface.as_str()),
@@ -169,7 +195,9 @@ impl App {
             };
             let tree = tree_of(&entry.surface)?;
             let focused_item = match keyboard {
-                Keyboard::On { index, .. } => store.item(&entry.surface, &tree.focusables.get(index)?.target.scope).cloned(),
+                Keyboard::On { index, .. } => store
+                    .item(&entry.surface, &tree.focusables.get(index)?.target.scope)
+                    .cloned(),
                 Keyboard::Away { .. } => None,
             };
             Some(SurfaceView {

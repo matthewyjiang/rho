@@ -12,14 +12,14 @@ use std::{
 };
 
 use rho_a2ui::{
-    Action, Catalog, Dispatched, Functions, Interaction, MessageProcessor, Pointer,
-    ResolvedComponent, Scope, UserActivation, Validation,
+    Action, Dispatched, Interaction, MessageProcessor, Pointer, ResolvedComponent, Scope,
+    UserActivation, Validation,
 };
 use rho_sdk::ToolCallId;
 use serde_json::Value;
 
 use super::tree::{self, LocalState, SurfaceTree, Target};
-use crate::tools::ui::surface_children;
+use crate::tools::ui::{surface_children, surface_processor};
 
 type Reachable = HashMap<Target, ResolvedComponent>;
 
@@ -40,15 +40,8 @@ pub(super) struct SurfaceStore {
 
 impl Default for SurfaceStore {
     fn default() -> Self {
-        let mut processor = MessageProcessor::new(Validation::Skip);
-        processor
-            .add_catalog(Catalog::basic().clone(), Functions::basic())
-            .expect("the basic catalog compiles");
-        processor
-            .add_catalog(Catalog::rho().clone(), Functions::new())
-            .expect("the Rho catalog compiles");
         Self {
-            processor,
+            processor: surface_processor(Validation::Skip),
             applied: BTreeSet::new(),
             shown: Vec::new(),
             local: HashMap::new(),
@@ -60,9 +53,11 @@ impl Default for SurfaceStore {
 impl SurfaceStore {
     pub(super) fn begin_replay(&mut self) {
         let previous = std::mem::take(self);
-        self.replay = previous.local.into_iter().filter_map(|(id, state)| {
-            (!state.sections.is_empty()).then_some((id, state.sections))
-        }).collect();
+        self.replay = previous
+            .local
+            .into_iter()
+            .filter_map(|(id, state)| (!state.sections.is_empty()).then_some((id, state.sections)))
+            .collect();
     }
 
     pub(super) fn finish_replay(&mut self) -> bool {
@@ -90,7 +85,9 @@ impl SurfaceStore {
         if let Some(local) = self.local.get(surface) {
             for target in local.sections.keys().chain(local.selections.keys()) {
                 if target.scope.index().is_some() {
-                    items.entry(target.scope.clone()).or_insert_with(|| self.item(surface, &target.scope).cloned());
+                    items
+                        .entry(target.scope.clone())
+                        .or_insert_with(|| self.item(surface, &target.scope).cloned());
                 }
             }
         }
@@ -105,9 +102,15 @@ impl SurfaceStore {
         }
         items.retain(|scope, item| self.item(surface, scope) != item.as_ref());
         if let Some(local) = self.local.get_mut(surface) {
-            local.sections.retain(|target, _| !items.contains_key(&target.scope));
-            local.selections.retain(|target, _| !items.contains_key(&target.scope));
-            local.answers.retain(|target, _| !items.contains_key(&target.scope));
+            local
+                .sections
+                .retain(|target, _| !items.contains_key(&target.scope));
+            local
+                .selections
+                .retain(|target, _| !items.contains_key(&target.scope));
+            local
+                .answers
+                .retain(|target, _| !items.contains_key(&target.scope));
         }
         self.update_local(surface, before.as_ref());
         self.shown.retain(|(shown, _)| shown != surface);

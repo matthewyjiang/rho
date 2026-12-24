@@ -31,8 +31,8 @@ pub(crate) use notation::notation_note;
 pub(crate) use notation::notation_part;
 
 pub(crate) use host::{
-    children as surface_children, SurfaceAction, SurfaceContent, SurfaceHost, SurfaceRequest,
-    SurfaceViewer,
+    children as surface_children, surface_processor, SurfaceAction, SurfaceContent, SurfaceHost,
+    SurfaceRequest, SurfaceViewer,
 };
 pub(crate) use whole::{deletion, whole_surface};
 

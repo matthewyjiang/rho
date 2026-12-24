@@ -418,15 +418,31 @@ impl Painter<'_> {
                     ButtonVariant::Default => Some(Theme::command_block()),
                     ButtonVariant::Primary => Some(Theme::accent_fill()),
                 };
-                let style = fill.unwrap_or_else(|| if enabled { Theme::accent() } else { Theme::dim() });
+                let style = fill.unwrap_or_else(|| {
+                    if enabled {
+                        Theme::accent()
+                    } else {
+                        Theme::dim()
+                    }
+                });
                 let padding = if fill.is_some() { 4 } else { 2 };
-                let mut lines = wrapped(label, width.saturating_sub(padding).max(1), self.label(focus, style));
-                if lines.is_empty() { lines.push(Line::default()); }
+                let mut lines = wrapped(
+                    label,
+                    width.saturating_sub(padding).max(1),
+                    self.label(focus, style),
+                );
+                if lines.is_empty() {
+                    lines.push(Line::default());
+                }
                 let label_width = block_width(&lines);
                 for (row, line) in lines.iter_mut().enumerate() {
-                    let lead = if row == 0 && sent { "✓ " }
-                        else if row == 0 && fill.is_some() && self.is_focused(focus) { "▸ " }
-                        else { "  " };
+                    let lead = if row == 0 && sent {
+                        "✓ "
+                    } else if row == 0 && fill.is_some() && self.is_focused(focus) {
+                        "▸ "
+                    } else {
+                        "  "
+                    };
                     if let Some(fill) = fill {
                         let pad = label_width.saturating_sub(line.width()) + 2;
                         line.spans.push(Span::styled(" ".repeat(pad), fill));

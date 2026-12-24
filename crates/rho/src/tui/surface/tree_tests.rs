@@ -70,7 +70,7 @@ fn keyboard_reaches_bound_controls_in_drawing_order() {
             (
                 "go".to_owned(),
                 Control::Button(Button::Ready {
-                    action: go,
+                    action: Box::new(go),
                     group: Target {
                         component: "root".to_owned(),
                         scope: Scope::root()

@@ -147,7 +147,8 @@ impl<'a> Compiler<'_, 'a> {
                 {
                     return Err(ExpressError::validation(format!(
                         "property {prop} of {component} takes text, not a {} component. {}",
-                        call.name, schema["description"].as_str().unwrap_or_default()
+                        call.name,
+                        schema["description"].as_str().unwrap_or_default()
                     )));
                 }
             }

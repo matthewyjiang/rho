@@ -81,7 +81,7 @@ pub(super) enum Control {
 
 #[derive(Clone, Debug, PartialEq)]
 pub(super) enum Button {
-    Ready { action: Action, group: Target },
+    Ready { action: Box<Action>, group: Target },
     Invalid,
     Sent,
     Locked,
@@ -407,7 +407,7 @@ impl Builder<'_> {
                     Some(_) => Button::Locked,
                     None => match resolved.properties.get("action") {
                         Some(Resolved::Action(action)) if !blocked(&failures) => Button::Ready {
-                            action: action.clone(),
+                            action: Box::new(action.clone()),
                             group: group.clone(),
                         },
                         _ => Button::Invalid,

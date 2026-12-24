@@ -23,7 +23,7 @@ fn surface_is_drawn_under_the_latest_call_that_showed_it() {
     let mut store = SurfaceStore::default();
     let create = json!({"version": "1.0", "createSurface": {
         "surfaceId": "s",
-        "catalogId": Catalog::basic().id(),
+        "catalogId": rho_a2ui::Catalog::basic().id(),
     }});
     let delete = json!({"version": "1.0", "deleteSurface": {"surfaceId": "s"}});
     let steps = [
