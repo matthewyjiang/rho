@@ -4,7 +4,7 @@
 
 use std::{
     collections::{HashMap, HashSet},
-    path::PathBuf,
+    path::{Path, PathBuf},
     sync::{Arc, Weak},
 };
 
@@ -44,6 +44,14 @@ pub(super) enum LocalStarter {
     Explicit(SessionId),
     /// A saved follower can outlive its starter.
     Saved(SessionId),
+}
+
+impl LocalStarter {
+    pub(super) fn id(&self) -> &SessionId {
+        match self {
+            Self::New(id) | Self::Explicit(id) | Self::Saved(id) => id,
+        }
+    }
 }
 
 impl Opening {
@@ -97,9 +105,7 @@ impl Local {
     }
 
     fn starter(&self) -> Option<&SessionId> {
-        self.starter.as_ref().map(|starter| match starter {
-            LocalStarter::New(id) | LocalStarter::Explicit(id) | LocalStarter::Saved(id) => id,
-        })
+        self.starter.as_ref().map(LocalStarter::id)
     }
 
     fn read(&self) -> ChildChoice {
@@ -179,6 +185,20 @@ impl Resolved {
     }
 }
 
+fn saved_choice(cwd: &Path, id: &SessionId) -> anyhow::Result<ChildChoice> {
+    Ok(ChildChoice::from_saved(SavedChoice::by_id(
+        cwd,
+        id.as_str(),
+    )?))
+}
+
+fn saved_starter(cwd: &Path, id: &SessionId) -> anyhow::Result<Option<SessionId>> {
+    Ok(StoredSession::started_by_id(cwd, id.as_str())?
+        .as_deref()
+        .map(SessionId::from_string)
+        .transpose()?)
+}
+
 impl Sessions {
     fn choice_record(
         &self,
@@ -199,12 +219,7 @@ impl Sessions {
                 None => return Ok(None),
             },
         };
-        let choice = ChildChoice::from_saved(SavedChoice::by_id(&cwd, id.as_str())?);
-        let starter = StoredSession::started_by_id(&cwd, id.as_str())?
-            .as_deref()
-            .map(SessionId::from_string)
-            .transpose()?;
-        Ok(Some((choice, starter)))
+        Ok(Some((saved_choice(&cwd, id)?, saved_starter(&cwd, id)?)))
     }
 
     fn resolve(
@@ -315,28 +330,67 @@ impl Sessions {
         Ok(())
     }
 
-    pub(super) async fn seed_unloaded(
+    /// Seeds the feed of a session opened only to be read, whose own choice
+    /// is `own`. A delete may remove the starter meanwhile when the copy on
+    /// disk is already current; `own` then shows without a source.
+    pub(super) async fn seed_opened_to_read(
+        &self,
+        feed: &super::feed::Feed,
+        own: ChildChoice,
+        starter: Option<SessionId>,
+    ) -> Result<(), RpcError> {
+        let parent = self.starters_choice(starter).await?;
+        feed.seed_choices(Projection::view_of(own, parent).0);
+        Ok(())
+    }
+
+    /// Seeds the feed of session `id`, saved in `cwd`, which nothing has
+    /// open. Its own choice is read last: a delete saves the last copy
+    /// before it removes the starter, so a missing starter's is there.
+    pub(super) async fn seed_unopened(
         &self,
         id: &SessionId,
+        cwd: &Path,
         feed: &super::feed::Feed,
     ) -> Result<(), RpcError> {
-        let _change = self.choices.changes.lock().await;
-        let sessions = self.myself.upgrade().expect("daemon sessions");
-        let id = id.clone();
-        let projection = store_blocking("read child settings", move || {
-            let (local, starter) = match sessions.choice_record(&id, /*saved_in*/ None) {
-                Ok(found) => found.context("session disappeared")?,
-                Err(error) => {
-                    // A damaged choice must not hide the conversation.
-                    tracing::warn!(%id, %error, "could not replay child settings");
-                    (ChildChoice::Own(StartedSessions::Unreadable(None)), None)
-                }
-            };
-            Ok(Projection::new(&sessions).view(local, starter.as_ref()).0)
+        let (session, workspace) = (id.clone(), cwd.to_owned());
+        let starter = store_blocking("read the session's starter", move || {
+            Ok(saved_starter(&workspace, &session))
         })
         .await?;
-        feed.seed_choices(projection);
+        let parent = match &starter {
+            Ok(starter) => self.starters_choice(starter.clone()).await?,
+            Err(_) => None,
+        };
+        let (session, workspace) = (id.clone(), cwd.to_owned());
+        let own = store_blocking("read child settings", move || {
+            Ok(starter.and_then(|_| saved_choice(&workspace, &session)))
+        })
+        .await?;
+        let (own, parent) = match own {
+            Ok(own) => (own, parent),
+            Err(error) => {
+                // A damaged choice must not hide the conversation.
+                tracing::warn!(%id, %error, "could not replay child settings");
+                (ChildChoice::Own(StartedSessions::Unreadable(None)), None)
+            }
+        };
+        feed.seed_choices(Projection::view_of(own, parent).0);
         Ok(())
+    }
+
+    /// What `starter` chose. Only this part of a read waits for the lock,
+    /// which keeps a delete from removing one of its starters meanwhile.
+    async fn starters_choice(&self, starter: Option<SessionId>) -> Result<Option<Found>, RpcError> {
+        let Some(id) = starter else {
+            return Ok(None);
+        };
+        let _change = self.choices.changes.lock().await;
+        let sessions = self.myself.upgrade().expect("daemon sessions");
+        store_blocking("read child settings", move || {
+            Ok(Some(sessions.resolve(id, /*cwd*/ None)))
+        })
+        .await
     }
 
     fn publish_choices(&self) {
@@ -371,6 +425,9 @@ struct Projection<'a> {
     parents: HashMap<SessionId, Option<Resolved>>,
 }
 
+/// A starter's choice, `None` once the starter is gone.
+type Found = anyhow::Result<Option<Resolved>>;
+
 type View = (wire::StartedSessionDefaults, wire::StartedSessionsSource);
 
 impl<'a> Projection<'a> {
@@ -381,7 +438,7 @@ impl<'a> Projection<'a> {
         }
     }
 
-    fn parent(&mut self, id: &SessionId) -> anyhow::Result<Option<Resolved>> {
+    fn parent(&mut self, id: &SessionId) -> Found {
         if let Some(parent) = self.parents.get(id) {
             return Ok(parent.clone());
         }
@@ -395,8 +452,12 @@ impl<'a> Projection<'a> {
         local: ChildChoice,
         starter: Option<&SessionId>,
     ) -> (View, Option<ChildChoice>) {
+        Self::view_of(local, starter.map(|id| self.parent(id)))
+    }
+
+    fn view_of(local: ChildChoice, parent: Option<Found>) -> (View, Option<ChildChoice>) {
         let own = matches!(local, ChildChoice::Own(_));
-        let (value, source, refresh) = match starter.map(|id| self.parent(id)) {
+        let (value, source, refresh) = match parent {
             Some(Ok(Some(parent))) => {
                 let next = if own {
                     None

@@ -279,6 +279,10 @@ impl SessionRuntime {
         }
     }
 
+    pub(crate) fn child_choice(&self) -> ChildChoice {
+        self.started_sessions.state().local.clone()
+    }
+
     pub(crate) fn restore_child_choice(&mut self, choice: ChildChoice) {
         self.started_sessions.state().local = choice;
     }
