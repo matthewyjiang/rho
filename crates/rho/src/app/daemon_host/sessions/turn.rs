@@ -201,7 +201,7 @@ impl TurnTask {
         let mut runtime = runtime.acquire().await;
         // Declared after the lock, so even a panic records the end (see
         // `DaemonView`'s drop) before the lock is released.
-        let mut view = DaemonView::new(Arc::clone(&session), id, start, message);
+        let mut view = DaemonView::new(Arc::clone(&session), id, start, message, stopping.clone());
         // What started the turn, which its end marks the session by (see
         // `marks::turn_ended`); none for one the stop ends before it runs.
         // Read before the prompt saves anything, which moves the session's

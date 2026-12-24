@@ -137,7 +137,9 @@ pub(super) async fn admit(
         Some(permits) => permits,
         None => {
             // Answered as begun, but not recorded so: nothing ran yet.
-            view.accepted();
+            if !view.accept() {
+                return Err(Withdrawn);
+            }
             tokio::select! {
                 biased;
                 () = stopping.cancelled() => None,

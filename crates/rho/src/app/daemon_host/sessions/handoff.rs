@@ -120,7 +120,8 @@ pub(super) async fn run_change(
 pub(super) enum Gate {
     /// Its model reads all of the history.
     Open,
-    /// Its prompt was cancelled while the history was handed off.
+    /// Its prompt was cancelled while the history was handed off, or refused
+    /// before, as the daemon stops.
     Cancelled,
 }
 
@@ -147,7 +148,9 @@ pub(super) async fn before_turn(
         // `begin_prompt` refuses first; kept for a turn that skipped it.
         Err(UnsavedCompaction) => anyhow::bail!(super::turn::UNSAVED_COMPACTION),
     };
-    view.accepted();
+    if !view.accept() {
+        return Ok(Gate::Cancelled);
+    }
     let to = side_label(&planned.handoff().to);
     match run(&view.session, runtime, prompt, planned, config).await {
         Ok(_) => Ok(Gate::Open),

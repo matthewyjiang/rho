@@ -324,7 +324,7 @@ A prompt whose turn ends before it began returns an error instead of a result:
 - `TurnEnded`, whose `data` is the turn's [outcome](#how-a-turn-ends): `cancelled` when a cancel arrived before the turn began, `timed_out` when its `timeout_ms` passed first, or `failed` with the reason, such as unreadable provider credentials or a slash command the daemon does not run. Nothing is saved and the model is not called, except that a cancel or timeout that arrives while `/agent:<name>` rebinds the session waits for the rebind: the session stays rebound to the agent, and only the prompt is not saved. A turn that stopped unexpectedly fails with `the turn stopped unexpectedly; see the daemon log`.
 - `DaemonStopping` when the daemon starts stopping while the prompt waits for its turn to begin.
 
-A prompt already answered while its turn waits, as for capacity, is saved when the daemon stops, and its turn ends interrupted. A session on [another runtime](#session-runtimes) loses it.
+A prompt already answered while its turn waits, as for capacity, is saved as it was sent when the daemon stops, and its turn ends interrupted. A `client` workflow start is not saved then, nor is a prompt to a session on [another runtime](#session-runtimes).
 
 A prompt that starts with a slash command resolves as it does in [`rho run`](/automation-cli#sessions-commands-and-questions): prompt templates, MCP prompts, `/init`, `/create-agent` (daemon sessions only), `/agent:<name>`, and `$skill` mentions work, and so do `/compact`, `/handoff`, and `/workflow:<name>`, which run no model turn:
 
