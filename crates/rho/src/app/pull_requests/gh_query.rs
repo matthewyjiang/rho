@@ -13,7 +13,7 @@ use serde_json::Value;
 use self::pull::{GhDetail, GhSummary};
 use super::{
     gh::{classify, Ended, ReadError},
-    model::{Batch, Budget, FetchPlan, Found, RepoId},
+    model::{Batch, Budget, FetchPlan, Found, Head, RepoId},
 };
 
 /// The most summary lookups, branches and links together, that one query
@@ -170,12 +170,13 @@ pub(crate) fn query(plan: &FetchPlan) -> String {
             literal(&repo.name)
         );
         for (ix, branch) in plan.branches.iter().enumerate() {
-            if branch.repo == *repo {
+            // Only an adapter is asked by commit (`checkout::resolve`).
+            if let (true, Head::Branch(name)) = (branch.repo == *repo, &branch.head) {
                 let _ = writeln!(
                     query,
                     "    b{ix}: pullRequests(headRefName: {}, first: {BRANCH_PRS}, orderBy: \
                      {{field: UPDATED_AT, direction: DESC}}) {{ nodes {{ ...Summary }} }}",
-                    literal(&branch.branch)
+                    literal(name)
                 );
             }
         }
@@ -309,6 +310,10 @@ fn batch(plan: &FetchPlan, data: &Value, errors: &[Value]) -> Result<Batch, Read
         batch.default_branches.push((repo.clone(), default));
         for (ix, branch) in plan.branches.iter().enumerate() {
             if branch.repo != *repo {
+                continue;
+            }
+            if let Head::Commit { .. } = branch.head {
+                batch.branches.push((branch.clone(), Found::None));
                 continue;
             }
             let nodes = answer[format!("b{ix}")]["nodes"].clone();

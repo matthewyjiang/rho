@@ -31,7 +31,7 @@ use crate::{
             gh::{Forge, ReadError},
             interest::SHOWN_POLL,
             model::{
-                Batch, BranchId, FetchPlan, Found, PrDetail, PrId, PrState, PrSummary, RepoId,
+                Batch, BranchId, FetchPlan, Found, Head, PrDetail, PrId, PrState, PrSummary, RepoId,
             },
         },
         user_login::UserLogin,
@@ -306,6 +306,27 @@ impl ExternalForge {
         }
     }
 
+    /// Whether a checkout is looked up with its commit ([`Head::Commit`]),
+    /// as what `describe` last said, however long ago. Before it has said
+    /// anything it is asked now, so the first lookup after the daemon
+    /// starts already has the commit: `None` while it doesn't answer, and
+    /// for [`FAILED_FOR`] after without asking again.
+    pub(crate) async fn goes_by_commit(&self) -> Option<bool> {
+        let said = self
+            .described()
+            .last
+            .as_ref()
+            .map(|(_, offers)| offers.by_commit);
+        match said {
+            Some(goes) => Some(goes),
+            None => self
+                .offers_or_recent_failure()
+                .await
+                .ok()
+                .map(|offers| offers.by_commit),
+        }
+    }
+
     /// [`Self::offers`], or why it failed when that is less than
     /// [`FAILED_FOR`] ago: an adapter that hangs doesn't hold up each
     /// reference anew.
@@ -429,10 +450,24 @@ impl ExternalForge {
         let host = self.adapter.host();
         let BranchId {
             repo: in_repo,
-            branch,
+            head,
         } = branch;
-        let request = BranchRequest::new(host, repo(in_repo), branch);
-        let about = format!("{}/{} {branch}", in_repo.owner, in_repo.name);
+        let about = format!("{}/{} {head}", in_repo.owner, in_repo.name);
+        let request = match head {
+            Head::Branch(branch) => BranchRequest::new(host, repo(in_repo), branch),
+            // What it said since the checkout was resolved holds: it no
+            // longer finds pull requests by commit, and the next resolve
+            // asks by branch alone.
+            Head::Commit { .. } if !offers.by_commit => return Ok(Found::None),
+            Head::Commit { oid, branch } => {
+                let oid = CommitId::try_from(oid.clone())
+                    .map_err(|error| AdapterFailed::new(FailedAs::Failed, error.to_string()))?;
+                match branch {
+                    Some(branch) => BranchRequest::new(host, repo(in_repo), branch).at(oid),
+                    None => BranchRequest::detached(host, repo(in_repo), oid),
+                }
+            }
+        };
         let answer = ready
             .ask(Verb::Branch, &about, &request, read_branch)
             .await?;
