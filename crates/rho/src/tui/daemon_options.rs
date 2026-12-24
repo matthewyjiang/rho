@@ -9,8 +9,9 @@ use rho_providers::model::favorites::{CycleDirection, FavoriteModel};
 use super::{
     config_row::{permission_mode_picker, ConfigRow},
     model_switch::{SwitchOutcome, SwitchRequest, SwitchTrigger},
+    setting_command::SettingCommand,
     settings_screen::ConfigPage,
-    App, CommandId, CommandInvocation, ComposerMode, Entry, UiPicker,
+    App, CommandInvocation, ComposerMode, Entry, UiPicker,
 };
 use crate::{
     app::{reasoning_from_wire, OfferedModels},
@@ -679,46 +680,31 @@ impl App {
         &mut self,
         invocation: &CommandInvocation,
     ) -> anyhow::Result<()> {
-        match invocation.id {
-            CommandId::Model => {
-                if invocation.args.trim().is_empty() {
-                    if let Some(picker) = self.daemon_model_picker() {
-                        self.input_ui.set_composer(ComposerMode::Picker(picker));
-                    }
-                    Ok(())
-                } else {
-                    self.select_daemon_model(invocation.args.trim(), SwitchTrigger::Command)?;
-                    Ok(())
+        let command = match SettingCommand::parse(invocation) {
+            Some(Ok(command)) => command,
+            Some(Err(usage)) => {
+                self.say_refused(usage);
+                return Ok(());
+            }
+            None => unreachable!("only daemon option commands reach option dispatch"),
+        };
+        match command {
+            SettingCommand::Model(None) => {
+                if let Some(picker) = self.daemon_model_picker() {
+                    self.input_ui.set_composer(ComposerMode::Picker(picker));
                 }
             }
-            CommandId::Permissions => {
-                let args = invocation.args.trim();
-                if args.is_empty() {
-                    self.open_daemon_permission_picker();
-                    return Ok(());
-                }
-                match args.parse::<PermissionMode>() {
-                    Ok(mode) => self.set_daemon_permission(mode),
-                    Err(error) => {
-                        self.insert_entry(&Entry::Error(format!(
-                            "could not change permission mode: {error}"
-                        )));
-                        Ok(())
-                    }
-                }
+            SettingCommand::Model(Some(reference)) => {
+                self.select_daemon_model(&reference, SwitchTrigger::Command)?;
             }
-            CommandId::Persistent => self.set_persistent_reasoning(invocation.args.trim()),
-            CommandId::Fast => self.set_daemon_fast(invocation.args.trim()),
-            CommandId::Advisor => {
-                self.execute_daemon_advisor_command(&invocation.args);
-                Ok(())
-            }
-            CommandId::Codemode => {
-                self.execute_daemon_codemode_command(&invocation.args);
-                Ok(())
-            }
-            _ => unreachable!("only daemon option commands reach option dispatch"),
+            SettingCommand::Permissions(None) => self.open_daemon_permission_picker(),
+            SettingCommand::Permissions(Some(mode)) => self.set_daemon_permission(mode)?,
+            SettingCommand::Persistent(on) => self.set_persistent_reasoning(on)?,
+            SettingCommand::Fast(on) => self.set_daemon_fast(on)?,
+            SettingCommand::Advisor(argument) => self.execute_daemon_advisor_command(argument),
+            SettingCommand::Codemode(mode) => self.execute_daemon_codemode_command(mode),
         }
+        Ok(())
     }
 
     pub(super) fn set_daemon_permission(&mut self, mode: PermissionMode) -> anyhow::Result<()> {
@@ -752,7 +738,8 @@ impl App {
         }
     }
 
-    pub(super) fn set_daemon_fast(&mut self, args: &str) -> anyhow::Result<()> {
+    /// Turns fast mode on or off, or over with `None`.
+    pub(super) fn set_daemon_fast(&mut self, on: Option<bool>) -> anyhow::Result<()> {
         let current = self
             .daemon_options
             .as_ref()
@@ -766,15 +753,7 @@ impl App {
                 _ => None,
             })
             .unwrap_or_else(|| current.is_some_and(|fast| fast.enabled));
-        let enabled = match args.to_ascii_lowercase().as_str() {
-            "" => !requested,
-            "on" => true,
-            "off" => false,
-            _ => {
-                self.insert_entry(&Entry::Error("usage: /fast [on|off]".into()));
-                return Ok(());
-            }
-        };
+        let enabled = on.unwrap_or(!requested);
         let supported = current.is_some();
         if enabled && !supported {
             self.refuse_fast_mode();

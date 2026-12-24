@@ -4,6 +4,7 @@ use rho_sdk::{HostChoice, HostInputRequest, HostQuestion, SelectionMode};
 use super::*;
 use crate::tui::{
     inline_shell::InlineShellMode,
+    process_peek::Listed,
     questionnaire::{QuestionnaireComposer, QuestionnaireResponseChannel},
     tests::test_app,
 };
@@ -229,6 +230,25 @@ fn a_first_ctrl_c_does_not_follow_the_keyboard() {
     assert_eq!(app.ctrl_c_streak, 0, "into the message box");
 }
 
+// Covers: the list of sessions gives the keyboard to a form that waited beside
+// the message box. A first Ctrl+C in the message box before that must not make
+// the next one dismiss the form.
+// Owner: pure key policy across a focus change.
+#[tokio::test]
+async fn a_first_ctrl_c_does_not_last_through_the_list_of_sessions() {
+    let mut app = test_app();
+    app.open_request(confirm_form());
+    app.go_to_message();
+    app.ctrl_c_streak = 1;
+    let ctrl_t = KeyEvent::new(KeyCode::Char('t'), KeyModifiers::CONTROL);
+    assert!(app.handle_sessions_key(ctrl_t));
+
+    app.close_panel_overlay();
+
+    assert!(app.input_ui.composer().is_request());
+    assert_eq!(app.ctrl_c_streak, 0);
+}
+
 // Covers: a request that comes while the list of sessions is open waits under
 // it; once the list closes it takes the keyboard, but not from a draft, which
 // stays as it was.
@@ -288,4 +308,35 @@ async fn a_look_at_the_list_of_sessions_still_leads_back_to_side() {
             "under list: {closes_under_list}, another: {another_follows}"
         );
     }
+}
+
+// Covers: Ctrl+C that closes a view over the session is the first of the two
+// that quit only while the message box has the keyboard. With a form open
+// underneath, the next one must not dismiss it.
+// Owner: pure key policy across a focus change.
+#[test]
+fn ctrl_c_out_of_a_view_does_not_count_for_a_form_underneath() {
+    let mut app = test_app();
+    let leave_view = |app: &mut App| {
+        app.open_listed_process(
+            "p1".into(),
+            "make".into(),
+            Listed {
+                label: "running".into(),
+                style: Default::default(),
+                live: true,
+                ran: None,
+            },
+        );
+        app.route_peek_event(Event::Key(KeyEvent::new(
+            KeyCode::Char('c'),
+            KeyModifiers::CONTROL,
+        )));
+        app.ctrl_c_streak
+    };
+    let over_message = leave_view(&mut app);
+    app.open_request(confirm_form());
+    let over_form = leave_view(&mut app);
+
+    assert_eq!((over_message, over_form), (1, 0));
 }

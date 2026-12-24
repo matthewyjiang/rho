@@ -54,9 +54,10 @@ use self::{
 };
 use super::{
     daemon_background::BackgroundUpdate,
-    daemon_events::{DaemonView, PreviewAsked, ReportRefusal},
+    daemon_events::{DaemonView, PreviewAsked},
     daemon_failure::DaemonFailure,
     daemon_options::change_failure,
+    daemon_reports::ReportRefusal,
 };
 use crate::app::{
     daemon_client::{Daemon, Link},
@@ -463,8 +464,8 @@ impl DaemonRequests {
                                 Ok((outcome, report))
                             })
                             .await;
-                        let (refused, answer) = match answer {
-                            Some((link, Ok((outcome, report)))) => {
+                        let answer = answer.map(|(link, reloaded)| {
+                            let report = reloaded.and_then(|(outcome, report)| {
                                 let refused = match outcome {
                                     Some(HooksReloadOutcome::Refused { reason }) => Some(reason),
                                     Some(HooksReloadOutcome::Reloaded) | None => None,
@@ -472,14 +473,11 @@ impl DaemonRequests {
                                         "this rho does not know the daemon's answer".to_owned(),
                                     ),
                                 };
-                                (refused, Some((link, report)))
-                            }
-                            Some((link, Err(error))) => (None, Some((link, Err(error)))),
-                            None => (None, None),
-                        };
-                        if let Some(reason) = refused {
-                            let _ = control_views.send(DaemonView::HooksNotReloaded(reason));
-                        }
+                                let _ = control_views.send(DaemonView::HooksReloaded { refused });
+                                report
+                            });
+                            (link, report)
+                        });
                         let _ = control_views.send(DaemonView::Report {
                             report: SessionReport::Hooks,
                             result: report_answer(answer),
