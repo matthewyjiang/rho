@@ -1,6 +1,6 @@
 use std::{borrow::Cow, ops::Range, sync::OnceLock};
 
-use katex::{KatexContext, OutputFormat, Settings};
+use katex::{KatexContext, OutputFormat, Settings, StrictMode, StrictSetting};
 use pulldown_cmark::{html, CowStr, Event, Options, Parser, Tag, TagEnd};
 
 /// Remove actual Markdown images and their reference definitions together.
@@ -63,6 +63,9 @@ pub(super) fn write_html(out: &mut impl std::io::Write, text: &str) -> std::io::
     let context = math_context();
     let mut settings = Settings {
         output: OutputFormat::Mathml,
+        // The default, `Warn`, prints to stderr, which `/export` shares with
+        // the TUI's screen.
+        strict: StrictSetting::Mode(StrictMode::Ignore),
         ..Settings::default()
     };
     let parser = Parser::new_ext(&prepared.source, DIALECT)
