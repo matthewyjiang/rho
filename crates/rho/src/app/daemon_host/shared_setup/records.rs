@@ -4,9 +4,7 @@
 use std::{collections::BTreeMap, num::NonZeroU64};
 
 use super::{conflict, invalid, RpcError};
-use rho_protocol::methods::{
-    SettingKey, SharedCount, SharedOverride, SharedRecord, SharedValue, SharedWriter,
-};
+use rho_protocol::methods::{SettingKey, SharedCount, SharedRecord, SharedValue, SharedWriter};
 
 type Counts = BTreeMap<SharedWriter, NonZeroU64>;
 
@@ -18,10 +16,6 @@ fn counts(entries: &[SharedCount]) -> Result<Counts, RpcError> {
         }
     }
     Ok(result)
-}
-
-fn covers(a: &Counts, b: &Counts) -> bool {
-    b.iter().all(|(writer, count)| a.get(writer) >= Some(count))
 }
 
 pub(super) fn observed(records: &[SharedRecord], seen: &[SharedCount]) -> Result<(), RpcError> {
@@ -50,7 +44,6 @@ pub(super) fn stamp(
     item: SettingKey,
     seen: Vec<SharedCount>,
     value: SharedValue,
-    mut overrides: Vec<SharedOverride>,
 ) -> Result<SharedRecord, RpcError> {
     observed(records, &seen)?;
     let mut clock = maxima(records);
@@ -60,7 +53,7 @@ pub(super) fn stamp(
         .and_then(NonZeroU64::new)
         .ok_or_else(|| invalid("Writer count exhausted"))?;
     clock.insert(writer.clone(), next);
-    let mut record = SharedRecord::new(
+    let record = SharedRecord::new(
         item,
         value,
         writer,
@@ -69,16 +62,6 @@ pub(super) fn stamp(
             .map(|(writer, n)| SharedCount::new(writer, n))
             .collect(),
     );
-    // Carry consent for an offline machine forward. Never pick between
-    // incompatible consents when resolving a conflict.
-    for previous in records.iter().flat_map(|r| &r.overrides) {
-        if !overrides.iter().any(|o| o.target == previous.target)
-            && records.iter().all(|r| r.overrides.contains(previous))
-        {
-            overrides.push(previous.clone());
-        }
-    }
-    record.overrides = overrides;
     Ok(record)
 }
 
@@ -98,35 +81,21 @@ pub(super) fn merge(
         return Err(invalid("Invalid shared record"));
     }
     incoming.counts.sort_by(|a, b| a.writer.cmp(&b.writer));
-    incoming.overrides.sort_by(|a, b| a.target.cmp(&b.target));
-    if incoming
-        .overrides
-        .windows(2)
-        .any(|p| p[0].target == p[1].target)
-    {
-        return Err(invalid("Duplicate override target"));
-    }
     let mut kept = Vec::new();
     for old in records.iter_mut() {
-        let prior = counts(&old.counts)?;
-        if prior == clock {
-            // A restored home can reuse a count. Equal counts alone do
-            // not prove that two values are the same change.
-            if old.writer == incoming.writer
-                && old.value == incoming.value
-                && old.overrides == incoming.overrides
+        if old.same_change(&incoming) {
+            if incoming.through.len() < old.through.len()
+                && incoming.through.is_subset(&old.through)
             {
-                if incoming.through.len() < old.through.len()
-                    && incoming.through.is_subset(&old.through)
-                {
-                    old.through = incoming.through;
-                    return Ok(Merge::ShorterRoute);
-                }
-                return Ok(Merge::Duplicate);
+                old.through = incoming.through;
+                return Ok(Merge::ShorterRoute);
             }
-        } else if covers(&prior, &clock) {
+            return Ok(Merge::Duplicate);
+        }
+        if old.covers(&incoming) {
             return Ok(Merge::Older);
-        } else if covers(&clock, &prior) {
+        }
+        if incoming.covers(old) {
             continue;
         }
         kept.push(old.clone());

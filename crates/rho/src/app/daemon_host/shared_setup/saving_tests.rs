@@ -48,7 +48,6 @@ async fn incoming(store: &SharedStore, item: &SharedItem) -> Result<(), RpcError
         item.item.clone(),
         item.records[0].counts.clone(),
         timeout(70),
-        vec![],
     )
     .unwrap();
     store.receive(&peer.machine, vec![next]).await
@@ -205,29 +204,15 @@ async fn a_displaced_file_stays_visible_until_a_person_chooses() {
         SharedStatus::Following
     );
     let peer = SharedWriter::new(id(), "peer".into());
-    let consent = SharedOverride::new(undo.writer.clone(), blocked.local.clone().unwrap());
     let mut next = records::stamp(
         &blocked.records,
         peer.clone(),
         item.item.clone(),
         blocked.records[0].counts.clone(),
         timeout(70),
-        vec![consent],
     )
     .unwrap();
-    let (state, snapshot) = restarted.read().await.unwrap();
     fs::rename(&path, path.with_extension("moved")).unwrap();
-    let error = restarted
-        .accept(
-            state,
-            snapshot,
-            item.item.clone(),
-            vec![next.clone()],
-            apply::Source::Approved,
-        )
-        .await
-        .unwrap_err();
-    assert_eq!(error.error_code(), Some(ErrorCode::ConfigConflict));
     assert!(restarted
         .get()
         .await
@@ -252,10 +237,13 @@ async fn a_displaced_file_stays_visible_until_a_person_chooses() {
     assert_eq!(held.records, vec![next.clone()]);
     assert_eq!(fs::read(&path).unwrap(), saved);
     let accepted = restarted
-        .set(SharedSetParams::Deliver {
-            writer: undo.writer,
-            record: next,
-        })
+        .follow(SharedFollowParams::new(
+            undo.writer,
+            held.item,
+            held.records,
+            held.local.unwrap(),
+            vec![],
+        ))
         .await
         .unwrap();
     assert_eq!(accepted.status, SharedStatus::Following);

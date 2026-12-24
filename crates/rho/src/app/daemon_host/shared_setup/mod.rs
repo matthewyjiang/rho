@@ -98,9 +98,10 @@ struct Item {
     before: Option<SharedValue>,
     intent: Option<Applied>,
     pending: Option<SharedStatus>,
-    // Consent is local to the sole record. Replacing it or observing a
-    // different local value invalidates the approval.
-    approved: Option<SharedLocal>,
+    // Cleared whenever the set of records changes, but not for a shorter route.
+    approved: Option<(SharedLocal, Vec<SharedEffect>)>,
+    #[serde(default)]
+    unanswered: bool,
     #[serde(default)]
     unfinished: bool,
 }
@@ -163,7 +164,7 @@ impl State {
             .collect();
         if let Some(active) = &self.active {
             for (key, item) in &active.items {
-                items.insert(key.clone(), item.view(key, snapshot.values.get(key)));
+                items.insert(key.clone(), item.view(key, Some(snapshot)));
             }
         }
         let mut view = SharedSetup::new(
@@ -181,7 +182,7 @@ impl State {
                         .peers
                         .values()
                         .filter(|p| trusted.contains(&p.machine))
-                        .cloned(),
+                        .map(|p| SharedMachine::new(p.clone(), /*received*/ false)),
                 );
             }
         }
@@ -242,7 +243,7 @@ impl SharedStore {
                 let local = snapshot.values.get(key);
                 recovered |= item.intent.is_some();
                 item.recover(local);
-                recovered |= item.revoke_stale_approval(local, &active.writer, &snapshot);
+                recovered |= item.revoke_stale_approval(local, &snapshot);
             }
         }
         if recovered {

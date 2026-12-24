@@ -8,6 +8,10 @@ use records::Merge;
 #[path = "apply_tests.rs"]
 mod tests;
 
+fn unusable(reason: SharedStatus) -> RpcError {
+    invalid("Cannot use this value here").with_data(serde_json::json!(reason))
+}
+
 impl Item {
     fn set_pending(&mut self, reason: Option<SharedStatus>) {
         self.pending = reason;
@@ -31,13 +35,13 @@ impl Item {
     }
 
     pub(super) fn should_reconsider(&self, current: Option<&SharedValue>) -> bool {
-        match (&self.pending, self.records.as_slice(), current) {
+        match (&self.pending, self.candidate(), current) {
             // Both eligibility and availability can change: a hand edit
             // supersedes an approval, or a credential store opens again.
             _ if self.unfinished => false,
-            (Some(_), [_], _) => true,
+            (Some(_), Some(_), _) => true,
             // A temporary file edit no longer hides a newer shared change.
-            (None, [record], Some(local)) => self.follows(local) && record.value != *local,
+            (None, Some(record), Some(local)) => self.follows(local) && record.value != *local,
             _ => false,
         }
     }
@@ -48,6 +52,7 @@ impl Item {
         };
         if Some(&intent.value) == current {
             self.applied = Some(intent);
+            self.unanswered = false;
             if !self.blocked() {
                 self.set_pending(None);
             }
@@ -56,31 +61,37 @@ impl Item {
         }
     }
 
+    pub(super) fn candidate(&self) -> Option<&SharedRecord> {
+        let first = self.records.first()?;
+        self.records
+            .iter()
+            .all(|r| r.value == first.value)
+            .then_some(first)
+    }
+
     pub(super) fn revoke_stale_approval(
         &mut self,
         current: Option<&SharedValue>,
-        writer: &SharedWriter,
         snapshot: &Snapshot,
     ) -> bool {
-        let Some(approved) = &self.approved else {
+        let Some((local, allows)) = &self.approved else {
             return false;
         };
-        if current.is_some_and(|value| self.local(value) == *approved) {
+        let effects = self
+            .candidate()
+            .and_then(|r| snapshot.allows(&r.item, &r.value).ok());
+        if current.is_some_and(|value| self.local(value) == *local)
+            && effects.as_ref() == Some(allows)
+        {
             return false;
         }
         self.approved = None;
         if !self.unfinished {
-            self.pending = match (self.records.as_slice(), current) {
-                ([_], None) => Some(SharedStatus::UpdateRequired),
-                ([record], Some(local)) if self.accepts(local, record, writer) => {
-                    if snapshot.requires_approval(&record.item, &record.value) {
-                        Some(SharedStatus::ApprovalRequired)
-                    } else {
-                        self.pending.take()
-                    }
-                }
-                _ => None,
-            };
+            if !current.is_some_and(|value| self.follows(value)) {
+                self.pending = None;
+            } else if effects.is_some_and(|list| !list.is_empty()) {
+                self.pending = Some(SharedStatus::ApprovalRequired);
+            }
         }
         true
     }
@@ -98,44 +109,46 @@ impl Item {
             .is_some_and(|a| !a.pinned && a.value == *current)
     }
 
-    pub(super) fn view(&self, key: &SettingKey, current: Option<&SharedValue>) -> SharedItem {
+    pub(super) fn view(&self, key: &SettingKey, snapshot: Option<&Snapshot>) -> SharedItem {
+        let current = snapshot.and_then(|s| s.values.get(key));
         let status = match (self.records.as_slice(), &self.pending) {
             (_, Some(reason)) if self.blocked() => reason.clone(),
-            ([_, _, ..], _) => SharedStatus::Conflict,
+            ([_, _, ..], _) if self.candidate().is_none() => SharedStatus::Conflict,
             (_, Some(reason)) => reason.clone(),
             (_, None) if self.unfinished => SharedStatus::Invalid {
                 message: "The write didn't finish. Check this machine's settings and retry.".into(),
             },
             ([], _) if self.applied.is_none() => SharedStatus::Separate,
-            ([record], _) if current.is_some_and(|v| self.follows(v) && *v == record.value) => {
+            ([record, ..], _) if current.is_some_and(|v| self.follows(v) && *v == record.value) => {
                 SharedStatus::Following
             }
             _ => SharedStatus::Override,
         };
-        SharedItem::new(
+        let mut view = SharedItem::new(
             key.clone(),
             current.map(|v| self.local(v)),
             self.records.clone(),
             status,
-        )
-    }
-
-    fn accepts(&self, current: &SharedValue, record: &SharedRecord, writer: &SharedWriter) -> bool {
-        if record
-            .overrides
-            .iter()
-            .any(|o| o.target == *writer && o.seen == self.local(current))
-        {
-            return true;
+        );
+        view.unanswered = self.unanswered;
+        for record in &self.records {
+            if !view
+                .choices
+                .iter()
+                .any(|choice| choice.value == record.value)
+            {
+                let allows = snapshot.and_then(|s| s.allows(key, &record.value).ok());
+                view.choices
+                    .push(SharedChoice::new(record.value.clone(), allows));
+            }
         }
-        self.follows(current)
-            || (record.value == *current && !self.applied.as_ref().is_some_and(|a| a.pinned))
+        view
     }
 }
 
 #[derive(Clone, Copy, PartialEq)]
 pub(super) enum Source {
-    Approved,
+    Delivery,
     Edit,
     Link,
 }
@@ -158,49 +171,30 @@ impl SharedStore {
                 item,
                 seen,
                 value,
-                overrides,
+                local,
             } => {
                 let active = state.active(&writer)?;
                 let previous = active.items.entry(item.clone()).or_default();
-                // Stamping can carry forward an older override. Only the
-                // entry supplied with this edit expresses approval here.
-                let source = if snapshot.values.get(&item).is_some_and(|current| {
-                    overrides.iter().any(|entry| {
-                        entry.target == writer && entry.seen == previous.local(current)
-                    })
-                }) {
-                    Source::Approved
-                } else {
-                    Source::Edit
-                };
+                if let Some(seen) = local {
+                    let current = snapshot.values.get(&item).ok_or_else(conflict)?;
+                    if previous.local(current) != seen || *current != value {
+                        return Err(conflict());
+                    }
+                }
+                snapshot.validate_edit(&item, &value)?;
                 let author = SharedWriter::new(
                     writer.machine,
                     format!("{}:{}", writer.generation, self.incarnation),
                 );
                 (
-                    records::stamp(&previous.records, author, item, seen, value, overrides)?,
-                    source,
+                    records::stamp(&previous.records, author, item, seen, value)?,
+                    Source::Edit,
                 )
             }
             SharedSetParams::Deliver { writer, mut record } => {
-                let active = state.active(&writer)?;
-                let item = active.items.entry(record.item.clone()).or_default();
-                let stale = record.overrides.iter().any(|entry| {
-                    entry.target == writer
-                        && snapshot
-                            .values
-                            .get(&record.item)
-                            .is_none_or(|current| entry.seen != item.local(current))
-                });
+                state.active(&writer)?;
                 record.through.clear();
-                (
-                    record,
-                    if stale {
-                        Source::Edit
-                    } else {
-                        Source::Approved
-                    },
-                )
+                (record, Source::Delivery)
             }
             _ => return Err(invalid("Unknown shared edit")),
         };
@@ -233,20 +227,68 @@ impl SharedStore {
         }
         if changed {
             item.approved = None;
+            if item.applied.is_none() {
+                let matches = item
+                    .candidate()
+                    .is_some_and(|r| snapshot.values.get(&key) == Some(&r.value));
+                if !matches || source == Source::Edit {
+                    item.unanswered = !matches;
+                }
+            }
         }
-        if source == Source::Link && (!changed || item.blocked()) {
-            let view = item.view(&key, snapshot.values.get(&key));
+        if !changed || item.blocked() {
+            let view = item.view(&key, Some(&snapshot));
             if changed || shorter {
                 self.save(&state)?;
             }
             return Ok(view);
         }
+        self.decide(&mut state, snapshot, key, /*record_changed*/ true)
+            .await
+    }
+
+    pub(in crate::app::daemon_host) async fn follow(
+        &self,
+        params: SharedFollowParams,
+    ) -> Result<SharedItem, RpcError> {
+        let _guard = self.lock.lock().await;
+        let (mut state, snapshot) = self.read().await?;
+        let moved = |reason: SharedMoved| conflict().with_data(serde_json::json!(reason));
+        let item = state
+            .active(&params.writer)
+            .map_err(|_| moved(SharedMoved::Shared))?
+            .items
+            .get_mut(&params.item)
+            .ok_or_else(|| moved(SharedMoved::Shared))?;
+        let candidate = item.candidate().ok_or_else(|| moved(SharedMoved::Shared))?;
+        if item.records.len() != params.seen.len()
+            || !item
+                .records
+                .iter()
+                .all(|r| params.seen.iter().any(|s| r.same_change(s)))
+        {
+            return Err(moved(SharedMoved::Shared));
+        }
+        if !snapshot
+            .values
+            .get(&params.item)
+            .is_some_and(|v| item.local(v) == params.local)
+        {
+            return Err(moved(SharedMoved::Local));
+        }
+        let effects = snapshot
+            .allows(&params.item, &candidate.value)
+            .map_err(unusable)?;
+        if effects != params.allows || effects.contains(&SharedEffect::Unknown) {
+            return Err(moved(SharedMoved::Allows));
+        }
+        item.approved = Some((params.local, params.allows));
+        item.unanswered = false;
         self.decide(
             &mut state,
             snapshot,
-            key,
-            /*approve*/ source == Source::Approved,
-            /*record_changed*/ changed || shorter,
+            params.item,
+            /*record_changed*/ true,
         )
         .await
     }
@@ -261,17 +303,13 @@ impl SharedStore {
         if item.blocked() {
             return Ok(false);
         }
-        let [single] = &item.records[..] else {
-            return Ok(false);
-        };
-        if !single.through.is_empty() && self.check_route(&single.through).await.is_err() {
+        if item.candidate().is_none() {
             return Ok(false);
         }
         self.decide(
             &mut state,
             snapshot,
             key.clone(),
-            /*approve*/ false,
             /*record_changed*/ false,
         )
         .await?;
@@ -283,42 +321,60 @@ impl SharedStore {
         state: &mut State,
         snapshot: Snapshot,
         key: SettingKey,
-        approve: bool,
         record_changed: bool,
     ) -> Result<SharedItem, RpcError> {
         let active = state.active.as_mut().ok_or_else(conflict)?;
         let item = active.items.get_mut(&key).ok_or_else(conflict)?;
         let current = snapshot.values.get(&key);
-        let mut consent_changed = false;
-        let pending = match (item.records.as_slice(), current) {
-            ([_], None) => Some(SharedStatus::UpdateRequired),
-            ([record], Some(local)) if item.accepts(local, record, &active.writer) => {
+        let pending = match (item.candidate(), current) {
+            (Some(_), None) => Some(SharedStatus::UpdateRequired),
+            (Some(record), Some(local))
+                if item.approved.is_some()
+                    || item.follows(local)
+                    || (item.applied.is_none() && !item.unanswered && *local == record.value) =>
+            {
                 let value = &record.value;
-                if approve && item.approved.is_none() {
-                    item.approved = Some(item.local(local));
-                    consent_changed = true;
+                let route = item
+                    .records
+                    .iter()
+                    .flat_map(|r| r.through.iter().cloned())
+                    .collect::<std::collections::BTreeSet<_>>();
+                if !route.is_empty() {
+                    if let Err(error) = self.check_route(&route).await {
+                        if item.approved.is_some() && record_changed {
+                            return Err(error);
+                        }
+                        let view = item.view(&key, Some(&snapshot));
+                        if record_changed {
+                            self.save(state)?;
+                        }
+                        return Ok(view);
+                    }
                 }
-                if item.approved.is_none() && snapshot.requires_approval(&key, value) {
-                    // An invalid group cannot be approved into validity.
-                    Some(
-                        snapshot
-                            .check(&key, value)
-                            .err()
-                            .unwrap_or(SharedStatus::ApprovalRequired),
-                    )
-                } else if let Err(reason) = snapshot.usable(&key, value).await {
-                    Some(reason)
-                } else {
-                    let write = Write::Follow(value.clone());
-                    return self.commit(state, snapshot, key, write).await;
+                match snapshot.allows(&key, value) {
+                    Err(reason) => Some(reason),
+                    Ok(effects)
+                        if !effects.is_empty()
+                            && !item.approved.as_ref().is_some_and(|(seen, allowed)| {
+                                *seen == item.local(local) && *allowed == effects
+                            }) =>
+                    {
+                        Some(SharedStatus::ApprovalRequired)
+                    }
+                    _ => match snapshot.usable(&key, value).await {
+                        Err(reason) => Some(reason),
+                        Ok(()) => {
+                            let write = Write::Follow(value.clone());
+                            return self.commit(state, snapshot, key, write).await;
+                        }
+                    },
                 }
             }
             _ => None,
         };
-        let changed =
-            record_changed || consent_changed || item.pending != pending || item.unfinished;
+        let changed = record_changed || item.pending != pending || item.unfinished;
         item.set_pending(pending);
-        let view = item.view(&key, current);
+        let view = item.view(&key, Some(&snapshot));
         if changed {
             self.save(state)?;
         }
@@ -342,10 +398,12 @@ impl SharedStore {
         if item.local(current) != params.local {
             return Err(conflict());
         }
-        snapshot
-            .usable(&key, &params.value)
-            .await
-            .map_err(|_| invalid("Cannot use this value here"))?;
+        if current != &params.value {
+            snapshot
+                .usable(&key, &params.value)
+                .await
+                .map_err(unusable)?;
+        }
         self.commit(&mut state, snapshot, key, Write::Pin(params.value))
             .await
     }
@@ -418,23 +476,19 @@ impl SharedStore {
                             registry::read(&self.config, recovery.as_deref()).await.ok()
                         }
                     };
-                    let current = refreshed.as_ref().and_then(|s| s.values.get(&key));
-                    return Ok(state.active.as_ref().unwrap().items[&key].view(&key, current));
+                    return Ok(
+                        state.active.as_ref().unwrap().items[&key].view(&key, refreshed.as_ref())
+                    );
                 }
             }
             item.applied = item.intent.take();
             item.set_pending(None);
             snapshot.values.insert(key.clone(), value);
         }
-        state
-            .active
-            .as_mut()
-            .unwrap()
-            .items
-            .get_mut(&key)
-            .unwrap()
-            .approved = None;
+        let item = state.active.as_mut().unwrap().items.get_mut(&key).unwrap();
+        item.approved = None;
+        item.unanswered = false;
         self.save(state)?;
-        Ok(state.active.as_ref().unwrap().items[&key].view(&key, snapshot.values.get(&key)))
+        Ok(state.active.as_ref().unwrap().items[&key].view(&key, Some(&snapshot)))
     }
 }

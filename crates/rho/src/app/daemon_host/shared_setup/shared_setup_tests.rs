@@ -41,9 +41,11 @@ pub(super) async fn get(store: &SharedStore, key: &str) -> SharedItem {
         .get()
         .await
         .unwrap()
-        .items
-        .into_iter()
+        .items()
+        .unwrap()
+        .iter()
         .find(|i| i.item.as_str() == key)
+        .cloned()
         .unwrap()
 }
 
@@ -57,7 +59,7 @@ pub(super) fn edit(
         item: item.item.clone(),
         value,
         seen: item.records.iter().flat_map(|r| r.counts.clone()).collect(),
-        overrides: Vec::new(),
+        local: None,
     }
 }
 
@@ -79,13 +81,21 @@ async fn a_hand_edit_survives_a_shared_change_and_a_stale_apply_to_all() {
     fs::write(&file, "[questionnaire]\ntimeout_seconds = 40\n").unwrap();
     let seen = get(&store, TIMEOUT).await;
     assert_eq!(seen.status, SharedStatus::Override);
-    let mut params = edit(&writer, &previous, timeout(90));
-    if let SharedSetParams::Edit { overrides, .. } = &mut params {
-        overrides.push(SharedOverride::new(writer.clone(), seen.local.unwrap()));
+    let mut params = edit(&writer, &previous, timeout(40));
+    if let SharedSetParams::Edit { local, .. } = &mut params {
+        *local = seen.local;
     }
     let text = "[questionnaire]\ntimeout_seconds = 41\n";
     fs::write(&file, text).unwrap();
-    let result = store.set(params).await.unwrap();
+    assert_eq!(
+        store.set(params).await.unwrap_err().error_code(),
+        Some(ErrorCode::ConfigConflict)
+    );
+    assert_eq!(store.offer().await.unwrap().records, previous.records);
+    let result = store
+        .set(edit(&writer, &previous, timeout(90)))
+        .await
+        .unwrap();
     assert_eq!(result.status, SharedStatus::Override);
     assert_eq!(fs::read_to_string(file).unwrap(), text);
     let stale = store
@@ -110,7 +120,6 @@ async fn independent_edits_are_kept_even_when_one_resets_to_not_set() {
         base.item,
         base.records[0].counts.clone(),
         vec![reset(TIMEOUT)],
-        Vec::new(),
     )
     .unwrap();
     store
@@ -166,7 +175,10 @@ async fn offline_peers_stay_listed_until_they_stop_or_lose_access() {
         .unwrap();
     let joined = store.start().await.unwrap();
     let local = joined.writer.unwrap();
-    assert_eq!(joined.machines, vec![local.clone()]);
+    assert_eq!(
+        joined.machines,
+        vec![SharedMachine::new(local.clone(), true)]
+    );
     assert!(joined.can_undo);
     store
         .note_peer(&peer.machine, Some(peer.clone()))
@@ -180,19 +192,28 @@ async fn offline_peers_stay_listed_until_they_stop_or_lose_access() {
     assert!(!changes.has_changed().unwrap());
     assert_eq!(
         store.get().await.unwrap().machines,
-        vec![local.clone(), peer.clone()]
+        vec![
+            SharedMachine::new(local.clone(), true),
+            SharedMachine::new(peer.clone(), false)
+        ]
     );
     store.authorize = |_| Err(invalid("links unavailable"));
     assert!(store.get().await.is_err());
     store.authorize = |_| Ok(Default::default());
-    assert_eq!(store.get().await.unwrap().machines, vec![local.clone()]);
+    assert_eq!(
+        store.get().await.unwrap().machines,
+        vec![SharedMachine::new(local.clone(), true)]
+    );
     store.note_peer(&peer.machine, None).await.unwrap();
     store.authorize = Ok;
     let mut state = store.load().unwrap();
     state.active(&local).unwrap().started = 0;
     store.save(&state).unwrap();
     let after = store.get().await.unwrap();
-    assert_eq!(after.machines, vec![local.clone()]);
+    assert_eq!(
+        after.machines,
+        vec![SharedMachine::new(local.clone(), true)]
+    );
     assert!(!after.can_undo);
     let mut undo = SharedStopParams::new(local);
     undo.undo = true;
@@ -256,7 +277,7 @@ async fn a_full_copy_cannot_supersede_the_original_or_apply_one_side_of_a_confli
 }
 
 #[tokio::test]
-async fn a_per_machine_key_is_never_an_item_or_an_override_sent_to_peers() {
+async fn a_per_machine_key_is_never_shared_even_under_a_different_leader() {
     let dir = TempDir::new().unwrap();
     let store = store(dir.path());
     let writer = store.start().await.unwrap().writer.unwrap();
@@ -267,16 +288,10 @@ async fn a_per_machine_key_is_never_an_item_or_an_override_sent_to_peers() {
         SettingKey::new(key),
         vec![],
         vec![reset(key)],
-        vec![],
     )
     .unwrap();
     assert!(store.receive(&id(), vec![record.clone()]).await.is_err());
     record.item = SettingKey::new(TIMEOUT);
-    record.overrides.push(SharedOverride::new(
-        writer,
-        SharedLocal::new(record.value, None),
-    ));
-    record.value = timeout(55);
     assert!(store.receive(&id(), vec![record]).await.is_err());
     assert!(store.offer().await.unwrap().records.is_empty());
 }
@@ -296,17 +311,27 @@ async fn partial_agents_and_classifier_options_stay_local() {
         .iter()
         .map(|member| reset(member.key().as_str()))
         .collect();
-    let mut params = edit(&writer, &policy, reset);
-    if let SharedSetParams::Edit { overrides, .. } = &mut params {
-        overrides.push(SharedOverride::new(writer, local));
-    }
-    let result = store.set(params).await.unwrap();
-    assert!(matches!(result.status, SharedStatus::Invalid { .. }));
+    let result = store.set(edit(&writer, &policy, reset)).await.unwrap();
+    assert_eq!(result.choices[0].allows, None);
+    let err = store
+        .follow(SharedFollowParams::new(
+            writer,
+            policy.item,
+            result.records,
+            local,
+            vec![],
+        ))
+        .await
+        .unwrap_err();
+    assert!(matches!(
+        serde_json::from_value::<SharedStatus>(err.data.unwrap()).unwrap(),
+        SharedStatus::Invalid { .. }
+    ));
     assert_eq!(fs::read_to_string(file).unwrap(), text);
 }
 
 #[tokio::test]
-async fn rejected_values_wait_outside_config() {
+async fn impossible_edits_never_leave_the_machine() {
     let dir = TempDir::new().unwrap();
     let store = store(dir.path());
     let writer = store.start().await.unwrap().writer.unwrap();
@@ -333,31 +358,18 @@ async fn rejected_values_wait_outside_config() {
             ],
         ),
     ] {
-        let overrides = store
-            .get()
-            .await
-            .unwrap()
-            .items
-            .into_iter()
-            .find(|i| i.item.as_str() == key)
-            .and_then(|i| i.local)
-            .map(|local| SharedOverride::new(writer.clone(), local))
-            .into_iter()
-            .collect();
         let params = SharedSetParams::Edit {
             writer: writer.clone(),
             item: SettingKey::new(key),
-            value: value.clone(),
-            seen: Vec::new(),
-            overrides,
+            value,
+            seen: vec![],
+            local: None,
         };
-        store.set(params).await.unwrap();
-        let result = get(&store, key).await;
-        assert!(matches!(
-            result.status,
-            SharedStatus::UpdateRequired | SharedStatus::Invalid { .. }
-        ));
-        assert_eq!(result.records[0].value, value);
+        assert_eq!(
+            store.set(params).await.unwrap_err().error_code(),
+            Some(ErrorCode::InvalidParams)
+        );
+        assert!(store.offer().await.unwrap().records.is_empty());
     }
     assert!(!dir.path().join("config.toml").exists());
 }
@@ -382,7 +394,6 @@ async fn a_restricted_route_cannot_block_a_trusted_change_in_the_same_exchange()
             base.item.clone(),
             base.records[0].counts.clone(),
             timeout(seconds),
-            Vec::new(),
         )
         .unwrap()
     };
@@ -415,15 +426,7 @@ async fn a_link_cannot_skip_a_restricted_hop_or_loosen_permissions() {
     let initial = get(&store, policy).await;
     let current = initial.local.unwrap().value;
     let peer = SharedWriter::new(id(), "other".into());
-    let mut record = records::stamp(
-        &[],
-        peer.clone(),
-        initial.item,
-        Vec::new(),
-        current,
-        Vec::new(),
-    )
-    .unwrap();
+    let mut record = records::stamp(&[], peer.clone(), initial.item, Vec::new(), current).unwrap();
     record.through.insert(id());
     assert!(store
         .receive(&peer.machine, vec![record.clone()])
@@ -448,8 +451,15 @@ async fn a_link_cannot_skip_a_restricted_hop_or_loosen_permissions() {
         SharedStatus::ApprovalRequired
     );
     assert_eq!(fs::read(&file).unwrap(), before);
+    let waiting = get(&store, policy).await;
     let approved = store
-        .set(SharedSetParams::Deliver { writer, record })
+        .follow(SharedFollowParams::new(
+            writer,
+            waiting.item,
+            waiting.records,
+            waiting.local.unwrap(),
+            waiting.choices[0].allows.clone().unwrap(),
+        ))
         .await
         .unwrap();
     assert_eq!(approved.status, SharedStatus::Following);
@@ -476,7 +486,6 @@ async fn an_edit_racing_the_write_is_reported_as_pending_not_rejected() {
             before.item.clone(),
             before.records[0].counts.clone(),
             timeout(20),
-            Vec::new(),
         )
         .unwrap();
         fs::write(dir.path().join("config.toml"), text).unwrap();
@@ -486,7 +495,7 @@ async fn an_edit_racing_the_write_is_reported_as_pending_not_rejected() {
                 snapshot,
                 before.item,
                 vec![next],
-                apply::Source::Approved,
+                apply::Source::Edit,
             )
             .await
             .unwrap();
@@ -525,4 +534,79 @@ async fn recovery_recognizes_only_the_intended_write() {
         .await
         .unwrap();
     assert_eq!(next.local.unwrap().value, vec![reset(TIMEOUT)]);
+}
+
+#[tokio::test]
+async fn equal_independent_changes_apply_once_and_keep_both_histories() {
+    let home = TempDir::new().unwrap();
+    let receiver = store(home.path());
+    let writer = start(&receiver).await;
+    let base = get(&receiver, TIMEOUT).await;
+    let next = || {
+        records::stamp(
+            &base.records,
+            SharedWriter::new(id(), "peer".into()),
+            base.item.clone(),
+            base.records[0].counts.clone(),
+            timeout(70),
+        )
+        .unwrap()
+    };
+    let batch = vec![next(), next()];
+    receiver.receive(&id(), batch.clone()).await.unwrap();
+    let item = get(&receiver, TIMEOUT).await;
+    assert_eq!(item.status, SharedStatus::Following);
+    assert_eq!(item.local.as_ref().unwrap().value, timeout(70));
+    assert_eq!(item.choices.len(), 1);
+    assert_eq!(item.records.len(), 2);
+    let next = receiver
+        .set(edit(&writer, &item, timeout(80)))
+        .await
+        .unwrap();
+    assert!(batch.iter().all(|r| next.records[0].covers(r)));
+}
+
+#[tokio::test]
+async fn a_difference_is_not_resolved_by_the_shared_value_passing_through_it() {
+    let home = TempDir::new().unwrap();
+    fs::write(
+        home.path().join("config.toml"),
+        "[questionnaire]\ntimeout_seconds = 40\n",
+    )
+    .unwrap();
+    let first = store(home.path());
+    let writer = first.start().await.unwrap().writer.unwrap();
+    let mut restarted = store(home.path());
+    restarted.machine = first.machine.clone();
+    let peer = SharedWriter::new(id(), "other".into());
+    for (daemon, seconds) in [(&first, 60), (&restarted, 40), (&restarted, 80)] {
+        let view = get(daemon, TIMEOUT).await;
+        let counts = view.records.iter().flat_map(|r| r.counts.clone()).collect();
+        let record = records::stamp(
+            &view.records,
+            peer.clone(),
+            view.item,
+            counts,
+            timeout(seconds),
+        )
+        .unwrap();
+        daemon.receive(&peer.machine, vec![record]).await.unwrap();
+        let held = get(daemon, TIMEOUT).await;
+        assert!(held.unanswered);
+        assert_eq!(held.local.unwrap().value, timeout(40));
+    }
+    let held = get(&restarted, TIMEOUT).await;
+    let answered = restarted
+        .follow(SharedFollowParams::new(
+            writer,
+            held.item,
+            held.records,
+            held.local.unwrap(),
+            vec![],
+        ))
+        .await
+        .unwrap();
+    assert!(!answered.unanswered);
+    assert_eq!(answered.status, SharedStatus::Following);
+    assert_eq!(answered.local.unwrap().value, timeout(80));
 }

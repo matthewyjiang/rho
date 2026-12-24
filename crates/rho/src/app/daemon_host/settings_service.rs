@@ -5,8 +5,8 @@
 
 use super::*;
 use rho_protocol::methods::{
-    SharedGetParams, SharedItem, SharedOnlyHereParams, SharedSetParams, SharedSetup,
-    SharedStartParams, SharedStopParams, SharedStopResponse,
+    SharedFollowParams, SharedGetParams, SharedItem, SharedOnlyHereParams, SharedSetParams,
+    SharedSetup, SharedStartParams, SharedStopParams, SharedStopResponse,
 };
 
 impl SettingsService for DaemonHost {
@@ -39,6 +39,10 @@ impl SettingsService for DaemonHost {
 
     async fn shared_only_here(&self, params: SharedOnlyHereParams) -> Result<SharedItem, RpcError> {
         self.shared_setup.only_here(params).await
+    }
+
+    async fn shared_follow(&self, params: SharedFollowParams) -> Result<SharedItem, RpcError> {
+        self.shared_setup.follow(params).await
     }
 
     async fn get_monitor(

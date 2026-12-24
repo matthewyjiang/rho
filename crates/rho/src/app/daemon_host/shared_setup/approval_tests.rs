@@ -34,8 +34,8 @@ fn bypass(model: Option<&str>) -> SharedValue {
     ]
 }
 
-async fn following(home: &Path) -> (SharedStore, SharedWriter, SharedItem) {
-    std::fs::write(home.join("config.toml"), SUPERVISED).unwrap();
+async fn following(home: &Path, config: &str) -> (SharedStore, SharedWriter, SharedItem) {
+    std::fs::write(home.join("config.toml"), config).unwrap();
     let mut store = store(home);
     store.test_auths = Some(Vec::new());
     let writer = store.start().await.unwrap().writer.unwrap();
@@ -47,17 +47,17 @@ async fn following(home: &Path) -> (SharedStore, SharedWriter, SharedItem) {
 }
 
 async fn linked(store: &SharedStore, base: &SharedItem, model: &str) -> SharedItem {
-    let peer = SharedWriter::new(id(), "peer".into());
+    let peer = SharedWriter::new(id(), Uuid::new_v4().to_string());
     let mut next = records::stamp(
         &base.records,
         peer.clone(),
         base.item.clone(),
         base.records[0].counts.clone(),
         bypass(Some(model)),
-        vec![],
     )
     .unwrap();
     next.through.insert(peer.machine);
+    next.through.insert(id());
     let (state, snapshot) = store.read().await.unwrap();
     store
         .accept(
@@ -71,229 +71,207 @@ async fn linked(store: &SharedStore, base: &SharedItem, model: &str) -> SharedIt
         .unwrap()
 }
 
-fn approve(writer: &SharedWriter, item: &SharedItem, value: SharedValue) -> SharedSetParams {
-    let mut params = edit(writer, item, value);
-    if let SharedSetParams::Edit { overrides, .. } = &mut params {
-        overrides.push(SharedOverride::new(
-            writer.clone(),
-            item.local.clone().unwrap(),
-        ));
-    }
-    params
-}
-
-#[tokio::test]
-async fn editing_only_the_model_does_not_approve_a_pending_looser_mode() {
-    let home = tempfile::tempdir().unwrap();
-    let (store, writer, base) = following(home.path()).await;
-    let waiting = linked(&store, &base, "gpt-5.5").await;
-    let edited = store
-        .set(edit(&writer, &waiting, bypass(None)))
-        .await
-        .unwrap();
-    assert_eq!(edited.status, SharedStatus::ApprovalRequired);
-    assert_eq!(waiting.status, SharedStatus::ApprovalRequired);
-    assert_eq!(get(&store, MODE).await, edited);
-    assert_eq!(
-        std::fs::read_to_string(home.path().join("config.toml")).unwrap(),
-        SUPERVISED
-    );
-    let allowed = store
-        .set(approve(&writer, &edited, bypass(None)))
-        .await
-        .unwrap();
-    assert_eq!(allowed.status, SharedStatus::Following);
-}
-
-#[tokio::test]
-async fn signing_in_does_not_approve_an_edit_with_an_empty_route() {
-    let home = tempfile::tempdir().unwrap();
-    let (mut store, writer, base) = following(home.path()).await;
-    let waiting = linked(&store, &base, "gpt-5.5").await;
-    let edited = store
-        .set(edit(&writer, &waiting, bypass(Some("gpt-5.4"))))
-        .await
-        .unwrap();
-    assert!(edited.records[0].through.is_empty());
-    store.test_auths = Some(vec!["api-key".into()]);
-    let retried = get(&store, MODE).await;
-    assert_eq!(retried.status, SharedStatus::ApprovalRequired);
-    assert_eq!(retried.local, base.local);
-    assert_eq!(edited.status, SharedStatus::ApprovalRequired);
-}
-
-#[tokio::test]
-async fn resolving_a_conflict_requires_a_choice_of_the_looser_mode_here() {
-    let home = tempfile::tempdir().unwrap();
-    let (store, writer, base) = following(home.path()).await;
-    linked(&store, &base, "gpt-5.5").await;
-    let conflict = linked(&store, &base, "gpt-5.4").await;
-    assert_eq!(conflict.status, SharedStatus::Conflict);
-    let settled = store
-        .set(edit(&writer, &conflict, bypass(None)))
-        .await
-        .unwrap();
-    assert_eq!(settled.status, SharedStatus::ApprovalRequired);
-    assert_eq!(settled.local, base.local);
-}
-
-#[tokio::test]
-async fn an_explicit_choice_approves_even_while_settling_a_conflict() {
-    for conflict in [false, true] {
-        let home = tempfile::tempdir().unwrap();
-        let (store, writer, base) = following(home.path()).await;
-        let item = if conflict {
-            linked(&store, &base, "gpt-5.5").await;
-            linked(&store, &base, "gpt-5.4").await
-        } else {
-            base
-        };
-        let result = store
-            .set(approve(&writer, &item, bypass(None)))
-            .await
-            .unwrap();
-        assert_eq!(result.status, SharedStatus::Following);
-        assert_eq!(result.local.unwrap().value, bypass(None));
-    }
-}
-
-#[tokio::test]
-async fn approval_survives_a_restart_but_not_a_new_record_or_local_edit() {
-    enum Change {
-        Restart,
-        NewRecord,
-        LocalEdit,
-        MatchingEdit,
-    }
-    for change in [
-        Change::Restart,
-        Change::NewRecord,
-        Change::LocalEdit,
-        Change::MatchingEdit,
-    ] {
-        let home = tempfile::tempdir().unwrap();
-        let (first, writer, base) = following(home.path()).await;
-        let waiting = linked(&first, &base, "gpt-5.5").await;
-        assert_eq!(waiting.status, SharedStatus::ApprovalRequired);
-        let approved = first
-            .set(SharedSetParams::Deliver {
-                writer,
-                record: waiting.records[0].clone(),
-            })
-            .await
-            .unwrap();
-        assert!(matches!(
-            approved.status,
-            SharedStatus::SignInRequired { .. }
-        ));
-        let mut restarted = store(home.path());
-        restarted.machine = first.machine;
-        restarted.test_auths = Some(vec!["api-key".into()]);
-        let expected = match change {
-            Change::Restart => SharedStatus::Following,
-            Change::MatchingEdit => {
-                std::fs::write(home.path().join("config.toml"), "[internal_agents.permission-classifier]\nprovider = 'openai'\nmodel = 'gpt-5.5'\n").unwrap();
-                SharedStatus::Following
-            }
-            Change::NewRecord => {
-                linked(&restarted, &approved, "gpt-5.5").await;
-                SharedStatus::ApprovalRequired
-            }
-            Change::LocalEdit => {
-                let file = home.path().join("config.toml");
-                std::fs::write(&file, "[behavior]\npermission_mode = 'plan'\n").unwrap();
-                let view = restarted.start().await.unwrap();
-                let status = view
-                    .items
-                    .iter()
-                    .find(|item| item.item.as_str() == MODE)
-                    .unwrap();
-                assert_eq!(status.status, SharedStatus::Override);
-                std::fs::write(file, SUPERVISED).unwrap();
-                SharedStatus::ApprovalRequired
-            }
-        };
-        let actual = get(&restarted, MODE).await;
-        assert_eq!(actual.status, expected);
-        let value = if expected == SharedStatus::Following {
-            bypass(Some("gpt-5.5"))
-        } else {
-            base.local.unwrap().value
-        };
-        assert_eq!(actual.local.unwrap().value, value);
-    }
-}
-
-#[tokio::test]
-async fn an_inherited_override_does_not_approve_the_next_edit() {
-    let home = tempfile::tempdir().unwrap();
-    let (store, writer, base) = following(home.path()).await;
-    let signed_out = store
-        .set(approve(&writer, &base, bypass(Some("gpt-5.5"))))
-        .await
-        .unwrap();
-    assert!(matches!(
-        signed_out.status,
-        SharedStatus::SignInRequired { .. }
-    ));
-    let next = store
-        .set(edit(&writer, &signed_out, bypass(None)))
-        .await
-        .unwrap();
-    assert_eq!(next.status, SharedStatus::ApprovalRequired);
-    let (state, snapshot) = store.read().await.unwrap();
-    store
-        .reconsider(state, snapshot, next.item.clone())
-        .await
-        .unwrap();
-    assert_eq!(get(&store, MODE).await, next);
-}
-
-#[tokio::test]
-async fn a_stale_delivery_needs_a_fresh_local_choice() {
-    let home = tempfile::tempdir().unwrap();
-    let (store, writer, base) = following(home.path()).await;
-    let file = home.path().join("config.toml");
-    std::fs::write(&file, "[behavior]\npermission_mode = 'plan'\n").unwrap();
-    let seen = get(&store, MODE).await.local.unwrap();
-    let peer = SharedWriter::new(id(), "peer".into());
-    let mut next = records::stamp(
-        &base.records,
-        peer.clone(),
-        base.item.clone(),
-        base.records[0].counts.clone(),
-        bypass(None),
-        vec![SharedOverride::new(writer.clone(), seen)],
+fn follow(writer: &SharedWriter, item: &SharedItem) -> SharedFollowParams {
+    SharedFollowParams::new(
+        writer.clone(),
+        item.item.clone(),
+        item.records.clone(),
+        item.local.clone().unwrap(),
+        item.choices[0].allows.clone().unwrap(),
     )
-    .unwrap();
-    next.through.insert(peer.machine);
-    let (state, snapshot) = store.read().await.unwrap();
-    let pending = store
-        .accept(
-            state,
-            snapshot,
-            base.item,
-            vec![next.clone()],
-            apply::Source::Link,
-        )
-        .await
-        .unwrap();
-    assert_eq!(pending.status, SharedStatus::ApprovalRequired);
-    std::fs::write(&file, SUPERVISED).unwrap();
+}
+
+#[tokio::test]
+async fn neither_delivery_nor_editing_the_classifier_approves_a_looser_mode() {
+    let home = tempfile::tempdir().unwrap();
+    let (mut store, writer, base) = following(home.path(), SUPERVISED).await;
+    store.test_auths = Some(vec!["api-key".into()]);
+    let waiting = linked(&store, &base, "gpt-5.5").await;
+    assert_eq!(waiting.status, SharedStatus::ApprovalRequired);
+    assert_eq!(waiting.local, base.local);
     let delivered = store
         .set(SharedSetParams::Deliver {
             writer: writer.clone(),
-            record: next,
+            record: waiting.records[0].clone(),
         })
         .await
         .unwrap();
     assert_eq!(delivered.status, SharedStatus::ApprovalRequired);
     assert_eq!(delivered.local, base.local);
-    assert_eq!(get(&store, MODE).await, delivered);
-    let accepted = store
-        .set(approve(&writer, &delivered, bypass(None)))
+    let edited = store
+        .set(edit(&writer, &delivered, bypass(Some("gpt-5.4"))))
         .await
         .unwrap();
+    assert_eq!(edited.status, SharedStatus::ApprovalRequired);
+    assert_eq!(get(&store, MODE).await.local, base.local);
+    let accepted = store.follow(follow(&writer, &edited)).await.unwrap();
     assert_eq!(accepted.status, SharedStatus::Following);
-    assert_eq!(accepted.local.unwrap().value, bypass(None));
+    assert_eq!(accepted.local.unwrap().value, bypass(Some("gpt-5.4")));
+}
+
+// Covers: a stale yes must identify which observation needs refreshing.
+// Owner: shared setup's follow RPC.
+#[tokio::test]
+async fn follow_rejects_changed_records_local_value_revision_or_effects() {
+    let home = tempfile::tempdir().unwrap();
+    let (store, writer, base) = following(home.path(), SUPERVISED).await;
+    let waiting = linked(&store, &base, "gpt-5.5").await;
+    let shown = follow(&writer, &waiting);
+    assert!(shown.allows.iter().any(|effect| matches!(
+        effect,
+        SharedEffect::Mode { key, from, .. } if key.as_str() == MODE && from == "supervised"
+    )));
+    assert!(shown.allows.iter().any(|effect| matches!(
+        effect,
+        SharedEffect::Classifier { key, from: None, to: Some(target) }
+            if key.as_str() == MODEL
+                && matches!(&target.model, ModelSelection::Rho { model, .. } if model == "gpt-5.5")
+    )));
+    let mut record = shown.clone();
+    record.seen[0].value = bypass(None);
+    let mut local = shown.clone();
+    local.local.value = bypass(None);
+    let mut revision = shown.clone();
+    revision.local.revision = Some(Uuid::new_v4().to_string());
+    let mut unknown = shown.clone();
+    unknown
+        .allows
+        .push(serde_json::from_value(serde_json::json!({"kind":"future_effect"})).unwrap());
+    let mut effects = shown;
+    effects.allows.pop();
+    for (params, moved) in [
+        (record, SharedMoved::Shared),
+        (local, SharedMoved::Local),
+        (revision, SharedMoved::Local),
+        (effects, SharedMoved::Allows),
+        (unknown, SharedMoved::Allows),
+    ] {
+        let error = store.follow(params).await.unwrap_err();
+        assert_eq!(error.error_code(), Some(ErrorCode::ConfigConflict));
+        assert_eq!(error.data, Some(serde_json::json!(moved)));
+    }
+    assert_eq!(get(&store, MODE).await, waiting);
+}
+
+#[tokio::test]
+async fn a_pinned_follow_survives_restart_and_a_shorter_route_until_sign_in() {
+    let home = tempfile::tempdir().unwrap();
+    let (first, writer, base) = following(home.path(), SUPERVISED).await;
+    let local = base.local.clone().unwrap();
+    let pinned = first
+        .only_here(SharedOnlyHereParams::new(
+            writer.clone(),
+            base.item.clone(),
+            base.records[0].counts.clone(),
+            local.clone(),
+            local.value,
+        ))
+        .await
+        .unwrap();
+    let waiting = linked(&first, &pinned, "gpt-5.5").await;
+    assert_eq!(waiting.status, SharedStatus::Override);
+    let pending = first.follow(follow(&writer, &waiting)).await.unwrap();
+    assert!(matches!(
+        pending.status,
+        SharedStatus::SignInRequired { .. }
+    ));
+    assert_eq!(pending.local, pinned.local);
+    let direct = first
+        .set(SharedSetParams::Deliver {
+            writer,
+            record: pending.records[0].clone(),
+        })
+        .await
+        .unwrap();
+    assert!(direct.records[0].through.len() < pending.records[0].through.len());
+    let mut restarted = store(home.path());
+    restarted.machine = first.machine;
+    restarted.test_auths = Some(vec!["api-key".into()]);
+    let applied = get(&restarted, MODE).await;
+    assert_eq!(applied.status, SharedStatus::Following);
+    assert_eq!(applied.local.unwrap().value, bypass(Some("gpt-5.5")));
+}
+
+// Covers: even a temporary change invalidates an outstanding yes.
+// Owner: shared setup retry after sign-in.
+#[tokio::test]
+async fn a_new_record_or_local_edit_revokes_consent_while_signed_out() {
+    for newer_record in [false, true] {
+        let home = tempfile::tempdir().unwrap();
+        let (mut store, writer, base) = following(home.path(), SUPERVISED).await;
+        let waiting = linked(&store, &base, "gpt-5.5").await;
+        let pending = store.follow(follow(&writer, &waiting)).await.unwrap();
+        assert!(matches!(
+            pending.status,
+            SharedStatus::SignInRequired { .. }
+        ));
+        if newer_record {
+            linked(&store, &pending, "gpt-5.5").await;
+        } else {
+            let file = home.path().join("config.toml");
+            std::fs::write(&file, "[behavior]\npermission_mode = 'plan'\n").unwrap();
+            assert_eq!(get(&store, MODE).await.status, SharedStatus::Override);
+            std::fs::write(file, SUPERVISED).unwrap();
+        }
+        store.test_auths = Some(vec!["api-key".into()]);
+        let actual = get(&store, MODE).await;
+        assert_eq!(actual.status, SharedStatus::ApprovalRequired);
+        assert_eq!(actual.local, base.local);
+    }
+}
+
+#[tokio::test]
+async fn changing_only_the_effective_classifier_revokes_consent_during_sign_in() {
+    let home = tempfile::tempdir().unwrap();
+    let config = format!("{SUPERVISED}[{MODEL}]\nprovider = 'openai'\nmodel = 'gpt-5.4'\nkind = 'text'\nallow_threshold_percent = 80\n");
+    let (mut store, writer, base) = following(home.path(), &config).await;
+    let waiting = linked(&store, &base, "gpt-5.5").await;
+    let pending = store.follow(follow(&writer, &waiting)).await.unwrap();
+    assert!(matches!(
+        pending.status,
+        SharedStatus::SignInRequired { .. }
+    ));
+    std::fs::write(home.path().join("config.toml"), config.replace("80", "90")).unwrap();
+    store.test_auths = Some(vec!["api-key".into()]);
+    let changed = get(&store, MODE).await;
+    assert_eq!(changed.local, waiting.local);
+    assert_eq!(changed.records, waiting.records);
+    assert_ne!(changed.choices, waiting.choices);
+    assert_eq!(changed.status, SharedStatus::ApprovalRequired);
+}
+
+#[tokio::test]
+async fn a_conversation_model_approval_cannot_survive_changed_classifier_inheritance() {
+    let home = tempfile::tempdir().unwrap();
+    let file = home.path().join("config.toml");
+    let text = format!("[model]\nprovider = 'openai'\nmodel = 'gpt-5.4'\nauth = 'api-key'\n[{MODEL}]\nreasoning = 'high'\n");
+    std::fs::write(&file, &text).unwrap();
+    let mut daemon = store(home.path());
+    daemon.test_auths = Some(Vec::new());
+    let writer = daemon.start().await.unwrap().writer.unwrap();
+    let current = get(&daemon, CONVERSATION_MODEL).await;
+    let value = vec![SettingChange::Set {
+        key: current.item.clone(),
+        value: SettingValue::Model(ModelSelection::Rho {
+            provider: "openai".into(),
+            model: "gpt-5.5".into(),
+        }),
+    }];
+    let proposal = daemon.set(edit(&writer, &current, value)).await.unwrap();
+    let yes = follow(&writer, &proposal);
+    assert!(matches!(
+        yes.allows.as_slice(),
+        [SharedEffect::Classifier { .. }]
+    ));
+    let pending = daemon.follow(yes).await.unwrap();
+    assert!(matches!(
+        pending.status,
+        SharedStatus::SignInRequired { .. }
+    ));
+    std::fs::write(&file, text.replace("high", "low")).unwrap();
+    daemon.test_auths = Some(vec!["api-key".into()]);
+    let changed = get(&daemon, CONVERSATION_MODEL).await;
+    assert_eq!(changed.local, proposal.local);
+    assert_ne!(changed.choices, proposal.choices);
+    assert_eq!(changed.status, SharedStatus::Override);
 }

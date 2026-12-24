@@ -6,17 +6,20 @@ use std::collections::{BTreeMap, BTreeSet};
 use super::{ReadError, WriteOutcome};
 
 use rho_protocol::{
-    methods::{SharedRecord, SharedStatus, SharedValue, CONVERSATION_MODEL},
-    ClientEnvironment, ErrorCode, RpcError, SettingChange, SettingEntry, SettingKey, SettingValue,
-    ValueSource,
+    methods::{
+        SharedClassifier, SharedEffect, SharedRecord, SharedStatus, SharedValue, CONVERSATION_MODEL,
+    },
+    ClientEnvironment, ErrorCode, ModelSelection, RpcError, SettingChange, SettingEntry,
+    SettingKey, SettingValue, ValueSource,
 };
 
 use crate::{
     agent::PERMISSION_CLASSIFIER_AGENT_ID,
     app::daemon_host::{auth, settings::ConfigStore},
     config::{
-        agent_values, apply_agent_changes, parse_search_endpoint_url, resolve_document, Config,
-        ConfigDocument, InternalAgentTarget,
+        agent_schema, agent_values, apply_agent_changes, parse_search_endpoint_url,
+        resolve_document, Config, ConfigDocument, InternalAgentModelConfig, InternalAgentTarget,
+        ModelKind,
     },
     permission::PermissionMode,
 };
@@ -38,8 +41,7 @@ fn endpoint(key: &str) -> bool {
     key.starts_with("web_search.") && key.ends_with("_url")
 }
 
-/// Check even values that will only be stored or forwarded, including the
-/// previous values carried by overrides. A URL can carry a saved key.
+/// Check even values that will only be forwarded. A URL can carry a saved key.
 fn safe_to_store(value: &SharedValue) -> bool {
     value.iter().all(|change| match change {
         SettingChange::Set { key, value } if endpoint(key.as_str()) => {
@@ -141,22 +143,88 @@ fn invalid(message: &str) -> SharedStatus {
     }
 }
 
+fn classifier(agent: &InternalAgentModelConfig) -> SharedClassifier {
+    let reasoning = agent.reasoning.map(|level| level.to_string());
+    match &agent.target {
+        InternalAgentTarget::ClaudeCli { model } => {
+            let selection = ModelSelection::ClaudeCli {
+                model: model.clone(),
+            };
+            SharedClassifier::new(selection, reasoning, /*auth*/ None)
+        }
+        InternalAgentTarget::Rho(rho) => {
+            let selection = ModelSelection::Rho {
+                provider: rho.provider.clone(),
+                model: rho.model.clone(),
+            };
+            let mut result = SharedClassifier::new(selection, reasoning, Some(rho.auth.clone()));
+            result.kind = rho.kind.map(|kind| match kind {
+                ModelKind::Decision => "decision".into(),
+                ModelKind::Text => "text".into(),
+            });
+            result.allow_threshold_percent = rho.allow_threshold_percent;
+            result
+        }
+    }
+}
+
 impl Snapshot {
     /// Keep unknown settings for newer machines, but never relay a known
-    /// machine-only setting, even as a previous value in an override.
+    /// machine-only setting.
     pub(super) fn admits(&self, record: &SharedRecord) -> bool {
-        let allowed = |value: &SharedValue| {
-            safe_to_store(value)
-                && value
-                    .iter()
-                    .all(|member| !self.excluded.contains(member.key()))
-        };
         !self.excluded.contains(&record.item)
-            && allowed(&record.value)
+            && safe_to_store(&record.value)
             && record
-                .overrides
+                .value
                 .iter()
-                .all(|entry| allowed(&entry.seen.value))
+                .all(|member| !self.excluded.contains(member.key()))
+    }
+
+    /// Validate publication against the schema, not this machine's possibly
+    /// incomplete groups, sign-in choices or local classifier options.
+    pub(super) fn validate_edit(
+        &self,
+        item: &SettingKey,
+        value: &SharedValue,
+    ) -> Result<(), RpcError> {
+        let refused = || RpcError::new(ErrorCode::InvalidParams, "invalid shared settings group");
+        let schema = agent_schema().schema;
+        let keys: BTreeSet<_> = schema
+            .settings
+            .into_iter()
+            .map(|spec| spec.key)
+            .filter(|key| leader(key.as_str()) == item.as_str() && !self.excluded.contains(key))
+            .collect();
+        if keys.is_empty()
+            || !keys.iter().eq(value.iter().map(SettingChange::key))
+            || !safe_to_store(value)
+        {
+            return Err(refused());
+        }
+        let mut doc = ConfigDocument::default();
+        // Alias definitions are local. Supply a neutral target for each name.
+        for member in value {
+            let SettingChange::Set {
+                value: SettingValue::Model(selection),
+                ..
+            } = member
+            else {
+                continue;
+            };
+            if let ModelSelection::Rho { provider, model } = selection {
+                if provider.trim().is_empty() || model.trim().is_empty() {
+                    return Err(refused());
+                }
+                if let Some(name) = model.strip_prefix('@') {
+                    doc.set_item_at(
+                        &["model", "aliases", name],
+                        Some(toml_edit::value("target")),
+                    );
+                }
+            }
+        }
+        let (config, _) = apply_agent_changes(&mut doc, value).map_err(|_| refused())?;
+        Self::check_stored(&doc, &config, value).map_err(|_| refused())
     }
 
     fn preview(&self, item: &SettingKey, value: &SharedValue) -> Result<Config, SharedStatus> {
@@ -233,7 +301,16 @@ impl Snapshot {
         {
             return Err(invalid("auto needs a permission classifier model"));
         }
-        let mut entries = agent_values(&doc, &config);
+        Self::check_stored(&doc, &config, value)?;
+        Ok(config)
+    }
+
+    fn check_stored(
+        doc: &ConfigDocument,
+        config: &Config,
+        value: &SharedValue,
+    ) -> Result<(), SharedStatus> {
+        let mut entries = agent_values(doc, config);
         for proposed in value {
             let key = proposed.key();
             let actual = entries
@@ -243,7 +320,7 @@ impl Snapshot {
                 return Err(invalid("this machine cannot keep the selected value"));
             }
         }
-        Ok(config)
+        Ok(())
     }
 
     pub(super) fn check(&self, item: &SettingKey, value: &SharedValue) -> Result<(), SharedStatus> {
@@ -308,19 +385,56 @@ impl Snapshot {
         Ok(())
     }
 
-    pub(super) fn requires_approval(&self, item: &SettingKey, value: &SharedValue) -> bool {
-        let Ok(after) = self.preview(item, value) else {
-            return true;
-        };
+    pub(super) fn allows(
+        &self,
+        item: &SettingKey,
+        value: &SharedValue,
+    ) -> Result<Vec<SharedEffect>, SharedStatus> {
+        let current = self.values.get(item).ok_or(SharedStatus::UpdateRequired)?;
+        let mut effects = Vec::new();
+        let sensitive =
+            matches!(item.as_str(), PERMISSION | CONVERSATION_MODEL) || endpoint(item.as_str());
+        if current == value || !sensitive {
+            return Ok(effects);
+        }
+        let after = self.preview(item, value)?;
+        if endpoint(item.as_str()) {
+            let url = |group: &SharedValue| match group.first() {
+                Some(SettingChange::Set {
+                    value: SettingValue::Text(url),
+                    ..
+                }) => Some(url.clone()),
+                _ => None,
+            };
+            effects.push(SharedEffect::Endpoint {
+                key: item.clone(),
+                from: url(current),
+                to: url(value),
+            });
+        }
+        if after.permission_mode.restrictiveness_rank()
+            > self.config.permission_mode.restrictiveness_rank()
+        {
+            effects.push(SharedEffect::Mode {
+                key: SettingKey::new(PERMISSION),
+                from: self.config.permission_mode.to_string(),
+                to: after.permission_mode.to_string(),
+            });
+        }
         // A partial classifier can inherit its model, provider or auth from
         // the conversation model. Its own TOML need not have changed.
-        after.internal_agent_model(PERMISSION_CLASSIFIER_AGENT_ID)
-            != self
-                .config
-                .internal_agent_model(PERMISSION_CLASSIFIER_AGENT_ID)
-            || after.permission_mode.restrictiveness_rank()
-                > self.config.permission_mode.restrictiveness_rank()
-            || (endpoint(item.as_str()) && self.values.get(item) != Some(value))
+        let from = self
+            .config
+            .internal_agent_model(PERMISSION_CLASSIFIER_AGENT_ID);
+        let to = after.internal_agent_model(PERMISSION_CLASSIFIER_AGENT_ID);
+        if from != to {
+            effects.push(SharedEffect::Classifier {
+                key: SettingKey::new("internal_agents.permission-classifier"),
+                from: from.map(classifier),
+                to: to.map(classifier),
+            });
+        }
+        Ok(effects)
     }
 
     pub(super) async fn write(
