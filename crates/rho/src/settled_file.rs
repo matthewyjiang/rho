@@ -162,6 +162,8 @@ impl<'a> Reading<'a> {
         };
         if !last.is_some_and(|last| reading.look.found_the_same_as(&last.look)) {
             reading.quiet = reading.quiet_time();
+            // Younger than that, a save may be pausing right now: it gets the
+            // whole time from here.
             let age = reading.look.age();
             if age >= QUIET && !last.is_some_and(|last| reading.lost_some_of(last)) {
                 reading.same_before = age;
