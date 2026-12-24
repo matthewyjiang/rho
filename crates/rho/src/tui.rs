@@ -670,6 +670,8 @@ struct App {
     /// The report the person last asked the daemon for and still waits on;
     /// see `daemon_reports`.
     awaited_daemon_report: Option<rho_protocol::SessionReport>,
+    /// Why the session's hooks did not reload, as the transcript last said.
+    hooks_refusal_shown: Option<String>,
     /// The rails' job-list polling for the daemon session.
     daemon_rail: daemon_jobs::DaemonRail,
     /// The session's pull requests, and when to ask for them again.
