@@ -14,19 +14,17 @@ use std::{
 
 use pretty_assertions::assert_eq;
 use rho_protocol::{
-    methods::{JobList, SessionObserve},
-    Client, JobKind, JobListParams, SessionId, SessionObserveParams, SessionWorktree,
+    methods::{JobList, SessionObserve, WorktreeDelete, WorktreeList, WorktreePrune},
+    Client, ClientError, ErrorCode, JobKind, JobListParams, SessionId, SessionObserveParams,
+    SessionWorktree, WorktreeDeleteParams, WorktreeListParams, WorktreePruneParams,
+    WorktreeToDelete, WorktreeVerdict,
 };
 
 use super::{
     detach::{attach, detach, session_of},
     git_repo::{git, init_repo},
-    sessions::{settled, settled_job, Sandbox},
+    sessions::{settled, settled_job, Sandbox, UNLOAD_SOON},
 };
-
-/// What a daemon these tests start unloads its idle sessions after, so a
-/// finished session's worktree is not in use for long.
-const UNLOAD_SOON: [&str; 2] = ["--unload-idle-after", "100ms"];
 
 /// `rho worktrees prune` with `args` against the fixture in `mode`.
 fn prune(sandbox: &Sandbox, mode: &str, args: &[&str]) -> Output {
@@ -102,6 +100,7 @@ async fn prune_removes_only_clean_merged_worktrees_and_keeps_their_branches() {
         &["merge", "--quiet", "--squash", merged.branch.as_str()],
     );
     git(&sandbox.workspace, &["commit", "--quiet", "-m", "squash"]);
+    git(&dirty.path, &["checkout", "--quiet", "-b", "switched"]);
     std::fs::write(dirty.path.join("notes.txt"), "draft").unwrap();
     commit(&unmerged.path, "unmerged.txt");
     let on_disk = || [&merged, &dirty, &unmerged].map(|worktree| worktree.path.exists());
@@ -144,11 +143,12 @@ async fn prune_removes_only_clean_merged_worktrees_and_keeps_their_branches() {
     );
 }
 
-/// `rho worktrees status` against the fixture in `mode`.
+/// `rho worktrees status` against the fixture in `mode`, by the command's
+/// other name, `rho worktree`.
 fn status(sandbox: &Sandbox, mode: &str) -> Output {
     sandbox
         .rho(mode)
-        .args(["worktrees", "status"])
+        .args(["worktree", "status"])
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .output()
@@ -344,16 +344,67 @@ async fn prune_leaves_a_running_sessions_worktree_alone() {
 }
 
 // Covers: `rho worktrees prune` removes a finished session's clean, merged
-// worktree, and attaching to the session later adds it back on its kept
-// branch, so the session works where it did.
+// worktree after its creating checkout disappeared. The child cannot prove
+// its own merge, and reopening still restores its branch.
 // Owner: daemon worktree cleanup through `rho worktrees prune` and the
 // daemon's reopen.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_reopened_session_gets_its_removed_worktree_back() {
-    let sandbox = Sandbox::new();
+    let mut sandbox = Sandbox::new();
     init_repo(&sandbox.workspace);
+    let main = sandbox.workspace.clone();
     let client = sandbox.start_daemon_with("fixed", &UNLOAD_SOON).await;
+    sandbox.workspace = main.with_file_name("parent");
+    let parent = sandbox.workspace.to_str().unwrap().to_owned();
+    git(&main, &["worktree", "add", "-b", "parent", &parent]);
     let (session, worktree) = finished_worktree_session(&sandbox, &client).await;
+    assert_eq!(worktree.origin, sandbox.workspace);
+    sandbox.workspace = main;
+    let check = async || {
+        let response = client
+            .request::<WorktreePrune>(&WorktreePruneParams {
+                dry_run: true,
+                measure: false,
+            })
+            .await
+            .unwrap();
+        let [report] = response.worktrees.as_slice() else {
+            panic!("{response:?}")
+        };
+        assert_eq!(report.worktree, worktree);
+        report.verdict.clone()
+    };
+    assert_eq!(
+        check().await,
+        WorktreeVerdict::Merged {
+            base: "parent".into()
+        }
+    );
+    git(&sandbox.workspace, &["worktree", "remove", &parent]);
+    std::fs::create_dir(&parent).unwrap();
+    assert!(matches!(check().await, WorktreeVerdict::Failed { .. }));
+    std::fs::remove_dir(&parent).unwrap();
+    commit(&worktree.path, "child.txt");
+    assert_eq!(
+        check().await,
+        WorktreeVerdict::Unmerged {
+            base: "main".into()
+        }
+    );
+    git(
+        &sandbox.workspace,
+        &["merge", "--ff-only", &worktree.branch],
+    );
+    let check = prune(&sandbox, "fixed", &["--dry-run"]);
+    assert_eq!(
+        sorted_lines(&check),
+        vec![line(
+            "would remove",
+            &worktree,
+            "clean and merged into main; the branch stays"
+        )],
+        "{worktree:?}"
+    );
 
     let pruned = prune(&sandbox, "fixed", &[]);
     let removed = !worktree.path.exists();
@@ -540,6 +591,116 @@ async fn a_checkout_left_by_a_crash_does_not_block_reading() {
         (Some(0), Ok(()), worktree.branch.clone()),
         "log:\n{}",
         sandbox.isolated.daemon_log()
+    );
+}
+
+// Covers: `rho worktrees delete` deletes nothing without a terminal and
+// without `--yes`, nor while one of the worktrees named can't go; with
+// `--yes` it deletes a worktree with uncommitted work, and reopening its
+// session adds it back on the branch it had switched to, with its commit.
+// Owner: deleting worktrees through `rho worktrees delete` and the daemon's
+// reopen.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_deleted_worktrees_session_reopens_on_the_branch_it_switched_to() {
+    let sandbox = Sandbox::new();
+    init_repo(&sandbox.workspace);
+    let client = sandbox.start_daemon_with("fixed", &UNLOAD_SOON).await;
+    let (session, worktree) = finished_worktree_session(&sandbox, &client).await;
+    let (_, locked) = finished_worktree_session(&sandbox, &client).await;
+    git(
+        &sandbox.workspace,
+        &["worktree", "lock", locked.path.to_str().unwrap()],
+    );
+    git(&worktree.path, &["checkout", "--quiet", "-b", "switched"]);
+    commit(&worktree.path, "committed.txt");
+    let head = git(&worktree.path, &["rev-parse", "HEAD"]);
+    let draft = worktree.path.join("draft.txt");
+    std::fs::write(&draft, "draft").unwrap();
+    let delete = |args: &[&Path]| {
+        sandbox
+            .rho("fixed")
+            .args(["worktrees", "delete"])
+            .args(args)
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .output()
+            .unwrap()
+    };
+    let yes = Path::new("--yes");
+    let name = Path::new(worktree.path.file_name().unwrap());
+
+    let unasked = delete(&[name]);
+    let after_unasked = draft.exists();
+    let with_locked = delete(&[name, &locked.path, yes]);
+    let after_locked = draft.exists();
+    let deleted = delete(&[name, yes]);
+    let after_deleted = worktree.path.exists();
+    let attached = attach(&sandbox, "fixed", &session);
+
+    assert_eq!(
+        (
+            (unasked.status.success(), after_unasked),
+            (with_locked.status.success(), after_locked),
+            (deleted.status.code(), after_deleted),
+            attached.status.code(),
+            git(&worktree.path, &["branch", "--show-current"]),
+            git(&worktree.path, &["rev-parse", "HEAD"]),
+            draft.exists(),
+        ),
+        (
+            (false, true),
+            (false, true),
+            (Some(0), false),
+            Some(0),
+            "switched".to_owned(),
+            head,
+            false,
+        ),
+        "stderr: {}\n{}\nlog:\n{}",
+        String::from_utf8_lossy(&deleted.stderr),
+        String::from_utf8_lossy(&attached.stderr),
+        sandbox.isolated.daemon_log()
+    );
+}
+
+// Covers: an agent's connection, as `rho mcp serve` opens, neither lists
+// the worktrees nor deletes one, even with what a person's list gave.
+// Owner: daemon capabilities (`rho/worktree/list`, `rho/worktree/delete`).
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_agent_can_neither_list_nor_delete_worktrees() {
+    let sandbox = Sandbox::new();
+    init_repo(&sandbox.workspace);
+    let client = sandbox.start_daemon_with("fixed", &UNLOAD_SOON).await;
+    let (_, worktree) = finished_worktree_session(&sandbox, &client).await;
+    let list = WorktreeListParams::new(/*measure*/ false);
+    let listed = client.request::<WorktreeList>(&list).await.unwrap();
+    let [folder] = listed.folders.as_slice() else {
+        panic!("{listed:?}")
+    };
+    let rho_protocol::WorktreeDeletion::Allowed { seen, .. } = &folder.deletion else {
+        panic!("{folder:?}")
+    };
+    let asked = WorktreeDeleteParams::new(vec![WorktreeToDelete::new(
+        folder.name.clone(),
+        seen.clone(),
+    )]);
+    let agent = sandbox.connect_as_agent().await;
+
+    let refused = |error: ClientError| error.error_code();
+    assert_eq!(
+        (
+            agent.request::<WorktreeList>(&list).await.map_err(refused),
+            agent
+                .request::<WorktreeDelete>(&asked)
+                .await
+                .map_err(refused),
+            worktree.path.exists(),
+        ),
+        (
+            Err(Some(ErrorCode::CapabilityRequired)),
+            Err(Some(ErrorCode::CapabilityRequired)),
+            true
+        )
     );
 }
 

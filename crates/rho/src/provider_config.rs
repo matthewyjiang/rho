@@ -1,15 +1,17 @@
 use std::collections::BTreeMap;
 
+use rho_providers::provider::{CliProxyApi, OpenAiCompatibleApi};
 use serde::{Deserialize, Serialize};
 use url::Url;
 
-use super::Config;
+use super::{setting::ConfigError, Config};
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct ProviderConfigs {
     /// Set only after `/login ollama` or an explicit `[providers.ollama]` table.
     /// First-run config does not invent a default endpoint.
     pub(crate) ollama: Option<ProviderEndpointConfig>,
+    cliproxyapi: Option<ProviderEndpointConfig>,
     pub(crate) custom: BTreeMap<String, ProviderEndpointConfig>,
 }
 
@@ -32,17 +34,24 @@ pub(crate) struct ProviderEndpointConfig {
     /// Encoding the user asserts this host decodes on large request bodies.
     /// `None` sends plain JSON; Rho cannot probe this without a billed turn.
     pub(crate) request_compression: Option<rho_providers::providers::RequestCompression>,
+    /// A command that prints this custom host's credential.
+    pub(crate) auth: Option<crate::credential_command::CredentialCommandConfig>,
 }
 
 impl ProviderEndpointConfig {
     fn from_custom_partial(
         provider: &str,
         endpoint: PartialEndpointConfig,
-    ) -> anyhow::Result<Self> {
-        rho_providers::provider::validate_custom_provider_name(provider)?;
+    ) -> Result<Self, ConfigError> {
+        rho_providers::provider::validate_custom_provider_name(provider).map_err(|error| {
+            ConfigError::at(format!("providers.custom.{provider}"), error.to_string())
+        })?;
         let base_url_field = format!("providers.custom.{provider}.base_url");
         let Some(base_url) = endpoint.base_url else {
-            anyhow::bail!("providers.custom.{provider} requires base_url");
+            return Err(ConfigError::at(
+                format!("providers.custom.{provider}"),
+                "requires base_url",
+            ));
         };
         let base_url = parse_provider_base_url(&base_url_field, &base_url)?;
 
@@ -60,7 +69,10 @@ impl ProviderEndpointConfig {
         if catalog.is_some()
             && catalog_lookup == rho_providers::provider::CatalogLookupMode::ModelId
         {
-            anyhow::bail!("{catalog_mode_field} cannot be combined with catalog");
+            return Err(ConfigError::at(
+                catalog_mode_field,
+                "cannot be combined with catalog",
+            ));
         }
 
         let api_field = format!("providers.custom.{provider}.api");
@@ -80,9 +92,15 @@ impl ProviderEndpointConfig {
         let edit_tool = endpoint
             .edit_tool
             .map(|value| {
-                value
-                    .parse::<rho_tools::EditFormat>()
-                    .map_err(|error| anyhow::anyhow!("{edit_tool_field} {error}"))
+                // Not the parser's own words: they quote the value.
+                value.parse::<rho_tools::EditFormat>().map_err(|_| {
+                    let formats = rho_tools::EditFormat::ALL
+                        .iter()
+                        .map(|format| format.as_str())
+                        .collect::<Vec<_>>()
+                        .join(", ");
+                    ConfigError::at(&edit_tool_field, format!("must be one of {formats}"))
+                })
             })
             .transpose()?;
 
@@ -91,10 +109,12 @@ impl ProviderEndpointConfig {
             .request_compression
             .map(|value| {
                 value
-                    .parse()
-                    .map_err(|error| anyhow::anyhow!("{compression_field} {error}"))
+                    .parse::<rho_providers::providers::RequestCompression>()
+                    .map_err(|error| ConfigError::at(&compression_field, error.to_string()))
             })
             .transpose()?;
+
+        let auth = crate::credential_command::AuthTable::parse_for(provider, endpoint.auth)?;
 
         Ok(Self {
             base_url,
@@ -104,6 +124,7 @@ impl ProviderEndpointConfig {
             edit_tool,
             prompt_cache_ttl,
             request_compression,
+            auth,
         })
     }
 }
@@ -129,6 +150,14 @@ impl ProviderConfigs {
     pub(crate) const OPENAI_PROMPT_CACHE_TTL: std::time::Duration =
         std::time::Duration::from_secs(30 * 60);
 
+    /// Prompt-cache TTL on the ChatGPT sign-in (`openai-codex`).
+    ///
+    /// An observation, not a promise by the provider: OpenAI documents cache
+    /// lifetimes for its API only, and the open-source Codex CLI names none for
+    /// the requests it sends by default.
+    pub(crate) const OPENAI_CODEX_PROMPT_CACHE_TTL: std::time::Duration =
+        std::time::Duration::from_secs(60);
+
     fn endpoint(&self, provider: &str) -> Option<&Url> {
         self.host(provider).map(|endpoint| &endpoint.base_url)
     }
@@ -138,7 +167,22 @@ impl ProviderConfigs {
     pub(crate) fn host(&self, provider: &str) -> Option<&ProviderEndpointConfig> {
         match provider {
             "ollama" => self.ollama.as_ref(),
+            CliProxyApi::NAME if self.cliproxyapi.is_some() => self.cliproxyapi.as_ref(),
             name => self.custom.get(name),
+        }
+    }
+
+    /// Replaces the Ollama endpoint or custom host `provider` names;
+    /// `None` removes it.
+    pub(crate) fn set_host(&mut self, provider: &str, endpoint: Option<ProviderEndpointConfig>) {
+        match (provider, endpoint) {
+            ("ollama", endpoint) => self.ollama = endpoint,
+            (name, Some(endpoint)) => {
+                self.custom.insert(name.to_owned(), endpoint);
+            }
+            (name, None) => {
+                self.custom.remove(name);
+            }
         }
     }
 
@@ -208,16 +252,7 @@ impl ProviderConfigs {
     /// leaves all of its other options untouched.
     pub(crate) fn set_endpoint(&mut self, provider: &str, base_url: &str) -> anyhow::Result<()> {
         if provider == "ollama" {
-            let parsed = parse_provider_base_url("providers.ollama.base_url", base_url)?;
-            self.ollama = Some(ProviderEndpointConfig {
-                base_url: parsed,
-                catalog: None,
-                catalog_lookup: rho_providers::provider::CatalogLookupMode::Slug,
-                api: rho_providers::provider::OpenAiCompatibleApi::ChatCompletions,
-                edit_tool: None,
-                prompt_cache_ttl: None,
-                request_compression: None,
-            });
+            self.ollama = Some(ollama_endpoint(base_url)?);
             return Ok(());
         }
         let api = self
@@ -236,6 +271,9 @@ impl ProviderConfigs {
         base_url: &str,
         api: rho_providers::provider::OpenAiCompatibleApi,
     ) -> anyhow::Result<()> {
+        if provider == CliProxyApi::NAME && self.cliproxyapi.is_some() {
+            anyhow::bail!(CONFLICT);
+        }
         let field = format!("providers.custom.{provider}.base_url");
         let base_url = parse_provider_base_url(&field, base_url)?;
         rho_providers::provider::validate_custom_provider_name(provider)?;
@@ -254,6 +292,7 @@ impl ProviderConfigs {
                     edit_tool: None,
                     prompt_cache_ttl: None,
                     request_compression: None,
+                    auth: None,
                 });
             }
         };
@@ -264,29 +303,32 @@ impl ProviderConfigs {
         &mut self,
         partial: PartialProviderConfigs,
         warnings: &mut Vec<crate::config::ConfigWarning>,
-    ) -> anyhow::Result<()> {
+    ) -> Result<(), ConfigError> {
         if let Some(endpoint) = partial.ollama {
-            if endpoint.catalog.is_some() {
-                anyhow::bail!("providers.ollama does not accept catalog");
-            }
-            if endpoint.catalog_mode.is_some() {
-                anyhow::bail!("providers.ollama does not accept catalog_mode");
-            }
-            if endpoint.api.is_some() {
-                anyhow::bail!("providers.ollama does not accept api");
-            }
-            if endpoint.edit_tool.is_some() {
-                anyhow::bail!("providers.ollama does not accept edit_tool");
-            }
-            if endpoint.prompt_cache_ttl.is_some() {
-                anyhow::bail!("providers.ollama does not accept prompt_cache_ttl");
-            }
-            if endpoint.request_compression.is_some() {
-                anyhow::bail!("providers.ollama does not accept request_compression");
+            let foreign = [
+                ("catalog", endpoint.catalog.is_some()),
+                ("catalog_mode", endpoint.catalog_mode.is_some()),
+                ("api", endpoint.api.is_some()),
+                ("edit_tool", endpoint.edit_tool.is_some()),
+                ("prompt_cache_ttl", endpoint.prompt_cache_ttl.is_some()),
+                (
+                    "request_compression",
+                    endpoint.request_compression.is_some(),
+                ),
+                ("auth", endpoint.auth.is_some()),
+            ];
+            if let Some((field, _)) = foreign.iter().find(|(_, set)| *set) {
+                return Err(ConfigError::at(
+                    "providers.ollama",
+                    format!("does not accept {field}"),
+                ));
             }
             if let Some(base_url) = endpoint.base_url {
-                self.set_endpoint("ollama", &base_url)?;
+                self.ollama = Some(ollama_endpoint(&base_url)?);
             }
+        }
+        if let Some(profile) = partial.cliproxyapi {
+            self.cliproxyapi = Some(profile.resolve()?);
         }
         if let Some(custom) = partial.custom {
             let mut hosts = BTreeMap::new();
@@ -300,26 +342,100 @@ impl ProviderConfigs {
             }
             self.custom = hosts;
         }
+        if self.cliproxyapi.is_some() && self.custom.contains_key(CliProxyApi::NAME) {
+            return Err(ConfigError::unkeyed(CONFLICT));
+        }
         Ok(())
     }
 
-    /// Each config-defined host as an intern spec.
+    pub(crate) fn discovery_hosts(&self) -> impl Iterator<Item = (&str, &ProviderEndpointConfig)> {
+        let custom = self.custom.iter().map(|(name, host)| (name.as_str(), host));
+        custom.chain(
+            self.cliproxyapi
+                .iter()
+                .map(|host| (CliProxyApi::NAME, host)),
+        )
+    }
+
+    pub(crate) fn take_discovery_host(
+        &mut self,
+        name: &str,
+    ) -> Option<(String, ProviderEndpointConfig)> {
+        if name == CliProxyApi::NAME {
+            if let Some(host) = self.cliproxyapi.take() {
+                return Some((name.to_owned(), host));
+            }
+        }
+        self.custom.remove_entry(name)
+    }
+
+    /// Only carry a session's model across bases when the destination advertised it.
+    pub(crate) fn require_proxy_model(
+        &self,
+        previous: Option<&Url>,
+        model: &str,
+    ) -> anyhow::Result<()> {
+        let (Some(old), Some(new)) = (previous, self.proxy()) else {
+            return Ok(());
+        };
+        if old.as_str().trim_end_matches('/') == new.base_url.as_str().trim_end_matches('/') {
+            return Ok(());
+        }
+        let _scope = self.thread_scope()?;
+        anyhow::ensure!(
+            rho_providers::model::provider_models::cached_provider_models(CliProxyApi::NAME)
+                .iter().any(|row| row.model == model),
+            "the new CLIProxyAPI endpoint has not listed {model}; run /refresh-models or select a model with /model"
+        );
+        Ok(())
+    }
+
+    /// A model switch can arrive before the session has taken its next-turn settings.
+    pub(crate) fn refresh_proxy(&mut self, latest: Self) -> anyhow::Result<()> {
+        if self.custom.contains_key(CliProxyApi::NAME) || latest.cliproxyapi.is_none() {
+            anyhow::bail!("CLIProxyAPI profile changed; select a model again with /model");
+        }
+        self.cliproxyapi = latest.cliproxyapi;
+        Ok(())
+    }
+
+    pub(crate) fn proxy(&self) -> Option<CliProxyApi<'_>> {
+        self.cliproxyapi.as_ref().map(|endpoint| CliProxyApi {
+            base_url: &endpoint.base_url,
+            api: endpoint.api,
+        })
+    }
+
+    /// Each custom host as an intern spec.
     fn specs(&self) -> impl Iterator<Item = rho_providers::provider::CustomProviderSpec<'_>> {
         self.custom.iter().map(|(name, endpoint)| {
             rho_providers::provider::CustomProviderSpec::new(name, endpoint.catalog.as_deref())
                 .with_catalog_lookup(endpoint.catalog_lookup)
                 .with_api(endpoint.api)
+                .with_auth(crate::credential_command::host_auth(endpoint.auth.as_ref()))
         })
     }
 
     /// Interns config-defined hosts without changing the process-wide picker set.
     pub(crate) fn intern_names(&self) -> anyhow::Result<std::sync::Arc<[String]>> {
-        rho_providers::provider::intern_custom_openai_compatible_providers(self.specs())
+        crate::credential_command::register_all(&self.custom);
+        match self.proxy() {
+            Some(proxy) => proxy.intern_with(self.specs()),
+            None => {
+                rho_providers::provider::intern_custom_openai_compatible_providers(self.specs())
+            }
+        }
     }
 
     /// Publishes config-defined hosts as the process-wide named provider set.
     pub(crate) fn activate(&self) -> anyhow::Result<()> {
-        rho_providers::provider::install_custom_openai_compatible_providers(self.specs())
+        crate::credential_command::register_all(&self.custom);
+        match self.proxy() {
+            Some(proxy) => proxy.install_with(self.specs()),
+            None => {
+                rho_providers::provider::install_custom_openai_compatible_providers(self.specs())
+            }
+        }
     }
 
     /// Interns this config's hosts and overlays them on the current thread.
@@ -355,61 +471,74 @@ impl ProviderConfigs {
     }
 
     /// Prompt-cache TTL for `provider`: a custom host's configured value, else
-    /// the built-in provider's documented lifetime.
+    /// the built-in provider's documented or observed lifetime.
     pub(crate) fn resolved_prompt_cache_ttl(&self, provider: &str) -> std::time::Duration {
         self.prompt_cache_ttl(provider).unwrap_or(match provider {
             "openai" => Self::OPENAI_PROMPT_CACHE_TTL,
+            "openai-codex" => Self::OPENAI_CODEX_PROMPT_CACHE_TTL,
             _ => Self::DEFAULT_PROMPT_CACHE_TTL,
         })
     }
 }
 
-/// Parses a humantime duration such as `"5m"` or `"1h"`. Zero is rejected:
-/// a host that does not cache should leave the key unset.
-fn parse_prompt_cache_ttl(field: &str, ttl: &str) -> anyhow::Result<std::time::Duration> {
-    let parsed = humantime::parse_duration(ttl).map_err(|error| {
-        anyhow::anyhow!("{field} must be a duration like \"5m\" or \"1h\": {error}")
-    })?;
-    if parsed.is_zero() {
-        anyhow::bail!("{field} must be greater than zero");
-    }
-    Ok(parsed)
+fn ollama_endpoint(base_url: &str) -> Result<ProviderEndpointConfig, ConfigError> {
+    Ok(ProviderEndpointConfig {
+        base_url: parse_provider_base_url("providers.ollama.base_url", base_url)?,
+        catalog: None,
+        catalog_lookup: rho_providers::provider::CatalogLookupMode::Slug,
+        api: rho_providers::provider::OpenAiCompatibleApi::ChatCompletions,
+        edit_tool: None,
+        prompt_cache_ttl: None,
+        request_compression: None,
+        auth: None,
+    })
 }
 
-fn parse_provider_catalog(field: &str, catalog: &str) -> anyhow::Result<String> {
+/// Parses a humantime duration such as `"5m"` or `"1h"`. Zero is rejected:
+/// a host that does not cache should leave the key unset.
+fn parse_prompt_cache_ttl(field: &str, ttl: &str) -> Result<std::time::Duration, ConfigError> {
+    match humantime::parse_duration(ttl) {
+        Ok(parsed) if parsed.is_zero() => Err(ConfigError::at(field, "must be greater than zero")),
+        Ok(parsed) => Ok(parsed),
+        // Not the parser's own words: they quote the value.
+        Err(_) => Err(ConfigError::at(
+            field,
+            "must be a duration like \"5m\" or \"1h\"",
+        )),
+    }
+}
+
+fn parse_provider_catalog(field: &str, catalog: &str) -> Result<String, ConfigError> {
     let catalog = catalog.trim();
-    if catalog.is_empty() {
-        anyhow::bail!("{field} must not be empty");
-    }
-    if catalog.contains('/') {
-        anyhow::bail!(
-            "{field} must be a models.dev provider slug; set a per-model catalog in models.toml"
-        );
-    }
-    if catalog.contains(',') {
-        anyhow::bail!("{field} must not contain ','");
-    }
-    if catalog.chars().any(char::is_whitespace) {
-        anyhow::bail!("{field} must not contain whitespace");
-    }
-    Ok(catalog.to_string())
+    let problem = if catalog.is_empty() {
+        "must not be empty"
+    } else if catalog.contains('/') {
+        "must be a models.dev provider slug; set a per-model catalog in models.toml"
+    } else if catalog.contains(',') {
+        "must not contain ','"
+    } else if catalog.chars().any(char::is_whitespace) {
+        "must not contain whitespace"
+    } else {
+        return Ok(catalog.to_string());
+    };
+    Err(ConfigError::at(field, problem))
 }
 
 fn parse_provider_catalog_mode(
     field: &str,
     catalog_mode: &str,
-) -> anyhow::Result<rho_providers::provider::CatalogLookupMode> {
+) -> Result<rho_providers::provider::CatalogLookupMode, ConfigError> {
     catalog_mode
-        .parse()
-        .map_err(|error| anyhow::anyhow!("{field} {error}"))
+        .parse::<rho_providers::provider::CatalogLookupMode>()
+        .map_err(|error| ConfigError::at(field, error.to_string()))
 }
 
 fn parse_provider_api(
     field: &str,
     api: &str,
-) -> anyhow::Result<rho_providers::provider::OpenAiCompatibleApi> {
-    api.parse()
-        .map_err(|error| anyhow::anyhow!("{field} {error}"))
+) -> Result<rho_providers::provider::OpenAiCompatibleApi, ConfigError> {
+    api.parse::<rho_providers::provider::OpenAiCompatibleApi>()
+        .map_err(|error| ConfigError::at(field, error.to_string()))
 }
 
 /// Whether a `[providers.custom.<name>]` table names a provider Rho later
@@ -421,7 +550,7 @@ fn parse_provider_api(
 fn custom_table_shadowed_by_builtin(
     name: &str,
     endpoint: &PartialEndpointConfig,
-) -> anyhow::Result<bool> {
+) -> Result<bool, ConfigError> {
     let Some(builtin) = rho_providers::provider::builtin_providers()
         .iter()
         .find(|descriptor| descriptor.name == name)
@@ -439,30 +568,37 @@ fn custom_table_shadowed_by_builtin(
             return Ok(true);
         }
     }
-    anyhow::bail!(
-        "providers.custom.{name} conflicts with the built-in {name} provider; rename the table and log in to it again"
-    )
+    Err(ConfigError::at(
+        format!("providers.custom.{name}"),
+        format!(
+            "conflicts with the built-in {name} provider; rename the table and log in to it again"
+        ),
+    ))
 }
 
-fn parse_provider_base_url(field: &str, base_url: &str) -> anyhow::Result<Url> {
-    let parsed =
-        Url::parse(base_url).map_err(|error| anyhow::anyhow!("invalid {field}: {error}"))?;
-    if !matches!(parsed.scheme(), "http" | "https") {
-        anyhow::bail!("{field} must use http or https");
-    }
-    if !parsed.username().is_empty() || parsed.password().is_some() {
-        anyhow::bail!("{field} must not contain credentials");
-    }
-    if parsed.query().is_some() || parsed.fragment().is_some() {
-        anyhow::bail!("{field} must not contain a query or fragment");
-    }
-    Ok(parsed)
+fn parse_provider_base_url(field: &str, base_url: &str) -> Result<Url, ConfigError> {
+    // A URL's own parse errors quote nothing of it.
+    let parsed = Url::parse(base_url)
+        .map_err(|error| ConfigError::at(field, format!("is not a URL: {error}")))?;
+    let problem = if !matches!(parsed.scheme(), "http" | "https") {
+        "must use http or https"
+    } else if !parsed.username().is_empty() || parsed.password().is_some() {
+        "must not contain credentials"
+    } else if parsed.query().is_some() || parsed.fragment().is_some() {
+        "must not contain a query or fragment"
+    } else {
+        return Ok(parsed);
+    };
+    Err(ConfigError::at(field, problem))
 }
 
 impl Config {
-    pub(crate) fn normalize_provider_profiles(&mut self) -> anyhow::Result<()> {
+    pub(crate) fn normalize_provider_profiles(&mut self) -> Result<(), ConfigError> {
         // Auth ids such as `{name}-api-key` exist only after intern.
-        let _ = self.providers.intern_names()?;
+        let _scope = self
+            .providers
+            .thread_scope()
+            .map_err(|error| ConfigError::unkeyed(error.to_string()))?;
         if let Some(chosen) = &mut self.conversation_model {
             // A retired provider name such as `xai-oauth` names its auth too.
             if rho_providers::provider::legacy_provider_alias(&chosen.provider).is_some() {
@@ -473,9 +609,10 @@ impl Config {
                 &mut chosen.provider,
                 &mut chosen.auth,
                 &mut chosen.model,
-                None,
+                "model",
             )?;
-            ensure_serves_chat(&chosen.provider)?;
+            ensure_serves_chat(&chosen.provider)
+                .map_err(|error| ConfigError::at("model.provider", error.to_string()))?;
         }
         // Delegating selections have no Rho provider or auth to normalize;
         // Claude Code owns both.
@@ -487,7 +624,7 @@ impl Config {
                         &mut rho.provider,
                         &mut rho.auth,
                         &mut rho.model,
-                        Some(id.as_str()),
+                        &format!("internal_agents.{id}"),
                     )?;
                 }
                 crate::config::InternalAgentTarget::ClaudeCli { .. } => {}
@@ -561,26 +698,35 @@ pub(crate) fn ensure_serves_chat(provider: &str) -> anyhow::Result<()> {
     Ok(())
 }
 
+/// `table` is the settings table that names the selection.
 fn normalize_selection(
     providers: &ProviderConfigs,
     provider: &mut String,
     auth: &mut String,
     model: &mut String,
-    internal_agent: Option<&str>,
-) -> anyhow::Result<()> {
-    if providers.custom.contains_key(provider.as_str()) {
-        let accepted = rho_providers::provider::interned_custom_provider(provider)
-            .is_some_and(|descriptor| descriptor.auth_mode(auth).is_some());
-        if !accepted {
-            *auth = "none".into();
+    table: &str,
+) -> Result<(), ConfigError> {
+    if providers.host(provider).is_some() && provider != "ollama" {
+        // A host that takes only its credential command defaults to it.
+        match rho_providers::provider::interned_custom_provider(provider) {
+            Some(descriptor) if descriptor.auth_mode(auth).is_none() => {
+                *auth = descriptor.default_auth().id.into();
+            }
+            Some(_) => {}
+            None => *auth = "none".into(),
         }
         return Ok(());
     }
     let profile = rho_providers::provider::resolve_profile(provider, auth).map_err(|error| {
-        match internal_agent {
-            Some(id) => anyhow::anyhow!("internal agent '{id}': {error}"),
-            None => anyhow::anyhow!("{error}"),
-        }
+        use rho_providers::provider::ProfileResolutionError as Unresolved;
+        let (field, problem) = match error {
+            Unresolved::UnknownProvider(_) => ("provider", "names a provider rho does not have"),
+            Unresolved::UnknownAuth(_) => ("auth", "names a sign-in rho does not have"),
+            Unresolved::AuthNotValidForProvider { .. } => {
+                ("auth", "names a sign-in the provider does not take")
+            }
+        };
+        ConfigError::at(format!("{table}.{field}"), problem)
     })?;
     *provider = profile.provider_name().into();
     *auth = profile.auth_id().into();
@@ -593,6 +739,8 @@ fn normalize_selection(
 #[derive(Serialize)]
 pub(super) struct PersistedProviderConfigs<'a> {
     #[serde(skip_serializing_if = "Option::is_none")]
+    cliproxyapi: Option<PersistedEndpointConfig<'a>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     ollama: Option<PersistedEndpointConfig<'a>>,
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     custom: BTreeMap<&'a str, PersistedEndpointConfig<'a>>,
@@ -600,7 +748,7 @@ pub(super) struct PersistedProviderConfigs<'a> {
 
 impl PersistedProviderConfigs<'_> {
     pub(super) fn is_empty(&self) -> bool {
-        self.ollama.is_none() && self.custom.is_empty()
+        self.ollama.is_none() && self.cliproxyapi.is_none() && self.custom.is_empty()
     }
 }
 
@@ -619,11 +767,23 @@ struct PersistedEndpointConfig<'a> {
     prompt_cache_ttl: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     request_compression: Option<&'static str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    auth: Option<&'a crate::credential_command::CredentialCommandConfig>,
 }
 
 impl<'a> From<&'a ProviderConfigs> for PersistedProviderConfigs<'a> {
     fn from(config: &'a ProviderConfigs) -> Self {
         Self {
+            cliproxyapi: config.proxy().map(|proxy| PersistedEndpointConfig {
+                base_url: proxy.base_url.as_str(),
+                catalog: None,
+                catalog_mode: None,
+                api: Some(proxy.api.as_str()),
+                edit_tool: None,
+                prompt_cache_ttl: None,
+                request_compression: None,
+                auth: None,
+            }),
             ollama: config
                 .ollama
                 .as_ref()
@@ -635,6 +795,7 @@ impl<'a> From<&'a ProviderConfigs> for PersistedProviderConfigs<'a> {
                     edit_tool: None,
                     prompt_cache_ttl: None,
                     request_compression: None,
+                    auth: None,
                 }),
             custom: config
                 .custom
@@ -654,6 +815,7 @@ impl<'a> From<&'a ProviderConfigs> for PersistedProviderConfigs<'a> {
                             request_compression: endpoint
                                 .request_compression
                                 .map(rho_providers::providers::RequestCompression::as_str),
+                            auth: endpoint.auth.as_ref(),
                         },
                     )
                 })
@@ -665,8 +827,142 @@ impl<'a> From<&'a ProviderConfigs> for PersistedProviderConfigs<'a> {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct PartialProviderConfigs {
+    cliproxyapi: Option<ProxyConfig>,
     pub(super) ollama: Option<PartialEndpointConfig>,
     pub(super) custom: Option<BTreeMap<String, PartialEndpointConfig>>,
+}
+
+impl PartialProviderConfigs {
+    /// The first custom host whose name `validate_custom_provider_name` would
+    /// refuse, quoting it, for the characters it holds. The name
+    /// may be anything, a URL with a login in it included, so an error must
+    /// not show it.
+    pub(super) fn misnamed_host(&self) -> Option<&str> {
+        self.custom
+            .iter()
+            .flatten()
+            .map(|(name, _)| name.as_str())
+            .find(|name| {
+                !name.starts_with(|first: char| first.is_ascii_lowercase())
+                    || !name
+                        .chars()
+                        .all(|ch| ch.is_ascii_lowercase() || ch.is_ascii_digit() || ch == '-')
+            })
+    }
+}
+
+/// An endpoint edit, held privately through the URL, API and key prompts.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct ProxySetup {
+    previous: Option<ProviderEndpointConfig>,
+    proposed: ProviderEndpointConfig,
+}
+
+impl ProxySetup {
+    /// A custom host with this name retains its ordinary login, even in the picker.
+    pub(crate) fn start(providers: &ProviderConfigs) -> anyhow::Result<Option<Self>> {
+        if providers.custom.contains_key(CliProxyApi::NAME) {
+            return Ok(None);
+        }
+        let previous = providers.cliproxyapi.clone();
+        let proposed = match &previous {
+            Some(profile) => profile.clone(),
+            None => ProxyConfig::default().resolve()?,
+        };
+        Ok(Some(Self { previous, proposed }))
+    }
+
+    pub(crate) fn destination(&self) -> CliProxyApi<'_> {
+        CliProxyApi {
+            base_url: &self.proposed.base_url,
+            api: self.proposed.api,
+        }
+    }
+
+    pub(crate) fn base(&self) -> &str {
+        self.proposed.base_url.as_str()
+    }
+
+    pub(crate) fn api(&self) -> OpenAiCompatibleApi {
+        self.proposed.api
+    }
+
+    pub(crate) fn set_base(&mut self, value: &str) -> anyhow::Result<()> {
+        self.proposed.base_url = parse_provider_base_url(PROXY_BASE, value.trim())?;
+        Ok(())
+    }
+
+    pub(crate) fn set_api(&mut self, value: &str) -> anyhow::Result<()> {
+        self.proposed.api = proxy_api(value)?;
+        Ok(())
+    }
+
+    pub(crate) fn apply(&self, providers: &mut ProviderConfigs) -> anyhow::Result<()> {
+        Self::replace(providers, self.previous.as_ref(), Some(&self.proposed))
+    }
+
+    pub(crate) fn restore(&self, providers: &mut ProviderConfigs) -> anyhow::Result<()> {
+        Self::replace(providers, Some(&self.proposed), self.previous.as_ref())
+    }
+
+    fn replace(
+        providers: &mut ProviderConfigs,
+        expected: Option<&ProviderEndpointConfig>,
+        replacement: Option<&ProviderEndpointConfig>,
+    ) -> anyhow::Result<()> {
+        if providers.custom.contains_key(CliProxyApi::NAME)
+            || providers.cliproxyapi.as_ref() != expected
+        {
+            anyhow::bail!("CLIProxyAPI changed during login; check config and start again");
+        }
+        providers.cliproxyapi = replacement.cloned();
+        Ok(())
+    }
+}
+
+const PROXY_BASE: &str = "providers.cliproxyapi.base_url";
+
+const CONFLICT: &str =
+    "providers.cliproxyapi and providers.custom.cliproxyapi cannot both be configured";
+
+#[derive(Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ProxyConfig {
+    base_url: Option<String>,
+    api: Option<String>,
+}
+
+fn proxy_api(value: &str) -> Result<OpenAiCompatibleApi, ConfigError> {
+    match value {
+        "responses" => Ok(OpenAiCompatibleApi::Responses),
+        "chat-completions" => Ok(OpenAiCompatibleApi::ChatCompletions),
+        _ => Err(ConfigError::at(
+            "providers.cliproxyapi.api",
+            "must be responses or chat-completions",
+        )),
+    }
+}
+
+impl ProxyConfig {
+    fn resolve(self) -> Result<ProviderEndpointConfig, ConfigError> {
+        let base_url = parse_provider_base_url(
+            PROXY_BASE,
+            self.base_url
+                .as_deref()
+                .unwrap_or("http://127.0.0.1:8317/v1"),
+        )?;
+        let api = proxy_api(self.api.as_deref().unwrap_or("responses"))?;
+        Ok(ProviderEndpointConfig {
+            base_url,
+            api,
+            catalog: None,
+            catalog_lookup: Default::default(),
+            edit_tool: None,
+            prompt_cache_ttl: None,
+            request_compression: None,
+            auth: None,
+        })
+    }
 }
 
 fn persisted_catalog_mode(
@@ -689,6 +985,7 @@ pub(super) struct PartialEndpointConfig {
     pub(super) edit_tool: Option<String>,
     pub(super) prompt_cache_ttl: Option<String>,
     pub(super) request_compression: Option<String>,
+    pub(super) auth: Option<crate::credential_command::AuthTable>,
 }
 
 #[cfg(test)]

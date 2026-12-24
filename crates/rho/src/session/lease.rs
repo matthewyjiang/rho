@@ -35,7 +35,8 @@ use std::{
     sync::{Mutex, PoisonError},
 };
 
-use super::{id_match::short_id, layout};
+use super::layout;
+use crate::presentation::label::short_id;
 
 /// The session locks this process holds, by lock file path.
 static HELD: Mutex<BTreeMap<PathBuf, HeldLock>> = Mutex::new(BTreeMap::new());
@@ -170,6 +171,17 @@ pub(crate) fn is_held_alone(cwd: &Path, id: &str) -> anyhow::Result<bool> {
 /// The lock file of session `id` saved under `cwd`'s workspace.
 fn lock_path(session_root: &Path, cwd: &Path, id: &str) -> PathBuf {
     layout::session_dir_in_root(session_root, cwd).join(lock_file_name(id))
+}
+
+/// Recovery may only observe a store that is still present. Never create
+/// the directory or lock whose absence would make a deleted unit ambiguous.
+pub(super) fn lock_existing(session_root: &Path, cwd: &Path, id: &str) -> std::io::Result<File> {
+    let file = OpenOptions::new()
+        .read(true)
+        .write(true)
+        .open(lock_path(session_root, cwd, id))?;
+    fs2::FileExt::try_lock_exclusive(&file)?;
+    Ok(file)
 }
 
 /// Takes the lease on session `id` for `purpose`, or refuses with

@@ -110,6 +110,10 @@ async fn ask(
             return Err(timed_out());
         }
     }?;
+    anyhow::ensure!(
+        outcome.stop_reason() != StopReason::Refusal,
+        crate::usage::CONTENT_FILTERED
+    );
     // Any other stop is judged by the answer it left.
     anyhow::ensure!(
         outcome.stop_reason() != StopReason::MaxSteps,
@@ -142,7 +146,10 @@ fn bind_title_agent(
         // The config's reasoning for the title agent, else the definition's
         // own, fitted to what the title model takes.
         AgentRuntimeSpec::Rho { reasoning, .. } => *reasoning = Some(model.reasoning),
-        AgentRuntimeSpec::ClaudeCli(_) | AgentRuntimeSpec::Antigravity(_) => {
+        AgentRuntimeSpec::ClaudeCli(_)
+        | AgentRuntimeSpec::Antigravity(_)
+        | AgentRuntimeSpec::Devin(_)
+        | AgentRuntimeSpec::Kiro(_) => {
             unreachable!("the title agent is defined on the Rho runtime")
         }
     }

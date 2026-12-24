@@ -41,7 +41,7 @@ fn an_external_runs_session_opens_once_with_its_binding() {
                     options.model.current,
                     options.permission_mode.current,
                 )),
-                ChildEvent::Session(_) => None,
+                ChildEvent::Session(_) | ChildEvent::RuntimeChild(_) => None,
             })
             .collect::<Vec<_>>()
     };
@@ -99,7 +99,7 @@ fn an_unsaved_runs_session_says_so_once_it_opens() {
             ChildEvent::Opened { .. } => "opened",
             ChildEvent::Session(rho_protocol::SessionEvent::UserMessage { .. }) => "prompt",
             ChildEvent::Session(rho_protocol::SessionEvent::Notice { .. }) => "notice",
-            ChildEvent::Session(_) => "other",
+            ChildEvent::Session(_) | ChildEvent::RuntimeChild(_) => "other",
         })
         .collect();
     assert_eq!(kinds, ["opened", "prompt", "notice", "other"]);

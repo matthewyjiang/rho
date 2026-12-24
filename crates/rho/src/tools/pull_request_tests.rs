@@ -73,7 +73,11 @@ fn refusals_keep_their_facts() {
             Execution,
             vec!["merged"],
         ),
-        (PullRequestError::NotInstalled, Execution, vec![]),
+        (
+            PullRequestError::NotInstalled("there is no program at /opt/gh".into()),
+            Execution,
+            vec!["there is no program at /opt/gh"],
+        ),
         (
             PullRequestError::NotFound("no pull request acme/widgets#9".to_owned()),
             Execution,

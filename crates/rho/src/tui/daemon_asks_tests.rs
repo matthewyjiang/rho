@@ -21,6 +21,8 @@ fn plan_request(modes: Vec<WireMode>) -> InputRequest {
         timeout: None,
         asker: Default::default(),
         subagent: None,
+        told_starter: false,
+        held_by: None,
     }
 }
 
@@ -69,7 +71,8 @@ fn plan_approval_choices_answer_as_the_mode_they_name() {
     ];
 
     for (name, modes, expected) in cases {
-        let Ok(DaemonPrompt::PlanApproval { form, modes }) = DaemonPrompt::of(&plan_request(modes))
+        let Ok(DaemonPrompt::PlanApproval { form, modes, .. }) =
+            DaemonPrompt::of(&plan_request(modes))
         else {
             panic!("{name}: not a plan approval prompt");
         };

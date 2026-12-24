@@ -77,6 +77,11 @@ impl ExternalEvents {
                 content: content.clone(),
                 steer: None,
             }],
+            AttachmentEvent::Steered { steer, content } => vec![WireEvent::UserMessage {
+                message: fresh_message_id(),
+                content: content.clone(),
+                steer: Some(steer.clone()),
+            }],
             AttachmentEvent::Message(message) => {
                 let row = DisplayRow::Notification(Box::new(NotificationRow {
                     card: (**message).clone(),
@@ -231,6 +236,7 @@ pub(crate) fn external_options(
             available: vec![ModelChoice {
                 model: current.clone(),
                 label: model,
+                reasoning: None,
             }],
             current,
             // The runtime signs in itself; its sign-in is its provider's.

@@ -9,10 +9,12 @@ use crate::{
         ToolFact, ToolFamily, ToolHeader,
     },
     methods::{
-        AnswerStop, BranchLookup, BranchPullRequest, BrowserDriver, BrowserState, BrowserTab,
-        LinkedPullRequest, ModelRef, PermissionMode, PullRequestId, PullRequestLinkOrigin,
-        PullRequestRollup, PullRequestState, PullRequestSummary, SessionBrowser, SessionMark,
-        SessionPullRequests, StartedSessionDefaults, TurnError, TurnErrorKind, TurnOutcome,
+        AgentRuntime, AnswerStop, BranchLookup, BranchPullRequest, BrowserDriver, BrowserState,
+        BrowserTab, ContextHandoff, HandoffSide, LinkedPullRequest, ModelRef, PermissionMode,
+        PermissionModeChange, PullRequestId, PullRequestLinkOrigin, PullRequestMergeable,
+        PullRequestReview, PullRequestRollup, PullRequestState, PullRequestSummary, SessionBrowser,
+        SessionMark, SessionPullRequests, StartedSessionDefaults, TurnError, TurnErrorKind,
+        TurnOutcome,
     },
 };
 
@@ -59,15 +61,34 @@ fn every_session_event_round_trips_through_its_wire_form() {
         (
             SessionEvent::StartedSessionDefaults(StartedSessionDefaults {
                 permission_mode: Some(PermissionMode::Auto),
+                runtime: None,
                 model: Some(ModelRef {
                     provider: "openai".into(),
                     model: "gpt-5".into(),
                 }),
+                reasoning: Some(crate::methods::ReasoningLevel::High),
             }),
             json!({
                 "type": "started_session_defaults",
                 "permission_mode": "auto",
                 "model": {"provider": "openai", "model": "gpt-5"},
+                "reasoning": "high",
+            }),
+        ),
+        (
+            SessionEvent::StartedSessionDefaults(StartedSessionDefaults {
+                permission_mode: None,
+                runtime: Some(crate::methods::AgentRuntime::ClaudeCli),
+                model: Some(ModelRef {
+                    provider: "claude-code".into(),
+                    model: "opus".into(),
+                }),
+                reasoning: None,
+            }),
+            json!({
+                "type": "started_session_defaults",
+                "runtime": "claude-cli",
+                "model": {"provider": "claude-code", "model": "opus"},
             }),
         ),
         (
@@ -461,6 +482,39 @@ fn every_session_event_round_trips_through_its_wire_form() {
             }),
         ),
         (
+            SessionEvent::Handoff {
+                compaction: CompactionId::new("c1"),
+                handoff: Box::new(
+                    ContextHandoff::new(
+                        HandoffSide::new(
+                            AgentRuntime::Rho,
+                            Some(ModelRef {
+                                provider: "anthropic".into(),
+                                model: "claude-opus-5-5".into(),
+                            }),
+                        ),
+                        HandoffSide::new(AgentRuntime::Antigravity, /*model*/ None),
+                    )
+                    .with_permission_mode_change(PermissionModeChange::new(
+                        PermissionMode::Auto,
+                        PermissionMode::Plan,
+                    )),
+                ),
+            },
+            json!({
+                "type": "handoff",
+                "compaction": "c1",
+                "handoff": {
+                    "from": {
+                        "runtime": "rho",
+                        "model": {"provider": "anthropic", "model": "claude-opus-5-5"},
+                    },
+                    "to": {"runtime": "antigravity"},
+                    "permission_mode_change": {"from": "auto", "to": "plan"},
+                },
+            }),
+        ),
+        (
             SessionEvent::ResponseDiscarded,
             json!({"type": "response_discarded"}),
         ),
@@ -652,4 +706,42 @@ fn status_only(status: ToolStatus) -> ToolCallUpdate {
         locations: None,
         display: None,
     }
+}
+
+// Covers: a summary's `mergeable` and `review` between versions: one from a
+// daemon that sends neither reads as neither said, and this client, older
+// than a daemon that sends a value or a field it does not know, still reads
+// the rest. Otherwise every pull request vanishes from the list of whoever
+// updates one side first.
+// Owner: protocol wire types.
+#[test]
+fn a_summary_reads_from_an_older_and_a_newer_daemon() {
+    let older = json!({
+        "id": { "host": "github.com", "owner": "acme", "name": "widgets", "number": 7 },
+        "title": "Add widgets",
+        "url": "https://github.com/acme/widgets/pull/7",
+        "state": "open",
+        "rollup": "passing",
+        "head_oid": "abc123",
+        "updated_at": "2026-11-23T10:00:00Z",
+    });
+    let mut newer = older.clone();
+    newer["mergeable"] = json!("queued");
+    newer["review"] = json!("approved");
+    newer["from_a_newer_daemon"] = json!(true);
+    let summary = PullRequestSummary::new(
+        PullRequestId::new("github.com", "acme", "widgets", 7),
+        "Add widgets",
+        "https://github.com/acme/widgets/pull/7",
+        PullRequestState::Open,
+        PullRequestRollup::Passing,
+        "abc123",
+        "2026-11-23T10:00:00Z",
+    );
+    let mut told = summary.clone();
+    told.mergeable = Some(PullRequestMergeable::Unknown);
+    told.review = Some(PullRequestReview::Approved);
+
+    let read = [older, newer].map(|sent| serde_json::from_value::<PullRequestSummary>(sent).ok());
+    assert_eq!(read, [Some(summary), Some(told)]);
 }

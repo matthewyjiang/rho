@@ -13,7 +13,7 @@ use std::{
 
 use serde::{Deserialize, Serialize};
 
-use crate::config_writer;
+use crate::{config_writer, toml_text};
 
 const STATE_VERSION: u32 = 1;
 
@@ -611,16 +611,20 @@ fn read_disabled(path: &Path) -> BTreeSet<String> {
 }
 
 pub(crate) fn parse_state_file(text: &str) -> Result<PluginStateFile, String> {
-    let file: PluginStateFile = toml::from_str(text).map_err(|error| error.to_string())?;
+    let file: PluginStateFile = toml_text::from_str(text).map_err(|problem| problem.to_string())?;
     if file.version != STATE_VERSION {
         return Err(format!(
-            "unsupported plugins.toml version {} (expected {STATE_VERSION})",
-            file.version
+            "unsupported plugins.toml version (expected {STATE_VERSION})"
         ));
     }
     for name in file.plugins.keys() {
-        super::manifest::validate_plugin_name(name)
-            .map_err(|error| format!("invalid plugin key `{name}`: {error}"))?;
+        // Without the name, which is what is wrong and may be anything.
+        super::manifest::validate_plugin_name(name).map_err(|error| {
+            toml_text::placed(
+                toml_text::name_position(text, &["plugins", name]),
+                format!("invalid plugin key: {error}"),
+            )
+        })?;
     }
     Ok(file)
 }

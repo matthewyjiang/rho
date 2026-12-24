@@ -1,5 +1,153 @@
 # Changelog
 
+## [3.19.0](https://github.com/matthewyjiang/rho/compare/rho-providers-v3.18.2...rho-providers-v3.19.0) (2026-12-24)
+
+
+### Features
+
+* **agents:** run Kiro as a preview runtime ([#2641](https://github.com/matthewyjiang/rho/issues/2641)) ([d6285f7](https://github.com/matthewyjiang/rho/commit/d6285f704ec7ceb2c30b1cec997b932ce33b7a4e))
+* **sdk:** report a compaction's whole context so the meter reads right ([#2737](https://github.com/matthewyjiang/rho/issues/2737)) ([2780cd5](https://github.com/matthewyjiang/rho/commit/2780cd542b3b930ee87679f0739998d9a1435041))
+* **tui:** say how a turn ended and when a retry comes ([#2765](https://github.com/matthewyjiang/rho/issues/2765)) ([90a0a67](https://github.com/matthewyjiang/rho/commit/90a0a673786a919074efbf0ffa79643ccf11f410))
+
+
+### Bug Fixes
+
+* **codemode:** keep scripts running past a failed call and keep their images ([#2736](https://github.com/matthewyjiang/rho/issues/2736)) ([6d7a587](https://github.com/matthewyjiang/rho/commit/6d7a5874296176a89da74f612f70b802d3374fbd))
+* **credentials:** replace secrets.json on windows while it is open ([#2752](https://github.com/matthewyjiang/rho/issues/2752)) ([feff859](https://github.com/matthewyjiang/rho/commit/feff859b2191e88a97b8e63537254a4f0cea8d7b)), refs [#2739](https://github.com/matthewyjiang/rho/issues/2739)
+* **daemon:** a report to a starter is no longer replaced by a later message ([#2759](https://github.com/matthewyjiang/rho/issues/2759)) ([c2a2ece](https://github.com/matthewyjiang/rho/commit/c2a2ece7b9db5c83863e5e84ade9ee080f62a556))
+
+## [3.18.2](https://github.com/matthewyjiang/rho/compare/rho-providers-v3.18.1...rho-providers-v3.18.2) (2026-12-23)
+
+
+### Dependencies
+
+* The following workspace dependencies were updated
+  * dependencies
+    * rho-sdk bumped from 6.9.0 to 6.9.1
+
+## [3.18.1](https://github.com/matthewyjiang/rho/compare/rho-providers-v3.18.0...rho-providers-v3.18.1) (2026-12-23)
+
+
+### Bug Fixes
+
+* **tls:** open sessions on a machine without CA certificates ([#2666](https://github.com/matthewyjiang/rho/issues/2666)) ([f016cdb](https://github.com/matthewyjiang/rho/commit/f016cdb478c3aec1f5bbe46d161595229f3c40ee))
+
+
+### Dependencies
+
+* The following workspace dependencies were updated
+  * dependencies
+    * rho-sdk bumped from 6.8.0 to 6.9.0
+
+## [3.18.0](https://github.com/matthewyjiang/rho/compare/rho-providers-v3.17.0...rho-providers-v3.18.0) (2026-12-22)
+
+
+### Features
+
+* wait out provider outages with a configurable retry limit ([#2637](https://github.com/matthewyjiang/rho/issues/2637)) ([992a09f](https://github.com/matthewyjiang/rho/commit/992a09fe21ddf3a2102176a6c28c2557f9715f5e))
+
+## [3.17.0](https://github.com/matthewyjiang/rho/compare/rho-providers-v3.16.0...rho-providers-v3.17.0) (2026-12-17)
+
+
+### Features
+
+* **daemon:** let direct frontends read aggregate usage history ([#2571](https://github.com/matthewyjiang/rho/issues/2571)) ([e21e482](https://github.com/matthewyjiang/rho/commit/e21e482513f34a9f41cb1a817f23b299d7dc8050))
+
+## [3.16.0](https://github.com/matthewyjiang/rho/compare/rho-providers-v3.15.0...rho-providers-v3.16.0) (2026-12-14)
+
+
+### Features
+
+* **daemon:** let frontends configure CLIProxyAPI inference on the selected machine ([#2562](https://github.com/matthewyjiang/rho/issues/2562)) ([232ece3](https://github.com/matthewyjiang/rho/commit/232ece371bd8b73f2811db4e70810db6f066f736))
+* **lead:** hand back recoverable blockers without a public reply ([#2559](https://github.com/matthewyjiang/rho/issues/2559)) ([5b90fdb](https://github.com/matthewyjiang/rho/commit/5b90fdb43ff12289e22706b2cadffb6e8e6e2504))
+* **providers:** resolve metadata for account-routed CLIProxyAPI models ([#2558](https://github.com/matthewyjiang/rho/issues/2558)) ([6b4692f](https://github.com/matthewyjiang/rho/commit/6b4692fde3c5a785ff43c174fd63339284ce85cf))
+
+## [3.15.0](https://github.com/matthewyjiang/rho/compare/rho-providers-v3.14.0...rho-providers-v3.15.0) (2026-12-13)
+
+
+### Features
+
+* **protocol:** read provider limits through the daemon ([#2542](https://github.com/matthewyjiang/rho/issues/2542)) ([d52fd56](https://github.com/matthewyjiang/rho/commit/d52fd564a7ff3031ad8914267b0dd5f0a85a490a))
+* **providers:** add an opt-in CLIProxyAPI profile ([#2539](https://github.com/matthewyjiang/rho/issues/2539)) ([9aa592b](https://github.com/matthewyjiang/rho/commit/9aa592beb8bc5786ca8d604c40b81f5565646216))
+* **providers:** resolve CLIProxyAPI model metadata automatically ([#2540](https://github.com/matthewyjiang/rho/issues/2540)) ([419d4bb](https://github.com/matthewyjiang/rho/commit/419d4bb7aeb45899c170824dec6c9511bbea2b7a))
+
+
+### Bug Fixes
+
+* **tui:** let Esc cancel provider login before the first prompt ([#2535](https://github.com/matthewyjiang/rho/issues/2535)) ([30044e5](https://github.com/matthewyjiang/rho/commit/30044e52ab82f8dc8e1f49fafd7124b2f12e30f8))
+
+## [3.14.0](https://github.com/matthewyjiang/rho/compare/rho-providers-v3.13.0...rho-providers-v3.14.0) (2026-12-12)
+
+
+### Features
+
+* **providers:** support persistent reasoning for up to 24 hours on GPT-6.3 Astra ([#2518](https://github.com/matthewyjiang/rho/issues/2518)) ([6096b5d](https://github.com/matthewyjiang/rho/commit/6096b5d1c9b6cf3d8ea755ce20832a3199185949))
+
+## [3.13.0](https://github.com/matthewyjiang/rho/compare/rho-providers-v3.12.0...rho-providers-v3.13.0) (2026-12-11)
+
+
+### Features
+
+* **providers:** add gpt-6.3-astra ([#2511](https://github.com/matthewyjiang/rho/issues/2511)) ([ece3ada](https://github.com/matthewyjiang/rho/commit/ece3ada6805e8b8fee8fd00cd44a2ace6c611a39))
+
+## [3.12.0](https://github.com/matthewyjiang/rho/compare/rho-providers-v3.11.0...rho-providers-v3.12.0) (2026-12-10)
+
+
+### Features
+
+* **devin:** run sessions on Devin Cloud over ACP v2 ([#2439](https://github.com/matthewyjiang/rho/issues/2439)) ([e6619d2](https://github.com/matthewyjiang/rho/commit/e6619d28e0b2b4f35bee7be61e168f62f5cd467f))
+
+## [3.11.0](https://github.com/matthewyjiang/rho/compare/rho-providers-v3.10.0...rho-providers-v3.11.0) (2026-12-09)
+
+
+### Features
+
+* **daemon:** no turn starts on history its model can't read ([#2403](https://github.com/matthewyjiang/rho/issues/2403)) ([2cfe404](https://github.com/matthewyjiang/rho/commit/2cfe404c6719f0565f68d615163db201d8852950))
+* **tui:** handoff card, /handoff ([#2409](https://github.com/matthewyjiang/rho/issues/2409)) ([9f1a9ce](https://github.com/matthewyjiang/rho/commit/9f1a9cefec2341a2513412f8625268c73a7991d2))
+
+
+### Dependencies
+
+* The following workspace dependencies were updated
+  * dependencies
+    * rho-sdk bumped from 6.4.0 to 6.5.0
+
+## [3.10.0](https://github.com/matthewyjiang/rho/compare/rho-providers-v3.9.0...rho-providers-v3.10.0) (2026-12-07)
+
+
+### Features
+
+* **codemode:** keep rarely used tools behind codemode so searches never break the prompt cache ([#2362](https://github.com/matthewyjiang/rho/issues/2362)) ([e3a9f9f](https://github.com/matthewyjiang/rho/commit/e3a9f9f62706cd50b5915e92d97a8280c38c03f9))
+
+## [3.9.0](https://github.com/matthewyjiang/rho/compare/rho-providers-v3.8.0...rho-providers-v3.9.0) (2026-12-06)
+
+
+### Features
+
+* **daemon:** mark messages other sessions and rho send ([#2345](https://github.com/matthewyjiang/rho/issues/2345)) ([d9fe6a6](https://github.com/matthewyjiang/rho/commit/d9fe6a6cf6752073df37ee4d2a40721d3d5dd9ea))
+
+## [3.8.0](https://github.com/matthewyjiang/rho/compare/rho-providers-v3.7.0...rho-providers-v3.8.0) (2026-12-05)
+
+
+### Features
+
+* **daemon:** pass a question its holder leaves unanswered up to the session it reports to ([#2332](https://github.com/matthewyjiang/rho/issues/2332)) ([a3c5425](https://github.com/matthewyjiang/rho/commit/a3c5425062c0ae96201b4c6085a7153ad7f7e842))
+* **daemon:** report a reporting session's work to its starter ([#2329](https://github.com/matthewyjiang/rho/issues/2329)) ([7ae6041](https://github.com/matthewyjiang/rho/commit/7ae60417b47cd60f18ce585d5890e95c8cad69e4))
+
+## [3.7.0](https://github.com/matthewyjiang/rho/compare/rho-providers-v3.6.0...rho-providers-v3.7.0) (2026-12-04)
+
+
+### Features
+
+* **daemon:** steer a running turn with pasted images and files ([#2271](https://github.com/matthewyjiang/rho/issues/2271)) ([4871731](https://github.com/matthewyjiang/rho/commit/48717316801c97ea027617b39c9d109b5236ee23))
+
+
+### Bug Fixes
+
+* **credentials:** never prompt to unlock the OS keyring on reads ([#2255](https://github.com/matthewyjiang/rho/issues/2255)) ([c872281](https://github.com/matthewyjiang/rho/commit/c872281036e2bd45d624ed4d44a6a81cb57391c1))
+* **credentials:** read a secret another process replaces mid-read as the new one ([#2269](https://github.com/matthewyjiang/rho/issues/2269)) ([562ef07](https://github.com/matthewyjiang/rho/commit/562ef07ae30fe3fc5c6b17de239d4db523da8e9d))
+* **daemon:** title started sessions and subagents by their prompt's plain first line ([#2270](https://github.com/matthewyjiang/rho/issues/2270)) ([2e7ab47](https://github.com/matthewyjiang/rho/commit/2e7ab47522eb52e328c5b161787fa9f8b29bf309))
+
 ## [3.6.0](https://github.com/matthewyjiang/rho/compare/rho-providers-v3.5.0...rho-providers-v3.6.0) (2026-12-03)
 
 

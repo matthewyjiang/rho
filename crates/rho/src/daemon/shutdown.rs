@@ -65,6 +65,11 @@ impl Shutdown {
         self.requested.cancelled().await;
     }
 
+    /// Cancelled once serving was asked to end, for work that takes a token.
+    pub(crate) fn token(&self) -> &CancellationToken {
+        &self.requested
+    }
+
     /// How the daemon ends, as requested so far; a stop until a request
     /// said otherwise.
     pub(crate) fn ending(&self) -> Ending {

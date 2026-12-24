@@ -1,10 +1,12 @@
 use std::{
-    collections::{HashMap, HashSet},
+    collections::{BTreeMap, HashMap},
     fmt, fs,
     io::{BufRead, BufReader},
     path::{Path, PathBuf},
+    sync::Arc,
 };
 
+use rho_protocol::MessageOrigin;
 use rho_sdk::{CompactionState, Revision, SessionSnapshot};
 use serde::{de::Error as _, Deserialize, Deserializer, Serialize};
 use uuid::Uuid;
@@ -16,75 +18,27 @@ mod restore;
 
 pub(crate) use items::{RowPrompt, SessionTreeItem, SessionTreeItemContent};
 
+use super::display_marks::attach_outputs;
+pub(crate) use super::display_marks::{
+    finished_call, DisplayKeys, DisplayMarks, DisplayOrigins, DisplayOutputs, DisplaySubagents,
+    MessageKey, ShownOutput, ShownSurface, SubagentLink,
+};
 use super::display_rows::{DisplayRowFormat, StoredDisplayRow};
 use super::persistence::{
     parse_timestamp, session_id_from_path, validate_session_version, PersistedSessionState,
     SessionEntry, StoredDisplayMessage, SESSION_VERSION,
 };
 use super::snapshot_delta::StoredSnapshotDelta;
-use super::{SessionIndexRecord, SessionOrigin, SessionSummary, SessionTarget};
+use super::{SessionEngine, SessionIndexRecord, SessionOrigin, SessionSummary, SessionTarget};
 use crate::display_transcript::{DisplayRow, DisplayTranscript, COMPACTION_TITLE};
 
 /// Where a projected display row was saved: row `row` of node `node`, a
-/// compaction node's row following its saved rows. Unique to one insertion
+/// compaction node's rows following its saved rows. Unique to one insertion
 /// even when the same text is saved twice, and the same on every load.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct DisplayRowOrigin {
     pub(crate) node: NodeId,
     pub(crate) row: usize,
-}
-
-/// The key a live turn showed a display row's messages under, saved with
-/// the row so its replay gives them the same ids (`session_events`). Opaque
-/// to the store.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(transparent)]
-pub(crate) struct MessageKey(String);
-
-impl MessageKey {
-    pub(crate) fn new(key: impl Into<String>) -> Self {
-        Self(key.into())
-    }
-
-    pub(crate) fn as_str(&self) -> &str {
-        &self.0
-    }
-}
-
-/// Display rows' [`MessageKey`]s, by the rows' place among those a save
-/// adds, in row order. Pairs rather than a map: a node reads through a
-/// tagged entry, whose map keys would stay strings.
-pub(crate) type DisplayKeys = Vec<(usize, MessageKey)>;
-
-/// The run an `agent` call started, as the session's subagents answer for
-/// the call (`SubagentManager::run_started_by`). A save writes it with the
-/// call's result, so a replay links the run after they forget it. Opaque
-/// to the store.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub(crate) struct SubagentLink {
-    pub(crate) run: String,
-    /// The run's own session, when it has one. Kept as text, so an id that
-    /// does not parse never fails a load.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub(crate) session: Option<String>,
-    /// What the run showed as when the call finished: its title, or until
-    /// it had one its task's first non-blank line; `None` for a blank task.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub(crate) title: Option<String>,
-}
-
-/// The [`SubagentLink`] of each display row that is a result of an `agent`
-/// call, by the row's place among those a save adds, in row order.
-pub(crate) type DisplaySubagents = Vec<(usize, SubagentLink)>;
-
-/// What a save marks some of the display rows it adds with, by their place
-/// among them.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub(crate) struct DisplayMarks {
-    /// The key each row a live turn showed under one has.
-    pub(crate) keys: DisplayKeys,
-    /// The run each `agent` call result links.
-    pub(crate) subagents: DisplaySubagents,
 }
 
 /// A display message a load replays, with where and when it was saved;
@@ -107,6 +61,14 @@ pub(crate) struct ProjectedMessage {
     /// saved with the row; `None` for any other row, and for one saved
     /// before subagents were.
     pub(crate) subagent: Option<SubagentLink>,
+    /// Who wrote the row, a user message, when the person did not, as
+    /// saved with it; `None` for any other row, and for one saved before
+    /// origins were.
+    pub(crate) message_origin: Option<MessageOrigin>,
+    /// What the row, a tool result, showed that the model did not get, as
+    /// saved for it; `None` for one that showed no more, and for one saved
+    /// before outputs were.
+    pub(crate) output: Option<Arc<ShownOutput>>,
 }
 
 /// Stable identity for one durable state in a session tree.
@@ -200,6 +162,15 @@ pub(crate) struct StoredCompactionFacts {
     pub(crate) previous_tokens: u64,
     pub(crate) current_tokens: u64,
     pub(crate) cost_usd_micros: Option<u64>,
+    /// What a handoff moved the session between; `None` for a compaction
+    /// that kept the model. An older rho ignores it and shows a compaction.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) handoff: Option<rho_protocol::ContextHandoff>,
+    /// The agent's instructions the session runs on from here, when this
+    /// compaction moved it to them (see `session/instructions.rs`). An older
+    /// rho ignores them and runs on the header's.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) instructions: Option<crate::agent::PromptPolicy>,
 }
 
 impl StoredCompactionFacts {
@@ -242,6 +213,18 @@ pub(crate) struct SessionNode<D = StoredDisplayRow> {
     /// Read into [`StoredDisplayMessage::subagent`] when the node loads.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub(crate) display_subagents: DisplaySubagents,
+    /// Who wrote each display row that is a user message the person did
+    /// not, by row. Rho before them ignores the field.
+    /// Read into [`StoredDisplayMessage::message_origin`] when the node
+    /// loads.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(crate) display_origins: DisplayOrigins,
+    /// What tool results in this node's display rows, or in an earlier
+    /// node's, showed that the model did not get. Rho before them ignores
+    /// the field. Read into [`StoredDisplayMessage::output`] when a branch's
+    /// rows are projected.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(crate) display_outputs: DisplayOutputs,
     /// How the turn ended when this node is its final save; `None` for
     /// every other save, and in files written before turn ends were
     /// recorded. Rho before them ignores the field.
@@ -279,6 +262,14 @@ impl SessionNode {
                 None => tracing::warn!(row, "display subagent names no saved row"),
             }
         }
+        for (row, origin) in self.display_origins {
+            match display_messages.get_mut(row) {
+                Some(message) => message.message_origin = Some(origin),
+                // Written by something other than a save; the row replays
+                // without it.
+                None => tracing::warn!(row, "display origin names no saved row"),
+            }
+        }
         Ok(SessionNode {
             id: self.id,
             parent_id: self.parent_id,
@@ -289,6 +280,8 @@ impl SessionNode {
             display_messages,
             display_keys: DisplayKeys::new(),
             display_subagents: DisplaySubagents::new(),
+            display_origins: DisplayOrigins::new(),
+            display_outputs: self.display_outputs,
             turn_end: self.turn_end,
         })
     }
@@ -383,6 +376,8 @@ pub(crate) struct SessionTree {
     /// The header's `agent_id`: the agent the session runs as.
     agent: Option<String>,
     started_by: Option<String>,
+    /// The runtime the header names ([`SessionEngine::runtime`]).
+    runtime: Option<rho_protocol::AgentRuntime>,
     created_at: Option<u64>,
     updated_at: Option<u64>,
     version: Option<u32>,
@@ -409,34 +404,63 @@ impl SessionTree {
 
     pub(super) fn load_with_entry_visitor(
         path: &Path,
-        mut visit: impl FnMut(&SessionEntry) -> anyhow::Result<()>,
+        visit: impl FnMut(&SessionEntry) -> anyhow::Result<()>,
     ) -> anyhow::Result<Self> {
         let file = fs::File::open(path)?;
-        let mut reader = BufReader::new(file);
+        Self::read(
+            BufReader::new(file),
+            session_id_from_path(path).as_deref(),
+            visit,
+        )
+    }
+
+    pub(super) fn read(
+        mut reader: impl BufRead,
+        expected_session_id: Option<&str>,
+        mut visit: impl FnMut(&SessionEntry) -> anyhow::Result<()>,
+    ) -> anyhow::Result<Self> {
         let mut tree = Self::default();
-        let expected_session_id = session_id_from_path(path);
-        let mut line = String::new();
+        // Bytes: a save cut off within a character is no text yet.
+        let mut line = Vec::new();
 
         loop {
             line.clear();
-            if reader.read_line(&mut line)? == 0 {
+            if reader.read_until(b'\n', &mut line)? == 0 {
                 break;
             }
-            if line.trim().is_empty() {
+            if line.trim_ascii().is_empty() {
                 continue;
             }
-            let terminated = line.ends_with('\n');
-            let entry = match serde_json::from_str::<SessionEntry>(&line) {
+            let terminated = line.ends_with(b"\n");
+            let entry = match serde_json::from_slice::<SessionEntry>(&line) {
                 Ok(entry) => entry,
                 Err(error) if !terminated && error.is_eof() => break,
                 Err(error) => return Err(error.into()),
             };
             visit(&entry)?;
-            tree.apply_entry(entry, expected_session_id.as_deref())?;
+            tree.apply_entry(entry, expected_session_id)?;
         }
         tree.ensure_active_state()?;
         tree.validate_active_leaf()?;
         Ok(tree)
+    }
+
+    pub(super) fn export_times(
+        &self,
+        stamp: impl FnOnce() -> Option<u64>,
+        modified: Option<u64>,
+    ) -> (u64, u64) {
+        let updated = self
+            .updated_at
+            .filter(|time| *time != 0)
+            .or(modified)
+            .unwrap_or_default();
+        let created = self
+            .created_at
+            .or_else(stamp)
+            .filter(|time| *time != 0)
+            .unwrap_or(updated);
+        (created, updated)
     }
 
     pub(crate) fn active_leaf_id(&self) -> Option<&NodeId> {
@@ -462,12 +486,17 @@ impl SessionTree {
     /// active. Selecting an older node writes no node, so session-scoped values
     /// saved with every snapshot survive tree navigation.
     pub(crate) fn newest_node_metadata(&self, key: &str) -> Option<&str> {
+        self.newest_metadata()?.get(key).map(String::as_str)
+    }
+
+    /// Every key [`Self::newest_node_metadata`] reads, as the newest node
+    /// saved them; `None` for a file with no node.
+    pub(super) fn newest_metadata(&self) -> Option<&BTreeMap<String, String>> {
         let node = self.order.last().and_then(|id| self.nodes.get(id))?;
-        match node.transition() {
-            StoredStateTransition::Snapshot { snapshot } => snapshot.metadata().get(key),
-            StoredStateTransition::SnapshotDelta { delta } => delta.metadata().get(key),
-        }
-        .map(String::as_str)
+        Some(match node.transition() {
+            StoredStateTransition::Snapshot { snapshot } => snapshot.metadata(),
+            StoredStateTransition::SnapshotDelta { delta } => delta.metadata(),
+        })
     }
 
     #[cfg(test)]
@@ -498,15 +527,15 @@ impl SessionTree {
     pub(crate) fn path_to(&self, target_id: &NodeId) -> anyhow::Result<Vec<&RestoredNode>> {
         let mut id = target_id;
         let mut path = Vec::new();
-        let mut seen = HashSet::new();
         loop {
-            if !seen.insert(id.clone()) {
-                anyhow::bail!("session tree contains a cycle at node '{id}'");
-            }
             let node = self
                 .nodes
                 .get(id)
                 .ok_or_else(|| anyhow::anyhow!("session tree is missing node '{id}'"))?;
+            // The path has every node already, so this one is a repeat.
+            if path.len() == self.nodes.len() {
+                anyhow::bail!("session tree contains a cycle at node '{id}'");
+            }
             path.push(node);
             let Some(parent_id) = node.parent_id() else {
                 break;
@@ -545,9 +574,16 @@ impl SessionTree {
                     .enumerate()
                     .map(|(row, message)| (origin(row), message.clone())),
             );
+            attach_outputs(&mut display, &node.record.display_outputs);
             if node.kind() == SessionNodeKind::Compaction {
                 let row = match node.compaction_facts() {
-                    Some(facts) => DisplayRow::Compaction(facts.counts()),
+                    Some(facts) => match &facts.handoff {
+                        Some(handoff) => DisplayRow::Handoff {
+                            counts: facts.counts(),
+                            handoff: handoff.clone(),
+                        },
+                        None => DisplayRow::Compaction(facts.counts()),
+                    },
                     // A node saved before compactions kept their facts has
                     // too few counts for a compaction row: a notice says
                     // what it knows.
@@ -563,15 +599,26 @@ impl SessionTree {
                         },
                     ),
                 };
-                display.push((
-                    origin(node.display_messages().len()),
-                    StoredDisplayMessage {
-                        timestamp: node.record.timestamp.clone(),
-                        message: DisplayTranscript(vec![row]).display_message(),
-                        key: None,
-                        subagent: None,
-                    },
-                ));
+                let updated = node
+                    .compaction_facts()
+                    .and_then(|facts| facts.instructions.as_ref())
+                    .map(|_| DisplayRow::InstructionsUpdated);
+                let first = node.display_messages().len();
+                display.extend(
+                    [row]
+                        .into_iter()
+                        .chain(updated)
+                        .enumerate()
+                        .map(|(index, row)| {
+                            (
+                                origin(first + index),
+                                StoredDisplayMessage::new(
+                                    node.record.timestamp.clone(),
+                                    DisplayTranscript(vec![row]).display_message(),
+                                ),
+                            )
+                        }),
+                );
             }
         }
         Ok(display)
@@ -587,6 +634,48 @@ impl SessionTree {
 
     pub(crate) fn effective_format_version(&self) -> u32 {
         self.version.unwrap_or(SESSION_VERSION)
+    }
+
+    /// Records that the file's header now declares `version`, once it was
+    /// rewritten so.
+    pub(super) fn set_version(&mut self, version: u32) {
+        self.version = Some(version);
+    }
+
+    /// The latest handoff on the active branch, which says what runs the
+    /// session's turns from it on; `None` when no handoff there.
+    pub(super) fn latest_handoff(&self) -> anyhow::Result<Option<&rho_protocol::ContextHandoff>> {
+        Ok(latest_handoff_on(self.active_path()?))
+    }
+
+    /// The runtime the file names for the session's turns: the one the
+    /// latest handoff moved them to, else the header's.
+    fn named_runtime(&self) -> anyhow::Result<Option<rho_protocol::AgentRuntime>> {
+        let moved = self.latest_handoff()?.map(|handoff| handoff.to.runtime);
+        Ok(moved.or(self.runtime))
+    }
+
+    /// The runtime that runs the session's turns: the one its file names,
+    /// else its agent's. Not for a single run's file, whose status names it
+    /// ([`SessionEngine::Acp`]).
+    pub(super) fn runtime(&self) -> anyhow::Result<rho_protocol::AgentRuntime> {
+        let agent = || crate::agent::session_engine(self.agent.as_deref()).into();
+        Ok(self.named_runtime()?.unwrap_or_else(agent))
+    }
+
+    /// As [`Self::latest_handoff`], for the conversation at `target_id`.
+    pub(crate) fn latest_handoff_at(
+        &self,
+        target_id: &NodeId,
+    ) -> anyhow::Result<Option<&rho_protocol::ContextHandoff>> {
+        Ok(latest_handoff_on(self.path_to(target_id)?))
+    }
+
+    /// [`Self::latest_handoff`] with the node that records it.
+    pub(super) fn latest_handoff_node(
+        &self,
+    ) -> anyhow::Result<Option<(&RestoredNode, &rho_protocol::ContextHandoff)>> {
+        Ok(latest_handoff_node_on(self.active_path()?))
     }
 
     /// Row encoding for nodes in this file. The header version fixes it, so
@@ -641,6 +730,7 @@ impl SessionTree {
             origin,
             parent_session,
             started_by,
+            engine,
             ..
         } = serde_json::from_str(&header)?
         else {
@@ -653,6 +743,7 @@ impl SessionTree {
             parent_session,
             agent: agent_id,
             started_by,
+            runtime: engine.as_ref().and_then(SessionEngine::runtime),
             created_at: parse_timestamp(&timestamp),
             version: Some(version),
             ..Self::default()
@@ -669,17 +760,10 @@ impl SessionTree {
             .or_else(|| self.session_id.clone())
             .ok_or_else(|| anyhow::anyhow!("session file has invalid name: {}", path.display()))?;
         let (file_size, file_mtime) = super::persistence::session_file_stats(path);
-        let mut updated_at = self.updated_at.unwrap_or_default();
-        if updated_at == 0 {
-            updated_at = file_mtime.map(|mtime| mtime as u64).unwrap_or_default();
-        }
-        let mut created_at = self
-            .created_at
-            .or_else(|| super::persistence::timestamp_from_filename(path))
-            .unwrap_or(updated_at);
-        if created_at == 0 {
-            created_at = updated_at;
-        }
+        let (created_at, updated_at) = self.export_times(
+            || super::persistence::timestamp_from_filename(path),
+            file_mtime.map(|mtime| mtime as u64),
+        );
 
         let (message_count, first_user_message, last_user_message) =
             if let Some(display) = self.active_display() {
@@ -716,6 +800,7 @@ impl SessionTree {
                 origin: self.origin,
                 agent: self.agent.clone(),
                 started_by: self.started_by.clone(),
+                runs_on: self.named_runtime()?,
                 mark: None,
             },
             file_size,
@@ -746,6 +831,7 @@ impl SessionTree {
                 origin,
                 parent_session,
                 started_by,
+                engine,
                 ..
             } => {
                 validate_session_version(version, Path::new("session"))?;
@@ -765,6 +851,7 @@ impl SessionTree {
                 self.parent_session = parent_session;
                 self.agent = agent_id;
                 self.started_by = started_by;
+                self.runtime = engine.as_ref().and_then(SessionEngine::runtime);
                 if let Some(created) = parse_timestamp(&timestamp) {
                     self.created_at = Some(created);
                 }
@@ -879,4 +966,18 @@ impl SessionTree {
             (None, Some(_)) => anyhow::bail!("materialized state exists without an active leaf"),
         }
     }
+}
+
+/// The latest handoff among `path`'s nodes, root first.
+fn latest_handoff_on(path: Vec<&RestoredNode>) -> Option<&rho_protocol::ContextHandoff> {
+    latest_handoff_node_on(path).map(|(_, handoff)| handoff)
+}
+
+/// The last node along `path` that records a handoff, with that handoff.
+fn latest_handoff_node_on(
+    path: Vec<&RestoredNode>,
+) -> Option<(&RestoredNode, &rho_protocol::ContextHandoff)> {
+    path.into_iter()
+        .rev()
+        .find_map(|node| Some((node, node.compaction_facts()?.handoff.as_ref()?)))
 }

@@ -13,14 +13,15 @@ use rho_protocol::{
 use serde::{de::DeserializeOwned, Deserialize};
 use serde_json::Value;
 
-use super::{
-    body, child_card, counted, quoted_first_line, result, session_arg, short_id, string_arg, Verb,
-};
-use crate::agent::{agent_display_name, AgentRuntime};
+use super::{body, child_card, quoted_first_line, result, session_arg, short_id, string_arg, Verb};
+use crate::agent::{agent_display_name_on, AgentRuntime};
 use crate::app::session_control::{
     Action, AnswerResult, CancelResult, ListResult, NewResult, PromptResult, ReadResult,
     SteerResult, Titled, WaitResult,
 };
+use crate::paths::dir_name;
+use crate::presentation::label::plural;
+use crate::presentation::tool_output::strip_escapes;
 
 fn verb(action: Action) -> Verb {
     match action {
@@ -69,7 +70,7 @@ fn new_card(arguments: &Value, status: ToolCardStatus) -> ToolCard {
     };
     let (identity, detail) = match agent_label(arguments) {
         Some(agent) => (agent, format!("{did} session")),
-        None => ("session", did.to_owned()),
+        None => ("session".into(), did.to_owned()),
     };
     let prompt = string_arg(arguments, "prompt");
     let mut card = child_card(status, identity, detail, prompt.as_deref());
@@ -107,21 +108,19 @@ pub(super) fn title_target(action: Action, arguments: &Value) -> Option<String> 
 }
 
 /// The agent a new session runs as, as a person is shown it: the agent the
-/// call names, else the runtime's own agent for the runtime it names; none
-/// for rho's default agent (see [`agent_display_name`]).
-fn agent_label(arguments: &Value) -> Option<&str> {
-    let runtime = || {
-        arguments
-            .get("runtime")
-            .and_then(Value::as_str)
-            .and_then(|name| name.parse::<AgentRuntime>().ok())
-            .and_then(AgentRuntime::session_agent)
-    };
-    arguments
+/// call names, with the runtime it names, else that runtime's own agent;
+/// none for rho's default agent (see [`agent_display_name_on`]).
+fn agent_label(arguments: &Value) -> Option<std::borrow::Cow<'_, str>> {
+    let runtime = arguments
+        .get("runtime")
+        .and_then(Value::as_str)
+        .and_then(|name| name.parse::<AgentRuntime>().ok())
+        .unwrap_or_default();
+    let agent = arguments
         .get("agent")
         .and_then(Value::as_str)
-        .or_else(runtime)
-        .and_then(agent_display_name)
+        .or(runtime.session_agent())?;
+    agent_display_name_on(agent, runtime)
 }
 
 /// The card of a call that succeeded with `content`, if it reads as the
@@ -202,6 +201,7 @@ pub(super) fn finished_card(action: Action, arguments: &Value, content: &str) ->
                 summary.push_str(" · more available");
             }
             card.push_fact(meta(summary));
+            // Kept whole: the transcript names the commands the session ran.
             card.body = body(window.text.lines().map(str::to_owned).collect());
             card
         }
@@ -218,7 +218,7 @@ fn list_card(card: impl Fn(String) -> ToolCard, listed: ListResult, arguments: &
     let count = listed.sessions.len();
     let mut card = card(match count {
         0 => "no sessions".to_owned(),
-        count => counted(count, "session"),
+        count => plural(count, "session"),
     });
     let mut tally: Vec<(&str, usize)> = Vec::new();
     for entry in &listed.sessions {
@@ -256,19 +256,29 @@ fn list_card(card: impl Fn(String) -> ToolCard, listed: ListResult, arguments: &
         .map(|standing| standing.chars().count())
         .max()
         .unwrap_or_default();
+    let ids: Vec<String> = listed
+        .sessions
+        .iter()
+        .map(|entry| short_id(entry.session.as_str()))
+        .collect();
+    let id_width = ids
+        .iter()
+        .map(|id| id.chars().count())
+        .max()
+        .unwrap_or_default();
     let rows = listed
         .sessions
         .iter()
         .zip(&standings)
-        .map(|(entry, standing)| {
+        .zip(&ids)
+        .map(|((entry, standing), id)| {
             let title = entry.title.as_deref().unwrap_or("untitled");
             let place = match &entry.worktree {
                 Some(tree) => format!("worktree {}", tree.branch),
                 None => dir_name(&entry.workspace),
             };
             format!(
-                "{standing:state_width$}  {}  {:40}  {place}",
-                short_id(entry.session.as_str()),
+                "{standing:state_width$}  {id:id_width$}  {:40}  {place}",
                 super::truncate(title, 40),
             )
             .trim_end()
@@ -316,7 +326,7 @@ fn wait_card(
         match waited.inputs.first().map(|input| &input.ask) {
             Some(Ask::Question(_)) => "needs an answer",
             Some(Ask::Approval(_) | Ask::PlanApproval(_)) => "needs approval",
-            Some(Ask::Secret(_)) => "needs a secret",
+            Some(Ask::Secret(_) | Ask::SessionSecret(_)) => "needs a secret",
             Some(_) | None => state_name(waited.state),
         }
         .to_owned()
@@ -332,11 +342,12 @@ fn wait_card(
             push_answer(&mut card, &mut lines, text);
         }
         Some(TurnOutcome::Failed { error }) => {
-            let first = error.message.lines().next().unwrap_or_default();
+            let message = strip_escapes(&error.message);
+            let first = message.lines().next().unwrap_or_default();
             card.push_fact(ToolFact::Error {
                 text: super::truncate(first, 160),
             });
-            lines.extend(error.message.lines().map(str::to_owned));
+            lines.extend(message.lines().map(str::to_owned));
         }
         Some(TurnOutcome::TimedOut { timeout_ms }) => card.push_fact(ToolFact::Meta {
             text: format!("timed out after {}s", timeout_ms / 1000),
@@ -363,6 +374,7 @@ fn wait_card(
 
 /// A final answer: its first line on the card, all of it to expand.
 fn push_answer(card: &mut ToolCard, body: &mut Vec<String>, text: &str) {
+    let text = strip_escapes(text);
     let first = text.lines().map(str::trim).find(|line| !line.is_empty());
     if let Some(first) = first {
         card.push_fact(ToolFact::Meta {
@@ -381,16 +393,20 @@ fn push_input(card: &mut ToolCard, body: &mut Vec<String>, input: &InputRequest)
             format!(
                 "asks \"{}\" · {} · request {}",
                 ask.title,
-                counted(ask.questions.len(), "question"),
+                plural(ask.questions.len(), "question"),
                 input.id
             )
         }
+        Ask::Approval(ask) if ask.reason.is_empty() => "waits for a person to approve".to_owned(),
         Ask::Approval(ask) => format!("waits for a person to approve: {}", ask.reason),
         Ask::PlanApproval(_) => "waits for a person to approve its plan".to_owned(),
         Ask::Secret(ask) => format!(
             "waits for a person to give {} for MCP server {}",
             ask.name, ask.server
         ),
+        Ask::SessionSecret(ask) => {
+            format!("waits for a person to give {} for its commands", ask.name)
+        }
         // `Unknown`, or an ask a newer daemon sends.
         _ => "waits for a person".to_owned(),
     };
@@ -497,12 +513,4 @@ fn state_name(state: JobState) -> &'static str {
         // `Unknown`, or a state a newer daemon sends.
         _ => "unknown",
     }
-}
-
-/// The last component of `path`, which names a workspace well enough.
-fn dir_name(path: &Path) -> String {
-    path.file_name()
-        .unwrap_or(path.as_os_str())
-        .to_string_lossy()
-        .into_owned()
 }

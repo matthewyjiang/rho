@@ -8,6 +8,12 @@
 //! [`AUTH_LOGIN_FINISHED`] once the login ended, on the connection that
 //! started it. A login belongs to that connection: when it closes, the
 //! daemon cancels the login.
+//!
+//! An MCP server's OAuth sign-in ([`super::MCP_LOGIN`]) sends the same two
+//! notifications and stops with the same [`AUTH_LOGIN_CANCEL`]; its prompt
+//! has no code, and its end refreshes no model list. So does the sign-in of
+//! a runtime's agent ([`super::RUNTIME_LOGIN`]), which may prompt again when
+//! the agent asks for the code again.
 
 use std::fmt;
 
@@ -25,8 +31,9 @@ pub const AUTH_LOGIN_PROMPT: &str = "rho/auth/login_prompt";
 /// A login ended.
 pub const AUTH_LOGIN_FINISHED: &str = "rho/auth/login_finished";
 
-/// One login the daemon runs, unique across the daemon's life and
-/// unguessable, so only the client that started it can name it.
+/// One login the daemon runs, a provider's or an MCP server's, unique
+/// across the daemon's life and unguessable, so only the client that
+/// started it can name it.
 #[derive(
     Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize, JsonSchema,
 )]
@@ -118,7 +125,8 @@ pub struct AuthLoginPromptParams {
 /// the client opens [`Self::url_with_code`], else [`Self::url`], where it
 /// can, and always shows the URL too.
 ///
-/// `Debug` hides the device code, which signs in whoever enters it first.
+/// `Debug` hides the device code, which signs in whoever enters it first,
+/// and the URL, which may be good for one sign-in and holds its state.
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct LoginPrompt {
     /// The page to open: the provider's sign-in page, or for a device-code
@@ -140,7 +148,7 @@ impl fmt::Debug for LoginPrompt {
         let redacted = |value: &Option<String>| value.as_ref().map(|_| "[redacted]");
         formatter
             .debug_struct("LoginPrompt")
-            .field("url", &self.url)
+            .field("url", &"[redacted]")
             .field("user_code", &redacted(&self.user_code))
             .field("url_with_code", &redacted(&self.url_with_code))
             .field("instruction", &self.instruction)

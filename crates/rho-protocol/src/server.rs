@@ -10,9 +10,10 @@ use crate::{
     login_relay::LoginStream,
     server_codec::unsupported,
     server_host::{HostService, NoHost},
+    server_session_order::SessionOrder,
     server_settings::SettingsService,
     subscription::Subscription,
-    BrowserFrames, BuildId, ConnectionId, ProtocolVersion, RestartCost, RpcError,
+    BrowserFrames, BuildId, CompressionHooks, ConnectionId, ProtocolVersion, RestartCost, RpcError,
 };
 
 /// The daemon's answers to post-handshake requests, one method per protocol
@@ -22,14 +23,11 @@ use crate::{
 /// version checks, params decoding, and concurrency. Implementors supply
 /// only daemon behavior.
 ///
-/// Each call runs in its own task, so calls overlap within a connection and
-/// across connections; implementors synchronize their own state. Every call
-/// the connection has read runs to completion, even after the peer leaves or
-/// a write fails; only its answer may go unheard. A call should resolve once
-/// its answer is known. Work that outlives a request belongs in a task the
-/// implementor owns: a connection waits for its calls before it closes, even
-/// at shutdown, so a call that never resolves keeps its connection, and a
-/// stopping daemon, open.
+/// Calls overlap within and across connections, save those
+/// [`Self::session_order`] lines up, so implementors synchronize their own
+/// state. A call should resolve once its answer is known: a connection waits
+/// for its calls before it closes, even at shutdown, so work that outlives a
+/// request belongs in a task the implementor owns.
 ///
 /// A fallible method's error is sent to the client as is; use the
 /// [`crate::ErrorCode`] that names the failure.
@@ -40,9 +38,9 @@ use crate::{
 /// serves. The handshake hooks, status, stop, restart, and the job list
 /// cannot fail, so every implementor answers them.
 ///
-/// `rho/session/detach` has no method: the connection answers it by
-/// dropping that session's [`Subscription`], which the publisher sees as
-/// [`crate::Published::Gone`].
+/// NEXT_MAJOR(rho-protocol Service): split Service into supertraits and accessors by feature group.
+/// Until then this file, the trait alone, keeps a legacy line budget
+/// (`scripts/architecture.json`).
 pub trait Service: SettingsService + Send + Sync {
     /// Called once a connection's `rho/hello` is accepted, before its answer
     /// is written, with the client the hello names. It runs in the
@@ -92,12 +90,19 @@ pub trait Service: SettingsService + Send + Sync {
     /// return without waiting.
     fn skewed(&self, client: &ClientInfo, build: &BuildId) -> RestartCost;
 
-    /// What the service does that a daemon of an earlier protocol minor
-    /// may not, which every hello's answer names
+    /// What the service does that a daemon of an earlier release may not,
+    /// which every hello's answer names
     /// ([`crate::HelloAnswer::features`]). None by default. It runs in the
     /// connection's read loop, so it must return without waiting.
     fn features(&self) -> BTreeSet<DaemonFeature> {
         BTreeSet::new()
+    }
+
+    /// Which daemon this is, which every hello's and status's answer names
+    /// ([`crate::HelloAnswer::identity`]); `None`, the default, names none.
+    /// It runs in the connection's read loop, so it must return without waiting.
+    fn identity(&self) -> Option<DaemonIdentity> {
+        None
     }
 
     /// How the daemon ends, which each connection whose hello was accepted
@@ -125,7 +130,7 @@ pub trait Service: SettingsService + Send + Sync {
     ///
     /// # Next major
     ///
-    /// NEXT_MAJOR(rho-protocol): add clients to DaemonStatus and remove DaemonStatusAnswer, StatusAnswered and Service::answer_status.
+    /// NEXT_MAJOR(rho-protocol): add clients and a required identity to DaemonStatus and remove DaemonStatusAnswer, StatusAnswered and Service::answer_status.
     fn answer_status(&self) -> impl Future<Output = DaemonStatusAnswer> + Send {
         async move {
             DaemonStatusAnswer::new(self.status().await, /*clients*/ None)
@@ -232,6 +237,22 @@ pub trait Service: SettingsService + Send + Sync {
         }
     }
 
+    /// Handles `rho/session/prompt` as [`Self::answer_prompt`] does, sent by
+    /// the session the query names ([`SessionPromptQuery::from`]). By
+    /// default, [`Self::answer_prompt`] with the params alone, so the
+    /// prompt's message reads as the person's. A service that marks who
+    /// sent it names [`DaemonFeature::MessageOrigins`] in [`Self::features`].
+    ///
+    /// # Next major
+    ///
+    /// NEXT_MAJOR(rho-protocol): fold SessionPromptQuery::from into PromptAuthor as Session { id } and remove SessionPromptQuery, SessionPromptQueried and Service::answer_prompt_query.
+    fn answer_prompt_query(
+        &self,
+        query: SessionPromptQuery,
+    ) -> impl Future<Output = Result<SessionPromptAnswer, RpcError>> + Send {
+        self.answer_prompt(query.params)
+    }
+
     /// Handles `rho/session/prompt_sent`: how `rho/session/prompt` would
     /// answer a prompt sent again with the key, starting nothing. A service
     /// that serves it names [`DaemonFeature::PromptRetries`] in
@@ -265,16 +286,17 @@ pub trait Service: SettingsService + Send + Sync {
         unsupported(SESSION_STEER)
     }
 
-    /// Handles `rho/session/steer` as [`Self::steer_session`] does, with the
-    /// steer's attachments ([`SessionSteerQuery::attachments`]). By default,
-    /// [`Self::steer_session`] for a steer that carries none, and
-    /// [`crate::ErrorCode::InvalidParams`] for one that does, which such a
-    /// service does not take. A service that takes them names
-    /// [`DaemonFeature::SteerAttachments`] in [`Self::features`].
+    /// Handles `rho/session/steer` with the full query. By default, refuses
+    /// attachments and [`SessionSteerQuery::expected_turn`] with
+    /// [`crate::ErrorCode::InvalidParams`] rather than silently dropping
+    /// either. Otherwise calls [`Self::steer_session`], ignoring
+    /// [`SessionSteerQuery::from`] and
+    /// [`SessionSteerQuery::idempotency_key`]. A service that takes
+    /// attachments names [`DaemonFeature::SteerAttachments`] in [`Self::features`].
     ///
     /// # Next major
     ///
-    /// NEXT_MAJOR(rho-protocol): replace SessionSteerParams::text with content: Vec<ContentBlock>, as a prompt carries, and remove SessionSteerQuery, SessionSteerQueried and Service::steer_session_query.
+    /// NEXT_MAJOR(rho-protocol): replace SessionSteerParams::text with content: Vec<ContentBlock>, as a prompt carries, add from, idempotency_key and expected_turn to SessionSteerParams, and remove SessionSteerQuery, SessionSteerQueried and Service::steer_session_query.
     fn steer_session_query(
         &self,
         query: SessionSteerQuery,
@@ -300,6 +322,24 @@ pub trait Service: SettingsService + Send + Sync {
     ) -> impl Future<Output = Result<SessionAnswerResponse, RpcError>> + Send {
         let _ = params;
         unsupported(SESSION_ANSWER)
+    }
+
+    /// Handles `rho/session/answer` as [`Self::answer_session`] does, with
+    /// the push's fingerprint ([`SessionAnswerQuery::fingerprint`]). By
+    /// default, [`Self::answer_session`] for an answer that carries none,
+    /// and [`crate::ErrorCode::InvalidParams`] for one that does, so a
+    /// service that does not check it never takes such an answer
+    /// unchecked. A service that checks it names
+    /// [`DaemonFeature::AnswerFingerprints`] in [`Self::features`].
+    ///
+    /// # Next major
+    ///
+    /// NEXT_MAJOR(rho-protocol): add fingerprint to SessionAnswerParams and remove SessionAnswerQuery, SessionAnswerQueried and Service::answer_session_query.
+    fn answer_session_query(
+        &self,
+        query: SessionAnswerQuery,
+    ) -> impl Future<Output = Result<SessionAnswerResponse, RpcError>> + Send {
+        async move { self.answer_session(query.params_alone()?).await }
     }
 
     /// Handles `rho/session/answer_question`: hand a question's answer
@@ -344,9 +384,8 @@ pub trait Service: SettingsService + Send + Sync {
         unsupported(SESSION_HOLD)
     }
 
-    /// Handles `rho/session/configure`: apply one change to the session's
-    /// settings between its turns, once the turn under way ends, and answer
-    /// with its options then.
+    /// Handles `rho/session/configure`: apply one change, immediately
+    /// for child defaults, otherwise between turns. Return current options.
     fn configure_session(
         &self,
         params: SessionConfigureParams,
@@ -492,6 +531,16 @@ pub trait Service: SettingsService + Send + Sync {
         unsupported(SESSION_BACKGROUND_HOLD)
     }
 
+    /// Handles `rho/session/background/ended`: list the background work a
+    /// session ran that has ended.
+    fn session_background_ended(
+        &self,
+        params: SessionBackgroundEndedParams,
+    ) -> impl Future<Output = Result<SessionBackgroundEndedResponse, RpcError>> + Send {
+        let _ = params;
+        unsupported(SESSION_BACKGROUND_ENDED)
+    }
+
     /// Handles `rho/session/pull_request/list`: lease and list the sessions' pull requests.
     fn list_session_pull_requests(
         &self,
@@ -548,9 +597,9 @@ pub trait Service: SettingsService + Send + Sync {
         unsupported(SESSION_REPORT)
     }
 
-    /// Handles `rho/session/tree`: list the loaded session's conversation
-    /// tree and its turns' workspace checkpoints, between its turns,
-    /// refusing while one runs.
+    /// Handles `rho/session/tree`: list the session's conversation tree
+    /// and its turns' workspace checkpoints, leaving those out while a turn
+    /// runs and for a session not loaded, which it reads without loading it.
     fn session_tree(
         &self,
         params: SessionTreeParams,
@@ -588,6 +637,16 @@ pub trait Service: SettingsService + Send + Sync {
     ) -> impl Future<Output = Result<SessionHooksReloadResponse, RpcError>> + Send {
         let _ = params;
         unsupported(SESSION_HOOKS_RELOAD)
+    }
+
+    /// Handles `rho/session/commands/refresh`: list the loaded session's
+    /// commands again from their files, without waiting for its turn.
+    fn refresh_session_commands(
+        &self,
+        params: SessionCommandsRefreshParams,
+    ) -> impl Future<Output = Result<SessionCommandsRefreshResponse, RpcError>> + Send {
+        let _ = params;
+        unsupported(SESSION_COMMANDS_REFRESH)
     }
 
     /// Handles `rho/session/attach`: subscribe this connection to the
@@ -738,6 +797,16 @@ pub trait Service: SettingsService + Send + Sync {
         unsupported(SESSION_MARK)
     }
 
+    /// Handles `rho/session/seen`: a person saw the session. A service that
+    /// serves it names [`DaemonFeature::SessionSeen`] in [`Self::features`].
+    fn see_session(
+        &self,
+        params: SessionSeenParams,
+    ) -> impl Future<Output = Result<SessionSeenResponse, RpcError>> + Send {
+        let _ = params;
+        unsupported(SESSION_SEEN)
+    }
+
     /// Handles `rho/session/delete`: unload the session, if loaded, and
     /// delete its files.
     fn delete_session(
@@ -857,10 +926,10 @@ pub trait Service: SettingsService + Send + Sync {
     }
 
     /// Handles `rho/browser/watch`: start a screencast of the tab, which
-    /// sends its frames through the [`crate::BrowserFrameSender`] whose
-    /// [`BrowserFrames`] this returns (see [`crate::browser_frames()`]),
-    /// no more than the client's `rho/browser/frame_ack`s allow. The
-    /// connection sends the response, then forwards the frames until the
+    /// sends its frames, as the client's `rho/browser/frame_ack`s allow,
+    /// and its cursors, unacked, through the [`crate::BrowserFrameSender`]
+    /// whose [`BrowserFrames`] this returns (see [`crate::browser_frames()`]).
+    /// The connection sends the response, then forwards them until the
     /// sender is gone or the connection ends, when it drops the stream: the
     /// watch's client left, so the service should stop the screencast.
     fn watch_browser(
@@ -985,6 +1054,17 @@ pub trait Service: SettingsService + Send + Sync {
     /// unchanged.
     fn host(&self) -> &impl HostService {
         &NoHost
+    }
+
+    /// What hears of the compression clients ask for; an accessor, as [`Self::host`] is.
+    fn compression(&self) -> &impl CompressionHooks {
+        &()
+    }
+
+    /// What lines up the calls that take a session in turn
+    /// ([`SessionOrder`]); an accessor, as [`Self::host`] is.
+    fn session_order(&self) -> &impl SessionOrder {
+        &()
     }
 }
 

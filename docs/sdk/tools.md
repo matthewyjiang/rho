@@ -1,4 +1,6 @@
-# SDK tools, workspaces, and approvals
+---
+title: SDK tools, workspaces, and approvals
+---
 
 Tools are host-supplied or built-in adapters that the runtime can call. Authority stays default-deny until the host registers tools and grants structured capabilities.
 
@@ -97,7 +99,8 @@ implementations must read `ToolResult::images`; dropping it silently hides tool
 output from the model.
 
 Delivered images persist in normal session history and survive snapshot
-serialization and resume. Failed tool calls have no images. Any interrupted run,
+serialization and resume. A failed output delivers its images like any other; a
+call that ends in a `ToolError` has none. Any interrupted run,
 including cancellation, terminal provider failure, and other run errors, deliberately
 discards images from completion units that have not yet been committed. Images
 from earlier commits remain in history. Cleanup still settles paired text
@@ -116,11 +119,11 @@ after resolving anything indexed by stored position, since it removes entries.
 
 A tool may declare `Tool::output_schema()` (default `None`) and attach a matching value with `ToolOutput::with_structured_content`. The model still reads the text content. The schema is never sent to providers. Structured content is for programmatic callers: `ToolHost::invoke` returns it unchanged, and Rho's `codemode` scripts receive it in the `data` field of `call_tool(...)`.
 
-A tool that ran to completion but reports failure, such as a shell command that exits nonzero or an MCP `isError` response, returns `Ok(ToolOutput::text(...).failed())`. Attach structured content normally; use `ToolOutput::is_failure()` to inspect the result status. The runtime sends the model an error tool result (`ToolResult::status == ToolResultStatus::Failed`), preserves the text, and reports failure to lifecycle hooks. Denials, cancellation, bad arguments, and execution errors that did not produce a completed result remain `Err(ToolError)`. In codemode, `call_tool` raises on these invocation errors, while `call_tools` converts per-item invocation errors to `{ is_error: true, content, data: null }` envelopes and continues sibling calls. Parent cancellation and rejection of a batch for exceeding the nested-call budget fail the whole script.
+A tool that ran to completion but reports failure, such as a shell command that exits nonzero or an MCP `isError` response, returns `Ok(ToolOutput::text(...).failed())`. Attach structured content normally; use `ToolOutput::is_failure()` to inspect the result status. The runtime sends the model an error tool result (`ToolResult::status == ToolResultStatus::Failed`), preserves the text, and reports failure to lifecycle hooks. Denials, cancellation, bad arguments, and execution errors that did not produce a completed result remain `Err(ToolError)`. A codemode script reads an `Execution` or `InvalidArguments` error as a failed result, `{ is_error: true, content, data: null }`, from both `call_tool` and `call_tools`. Any other `ToolError`, such as a denial, stops the script from `call_tool`, while `call_tools` returns it in that call's place and continues sibling calls. Parent cancellation and rejection of a batch for exceeding the nested-call budget fail the whole script.
 
-`ToolFinished` reports a completed call as `ToolCompletion::Completed(output)`, whether it succeeded or reported failure; the output retains structured content and metadata, and `ToolOutput::is_failure()` decides its status. `ToolCompletion::Failure` instead reports an execution error without a completed output, and `ToolCompletion::Unavailable` a call to a tool the session does not offer. `output()` and `is_failure()` cover every variant. Failed outputs do not deliver images to the model.
+`ToolFinished` reports a completed call as `ToolCompletion::Completed(output)`, whether it succeeded or reported failure; the output retains structured content and metadata, and `ToolOutput::is_failure()` decides its status. `ToolCompletion::Failure` instead reports an execution error without a completed output, and `ToolCompletion::Unavailable` a call to a tool the session does not offer. `output()` and `is_failure()` cover every variant. The model gets a failed output's images too.
 
-Rho's `call_tool(...)` and each item of `call_tools([...])` return `{ is_error, content, data }`: host-owned status, model-facing text, and unchanged structured data (or `None` when absent or oversized). `is_error` includes completed tool failures and invocation errors represented as batch results. Discovery does not repeat this envelope per tool: `describe_tool(name)["returns"]` is the schema of a successful result's `data`, or `None` for text-only tools; failed server data is unconstrained. Script authors must check every returned envelope's `is_error` before using its data, including every item of a batch, and handle `data: None` even for non-error results.
+Rho's `call_tool(...)` and each item of `call_tools([...])` return `{ is_error, content, data }`: host-owned status, model-facing text, and unchanged structured data (or `None` when absent or oversized). `is_error` includes completed tool failures, errors the tool reports, and the denials and unknown names `call_tools` returns in place. Discovery does not repeat this envelope per tool: `describe_tool(name)["returns"]` is the schema of a successful result's `data`, or `None` for text-only tools; failed server data is unconstrained. Script authors must check every returned envelope's `is_error` before using its data, including every item of a batch, and handle `data: None` even for non-error results.
 
 `rho-agent-tools` 1.7 exposes `Rendered<T>` with private fields and constructors/builders, plus `output_schema<T: schemars::JsonSchema>()` (schemars 1). No struct literals are required. SDK adapters use `limit_data(max_output_bytes)` to bound serialized JSON independently of text and assets.
 

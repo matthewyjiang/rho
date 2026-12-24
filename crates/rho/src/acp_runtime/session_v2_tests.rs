@@ -3,6 +3,7 @@
 //! for an agent that answers v1.
 
 use super::{
+    adapters::{Adapter, Adapters},
     policy::{AcpProtocol, SessionConfigChoice},
     scripted_agent::{Record, Script, ScriptedAgent, Step, V2Script, V2Step},
     session::{run_on_channel, run_on_channels},
@@ -94,19 +95,30 @@ fn policy(dir: &std::path::Path, mode: Option<&str>) -> TestPolicy {
 }
 
 async fn exercise(dir: &std::path::Path, policy: TestPolicy, script: Script) -> Arc<Mutex<Record>> {
+    let (record, agent) = exercise_agent(dir, policy, script).await;
+    agent.unwrap();
+    record
+}
+
+/// [`exercise`], with how the fake agent's connection ended.
+async fn exercise_agent(
+    dir: &std::path::Path,
+    policy: TestPolicy,
+    script: Script,
+) -> (Arc<Mutex<Record>>, Result<(), agent_client_protocol::Error>) {
     let (client, agent) = Channel::duplex();
     let (fake, record, _signals) = ScriptedAgent::new(script);
-    tokio::time::timeout(TEST_BUDGET, async {
+    let agent = tokio::time::timeout(TEST_BUDGET, async {
         let (client, agent) = tokio::join!(
             run_on_channel(request(dir, None), policy, client),
             fake.run(agent)
         );
         client.unwrap();
-        agent.unwrap();
+        agent
     })
     .await
     .expect("ACP runtime/agent finished");
-    record
+    (record, agent)
 }
 
 /// Each request's method, and the params of the setup ones a test reads.
@@ -193,10 +205,20 @@ async fn v2_run_fences_the_mode_before_its_prompt_and_ends_at_idle() {
     );
 }
 
+/// Whether a run's agent is prompted before the run fails.
+enum Prompted {
+    Never,
+    Always,
+    /// It depends on when the agent's message arrives.
+    Either,
+}
+
 // Covers: the v2 mode fence fails closed. A session without a mode option,
 // one that does not offer the policy's mode, an agent that keeps another
-// mode when asked, and one that moves the mode mid-turn each fail the run;
-// none of the first three ever prompts.
+// mode when asked, one that moves it right after answering, and one that
+// moves it mid-turn each fail the run; none of the first three ever
+// prompts. The move after the answer is caught in setup, or in the turn if
+// it arrives after setup's last read.
 // Owner: ACP runtime setup and turn boundary. Only diagnostic context is checked.
 #[tokio::test]
 async fn v2_mode_fence_fails_closed() {
@@ -208,12 +230,15 @@ async fn v2_mode_fence_fails_closed() {
     let moved = v2::SessionUpdate::ConfigOptionUpdate(v2::ConfigOptionUpdate::new(vec![mode(
         "bypassPermissions",
     )]));
+    let mut moves_after_set = v2_script(vec![mode("bypassPermissions")], vec![vec![idle()]]);
+    moves_after_set.v2.as_mut().unwrap().mode_after_set = Some("bypassPermissions".into());
+    // (script, step, detail, whether the agent was prompted)
     let cases = [
         (
             v2_script(vec![select("model", "opus", &["opus"])], vec![]),
             "required mode `default`",
             "category `mode`",
-            false,
+            Prompted::Never,
         ),
         (
             v2_script(
@@ -223,13 +248,19 @@ async fn v2_mode_fence_fails_closed() {
             ),
             "session/set_config_option `mode`",
             "value `default` is not advertised",
-            false,
+            Prompted::Never,
         ),
         (
             sticky(vec![mode("bypassPermissions")], vec![]),
             "acp",
             "agent is in mode `bypassPermissions`, not required mode `default`",
-            false,
+            Prompted::Never,
+        ),
+        (
+            moves_after_set,
+            "acp",
+            "agent is in mode `bypassPermissions`, not required mode `default`",
+            Prompted::Either,
         ),
         (
             v2_script(
@@ -246,12 +277,20 @@ async fn v2_mode_fence_fails_closed() {
             ),
             "acp",
             "agent is in mode `bypassPermissions`, not required mode `default`",
-            true,
+            Prompted::Always,
         ),
     ];
     for (script, step, detail, prompted) in cases {
         let dir = tempfile::tempdir().unwrap();
-        let record = exercise(dir.path(), policy(dir.path(), Some("default")), script).await;
+        let (record, agent) =
+            exercise_agent(dir.path(), policy(dir.path(), Some("default")), script).await;
+        match (&prompted, agent) {
+            (_, Ok(())) => {}
+            // A fake that writes after its answer may find the run gone.
+            (Prompted::Either, Err(closed))
+                if format!("{closed:?}").contains("receiver is gone") => {}
+            (_, Err(error)) => panic!("{detail}: the fake agent failed: {error:?}"),
+        }
         let (status, events) = read_artifacts(dir.path());
         let error = status.error.unwrap();
         assert!(
@@ -263,9 +302,15 @@ async fn v2_mode_fence_fails_closed() {
             (RunState::Error, vec![AttachmentEvent::Failed(error)])
         );
         let prompts = methods(&record).contains(&json!(["session/prompt"]));
+        let expected = match prompted {
+            Prompted::Never => false,
+            Prompted::Always => true,
+            // Caught in setup, or in the turn if it came after setup's last read.
+            Prompted::Either => prompts,
+        };
         assert_eq!(
             (prompts, status.runtime_session_id.is_some()),
-            (prompted, prompted),
+            (expected, expected),
             "{detail}"
         );
     }
@@ -397,12 +442,130 @@ async fn v2_cancel_stops_the_turn_and_permission_asks_are_declined() {
         .any(|request| request["method"] == "session/cancel"));
 }
 
+// Covers: an agent whose cancel ends the turn but not what it started, as
+// Devin's does, is sent the prompt its policy asks for once the cancelled
+// turn ended, and the run stops once the agent took it, keeping the
+// cancelled turn's reply; the answer to a steer still in flight when the
+// cancel lands, which arrives first, is not taken for the cleanup's.
+// Owner: ACP v2 run boundary (cancel cleanup).
+#[tokio::test(start_paused = true)]
+async fn v2_cancel_cleanup_prompt_goes_before_the_run_stops() {
+    let asked = AttachmentEvent::Notice(
+        "acp: asked the agent to stop what the cancelled turn started".into(),
+    );
+    let prompt = json!(["session/prompt"]);
+    // (steer in flight, expected (notices, requests after `session/new`))
+    let cases = [
+        (
+            false,
+            (
+                vec![asked.clone()],
+                vec![prompt.clone(), json!(["session/cancel"]), prompt.clone()],
+            ),
+        ),
+        (
+            true,
+            (
+                vec![
+                    AttachmentEvent::Notice(
+                        "acp: a parent message was not delivered: the run ended before its next turn"
+                            .into(),
+                    ),
+                    asked.clone(),
+                ],
+                vec![
+                    prompt.clone(),
+                    prompt.clone(),
+                    json!(["session/cancel"]),
+                    prompt.clone(),
+                ],
+            ),
+        ),
+    ];
+    for (steer, expected) in cases {
+        let dir = tempfile::tempdir().unwrap();
+        let (handle, inbox) = message_channel();
+        let request = request(dir.path(), Some(inbox));
+        let cancellation = request.cancellation.clone();
+        let mut policy = policy(dir.path(), None);
+        policy.after_cancel = Some("stop what you started");
+        let mut turn = vec![V2Step::Running, text("sleeping")];
+        if steer {
+            turn.push(V2Step::AwaitSteer);
+        }
+        turn.push(V2Step::Hang);
+        let mut script = v2_script(vec![], vec![turn, vec![V2Step::Done]]);
+        // The steer stays unanswered until the cancel drops it.
+        script.v2.as_mut().unwrap().hold_steers = true;
+        let (client, agent) = Channel::duplex();
+        let (fake, record, mut signals) = ScriptedAgent::new(script);
+        tokio::time::timeout(TEST_BUDGET, async {
+            let trigger = async {
+                let mut steered = !steer;
+                while let Some(signal) = signals.recv().await {
+                    if signal != super::scripted_agent::Signal::Waiting {
+                        continue;
+                    }
+                    if !steered {
+                        handle.send("course correction".into()).unwrap();
+                        steered = true;
+                        continue;
+                    }
+                    cancellation.cancel();
+                    break;
+                }
+            };
+            let (client, agent, ()) = tokio::join!(
+                run_on_channel(request, policy, client),
+                fake.run(agent),
+                trigger
+            );
+            client.unwrap();
+            agent.unwrap();
+        })
+        .await
+        .expect("ACP runtime/agent finished");
+        let (status, events) = read_artifacts(dir.path());
+        let notices = events
+            .iter()
+            .filter(|event| matches!(event, AttachmentEvent::Notice(_)))
+            .cloned()
+            .collect::<Vec<_>>();
+        let cleanup = record
+            .lock()
+            .unwrap()
+            .requests
+            .iter()
+            .rfind(|request| request["method"] == "session/prompt")
+            .map(|request| request["params"]["prompt"].clone());
+        let requests = methods(&record).split_off(2);
+        assert_eq!(
+            (
+                status.state,
+                status.result,
+                terminal_events(&events),
+                cleanup,
+                (notices, requests)
+            ),
+            (
+                RunState::Stopped,
+                Some("sleeping".to_owned()),
+                vec![AttachmentEvent::Cancelled],
+                Some(json!([{"type": "text", "text": "stop what you started"}])),
+                expected
+            ),
+            "steer: {steer}"
+        );
+    }
+}
+
 // Covers: an agent that answers v1 to rho's v2 `initialize` is started
-// again and runs on v1, so an older agent still works.
+// again and runs on v1, so an older agent still works; the process's
+// adapter cache remembers it, so the next run of the same adapter starts on
+// v1 at once, one process, and says so as the first did.
 // Owner: ACP runtime protocol negotiation.
 #[tokio::test]
 async fn an_agent_that_answers_v1_runs_on_v1_in_a_new_process() {
-    let dir = tempfile::tempdir().unwrap();
     let v1_script = Script {
         turns: vec![vec![
             Step::Update {
@@ -416,47 +579,62 @@ async fn an_agent_that_answers_v1_runs_on_v1_in_a_new_process() {
         ]],
         ..Script::default()
     };
-    let mut agents = Vec::new();
-    let mut records = Vec::new();
-    let connect = || {
-        let (client, agent) = Channel::duplex();
-        let (fake, record, _signals) = ScriptedAgent::new(v1_script.clone());
-        records.push(record);
-        agents.push(tokio::spawn(fake.run(agent)));
-        client
+    let adapters = Adapters::default();
+    let adapter = Adapter {
+        cache: &adapters,
+        path: std::path::Path::new("/bin/v1-adapter"),
     };
-    tokio::time::timeout(
-        TEST_BUDGET,
-        run_on_channels(request(dir.path(), None), policy(dir.path(), None), connect),
-    )
-    .await
-    .expect("ACP runtime finished")
-    .unwrap();
-    for agent in agents {
-        tokio::time::timeout(TEST_BUDGET, agent)
+    let mut runs = Vec::new();
+    for _ in 0..2 {
+        let dir = tempfile::tempdir().unwrap();
+        let mut agents = Vec::new();
+        let mut records = Vec::new();
+        let connect = || {
+            let (client, agent) = Channel::duplex();
+            let (fake, record, _signals) = ScriptedAgent::new(v1_script.clone());
+            records.push(record);
+            agents.push(tokio::spawn(fake.run(agent)));
+            client
+        };
+        let request = request(dir.path(), None);
+        let run = run_on_channels(request, policy(dir.path(), None), Some(adapter), connect);
+        tokio::time::timeout(TEST_BUDGET, run)
             .await
-            .expect("agent finished")
-            .unwrap()
+            .expect("ACP runtime finished")
             .unwrap();
-    }
-    let (status, _) = read_artifacts(dir.path());
-    assert_eq!(
-        (status.state, status.result),
-        (RunState::Ok, Some("from v1".into()))
-    );
-    assert_eq!(
-        records
+        for agent in agents {
+            tokio::time::timeout(TEST_BUDGET, agent)
+                .await
+                .expect("agent finished")
+                .unwrap()
+                .unwrap();
+        }
+        let (status, events) = read_artifacts(dir.path());
+        let notices = events
             .iter()
-            .map(|record| methods(record))
-            .collect::<Vec<_>>(),
-        // The SDK hands a v1 agent rho's v2 `initialize` as v1.
+            .filter(|event| matches!(event, AttachmentEvent::Notice(_)))
+            .count();
+        let methods: Vec<_> = records.iter().map(|record| methods(record)).collect();
+        runs.push((status.state, status.result, notices, methods));
+    }
+    let on_v1 = vec![
+        json!(["initialize", 1]),
+        json!(["session/new"]),
+        json!(["session/prompt"]),
+    ];
+    let from_v1 = || Some("from v1".to_owned());
+    // (state, answer, notices, each process's requests)
+    assert_eq!(
+        runs,
         vec![
-            vec![json!(["initialize", 1])],
-            vec![
-                json!(["initialize", 1]),
-                json!(["session/new"]),
-                json!(["session/prompt"])
-            ],
+            // The SDK hands a v1 agent rho's v2 `initialize` as v1.
+            (
+                RunState::Ok,
+                from_v1(),
+                1,
+                vec![vec![json!(["initialize", 1])], on_v1.clone()]
+            ),
+            (RunState::Ok, from_v1(), 1, vec![on_v1]),
         ]
     );
 }
@@ -581,88 +759,320 @@ async fn v2_steers_a_mid_turn_message_by_prompt() {
     }
 }
 
-// Covers: ACP v2 forwards image content blocks verbatim when the agent
-// advertises `session.prompt.image`, and fails before `session/new` when the
-// agent does not advertise image prompt support.
-// Owner: ACP v2 driver (`acp_runtime::v2`).
-#[tokio::test]
-async fn v2_image_prompts_require_capability_and_forward_image_blocks() {
-    use crate::cli_runtime::{CliPrompt, PromptBlock};
-
-    let image_prompt = CliPrompt::from_blocks(vec![
-        PromptBlock::Text {
-            text: "inspect".into(),
-        },
-        PromptBlock::Image {
-            mime_type: "image/png".into(),
-            data: "iVBORw0KGgo=".into(),
-        },
-    ]);
-
-    let ok_dir = tempfile::tempdir().unwrap();
-    let mut ok_req = request(ok_dir.path(), None);
-    ok_req.prompt = image_prompt.clone();
-    let (client, agent) = Channel::duplex();
-    let mut ok_script = v2_script(vec![], vec![vec![V2Step::Running, text("saw v2"), idle()]]);
-    ok_script.v2.as_mut().unwrap().image_prompts = true;
-    let (fake, ok_record, _signals) = ScriptedAgent::new(ok_script);
-    tokio::time::timeout(TEST_BUDGET, async {
-        let (client, agent) = tokio::join!(
-            run_on_channel(ok_req, policy(ok_dir.path(), None), client),
-            fake.run(agent)
-        );
-        client.unwrap();
-        agent.unwrap();
-    })
-    .await
-    .expect("ACP v2 image run finished");
-    let (ok_status, _) = read_artifacts(ok_dir.path());
-    let sent: Vec<Value> = ok_record
-        .lock()
-        .unwrap()
-        .requests
+/// A root state, listing the background commands `listed`.
+fn state(running: bool, stop: Option<v2::StopReason>, listed: &[&str]) -> V2Step {
+    let background = listed
         .iter()
-        .filter(|req| req["method"] == "session/prompt")
-        .map(|req| req["params"]["prompt"].clone())
-        .collect();
-    assert_eq!(
-        (ok_status.state, ok_status.result, sent),
-        (
-            RunState::Ok,
-            Some("saw v2".into()),
-            vec![json!([
-                {"type": "text", "text": "inspect"},
-                {"type": "image", "mimeType": "image/png", "data": "iVBORw0KGgo="},
-            ])],
+        .map(|id| v2::BackgroundWork::Terminal(v2::BackgroundTerminal::new(id.to_string())))
+        .collect::<Vec<_>>();
+    let state = if running {
+        v2::StateUpdate::Running(v2::RunningStateUpdate::new().background(background))
+    } else {
+        v2::StateUpdate::Idle(
+            v2::IdleStateUpdate::new()
+                .stop_reason(stop)
+                .background(background),
         )
-    );
+    };
+    V2Step::Update {
+        session: None,
+        update: Box::new(v2::SessionUpdate::StateUpdate(state)),
+    }
+}
 
-    let refused_dir = tempfile::tempdir().unwrap();
-    let mut refused_req = request(refused_dir.path(), None);
-    refused_req.prompt = image_prompt;
+/// Tool call `id` of `session` (the root's when unset) at `status`.
+fn tool_call(session: Option<&str>, id: &str, status: v2::ToolCallStatus) -> V2Step {
+    V2Step::Update {
+        session: session.map(str::to_owned),
+        update: Box::new(v2::SessionUpdate::ToolCallUpdate(
+            v2::ToolCallUpdate::new(id.to_owned()).status(status),
+        )),
+    }
+}
+
+fn wait(millis: u64) -> V2Step {
+    V2Step::Wait { millis }
+}
+
+/// What a test does once the agent rests or waits mid-turn.
+#[derive(Clone, Copy)]
+enum Trigger {
+    Nothing,
+    Cancel,
+    /// Send a parent message.
+    Message,
+}
+
+/// Hears the replies a run hands its host as each later turn starts.
+struct Replies(Arc<Mutex<Vec<String>>>);
+
+impl crate::cli_runtime::status_sink::RunObserver for Replies {
+    fn recorded(&mut self, _event: &AttachmentEvent) {}
+    fn replied(&mut self, reply: &str) {
+        self.0.lock().unwrap().push(reply.to_owned());
+    }
+    fn ended(&mut self, _reply: Option<&str>) {}
+}
+
+/// Runs `script`, doing `trigger` at the fake's first readiness signal:
+/// the run's status, events, the replies its host heard, and the agent's
+/// time it took, to a tenth of a second.
+async fn keep_run(
+    script: Script,
+    trigger: Trigger,
+    background_work: crate::cli_runtime::BackgroundWork,
+) -> (
+    crate::subagent::RunStatus,
+    Vec<AttachmentEvent>,
+    Vec<String>,
+    u128,
+) {
+    let dir = tempfile::tempdir().unwrap();
+    let (handle, inbox) = message_channel();
+    let mut request = request(dir.path(), Some(inbox));
+    let replies = Arc::new(Mutex::new(Vec::new()));
+    request.overrides.observer = Some(Box::new(Replies(Arc::clone(&replies))));
+    request.overrides.background_work = background_work;
+    let cancellation = request.cancellation.clone();
     let (client, agent) = Channel::duplex();
-    let (fake, refused_record, _signals) = ScriptedAgent::new(v2_script(
-        vec![],
-        vec![vec![V2Step::Running, text("unreachable"), idle()]],
-    ));
-    tokio::time::timeout(TEST_BUDGET, async {
-        let (client, agent) = tokio::join!(
-            run_on_channel(refused_req, policy(refused_dir.path(), None), client),
-            fake.run(agent)
-        );
-        client.unwrap();
-        agent.unwrap();
+    let (fake, _record, mut signals) = ScriptedAgent::new(script);
+    let begun = tokio::time::Instant::now();
+    tokio::time::timeout(std::time::Duration::from_secs(3_600), async {
+        let trigger = async {
+            let mut fired = false;
+            while let Some(signal) = signals.recv().await {
+                if fired || signal != super::scripted_agent::Signal::Waiting {
+                    continue;
+                }
+                fired = true;
+                match trigger {
+                    Trigger::Nothing => {}
+                    Trigger::Cancel => cancellation.cancel(),
+                    Trigger::Message => handle.send("course correction".into()).unwrap(),
+                }
+            }
+        };
+        let run = async {
+            let (client, _agent) = tokio::join!(
+                run_on_channel(request, policy(dir.path(), None), client),
+                fake.run(agent)
+            );
+            client.unwrap();
+        };
+        tokio::select! {
+            () = run => {}
+            () = trigger => unreachable!("the fake outlives its signals"),
+        }
     })
     .await
-    .expect("ACP v2 refused image run finished");
-    let (refused_status, _) = read_artifacts(refused_dir.path());
-    let error = refused_status.error.unwrap_or_default();
-    assert!(
-        error.contains("session.prompt.image"),
-        "expected missing v2 capability diagnostic: {error}"
+    .expect("ACP runtime finished");
+    let kept = begun.elapsed().as_millis() / 100;
+    let (status, events) = read_artifacts(dir.path());
+    let replies = replies.lock().unwrap().clone();
+    (status, events, replies, kept)
+}
+
+// Covers: on v2 the run keeps the agent after its prompted turn while its
+// background work may still report, so the run's answer is the turn the
+// agent starts on its own to report it (the v1 bug kept the placeholder):
+// - it waits 30 s for a report that does not come, and stops at the 10 min
+//   budget with a notice, keeping the last whole reply if a turn is cut;
+// - it does not wait when a call of the turn finished after the command
+//   ended, which took it in, but a subagent's call is no step of the root;
+// - a report turn that fails ends the run on the reply before it;
+// - a parent message meanwhile goes as the next turn at once, and one
+//   steered into a report turn that the agent takes late starts a turn of
+//   its own, each turn's reply reaching the host once;
+// - a cancel stops it, and a daemon turn (`Leave`) does not wait.
+// Timings as claude-agent-acp 0.114.0 showed them (`running` 0.5-0.75 s
+// after the list emptied), on tokio's paused clock.
+// Owner: ACP v2 run boundary (background work).
+#[tokio::test(start_paused = true)]
+async fn v2_keeps_the_agent_while_its_background_work_may_report() {
+    use crate::cli_runtime::BackgroundWork::{Await, Leave};
+    let end = || Some(v2::StopReason::EndTurn);
+    let started = |listed: &[&str]| {
+        vec![
+            state(true, None, listed),
+            text("started"),
+            state(false, end(), listed),
+        ]
+    };
+    let report = |reply: &str| vec![state(true, None, &[]), text(reply), idle()];
+    let one = |steps: Vec<Vec<V2Step>>| v2_script(vec![], vec![steps.concat()]);
+    // The turn reads the output of a command that ended, by a call of
+    // `session`, the root's when unset.
+    let read = |session: Option<&str>| {
+        one(vec![vec![
+            state(true, None, &["toolu_1"]),
+            tool_call(session, "toolu_2", v2::ToolCallStatus::Pending),
+            state(true, None, &[]),
+            tool_call(session, "toolu_2", v2::ToolCallStatus::Completed),
+            text("read it"),
+            state(false, end(), &[]),
+            V2Step::Rest,
+        ]])
+    };
+    let refused = V2Step::Idle {
+        stop_reason: Some(v2::StopReason::Refusal),
+    };
+    let mut held = v2_script(
+        vec![],
+        vec![
+            [
+                started(&["toolu_1"]),
+                vec![wait(1_000), state(false, None, &[]), wait(700)],
+                vec![
+                    state(true, None, &[]),
+                    text("report"),
+                    V2Step::AwaitSteer,
+                    idle(),
+                ],
+            ]
+            .concat(),
+            vec![text("steered"), idle()],
+        ],
     );
-    assert_eq!(
-        (refused_status.state, methods(&refused_record)),
-        (RunState::Error, vec![json!(["initialize", 2])])
-    );
+    held.v2.as_mut().unwrap().hold_steers = true;
+    // (case, script, trigger, background work, expected (state, turns,
+    // answer, notices, replies the host heard, seconds kept to a tenth))
+    let cases = [
+        (
+            "a background command's report is the answer",
+            one(vec![
+                started(&["toolu_1"]),
+                vec![wait(5_000), state(false, None, &[]), wait(700)],
+                report("slept"),
+            ]),
+            Trigger::Nothing,
+            Await,
+            (RunState::Ok, 2, "slept", 0, vec!["started"], 57),
+        ),
+        (
+            "a subagent that ended mid-turn reports",
+            one(vec![
+                vec![state(true, None, &["sub"]), state(true, None, &[])],
+                started(&[]),
+                vec![wait(700)],
+                report("pong"),
+            ]),
+            Trigger::Nothing,
+            Await,
+            (RunState::Ok, 2, "pong", 0, vec!["started"], 7),
+        ),
+        (
+            "no report comes: 30 s after the list empties",
+            one(vec![
+                started(&["toolu_1"]),
+                vec![wait(1_000), state(false, None, &[]), V2Step::Rest],
+            ]),
+            Trigger::Nothing,
+            Await,
+            (RunState::Ok, 1, "started", 0, vec![], 310),
+        ),
+        (
+            "a call that finished after the command ended took it in: no wait",
+            read(None),
+            Trigger::Nothing,
+            Await,
+            (RunState::Ok, 1, "read it", 0, vec![], 0),
+        ),
+        (
+            "a subagent's call that finished is no step of the turn",
+            read(Some("sub")),
+            Trigger::Nothing,
+            Await,
+            (RunState::Ok, 1, "read it", 0, vec![], 300),
+        ),
+        (
+            "work that never ends trips the 10 min budget",
+            one(vec![started(&["toolu_1"]), vec![V2Step::Rest]]),
+            Trigger::Nothing,
+            Await,
+            (RunState::Ok, 1, "started", 1, vec![], 6_000),
+        ),
+        (
+            "the budget cuts a report turn: the whole reply before it stays",
+            one(vec![
+                started(&["toolu_1"]),
+                vec![state(true, None, &["toolu_1"]), text("half"), V2Step::Rest],
+            ]),
+            Trigger::Nothing,
+            Await,
+            (RunState::Ok, 1, "started", 1, vec!["started"], 6_000),
+        ),
+        (
+            "a report turn that fails ends the run on the reply before it",
+            one(vec![
+                started(&["toolu_1"]),
+                vec![
+                    wait(1_000),
+                    state(false, None, &[]),
+                    state(true, None, &[]),
+                    text("no"),
+                    refused,
+                ],
+            ]),
+            Trigger::Nothing,
+            Await,
+            (RunState::Ok, 2, "started", 1, vec!["started"], 10),
+        ),
+        (
+            "a parent message while the run waits goes as the next turn",
+            v2_script(
+                vec![],
+                vec![
+                    [started(&["toolu_1"]), vec![V2Step::Done]].concat(),
+                    report("answered"),
+                ],
+            ),
+            Trigger::Message,
+            Await,
+            // The list emptied with the turn: its report gets 30 s.
+            (RunState::Ok, 2, "answered", 0, vec!["started"], 300),
+        ),
+        (
+            "a steer a report turn takes late starts a turn of its own",
+            held,
+            Trigger::Message,
+            Await,
+            (RunState::Ok, 3, "steered", 0, vec!["started", "report"], 17),
+        ),
+        (
+            "a cancel while the run waits stops it",
+            // The second passes once the run took the idle, so it waits.
+            one(vec![started(&["toolu_1"]), vec![wait(1_000), V2Step::Rest]]),
+            Trigger::Cancel,
+            Await,
+            // The 200 ms cancel drain: no `idle` is owed.
+            (RunState::Stopped, 1, "started", 0, vec![], 12),
+        ),
+        (
+            "a daemon turn leaves its background work",
+            one(vec![started(&["toolu_1"]), vec![V2Step::Rest]]),
+            Trigger::Nothing,
+            Leave,
+            (RunState::Ok, 1, "started", 0, vec![], 0),
+        ),
+    ];
+    for (case, script, trigger, background_work, expected) in cases {
+        let (status, events, replies, kept) = keep_run(script, trigger, background_work).await;
+        let notices = events
+            .iter()
+            .filter(|event| matches!(event, AttachmentEvent::Notice(_)))
+            .count();
+        // timing-ok: `kept` is tokio's paused clock (start_paused)
+        assert_eq!(
+            (
+                status.state,
+                status.turns,
+                status.result.as_deref().unwrap_or_default(),
+                notices,
+                replies.iter().map(String::as_str).collect::<Vec<_>>(),
+                kept
+            ),
+            (expected.0, expected.1, expected.2, expected.3, expected.4, expected.5),
+            "{case}"
+        );
+    }
 }

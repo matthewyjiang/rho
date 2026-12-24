@@ -4,28 +4,29 @@
 //! in-process turn shows, which here follows the job's state. Input
 //! requests open and close their prompts through `daemon_answers`.
 
-use std::time::Instant;
+use std::{sync::Arc, time::Instant};
 
 use super::{
     activity::ActivityPhase,
-    compaction_display::CompactionUiOutcome,
+    compaction_display::compaction_call_id,
     daemon_events::{DaemonView, Moved, Rest, TurnState},
     event_adapter::{compact_finished_event, compact_started_event, ViewModelEvent},
+    handoff_display,
+    notifications::Notification,
     program_status::ProgramStatus,
     settings_screen::SettingsUpdate,
-    App, DefaultTerminal, Entry, HerdrState, StreamKind, ToolEntry,
+    turn_end::TurnEnd,
+    App, CardFold, DefaultTerminal, Entry, HerdrState, StreamKind, ToolEntry,
 };
 use rho_protocol::display::Presentation;
 
-/// A turn of the followed daemon session that a `/compact` prompt started:
-/// the turn is the compaction, and shows as one.
+/// A turn of the followed daemon session that a `/compact` or `/handoff`
+/// prompt started: the turn is the compaction, and shows as one.
 #[derive(Default)]
 pub(super) struct DaemonCompactTurn {
     /// How its compaction ended, as the status line says it; the turn rests
     /// on it.
     rest_status: Option<&'static str>,
-    /// Whether its compaction reduced the conversation, once it ended.
-    compacted: Option<bool>,
 }
 
 impl App {
@@ -42,6 +43,18 @@ impl App {
                 DaemonView::User(text) => {
                     self.finish_streams();
                     self.insert_entry(&Entry::User(text));
+                }
+                DaemonView::Sent(card) => {
+                    self.finish_streams();
+                    self.insert_entry(&Entry::Tool(
+                        ToolEntry::new(
+                            Presentation::Notification(card),
+                            /*expanded*/ false,
+                            /*image*/ None,
+                            /*started_at*/ None,
+                        )
+                        .folded(CardFold::Line),
+                    ));
                 }
                 // A `/compact` turn's only text is its reply, which says
                 // again what the card shows.
@@ -135,10 +148,47 @@ impl App {
                     self.handle_agent_event(compact_started_event(), terminal)?;
                     self.set_status("compacting context");
                 }
+                DaemonView::HandoffStarted { handoff, command } => {
+                    if command {
+                        self.begin_daemon_compact_turn();
+                    }
+                    self.handle_agent_event(
+                        ViewModelEvent::ToolStarted {
+                            call_id: compaction_call_id(),
+                            card: handoff_display::running_card(&handoff),
+                        },
+                        terminal,
+                    )?;
+                    self.turn.set_activity_phase(ActivityPhase::HandingOff);
+                    self.set_status(handoff_display::running_status(&handoff));
+                }
+                DaemonView::HandoffEnded { end, replayed } => {
+                    let status = end.status_label();
+                    // The model the session runs on, which a handoff that
+                    // did not complete leaves it on.
+                    let still_on = self.daemon_options.as_ref().map(|options| {
+                        let model = &options.model.current;
+                        rho_providers::provider::model_reference(&model.provider, &model.model)
+                    });
+                    self.handle_agent_event(
+                        ViewModelEvent::ToolFinished {
+                            call_id: compaction_call_id(),
+                            presentation: end.presentation(still_on.as_deref()),
+                            image_asset: None,
+                        },
+                        terminal,
+                    )?;
+                    if !replayed {
+                        self.set_status(status);
+                    }
+                    if let Some(turn) = &mut self.daemon_compact_turn {
+                        turn.rest_status = Some(status);
+                    }
+                }
                 DaemonView::CompactTurnOver => self.daemon_compact_turn = None,
+                DaemonView::LaunchSwitch(launch) => self.launch_switch = Some(launch),
                 DaemonView::CompactionEnded { outcome, replayed } => {
                     let status = outcome.status_label();
-                    let compacted = matches!(outcome, CompactionUiOutcome::Completed(_));
                     self.handle_agent_event(compact_finished_event(outcome), terminal)?;
                     // A replayed one is history: its card says so, and the
                     // status line keeps saying what the session does now.
@@ -147,7 +197,6 @@ impl App {
                     }
                     if let Some(turn) = &mut self.daemon_compact_turn {
                         turn.rest_status = Some(status);
-                        turn.compacted = Some(compacted);
                     }
                 }
                 DaemonView::Plan(list) => {
@@ -179,22 +228,43 @@ impl App {
                     cost_usd_micros,
                 } => self.show_daemon_cache_warm(warming, cost_usd_micros),
                 DaemonView::Title(title) => self.daemon_title = Some(title),
+                DaemonView::PersistentReasoning(enabled) => self.show_persistent_reasoning(enabled),
+                DaemonView::Engine(engine) => {
+                    self.session_engine = Arc::new(engine);
+                    // A replay says the options, which open pages follow, first.
+                    self.refresh_open_config_page();
+                }
                 DaemonView::Options(options) => self.show_daemon_options(*options),
                 DaemonView::McpInventory(result) => self.show_daemon_mcp(result),
                 DaemonView::McpReloaded(result) => self.show_daemon_mcp_reloaded(result),
                 DaemonView::ToolSourcesLoaded => self.show_daemon_tool_sources_loaded(),
                 DaemonView::Report { report, result } => self.show_daemon_report(report, result),
-                DaemonView::HooksNotReloaded(reason) => self.show_hooks_not_reloaded(&reason),
+                DaemonView::HooksReloaded { refused } => self.show_hooks_reload(refused),
                 DaemonView::Login(update) => self.show_daemon_login(update, terminal).await?,
+                DaemonView::SubagentAdded(parent) => {
+                    if self.info.session.daemon.id() == Some(parent.as_str()) {
+                        self.owe_daemon_jobs();
+                    }
+                }
+                DaemonView::DeliveredSteersSaved => {
+                    let steers = self.pending.accepted_steering().iter();
+                    let delivered = steers.filter(|steer| steer.delivered);
+                    let ids: Vec<_> = delivered.map(|steer| steer.id.clone()).collect();
+                    self.take_accepted_steering(&ids);
+                }
                 DaemonView::Jobs(jobs) => {
+                    self.show_sessions_view(&jobs);
                     if let Ok(jobs) = &jobs {
-                        self.show_jobs_view(jobs, terminal);
+                        self.ask_for_returned_question(jobs).await;
                     }
                     self.show_daemon_jobs(jobs);
                 }
+                DaemonView::SessionCalls(calls) => self.show_session_calls(calls),
+                DaemonView::PullRequests(set) => self.show_daemon_pull_requests(*set),
                 DaemonView::Processes { asked, result } => {
                     self.show_daemon_processes(asked, result);
                 }
+                DaemonView::Background(update) => self.show_background_update(update, terminal),
                 DaemonView::SettingsLoaded(Ok(settings)) => {
                     self.show_daemon_settings(SettingsUpdate::Loaded(settings));
                 }
@@ -204,10 +274,13 @@ impl App {
                 DaemonView::SettingsChanged(changed) => {
                     self.show_daemon_settings(SettingsUpdate::Changed(changed));
                 }
+                DaemonView::SettingRefused(error) => self.show_settings_error(error),
                 DaemonView::ModelsChanged(models) => {
                     self.show_daemon_settings(SettingsUpdate::ModelsChanged(models));
                 }
-                DaemonView::ConfigureFinished => self.finish_daemon_option_request(),
+                DaemonView::ConfigureFinished { refused } => {
+                    self.finish_daemon_option_request(refused);
+                }
                 DaemonView::RewindMoved(checkpoint) => {
                     self.preview_rewind_again(checkpoint, Moved::Conversation);
                 }
@@ -231,6 +304,9 @@ impl App {
                     self.close_daemon_input(id, notice).await;
                 }
                 DaemonView::InputHeld(id) => self.daemon_input_held(id),
+                DaemonView::InputHolderChanged { id, held_by } => {
+                    self.daemon_input_holder_changed(id, held_by).await;
+                }
                 DaemonView::InputTimeoutStarted { id, deadline_ms } => {
                     self.daemon_input_timeout_started(id, deadline_ms);
                 }
@@ -238,6 +314,10 @@ impl App {
                     self.turn.start_loading_at(since);
                 }
                 DaemonView::TurnSince(_) => {}
+                DaemonView::PastTurnEnd(end) => {
+                    self.finish_streams();
+                    self.show_turn_end(end, /*took*/ None);
+                }
                 DaemonView::Requesting if self.turn.is_provider_turn() => {
                     self.turn
                         .set_activity_phase(ActivityPhase::WaitingForProvider);
@@ -247,8 +327,11 @@ impl App {
                     self.turn
                         .set_activity_phase(ActivityPhase::RetryingProvider);
                     if let Some(hint) = hint {
+                        // The attempt's reply is over, so a notice of the
+                        // wait shows now rather than after it.
+                        self.finish_streams();
                         self.set_status(hint.status_label());
-                        self.turn.set_provider_retry(hint);
+                        self.turn.set_provider_retry(hint, Instant::now());
                     }
                 }
                 // No turn shows busy to say it retries.
@@ -275,7 +358,7 @@ impl App {
                 }
             }
         }
-        Ok(())
+        self.show_launch_switch()
     }
 
     /// Writes `text`, replayed, as more of the message the running turn's
@@ -302,7 +385,13 @@ impl App {
     /// program status, and Herdr state an in-process turn shows while it
     /// runs, and how it ended once it rests.
     async fn show_daemon_turn(&mut self, state: TurnState) {
+        self.finish_surface_replay();
+        self.turn.set_queued(state == TurnState::Queued);
         match state {
+            TurnState::Queued => {
+                self.begin_daemon_turn();
+                self.report_working().await;
+            }
             TurnState::Running => {
                 self.begin_daemon_turn();
                 if self.turn.activity_phase() == ActivityPhase::WaitingForInput {
@@ -316,8 +405,14 @@ impl App {
                 self.report_herdr_state(HerdrState::Blocked, Some("waiting for input"))
                     .await;
             }
-            TurnState::Resting(rest) => {
-                self.end_daemon_turn(rest).await;
+            TurnState::Resting(rest, end) => {
+                match rest {
+                    Rest::Ready | Rest::Interrupted | Rest::Failed { .. } => {
+                        self.notifier.session_rested();
+                    }
+                    Rest::Unfollowed => {}
+                }
+                self.end_daemon_turn(rest, end).await;
                 // The turn may have moved the conversation or written the
                 // files an open rewind preview planned against.
                 self.refresh_rewind_confirmation();
@@ -349,7 +444,14 @@ impl App {
         // Before the rows go: what the stream held is replayed with them.
         self.reset_streams();
         self.usage.live_stream.clear();
+        // A live counter is replayed too, but a restarted daemon that warms
+        // nothing never says so.
+        self.usage.daemon_cache_warm = None;
+        // Nor does a session not opened yet, or an older daemon, say what
+        // runs the session.
+        self.session_engine = Arc::default();
         self.set_history_entries(Vec::new());
+        self.hooks_refusal_shown = None;
         self.turn.clear_tool_calls();
         self.clear_surfaces();
         self.set_todo_list(None);
@@ -376,24 +478,23 @@ impl App {
         self.turn.start_loading();
     }
 
-    /// Ends the busy chrome as the turn rested `rest`. Cards still running
-    /// stay in the transcript as interrupted, as a replay of a turn the
-    /// daemon never closed leaves them; a session already at rest only
-    /// tidies those.
+    /// Ends the busy chrome as the turn rested `rest`, with the receipt of
+    /// `end` unless the turn was a `/compact`, whose card says it. Cards
+    /// still running stay in the transcript as interrupted, as a replay of a
+    /// turn the daemon never closed leaves them; a session already at rest
+    /// only tidies those.
     ///
     /// Pending work settles as an in-process turn's does: an interrupted
-    /// turn hands it back to the composer, unless the person's cancel of
-    /// questions ended it; any other keeps steers it never applied as
-    /// follow-ups, and a completed one, or a `/compact` whose compaction
-    /// failed, arms the next follow-up, which the app loop sends once the
-    /// composer is free.
-    async fn end_daemon_turn(&mut self, rest: Rest) {
+    /// turn hands it back to the composer; any other keeps steers it never
+    /// applied as follow-ups, and a completed one, or a `/compact` whose
+    /// compaction failed, arms the next follow-up, which the app loop sends
+    /// once the composer is free.
+    async fn end_daemon_turn(&mut self, rest: Rest, end: Option<TurnEnd>) {
         // What the stream still holds of the reply shows before the turn's
         // closing rows, and nothing of it outlasts the turn.
         self.finish_streams();
         self.reset_streams();
         let compact_turn = self.daemon_compact_turn.take();
-        let questions_cancelled = self.take_questions_cancelled_turn();
         // The daemon withdrew the turn's own requests before it said the
         // turn ended. A prompt still open is a subagent's question, which
         // outlives the turn.
@@ -405,26 +506,35 @@ impl App {
         // However the turn ended, it may have written files its messages named.
         self.history.lines_mut().recheck_missing_paths();
         self.turn.set_activity_phase(ActivityPhase::default());
+        if matches!(rest, Rest::Unfollowed) {
+            // Nothing will report the end of the warming.
+            self.usage.daemon_cache_warm = None;
+            // Held for tool sources nothing loads now. Released, they would
+            // start the daemon the person stopped.
+            if !self.held_turns.is_empty() {
+                self.stop_pending_prompts();
+            }
+        }
         if !self.turn.is_provider_turn() {
             return;
         }
+        self.release_surface_answers();
         self.daemon_rail.turn_ended();
         self.daemon_turn_rested_for_info();
         // Read before `stop_loading` clears the turn clock.
-        let worked = self.turn.elapsed_at(Instant::now());
-        if matches!(rest, Rest::Interrupted) && !questions_cancelled {
+        let took = self.turn.elapsed_at(Instant::now());
+        if matches!(rest, Rest::Interrupted) {
             self.restore_pending_work_to_input();
         } else {
             self.preserve_unapplied_steering_as_follow_ups();
         }
         self.clear_accepted_steering();
-        let (status, settled) = match rest {
+        if let Some(end) = end.filter(|_| compact_turn.is_none()) {
+            self.show_turn_end(end, took);
+        }
+        let (status, settled, notification) = match rest {
             Rest::Ready => {
                 self.end_provider_turn_ui();
-                // A `/compact` turn shows no footer.
-                if let Some(worked) = worked.filter(|_| compact_turn.is_none()) {
-                    self.attach_turn_worked(worked);
-                }
                 let status = if self.pending.has_follow_ups() {
                     self.start_follow_ups = true;
                     format!(
@@ -434,16 +544,22 @@ impl App {
                 } else {
                     "ready".to_owned()
                 };
-                (Some(status), ProgramStatus::Done)
+                (
+                    Some(status),
+                    ProgramStatus::Done,
+                    Some(Notification::TurnFinished),
+                )
             }
             Rest::Interrupted => {
                 self.end_busy_ui();
-                let status = if questions_cancelled {
-                    "questionnaire cancelled"
-                } else {
-                    "model interrupted"
-                };
-                (Some(status.to_owned()), ProgramStatus::Idle)
+                // Said only here, after queued work is back in the composer:
+                // a person told sooner could clear or type into it first
+                // (#2712).
+                (
+                    Some("model interrupted".to_owned()),
+                    ProgramStatus::Idle,
+                    None,
+                )
             }
             Rest::Failed { error } => {
                 self.end_busy_ui();
@@ -455,17 +571,17 @@ impl App {
                 (
                     Some("error".to_owned()),
                     ProgramStatus::Error { message: error },
+                    Some(Notification::TurnFailed),
                 )
             }
             // The error row says why; the turn may run on in the daemon.
             Rest::Unfollowed => {
                 self.end_busy_ui();
-                (None, ProgramStatus::Idle)
+                (None, ProgramStatus::Idle, None)
             }
         };
         self.turn.stop_loading();
         self.turn.set_current_turn_start(None);
-        let compacted = compact_turn.as_ref().and_then(|turn| turn.compacted);
         // A `/compact` turn rests as its compaction ended.
         let compaction_status = compact_turn
             .and_then(|turn| turn.rest_status)
@@ -474,9 +590,8 @@ impl App {
         if let Some(status) = compaction_status.or(status) {
             self.set_background_status(status);
         }
-        self.settle_daemon_compact_handoff(compacted);
         self.settled_program_status = settled;
-        self.notifier.turn_finished();
+        self.notifier.turn_ended(notification);
         self.report_resting_herdr_state().await;
     }
 }

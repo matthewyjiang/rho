@@ -1,8 +1,12 @@
 //! Locate `agy` and build the `agy acp` command line.
 
-use std::ffi::OsString;
+use std::{ffi::OsString, path::Path};
 
-use crate::{cli_runtime::CliExecutable, session_environment::Ambient};
+use crate::{
+    cli_runtime::CliExecutable,
+    paths::without_verbatim_prefix,
+    session_environment::{Ambient, PathOwner},
+};
 
 use super::agent_file::RunAgent;
 
@@ -20,28 +24,42 @@ pub(crate) const LOGIN_ARGS: &[&str] = &["acp", "--login"];
 
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
 pub(crate) enum AntigravityExecutableError {
-    #[error("antigravity: {AGY_PROGRAM} is not installed; install agy 1.5.0 or later")]
-    BinaryMissing,
+    /// `agy` is not on the `PATH` `searched`.
+    #[error("antigravity: {AGY_PROGRAM} not found on {searched}; install agy 1.5.0 or later")]
+    BinaryMissing { searched: PathOwner },
 }
 
 /// Locate `agy` on the `PATH` of `environment`, the one it will run in.
 pub(crate) fn resolve(environment: &Ambient) -> Result<CliExecutable, AntigravityExecutableError> {
-    CliExecutable::resolve_in(AGY_PROGRAM, environment.path().as_deref())
-        .ok_or(AntigravityExecutableError::BinaryMissing)
+    CliExecutable::resolve_in(AGY_PROGRAM, environment.path().as_deref()).ok_or(
+        AntigravityExecutableError::BinaryMissing {
+            searched: environment.path_owner(),
+        },
+    )
 }
 
 /// `agy acp` with Rho's settings directory; every run adds its agent.
 pub(crate) const SERVER_ARGS: &[&str] = &["acp", "--cli_dir_name", RHO_CLI_DIR];
 
 /// `agy acp` argv for one delegated run: [`SERVER_ARGS`], then the run's
-/// agent workspace root and agent (see `agent_file`).
-pub(crate) fn server_args(agent: &RunAgent) -> Vec<OsString> {
+/// log (see `agent_check`), agent workspace root and agent (see `agent_file`).
+///
+/// The run directory is canonical, so verbatim (`\\?\C:\…`) on Windows, and
+/// agy 1.5.0 finds no agent under a root spelled so. It gets plain paths
+/// where those name the same files.
+pub(crate) fn server_args(agent: &RunAgent, log: &Path) -> Vec<OsString> {
     let mut argv: Vec<OsString> = SERVER_ARGS.iter().map(OsString::from).collect();
     argv.extend([
+        "--log-file".into(),
+        without_verbatim_prefix(log.to_path_buf()).into(),
         "--add-dir".into(),
-        agent.root.clone().into(),
+        without_verbatim_prefix(agent.root.clone()).into(),
         "--agent".into(),
         agent.name.clone().into(),
     ]);
     argv
 }
+
+#[cfg(all(test, windows))]
+#[path = "executable_tests.rs"]
+mod tests;

@@ -75,6 +75,7 @@ impl PreviewReader {
             }
             AttachmentEvent::Prompt(_)
             | AttachmentEvent::PromptContent(_)
+            | AttachmentEvent::Steered { .. }
             | AttachmentEvent::Message(_)
             | AttachmentEvent::AssistantTextDelta(_)
             | AttachmentEvent::ReasoningDelta(_)

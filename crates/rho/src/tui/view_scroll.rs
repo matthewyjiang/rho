@@ -186,6 +186,11 @@ impl App {
         &mut self,
         terminal: &mut Terminal<B>,
     ) -> Result<(), B::Error> {
+        // The next frame holds the selected card in place, within the
+        // transcript's new length. Clamping first could let go of it.
+        if matches!(self.input_ui.composer(), ComposerMode::Cards(_)) {
+            return Ok(());
+        }
         let size = terminal.size()?;
         let area = ratatui::layout::Rect::new(0, 0, size.width, size.height);
         let ctx = self.frame_context(area);
@@ -219,7 +224,7 @@ impl App {
         if matches!(self.history.scroll(), HistoryScroll::Bottom) {
             return activity::JumpChipState::Neutral;
         }
-        match self.input_ui.composer() {
+        match self.input_ui.request_or_composer() {
             ComposerMode::Approval(_) => activity::JumpChipState::ApprovalNeeded,
             ComposerMode::Questionnaire(_) | ComposerMode::SecretAsk(_) => {
                 activity::JumpChipState::InputNeeded
@@ -259,6 +264,16 @@ impl App {
         // Minimal mode leaves scrolling to the terminal's scrollback.
         if self.input_ui.composer().is_centered_overlay() || self.terminal_owns_scrollback() {
             return Ok(false);
+        }
+        // Before paging, which takes PgUp and PgDn with any modifier.
+        if let Some(jump) = self.history_jump(key) {
+            let size = terminal.size()?;
+            let area = ratatui::layout::Rect::new(0, 0, size.width, size.height);
+            let ctx = self.frame_context(area);
+            self.jump_history(&ctx, jump);
+            self.input_ui.clear_paste_burst();
+            self.ctrl_c_streak = 0;
+            return Ok(true);
         }
         match ReservedComposerKey::from_key(key) {
             Some(

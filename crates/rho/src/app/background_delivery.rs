@@ -18,6 +18,7 @@ use crate::{
         notification_delivery::DeliveryLock,
         peer_sessions::PeerInbox,
         pull_requests::PullRequestInbox,
+        self_questions::AnswerInbox,
         subagent_manager::SubagentManager,
         subagent_messaging::{NoticePermits, SubagentNotice},
     },
@@ -36,6 +37,7 @@ pub(crate) struct BackgroundSources<'a> {
     pub(crate) surfaces: Option<&'a SurfaceHost>,
     pub(crate) pull_requests: Option<&'a PullRequestInbox>,
     pub(crate) peer_sessions: Option<&'a PeerInbox>,
+    pub(crate) answers: Option<&'a AnswerInbox>,
 }
 
 impl<'a> BackgroundSources<'a> {
@@ -49,6 +51,7 @@ impl<'a> BackgroundSources<'a> {
             surfaces: tools.surfaces(),
             pull_requests: tools.pull_requests(),
             peer_sessions: None,
+            answers: None,
         }
     }
 
@@ -160,6 +163,24 @@ impl Batch {
         reserved.iter().any(|reserved| !reserved.is_empty())
     }
 
+    /// It goes to a run that acts on it before its host commits it (see
+    /// [`Reserved::offered`]): an SDK run, parked at its boundary until it
+    /// accepts the input. Not for a host whose run may go on without having
+    /// read it, as an ACP agent's held message does, which counts from its
+    /// commit alone.
+    pub(crate) fn offered(&self) {
+        let Self(reserved) = self;
+        reserved.iter().for_each(Reserved::offered);
+        for source in reserved {
+            if let Reserved::Peers(inbox, batch) = source {
+                let mixed = reserved
+                    .iter()
+                    .any(|other| !matches!(other, Reserved::Peers(..)) && !other.is_empty());
+                inbox.offer_handoff(if mixed { &[] } else { &batch.notices });
+            }
+        }
+    }
+
     /// Whether each source gave it a result, in their order.
     #[cfg(test)]
     pub(crate) fn results_by_source(&self) -> Vec<bool> {
@@ -236,6 +257,7 @@ impl BackgroundDelivery {
                 .cloned()
                 .map(BoundarySource::PullRequests),
             sources.peer_sessions.cloned().map(BoundarySource::Peers),
+            sources.answers.cloned().map(BoundarySource::Answers),
         ]
         .into_iter()
         .flatten()
@@ -270,7 +292,8 @@ impl BackgroundDelivery {
             | BoundarySource::Processes(_)
             | BoundarySource::Surfaces(_)
             | BoundarySource::PullRequests(_)
-            | BoundarySource::Peers(_) => Some(source.arrived()),
+            | BoundarySource::Peers(_)
+            | BoundarySource::Answers(_) => Some(source.arrived()),
         }))
     }
 

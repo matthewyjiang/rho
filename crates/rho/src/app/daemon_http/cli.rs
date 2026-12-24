@@ -1,10 +1,12 @@
-//! `rho daemon serve` and `rho daemon token`: the CLI over the HTTP
-//! WebSocket bridge and its bearer tokens.
+//! `rho daemon serve`, `rho daemon token` and `rho daemon bridge`: the CLI
+//! over the HTTP WebSocket bridge, its bearer tokens, and its setup.
 
-use anyhow::Context;
+use anyhow::Context as _;
 use rho_protocol::ClientEnvironment;
 
 use super::{
+    bridge::CUT_OFF_DRAIN,
+    bridge_store,
     server::{serve_http, HttpOptions, RECHECK_INTERVAL},
     tokens::DaemonTokenSet,
 };
@@ -13,31 +15,56 @@ use crate::{
         config_repository::ConfigRepository, http_upgrade, mcp_server::token_store,
         shutdown_signal::ShutdownSignals,
     },
-    cli::{Cli, DaemonServeArgs, DaemonTokenCommand},
+    cli::{Cli, DaemonBridgeCommand, DaemonServeArgs, DaemonTokenCommand},
     credential_store::UntrackedCredentialStore,
-    daemon::Executable,
+    daemon::{started_path, DaemonPaths, Executable, RunFrom},
 };
 
 /// `rho daemon serve --http`: exposes the local daemon over HTTP WebSockets.
 /// Stops on SIGINT or SIGTERM (Ctrl+C on Windows), never on the daemon's own
 /// stop requests, so stopping either leaves the other running.
 pub(crate) async fn serve(args: &DaemonServeArgs, cli: &Cli) -> anyhow::Result<()> {
-    // Taken first, before anything this process starts could inherit it.
-    let inherited_listener = args
-        .listener_fd
-        .map(|fd| {
-            http_upgrade::inherit_listener(fd)
-                .with_context(|| format!("could not take over the listening socket {fd}"))
-        })
-        .transpose()?;
-    ConfigRepository::new(cli.config.clone()).open_credential_store()?;
+    let paths = DaemonPaths::of_this_process()?;
+    paths.prepare_state_dir()?;
+    // The installed rho, and the file this server watches for upgrades.
+    let (installed, executable) = match &args.copy_of {
+        Some(installed) => (installed.clone(), Ok(Executable::at(installed.clone()))),
+        None => {
+            let installed = std::env::current_exe().context("could not find the rho executable")?;
+            match RunFrom::of(&installed) {
+                // A Scoop install's bridge runs from a copy, as its daemon
+                // does, so it never keeps `scoop update` from replacing rho.
+                // Before `take_over`, so the copy takes over what an upgrade
+                // handed this process. Returns only if the move failed.
+                RunFrom::Copy => {
+                    let watched = started_path().unwrap_or_else(|_| installed.clone());
+                    let error = http_upgrade::move_to_copy(
+                        "rho daemon serve",
+                        &installed,
+                        &watched,
+                        &paths.bridge_copies_dir(),
+                        std::env::args_os().skip(1),
+                    );
+                    eprintln!(
+                        "rho daemon serve: {error:#}; running from {}, which keeps Scoop from updating rho until the bridge restarts",
+                        installed.display()
+                    );
+                }
+                RunFrom::Installed => {}
+            }
+            (installed, Executable::of_this_process())
+        }
+    };
+    // Taken before anything this process starts could inherit it.
+    let inherited_listener = http_upgrade::take_over(args.listener_fd, args.predecessor).await?;
+    let credential_store = ConfigRepository::new(cli.config.clone()).open_credential_store()?;
     let mut signals = ShutdownSignals::install()?;
-    let upgrade = Executable::of_this_process()
+    let upgrade = executable
         .inspect_err(|error| {
             eprintln!("rho daemon serve: could not find the server's executable; it will not upgrade in place: {error}");
         })
         .ok()
-        .and_then(|executable| {
+        .map(|executable| {
             http_upgrade::Upgrade::new(
                 "rho daemon serve",
                 executable,
@@ -51,6 +78,12 @@ pub(crate) async fn serve(args: &DaemonServeArgs, cli: &Cli) -> anyhow::Result<(
             allowed_origins: args.allow_origin.clone(),
             inherited_listener,
             upgrade,
+            installed,
+            recording: bridge_store::Recording {
+                backend: credential_store,
+                pid: std::process::id(),
+                predecessor: args.predecessor,
+            },
         },
         ClientEnvironment::of_this_process(),
         async move {
@@ -65,6 +98,19 @@ pub(crate) async fn serve(args: &DaemonServeArgs, cli: &Cli) -> anyhow::Result<(
     .await
 }
 
+/// Why `rho daemon bridge` refuses on an OS without systemd, launchd or
+/// Task Scheduler.
+pub(super) const NO_SERVICE_MANAGER: &str = "rho daemon bridge installs a systemd, launchd or Task Scheduler service, which this OS has none of; run the bridge as a service by hand: https://matthewyjiang.github.io/rho/bridge#by-hand";
+
+/// `rho daemon bridge`: sets this machine up for the bridge, or undoes it.
+pub(crate) async fn bridge(command: &DaemonBridgeCommand, cli: &Cli) -> anyhow::Result<()> {
+    match command {
+        DaemonBridgeCommand::Setup(args) => super::setup::setup(args, cli).await,
+        DaemonBridgeCommand::Pair { name } => super::setup::pair(name, cli).await,
+        DaemonBridgeCommand::Remove { token } => super::setup::remove(token, cli),
+    }
+}
+
 /// `rho daemon token`: manages bearer tokens for `rho daemon serve --http`.
 pub(crate) fn token(command: &DaemonTokenCommand, cli: &Cli) -> anyhow::Result<()> {
     ConfigRepository::new(cli.config.clone()).open_credential_store()?;
@@ -72,10 +118,10 @@ pub(crate) fn token(command: &DaemonTokenCommand, cli: &Cli) -> anyhow::Result<(
         DaemonTokenCommand::Rotate { name } => {
             let secret = token_store::update(|tokens: &mut DaemonTokenSet| tokens.rotate(name))?;
             // The secret alone on stdout, so a script can capture it.
-            println!("{secret}");
+            println!("{}", secret.secret());
             eprintln!(
                 "saved daemon token {name:?}; this is the only time its secret is shown. Send it as `Authorization: Bearer <secret>`. A running `rho daemon serve --http` closes connections that use its old secret within {} s.",
-                RECHECK_INTERVAL.as_secs()
+                (RECHECK_INTERVAL + CUT_OFF_DRAIN).as_secs()
             );
         }
         DaemonTokenCommand::List { json } => {
@@ -104,7 +150,7 @@ pub(crate) fn token(command: &DaemonTokenCommand, cli: &Cli) -> anyhow::Result<(
             })?;
             println!(
                 "revoked daemon token {name:?}; a running `rho daemon serve --http` closes its open connections within {} s",
-                RECHECK_INTERVAL.as_secs()
+                (RECHECK_INTERVAL + CUT_OFF_DRAIN).as_secs()
             );
         }
     }

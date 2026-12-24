@@ -2,8 +2,9 @@ use std::{sync::Arc, time::Instant};
 
 use pretty_assertions::assert_eq;
 use rho_protocol::{
-    ConfigRevision, McpSecret, McpSecretKind, McpSecretSlot, RevertedItem, SealRecipient, SyncId,
-    SyncItem, SyncItemState, SyncItemStatus, SyncRevertParams, SyncStatusParams,
+    ConfigRevision, McpSecret, McpSecretKind, McpSecretSlot, RevertOutcome, RevertedItem,
+    SealRecipient, SyncId, SyncItem, SyncItemState, SyncItemStatus, SyncRevertParams,
+    SyncStatusParams,
 };
 use rho_providers::credentials::MemoryCredentialStore;
 use serde_json::json;

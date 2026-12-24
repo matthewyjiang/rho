@@ -1,4 +1,6 @@
-# Getting started
+---
+title: Getting started
+---
 
 Rho is a fast Rust agent harness. Use it for an interactive coding session or a one-shot terminal prompt.
 

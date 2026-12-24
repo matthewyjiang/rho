@@ -1,8 +1,9 @@
 //! The session catalog over the socket (#1670, #1667): `rho/session/list`
 //! and `rho/session/list_detailed`, `rho/session/owned`,
-//! `rho/session/rename`, and `rho/session/delete`, over the session
-//! store's catalog, titles, and delete, which ACP's `session/list` and
-//! `session/delete` and `rho sessions` use too.
+//! `rho/session/rename`, `rho/session/seen`, and `rho/session/delete`, over
+//! the session store's catalog, titles, and delete, which ACP's
+//! `session/list` and `session/delete` and `rho sessions` use too, and the
+//! seen state the job of a session's turns keeps (`jobs/registry_seen.rs`).
 //!
 //! A rename tells a loaded session's attached clients the new title. A
 //! delete must unload a loaded session first, since its runtime holds the
@@ -21,7 +22,8 @@ use std::{num::NonZeroU32, num::NonZeroUsize, sync::Arc};
 use rho_protocol::{
     self as wire, DetachReason, ErrorCode, RpcError, SessionDeleteParams, SessionDeleteResponse,
     SessionListDetailedResponse, SessionListParams, SessionListResponse, SessionOwnedParams,
-    SessionOwnedResponse, SessionRenameParams, SessionRenameResponse,
+    SessionOwnedResponse, SessionRenameParams, SessionRenameResponse, SessionSeen,
+    SessionSeenParams, SessionSeenResponse,
 };
 use rho_sdk::SessionId;
 use tokio::sync::OwnedMutexGuard;
@@ -37,11 +39,16 @@ use super::{
     writing, Held, Hold, LoadedSession, Owner, Sessions,
 };
 use crate::{
-    app::{background_delivery::CountedWork, daemon_host::jobs::SessionJob},
+    app::{
+        background_delivery::CountedWork,
+        daemon_host::jobs::{JobListing, SessionJob},
+        mesh::children::RemoteChildren,
+    },
     session::{
         catalog::{self, CatalogError},
         ExactDelete, NoSessionFound, Session as StoredSession, SessionOrigin, SessionSummary,
     },
+    sqlite_support::extended_code,
 };
 
 /// The most sessions one `rho/session/list` or `rho/session/list_detailed`
@@ -78,15 +85,36 @@ impl Sessions {
     ) -> Result<SessionListDetailedResponse, RpcError> {
         let SessionListParams { cwd, cursor, limit } = params;
         let limit = page_size(limit)?;
+        // The first page carries the remote children, which never page.
+        let (remote, remote_by_holder) = match (&cursor, self.remote_children.get()) {
+            (None, Some(children)) => children.listed(cwd.as_deref()),
+            _ => (Vec::new(), Vec::new()),
+        };
         let page = store_blocking("list the sessions", move || {
             Ok(catalog::list(cwd.as_deref(), cursor.as_deref(), limit))
         })
         .await?
         .map_err(catalog_failed("list the sessions"))?;
+        let seen = self
+            .jobs
+            .listing_of(page.sessions.iter().map(|summary| summary.id.as_str()));
         Ok(SessionListDetailedResponse::new(
-            page.sessions.into_iter().map(summary_to_wire).collect(),
+            page.sessions
+                .into_iter()
+                .zip(seen)
+                .map(|(summary, seen)| summary_to_wire(summary, seen))
+                .collect(),
             page.next_cursor,
-        ))
+        )
+        .with_remote(remote)
+        .with_remote_by_holder(remote_by_holder))
+    }
+
+    /// Lists `children`, the sessions this daemon's sessions started on
+    /// linked machines, with [`Self::list_detailed`]'s first page. The
+    /// daemon's mesh hands them over once, as it starts.
+    pub(in crate::app::daemon_host) fn list_remote_children(&self, children: RemoteChildren) {
+        let _ = self.remote_children.set(children);
     }
 
     /// One page of the saved sessions session `params.session` owns, newest
@@ -108,15 +136,43 @@ impl Sessions {
         let page = listed
             .map_err(catalog_failed("list the sessions a session owns"))?
             .ok_or_else(|| not_found(&owner))?;
+        let seen = self
+            .jobs
+            .listing_of(page.sessions.iter().map(|summary| summary.id.as_str()));
         let sessions = page
             .sessions
             .into_iter()
-            .map(|summary| {
+            .zip(seen)
+            .map(|(summary, seen)| {
                 let owned_as = owned_as(summary.origin);
-                wire::OwnedSession::new(summary_to_wire(summary), owned_as)
+                wire::OwnedSession::new(summary_to_wire(summary, seen), owned_as)
             })
             .collect();
         Ok(SessionOwnedResponse::new(sessions, page.next_cursor))
+    }
+
+    /// Records that a person saw a session, on the job of its turns, whose
+    /// change the clients following the jobs receive. A session no job ran
+    /// a turn of is never Done, so seeing it records nothing.
+    pub(in crate::app::daemon_host) async fn see(
+        &self,
+        params: SessionSeenParams,
+    ) -> Result<SessionSeenResponse, RpcError> {
+        let id = parse_session(&params.session)?;
+        if let Some(seen) = self.jobs.see(&id) {
+            return Ok(SessionSeenResponse::new(seen));
+        }
+        let saved = {
+            let id = id.clone();
+            store_blocking("look the session up", move || {
+                StoredSession::workspace_of(id.as_str())
+            })
+            .await?
+        };
+        match saved {
+            Some(_) => Ok(SessionSeenResponse::new(SessionSeen::default())),
+            None => Err(not_found(&id)),
+        }
     }
 
     /// Saves a session's title, then tells the clients attached to it, if
@@ -194,7 +250,10 @@ impl Sessions {
                 continue;
             };
             let held = self.hold_to_delete(child.clone(), session, &params);
-            holds.push((held.map_err(|error| in_owned(error, owner))?, Some(owner)));
+            holds.push((
+                held.map_err(|error| delete_error(error, Some(owner)))?,
+                Some(owner),
+            ));
         }
         if let Some(session) = &loaded {
             holds.push((
@@ -214,15 +273,46 @@ impl Sessions {
             })
             .await?;
         }
-        let mut taken = Vec::with_capacity(holds.len());
+        // Complete every fallible preflight before Stop cancels the first
+        // turn. A queued prompt may still make its first save meanwhile.
+        let retried = self.retire_discarded(&id).await?;
+        let mut checked = Vec::with_capacity(holds.len());
         for (hold, owner) in holds {
-            let held = self.take_to_delete(hold, &params).await;
-            taken.push(held.map_err(|error| match owner {
-                Some(owner) => in_owned(error, owner),
-                None => error,
-            })?);
+            // A saved transcript's own deletion supersedes an interrupted
+            // delete intent. Don't stage a discard over that evidence.
+            let saved = hold
+                .session
+                .engine
+                .try_lock()
+                .is_ok_and(|slot| slot.as_ref().is_some_and(Engine::is_saved));
+            let staged = if saved {
+                None
+            } else {
+                self.stage_discard(&hold.session)
+                    .await
+                    .map_err(|error| delete_error(error, owner))?
+            };
+            checked.push((hold, owner, staged));
         }
-        let unloaded = self.unload_to_delete(taken, params.unless_attached).await?;
+        let mut taken = Vec::with_capacity(checked.len());
+        let mut discards = Vec::new();
+        for (hold, owner, staged) in checked {
+            let held = self.take_to_delete(hold, &params).await;
+            let held = held.map_err(|error| delete_error(error, owner))?;
+            if held
+                .runtime
+                .as_ref()
+                .is_some_and(|engine| !engine.is_saved())
+            {
+                discards.extend(staged);
+            }
+            taken.push(held);
+        }
+        let _opening = self.choices.opening.write().await;
+        let unloaded = self
+            .unload_to_delete(&id, taken, discards, params.unless_attached)
+            .await?;
+        let _choices = self.choices.changes.lock().await;
         let deleted = {
             let id = id.clone();
             store_blocking("delete the session", move || {
@@ -244,18 +334,23 @@ impl Sessions {
             ExactDelete::Deleted(outcome) => outcome.deleted_child_session_count,
             // A session loaded before it saved anything has no files: it is
             // gone once unloaded.
-            ExactDelete::NothingSaved if loaded.is_some() => 0,
+            ExactDelete::NothingSaved if loaded.is_some() || retried => 0,
             ExactDelete::NothingSaved => return Err(not_found(&id)),
         };
-        // A T3 wake watcher's recorded wait, and the pull requests a session
-        // linked, go with it and the sessions it owns.
-        let owned = unloaded
-            .iter()
-            .map(|session| &session.id)
-            .filter(|owned| **owned != id);
-        for gone in std::iter::once(&id).chain(owned) {
+        // A T3 wake watcher's recorded wait, the pull requests a session
+        // linked, and its ended background work go with it and the sessions
+        // it owns.
+        self.republish_choices().await?;
+        drop((_choices, _opening));
+        let mut gone = self.complete_discards(&id);
+        gone.extend(unloaded.iter().map(|session| session.id.clone()));
+        gone.push(id.clone());
+        gone.sort();
+        gone.dedup();
+        for gone in &gone {
             WakeSignal::forget(&self.wakes, gone.as_str());
             self.pull_requests.forget(gone);
+            self.background_history.forget(gone);
         }
         tracing::info!(session = %id, child_sessions, "deleted session");
         Ok(SessionDeleteResponse {})
@@ -278,7 +373,7 @@ impl Sessions {
         // delete.
         let mut turn = session.turn();
         match turn.hold {
-            Some(Hold::Configuring(_)) => return Err(busy(CHANGE_QUEUED)),
+            Some(Hold::Configuring { .. }) => return Err(busy(CHANGE_QUEUED)),
             // Deletes of one session wait on its reopen lock, so none finds
             // another under way.
             Some(Hold::Deleting) => return Err(being_deleted()),
@@ -385,7 +480,9 @@ impl Sessions {
     /// to one meanwhile and `unless_attached`, or the daemon began to stop.
     async fn unload_to_delete(
         &self,
+        target: &SessionId,
         mut taken: Vec<HeldToDelete>,
+        staged: Vec<crate::session::uploads::Retirement>,
         unless_attached: bool,
     ) -> Result<Vec<Arc<LoadedSession>>, RpcError> {
         {
@@ -411,12 +508,28 @@ impl Sessions {
                 return Err(stopping());
             }
         }
+        self.record_discards(
+            target,
+            staged,
+            taken
+                .iter()
+                .map(|held| &held.id)
+                .filter(|id| *id != target)
+                .cloned(),
+        );
         let mut sessions = Vec::with_capacity(taken.len());
         for held in &mut taken {
             let (session, runtime, hold) = held.unloaded();
+            self.drain_uploads(&session).await;
             runtime.shutdown().await;
             drop(hold);
             sessions.push(session);
+        }
+        if let Err(error) = self.retire_discarded(target).await {
+            for session in sessions {
+                session.feed.close(DetachReason::Lagged);
+            }
+            return Err(error);
         }
         Ok(sessions)
     }
@@ -491,7 +604,10 @@ impl Sessions {
 /// `error`, which a session the delete reached refused it with, said of
 /// that session by what `owner`, its own owner, makes it: neither forks nor
 /// subagents' sessions are listed, so the person knows them so.
-fn in_owned(error: RpcError, owner: &Owner) -> RpcError {
+fn delete_error(error: RpcError, owner: Option<&Owner>) -> RpcError {
+    let Some(owner) = owner else {
+        return error;
+    };
     let message = match owner {
         Owner::Forked(id) => format!("a side chat forked from session {id}: {}", error.message),
         Owner::Delegated(id) => format!("a subagent's session of session {id}: {}", error.message),
@@ -521,13 +637,23 @@ fn page_size(limit: Option<NonZeroU32>) -> Result<NonZeroUsize, RpcError> {
         })
 }
 
-/// `summary` as `rho/session/list_detailed` sends it; its `summary` is what
-/// `rho/session/list` sends.
 /// The error a listing that failed to `action` answers.
 fn catalog_failed(action: &'static str) -> impl Fn(CatalogError) -> RpcError {
     move |error| match error {
         CatalogError::RelativeCwd | CatalogError::UnknownCursor(_) => invalid(error.to_string()),
-        CatalogError::Store(error) => store_failed(action, &error),
+        CatalogError::Store(error) => {
+            // The client may show the refusal only until its next list
+            // succeeds, so the log is where its cause can still be found.
+            let sqlite_code = extended_code(&error);
+            tracing::warn!(
+                operation = action,
+                database = sqlite_code.map(|_| "sessions/index.sqlite3"),
+                sqlite_code,
+                error = %format_args!("{error:#}"),
+                "a session list failed"
+            );
+            store_failed(action, &error)
+        }
     }
 }
 
@@ -548,7 +674,13 @@ fn owned_as(origin: Option<SessionOrigin>) -> wire::OwnedAs {
     }
 }
 
-pub(super) fn summary_to_wire(summary: SessionSummary) -> wire::DetailedSessionSummary {
+/// `summary` as a listed row, with what the job of its turns says of it
+/// (`JobRegistry::listing_of`).
+pub(super) fn summary_to_wire(
+    summary: SessionSummary,
+    listing: JobListing,
+) -> wire::DetailedSessionSummary {
+    let engine = summary.runtime();
     let SessionSummary {
         id,
         path: _,
@@ -563,6 +695,7 @@ pub(super) fn summary_to_wire(summary: SessionSummary) -> wire::DetailedSessionS
         origin: _,
         agent,
         started_by,
+        runs_on: _,
         mark,
     } = summary;
     let summary = wire::SessionSummary {
@@ -570,18 +703,19 @@ pub(super) fn summary_to_wire(summary: SessionSummary) -> wire::DetailedSessionS
         cwd,
         added_dirs,
         title,
-        first_user_message: first_user_message.as_deref().and_then(catalog::preview),
-        last_user_message: last_user_message.as_deref().and_then(catalog::preview),
+        // As plain text: an untitled session is labelled with its first.
+        first_user_message: first_user_message.as_deref().and_then(crate::title::label),
+        last_user_message: last_user_message.as_deref().and_then(crate::title::label),
         updated_at,
     };
     // `parent` on the wire, as `rho/session/new` names the session that
     // starts another.
     let parent = started_by.map(wire::SessionId::new);
-    // Only a runtime's own session agent runs a session on it, under an id
-    // no definition of a user's takes.
-    let engine = crate::agent::session_engine(agent.as_deref());
     wire::DetailedSessionSummary::new(summary, agent, parent, mark.map(marks::mark_to_wire))
-        .on_engine(engine.into())
+        .on_engine(engine)
+        .with_seen(listing.seen)
+        .with_parent_address(listing.parent_address)
+        .with_started_by_machine(listing.started_by_machine)
 }
 
 fn invalid(message: impl Into<String>) -> RpcError {
@@ -608,6 +742,32 @@ impl LoadedSession {
         self.jobs.set_title(&self.job, &title);
         self.feed
             .publish([wire::SessionEvent::TitleChanged { title }]);
+    }
+
+    /// Has the session's job show as `prompt`'s placeholder
+    /// ([`crate::title::placeholder`]) from the moment it queues, when it
+    /// is the session's first, until a title replaces it, as a subagent
+    /// run's job shows as its task; for good if none ever does. A session
+    /// with a title or a message names itself already; one with neither
+    /// can show as no more than an earlier prompt that saved no message,
+    /// as one cancelled while it queued, which this one replaces. A rename
+    /// or a title names the feed as it names the job. A prompt that opens
+    /// with a slash command, which the session may run, or rewrite as
+    /// `/agent:` does, before it saves a message, shows as none: the
+    /// session is named by the message it saves instead.
+    pub(super) fn show_until_titled(&self, prompt: &[wire::ContentBlock]) {
+        let command = || {
+            super::feed::message_text(prompt)
+                .trim_start()
+                .starts_with('/')
+        };
+        if self.feed.name().is_some() || command() {
+            return;
+        }
+        // As the feed will name the session once it saves the message.
+        if let Some(placeholder) = super::feed::message_name(prompt) {
+            self.jobs.set_title(&self.job, &placeholder);
+        }
     }
 }
 

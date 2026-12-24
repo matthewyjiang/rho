@@ -14,7 +14,11 @@ use super::{
     agent_format::child_card,
     format::{push_error_output, split_body_lines, string_arg, truncate},
 };
-use crate::tools::sessions::{result, Route};
+use crate::{
+    app::mesh::addressed,
+    presentation::label,
+    tools::sessions::{result, Route},
+};
 
 #[path = "interactive_presenter_sessions/control.rs"]
 mod control;
@@ -104,33 +108,25 @@ fn body(lines: Vec<String>) -> ToolBody {
     }
 }
 
-/// The short form of a session id or handle, as `rho sessions` shows it.
+/// The short form of a session id or handle, as `rho sessions` shows it,
+/// after its machine's name for another machine's session: `laptop:1a2b3c4d`.
 fn short_id(id: &str) -> String {
-    id.chars().take(8).collect()
-}
-
-/// `text`'s first non-empty line, quoted and shortened to fit a header or
-/// fact, and whether that left any of `text` out.
-fn quoted_first_line(text: &str) -> (String, bool) {
-    let mut lines = text.lines().map(str::trim).filter(|line| !line.is_empty());
-    let first = lines.next().unwrap_or_default();
-    let shown = truncate(first, 72);
-    let whole = first.split_whitespace().collect::<Vec<_>>().join(" ");
-    let cut = shown != whole || lines.next().is_some();
-    (format!("\"{shown}\""), cut)
-}
-
-/// `count` and `noun`, plural unless `count` is 1.
-fn counted(count: usize, noun: &str) -> String {
-    format!("{count} {}", plural(count, noun))
-}
-
-fn plural(count: usize, noun: &str) -> String {
-    if count == 1 {
-        noun.to_owned()
-    } else {
-        format!("{noun}s")
+    match addressed::split_qualified(id) {
+        Some((machine, id)) => addressed::qualified(machine, &label::short_id(id)),
+        None => label::short_id(id),
     }
+}
+
+/// `text`, a message a call sends, as its card quotes it: its first line
+/// with text as plain text, shortened to fit a header or fact (its
+/// [`crate::title::placeholder`]), and whether that shows any of `text`
+/// otherwise than as sent, left out or its Markdown dropped, so the card
+/// has the whole message to expand.
+fn quoted_first_line(text: &str) -> (String, bool) {
+    let shown = crate::title::placeholder(text).unwrap_or_default();
+    let whole = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    let changed = shown != whole;
+    (format!("\"{shown}\""), changed)
 }
 
 /// The `session` argument, shortened, for a card whose result has not

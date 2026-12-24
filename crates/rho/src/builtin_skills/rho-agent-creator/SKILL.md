@@ -13,7 +13,7 @@ The field contract is `docs/subagents/definition-schema.md` and the agent parser
 
 ## 1. Scope and identity
 
-First call `rho` with `action: "agents"`. It returns absolute save directories (`dirs`) and the currently loaded agents. Write only to those paths; `write` does not expand `~`.
+First call `rho` with `action: "agents"` (through `codemode` in a Rho session, where `rho` is not declared). It returns absolute save directories (`dirs`) and the currently loaded agents. Write only to those paths; `write` does not expand `~`.
 
 Then one questionnaire:
 
@@ -53,7 +53,7 @@ Vocabularies never mix.
 
 - `rho`: `tools: all` (default) or a focused multi-select from `agent`, `agents`, `bash`, `edit`, `fetch_content`, `get_search_content`, `glob`, `grep`, `list_dir`, `powershell`, `process`, `questionnaire`, `read_file`, `rho`, `shell`, `skill`, `todo`, `web_search`, `write`. Prefer focused lists for narrow roles.
 - `claude-cli`: Claude Code entries like `Read`, `Edit`, `Glob`, `Grep`, `Bash(git *)`. No commas inside specifiers. Omitted means no tools; `all` is invalid. Presets: read-only `[Read, Glob, Grep]`; git-aware adds `Bash(git *)`; add `Edit`/`Write` only if the user wants workspace changes.
-- `antigravity`: required nonempty closed list from `read_file`, `write_file`, `edit_file`, `run_command`, `search_web`. agy builds the child with only those built-ins plus `manage_task`. If agy cannot find the run's agent it silently uses every built-in, so the list does not prevent workspace edits in that case; tell the user this before confirming. Plan keeps only `read_file` (a list without it refuses in Plan); Bypass keeps every listed tool and approves a command only with `run_command`.
+- `antigravity`: required nonempty closed list from `read_file`, `write_file`, `edit_file`, `run_command`, `search_web`. agy builds the child with only those built-ins plus `manage_task`. Rho refuses a run that agy does not start on that child. Plan keeps only `read_file` (a list without it refuses in Plan); Bypass keeps every listed tool and approves a command only with `run_command`.
 
 ## 5. Model and reasoning
 

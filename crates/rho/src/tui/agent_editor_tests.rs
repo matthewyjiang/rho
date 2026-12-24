@@ -21,6 +21,8 @@ fn rho_draft() -> AgentDefinition {
             model: ModelPolicy::Inherit,
             reasoning: None,
         },
+        starter_hears: crate::agent::StarterHears::TurnEnds,
+        session_model: crate::agent::SessionModel::StartedSessions,
     }
 }
 
@@ -30,11 +32,14 @@ fn claude_draft() -> AgentDefinition {
         description: "claude draft".into(),
         prompt: PromptPolicy::Extend("body".into()),
         runtime: AgentRuntimeSpec::ClaudeCli(ClaudeAgentConfig {
+            options: Default::default(),
             tools: ClaudeToolPolicy::None,
             inherit_claude_config: false,
             model: None,
             reasoning: None,
         }),
+        starter_hears: crate::agent::StarterHears::TurnEnds,
+        session_model: crate::agent::SessionModel::StartedSessions,
     }
 }
 
@@ -44,9 +49,12 @@ fn antigravity_draft() -> AgentDefinition {
         description: "antigravity draft".into(),
         prompt: PromptPolicy::Extend("body".into()),
         runtime: AgentRuntimeSpec::Antigravity(AntigravityAgentConfig {
+            options: Default::default(),
             tools: vec![AntigravityTool::ReadFile],
             model: None,
         }),
+        starter_hears: crate::agent::StarterHears::TurnEnds,
+        session_model: crate::agent::SessionModel::StartedSessions,
     }
 }
 

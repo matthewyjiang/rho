@@ -21,6 +21,30 @@
 //!   cannot be read closes them with `1011`).
 
 mod bridge;
+pub(super) mod bridge_store;
+pub(super) mod by_hand;
 pub(super) mod cli;
+pub(super) mod device_origins;
+pub(super) mod device_pair;
+pub(super) mod devices;
+mod link_redeem;
+pub(super) mod listen;
+#[cfg(any(target_os = "macos", test))]
+mod macos_firewall;
+pub(crate) mod macos_firewall_commands;
+pub(super) mod pairing_codes;
+pub(crate) mod peer;
+mod push_registrations;
+pub(super) mod redeem;
+mod refusals;
+mod self_check;
 mod server;
-mod tokens;
+pub(super) mod setup;
+mod setup_overlay;
+mod setup_service;
+mod setup_task;
+#[cfg(test)]
+mod test_store;
+pub(super) mod tokens;
+#[cfg(any(windows, test))]
+mod windows_firewall;

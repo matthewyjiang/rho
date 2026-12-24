@@ -23,6 +23,7 @@ use url::Url;
 
 use super::filter::OperationFilter;
 use crate::{
+    toml_text,
     tools::tool_name::sanitize_segment,
     workspace::{ProjectTrust, TRUST_PROJECT_OPENAPI_ENV},
 };
@@ -121,8 +122,9 @@ pub(crate) enum ConfigOrigin {
 #[derive(Clone, Debug, Default)]
 pub(crate) struct OpenApiSources {
     pub(crate) user: OpenApiConfig,
-    /// Directory relative user `spec` paths resolve against.
-    pub(crate) user_dir: PathBuf,
+    /// The user config file, whose directory relative user `spec` paths
+    /// resolve against.
+    pub(crate) user_file: PathBuf,
     /// The project file, when one exists.
     pub(crate) project: Option<ProjectSources>,
 }
@@ -166,9 +168,7 @@ impl OpenApiSources {
         };
         Self {
             user: user.clone(),
-            user_dir: config_path
-                .parent()
-                .map_or_else(PathBuf::new, Path::to_path_buf),
+            user_file: config_path.to_path_buf(),
             project,
         }
     }
@@ -195,10 +195,18 @@ impl OpenApiSources {
     /// Returns the sources to load and a failure for each one that cannot.
     pub(crate) fn plan(&self, env: &dyn Fn(&str) -> Option<String>) -> SourcePlans {
         let mut plans = SourcePlans::default();
+        let user_dir = self.user_file.parent().unwrap_or(Path::new(""));
         for (name, source) in &self.user.sources {
             plans.push(
                 name,
-                plan_source(name, source, &self.user_dir, ConfigOrigin::User, env),
+                plan_source(name, source, user_dir, ConfigOrigin::User, env).map_err(|error| {
+                    if is_source_name(name) {
+                        error
+                    } else {
+                        format!("{}: {error}", self.user_file.display())
+                    }
+                }),
+                &self.user_file,
             );
         }
         let Some(project) = &self.project else {
@@ -237,6 +245,7 @@ impl OpenApiSources {
                 name,
                 plan_source(name, source, &project.root, origin, env)
                     .map_err(|error| format!("{}: {error}", project.path.display())),
+                &project.path,
             );
         }
         plans
@@ -250,9 +259,9 @@ fn parse_project_file(text: &str) -> Result<OpenApiConfig, String> {
         #[serde(default)]
         openapi: OpenApiConfig,
     }
-    toml::from_str::<ProjectFile>(text)
+    toml_text::from_str::<ProjectFile>(text)
         .map(|file| file.openapi)
-        .map_err(|error| error.to_string())
+        .map_err(|problem| problem.to_string())
 }
 
 /// The planned sources and the ones that failed validation.
@@ -269,19 +278,31 @@ impl SourcePlans {
         self.sources.is_empty() && self.failures.is_empty() && self.warnings.is_empty()
     }
 
-    fn push(&mut self, name: &str, plan: Result<SourcePlan, String>) {
+    /// Adds the plan of source `name`, which `file` declares.
+    fn push(&mut self, name: &str, plan: Result<SourcePlan, String>, file: &Path) {
         match plan {
             Ok(plan) => self.sources.push(plan),
-            Err(error) => self.failures.push(SourceFailure {
+            Err(error) if is_source_name(name) => self.failures.push(SourceFailure {
                 name: Some(name.to_owned()),
                 error,
             }),
+            // The name is what is wrong and may be anything, so the error
+            // says where it is instead.
+            Err(error) => {
+                let text = std::fs::read_to_string(file).unwrap_or_default();
+                let at = toml_text::name_position(&text, &["openapi", name]);
+                self.failures.push(SourceFailure {
+                    name: None,
+                    error: toml_text::placed(at, error),
+                });
+            }
         }
     }
 }
 
 /// A source that will not load, and why. `name` is `None` when a whole
-/// config file could not be read.
+/// config file could not be read, and for a source whose name is what is
+/// wrong. `error` never quotes a value of the source.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct SourceFailure {
     pub(crate) name: Option<String>,
@@ -315,6 +336,10 @@ pub(crate) struct SourceHeaders {
     pub(crate) query: Option<(String, String)>,
 }
 
+fn is_source_name(name: &str) -> bool {
+    !name.is_empty() && sanitize_segment(name) == name
+}
+
 fn plan_source(
     name: &str,
     source: &OpenApiSourceConfig,
@@ -322,10 +347,11 @@ fn plan_source(
     origin: ConfigOrigin,
     env: &dyn Fn(&str) -> Option<String>,
 ) -> Result<SourcePlan, String> {
-    if name.is_empty() || sanitize_segment(name) != name {
-        return Err(format!(
-            "source name `{name}` must be ASCII letters and digits, optionally joined by single underscores"
-        ));
+    if !is_source_name(name) {
+        return Err(
+            "one is misnamed and skipped: the name in `[openapi.<name>]` must be ASCII letters and digits, optionally joined by single underscores"
+                .to_owned(),
+        );
     }
     match origin {
         ConfigOrigin::User => {}
@@ -380,15 +406,15 @@ fn plan_source(
 
 fn parse_base_url(name: &str, base_url: &str) -> Result<Url, String> {
     let url = Url::parse(base_url)
-        .map_err(|error| format!("source `{name}` base_url `{base_url}` is invalid: {error}"))?;
+        .map_err(|error| format!("source `{name}` base_url is invalid: {error}"))?;
     if !matches!(url.scheme(), "http" | "https") || url.host().is_none() {
         return Err(format!(
-            "source `{name}` base_url `{base_url}` must be an HTTP(S) URL with a host"
+            "source `{name}` base_url must be an HTTP(S) URL with a host"
         ));
     }
     if url.query().is_some() || url.fragment().is_some() {
         return Err(format!(
-            "source `{name}` base_url `{base_url}` must not have a query or fragment"
+            "source `{name}` base_url must not have a query or fragment"
         ));
     }
     Ok(url)
@@ -404,11 +430,11 @@ fn spec_location(name: &str, spec: &str, base_dir: &Path) -> Result<SpecLocation
             "file" => url
                 .to_file_path()
                 .map(SpecLocation::Path)
-                .map_err(|()| format!("source `{name}` spec `{spec}` is not a local file URL")),
+                .map_err(|()| format!("source `{name}` spec is not a local file URL")),
             // A Windows path such as `C:\specs\api.yaml` parses as scheme `c`.
             _ if Path::new(spec).is_absolute() => Ok(SpecLocation::Path(PathBuf::from(spec))),
-            scheme => Err(format!(
-                "source `{name}` spec `{spec}` uses unsupported scheme `{scheme}`"
+            _ => Err(format!(
+                "source `{name}` spec must be an HTTP(S) or file URL, or a path"
             )),
         };
     }
@@ -425,7 +451,7 @@ fn resolve_headers(
     let mut resolved = SourceHeaders::default();
     let mut insert = |header: &str, value: &str, what: &str| -> Result<(), String> {
         let header = HeaderName::try_from(header)
-            .map_err(|_| format!("source `{name}` {what} `{header}` is not a valid header name"))?;
+            .map_err(|_| format!("source `{name}` {what} is not a valid header name"))?;
         let mut value = HeaderValue::try_from(value)
             .map_err(|_| format!("source `{name}` {what} `{header}` has an invalid value"))?;
         value.set_sensitive(true);
@@ -437,13 +463,15 @@ fn resolve_headers(
     }
     let read = |variable: &str, field: &str| {
         env(variable).ok_or_else(|| {
-            format!(
-                "source `{name}` {field} names environment variable `{variable}`, which is not set"
-            )
+            format!("source `{name}` {field} names an environment variable that is not set")
         })
     };
     for (header, variable) in &source.headers_from_env {
-        insert(header, &read(variable, "headers_from_env")?, "header")?;
+        let field = match HeaderName::try_from(header) {
+            Ok(_) => format!("headers_from_env `{header}`"),
+            Err(_) => "headers_from_env".to_owned(),
+        };
+        insert(header, &read(variable, &field)?, "header")?;
     }
     match &source.auth {
         None => {}

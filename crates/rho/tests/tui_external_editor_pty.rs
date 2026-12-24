@@ -2,7 +2,7 @@
 
 #![cfg(unix)]
 
-use std::{path::PathBuf, time::Duration};
+use std::path::PathBuf;
 
 use rho_tui_pty::{IsolatedHome, Key, PtyHarness, PtySize, RhoLaunchPlan, WaitTimeout};
 
@@ -55,7 +55,9 @@ printf '%s\n' "$replacement" > "$3"
         .unwrap();
 
     harness.paste("alpha\nbeta").unwrap();
-    harness.settle_input();
+    harness
+        .wait_for_text("beta", WaitTimeout::secs(10, "draft pasted"))
+        .unwrap();
     let expected_screen_entries = harness.raw_sequence_occurrences(ALTERNATE_SCREEN_ENTER) + 1;
     harness.inject_key(&Key::Ctrl('g')).unwrap();
     harness
@@ -122,7 +124,6 @@ printf '%s\n' "$replacement" > "$3"
         "alternate screen was not re-entered after the editor"
     );
 
-    harness.settle_input();
     harness.inject_key(&Key::Enter).unwrap();
     harness
         .wait_for_text(
@@ -176,12 +177,14 @@ fn external_editor_errors_preserve_the_composer() {
             .wait_for_text("gpt-5.5", WaitTimeout::secs(20, "startup"))
             .unwrap();
         let draft = format!("preserved {name} draft");
-        harness.type_text(&draft).unwrap();
+        harness.paste(&draft).unwrap();
+        harness
+            .wait_for_text(&draft, WaitTimeout::secs(10, "draft pasted"))
+            .unwrap();
         harness.inject_key(&Key::Ctrl('g')).unwrap();
         harness
             .wait_for_text(expected_error, WaitTimeout::secs(10, "editor error status"))
             .unwrap();
-        harness.settle_input();
         harness.inject_key(&Key::Enter).unwrap();
         harness
             .wait_for_text(
@@ -228,8 +231,12 @@ while :; do sleep 0.05; done
     harness
         .wait_for_text("gpt-5.5", WaitTimeout::secs(20, "startup"))
         .unwrap();
+    harness.paste("draft survives editor interrupt").unwrap();
     harness
-        .type_text("draft survives editor interrupt")
+        .wait_for_text(
+            "draft survives editor interrupt",
+            WaitTimeout::secs(10, "draft pasted"),
+        )
         .unwrap();
     let expected_screen_entries = harness.raw_sequence_occurrences(ALTERNATE_SCREEN_ENTER) + 1;
     harness.inject_key(&Key::Ctrl('g')).unwrap();
@@ -273,7 +280,6 @@ while :; do sleep 0.05; done
             WaitTimeout::secs(10, "rho resumed after editor interrupt"),
         )
         .unwrap();
-    harness.settle_input();
     harness.inject_key(&Key::Enter).unwrap();
     harness
         .wait_for_text(
@@ -324,7 +330,10 @@ printf '%s\n' "$replacement" > "$1"
         )
         .unwrap();
 
-    harness.type_text("draft during turn").unwrap();
+    harness.paste("draft during turn").unwrap();
+    harness
+        .wait_for_text("draft during turn", WaitTimeout::secs(10, "draft pasted"))
+        .unwrap();
     let expected_screen_entries = harness.raw_sequence_occurrences(ALTERNATE_SCREEN_ENTER) + 1;
     harness.inject_key(&Key::Ctrl('g')).unwrap();
     harness
@@ -348,7 +357,6 @@ printf '%s\n' "$replacement" > "$1"
             WaitTimeout::secs(10, "running editor return"),
         )
         .unwrap();
-    harness.settle_input();
     harness.inject_key(&Key::Enter).unwrap();
     harness
         .wait_for_text(
@@ -359,8 +367,112 @@ printf '%s\n' "$replacement" > "$1"
 
     harness.inject_key(&Key::Esc).unwrap();
     harness
-        .wait_for_quiet(Duration::from_millis(250), WaitTimeout::secs(10, "cancel"))
+        .wait_for_text("model interrupted", WaitTimeout::secs(10, "cancel"))
         .unwrap();
     harness.inject_key(&Key::Ctrl('c')).unwrap();
     assert_eq!(harness.quit_with_exit_command().unwrap(), 0);
+}
+
+// Covers: minimal mode comes back and keeps every line a handed-off program
+// prints, handoff after handoff, also when the program leaves input unread. A
+// cursor query that fails or takes an earlier query's reply on resume scrolls
+// the wrong number of rows, so lines are erased or blank rows appear.
+// Owner: interactive TUI terminal handoff
+#[test]
+fn minimal_mode_keeps_what_each_editor_run_printed() {
+    // The editor takes the first byte. The paste end after it stays for Rho,
+    // and decodes to no event.
+    for input in ["x", "x\x1b[201~"] {
+        assert_minimal_mode_keeps_printed_lines(input);
+    }
+}
+
+/// Runs an editor twice that prints lines, waits for `input`, and reads only
+/// its first byte.
+fn assert_minimal_mode_keeps_printed_lines(input: &str) {
+    use std::os::unix::fs::PermissionsExt;
+
+    const HANDOFF: &str = "Opening editor…";
+    let home = IsolatedHome::new().unwrap();
+    let editor_dir = tempfile::tempdir().unwrap();
+    let editor = editor_dir.path().join("printing-editor");
+    // A short run then a long one: a reply left over from the first run
+    // names a row far above the second's last line.
+    std::fs::write(
+        &editor,
+        r#"#!/bin/sh
+dir=$(dirname "$0")
+# Raw, so the terminal neither echoes the input below nor holds it for Enter.
+saved=$(stty -g)
+stty raw -echo
+if [ -f "$dir/ran" ]; then run=second lines=12; else run=first lines=1; fi
+touch "$dir/ran"
+line=1
+while [ "$line" -le "$lines" ]; do
+  printf '%s run line %s\r\n' "$run" "$line"
+  line=$((line + 1))
+done
+dd bs=1 count=1 >/dev/null 2>&1
+stty "$saved"
+echo "$run run" > "$1"
+"#,
+    )
+    .unwrap();
+    std::fs::set_permissions(&editor, std::fs::Permissions::from_mode(0o700)).unwrap();
+    let plan = RhoLaunchPlan::matrix(
+        PathBuf::from(env!("CARGO_BIN_EXE_rho")),
+        &home,
+        PtySize {
+            rows: 28,
+            cols: 100,
+        },
+    )
+    .with_env("EDITOR", editor.display().to_string())
+    .with_arg("--minimal");
+    let mut harness = PtyHarness::spawn_named(&plan, "external_editor_minimal").unwrap();
+    harness
+        .wait_for_text("gpt-5.5", WaitTimeout::secs(20, "startup"))
+        .unwrap();
+    for (last_line, composer) in [
+        ("first run line 1", "> first run"),
+        ("second run line 12", "> second run"),
+    ] {
+        harness.inject_key(&Key::Ctrl('g')).unwrap();
+        harness
+            .wait_for_text(last_line, WaitTimeout::secs(10, "editor printed"))
+            .unwrap();
+        harness.inject_bytes(input.as_bytes()).unwrap();
+        harness
+            .wait_for_screen(
+                composer,
+                WaitTimeout::secs(10, "editor text in the composer"),
+                |screen| {
+                    screen
+                        .rows_text()
+                        .iter()
+                        .any(|row| row.trim_end() == composer)
+                },
+            )
+            .unwrap();
+    }
+
+    let mut expected = vec![
+        HANDOFF.to_owned(),
+        "first run line 1".into(),
+        HANDOFF.into(),
+    ];
+    expected.extend((1..=12).map(|line| format!("second run line {line}")));
+    let history = harness.screen().history_rows();
+    let printed = history
+        .iter()
+        .skip_while(|row| *row != HANDOFF)
+        .take(expected.len())
+        .cloned()
+        .collect::<Vec<_>>();
+    assert_eq!(
+        printed,
+        expected,
+        "input {input:?}:\n{}",
+        history.join("\n")
+    );
 }

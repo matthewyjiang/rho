@@ -3,7 +3,7 @@
 use std::{future::Future, sync::Arc, time::SystemTime};
 
 use rho_protocol as wire;
-use rho_sdk::RunEvent;
+use rho_sdk::{CancellationToken, RunEvent};
 use tokio::sync::{mpsc, watch};
 
 use super::{
@@ -43,6 +43,9 @@ pub(in crate::app::daemon_host::sessions) struct DaemonView {
     start: watch::Sender<PromptStart>,
     /// The prompt's user message, once the turn showed it.
     message: PromptMessage,
+    /// Cancelled once the daemon stops, which refuses a prompt not answered
+    /// yet.
+    stopping: CancellationToken,
     /// Whether the turn's end is recorded.
     ended: bool,
 }
@@ -53,12 +56,14 @@ impl DaemonView {
         turn: wire::TurnId,
         start: watch::Sender<PromptStart>,
         message: PromptMessage,
+        stopping: CancellationToken,
     ) -> Self {
         Self {
             session,
             turn,
             start,
             message,
+            stopping,
             ended: false,
         }
     }
@@ -95,6 +100,14 @@ impl DaemonView {
         });
     }
 
+    /// Whether the turn, about to end as `end`, began. One that ends any
+    /// other way before it began ran nothing, and only the request that
+    /// sent its prompt hears its end (see [`Self::finish`]).
+    pub(super) fn began_by(&self, end: &TurnEnd) -> bool {
+        matches!(end, TurnEnd::Completed | TurnEnd::Interrupted)
+            || *self.start.borrow() != PromptStart::Pending
+    }
+
     /// Records that the turn ended as `end`, telling clients `outcome`
     /// when there are clients to tell (`None` while the daemon stops).
     pub(super) fn end(mut self, outcome: Option<wire::TurnOutcome>, end: TurnEnd) {
@@ -118,13 +131,17 @@ impl DaemonView {
         self.message.settle();
         {
             // See `prompt`: the next turn's `running` cannot come before this.
-            let _turn = self.session.turn();
+            let mut turn = self.session.turn();
+            turn.active = None;
             // A turn that ends before it began answers its prompt with that
             // end, so the session whose call sent it hears it there alone.
             if matches!(start, Some(PromptStart::Ended(_)))
                 && *self.start.borrow() == PromptStart::Pending
             {
                 self.session.peer_wake.forget();
+                self.session
+                    .jobs
+                    .forget_prompter(&self.session.job, &self.turn);
             }
             self.session.end_turn(self.turn.clone(), outcome, end);
         }
@@ -163,9 +180,26 @@ impl DaemonView {
 
     /// Tells the request that sent the prompt that the turn began, though
     /// it only waits for capacity: it has run nothing, so the job does not
-    /// record it begun until it does ([`Self::began`]).
-    pub(in crate::app::daemon_host::sessions) fn accepted(&mut self) {
-        self.tell_start(PromptStart::Began);
+    /// record it begun until it does ([`Self::began`]), or a stop saves its
+    /// prompt first. Returns whether it is accepted: not once the daemon stops,
+    /// which refuses it. Decided under the watch's lock, so the request and
+    /// the turn always agree on the answer.
+    #[must_use]
+    pub(in crate::app::daemon_host::sessions) fn accept(&mut self) -> bool {
+        self.start.send_if_modified(|told| {
+            let accepts = *told == PromptStart::Pending && !self.stopping.is_cancelled();
+            if accepts {
+                *told = PromptStart::Began;
+            }
+            accepts
+        });
+        *self.start.borrow() == PromptStart::Began
+    }
+
+    /// Whether the turn's prompt was accepted ([`Self::accept`]) and the
+    /// turn has yet to begin it ([`Self::began`]), so nothing of it is saved.
+    pub(super) fn owes_prompt(&self) -> bool {
+        *self.start.borrow() == PromptStart::Began && self.message.is_pending()
     }
 
     /// Takes the model turn's events until it drops its sender, opening
@@ -214,12 +248,21 @@ impl DaemonView {
             if inserted {
                 self.inserted(wire.iter().map(|shown| &shown.event));
             }
-            self.session.feed.publish(wire);
+            if inserted
+                || matches!(
+                    event,
+                    SessionEvent::Run(RunEvent::AssistantTextDelta { .. })
+                )
+            {
+                self.session.feed.publish_conversation(wire);
+            } else {
+                self.session.feed.publish(wire);
+            }
             if let Some(keep) = &self.session.cache_warm {
                 match &event {
                     SessionEvent::RunStarted { .. } => keep.run_started(),
                     SessionEvent::Run(RunEvent::ModelCallCompleted { metrics, .. }) => {
-                        keep.model_call_completed(metrics);
+                        keep.model_call_completed(metrics, &cost.request_usage());
                     }
                     SessionEvent::Run(RunEvent::CompactionCompleted { .. }) => {
                         keep.prefix_rewritten();

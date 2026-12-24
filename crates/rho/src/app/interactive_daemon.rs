@@ -134,8 +134,11 @@ pub(super) async fn open(
             // tool. It attaches with this setup too, which counts it among
             // the clients a waiting `ui` call can be answered in.
             surfaces: rho_protocol::Surfaces::Drawn,
-            // It masks a secret ask, so its agent may ask for one.
-            secret_asks: rho_protocol::SecretAsks::Shown,
+            // It masks a secret ask for the session's commands, so its agent
+            // may ask for one. It shows no MCP server's secret ask, which
+            // `request_secret` replaced.
+            secret_asks: rho_protocol::SecretAsks::Unsupported,
+            session_secret_asks: rho_protocol::SecretAsks::Shown,
             system_prompt: None,
             model: None,
         },
@@ -158,12 +161,13 @@ pub(super) async fn open(
             std::sync::Arc::clone(&config_file),
         ),
         config_file,
+        capabilities: bound.rho_capabilities().cloned().map(std::sync::Arc::new),
     };
 
-    // The picker opens over a new session, which opens only if prompted,
-    // and switches to its choice, which runs as it was saved: a flag for
+    // The list of sessions opens over a new session, which opens only if
+    // prompted, and switches to its choice, which runs as it was saved: a flag for
     // the session has nothing to apply to yet.
-    if matches!(startup, StartupSession::Picker) && !changes.is_empty() {
+    if matches!(startup, StartupSession::List) && !changes.is_empty() {
         anyhow::bail!(
             "--provider, --model, --auth, --reasoning, and --permission-mode need a session id with --resume"
         );
@@ -180,8 +184,8 @@ pub(super) async fn open(
         // The flags are this launch's config, which the draft is built
         // from; chosen, the first prompt opens the session with them over
         // the config the daemon reads then, and `/new` carries them on.
-        StartupSession::Fresh | StartupSession::Picker => {
-            let mut options = new_options(&launch, bound).await;
+        StartupSession::Fresh | StartupSession::List => {
+            let mut options = new_options(&launch).await;
             options.set_launch_flags(launch.flags.clone());
             return tui::DaemonSession::draft(launch, options).await;
         }
@@ -196,26 +200,16 @@ pub(super) async fn open(
 }
 
 /// The options a new session of `launch` starts with, as its config and
-/// `bound`, its agent, give them: the commands it lists before its MCP
-/// servers connect, as the daemon's would.
-async fn new_options(
-    launch: &tui::DaemonLaunch,
-    bound: &BoundAgent,
-) -> crate::app::session_options::DraftOptions {
-    use crate::app::{
-        daemon_host::DAEMON_COMMANDS,
-        session_commands::CommandFiles,
-        session_options::{available_auths, drafted_commands, DraftOptions},
-    };
+/// its agent give them: the commands it lists before its MCP servers
+/// connect, as the daemon's would.
+async fn new_options(launch: &tui::DaemonLaunch) -> crate::app::session_options::DraftOptions {
+    use crate::app::session_options::{available_auths, DraftOptions};
 
-    let home = crate::paths::home_dir();
-    let files = CommandFiles {
-        cwd: &launch.cwd,
-        home: home.as_deref(),
-        project_trust: crate::workspace::ProjectTrusts::of_this_process(),
-        config: &launch.config,
-    };
-    let commands = drafted_commands(&files, bound.rho_capabilities(), DAEMON_COMMANDS);
+    // A session that lists none still opens, and its daemon lists them.
+    let commands = launch.drafted_commands().await.unwrap_or_else(|error| {
+        tracing::warn!(%error, "could not list a new session's commands");
+        Vec::new()
+    });
     DraftOptions::new(
         (*launch.config).clone(),
         available_auths(std::sync::Arc::new(
@@ -228,17 +222,14 @@ async fn new_options(
 }
 
 /// Resuming `session`. It runs as the agent it was saved as, so `--agent`
-/// may only name that one, unchanged since.
+/// may only name that one.
 fn resumed(
     session: crate::session::SessionTarget,
     agent: &Option<String>,
     bound: &BoundAgent,
 ) -> anyhow::Result<rho_protocol::SessionId> {
     if agent.is_some() {
-        crate::session::Session::validate_agent_definition_identity_of(
-            &session,
-            bound.definition(),
-        )?;
+        crate::session::Session::validate_launch_agent_of(&session, bound.definition())?;
     }
     Ok(rho_protocol::SessionId::new(session.id))
 }

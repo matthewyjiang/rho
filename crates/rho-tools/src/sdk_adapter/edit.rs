@@ -36,12 +36,14 @@ struct ApplyPatchTool {
     max_output_bytes: usize,
     mutation_observer: Option<Arc<dyn crate::WorkspaceMutationObserver>>,
     host_files: Option<Arc<dyn crate::HostTextFiles>>,
+    seen_files: crate::SeenFiles,
 }
 
 struct StrReplaceTool {
     max_output_bytes: usize,
     mutation_observer: Option<Arc<dyn crate::WorkspaceMutationObserver>>,
     host_files: Option<Arc<dyn crate::HostTextFiles>>,
+    seen_files: crate::SeenFiles,
 }
 
 pub(super) fn build_sdk_tool(
@@ -49,17 +51,20 @@ pub(super) fn build_sdk_tool(
     max_output_bytes: usize,
     mutation_observer: Option<Arc<dyn crate::WorkspaceMutationObserver>>,
     host_files: Option<Arc<dyn crate::HostTextFiles>>,
+    seen_files: crate::SeenFiles,
 ) -> Arc<dyn Tool> {
     match format {
         crate::EditFormat::ApplyPatch => Arc::new(ApplyPatchTool {
             max_output_bytes,
             mutation_observer,
             host_files,
+            seen_files,
         }),
         crate::EditFormat::StrReplace => Arc::new(StrReplaceTool {
             max_output_bytes,
             mutation_observer,
             host_files,
+            seen_files,
         }),
     }
 }
@@ -110,15 +115,7 @@ impl Tool for StrReplaceTool {
                 ],
                 metadata,
                 move |context| {
-                    execute_prepared_string_edit(
-                        self.max_output_bytes,
-                        self.mutation_observer.clone(),
-                        self.host_files.clone(),
-                        workspace,
-                        resolved,
-                        args,
-                        context,
-                    )
+                    execute_prepared_string_edit(self, workspace, resolved, args, context)
                 },
             ))
         })
@@ -274,14 +271,16 @@ impl PatchPathSet {
 }
 
 fn execute_prepared_string_edit(
-    max_output_bytes: usize,
-    mutation_observer: Option<Arc<dyn crate::WorkspaceMutationObserver>>,
-    host_files: Option<Arc<dyn crate::HostTextFiles>>,
+    tool: &StrReplaceTool,
     workspace: Workspace,
     resolved: ResolvedWorkspacePath,
     args: StrReplaceArgs,
     context: AuthorizedToolContext,
 ) -> ToolFuture<'static> {
+    let max_output_bytes = tool.max_output_bytes;
+    let mutation_observer = tool.mutation_observer.clone();
+    let host_files = tool.host_files.clone();
+    let seen_files = tool.seen_files.clone();
     Box::pin(async move {
         let display = compact_display_path(workspace.root(), &args.path);
         let _ = context
@@ -293,10 +292,8 @@ fn execute_prepared_string_edit(
             .await;
         workspace.revalidate(&resolved).map_err(map_path_error)?;
         let mutation_paths = [resolved.path()];
-        let outcome = run_observed_mutation(
-            mutation_observer.as_ref(),
-            &mutation_paths,
-            str_replace_content(
+        let outcome = run_observed_mutation(mutation_observer.as_ref(), &mutation_paths, async {
+            let outcome = str_replace_content(
                 resolved.path(),
                 &display,
                 &args.old_string,
@@ -304,8 +301,11 @@ fn execute_prepared_string_edit(
                 /*replace_all*/ args.replace_all,
                 max_output_bytes,
                 host_files.as_ref(),
-            ),
-        )
+            )
+            .await?;
+            seen_files.edited(&outcome.file_changes);
+            Ok(outcome)
+        })
         .await?;
         Ok(mutation_output(outcome))
     })
@@ -322,6 +322,7 @@ fn execute_prepared_patch(
     let max_output_bytes = tool.max_output_bytes;
     let mutation_observer = tool.mutation_observer.clone();
     let host_files = tool.host_files.clone();
+    let seen_files = tool.seen_files.clone();
     Box::pin(async move {
         let total = hunks.len() as u64;
         let _ = context
@@ -338,10 +339,8 @@ fn execute_prepared_patch(
         for prepared in resolved.values() {
             workspace.revalidate(prepared).map_err(map_path_error)?;
         }
-        let outcome = run_observed_mutation(
-            mutation_observer.as_ref(),
-            &mutation_paths,
-            apply_hunks(
+        let outcome = run_observed_mutation(mutation_observer.as_ref(), &mutation_paths, async {
+            let outcome = apply_hunks(
                 hunks,
                 |requested| {
                     let path = requested_paths.get(requested).ok_or_else(|| {
@@ -363,8 +362,11 @@ fn execute_prepared_patch(
                 |path| compact_display_path(workspace.root(), path),
                 max_output_bytes,
                 host_files.as_ref(),
-            ),
-        )
+            )
+            .await?;
+            seen_files.edited(&outcome.file_changes);
+            Ok(outcome)
+        })
         .await?;
         let _ = context
             .progress()

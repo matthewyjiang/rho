@@ -10,7 +10,7 @@ use crate::{
         ApprovalId, PlanApprovalId, PlanApprovalRequest, SecretAskId, SessionEvent,
     },
     permission::PermissionMode,
-    tools::mcp::secret_tool::SecretRequest,
+    tools::request_secret::{SecretRequest, SecretTarget},
 };
 
 pub(super) fn approval(n: u64) -> SessionEvent {
@@ -50,19 +50,22 @@ pub(super) fn plan_withdrawn(n: u64) -> SessionEvent {
     }
 }
 
-/// `mcp_request_secret` asking for MCP server `probe`'s `TOKEN`.
+/// The session's target for the secret `TOKEN`, as the first turn asks.
+pub(super) fn secret_target() -> SecretTarget {
+    SecretTarget {
+        name: crate::session_secrets::EnvName::parse("TOKEN").unwrap(),
+        turn: crate::session_environment::SecretsView::default().turn(),
+    }
+}
+
+/// `request_secret` asking for `TOKEN`.
 pub(super) fn secret(n: u64) -> SessionEvent {
     SessionEvent::SecretRequested {
         id: SecretAskId::nth_for_tests(n),
         request: SecretRequest {
             call_id: ToolCallId::from_string("call").unwrap(),
-            server: "probe".into(),
-            name: "TOKEN".into(),
             reason: None,
-            destination: rho_protocol::SecretDestination::Process {
-                command: "python3".into(),
-                args: vec!["probe.py".into()],
-            },
+            target: secret_target(),
         },
     }
 }

@@ -1,0 +1,50 @@
+---
+// Starlight's page body plus the Mermaid renderer. Pages mark diagrams as
+// <pre class="mermaid">; theme.css restyles the SVG from the theme tokens.
+import Default from '@astrojs/starlight/components/MarkdownContent.astro'
+---
+
+<Default {...Astro.props}><slot /></Default>
+
+<script>
+  const diagrams = [...document.querySelectorAll<HTMLElement>('pre.mermaid')]
+
+  if (diagrams.length > 0) {
+    const { default: mermaid } = await import('mermaid')
+    for (const el of diagrams) el.dataset.source = el.textContent ?? ''
+
+    // Re-render from the saved source so diagrams follow the light/dark toggle.
+    const render = async () => {
+      const dark = document.documentElement.dataset.theme !== 'light'
+      mermaid.initialize({
+        startOnLoad: false,
+        securityLevel: 'strict',
+        theme: dark ? 'dark' : 'neutral',
+        // Measure labels with the page font so theme.css's restyle never clips them.
+        fontFamily: getComputedStyle(document.documentElement).getPropertyValue('--font-sans'),
+      })
+      for (const el of diagrams) {
+        el.removeAttribute('data-processed')
+        el.removeAttribute('data-rendered')
+        el.textContent = el.dataset.source ?? ''
+      }
+      await mermaid.run({ nodes: diagrams })
+      for (const el of diagrams) {
+        // Shrink to fit no further than 70% (16px labels stay about 11px); past
+        // that the panel scrolls sideways.
+        const svg = el.querySelector('svg')
+        const width = svg?.viewBox.baseVal?.width
+        if (svg && width) svg.style.minWidth = `${Math.round(width * 0.7)}px`
+        el.dataset.rendered = ''
+      }
+    }
+
+    // Measure labels in Inter, not the fallback face.
+    await document.fonts.ready
+    await render()
+    new MutationObserver(render).observe(document.documentElement, {
+      attributes: true,
+      attributeFilter: ['data-theme'],
+    })
+  }
+</script>

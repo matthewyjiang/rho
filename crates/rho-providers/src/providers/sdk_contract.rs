@@ -27,6 +27,7 @@ use tokio::sync::Notify;
 
 use super::context_overflow::mentions_context_overflow;
 use crate::model::{ModelError, TransportError, TransportFailureKind};
+use crate::protocol::openai_responses::{public_incomplete_message, RESPONSE_INCOMPLETE};
 
 /// Converts an application [`ModelError`] into a sanitized public [`ProviderError`].
 ///
@@ -45,6 +46,12 @@ pub fn provider_error_from_model_error(error: ModelError) -> ProviderError {
         ModelError::Credentials(_) => ProviderError::new(
             ProviderErrorKind::Authentication,
             "credential store operation failed",
+            Retryability::Permanent,
+        ),
+        // rho's own words, which never quote what the command printed.
+        ModelError::CredentialCommand(message) => ProviderError::new(
+            ProviderErrorKind::Authentication,
+            message,
             Retryability::Permanent,
         ),
         ModelError::Interrupted => ProviderError::interrupted("provider stream interrupted"),
@@ -90,6 +97,18 @@ pub fn provider_error_from_model_error(error: ModelError) -> ProviderError {
         {
             context_overflow_error(&body)
         }
+        ModelError::ProviderReported { error_type, .. }
+            if error_type == crate::protocol::openai_responses::REASONING_DEADLINE_EXCEEDED => persistent_timeout(),
+        ModelError::ProviderReported {
+            error_type,
+            message,
+            ..
+        } if error_type == RESPONSE_INCOMPLETE => ProviderError::new(
+            ProviderErrorKind::InvalidResponse,
+            public_incomplete_message(&message),
+            Retryability::Permanent,
+        )
+        .with_diagnostic(sanitize_diagnostic(&format!("{error_type}: {message}"))),
         ModelError::ProviderReported {
             kind,
             error_type,
@@ -175,6 +194,15 @@ pub fn provider_error_from_model_error(error: ModelError) -> ProviderError {
     }
 }
 
+#[doc(hidden)]
+pub fn persistent_timeout() -> ProviderError {
+    ProviderError::new(
+        ProviderErrorKind::Timeout,
+        "persistent reasoning reached its deadline (up to 24 hours); send a message to continue",
+        Retryability::Permanent,
+    )
+}
+
 fn context_overflow_error(diagnostic: &str) -> ProviderError {
     ProviderError::new(
         ProviderErrorKind::ContextOverflow,
@@ -202,7 +230,15 @@ fn provider_error_from_transport_request(error: TransportError) -> ProviderError
                 Some(cause) => format!("provider request failed to connect: {cause}"),
                 None => "provider request failed to connect".into(),
             },
-            Retryability::Retryable,
+            // Asking again installs no certificates.
+            if error
+                .os_cause()
+                .is_some_and(crate::tls::names_no_ca_certificates)
+            {
+                Retryability::Permanent
+            } else {
+                Retryability::Retryable
+            },
         ),
         TransportFailureKind::Other => ProviderError::new(
             ProviderErrorKind::Unavailable,
@@ -464,6 +500,9 @@ macro_rules! impl_sdk_model_provider {
     ($provider:ty, native_compact, request_options(max_output_tokens = $cap:path), steerable) => {
         $crate::impl_sdk_model_provider!(@impl $provider, [@native_compact], [@request_options @max_output_tokens($cap)], [@steerable]);
     };
+    ($provider:ty, native_compact, request_options(max_output_tokens = $cap:path), steerable, persistent_reasoning) => {
+        $crate::impl_sdk_model_provider!(@impl $provider, [@native_compact], [@request_options @max_output_tokens($cap)], [@persistent]);
+    };
     (@impl $provider:ty, [$($native:tt)*], [$($options:tt)*], [$($steer:tt)*]) => {
         impl ::rho_sdk::provider::ModelProvider for $provider {
             fn cancellation_mode(&self) -> ::rho_sdk::provider::ProviderCancellationMode {
@@ -518,6 +557,31 @@ macro_rules! impl_sdk_model_provider {
         $crate::impl_sdk_model_provider!(
             @stream_turn $self, $request, events, stream_turn_steerable, [options, steering]
         )
+    }};
+    (@send_turn_stream $self:ident, $request:ident, $context:ident, [$($options:tt)*], [@persistent]) => {{
+        let context = $context;
+        let context = match context.persistent_reasoning.clone() {
+            Some(turn) => context.with_persistent_reasoning(turn),
+            None => context,
+        };
+        let ::rho_sdk::provider::ProviderTurnContext {
+            events, options, steering, persistent_reasoning, ..
+        } = context;
+        let persistent_reasoning = persistent_reasoning.or_else(|| options.persistent_reasoning().map(Into::into));
+        let guard = persistent_reasoning.clone();
+        let stream = $crate::impl_sdk_model_provider!(
+            @stream_turn $self, $request, events, stream_turn_steerable, [options, steering, persistent_reasoning]
+        );
+        match guard {
+            None => stream,
+            Some(turn) => ::std::boxed::Box::pin(async move {
+                ::tokio::select! {
+                    biased;
+                    _ = turn.expired() => Err($crate::providers::sdk_contract::persistent_timeout()),
+                    result = stream => result,
+                }
+            }),
+        }
     }};
     (@send_turn_stream $self:ident, $request:ident, $context:ident, [@request_options $($cap:tt)*], []) => {{
         let ::rho_sdk::provider::ProviderTurnContext { events, options, .. } = $context;

@@ -24,6 +24,7 @@ use crate::{
             jobs::{JobId, JobRecord, JobRegistry, JobState, JobStore, TurnEnd, TurnRecord},
             sessions::{open::OpenedSession, t3_wake::WakeDir, LoadedSession},
         },
+        pull_requests::{PullRequests, ScriptedForge},
         session_runtime::{
             host_woken_runtime_on, unattended_runtime_on, HangUntilCancel, InsertedMessage,
             QuestionSupport, SessionEvent, TurnKeys,
@@ -70,15 +71,26 @@ fn turn_of(jobs: &JobRegistry, job: &JobId) -> rho_protocol::TurnId {
 
 /// A view of `session`'s turn under way, and where it tells how the turn
 /// began.
-fn view_of(session: Arc<LoadedSession>) -> (DaemonView, watch::Receiver<PromptStart>) {
+fn view_of(
+    session: Arc<LoadedSession>,
+    stopping: rho_sdk::CancellationToken,
+) -> (DaemonView, watch::Receiver<PromptStart>) {
     let (started, start) = watch::channel(PromptStart::Pending);
     let turn = turn_of(&session.jobs, &session.job);
     let message = PromptMessage::default();
-    (DaemonView::new(session, turn, started, message), start)
+    (
+        DaemonView::new(session, turn, started, message, stopping),
+        start,
+    )
 }
 
 /// The turn `session` has under way, as a prompt starts it, which `cancel`
 /// cancels, and where it tells how it began.
+/// A pull request service over `home`'s state that reads no forge.
+fn test_pull_requests(home: &Path) -> PullRequests {
+    PullRequests::open(&home.join("daemon"), ScriptedForge::new())
+}
+
 fn started_turn(
     session: &LoadedSession,
     cancel: rho_sdk::CancellationToken,
@@ -153,6 +165,8 @@ async fn loaded_session_under(
         &jobs.get(&job).unwrap(),
         Arc::clone(jobs),
         OpenedSession {
+            freshness: super::super::Freshness::New,
+            local_starter: None,
             engine: super::super::engine::Engine::Rho(Box::new(runtime)),
             config,
             global: Arc::new(Config::with_test_model()),
@@ -167,9 +181,9 @@ async fn loaded_session_under(
         &WakeDir::in_home(root),
         &Arc::new(ConfigStore::new(
             root,
-            crate::app::agent_concurrency::AgentConcurrency::from_config(
+            crate::app::agent_concurrency::AgentConcurrency::from_config(Some(
                 crate::config::DEFAULT_AGENT_CONCURRENCY,
-            ),
+            )),
         )),
     ))
 }
@@ -202,6 +216,35 @@ struct EndCase {
     events: Vec<SessionEvent>,
     release: Release,
     start: Option<PromptStart>,
+}
+
+// Covers: a turn that comes to accept its prompt once the daemon stops, as
+// after a wait to prepare a handoff, accepts nothing, since the prompt is
+// refused by then; one that accepted it before still has it to save.
+// Owner: daemon session turn view.
+#[tokio::test]
+async fn a_stop_refuses_only_a_prompt_not_accepted_yet() {
+    let root = TempDir::new().unwrap();
+    let home = TempDir::new().unwrap();
+    let jobs = Arc::new(JobRegistry::open(JobStore::open(home.path()).unwrap()));
+    for accepted_before in [false, true] {
+        let session = loaded_session(root.path(), &jobs, started_job(&jobs)).await;
+        let stopping = rho_sdk::CancellationToken::new();
+        let (mut view, start) = view_of(session, stopping.clone());
+        if accepted_before {
+            assert!(view.accept());
+        }
+        stopping.cancel();
+
+        assert_eq!(
+            (view.accept(), view.owes_prompt(), told(&start)),
+            (
+                accepted_before,
+                accepted_before,
+                accepted_before.then_some(PromptStart::Began)
+            ),
+        );
+    }
 }
 
 // Covers: a session's job is waiting_for_input exactly while some approval,
@@ -283,7 +326,7 @@ async fn the_job_waits_for_input_while_any_request_is_open() {
     for case in cases {
         let job = started_job(&jobs);
         let session = loaded_session(root.path(), &jobs, job.clone()).await;
-        let (mut view, start) = view_of(session);
+        let (mut view, start) = view_of(session, rho_sdk::CancellationToken::new());
 
         show(&mut view, case.events).await;
 
@@ -402,7 +445,7 @@ async fn the_turn_end_is_recorded_once_and_reaches_a_waiting_prompt() {
     for case in cases {
         let job = started_job(&jobs);
         let session = loaded_session(root.path(), &jobs, job.clone()).await;
-        let (mut view, start) = view_of(session);
+        let (mut view, start) = view_of(session, rho_sdk::CancellationToken::new());
         show(&mut view, case.events).await;
         let expected_end = case.release.recorded_end();
 
@@ -440,8 +483,14 @@ async fn a_cancel_before_the_prompt_begins_saves_nothing() {
         session: Arc::clone(&session),
         turn,
         stopping: rho_sdk::CancellationToken::new(),
+        pull_requests: test_pull_requests(home.path()),
     }
-    .spawn(text_prompt("hello"), rho_protocol::PromptAuthor::Person);
+    .spawn(
+        text_prompt("hello"),
+        rho_protocol::PromptAuthor::Person,
+        super::marks::Sender::Person,
+        /*written_by*/ None,
+    );
     let start = began(start).await;
     // Released once the turn recorded its end.
     let messages = session
@@ -488,8 +537,14 @@ async fn a_client_prompt_that_starts_no_workflow_saves_nothing() {
             session: Arc::clone(&session),
             turn,
             stopping: rho_sdk::CancellationToken::new(),
+            pull_requests: test_pull_requests(home.path()),
         }
-        .spawn(text_prompt(&prompt), rho_protocol::PromptAuthor::Client);
+        .spawn(
+            text_prompt(&prompt),
+            rho_protocol::PromptAuthor::Client,
+            super::marks::Sender::Person,
+            /*written_by*/ None,
+        );
         let start = began(start).await;
         // Released once the turn recorded its end.
         let messages = session
@@ -581,6 +636,11 @@ async fn the_daemon_times_a_turn_out_at_its_limit() {
         let job = started_job(&jobs);
         let session = loaded_session(root.path(), &jobs, job.clone()).await;
         let runtime = case.busy.then(|| session.engine.try_lock().unwrap());
+        if case.busy {
+            // The limit starts on a stopped clock, so only the test moves it
+            // past the limit, after any cancel below.
+            tokio::time::pause();
+        }
 
         // The session's own cancel, as a prompt passes it, which the
         // limit's cancel trips.
@@ -594,15 +654,22 @@ async fn the_daemon_times_a_turn_out_at_its_limit() {
             session: Arc::clone(&session),
             turn,
             stopping: rho_sdk::CancellationToken::new(),
+            pull_requests: test_pull_requests(home.path()),
         }
-        .spawn(text_prompt("hello"), rho_protocol::PromptAuthor::Person);
+        .spawn(
+            text_prompt("hello"),
+            rho_protocol::PromptAuthor::Person,
+            super::marks::Sender::Person,
+            /*written_by*/ None,
+        );
         if case.cancelled_first {
             session.cancel_turn();
         }
         if let Some(runtime) = runtime {
-            // Waits on the clock, not on the turn, which waits for this.
-            tokio::time::sleep(Duration::from_millis(case.timeout_ms + 1)).await;
+            // Moves the clock past the limit, not the turn, which waits for this.
+            tokio::time::advance(Duration::from_millis(case.timeout_ms + 1)).await;
             drop(runtime);
+            tokio::time::resume();
         }
         let start = began(start).await;
         if !case.busy {
@@ -614,11 +681,14 @@ async fn the_daemon_times_a_turn_out_at_its_limit() {
             tokio::time::resume();
         }
         // Released once the turn recorded its end.
-        let messages = tokio::time::timeout(TEST_BUDGET, session.engine.lock())
-            .await
-            .expect("the limit ends the turn")
-            .as_ref()
-            .map(|engine| engine.as_rho().unwrap().history_for_tests().len());
+        let messages = tokio::time::timeout(
+            super::super::test_sessions::TEST_BUDGET,
+            session.engine.lock(),
+        )
+        .await
+        .expect("the limit ends the turn within test_sessions::TEST_BUDGET (10 s)")
+        .as_ref()
+        .map(|engine| engine.as_rho().unwrap().history_for_tests().len());
 
         assert_eq!(
             (start, jobs.get(&job).map(|record| record.state), messages),

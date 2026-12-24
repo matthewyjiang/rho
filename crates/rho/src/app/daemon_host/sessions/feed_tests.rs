@@ -31,6 +31,8 @@ pub(super) fn saved(texts: &[&str]) -> SavedTurn {
     let rows: Vec<_> = texts
         .iter()
         .map(|text| ProjectedMessage {
+            message_origin: None,
+            output: None,
             origin: Some(DisplayRowOrigin {
                 node: NodeId::from_string(*text).unwrap(),
                 row: 0,
@@ -71,7 +73,7 @@ fn agent(id: &str) -> wire::SessionEvent {
 /// before the lazily rendered events, and that a reset starts with those
 /// two, the defaults as [`idle_feed`]'s session has none.
 fn replay(feed: &Feed, after: Option<Cursor>) -> (Replay, Vec<(u64, wire::SessionEvent)>) {
-    let super::Replayed { from, events } =
+    let super::Replayed { from, events, .. } =
         feed.state().replay_from(ResumeFrom::cursor(after.as_ref()));
     let replay = from.replay();
     let len = events.len;
@@ -699,8 +701,10 @@ fn an_attach_reports_the_saved_title_until_a_title_change() {
 
 // Covers: an attach reports the input requests open as they stand after
 // its replay: resolved ones gone, a held one without the timeout it opened
-// with, and a queued one whose clock started with its deadline, so a late
-// client neither shows a countdown it should not nor misses one.
+// with, and a queued one whose clock started with its deadline and which
+// moved to the session that holds it now, so a late client neither shows a
+// countdown it should not nor misses one, and shows the question as asking
+// whoever holds it.
 // Owner: daemon session feed.
 #[test]
 fn an_attach_reports_open_requests_as_they_stand() {
@@ -720,6 +724,8 @@ fn an_attach_reports_open_requests_as_they_stand() {
         }),
         asker: Default::default(),
         subagent: None,
+        told_starter: false,
+        held_by: None,
     };
     let feed = idle_feed();
     feed.publish([
@@ -743,6 +749,14 @@ fn an_attach_reports_open_requests_as_they_stand() {
             id: wire::InputRequestId(2),
             deadline_ms: 9,
         },
+        wire::SessionEvent::InputHolderChanged {
+            id: wire::InputRequestId(2),
+            held_by: Some(wire::SessionId::new("orchestrator")),
+        },
+        wire::SessionEvent::InputHolderChanged {
+            id: wire::InputRequestId(2),
+            held_by: Some(wire::SessionId::new("lead")),
+        },
     ]);
     let held = wire::InputRequest {
         timeout: None,
@@ -754,6 +768,8 @@ fn an_attach_reports_open_requests_as_they_stand() {
         queued: false,
         ..timeout
     });
+    started.held_by = Some(wire::SessionId::new("lead"));
+    started.told_starter = true;
     assert_eq!(
         feed.attach(ResumeFrom::default()).inputs,
         vec![held, started]
@@ -854,6 +870,8 @@ fn events_json_cannot_hold_are_dropped_live_and_saved() {
         )
     };
     let unsaved = |message| ProjectedMessage {
+        message_origin: None,
+        output: None,
         origin: None,
         message,
         saved_at: None,
@@ -863,6 +881,8 @@ fn events_json_cannot_hold_are_dropped_live_and_saved() {
     };
     let rows = [
         ProjectedMessage {
+            message_origin: None,
+            output: None,
             origin: Some(DisplayRowOrigin {
                 node: NodeId::from_string("saved").unwrap(),
                 row: 0,
@@ -1102,10 +1122,10 @@ fn replays_end_with_the_browser_then_the_activity() {
     );
 }
 
-// Covers: an untitled session is named by its first message as a listing
-// previews it, on one line, saved or in the turn under way, an image alone
-// naming none, until a title replaces it: what names a started
-// session in its starter's notices, which named it by its id before.
+// Covers: an untitled session is named by its first message's first line
+// as plain text, as the job list shows an untitled child, saved or in the
+// turn under way, an image alone naming none, until a title replaces it:
+// what names a started session in its starter's notices.
 // Owner: daemon session feed.
 #[test]
 fn a_session_is_named_by_its_title_else_its_first_message() {
@@ -1122,7 +1142,7 @@ fn a_session_is_named_by_its_title_else_its_first_message() {
             mime_type: "image/png".into(),
             data: String::new(),
         }]),
-        user(vec![text("\n  fix the\nlogin bug  ")]),
+        user(vec![text("\n  # Fix the **login** bug  \nin `auth.rs`")]),
         user(vec![text("then asked")]),
     ]);
     let in_turn = live.name();
@@ -1137,7 +1157,7 @@ fn a_session_is_named_by_its_title_else_its_first_message() {
         (before, in_turn, titled, reopened.name()),
         (
             None,
-            Some("fix the login bug".to_owned()),
+            Some("Fix the login bug".to_owned()),
             Some("Titled".to_owned()),
             Some("first saved".to_owned()),
         )

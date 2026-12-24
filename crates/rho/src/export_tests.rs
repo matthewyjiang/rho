@@ -3,7 +3,26 @@ use std::path::PathBuf;
 use pretty_assertions::assert_eq;
 
 use super::*;
+use crate::session::ExportedMessage;
 use rho_providers::model::{ContentBlock, Message};
+use rho_sdk::model::{ToolCall, ToolResult};
+
+fn rendered(export: &SessionExport, options: TranscriptOptions) -> String {
+    let mut bytes = Vec::new();
+    render_transcript(export, options, &mut bytes).unwrap();
+    String::from_utf8(bytes).unwrap()
+}
+
+const FULL: TranscriptOptions = TranscriptOptions {
+    format: ExportFormat::Html,
+    images: true,
+    tools: true,
+    timestamps: true,
+};
+
+fn render_html(export: &SessionExport) -> String {
+    rendered(export, FULL)
+}
 
 const SESSION_ID: &str = "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee";
 
@@ -83,13 +102,15 @@ fn pairs_tool_results_and_renders_orphans_standalone() {
             "bash",
             serde_json::json!({"command": "ls"}),
         )),
+        message(tool_call("call-1", "retry", serde_json::json!({}))),
         message(tool_result("call-1", "Cargo.toml\nsrc")),
         message(tool_result("call-9", "dangling")),
     ]);
 
     let html = render_html(&export);
 
-    assert_eq!(html.matches("<details class=\"tool\"").count(), 2);
+    assert_eq!(html.matches("<details class=\"tool\"").count(), 3);
+    assert!(html.find("retry").unwrap() < html.find("Cargo.toml").unwrap());
     assert!(html.contains("Cargo.toml\nsrc"));
     assert!(html.contains("dangling"));
 }
@@ -225,15 +246,34 @@ fn markdown_and_json_export_and_overwrite_guard() {
         message(tool_result("call-1", "Cargo.toml")),
     ]);
 
-    let markdown = render_export(&export, ExportFormat::Markdown).unwrap();
+    let markdown = rendered(
+        &export,
+        TranscriptOptions {
+            format: ExportFormat::Markdown,
+            ..FULL
+        },
+    );
     assert!(markdown.contains("# Fix the login bug"));
     assert!(markdown.contains("## You"));
     assert!(markdown.contains("please list files"));
     assert!(markdown.contains("### `bash` (ok)"));
     assert!(markdown.contains("Cargo.toml"));
 
-    let json = render_export(&export, ExportFormat::Json).unwrap();
-    let value: serde_json::Value = serde_json::from_str(&json).unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let json = write_export(
+        dir.path(),
+        &ExportWriteOptions {
+            path_arg: "legacy.json",
+            ..Default::default()
+        },
+        &export,
+    )
+    .unwrap();
+    let value: serde_json::Value = serde_json::from_slice(&std::fs::read(json).unwrap()).unwrap();
+    assert_eq!(
+        value["messages"][0]["message"]["User"][0]["Text"],
+        "please list files"
+    );
     assert_eq!(value["id"], SESSION_ID);
     assert_eq!(value["title"], "Fix the login bug");
     assert_eq!(value["cwd"], "example-workspace");
@@ -242,7 +282,6 @@ fn markdown_and_json_export_and_overwrite_guard() {
     assert!(!cwd.contains('/'));
     assert!(!cwd.contains('\\'));
 
-    let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("once.md");
     write_export(
         dir.path(),
@@ -323,4 +362,126 @@ fn leaves_latex_delimiters_literal_in_code() {
     assert!(html.contains("<code>$x^2$</code>"));
     assert!(html.contains("<code class=\"language-text\">$$y^2$$"));
     assert!(!html.contains("<math"));
+}
+
+// Covers: exclusions survive role grouping, pairing and every output format.
+// Owner: export projection
+#[test]
+fn shareable_transcripts_apply_independent_filters_before_rendering() {
+    use rho_sdk::model::{AbortedAssistant, ImageContent};
+    let image = |data: &str| ImageContent {
+        mime_type: "image/png".into(),
+        data: data.into(),
+    };
+    let mut result = ToolResult::succeeded("id", "result-marker");
+    result.images.push(image("iVBORw0KGgp0b29s"));
+    let export = export_with_messages(vec![
+        message(Message::System("hidden-record".into())),
+        message(Message::System(concat!("[rho boundary transcript v1]\n",r#"[{"Notice":"Title\n![notice](notice-marker) `![literal](notice-code)`"},{"Message":{"title":"Test","sender":"A","recipient":"B","delivery":"received","body":"![chart](card-marker)","output":"![chart](literal-marker)","details":[]}}]"#).into())),
+        message(Message::User(vec![
+            ContentBlock::Text("visible-prompt ![inline-image](image-marker.png) `![literal](code-marker)`".into()),
+            ContentBlock::Text("```md\n![example](resource-marker)\n```".into()),
+        ].into())),
+        message(Message::assistant_text("|a|b|c|\n|-|-|-|\n|`|![chart](cell-marker)|`|\n|a|`![literal](cell-example)`|c|")),
+        message(Message::Assistant(
+            vec![
+                ContentBlock::Text("![ref][chart]\n\n".into()),
+                ContentBlock::Text("[chart]: reference-marker.png\n\n```md\n".into()),
+                ContentBlock::Text(
+                    "![example](fenced-marker.png)\n```\n\n[report](build-report.md)\n\n![preview][shared] [report][shared]\n\n[shared]: shared-report.md".into(),
+                ),
+            ]
+            .into(),
+        )),
+        message(Message::User(
+            vec![ContentBlock::Image(image("iVBORw0KGgp1c2Vy"))].into(),
+        )),
+        message(Message::AbortedAssistant(
+            AbortedAssistant {
+                reasoning: "hidden-reasoning".into(),
+                content: vec![
+                    ContentBlock::Text("visible-reply".into()),
+                    ContentBlock::Image(image("iVBORw0KGgp1c2Vy")),
+                    ContentBlock::ToolCall(ToolCall::new(
+                        "id".into(),
+                        "patch-marker".into(),
+                        serde_json::json!({"nested":[{"text":"diff-marker"}]}),
+                    )),
+                ],
+                ..Default::default()
+            }
+            .into(),
+        )),
+        message(Message::ToolResult(result.into())),
+        message(tool_result("orphan", "orphan-marker")),
+    ]);
+    for format in [
+        ExportFormat::Html,
+        ExportFormat::Markdown,
+        ExportFormat::Json,
+    ] {
+        for flags in 0..8 {
+            let (images, tools, timestamps) = (flags & 1 != 0, flags & 2 != 0, flags & 4 != 0);
+            let doc = rendered(
+                &export,
+                TranscriptOptions {
+                    format,
+                    images,
+                    tools,
+                    timestamps,
+                },
+            );
+            if format == ExportFormat::Html {
+                assert_eq!(doc.matches("<section id=").count(), 2);
+            }
+            let marker = match format {
+                ExportFormat::Html => "<time",
+                ExportFormat::Markdown => &format_datetime(1_700_000_050),
+                ExportFormat::Json => "1700000050",
+            };
+            for (needle, present) in [
+                ("visible-prompt", true),
+                ("image-marker", images),
+                ("reference-marker", images),
+                ("code-marker", true),
+                ("fenced-marker", true),
+                ("cell-marker", images),
+                ("cell-example", true),
+                ("build-report.md", true),
+                ("shared-report.md", true),
+                ("notice-marker", tools && images),
+                ("notice-code", tools),
+                ("card-marker", tools && images),
+                ("literal-marker", tools),
+                ("resource-marker", true),
+                ("visible-reply", true),
+                ("hidden-", false),
+                ("iVBORw0KGgp1c2Vy", images),
+                ("iVBORw0KGgp0b29s", images && tools),
+                ("patch-marker", tools),
+                ("result-marker", tools),
+                ("orphan-marker", tools),
+                ("diff-marker", tools),
+                (marker, timestamps),
+            ] {
+                assert_eq!(doc.contains(needle), present, "{format:?} {flags} {needle}");
+            }
+        }
+    }
+}
+
+// Covers: renderer cannot silently succeed after its caller rejects output.
+// Owner: export writer
+#[test]
+fn bounded_sink_failure_propagates_in_every_format() {
+    let export = export_with_messages(vec![message(Message::user_text("a complete sentence"))]);
+    for format in [
+        ExportFormat::Html,
+        ExportFormat::Markdown,
+        ExportFormat::Json,
+    ] {
+        let options = TranscriptOptions { format, ..FULL };
+        let mut short = vec![0; rendered(&export, options).len() - 1];
+        assert!(render_transcript(&export, options, &mut short.as_mut_slice()).is_err());
+    }
 }

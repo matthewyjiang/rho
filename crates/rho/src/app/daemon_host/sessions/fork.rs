@@ -39,12 +39,13 @@ use rho_protocol::{
 
 use super::{
     capabilities, grant,
-    open::{config_for_new, open_session, OpenWith, OpenedSession, Opening},
+    open::{config_for_new, open_session, OpenWith, OpenedSession, Opening, OpensUnder},
+    reopen::FirstTurn,
     reopen::{parse_session, saved_session, SavedFor},
     Admission, JobId, JobRecord, Keeping, SessionJobRecord, Sessions,
 };
 use crate::{
-    agent::session_engine,
+    agent::AgentRuntime,
     app::{daemon_host::wire::session_to_wire, prompt_content::PromptContext},
     session::{Session as StoredSession, SessionOrigin},
 };
@@ -80,27 +81,40 @@ impl Sessions {
         let _source = self.reopening.lock(&source).await;
         let stored = saved_session(&source, SavedFor::Fork).await?;
         // A session an agent of another runtime runs keeps its conversation
-        // there, so no fork can start from it. Its root agent says which;
-        // one it cannot read is left to the open, which reads it too.
-        let root = stored.root_agent().ok().flatten();
-        let runtime = session_engine(root.as_ref().map(|root| root.id.as_str()));
-        capabilities::require(runtime, SessionCapability::SideChat)?;
+        // there, so no fork can start from it. A file that does not say what
+        // runs it, or names a runtime this rho does not know, is left to the
+        // open, which reads it too.
+        let runtime = stored
+            .runtime()
+            .ok()
+            .and_then(|runtime| AgentRuntime::try_from(runtime).ok())
+            .unwrap_or(AgentRuntime::Rho);
+        capabilities::require(runtime.into(), SessionCapability::SideChat)?;
         let opening = grant::opening(grant::asked(None, &environment)?, None);
         let with = OpenWith::under(opening, &environment, setup)?;
         let global = config_for_new(&self.settings).await?;
         let job = JobId::generate();
-        let opened = open_session(
+        // Until its job names the folder.
+        let _opening = crate::worktree::opening(stored.cwd());
+        let choice = self.fork_choice(source.clone()).await?;
+        let mut opened = open_session(
             Opening::Fork(stored),
             &with,
             &self.subagents,
             self.run_services(),
             &self.settings,
             global,
-            &job,
+            OpensUnder {
+                job: &job,
+                remote_starter: None,
+            },
         )
         .await?;
         // Held before the fork is added, so even a prompt from a client that
         // found it in the job list first sends it.
+        if let super::engine::Engine::Rho(runtime) = &mut opened.engine {
+            runtime.restore_child_choice(choice);
+        }
         let opened = OpenedSession {
             held_context: PromptContext::of(MODEL_CONTEXT),
             ..opened
@@ -120,7 +134,13 @@ impl Sessions {
                 session.clone(),
             )
         };
-        let added = self.add(SessionJobRecord::Register(record), opened).await?;
+        let added = self
+            .add(
+                SessionJobRecord::Register(record),
+                opened,
+                FirstTurn::Daemon,
+            )
+            .await?;
         tracing::info!(%session, %job, %source, "forked session");
         Ok(SessionForkResponse {
             session: session_to_wire(session),

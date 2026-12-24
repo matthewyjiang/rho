@@ -9,26 +9,37 @@
 //! fence sets the policy's mode and then checks the agent reports it,
 //! failing the run before it prompts otherwise.
 
-use super::{bridge, v1_options, Updates};
+use super::{bridge, pages, v1_options, Updates};
 use crate::acp_runtime::{
     handshake::{self, bounded, error, needs_setting, select_state},
     person::Attendance,
-    policy::{AcpAgentPolicy, SessionConfigChoice},
+    policy::{AcpAgentPolicy, SessionConfigChoice, SessionDefault},
 };
+use crate::runtime_options::RuntimeOptions;
 use agent_client_protocol::{
     schema::ProtocolVersion,
     v1::schema as v1,
     v2::{schema as v2, ConnectionTo, InitializeOutcome},
-    Agent, Error,
+    Agent, Error, SelectedInitializeResponse,
 };
 use std::sync::Mutex;
 
 /// What `initialize` settled.
 pub(super) enum Initialized {
-    /// The agent speaks v2, with these optional features.
-    V2 { mcp_over_acp: bool, image: bool },
-    /// The agent answered v1: this connection cannot carry it.
-    SpeaksV1,
+    /// The agent speaks v2, at `version` (`info.version`), with these
+    /// optional features.
+    V2 {
+        version: String,
+        mcp_over_acp: bool,
+        image: bool,
+        added_dirs: bool,
+    },
+    /// The agent answered v1, at `version` (`agentInfo.version`), taking
+    /// images or not: this connection cannot carry it.
+    SpeaksV1 {
+        version: Option<String>,
+        image: bool,
+    },
 }
 
 /// The `initialize` Rho sends as a v2 client: it names Rho, as the v1 one
@@ -60,6 +71,7 @@ pub(super) async fn initialize(
     .await?;
     match outcome {
         InitializeOutcome::Initialized(response) => Ok(Initialized::V2 {
+            version: response.info.version.clone(),
             mcp_over_acp: response
                 .capabilities
                 .session
@@ -72,8 +84,20 @@ pub(super) async fn initialize(
                 .as_ref()
                 .and_then(|session| session.prompt.as_ref())
                 .is_some_and(|prompt| prompt.image.is_some()),
+            added_dirs: response
+                .capabilities
+                .session
+                .as_ref()
+                .is_some_and(|session| session.additional_directories.is_some()),
         }),
-        InitializeOutcome::LowerVersion(_) => Ok(Initialized::SpeaksV1),
+        InitializeOutcome::LowerVersion(mismatch) => match mismatch.response {
+            SelectedInitializeResponse::V1(response) => Ok(Initialized::SpeaksV1 {
+                version: response.agent_info.map(|info| info.version),
+                image: response.agent_capabilities.prompt_capabilities.image,
+            }),
+            // `SelectedInitializeResponse` is non-exhaustive.
+            _ => Err(error("acp: initialize: unknown lower protocol version")),
+        },
         // `InitializeOutcome` is non-exhaustive.
         _ => Err(error("acp: initialize: unknown negotiation outcome")),
     }
@@ -90,15 +114,23 @@ pub(super) fn mcp_server(server: v1::McpServer) -> Result<v2::McpServer, Error> 
     }
 }
 
-/// Sets the policy's required mode, then its select options, on the agent's
-/// options `offered` as the session set up with, and checks the agent ends
-/// in the required mode. Each answer carries the whole option set, so each
-/// choice is checked against the latest, and the config updates that came
-/// with it are set aside ([`Updates::answered`]).
+/// Sets the run's `runtime_options` ([`handshake::runtime_choices`]), then
+/// the `defaults` of a new session they do not name
+/// ([`AcpAgentPolicy::session_defaults`]), then the policy's required mode
+/// and its select options, on the agent's options `offered` as the session
+/// set up with, and checks the agent ends in the required mode. A value off
+/// the page of values an option shows is looked for on its later pages
+/// ([`pages::read_until`]), as is the value a default picks. Each answer
+/// carries the whole option set, and answers and config updates apply in
+/// the order the agent sent them, so each choice and the mode are checked
+/// against the latest
+/// ([`Updates::ask`], [`Updates::latest_options`]).
 pub(super) async fn require_mode_and_config<P: AcpAgentPolicy>(
     session: &agent_client_protocol::v2::ActiveSession<Agent>,
     offered: &[v2::SessionConfigOption],
     policy: &Mutex<P>,
+    runtime_options: &RuntimeOptions,
+    defaults: Vec<SessionDefault>,
     updates: &mut Updates,
 ) -> Result<(), Error> {
     let (required, config) = {
@@ -110,26 +142,83 @@ pub(super) async fn require_mode_and_config<P: AcpAgentPolicy>(
         Some(mode) => Some(mode_choice(&options, mode)?),
         None => None,
     };
-    for choice in mode.into_iter().chain(config) {
-        if !needs_setting(&options, &choice)? {
+    let own: Vec<_> = mode.into_iter().chain(config).collect();
+    for choice in handshake::runtime_choices(&own, &options, runtime_options)? {
+        options = set(session, options, choice, policy, updates).await?;
+    }
+    // Picked from the options the run's own left, as the organization it
+    // names lists its repositories.
+    for default in defaults {
+        let id = default.id.to_string();
+        if runtime_options.iter().any(|(named, _)| named == id) {
             continue;
         }
-        let response = bounded(
-            &handshake::config_step(&choice),
-            session
-                .set_config_option(
-                    choice.id.to_string(),
-                    v2::SessionConfigOptionValue::Id {
-                        value: choice.value.to_string().into(),
-                    },
-                )
-                .block_task(),
-        )
-        .await?;
-        updates.answered();
-        options = v1_options(&response.config_options);
+        let picks =
+            |options: &[v1::SessionConfigOption]| matches!((default.pick)(options), Ok(Some(_)));
+        let read = pages::read_until(session, options, &default.id, picks, policy, updates).await?;
+        options = read.options;
+        let picked = (default.pick)(&options).map_err(|refusal| match read.cut {
+            true => format!(
+                "{refusal}; rho read only the first {} pages of `{id}`",
+                pages::PAGE_BUDGET
+            ),
+            false => refusal,
+        });
+        if let Some(value) = picked.map_err(handshake::refusal)? {
+            let choice = SessionConfigChoice {
+                id: default.id,
+                value,
+            };
+            options = set(session, options, choice, policy, updates).await?;
+        }
+    }
+    // The policy's land last, so neither a runtime option nor a default
+    // can move them.
+    for choice in own {
+        options = set(session, options, choice, policy, updates).await?;
+    }
+    // An update the agent sent after the last answer moves the options on.
+    if let Some(latest) = updates.latest_options(&session.session_id().to_string()) {
+        options = v1_options(&latest);
     }
     check_mode(&options, required.as_ref())
+}
+
+/// Sets `choice` unless it is current, looking for its value on the
+/// option's later pages when `options` don't show it; the options after.
+async fn set<P: AcpAgentPolicy>(
+    session: &agent_client_protocol::v2::ActiveSession<Agent>,
+    options: Vec<v1::SessionConfigOption>,
+    choice: SessionConfigChoice,
+    policy: &Mutex<P>,
+    updates: &mut Updates,
+) -> Result<Vec<v1::SessionConfigOption>, Error> {
+    let shown = |options: &[v1::SessionConfigOption]| handshake::offers(options, &choice);
+    let read = pages::read_until(session, options, &choice.id, shown, policy, updates).await?;
+    let options = read.options;
+    // Cut only once `shown` failed, so the value is on no page read.
+    if read.cut {
+        return Err(error(format!(
+            "acp: {}: value `{}` is not on the first {} pages of values, the most rho reads",
+            handshake::config_step(&choice),
+            choice.value,
+            pages::PAGE_BUDGET
+        )));
+    }
+    if !needs_setting(&options, &choice)? {
+        return Ok(options);
+    }
+    let answered = bounded(
+        &handshake::config_step(&choice),
+        updates.ask(session.set_config_option(
+            choice.id.to_string(),
+            v2::SessionConfigOptionValue::Id {
+                value: choice.value.to_string().into(),
+            },
+        )),
+    )
+    .await?;
+    Ok(v1_options(&answered.config_options))
 }
 
 /// The choice that puts the agent's mode option at `mode`. Fails closed when

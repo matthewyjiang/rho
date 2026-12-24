@@ -1,10 +1,9 @@
 //! Keep-warm: a `process start` that asks to hold the prompt cache, and the
 //! capped pings the host then sends while the session idles.
 //!
-//! The first ping reads the whole prefix from cache; every later one
-//! rewrites it, so a scenario sees one counted ping and then the halt.
-
-use std::sync::atomic::{AtomicU32, Ordering};
+//! A ping reads the whole prefix from cache until the scenario says the
+//! cache is lost; from then on it rewrites the prefix, which halts the
+//! warming.
 
 use rho_sdk::{
     model::{ModelEvent, ModelRequest, ModelResponse, ModelUsage},
@@ -18,11 +17,15 @@ const PROMPT: &str = "fixture keep warm";
 const CALL_ID: &str = "tui-fixture-keep-warm";
 /// The trailing user message of the host's ping request.
 const PING_TEXT: &str = "(prompt cache keep-alive; no reply needed)";
+/// Runs until the session stops it: rho-tui-pty/src/scenarios/keep_warm.rs
+/// makes the FIFO, and nothing writes to it.
+const HELD_COMMAND: &str = "cat .rho-fixture-keep-warm";
 const PREFIX_TOKENS: u64 = 4_096;
 const PING_COST_USD_MICROS: u64 = 1_000;
 
-/// Pings this process has answered. One session per fixture process pings.
-static PINGS: AtomicU32 = AtomicU32::new(0);
+/// Made by rho-tui-pty/src/scenarios/keep_warm.rs as it steps the clock to
+/// the ping that misses. A ping sent early, before that step, still reads.
+const CACHE_LOST: &str = ".rho-fixture-cache-lost";
 
 pub(super) async fn intercept(
     prompt: &str,
@@ -39,7 +42,7 @@ pub(super) async fn intercept(
             "process",
             serde_json::json!({
                 "action": "start",
-                "command": "sleep 60",
+                "command": HELD_COMMAND,
                 "keep_warm": true,
             }),
         )),
@@ -55,11 +58,11 @@ fn offers_keep_warm(request: &ModelRequest<'_>) -> bool {
 }
 
 async fn ping(events: &ProviderEventSender) -> Result<ModelResponse, ProviderError> {
-    let read = PINGS.fetch_add(1, Ordering::Relaxed) == 0;
-    let (cache_read_tokens, cache_write_tokens) = if read {
-        (Some(PREFIX_TOKENS), None)
-    } else {
+    let lost = super::release::workspace_path(CACHE_LOST).exists();
+    let (cache_read_tokens, cache_write_tokens) = if lost {
         (Some(0), Some(PREFIX_TOKENS))
+    } else {
+        (Some(PREFIX_TOKENS), None)
     };
     events
         .send(ModelEvent::Usage(ModelUsage {

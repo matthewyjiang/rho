@@ -44,6 +44,9 @@ pub(crate) struct DaemonPaths {
     /// written after the socket is bound. It names the socket, so a daemon
     /// refused the lock can say where the running one listens.
     pub(crate) info_file: PathBuf,
+    /// `<state dir>/reverse.key`: the key the running daemon takes reverse
+    /// channels with (`super::reverse::ReverseKey`), which the bridge reads.
+    pub(crate) reverse_key: PathBuf,
     pub(crate) log_file: PathBuf,
 }
 
@@ -56,7 +59,21 @@ pub(crate) enum SocketFound {
     Private,
 }
 
+/// `<rho home>/daemon`, the daemon's [`DaemonPaths::state_dir`].
+pub(crate) fn state_dir(rho_home: &Path) -> PathBuf {
+    rho_home.join("daemon")
+}
+
 impl DaemonPaths {
+    /// A nested rho uses the serving daemon's runtime root without changing
+    /// XDG_RUNTIME_DIR for the rest of the command. Empty selects the home
+    /// fallback even when the prompting client has a runtime directory.
+    pub(crate) const RUNTIME_ENV: &str = "RHO_DAEMON_RUNTIME_DIR";
+
+    pub(crate) fn runtime_root(env: impl Fn(&str) -> Option<OsString>) -> Option<OsString> {
+        env(Self::RUNTIME_ENV).or_else(|| env("XDG_RUNTIME_DIR"))
+    }
+
     /// Lays out the daemon files for `rho_home`, the home's canonical path
     /// from [`real_home`]. `env` looks up the variables that place the
     /// endpoint; tests inject it instead of reading process env.
@@ -64,12 +81,13 @@ impl DaemonPaths {
         rho_home: &Path,
         env: impl Fn(&str) -> Option<OsString>,
     ) -> Result<Self, DaemonPathError> {
-        let xdg_runtime_dir = env("XDG_RUNTIME_DIR").map(PathBuf::from);
+        let xdg_runtime_dir = Self::runtime_root(env).map(PathBuf::from);
         let endpoint = DaemonEndpoint::locate(rho_home, xdg_runtime_dir.as_deref())?;
-        let state_dir = rho_home.join("daemon");
+        let state_dir = state_dir(rho_home);
         Ok(Self {
             lock: state_dir.join("daemon.lock"),
             info_file: state_dir.join("daemon.json"),
+            reverse_key: state_dir.join("reverse.key"),
             log_file: rho_home.join("logs").join("daemon.log"),
             state_dir,
             socket: endpoint.socket,
@@ -87,6 +105,21 @@ impl DaemonPaths {
         let rho_home = real_home(&rho_home)
             .with_context(|| format!("could not resolve rho home {}", rho_home.display()))?;
         Ok(Self::resolve(&rho_home, |name| std::env::var_os(name))?)
+    }
+
+    /// `<state dir>/bin`: the copies of rho a daemon runs instead of the
+    /// installed file, as it does for a Scoop install
+    /// (`super::RunFrom::Copy`).
+    pub(crate) fn copies_dir(&self) -> PathBuf {
+        self.state_dir.join("bin")
+    }
+
+    /// `<state dir>/bridge-bin`: the copies of rho the bridge
+    /// (`rho daemon serve --http`) runs instead of the installed file, as
+    /// it does for a Scoop install. Apart from the daemon's, so staging one
+    /// never removes a copy the other is about to run.
+    pub(crate) fn bridge_copies_dir(&self) -> PathBuf {
+        self.state_dir.join("bridge-bin")
     }
 
     /// Creates the runtime directory, or verifies that an existing one is

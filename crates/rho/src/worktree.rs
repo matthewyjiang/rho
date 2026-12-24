@@ -11,12 +11,15 @@
 //! `SessionNewParams::worktree`, and a foreground `rho run --worktree` for
 //! its own session. The daemon removes one of its sessions' worktrees once
 //! it is clean and its origin's `HEAD`, or the remote's default branch, has
-//! what it has checked out, however it was merged ([`inspect`],
-//! [`remove`]), keeping the branch, and adds it back at the commit it
+//! what it has checked out, however it was merged ([`survey`],
+//! [`merge_of`]), keeping the branch, and adds it back at the commit it
 //! removed when the session reopens ([`restore`]). It removes the other
-//! worktrees under the directory the same way ([`unowned`]), once no
-//! process works in one, and never adds those back. It never removes one
-//! holding work nobody merged, nor one `git worktree lock` locked.
+//! worktrees under the directory the same way ([`unowned`]), and never adds
+//! those back. It never removes one a process works in, one holding work
+//! nobody merged, nor one `git worktree lock` locked.
+//!
+//! A person can delete one of those too, after seeing what it loses:
+//! [`survey`] says so, and [`Aside`] is where the folder goes meanwhile.
 
 use std::{
     ffi::OsStr,
@@ -28,18 +31,23 @@ use std::{
 
 use rho_protocol::SessionWorktree;
 
-use crate::{
-    config::Config,
-    process_tree::{ProcessTree as _, SupervisedTree},
-};
+use crate::{config::Config, process_tree::supervised_output};
 
+mod aside;
+mod folder;
+mod mounts;
+mod opening;
+mod repository;
+mod size;
 mod squash;
 mod unowned;
 
-mod size;
-
+pub(crate) use aside::{is_held_open, remove_tree, Aside};
+pub(crate) use folder::{identify, survey, Folder, Head, Linked, Survey, Unfit};
+pub(crate) use opening::{is_opening_in, opening, Opening};
+pub(crate) use repository::{for_restore, git_dir_of, lists, merge_origin, present, tip_of};
 pub(crate) use size::size;
-pub(crate) use unowned::unowned;
+pub(crate) use unowned::{read, unowned, Unowned};
 
 /// The remote whose default branch [`Start::Remote`] starts from.
 const REMOTE: &str = "origin";
@@ -101,6 +109,20 @@ impl fmt::Display for Started {
     }
 }
 
+/// How many worktrees the daemon checks at once: half the cores, so cleanup
+/// leaves its live sessions the rest, but at least 2.
+///
+/// Each check runs its git commands one after another, nearly all CPU time
+/// once the disk is cached. Receipt: the git commands for 85 worktrees of two
+/// repositories took 10.7 s one at a time on a busy 24-core Linux machine,
+/// 3.4 s at 4 at once, 2.5 s at 8, 1.6 s at 12, and no less at 16 or 24
+/// (2026-12-22).
+pub(crate) fn checks_at_once() -> usize {
+    const MOST: usize = 12;
+    let cores = std::thread::available_parallelism().map_or(1, std::num::NonZero::get);
+    (cores / 2).clamp(2, MOST)
+}
+
 /// The directory under `rho_home` that holds session worktrees.
 pub(crate) fn root(rho_home: &Path) -> PathBuf {
     rho_home.join("worktrees")
@@ -113,6 +135,8 @@ pub(crate) struct Added {
     pub(crate) worktree: SessionWorktree,
     pub(crate) cwd: PathBuf,
     pub(crate) started: Started,
+    /// Keeps the worktree from being deleted until its job names it.
+    pub(crate) opening: Opening,
 }
 
 /// Why no worktree could be added, or used.
@@ -131,7 +155,7 @@ pub(crate) enum WorktreeError {
         repository: PathBuf,
         detail: String,
     },
-    #[error("could not create {}: {error}", path.display())]
+    #[error("could not access {}: {error}", path.display())]
     Io {
         path: PathBuf,
         #[source]
@@ -164,16 +188,15 @@ enum Ran {
     Failed { code: Option<i32>, stderr: String },
 }
 
-/// What a worktree holds, as cleanup reads it.
+/// Whether the changes of the commit a worktree has checked out are merged,
+/// as cleanup reads it.
 #[derive(Debug, PartialEq, Eq)]
-pub(crate) enum Holds {
-    /// Uncommitted or untracked changes, which removing would lose.
-    Changes,
-    /// Nothing but `commit`, whose changes `base`, the `HEAD` of the
-    /// checkout the worktree was added from or the remote's default branch,
-    /// already has, merged, rebased, or squashed in: removing loses nothing.
-    Merged { base: String, commit: String },
-    /// Changes `base` does not have.
+pub(crate) enum Merge {
+    /// `base`, the `HEAD` of the checkout the worktree was added from or the
+    /// remote's default branch, already has them, merged, rebased, or squashed
+    /// in.
+    Merged { base: String },
+    /// `base` lacks some.
     Unmerged { base: String },
 }
 
@@ -220,6 +243,7 @@ pub(crate) async fn add(
     // Without the Windows verbatim prefix a rho home can carry, which git
     // cannot create directories under.
     let path = canonical(root)?.join(&name);
+    let opening = opening(&path);
     let head = || "HEAD".to_owned();
     let (started, commit) = match start {
         Start::Head => (Started::Head, head()),
@@ -290,6 +314,7 @@ pub(crate) async fn add(
         },
         cwd,
         started,
+        opening,
     })
 }
 
@@ -389,43 +414,27 @@ async fn remote_tip(repository: &Path) -> Result<Option<RemoteTip>, WorktreeErro
         }))
 }
 
-/// What `worktree` holds: whether removing it would lose uncommitted or
-/// untracked changes, or committed changes both its origin's `HEAD` and the
-/// remote's default branch, as last fetched, lack. It checks what the
-/// worktree has checked out, which is its branch unless a session
-/// switched: removing a worktree keeps every branch.
-pub(crate) async fn inspect(worktree: &SessionWorktree) -> Result<Holds, WorktreeError> {
-    // Every untracked file and submodule change, whatever the repository's
-    // `status.showUntrackedFiles` or submodule settings hide: `git worktree
-    // remove` follows those too, so it would not refuse what they hide.
-    let status = succeeded(
-        &worktree.path,
-        "status",
-        [
-            "status",
-            "--porcelain",
-            "--untracked-files=all",
-            "--ignore-submodules=none",
-        ],
-    )
-    .await?;
-    if !status.is_empty() {
-        return Ok(Holds::Changes);
-    }
-    let head = succeeded(&worktree.path, "rev-parse", ["rev-parse", "HEAD"]).await?;
-    let origin = &worktree.origin;
+/// Whether the `HEAD` of `origin`, a worktree's, or the remote's default
+/// branch, as last fetched, has the changes of `commit`, which the worktree
+/// has checked out.
+pub(crate) async fn merge_of(origin: &Path, commit: &str) -> Result<Merge, WorktreeError> {
     // One commit for every check, though the origin's `HEAD` moves meanwhile.
-    let base_commit = succeeded(origin, "rev-parse", ["rev-parse", "HEAD"]).await?;
-    let base = match succeeded(origin, "rev-parse", ["rev-parse", "--abbrev-ref", "HEAD"]).await? {
-        // A detached `HEAD`, which only its commit names.
-        detached if detached == "HEAD" => {
-            let short = ["rev-parse", "--short", base_commit.as_str()];
-            succeeded(origin, "rev-parse", short).await?
-        }
-        branch => branch,
+    let named = ["rev-parse", "HEAD", "--abbrev-ref", "HEAD"];
+    let named = succeeded(origin, "rev-parse", named).await?;
+    let Some((base_commit, branch)) = named.split_once('\n') else {
+        return Err(WorktreeError::Git {
+            action: "rev-parse".to_owned(),
+            repository: origin.to_owned(),
+            detail: "git did not name the commit and branch checked out".to_owned(),
+        });
     };
-    if has_changes_of(origin, &base_commit, &head).await? {
-        return Ok(Holds::Merged { base, commit: head });
+    let base = match branch {
+        // A detached `HEAD`, which only its commit names.
+        "HEAD" => succeeded(origin, "rev-parse", ["rev-parse", "--short", base_commit]).await?,
+        branch => branch.to_owned(),
+    };
+    if has_changes_of(origin, base_commit, commit).await? {
+        return Ok(Merge::Merged { base });
     }
     // A worktree started from the remote, or merged there, while the
     // checkout stayed behind.
@@ -433,26 +442,31 @@ pub(crate) async fn inspect(worktree: &SessionWorktree) -> Result<Holds, Worktre
         .await?
         .filter(|tip| tip.commit != base_commit)
     {
-        if has_changes_of(origin, &tip.commit, &head).await? {
+        if has_changes_of(origin, &tip.commit, commit).await? {
             let base = tip.label;
-            return Ok(Holds::Merged { base, commit: head });
+            return Ok(Merge::Merged { base });
         }
     }
-    Ok(Holds::Unmerged { base })
+    Ok(Merge::Unmerged { base })
 }
 
-/// Whether `base` already has the changes of `commit`, both in the
-/// repository at `dir`: it contains `commit`, as after a fast-forward or a
-/// merge commit; it has a commit with the same patch as each of
-/// `commit`'s own, as after a rebase merge or cherry-picks; or merging
+/// Whether `base` already has the changes of `commit`, both full commit
+/// IDs in the repository at `dir`: it contains `commit`, as after a
+/// fast-forward or a merge commit; it has a commit with the same patch as
+/// each of `commit`'s own, as after a rebase merge or cherry-picks; or merging
 /// `commit` into it would change nothing, as after a squash merge; or one
 /// of its commits since `commit` forked makes `commit`'s changes at once,
 /// as the squash commit of a merge does once `base` edited them again.
 async fn has_changes_of(dir: &Path, base: &str, commit: &str) -> Result<bool, WorktreeError> {
-    let ancestor = ["merge-base", "--is-ancestor", commit, base];
-    if answered(dir, "merge-base", ancestor).await?.is_some() {
+    let fork = answered(dir, "merge-base", ["merge-base", base, commit]).await?;
+    if fork.as_deref() == Some(commit) {
         return Ok(true);
     }
+    // Whether `base` has commits `commit` lacks. With none, as when the
+    // checkout is behind the branch, no commit there can match a patch or be
+    // the squash commit, so only the tree check can find the changes, and no
+    // patches need printing, which take longest for a branch far ahead.
+    let base_moved = fork.as_deref() != Some(base);
     // One line for each commit `base` lacks, merge commits left out: `-`
     // when `base` has one with the same patch, `+` when not. Unlike the
     // tree check below, it still matches once `base` edits those lines
@@ -461,7 +475,7 @@ async fn has_changes_of(dir: &Path, base: &str, commit: &str) -> Result<bool, Wo
     // one is checked this way.
     let range = format!("{base}..{commit}");
     let merges = ["rev-list", "--merges", "--max-count=1", range.as_str()];
-    if succeeded(dir, "rev-list", merges).await?.is_empty() {
+    if base_moved && succeeded(dir, "rev-list", merges).await?.is_empty() {
         let cherry = succeeded(dir, "cherry", ["cherry", base, commit]).await?;
         if !cherry.is_empty() && cherry.lines().all(|line| line.starts_with('-')) {
             return Ok(true);
@@ -491,8 +505,12 @@ async fn has_changes_of(dir: &Path, base: &str, commit: &str) -> Result<bool, Wo
             );
         }
     }
+    // Unrelated histories, or nothing a squash commit could be among.
+    let Some(fork) = fork.filter(|_| base_moved) else {
+        return Ok(false);
+    };
     // A squash merge `base` edited again since, so merging conflicts.
-    match squash::squashed_into(dir, base, commit).await {
+    match squash::squashed_into(dir, &fork, base, commit).await {
         Ok(squashed) => Ok(squashed),
         // As on a git before 2.28, which has no `--no-relative`: the
         // worktree reads as unmerged and stays.
@@ -503,32 +521,16 @@ async fn has_changes_of(dir: &Path, base: &str, commit: &str) -> Result<bool, Wo
     }
 }
 
-/// What git keeps of a worktree in its admin directory, as cleanup reads it.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) struct Admin {
-    /// When its checkout last moved, by a commit, checkout, or reset in it.
-    pub(crate) moved_at: Option<std::time::SystemTime>,
-    /// Whether `git worktree lock` locked it, which `git worktree remove`
-    /// then refuses.
-    pub(crate) locked: bool,
-}
-
-/// Reads [`Admin`] of the worktree at `path`.
-pub(crate) async fn admin(path: &Path) -> Result<Admin, WorktreeError> {
-    let dir = succeeded(path, "rev-parse", ["rev-parse", "--absolute-git-dir"]).await?;
-    let dir = Path::new(&dir);
-    let moved_at = [dir.join("HEAD"), dir.join("logs/HEAD")]
+/// When the checkout whose admin directory is `admin` last moved.
+fn moved_at(admin: &Path) -> Option<std::time::SystemTime> {
+    [admin.join("HEAD"), admin.join("logs/HEAD")]
         .iter()
         .filter_map(|file| {
             std::fs::metadata(file)
                 .and_then(|meta| meta.modified())
                 .ok()
         })
-        .max();
-    Ok(Admin {
-        moved_at,
-        locked: dir.join("locked").exists(),
-    })
+        .max()
 }
 
 /// Removes `worktree` with `git worktree remove`, which refuses one with
@@ -564,11 +566,11 @@ pub(crate) enum Checkout {
     Detached,
 }
 
-/// Adds `worktree` back where it was after [`remove`] removed it with
+/// Adds `worktree` back where it was after cleanup or a delete removed it with
 /// `commit` checked out, as `checkout` says, and makes `cwd`, the session's
 /// directory in it, when git does not track it. When git no longer has
 /// `commit`, as once a squash-merged branch is deleted and git collects
-/// what only it held, it starts from the origin's `HEAD`, which [`inspect`]
+/// what only it held, it starts from the origin's `HEAD`, which [`merge_of`]
 /// found has its changes while the origin stays on the branch it checked,
 /// unless only the remote's default branch had them: then the worktree
 /// comes back without them, and they stay on the remote.
@@ -647,7 +649,7 @@ pub(crate) enum Removal {
     /// and adds it back when the session reopens.
     Daemon,
     /// As one no session owns, a foreground run's or a subagent's: also
-    /// only once no job and no process works in it, and never adds it back.
+    /// only once unused for a day, and never adds it back.
     Unowned,
 }
 
@@ -691,7 +693,7 @@ async fn succeeded(
 }
 
 /// The output of `git args` in `dir`, or `None` when git answers no with
-/// exit 1, as `merge-base --is-ancestor` and `rev-parse --verify --quiet`
+/// exit 1, as `merge-base` and `rev-parse --verify --quiet`
 /// do; any other failure is one as `action` there.
 async fn answered(
     dir: &Path,
@@ -719,15 +721,7 @@ async fn remote(
     args: impl IntoIterator<Item = impl AsRef<OsStr>>,
 ) -> Result<String, WorktreeError> {
     let mut command = command(dir, args, &[]);
-    SupervisedTree::prepare(&mut command);
-    let child = command
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .map_err(WorktreeError::NoGit)?;
-    let _tree = SupervisedTree::attach(&child).map_err(WorktreeError::NoGit)?;
-    let output = child
-        .wait_with_output()
+    let output = supervised_output(&mut command)
         .await
         .map_err(WorktreeError::NoGit)?;
     match ran(&output) {

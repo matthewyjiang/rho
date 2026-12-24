@@ -11,6 +11,8 @@
 //! the run once no question is open, or held for that one request while one
 //! still is. Meanwhile its status is `queued`, with its place in line.
 
+#[cfg(test)]
+use std::num::NonZeroUsize;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use futures_util::FutureExt;
@@ -166,8 +168,8 @@ impl Drop for InLine<'_> {
 #[cfg(test)]
 pub(crate) fn holding_the_only_slot() -> (AgentConcurrency, Arc<RunSlot>, QueueWatch) {
     let pool = AgentConcurrency::new(super::ConcurrencyLimits {
-        total: 1,
-        claude_requested: 1,
+        total: Some(NonZeroUsize::MIN),
+        claude_requested: NonZeroUsize::MIN,
     });
     let permits = pool
         .join(super::CapacityClass::Rho)

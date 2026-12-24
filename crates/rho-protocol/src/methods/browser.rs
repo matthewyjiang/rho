@@ -9,7 +9,8 @@
 //! Frames do not travel in the session's event stream, which a client
 //! replays: [`BROWSER_WATCH`] starts a stream of [`BROWSER_FRAME`]
 //! notifications of its own, which the daemon paces by the client's
-//! [`BROWSER_FRAME_ACK`]s.
+//! [`BROWSER_FRAME_ACK`]s, and [`BROWSER_CURSOR`] notifications while a
+//! person drives.
 //!
 //! While a person drives, the session's tabs render at the size the client
 //! they view them in reports ([`BROWSER_VIEWPORT`]); while the agent
@@ -44,6 +45,18 @@ pub const BROWSER_WATCH: &str = "rho/browser/watch";
 /// a client that attaches late sees the next frame.
 pub const BROWSER_FRAME: &str = "rho/browser/frame";
 
+/// The pointer's cursor over a watched tab, while a person drives: the
+/// page's CSS `cursor` under the pointer, which the client shows over the
+/// frame. The daemon works it out from the page after the person's mouse
+/// input, frame or not (a link without hover styles redraws nothing), so
+/// it approximates a browser's own: see [`BrowserCursor`]. It
+/// goes outside the frames' pacing, with no ack. The page has one pointer,
+/// so every watch of the tab gets the cursor under whichever client's
+/// pointer moved last. A client shows its default cursor before the first
+/// and while the agent drives, ignoring one that arrives then: it was sent
+/// before the hand-back. A daemon from before it never sends it.
+pub const BROWSER_CURSOR: &str = "rho/browser/cursor";
+
 /// Ack a frame of a watch, so the daemon sends the next. Acking a frame
 /// acks those before it. An unknown watch is
 /// [`crate::ErrorCode::InvalidParams`].
@@ -60,8 +73,25 @@ pub const BROWSER_UNWATCH: &str = "rho/browser/unwatch";
 /// A connection runs its input, navigate, tab, control, viewport and close
 /// requests one at a time, in the order it sent them, each once the one before has
 /// answered. So a client may send input without waiting for answers, and a
-/// key's release never lands before its press. Requests from different
-/// connections have no order between them.
+/// key's release never lands before its press.
+///
+/// A mouse move and a wheel event are answered as soon as the daemon takes
+/// them, before the page has them. A tab the session does not have is still
+/// refused, but a failure after the answer goes unreported. While the
+/// session's tabs are still taking earlier input, those that come are
+/// merged: the newest move replaces the one waiting, and wheel events of
+/// one scroll (in one tab, close together, with the same modifiers and
+/// neither direction reversed) reach the page as one, with the sum of their
+/// `dx` and `dy`. A move sent between two such wheel events may reach the
+/// page after both. A wheel event that cannot join the one waiting goes
+/// after it, and is answered once the page has it.
+///
+/// Any other input, a [`BROWSER_NAVIGATE`] and a [`BROWSER_TAB`] send what
+/// still waits first. A hand-back, another take-over, a [`BROWSER_CLOSE`]
+/// and the end of the connection that drives drop it, and a
+/// [`BROWSER_VIEWPORT`] may resize the tab before it.
+///
+/// Requests from different connections have no order between them.
 pub const BROWSER_INPUT: &str = "rho/browser/input";
 
 /// Load a URL in one of a session's tabs, or go back, forward or reload,
@@ -84,9 +114,11 @@ pub const BROWSER_TAB: &str = "rho/browser/tab";
 ///
 /// Taking over a browser that is not running, as one that never started,
 /// unloaded or crashed, starts it as an agent's call would, and answers
-/// once it runs. A take-over that cannot give the person a browser changes
-/// nothing: a session without browser tools is
-/// [`crate::ErrorCode::InvalidParams`], and a browser that cannot start
+/// once it runs. A person may take over the browser of any session rho's
+/// own loop runs, whether or not its agent has the browser tools. A take-over
+/// that cannot give the person a browser changes nothing: a session that is
+/// closing is [`crate::ErrorCode::InvalidParams`], and a browser that
+/// cannot start
 /// [`crate::ErrorCode::InternalError`], saying why.
 ///
 /// A take-over may name the size the person views the browser at
@@ -425,6 +457,71 @@ impl BrowserFrameParams {
             ..self
         }
     }
+}
+
+/// Params of the [`BROWSER_CURSOR`] notification.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[non_exhaustive]
+pub struct BrowserCursorParams {
+    pub watch: BrowserWatchId,
+    pub cursor: BrowserCursor,
+}
+
+impl BrowserCursorParams {
+    pub fn new(watch: BrowserWatchId, cursor: BrowserCursor) -> Self {
+        Self { watch, cursor }
+    }
+}
+
+/// A CSS `cursor` keyword, as the page under the pointer computes it. The
+/// daemon resolves `auto` as a browser does for the common cases, `text`
+/// over text and editable fields and `default` elsewhere, and an image
+/// cursor (`url(...)`) to the keyword it falls back to. Under an iframe,
+/// it is the iframe's own `cursor`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "kebab-case")]
+#[non_exhaustive]
+pub enum BrowserCursor {
+    Default,
+    None,
+    ContextMenu,
+    Help,
+    Pointer,
+    Progress,
+    Wait,
+    Cell,
+    Crosshair,
+    Text,
+    VerticalText,
+    Alias,
+    Copy,
+    Move,
+    NoDrop,
+    NotAllowed,
+    Grab,
+    Grabbing,
+    EResize,
+    NResize,
+    NeResize,
+    NwResize,
+    SResize,
+    SeResize,
+    SwResize,
+    WResize,
+    EwResize,
+    NsResize,
+    NeswResize,
+    NwseResize,
+    ColResize,
+    RowResize,
+    AllScroll,
+    ZoomIn,
+    ZoomOut,
+    /// A value a newer daemon sends that this crate does not know; daemons
+    /// never send it. Show the default cursor.
+    #[serde(other)]
+    #[schemars(extend("x-rho-other" = true))]
+    Unknown,
 }
 
 /// Params of [`BROWSER_FRAME_ACK`].

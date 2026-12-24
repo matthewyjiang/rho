@@ -52,7 +52,9 @@ shim answers `--cli auth status` and `--cli --version` itself (see
   served `rho` (`action: info`, tool call `toolu_rho_rho`, titled and named
   `mcp__rho__rho`), a call that returns at once, and ends its own card of it
   `completed`, with the text `the agent's own result`, as the next message
-  after the call's reply. It replies `rho-claude-ui-done`.
+  after the call's reply. Last, it calls `ui` for the Express notation
+  (`notation: true`, tool call `toolu_rho_notation`). It replies
+  `rho-claude-ui-done`.
 - `session_tools_agent.json`: `session_tools.json`'s setup. Its one turn
   announces a call of the served `agent` (tool call `toolu_rho_agent`,
   titled and named `mcp__rho__agent`), calls it to start the built-in
@@ -105,3 +107,22 @@ shim answers `--cli auth status` and `--cli --version` itself (see
   no stall on `session/resume`: the first resumed process to take a prompt
   makes `prompt-held` in its working directory and hangs in that turn until
   cancelled; every later one replies `rho-claude-restart-resumed`.
+- `session_v2_steer.json`: a daemon session on Claude Code whose agent
+  speaks ACP v2 only, as claude-agent-acp 0.114.0 does, offering its `mode`
+  option (`default`, `plan`, `bypassPermissions`) and image prompts. Its one
+  turn reports `running`, says `rho-claude-v2-working`, waits for a steering
+  `session/prompt`, says `rho-claude-v2-steered`, and goes `idle`.
+- `session_v2_answers.json`: `session_v2_steer.json`'s agent, without
+  images, whose one turn says `rho-claude-v2-reply` and goes `idle`.
+- `session_v2_compacts.json`: `session_v2_answers.json`'s agent, whose one
+  turn says `rho-claude-v2-before`, compacts its conversation as
+  claude-agent-acp 0.114.0 reports it, `completed` twice, waits for a
+  steering `session/prompt`, says `rho-claude-v2-after`, and goes `idle`.
+- `session_v2_subagent.json`: `session_v2_steer.json`'s agent, whose one
+  turn starts a subagent as claude-agent-acp 0.114.0 does for its Task tool:
+  it announces child `child-1` (`Reply pong`, `general-purpose`) on the
+  root, hands it its task, `child-1` starts its own subagent `child-2`
+  (`Reply ping`) as the adapter does, announcing and tasking it on
+  `child-1`'s session, `child-2` says `ping` and goes `idle`, `child-1` says
+  `pong` and goes `idle`, the root gets the reply back, says
+  `rho-claude-v2-child-said-pong`, and goes `idle`.

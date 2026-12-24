@@ -1,6 +1,8 @@
 {
   "default_production_line_budget": 1000,
-  "legacy_file_budgets": {},
+  "legacy_file_budgets": {
+    "crates/rho-protocol/src/server.rs": 1074
+  },
   "generated_files": {},
   "thin_binary_budgets": {
     "crates/rho/src/main.rs": 50
@@ -65,7 +67,7 @@
         ["reqwest", "::", "get"]
       ],
       "allow": [
-        "crates/rho/src/lib.rs",
+        "crates/rho/src/tls.rs",
         "crates/rho-providers/src/tls.rs"
       ],
       "reason": "reqwest rustls-no-provider panics unless ring is installed; use reqwest_client / reqwest_client_builder"
@@ -90,6 +92,19 @@
       "reason": "ratatui's default terminal skips synchronized output, so the caret jumps across each redraw; use tui::synced_backend::{init, try_init, DefaultTerminal}"
     },
     {
+      "roots": ["crates/rho/src/tui"],
+      "sequences": [
+        ["request", "::", "<"],
+        ["daemon", ".", "link", "("],
+        ["daemon", ".", "running_link", "("],
+        ["ClientError"],
+        ["DaemonError"]
+      ],
+      "allow": ["crates/rho/src/tui/daemon_failure.rs"],
+      "production_only": true,
+      "reason": "a daemon client's error names the protocol method and error code; ask with Link::ask, Daemon::ask, Daemon::reach and Daemon::reach_running, whose DaemonFailure a person can read"
+    },
+    {
       "roots": ["crates/rho/src"],
       "sequences": [["stdin", "is_terminal"]],
       "allow": ["crates/rho/src/stdio.rs"],
@@ -110,6 +125,25 @@
       "roots": ["crates/rho/src/app/session_runtime"],
       "sequences": [["agent_client_protocol"], ["app", "::", "acp"]],
       "reason": "the session runtime is UI- and protocol-free; ACP adapts it from app::acp, never the reverse"
+    },
+    {
+      "roots": ["crates/rho/src"],
+      "sequences": [
+        ["toml", "::", "from_str"],
+        ["toml", "::", "de"],
+        ["toml_edit", "::", "de"],
+        ["toml_edit", "::", "TomlError"],
+        ["toml_edit", "::", "Document"],
+        ["parse", "::", "<", "DocumentMut"],
+        ["parse", "::", "<", "toml_edit"],
+        ["parse", "::", "<", "toml"]
+      ],
+      "allow": [
+        "crates/rho/src/toml_text.rs",
+        "crates/rho/src/config_upgrade_2x.rs"
+      ],
+      "production_only": true,
+      "reason": "a TOML error quotes the file, which may hold a secret, and ends up in logs and transcripts; use crate::toml_text"
     }
   ]
 }

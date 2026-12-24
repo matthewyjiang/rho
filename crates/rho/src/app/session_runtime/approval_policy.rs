@@ -14,7 +14,6 @@ use std::{num::NonZeroUsize, path::PathBuf, sync::Arc};
 use rho_sdk::{ApprovalHandler, ApprovalRequestReceiver, ApprovalSession};
 
 use crate::{
-    agent::PERMISSION_CLASSIFIER_AGENT_ID,
     app::session_assembly::{ApprovalInputs, SessionApproval},
     config::Config,
     permission::{remember_allowed_workspace_writes, PermissionMode, SessionWriteLog},
@@ -64,6 +63,7 @@ impl ApprovalPolicy {
                         usage_recording: inputs.usage_recording,
                         session_writes: inputs.session_writes,
                         credentials: inputs.credentials,
+                        secrets: inputs.secrets,
                     },
                 );
                 SessionApproval {
@@ -105,16 +105,19 @@ impl UnattendedApprovals {
     }
 
     /// Auto's classifier for one build: the parent's template isolated
-    /// onto this session's write grants, else a fresh one with no human to
-    /// escalate to.
+    /// onto this session's write grants and secrets, else a fresh one with
+    /// no human to escalate to.
     fn classifier(&self, inputs: ApprovalInputs) -> Arc<ClassifierApprovalHandler> {
         match self {
-            Self::ClassifierTemplate(template) => template.isolate_for_run(inputs.session_writes),
+            Self::ClassifierTemplate(template) => {
+                template.isolate_for_run(inputs.session_writes, inputs.secrets)
+            }
             Self::Alone | Self::Inherited(_) => ClassifierApprovalHandler::shared(
                 inputs.config,
                 inputs.workspace_root,
                 inputs.usage_recording,
                 inputs.credentials,
+                inputs.secrets,
                 /*human*/ None,
                 Some(inputs.session_writes),
             ),
@@ -133,10 +136,7 @@ pub(crate) fn ensure_auto_classifier_model(
     if config.permission_mode != PermissionMode::Auto {
         return Ok(());
     }
-    if config
-        .internal_agent_model(PERMISSION_CLASSIFIER_AGENT_ID)
-        .is_none()
-    {
+    if !crate::permission_classifier::model_configured(config) {
         anyhow::bail!(
             "permission mode auto requires a configured permission-classifier model (set it with /agents, /config in a daemon TUI, or config.toml [internal_agents.permission-classifier])"
         );
@@ -151,6 +151,8 @@ struct ApprovalChannelOptions {
     session_writes: SessionWriteLog,
     /// The credentials Auto's classifier signs in with: the session's.
     credentials: Arc<dyn rho_providers::credentials::CredentialStore>,
+    /// The session's secrets, whose names Auto's classifier reads.
+    secrets: crate::session_environment::SecretsView,
 }
 
 struct ApprovalChannel {
@@ -176,6 +178,7 @@ fn approval_channel_for(mode: PermissionMode, options: ApprovalChannelOptions) -
                 options.workspace_path,
                 options.usage_recording,
                 options.credentials,
+                options.secrets,
                 Some(Arc::new(human_handler)),
                 Some(options.session_writes.clone()),
             );

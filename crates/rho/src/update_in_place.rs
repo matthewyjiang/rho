@@ -23,17 +23,17 @@ use anyhow::Context;
 use bytes::Bytes;
 use sha2::{Digest, Sha256};
 
-use super::UpdateInfo;
+use super::{Report, UpdateInfo};
 use crate::daemon;
 
 const RELEASE_DOWNLOAD_URL: &str = "https://github.com/matthewyjiang/rho/releases/download";
 /// The archive each release publishes for Windows, as `install.ps1` names it.
-const ARCHIVE: &str = "rho-x86_64-pc-windows-msvc.zip";
+pub(super) const ARCHIVE: &str = "rho-x86_64-pc-windows-msvc.zip";
 /// The executable in [`ARCHIVE`].
 const ARCHIVE_EXECUTABLE: &str = "rho.exe";
 
-/// How long connecting to GitHub may take: the 10 s the release lookup
-/// allows its whole request.
+/// How long connecting to GitHub may take: as long as the release
+/// lookup allows one request.
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 /// How long the download may go without receiving anything.
 //
@@ -42,17 +42,22 @@ const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 // link still finishes; 30 s without a byte means the transfer stalled.
 const READ_TIMEOUT: Duration = Duration::from_secs(30);
 
-/// Downloads `update`'s release, verifies it, and puts it in place of
-/// `installed`, the running rho. Returns where the old file went.
-pub(super) async fn update(update: &UpdateInfo, installed: &Path) -> anyhow::Result<PathBuf> {
-    let executable = fetch(&update.latest_tag).await?;
+/// Downloads `update`'s release, saying so to `report`, verifies it, and
+/// puts it in place of `installed`, the running rho. Returns where the old
+/// file went.
+pub(super) async fn update(
+    update: &UpdateInfo,
+    installed: &Path,
+    report: &mut impl Report,
+) -> anyhow::Result<PathBuf> {
+    let executable = fetch(&update.latest_tag, report).await?;
     install(installed, &executable, &update.latest_version).await
 }
 
 /// The verified `rho.exe` of release `tag`.
-async fn fetch(tag: &str) -> anyhow::Result<Vec<u8>> {
+async fn fetch(tag: &str, report: &mut impl Report) -> anyhow::Result<Vec<u8>> {
     let url = format!("{RELEASE_DOWNLOAD_URL}/{tag}/{ARCHIVE}");
-    println!("downloading {url}");
+    report.say(&format!("downloading {url}"));
     let client = crate::reqwest_client_builder()
         .user_agent("rho-coding-agent")
         .connect_timeout(CONNECT_TIMEOUT)
@@ -257,7 +262,7 @@ fn number<T: std::str::FromStr>(text: &str) -> Option<T> {
 /// process reads as running, which only keeps a leftover until that one
 /// exits.
 #[cfg(unix)]
-fn process_runs(pid: u32) -> bool {
+pub(crate) fn process_runs(pid: u32) -> bool {
     // `kill(0, _)` and negative pids address process groups, not one process.
     let Some(pid) = i32::try_from(pid).ok().filter(|pid| *pid > 0) else {
         return false;
@@ -275,7 +280,7 @@ fn process_runs(pid: u32) -> bool {
 /// process reads as running, which only keeps a leftover until that one
 /// exits.
 #[cfg(windows)]
-fn process_runs(pid: u32) -> bool {
+pub(crate) fn process_runs(pid: u32) -> bool {
     use windows_sys::Win32::{
         Foundation::{CloseHandle, WAIT_TIMEOUT},
         System::Threading::{OpenProcess, WaitForSingleObject, PROCESS_SYNCHRONIZE},

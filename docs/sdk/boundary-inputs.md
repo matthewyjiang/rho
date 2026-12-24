@@ -1,4 +1,6 @@
-# Runtime boundary inputs
+---
+title: Runtime boundary inputs
+---
 
 Background notifications are host input, not human steering. A host can install a
 fresh `boundary_input_channel()` on an idle session with
@@ -27,6 +29,14 @@ Streaming continues normally. Text can reach the screen before a notification
 arrives. The guarantee concerns committed end-turn completion, not the first
 streamed token. Cancellation, provider failure, and the configured maximum-step
 limit can still stop a run without another provider response.
+
+At `BeforeProvider`, a host with no input to deliver can instead call
+`request.finish_after_tool(call_id)` to end a turn after a terminal tool.
+The runtime checks the immediately preceding model step: it must be just
+that one successful synchronous call, with no accompanying prose, other
+results or pending steering. An ambiguous request falls back to the normal
+provider step. Success checkpoints the tool result and emits `Completed`
+with `EndTurn` and an empty reply. Earlier text and calls stay in history.
 
 ## Collection and finalization
 

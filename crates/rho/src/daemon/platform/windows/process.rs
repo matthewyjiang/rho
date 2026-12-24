@@ -5,18 +5,31 @@
 use std::{
     ffi::{OsStr, OsString},
     io,
-    os::windows::{io::AsRawHandle, process::CommandExt},
-    process::{Child, Command},
+    os::windows::{
+        ffi::OsStringExt as _,
+        io::{AsRawHandle, FromRawHandle as _, OwnedHandle},
+        process::CommandExt,
+    },
+    path::{Path, PathBuf},
+    process::Command,
+    time::{Duration, Instant},
 };
 
 use tokio::signal::windows::{ctrl_break, ctrl_c, CtrlBreak, CtrlC};
 use windows_sys::Win32::{
-    Foundation::{SetHandleInformation, HANDLE, HANDLE_FLAG_INHERIT},
-    System::Threading::{CREATE_NEW_PROCESS_GROUP, CREATE_NO_WINDOW},
+    Foundation::{
+        SetHandleInformation, ERROR_ACCESS_DENIED, ERROR_INVALID_PARAMETER, HANDLE,
+        HANDLE_FLAG_INHERIT, WAIT_OBJECT_0, WAIT_TIMEOUT,
+    },
+    System::Threading::{
+        OpenProcess, QueryFullProcessImageNameW, TerminateProcess, WaitForSingleObject,
+        CREATE_NEW_PROCESS_GROUP, CREATE_NO_WINDOW, PROCESS_ACCESS_RIGHTS, PROCESS_NAME_WIN32,
+        PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_SYNCHRONIZE, PROCESS_TERMINATE,
+    },
 };
 
 use super::pipe::{self, Opened, PipeServer};
-use crate::daemon::paths::DaemonPaths;
+use crate::daemon::{login_session::LoginSession, paths::DaemonPaths};
 
 /// Where the daemon's files are, who it runs as, and its locale. `RHO_HOME`
 /// is not here: the spawner pins it to the resolved home.
@@ -54,6 +67,11 @@ pub(in crate::daemon) const MACHINE_VARIABLES: &[&str] = &[
     "PSModulePath",
     "TEMP",
     "TMP",
+    // Where Scoop keeps its apps when not in its default folders, which the
+    // daemon's update of a Scoop install runs Scoop from
+    // (`update::unattended`).
+    "SCOOP",
+    "SCOOP_GLOBAL",
     // Model catalog caches.
     "XDG_CACHE_HOME",
     // The global ignore file of the `git` the write gate asks, and of
@@ -84,7 +102,7 @@ pub(in crate::daemon) fn is_variable(name: &str, listed: &str) -> bool {
 pub(in crate::daemon) fn spawn_detached(
     command: &mut Command,
     paths: &DaemonPaths,
-) -> io::Result<Child> {
+) -> io::Result<()> {
     for stream in [
         io::stdin().as_raw_handle(),
         io::stdout().as_raw_handle(),
@@ -105,7 +123,18 @@ pub(in crate::daemon) fn spawn_detached(
         // hold for its whole life (it could not be renamed or removed). It
         // opens each session in that session's own workspace.
         .current_dir(&paths.home);
-    command.spawn()
+    // A process that exits leaves nothing to reap on Windows.
+    command.spawn().map(drop)
+}
+
+/// Windows has one kind of login session.
+pub(crate) fn login_session() -> Option<LoginSession> {
+    None
+}
+
+/// Windows has one kind of login session.
+pub(crate) fn session_of_new_daemon() -> Option<LoginSession> {
+    None
 }
 
 /// The pipe a daemon is asked to stop through: any connection to it is the
@@ -161,14 +190,23 @@ impl StopRequests {
     pub(crate) async fn recv(&mut self) -> &'static str {
         loop {
             let asked = async {
-                match &mut self.pipe {
-                    Some(pipe) => pipe.accept().await.map(drop),
+                match &self.pipe {
+                    Some(pipe) => pipe.connected().await,
                     None => std::future::pending().await,
                 }
             };
             tokio::select! {
                 asked = asked => match asked {
-                    Ok(()) => return "stop request",
+                    Ok(()) => {
+                        // The connection alone is the request, whatever
+                        // comes of listening for another.
+                        let taken = self.pipe.as_mut().map(PipeServer::take_connected);
+                        if let Some(Err(error)) = taken {
+                            tracing::warn!(%error, "the stop pipe failed after this stop request; only the console asks this daemon again");
+                            self.pipe = None;
+                        }
+                        return "stop request";
+                    }
                     Err(error) => {
                         tracing::warn!(%error, "the stop pipe failed; only a protocol request or the console stops this daemon now");
                         self.pipe = None;
@@ -185,3 +223,119 @@ impl StopRequests {
 pub(crate) fn stderr_is_journal_stream(_stream: &OsStr) -> bool {
     false
 }
+
+/// The longest path Windows names, an extended-length one, in UTF-16 units
+/// with its terminator (Naming Files, Paths, and Namespaces).
+const IMAGE_NAME_MAX_UNITS: usize = 32_768;
+
+/// How long [`end_process`] waits for the process it ended to be gone.
+//
+// Tripwire, not measured (no Windows here): `TerminateProcess` only starts
+// the teardown, which takes as long as closing the process's handles.
+const END_TIMEOUT: Duration = Duration::from_secs(5);
+
+/// Opens process `pid` with `access`; `None` when no process has that pid.
+fn open_process(pid: u32, access: PROCESS_ACCESS_RIGHTS) -> io::Result<Option<OwnedHandle>> {
+    // SAFETY: the call takes no pointers.
+    let process = unsafe {
+        OpenProcess(access, /*bInheritHandle*/ 0, pid)
+    };
+    if process.is_null() {
+        let error = io::Error::last_os_error();
+        return if error.raw_os_error() == Some(ERROR_INVALID_PARAMETER as i32) {
+            Ok(None)
+        } else {
+            Err(error)
+        };
+    }
+    // SAFETY: `process` is the handle `OpenProcess` just returned, owned
+    // here alone and closed once, on drop.
+    Ok(Some(unsafe { OwnedHandle::from_raw_handle(process) }))
+}
+
+/// Whether `process`, open with the right to wait for it, has exited.
+fn exited(process: &OwnedHandle) -> bool {
+    // SAFETY: `process` is open with the right to wait for it; the wait
+    // returns at once.
+    unsafe { WaitForSingleObject(process.as_raw_handle(), 0) == WAIT_OBJECT_0 }
+}
+
+/// The executable `process` runs, by its full path.
+fn image(process: &OwnedHandle) -> io::Result<PathBuf> {
+    let mut name = vec![0_u16; IMAGE_NAME_MAX_UNITS];
+    let mut length = u32::try_from(name.len()).unwrap_or(u32::MAX);
+    // SAFETY: `name` holds `length` u16s, which the call fills and shortens
+    // `length` to; `process` is open with the right to ask.
+    let named = unsafe {
+        QueryFullProcessImageNameW(
+            process.as_raw_handle(),
+            PROCESS_NAME_WIN32,
+            name.as_mut_ptr(),
+            &mut length,
+        )
+    };
+    if named == 0 {
+        return Err(io::Error::last_os_error());
+    }
+    name.truncate(length as usize);
+    Ok(PathBuf::from(OsString::from_wide(&name)))
+}
+
+/// The executable process `pid` runs; `None` when it is gone, or another
+/// user's, which this user may not ask about.
+pub(crate) fn process_image(pid: u32) -> Option<PathBuf> {
+    image(&open_process(pid, PROCESS_QUERY_LIMITED_INFORMATION).ok()??).ok()
+}
+
+/// Ends process `pid` when `ends` accepts the executable it runs, and waits
+/// until it is gone, so what it held, as a port, is free. Ends nothing when
+/// no process has that pid, it exited, this user may not even ask what
+/// it runs (another user's or the system's), or it runs an executable
+/// `ends` refuses, as a pid the OS gave to another program would. The first
+/// handle stays open to the end, so the pid cannot pass on in between and
+/// the second open, to end it, reaches the same process.
+pub(crate) fn end_process(pid: u32, ends: &dyn Fn(&Path) -> bool) -> io::Result<()> {
+    let process = match open_process(pid, PROCESS_SYNCHRONIZE | PROCESS_QUERY_LIMITED_INFORMATION) {
+        Ok(Some(process)) => process,
+        Ok(None) => return Ok(()),
+        Err(error) if error.raw_os_error() == Some(ERROR_ACCESS_DENIED as i32) => return Ok(()),
+        Err(error) => return Err(error),
+    };
+    let image = match image(&process) {
+        Ok(image) => image,
+        Err(_) if exited(&process) => return Ok(()),
+        Err(error) => return Err(error),
+    };
+    if !ends(&image) {
+        return Ok(());
+    }
+    // Never `None` while `process` holds the pid.
+    let Some(terminate) = open_process(pid, PROCESS_TERMINATE)? else {
+        return Ok(());
+    };
+    // SAFETY: `terminate` is open with the right to terminate it.
+    if unsafe { TerminateProcess(terminate.as_raw_handle(), 1) } == 0 {
+        let error = io::Error::last_os_error();
+        // Refused only because it exited meanwhile is what was asked.
+        if !exited(&process) {
+            return Err(error);
+        }
+    }
+    let started = Instant::now();
+    // SAFETY: `process` is open with the right to wait for it.
+    match unsafe { WaitForSingleObject(process.as_raw_handle(), END_TIMEOUT.as_millis() as u32) } {
+        WAIT_OBJECT_0 => Ok(()),
+        WAIT_TIMEOUT => Err(io::Error::new(
+            io::ErrorKind::TimedOut,
+            format!(
+                "pid {pid} still ran END_TIMEOUT ({END_TIMEOUT:?}; waited {:?}) after it was ended",
+                started.elapsed()
+            ),
+        )),
+        _ => Err(io::Error::last_os_error()),
+    }
+}
+
+#[cfg(test)]
+#[path = "process_tests.rs"]
+mod tests;

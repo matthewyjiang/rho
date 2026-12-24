@@ -9,7 +9,9 @@ fn parent_selection_updates_are_shared_with_executor_clones() {
         Config::default(),
         PathBuf::new(),
         PathBuf::new(),
-        crate::app::agent_concurrency::AgentConcurrency::from_config(1),
+        crate::app::agent_concurrency::AgentConcurrency::from_config(Some(
+            std::num::NonZeroUsize::MIN,
+        )),
         SubagentHostInputBridge::new(),
         crate::app::subagent_messaging::SubagentNoticeBridge::new(),
     );
@@ -55,7 +57,9 @@ fn update_selection_does_not_alter_bound_claude_runtime() {
         },
         PathBuf::new(),
         PathBuf::new(),
-        crate::app::agent_concurrency::AgentConcurrency::from_config(1),
+        crate::app::agent_concurrency::AgentConcurrency::from_config(Some(
+            std::num::NonZeroUsize::MIN,
+        )),
         SubagentHostInputBridge::new(),
         crate::app::subagent_messaging::SubagentNoticeBridge::new(),
     );
@@ -65,11 +69,14 @@ fn update_selection_does_not_alter_bound_claude_runtime() {
         description: "claude".into(),
         prompt: PromptPolicy::Replace("plan".into()),
         runtime: AgentRuntimeSpec::ClaudeCli(crate::agent::ClaudeAgentConfig {
+            options: Default::default(),
             tools: crate::agent::ClaudeToolPolicy::Allow(vec!["Read".into()]),
             inherit_claude_config: false,
             model: Some("opus".into()),
             reasoning: None,
         }),
+        starter_hears: crate::agent::StarterHears::TurnEnds,
+        session_model: crate::agent::SessionModel::StartedSessions,
     });
 
     // Bind before the parent model changes.
@@ -124,7 +131,10 @@ fn update_selection_does_not_alter_bound_claude_runtime() {
             assert!(!*inherit_claude_config);
             assert_eq!(*permission_mode, crate::permission::PermissionMode::Plan);
         }
-        BoundRuntime::Rho { .. } | BoundRuntime::Antigravity { .. } => {
+        BoundRuntime::Rho { .. }
+        | BoundRuntime::Antigravity { .. }
+        | BoundRuntime::Devin { .. }
+        | BoundRuntime::Kiro { .. } => {
             panic!("expected Claude bound runtime")
         }
     }
@@ -150,7 +160,10 @@ fn update_selection_does_not_alter_bound_claude_runtime() {
             // Permission mode is the only host field Claude bind snapshots.
             assert_eq!(*permission_mode, crate::permission::PermissionMode::Plan);
         }
-        BoundRuntime::Rho { .. } | BoundRuntime::Antigravity { .. } => {
+        BoundRuntime::Rho { .. }
+        | BoundRuntime::Antigravity { .. }
+        | BoundRuntime::Devin { .. }
+        | BoundRuntime::Kiro { .. } => {
             panic!("expected Claude bound runtime")
         }
     }

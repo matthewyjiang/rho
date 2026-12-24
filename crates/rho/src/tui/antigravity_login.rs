@@ -13,7 +13,9 @@ use crate::antigravity_runtime::{
 };
 
 use super::{
-    external_login::{CompleteAnnouncement, ExternalLoginSpec, LoginAuthCopy, LoginConfirm},
+    external_login::{
+        CompleteAnnouncement, ExternalLogin, ExternalLoginSpec, LoginAuthCopy, LoginConfirm,
+    },
     App, Entry,
 };
 
@@ -26,8 +28,10 @@ impl App {
         // must not get the terminal.
         if let Err(error) = auth::login_preflight().await {
             // The error already names antigravity (`antigravity: ...`).
-            self.insert_entry(&Entry::Error(format!("could not log in to {error}")));
-            self.set_status("antigravity login failed");
+            self.fail_sign_in(
+                "antigravity login failed",
+                format!("could not log in to {error}"),
+            );
             return Ok(());
         }
         self.start_external_login(terminal, antigravity_login_spec())
@@ -45,6 +49,7 @@ impl App {
 
 fn antigravity_login_spec() -> ExternalLoginSpec<AntigravityStatus, AntigravityProbeError> {
     ExternalLoginSpec {
+        login: ExternalLogin::Antigravity,
         command_label: "agy acp --login",
         resolve: || executable::resolve(&Ambient::ThisProcess).map_err(AntigravityProbeError::from),
         login_args: executable::LOGIN_ARGS,
@@ -61,10 +66,9 @@ fn antigravity_login_spec() -> ExternalLoginSpec<AntigravityStatus, AntigravityP
             child_failed_but_signed_in: |_, status| signed_in_notice(status),
         },
         confirm: LoginConfirm::Direct,
-        handoff_notice: "handing the terminal to agy acp --login",
+        handoff_notice: "handing the terminal to agy acp --login".into(),
         handoff_status: "agy acp --login".into(),
         complete_announcement: CompleteAnnouncement::NoticeAndStatus,
-        after_success: None,
     }
 }
 

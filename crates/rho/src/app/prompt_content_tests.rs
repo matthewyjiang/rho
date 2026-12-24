@@ -2,7 +2,7 @@ use pretty_assertions::assert_eq;
 use rho_protocol::ContentBlock;
 use rho_sdk::model::{self, ImageContent};
 
-use super::{InvalidPrompt, Prompt};
+use super::{steer_input, InvalidPrompt, Prompt};
 
 /// A 1x1 PNG.
 const PNG: &str = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==";
@@ -167,6 +167,73 @@ fn context_stays_out_of_the_person_message() {
     for (name, prompt, expected) in cases {
         assert_eq!(
             Prompt::parse(&prompt).map(|prompt| prompt.person.blocks().to_vec()),
+            expected,
+            "{name}"
+        );
+    }
+}
+// Covers: a steer's attachments follow its text, an image-only steer is the
+// attachments alone, and an attachment a steer does not take, or an image a
+// prompt would refuse, is refused naming the attachment by its position.
+// Owner: prompt content conversion (daemon steers).
+#[test]
+fn steer_attachments_follow_the_text_and_are_checked_as_a_prompts() {
+    let png = || ContentBlock::Image {
+        mime_type: "image/png".into(),
+        data: PNG.into(),
+    };
+    let model_png = || {
+        model::ContentBlock::Image(ImageContent {
+            data: PNG.into(),
+            mime_type: "image/png".into(),
+        })
+    };
+    let cases = [
+        (
+            "text and attachments",
+            "look",
+            vec![png(), resource_link("file:///workspace/notes.md", None)],
+            Ok(vec![
+                model::ContentBlock::Text("look".into()),
+                model_png(),
+                model::ContentBlock::Text(
+                    "```resource file:///workspace/notes.md\nnotes\n```".into(),
+                ),
+            ]),
+        ),
+        ("an image alone", "", vec![png()], Ok(vec![model_png()])),
+        (
+            "text in the attachments",
+            "look",
+            vec![
+                png(),
+                ContentBlock::Text {
+                    text: "more".into(),
+                },
+            ],
+            Err(InvalidPrompt::NotAnAttachment { index: 1 }),
+        ),
+        (
+            "context in the attachments",
+            "look",
+            vec![ContentBlock::Context {
+                text: "rules".into(),
+            }],
+            Err(InvalidPrompt::NotAnAttachment { index: 0 }),
+        ),
+        (
+            "an svg",
+            "look",
+            vec![ContentBlock::Image {
+                mime_type: "image/svg+xml".into(),
+                data: SVG.into(),
+            }],
+            Err(InvalidPrompt::ImageUnrecognized { index: 0 }),
+        ),
+    ];
+    for (name, text, attachments, expected) in cases {
+        assert_eq!(
+            steer_input(text.into(), &attachments).map(|input| input.blocks().to_vec()),
             expected,
             "{name}"
         );

@@ -26,6 +26,8 @@ fn definition(tools: ToolPolicy) -> Arc<AgentDefinition> {
             model: ModelPolicy::Inherit,
             reasoning: None,
         },
+        starter_hears: crate::agent::StarterHears::TurnEnds,
+        session_model: crate::agent::SessionModel::StartedSessions,
     })
 }
 
@@ -156,12 +158,15 @@ fn bound_capabilities_narrow_by_role_and_what_the_host_offers() {
     }
 }
 
-// Covers: resume must use frozen launch choices while current policy can only narrow them.
+// Covers: resume must use frozen launch choices while current policy can only narrow them,
+// and the session it saves names the plan's fingerprint, which reopening the node
+// requires (`NodeSession::find`), not its stand-in definition's.
 // Owner: frozen workflow agent binding.
 #[test]
 fn frozen_binding_does_not_rebind_and_narrows_current_policy() {
     let source = definition(ToolPolicy::All);
     let frozen = crate::workflow::ResolvedAgent {
+        options: Default::default(),
         agent_id: source.id.to_string(),
         fingerprint: source.fingerprint().to_string(),
         runtime: crate::workflow::AgentRuntime::Rho,
@@ -216,6 +221,7 @@ fn frozen_binding_does_not_rebind_and_narrows_current_policy() {
         bound.rho_capabilities(),
         Some(&capability_set(&["read_file", "write"]))
     );
+    assert_eq!(bound.saved().fingerprint, frozen.fingerprint);
 }
 
 // Covers: a frozen Bypass ceiling plus current Auto narrows to Auto and
@@ -225,6 +231,7 @@ fn frozen_binding_does_not_rebind_and_narrows_current_policy() {
 fn frozen_claude_cli_bypass_ceiling_narrows_to_current_auto() {
     let source = claude_definition(ModelPolicy::Inherit);
     let frozen = crate::workflow::ResolvedAgent {
+        options: Default::default(),
         agent_id: source.id.to_string(),
         fingerprint: source.fingerprint().to_string(),
         runtime: crate::workflow::AgentRuntime::ClaudeCli,
@@ -268,7 +275,10 @@ fn frozen_claude_cli_bypass_ceiling_narrows_to_current_auto() {
             assert_eq!(*permission_mode, crate::permission::PermissionMode::Auto);
             assert_eq!(*max_turns, 9);
         }
-        BoundRuntime::Rho { .. } | BoundRuntime::Antigravity { .. } => {
+        BoundRuntime::Rho { .. }
+        | BoundRuntime::Antigravity { .. }
+        | BoundRuntime::Devin { .. }
+        | BoundRuntime::Kiro { .. } => {
             panic!("expected Claude bound runtime")
         }
     }
@@ -281,6 +291,7 @@ fn frozen_claude_cli_bypass_ceiling_narrows_to_current_auto() {
 #[test]
 fn frozen_antigravity_requires_an_agy_acp_plan() {
     let frozen = |arguments: &[&str]| crate::workflow::ResolvedAgent {
+        options: Default::default(),
         agent_id: "agy".into(),
         fingerprint: "0".repeat(64),
         runtime: crate::workflow::AgentRuntime::Antigravity,
@@ -540,11 +551,14 @@ fn claude_definition(model: ModelPolicy) -> Arc<AgentDefinition> {
         description: "claude".into(),
         prompt: PromptPolicy::Replace("plan".into()),
         runtime: AgentRuntimeSpec::ClaudeCli(crate::agent::ClaudeAgentConfig {
+            options: Default::default(),
             tools: crate::agent::ClaudeToolPolicy::Allow(vec!["Read".into(), "Bash(git *)".into()]),
             inherit_claude_config: true,
             model: claude_model,
             reasoning: None,
         }),
+        starter_hears: crate::agent::StarterHears::TurnEnds,
+        session_model: crate::agent::SessionModel::StartedSessions,
     })
 }
 
@@ -578,6 +592,7 @@ fn claude_binding_is_typed_and_does_not_resolve_aliases_or_mutate_host_config() 
             permission_mode,
             max_turns,
             reasoning,
+            ..
         } => {
             assert_eq!(model.as_deref(), Some("opus"));
             assert_eq!(
@@ -592,7 +607,10 @@ fn claude_binding_is_typed_and_does_not_resolve_aliases_or_mutate_host_config() 
             );
             assert!(reasoning.is_none());
         }
-        BoundRuntime::Rho { .. } | BoundRuntime::Antigravity { .. } => {
+        BoundRuntime::Rho { .. }
+        | BoundRuntime::Antigravity { .. }
+        | BoundRuntime::Devin { .. }
+        | BoundRuntime::Kiro { .. } => {
             panic!("expected Claude bound runtime")
         }
     }
@@ -677,7 +695,10 @@ fn claude_runtime_maps_supported_reasoning_and_rejects_unmapped() {
         BoundRuntime::ClaudeCli { reasoning, .. } => {
             assert_eq!(*reasoning, Some(rho_sdk::ReasoningLevel::High));
         }
-        BoundRuntime::Rho { .. } | BoundRuntime::Antigravity { .. } => {
+        BoundRuntime::Rho { .. }
+        | BoundRuntime::Antigravity { .. }
+        | BoundRuntime::Devin { .. }
+        | BoundRuntime::Kiro { .. } => {
             panic!("expected Claude bound runtime")
         }
     }
@@ -1017,6 +1038,7 @@ fn bound_claude_agent_prompt_model_is_the_pass_through_value() {
     for model in [Some("opus".to_string()), None] {
         let definition = Arc::new(AgentDefinition {
             runtime: AgentRuntimeSpec::ClaudeCli(crate::agent::ClaudeAgentConfig {
+                options: Default::default(),
                 tools: crate::agent::ClaudeToolPolicy::None,
                 inherit_claude_config: false,
                 model: model.clone(),
@@ -1283,5 +1305,40 @@ fn configured_model_override_skips_built_in_agents() {
             config.expect_conversation_model().model.as_str()
         ),
         ("openai-codex", "gpt-5.5")
+    );
+}
+
+// Covers: an agent that reports to its starter binds only as a session's
+// root, since a delegated run or a workflow node has no turns of its own to
+// be woken for; the `agent` tool can name one it was never offered.
+// Owner: agent binding by role.
+#[test]
+fn an_agent_that_reports_to_its_starter_binds_only_as_a_root() {
+    let reporter = Arc::new(AgentDefinition {
+        starter_hears: crate::agent::StarterHears::Reports,
+        ..(*definition(ToolPolicy::All)).clone()
+    });
+    let binds = |role| {
+        AgentBinder::bind(
+            Arc::clone(&reporter),
+            AgentInvocation {
+                role,
+                available_tools: capabilities(),
+            },
+            &Config::with_test_model(),
+        )
+        .is_ok()
+    };
+
+    assert_eq!(
+        [
+            AgentRole::InteractiveRoot,
+            AgentRole::DaemonRoot,
+            AgentRole::AutomationRoot,
+            AgentRole::Delegated,
+            AgentRole::Workflow,
+        ]
+        .map(binds),
+        [true, true, true, false, false]
     );
 }

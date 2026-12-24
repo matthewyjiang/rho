@@ -152,6 +152,7 @@ fn launch_flags_and_host_request_make_the_session_setup() {
             sign_in: rho_protocol::SignIn::Required,
             surfaces: rho_protocol::Surfaces::Unsupported,
             secret_asks: rho_protocol::SecretAsks::Unsupported,
+            session_secret_asks: rho_protocol::SecretAsks::Unsupported,
             system_prompt: None,
             model: None,
         }

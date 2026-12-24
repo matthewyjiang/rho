@@ -30,7 +30,7 @@ async fn a_revert_reports_what_it_restored_even_if_the_journal_stays() {
     let sync = SyncId::new("s");
     let stores = Stores {
         keys: store.as_ref(),
-        journal: store.as_ref(),
+        untracked: store.as_ref(),
     };
     // Two keys, so the journal outlives the revert of one and its update
     // is a write the store refuses.
@@ -84,7 +84,7 @@ async fn a_revert_answers_each_item_in_order() {
     let sync = SyncId::new("s");
     let stores = Stores {
         keys: store.as_ref(),
-        journal: store.as_ref(),
+        untracked: store.as_ref(),
     };
     keys::import(
         stores,

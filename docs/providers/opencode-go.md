@@ -1,4 +1,6 @@
-# OpenCode Go
+---
+title: OpenCode Go
+---
 
 Rho supports [OpenCode Go](https://opencode.ai/docs/go/) as a first-party provider. Go is a Zen subscription that serves curated open coding models from `https://opencode.ai/inference/go/v1`.
 
@@ -57,7 +59,7 @@ Cost, context, and reasoning controls come from models.dev under `opencode-go`. 
 
 For Chat Completions models that advertise only a reasoning toggle (such as `qwen3.6-plus` and `qwen3.7-max`), `off` sends `reasoning_effort: "none"`; `max` enables reasoning using the backend default without sending an unadvertised effort value. Models with explicit effort values, or a `supported_reasoning_levels` override in `models.toml`, still send the selected effort. Anthropic Messages thinking budgets are unchanged. Gemini models send the advertised level as `thinkingLevel`.
 
-::: warning Data use
+:::caution[Data use]
 OpenCode lists some Go models, such as Gemini 4 Argon Contributor and the Muse Spark Contributor models, as not zero-data-retention: your prompts and completions may be used to train the provider's future models. Check the [privacy table](https://opencode.ai/v2/docs/console/go/#privacy) before sending private code or secrets to a model.
 :::
 

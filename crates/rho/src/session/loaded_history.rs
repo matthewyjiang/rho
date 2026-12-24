@@ -1,0 +1,147 @@
+//! What a load of a saved session restores, normalized for what older
+//! releases saved: its model history and its display rows, each closing the
+//! tool calls that never got a result.
+
+use rho_providers::model::{ContentBlock, Message, ToolResult};
+
+use super::{
+    persistence::{parse_timestamp, StoredDisplayMessage},
+    tree::{NodeId, ProjectedMessage, RestoredNode, SessionTree},
+};
+
+/// The active leaf's model history, with placeholders for interrupted tool
+/// calls.
+pub(in crate::session) fn history_from_tree(tree: &SessionTree) -> anyhow::Result<Vec<Message>> {
+    if tree.active_leaf_id().is_none() {
+        return Ok(Vec::new());
+    }
+    let state = tree.active_state().expect("active leaf has restored state");
+    Ok(insert_interrupted_tool_placeholders(state.model.clone()))
+}
+
+/// The display transcript a load of the active leaf replays, with where each
+/// row was saved.
+pub(in crate::session) fn active_display_from_tree(
+    tree: &SessionTree,
+) -> anyhow::Result<Vec<ProjectedMessage>> {
+    match tree.active_leaf_id() {
+        Some(leaf) => display_through(tree, leaf),
+        None => Ok(Vec::new()),
+    }
+}
+
+/// The rows a transcript shows along the branch from the root through node
+/// `last`, as [`active_display_from_tree`] shows the active one.
+pub(in crate::session) fn display_through(
+    tree: &SessionTree,
+    last: &NodeId,
+) -> anyhow::Result<Vec<ProjectedMessage>> {
+    let mut messages = tree
+        .projected_display_rows(last)?
+        .into_iter()
+        .map(|(origin, row)| ProjectedMessage {
+            turn_end: tree.node(&origin.node).and_then(RestoredNode::turn_end),
+            origin: Some(origin),
+            saved_at: parse_timestamp(&row.timestamp).map(|secs| secs.saturating_mul(1000)),
+            message: row.message,
+            key: row.key,
+            subagent: row.subagent,
+            message_origin: row.message_origin,
+            output: row.output,
+        })
+        .collect();
+    normalize_loaded_history_by(
+        &mut messages,
+        |projected| &mut projected.message,
+        |_source, result| ProjectedMessage {
+            origin: None,
+            message: Message::ToolResult(result.into()),
+            saved_at: None,
+            key: None,
+            turn_end: None,
+            subagent: None,
+            message_origin: None,
+            output: None,
+        },
+    );
+    Ok(messages)
+}
+
+pub(super) fn completed_tool_call_ids(message: &Message) -> impl Iterator<Item = &str> {
+    message
+        .completed_assistant_content()
+        .into_iter()
+        .flatten()
+        .filter_map(|block| match block {
+            ContentBlock::ToolCall(call) => Some(call.id.as_str()),
+            ContentBlock::Text(_) | ContentBlock::Image(_) => None,
+        })
+}
+
+/// Loaded model history; see [`normalize_loaded_history_by`].
+pub(crate) fn insert_interrupted_tool_placeholders(mut messages: Vec<Message>) -> Vec<Message> {
+    normalize_loaded_history_by(
+        &mut messages,
+        |message| message,
+        |_source, result| Message::ToolResult(result.into()),
+    );
+    messages
+}
+
+/// Loaded display history; see [`normalize_loaded_history_by`].
+pub(crate) fn insert_interrupted_display_placeholders(
+    mut messages: Vec<StoredDisplayMessage>,
+) -> Vec<StoredDisplayMessage> {
+    normalize_loaded_history_by(
+        &mut messages,
+        |stored| &mut stored.message,
+        |source, result| {
+            StoredDisplayMessage::new(source.timestamp.clone(), Message::ToolResult(result.into()))
+        },
+    );
+    messages
+}
+
+/// Load-time normalization shared by model and display history: moves rho
+/// 2.x tool-image user messages onto their results, then closes tool calls
+/// that never got a result with a failed placeholder.
+fn normalize_loaded_history_by<T>(
+    messages: &mut Vec<T>,
+    message: impl Fn(&mut T) -> &mut Message,
+    make_placeholder: impl Fn(&T, ToolResult) -> T,
+) {
+    rho_sdk::model::attach_legacy_tool_images(messages, &message);
+    // Only real results later in the original sequence can satisfy a call.
+    // A reverse pass avoids scanning and shifting the suffix for every gap.
+    let mut answered = std::collections::HashSet::new();
+    let mut gaps = Vec::new();
+    for (index, item) in messages.iter_mut().enumerate().rev() {
+        let row = message(item);
+        if let Message::ToolResult(result) = row {
+            answered.insert(result.id.clone());
+            continue;
+        }
+        let missing = completed_tool_call_ids(row)
+            .filter(|id| !answered.contains(*id))
+            .map(str::to_owned)
+            .collect::<std::collections::BTreeSet<_>>();
+        if !missing.is_empty() {
+            gaps.push((index, missing));
+        }
+    }
+    if gaps.is_empty() {
+        return;
+    }
+    let original = std::mem::take(messages);
+    messages.reserve(original.len());
+    for (index, item) in original.into_iter().enumerate() {
+        let source = messages.len();
+        messages.push(item);
+        if let Some((_, ids)) = gaps.pop_if(|(at, _)| *at == index) {
+            for id in ids {
+                let placeholder = make_placeholder(&messages[source], ToolResult::interrupted(id));
+                messages.push(placeholder);
+            }
+        }
+    }
+}

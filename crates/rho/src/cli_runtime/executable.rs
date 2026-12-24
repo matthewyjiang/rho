@@ -103,7 +103,6 @@ impl CliExecutable {
         crate::paths::display(&self.program)
     }
 
-    #[cfg(test)]
     pub(crate) fn path(&self) -> &Path {
         &self.program
     }

@@ -64,6 +64,31 @@ pub(super) fn run(runner: &ScenarioRunner) -> Result<ScenarioOutcome> {
         harness.wait_for_text("no hooks files found", SETTLE)?;
         harness.inject_key(&Key::Esc)?;
         harness.wait_for_text("Type a message", SETTLE)?;
+
+        harness.set_phase("unreadable_hooks_file");
+        let hooks_file = home.home.join(".rho/hooks.toml");
+        std::fs::write(&hooks_file, "version = 1\nbogus = 2\n")?;
+        harness.submit_text("/hooks")?;
+        harness.wait_for_text("could not load", SETTLE)?;
+        let screen = harness.screen().contents();
+        ensure!(
+            !screen.contains("no hooks files found"),
+            "/hooks calls the file it could not read not found:\n{screen}"
+        );
+        // Opened again on the same file, the transcript does not repeat it.
+        harness.inject_key(&Key::Esc)?;
+        harness.wait_for_text("Type a message", SETTLE)?;
+        harness.submit_text("/hooks")?;
+        harness.wait_for_text("could not load", SETTLE)?;
+        // The session opens again below, which a broken file would refuse.
+        std::fs::remove_file(&hooks_file)?;
+        harness.inject_key(&Key::Esc)?;
+        harness.wait_for_text("Type a message", SETTLE)?;
+        let screen = harness.screen().contents();
+        ensure!(
+            screen.matches("could not reload hooks").count() == 1,
+            "/hooks repeats why it could not reload:\n{screen}"
+        );
         let (session_id, _) = config::find_latest_session(&home)?;
         let code = harness.quit_with_exit_command()?;
         ensure!(code == 0, "the session exited with code {code}");

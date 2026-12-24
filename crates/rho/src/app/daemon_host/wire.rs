@@ -6,7 +6,11 @@ use std::collections::{HashMap, HashSet};
 use rho_protocol as wire;
 
 use super::jobs::{JobId, JobRecord, JobState, JobSubject, Moved, TurnEnd};
-use crate::app::agent_concurrency::{Budget, QueuePlace};
+use crate::app::{
+    agent_concurrency::{Budget, QueuePlace},
+    mesh::addressed::Addressed,
+    subagent_pool::RunStarter,
+};
 
 /// A session id as the wire sends it.
 pub(super) fn session_to_wire(id: rho_sdk::SessionId) -> wire::SessionId {
@@ -27,7 +31,16 @@ impl From<crate::agent::AgentRuntime> for wire::AgentRuntime {
             crate::agent::AgentRuntime::Rho => Self::Rho,
             crate::agent::AgentRuntime::ClaudeCli => Self::ClaudeCli,
             crate::agent::AgentRuntime::Antigravity => Self::Antigravity,
+            crate::agent::AgentRuntime::Devin => Self::Devin,
+            crate::agent::AgentRuntime::Kiro => Self::Kiro,
         }
+    }
+}
+
+/// A model chosen for the sessions a session starts, as its file keeps it.
+impl From<wire::ModelRef> for crate::app::session_runtime::StartedModel {
+    fn from(wire::ModelRef { provider, model }: wire::ModelRef) -> Self {
+        Self { provider, model }
     }
 }
 
@@ -40,6 +53,8 @@ impl TryFrom<wire::AgentRuntime> for crate::agent::AgentRuntime {
             wire::AgentRuntime::Rho => Ok(Self::Rho),
             wire::AgentRuntime::ClaudeCli => Ok(Self::ClaudeCli),
             wire::AgentRuntime::Antigravity => Ok(Self::Antigravity),
+            wire::AgentRuntime::Devin => Ok(Self::Devin),
+            wire::AgentRuntime::Kiro => Ok(Self::Kiro),
             unknown => Err(unknown),
         }
     }
@@ -113,19 +128,40 @@ pub(super) fn job_summary(
         state,
         workspace,
         parent,
+        parent_address,
+        started_by_machine,
         grant,
         grant_limit,
         admission: _,
         created_at,
         updated_at,
         outcome: _,
-        turn: _,
+        turn,
         worktree,
         worktree_removed_at: _,
+        worktree_git_dir: _,
+        worktree_branch: _,
         resume_after_restart: _,
         agent,
         title,
         keeping: _,
+        // Not on the wire yet: the notices it makes are.
+        word: _,
+        // Not on the wire: the notices it makes are.
+        reports_to: _,
+        // On the wire as the session's open input requests, once loaded.
+        questions: _,
+        // On the wire as the ids of the session's input requests.
+        next_input_request: _,
+        seen,
+        // On the wire once it makes a turn the person's.
+        person_waits: _,
+        // Not on the wire: a prompt past the budget is refused.
+        peer_hops: _,
+        // Not on the wire: the notices they make are.
+        reports: _,
+        // Not on the wire: only the daemon opens a session with it.
+        opening: _,
     } = record;
     let session = subject.session().cloned().map(session_to_wire);
     let child = child_role(&subject, parent_job).map(|role| {
@@ -161,6 +197,8 @@ pub(super) fn job_summary(
         state: (&state).into(),
         workspace,
         parent: parent.as_ref().map(Into::into),
+        parent_address: parent_address.and_then(Addressed::into_remote),
+        started_by_machine,
         grant: (!grant.is_root()).then(|| grant.into()),
         grant_limit: grant_limit.map(Into::into),
         session,
@@ -177,6 +215,8 @@ pub(super) fn job_summary(
         worktree,
         worktree_stale,
         child,
+        seen,
+        prompted_by: turn.and_then(|turn| turn.prompted_by),
     }
 }
 
@@ -217,8 +257,9 @@ impl ParentJob {
 }
 
 /// What a job running `subject` is to its parent: `None` for a job a client
-/// started, and for a workflow run's drive. A subagent whose parent the
-/// daemon forgot is taken for a delegated one: retention never forgets a
+/// started, and for a workflow run's drive. A subagent its parent's agent
+/// runtime started is that runtime's; one of Rho's whose parent the daemon
+/// forgot is taken for a delegated one: retention never forgets a
 /// job a kept job descends from (`jobs/retention.rs`), so a workflow node's
 /// drive outlives it.
 fn child_role(subject: &JobSubject, parent: ParentJob) -> Option<wire::ChildRole> {
@@ -228,10 +269,27 @@ fn child_role(subject: &JobSubject, parent: ParentJob) -> Option<wire::ChildRole
             JobSubject::Session { .. },
             ParentJob::Forgotten | ParentJob::Workflow | ParentJob::Agent,
         ) => Some(wire::ChildRole::Started),
-        (JobSubject::Subagent { .. }, ParentJob::Workflow) => Some(wire::ChildRole::WorkflowNode),
-        (JobSubject::Subagent { .. }, ParentJob::Forgotten | ParentJob::Agent) => {
-            Some(wire::ChildRole::Delegated)
-        }
+        (
+            JobSubject::Subagent {
+                started_by: RunStarter::Runtime,
+                ..
+            },
+            _,
+        ) => Some(wire::ChildRole::Runtime),
+        (
+            JobSubject::Subagent {
+                started_by: RunStarter::Rho,
+                ..
+            },
+            ParentJob::Workflow,
+        ) => Some(wire::ChildRole::WorkflowNode),
+        (
+            JobSubject::Subagent {
+                started_by: RunStarter::Rho,
+                ..
+            },
+            ParentJob::Forgotten | ParentJob::Agent,
+        ) => Some(wire::ChildRole::Delegated),
     }
 }
 

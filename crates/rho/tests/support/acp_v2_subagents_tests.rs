@@ -616,12 +616,19 @@ fn v2_started_session_is_a_child_session() {
 // Covers: a started session the daemon unloaded, here by restarting, is
 // still a child the parent can prompt again: after the parent's resume its
 // relay stops once the saved session replays, and the `sessions` call that
-// prompts it follows it again, so its next turn reaches the host.
+// prompts it follows it again from where the host left it, whether or not
+// the relay had stopped when the call linked it. The host gets the turn
+// whole: its task, `running`, then its question under the child, with
+// nothing of the turn before, and its end once answered. The turn waits on
+// the host, so it is under way however late the relay catches up. A miss
+// leaves the turn unfollowed, drops its task, or repeats the last turn's
+// answer and end.
 // Owner: ACP v2 child sessions, over the real stdio server and daemon
 #[test]
 fn v2_started_session_is_followed_again_once_prompted() {
     let workspace = Workspace::new();
-    let (mut server, parent) = v2_session(&workspace);
+    let forms = json!({"elicitation": {"form": {}}});
+    let (mut server, parent) = v2_session_with(&workspace, forms.clone());
     let task = json!({"id": "w", "name": "bash", "arguments": {"command": "true"}}).to_string();
     let call = json!({
         "id": "start",
@@ -638,7 +645,7 @@ fn v2_started_session_is_followed_again_once_prompted() {
     let initialize = json!({
         "protocolVersion": 2,
         "info": {"name": "subagent-tests", "version": "0"},
-        "capabilities": {},
+        "capabilities": forms,
     });
     server.request("initialize", initialize).0.unwrap();
     let (resumed, before_answer) = server.request_notifications(
@@ -654,10 +661,13 @@ fn v2_started_session_is_followed_again_once_prompted() {
         resumed.push(server.recv("the unloaded child's state after a resume"));
     }
 
+    let ask = json!({"id": "ask", "name": "questionnaire", "arguments": {"questions": [{
+        "id": "color", "question": "Which color?", "choices": ["Red", "Blue"],
+    }]}});
     let call = json!({
         "id": "again",
         "name": "sessions",
-        "arguments": {"action": "prompt", "session": child, "prompt": task},
+        "arguments": {"action": "prompt", "session": child, "prompt": ask.to_string()},
     });
     let prompt = json!({
         "sessionId": parent,
@@ -666,17 +676,37 @@ fn v2_started_session_is_followed_again_once_prompted() {
     server.send(
         &json!({"jsonrpc": "2.0", "id": "again", "method": "session/prompt", "params": prompt}),
     );
-    let mut log = Vec::new();
+    let mut log: Vec<Value> = Vec::new();
+    let asked = loop {
+        let message = server.recv("the child's question");
+        log.push(message.clone());
+        if message["method"] == "elicitation/create" && message["params"]["sessionId"] == child {
+            break message;
+        }
+    };
+    let shown = |kind: &str| {
+        log.iter()
+            .filter(|message| on(message) == Some(&child))
+            .filter(|message| update(message)["sessionUpdate"] == kind)
+            .count()
+    };
+    // Its task, and no answer: the turn's own comes after the question.
+    let until_asked = (shown("session_message"), shown("agent_message_chunk"));
+    answer(&mut server, &asked);
     while !idle(&log, &parent, &child) {
         log.push(server.recv("the child's next turn"));
     }
+    let asked_then_ended: Vec<String> = ["running", "requires_action", "running", "idle end_turn"]
+        .map(str::to_owned)
+        .into();
 
     assert_eq!(
-        (states(&log, &child), mirrors(&log, &parent, &child)),
         (
-            vec!["running".to_owned(), "idle end_turn".to_owned()],
-            vec!["running".to_owned(), "idle end_turn".to_owned()],
+            until_asked,
+            states(&log, &child),
+            mirrors(&log, &parent, &child),
         ),
+        ((1, 0), asked_then_ended.clone(), asked_then_ended,),
         "prompted child traffic: {log:#?}"
     );
 }

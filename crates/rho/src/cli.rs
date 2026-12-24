@@ -11,8 +11,23 @@ use crate::{
 
 #[path = "cli_daemon.rs"]
 mod daemon;
+#[path = "cli_forge.rs"]
+mod forge;
+#[path = "cli_machines.rs"]
+mod machines;
+#[path = "cli_mcp.rs"]
+mod mcp;
 
-pub use daemon::{DaemonCommand, DaemonServeArgs, DaemonTokenCommand};
+pub use daemon::{
+    BridgeSetupArgs, DaemonBridgeCommand, DaemonCommand, DaemonPushCommand, DaemonServeArgs,
+    DaemonTokenCommand, ProxyMonitorCommand,
+};
+pub use forge::ForgeCommand;
+pub use machines::{MachinesCommand, VouchSetting};
+pub use mcp::{
+    McpCommand, McpRemoteCommand, McpSecretCommand, McpServeArgs, McpTokenCommand, McpTokenScope,
+    McpWebhookCommand,
+};
 
 fn parse_permission_mode(value: &str) -> Result<PermissionMode, PermissionModeParseError> {
     value.parse()
@@ -130,10 +145,10 @@ pub struct Cli {
     /// Keep this interactive session in memory without saving its transcript or prompt history.
     #[arg(long, conflicts_with_all = ["resume", "continue_latest"])]
     pub no_save: bool,
-    /// Resume an existing session by UUID or UUID prefix. Omit the ID to choose from a picker.
+    /// Resume an existing session by UUID or UUID prefix. Omit the ID to choose from a list.
     #[arg(short = 'R', long, value_name = "ID", num_args = 0..=1)]
     pub resume: Option<Option<String>>,
-    /// Resume the most recent session in the current workspace without a picker.
+    /// Resume the most recent session in the current workspace.
     ///
     /// Starts a new session when the workspace has no saved sessions yet.
     #[arg(short = 'c', long = "continue", conflicts_with = "resume")]
@@ -281,7 +296,11 @@ pub enum Command {
     /// Log in to a provider with an API key, browser, or device-code flow.
     Login {
         /// Provider to authenticate, for example openai-codex or github-copilot,
-        /// or `antigravity` to run agy's own sign-in for Antigravity subagents.
+        /// `cliproxyapi` to set up an API base and optional key,
+        /// or `antigravity` to run agy's own sign-in for Antigravity subagents,
+        /// or `devin` to run the Devin CLI's (`--device-auth` then pastes a
+        /// token instead of opening a browser),
+        /// or `kiro` to run `kiro-cli login`.
         #[arg(value_name = "PROVIDER")]
         provider: String,
         /// Use device-code login instead of opening a local browser callback.
@@ -377,7 +396,25 @@ Run rho model-prompt edit --help for editor setup, saving, and reload behavior."
         #[command(subcommand)]
         command: BrowserCommand,
     },
+    /// List this machine, link it with your other machines, and pair
+    /// devices with it.
+    ///
+    /// Without a subcommand, lists them.
+    #[command(alias = "machine", args_conflicts_with_subcommands = true)]
+    Machines {
+        #[command(subcommand)]
+        command: Option<MachinesCommand>,
+        /// Print the list as one JSON document instead of text.
+        #[arg(long)]
+        json: bool,
+    },
+    /// Check programs that connect a source control forge to rho.
+    Forge {
+        #[command(subcommand)]
+        command: ForgeCommand,
+    },
     /// Inspect and clean up the git worktrees under the rho home.
+    #[command(alias = "worktree")]
     Worktrees {
         #[command(subcommand)]
         command: WorktreesCommand,
@@ -540,24 +577,43 @@ pub enum WorktreesCommand {
     /// and say why each other one stays.
     ///
     /// A worktree is removed when nothing uses it, it has no uncommitted or
-    /// untracked changes, and its branch is merged into the current HEAD of
-    /// the checkout it was added from or the remote's default branch, by a
-    /// merge, rebase, or squash. Nothing uses a session's worktree when the
-    /// session is neither loaded nor running; nothing uses one no session
-    /// owns, as `rho run --worktree` and `git worktree add` make, when no
-    /// process works in it. The daemon does the same soon after it starts
-    /// and once a day, for worktrees unused for a day. Starts the daemon
-    /// when none is running.
+    /// untracked changes, ones `git status` hides included, and its branch is
+    /// merged into the current HEAD of the checkout it was added from or the
+    /// remote's default branch, by a merge, rebase, or squash. Nothing uses it
+    /// when no process works in it and its session, if it has one, is neither
+    /// loaded nor running. One that holds another git repository, or has a
+    /// rebase, merge, or bisect under way, stays. The daemon does the same
+    /// soon after it starts and once a day, for worktrees unused for a day.
+    /// Starts the daemon when none is running.
     Prune {
         /// List what would be removed, and why, without removing anything.
         #[arg(long)]
         dry_run: bool,
     },
-    /// List each worktree, largest first, with the space it takes and
-    /// whether `rho worktrees prune` would remove it, then the totals.
+    /// List each worktree, and each folder left there that is no longer one,
+    /// largest first, with the space it takes and whether `rho worktrees
+    /// prune` would remove it, then the totals.
     ///
     /// Changes nothing, and needs the daemon running.
     Status,
+    /// Delete worktrees, uncommitted work included, after saying exactly
+    /// what each loses.
+    ///
+    /// A worktree's branch stays, with its commits, and reopening its
+    /// session adds the worktree back on it without the uncommitted
+    /// changes. Files git ignores go too. A worktree whose session is open,
+    /// that a process works in, that `git worktree lock` locked, or that
+    /// holds another git repository stays. Starts the daemon when none is
+    /// running.
+    Delete {
+        /// The worktrees, by name or path, as `rho worktrees status` lists
+        /// them.
+        #[arg(required = true, value_name = "WORKTREE")]
+        worktrees: Vec<String>,
+        /// Delete them without asking, as is needed without a terminal.
+        #[arg(long, short)]
+        yes: bool,
+    },
 }
 
 #[derive(Subcommand, Clone, Debug)]
@@ -626,244 +682,6 @@ pub enum SessionsCommand {
         #[arg(value_name = "TITLE", required = true, num_args = 1.., trailing_var_arg = true)]
         title: Vec<String>,
     },
-}
-
-#[derive(Subcommand, Clone, Debug)]
-pub enum McpCommand {
-    /// List configured MCP servers from the selected config and plugins.
-    List {
-        /// Print one JSON document instead of text rows.
-        #[arg(long)]
-        json: bool,
-        /// Start enabled servers and report live connection status.
-        #[arg(long)]
-        connect: bool,
-    },
-    /// Show one MCP server by identity.
-    Show {
-        /// Server table key from `[mcp.servers.<id>]`.
-        #[arg(value_name = "ID")]
-        id: String,
-        /// Print one JSON document instead of text.
-        #[arg(long)]
-        json: bool,
-        /// Start enabled servers and report live connection status.
-        #[arg(long)]
-        connect: bool,
-    },
-    /// Serve the rho daemon's sessions as an MCP server: list, read, start,
-    /// prompt, steer, cancel, and wait for them, and answer their questions.
-    ///
-    /// Over stdio by default, for a host that starts it as a command. With
-    /// `--http`, over streamable HTTP on a loopback or private network
-    /// address, for hosts that reach MCP servers by URL; every request then
-    /// needs a bearer token from `rho mcp token rotate`, and the server can
-    /// POST watched sessions' news to webhooks from `rho mcp webhook add`.
-    /// With remotes from `rho mcp remote add`, it drives their sessions
-    /// too, and every tool takes `server`. No tool answers a session's
-    /// approvals or plan approvals: those wait for a person.
-    Serve(McpServeArgs),
-    /// Manage the bearer tokens `rho mcp serve --http` accepts.
-    Token {
-        #[command(subcommand)]
-        command: McpTokenCommand,
-    },
-    /// Manage the webhooks `rho mcp serve --http` POSTs watched sessions'
-    /// news to.
-    Webhook {
-        #[command(subcommand)]
-        command: McpWebhookCommand,
-    },
-    /// Manage the other machines' `rho mcp serve --http` that this
-    /// machine's `rho mcp serve` drives as a hub.
-    Remote {
-        #[command(subcommand)]
-        command: McpRemoteCommand,
-    },
-    /// Store or delete the secrets MCP servers read through
-    /// `env_from_secret` and `headers_from_secret`, kept in the rho
-    /// daemon's credential store.
-    Secret {
-        #[command(subcommand)]
-        command: McpSecretCommand,
-    },
-}
-
-#[derive(Subcommand, Clone, Debug)]
-pub enum McpSecretCommand {
-    /// Store secret NAME of server ID, replacing any. The value is read
-    /// hidden from the terminal, or from standard input when it is not one.
-    /// Sessions' servers read it when they next connect.
-    Set {
-        /// Server table key from `[mcp.servers.<id>]`.
-        #[arg(value_name = "ID")]
-        id: String,
-        /// The secret's name, as `env_from_secret` or
-        /// `headers_from_secret` lists it.
-        #[arg(value_name = "NAME")]
-        name: String,
-    },
-    /// Delete secret NAME of server ID.
-    #[command(visible_alias = "rm")]
-    Delete {
-        #[arg(value_name = "ID")]
-        id: String,
-        #[arg(value_name = "NAME")]
-        name: String,
-    },
-}
-
-#[derive(clap::Args, Clone, Debug)]
-pub struct McpServeArgs {
-    /// Serve streamable HTTP on this address instead of stdio: a loopback
-    /// one, such as 127.0.0.1:8765, or this machine's address on a private
-    /// network, such as a NetBird or Tailscale peer's 100.x.y.z:8765, where
-    /// requests travel as plain HTTP.
-    #[arg(long, value_name = "ADDR")]
-    pub http: Option<std::net::SocketAddr>,
-    /// With `--http`, also accept this `Host` header, such as the tunnel's
-    /// public hostname. May be repeated.
-    #[arg(long, value_name = "HOST", requires = "http")]
-    pub allow_host: Vec<String>,
-    /// With `--http`, accept requests from this browser origin, such as
-    /// https://app.example.com. Any other `Origin` is refused. May be
-    /// repeated.
-    #[arg(long, value_name = "ORIGIN", requires = "http")]
-    pub allow_origin: Vec<String>,
-    /// The deepest a session this server starts or prompts may run: 1 for
-    /// a session started by a person's or an outside agent's call, one more
-    /// for each session in between. Defaults to 3.
-    #[arg(long, value_name = "N")]
-    pub max_depth: Option<u32>,
-    /// How many sessions each caller (each token, over HTTP) may have
-    /// running at once. Defaults to 10.
-    #[arg(long, value_name = "N")]
-    pub max_sessions: Option<u32>,
-    /// Over stdio, what the host may do: `read` lists, reads, and waits
-    /// for sessions and refuses every other tool; `write`, the default,
-    /// also starts, prompts, steers, and cancels them. With `--http` each
-    /// token carries its own scope instead.
-    #[arg(long, value_enum, conflicts_with = "http")]
-    pub scope: Option<McpTokenScope>,
-    /// The name this machine goes by: what webhook news says it is from,
-    /// and what `server` names it when the server has remotes. Defaults to
-    /// the host name.
-    #[arg(long, value_name = "NAME")]
-    pub name: Option<String>,
-    /// With `--http`, how many sessions each token may watch at once,
-    /// stalled watches included. Defaults to 5 times --max-sessions (50
-    /// by default). `rho mcp webhook list` shows each token's count.
-    #[arg(long, value_name = "N", requires = "http")]
-    pub max_watches: Option<u32>,
-    /// Internal: the listening socket a server that upgraded in place
-    /// handed this one.
-    #[arg(long, value_name = "FD", requires = "http", hide = true)]
-    pub listener_fd: Option<i32>,
-}
-
-#[derive(Subcommand, Clone, Debug)]
-pub enum McpTokenCommand {
-    /// Create token NAME, or give it a new secret, and print the secret
-    /// once. The old secret stops working at once.
-    Rotate {
-        /// The token's name, which refusals and `list` show.
-        #[arg(value_name = "NAME")]
-        name: String,
-        /// What the token may do: `read` lists, reads, and waits for
-        /// sessions; `write` also starts, prompts, steers, and cancels
-        /// them. A new token defaults to `read`; rotating keeps the
-        /// token's scope unless given.
-        #[arg(long, value_enum)]
-        scope: Option<McpTokenScope>,
-        /// A directory whose sessions, and those of everything under it,
-        /// the token may reach. May be repeated; a new token needs at least
-        /// one, and rotating keeps the token's list unless given.
-        #[arg(long, value_name = "DIR")]
-        workspace: Vec<PathBuf>,
-    },
-    /// List the tokens: their names, scopes, and workspaces.
-    List {
-        /// Print one JSON document instead of text rows.
-        #[arg(long)]
-        json: bool,
-    },
-    /// Delete token NAME; requests with it are refused at once.
-    Revoke {
-        #[arg(value_name = "NAME")]
-        name: String,
-    },
-}
-
-#[derive(Subcommand, Clone, Debug)]
-pub enum McpWebhookCommand {
-    /// Create webhook NAME, or replace it, reading its bearer secret from
-    /// stdin: `printf %s "$KEY" | rho mcp webhook add NAME --url URL
-    /// --token TOKEN`.
-    Add {
-        /// The webhook's name, which `watch` and `notify` take.
-        #[arg(value_name = "NAME")]
-        name: String,
-        /// Where to POST: an https URL, or http to a loopback host.
-        #[arg(long, value_name = "URL")]
-        url: String,
-        /// A token whose watches may use the webhook. May be repeated; at
-        /// least one.
-        #[arg(long, value_name = "TOKEN", required = true)]
-        token: Vec<String>,
-    },
-    /// List the webhooks: their names, URLs, tokens, last delivery, and
-    /// stalled watches. Never their secrets.
-    List {
-        /// Print one JSON document instead of text rows.
-        #[arg(long)]
-        json: bool,
-    },
-    /// Delete webhook NAME; watches that use it are dropped before their
-    /// next POST.
-    Remove {
-        #[arg(value_name = "NAME")]
-        name: String,
-    },
-}
-
-#[derive(Subcommand, Clone, Debug)]
-pub enum McpRemoteCommand {
-    /// Add remote NAME, or replace it, reading the secret of the token it
-    /// issued this machine from stdin, and check that it answers:
-    /// `ssh NAME '~/.local/bin/rho mcp token rotate hub --scope write
-    /// --workspace DIR' | rho mcp remote add NAME --url URL`, with the full
-    /// path of `rho` on NAME, which a non-interactive SSH shell may not
-    /// have on its PATH.
-    Add {
-        /// The remote's name, which `server` takes and webhook news names.
-        #[arg(value_name = "NAME")]
-        name: String,
-        /// The remote's MCP endpoint, such as
-        /// http://100.92.10.4:8765/mcp: https, or http to a loopback or
-        /// private network address.
-        #[arg(long, value_name = "URL")]
-        url: String,
-    },
-    /// List the remotes: their names and URLs. Never their secrets.
-    List {
-        /// Print one JSON document instead of text rows.
-        #[arg(long)]
-        json: bool,
-    },
-    /// Delete remote NAME; watches of its sessions are dropped before
-    /// their next POST.
-    Remove {
-        #[arg(value_name = "NAME")]
-        name: String,
-    },
-}
-
-/// What a caller of the MCP server may do: an HTTP token, or the host of a
-/// stdio server.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, ValueEnum)]
-pub enum McpTokenScope {
-    Read,
-    Write,
 }
 
 /// Target scope for plugin install and link.

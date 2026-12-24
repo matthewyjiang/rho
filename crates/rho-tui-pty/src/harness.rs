@@ -16,6 +16,43 @@ use crate::{
     timing::{TimingSample, TimingSummary},
 };
 
+/// DEC 2026 synchronized update markers: Rho wraps every frame in them.
+const FRAME_BEGIN: &[u8] = b"\x1b[?2026h";
+const FRAME_END: &[u8] = b"\x1b[?2026l";
+
+/// The complete synchronized frames in `bytes`, from a begin to its end.
+fn whole_frames(bytes: &[u8]) -> impl Iterator<Item = &[u8]> {
+    let mut rest = bytes;
+    std::iter::from_fn(move || {
+        let begin = find(rest, FRAME_BEGIN)?;
+        let body = &rest[begin..];
+        let end = find(body, FRAME_END)?;
+        rest = &body[end + FRAME_END.len()..];
+        Some(&body[..end])
+    })
+}
+
+fn find(haystack: &[u8], needle: &[u8]) -> Option<usize> {
+    haystack
+        .windows(needle.len())
+        .position(|window| window == needle)
+}
+
+/// The largest one-based row a cursor position (`CSI row;col H`) names.
+fn bottom_addressed_row(frame: &[u8]) -> Option<u16> {
+    let text = String::from_utf8_lossy(frame);
+    text.split("\x1b[")
+        .skip(1)
+        .filter_map(|sequence| {
+            let end = sequence.find(|c: char| !(c.is_ascii_digit() || c == ';'))?;
+            if !sequence[end..].starts_with('H') {
+                return None;
+            }
+            sequence[..end].split(';').next()?.parse().ok()
+        })
+        .max()
+}
+
 /// Descriptive timeout used by wait helpers.
 #[derive(Clone, Copy, Debug)]
 pub struct WaitTimeout {
@@ -185,6 +222,7 @@ impl PtyHarness {
             let mut buf = [0u8; 4];
             let encoded = ch.encode_utf8(&mut buf);
             self.inject_bytes(encoded.as_bytes())?;
+            // timing-ok: key pacing keeps Rho's paste-burst detector from reading typing as a paste.
             std::thread::sleep(Duration::from_millis(20));
             self.poll(Duration::from_millis(5));
         }
@@ -209,17 +247,10 @@ impl PtyHarness {
     }
 
     pub fn submit_text(&mut self, text: &str) -> Result<()> {
-        // Use an explicit paste event so runner load cannot collapse delayed
-        // plain-key input into a paste burst and absorb Enter as a newline.
+        // Bracketed paste is one event and clears the plain-key burst state,
+        // so the next Enter submits even if both arrive in the same read.
         self.paste(text)?;
-        self.settle_input();
         self.inject_key(&Key::Enter)
-    }
-
-    /// Wait for an explicit paste event to flush.
-    /// Plain-key input that may suppress Enter must use `settle_plain_text_input`.
-    pub fn settle_input(&mut self) {
-        self.settle_for(Duration::from_millis(50));
     }
 
     /// Outlast the composer's 120 ms plain-key paste Enter suppression window.
@@ -228,14 +259,11 @@ impl PtyHarness {
     pub fn settle_plain_text_input(&mut self) {
         // The 30 ms margin keeps the test beyond the product deadline even when
         // the final key and harness clock reads straddle a scheduler tick.
-        self.settle_for(Duration::from_millis(150));
-    }
-
-    fn settle_for(&mut self, duration: Duration) {
-        let deadline = Instant::now() + duration;
+        let deadline = Instant::now() + Duration::from_millis(150);
         while Instant::now() < deadline {
             let remaining = deadline.saturating_duration_since(Instant::now());
             self.poll(remaining.min(Duration::from_millis(20)));
+            // timing-ok: outlasts the product's paste-burst Enter window, which is timed.
             std::thread::sleep(Duration::from_millis(10));
         }
     }
@@ -269,6 +297,43 @@ impl PtyHarness {
         Ok(())
     }
 
+    /// Resizes, then waits for the repaint the resize triggers. Until it
+    /// lands the model holds the old frame truncated to the new size, which a
+    /// later check could match. Takes the first synchronized frame after the
+    /// resize that stays within the new rows, so a frame Rho drew for a
+    /// taller screen never counts; call it while Rho is otherwise idle.
+    pub fn resize_and_wait_repaint(&mut self, rows: u16, cols: u16) -> Result<()> {
+        self.resize_and_wait_for_frame(rows, cols, |bottom| bottom <= rows)
+    }
+
+    /// [`Self::resize_and_wait_repaint`] for a surface that paints the whole
+    /// height, such as the session view: the repaint must address the new
+    /// bottom row, so no frame drawn for the old size counts even while Rho
+    /// is still drawing.
+    pub fn resize_and_wait_full_repaint(&mut self, rows: u16, cols: u16) -> Result<()> {
+        self.resize_and_wait_for_frame(rows, cols, |bottom| bottom == rows)
+    }
+
+    fn resize_and_wait_for_frame(
+        &mut self,
+        rows: u16,
+        cols: u16,
+        repaint: impl Fn(u16) -> bool,
+    ) -> Result<()> {
+        let since = self.raw_output.len();
+        self.resize(rows, cols)?;
+        self.wait_named(
+            &format!("repaint at {rows}x{cols}"),
+            // Same budget as the scenario `SETTLE` waits.
+            WaitTimeout::secs(10, "resize repaint"),
+            |harness| {
+                whole_frames(&harness.raw_output[since..])
+                    .any(|frame| bottom_addressed_row(frame).is_some_and(&repaint))
+            },
+            |_| String::new(),
+        )
+    }
+
     /// Pull available output into the screen model.
     ///
     /// Observes for the whole `budget`, so negative checks ("X must not appear
@@ -286,6 +351,7 @@ impl PtyHarness {
         let started = Instant::now();
         let Some(mut bytes) = self.pty.recv_chunk(max_wait) else {
             // After reader EOF `recv_chunk` returns at once; keep callers paced.
+            // timing-ok: poll pacing inside the tripwire wait helpers.
             std::thread::sleep(max_wait.saturating_sub(started.elapsed()));
             return;
         };
@@ -588,6 +654,15 @@ impl PtyHarness {
         }
     }
 
+    pub fn assert_screen_lacks(&mut self, needle: &str) -> Result<()> {
+        self.poll(Duration::from_millis(10));
+        if self.screen.contains_text(needle) {
+            self.fail_unit(format!("screen still shows text {needle:?}"))
+        } else {
+            Ok(())
+        }
+    }
+
     pub fn assert_raw_contains(&mut self, needle: &[u8]) -> Result<()> {
         self.poll(Duration::from_millis(10));
         if self
@@ -611,10 +686,8 @@ impl PtyHarness {
         // pasting also skips the 120 ms Enter suppression that typed input can
         // trip when runner load collapses keys into a paste burst.
         self.inject_key(&Key::Esc)?;
-        self.settle_for(Duration::from_millis(50));
         self.paste("/exit")?;
         self.wait_for_text("/exit", WaitTimeout::secs(10, "/exit in composer"))?;
-        self.settle_input();
         self.inject_key(&Key::Enter)?;
         match self.wait_for_exit(WaitTimeout::secs(10, "exit after /exit")) {
             Ok(code) => Ok(code),
@@ -628,7 +701,7 @@ impl PtyHarness {
                 let _ = self.inject_key(&Key::Ctrl('c'));
                 self.poll(Duration::from_millis(100));
                 let _ = self.inject_key(&Key::Ctrl('c'));
-                let _ = self.poll_for_exit(WaitTimeout::secs(5, "cleanup after failed /exit"));
+                let _ = self.poll_for_exit(WaitTimeout::secs(10, "cleanup after failed /exit"));
                 if self.is_running() {
                     let _ = self.kill();
                 }

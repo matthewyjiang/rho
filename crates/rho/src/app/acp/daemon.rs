@@ -29,7 +29,11 @@ pub(super) fn daemon_error(error: &ClientError) -> AcpError {
         other => other.to_string(),
     };
     let acp_error = match error.error_code() {
-        Some(ErrorCode::InvalidParams | ErrorCode::SessionOpenFailed) => AcpError::invalid_params(),
+        Some(
+            ErrorCode::InvalidParams
+            | ErrorCode::SessionOpenFailed
+            | ErrorCode::PermissionModeUnsupported,
+        ) => AcpError::invalid_params(),
         // As a failed turn's: the daemon's own message, which names how to
         // sign in and quotes neither a credential nor the provider, and no
         // data.

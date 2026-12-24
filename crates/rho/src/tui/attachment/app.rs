@@ -256,9 +256,10 @@ impl AttachmentApp {
         }
         match event {
             AttachmentEvent::Prompt(prompt) => self.transcript.push(Entry::User(prompt)),
-            AttachmentEvent::PromptContent(content) => self
-                .transcript
-                .push(Entry::User(crate::run_artifacts::prompt_summary(&content))),
+            AttachmentEvent::PromptContent(content) | AttachmentEvent::Steered { content, .. } => {
+                self.transcript
+                    .push(Entry::User(crate::run_artifacts::prompt_summary(&content)))
+            }
             AttachmentEvent::Message(message) => {
                 // Finished entries survive retry resets, so their count stays
                 // monotonic even when transcript indexes shift on reindexing.
@@ -331,12 +332,9 @@ impl AttachmentApp {
                 self.clear_pending_tools();
                 self.run_usage.attempt_reset();
             }
-            AttachmentEvent::Completed => {
+            // The run's status says how it ended, under the transcript.
+            AttachmentEvent::Completed | AttachmentEvent::Cancelled => {
                 self.clear_pending_tools();
-            }
-            AttachmentEvent::Cancelled => {
-                self.clear_pending_tools();
-                self.transcript.push(Entry::Notice("agent stopped".into()));
             }
             AttachmentEvent::Failed(message) => {
                 self.clear_pending_tools();

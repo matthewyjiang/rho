@@ -19,6 +19,8 @@ fn rho_draft() -> AgentDefinition {
             model: ModelPolicy::Inherit,
             reasoning: None,
         },
+        starter_hears: crate::agent::StarterHears::TurnEnds,
+        session_model: crate::agent::SessionModel::StartedSessions,
     }
 }
 
@@ -28,11 +30,14 @@ fn claude_draft() -> AgentDefinition {
         description: "claude draft".into(),
         prompt: PromptPolicy::Extend("body".into()),
         runtime: AgentRuntimeSpec::ClaudeCli(ClaudeAgentConfig {
+            options: Default::default(),
             tools: ClaudeToolPolicy::None,
             inherit_claude_config: false,
             model: None,
             reasoning: None,
         }),
+        starter_hears: crate::agent::StarterHears::TurnEnds,
+        session_model: crate::agent::SessionModel::StartedSessions,
     }
 }
 
@@ -58,6 +63,8 @@ fn switching_to_claude_cli_resets_incompatible_fields() {
             }),
             reasoning: Some(ReasoningLevel::Off),
         },
+        starter_hears: crate::agent::StarterHears::TurnEnds,
+        session_model: crate::agent::SessionModel::StartedSessions,
     };
 
     assert!(draft.switch_runtime_kind("claude-cli"));
@@ -95,6 +102,8 @@ fn switching_to_antigravity_resets_reasoning_and_requires_tools() {
             }),
             reasoning: Some(ReasoningLevel::High),
         },
+        starter_hears: crate::agent::StarterHears::TurnEnds,
+        session_model: crate::agent::SessionModel::StartedSessions,
     };
 
     assert!(draft.switch_runtime_kind("antigravity"));
@@ -115,6 +124,7 @@ fn switching_to_antigravity_resets_reasoning_and_requires_tools() {
     assert_eq!(
         draft.runtime,
         AgentRuntimeSpec::Antigravity(AntigravityAgentConfig {
+            options: Default::default(),
             tools: vec![AntigravityTool::ReadFile],
             model: Some("gpt-5.3-codex-high".into()),
         })
@@ -135,11 +145,14 @@ fn switching_to_rho_keeps_compatible_fields() {
         description: "back agent".into(),
         prompt: PromptPolicy::Extend("body".into()),
         runtime: AgentRuntimeSpec::ClaudeCli(ClaudeAgentConfig {
+            options: Default::default(),
             tools: ClaudeToolPolicy::Allow(vec!["Read".into()]),
             inherit_claude_config: true,
             model: Some("opus".into()),
             reasoning: Some(ReasoningLevel::High),
         }),
+        starter_hears: crate::agent::StarterHears::TurnEnds,
+        session_model: crate::agent::SessionModel::StartedSessions,
     };
 
     assert!(draft.switch_runtime_kind("rho"));
@@ -195,7 +208,7 @@ fn save_lock_survives_drop_and_rejects_a_contender() {
     };
 
     let contender = save_definition(&rho_draft(), &path, "");
-    assert!(matches!(contender, Err(SaveDefinitionError::Write(_))));
+    assert!(matches!(contender, Err(SaveDefinitionError::Busy)));
     assert!(!path.exists());
 
     drop(held);
@@ -381,6 +394,8 @@ fn save_definition_rejects_empty_replace_without_writing() {
             model: ModelPolicy::Inherit,
             reasoning: None,
         },
+        starter_hears: crate::agent::StarterHears::TurnEnds,
+        session_model: crate::agent::SessionModel::StartedSessions,
     };
     let error = save_definition(&draft, &path, "").unwrap_err();
     assert!(matches!(error, SaveDefinitionError::Validation(_)));
@@ -480,5 +495,90 @@ fn fast_mode_available_requires_every_login_when_auth_is_unset() {
             expected,
             "{provider}/{model} {auth:?}"
         );
+    }
+}
+
+/// An edit [`an_edit_that_conflicts_resets_what_only_rho_takes`] makes.
+#[derive(Clone, Copy, Debug)]
+enum Edit {
+    Runtime(&'static str),
+    ModelPolicy(&'static str),
+    Reasoning(&'static str),
+}
+
+// Covers: an edit to a Rho agent that reports to its starter and opens on
+// its starter's model resets what the edit makes invalid, so the editor's
+// save is not refused: another runtime resets both `starter_hears` and
+// `session_model`, which only Rho takes; a model or reasoning of the
+// agent's own resets `session_model`, which they would replace. An edit
+// that conflicts with neither keeps both.
+// Owner: agent edit
+#[test]
+fn an_edit_that_conflicts_resets_what_only_rho_takes() {
+    use crate::agent::{SessionModel, StarterHears};
+    let orchestrator = parse_definition(
+        std::path::Path::new("agent.md"),
+        "agent",
+        "---\ndescription: demo\nstarter_hears: reports\nsession_model: starter\n---\nbody\n",
+    )
+    .unwrap();
+    let edited = |edit: Edit| {
+        let mut draft = orchestrator.clone();
+        let applied = match edit {
+            Edit::Runtime(runtime) => draft.switch_runtime_kind(runtime),
+            Edit::ModelPolicy(policy) => draft.set_model_policy_kind(policy),
+            Edit::Reasoning(level) => draft.set_reasoning_kind(level),
+        };
+        assert!(applied, "{edit:?}");
+        let saved = parse_definition(
+            std::path::Path::new("agent.md"),
+            "agent",
+            &serialize_definition(&draft),
+        );
+        // A draft may still lack what another field needs, as an
+        // Antigravity agent its tools; only these two fields count here.
+        let refused = saved
+            .err()
+            .and_then(|error| error.field)
+            .is_some_and(|field| ["starter_hears", "session_model"].contains(&field.as_str()));
+        (draft.starter_hears, draft.session_model, refused)
+    };
+    let kept = (StarterHears::Reports, SessionModel::Starter, false);
+    let no_model = (StarterHears::Reports, SessionModel::StartedSessions, false);
+    let off_rho = (StarterHears::TurnEnds, SessionModel::StartedSessions, false);
+
+    assert_eq!(
+        [
+            Edit::Runtime("rho"),
+            Edit::Runtime("claude-cli"),
+            Edit::Runtime("antigravity"),
+            Edit::ModelPolicy("inherit"),
+            Edit::ModelPolicy("select"),
+            Edit::Reasoning("inherit"),
+            Edit::Reasoning("high"),
+        ]
+        .map(edited),
+        [kept, off_rho, off_rho, kept, no_model, kept, no_model,]
+    );
+}
+
+// Covers: what a text editor saves between rho's read of an agent file and its
+// save or delete stays, and is a conflict.
+// Owner: agent edit
+#[test]
+fn an_edit_saved_meanwhile_is_a_conflict_and_stays() {
+    let original = "---\ndescription: old\n---\nold body\n";
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("draft.md");
+    let save = |path: &Path| save_definition(&rho_draft(), path, original).map(drop);
+    let delete = |path: &Path| remove_agent_file(path, |current| current == original);
+    for change in [&save as &dyn Fn(&Path) -> _, &delete] {
+        std::fs::write(&path, original).unwrap();
+        let theirs = path.clone();
+        crate::config_writer::meanwhile::before_next(move || {
+            std::fs::write(theirs, "theirs").unwrap();
+        });
+        assert_eq!(change(&path), Err(SaveDefinitionError::Conflict));
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "theirs");
     }
 }

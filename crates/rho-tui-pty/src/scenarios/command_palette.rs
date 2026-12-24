@@ -1,7 +1,5 @@
 //! Slash command palette scenarios.
 
-use std::time::Duration;
-
 use anyhow::{Context, Result};
 
 use crate::{
@@ -80,10 +78,7 @@ const TAB_COMPLETE_ENTER_BARE_COMMAND_STEPS: &[Step] = &[
         timeout: SETTLE,
     },
     Step::Key(Key::Tab),
-    Step::WaitQuiet {
-        quiet_for: Duration::from_millis(150),
-        timeout: SETTLE,
-    },
+    Step::Custom(wait_for_tab_completed_agents),
     Step::Phase("enter_runs_bare_command"),
     Step::Key(Key::Enter),
     // The agents catalog opens only for the bare command; `/agents create`
@@ -181,8 +176,10 @@ pub(super) const AGENT_COMMAND_UNSUGGESTED_SCENARIO: Scenario = Scenario::new(
 )
 .with_setup(setup_read_only_agent);
 
-// Covers: a template file written after startup expands on submit without a
-// restart, with positional arguments (one double-quoted) in its placeholders.
+// Covers: a submit of a template the session's command list lacks waits for
+// the list to be read again: refused while no file holds it, and once a file
+// written after startup does, run without a restart, the daemon expanding it
+// with positional arguments (one double-quoted) in its placeholders.
 // Owner: interactive TUI
 const PROMPT_TEMPLATE_HOT_RELOAD_STEPS: &[Step] = &[
     Step::Phase("startup"),
@@ -190,8 +187,16 @@ const PROMPT_TEMPLATE_HOT_RELOAD_STEPS: &[Step] = &[
         text: "gpt-5.5",
         timeout: STARTUP,
     },
+    Step::Phase("refuse_missing_template"),
+    Step::SubmitText("/prompt:review alpha"),
+    Step::WaitText {
+        text: "unknown command '/prompt:review'",
+        timeout: SETTLE,
+    },
     Step::Phase("write_template_after_startup"),
     Step::Custom(write_review_template),
+    // The refused message stays in the composer, so clear it.
+    Step::Key(Key::Ctrl('c')),
     Step::SubmitText("/prompt:review alpha \"beta gamma\""),
     Step::WaitText {
         text: "fixture response: Review beta gamma then alpha.",
@@ -219,8 +224,9 @@ fn write_review_template(harness: &mut PtyHarness) -> Result<()> {
     Ok(())
 }
 
-// Covers: Tab defers a placeholder template, then Enter with arguments resolves
-// it as steering rather than rejecting the command while a turn is running.
+// Covers: while a turn runs, the palette offers a template file written after
+// startup, Tab defers its placeholders, and Enter with arguments queues it as
+// a follow-up the daemon expands once the turn ends.
 // Owner: interactive TUI
 const PROMPT_TEMPLATE_DURING_TURN_STEPS: &[Step] = &[
     Step::WaitText {
@@ -241,9 +247,10 @@ const PROMPT_TEMPLATE_DURING_TURN_STEPS: &[Step] = &[
     },
     Step::Key(Key::Tab),
     Step::SubmitText("alpha \"beta gamma\""),
+    Step::Phase("queued_template_runs_after_turn"),
     Step::WaitText {
-        text: "Review beta gamma then alpha.",
-        timeout: STREAM,
+        text: "queued message 1",
+        timeout: SETTLE,
     },
     Step::Custom(|harness| {
         super::fixture_release::release_fixture(harness, ".rho-fixture-release-reply")
@@ -257,8 +264,14 @@ const PROMPT_TEMPLATE_DURING_TURN_STEPS: &[Step] = &[
 
 pub(super) const PROMPT_TEMPLATE_DURING_TURN_SCENARIO: Scenario = Scenario::new(
     "prompt_template_during_turn",
-    "Complete a placeholder template and submit its arguments as steering",
+    "Complete a placeholder template mid-turn and queue it as a follow-up",
     SIZE,
     PROMPT_TEMPLATE_DURING_TURN_STEPS,
     /* smoke */ false,
 );
+
+fn wait_for_tab_completed_agents(harness: &mut PtyHarness) -> Result<()> {
+    harness.wait_for_screen("tab completed /agents", SETTLE, |screen| {
+        screen.text_before_cursor().ends_with("/agents ")
+    })
+}

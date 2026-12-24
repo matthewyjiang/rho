@@ -34,9 +34,22 @@ use rho_providers::{
 
 #[derive(Clone, Debug)]
 pub(super) struct PendingLoginComposer {
-    pub target: LoginTarget,
-    pub prompt: LoginPrompt,
-    pub finish: PendingLoginFinish,
+    /// What the prompt calls what the login signs in, such as `Codex`.
+    pub label: String,
+    pub stage: PendingLoginStage,
+}
+
+/// How far a pending interactive login got.
+#[derive(Clone, Debug)]
+pub(super) enum PendingLoginStage {
+    /// The daemon prepares its prompt, which an MCP server's discovery can
+    /// make take a while.
+    Preparing,
+    /// What the person opens to sign in, and how the login reaches success.
+    Prompted {
+        prompt: LoginPrompt,
+        finish: PendingLoginFinish,
+    },
 }
 
 /// How a pending interactive login reaches success.
@@ -45,8 +58,11 @@ pub(super) enum PendingLoginFinish {
     /// A background task waits for the provider's callback.
     ProviderCallback,
     /// The provider sends no callback, so Enter means the user approved and
-    /// accepts this handle.
-    UserConfirms(UnconfirmedAuthentication),
+    /// accepts this handle, which the daemon records for `target`.
+    UserConfirms {
+        target: LoginTarget,
+        authentication: UnconfirmedAuthentication,
+    },
 }
 
 #[cfg(test)]
@@ -170,10 +186,8 @@ pub(super) struct UsageUi {
     pub(in crate::tui) cache_stats: super::cache_stats::CacheStatsTracker,
     /// Non-main spend, claimed once per completed subagent/advisor/ping.
     pub(in crate::tui) extra: ExtraCosts,
-    /// Keep-warm ping scheduler, independent of billing and the prefix clock.
-    pub(in crate::tui) cache_warm: crate::cache_warm::CacheWarmer,
-    /// The counter the followed daemon session's host last reported, which
-    /// stands in for `cache_warm`'s own there.
+    /// The keep-warm counter the followed daemon session's host last
+    /// reported: `None` while it warms nothing.
     pub(in crate::tui) daemon_cache_warm: Option<crate::cache_warm::WarmProgress>,
     /// The followed daemon session's whole spend as its host last reported
     /// it, pings included: `None` before any report, `Some(None)` while
@@ -212,8 +226,6 @@ pub(super) enum StatusSource {
     #[default]
     Other,
     ToolSourcesLoading,
-    /// The keep-warm ping counter; cleared when warming stops.
-    CacheWarm,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -228,6 +240,7 @@ pub(super) enum ComposerMode {
     Input,
     Picker(UiPicker),
     SecretInput(SecretInput),
+    ProxyMonitor(Box<super::proxy_monitor::Wizard>),
     /// A daemon's secret ask: a masked field whose value goes only to the
     /// daemon.
     SecretAsk(super::secret_ask::SecretAskComposer),
@@ -239,6 +252,8 @@ pub(super) enum ComposerMode {
     Panel(PanelOverlay),
     /// Incremental find over the rendered transcript.
     TranscriptSearch(super::transcript_search::TranscriptSearch),
+    /// The keyboard is on the transcript's cards.
+    Cards(super::card_selection::CardSelection),
     Side,
 }
 
@@ -255,19 +270,21 @@ pub(super) enum PanelOverlay {
     Context(Box<super::context_overlay::ContextOverlay>),
     Spend(Box<super::spend_overlay::SpendOverlay>),
     Todo(super::todo_overlay::TodoOverlay),
-    Jobs(Box<super::jobs_view::JobsView>),
+    Background(Box<super::background_view::BackgroundView>),
+    Sessions(Box<super::sessions_view::SessionsView>),
 }
 
 impl ComposerMode {
     /// Whether a turn held while external tools load must keep waiting. Every mode
-    /// except plain input owns the keyboard, and during-turn key routing has no
-    /// arm for them, so releasing underneath one would leave it painted but
-    /// deaf to its own keys.
+    /// except plain input and the cards owns the keyboard, and during-turn key
+    /// routing has no arm for them, so releasing underneath one would leave it
+    /// painted but deaf to its own keys.
     pub(super) fn blocks_held_turn_start(&self) -> bool {
         match self {
-            Self::Input => false,
+            Self::Input | Self::Cards(_) => false,
             Self::Picker(_)
             | Self::SecretInput(_)
+            | Self::ProxyMonitor(_)
             | Self::SecretAsk(_)
             | Self::TextInput(_)
             | Self::InteractivePending(_)
@@ -280,18 +297,39 @@ impl ComposerMode {
         }
     }
 
-    /// Esc on the setup picker (or the empty setup composer) leaves setup.
-    /// Esc on a login overlay restores that step's picker instead.
-    pub(super) fn setup_escape_leaves_setup(&self) -> bool {
+    /// Whether this asks the person something for a session: see
+    /// [`super::request_focus`].
+    pub(super) fn is_request(&self) -> bool {
         match self {
-            Self::Input | Self::Picker(_) => true,
-            Self::SecretInput(_)
-            | Self::SecretAsk(_)
+            Self::Approval(_) | Self::Questionnaire(_) | Self::SecretAsk(_) => true,
+            Self::Input
+            | Self::Picker(_)
+            | Self::SecretInput(_)
+            | Self::ProxyMonitor(_)
             | Self::TextInput(_)
             | Self::InteractivePending(_)
             | Self::InlineChoice(_)
+            | Self::Panel(_)
+            | Self::TranscriptSearch(_)
+            | Self::Cards(_)
+            | Self::Side => false,
+        }
+    }
+
+    /// Whether a request can wait above this, which keeps the keyboard and
+    /// its rows: see [`super::request_focus`].
+    pub(super) fn lets_request_wait(&self) -> bool {
+        match self {
+            Self::Input | Self::Cards(_) => true,
+            Self::Approval(_)
             | Self::Questionnaire(_)
-            | Self::Approval(_)
+            | Self::SecretAsk(_)
+            | Self::Picker(_)
+            | Self::SecretInput(_)
+            | Self::ProxyMonitor(_)
+            | Self::TextInput(_)
+            | Self::InteractivePending(_)
+            | Self::InlineChoice(_)
             | Self::Panel(_)
             | Self::TranscriptSearch(_)
             | Self::Side => false,
@@ -369,7 +407,9 @@ pub(super) enum CommandChoiceKind {
     Builtin(&'static CommandSpec),
     BuiltinArgument(&'static commands::CommandArgumentChoice),
     /// A daemon-advertised command, completed verbatim and resolved by its host.
-    SessionCommand,
+    SessionCommand {
+        input: commands::CommandInput,
+    },
     /// One value a server suggested for the prompt argument under the cursor.
     /// Carries the char range it fills so picking it settles that argument
     /// alone, leaving the command and any other arguments as typed.
@@ -438,6 +478,8 @@ pub(super) struct ToolEntry {
     /// through [`Self::new`] drops it automatically.
     pub(in crate::tui) presentation: rho_protocol::display::Presentation,
     pub(in crate::tui) expanded: bool,
+    /// How a notification card shows while collapsed.
+    pub(in crate::tui) fold: CardFold,
     pub(in crate::tui) image: Option<FeedImage>,
     /// Wall clock for live shell elapsed (`timeout … · 1.2s`) while a shell
     /// call runs. Set when a tool starts running; preserved across card
@@ -452,6 +494,7 @@ impl Clone for ToolEntry {
         Self {
             presentation: self.presentation.clone(),
             expanded: self.expanded,
+            fold: self.fold,
             image: self.image.clone(),
             started_at: self.started_at,
             render_cache: None,
@@ -477,11 +520,29 @@ impl ToolEntry {
         Self {
             presentation: presentation.into(),
             expanded,
+            fold: CardFold::Preview,
             image,
             started_at,
             render_cache: None,
         }
     }
+
+    /// The entry, its notification card showing as `fold` says while
+    /// collapsed.
+    pub(in crate::tui) fn folded(mut self, fold: CardFold) -> Self {
+        self.fold = fold;
+        self
+    }
+}
+
+/// How a collapsed notification card shows; expanded, it shows whole.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(in crate::tui) enum CardFold {
+    /// Its routing, and its body up to the preview budget.
+    Preview,
+    /// Its title alone, on one line, as a message relayed into the
+    /// conversation shows ([`super::sent_message`]).
+    Line,
 }
 
 #[derive(Clone, Debug)]
@@ -497,25 +558,25 @@ pub(super) enum Entry {
     Error(String),
 }
 
-/// Streamed assistant text plus optional post-turn duration receipt.
+/// Streamed assistant text plus the receipt that closes its turn, if it did.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct AssistantEntry {
     pub(in crate::tui) text: String,
-    pub(in crate::tui) worked_for: Option<Duration>,
+    pub(in crate::tui) receipt: Option<super::turn_end::TurnReceipt>,
 }
 
 impl AssistantEntry {
     pub(super) fn new(text: impl Into<String>) -> Self {
         Self {
             text: text.into(),
-            worked_for: None,
+            receipt: None,
         }
     }
 
-    pub(super) fn summary_only(worked_for: Duration) -> Self {
+    pub(super) fn receipt_only(receipt: super::turn_end::TurnReceipt) -> Self {
         Self {
             text: String::new(),
-            worked_for: Some(worked_for),
+            receipt: Some(receipt),
         }
     }
 

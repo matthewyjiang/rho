@@ -5,7 +5,8 @@ use std::sync::Arc;
 
 use super::{DraftOptions, LaunchFlag, SettingOrigin, SettingOrigins};
 use crate::{
-    config::{AuthOrigin, Config},
+    agent::PERMISSION_CLASSIFIER_AGENT_ID,
+    config::{AuthOrigin, Config, InternalAgentModelConfig},
     permission::PermissionMode,
 };
 
@@ -45,7 +46,7 @@ fn applied_settings_show_in_the_options_and_carry() {
         match &change {
             wire::SessionChange::Model { model, .. } => draft.set_model(model, None),
             wire::SessionChange::FastMode { enabled } => draft.set_fast_mode(*enabled),
-            wire::SessionChange::PermissionMode { mode } => draft.set_permission_mode(*mode),
+            wire::SessionChange::PermissionMode { mode } => draft.set_permission_mode(*mode, &file),
             _ => unreachable!("only settings above"),
         }
         .expect("the draft takes the setting");
@@ -78,6 +79,97 @@ fn applied_settings_show_in_the_options_and_carry() {
     );
     carried.carry(&options, draft.origins());
     assert_eq!(carried.options(), options);
+}
+
+// Covers: a session not opened yet shows the config saved since for what
+// nobody chose, and keeps what someone did, as the session opens.
+// Owner: session options
+#[test]
+fn a_draft_follows_config_but_for_what_was_chosen() {
+    let mut draft = draft("openai-codex", "gpt-5.5", "codex");
+    let choice = wire::SessionChange::PermissionMode {
+        mode: wire::PermissionMode::Plan,
+    };
+    draft
+        .set_permission_mode(wire::PermissionMode::Plan, &Config::default())
+        .unwrap();
+    draft.chose(&choice, Arc::new(Config::default()));
+
+    let mut saved = Config::with_model("xai", "grok-4.7", "xai-oauth");
+    saved.permission_mode = PermissionMode::Supervised;
+    draft.follow_config(saved);
+
+    let options = draft.options();
+    assert_eq!(
+        (
+            options.model.current.model.as_str(),
+            options.permission_mode.current,
+            draft.origins().of(&choice),
+            draft.picked_model(),
+        ),
+        (
+            "grok-4.7",
+            wire::PermissionMode::Plan,
+            SettingOrigin::Chosen,
+            None,
+        )
+    );
+}
+
+// Covers: a config change never drops a choice the draft could not make
+// again: Auto once the classifier model is gone, which would leave the
+// session on the config's Bypass, and fast mode on a model without it. An
+// Auto carried from another session, which the daemon drops then, shows as
+// the config's mode at once.
+// Owner: session options
+#[test]
+fn a_draft_keeps_choices_the_new_config_would_refuse() {
+    let mut draft = draft("xai", "grok-4.7", "xai-oauth");
+    let file = Arc::new(Config::default());
+    let mut classifier = Config::default();
+    classifier.internal_agents.insert(
+        PERMISSION_CLASSIFIER_AGENT_ID.into(),
+        InternalAgentModelConfig::new("openai-codex".into(), "gpt-5.5".into(), "codex".into()),
+    );
+    let auto = wire::SessionChange::PermissionMode {
+        mode: wire::PermissionMode::Auto,
+    };
+    let fast = wire::SessionChange::FastMode { enabled: true };
+    draft
+        .set_permission_mode(wire::PermissionMode::Auto, &classifier)
+        .unwrap();
+    draft.chose(&auto, Arc::clone(&file));
+    draft.set_fast_mode(true).unwrap();
+    draft.chose(&fast, file);
+
+    let mut without = Config::with_model("xai", "grok-4.5", "xai-oauth");
+    without.permission_mode = PermissionMode::Bypass;
+    let mut carried = DraftOptions::new(classifier, Vec::new(), Vec::new(), Vec::new());
+    carried.carry(&draft.options(), draft.origins());
+    let carried_mode = carried.options().permission_mode.current;
+    carried.follow_config(without.clone());
+    assert_eq!(
+        (carried_mode, carried.options().permission_mode.current),
+        (wire::PermissionMode::Auto, wire::PermissionMode::Bypass)
+    );
+    draft.follow_config(without);
+    let mode = draft.options().permission_mode.current;
+    draft.follow_config(Config::with_model("xai", "grok-4.7", "xai-oauth"));
+
+    assert_eq!(
+        (
+            mode,
+            draft.origins().of(&auto),
+            draft.options().fast_mode,
+            draft.origins().of(&fast),
+        ),
+        (
+            wire::PermissionMode::Auto,
+            SettingOrigin::Chosen,
+            Some(wire::FastModeOptions { enabled: true }),
+            SettingOrigin::Chosen,
+        )
+    );
 }
 
 // Covers: a draft whose config chose no auth shows the provider's auth
@@ -159,7 +251,7 @@ fn refused_settings_leave_the_draft_unchanged() {
     let refused = [
         draft.set_fast_mode(true).is_err(),
         draft
-            .set_permission_mode(wire::PermissionMode::Auto)
+            .set_permission_mode(wire::PermissionMode::Auto, &Config::default())
             .is_err(),
         draft.set_model(&unknown, None).is_err(),
     ];
@@ -280,7 +372,7 @@ fn a_new_session_carries_only_chosen_settings() {
     let permission = wire::SessionChange::PermissionMode {
         mode: wire::PermissionMode::Supervised,
     };
-    old.set_permission_mode(wire::PermissionMode::Supervised)
+    old.set_permission_mode(wire::PermissionMode::Supervised, &made_on)
         .expect("supervised is offered");
     old.chose(&permission, Arc::clone(&made_on));
     let mut new = draft("openai-codex", "gpt-5.4", "codex");
@@ -319,4 +411,53 @@ fn a_new_session_carries_only_chosen_settings() {
             ],
         )
     );
+}
+
+// Covers: a mode change reads the classifier model as `config.toml` has it
+// now, as the daemon does: one saved after the draft was made, as
+// `/permissions auto` saves it, lets the draft take Auto, and a refusal
+// leaves the draft on the classifier it had.
+// Owner: session options
+#[test]
+fn auto_reads_the_classifier_saved_now() {
+    let with_classifier = || {
+        let mut config = Config::with_model("openai-codex", "gpt-5.5", "codex");
+        config.set_internal_agent_model_config(
+            PERMISSION_CLASSIFIER_AGENT_ID,
+            InternalAgentModelConfig::new("openai-codex".into(), "gpt-5.5".into(), "codex".into()),
+        );
+        config
+    };
+    let new_draft =
+        |config: Config| DraftOptions::new(config, vec!["codex".into()], Vec::new(), Vec::new());
+    let cases = [
+        (
+            "saved since the draft",
+            new_draft(Config::with_model("openai-codex", "gpt-5.5", "codex")),
+            with_classifier(),
+            true,
+        ),
+        (
+            "an Auto refused keeps the draft's",
+            new_draft(with_classifier()),
+            Config::default(),
+            false,
+        ),
+    ];
+    for (case, mut draft, now, takes) in cases {
+        let before = draft.options();
+
+        let taken = draft
+            .set_permission_mode(wire::PermissionMode::Auto, &now)
+            .is_ok();
+
+        assert_eq!(taken, takes, "{case}");
+        if !takes {
+            assert_eq!(
+                draft.options().permission_mode.available,
+                before.permission_mode.available,
+                "{case}"
+            );
+        }
+    }
 }

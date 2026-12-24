@@ -765,8 +765,12 @@ fn scrollbar_drag_release_does_not_toggle() {
         });
     }
     sync_view(&mut app, 80, 8);
-    app.scroll
-        .reveal(std::time::Instant::now(), HISTORY_SCROLLBAR_REVEAL_DURATION);
+    // Far longer than the real reveal so a stalled runner cannot hide the
+    // scrollbar before the drag reads the live clock.
+    app.scroll.reveal(
+        std::time::Instant::now(),
+        std::time::Duration::from_secs(60),
+    );
 
     app.handle_event(mouse(MouseEventKind::Down(MouseButton::Left), 79, 4));
     assert!(app.scroll.drag().is_some());

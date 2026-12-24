@@ -106,6 +106,7 @@ async fn serve(page: &'static str) -> std::net::SocketAddr {
                 let body = match request.split_whitespace().nth(1) {
                     Some("/") => page,
                     Some("/slow") => {
+                        // timing-ok: makes /slow navigation non-instant; no assertion on its timing
                         tokio::time::sleep(SLOW).await;
                         "<title>slow</title>"
                     }

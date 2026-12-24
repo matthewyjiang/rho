@@ -67,6 +67,7 @@ async fn serve(status: &'static str, body: Vec<u8>) -> String {
 }
 
 fn client() -> reqwest::Client {
+    #[allow(deprecated, reason = "tests use the provider rho ships")]
     let _ = rustls::crypto::ring::default_provider().install_default();
     reqwest::Client::builder().no_proxy().build().unwrap()
 }

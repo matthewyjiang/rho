@@ -1,7 +1,5 @@
 //! Minimal mode: the transcript lives in the terminal's native scrollback.
 
-use std::time::Duration;
-
 use anyhow::{Context, Result};
 
 use crate::{
@@ -98,7 +96,7 @@ fn run_session(harness: &mut PtyHarness) -> Result<()> {
     harness.wait_for_text("gpt-5.5", STARTUP)?;
 
     harness.set_phase("squeezed_stream");
-    harness.resize(SQUEEZED_ROWS, SIZE.cols)?;
+    harness.resize_and_wait_full_repaint(SQUEEZED_ROWS, SIZE.cols)?;
     harness.submit_text(FLOOD)?;
     // Every row the answer grows by while the pane has no room must reach
     // scrollback; a lost row never shows.
@@ -106,10 +104,10 @@ fn run_session(harness: &mut PtyHarness) -> Result<()> {
     harness.inject_key(&Key::Esc)?;
     wait_for_history(harness, "model interrupted", SETTLE)?;
     // Frames for the short screen must land before it grows, as a terminal
-    // reads them in order.
-    settle(harness)?;
-    harness.resize(SIZE.rows, SIZE.cols)?;
-    settle(harness)?;
+    // reads them in order; the idle composer is the cancelled turn's last.
+    harness.wait_for_text(IDLE_COMPOSER, SETTLE)?;
+    harness.resize_and_wait_full_repaint(SIZE.rows, SIZE.cols)?;
+    wait_for_rows_kept(harness, FLOOD_ROW, FLOOD_ROWS)?;
     let history = harness.screen().history_rows();
     assert_rows_kept(&history, FLOOD_ROW, FLOOD_ROWS)?;
 
@@ -120,7 +118,6 @@ fn run_session(harness: &mut PtyHarness) -> Result<()> {
     harness.wait_for_screen("the new session's header", SETTLE, |screen| {
         count_rows(&screen.history_rows(), SESSION_HEADER_MARK) > headers_before
     })?;
-    settle(harness)?;
     let history = harness.screen().history_rows();
     assert_rows_kept(&history, FLOOD_ROW, FLOOD_ROWS)?;
     let headers = count_rows(&history, SESSION_HEADER_MARK);
@@ -147,10 +144,15 @@ fn run_session(harness: &mut PtyHarness) -> Result<()> {
     );
 
     harness.set_phase("resize");
-    harness.resize(20, SIZE.cols)?;
-    settle(harness)?;
-    harness.resize(SIZE.rows, SIZE.cols)?;
-    settle(harness)?;
+    // Resize only once the turn's last frames landed, so the first frame
+    // after each resize is its repaint.
+    harness.wait_for_text(IDLE_COMPOSER, SETTLE)?;
+    // A resize repaints over several writes; each step lands once every row
+    // is back in order, and the final check names any row that never did.
+    for rows in [20, SIZE.rows] {
+        harness.resize_and_wait_full_repaint(rows, SIZE.cols)?;
+        wait_for_rows_kept(harness, &bulk_row(SECOND), BULK_ROWS)?;
+    }
     assert_rows_kept(
         &harness.screen().history_rows(),
         &bulk_row(SECOND),
@@ -166,7 +168,7 @@ fn run_session(harness: &mut PtyHarness) -> Result<()> {
 fn run_resume(harness: &mut PtyHarness) -> Result<()> {
     harness.set_phase("resume");
     harness.wait_for_text(&format!("{SECOND} line {BULK_ROWS}"), STARTUP)?;
-    settle(harness)?;
+    wait_for_rows_kept(harness, &bulk_row(SECOND), BULK_ROWS)?;
     let history = harness.screen().history_rows();
     assert_rows_once(&history, &bulk_row(SECOND), BULK_ROWS)?;
     let headers = count_rows(&history, SESSION_HEADER_MARK);
@@ -180,9 +182,8 @@ fn run_resume(harness: &mut PtyHarness) -> Result<()> {
     Ok(())
 }
 
-fn settle(harness: &mut PtyHarness) -> Result<()> {
-    harness.wait_for_quiet(Duration::from_millis(250), SETTLE)
-}
+/// The composer placeholder, shown only while no turn runs.
+const IDLE_COMPOSER: &str = "Type a message";
 
 /// Waits until a row in scrollback or on screen contains `needle`.
 fn wait_for_history(harness: &mut PtyHarness, needle: &str, timeout: WaitTimeout) -> Result<()> {
@@ -222,6 +223,18 @@ fn assert_rows_once(rows: &[String], label: &str, last: u32) -> Result<()> {
 
 /// A resize may repeat rows in scrollback, since vt100 pulls none back on a
 /// taller screen, but no row is lost or shows first out of order.
+/// Waits until [`assert_rows_kept`] holds; the caller asserts after it to
+/// name the rows still missing at the budget.
+fn wait_for_rows_kept(harness: &mut PtyHarness, label: &str, last: u32) -> Result<()> {
+    let wait = harness.wait_for_screen(&format!("{label:?} rows 1..={last}"), SETTLE, |screen| {
+        assert_rows_kept(&screen.history_rows(), label, last).is_ok()
+    });
+    match wait {
+        Ok(()) => Ok(()),
+        Err(_) => assert_rows_kept(&harness.screen().history_rows(), label, last),
+    }
+}
+
 fn assert_rows_kept(rows: &[String], label: &str, last: u32) -> Result<()> {
     let numbers = row_numbers(rows, label);
     let mut first_seen = Vec::new();

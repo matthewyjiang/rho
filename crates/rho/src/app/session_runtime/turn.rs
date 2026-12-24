@@ -7,6 +7,7 @@
 //! shows the events and answers the requests among them; see
 //! [`super::events`].
 
+use rho_protocol::MessageOrigin;
 use rho_sdk::{
     model::{MessageTime, ToolCall},
     RunOutcome, UserInput,
@@ -16,14 +17,18 @@ use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender};
 use super::{
     delegation::{Delegation, OfferedDisplays},
     events::{SessionEvent, TurnControl},
+    instructions::{InstructionSwitch, NextInstructions, Running},
+    origin_stamp::stamp_origin,
     persist::TurnCheckpoint,
     prompt_gate::ActiveWork,
-    pump::{pump, AppliedDisplays, ApprovalSource, EventSource, PumpSources},
+    pump::{pump, ApprovalSource, EventSource, PumpSources, TurnRecorder},
+    shown_outputs::CallWatcher,
     PromptScope, SessionRuntime,
 };
 use crate::app::background_delivery::BackgroundSources;
 use crate::config::Config;
 use crate::session::{tree::TurnEnd, workspace_checkpoint::CheckpointOutcome};
+use crate::tools::request_secret::SessionSecretAsks;
 
 /// A model turn: `model` is what the run sends, `display` the prompt as the
 /// user sent it, which the turn saves for display. `calls` run as one host
@@ -32,6 +37,9 @@ pub(crate) struct Turn {
     pub(crate) display: UserInput,
     pub(crate) model: UserInput,
     pub(crate) calls: Vec<ToolCall>,
+    /// Who wrote the prompt, when the person did not: saved with it, and
+    /// named to the model when another session sent it.
+    pub(crate) origin: Option<MessageOrigin>,
 }
 
 /// What a turn starts its run from: a prompt, or the history the session
@@ -112,7 +120,8 @@ impl TurnOutcome {
 }
 
 impl SessionRuntime {
-    /// Runs `turn` to its end within `prompt`, reporting through `io`.
+    /// Runs `turn` to its end within `prompt`, reporting through `io`, then
+    /// takes the secrets given during it out of the session's processes.
     /// Failures are saved with what the turn showed and reported to the
     /// session's hooks before they return; one on the provider's
     /// credentials has the next prompt renew them.
@@ -127,6 +136,17 @@ impl SessionRuntime {
         io: TurnIo,
         process_config: &Config,
     ) -> anyhow::Result<TurnOutcome> {
+        // Secrets a person gave during the turn reach its commands only
+        // (`request_secret`), however it ends. A session whose host asks for
+        // none, such as a delegated agent sharing its parent's environment,
+        // leaves them to the turn that asked.
+        let _secrets = match self.build.host.session_secret_asks {
+            SessionSecretAsks::Available => {
+                Some(self.build.host.environment.secrets_end_with_turn())
+            }
+            SessionSecretAsks::Unavailable => None,
+        };
+        let _active = self.activate_reasoning(prompt)?;
         let result = self
             .run_delegated(prompt, start.into(), io, process_config)
             .await;
@@ -150,13 +170,20 @@ impl SessionRuntime {
             &self.built.session,
             BackgroundSources {
                 peer_sessions: self.build.host.peer_sessions.as_ref(),
+                answers: self
+                    .build
+                    .host
+                    .starter_report
+                    .as_ref()
+                    .map(|report| report.questions().answers()),
                 ..BackgroundSources::of(&self.built.tools)
             },
             self.background_wait(),
             stored.as_ref(),
             self.storage.persistence(),
             &mut self.held_notices,
-        )?;
+        )?
+        .ends_on(self.build.host.starter_report.clone());
         let displays = delegation.offered_displays();
         // Children outlive a cancelled, failed, or step-limited prompt, as they
         // do across TUI turns: T3 Code cancels the open prompt to send each
@@ -185,12 +212,13 @@ impl SessionRuntime {
                 display,
                 model,
                 calls,
+                origin,
             }) => {
                 // Stamp before the checkpoint copies it, so the saved turn
                 // finds the exact message the run appends.
-                let model = model.stamped(MessageTime::now());
+                let model = stamp_origin(model, origin.as_ref()).stamped(MessageTime::now());
                 (
-                    self.install_turn_checkpoint(&display, &model),
+                    self.install_turn_checkpoint(&display, &model, origin),
                     RunInput::Prompt { model, calls },
                     Some(display),
                 )
@@ -217,7 +245,7 @@ impl SessionRuntime {
             {
                 io.emit(SessionEvent::TitleRequested(Box::new(job)));
             }
-            for text in self.reopen_notice.take().into_iter().chain(paused) {
+            for text in self.opening_notices.drain(..).chain(paused) {
                 io.emit(SessionEvent::Notice { text });
             }
             self.drive_run(prompt, &checkpoint, input, displays, io)
@@ -247,6 +275,7 @@ impl SessionRuntime {
         displays: OfferedDisplays,
         io: &mut TurnIo,
     ) -> anyhow::Result<TurnOutcome> {
+        let mut next_instructions = self.prepare_instructions().await;
         let started = match input {
             RunInput::Prompt { model, calls } if calls.is_empty() => {
                 self.built.session.start(model).await
@@ -283,9 +312,20 @@ impl SessionRuntime {
                 approvals: ApprovalSource::Receiver(approval_receiver.as_mut()),
                 plan_approvals: plan_approvals.as_mut(),
                 secret_asks: secret_asks.as_mut(),
-                displays: Some(AppliedDisplays {
+                recorder: Some(TurnRecorder {
                     offered: displays,
+                    watcher: CallWatcher::default(),
                     checkpoint,
+                }),
+                instructions: Some(InstructionSwitch {
+                    next: &mut next_instructions,
+                    running: Running {
+                        agent: &mut self.agent,
+                        template: &mut self.built.prompt_template,
+                        prompt: &mut self.built.prompt,
+                        diagnostics: &self.built.diagnostics,
+                        advisor: self.built.tools.advisor(),
+                    },
                 }),
                 hooks: self.built.runtime.hooks(),
                 session: self.built.session.id(),
@@ -302,12 +342,17 @@ impl SessionRuntime {
         if let Err(error) = pumped {
             run.cancel();
             let _ = run.outcome().await;
+            // It may have compacted without the pump there to hear of it.
+            if let NextInstructions::Move(_) = &next_instructions {
+                self.adopt_instructions(&mut next_instructions);
+            }
             io.emit(SessionEvent::RunClosed);
             self.persist_failed_turn(checkpoint);
             self.dispatch_failed(&error.to_string());
             return Err(error);
         }
         let outcome = run.outcome().await;
+        self.settle_reasoning_turn()?;
         // The committed turn is the settled context; in-run updates were estimates.
         let context = self.built.session.context_estimate();
         // A run whose last request followed a compaction starts no step that

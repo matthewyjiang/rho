@@ -290,7 +290,7 @@ impl Pump {
             return;
         }
         match routed {
-            Routed::Event { seq, event } => self.event(seq, event).await,
+            Routed::Event { seq, event, .. } => self.event(seq, event).await,
             Routed::Detached(reason) => self.detached(reason).await,
             Routed::Lost => self.end(Attachment::Stale, daemon::lost()),
         }

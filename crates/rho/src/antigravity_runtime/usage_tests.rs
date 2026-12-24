@@ -40,6 +40,24 @@ fn parses_agy_usage_report() {
     );
 }
 
+// Covers: arbitrary group and bucket names never become display text, but
+// the rows remain distinguishable and keep their values.
+// Owner: pure unit
+#[test]
+fn indexes_unrecognized_labels() {
+    let report = AGY_1_5_22_USAGE
+        .replace("Claude and GPT models", "private@example.invalid")
+        .replace(r#""window":"weekly""#, r#""window":"private label""#);
+    let windows = parse(report.as_bytes()).unwrap();
+    assert_eq!(
+        &windows[2..],
+        &[
+            window("Group 2 5-hour", 100.0, None),
+            window("Group 2 Window 2", 100.0, None),
+        ]
+    );
+}
+
 // Covers: a report agy marks as failed is an error, not an empty section.
 // Owner: pure unit
 #[test]

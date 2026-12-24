@@ -6,13 +6,15 @@ use rho_protocol::{
     AnswerStop, ApprovalAsk, ApprovalSource, Ask, Choice, CompactionId, CompactionStatus,
     CompactionTrigger, ContentBlock, InputAnswer, InputRequest, InputRequestId, InputTimeout,
     JobState, MessageId, Operation, PathScope, Question, QuestionAsk, Replay, Resolution,
-    RetryReason, Selection, SessionEvent, SteerId, ToolCallId as WireCallId, ToolCallUpdate,
-    ToolStatus, TurnError, TurnErrorKind, TurnId, TurnOutcome,
+    RetryReason, Selection, SessionEvent, SessionId, SteerId, ToolCallId as WireCallId,
+    ToolCallUpdate, ToolStatus, TurnError, TurnErrorKind, TurnId, TurnOutcome,
 };
 use rho_sdk::{ProviderErrorKind, ProviderStreamResetReason, SteeringId, ToolCallId};
 
 use super::{DaemonEvents, DaemonView, Rest, TurnState};
-use crate::tui::{activity::ProviderRetryHint, daemon_inputs::AnswerRefusal, StreamKind};
+use crate::tui::{
+    activity::ProviderRetryHint, daemon_inputs::AnswerRefusal, turn_end::TurnEnd, StreamKind,
+};
 
 // Covers: context tokens and cumulative spend have different meanings; a
 // later unknown price must clear spend rather than reusing the prior total.
@@ -136,7 +138,7 @@ fn a_title_that_lands_mid_turn_is_said_once_the_turn_rests() {
                 DaemonView::Turn(TurnState::Running) => "running".to_owned(),
                 DaemonView::Title(title) => format!("title {title}"),
                 DaemonView::Text { .. } => "text".to_owned(),
-                DaemonView::Turn(TurnState::Resting(_)) => "rest".to_owned(),
+                DaemonView::Turn(TurnState::Resting(..)) => "rest".to_owned(),
                 // Which title the notice names, not how it says so.
                 DaemonView::Notice(text) => {
                     let named = ["Generated", "Renamed"]
@@ -175,7 +177,7 @@ fn map(steps: Vec<Step>) -> Vec<DaemonView> {
     let mut views = Vec::new();
     for step in steps {
         match step {
-            Step::Event(event) => views.extend(events.map(event)),
+            Step::Event(event) => views.extend(events.map(event, /*origin*/ None)),
             Step::Reset => views.push(events.replay(Replay::Reset)),
             Step::Tail => views.push(events.replay(Replay::Tail)),
             Step::Attached(inputs, state) => {
@@ -184,6 +186,7 @@ fn map(steps: Vec<Step>) -> Vec<DaemonView> {
                     state,
                     Some(TurnId::new(TURN)),
                     /*turn_since*/ None,
+                    /*launch*/ None,
                 );
             }
             Step::ReplayEnded => views.extend(events.end_replay()),
@@ -221,11 +224,15 @@ fn replayed_text_is_marked_until_the_replay_ends() {
         JobState::Running,
         Some(TurnId::new(TURN)),
         /*turn_since*/ None,
+        /*launch*/ None,
     );
-    let during = replayed(events.map(chunk("m1")));
+    let during = replayed(events.map(chunk("m1"), /*origin*/ None));
     events.end_replay();
 
-    assert_eq!((during, replayed(events.map(chunk("m2")))), (true, false));
+    assert_eq!(
+        (during, replayed(events.map(chunk("m2"), /*origin*/ None))),
+        (true, false)
+    );
 }
 
 // Covers: a `/compact` turn is over once its job rests or the next prompt
@@ -329,7 +336,13 @@ fn a_live_retry_says_why_and_a_replayed_one_nothing() {
         reason,
         retry_after_ms,
     };
-    let hint = |reason| DaemonView::Retrying(Some(ProviderRetryHint { reason }));
+    let hint = |kind, wait| {
+        let reason = ProviderStreamResetReason::RetryableFailure {
+            kind,
+            retry_after: None,
+        };
+        DaemonView::Retrying(Some(ProviderRetryHint { reason, wait }))
+    };
     let mut events = DaemonEvents::default();
     events.replay(Replay::Reset);
     events.attached(
@@ -337,8 +350,9 @@ fn a_live_retry_says_why_and_a_replayed_one_nothing() {
         JobState::Running,
         Some(TurnId::new(TURN)),
         /*turn_since*/ None,
+        /*launch*/ None,
     );
-    let replayed = events.map(retry(RetryReason::RateLimit, None));
+    let replayed = events.map(retry(RetryReason::RateLimit, None), /*origin*/ None);
     events.end_replay();
     let live: Vec<_> = [
         retry(RetryReason::RateLimit, Some(5_000)),
@@ -346,7 +360,7 @@ fn a_live_retry_says_why_and_a_replayed_one_nothing() {
         retry(RetryReason::RequestFailed, None),
     ]
     .into_iter()
-    .flat_map(|event| events.map(event))
+    .flat_map(|event| events.map(event, /*origin*/ None))
     .collect();
 
     assert_eq!(
@@ -354,14 +368,8 @@ fn a_live_retry_says_why_and_a_replayed_one_nothing() {
         (
             Vec::new(),
             vec![
-                hint(ProviderStreamResetReason::RetryableFailure {
-                    kind: ProviderErrorKind::RateLimit,
-                    retry_after: Some(Duration::from_secs(5)),
-                }),
-                hint(ProviderStreamResetReason::RetryableFailure {
-                    kind: ProviderErrorKind::Other,
-                    retry_after: None,
-                }),
+                hint(ProviderErrorKind::RateLimit, Some(Duration::from_secs(5))),
+                hint(ProviderErrorKind::Other, None),
                 DaemonView::Retrying(None),
             ]
         )
@@ -441,8 +449,14 @@ fn provider_failed(message: &str) -> TurnOutcome {
     }
 }
 
+/// A turn at rest whose receipt says what `rest` alone does.
 fn resting(rest: Rest) -> DaemonView {
-    DaemonView::Turn(TurnState::Resting(rest))
+    let end = TurnEnd::of_rest(&rest);
+    rested(rest, end)
+}
+
+fn rested(rest: Rest, end: Option<TurnEnd>) -> DaemonView {
+    DaemonView::Turn(TurnState::Resting(rest, end))
 }
 
 fn steer() -> SteeringId {
@@ -692,6 +706,8 @@ fn session_events_map_to_transcript_views() {
 fn job_states_and_steers_map_to_turn_views() {
     let cases = [
         (
+            // With no status of its own before the rest, which puts queued
+            // work back in the composer first (#2712).
             "a cancelled turn rests interrupted",
             vec![
                 state(JobState::Running),
@@ -702,7 +718,6 @@ fn job_states_and_steers_map_to_turn_views() {
             vec![
                 DaemonView::Turn(TurnState::Running),
                 text(StreamKind::Assistant, "partial", true),
-                DaemonView::Status("model interrupted".into()),
                 resting(Rest::Interrupted),
             ],
         ),
@@ -730,7 +745,7 @@ fn job_states_and_steers_map_to_turn_views() {
             ],
             vec![
                 DaemonView::Error("provider refused the request".into()),
-                DaemonView::Turn(TurnState::Running),
+                DaemonView::Turn(TurnState::Queued),
                 resting(Rest::Failed {
                     error: "the turn failed".into(),
                 }),
@@ -826,6 +841,103 @@ fn job_states_and_steers_map_to_turn_views() {
     }
 }
 
+// Covers: a reply the provider cut off, the model refused or the step limit
+// ended does not read as a finished one, live or once its session opens
+// again; a reopened session says each end once, under that turn's rows, also
+// when a later turn runs, and says nothing of one that answered, whose time
+// the replay lacks.
+// Owner: tui daemon event mapping
+#[test]
+fn a_turn_that_ended_early_says_so_once() {
+    let cut = |stop| TurnOutcome::Answered {
+        text: String::new(),
+        stop,
+    };
+    let steps = TurnOutcome::MaxSteps {
+        text: String::new(),
+    };
+    let outcomes = [
+        (cut(AnswerStop::EndTurn), JobState::Completed, None),
+        (
+            cut(AnswerStop::MaxTokens),
+            JobState::Completed,
+            Some(TurnEnd::TokenLimit),
+        ),
+        (
+            cut(AnswerStop::Refusal),
+            JobState::Completed,
+            Some(TurnEnd::Refused),
+        ),
+        (steps, JobState::Completed, Some(TurnEnd::StepLimit)),
+        (
+            TurnOutcome::Cancelled,
+            JobState::Cancelled,
+            Some(TurnEnd::Stopped),
+        ),
+    ];
+    for (outcome, job, early) in outcomes {
+        let rest = || match job {
+            JobState::Cancelled => Rest::Interrupted,
+            _ => Rest::Ready,
+        };
+        let name = format!("{outcome:?}");
+        let live = map(vec![ended(outcome.clone()), state(job)]);
+        assert_eq!(
+            live,
+            vec![rested(rest(), early.or(Some(TurnEnd::Worked)))],
+            "live {name}"
+        );
+
+        let past = early.map(DaemonView::PastTurnEnd);
+        let reopened = map(vec![
+            Step::Reset,
+            Step::Attached(Vec::new(), job),
+            ended(outcome.clone()),
+            state(job),
+            Step::ReplayEnded,
+        ]);
+        let mut expected = vec![DaemonView::Clear];
+        expected.extend(past.clone());
+        expected.push(rested(rest(), early.is_none().then_some(TurnEnd::Worked)));
+        assert_eq!(reopened, expected, "reopened {name}");
+
+        let followed = map(vec![
+            Step::Reset,
+            Step::Attached(Vec::new(), JobState::Running),
+            Step::Event(SessionEvent::TurnEnded {
+                turn: TurnId::new("t0"),
+                outcome,
+            }),
+            user("next"),
+            Step::ReplayEnded,
+            state(JobState::Completed),
+        ]);
+        let mut expected = vec![DaemonView::Clear];
+        expected.extend(past);
+        expected.extend([
+            DaemonView::User("next".into()),
+            DaemonView::Turn(TurnState::Running),
+            resting(Rest::Ready),
+        ]);
+        assert_eq!(followed, expected, "a later turn after {name}");
+    }
+
+    // The daemon tells no outcome of a turn its own stop cut off.
+    let interrupted = map(vec![
+        Step::Reset,
+        Step::Attached(Vec::new(), JobState::Interrupted),
+        Step::ReplayEnded,
+    ]);
+    assert_eq!(
+        interrupted,
+        vec![
+            DaemonView::Clear,
+            DaemonView::PastTurnEnd(TurnEnd::Stopped),
+            rested(Rest::Interrupted, /*end*/ None),
+        ]
+    );
+}
+
 /// A write approval, request `id`.
 fn approval(id: u64) -> InputRequest {
     InputRequest {
@@ -844,6 +956,8 @@ fn approval(id: u64) -> InputRequest {
         timeout: None,
         asker: Default::default(),
         subagent: None,
+        told_starter: false,
+        held_by: None,
     }
 }
 
@@ -882,6 +996,8 @@ fn timed_question(id: u64) -> InputRequest {
         }),
         asker: Default::default(),
         subagent: None,
+        told_starter: false,
+        held_by: None,
     }
 }
 
@@ -908,7 +1024,8 @@ fn opened(request: InputRequest) -> DaemonView {
 // answered, the turn withdrew, or the daemon answered at its timeout closes
 // with a notice, one the TUI answered closes silently, and a refused answer
 // shows the request again only while it is still open. A queued timeout
-// whose clock starts reaches the TUI with its deadline.
+// whose clock starts reaches the TUI with its deadline, and a question
+// that moves to another holder shows as that holder's.
 // Owner: tui daemon event mapping
 #[test]
 fn input_requests_show_once_and_close_as_resolved() {
@@ -927,6 +1044,15 @@ fn input_requests_show_once_and_close_as_resolved() {
     let started = |id: u64, deadline_ms: u64| SessionEvent::InputTimeoutStarted {
         id: InputRequestId(id),
         deadline_ms,
+    };
+    let held_by = |id: u64, holder: Option<&str>| InputRequest {
+        held_by: holder.map(SessionId::new),
+        told_starter: holder.is_some(),
+        ..timed_question(id)
+    };
+    let moved = |id: u64, holder: Option<&str>| SessionEvent::InputHolderChanged {
+        id: InputRequestId(id),
+        held_by: holder.map(SessionId::new),
     };
     let cases = [
         (
@@ -1001,6 +1127,28 @@ fn input_requests_show_once_and_close_as_resolved() {
                 DaemonView::InputTimeoutStarted {
                     id: InputRequestId(4),
                     deadline_ms: 10,
+                },
+            ],
+        ),
+        (
+            "a question moved during the replay shows as its holder's; one moved live is told",
+            vec![
+                Step::Attached(
+                    vec![held_by(3, Some("orchestrator"))],
+                    JobState::WaitingForInput,
+                ),
+                Step::Event(moved(3, Some("lead"))),
+                Step::ReplayEnded,
+                requested(held_by(4, Some("lead"))),
+                Step::Event(moved(4, None)),
+            ],
+            vec![
+                DaemonView::Turn(TurnState::WaitingForInput),
+                opened(held_by(3, Some("lead"))),
+                opened(held_by(4, Some("lead"))),
+                DaemonView::InputHolderChanged {
+                    id: InputRequestId(4),
+                    held_by: None,
                 },
             ],
         ),

@@ -12,7 +12,10 @@ use crate::claude_runtime::{
 };
 
 use super::{
-    external_login::{CompleteAnnouncement, ExternalLoginSpec, LoginAuthCopy, LoginConfirm},
+    background_tasks::TaskId,
+    external_login::{
+        CompleteAnnouncement, ExternalLogin, ExternalLoginSpec, LoginAuthCopy, LoginConfirm,
+    },
     App, ComposerMode, Entry, InlineChoice, InlineChoiceModal, InlineChoiceOption,
     InlineChoicePending,
 };
@@ -113,11 +116,18 @@ impl App {
     }
 
     async fn run_claude_code_logout(&mut self) -> anyhow::Result<()> {
+        // A login's check still pending would report the sign-in this ends.
+        self.tasks
+            .abort(|id| *id == TaskId::ExternalLoginCheck(ExternalLogin::ClaudeCode));
         // Always run logout, then treat a fresh status query as the truth.
         // Child failure is extra detail only.
         let logout_result = auth::logout().await;
-        if let Err(ClaudeAuthError::BinaryMissing) = &logout_result {
-            self.insert_entry(&Entry::Error(ClaudeAuthError::BinaryMissing.to_string()));
+        if let Some(missing) = logout_result
+            .as_ref()
+            .err()
+            .filter(|error| error.cannot_start())
+        {
+            self.insert_entry(&Entry::Error(missing.to_string()));
             self.set_status("claude code logout failed");
             return Ok(());
         }
@@ -227,6 +237,7 @@ Cancel if you did not mean to sign in.",
 
 fn claude_login_spec() -> ExternalLoginSpec<ClaudeAuthStatus, ClaudeAuthError> {
     ExternalLoginSpec {
+        login: ExternalLogin::ClaudeCode,
         command_label: "claude-agent-acp --cli auth login",
         resolve: || executable::resolve(&Ambient::ThisProcess),
         login_args: auth::login_args(),
@@ -256,11 +267,10 @@ fn claude_login_spec() -> ExternalLoginSpec<ClaudeAuthStatus, ClaudeAuthError> {
             prompt_unsigned: App::prompt_claude_code_login,
             prompt_signed_in: App::prompt_claude_code_relogin,
             failed_status: "claude code login failed",
-            is_binary_missing: |error| matches!(error, ClaudeAuthError::BinaryMissing),
+            cannot_start: ClaudeAuthError::cannot_start,
         },
-        handoff_notice: auth::login_handoff_notice(),
+        handoff_notice: auth::login_handoff_notice().into(),
         handoff_status: auth::login_handoff_status(),
         complete_announcement: CompleteAnnouncement::StatusOnly,
-        after_success: None,
     }
 }

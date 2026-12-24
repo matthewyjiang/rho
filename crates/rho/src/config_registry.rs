@@ -5,6 +5,8 @@
 //! schema all walk [`AGENT_SETTINGS`]; the structured tables that stay
 //! hand-edited are listed in `config_load::FILE_ONLY`.
 
+use std::num::NonZeroUsize;
+
 use rho_protocol::{IntegerUnit, ModelRuntime};
 
 use super::setting::{
@@ -35,6 +37,9 @@ pub(crate) static AGENT_SETTINGS: &[&dyn AnySetting<Config>] = &[
     &ADVISOR_REASONING,
     &ENABLE_SUBAGENTS,
     &AGENT_CONCURRENCY,
+    &MAX_SESSION_DEPTH,
+    &MAX_PEER_CONVERSATION_HOPS,
+    &PROVIDER_MAX_RETRIES,
     &QUESTIONNAIRE_TIMEOUT,
     &WORKSPACE_REWIND,
     &KEEP_CACHE_WARM,
@@ -57,6 +62,7 @@ pub(crate) static AGENT_SETTINGS: &[&dyn AnySetting<Config>] = &[
     &FIRECRAWL_SEARCH_URL,
     &XAI_IMAGE_GENERATION,
     &WORKTREE_FROM_REMOTE,
+    &PUSH_GRACE,
     &CREDENTIAL_STORE,
 ];
 
@@ -302,24 +308,87 @@ static ENABLE_SUBAGENTS: Setting<Config, bool> = Setting {
     validate: any_value,
 };
 
-static AGENT_CONCURRENCY: Setting<Config, u64> = Setting {
+static AGENT_CONCURRENCY: Setting<Config, Option<NonZeroUsize>> = Setting {
     key: "behavior.agent_concurrency",
     // It sizes this daemon.
     meta: per_machine(daemon_wide(meta(
         "agent",
         Some("Subagents"),
         "Concurrent agents",
-        "Maximum delegated agents running at once, including background ones.",
+        "Maximum delegated agents running at once, including background ones. \"unlimited\" turns the cap off.",
         Apply::Immediately,
     ))),
     // Receipt for the ceiling: `MAX_AGENT_CONCURRENCY`.
     spec: IntegerSpec {
         min: 1,
-        max: Some(super::MAX_AGENT_CONCURRENCY as u64),
+        max: Some(super::MAX_AGENT_CONCURRENCY.get() as u64),
         unit: None,
     },
-    get: |config| config.agent_concurrency as u64,
-    set: |config, slots| config.agent_concurrency = slots as usize,
+    get: |config| config.agent_concurrency,
+    set: |config, slots| config.agent_concurrency = slots,
+    validate: any_value,
+};
+
+static MAX_SESSION_DEPTH: Setting<Config, u64> = Setting {
+    key: "behavior.max_session_depth",
+    meta: meta(
+        "agent",
+        Some("Subagents"),
+        "Session depth",
+        "Deepest a session started through the sessions tool may run: depth 1 for one a person's session starts, one more for each session in between. A tripwire against runaway recursion, not a sandbox.",
+        Apply::NextSession,
+    ),
+    // The ceiling is the type's: a larger depth turns the tripwire off
+    // anyway. Receipt for the default: `DEFAULT_MAX_SESSION_DEPTH`.
+    spec: IntegerSpec {
+        min: 1,
+        max: Some(u32::MAX as u64),
+        unit: None,
+    },
+    get: |config| u64::from(config.max_session_depth),
+    set: |config, depth| config.max_session_depth = depth as u32,
+    validate: any_value,
+};
+
+static MAX_PEER_CONVERSATION_HOPS: Setting<Config, u64> = Setting {
+    key: "behavior.max_peer_conversation_hops",
+    meta: meta(
+        "agent",
+        Some("Subagents"),
+        "Peer conversation hops",
+        "Most prompts two sessions that did not start each other may send each other in reply, since a person last prompted either. A person's prompt to either starts the count over. A tripwire against sessions replying to each other forever.",
+        Apply::NextSession,
+    ),
+    // The ceiling is the type's: a larger count turns the tripwire off
+    // anyway. Receipt for the default: `DEFAULT_MAX_PEER_CONVERSATION_HOPS`.
+    spec: IntegerSpec {
+        min: 1,
+        max: Some(u32::MAX as u64),
+        unit: None,
+    },
+    get: |config| u64::from(config.max_peer_conversation_hops),
+    set: |config, hops| config.max_peer_conversation_hops = hops as u32,
+    validate: any_value,
+};
+
+static PROVIDER_MAX_RETRIES: Setting<Config, u64> = Setting {
+    key: "behavior.provider_max_retries",
+    meta: meta(
+        "agent",
+        Some("Provider"),
+        "Provider retries",
+        "Most times a turn asks the model provider again after a failure that may pass, such as a refused connection. Waits double from 1 second up to 5 minutes, so 9 retries last about 8.5 minutes, or up to 45 if the provider asks for longer waits. An automatic compaction gets as many of its own. 0 means no retries.",
+        Apply::NextSession,
+    ),
+    // The ceiling is the type's: the wait is capped, so no count overflows.
+    // Receipt for the default: `DEFAULT_PROVIDER_MAX_RETRIES`.
+    spec: IntegerSpec {
+        min: 0,
+        max: Some(u32::MAX as u64),
+        unit: None,
+    },
+    get: |config| u64::from(config.provider_max_retries),
+    set: |config, retries| config.provider_max_retries = retries as u32,
     validate: any_value,
 };
 
@@ -671,6 +740,25 @@ static WORKTREE_FROM_REMOTE: Setting<Config, bool> = Setting {
     validate: any_value,
 };
 
+static PUSH_GRACE: Setting<Config, u64> = Setting {
+    key: "push.grace_secs",
+    meta: daemon_wide(meta(
+        "notifications",
+        None,
+        "Push grace period",
+        "Seconds a request waits for an answer before its push notification goes, so one answered at the desk doesn't buzz your phone. Applies once push is set up (rho daemon push setup).",
+        Apply::Immediately,
+    )),
+    spec: IntegerSpec {
+        min: 0,
+        max: Some(3600),
+        unit: Some(IntegerUnit::Seconds),
+    },
+    get: |config| config.push_grace_secs,
+    set: |config, seconds| config.push_grace_secs = seconds,
+    validate: any_value,
+};
+
 /// Changed only through `rho/auth/choose_store`, which checks the store
 /// can be reached.
 static CREDENTIAL_STORE: Setting<Config, Option<CredentialStoreBackend>> = Setting {
@@ -701,7 +789,7 @@ fn endpoint_url(url: &Option<String>) -> Result<(), String> {
     }
 }
 
-fn internal_agent_model(config: &Config, id: &str) -> Option<ModelSetting> {
+pub(super) fn internal_agent_model(config: &Config, id: &str) -> Option<ModelSetting> {
     let selection = config.internal_agents.get(id)?;
     Some(match &selection.target {
         InternalAgentTarget::Rho(rho) => ModelSetting::Rho {
@@ -719,7 +807,7 @@ fn internal_agent_model(config: &Config, id: &str) -> Option<ModelSetting> {
 }
 
 /// Replaces an internal agent's model, keeping its reasoning override.
-fn set_internal_agent_model(config: &mut Config, id: &str, model: Option<ModelSetting>) {
+pub(super) fn set_internal_agent_model(config: &mut Config, id: &str, model: Option<ModelSetting>) {
     // A choice, or a reset, replaces an entry waiting for a conversation
     // model.
     config.waiting_internal_agents.remove(id);

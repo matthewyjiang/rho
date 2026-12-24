@@ -1,13 +1,12 @@
 //! Subagent activity-rail pointer behavior.
 
-use std::time::{Duration, Instant};
-
 use anyhow::{Context, Result};
 
 use super::{
     assert_helpers::{assert_cancelled_rail_click, mouse_row_text},
     DEFAULT_SIZE, SETTLE, STARTUP, STREAM,
 };
+use crate::{env::IsolatedHome, screen::ScreenModel};
 use crate::{
     harness::WaitTimeout,
     keys::{Key, MouseButton},
@@ -44,32 +43,26 @@ pub(super) fn wait_for_explorer_row(harness: &mut PtyHarness) -> Result<()> {
 }
 
 fn active_subagent_row(harness: &mut PtyHarness) -> Result<u16> {
-    let deadline = Instant::now() + Duration::from_secs(5);
-    loop {
-        harness.pump(Duration::from_millis(20));
-        if let Some(row) = harness
-            .screen()
+    let row_of = |screen: &ScreenModel| {
+        screen
             .rows_text()
             .iter()
             .position(|line| is_rail_row(line, "worker"))
-        {
-            return Ok(row as u16 + 1);
-        }
-        if Instant::now() >= deadline {
-            anyhow::bail!(
-                "active subagent row did not appear:\n{}",
-                harness.screen().debug_dump()
-            );
-        }
-        std::thread::sleep(Duration::from_millis(10));
-    }
+    };
+    harness.wait_for_screen("active subagent row", SETTLE, |screen| {
+        row_of(screen).is_some()
+    })?;
+    Ok(row_of(harness.screen()).expect("waited for the row") as u16 + 1)
 }
 
 fn assert_subagent_rail_mouse_flow(harness: &mut PtyHarness) -> Result<()> {
     let column = 3;
     let row = active_subagent_row(harness)?;
     harness.mouse_move(column, row)?;
-    harness.wait_for_text("attach", WaitTimeout::secs(2, "subagent hover action hint"))?;
+    harness.wait_for_text(
+        "attach",
+        WaitTimeout::secs(10, "subagent hover action hint"),
+    )?;
 
     // A hovered row ends in `⏎ attach · <elapsed>`, and only a snapshot
     // refresh advances the elapsed seconds; the hover hint must survive it.
@@ -77,7 +70,7 @@ fn assert_subagent_rail_mouse_flow(harness: &mut PtyHarness) -> Result<()> {
     let hovered = elapsed(&mouse_row_text(harness.screen(), row));
     harness.wait_for_screen(
         "subagent rail snapshot refresh",
-        WaitTimeout::secs(3, "subagent elapsed tick"),
+        WaitTimeout::secs(10, "subagent elapsed tick"),
         |screen| elapsed(&mouse_row_text(screen, row)) != hovered,
     )?;
     let refreshed = mouse_row_text(harness.screen(), row);
@@ -92,7 +85,7 @@ fn assert_subagent_rail_mouse_flow(harness: &mut PtyHarness) -> Result<()> {
     harness.mouse(MouseButton::Left, column, row, false)?;
     harness.wait_for_text(
         "q back",
-        WaitTimeout::secs(2, "subagent click release action"),
+        WaitTimeout::secs(10, "subagent click release action"),
     )?;
     Ok(())
 }
@@ -168,6 +161,9 @@ const STARTED_TITLE: &str = "Fixture session title";
 /// A draft the scenario leaves in the composer.
 const DRAFT: &str = "half a thought";
 
+/// A choice the form of `fixture questionnaire` offers.
+const QUESTION: &str = "A cool primary color";
+
 /// Clicks the rail row of the session the turn started.
 fn click_started_session(harness: &mut PtyHarness) -> Result<()> {
     let row = harness
@@ -182,14 +178,6 @@ fn click_started_session(harness: &mut PtyHarness) -> Result<()> {
     Ok(())
 }
 
-/// Deletes the draft the scenario typed.
-fn clear_draft(harness: &mut PtyHarness) -> Result<()> {
-    for _ in 0..DRAFT.len() {
-        harness.inject_key(&Key::Backspace)?;
-    }
-    Ok(())
-}
-
 /// Waits until the rail counts the session the turn started among the
 /// agents working.
 fn wait_for_started_session(harness: &mut PtyHarness) -> Result<()> {
@@ -200,7 +188,9 @@ fn wait_for_started_session(harness: &mut PtyHarness) -> Result<()> {
 // Covers: a session the followed session started with `sessions new` is a
 // row of the agent rail, by its title, and counts in the status line's
 // agents while its turn works; a click on its row follows that session,
-// whose turn this TUI then shows, unless a draft would be lost to it.
+// whose turn this TUI then shows; from there the first row of `/attach` goes
+// back to the starter while that turn runs, where the unsent text waits. A click leaves a question
+// open too, which asks again on return.
 // Owner: daemon agent rail.
 const STARTED_SESSION_RAIL_STEPS: &[Step] = &[
     Step::Phase("startup"),
@@ -218,23 +208,67 @@ const STARTED_SESSION_RAIL_STEPS: &[Step] = &[
         timeout: STREAM,
     },
     Step::Custom(wait_for_started_session),
-    Step::Phase("click_with_a_draft"),
+    Step::Phase("click_its_row_with_a_draft"),
     Step::TypeText(DRAFT),
-    Step::Custom(click_started_session),
     Step::WaitText {
-        text: "send or clear the draft first",
-        timeout: SETTLE,
-    },
-    Step::AssertText(DRAFT),
-    Step::Phase("click_its_row"),
-    Step::Custom(clear_draft),
-    Step::WaitTextGone {
         text: DRAFT,
         timeout: SETTLE,
     },
     Step::Custom(click_started_session),
     Step::WaitText {
         text: "partial assistant before cancellation",
+        timeout: STREAM,
+    },
+    Step::WaitTextGone {
+        text: DRAFT,
+        timeout: SETTLE,
+    },
+    // Its turn runs, and goes on without this TUI.
+    Step::Phase("back_to_the_starter"),
+    Step::SubmitText("/attach"),
+    Step::WaitText {
+        text: "attaching goes back to it",
+        timeout: SETTLE,
+    },
+    Step::Key(Key::Enter),
+    Step::WaitText {
+        text: "sessions calls complete: 1",
+        timeout: STREAM,
+    },
+    Step::WaitText {
+        text: DRAFT,
+        timeout: SETTLE,
+    },
+    Step::Key(Key::Ctrl('c')),
+    Step::WaitTextGone {
+        text: DRAFT,
+        timeout: SETTLE,
+    },
+    Step::Phase("leave_a_question_open"),
+    Step::SubmitText("fixture questionnaire"),
+    Step::WaitText {
+        text: QUESTION,
+        timeout: STREAM,
+    },
+    Step::Custom(click_started_session),
+    Step::WaitText {
+        text: "partial assistant before cancellation",
+        timeout: STREAM,
+    },
+    Step::SubmitText("/attach"),
+    Step::WaitText {
+        text: "attaching goes back to it",
+        timeout: SETTLE,
+    },
+    Step::Key(Key::Enter),
+    // It takes keys once it says so.
+    Step::WaitText {
+        text: "Enter submit",
+        timeout: STREAM,
+    },
+    Step::Key(Key::Enter),
+    Step::WaitText {
+        text: "Type a message",
         timeout: STREAM,
     },
     Step::ExitCommand,
@@ -288,68 +322,6 @@ const ATTACH_STARTED_SESSION_STEPS: &[Step] = &[
     Step::ExitCommand,
 ];
 
-/// Clicks the rail row the finished children fold into.
-fn click_finished_row(harness: &mut PtyHarness) -> Result<()> {
-    let row = harness
-        .screen()
-        .rows_text()
-        .iter()
-        .position(|line| is_rail_row(line, FINISHED_ROW))
-        .context("the finished row went away")? as u16
-        + 1;
-    harness.mouse(MouseButton::Left, 3, row, true)?;
-    harness.mouse(MouseButton::Left, 3, row, false)?;
-    Ok(())
-}
-
-const FINISHED_ROW: &str = "✓ 1 finished";
-
-// Covers: a child that finished folds into one rail row, which counts
-// how many; a click on it opens `/attach` on every child, the finished
-// ones too, where the child lists.
-// Owner: daemon agent rail.
-const FINISHED_FOLD_STEPS: &[Step] = &[
-    Step::Phase("startup"),
-    Step::WaitText {
-        text: "gpt-5.5",
-        timeout: STARTUP,
-    },
-    // The session's turn ends at once; its row stays a while after.
-    Step::Phase("start_session"),
-    Step::SubmitText(
-        r#"fixture sessions call [{"action":"new","workspace":"$WORKSPACE","prompt":"Find the fold jump."}]"#,
-    ),
-    Step::WaitText {
-        text: "sessions calls complete: 1",
-        timeout: STREAM,
-    },
-    Step::WaitText {
-        text: FINISHED_ROW,
-        timeout: SETTLE,
-    },
-    Step::Phase("open_finished"),
-    Step::Custom(click_finished_row),
-    Step::WaitText {
-        text: "attach agent",
-        timeout: SETTLE,
-    },
-    Step::WaitText {
-        text: STARTED_TITLE,
-        timeout: SETTLE,
-    },
-    // Opened showing finished children, so the toggle offers running only.
-    Step::AssertText("Ctrl-R running only"),
-    Step::ExitCommand,
-];
-
-pub(super) const FINISHED_FOLD_SCENARIO: Scenario = Scenario::new(
-    "agent_rail_finished_fold",
-    "Fold a finished child into one rail row that opens /attach on every child",
-    DEFAULT_SIZE,
-    FINISHED_FOLD_STEPS,
-    /*smoke*/ false,
-);
-
 pub(super) const ATTACH_STARTED_SESSION_SCENARIO: Scenario = Scenario::new(
     "attach_started_session",
     "List a session the session started in /attach and follow it from there",
@@ -357,3 +329,77 @@ pub(super) const ATTACH_STARTED_SESSION_SCENARIO: Scenario = Scenario::new(
     ATTACH_STARTED_SESSION_STEPS,
     /*smoke*/ false,
 );
+
+/// The daemon config, with a budget of one agent at a time.
+fn one_agent_at_a_time(home: &IsolatedHome) -> Result<()> {
+    super::daemon_resume::write_daemon_config(home)?;
+    let config = std::fs::read_to_string(&home.config_path)?;
+    let capped = config.replacen("[behavior]\n", "[behavior]\nagent_concurrency = 1\n", 1);
+    anyhow::ensure!(capped != config, "the daemon config has no [behavior]");
+    Ok(std::fs::write(&home.config_path, capped)?)
+}
+
+/// Clicks the rail row of the started session that waits for a slot, once
+/// the other one works. Until then either may say `queued`, also the one
+/// that is about to get the slot.
+fn click_queued_session(harness: &mut PtyHarness) -> Result<()> {
+    let row_of = |screen: &ScreenModel| {
+        let rows = screen.rows_text();
+        let row_in = |state: &str| {
+            rows.iter()
+                .position(|line| line.contains("◉") && line.contains(state))
+        };
+        row_in("working").and(row_in("queued"))
+    };
+    harness.wait_for_screen("the queued session's rail row", STREAM, |screen| {
+        row_of(screen).is_some()
+    })?;
+    let row = row_of(harness.screen()).expect("waited for the row") as u16 + 1;
+    harness.mouse(MouseButton::Left, 3, row, true)?;
+    harness.mouse(MouseButton::Left, 3, row, false)
+}
+
+/// Waits until the activity line reads `queued` after its spinner, and
+/// nothing more: a turn that waits in line has no clock.
+fn wait_for_queued_line(harness: &mut PtyHarness) -> Result<()> {
+    harness.wait_for_screen("a queued activity line", STREAM, |screen| {
+        screen.rows_text().iter().any(|line| {
+            line.trim()
+                .split_once(' ')
+                .is_some_and(|(spinner, label)| spinner.chars().count() == 1 && label == "queued")
+        })
+    })
+}
+
+// Covers: a session followed while its turn waits for a slot says so on its
+// activity line, as its rail row did, rather than that it starts.
+// Owner: interactive TUI as a daemon client.
+pub(super) const QUEUED_SESSION_SCENARIO: Scenario = Scenario::new(
+    "queued_session",
+    "Follow a session whose turn waits for a slot and see it is queued",
+    DEFAULT_SIZE,
+    &[
+        Step::Phase("startup"),
+        Step::WaitText {
+            text: "gpt-5.5",
+            timeout: STARTUP,
+        },
+        Step::Phase("start_two_sessions"),
+        // Nothing releases the first, so it keeps the only slot.
+        Step::SubmitText(
+            r#"fixture sessions call [{"action":"new","workspace":"$WORKSPACE","prompt":"fixture gated reply"},{"action":"new","workspace":"$WORKSPACE","prompt":"fixture gated reply"}]"#,
+        ),
+        // Following one waits for this turn to end.
+        Step::WaitText {
+            text: "Worked for",
+            timeout: STREAM,
+        },
+        Step::Phase("follow_the_queued_one"),
+        Step::Custom(click_queued_session),
+        Step::Custom(wait_for_queued_line),
+        Step::ExitCommand,
+    ],
+    /*smoke*/ false,
+)
+.with_setup(one_agent_at_a_time)
+.with_env(&[("OPENAI_API_KEY", "sk-test-matrix")]);

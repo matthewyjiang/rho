@@ -22,17 +22,21 @@
 //! of a client.
 
 use std::{
-    collections::{HashSet, VecDeque},
+    collections::VecDeque,
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
 use futures_util::FutureExt;
-use rho_protocol::{InputAnswer, InputAsker, InputRequest, InputRequestId, InputTimeout};
-use rho_sdk::{ApprovalDecision, HostInputRequest};
+use rho_protocol::{
+    display::{Presentation, ToolCard, ToolHeader},
+    InputAnswer, InputAsker, InputRequest, InputRequestId, InputTimeout, JobSummary, SessionId,
+};
+use rho_sdk::{ApprovalDecision, HostInputRequest, ToolCallId};
 use tokio::sync::oneshot;
 
 use super::{
     daemon_asks::{approval_answer, plan_answer, questions_answer, secret_answer, DaemonPrompt},
+    questionnaire::Attention,
     secret_ask::SecretReply,
     App, ComposerMode, DefaultTerminal, Entry, QuestionAnswerRequest, QuestionnaireCancelReason,
     QuestionnaireReply, QuestionnaireResponseChannel,
@@ -44,18 +48,13 @@ use crate::permission::PermissionMode;
 pub(super) struct DaemonAnswers {
     shown: Option<Shown>,
     waiting: VecDeque<InputRequest>,
-    /// Requests whose questions the person cancelled: their closing goes
-    /// unsaid.
-    cancelled: HashSet<InputRequestId>,
-    /// The person's cancel of questions cancelled the running turn, whose
-    /// end then says the questionnaire was cancelled.
-    questions_cancelled_turn: bool,
 }
 
 /// The request whose prompt is open.
 struct Shown {
     id: InputRequestId,
-    asker: InputAsker,
+    /// The call of this session's turn that asks, if one does.
+    call: Option<ToolCallId>,
     reply: Reply,
     /// Whether the request still times out, so the person's first touch of
     /// its form holds it.
@@ -76,12 +75,6 @@ enum Reply {
 /// What the person did at the open prompt.
 enum Reaction {
     Answer(InputAnswer),
-    /// Cancelled a plan approval, which cancels the turn.
-    CancelTurn,
-    /// Cancelled questions: dismisses them, then, when they are the turn's
-    /// own, cancels the turn if one runs. The dismiss comes
-    /// first: the cancel alone would leave a subagent's question waiting.
-    DismissQuestions(InputAsker),
     /// The prompt closed without a reply: another client may answer.
     Nothing,
 }
@@ -115,9 +108,7 @@ impl App {
                 .waiting
                 .retain(|request| request.id != id);
         }
-        if !self.daemon_answers.cancelled.remove(&id) {
-            self.insert_entry(&Entry::Notice(notice));
-        }
+        self.insert_entry(&Entry::Notice(notice));
         self.show_next_daemon_input().await;
     }
 
@@ -140,8 +131,38 @@ impl App {
             return;
         };
         shown.times_out = false;
-        if let ComposerMode::Questionnaire(questionnaire) = self.input_ui.composer_mut() {
+        if let ComposerMode::Questionnaire(questionnaire) = self.input_ui.request_or_composer_mut()
+        {
             questionnaire.pause_timeout();
+        }
+    }
+
+    /// Question `id` moved to `held_by`, a session, or the person: its
+    /// form, when open, asks the person, or says which session it asks.
+    pub(super) async fn daemon_input_holder_changed(
+        &mut self,
+        id: InputRequestId,
+        held_by: Option<SessionId>,
+    ) {
+        if let Some(request) = self
+            .daemon_answers
+            .waiting
+            .iter_mut()
+            .find(|request| request.id == id)
+        {
+            request.set_held_by(held_by.clone());
+        }
+        if self
+            .daemon_answers
+            .shown
+            .as_ref()
+            .is_none_or(|shown| shown.id != id)
+        {
+            return;
+        }
+        match held_by {
+            Some(holder) => self.set_status(asking_session(Some(&holder))),
+            None => self.ask_user_for_questionnaire().await,
         }
     }
 
@@ -159,7 +180,8 @@ impl App {
         if !shown.is_some_and(|shown| shown.id == id && shown.times_out) {
             return;
         }
-        if let ComposerMode::Questionnaire(questionnaire) = self.input_ui.composer_mut() {
+        if let ComposerMode::Questionnaire(questionnaire) = self.input_ui.request_or_composer_mut()
+        {
             questionnaire.start_countdown(remaining_until(deadline_ms), Instant::now());
         }
     }
@@ -170,25 +192,32 @@ impl App {
     pub(super) fn drop_daemon_inputs(&mut self) {
         self.withdraw_daemon_prompt();
         self.daemon_answers.waiting.clear();
-        self.daemon_answers.cancelled.clear();
-        self.daemon_answers.questions_cancelled_turn = false;
     }
 
-    /// Whether the person's cancel of questions cancelled the turn that
-    /// ended; read once, as the turn's end shows.
-    pub(super) fn take_questions_cancelled_turn(&mut self) -> bool {
-        std::mem::take(&mut self.daemon_answers.questions_cancelled_turn)
+    /// Whether a `questionnaire` call asks the open questions, whose card
+    /// shows their answers once the call ends.
+    pub(super) fn shown_questions_have_card(&self) -> bool {
+        let shown = self.daemon_answers.shown.as_ref();
+        let card = shown
+            .and_then(|shown| shown.call.as_ref())
+            .and_then(|call| self.turn.tool_calls().running.get(call))
+            .map(|entry| &entry.presentation);
+        matches!(
+            card,
+            Some(Presentation::Card(ToolCard {
+                header: ToolHeader::Call { verb, .. },
+                ..
+            })) if verb == crate::questionnaire::TOOL_NAME
+        )
     }
 
     /// Sends the open prompt's reply to the daemon once the person gave it,
     /// or holds its request once they started on it, then shows the next
     /// waiting request; run after each terminal event the running turn
-    /// handles. While `cancelling`, as when that event cancels the turn,
-    /// nothing new shows: the turn's end closes what it still asks.
+    /// handles.
     pub(super) async fn answer_daemon_input(
         &mut self,
         terminal: &mut DefaultTerminal,
-        cancelling: bool,
     ) -> anyhow::Result<()> {
         match self.take_daemon_reaction() {
             None => self.hold_touched_daemon_input(terminal).await?,
@@ -196,36 +225,9 @@ impl App {
                 self.info.session.daemon.answer(id, answer).await;
                 self.show_taken_daemon_views(terminal).await?;
             }
-            // The cancel withdraws the request.
-            Some((id, Reaction::CancelTurn)) => {
-                self.daemon_answers.cancelled.insert(id);
-                self.cancel_daemon_turn().await;
-                return Ok(());
-            }
-            Some((id, Reaction::DismissQuestions(asker))) => {
-                self.daemon_answers.cancelled.insert(id);
-                self.info
-                    .session
-                    .daemon
-                    .answer(id, InputAnswer::Dismiss)
-                    .await;
-                // An asker a newer daemon names is taken for the turn, as
-                // before the daemon said whose a request is.
-                let turns_question = !matches!(asker, InputAsker::Subagent);
-                if turns_question && self.daemon_turn_runs() {
-                    self.daemon_answers.questions_cancelled_turn = true;
-                    self.cancel_daemon_turn().await;
-                    return Ok(());
-                }
-                self.show_taken_daemon_views(terminal).await?;
-            }
             Some((_, Reaction::Nothing)) => {}
         }
-        // Run on every event, so requests a failed cancel left waiting
-        // show at the next key.
-        if !cancelling {
-            self.show_next_daemon_input().await;
-        }
+        self.show_next_daemon_input().await;
         Ok(())
     }
 
@@ -238,8 +240,7 @@ impl App {
     ) -> anyhow::Result<bool> {
         let shown = |app: &Self| app.daemon_answers.shown.as_ref().map(|shown| shown.id);
         let before = shown(self);
-        self.answer_daemon_input(terminal, /*cancelling*/ false)
-            .await?;
+        self.answer_daemon_input(terminal).await?;
         Ok(shown(self) != before)
     }
 
@@ -279,18 +280,17 @@ impl App {
                 Err(_) => Reaction::Nothing,
             },
             Reply::PlanApproval { reply, modes } => {
-                questionnaire_reaction(reply.now_or_never()?, |response| {
+                // Dismissed, it says no more than its own refusal.
+                let dismissed = InputAnswer::KeepPlanning { feedback: None };
+                questionnaire_reaction(reply.now_or_never()?, dismissed, |response| {
                     plan_answer(response, modes)
                 })
             }
-            Reply::Questions(reply) => {
-                match questionnaire_reaction(reply.now_or_never()?, questions_answer) {
-                    Reaction::CancelTurn => Reaction::DismissQuestions(shown.asker),
-                    reaction @ (Reaction::Answer(_)
-                    | Reaction::DismissQuestions(_)
-                    | Reaction::Nothing) => reaction,
-                }
-            }
+            Reply::Questions(reply) => questionnaire_reaction(
+                reply.now_or_never()?,
+                InputAnswer::Dismiss,
+                questions_answer,
+            ),
             Reply::Secret(reply) => match reply.now_or_never()? {
                 Ok(reply) => Reaction::Answer(secret_answer(reply)),
                 Err(_) => Reaction::Nothing,
@@ -303,12 +303,14 @@ impl App {
 
     /// Opens the oldest waiting request's prompt while none is open. One
     /// the TUI cannot show says so, and is left to other clients. With no
-    /// turn running, a subagent's question waits for a plain, empty
-    /// composer, and shows once the loop finds
-    /// one: it must not replace a draft or an open picker.
+    /// turn running, a subagent's question waits for the message box or
+    /// the cards, and shows once the loop finds one: it must not replace an open picker.
     async fn show_next_daemon_input(&mut self) {
-        let composer_free = matches!(self.input_ui.composer(), ComposerMode::Input)
-            && !self.input_ui.has_pending_draft();
+        // Even a turn started elsewhere must not redirect management-key input.
+        if matches!(self.input_ui.composer(), ComposerMode::ProxyMonitor(_)) {
+            return;
+        }
+        let composer_free = self.input_ui.composer().lets_request_wait();
         if !self.daemon_turn_runs() && !composer_free {
             return;
         }
@@ -324,7 +326,10 @@ impl App {
                 Ok(reply) => {
                     self.daemon_answers.shown = Some(Shown {
                         id: request.id,
-                        asker: request.asker,
+                        call: request
+                            .tool_call
+                            .filter(|_| request.asker == InputAsker::Turn)
+                            .and_then(|call| ToolCallId::from_string(call.as_str()).ok()),
                         reply,
                         times_out: request.timeout.is_some(),
                     });
@@ -347,16 +352,37 @@ impl App {
                 self.open_replying_approval(prompt, sender).await;
                 Ok(Reply::Approval(reply))
             }
-            DaemonPrompt::PlanApproval { form, modes } => {
+            DaemonPrompt::PlanApproval { form, plan, modes } => {
                 let reply = self
-                    .open_daemon_questionnaire(form, /*timeout*/ None)
+                    .open_daemon_questionnaire(
+                        form,
+                        Some(plan),
+                        /*timeout*/ None,
+                        Attention::User,
+                    )
                     .await?;
                 Ok(Reply::PlanApproval { reply, modes })
             }
-            DaemonPrompt::Questions(form) => self
-                .open_daemon_questionnaire(form, request.timeout.as_ref())
-                .await
-                .map(Reply::Questions),
+            DaemonPrompt::Questions(form) => {
+                let attention = if request.for_person() {
+                    Attention::User
+                } else {
+                    Attention::Session
+                };
+                let reply = self
+                    .open_daemon_questionnaire(
+                        form,
+                        /*plan*/ None,
+                        request.timeout.as_ref(),
+                        attention,
+                    )
+                    .await
+                    .map(Reply::Questions);
+                if reply.is_ok() && attention == Attention::Session {
+                    self.set_status(asking_session(request.held_by.as_ref()));
+                }
+                reply
+            }
             DaemonPrompt::Secret(ask) => {
                 let (sender, reply) = oneshot::channel();
                 self.open_secret_ask(ask, sender).await;
@@ -365,23 +391,28 @@ impl App {
         }
     }
 
-    /// Opens the questionnaire for `form`, counting down to `timeout`'s
+    /// Opens the questionnaire for `form`, the approval of `plan` when there
+    /// is one, asking for `attention`, counting down to `timeout`'s
     /// deadline, when the daemon answers it itself.
     async fn open_daemon_questionnaire(
         &mut self,
         form: HostInputRequest,
+        plan: Option<String>,
         timeout: Option<&InputTimeout>,
+        attention: Attention,
     ) -> Result<oneshot::Receiver<QuestionnaireReply>, String> {
         let (sender, reply) = oneshot::channel();
         self.open_questionnaire(QuestionAnswerRequest {
             request: form,
             response: QuestionnaireResponseChannel::new(sender),
             notice: None,
+            plan,
+            attention,
         })
         .await
         .map_err(|error| error.to_string())?;
         if let (Some(timeout), ComposerMode::Questionnaire(questionnaire)) =
-            (timeout, self.input_ui.composer_mut())
+            (timeout, self.input_ui.request_or_composer_mut())
         {
             match timeout.running_deadline_ms() {
                 Some(deadline_ms) => questionnaire
@@ -390,6 +421,32 @@ impl App {
             }
         }
         Ok(reply)
+    }
+
+    /// Asks the user for the open question its starter was given once `jobs`
+    /// list it as theirs again: a turn of the starter ended without
+    /// answering it, or the starter is gone. The fallback for a daemon
+    /// without [`rho_protocol::DaemonFeature::HeldQuestions`], which tells
+    /// no event when that happens (see [`Self::daemon_input_holder_changed`]).
+    pub(super) async fn ask_for_returned_question(&mut self, jobs: &[JobSummary]) {
+        let (Some(shown), Some(session)) =
+            (&self.daemon_answers.shown, self.info.session.daemon.id())
+        else {
+            return;
+        };
+        let returned = jobs
+            .iter()
+            .filter(|job| {
+                job.session
+                    .as_ref()
+                    .is_some_and(|id| id.as_str() == session)
+            })
+            .filter_map(|job| job.live.as_ref())
+            .flat_map(|live| &live.inputs)
+            .any(|request| request.id == shown.id && request.for_person());
+        if returned {
+            self.ask_user_for_questionnaire().await;
+        }
     }
 
     /// Closes the open prompt, if any, unanswered.
@@ -405,15 +462,17 @@ impl App {
     }
 }
 
-/// What a questionnaire's `reply` comes to, its answers read by `answer`.
+/// What a questionnaire's `reply` comes to: `dismissed`, or its answers read
+/// by `answer`.
 fn questionnaire_reaction(
     reply: Result<QuestionnaireReply, oneshot::error::RecvError>,
+    dismissed: InputAnswer,
     answer: impl FnOnce(&rho_sdk::HostInputResponse) -> InputAnswer,
 ) -> Reaction {
     match reply {
         Ok(QuestionnaireReply::Answer(response)) => Reaction::Answer(answer(&response)),
         Ok(QuestionnaireReply::Cancelled(QuestionnaireCancelReason::UserCancelled)) => {
-            Reaction::CancelTurn
+            Reaction::Answer(dismissed)
         }
         Ok(QuestionnaireReply::Cancelled(QuestionnaireCancelReason::UiUnavailable)) | Err(_) => {
             Reaction::Nothing
@@ -430,4 +489,13 @@ fn remaining_until(deadline_ms: u64) -> Duration {
             u64::try_from(since.as_millis()).unwrap_or(u64::MAX)
         });
     Duration::from_millis(deadline_ms.saturating_sub(now_ms))
+}
+
+/// The status line of a question a session holds, `holder`, or, from a
+/// daemon that names none, the session that started this one.
+fn asking_session(holder: Option<&SessionId>) -> String {
+    match holder {
+        Some(holder) => format!("asking session {holder}; you can answer too"),
+        None => "asking the session that started this one; you can answer too".into(),
+    }
 }

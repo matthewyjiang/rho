@@ -5,8 +5,8 @@ use std::{
 
 use pretty_assertions::assert_eq;
 use rho_protocol::{
-    self as wire, ErrorCode, InputAnswer, InputRequestId, QuestionAnswer, Resolution, SecretAsk,
-    SecretValue,
+    self as wire, ErrorCode, InputAnswer, InputRequestId, QuestionAnswer, Resolution, SecretValue,
+    SessionSecretAsk,
 };
 use rho_sdk::{ApprovalDecision, HostInputRefusal, HostInputResponse, HostInputSource};
 use tokio::sync::mpsc;
@@ -14,15 +14,19 @@ use tokio::sync::mpsc;
 use super::{AgentAnswerer, Asker, Inputs};
 use crate::{
     app::{
+        daemon_host::jobs::PersonWaits,
         daemon_host::sessions::test_events::{
             approval, approval_withdrawn, elicitation, plan, question, question_id,
-            question_with_fallback, question_withdrawn, secret,
+            question_with_fallback, question_withdrawn, secret, secret_target,
         },
         session_runtime::{ApprovalId, PlanApprovalId, SecretAskId, SessionEvent, TurnControl},
     },
     permission::PermissionMode,
-    tools::{mcp::secret_tool::SecretOutcome, plan_exit::PlanExitDecision},
+    tools::{plan_exit::PlanExitDecision, request_secret::SecretOutcome},
 };
+
+/// The id a new session's first request gets.
+const FIRST: InputRequestId = InputRequestId(0);
 
 /// Opens the request `event` asks in `inputs`, returning its id and the
 /// channel its answer reaches.
@@ -41,6 +45,11 @@ fn opened(inputs: &mut Inputs) -> wire::InputRequest {
         [wire::SessionEvent::InputRequested { request }] => (**request).clone(),
         _ => panic!("the event opens a request"),
     }
+}
+
+/// Whether a request took an answer, or the code that refused it.
+fn code<T>(result: Result<T, rho_protocol::RpcError>) -> Result<(), Option<ErrorCode>> {
+    result.map(drop).map_err(|error| error.error_code())
 }
 
 fn resolved(id: InputRequestId, resolution: Resolution) -> wire::SessionEvent {
@@ -197,12 +206,12 @@ fn a_request_hands_the_turn_only_the_answers_it_takes() {
         ),
     ];
     for (index, (event, answer, expected)) in cases.into_iter().enumerate() {
-        let mut inputs = Inputs::new(/*question_timeout*/ None);
+        let mut inputs = Inputs::new(/*question_timeout*/ None, FIRST);
         let (id, mut turn) = open(&mut inputs, &event);
         let refused = matches!(expected, Outcome::Refused(_));
 
-        let outcome = match inputs.answer(id, answer.clone()) {
-            Ok(()) => {
+        let outcome = match inputs.answer(id, answer.clone(), /*fingerprint*/ None) {
+            Ok(_) => {
                 inputs.send_answers();
                 Outcome::Turn(turn.try_recv().expect("the turn got the answer"))
             }
@@ -328,7 +337,7 @@ fn answer_rows(by: AgentAnswerer, source: HostInputSource, resolution: Resolutio
         },
     ];
     for row in rows {
-        let mut inputs = Inputs::new(/*question_timeout*/ None);
+        let mut inputs = Inputs::new(/*question_timeout*/ None, FIRST);
         let (control, mut turn) = mpsc::unbounded_channel();
         inputs.note(row.asker, &control, &row.event, UNIX_EPOCH);
         let id = opened(&mut inputs).id;
@@ -363,11 +372,13 @@ fn answer_rows(by: AgentAnswerer, source: HostInputSource, resolution: Resolutio
 
 // Covers: a subagent's question is not the turn's: clients are told whose
 // it is, down to the subagent's run and session, the turn's end leaves it
-// open, and no turn waits on it, so the job does not wait for input.
+// open, and no turn waits on it, so the job does not wait for input. A
+// person who answers it waits for the subagent's result, not for the next
+// turn, which does not take the answer.
 // Owner: daemon input requests.
 #[test]
 fn a_subagents_question_outlives_the_turn() {
-    let mut inputs = Inputs::new(/*question_timeout*/ None);
+    let mut inputs = Inputs::new(/*question_timeout*/ None, FIRST);
     let (turns, _turn) = open(&mut inputs, &approval(0));
     let (control, _answers) = mpsc::unbounded_channel();
     inputs.note(subagent(), &control, &question("q"), UNIX_EPOCH);
@@ -382,7 +393,10 @@ fn a_subagents_question_outlives_the_turn() {
             asked.subagent,
             inputs.take_events(),
             inputs.waiting(),
-            inputs.answer(subagents, InputAnswer::Decline).is_ok(),
+            inputs
+                .answer(subagents, InputAnswer::Decline, /*fingerprint*/ None)
+                .unwrap()
+                .answer_waits_for(),
         ),
         (
             wire::InputAsker::Subagent,
@@ -395,7 +409,7 @@ fn a_subagents_question_outlives_the_turn() {
                 resolution: Resolution::Withdrawn,
             }],
             false,
-            true,
+            PersonWaits::Result,
         )
     );
 }
@@ -411,7 +425,7 @@ fn a_subagents_question_outlives_the_turn() {
 #[test]
 fn only_the_first_answer_to_an_open_request_wins() {
     let code = |error: rho_protocol::RpcError| error.error_code();
-    let mut inputs = Inputs::new(/*question_timeout*/ None);
+    let mut inputs = Inputs::new(/*question_timeout*/ None, FIRST);
     let (approved, mut turn) = open(&mut inputs, &approval(0));
     let (asked, _asking) = open(&mut inputs, &question("q"));
     let (abandoned, ended) = open(&mut inputs, &approval(1));
@@ -424,10 +438,15 @@ fn only_the_first_answer_to_an_open_request_wins() {
     let reasked = opened(&mut inputs);
 
     let first = inputs
-        .answer(approved, InputAnswer::AllowOnce)
+        .answer(approved, InputAnswer::AllowOnce, /*fingerprint*/ None)
+        .map(drop)
         .map_err(code);
     let second = inputs
-        .answer(approved, InputAnswer::Deny { reason: None })
+        .answer(
+            approved,
+            InputAnswer::Deny { reason: None },
+            /*fingerprint*/ None,
+        )
         .map_err(code);
     inputs.note(Asker::Turn, &other_turn, &approval_withdrawn(0), UNIX_EPOCH);
     inputs.note(
@@ -443,10 +462,10 @@ fn only_the_first_answer_to_an_open_request_wins() {
         UNIX_EPOCH,
     );
     let to_withdrawn = inputs
-        .answer(reasked.id, InputAnswer::Decline)
+        .answer(reasked.id, InputAnswer::Decline, /*fingerprint*/ None)
         .map_err(code);
     let to_ended = inputs
-        .answer(abandoned, InputAnswer::AllowOnce)
+        .answer(abandoned, InputAnswer::AllowOnce, /*fingerprint*/ None)
         .map_err(code);
     let before_sending = turn.try_recv().ok();
     inputs.send_answers();
@@ -496,6 +515,71 @@ fn only_the_first_answer_to_an_open_request_wins() {
 /// A session's question timeout in these tests; every request opens at
 /// `UNIX_EPOCH`, so one that times out has its deadline this far past it.
 const QUESTION_TIMEOUT: Duration = Duration::from_secs(60);
+
+// Covers: an answer echoing the fingerprint a push carried for a request is
+// taken only while the request open under that id asks what it names:
+// another request's leaves it open (a secret ask too, before anything is
+// stored), the push's own is then taken, a request that closed is not
+// open, and an answer without one, as from a client that saw the request,
+// is not checked.
+// Owner: daemon input requests.
+#[test]
+fn an_answers_fingerprint_must_be_its_open_requests() {
+    let pushed = |request: &wire::InputRequest| {
+        crate::app::push::trigger::due_for(&wire::SessionId::new("s"), request)
+            .fingerprint
+            .expect("the ask has a fingerprint")
+    };
+    let mut inputs = Inputs::new(/*question_timeout*/ None, FIRST);
+    let (control, _answers) = mpsc::unbounded_channel();
+    let mut ask = |event: &SessionEvent| {
+        inputs.note(Asker::Turn, &control, event, UNIX_EPOCH);
+        opened(&mut inputs)
+    };
+    let (approved, planned, closed, secret_ask) = (
+        ask(&approval(0)),
+        ask(&plan(1)),
+        ask(&approval(2)),
+        ask(&secret(3)),
+    );
+    inputs
+        .answer(closed.id, InputAnswer::AllowOnce, /*fingerprint*/ None)
+        .unwrap();
+    let other = pushed(&planned);
+
+    let outcomes = [
+        code(inputs.answer(approved.id, InputAnswer::AllowOnce, Some(&other))),
+        code(inputs.begin_secret(secret_ask.id, Some(&other))),
+        code(inputs.answer(
+            approved.id,
+            InputAnswer::AllowOnce,
+            Some(&pushed(&approved)),
+        )),
+        code(inputs.answer(closed.id, InputAnswer::AllowOnce, Some(&pushed(&closed)))),
+        code(inputs.answer(
+            planned.id,
+            InputAnswer::KeepPlanning { feedback: None },
+            /*fingerprint*/ None,
+        )),
+        code(inputs.answer(
+            secret_ask.id,
+            InputAnswer::Decline,
+            Some(&pushed(&secret_ask)),
+        )),
+    ];
+
+    assert_eq!(
+        outcomes,
+        [
+            Err(Some(ErrorCode::FingerprintMismatch)),
+            Err(Some(ErrorCode::FingerprintMismatch)),
+            Ok(()),
+            Err(Some(ErrorCode::InputNotOpen)),
+            Ok(()),
+            Ok(()),
+        ]
+    );
+}
 
 // Covers: only a question whose agent offered fallback answers, in a
 // session whose questions time out, gets a timeout: clients see when and
@@ -549,7 +633,7 @@ fn only_a_question_with_fallback_answers_times_out() {
         ),
     ];
     for (case, question_timeout, event, expected) in cases {
-        let mut inputs = Inputs::new(question_timeout);
+        let mut inputs = Inputs::new(question_timeout, FIRST);
         let (control, _turn) = mpsc::unbounded_channel();
         inputs.note(Asker::Turn, &control, &event, UNIX_EPOCH);
         let request = opened(&mut inputs);
@@ -584,12 +668,14 @@ struct Played {
 /// Opens the question `event` asks in a session whose questions time out,
 /// plays `steps` on it, and reports what came of it.
 fn play(event: &SessionEvent, steps: &[Step]) -> Played {
-    let mut inputs = Inputs::new(Some(QUESTION_TIMEOUT));
+    let mut inputs = Inputs::new(Some(QUESTION_TIMEOUT), FIRST);
     let (id, mut turn) = open(&mut inputs, event);
     let mut refused = Vec::new();
     for step in steps {
         let result = match step {
-            Step::Answer => inputs.answer(id, InputAnswer::Decline),
+            Step::Answer => inputs
+                .answer(id, InputAnswer::Decline, /*fingerprint*/ None)
+                .map(drop),
             Step::Hold => inputs.hold(id),
             Step::EndTurn => {
                 turn.close();
@@ -733,7 +819,7 @@ fn started(id: u64, deadline_ms: u64) -> wire::SessionEvent {
 // Owner: daemon input requests.
 #[test]
 fn a_queued_questions_clock_starts_when_it_reaches_the_front() {
-    let mut inputs = Inputs::new(Some(QUESTION_TIMEOUT));
+    let mut inputs = Inputs::new(Some(QUESTION_TIMEOUT), FIRST);
     let (approval_id, _approval_turn) = open(&mut inputs, &approval(0));
     let (control, _turn) = mpsc::unbounded_channel();
     let mut queued = Vec::new();
@@ -760,7 +846,13 @@ fn a_queued_questions_clock_starts_when_it_reaches_the_front() {
     inputs.start_front_clock(at(5));
     assert_eq!(inputs.take_events(), Vec::new());
 
-    inputs.answer(approval_id, InputAnswer::AllowOnce).unwrap();
+    inputs
+        .answer(
+            approval_id,
+            InputAnswer::AllowOnce,
+            /*fingerprint*/ None,
+        )
+        .unwrap();
     inputs.start_front_clock(at(10));
     assert_eq!(
         (inputs.take_events(), inputs.take_timeouts()),
@@ -801,8 +893,12 @@ fn a_queued_questions_clock_starts_however_the_front_closes() {
             "answered",
             |inputs, _| {
                 inputs
-                    .answer(InputRequestId(0), InputAnswer::AllowOnce)
-                    .unwrap()
+                    .answer(
+                        InputRequestId(0),
+                        InputAnswer::AllowOnce,
+                        /*fingerprint*/ None,
+                    )
+                    .unwrap();
             },
             vec![resolved(front, Resolution::Answered), started(1, 70_000)],
         ),
@@ -824,7 +920,11 @@ fn a_queued_questions_clock_starts_however_the_front_closes() {
             |inputs, _| {
                 inputs.hold(InputRequestId(1)).unwrap();
                 inputs
-                    .answer(InputRequestId(0), InputAnswer::AllowOnce)
+                    .answer(
+                        InputRequestId(0),
+                        InputAnswer::AllowOnce,
+                        /*fingerprint*/ None,
+                    )
                     .unwrap();
             },
             vec![
@@ -834,7 +934,7 @@ fn a_queued_questions_clock_starts_however_the_front_closes() {
         ),
     ];
     for (case, close, expected) in cases {
-        let mut inputs = Inputs::new(Some(QUESTION_TIMEOUT));
+        let mut inputs = Inputs::new(Some(QUESTION_TIMEOUT), FIRST);
         let (control, _turn) = mpsc::unbounded_channel();
         inputs.note(Asker::Turn, &control, &approval(0), at(0));
         inputs.note(
@@ -896,13 +996,20 @@ async fn a_change_that_closes_the_front_starts_the_queued_clock() {
     // The session's timers run on the test's clock from here.
     tokio::time::pause();
     session
-        .change_inputs(|inputs| inputs.answer(InputRequestId(0), InputAnswer::AllowOnce))
+        .change_inputs(|inputs| {
+            inputs.answer(
+                InputRequestId(0),
+                InputAnswer::AllowOnce,
+                /*fingerprint*/ None,
+            )
+        })
         .unwrap();
     let started = queued(&session);
     let timeout = crate::config::QuestionnaireConfig::default()
         .expiry
         .duration()
         .expect("questions expire by default");
+    // timing-ok: paused clock
     tokio::time::sleep(timeout + Duration::from_secs(1)).await;
 
     assert_eq!(
@@ -916,35 +1023,39 @@ async fn a_change_that_closes_the_front_starts_the_queued_clock() {
 // store; a store that fails leaves the ask open for another try; one that
 // succeeds answers it, and only that it was stored reaches the turn. Any
 // other request refuses a value and stays as it was; clients see the ask as
-// the server, name, and destination, never a value.
+// the variable's name, never a value.
 // Owner: daemon input requests.
 #[test]
 fn a_secret_ask_resolves_only_once_its_value_is_stored() {
-    let mut inputs = Inputs::new(/*question_timeout*/ None);
+    let mut inputs = Inputs::new(/*question_timeout*/ None, FIRST);
     let (asked, mut asked_turn) = mpsc::unbounded_channel();
     inputs.note(Asker::Turn, &asked, &secret(0), UNIX_EPOCH);
     let ask = opened(&mut inputs);
     let (question_id, _question_turn) = open(&mut inputs, &question("q"));
-    let code =
-        |result: Result<(), rho_protocol::RpcError>| result.map_err(|error| error.error_code());
 
-    let refused = code(inputs.begin_secret(question_id).map(drop));
-    let slot = inputs.begin_secret(ask.id).unwrap();
+    let refused = code(inputs.begin_secret(question_id, /*fingerprint*/ None));
+    let slot = inputs.begin_secret(ask.id, /*fingerprint*/ None).unwrap();
     let while_storing = (
-        code(inputs.begin_secret(ask.id).map(drop)),
-        code(inputs.answer(ask.id, InputAnswer::Decline)),
+        code(inputs.begin_secret(ask.id, /*fingerprint*/ None)),
+        code(inputs.answer(ask.id, InputAnswer::Decline, /*fingerprint*/ None)),
     );
     inputs.end_secret(ask.id, /*stored*/ false);
     let after_failure = (inputs.take_events(), inputs.open.contains_key(&ask.id));
-    inputs.begin_secret(ask.id).unwrap();
-    inputs.end_secret(ask.id, /*stored*/ true);
+    inputs.begin_secret(ask.id, /*fingerprint*/ None).unwrap();
+    // Answered once: an ask gone by then, as one its turn withdrew, joins
+    // the person to no turn.
+    let answered = [(); 2].map(|()| {
+        let asker = inputs.end_secret(ask.id, /*stored*/ true);
+        asker.map(|asker| asker.answer_waits_for())
+    });
     inputs.send_answers();
+    assert_eq!(answered, [Some(PersonWaits::NextTurn), None]);
 
     assert_eq!(
         (
             ask.ask,
             refused,
-            (slot.server, slot.name),
+            slot,
             while_storing,
             after_failure,
             inputs.take_events(),
@@ -952,17 +1063,9 @@ fn a_secret_ask_resolves_only_once_its_value_is_stored() {
             asked_turn.try_recv().ok(),
         ),
         (
-            wire::Ask::Secret(SecretAsk {
-                server: "probe".into(),
-                name: "TOKEN".into(),
-                reason: None,
-                destination: rho_protocol::SecretDestination::Process {
-                    command: "python3".into(),
-                    args: vec!["probe.py".into()],
-                },
-            }),
+            wire::Ask::SessionSecret(SessionSecretAsk::new("TOKEN", None)),
             Err(Some(ErrorCode::InvalidParams)),
-            ("probe".to_owned(), "TOKEN".to_owned()),
+            secret_target(),
             (
                 Err(Some(ErrorCode::InvalidParams)),
                 Err(Some(ErrorCode::InvalidParams)),
@@ -972,8 +1075,119 @@ fn a_secret_ask_resolves_only_once_its_value_is_stored() {
             vec![question_id],
             Some(TurnControl::AnswerSecret {
                 id: SecretAskId::nth_for_tests(0),
-                outcome: SecretOutcome::Stored,
+                outcome: SecretOutcome::Given,
             }),
         )
     );
+}
+
+// Covers: a loaded session's input requests reach push as they change, the
+// spell decided from the requests the feed has open: a request opened while
+// push is off keeps the session waiting, so one more opened after push turns
+// on starts no spell; answered while push is off, the next request after
+// push is back on starts one and sends one notification of its kind, as
+// nothing about the old spell is kept to go stale.
+// Owner: daemon input requests -> push (`LoadedSession::change_inputs`).
+#[tokio::test]
+async fn an_approval_a_person_must_answer_reaches_push() {
+    use std::sync::Arc;
+
+    use crate::app::{
+        daemon_host::{
+            jobs::{JobRegistry, JobStore},
+            sessions::{
+                test_sessions::{load, Load},
+                Sessions,
+            },
+        },
+        pull_requests::ScriptedForge,
+        push::Push,
+    };
+
+    let (root, home) = (
+        tempfile::TempDir::new().unwrap(),
+        tempfile::TempDir::new().unwrap(),
+    );
+    let sessions = Sessions::new(
+        Arc::new(JobRegistry::open(JobStore::open(home.path()).unwrap())),
+        home.path(),
+        ScriptedForge::new(),
+    );
+    let session = load(&sessions, &root, Load::Busy).await;
+    let push = Arc::new(Push::default());
+    session.link_push(
+        Arc::clone(&push),
+        Arc::new(crate::app::daemon_host::sessions::test_push::OneDevice),
+        Duration::ZERO,
+    );
+    let (control, _turn) = mpsc::unbounded_channel();
+    let open = |id: u64| {
+        session.change_inputs(|inputs| {
+            inputs.note(
+                Asker::Turn,
+                &control,
+                &approval(id),
+                std::time::SystemTime::now(),
+            );
+        });
+    };
+    let answer = |id: u64| {
+        session
+            .change_inputs(|inputs| {
+                inputs.answer(
+                    InputRequestId(id),
+                    InputAnswer::AllowOnce,
+                    /*fingerprint*/ None,
+                )
+            })
+            .unwrap();
+    };
+    let recording = crate::app::daemon_host::sessions::test_push::recording();
+
+    // While 0, opened with push off, waits, a request opening later in the
+    // spell starts none, as the feed decides it: asked directly, so the
+    // check needs no clock. `Inputs` numbers 0, then 1 for the next.
+    open(0);
+    push.set(Some(Arc::clone(&recording) as _));
+    let later = wire::InputRequest {
+        id: InputRequestId(99),
+        ask: wire::Ask::Approval(wire::ApprovalAsk {
+            source: wire::ApprovalSource::Rho,
+            operation: wire::Operation::Network { url: None },
+            reason: String::new(),
+        }),
+        tool_call: None,
+        timeout: None,
+        asker: wire::InputAsker::Turn,
+        subagent: None,
+        told_starter: false,
+        held_by: None,
+    };
+    let started = session
+        .feed
+        .publish_inputs([wire::SessionEvent::InputRequested {
+            request: Box::new(later),
+        }]);
+    assert_eq!(started, None, "no spell starts while 0 waits");
+    session.feed.publish([wire::SessionEvent::InputResolved {
+        id: InputRequestId(99),
+        resolution: Resolution::Withdrawn,
+    }]);
+    answer(0);
+    // 1 opens with push on, then push turns off and 1 is answered inside its
+    // grace, so it sends nothing; back on, the next spell pushes, and only it.
+    open(1);
+    push.set(None);
+    answer(1);
+    push.set(Some(Arc::clone(&recording) as _));
+    open(2);
+    tokio::time::timeout(Duration::from_secs(10), recording.notify.notified())
+        .await
+        .expect("the new spell's push is sent");
+    let sent = recording.sent.lock().unwrap().clone();
+    let [body] = sent.as_slice() else {
+        panic!("one push, not {sent:?}");
+    };
+    let body: serde_json::Value = serde_json::from_str(body).unwrap();
+    assert_eq!(body["aps"]["category"], "rho.approval");
 }

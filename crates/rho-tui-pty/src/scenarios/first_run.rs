@@ -128,7 +128,7 @@ pub(super) const FIRST_RUN_SETUP_STEPS: &[Step] = &[
     },
     Step::AssertText("Sign in to a provider"),
     Step::AssertText("Choose a model"),
-    Step::AssertText("Esc to skip setup"),
+    Step::AssertText("Esc skip setup"),
     Step::Custom(assert_session_chrome_hidden),
     // The provider menu is the step's whole point, so it must list providers
     // to choose between rather than the one this scenario happens to filter to.
@@ -299,19 +299,27 @@ pub(super) const FIRST_RUN_DECISION_HOST_STEPS: &[Step] = &[
 pub(super) const FIRST_RUN_SKIP_STEPS: &[Step] = &[
     Step::Phase("setup_opens"),
     Step::WaitText {
-        text: "Esc to skip setup",
+        text: "Esc skip setup",
         timeout: STARTUP,
     },
     Step::Custom(assert_session_chrome_hidden),
     // A narrow pane keeps the welcome, the steps, and the picker readable.
     Step::Phase("narrow_pane"),
     Step::Resize { rows: 24, cols: 60 },
+    // Each text was on the screen before the resize too, so each is waited
+    // for: the redraw may not have reached it yet.
     Step::WaitText {
         text: "Sign in to a provider",
         timeout: SETTLE,
     },
-    Step::AssertText("Choose a model"),
-    Step::AssertText("Esc to skip setup"),
+    Step::WaitText {
+        text: "Choose a model",
+        timeout: SETTLE,
+    },
+    Step::WaitText {
+        text: "Esc skip setup",
+        timeout: SETTLE,
+    },
     Step::Phase("skip"),
     Step::Key(Key::Esc),
     Step::WaitText {

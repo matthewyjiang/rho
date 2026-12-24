@@ -11,7 +11,8 @@ use serde::Serialize;
 use crate::{
     cli::SessionsCommand,
     export::{self, ExportWriteOptions},
-    session::{is_cross_project, DeleteOptions, Session, SessionListing, SessionSummary},
+    presentation::label::{format_updated_ago, short_id},
+    session::{is_cross_project, DeleteOptions, Session, SessionSummary},
 };
 
 pub(super) fn run(command: &SessionsCommand) -> anyhow::Result<()> {
@@ -24,9 +25,9 @@ pub(super) fn run(command: &SessionsCommand) -> anyhow::Result<()> {
             json,
         } => {
             let mut sessions = if *all_projects {
-                Session::list_all(SessionListing::PersonFacing)?
+                Session::list_all()?
             } else {
-                Session::list(&cwd, SessionListing::PersonFacing)?
+                Session::list(&cwd)?
             };
             if let Some(query) = search.as_deref() {
                 sessions.retain(|session| session_matches(session, query));
@@ -142,10 +143,9 @@ fn print_session_list(
         .max(8);
 
     for session in sessions {
-        let title = session
-            .title
+        // `--json` keeps the messages as saved.
+        let title = crate::title::session_name(session)
             .as_deref()
-            .or(session.first_user_message.as_deref())
             .map(one_line)
             .unwrap_or_else(|| "(untitled)".into());
         let updated = format_updated_ago(session.updated_at, now);
@@ -168,13 +168,20 @@ fn print_session_list(
     Ok(())
 }
 
+/// Whether `query` is in `session`'s id, title, messages as saved or as
+/// plain text, the list showing their first line that way, or workspace.
 fn session_matches(session: &SessionSummary, query: &str) -> bool {
     let query = query.to_ascii_lowercase();
     let contains = |text: &str| text.to_ascii_lowercase().contains(&query);
+    let message = |message: &Option<String>| {
+        message.as_deref().is_some_and(|message| {
+            contains(message) || crate::title::label(message).is_some_and(|plain| contains(&plain))
+        })
+    };
     if contains(&session.id)
         || session.title.as_deref().is_some_and(contains)
-        || session.first_user_message.as_deref().is_some_and(contains)
-        || session.last_user_message.as_deref().is_some_and(contains)
+        || message(&session.first_user_message)
+        || message(&session.last_user_message)
     {
         return true;
     }
@@ -207,13 +214,7 @@ fn delete_sessions(cwd: &Path, ids: &[String], force: bool, yes: bool) -> anyhow
         targets.push(session.target());
     }
 
-    let outcome = Session::delete_targets(
-        &targets,
-        DeleteOptions {
-            force,
-            protected_session: None,
-        },
-    )?;
+    let outcome = Session::delete_targets(&targets, DeleteOptions { force })?;
 
     let counted = |count: usize, noun: &str| match count {
         0 => String::new(),
@@ -273,13 +274,7 @@ fn cleanup_missing_workspaces(force: bool, yes: bool) -> anyhow::Result<()> {
         .into_iter()
         .map(|session| session.target())
         .collect::<Vec<_>>();
-    let outcome = Session::cleanup_missing_targets(
-        &targets,
-        DeleteOptions {
-            force,
-            protected_session: None,
-        },
-    )?;
+    let outcome = Session::cleanup_missing_targets(&targets, DeleteOptions { force })?;
     for deleted in &outcome.deleted {
         if !deleted.forced_run_ids.is_empty() {
             eprintln!(
@@ -394,10 +389,6 @@ fn confirm_cross_project(session: &SessionSummary) -> anyhow::Result<()> {
     Ok(())
 }
 
-fn short_id(id: &str) -> String {
-    id.chars().take(8).collect()
-}
-
 fn one_line(text: &str) -> String {
     let text = text.replace('\n', " ");
     if text.chars().count() <= 72 {
@@ -408,30 +399,15 @@ fn one_line(text: &str) -> String {
     preview
 }
 
-fn format_updated_ago(updated_at: u64, now: u64) -> String {
-    let age_secs = now.saturating_sub(updated_at);
-    if age_secs < 60 {
-        return format!("{age_secs}s ago");
-    }
-    let minutes = age_secs / 60;
-    if minutes < 60 {
-        return format!("{minutes}m ago");
-    }
-    let hours = minutes / 60;
-    if hours < 48 {
-        return format!("{hours}h ago");
-    }
-    let days = hours / 24;
-    format!("{days}d ago")
-}
-
 #[cfg(test)]
 mod tests {
     use std::path::PathBuf;
 
     use super::*;
 
-    // Covers: list search matches id/title/message and ignores unrelated rows.
+    // Covers: list search matches id/title/message, and an untitled
+    // session's name as the list shows it, its Markdown left out; it
+    // ignores unrelated rows.
     // Owner: pure unit
     #[test]
     fn session_search_filters_id_title_and_messages() {
@@ -449,6 +425,7 @@ mod tests {
             origin: None,
             agent: None,
             started_by: None,
+            runs_on: None,
             mark: None,
         };
         assert!(session_matches(&session, "aaaa"));
@@ -456,5 +433,11 @@ mod tests {
         assert!(session_matches(&session, "auth"));
         assert!(session_matches(&session, "workspace"));
         assert!(!session_matches(&session, "billing"));
+        let untitled = SessionSummary {
+            title: None,
+            first_user_message: Some("# Fix the **parser**\n\nin `lexer.rs`".into()),
+            ..session
+        };
+        assert!(session_matches(&untitled, "the parser in lexer.rs"));
     }
 }

@@ -24,7 +24,7 @@ fn saved(store: &MemoryCredentialStore, auth: &str) -> Option<String> {
 fn stores(store: &dyn CredentialStore) -> Stores<'_> {
     Stores {
         keys: store,
-        journal: store,
+        untracked: store,
     }
 }
 
@@ -42,7 +42,7 @@ fn import_into(
     let values: Vec<String> = keys.iter().map(|(_, key)| (*key).to_owned()).collect();
     let stores = Stores {
         keys: keys_store,
-        journal,
+        untracked: journal,
     };
     import(stores, sync, items, &values, NOW).unwrap()
 }

@@ -38,10 +38,7 @@ use crate::{
     },
     prompt::{HostPrompt, HostPromptMode},
     session::{Session as StoredSession, SessionPersistence},
-    tools::{
-        mcp::{config::McpConfig, McpSecretAsks},
-        ui::SurfaceHost,
-    },
+    tools::{mcp::config::McpConfig, request_secret::SessionSecretAsks, ui::SurfaceHost},
 };
 
 /// What a session opens with.
@@ -55,13 +52,15 @@ pub(super) struct Setup {
     pub(super) questions: QuestionSupport,
     /// Its A2UI surfaces, when the request says its client draws them.
     pub(super) surfaces: Option<SurfaceHost>,
-    /// Whether it asks for MCP servers' secrets: when the request says its
-    /// client masks them, and it shows questions at all.
-    pub(super) secret_asks: McpSecretAsks,
+    /// Whether it asks for secrets for its commands: when the request says
+    /// its client masks them, and it shows questions at all.
+    pub(super) session_secret_asks: SessionSecretAsks,
     /// Who runs its children: the host's threads when the request says so.
     pub(super) children: ChildAgents,
     /// Whether the daemon starts a turn when its background work finishes
-    /// idle: when the request says so.
+    /// idle: when the request says so. `open_runtime` decides past it for a
+    /// session another session started as an agent that reports to its
+    /// starter, which the request cannot see.
     pub(super) idle_turns: IdleTurns,
     /// The directories it adds: those its file keeps that still exist, and
     /// the request's.
@@ -163,10 +162,12 @@ impl Setup {
             Surfaces::Unsupported => None,
             Surfaces::Drawn => Some(SurfaceHost::default()),
         };
-        let secret_asks = match (requested.secret_asks, questions) {
-            (SecretAsks::Shown, QuestionSupport::Available) => McpSecretAsks::Available,
+        // `requested.secret_asks` is for MCP servers' secret asks, which
+        // this daemon never sends: `request_secret` replaced them.
+        let session_secret_asks = match (requested.session_secret_asks, questions) {
+            (SecretAsks::Shown, QuestionSupport::Available) => SessionSecretAsks::Available,
             (SecretAsks::Shown, QuestionSupport::Unavailable) | (SecretAsks::Unsupported, _) => {
-                McpSecretAsks::Unavailable
+                SessionSecretAsks::Unavailable
             }
         };
         let idle_turns = match requested.idle_wake {
@@ -188,7 +189,7 @@ impl Setup {
             host_prompt,
             questions,
             surfaces,
-            secret_asks,
+            session_secret_asks,
             children,
             idle_turns,
             added_dirs,

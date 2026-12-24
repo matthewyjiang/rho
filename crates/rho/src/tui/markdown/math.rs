@@ -1,8 +1,7 @@
 use std::cell::RefCell;
 use std::collections::HashMap;
-use std::panic::AssertUnwindSafe;
 
-use super::super::{render::display_width, theme::Theme};
+use super::super::{handled_panic, render::display_width, theme::Theme};
 use super::panel::ClosedPanel;
 use ratatui::{
     buffer::Buffer,
@@ -131,10 +130,8 @@ pub(super) fn render_closed_display_math(source: String, inner_width: usize) -> 
 }
 
 pub(super) fn render_math(source: &str, inner_width: usize) -> MathRender {
-    match std::panic::catch_unwind(AssertUnwindSafe(|| render_inner(source, inner_width))) {
-        Ok(result) => result,
-        Err(_) => MathRender::Fallback(MathFallback::Panic),
-    }
+    handled_panic::catch(|| render_inner(source, inner_width))
+        .unwrap_or(MathRender::Fallback(MathFallback::Panic))
 }
 
 fn render_inner(source: &str, inner_width: usize) -> MathRender {
@@ -243,8 +240,7 @@ pub(super) fn render_inline_math(source: &str) -> Option<String> {
         }
         // Panics are cached as `None` too, so a pathological formula fails once
         // instead of unwinding on every candidate cut.
-        let rendered = std::panic::catch_unwind(AssertUnwindSafe(|| render_inline_inner(source)))
-            .unwrap_or_default();
+        let rendered = handled_panic::catch(|| render_inline_inner(source)).flatten();
         let mut cache = cache.borrow_mut();
         if cache.len() >= INLINE_CACHE_MAX_ENTRIES {
             cache.clear();

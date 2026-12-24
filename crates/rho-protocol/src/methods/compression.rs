@@ -16,8 +16,9 @@ use super::HelloParams;
 /// 1 MiB. A client may refuse a frame that declares more, and end the
 /// connection.
 // Measured on the study's recorded streams, a 1 MiB window compresses a p99
-// replay 2.90 times where 128 KiB does 2.71, for about 1 to 2 MiB of
-// compressor state on the daemon per connection.
+// replay 2.90 times where 128 KiB does 2.71. At level 3 the daemon's
+// compressor then holds about 2.2 MiB per connection, and a client's
+// decoder about 1.5 MiB.
 pub const ZSTD_MAX_WINDOW_BYTES: u64 = 1 << 20;
 
 /// How the daemon compresses what it sends after its hello answer.
@@ -52,7 +53,7 @@ pub enum Compression {
 ///
 /// # Next major
 ///
-/// NEXT_MAJOR(rho-protocol): add compression to HelloParams and remove HelloQuery and HelloQueried.
+/// NEXT_MAJOR(rho-protocol): add compression, host_info, bridge_device and bridge_peer to HelloParams and remove HelloQuery and HelloQueried.
 ///
 /// `HelloParams` has only public fields and is not `#[non_exhaustive]`, so
 /// a field is a major change. Until then the schema publishes
@@ -71,6 +72,41 @@ pub struct HelloQuery {
     /// as past its cap of compressed connections, and logs why.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub compression: Vec<Compression>,
+    /// Asks the daemon to answer with what [`super::HOST_INFO`] would, as
+    /// [`super::HelloAnswer::host_info`], saving that round trip. Only a
+    /// person's frontend that declares [`super::ClientCapability::Answer`]
+    /// gets it, from a daemon that serves host calls
+    /// ([`super::DaemonFeature::Host`]); the answer waits for it as long as
+    /// [`super::HOST_INFO`] would, holding up what the client sent after
+    /// the hello.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub host_info: bool,
+    /// The bridge device whose token opened the connection: the name of
+    /// the token `rho daemon serve --http` authenticated the WebSocket
+    /// with, which the bridge sets on every hello it relays, replacing any
+    /// the client sent. A client sends none itself.
+    ///
+    /// The daemon cannot tell the bridge's connection from another of the
+    /// same user's processes, so it trusts this only as far as it trusts
+    /// that user: it marks the caller's own device
+    /// ([`crate::Caller::bridge_device`]), which decides only which device
+    /// a call acting for the caller's own device acts for, such as a push
+    /// registration ([`crate::DEVICE_PUSH_REGISTER`]), and grants nothing.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bridge_device: Option<String>,
+    /// The linked machine whose token opened the connection, by its
+    /// daemon's id and the name this machine calls it: the bridge sets it
+    /// on every hello it relays for such a token, with the role `agent`
+    /// and no capabilities, replacing whatever the client sent, and
+    /// removes it from every other. A client sends none itself.
+    ///
+    /// Trusted as [`Self::bridge_device`] is. It only narrows: such a
+    /// connection may only control sessions, within what this machine lets
+    /// that machine do ([`crate::Caller::bridge_peer`]). A hello that
+    /// carries one the daemon cannot read, or with another role or a
+    /// capability, is [`crate::ErrorCode::InvalidParams`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bridge_peer: Option<super::DaemonIdentity>,
 }
 
 impl From<HelloParams> for HelloQuery {
@@ -85,7 +121,16 @@ impl HelloQuery {
         Self {
             params,
             compression: Vec::new(),
+            host_info: false,
+            bridge_device: None,
+            bridge_peer: None,
         }
+    }
+
+    /// Asks for the daemon's machine in the answer ([`Self::host_info`]).
+    pub fn with_host_info(mut self) -> Self {
+        self.host_info = true;
+        self
     }
 
     /// Offers `compression`, the preferred first.

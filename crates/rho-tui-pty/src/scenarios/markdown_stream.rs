@@ -1,7 +1,5 @@
 //! Streamed markdown rendering scenarios.
 
-use std::time::Duration;
-
 use anyhow::Result;
 
 use crate::{
@@ -10,7 +8,7 @@ use crate::{
     scenario::{Scenario, Step},
 };
 
-use super::{SETTLE, STARTUP};
+use super::STARTUP;
 
 const STREAM: WaitTimeout = WaitTimeout::secs(20, "stream response");
 const SIZE: PtySize = PtySize {
@@ -47,10 +45,7 @@ const MARKDOWN_HEADINGS_STEPS: &[Step] = &[
         text: "Level six",
         timeout: STREAM,
     },
-    Step::WaitQuiet {
-        quiet_for: Duration::from_millis(200),
-        timeout: SETTLE,
-    },
+    super::TURN_IDLE,
     Step::Custom(assert_markdown_headings_rendered),
     Step::ExitCommand,
 ];

@@ -13,10 +13,10 @@ use std::{
     time::{Duration, Instant},
 };
 
-use rho_protocol::{ClientHello, VersionMismatch};
+use rho_protocol::{ClientError, ClientHello};
 
 use super::{
-    client::{connect, ConnectError, Connection},
+    client::{connect, ConnectError, Connection, DAEMON_RESTART_TIMEOUT},
     executable_copy,
     lock::{self, LockError},
     paths::DaemonPaths,
@@ -24,7 +24,8 @@ use super::{
     spawn_env::daemon_environment,
 };
 
-/// How long a client waits for a daemon it started to accept connections.
+/// How long a client waits for a daemon it started to listen. The wait for a
+/// config someone is saving comes after that, so this does not bound it.
 //
 // Tripwire, not a tuning knob. Measured with the debug binary from exec to
 // the first accepted connection, 15 runs each: median 7 ms idle, max 14 ms
@@ -42,11 +43,12 @@ const START_POLL_INTERVAL: Duration = Duration::from_millis(10);
 // Tripwire. Such a daemon is stopping: it removed its socket, and keeps the
 // lock until its turns save, at most `DRAIN_TIMEOUT` (4 s, in
 // `daemon_host::sessions`) after the stop request, then exits in tens of
-// milliseconds. 5 s matches `DAEMON_STOP_TIMEOUT`, which bounds the same
-// wait for `rho daemon stop`. A daemon restarting in place (#1713) keeps its
-// socket, so a client waits in its backlog instead and never comes here. An
-// older daemon this client stops (#1776) is the same stop, bounded the same.
-const DRAIN_WAIT_TIMEOUT: Duration = Duration::from_secs(5);
+// milliseconds. An older daemon this client stops (#1776) is the same stop.
+// Or it restarts where that closes the endpoint, as on Windows, and drains
+// for longer, so this is what every client gives a restart. Where a restart
+// keeps the socket (#1713), a client waits in its backlog instead and never
+// comes here.
+const DRAIN_WAIT_TIMEOUT: Duration = DAEMON_RESTART_TIMEOUT;
 
 /// Starts a daemon process for [`connect_or_spawn`].
 ///
@@ -102,14 +104,27 @@ pub(crate) struct ProcessSpawner {
     program: std::sync::Mutex<Option<PathBuf>>,
 }
 
-/// Which file a [`ProcessSpawner`] runs the daemon from.
+/// Which file a long-lived rho process, the daemon or its bridge, runs from.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum RunFrom {
     /// The executable where it is installed.
     Installed,
-    /// A copy of the executable under `<state dir>/bin`, so no process runs
-    /// from the installation directory (see [`super::executable_copy`]).
+    /// A copy of the executable under the state directory, so no process
+    /// runs from the installation directory (see [`super::executable_copy`]).
     Copy,
+}
+
+impl RunFrom {
+    /// Where a long-lived process of the rho at `executable` runs from: a
+    /// copy for a Scoop install, as Scoop will not update an app while a
+    /// process runs from its directory; the executable itself otherwise.
+    pub(crate) fn of(executable: &Path) -> Self {
+        if crate::installation::scoop_install_scope(executable).is_some() {
+            Self::Copy
+        } else {
+            Self::Installed
+        }
+    }
 }
 
 impl ProcessSpawner {
@@ -127,7 +142,7 @@ impl DaemonSpawner for ProcessSpawner {
     /// [`RunFrom::Copy`] off the async runtime, so a copy that fails stops
     /// no older daemon.
     fn check<'a>(&'a self, paths: &'a DaemonPaths) -> SpawnFuture<'a> {
-        let (executable, dir) = (self.executable.clone(), paths.state_dir.join("bin"));
+        let (executable, dir) = (self.executable.clone(), paths.copies_dir());
         Box::pin(async move {
             let program = match self.run_from {
                 RunFrom::Installed => executable,
@@ -165,11 +180,7 @@ impl DaemonSpawner for ProcessSpawner {
                     .stdin(Stdio::null())
                     .stdout(Stdio::null())
                     .stderr(Stdio::null());
-                let mut child = platform::spawn_detached(&mut command, &paths)?;
-                // Reap the daemon if it exits while this process is still
-                // running.
-                std::thread::spawn(move || child.wait());
-                Ok(())
+                platform::spawn_detached(&mut command, &paths)
             })
             .await
             .unwrap_or_else(|error| Err(io::Error::other(error)))
@@ -200,7 +211,7 @@ pub(crate) enum SpawnError {
         log_file: PathBuf,
     },
     #[error(
-        "rho daemon (pid {pid}) listens on {}, not {}: this process has another XDG_RUNTIME_DIR than the one the daemon started with; set it to match",
+        "rho daemon (pid {pid}) listens on {}, not {}: set XDG_RUNTIME_DIR to match the daemon; unset RHO_DAEMON_RUNTIME_DIR if it overrides that directory",
         .socket.display(),
         .expected.display()
     )]
@@ -220,12 +231,13 @@ pub(crate) enum SpawnError {
 }
 
 impl SpawnError {
-    /// What the daemon said when its protocol version and this client's
-    /// are incompatible: a daemon newer than this client, or an older one
-    /// someone uses. An unused older one is replaced, not reported.
-    pub(crate) fn version_mismatch(&self) -> Option<VersionMismatch> {
+    /// The failure of the handshake with the daemon, if that is what this
+    /// is, such as a version mismatch with a daemon newer than this client
+    /// or an older one someone uses. An unused older one is replaced, not
+    /// reported.
+    pub(crate) fn into_handshake(self) -> Option<ClientError> {
         match self {
-            Self::Connect(error) => error.version_mismatch(),
+            Self::Connect(error) => error.into_handshake(),
             _ => None,
         }
     }

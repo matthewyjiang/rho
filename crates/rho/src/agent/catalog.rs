@@ -1,3 +1,4 @@
+use std::borrow::Cow;
 use std::{
     collections::BTreeMap,
     path::{Path, PathBuf},
@@ -32,18 +33,31 @@ pub(crate) fn session_agent_runtime(id: &str) -> Option<AgentRuntime> {
 
 /// How a person is shown the agent `id` a session or subagent runs as: not
 /// at all for the default agent, which a session runs as unless told
-/// otherwise; by the runtime's name for a runtime's own agent; else by its
-/// id.
-pub(crate) fn agent_display_name(id: &str) -> Option<&str> {
+/// otherwise; by the runtime's name, marked while it is a preview
+/// ([`AgentRuntime::display_label`]), for a runtime's own agent; else by
+/// its id.
+pub(crate) fn agent_display_name(id: &str) -> Option<Cow<'_, str>> {
     if id == DEFAULT_AGENT_ID {
         return None;
     }
-    Some(session_agent_runtime(id).map_or(id, |runtime| runtime.display_name()))
+    Some(session_agent_runtime(id).map_or(Cow::Borrowed(id), |runtime| runtime.display_label()))
 }
 
-/// What runs a session saved as `agent`: the runtime whose session agent it
-/// is, else rho's loop. Sound because those ids are reserved from every
-/// tier.
+/// [`agent_display_name`] of the agent `id` with what runs it, `runtime`,
+/// after it when that is another runtime than the agent's name says, such as
+/// `lead (Claude Code)`.
+pub(crate) fn agent_display_name_on(id: &str, runtime: AgentRuntime) -> Option<Cow<'_, str>> {
+    if runtime == AgentRuntime::Rho || session_agent_runtime(id).is_some() {
+        return agent_display_name(id);
+    }
+    Some(format!("{id} ({})", runtime.display_label()).into())
+}
+
+/// What runs a session saved as `agent` whose file names no runtime: the
+/// one whose session agent it is, else rho's loop. Sound because those ids
+/// are reserved from every tier, and a session that runs any other agent on
+/// another runtime names it (`SessionEngine::AgentSession`). Only for such
+/// files: an agent's id says nothing of a session yet to open.
 pub(crate) fn session_engine(agent: Option<&str>) -> AgentRuntime {
     agent
         .and_then(session_agent_runtime)
@@ -57,6 +71,11 @@ const BUILTINS: &[(&str, &str)] = &[
     ),
     ("explorer", include_str!("../builtin_agents/explorer.md")),
     (LEAD_AGENT_ID, include_str!("../builtin_agents/lead.md")),
+    (
+        "orchestrator",
+        include_str!("../builtin_agents/orchestrator.md"),
+    ),
+    ("pr-worker", include_str!("../builtin_agents/pr-worker.md")),
     ("reviewer", include_str!("../builtin_agents/reviewer.md")),
     ("worker", include_str!("../builtin_agents/worker.md")),
     // The runtimes' session agents: see `AgentRuntime::session_agent`.
@@ -68,7 +87,25 @@ const BUILTINS: &[(&str, &str)] = &[
         "antigravity",
         include_str!("../builtin_agents/antigravity.md"),
     ),
+    ("devin", include_str!("../builtin_agents/devin.md")),
+    ("kiro", include_str!("../builtin_agents/kiro.md")),
 ];
+
+/// The definition file rho embeds for the built-in agent `id`.
+pub(crate) fn builtin_source(id: &str) -> Option<&'static str> {
+    BUILTINS
+        .iter()
+        .find(|(builtin, _)| *builtin == id)
+        .map(|(_, contents)| *contents)
+}
+
+/// The definition rho embeds for the built-in agent `id`, whatever any file
+/// says.
+pub(crate) fn builtin_definition(id: &str) -> Option<AgentDefinition> {
+    let path = PathBuf::from(format!("<builtin:{id}>"));
+    let parsed = parse_definition(&path, id, builtin_source(id)?);
+    Some(parsed.expect("a built-in agent parses"))
+}
 
 /// Source kind, ordered from lowest to highest discovery precedence.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]

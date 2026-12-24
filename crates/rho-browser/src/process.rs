@@ -29,7 +29,7 @@ impl Process {
     /// of hanging on a pipe another process may still hold open. When the
     /// pipe ends first, the browser gets [`EXIT_GRACE`] to exit on its own
     /// before it is killed.
-    pub(crate) fn watch(mut child: Child, closer: Closer, pipe_end: PipeEnd) -> Self {
+    pub(crate) fn watch(mut child: Child, closer: Closer, mut pipe_end: PipeEnd) -> Self {
         let pid = child.id();
         let (exit_sender, exit) = watch::channel(None);
         let (kill_sender, mut killed) = oneshot::channel::<()>();
@@ -37,8 +37,11 @@ impl Process {
             let status = tokio::select! {
                 status = child.wait() => status,
                 _ = &mut killed => kill_and_wait(&mut child).await,
+                // Borrowed, so it lives until the exit has closed the
+                // connection: a pipe that ends just after the exit would
+                // find it gone and close the connection as broken first.
                 // A kill still cuts the grace short.
-                _ = pipe_end.0 => tokio::select! {
+                _ = &mut pipe_end.0 => tokio::select! {
                     status = child.wait() => status,
                     _ = &mut killed => kill_and_wait(&mut child).await,
                     () = tokio::time::sleep(EXIT_GRACE) => kill_and_wait(&mut child).await,

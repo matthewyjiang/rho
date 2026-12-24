@@ -1,71 +1,46 @@
-//! What of a conversation its model cannot be sent: the provider-native
-//! context blocks another model produced.
+//! What of a conversation its model cannot be sent, as a daemon session
+//! reports it (`SessionReport::ProviderContext`): nothing, always. Every
+//! turn hands off history its model cannot read before its first request
+//! (`daemon_host/sessions/handoff.rs`), so the next request leaves nothing
+//! out.
 //!
-//! A daemon session reports it (`SessionReport::ProviderContext`), so the
-//! TUI that follows one asks before a resume or a send omits the blocks; the
-//! typed report it answers beside it is converted from this one.
+//! The report keeps the shape TUIs of older builds read before a resume or
+//! a send, which an empty one leaves to the daemon; the typed report it
+//! answers beside it is converted from this one.
+//!
+//! NEXT_MAJOR(rho-protocol): remove `SessionReport::ProviderContext`, and
+//! this report with it; the turn-start handoff keeps it empty.
 
 use std::collections::BTreeSet;
-use std::hash::{DefaultHasher, Hash, Hasher};
 
-use rho_sdk::model::{
-    handoff::{self, HandoffReport},
-    Message, ModelIdentity, ProviderContextBlock,
-};
-use serde::{Deserialize, Serialize};
+use rho_sdk::model::ModelIdentity;
+use serde::Serialize;
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+/// The legacy report's shape, which older TUIs read; all but `target` is
+/// always empty, since no turn sends what its model cannot read.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub(crate) struct ProviderContextReport {
     /// The model the session's next request goes to.
-    pub(crate) target: ModelIdentity,
-    /// How many blocks `target` cannot use.
-    pub(crate) omitted: usize,
-    /// The kinds of those blocks, sorted, each once.
-    pub(crate) omitted_kinds: Vec<String>,
-    /// One fingerprint per distinct omitted block, which says whether a
-    /// later report omits a block this one did not.
-    pub(crate) blocks: BTreeSet<u64>,
-    /// The model that produced the first omitted block.
-    pub(crate) source: Option<ModelIdentity>,
-    /// Whether compacting would summarize any of the conversation.
-    pub(crate) can_compact: bool,
-    /// Whether the session may switch to `source` on an auth it has
-    /// credentials for. A daemon of an older build does not say, and its
-    /// TUI does not offer the switch.
-    #[serde(default)]
-    pub(crate) source_selectable: bool,
+    target: ModelIdentity,
+    omitted: usize,
+    omitted_kinds: Vec<String>,
+    blocks: BTreeSet<u64>,
+    source: Option<ModelIdentity>,
+    can_compact: bool,
+    source_selectable: bool,
 }
 
 impl ProviderContextReport {
-    /// The report on `history` for `target`, where `selectable` says
-    /// whether the session may switch to a model.
-    pub(crate) fn new(
-        history: &[Message],
-        target: ModelIdentity,
-        can_compact: bool,
-        selectable: impl FnOnce(&ModelIdentity) -> bool,
-    ) -> Self {
-        let omissions = handoff::report_message_omissions(history, &target);
-        let mut omitted = handoff::omitted_message_context(history, &target).peekable();
-        let source = omitted.peek().map(|block| block.identity.clone());
-        let blocks = omitted.map(block_fingerprint).collect();
-        let source_selectable = source.as_ref().is_some_and(selectable);
+    /// The report on a session whose next request goes to `target`.
+    pub(crate) fn nothing_omitted(target: ModelIdentity) -> Self {
         Self {
             target,
-            omitted: omissions.omitted_provider_context,
-            omitted_kinds: omissions.omitted_kinds,
-            blocks,
-            source,
-            can_compact,
-            source_selectable,
-        }
-    }
-
-    /// The omissions as a model handoff reports them.
-    pub(crate) fn omissions(&self) -> HandoffReport {
-        HandoffReport {
-            omitted_provider_context: self.omitted,
-            omitted_kinds: self.omitted_kinds.clone(),
+            omitted: 0,
+            omitted_kinds: Vec::new(),
+            blocks: BTreeSet::new(),
+            source: None,
+            can_compact: false,
+            source_selectable: false,
         }
     }
 }
@@ -91,16 +66,4 @@ impl From<&ProviderContextReport> for rho_protocol::SessionProviderContextReport
             source_selectable: report.source_selectable,
         }
     }
-}
-
-/// Identity of one native block within one rho build: the TUI and the daemon
-/// it follows run the same one. A collision, or a daemon of another build,
-/// could only skip or repeat a warning, never change what is sent.
-pub(crate) fn block_fingerprint(block: &ProviderContextBlock) -> u64 {
-    let mut hasher = DefaultHasher::new();
-    block.identity.hash(&mut hasher);
-    block.kind.hash(&mut hasher);
-    block.position.hash(&mut hasher);
-    block.data.to_string().hash(&mut hasher);
-    hasher.finish()
 }

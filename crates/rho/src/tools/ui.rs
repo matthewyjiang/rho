@@ -13,17 +13,29 @@ use rho_sdk::{
         ToolMetadata, ToolOutput, ToolProgress, ToolSecurity,
     },
 };
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
-use super::{
-    code_mode::ContextExposure,
-    sdk_registry::{IdleDelivery, ToolBundle, ToolCaller},
-};
+use super::code_mode::ContextExposure;
+use super::sdk_registry::{IdleDelivery, ToolBundle, ToolCaller};
+use crate::session::tree::ShownSurface;
 
 mod host;
+mod notation;
+mod reach;
+mod whole;
 
-pub(crate) use host::{SurfaceAction, SurfaceContent, SurfaceHost, SurfaceRequest, SurfaceViewer};
+#[cfg(test)]
+pub(crate) use host::express_prompt;
+pub(crate) use notation::notation_note;
+#[cfg(test)]
+pub(crate) use notation::notation_part;
+
+pub(crate) use host::{
+    children as surface_children, surface_processor, SurfaceAction, SurfaceContent, SurfaceHost,
+    SurfaceRequest, SurfaceViewer,
+};
+pub(crate) use whole::{deletion, whole_surface};
 
 pub(crate) const TOOL_NAME: &str = "ui";
 
@@ -34,7 +46,7 @@ const MAX_EXPRESS_BYTES: usize = 64 * 1024;
 const MAX_SURFACE_ID_BYTES: usize = 64;
 
 /// The media type of the [`ToolAsset`] that carries what a call showed: a
-/// [`rho_protocol::ToolContent::Surface`] as JSON.
+/// [`ReportedSurface`] as JSON.
 const SURFACE_MEDIA_TYPE: &str = "application/vnd.rho.a2ui-surface+json";
 
 /// How the error of a call that showed its surface and then stopped
@@ -58,16 +70,80 @@ fn stopped_waiting(surface: &str, why: &str) -> ToolError {
     )
 }
 
-/// The surface `metadata` carries, if a `ui` call reported one.
-pub(crate) fn shown_surface(metadata: &ToolMetadata) -> Option<rho_protocol::ToolContent> {
-    metadata
-        .assets()
-        .iter()
-        .find(|asset| asset.media_type() == SURFACE_MEDIA_TYPE)
-        .and_then(|asset| serde_json::from_slice(asset.bytes()).ok())
+/// A surface as the `ui` call that showed it reports it. A `codemode` script
+/// passes its calls' reports on as its own, so a report names its call.
+#[derive(Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) struct ReportedSurface {
+    /// Whether the call still waits for the user to act on the surface.
+    pub(crate) waiting: bool,
+    pub(crate) shown: Arc<ShownSurface>,
 }
 
-/// A `ui` call's arguments.
+impl ReportedSurface {
+    /// The surface `metadata` carries, if a `ui` call reported one.
+    pub(crate) fn of(metadata: &ToolMetadata) -> Option<Self> {
+        metadata
+            .assets()
+            .iter()
+            .find(|asset| asset.media_type() == SURFACE_MEDIA_TYPE)
+            .and_then(|asset| serde_json::from_slice(asset.bytes()).ok())
+    }
+
+    pub(crate) fn metadata(&self) -> Result<ToolMetadata, ToolError> {
+        let report = serde_json::to_vec(self)
+            .map_err(|error| ToolError::new(ToolErrorKind::Execution, error.to_string()))?;
+        Ok(ToolMetadata::new().asset(ToolAsset::new(SURFACE_MEDIA_TYPE, report)))
+    }
+}
+
+/// The surface call `call` itself showed, if `metadata` reports it.
+pub(crate) fn shown_surface(
+    metadata: &ToolMetadata,
+    call: &str,
+) -> Option<rho_protocol::ToolContent> {
+    ReportedSurface::of(metadata)
+        .filter(|report| report.shown.call == call)
+        .map(|report| surface_item(&report.shown))
+}
+
+/// `shown` as its call's content carries it.
+pub(crate) fn surface_item(shown: &ShownSurface) -> rho_protocol::ToolContent {
+    rho_protocol::ToolContent::Surface {
+        surface: shown.surface.clone(),
+        messages: shown.messages.clone(),
+    }
+}
+
+/// What a `ui` call asks for, as both the live call and a reload's replay
+/// read it.
+#[derive(Debug)]
+enum Call {
+    /// The A2UI Express notation, some 16,000 characters, which would cost
+    /// every request if the description or the instructions held it. It
+    /// shows nothing, whatever else the call gives. `part` counts from 1.
+    Notation {
+        part: usize,
+    },
+    Show(Arguments),
+}
+
+impl Call {
+    fn parse(arguments: &Value) -> Result<Self, String> {
+        if arguments.get("notation").and_then(Value::as_bool) == Some(true) {
+            let part = match arguments.get("part") {
+                None | Some(Value::Null) => 1,
+                Some(part) => part
+                    .as_u64()
+                    .and_then(|part| usize::try_from(part).ok())
+                    .ok_or_else(|| "part must be a whole number from 1".to_owned())?,
+            };
+            return Ok(Self::Notation { part });
+        }
+        Arguments::parse(arguments).map(Self::Show)
+    }
+}
+
+/// A `ui` call's arguments for a surface.
 #[derive(Debug)]
 struct Arguments {
     request: SurfaceRequest,
@@ -84,11 +160,19 @@ impl Arguments {
             surface: Option<String>,
             #[serde(default)]
             wait: bool,
+            /// `false`: [`Call::parse`] took a `true` already.
+            #[serde(default, rename = "notation")]
+            _notation: bool,
+            /// Only a call for the notation has a part.
+            #[serde(default, rename = "part")]
+            _part: serde::de::IgnoredAny,
         }
         let Raw {
             express,
             surface,
             wait,
+            _notation,
+            _part,
         } = Raw::deserialize(arguments).map_err(|error| error.to_string())?;
         if express.trim().is_empty() {
             return Err("express must be a non-empty A2UI Express block".to_owned());
@@ -119,32 +203,46 @@ impl Arguments {
 struct UiTool {
     surfaces: SurfaceHost,
     description: String,
+    /// The longest result, in bytes, the caller keeps whole, if it has one.
+    result_limit: Option<usize>,
 }
 
 impl Tool for UiTool {
     fn spec(&self) -> ToolSpec {
+        let mut input_schema = json!({
+            "type": "object",
+            "properties": {
+                "express": {
+                    "type": "string",
+                    "description": "The A2UI Express block.",
+                },
+                "surface": {
+                    "type": "string",
+                    "description": "The surface to create or update; omit it for a new id.",
+                },
+                "wait": {
+                    "type": "boolean",
+                    "description": "Return the user's next action on the surface instead of returning at once.",
+                },
+                "notation": {
+                    "type": "boolean",
+                    "description": "Return the A2UI Express notation and show nothing.",
+                },
+            },
+            "required": [],
+            "additionalProperties": false,
+        });
+        if notation::is_split(self.result_limit) {
+            input_schema["properties"]["part"] = json!({
+                "type": "integer",
+                "minimum": 1,
+                "description": "With `notation`, the part of it to return; the first without this.",
+            });
+        }
         ToolSpec {
             name: TOOL_NAME.into(),
             description: self.description.clone(),
-            input_schema: json!({
-                "type": "object",
-                "properties": {
-                    "express": {
-                        "type": "string",
-                        "description": "The A2UI Express block.",
-                    },
-                    "surface": {
-                        "type": "string",
-                        "description": "The block's default surface: the id to create, or the surface to update. Omit it to create a surface under a new id.",
-                    },
-                    "wait": {
-                        "type": "boolean",
-                        "description": "Return the user's next action on the surface instead of returning at once. Default false.",
-                    },
-                },
-                "required": ["express"],
-                "additionalProperties": false,
-            }),
+            input_schema,
         }
     }
 
@@ -157,7 +255,14 @@ impl Tool for UiTool {
             let call_id = invocation.id().clone();
             let invalid = |message| ToolError::new(ToolErrorKind::InvalidArguments, message);
             let Arguments { request, wait } =
-                Arguments::parse(&invocation.into_arguments()).map_err(invalid)?;
+                match Call::parse(&invocation.into_arguments()).map_err(invalid)? {
+                    Call::Notation { part } => {
+                        return notation::notation_part(self.result_limit, part)
+                            .map(ToolOutput::text)
+                            .map_err(invalid);
+                    }
+                    Call::Show(arguments) => arguments,
+                };
             let (content, waiting) = if wait {
                 let (content, waiting) = self
                     .surfaces
@@ -171,9 +276,16 @@ impl Tool for UiTool {
                     .map_err(invalid)?;
                 (content, None)
             };
-            let shown = serde_json::to_vec(&content.wire())
-                .map_err(|error| ToolError::new(ToolErrorKind::Execution, error.to_string()))?;
-            let metadata = ToolMetadata::new().asset(ToolAsset::new(SURFACE_MEDIA_TYPE, shown));
+            let shown = Arc::new(ShownSurface {
+                call: call_id.to_string(),
+                surface: content.surface.clone(),
+                messages: content.messages.clone(),
+            });
+            let report = |waiting| {
+                let shown = Arc::clone(&shown);
+                ReportedSurface { waiting, shown }.metadata()
+            };
+            let metadata = report(/*waiting*/ false)?;
             let Some(mut waiting) = waiting else {
                 return Ok(
                     ToolOutput::text(json!({ "surfaceId": content.surface }).to_string())
@@ -186,7 +298,7 @@ impl Tool for UiTool {
                 .progress()
                 .send(
                     ToolProgress::new(format!("waiting on surface {}", content.surface))
-                        .with_metadata(metadata.clone()),
+                        .with_metadata(report(/*waiting*/ true)?),
                 )
                 .await;
             // The user saw the surface, so a wait that ends early says so
@@ -207,13 +319,11 @@ impl Tool for UiTool {
     }
 }
 
-/// How an agent of another runtime is told what `ui` does: without the
-/// Express notation, which its instructions carry instead
-/// (`prompt/agent_session.rs`), since Claude Code cuts an MCP tool's
-/// description past 4,096 characters, and with how an action taken after
-/// the call returned reaches it, as `idle` says.
+/// How an agent of another runtime is told what `ui` does, with how an
+/// action taken after the call returned reaches it, as `idle` says.
 fn external_agent_description(idle: IdleDelivery) -> String {
     let delivery = idle.clause();
+    let notation = notation_note(TOOL_NAME);
     format!(
         "Show the user a small interface in rho's transcript, \
      such as a confirmation, a form or a result card, written in A2UI Express, and optionally \
@@ -225,26 +335,23 @@ fn external_agent_description(idle: IdleDelivery) -> String {
      tells you what the user chose. Use `wait: true` whenever you need the user's answer now: an \
      action taken after the call returned is delivered as a result naming the surface. \
      {delivery} Function calls to the client are not available.\n\n\
-     The A2UI Express notation is in your instructions, under \"User interface\"."
+     {notation}"
     )
 }
 
-/// The A2UI Express notation `ui` takes, for the instructions of an agent
-/// whose `ui` description leaves it out ([`ToolCaller::ExternalAgent`]).
-pub(crate) fn express_notation() -> String {
-    host::express_prompt()
-}
-
-/// The `ui` tool over `surfaces`. For rho's loop, its description is the
-/// Express prompt, some 16,000 characters, so it stays out of context
-/// until `tool_search` loads it.
+/// The `ui` tool over a session's surfaces.
 pub(super) struct UiBundle {
     tools: Vec<Arc<dyn Tool>>,
 }
 
 impl UiBundle {
-    /// The `ui` tool over `surfaces`, described for `caller`.
-    pub(super) fn new(surfaces: SurfaceHost, caller: ToolCaller) -> Self {
+    /// The `ui` tool over `surfaces`, described for `caller`, which keeps
+    /// results of at most `result_limit` bytes whole, if it has a limit.
+    pub(super) fn new(
+        surfaces: SurfaceHost,
+        caller: ToolCaller,
+        result_limit: Option<usize>,
+    ) -> Self {
         let description = match caller {
             ToolCaller::RhoLoop => rho_loop_description(),
             ToolCaller::ExternalAgent(idle) => external_agent_description(idle),
@@ -253,25 +360,23 @@ impl UiBundle {
             tools: vec![Arc::new(UiTool {
                 surfaces,
                 description,
+                result_limit,
             })],
         }
     }
 }
 
-/// What `ui` does, and the Express notation, for rho's own loop.
+/// What `ui` does for rho's own loop.
 fn rho_loop_description() -> String {
-    format!(
-        "Show the user a small interface in the transcript, such as a confirmation, a form \
-         or a result card, written in A2UI Express, and optionally wait for what they do on \
-         it.\n\n\
-         One call shows or updates one surface. The `surface` argument names the block's \
-         default surface; without it a new surface gets an id, which the result returns as \
-         `surfaceId`. With `wait: true` the result is the user's next action on the surface \
-         instead: its `name`, `sourceComponentId` and resolved `context`. Give each button \
-         an event action, so the action tells you what the user chose. An action taken \
-         after the call returned reaches you later, as a message naming the surface. \
-         Function calls to the client are not available.\n\n{}",
-        host::express_prompt()
+    String::from(
+        "Show the user a confirmation, form or result card in the transcript, written in \
+         A2UI Express. One call shows or updates one surface; the result returns its \
+         `surfaceId`. With `wait: true` it returns the user's next action instead: its \
+         `name`, `sourceComponentId` and `context`. Give each button an event action. An \
+         action taken later reaches you as a message naming the surface. Client function \
+         calls are not available.\n\n\
+         Call `ui` with `notation: true` once before your first surface: it returns the \
+         notation and shows nothing.",
     )
 }
 
@@ -281,6 +386,6 @@ impl ToolBundle for UiBundle {
     }
 
     fn context_exposure(&self) -> ContextExposure {
-        ContextExposure::Hidden
+        ContextExposure::Kept
     }
 }

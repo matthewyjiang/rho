@@ -7,7 +7,7 @@ use crate::acp_runtime::{
     permission::PermissionDecision,
     policy::AcpProtocol,
     scripted_agent::{
-        Record, Script, ScriptedAgent, StdioMcp, StdioMcpScript, Step, V2Script, V2Step,
+        LoadScript, Record, Script, ScriptedAgent, StdioMcp, StdioMcpScript, Step, V2Script, V2Step,
     },
     session::run_on_channel,
     test_support::*,
@@ -363,7 +363,7 @@ async fn a_v2_run_allows_and_serves_its_own_tools() {
 }
 
 // Covers: the run answers only its own server and session. A request for
-// another server is refused as unavailable (-33001); a call naming another
+// another server is refused as not found (-32002); a call naming another
 // session, or none, is refused as invalid; inside the binding, another MCP
 // revision, an unknown tool and an unknown method are MCP errors.
 // Owner: ACP driver (MCP-over-ACP server).
@@ -424,7 +424,7 @@ async fn a_run_refuses_what_its_server_does_not_serve() {
     assert_eq!(
         codes,
         vec![
-            (Some(-33001), None),
+            (Some(-32002), None),
             (Some(-32602), None),
             (Some(-32602), None),
             (None, Some(-32022)),
@@ -434,34 +434,23 @@ async fn a_run_refuses_what_its_server_does_not_serve() {
     );
 }
 
-// Covers: a later turn's process, resuming the agent's session, declares the
+// Covers: a later turn's process, reopening the agent's session, declares the
 // server again, since the agent process is new; an agent that takes no MCP
 // over ACP is declared the stdio bridge instead, rho relaying to the run
-// with the run's token, on `session/new` and on `session/resume` alike, and
-// the resumed session's agent reaches the tools through it. Kills: the
-// resume declaring no server (a resumed agy session gets no tools), the
-// bridge not listening by the time `session/resume` goes out.
+// with the run's token, on `session/new`, `session/resume` and
+// `session/load` alike, and the reopened session's agent reaches the tools
+// through it. Kills: a reopening that declares no server (a resumed agy
+// session gets no tools), the bridge not listening by the time the request
+// goes out.
 // Owner: ACP driver (MCP server declaration).
 #[tokio::test]
 async fn each_setup_declares_the_server_to_an_agent_that_takes_it() {
-    let (resumed, _) = serve(
-        Script {
-            mcp_over_acp: true,
-            turns: vec![],
-            resumed_turns: Some(vec![end()]),
-            ..Script::default()
-        },
-        Some("earlier-session"),
-    )
-    .await;
-    assert_eq!(
-        declared(&resumed),
-        vec![(
-            "session/resume".to_owned(),
-            json!([{"type": "acp", "name": "rho", "serverId": "<server>"}])
-        )]
-    );
-
+    let bridge = json!([{
+        "name": "rho",
+        "command": "<rho>",
+        "args": ["__session-tools", "<endpoint>"],
+        "env": [{"name": "RHO_SESSION_TOOLS_TOKEN", "value": "<token>"}],
+    }]);
     let (record, _) = serve(
         Script {
             turns: vec![end()],
@@ -472,51 +461,58 @@ async fn each_setup_declares_the_server_to_an_agent_that_takes_it() {
     .await;
     assert_eq!(
         declared(&record),
-        vec![(
-            "session/new".to_owned(),
-            json!([{
-                "name": "rho",
-                "command": "<rho>",
-                "args": ["__session-tools", "<endpoint>"],
-                "env": [{"name": "RHO_SESSION_TOOLS_TOKEN", "value": "<token>"}],
-            }])
-        )]
+        vec![("session/new".to_owned(), bridge.clone())]
     );
 
-    let (resumed, _) = serve(
-        Script {
-            stdio_mcp: Some(StdioMcpScript {
-                how: StdioMcp::Connect,
-                setup: vec![stdio_request(1, "tools/list", json!({}))],
-            }),
-            turns: vec![],
-            resumed_turns: Some(vec![end()]),
-            ..Script::default()
-        },
-        Some("earlier-session"),
-    )
-    .await;
-    let listed: Vec<Value> = resumed
-        .replies
-        .iter()
-        .filter(|reply| reply["method"] == "stdio/mcp")
-        .map(|reply| reply["result"]["result"]["tools"][0]["name"].clone())
-        .collect();
-    assert_eq!(
-        (declared(&resumed), listed),
-        (
-            vec![(
-                "session/resume".to_owned(),
-                json!([{
-                    "name": "rho",
-                    "command": "<rho>",
-                    "args": ["__session-tools", "<endpoint>"],
-                    "env": [{"name": "RHO_SESSION_TOOLS_TOKEN", "value": "<token>"}],
-                }])
-            )],
-            vec![json!("echo")],
+    let resumes = Script {
+        resumed_turns: Some(vec![end()]),
+        ..Script::default()
+    };
+    let loads = Script {
+        load: Some(LoadScript {
+            turns: vec![end()],
+            ..LoadScript::default()
+        }),
+        ..Script::default()
+    };
+    for (method, reopens) in [("session/resume", resumes), ("session/load", loads)] {
+        let (over_acp, _) = serve(
+            Script {
+                mcp_over_acp: true,
+                ..reopens.clone()
+            },
+            Some("earlier-session"),
         )
-    );
+        .await;
+        let (over_stdio, _) = serve(
+            Script {
+                stdio_mcp: Some(StdioMcpScript {
+                    how: StdioMcp::Connect,
+                    setup: vec![stdio_request(1, "tools/list", json!({}))],
+                }),
+                ..reopens
+            },
+            Some("earlier-session"),
+        )
+        .await;
+        let listed: Vec<Value> = over_stdio
+            .replies
+            .iter()
+            .filter(|reply| reply["method"] == "stdio/mcp")
+            .map(|reply| reply["result"]["result"]["tools"][0]["name"].clone())
+            .collect();
+        assert_eq!(
+            (declared(&over_acp), declared(&over_stdio), listed),
+            (
+                vec![(
+                    method.to_owned(),
+                    json!([{"type": "acp", "name": "rho", "serverId": "<server>"}])
+                )],
+                vec![(method.to_owned(), bridge.clone())],
+                vec![json!("echo")],
+            )
+        );
+    }
 }
 
 /// The `_meta` agy 1.5.21 sends with each MCP request over stdio, in the

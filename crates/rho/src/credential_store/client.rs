@@ -6,11 +6,12 @@
 //! the variables its client sent, and is what a session, and a sign-in made
 //! for that client, read and write credentials through.
 
-use std::{collections::BTreeMap, sync::Arc};
+use std::sync::Arc;
 
 use rho_providers::credentials::{open_credential_store, CredentialResult, CredentialStore};
 
 use super::{selected_store, selection, tracked_delete, tracked_set, ENV_BACKEND};
+use crate::client_variables::ClientVariables;
 
 /// Whether a write through a store moves the credential generation (see
 /// [`super::AppCredentialStore`]), which makes every session rebuild its
@@ -32,13 +33,13 @@ enum Writes {
 /// process's environment sets are never read.
 #[derive(Clone)]
 pub(crate) struct ClientCredentialStore {
-    environment: Arc<BTreeMap<String, String>>,
+    environment: Arc<ClientVariables>,
     writes: Writes,
 }
 
 impl ClientCredentialStore {
     /// The credentials of the client that sent `environment`.
-    pub(crate) fn new(environment: Arc<BTreeMap<String, String>>) -> Self {
+    pub(crate) fn new(environment: Arc<ClientVariables>) -> Self {
         Self {
             environment,
             writes: Writes::Tracked,
@@ -56,7 +57,7 @@ impl ClientCredentialStore {
     }
 
     fn store(&self) -> CredentialResult<Arc<dyn CredentialStore>> {
-        let chosen = self.environment.get(ENV_BACKEND).map(String::as_str);
+        let chosen = self.environment.get(ENV_BACKEND);
         match selection::parse_environment(chosen)? {
             Some(backend) => open_credential_store(backend),
             None => selected_store(),
@@ -90,7 +91,7 @@ impl CredentialStore for ClientCredentialStore {
     }
 
     fn environment_variable(&self, name: &str) -> Option<String> {
-        self.environment.get(name).cloned()
+        self.environment.get(name).map(str::to_owned)
     }
 }
 

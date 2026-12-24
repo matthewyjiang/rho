@@ -1,4 +1,6 @@
-# MiniMax
+---
+title: MiniMax
+---
 
 Rho supports [MiniMax](https://platform.minimax.io/) as a first-party provider. MiniMax serves its M-series coding models (MiniMax-M3, M2.x) from an Anthropic-compatible endpoint at `https://api.minimax.io/anthropic/v1`.
 

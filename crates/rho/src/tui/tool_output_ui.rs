@@ -2,7 +2,10 @@
 
 use ratatui::{backend::Backend, Terminal};
 
-use super::{render::padded_content_width, tool_card_render::card_is_toggleable, App, Entry};
+use super::{
+    render::padded_content_width, tool_call_batch::LiveToolKey, tool_card_hover::ToolCardTarget,
+    tool_card_render::card_is_toggleable, App, Entry,
+};
 
 /// Default history width used when a toggle check has no live terminal size yet.
 const TOGGLE_WIDTH_FALLBACK: usize = 80;
@@ -37,7 +40,70 @@ pub(super) fn tool_output_toggleable(
     }
 }
 
+/// All the output `tool`'s card holds, open or not; its error when that is
+/// all there is.
+pub(super) fn card_output(tool: &super::ToolEntry) -> Option<String> {
+    use rho_protocol::display::{Presentation, ToolFact};
+    let output = match &tool.presentation {
+        Presentation::Notification(message) => message.plain_body(),
+        Presentation::Card(card) | Presentation::SummaryCard(card) if card.body.is_empty() => card
+            .facts
+            .iter()
+            .filter_map(|fact| match fact {
+                ToolFact::Error { text } => Some(text.as_str()),
+                _ => None,
+            })
+            .collect::<Vec<_>>()
+            .join("\n"),
+        Presentation::Card(card) | Presentation::SummaryCard(card) => {
+            card.body.plain_lines().join("\n")
+        }
+    };
+    (!output.trim().is_empty()).then_some(output)
+}
+
+/// Whether [`card_output`] is anything, without building it.
+pub(super) fn card_has_output(tool: &super::ToolEntry) -> bool {
+    use rho_protocol::display::{Presentation, ToolFact};
+    match &tool.presentation {
+        Presentation::Notification(message) => {
+            !message.body.trim().is_empty() || message.output.is_some()
+        }
+        Presentation::Card(card) | Presentation::SummaryCard(card) => {
+            !card.body.is_empty()
+                || card
+                    .facts
+                    .iter()
+                    .any(|fact| matches!(fact, ToolFact::Error { .. }))
+        }
+    }
+}
+
 impl App {
+    /// Opens or closes the card at `target`, transcript or live.
+    pub(super) fn toggle_tool_card(&mut self, target: ToolCardTarget) {
+        // What it opens is there to read.
+        self.stay_after_cards();
+        let key = match target {
+            ToolCardTarget::Transcript(index) => return self.toggle_transcript_tool_output(index),
+            ToolCardTarget::Preview(index) => LiveToolKey::Preview(index),
+            ToolCardTarget::Running(call_id) => LiveToolKey::Running(call_id),
+        };
+        let expanded = self
+            .turn
+            .tool_calls_mut()
+            .get_mut(&key)
+            .is_some_and(|pending| {
+                pending.expanded = !pending.expanded;
+                pending.expanded
+            });
+        self.set_status(if expanded {
+            "tool output expanded"
+        } else {
+            "tool output collapsed"
+        });
+    }
+
     pub(super) fn toggle_latest_tool_output<B: Backend>(
         &mut self,
         terminal: &mut Terminal<B>,

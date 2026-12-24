@@ -17,6 +17,7 @@ use rho_providers::{
     provider::{model_reference, provider_descriptor},
 };
 
+use super::reasoning::model_reasoning_levels;
 use crate::app::session_runtime::CurrentModel;
 
 /// `current` and the models a session on it may switch to: every model in
@@ -26,8 +27,9 @@ use crate::app::session_runtime::CurrentModel;
 /// as an empty model and auth.
 ///
 /// A current alias (`mistral-medium-latest`) takes the place of the row its
-/// model is listed under, keeping that row's label, so `current` is always
-/// one of the choices and never shows twice.
+/// model is listed under, keeping that row's label but listing the alias's
+/// own reasoning levels, so `current` is always one of the choices, never
+/// shows twice, and lists the levels a session on it offers.
 ///
 /// Host pickers are narrow and truncate long labels, so each label is the
 /// short name a person recognizes (see [`model_labels`]).
@@ -63,7 +65,10 @@ pub(super) fn model_options(
         .iter_mut()
         .filter(|choice| identity.is(&choice.model.provider, &choice.model.model))
     {
-        choice.model.model.clone_from(&current.model);
+        if choice.model.model != current.model {
+            choice.model.model.clone_from(&current.model);
+            choice.reasoning = Some(model_reasoning_levels(&current.provider, &current.model));
+        }
     }
     wire::ModelOptions {
         current: wire::ModelRef {
@@ -76,9 +81,10 @@ pub(super) fn model_options(
 }
 
 /// The models of `available` as a picker offers them: `favorite_models`
-/// first, each with its short label (see [`model_labels`]). A session's
-/// options and the daemon's model list (`rho/model/list`) both build their
-/// choices here, so the two read alike.
+/// first, each with its short label (see [`model_labels`]) and the
+/// reasoning levels a session on it may pick. A session's options and the
+/// daemon's model list (`rho/model/list`) both build their choices here, so
+/// the two read alike.
 pub(crate) fn model_choices(
     favorite_models: &[String],
     available: Vec<ModelCatalogEntry>,
@@ -89,6 +95,7 @@ pub(crate) fn model_choices(
         .into_iter()
         .zip(ordered)
         .map(|(label, entry)| wire::ModelChoice {
+            reasoning: Some(model_reasoning_levels(&entry.provider, &entry.model)),
             model: wire::ModelRef {
                 provider: entry.provider,
                 model: entry.model,

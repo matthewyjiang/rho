@@ -33,6 +33,9 @@ auth = "xai-oauth"
 
 [web_search]
 mode = "off"
+
+[behavior]
+permission_mode = "bypass"
 "#;
 
 const WORKFLOW: &str = r#"def build(inputs):
@@ -315,10 +318,12 @@ fn wait_for_save(root: &TempDir, marker: &str) -> AttemptSave {
         if let Some(found) = saved_with(root.path(), marker) {
             return found;
         }
+        // timing-ok: SAVE_DEADLINE tripwire on the save poll
         assert!(
             started.elapsed() < SAVE_DEADLINE,
             "no record with {marker} saved within {SAVE_DEADLINE:?}"
         );
+        // timing-ok: poll interval under SAVE_DEADLINE
         std::thread::sleep(Duration::from_millis(20));
     }
 }

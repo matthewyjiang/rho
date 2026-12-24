@@ -1,5 +1,5 @@
 use pretty_assertions::assert_eq;
-use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 
 use super::frame_channel;
 
@@ -53,4 +53,23 @@ async fn frames_round_trip_as_single_lines_without_smuggling() {
     writer.shutdown().await.unwrap();
     assert_eq!(receiver.recv().await, None);
     assert_eq!(lines.next_line().await.unwrap(), None);
+}
+
+// Covers: binary payloads after a text frame read as the raw bytes they
+// carry, joined in order, and an empty payload is not the end of the stream.
+// Owner: rho-protocol frame_stream adapter.
+#[tokio::test]
+async fn binary_payloads_join_into_the_stream_after_a_text_frame() {
+    let (stream, sender, _receiver) = frame_channel();
+    let (mut reader, _writer) = tokio::io::split(stream);
+
+    assert_eq!(sender.send(r#"{"id":1}"#), Ok(()));
+    for payload in [&[0x28, 0xb5][..], &[], &[b'\n', 0xff]] {
+        assert_eq!(sender.send_binary(payload), Ok(()));
+    }
+    drop(sender);
+
+    let mut read = Vec::new();
+    reader.read_to_end(&mut read).await.unwrap();
+    assert_eq!(read, b"{\"id\":1}\n\x28\xb5\n\xff");
 }

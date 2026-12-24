@@ -19,14 +19,14 @@ use rho_sdk::{
 
 use super::{
     agent::loaded_agent,
-    build::{build_session, mcp_discovery, session_config},
+    build::{bind_mcp_sources, build_session, session_config},
     credentials::SessionCredentials,
-    OpenedSession, SessionBuild, SessionRuntime, SessionStorage, SessionTools,
+    saved_model, OpenedSession, SessionBuild, SessionRuntime, SessionStorage, SessionTools,
 };
 use crate::{
     added_dirs::AddedDirs,
     agent::AgentCatalog,
-    app::agent_binding::BoundAgent,
+    app::{agent_binding::BoundAgent, tools_prompt::ModelSettles},
     config::Config,
     credential_store::AppCredentialStore,
     permission::PermissionMode,
@@ -51,6 +51,20 @@ pub(crate) struct SessionOpening<'a> {
     pub(crate) cwd: &'a Path,
     /// Launch `--add-dir` values plus the host's own roots.
     pub(crate) added_dirs: AddedDirs,
+}
+
+/// When the model of a session that restores `source`'s settings settles,
+/// opened under `config`: at once when that is the model it restores.
+fn restored_model_settles(source: &StoredSession, config: &Config) -> ModelSettles {
+    let opens_on = config.conversation_model.as_ref();
+    match (saved_model(source), opens_on) {
+        (Some(saved), Some(opens_on))
+            if (&saved.provider, &saved.model) != (&opens_on.provider, &opens_on.model) =>
+        {
+            ModelSettles::AfterOpen
+        }
+        _ => ModelSettles::AtOpen,
+    }
 }
 
 /// What a workflow node's attempt finds under the session id it recorded.
@@ -94,8 +108,9 @@ fn is_root_session_of(stored: &StoredSession, agent: &BoundAgent) -> anyhow::Res
             stored.delegated_agent_id()?,
             stored.stored_agent_identity()?,
         ) {
-            (None, Some((stored_id, fingerprint))) => {
-                stored_id == agent.id().as_str() && fingerprint == agent.fingerprint().to_string()
+            (None, Some(saved)) => {
+                saved.id == agent.id().as_str()
+                    && saved.fingerprint == agent.fingerprint().to_string()
             }
             (Some(_), _) | (None, None) => false,
         },
@@ -175,20 +190,27 @@ impl SessionRuntime {
     /// `started_by` started through session control, if one did. Its file
     /// is created by its first save, unless `persistence` says it is never
     /// written, and records `started_by` (see
-    /// `SessionProvenance::started_by`).
+    /// `SessionProvenance::started_by`). `model_settles` says whether the
+    /// host may switch its model before its first turn.
     pub(crate) async fn open_new(
         opening: SessionOpening<'_>,
         id: SessionId,
         persistence: SessionPersistence,
         started_by: Option<SessionId>,
+        model_settles: ModelSettles,
     ) -> anyhow::Result<Self> {
         let provenance = SessionProvenance {
             started_by: started_by.map(|session| session.to_string()),
             ..opening.build.run.role.provenance()
         };
-        Self::open_fresh(opening, id.clone(), persistence, provenance, |_| {
-            Ok(session_options_for_id(id))
-        })
+        Self::open_fresh(
+            opening,
+            id.clone(),
+            persistence,
+            provenance,
+            model_settles,
+            |_| Ok(session_options_for_id(id)),
+        )
         .await
     }
 
@@ -208,20 +230,29 @@ impl SessionRuntime {
         parent: &StoredSession,
         persistence: SessionPersistence,
     ) -> anyhow::Result<Self> {
+        require_rho_turns(parent)?;
         let process_config = opening.process_config;
         let provenance = SessionProvenance {
             origin: SessionOrigin::Fork,
             parent: Some(SessionTarget::new(parent.id(), parent.cwd())),
             started_by: None,
         };
-        let mut runtime =
-            Self::open_fresh(opening, id.clone(), persistence, provenance, |provider| {
+        let mut runtime = Self::open_fresh(
+            opening,
+            id.clone(),
+            persistence,
+            provenance,
+            restored_model_settles(parent, process_config),
+            |provider| {
                 let key = prompt_cache_key(parent.id());
                 let conversation = parent.snapshot_for_fork(provider.identity(), key, id)?;
                 Ok(SessionOptions::from_snapshot(conversation))
-            })
-            .await?;
-        Box::pin(runtime.restore_settings_of(parent, process_config)).await;
+            },
+        )
+        .await?;
+        runtime.built.tools.inherit_seen_files(parent);
+        let restored = Box::pin(runtime.restore_settings_of(parent, process_config)).await;
+        let mut runtime = runtime.settled_on_its_model(restored).await?;
         if runtime.permission_mode() != PermissionMode::Plan {
             runtime
                 .set_permission_mode(PermissionMode::Supervised, process_config)
@@ -240,6 +271,7 @@ impl SessionRuntime {
         id: SessionId,
         persistence: SessionPersistence,
         provenance: SessionProvenance,
+        model_settles: ModelSettles,
         session_options: impl FnOnce(
             std::sync::Arc<dyn rho_sdk::provider::ModelProvider>,
         ) -> anyhow::Result<SessionOptions>,
@@ -260,21 +292,17 @@ impl SessionRuntime {
             &config,
             cwd,
             &added_dirs,
-            build.host.tool_sources,
+            model_settles,
             session_options,
         )
         .await?;
-        built
-            .tools
-            .mcp_host()
-            .set_discovery(mcp_discovery(&build, &host_mcp, cwd));
+        bind_mcp_sources(&built, &build, &host_mcp, cwd);
         let credentials = SessionCredentials::opened(read, built.provider_credentials);
         let storage = match persistence {
             SessionPersistence::Saved => SessionStorage::deferred(
                 cwd.to_path_buf(),
                 id.to_string(),
-                agent.id().to_string(),
-                agent.fingerprint().to_string(),
+                agent.saved(),
                 provenance,
             ),
             SessionPersistence::Ephemeral => SessionStorage::ephemeral(cwd.to_path_buf()),
@@ -291,7 +319,6 @@ impl SessionRuntime {
             host_mcp,
             added_dirs,
             permission,
-            reopen_notice: None,
             credentials,
             providers: config.providers,
         }))
@@ -305,6 +332,7 @@ impl SessionRuntime {
         opening: SessionOpening<'_>,
         stored: StoredSession,
     ) -> anyhow::Result<Self> {
+        require_rho_turns(&stored)?;
         let SessionOpening {
             build,
             process_config,
@@ -331,7 +359,7 @@ impl SessionRuntime {
             &config,
             cwd,
             &added_dirs,
-            build.host.tool_sources,
+            restored_model_settles(&stored, &config),
             |provider| {
                 let snapshot = stored
                     .snapshot_for_resume(provider.identity(), prompt_cache_key(stored.id()))?;
@@ -339,23 +367,9 @@ impl SessionRuntime {
             },
         )
         .await?;
-        built
-            .tools
-            .mcp_host()
-            .set_discovery(mcp_discovery(&build, &host_mcp, cwd));
+        bind_mcp_sources(&built, &build, &host_mcp, cwd);
         let credentials = SessionCredentials::opened(read, built.provider_credentials);
-        // Reported with the first turn, because hosts such as T3 Code
-        // discard live updates while a load is in flight.
-        let reopen_notice = built
-            .prompt_template
-            .is_some()
-            .then(|| {
-                crate::app::model_prompt_metadata::change_notice(
-                    &built.session.snapshot(),
-                    built.prompt.loaded.as_ref(),
-                )
-            })
-            .flatten();
+        let saved = built.session.snapshot();
         let chosen = config.require_conversation_model()?;
         let (auth, auth_origin) = (chosen.auth.clone(), chosen.auth_origin);
         let mut runtime = Self::new(OpenedSession {
@@ -370,15 +384,45 @@ impl SessionRuntime {
             host_mcp,
             added_dirs,
             permission,
-            reopen_notice,
             credentials,
             providers: config.providers,
         });
         // In every host, since every host's saves keep a record once the
         // file has one: a host that skipped this would overwrite it with
         // the config's settings.
-        Box::pin(runtime.restore_settings(process_config)).await;
+        let restored = Box::pin(runtime.restore_settings(process_config)).await;
+        let mut runtime = runtime.settled_on_its_model(restored).await?;
+        // Compared on the model it settled on, not the config's it opened on.
+        if runtime.built.prompt_template.is_some() {
+            runtime.notice_with_next_turn(crate::app::model_prompt_metadata::change_notice(
+                &saved,
+                runtime.built.prompt.loaded.as_ref(),
+            ));
+        }
         Ok(runtime)
+    }
+
+    /// Why the session can't run on its model: that model's prompt file is
+    /// broken. Only a session opened with [`ModelSettles::AfterOpen`] can
+    /// have such a problem, until its host switches it to another model.
+    pub(crate) fn check_model_prompt(&self) -> anyhow::Result<()> {
+        match &self.built.prompt.refused {
+            Some(problem) => Err(problem.clone().into()),
+            None => Ok(()),
+        }
+    }
+
+    /// The opened session, once it has `restored` the settings its file
+    /// keeps, or, shut down, why it can't run: the prompt file of the model
+    /// it runs on, or was to be restored to, is broken.
+    async fn settled_on_its_model(self, restored: anyhow::Result<()>) -> anyhow::Result<Self> {
+        match restored.and_then(|()| self.check_model_prompt()) {
+            Ok(()) => Ok(self),
+            Err(error) => {
+                self.shutdown().await;
+                Err(error)
+            }
+        }
     }
 
     /// The session's saved conversation, or `None` while nothing is saved:
@@ -422,4 +466,26 @@ pub(super) fn prompt_cache_key(id: &str) -> String {
 pub(super) fn session_options_for_id(id: SessionId) -> SessionOptions {
     let key = prompt_cache_key(id.as_str());
     SessionOptions::new().id(id).prompt_cache_key(key)
+}
+
+/// Refuses to run on Rho's loop the turns of `stored`, a saved session,
+/// when the latest handoff on its active branch moved them to another
+/// runtime: they run where that handoff moved them, never back on Rho
+/// from what the header names.
+fn require_rho_turns(stored: &StoredSession) -> anyhow::Result<()> {
+    let runtime = match stored.handed_off_runtime()? {
+        None | Some(rho_protocol::AgentRuntime::Rho) => return Ok(()),
+        Some(runtime) => crate::agent::AgentRuntime::try_from(runtime),
+    };
+    match runtime {
+        Ok(runtime) => anyhow::bail!(
+            "session {} was handed off to {}, which this rho does not run it on",
+            stored.id(),
+            runtime.display_name()
+        ),
+        Err(_) => anyhow::bail!(
+            "session {} was handed off to a runtime this rho does not know",
+            stored.id()
+        ),
+    }
 }

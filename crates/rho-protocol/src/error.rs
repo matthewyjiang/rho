@@ -84,12 +84,42 @@ error_codes! {
         InvalidParams = -32602,
         /// The daemon failed while handling a valid request.
         InternalError = -32603,
+        /// The agent definition a `rho/agents/file/set` sends does not
+        /// parse, defines another agent than the one named, or fails the
+        /// `/agents` editor's checks; the message says why. Nothing was
+        /// written.
+        AgentInvalid = -32086,
+        /// The agent a `rho/agents/*` request names cannot be changed that
+        /// way: a model override for an agent that takes none, a file write
+        /// or delete for an agent that is not one of the user's own files,
+        /// or a file read of an internal agent, which has none. Its
+        /// `access` in `rho/agents/list` says what it allows.
+        AgentNotEditable = -32056,
         /// The agent a new or reopened session would run as is defined on
-        /// another runtime than rho's, which runs a session only as its
-        /// built-in agent: open the session with
-        /// [`crate::SessionNewQuery::runtime`] instead. `data` is a
+        /// another runtime than rho's and is not that runtime's built-in
+        /// one: only the `agent` tool runs it. Open the session with
+        /// [`crate::SessionNewQuery::runtime`] and no `agent` instead. `data` is a
         /// [`crate::AgentNotForSessions`] naming the agent and its runtime.
         AgentNotForSessions = -32034 => crate::AgentNotForSessions,
+        /// No agent of the id a `rho/agents/*` request names loads for the
+        /// params' workspace and environment, or a file skipped for an
+        /// error keeps that id unavailable (`rho/agents/list` lists it
+        /// among the skipped files).
+        AgentNotFound = -32060,
+        /// The daemon cannot tell where a new device reaches its WebSocket
+        /// bridge, so [`crate::DEVICE_PAIR`] minted no code: no bridge was
+        /// set up with `rho daemon bridge setup`, or one was set up by hand
+        /// or by an earlier rho. Or, from a daemon that names
+        /// [`crate::DaemonFeature::DevicesInBridgeStore`], to any
+        /// `rho/device/*`: no bridge has recorded which credential store it
+        /// reads its tokens from, so the daemon did nothing. The message
+        /// says which and what to run.
+        BridgeNotSetUp = -32058,
+        /// [`crate::MESH_LISTEN`] could not turn this machine's bridge on,
+        /// for a reason a person on this machine resolves: the message
+        /// says what to do, and `data` is a [`crate::ListenRefusal`]
+        /// naming it.
+        CannotListen = -32096 => crate::ListenRefusal,
         /// The method needs a [`crate::ClientCapability`] this connection's
         /// `rho/hello` did not declare, such as `rho/session/answer` from an
         /// agent's session control, whose role may not declare it. Nothing
@@ -99,10 +129,16 @@ error_codes! {
         /// The settings changed since the revision a `rho/config/set` was
         /// made against, or the table since the one a `rho/config/table/set`
         /// was, or a hooks file since the one a `rho/hooks/file/set` or
-        /// `rho/hooks/config/set` was, or another writer holds the file, so
-        /// the daemon wrote nothing. Read them again (`rho/config/get`,
-        /// `rho/config/table/get`, or the hooks file's get), then send the
-        /// change again.
+        /// `rho/hooks/config/set` was, or an agent file since the one a
+        /// `rho/agents/file/set` or `rho/agents/file/delete` was, or the
+        /// global instructions, a global prompt template or a per-model
+        /// prompt since the one a `rho/instructions/file/set`,
+        /// `rho/prompt_templates/file/*` or `rho/model_prompts/file/*` was, or
+        /// a skill since the one a `rho/skills/file/set` or
+        /// `rho/skills/delete` was, or
+        /// another writer holds the file, so the daemon wrote nothing. Read
+        /// them again (`rho/config/get`, `rho/config/table/get`, or the
+        /// file's get), then send the change again.
         ConfigConflict = -32021,
         /// The settings file is not valid TOML, or does not load for keys
         /// the change leaves alone, so the daemon wrote nothing. Fix the
@@ -110,7 +146,9 @@ error_codes! {
         /// lists where it fails. For `rho/hooks/config/*`, the hooks file
         /// is not UTF-8 or valid TOML, or holds no `[[hook]]` tables to edit
         /// one by one, and for `rho/hooks/file/get` it is not UTF-8; fix it
-        /// by hand.
+        /// by hand. For `rho/instructions/file/get`, the global instructions
+        /// are not UTF-8, nor, for `rho/skills/file/set`, is the `SKILL.md`
+        /// it would replace.
         ConfigInvalid = -32022,
         /// The session's conversation moved on since the `tip` a
         /// `rho/session/rewind` request ([`crate::SESSION_REWIND`]) names,
@@ -144,6 +182,29 @@ error_codes! {
         /// daemon starts and restart the daemon. `data` is a
         /// [`crate::EnvironmentOverride`] naming the variable.
         EnvironmentOverride = -32013 => crate::EnvironmentOverride,
+        /// The session's open input request with that id asks something
+        /// other than the answer's fingerprint names
+        /// ([`crate::SessionAnswerQuery::fingerprint`]), so the daemon took
+        /// nothing and left the request open: the notification the
+        /// fingerprint came from is about another request. Show the
+        /// session's open requests instead.
+        FingerprintMismatch = -32067,
+        /// [`crate::methods::FORGE_FETCH`] will not fetch the URL, and
+        /// asking again will not change that: it is not `https`, its host
+        /// is not the forge's or its image hosts', it redirected more than
+        /// [`crate::methods::FORGE_FETCH_MAX_REDIRECTS`] times, or the
+        /// picture says it is longer than asked. `message` says which, for
+        /// people.
+        ForgeFetchRefused = -32043,
+        /// A `model` change's [handoff](crate::ContextHandoff) did not
+        /// complete: every model that could write its summary failed, or it
+        /// was cancelled. The session stays on the model it was on, with its
+        /// history as it was; the message says why, for people. Sending the
+        /// change again retries. A summary written but not saved also gets
+        /// it; the session then refuses prompts and switches to another
+        /// model until it is reopened, as after any compaction it could not
+        /// save.
+        HandoffFailed = -32092,
         /// A request other than `rho/hello` arrived before the handshake
         /// completed. Send `rho/hello` first.
         HandshakeRequired = -32000,
@@ -158,6 +219,18 @@ error_codes! {
         /// The provider refused the API key, so the daemon saved nothing
         /// (#1662).
         KeyRefused = -32014,
+        /// [`crate::MESH_LINK`] could not link the machine its pairing
+        /// string names: its bridge could not be reached, refused the code
+        /// (expired, used, or minted for a device), or answered as another
+        /// daemon than the string names. The message says which. This
+        /// machine kept nothing; link again with a new string.
+        LinkFailed = -32046,
+        /// The method is served on the daemon's own socket only, as
+        /// [`crate::SESSION_CONTROL_ACT`] is, and a connection the bridge
+        /// opened for a device asked for it. A linked machine's connection
+        /// gets [`ErrorCode::NotForLinkedMachines`] instead. Nothing was
+        /// done.
+        LocalOnly = -32098,
         /// The daemon is already signing in to that auth profile, for this
         /// client or another (#1662). Wait for that login to finish, then
         /// start again.
@@ -165,6 +238,16 @@ error_codes! {
         /// No login under way has that id: it already ended, or never
         /// existed (#1662).
         LoginNotFound = -32018,
+        /// [`crate::MESH_LINK`] did not link the machine its pairing string
+        /// names, as that machine's rho, or this one's, is from before
+        /// machines could tell each other how their sessions' turns ended
+        /// ([`crate::DaemonFeature::Mesh`]): the message names the machine
+        /// to update. Nothing was linked on this machine; update rho there,
+        /// then link again with a new string.
+        MachineNeedsUpdate = -32047,
+        /// No machine linked with this one has the name or daemon id a
+        /// `rho/mesh/*` request names ([`crate::MESH_LIST`] lists them).
+        MachineNotLinked = -32048,
         /// The daemon could not open the session, new or saved, because it
         /// would run on the conversation model and none is chosen: the agent
         /// [`crate::methods::CONVERSATION_MODEL`] setting is unset. A session
@@ -172,12 +255,54 @@ error_codes! {
         /// the setting (`rho/config/set`), signing in first if needed, then
         /// try again.
         ModelRequired = -32053,
+        /// The method acts for the caller's own bridge device, such as
+        /// [`crate::DEVICE_PUSH_REGISTER`], and the connection did not come
+        /// through the bridge, so it has none
+        /// ([`crate::Caller::bridge_device`]), or its device is no longer
+        /// paired. Nothing was done. Connect through the bridge with a
+        /// paired device's own token.
+        NotABridgeDevice = -32039,
         /// The agent drives the session's browser, so a person's input
         /// (`rho/browser/input`, `navigate`, `tab` or `viewport`) was
         /// refused. Take the browser over first with `rho/browser/control`.
         NotDriver = -32032,
+        /// A connection a linked machine opened
+        /// ([`crate::Caller::bridge_peer`]) asked for what this machine does
+        /// not let it do: a method other than session control, or a session
+        /// call its grant here does not allow, such as starting a session
+        /// when it may only read them, working outside its folders, or
+        /// prompting a session that runs in a more permissive mode than its
+        /// grant ([`crate::MESH_GRANT_GET`]). The message names what was
+        /// refused. Nothing was done.
+        NotForLinkedMachines = -32049,
         /// No model request is taking input.
         NotSteerable = -32005,
+        /// The prompt would take a peer conversation past its budget, so the
+        /// daemon started no turn: the prompting session and the prompted
+        /// one, neither of which started the other, have prompted each other
+        /// in reply as often as the prompting session's
+        /// `behavior.max_peer_conversation_hops` allows since a person last
+        /// prompted either. The message names the sessions, the limit and
+        /// the hops asked. A person's prompt to either session starts the
+        /// count over.
+        PeerConversationLimit = -32070,
+        /// The session's runtime does not take its permission mode, so the
+        /// daemon changed nothing. Either a `model` change
+        /// ([`crate::SessionChange::Model`]) would hand the session off to
+        /// a runtime that takes no mode at least as strict as the
+        /// session's, or a new session ([`crate::SessionNewQuery`]) asked
+        /// to open in a mode its runtime does not take, or its config's
+        /// mode when it asked for none, and opened nothing. A handoff to a
+        /// runtime that takes a stricter mode gets the closest one instead,
+        /// which it reports as its
+        /// [`crate::ContextHandoff::permission_mode_change`]; the daemon never loosens
+        /// the mode on its own. `data` is a
+        /// [`crate::PermissionModeUnsupported`] naming the runtime, the
+        /// mode, and the modes the runtime takes. A person who accepts one
+        /// of those sets it first, then switches, or opens the session in
+        /// it. A daemon of an earlier minor refuses such a new session with
+        /// [`crate::ErrorCode::SessionOpenFailed`].
+        PermissionModeUnsupported = -32085 => crate::PermissionModeUnsupported,
         /// A plugin of the same name is already where an install would put
         /// it, so the daemon installed nothing. Send the install again with
         /// `force` to replace it. `data` is a [`crate::PluginConflict`]
@@ -222,6 +347,14 @@ error_codes! {
         /// settings change waits or applies, or background work or a run the
         /// session started is still going. Try again once that ends.
         SessionBusy = -32004,
+        /// [`crate::SESSION_CONTROL_ACT`]'s action failed or was refused.
+        /// The message is what the caller sees, naming any budget with its
+        /// limit and the value asked for; `data` is a
+        /// [`crate::SessionControlFailure`] saying which kind of failure it
+        /// is, as whether it lasts.
+        SessionControlFailed = -32097 => crate::SessionControlFailure,
+        /// A transcript download failed. Discard any bytes already received.
+        SessionExportFailed = -32090 => crate::TranscriptFailure,
         /// Another rho process, such as the TUI, has the session open, or,
         /// for a delete, a session it started, so the daemon cannot reopen
         /// or delete it (#1661). Close it there first. Also a subagent's
@@ -240,6 +373,12 @@ error_codes! {
         /// runtime than rho's, the client's machine does not have that
         /// runtime's program, as [`crate::RuntimeInfo::unavailable`] says.
         SessionOpenFailed = -32008,
+        /// [`crate::HOST_SHELL_INPUT`] would hold more of a shell's input
+        /// than the daemon keeps for it unread, so it took none of it. `data`
+        /// is a [`crate::ShellInputLimit`] naming the limit and the bytes
+        /// asked; the shell is not reading what is typed. Send it again
+        /// once the shell reads, or in smaller pieces.
+        ShellInputFull = -32065 => crate::ShellInputLimit,
         /// The daemon could not open the session because its model's auth
         /// profile has no usable credentials: none are saved or set, the
         /// store could not read them, or the provider refused them. Sign in
@@ -273,10 +412,16 @@ error_codes! {
         /// could not be read. `data` is how it ended.
         TurnEnded = -32009 => crate::TurnOutcome,
         /// `rho/hello` named an incompatible protocol version. `data` is a
-        /// [`crate::VersionMismatch`] saying which side must change and, for
+        /// [`crate::VersionRefusal`] saying which side must change and, for
         /// a client newer than the daemon, what restarting the daemon would
-        /// cost.
-        VersionMismatch = -32001 => crate::VersionMismatch,
+        /// cost and what the connection still serves.
+        VersionMismatch = -32001 => crate::VersionRefusal,
+        /// A vouch for a device ([`crate::DEVICE_VOUCH`], or
+        /// [`crate::MESH_DEVICE_MINT`] on the machine vouched to) made no
+        /// pairing. `data` is a [`crate::VouchRefusal`] saying why, and so
+        /// what a person does: pair directly on that machine, update rho
+        /// there, or wait until it is online. No pairing was handed out.
+        VouchRefused = -32074 => crate::VouchRefusal,
     }
 }
 

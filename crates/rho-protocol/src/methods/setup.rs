@@ -38,8 +38,9 @@ use serde::{Deserialize, Serialize};
 /// NEXT_MAJOR(rho-protocol): make SessionSetup #[non_exhaustive] and build it with SessionSetup::default() plus with_* setters, so later fields are additive for Rust clients.
 ///
 /// Its fields are public and it is exhaustive, so each field a minor adds
-/// (`system_prompt`, `model`) breaks a struct literal that does not end in
-/// `..SessionSetup::default()`; build it that way until then.
+/// (`system_prompt`, `model`, `session_secret_asks`) breaks a struct literal
+/// that does not end in `..SessionSetup::default()`; build it that way
+/// until then.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct SessionSetup {
     /// Directories outside the workspace the session's tools may use, as
@@ -90,13 +91,26 @@ pub struct SessionSetup {
     /// ([`Surfaces::Drawn`]).
     #[serde(default, skip_serializing_if = "Surfaces::is_unsupported")]
     pub surfaces: Surfaces,
-    /// Whether the client shows an [`crate::Ask::Secret`] with a masked
-    /// input: not, when absent, so the session has no `mcp_request_secret`
-    /// tool. A session that leaves out [`SessionPart::Questions`] has none
-    /// either. Like [`Self::child_threads`], it is the opening client's and
-    /// never saved.
+    /// Retired: whether the client shows an [`crate::Ask::Secret`] with a
+    /// masked input, which gave the session an `mcp_request_secret` tool.
+    /// A daemon whose `request_secret` tool replaced that one ignores it;
+    /// set [`Self::session_secret_asks`] instead.
+    ///
+    /// # Next major
+    ///
+    /// NEXT_MAJOR(rho-protocol): remove secret_asks with Ask::Secret; session_secret_asks is the only secret capability.
+    ///
+    /// Clients that predate [`Self::session_secret_asks`] still send it, so
+    /// it stays until the ask it names goes.
     #[serde(default, skip_serializing_if = "SecretAsks::is_unsupported")]
     pub secret_asks: SecretAsks,
+    /// Whether the client shows an [`crate::Ask::SessionSecret`] with a
+    /// masked input: not, when absent, so the session's agent has no
+    /// `request_secret` tool. A session that leaves out
+    /// [`SessionPart::Questions`] has none either. Like
+    /// [`Self::child_threads`], it is the opening client's and never saved.
+    #[serde(default, skip_serializing_if = "SecretAsks::is_unsupported")]
+    pub session_secret_asks: SecretAsks,
     /// Instructions the client gives the session's model at system level,
     /// as an ACP host's `systemPrompt` does: Rho's own prompt alone, when
     /// absent. One without text, or in a mode the daemon does not know, is
@@ -115,7 +129,9 @@ pub struct SessionSetup {
     /// [`super::SessionChange::Model`] with `setup` had switched it to
     /// `model` as it opened, so it keeps that model as its own, and a
     /// model that change would refuse fails the open with
-    /// [`crate::ErrorCode::InvalidParams`]. A session opens on it even while
+    /// [`crate::ErrorCode::InvalidParams`], while one that cannot be
+    /// applied, as when its prompt file is broken, fails it with
+    /// [`crate::ErrorCode::SessionOpenFailed`]. A session opens on it even while
     /// [`super::CONVERSATION_MODEL`] is unset, where one without it, on a
     /// session that would run on the conversation model, fails with
     /// [`crate::ErrorCode::ModelRequired`]. With [`Self::sign_in`] `later`,
@@ -124,7 +140,10 @@ pub struct SessionSetup {
     /// keeps the model of the session it forks, and a reopened session runs
     /// on the model it saved, or the conversation model. A daemon applies it only when it names
     /// [`super::DaemonFeature::SetupModels`]; to another, send the change
-    /// after the open instead.
+    /// after the open instead. A session on another runtime than rho's takes
+    /// only that runtime's own models; rho 3.30 and earlier ignore the model
+    /// there and open on the runtime's default, as the response's options
+    /// show, so send the change after the open then too.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub model: Option<SetupModel>,
 }
@@ -270,7 +289,9 @@ impl Surfaces {
     }
 }
 
-/// Whether a client shows secret asks ([`SessionSetup::secret_asks`]).
+/// Whether a client shows a kind of secret ask:
+/// [`SessionSetup::session_secret_asks`] for [`crate::Ask::SessionSecret`],
+/// [`SessionSetup::secret_asks`] for [`crate::Ask::Secret`].
 ///
 /// A client asks for them, so one that has never heard of them gets a
 /// session whose agent cannot ask, and a daemon that has never heard of
@@ -278,7 +299,8 @@ impl Surfaces {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum SecretAsks {
-    /// The client cannot mask input: a session it opens cannot ask.
+    /// The client does not show this kind of secret ask: a session it
+    /// opens does not ask with it.
     #[default]
     Unsupported,
     /// The client shows a secret ask masked and answers it with

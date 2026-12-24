@@ -58,7 +58,18 @@ fn enums_marked_open_read_unknown_values_as_unknown() {
     let unseen_tag = || json!({ "type": "from_a_newer_daemon" });
     let unseen_kind = || json!({ "kind": "from_a_newer_daemon" });
     let cases = [
+        ("AgentAccess", reads_as(unseen(), AgentAccess::Unknown)),
+        (
+            "AgentModelPolicy",
+            reads_as(unseen(), AgentModelPolicy::Unknown),
+        ),
+        ("AgentOrigin", reads_as(unseen(), AgentOrigin::Unknown)),
+        (
+            "AgentPromptPolicy",
+            reads_as(unseen(), AgentPromptPolicy::Unknown),
+        ),
         ("AgentRuntime", reads_as(unseen(), AgentRuntime::Unknown)),
+        ("AgentTools", reads_as(unseen_tag(), AgentTools::Unknown)),
         ("AnswerStop", reads_as(unseen(), AnswerStop::Unknown)),
         ("Applies", reads_as(unseen(), Applies::Unknown)),
         (
@@ -68,6 +79,7 @@ fn enums_marked_open_read_unknown_values_as_unknown() {
         ("Ask", reads_as(unseen_kind(), Ask::Unknown)),
         ("AuthKind", reads_as(unseen(), AuthKind::Unknown)),
         ("AuthStatus", reads_as(unseen(), AuthStatus::Unknown)),
+        ("AwayReason", reads_as(unseen(), AwayReason::Unknown)),
         (
             "BackgroundItem",
             reads_as(unseen_kind(), BackgroundItem::Unknown),
@@ -80,11 +92,20 @@ fn enums_marked_open_read_unknown_values_as_unknown() {
             "BranchLookup",
             reads_as(unseen_kind(), BranchLookup::Unknown),
         ),
+        ("BrowserCursor", reads_as(unseen(), BrowserCursor::Unknown)),
         ("BrowserDriver", reads_as(unseen(), BrowserDriver::Unknown)),
         ("BrowserState", reads_as(unseen(), BrowserState::Unknown)),
         ("Budget", reads_as(unseen(), Budget::Unknown)),
         ("CardTone", reads_as(unseen(), CardTone::Unknown)),
         ("ChildRole", reads_as(unseen(), ChildRole::Unknown)),
+        (
+            "CliProxyApiKeyState",
+            reads_as(unseen(), CliProxyApiKeyState::Unknown),
+        ),
+        (
+            "CliProxyApiWire",
+            reads_as(unseen(), CliProxyApiWire::Unknown),
+        ),
         ("CodeWindow", reads_as(unseen(), CodeWindow::Unknown)),
         (
             "CommandAudience",
@@ -141,6 +162,10 @@ fn enums_marked_open_read_unknown_values_as_unknown() {
             reads_as(unseen(), ContextMessageKind::Unknown),
         ),
         (
+            "ControlFailureKind",
+            reads_as(unseen(), ControlFailureKind::Unknown),
+        ),
+        (
             "CredentialStoreKind",
             reads_as(unseen(), CredentialStoreKind::Unknown),
         ),
@@ -152,8 +177,16 @@ fn enums_marked_open_read_unknown_values_as_unknown() {
         ("DefaultStyle", reads_as(unseen(), DefaultStyle::Unknown)),
         ("DeferredKind", reads_as(unseen(), DeferredKind::Unknown)),
         ("DetachReason", reads_as(unseen(), DetachReason::Unknown)),
+        ("DeviceKind", reads_as(unseen(), DeviceKind::Unknown)),
         ("DiffRowKind", reads_as(unseen(), DiffRowKind::Unknown)),
         ("ExcerptRole", reads_as(unseen(), ExcerptRole::Unknown)),
+        ("ForgeKind", reads_as(unseen_kind(), ForgeKind::Unknown)),
+        (
+            "ForgePullRequestAction",
+            reads_as(unseen_kind(), ForgePullRequestAction::Unknown),
+        ),
+        ("ForgeSource", reads_as(unseen(), ForgeSource::Unknown)),
+        ("ForgeState", reads_as(unseen_kind(), ForgeState::Unknown)),
         ("FsListing", reads_as(unseen_kind(), FsListing::Unknown)),
         ("FsRead", reads_as(unseen_kind(), FsRead::Unknown)),
         (
@@ -161,7 +194,18 @@ fn enums_marked_open_read_unknown_values_as_unknown() {
             reads_as(unseen_kind(), FsReadContent::Unknown),
         ),
         ("FsResolved", reads_as(unseen_kind(), FsResolved::Unknown)),
+        ("FsWrite", reads_as(unseen_kind(), FsWrite::Unknown)),
+        ("GhAuth", reads_as(unseen_kind(), GhAuth::Unknown)),
+        ("GhFoundBy", reads_as(unseen(), GhFoundBy::Unknown)),
+        ("GhState", reads_as(unseen_kind(), GhState::Unknown)),
+        ("GhStatus", reads_as(unseen_kind(), GhStatus::Unknown)),
+        (
+            "GhTokenSource",
+            reads_as(unseen_kind(), GhTokenSource::Unknown),
+        ),
+        ("GitDiff", reads_as(unseen_kind(), GitDiff::Unknown)),
         ("GitHead", reads_as(unseen_kind(), GitHead::Unknown)),
+        ("GuestAccess", reads_as(unseen(), GuestAccess::Unknown)),
         ("HookEvent", reads_as(unseen(), HookEvent::Unknown)),
         ("HookOutcome", reads_as(unseen_tag(), HookOutcome::Unknown)),
         ("HookStatus", reads_as(unseen(), HookStatus::Unknown)),
@@ -195,6 +239,29 @@ fn enums_marked_open_read_unknown_values_as_unknown() {
         ("IntegerUnit", reads_as(unseen(), IntegerUnit::Unknown)),
         ("JobKind", reads_as(unseen(), JobKind::Unknown)),
         ("JobState", reads_as(unseen(), JobState::Unknown)),
+        ("JoinOutcome", reads_as(unseen_kind(), JoinOutcome::Unknown)),
+        ("LimitsFailure", reads_as(unseen(), LimitsFailure::Unknown)),
+        ("LimitsOrigin", reads_as(unseen(), LimitsOrigin::Unknown)),
+        (
+            "LimitsProxyKind",
+            reads_as(unseen(), LimitsProxyKind::Unknown),
+        ),
+        (
+            "LimitsProxyProvider",
+            reads_as(unseen(), LimitsProxyProvider::Unknown),
+        ),
+        ("LimitsScope", reads_as(unseen(), LimitsScope::Unknown)),
+        (
+            "LinkGrantFolders",
+            reads_as(unseen_kind(), LinkGrantFolders::Unknown),
+        ),
+        ("LinkOpener", reads_as(unseen(), LinkOpener::Unknown)),
+        ("LinkPath", reads_as(unseen(), LinkPath::Unknown)),
+        ("LinkState", reads_as(unseen_kind(), LinkState::Unknown)),
+        (
+            "ListenRefusal",
+            reads_as(unseen_kind(), ListenRefusal::Unknown),
+        ),
         (
             "LoginOutcome",
             reads_as(unseen_tag(), LoginOutcome::Unknown),
@@ -209,6 +276,14 @@ fn enums_marked_open_read_unknown_values_as_unknown() {
             reads_as(unseen_tag(), McpSeenOutcome::Unknown),
         ),
         (
+            "McpServeDeliveryResult",
+            reads_as(unseen_kind(), McpServeDeliveryResult::Unknown),
+        ),
+        (
+            "McpServeTransport",
+            reads_as(unseen_kind(), McpServeTransport::Unknown),
+        ),
+        (
             "McpServerSource",
             reads_as(unseen_tag(), McpServerSource::Unknown),
         ),
@@ -216,12 +291,38 @@ fn enums_marked_open_read_unknown_values_as_unknown() {
             "McpTransport",
             reads_as(unseen_tag(), McpTransport::Unknown),
         ),
+        (
+            "MeshNoticeEvent",
+            reads_as(unseen_kind(), MeshNoticeEvent::Unknown),
+        ),
+        ("MeshReport", reads_as(unseen(), MeshReport::Unknown)),
+        (
+            "MessageOrigin",
+            reads_as(unseen_kind(), MessageOrigin::Unknown),
+        ),
         ("ModelListKind", reads_as(unseen(), ModelListKind::Unknown)),
+        (
+            "ModelPromptMode",
+            reads_as(unseen(), ModelPromptMode::Unknown),
+        ),
+        (
+            "ModelPromptStatus",
+            reads_as(unseen_tag(), ModelPromptStatus::Unknown),
+        ),
         (
             "ModelRefreshOutcome",
             reads_as(unseen_tag(), ModelRefreshOutcome::Unknown),
         ),
         ("ModelRuntime", reads_as(unseen(), ModelRuntime::Unknown)),
+        (
+            "MonitorFailure",
+            reads_as(unseen_kind(), MonitorFailure::Unknown),
+        ),
+        ("MonitorState", reads_as(unseen(), MonitorState::Unknown)),
+        (
+            "MonitorValidateResponse",
+            reads_as(json!({"status":"new"}), MonitorValidateResponse::Unknown),
+        ),
         (
             "NotificationDelivery",
             reads_as(unseen(), NotificationDelivery::Unknown),
@@ -255,6 +356,10 @@ fn enums_marked_open_read_unknown_values_as_unknown() {
         ("PathScope", reads_as(unseen_kind(), PathScope::Unknown)),
         ("PathStyle", reads_as(unseen(), PathStyle::Unknown)),
         (
+            "PendingRevokeState",
+            reads_as(unseen_kind(), PendingRevokeState::Unknown),
+        ),
+        (
             "PermissionMode",
             reads_as(unseen(), PermissionMode::Unknown),
         ),
@@ -275,6 +380,23 @@ fn enums_marked_open_read_unknown_values_as_unknown() {
         (
             "PromptSourceKind",
             reads_as(unseen(), PromptSourceKind::Unknown),
+        ),
+        (
+            "PromptTemplateOverride",
+            reads_as(unseen_tag(), PromptTemplateOverride::Unknown),
+        ),
+        (
+            "PromptTemplateSource",
+            reads_as(unseen_tag(), PromptTemplateSource::Unknown),
+        ),
+        (
+            "PromptTemplateStatus",
+            reads_as(unseen_tag(), PromptTemplateStatus::Unknown),
+        ),
+        ("PromptedBy", reads_as(unseen(), PromptedBy::Unknown)),
+        (
+            "PullRequestActionKind",
+            reads_as(unseen(), PullRequestActionKind::Unknown),
         ),
         (
             "PullRequestCheckStatus",
@@ -317,6 +439,10 @@ fn enums_marked_open_read_unknown_values_as_unknown() {
             reads_as(unseen(), PullRequestVerdict::Unknown),
         ),
         (
+            "PushEnvironment",
+            reads_as(unseen(), PushEnvironment::Unknown),
+        ),
+        (
             "ReasoningLevel",
             reads_as(unseen(), ReasoningLevel::Unknown),
         ),
@@ -339,12 +465,17 @@ fn enums_marked_open_read_unknown_values_as_unknown() {
             "RewoundFileResult",
             reads_as(unseen_kind(), RewoundFileResult::Unknown),
         ),
+        ("RhoNotice", reads_as(unseen(), RhoNotice::Unknown)),
         (
             "RuntimeModels",
             reads_as(
                 json!({ "source": "from_a_newer_daemon", "models": [] }),
                 RuntimeModels::Unknown,
             ),
+        ),
+        (
+            "RuntimeSignInState",
+            reads_as(unseen(), RuntimeSignInState::Unknown),
         ),
         ("SealSuite", reads_as(unseen(), SealSuite::Unknown)),
         (
@@ -397,6 +528,26 @@ fn enums_marked_open_read_unknown_values_as_unknown() {
         ),
         ("SettingKind", reads_as(unseen_kind(), SettingKind::Unknown)),
         (
+            "SharedEffect",
+            reads_as(unseen_kind(), SharedEffect::Unknown),
+        ),
+        (
+            "SharedSettings",
+            reads_as(unseen_kind(), SharedSettings::Unknown),
+        ),
+        (
+            "SharedStatus",
+            reads_as(unseen_kind(), SharedStatus::Unknown),
+        ),
+        (
+            "SharedUnavailable",
+            reads_as(unseen_kind(), SharedUnavailable::Unknown),
+        ),
+        ("SkillAccess", reads_as(unseen(), SkillAccess::Unknown)),
+        ("SkillFolder", reads_as(unseen(), SkillFolder::Unknown)),
+        ("SkillSource", reads_as(unseen_tag(), SkillSource::Unknown)),
+        ("SkillStatus", reads_as(unseen_tag(), SkillStatus::Unknown)),
+        (
             "StoreSelectedBy",
             reads_as(unseen(), StoreSelectedBy::Unknown),
         ),
@@ -421,6 +572,14 @@ fn enums_marked_open_read_unknown_values_as_unknown() {
         ),
         ("ToolStatus", reads_as(unseen(), ToolStatus::Unknown)),
         (
+            "TranscriptBudget",
+            reads_as(unseen(), TranscriptBudget::Unknown),
+        ),
+        (
+            "TranscriptFailure",
+            reads_as(unseen_kind(), TranscriptFailure::Unknown),
+        ),
+        (
             "TreeRowContent",
             reads_as(unseen_kind(), TreeRowContent::Unknown),
         ),
@@ -439,7 +598,50 @@ fn enums_marked_open_read_unknown_values_as_unknown() {
             "UntrackedEffectKind",
             reads_as(unseen(), UntrackedEffectKind::Unknown),
         ),
+        ("UpdateMethod", reads_as(unseen(), UpdateMethod::Unknown)),
+        (
+            "UpdateOutcome",
+            reads_as(unseen_kind(), UpdateOutcome::Unknown),
+        ),
+        ("UpdateRestart", reads_as(unseen(), UpdateRestart::Unknown)),
+        (
+            "UpdateRestarting",
+            reads_as(unseen_kind(), UpdateRestarting::Unknown),
+        ),
+        ("UsageProvider", reads_as(unseen(), UsageProvider::Unknown)),
         ("ValueSource", reads_as(unseen(), ValueSource::Unknown)),
+        (
+            "VouchRefusal",
+            reads_as(unseen_kind(), VouchRefusal::Unknown),
+        ),
+        (
+            "VouchedLinkOutcome",
+            reads_as(unseen_kind(), VouchedLinkOutcome::Unknown),
+        ),
+        (
+            "WorktreeContents",
+            reads_as(unseen_kind(), WorktreeContents::Unknown),
+        ),
+        (
+            "WorktreeDeleteOutcome",
+            reads_as(unseen_kind(), WorktreeDeleteOutcome::Unknown),
+        ),
+        (
+            "WorktreeDeletion",
+            reads_as(unseen_kind(), WorktreeDeletion::Unknown),
+        ),
+        (
+            "WorktreeHead",
+            reads_as(unseen_kind(), WorktreeHead::Unknown),
+        ),
+        (
+            "WorktreeLoss",
+            reads_as(unseen_kind(), WorktreeLoss::Unknown),
+        ),
+        (
+            "WorktreeRefusal",
+            reads_as(unseen_kind(), WorktreeRefusal::Unknown),
+        ),
         (
             "WorktreeVerdict",
             reads_as(unseen_kind(), WorktreeVerdict::Unknown),

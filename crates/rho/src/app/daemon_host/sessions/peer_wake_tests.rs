@@ -1,27 +1,43 @@
-use std::{sync::Arc, time::SystemTime};
+use std::{path::PathBuf, sync::Arc, time::SystemTime};
 
 use pretty_assertions::assert_eq;
 use rho_protocol::{
     self as wire, ContentBlock, ErrorCode, IdempotencyKey, InputAnswer, InputRequestId,
-    SessionPromptParams, TurnId,
+    SessionPromptParams, SessionSetup, TurnId,
 };
+use rho_sdk::model::Message;
 use tempfile::TempDir;
 use tokio::{sync::mpsc, time::timeout};
 
 use super::super::{
     inputs::Asker,
+    job_record::SessionJobRecord,
+    open::OpenWith,
+    pull_request_wake::watch_for_tests,
+    reopen::FirstTurn,
     test_events::{approval, elicitation, plan, question},
-    test_sessions::{load, prompts_shown, seen, until, Load, Seen, TEST_BUDGET},
-    LoadedSession, Sessions,
-};
-use crate::app::{
-    daemon_host::{
-        jobs::{JobRegistry, JobStore},
-        wire::session_to_wire,
+    test_sessions::{
+        insert, load, load_started, opened_unadded, opened_waking, prompts_shown, seen, until,
+        Load, Seen, TEST_BUDGET,
     },
-    peer_sessions::{PeerEvent, PeerInbox, PeerNotice, PeerTurnEnd},
-    pull_requests::ScriptedForge,
-    session_runtime::SessionEvent,
+    LoadedSession, SavedOpening, Sessions,
+};
+use crate::{
+    app::{
+        daemon_host::{
+            jobs::{
+                JobId, JobRecord, JobRegistry, JobStore, OwedWord, StarterNotice, TurnEnd,
+                TurnRecord, Word, WordChange, WorkLeft,
+            },
+            wire::session_to_wire,
+        },
+        mesh::addressed::Addressed,
+        peer_sessions::{PeerEvent, PeerInbox, PeerNotice, PeerTurnEnd},
+        pull_requests::ScriptedForge,
+        session_runtime::{HangUntilCancel, SessionEvent, TurnControl},
+        starter_report::{ReportKind, StarterReport},
+    },
+    caller_context::CallerContext,
 };
 
 /// What every prompt of these tests asks.
@@ -63,7 +79,7 @@ async fn prompt_from(
     caller: &PeerInbox,
     session: &LoadedSession,
 ) -> Result<TurnId, Option<ErrorCode>> {
-    let registration = caller.register(session.id.as_str());
+    let registration = caller.register(session.address());
     prompt(sessions, session, Some(registration.key())).await
 }
 
@@ -96,9 +112,54 @@ fn cards(session: &LoadedSession) -> Vec<Option<String>> {
         .collect()
 }
 
+/// Each input request a session's clients were shown open, and whether it
+/// was told to its starter.
+fn told_starter(session: &LoadedSession) -> Vec<(u64, bool)> {
+    session
+        .feed
+        .buffered_for_tests()
+        .into_iter()
+        .filter_map(|event| match event {
+            wire::SessionEvent::InputRequested { request } => {
+                Some((request.id.0, request.told_starter))
+            }
+            _ => None,
+        })
+        .collect()
+}
+
+/// Who holds each request open on a session, as `rho/job/list` lists it,
+/// and whether it is the person's.
+fn listed_holders(session: &LoadedSession) -> Vec<(Option<wire::SessionId>, bool)> {
+    session
+        .feed
+        .live()
+        .inputs
+        .iter()
+        .map(|request| (request.held_by.clone(), request.for_person()))
+        .collect()
+}
+
+/// A session the fixture's starter started, asking it a question it is
+/// told of.
+async fn asking_starter(
+    fixture: &Fixture,
+) -> (Arc<LoadedSession>, mpsc::UnboundedReceiver<TurnControl>) {
+    let child = fixture.session().await;
+    prompt_from(&fixture.sessions, fixture.inbox(), &child)
+        .await
+        .expect("the prompt starts a turn");
+    let (control, answers) = mpsc::unbounded_channel();
+    child.change_inputs(|inputs| {
+        inputs.note(Asker::Turn, &control, &question("pick"), SystemTime::now());
+    });
+    (child, answers)
+}
+
 fn ended(session: &LoadedSession) -> PeerNotice {
     PeerNotice {
-        session: session.id.to_string(),
+        session: session.address(),
+        from: None,
         // Untitled: named by its first message.
         name: Some(PROMPT.into()),
         event: PeerEvent::TurnEnded(PeerTurnEnd::Cancelled),
@@ -107,12 +168,14 @@ fn ended(session: &LoadedSession) -> PeerNotice {
 
 fn asking(session: &LoadedSession, request: u64) -> PeerNotice {
     PeerNotice {
-        session: session.id.to_string(),
+        session: session.address(),
+        from: None,
         // Untitled: named by its first message.
         name: Some(PROMPT.into()),
         event: PeerEvent::WaitingForInput {
             request: InputRequestId(request),
             ask: "ask".into(),
+            passed_up: None,
         },
     }
 }
@@ -152,9 +215,9 @@ impl Fixture {
         }
     }
 
-    /// Another session, as session control's `new` opens one.
+    /// A session the starter started, as session control's `new` opens one.
     async fn session(&self) -> Arc<LoadedSession> {
-        load(&self.sessions, &self.root, Load::Saved).await
+        load_started(&self.sessions, &self.root, &self.starter).await
     }
 
     fn inbox(&self) -> &PeerInbox {
@@ -297,7 +360,7 @@ async fn only_the_turn_a_registered_prompt_starts_tells_the_starter() {
             }
             Key::ForAnother => {
                 let elsewhere = fixture.session().await;
-                let registration = fixture.inbox().register(elsewhere.id.as_str());
+                let registration = fixture.inbox().register(elsewhere.address());
                 prompt(&fixture.sessions, &child, Some(registration.key())).await
             }
         };
@@ -334,7 +397,7 @@ async fn a_turn_tells_only_the_caller_whose_prompt_started_it() {
     // Each turn starts while the other caller holds a registration of the
     // child too, so a claim on the session alone tells the wrong caller of
     // one of the two turns, whichever inbox the daemon looks in first.
-    let second_registered = second.register(child.id.as_str());
+    let second_registered = second.register(child.address());
     prompt_from(&fixture.sessions, first, &child)
         .await
         .expect("the prompt starts a turn");
@@ -345,7 +408,7 @@ async fn a_turn_tells_only_the_caller_whose_prompt_started_it() {
     cancel(&fixture.sessions, &child).await;
     let told_of_the_first = (first.take().notices, second.take().notices);
     drop(second_registered);
-    let _first_registered = first.register(child.id.as_str());
+    let _first_registered = first.register(child.address());
     prompt_from(&fixture.sessions, second, &child)
         .await
         .expect("the prompt starts a turn");
@@ -389,7 +452,13 @@ async fn a_started_turn_tells_its_starter_of_each_question_once() {
     };
     let answer = |request| {
         child
-            .change_inputs(|inputs| inputs.answer(InputRequestId(request), InputAnswer::Decline))
+            .change_inputs(|inputs| {
+                inputs.answer(
+                    InputRequestId(request),
+                    InputAnswer::Decline,
+                    /*fingerprint*/ None,
+                )
+            })
             .unwrap();
     };
     let taken = || fixture.inbox().take().notices;
@@ -429,6 +498,195 @@ async fn a_started_turn_tells_its_starter_of_each_question_once() {
             Vec::new(),
             vec![ended(&child)],
         ]
+    );
+}
+
+// Covers: a question the starter may answer is told to it and marked
+// `told_starter`, so clients show it as asking the starter, not the user;
+// a starter that prompted a session it did not start is told of no
+// question and none is marked, though it still hears of the turn's end; a
+// question for the user alone is never marked. A miss marks a question as
+// the starter's that the starter never hears of, so it waits unseen, or
+// wakes a starter for a question it would be refused on.
+// Owner: daemon wake for started sessions.
+#[tokio::test]
+async fn only_a_starter_that_may_answer_is_told_of_a_question_and_it_is_marked() {
+    for started_by_starter in [true, false] {
+        let fixture = Fixture::unwatched().await;
+        let child = if started_by_starter {
+            fixture.session().await
+        } else {
+            load(&fixture.sessions, &fixture.root, Load::Saved).await
+        };
+        prompt_from(&fixture.sessions, fixture.inbox(), &child)
+            .await
+            .expect("the prompt starts a turn");
+        let (control, _answers) = mpsc::unbounded_channel();
+        for event in [question("pick"), elicitation("server")] {
+            child.change_inputs(|inputs| {
+                inputs.note(Asker::Turn, &control, &event, SystemTime::now());
+            });
+        }
+        let asked = fixture.inbox().take().notices;
+        cancel(&fixture.sessions, &child).await;
+        let turn_ended = fixture.inbox().take().notices;
+
+        let expected = if started_by_starter {
+            (vec![(0, true), (1, false)], vec![asking(&child, 0)])
+        } else {
+            (vec![(0, false), (1, false)], Vec::new())
+        };
+        assert_eq!(
+            (told_starter(&child), asked, turn_ended),
+            (expected.0, expected.1, vec![ended(&child)]),
+            "started by the starter: {started_by_starter}"
+        );
+    }
+}
+
+// Covers: a question told to the starter is held by it, and is the person's
+// again once a turn of the starter, which reports to no session, ends
+// without answering it, as `rho/job/list` lists it. A miss leaves a question
+// its starter left unanswered showing as the starter's for good, which
+// nobody answers when it has no fallback.
+// Owner: daemon wake for started sessions.
+#[tokio::test]
+async fn a_starter_turn_that_ends_gives_its_unanswered_questions_back_to_the_person() {
+    let fixture = Fixture::unwatched().await;
+    let (child, _answers) = asking_starter(&fixture).await;
+    let starter_id = session_to_wire(fixture.starter.id.clone());
+    let told = listed_holders(&child);
+    prompt(&fixture.sessions, &fixture.starter, /*key*/ None)
+        .await
+        .expect("the prompt starts a turn");
+    // Once the turn took the question's notice, which it then leaves.
+    fixture.shown_then_cancelled(1).await;
+
+    assert_eq!(
+        (told, listed_holders(&child)),
+        (vec![(Some(starter_id), false)], vec![(None, true)])
+    );
+}
+
+// Covers: a question a session held comes back to the person when the
+// holder's turn ends unanswered, and that starts a waiting spell as a
+// question that opened theirs does: nothing while the session held it, and
+// a push only once the grace period has passed. Which moves start a spell
+// is the feed's (`feed_spells_tests.rs`). A miss leaves the
+// person unaware of a question that now waits only on them.
+// Owner: daemon question holders -> push.
+#[tokio::test]
+async fn a_held_question_that_comes_back_to_the_person_pushes_after_the_grace() {
+    use std::time::Duration;
+
+    use crate::app::push::Push;
+
+    let fixture = Fixture::unwatched().await;
+    let push = Arc::new(Push::default());
+    let recording = super::super::test_push::recording();
+    push.set(Some(Arc::clone(&recording) as _));
+    let grace = Duration::from_millis(300);
+    let child = fixture.session().await;
+    child.link_push(
+        Arc::clone(&push),
+        Arc::new(super::super::test_push::OneDevice),
+        grace,
+    );
+    prompt_from(&fixture.sessions, fixture.inbox(), &child)
+        .await
+        .expect("the prompt starts a turn");
+    let (control, _answers) = mpsc::unbounded_channel();
+    child.change_inputs(|inputs| {
+        inputs.note(Asker::Turn, &control, &question("pick"), SystemTime::now());
+    });
+    // Held by the starter, which may answer it: no spell, so no push.
+    let starter_id = session_to_wire(fixture.starter.id.clone());
+    assert_eq!(listed_holders(&child), vec![(Some(starter_id), false)]);
+    fixture.inbox().take();
+    // From here the grace runs on a stopped clock: the push lands at the
+    // grace exactly, whatever the machine's load.
+    tokio::time::pause();
+    let returned_at = tokio::time::Instant::now();
+    fixture
+        .starter
+        .pass_on_held(/*note*/ None, /*starter*/ None);
+    assert_eq!(listed_holders(&child), vec![(None, true)]);
+
+    timeout(TEST_BUDGET, recording.notify.notified())
+        .await
+        .expect("the returned question is pushed");
+    // timing-ok: the clock is paused, so this reads the grace the push waited
+    assert!(
+        returned_at.elapsed() >= grace,
+        "pushed before the grace period"
+    );
+    // How many a spell sends is the feed's (`feed_spells_tests.rs`); this
+    // checks the returned question's push is the question's.
+    let sent = recording.sent.lock().unwrap().clone();
+    let body = sent.first().expect("the push the notice woke for");
+    let body: serde_json::Value = serde_json::from_str(body).unwrap();
+    assert_eq!(body["aps"]["category"], "rho.question");
+}
+
+// Covers: a question whose notice still waits in its holder's inbox, which
+// no turn of the holder took, stays with the holder as a turn of it ends;
+// once a turn took the notice, the question moves on, here to the person.
+// A miss passes a question on, up or to the person, before its holder ever
+// saw it, as when the holder's turn ends just as the question opens.
+// Owner: daemon question holders.
+#[tokio::test]
+async fn a_holder_keeps_a_question_until_a_turn_of_it_took_its_notice() {
+    let fixture = Fixture::unwatched().await;
+    let (child, _answers) = asking_starter(&fixture).await;
+    let starter_id = session_to_wire(fixture.starter.id.clone());
+    fixture
+        .starter
+        .pass_on_held(/*note*/ None, /*starter*/ None);
+    let untaken = listed_holders(&child);
+    fixture.inbox().take();
+    fixture
+        .starter
+        .pass_on_held(/*note*/ None, /*starter*/ None);
+
+    assert_eq!(
+        (untaken, listed_holders(&child)),
+        (vec![(Some(starter_id), false)], vec![(None, true)])
+    );
+}
+
+// Covers: a question told to the starter is the person's again once the
+// starter is deleted. A miss leaves it showing as asking a session that is
+// gone.
+// Owner: daemon wake for started sessions.
+#[tokio::test]
+async fn a_deleted_starter_gives_its_unanswered_questions_back_to_the_person() {
+    let Some(_home) = super::super::test_sessions::isolated_delete_home() else {
+        return;
+    };
+    let fixture = Fixture::unwatched().await;
+    let (child, _answers) = asking_starter(&fixture).await;
+    let starter_id = session_to_wire(fixture.starter.id.clone());
+    let told = listed_holders(&child);
+    let Fixture {
+        sessions, starter, ..
+    } = fixture;
+    let id = session_to_wire(starter.id.clone());
+    drop(starter);
+    timeout(
+        TEST_BUDGET,
+        sessions.delete(wire::SessionDeleteParams {
+            session: id,
+            unless_attached: false,
+            work: wire::DeleteWork::Stop,
+        }),
+    )
+    .await
+    .expect("the daemon answers the delete")
+    .expect("the starter is deleted");
+
+    assert_eq!(
+        (told, listed_holders(&child)),
+        (vec![(Some(starter_id), false)], vec![(None, true)])
     );
 }
 
@@ -537,4 +795,475 @@ async fn a_turn_that_ends_during_the_delivery_turn_wakes_the_starter_again() {
             false,
         )
     );
+}
+
+// Covers: a turn that owes its end to a starter not loaded as it started,
+// as one that continues a turn a restart interrupted does when its own
+// client attached first, still runs as the starter loads. From that load
+// the turn owes the starter in memory, so its end tells the starter once,
+// as it ends; a later load tells nothing more once a starter's turn took
+// that notice, and tells it again if none did, as when the daemon ended
+// first. A miss leaves an idle starter that stays loaded unwoken, tells it
+// twice, or loses an end the daemon's end kept from it.
+// Owner: daemon wake for started sessions.
+#[tokio::test]
+async fn a_starter_loaded_while_its_owed_turn_runs_hears_its_end_until_delivered() {
+    #[derive(Debug)]
+    enum Notice {
+        Delivered,
+        Undelivered,
+    }
+    for notice in [Notice::Delivered, Notice::Undelivered] {
+        let (root, home) = (TempDir::new().unwrap(), TempDir::new().unwrap());
+        let sessions = Sessions::new(
+            Arc::new(JobRegistry::open(JobStore::open(home.path()).unwrap())),
+            home.path(),
+            ScriptedForge::new(),
+        );
+        let worker = load(&sessions, &root, Load::Saved).await;
+        let turn = prompt(&sessions, &worker, /*key*/ None)
+            .await
+            .expect("the prompt starts a turn");
+        let starter = opened_waking(&sessions, &root).await;
+        // As `carry_starter` records it while the starter is not loaded.
+        sessions
+            .jobs
+            .owe_starter(&worker.job, &turn, &starter.address());
+
+        let starter = insert(&sessions, starter);
+        // As the daemon's `add` does once it added the starter.
+        sessions.tell_untold_ends(&starter);
+        let told_while_running = inbox(&starter).take().notices;
+        cancel(&sessions, &worker).await;
+        let mut at_end = inbox(&starter).take();
+        let told_at_end = at_end.notices.clone();
+        match notice {
+            Notice::Delivered => inbox(&starter).commit(&mut at_end),
+            Notice::Undelivered => {}
+        }
+        sessions.tell_untold_ends(&starter);
+        let told_at_next_load = inbox(&starter).take().notices;
+
+        let again = match notice {
+            Notice::Delivered => Vec::new(),
+            Notice::Undelivered => vec![ended(&worker)],
+        };
+        assert_eq!(
+            (told_while_running, told_at_end, told_at_next_load),
+            (Vec::new(), vec![ended(&worker)], again),
+            "{notice:?}"
+        );
+    }
+}
+
+// Covers: a starter that loads, as a lead does after a restart, is told
+// once that a session that reports to it and is not loaded stopped without
+// the report it owes, quoting its last answer, and hears nothing of it
+// again once that notice was delivered, though it watches a pull request;
+// but nothing of one the idle unload took, which waits on its pull request
+// alone and may still report. A miss leaves a lead
+// waiting on a stopped workstream for good, tells it twice, or tells it a
+// session that watches its pull request stopped.
+// Owner: daemon wake for started sessions, across a restart.
+#[tokio::test]
+async fn a_loading_starter_hears_once_of_an_unloaded_session_that_stopped_owing_it() {
+    #[derive(Debug)]
+    enum Child {
+        Unloaded,
+        KeptForNews,
+        /// A daemon's end unloaded it, with what else it waited for; the
+        /// daemon opens it should its pull request have news.
+        UnloadedWatching,
+    }
+    for child in [Child::Unloaded, Child::KeptForNews, Child::UnloadedWatching] {
+        let (root, home) = (TempDir::new().unwrap(), TempDir::new().unwrap());
+        let forge = ScriptedForge::new();
+        let sessions = Sessions::new(
+            Arc::new(JobRegistry::open(JobStore::open(home.path()).unwrap())),
+            home.path(),
+            forge.clone(),
+        );
+        let starter = load(&sessions, &root, Load::Waking).await;
+        let session = rho_sdk::SessionId::new();
+        let job =
+            JobRecord::new_session(JobId::generate(), PathBuf::from("/work"), session.clone());
+        let id = job.id.clone();
+        sessions.jobs.register(job).unwrap();
+        sessions.jobs.owe_word(&id, &starter.address());
+        sessions
+            .jobs
+            .start_turn(&id, TurnRecord::starting(/*key*/ None), CallerContext::ROOT)
+            .unwrap();
+        let answer = WordChange::Answered {
+            answer: "pushed".into(),
+        };
+        let notice = StarterNotice::Nothing;
+        sessions
+            .jobs
+            .end_turn(
+                &id,
+                TurnEnd::Completed,
+                None,
+                notice,
+                answer,
+                WorkLeft::Nothing,
+            )
+            .unwrap();
+        match child {
+            Child::Unloaded => {}
+            Child::KeptForNews => {
+                let opening = OpenWith {
+                    environment: starter.environment.current(),
+                    setup: SessionSetup::default(),
+                    grant: CallerContext::ROOT,
+                };
+                sessions
+                    .pull_requests
+                    .keep_opening_for_tests(&session, opening);
+            }
+            Child::UnloadedWatching => {
+                let opening = SavedOpening::of(&starter);
+                sessions.jobs.set_opening(&id, opening);
+                let watching = sessions.pull_requests.inbox(&session, root.path());
+                watch_for_tests(&forge, &watching).await;
+            }
+        }
+
+        sessions.tell_untold_ends(&starter);
+        let mut first = inbox(&starter).take();
+        let told = first.notices.clone();
+        inbox(&starter).commit(&mut first);
+        sessions.tell_untold_ends(&starter);
+        let again = inbox(&starter).take().notices;
+
+        let stopped = PeerNotice {
+            session: Addressed::Here(session.clone()),
+            from: None,
+            name: None,
+            event: PeerEvent::Unreported {
+                answer: "pushed".into(),
+            },
+        };
+        let expected = match child {
+            Child::Unloaded | Child::UnloadedWatching => vec![stopped],
+            Child::KeptForNews => Vec::new(),
+        };
+        assert_eq!((told, again), (expected, Vec::new()), "{child:?}");
+    }
+}
+
+// Covers: a session a prompt reopens, with notices waiting for it, as an
+// orchestrator a lead re-prompts after a restart has of its workers, gives
+// that prompt the turn: the daemon starts no turn of its own to deliver
+// them first, which would refuse the prompt as busy. One the daemon opens
+// for itself delivers them at once, the race the hold closes. A miss
+// refuses the lead's re-prompt with `SessionBusy` after a restart.
+// Owner: daemon session open (the reopening prompt's turn).
+#[tokio::test]
+async fn a_reopening_prompt_starts_its_turn_before_the_daemons_delivery() {
+    for (first, expected) in [
+        (FirstTurn::Daemon, Err(Some(ErrorCode::SessionBusy))),
+        (FirstTurn::Prompt, Ok(())),
+    ] {
+        let (root, home) = (TempDir::new().unwrap(), TempDir::new().unwrap());
+        let sessions = Sessions::new(
+            Arc::new(JobRegistry::open(JobStore::open(home.path()).unwrap())),
+            home.path(),
+            ScriptedForge::new(),
+        );
+        let provider = Arc::new(HangUntilCancel);
+        let (record, mut opened) = opened_unadded(
+            &sessions,
+            &root,
+            Load::Waking,
+            provider,
+            /*parent*/ None,
+        )
+        .await;
+        // History, as a session that started a turn elsewhere has, so the
+        // daemon's delivery turn continues it and waits on the model until
+        // cancelled. Without it that turn fails at once, and a prompt sent
+        // once it failed starts its own turn instead of being refused.
+        opened
+            .engine
+            .as_rho_mut()
+            .unwrap()
+            .append_context(
+                "earlier work".into(),
+                Message::user_text("earlier work"),
+                /*display_key*/ None,
+                [],
+            )
+            .unwrap();
+        // A session it started, whose end it has yet to hear, as after a
+        // restart.
+        let child = JobRecord::new_session(
+            JobId::generate(),
+            PathBuf::from("/work"),
+            rho_sdk::SessionId::new(),
+        );
+        let child_job = child.id.clone();
+        sessions.jobs.register(child).unwrap();
+        let turn = TurnRecord::starting(/*key*/ None);
+        let turn_id = turn.id.clone();
+        sessions
+            .jobs
+            .start_turn(&child_job, turn, CallerContext::ROOT)
+            .unwrap();
+        let starter = Addressed::Here(record.subject.session().unwrap().clone());
+        sessions.jobs.owe_starter(&child_job, &turn_id, &starter);
+        let notice = StarterNotice::Owed;
+        sessions
+            .jobs
+            .end_turn(
+                &child_job,
+                TurnEnd::Interrupted,
+                None,
+                notice,
+                WordChange::Keep,
+                WorkLeft::Nothing,
+            )
+            .unwrap();
+
+        let session = sessions
+            .add(SessionJobRecord::Register(record), opened, first)
+            .await
+            .unwrap();
+        // On this one-thread runtime, the idle watcher the add spawned
+        // runs to its first wait here, as on a busy daemon it may before
+        // the prompt's turn starts.
+        tokio::task::yield_now().await;
+        let prompted = prompt(&sessions, &session, /*key*/ None).await.map(|_| ());
+        cancel(&sessions, &session).await;
+
+        assert_eq!(prompted, expected, "{first:?}");
+    }
+}
+
+/// A report as the starter reads it: its kind, text, and why the model
+/// stopped there.
+type Said = (ReportKind, &'static str, wire::AnswerStop);
+
+/// What happens in a turn of a session, ahead of its end.
+#[derive(Clone, Copy)]
+enum Does {
+    Marks(ReportKind),
+    /// The model ends on this message; the turn may go on.
+    Replies(&'static str),
+}
+
+/// How a turn's answer ends.
+fn answers(text: &str, stop: wire::AnswerStop) -> (TurnEnd, Option<wire::TurnOutcome>) {
+    let text = text.to_owned();
+    let answered = wire::TurnOutcome::Answered { text, stop };
+    (TurnEnd::Completed, Some(answered))
+}
+
+// Covers: what each turn tells the session that started its session, and
+// what it does to the word the session owes it on its job. A turn of a
+// session that reports to its starter tells each report it made, in order,
+// with the message the model wrote as that report, though the turn went on
+// and ended with another, or failed; a report delivers what the session
+// owes. An answer without one tells nothing, and leaves it owing with that
+// answer for the safety net, unless it reported since it was last prompted.
+// A report marked but never written tells nothing. Any end but an answer
+// tells as it is, and stops what it owes. A session that does not report
+// tells every end and owes no word. A miss tells the starter a later
+// message as the report, wakes it for progress, never for a failure, or
+// warns it of a session that already reported.
+// Owner: daemon wake for started sessions (the reporting-turn rule).
+#[test]
+fn a_turn_tells_its_starter_its_reports_or_any_end_but_a_silent_answer() {
+    use wire::AnswerStop::{EndTurn, MaxTokens, Refusal};
+    use Does::{Marks, Replies};
+    use ReportKind::{Blocked, Done, NeedsDecision};
+    let failed = || (TurnEnd::Failed("provider down".into()), None);
+    let failure = || {
+        Some(PeerTurnEnd::Failed {
+            error: "provider down".into(),
+        })
+    };
+    let ended = |end| (end, None);
+    let unreported = || WordChange::Answered {
+        answer: "merged".into(),
+    };
+    // Whether the session reports, and owes its starter word; what its turn
+    // does and how it ends; then the reports and the end it tells, and what
+    // it does to the word.
+    type Case = (
+        &'static str,
+        (bool, bool),
+        &'static [Does],
+        (TurnEnd, Option<wire::TurnOutcome>),
+        (&'static [Said], Option<PeerTurnEnd>, WordChange),
+    );
+    let (owes, owes_nothing, no_reports) = ((true, true), (true, false), (false, false));
+    let cases: Vec<Case> = vec![
+        (
+            "a report",
+            owes,
+            &[Marks(Done)],
+            answers("merged", EndTurn),
+            (&[(Done, "merged", EndTurn)], None, WordChange::Reported),
+        ),
+        (
+            "a report cut off, its text taken before the run said so",
+            owes,
+            &[Marks(Blocked), Replies("no acc")],
+            answers("no acc", MaxTokens),
+            (
+                &[(Blocked, "no acc", MaxTokens)],
+                None,
+                WordChange::Reported,
+            ),
+        ),
+        (
+            "a report, then the turn went on",
+            owes,
+            &[Marks(NeedsDecision), Replies("which?")],
+            answers("merged", EndTurn),
+            (
+                &[(NeedsDecision, "which?", EndTurn)],
+                None,
+                WordChange::Reported,
+            ),
+        ),
+        (
+            "two reports in one turn",
+            owes,
+            &[Marks(NeedsDecision), Replies("which?"), Marks(Done)],
+            answers("merged", EndTurn),
+            (
+                &[
+                    (NeedsDecision, "which?", EndTurn),
+                    (Done, "merged", EndTurn),
+                ],
+                None,
+                WordChange::Reported,
+            ),
+        ),
+        (
+            "a report, then a failure",
+            owes,
+            &[Marks(Done), Replies("merged")],
+            failed(),
+            (
+                &[(Done, "merged", EndTurn)],
+                failure(),
+                WordChange::Reported,
+            ),
+        ),
+        (
+            "a report never written",
+            owes,
+            &[Marks(Done), Replies(" ")],
+            ended(TurnEnd::Cancelled),
+            (&[], Some(PeerTurnEnd::Cancelled), WordChange::Told),
+        ),
+        (
+            "a report, then one left blank",
+            owes,
+            &[Marks(NeedsDecision), Replies("which?"), Marks(Done)],
+            answers(" ", EndTurn),
+            (
+                &[(NeedsDecision, "which?", EndTurn), (Done, " ", EndTurn)],
+                None,
+                WordChange::Reported,
+            ),
+        ),
+        (
+            "an answer without one",
+            owes,
+            &[Replies("merging")],
+            answers("merged", EndTurn),
+            (&[], None, unreported()),
+        ),
+        (
+            "an answer a content filter stopped",
+            owes,
+            &[],
+            answers("par", Refusal),
+            (
+                &[],
+                Some(PeerTurnEnd::Answered {
+                    answer: "par".into(),
+                    stop: Refusal,
+                    report: None,
+                }),
+                WordChange::Told,
+            ),
+        ),
+        (
+            "an answer after it reported",
+            owes_nothing,
+            &[],
+            answers("merged", EndTurn),
+            (&[], None, WordChange::Keep),
+        ),
+        (
+            "a failure",
+            owes,
+            &[],
+            failed(),
+            (&[], failure(), WordChange::Told),
+        ),
+        (
+            "a daemon's end",
+            owes,
+            &[],
+            ended(TurnEnd::Interrupted),
+            (&[], Some(PeerTurnEnd::Interrupted), WordChange::Told),
+        ),
+        (
+            "a session that does not report",
+            no_reports,
+            &[],
+            answers("merged", EndTurn),
+            (
+                &[],
+                Some(PeerTurnEnd::Answered {
+                    answer: "merged".into(),
+                    stop: EndTurn,
+                    report: None,
+                }),
+                WordChange::Keep,
+            ),
+        ),
+    ];
+
+    for (name, (reporting, owing), does, (end, outcome), expected) in cases {
+        let starter_id = Addressed::Here(rho_sdk::SessionId::new());
+        let report = reporting.then(|| StarterReport::to(starter_id.clone()));
+        let wake = super::PeerWake::new(
+            &rho_sdk::SessionId::new(),
+            /*inbox*/ None,
+            report.clone(),
+        );
+        let word = owing.then(|| OwedWord {
+            starter: starter_id.clone(),
+            word: Word::Working,
+        });
+        // Left by a turn that ended without its text, which no later turn's
+        // answer is.
+        if let Some(report) = &report {
+            report.mark(Blocked);
+            wake.ended(&TurnEnd::Cancelled, /*outcome*/ None, word.as_ref());
+        }
+        for does in does {
+            match (&report, does) {
+                (Some(report), Marks(kind)) => report.mark(*kind),
+                (Some(report), Replies(text)) => report.replied(text),
+                (None, _) => {}
+            }
+        }
+
+        let told = wake.ended(&end, outcome.as_ref(), word.as_ref());
+
+        let said: Vec<_> = told
+            .reports
+            .iter()
+            .map(|report| (report.kind, report.text.as_str(), report.stop))
+            .collect();
+        assert_eq!((&said[..], told.end, told.word), expected, "{name}");
+    }
 }

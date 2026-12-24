@@ -1,12 +1,21 @@
-use std::io;
+#[cfg(not(windows))]
+use std::time::Duration;
+use std::{collections::VecDeque, io};
 
 use crossterm::event::{Event, EventStream};
 #[cfg(windows)]
 use futures_util::StreamExt;
+use ratatui::layout::Position;
+#[cfg(not(windows))]
+use tokio::time::Instant;
 
 #[cfg(not(windows))]
 #[path = "wake_gated_stream.rs"]
 mod wake_gated;
+
+#[cfg(not(windows))]
+#[path = "lost_paste.rs"]
+mod lost_paste;
 
 #[cfg(windows)]
 #[path = "windows_input.rs"]
@@ -22,8 +31,12 @@ mod parser;
 mod windows_records;
 
 pub(super) struct TerminalEvents {
+    /// Input read before the stream started, which goes first.
+    read_ahead: VecDeque<io::Result<Event>>,
     #[cfg(not(windows))]
     stream: wake_gated::WakeGated<EventStream>,
+    #[cfg(not(windows))]
+    lost_paste: lost_paste::LostPaste,
     #[cfg(windows)]
     stream: Option<WindowsStream>,
 }
@@ -36,15 +49,59 @@ enum WindowsStream {
 
 impl TerminalEvents {
     pub(super) fn new() -> Self {
+        Self::after(VecDeque::new())
+    }
+
+    /// Continues after `read_ahead`, input that was read without this reader.
+    pub(super) fn after(read_ahead: VecDeque<io::Result<Event>>) -> Self {
         Self {
+            read_ahead,
             #[cfg(not(windows))]
             stream: wake_gated::WakeGated::new(EventStream::new()),
+            #[cfg(not(windows))]
+            lost_paste: lost_paste::LostPaste::default(),
             #[cfg(windows)]
             stream: None,
         }
     }
 
+    /// Stops reading and returns what is left of the input it began with.
+    /// Callers suspend right after handling a key or click other than Esc,
+    /// when `lost_paste` holds nothing.
+    pub(super) fn into_read_ahead(self) -> VecDeque<io::Result<Event>> {
+        self.read_ahead
+    }
+
+    /// The next event. Dropping the future loses no input.
+    #[cfg(not(windows))]
     pub(super) async fn next(&mut self) -> io::Result<Event> {
+        loop {
+            if let Some(event) = self.lost_paste.pop() {
+                return Ok(event);
+            }
+            let Some(deadline) = self.lost_paste.deadline(Instant::now()) else {
+                let event = self.read().await?;
+                self.lost_paste.push(event);
+                continue;
+            };
+            tokio::select! {
+                // Input that is already there is no pause, however late.
+                biased;
+                event = self.read() => self.lost_paste.push(event?),
+                () = tokio::time::sleep_until(deadline) => self.lost_paste.pause(),
+            }
+        }
+    }
+
+    #[cfg(windows)]
+    pub(super) async fn next(&mut self) -> io::Result<Event> {
+        self.read().await
+    }
+
+    async fn read(&mut self) -> io::Result<Event> {
+        if let Some(event) = self.read_ahead.pop_front() {
+            return event;
+        }
         #[cfg(not(windows))]
         {
             event_result(self.stream.next().await)
@@ -65,6 +122,39 @@ impl TerminalEvents {
             }
         }
     }
+}
+
+/// Asks the terminal where the cursor is after a [`TerminalEvents`] was
+/// dropped. Input that is already waiting moves to `read_ahead`. `None` when
+/// the terminal does not say.
+///
+/// Dropping an `EventStream` wakes its thread. An idle thread never takes that
+/// wake-up, so the next read does: the cursor query would fail at once, and
+/// its late reply would answer the next query with an old position.
+#[cfg(not(windows))]
+pub(super) fn cursor_after_reader(
+    read_ahead: &mut VecDeque<io::Result<Event>>,
+) -> Option<Position> {
+    // Tripwire: `poll` returns at once, on waiting input or on the wake-up
+    // this drop leaves. It only waits if a stream dropped earlier takes both
+    // wake-ups, which clears them too. Same bound as crossterm's cursor query.
+    const LIMIT: Duration = Duration::from_secs(2);
+    // After bytes that decode to no event, such as a stray paste end, crossterm
+    // reads again without a timeout, which would block until the next key.
+    let _nonblocking = crate::stdio::NonblockingStdin::acquire().ok()?;
+    drop(EventStream::new());
+    while crossterm::event::poll(LIMIT).ok()? {
+        read_ahead.push_back(crossterm::event::read());
+    }
+    crossterm::cursor::position().ok().map(Position::from)
+}
+
+/// Windows answers from the console, not from input.
+#[cfg(windows)]
+pub(super) fn cursor_after_reader(
+    _read_ahead: &mut VecDeque<io::Result<Event>>,
+) -> Option<Position> {
+    crossterm::cursor::position().ok().map(Position::from)
 }
 
 fn event_result(event: Option<io::Result<Event>>) -> io::Result<Event> {

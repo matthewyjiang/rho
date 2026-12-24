@@ -61,7 +61,15 @@ pub enum SessionReport {
     Compaction,
     /// The provider-native context in the session's conversation that its
     /// model cannot be sent, the model that produced it, and whether
-    /// compacting could summarize the conversation first.
+    /// compacting could summarize the conversation first. A daemon that
+    /// hands off such history before every turn answers it empty.
+    ///
+    /// # Next major
+    ///
+    /// NEXT_MAJOR(rho-protocol): remove SessionReport::ProviderContext, SessionProviderContextReport and ProviderContextBlockId; the turn-start handoff keeps the report empty.
+    ///
+    /// Clients that predate the turn-start handoff still ask for it, so a
+    /// minor release keeps answering it.
     ProviderContext,
 }
 

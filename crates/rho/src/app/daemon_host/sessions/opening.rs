@@ -11,20 +11,24 @@ use super::{
     background::SessionBackground,
     cache_warm::KeepWarm,
     child_questions::ChildQuestions,
+    commands_refresh::CommandListing,
     engine::Engine,
     feed::Feed,
     idle_wake::IdleWatch,
     options,
     peer_wake::PeerWake,
     prompt_keys::PromptKeys,
+    self_questions::OwnQuestions,
     t3_wake::{T3Wake, WakeDir},
     JobId, JobRecord,
 };
 use crate::{
     app::{
         daemon_host::wire::state_event,
+        session_commands::CommandScope,
         session_events::{LiveEvents, SavedTurn},
         session_mcp::SessionMcp,
+        session_options::CommandMenu,
         session_runtime::{SavedHistory, SessionHandle, SessionRuntime},
     },
     config::Config,
@@ -70,6 +74,7 @@ pub(super) fn opening_feed(
     runtime: &SessionRuntime,
     config: &Config,
     auths: &[String],
+    menu: &CommandMenu,
 ) -> (Feed, LiveEvents, PromptKeys) {
     let mut live = LiveEvents::new(
         runtime.workspace_root(),
@@ -83,12 +88,10 @@ pub(super) fn opening_feed(
         (&last.state).into(),
         last.turn.clone(),
         runtime.stored_title(),
-        options::daemon_options(runtime, config, auths),
+        options::daemon_options(runtime, config, auths, menu),
         runtime.agent_id().to_string(),
     );
-    feed.seed_started_session_defaults(options::started_session_defaults(
-        runtime.started_session_defaults(),
-    ));
+    feed.seed_persistent_reasoning(runtime.persistent_reasoning());
     let saved = runtime.saved_history();
     let rows = saved.as_ref().and_then(|saved| saved_rows(saved, &job.id));
     let saved_keys = saved.as_ref().map_or_else(Vec::new, |saved| {
@@ -107,7 +110,10 @@ pub(super) fn opening_feed(
         .and_then(|(saved, rows)| live.replay(&rows, saved.cwd(), saved.tools()))
     {
         feed.end_turn(turn);
-        feed.seed_usage(&live.context_usage(runtime.context_estimate()));
+        feed.seed_usage(&live.context_usage(
+            runtime.configured_context_window(),
+            runtime.context_estimate(),
+        ));
     }
     // An outcome is recorded with the turn it is of.
     if let (Some(outcome), Some(turn)) = (job.outcome.clone(), last.turn.clone()) {
@@ -128,9 +134,13 @@ pub(super) struct EngineParts {
     pub(super) cache_warm: Option<KeepWarm>,
     pub(super) peer_wake: PeerWake,
     pub(super) child_questions: Option<ChildQuestions>,
+    pub(super) own_questions: Option<OwnQuestions>,
     pub(super) handle: SessionHandle,
     pub(super) live: LiveEvents,
     pub(super) mcp: SessionMcp,
+    /// What the session's command menu is listed again from, for a session
+    /// of Rho's loop.
+    pub(super) command_menu: Option<CommandListing>,
     pub(super) background: SessionBackground,
     pub(super) feed: Feed,
     pub(super) keys: PromptKeys,
@@ -147,16 +157,19 @@ impl EngineParts {
         auths: &[String],
         wakes: &WakeDir,
     ) -> Self {
-        let (feed, live, keys) = opening_feed(job, &runtime, config, auths);
+        let menu = command_menu(&runtime, config);
+        let (feed, live, keys) = opening_feed(job, &runtime, config, auths, &menu);
         Self {
             wake: T3Wake::of(&runtime, wakes).map(tokio::sync::Mutex::new),
             idle_wake: IdleWatch::of(&runtime),
             cache_warm: KeepWarm::of(&runtime),
-            peer_wake: PeerWake::of(&runtime),
+            peer_wake: PeerWake::of(runtime.session_id(), &runtime),
             child_questions: ChildQuestions::of(&mut runtime),
+            own_questions: OwnQuestions::of(&runtime),
             handle: runtime.handle(),
             live,
             mcp: SessionMcp::of(&runtime),
+            command_menu: Some(CommandListing::new(menu)),
             background: SessionBackground::of(&runtime),
             feed,
             keys,
@@ -167,28 +180,43 @@ impl EngineParts {
     /// An agent of another runtime running the session's turns, recorded on
     /// `job`, under the config at `config_path`: its opening feed, the
     /// background work and subagents' questions of the tools it is served,
-    /// the idle watcher and the notices of the turns it starts in other
-    /// sessions where the daemon wakes it (see `acp_background`), and none
-    /// of the other watchers and views of Rho's own loop.
+    /// the reports and questions it passes up when it reports to its
+    /// starter, the idle watcher and the notices of the turns it starts in
+    /// other sessions where the daemon wakes it (see `acp_background`), and
+    /// none of the other watchers and views of Rho's own loop.
     pub(super) fn acp(mut turns: Box<AcpTurns>, job: &JobRecord, config_path: &Path) -> Self {
         let background = acp_background::background(turns.session_id().to_string(), turns.served());
         let peers = turns.served().and_then(ServedTools::peers).cloned();
+        let report = turns.served().and_then(ServedTools::report).cloned();
+        // What Rho's loop saved before a handoff moved the session to the
+        // agent keeps its keys.
+        let keys = PromptKeys::loaded(job, &turns.saved_keys());
         Self {
             wake: None,
             idle_wake: IdleWatch::for_wait(background.wait()),
             cache_warm: None,
-            peer_wake: PeerWake::new(peers),
-            child_questions: turns
-                .served_mut()
-                .and_then(ServedTools::take_child_questions)
-                .map(ChildQuestions::served),
+            peer_wake: PeerWake::new(turns.session_id(), peers, report),
+            child_questions: turns.served_mut().and_then(ChildQuestions::served),
+            own_questions: turns.served().and_then(OwnQuestions::served),
             handle: SessionHandle::without_runtime(),
             live: LiveEvents::without_tools(turns.workspace()),
             mcp: SessionMcp::none(config_path.to_path_buf()),
+            // Its agent lists its own commands.
+            command_menu: None,
             background,
             feed: turns.opening_feed(job),
-            keys: PromptKeys::loaded(job, /*saved*/ &[]),
+            keys,
             engine: Engine::Acp(turns),
         }
     }
+}
+
+/// What `runtime`'s command menu is listed again from, with the process
+/// config `config`.
+pub(super) fn command_menu(runtime: &SessionRuntime, config: &Config) -> CommandMenu {
+    let home = crate::paths::home_dir();
+    CommandMenu::of(
+        &CommandScope::of(runtime, home.as_deref(), config),
+        super::turn::DAEMON_COMMANDS,
+    )
 }

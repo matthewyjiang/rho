@@ -8,12 +8,16 @@
 //!
 //! Field order is fixed so diffs stay small when one field changes:
 //! `id`, `description`, `prompt`, `runtime`, `model-policy`, `model`,
-//! `provider`, `auth`, `fast`, `reasoning`, `inherit_claude_config`, `tools`.
+//! `provider`, `auth`, `fast`, `reasoning`, `inherit_claude_config`,
+//! `starter_hears`, `session_model`, `tools`. A field at its default is
+//! left out where the parser defaults it, as `starter_hears` and
+//! `session_model` are.
 
 use std::fmt::Write;
 
 use super::definition::{
-    AgentDefinition, AgentRuntimeSpec, ClaudeToolPolicy, ModelPolicy, PromptPolicy, ToolPolicy,
+    AgentDefinition, AgentRuntimeSpec, ClaudeToolPolicy, ModelPolicy, PromptPolicy, SessionModel,
+    StarterHears, ToolPolicy,
 };
 
 /// Serializes `definition` into the Markdown frontmatter + body file format.
@@ -50,7 +54,33 @@ fn write_frontmatter(out: &mut String, definition: &AgentDefinition) {
     write_model(out, &definition.runtime);
     write_reasoning(out, &definition.runtime);
     write_inherit_claude_config(out, &definition.runtime);
+    match definition.starter_hears {
+        StarterHears::TurnEnds => {}
+        StarterHears::Reports => {
+            let _ = writeln!(out, "starter_hears: {}", StarterHears::Reports.as_str());
+        }
+    }
+    match definition.session_model {
+        SessionModel::StartedSessions => {}
+        SessionModel::Starter => {
+            let _ = writeln!(out, "session_model: {}", SessionModel::Starter.as_str());
+        }
+    }
     write_tools(out, &definition.runtime);
+    write_options(out, &definition.runtime);
+}
+
+fn write_options(out: &mut String, runtime: &AgentRuntimeSpec) {
+    let Some(options) = runtime
+        .runtime_options()
+        .filter(|options| !options.is_empty())
+    else {
+        return;
+    };
+    let _ = writeln!(out, "options:");
+    for (id, value) in options.iter() {
+        let _ = writeln!(out, "  {}: {}", scalar(id), scalar(value));
+    }
 }
 
 fn write_runtime(out: &mut String, runtime: &AgentRuntimeSpec) {
@@ -95,7 +125,10 @@ fn write_model(out: &mut String, runtime: &AgentRuntimeSpec) {
                 }
             }
         },
-        AgentRuntimeSpec::ClaudeCli(_) | AgentRuntimeSpec::Antigravity(_) => {
+        AgentRuntimeSpec::ClaudeCli(_)
+        | AgentRuntimeSpec::Antigravity(_)
+        | AgentRuntimeSpec::Devin(_)
+        | AgentRuntimeSpec::Kiro(_) => {
             unreachable!("external CLI runtimes expose a pass-through model")
         }
     }
@@ -105,7 +138,9 @@ fn write_reasoning(out: &mut String, runtime: &AgentRuntimeSpec) {
     let reasoning = match runtime {
         AgentRuntimeSpec::Rho { reasoning, .. } => *reasoning,
         AgentRuntimeSpec::ClaudeCli(config) => config.reasoning,
-        AgentRuntimeSpec::Antigravity(_) => None,
+        AgentRuntimeSpec::Antigravity(_)
+        | AgentRuntimeSpec::Devin(_)
+        | AgentRuntimeSpec::Kiro(_) => None,
     };
     if let Some(level) = reasoning {
         let _ = writeln!(out, "reasoning: {level}");
@@ -146,6 +181,8 @@ fn write_tools(out: &mut String, runtime: &AgentRuntimeSpec) {
         AgentRuntimeSpec::Antigravity(config) => {
             write_tool_list(out, config.tools.iter().map(|tool| tool.as_name()));
         }
+        // Devin's and Kiro's definitions list no tools.
+        AgentRuntimeSpec::Devin(_) | AgentRuntimeSpec::Kiro(_) => {}
     }
 }
 

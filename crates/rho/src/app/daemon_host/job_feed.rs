@@ -71,6 +71,7 @@ pub(super) fn list(registry: &JobRegistry, sessions: &Sessions) -> JobListRespon
                         session: Some(session),
                         run: _,
                         worktree: _,
+                        started_by: _,
                     } if record.state.in_progress() => sessions.subagents().feeds().live(session),
                     JobSubject::Subagent { .. } | JobSubject::Workflow { .. } => None,
                 };

@@ -2,8 +2,6 @@
 //! applies between prompts, which later turns use. Also the one error every
 //! setting change returns, these and the permission mode and model switches.
 
-use std::sync::Arc;
-
 use rho_providers::{
     model::{
         models_dev::cached_reasoning_capabilities, ReasoningRequestSource, ReasoningResolution,
@@ -13,11 +11,7 @@ use rho_providers::{
 use rho_sdk::{model::ServiceTier, ReasoningLevel};
 
 use super::{model_scoped_config, CurrentModel, SessionRuntime};
-use crate::{
-    app::runtime_builder::{refresh_session_compaction, CompactionSetup},
-    compaction::CompactionConfig,
-    config::Config,
-};
+use crate::{app::runtime_builder::refresh_session_compaction, config::Config};
 
 /// Why a setting change (permission mode, model, reasoning level, or fast
 /// mode) did not apply. The session keeps its old setting either way.
@@ -59,6 +53,30 @@ impl SessionRuntime {
         self.built.session.service_tier() == Some(ServiceTier::Priority)
     }
 
+    /// Applies `wanted` at the nearest level the current model takes, and
+    /// says whether it took one: a model whose reasoning is not
+    /// configurable stays as it is. It reads the capabilities
+    /// [`Self::set_reasoning_level`] checks against, so the level it picks
+    /// is never refused.
+    pub(crate) fn set_reasoning_level_nearest(
+        &mut self,
+        wanted: ReasoningLevel,
+        process_config: &Config,
+    ) -> Result<bool, SettingChangeError> {
+        let CurrentModel {
+            provider, model, ..
+        } = self.current_model();
+        let resolved = cached_reasoning_capabilities(&provider, &model)
+            .resolve(wanted, ReasoningRequestSource::PersistedOrDefault)
+            .effective();
+        match resolved {
+            Some(level) => self
+                .set_reasoning_level(level, process_config)
+                .map(|()| true),
+            None => Ok(false),
+        }
+    }
+
     /// Applies `requested` to later turns when the current model supports
     /// it, never normalizing it to another level, and rebuilds the
     /// compactor to match.
@@ -76,22 +94,7 @@ impl SessionRuntime {
         let level = supported_level(&model, requested)?;
         let session = &self.built.session;
         session.set_reasoning_level(level)?;
-        let refreshed = refresh_session_compaction(
-            session,
-            CompactionSetup {
-                provider: Arc::clone(&self.built.provider),
-                tool_specs: self.built.tools.specs(),
-                reasoning: level,
-                compaction: CompactionConfig::from(&config),
-                context_window: self.configured_context_window(),
-                usage_recording: self.built.runtime.usage_recording(),
-                diagnostics: self.built.diagnostics.clone(),
-                recall: self.built.tools.recall_store(),
-                todo: Some(self.built.tools.todo_state()),
-                code_mode: Some(self.built.tools.code_mode().clone()),
-                credentials: self.built.tools.credentials(),
-            },
-        );
+        let refreshed = refresh_session_compaction(session, self.compaction_setup(&config, level));
         if let Err(error) = refreshed {
             // Restore the previous level so a failed compaction rebuild does
             // not leave the session on a level its compactor does not match.
@@ -104,6 +107,7 @@ impl SessionRuntime {
             .host
             .cache_warming
             .reasoning_changed(&self.built.provider.identity());
+        self.publish_running_on();
         Ok(())
     }
 

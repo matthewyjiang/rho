@@ -22,13 +22,14 @@ use rho_protocol::{
     PluginsUpdateParams, PluginsUpdateResponse, RpcError,
 };
 
+use super::configured::Place;
 use crate::plugins::{
     discover_with_trust,
     git_source::{GitPrompts, GitSource},
     manage::{
         self, InstallMode, ManageError, ManagedPackage, NamedPlugin, UpdateOutcome, UpdateSelection,
     },
-    PluginOrigin, PluginReportEntry, PluginScope, PluginStatus, ProjectTrust,
+    PluginOrigin, PluginReportEntry, PluginScope, PluginStatus,
 };
 
 /// The daemon's `rho/plugins/*` answers.
@@ -58,7 +59,7 @@ impl Plugins {
         let place = Place::parse(params.workspace.as_deref(), &params.environment)?;
         let rho_home = self.rho_home.clone();
         blocking(move || {
-            let plugins = place.discover(&rho_home).into_iter().map(wire_plugin);
+            let plugins = place.plugins(&rho_home).into_iter().map(wire_plugin);
             Ok(PluginsListResponse::new(plugins.collect()))
         })
         .await
@@ -118,7 +119,7 @@ impl Plugins {
             };
             let report = manage::update(
                 selection,
-                place.trust,
+                place.trusts.plugins,
                 GitPrompts::Never,
                 &place.cwd,
                 home,
@@ -205,40 +206,8 @@ impl Plugins {
     }
 }
 
-/// Where a request acts: the directory a session would open in, the
-/// daemon user's home, and the plugin trust the client grants.
-struct Place {
-    cwd: PathBuf,
-    /// Whether the params named the workspace `cwd` is, rather than the
-    /// home standing in for one.
-    workspace: bool,
-    home: Option<PathBuf>,
-    trust: ProjectTrust,
-}
-
+/// What a plugin request does where it acts.
 impl Place {
-    fn parse(
-        workspace: Option<&Path>,
-        environment: &rho_protocol::ClientEnvironment,
-    ) -> Result<Self, RpcError> {
-        let (workspace, trusts) = super::configured::parse(workspace, environment)?;
-        let home = crate::paths::home_dir();
-        let cwd = workspace
-            .clone()
-            .or_else(|| home.clone())
-            .ok_or_else(no_home)?;
-        Ok(Self {
-            cwd,
-            workspace: workspace.is_some(),
-            home,
-            trust: trusts.plugins,
-        })
-    }
-
-    fn home(&self) -> Result<&Path, RpcError> {
-        self.home.as_deref().ok_or_else(no_home)
-    }
-
     /// The scope an install goes to: a project scope needs a workspace.
     fn managed_scope(&self, scope: WireScope) -> Result<PluginScope, RpcError> {
         let scope = parse_scope(scope)?;
@@ -251,15 +220,20 @@ impl Place {
     }
 
     /// Every plugin a session here finds, as `rho plugins list` lists them.
-    fn discover(&self, rho_home: &Path) -> Vec<PluginReportEntry> {
-        discover_with_trust(&self.cwd, self.home.as_deref(), Some(rho_home), self.trust)
-            .report
-            .plugins
+    fn plugins(&self, rho_home: &Path) -> Vec<PluginReportEntry> {
+        discover_with_trust(
+            &self.cwd,
+            self.home.as_deref(),
+            Some(rho_home),
+            self.trusts.plugins,
+        )
+        .report
+        .plugins
     }
 
-    /// `package` as [`Self::discover`] now lists it.
+    /// `package` as [`Self::plugins`] now lists it.
     fn listed(&self, package: &ManagedPackage, rho_home: &Path) -> Result<Plugin, RpcError> {
-        self.discover(rho_home)
+        self.plugins(rho_home)
             .into_iter()
             .find(|entry| entry.scope == package.scope && entry.path == package.path)
             .map(wire_plugin)
@@ -415,13 +389,6 @@ fn rpc_error(error: ManageError) -> RpcError {
 
 fn invalid_params(message: String) -> RpcError {
     RpcError::new(ErrorCode::InvalidParams, message)
-}
-
-fn no_home() -> RpcError {
-    RpcError::new(
-        ErrorCode::InternalError,
-        "could not determine the daemon user's home directory",
-    )
 }
 
 /// Runs `work` on a blocking thread: plugin roots are read and written, and

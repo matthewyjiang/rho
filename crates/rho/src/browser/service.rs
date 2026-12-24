@@ -8,19 +8,22 @@
 //! `sandbox = false`, works without restarting the daemon.
 
 use super::config::BrowserConfig;
+use super::downloads::Unfinished;
 use super::drive::{PersonTabs, Refused};
 use super::view::{BrowserState, BrowserView, Driver};
-use super::watch::Watches;
+use super::watch::{Pointer, Watches};
 use super::{start, ReadConfig, VIEWPORT};
 use crate::daemon::DaemonPaths;
-use rho_browser::cdp::BrowserContextId;
+use input::PersonInput;
+use rho_browser::cdp::{BrowserContextId, TargetId};
+use rho_browser::downloads::Downloads;
 use rho_browser::manager::{Context, Manager, ManagerOptions};
 use rho_browser::screencast::Fit;
 use rho_browser::tab::Viewport;
 use rho_browser::{CloseReason, Connection};
 use rho_protocol::{
-    BrowserDestination, BrowserFrames, BrowserInput, BrowserTabAction, BrowserWatchId,
-    BrowserWatchResponse, ConnectionId,
+    BrowserDestination, BrowserFrames, BrowserTabAction, BrowserWatchId, BrowserWatchResponse,
+    ConnectionId,
 };
 use rho_sdk::SessionId;
 use std::path::{Path, PathBuf};
@@ -34,6 +37,7 @@ pub(crate) struct Browsers {
     read_config: ReadConfig,
     current: tokio::sync::Mutex<Service>,
     watches: Watches,
+    unfinished: Arc<Unfinished>,
 }
 
 /// What a browser call answers once the daemon is stopping.
@@ -71,6 +75,7 @@ impl Browsers {
     /// asks for its context.
     pub(crate) fn for_daemon(rho_home: &Path, read_config: ReadConfig) -> Option<Arc<Self>> {
         Some(Arc::new(Self {
+            unfinished: Unfinished::new(rho_home),
             rho_home: rho_home.to_path_buf(),
             read_config,
             current: tokio::sync::Mutex::new(Service::NotStarted),
@@ -84,11 +89,14 @@ impl Browsers {
         this.map(|browsers| SessionBrowser {
             browsers: Arc::clone(browsers),
             session: session.clone(),
+            downloads: browsers.unfinished.of_session(session),
             view: Arc::new(watch::Sender::new(BrowserView::default())),
             watched: Arc::default(),
             control: Arc::default(),
             person_tabs: Arc::default(),
             following: Arc::default(),
+            input: Arc::default(),
+            pointer: Arc::new(watch::Sender::new(None)),
         })
     }
 
@@ -156,6 +164,8 @@ impl Browsers {
 pub(crate) struct SessionBrowser {
     browsers: Arc<Browsers>,
     session: SessionId,
+    /// What the session's browser downloads.
+    downloads: Downloads,
     view: Arc<watch::Sender<BrowserView>>,
     /// The context whose browser [`watch_close`] waits on, so one watcher
     /// runs per context, and a watcher whose context was replaced stays
@@ -163,12 +173,21 @@ pub(crate) struct SessionBrowser {
     watched: Arc<Mutex<Option<BrowserContextId>>>,
     /// Who controls the browser, kept in step with the view's driver.
     control: Arc<Mutex<Control>>,
-    /// The session's tabs, as a person drives them, once its browser tools
-    /// registered them.
-    person_tabs: Arc<Mutex<Option<Weak<dyn PersonTabs>>>>,
+    /// The tabs of each tool set the session built that still lives, oldest
+    /// first: a person drives the newest. While an agent rebind builds a new
+    /// tool set, the session runs on the old one, whose tabs a person
+    /// drives again if the new one fails and drops.
+    person_tabs: Arc<Mutex<Vec<Weak<dyn PersonTabs>>>>,
     /// Whether the view follows a person's driving
     /// ([`PersonTabs::follow`]).
     following: Arc<AtomicBool>,
+    /// A person's input on its way to the tabs, their moves and wheel
+    /// events merged.
+    input: Arc<PersonInput>,
+    /// The page's cursor under the person's pointer, which the watches of
+    /// its tab send: none until the person's mouse input of their turn to
+    /// drive, so every turn sends its first cursor.
+    pointer: Arc<watch::Sender<Option<Pointer>>>,
 }
 
 /// The person in control of a session's browser, and how often one took
@@ -183,13 +202,20 @@ struct Control {
     /// drives and their client named one; the agent's otherwise. Set with
     /// the driver, so the size never outlives the person it was for.
     person_viewport: Option<Viewport>,
+    /// The context a person who drives holds, which keeps the browser open,
+    /// as a watch's does, so idle unload cannot stop it under them. Set by
+    /// their take-over, then by each [`SessionBrowser::context`] while they
+    /// drive, so it follows the session to a browser started since. Dropped
+    /// with the driver.
+    person_hold: Option<Arc<Context>>,
 }
 
 impl SessionBrowser {
     /// The session's browser context, starting the browser first if it is
-    /// not running. The browser stays open while the context is held. The
-    /// error says what to tell the agent, with the fix when rho knows one.
-    pub(crate) async fn context(&self) -> Result<Context, String> {
+    /// not running. The browser stays open while the context is held, and a
+    /// person who drives holds it too from here on. The error says what to
+    /// tell the agent, with the fix when rho knows one.
+    pub(crate) async fn context(&self) -> Result<Arc<Context>, String> {
         let before = self.view.borrow().state;
         if before != BrowserState::Running {
             self.show(|view| view.state = BrowserState::Starting);
@@ -198,18 +224,21 @@ impl SessionBrowser {
             view: &self.view,
             before: Some(before),
         };
-        let context = self.open_context().await;
-        if let Ok(context) = &context {
-            starting.before = None;
-            self.running(context);
+        let context = Arc::new(self.open_context().await?);
+        starting.before = None;
+        self.running(&context);
+        let mut control = lock(&self.control);
+        if control.person.is_some() {
+            control.person_hold = Some(Arc::clone(&context));
         }
-        context
+        drop(control);
+        Ok(context)
     }
 
     async fn open_context(&self) -> Result<Context, String> {
         let manager = self.browsers.manager().await?;
         let context = manager
-            .context(&self.session)
+            .context_saving(&self.session, &self.downloads)
             .await
             .map_err(|error| start::failure_text(&error))?;
         // The service closed while this call started a browser, after its
@@ -220,6 +249,11 @@ impl SessionBrowser {
             return Err(STOPPING.to_owned());
         }
         Ok(context)
+    }
+
+    /// What the session's browser downloads.
+    pub(crate) fn downloads(&self) -> &Downloads {
+        &self.downloads
     }
 
     /// The session's browser as its clients see it, from now on.
@@ -271,57 +305,64 @@ impl SessionBrowser {
     }
 
     /// Lets a person drive the session's tabs through `tabs`, as the
-    /// session's browser tools do once they hold them.
+    /// session's tool set does once it holds them, whether or not the agent
+    /// has the browser tools.
     pub(crate) fn drive_with(&self, tabs: Weak<dyn PersonTabs>) {
-        *lock(&self.person_tabs) = Some(tabs);
+        let mut registered = lock(&self.person_tabs);
+        registered.retain(|tabs| tabs.strong_count() > 0);
+        registered.push(tabs);
     }
 
-    /// The session's tabs, to drive for a person, while its browser tools
-    /// run.
+    /// Forgets `tabs`, whose tool set is shutting down. With no other tool
+    /// set's to drive, as when the session unloads, the person lets go of
+    /// the browser: their connection leaving reaches only loaded sessions.
+    pub(crate) fn stop_driving(&self, tabs: &Weak<dyn PersonTabs>) {
+        lock(&self.person_tabs).retain(|driven| !driven.ptr_eq(tabs));
+        // Looked for under the control lock, as a take-over does: it finds
+        // none, or this lets go of what it held.
+        let mut control = lock(&self.control);
+        if self.person_tabs().is_none() {
+            self.let_go(&mut control);
+        }
+    }
+
+    /// The session's tabs, to drive for a person, while a tool set of the
+    /// session runs: the newest one's.
     fn person_tabs(&self) -> Option<Arc<dyn PersonTabs>> {
-        lock(&self.person_tabs).as_ref().and_then(Weak::upgrade)
+        lock(&self.person_tabs).iter().rev().find_map(Weak::upgrade)
     }
 
-    /// Sends a person's `input` to tab `tab`.
-    pub(crate) async fn person_input(
-        &self,
-        tab: String,
-        input: BrowserInput,
-    ) -> Result<(), Refused> {
-        let tabs = self.driven_by_person()?;
-        tabs.input(tab, input).await?;
-        self.follow_person();
-        Ok(())
-    }
-
-    /// Starts tab `tab` loading `to` for a person.
+    /// Starts tab `tab` loading `to` for a person, once the page it leaves
+    /// has the input that came before.
     pub(crate) async fn person_navigate(
         &self,
         tab: String,
         to: BrowserDestination,
     ) -> Result<(), Refused> {
-        let tabs = self.driven_by_person()?;
+        // Not keeping the guard: a slow name lookup holds up no other client.
+        let (_, tabs) = self.after_input().await?;
         tabs.navigate(tab, to).await?;
         self.follow_person();
         Ok(())
     }
 
-    /// Opens, closes or switches to a tab for a person, answering the id of
-    /// a tab it opened.
+    /// Opens, closes or switches to a tab for a person, once the tabs have
+    /// the input that came before, answering the id of a tab it opened.
     pub(crate) async fn person_tab(
         &self,
         action: BrowserTabAction,
     ) -> Result<Option<String>, Refused> {
-        let tabs = self.driven_by_person()?;
+        let (_, tabs) = self.after_input().await?;
         let opened = tabs.tab(action).await?;
         self.follow_person();
         Ok(opened)
     }
 
     /// Closes the session's tabs and their browser context, whoever
-    /// drives.
+    /// drives, dropping the person's input that still waits.
     pub(crate) async fn close_tabs(&self) -> Result<(), Refused> {
-        self.person_tabs().ok_or(Refused::NoTools)?.close().await;
+        let tabs = self.person_tabs().ok_or(Refused::Closing)?;
+        self.close_dropping_input(tabs.as_ref()).await;
         Ok(())
     }
 
@@ -330,7 +371,7 @@ impl SessionBrowser {
         if self.driver() != Driver::Person {
             return Err(Refused::NotDriver);
         }
-        self.person_tabs().ok_or(Refused::NoTools)
+        self.person_tabs().ok_or(Refused::Closing)
     }
 
     /// Whether the session's view lists tab `id`, as it does every tab of
@@ -349,21 +390,29 @@ impl SessionBrowser {
     /// tabs are sized for. Starts the browser first if it is not running
     /// (never started, unloaded or crashed), as an agent's call does, with
     /// the same config and sandbox, so the tabs the person opens there open
-    /// at the viewport. Refused, changing nothing, when the session has no
-    /// browser tools to carry out the person's actions, or the browser
-    /// cannot start.
+    /// at the viewport. The person holds the browser it started or found
+    /// running, and any their actions start after it, until they hand it
+    /// back, their connection leaves or the session closes. Refused,
+    /// changing nothing, when the session is closing, its tabs gone, or the
+    /// browser cannot start.
     pub(crate) async fn take_over(
         &self,
         connection: ConnectionId,
         viewport: Option<Viewport>,
     ) -> Result<Viewport, Refused> {
-        self.person_tabs().ok_or(Refused::NoTools)?;
-        if self.view.borrow().state != BrowserState::Running {
-            // The context only needs to open: the browser stays up for its
-            // idle time, as after an agent's call.
-            self.context().await.map_err(Refused::Browser)?;
-        }
-        Ok(self.hand_over(Driver::Person, connection, viewport))
+        self.person_tabs().ok_or(Refused::Closing)?;
+        let hold = if self.view.borrow().state == BrowserState::Running {
+            // Held as it runs, not restarted for a config edit as an agent's
+            // call would. `None` when it is closing, its view not yet told:
+            // the person holds the one their next action starts.
+            self.running_context().await.map(Arc::new)
+        } else {
+            Some(self.context().await.map_err(Refused::Browser)?)
+        };
+        let control = lock(&self.control);
+        // Again, as the session may have closed while the browser started.
+        self.person_tabs().ok_or(Refused::Closing)?;
+        Ok(self.hand_over(control, connection, viewport, hold))
     }
 
     /// Sizes the session's tabs for `viewport`, the size the person driving
@@ -374,7 +423,7 @@ impl SessionBrowser {
         if control.person.is_none() {
             return Err(Refused::NotDriver);
         }
-        self.person_tabs().ok_or(Refused::NoTools)?;
+        self.person_tabs().ok_or(Refused::Closing)?;
         control.person_viewport = Some(viewport);
         drop(control);
         self.fit_tabs();
@@ -388,43 +437,67 @@ impl SessionBrowser {
         lock(&self.control).person_viewport.unwrap_or(VIEWPORT)
     }
 
-    /// Hands the browser to `driver`, for the person at `connection` when
-    /// that is a person.
-    pub(crate) fn control(&self, driver: Driver, connection: ConnectionId) {
-        self.hand_over(driver, connection, /*viewport*/ None);
+    /// Hands the browser back to the agent, its tabs sized for it again.
+    pub(crate) fn hand_back(&self) {
+        self.let_go(&mut lock(&self.control));
+        self.fit_tabs();
     }
 
-    /// Hands the browser to `driver`, sizing the tabs for `viewport` when
-    /// a person takes it with one, and for the agent's when the agent
-    /// does, and answers the viewport they are sized for.
+    /// Has the person at `connection` drive, neither starting the browser
+    /// nor holding it as [`Self::take_over`] does, for tests of whose turn
+    /// it is.
+    #[cfg(test)]
+    pub(crate) fn drive_unheld(&self, connection: ConnectionId) {
+        self.hand_over(
+            lock(&self.control),
+            connection,
+            /*viewport*/ None,
+            /*hold*/ None,
+        );
+    }
+
+    /// Hands the browser to the person at `connection`, who holds it open
+    /// with `hold`, sizing the tabs for `viewport` when they take it with
+    /// one, and answers the viewport they are sized for.
     fn hand_over(
         &self,
-        driver: Driver,
+        mut control: std::sync::MutexGuard<'_, Control>,
         connection: ConnectionId,
         viewport: Option<Viewport>,
+        hold: Option<Arc<Context>>,
     ) -> Viewport {
-        let mut control = lock(&self.control);
-        match driver {
-            Driver::Person => {
-                control.person = Some(connection);
-                control.takeovers += 1;
-                if viewport.is_some() {
-                    control.person_viewport = viewport;
-                }
-            }
-            Driver::Agent => {
-                control.person = None;
-                control.person_viewport = None;
-            }
+        control.person = Some(connection);
+        control.takeovers += 1;
+        if viewport.is_some() {
+            control.person_viewport = viewport;
         }
+        // With none to hold, one a call set meanwhile stays.
+        if hold.is_some() {
+            control.person_hold = hold;
+        }
+        self.show_driver(Driver::Person);
         let sized_for = control.person_viewport.unwrap_or(VIEWPORT);
-        self.show(|view| view.driver = driver);
         drop(control);
-        if driver == Driver::Person {
-            self.follow_person();
-        }
+        self.follow_person();
         self.fit_tabs();
         sized_for
+    }
+
+    /// Lets go of what a person who drove held, and shows the agent
+    /// driving. The caller fits the tabs, if any are left.
+    fn let_go(&self, control: &mut Control) {
+        control.person = None;
+        control.person_viewport = None;
+        control.person_hold = None;
+        self.show_driver(Driver::Agent);
+    }
+
+    /// Shows `driver` driving, under the control lock: each turn starts
+    /// with no cursor, so a watch shows none of the last turn's and the
+    /// first of this one goes out.
+    fn show_driver(&self, driver: Driver) {
+        self.show(|view| view.driver = driver);
+        self.pointer.send_replace(None);
     }
 
     /// Has the browser tools fit the tabs to [`Self::viewport`], without
@@ -457,16 +530,21 @@ impl SessionBrowser {
     }
 
     /// Hands the browser back to the agent if the person at `connection`
-    /// drives it, as when their client left.
+    /// drives it, as when their client left, letting go of what it held.
     pub(crate) fn connection_left(&self, connection: ConnectionId) {
         let mut control = lock(&self.control);
         if control.person == Some(connection) {
-            control.person = None;
-            control.person_viewport = None;
-            self.show(|view| view.driver = Driver::Agent);
+            self.let_go(&mut control);
             drop(control);
             self.fit_tabs();
         }
+    }
+
+    /// The browser's target of tab `id`, if the session's view lists it.
+    pub(super) fn target_of(&self, id: &str) -> Option<TargetId> {
+        let view = self.view.borrow();
+        let tab = view.tabs.iter().find(|tab| tab.id == id)?;
+        Some(tab.target.clone())
     }
 
     /// Waits until the agent drives the browser. A person may take it over
@@ -500,20 +578,19 @@ impl SessionBrowser {
         tab: &str,
         fit: Fit,
     ) -> Result<(BrowserWatchResponse, BrowserFrames), WatchRefused> {
-        let target = self
-            .view
-            .borrow()
-            .tabs
-            .iter()
-            .find(|shown| shown.id == tab)
-            .map(|shown| shown.target.clone())
-            .ok_or(WatchRefused::NoTab)?;
+        let target = self.target_of(tab).ok_or(WatchRefused::NoTab)?;
         // A watch never starts the browser: one that closed since the view
         // listed the tab took the tab along.
         let context = self.running_context().await.ok_or(WatchRefused::NoTab)?;
         self.browsers
             .watches
-            .start(context, &target, fit, self.viewport())
+            .start(
+                context,
+                &target,
+                fit,
+                self.viewport(),
+                self.pointer.subscribe(),
+            )
             .await
             .map_err(|error| WatchRefused::Browser(error.to_string()))
     }
@@ -627,3 +704,10 @@ fn closed_state(reason: &CloseReason) -> BrowserState {
 #[cfg(test)]
 #[path = "service_tests.rs"]
 mod tests;
+
+#[cfg(all(test, unix))]
+#[path = "service_hold_tests.rs"]
+mod hold_tests;
+
+#[path = "service_input.rs"]
+mod input;

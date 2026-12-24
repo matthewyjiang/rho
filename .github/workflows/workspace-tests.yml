@@ -1,11 +1,7 @@
 name: workspace tests
 
-# One OS's workspace test suite, called by ci.yml once per OS so each OS
-# builds and tests on its own: a slow or failing build on one OS never holds
-# back another's tests. One job compiles the tests into a nextest archive and
-# the shard jobs run parts of it in parallel. The suite is CPU-bound (about
-# 950 test-seconds on Linux's 4 cores), so the shards cut its wall time
-# roughly by the shard count, and none of them compiles anything.
+# Linux and Windows each build one nextest archive and run it across
+# parallel shards. macOS runs unsharded in macos.yml.
 on:
   workflow_call:
     inputs:
@@ -28,7 +24,8 @@ on:
 permissions:
   contents: read
 
-# Same as ci.yml's env: called workflows do not inherit the caller's.
+# Same as ci.yml's and macos.yml's env: called workflows do not inherit the
+# caller's, and windows.yml sets none.
 env:
   CARGO_PROFILE_DEV_DEBUG: 0
   CARGO_PROFILE_TEST_DEBUG: 0
@@ -104,7 +101,7 @@ jobs:
         # Includes the native PTY suite (tui_pty_native): startup, multiline
         # Unicode paste, navigation and clean exit, through portable-pty's
         # ConPTY backend on Windows. Nextest runs every test in its own
-        # process; doctests run in ci.yml's quality job. The archive extracts
+        # process; doctests run in ci.yml's SDK job. The archive extracts
         # into this checkout, so target/ sits where the build put it and the
         # CARGO_BIN_EXE_rho path compiled into the tests resolves. Hash
         # partitions split Linux's suite into 81/84/83 s shards where slice
@@ -114,6 +111,7 @@ jobs:
           RHO_PTY_ARTIFACTS: ${{ runner.temp }}/rho-pty-native-artifacts
         run: >-
           cargo nextest run --archive-file nextest-archive.tar.zst
+          --profile ${{ runner.os == 'Linux' && 'ci-unix' || 'default' }}
           --workspace-remap . --extract-to . --extract-overwrite
           --partition hash:${{ matrix.shard }}/${{ strategy.job-total }} --no-fail-fast
       - name: Upload native PTY failure artifacts

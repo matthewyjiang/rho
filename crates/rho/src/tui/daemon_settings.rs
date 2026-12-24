@@ -13,8 +13,8 @@ use std::collections::BTreeMap;
 
 use rho_protocol::{
     Applies, ClientName, ConfigChangedParams, ConfigError, ConfigGetResponse, ConfigNamespace,
-    ConfigRevision, ConfigSchema, IntegerUnit, ModelChoice, ModelList, ModelRuntime,
-    ModelSelection, SettingEntry, SettingKey, SettingKind, SettingSpec, SettingValue,
+    ConfigRevision, ConfigSchema, ConfigSchemaAnswer, IntegerUnit, ModelChoice, ModelList,
+    ModelRuntime, ModelSelection, SettingEntry, SettingKey, SettingKind, SettingSpec, SettingValue,
 };
 
 use super::{
@@ -95,6 +95,8 @@ pub(super) struct Applied {
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct DaemonSettings {
     schema: ConfigSchema,
+    /// The agent settings that also take [`SettingValue::UNLIMITED`].
+    unlimited: Vec<SettingKey>,
     tui_specs: Vec<SettingSpec>,
     agent: NamespaceValues,
     tui: NamespaceValues,
@@ -116,12 +118,17 @@ pub(crate) enum ListedModels {
 
 impl DaemonSettings {
     pub(crate) fn new(
-        mut schema: ConfigSchema,
+        answer: ConfigSchemaAnswer,
         tui_specs: Vec<SettingSpec>,
         agent: NamespaceValues,
         tui: NamespaceValues,
         models: ListedModels,
     ) -> Self {
+        let ConfigSchemaAnswer {
+            mut schema,
+            unlimited,
+            ..
+        } = answer;
         // `/config` leaves out what `rho/config/set` refuses, such as the
         // credential store, which `rho credential-store set` and the login
         // question change through `rho/auth/choose_store`.
@@ -130,6 +137,7 @@ impl DaemonSettings {
             .retain(|spec| !spec.read_only && spec.key.as_str() != PRE_READ_ONLY_REFUSED);
         Self {
             schema,
+            unlimited,
             tui_specs,
             agent,
             tui,
@@ -217,6 +225,14 @@ impl DaemonSettings {
         key: &SettingKey,
     ) -> Option<&SettingSpec> {
         self.specs(namespace).iter().find(|spec| &spec.key == key)
+    }
+
+    /// Whether `key` is a number that also takes [`SettingValue::UNLIMITED`].
+    pub(super) fn takes_unlimited(&self, namespace: SettingsNamespace, key: &SettingKey) -> bool {
+        match namespace {
+            SettingsNamespace::Agent => self.unlimited.contains(key),
+            SettingsNamespace::Tui => false,
+        }
     }
 
     /// The value `key` has now; `None` for an unset optional setting.

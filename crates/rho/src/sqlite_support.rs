@@ -157,6 +157,16 @@ where
     }
 }
 
+/// The extended SQLite result code in `error`'s chain, such as 517 for
+/// `SQLITE_BUSY_SNAPSHOT`, whose message is the same as 5's, `SQLITE_BUSY`.
+pub(crate) fn extended_code(error: &anyhow::Error) -> Option<i32> {
+    error
+        .chain()
+        .find_map(|cause| cause.downcast_ref::<rusqlite::Error>())
+        .and_then(rusqlite::Error::sqlite_error)
+        .map(|failure| failure.extended_code)
+}
+
 pub(crate) fn is_lock_contention(error: &(dyn std::error::Error + 'static)) -> bool {
     let mut current = Some(error);
     while let Some(err) = current {
@@ -228,7 +238,7 @@ fn set_private_directory_permissions(path: &Path) -> Result<(), std::io::Error> 
     Ok(())
 }
 
-fn set_private_file_permissions(path: &Path) -> Result<(), std::io::Error> {
+pub(crate) fn set_private_file_permissions(path: &Path) -> Result<(), std::io::Error> {
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
@@ -239,7 +249,12 @@ fn set_private_file_permissions(path: &Path) -> Result<(), std::io::Error> {
     Ok(())
 }
 
-fn set_sidecar_permissions(path: &Path) -> Result<(), std::io::Error> {
+/// Makes the WAL and shared-memory files of the database at `path` private.
+///
+/// Another connection deletes both when it is the last to close, at any moment
+/// until this caller has one open, so a missing file is fine. Checking for it
+/// first would not help: it can go between the check and the change.
+pub(crate) fn set_sidecar_permissions(path: &Path) -> Result<(), std::io::Error> {
     for suffix in ["-wal", "-shm"] {
         let mut sidecar = path.as_os_str().to_os_string();
         sidecar.push(suffix);
@@ -280,5 +295,16 @@ mod tests {
         assert!(!super::is_lock_contention(&sqlite_failure(
             ErrorCode::ConstraintViolation
         )));
+    }
+
+    // Covers: the daemon's log tells a snapshot conflict, which never waits,
+    // from a write lock held past the busy timeout.
+    // Owner: sqlite support
+    #[test]
+    fn extended_code_is_found_under_context() {
+        let busy_snapshot = rusqlite::Error::SqliteFailure(rusqlite::ffi::Error::new(517), None);
+        let error = anyhow::Error::new(busy_snapshot).context("could not list");
+        assert_eq!(super::extended_code(&error), Some(517));
+        assert_eq!(super::extended_code(&anyhow::anyhow!("not sqlite")), None);
     }
 }

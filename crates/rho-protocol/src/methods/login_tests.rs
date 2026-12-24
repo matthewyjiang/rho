@@ -114,11 +114,11 @@ fn login_messages_travel_in_their_wire_form() {
 }
 
 // Covers: a prompt's device code, which signs in whoever enters it first,
-// never shows in its debug form, so a client that logs notifications does
+// and its URL, which may be one-time, never show in its debug form, so a client that logs notifications does
 // not log it (#1662).
 // Owner: protocol redaction.
 #[test]
-fn a_prompts_debug_form_hides_its_device_code() {
+fn a_prompts_debug_form_hides_its_url_and_device_code() {
     let prompt = LoginPrompt {
         url: "https://github.com/login/device".into(),
         user_code: Some("ABCD-1234".into()),
@@ -127,7 +127,7 @@ fn a_prompts_debug_form_hides_its_device_code() {
     };
     assert_eq!(
         format!("{prompt:?}"),
-        "LoginPrompt { url: \"https://github.com/login/device\", user_code: Some(\"[redacted]\"), \
+        "LoginPrompt { url: \"[redacted]\", user_code: Some(\"[redacted]\"), \
 url_with_code: Some(\"[redacted]\"), instruction: \"Visit this URL and enter the code.\" }"
     );
 }

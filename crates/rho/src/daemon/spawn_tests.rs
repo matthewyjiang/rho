@@ -43,7 +43,14 @@ impl InProcessSpawner {
         let bound = server::bind(paths, lock)?;
         let host = StubHost::new(&self.shutdown);
         let shutdown = self.shutdown.clone();
-        let served = tokio::spawn(async move { bound.serve(host, shutdown).await.release() });
+        let served = tokio::spawn(async move {
+            bound
+                .serve(host, shutdown, std::sync::Arc::new(|_, _| {}), |_| {
+                    std::future::ready(())
+                })
+                .await
+                .release()
+        });
         self.servers.lock().unwrap().push(served);
         Ok(())
     }
@@ -167,16 +174,17 @@ async fn a_client_on_another_socket_is_told_where_the_daemon_listens() {
             protocol: rho_protocol::PROTOCOL_VERSION,
             started_at: 0,
             socket: elsewhere.clone(),
+            session: None,
         },
     )
     .unwrap();
 
     let error = tokio::time::timeout(
-        DRAIN_WAIT_TIMEOUT / 2,
+        RACE_DEADLINE,
         connect_or_spawn(&paths, ConnectAs::Command.hello(), &spawner),
     )
     .await
-    .expect("the client is refused before the drain budget")
+    .expect("the client is refused within RACE_DEADLINE")
     .err()
     .expect("the client does not connect");
 
@@ -187,7 +195,7 @@ async fn a_client_on_another_socket_is_told_where_the_daemon_listens() {
         ),
         (
             format!(
-                "rho daemon (pid 4242) listens on {}, not {}: this process has another XDG_RUNTIME_DIR than the one the daemon started with; set it to match",
+                "rho daemon (pid 4242) listens on {}, not {}: set XDG_RUNTIME_DIR to match the daemon; unset RHO_DAEMON_RUNTIME_DIR if it overrides that directory",
                 elsewhere.display(),
                 paths.socket.display()
             ),
@@ -218,6 +226,7 @@ impl RefusingDaemon {
                 protocol: refusals[0].daemon,
                 started_at: 0,
                 socket: paths.socket.clone(),
+                session: None,
             },
         )
         .unwrap();

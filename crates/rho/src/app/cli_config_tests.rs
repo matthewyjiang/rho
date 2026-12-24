@@ -512,7 +512,11 @@ fn decision_model_host_is_refused_as_the_chat_provider() {
         "[model]\nprovider = \"typesafe\"\nmodel = \"jev-latest\"\nauth = \"typesafe-api-key\"\n",
     )
     .unwrap_err();
-    assert_eq!(format!("{error:#}"), refused, "config");
+    assert_eq!(
+        format!("{error:#}"),
+        format!("`model.provider`: {refused} (line 2, column 12)"),
+        "config"
+    );
 }
 
 #[test]

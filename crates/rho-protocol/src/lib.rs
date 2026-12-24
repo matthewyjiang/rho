@@ -61,7 +61,8 @@
 //! has no `LocalDaemon` or `DaemonEndpoint`. A frontend there brings its own
 //! stream, such as a WebSocket that a native server relays to the daemon,
 //! and runs the client's I/O on its own executor
-//! ([`Client::handshake_with_io`]).
+//! ([`Client::handshake_with_io`]). It decodes a compressed stream with
+//! zstd's C library, so that build needs a clang with the wasm32 target.
 //!
 //! # Methods
 //!
@@ -72,25 +73,31 @@
 //!
 //! # Versioning
 //!
-//! [`PROTOCOL_VERSION`] is independent of this crate's version. While its
-//! major is 0 the protocol is unstable: every change to the wire raises the
-//! minor, and a client and daemon work together only when both numbers
-//! match. From major 1 on, a protocol minor only adds optional fields,
-//! methods, notifications, capabilities, error codes, and values of enums
-//! that read unknown values as `Unknown`; receivers ignore fields they do
-//! not know. [`schema::document`] is the protocol as JSON Schema, committed
-//! as `schema/protocol.json` in the layout [`schema::document_text`] prints,
-//! and CI holds the protocol to these rules: each change while the major is
-//! 0, and each release against the last one's from major 1 on.
+//! [`PROTOCOL_VERSION`] is independent of this crate's version. Within a
+//! major, 0 included, the protocol only adds to what the last rho release
+//! shipped: optional fields, methods, notifications, error codes, and values
+//! of enums that read unknown values as `Unknown`; receivers ignore fields
+//! they do not know. While the major is 0, a client and daemon work together
+//! only when both numbers match, so an addition does not raise the minor.
+//! From major 1 on it does, and they work together when their majors match.
+//! Where these docs say what a protocol minor may add, a rho release may add
+//! it at major 0 too, and a daemon of an earlier minor is there one of an
+//! earlier release. [`schema::document`] is the protocol as JSON Schema,
+//! committed as `schema/protocol.json` in the layout
+//! [`schema::document_text`] prints, and CI compares each change with the
+//! last release's.
 
 mod browser_relay;
 mod build_id;
 mod client;
+mod client_refused;
+mod compression_switch;
 mod declared;
 pub mod display;
 #[cfg(not(target_family = "wasm"))]
 mod endpoint;
 mod error;
+pub mod forge_adapter;
 mod forward;
 mod frame_stream;
 mod host_streams;
@@ -101,34 +108,64 @@ mod local_daemon;
 mod local_daemon_pipe;
 mod login_relay;
 pub mod methods;
+mod pairing;
+mod pairing_redeem;
+mod push_payload;
+mod root_method_names;
 mod root_methods;
 pub mod schema;
 mod server;
 mod server_browser;
 mod server_calls;
 mod server_codec;
+mod server_compression;
 mod server_connection;
+mod server_control;
+mod server_device;
+mod server_export;
+mod server_global_files;
 mod server_host;
+mod server_host_forge;
 mod server_host_fs;
+mod server_host_git;
+mod server_host_shell;
+mod server_linked;
+mod server_mcp_status;
+mod server_mesh;
 mod server_outbox;
 mod server_read;
 mod server_route;
+mod server_session_order;
 mod server_settings;
+mod server_skills;
 mod server_streams;
 mod server_sync;
+mod server_upload;
+mod server_worktrees;
 mod subscription;
 mod transport;
 mod version;
+mod zstd_codec;
+// Only a daemon encodes: leaving the encoder out keeps a browser client
+// about 38 KB gzipped over one without zstd, where both cost 119 KB.
+#[cfg(not(target_family = "wasm"))]
+mod zstd_encoder;
 
 pub use browser_relay::{browser_frames, BrowserFrameSender, BrowserFrames, FrameRefused};
 pub use build_id::BuildId;
-pub use client::{Client, ClientError, DaemonNotification, Notifications};
+#[cfg(not(target_family = "wasm"))]
+pub use client::upload::{UploadError, UploadProgress, UploadSource};
+pub use client::{
+    Client, ClientError, DaemonNotification, HandshakeOptions, Handshaken, Notifications,
+    RefusedClient,
+};
+pub use compression_switch::COMPRESSION_ENV;
 #[cfg(not(target_family = "wasm"))]
 pub use endpoint::{DaemonEndpoint, SocketPathTooLong};
 pub use error::ErrorCode;
 pub use forward::{ConfigWatch, JobWatch, ModelWatch};
 pub use frame_stream::{frame_channel, FrameReceiver, FrameSender, FrameStream, FrameStreamClosed};
-pub use host_streams::{HostStreamClosed, HostStreamWriter};
+pub use host_streams::{HostStreamClosed, HostStreamWriter, StreamPacing, TryWriteError};
 pub use jsonrpc::{
     FrameError, Message, MessageReader, MessageWriter, Notification, ParseError, Request,
     RequestId, Response, RpcError, MAX_LINE_BYTES,
@@ -136,17 +173,47 @@ pub use jsonrpc::{
 #[cfg(not(target_family = "wasm"))]
 pub use local_daemon::{LocalDaemon, LocalDaemonError};
 pub use login_relay::{login_relay, LoginRelay, LoginStream};
+pub use methods::{
+    GuestAccess, GuestCreateParams, GuestCreateResponse, GuestGrant, GuestRevokeParams,
+    GuestRevokeResponse, GuestStatusParams, GuestStatusResponse,
+};
+pub use pairing::{
+    AnyPairing, BridgeToken, BridgeTokenError, BridgeUrl, BridgeUrlError, CodePairing, Pairing,
+    PairingCode, PairingCodeError, PairingError, PairingIntent,
+};
+pub use pairing_redeem::{PairRequest, PairResponse};
+pub use push_payload::{
+    check_push_key, check_push_token, AskFingerprint, PushContent, PushKeyError, PushTokenError,
+    SealedPush, PUSH_CONTENT_MAX_BYTES, PUSH_CONTENT_VERSION, PUSH_INFO,
+};
+#[cfg(feature = "push-seal")]
+pub use push_payload::{open_push, seal_push, PushOpenError, PushSealError};
+pub use root_method_names::*;
 pub use root_methods::*;
 pub use server::Service;
+pub use server_compression::{CompressionDeclined, CompressionHooks, MAX_COMPRESSED_CONNECTIONS};
 pub use server_connection::ConnectionId;
 pub use server_connection::{serve_connection, CLOSE_GRACE};
+pub use server_control::ControlService;
+pub use server_device::DeviceService;
+pub use server_export::{TranscriptPart, TranscriptStream};
 pub use server_host::{Caller, HostService};
+pub use server_host_forge::ForgeService;
 pub use server_host_fs::FsService;
+pub use server_host_git::GitService;
+pub use server_host_shell::ShellService;
+pub use server_linked::LinkedService;
+pub use server_mcp_status::McpStatusService;
+pub use server_mesh::MeshService;
+pub use server_session_order::{InTurnCall, SessionOrder};
 pub use server_settings::SettingsService;
+pub use server_upload::UploadService;
+pub use server_worktrees::WorktreeService;
 pub use subscription::{
     subscription, subscription_of, Published, Publisher, StreamEvent, Subscription,
 };
 pub use transport::CloseOnShutdown;
 pub use version::{
-    BuildSkew, ProtocolVersion, RestartCost, VersionFix, VersionMismatch, PROTOCOL_VERSION,
+    BuildSkew, ProtocolVersion, RefusedConnection, RestartCost, VersionFix, VersionMismatch,
+    VersionRefusal, PROTOCOL_VERSION,
 };

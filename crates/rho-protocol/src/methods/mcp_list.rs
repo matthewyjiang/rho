@@ -153,6 +153,9 @@ pub enum McpSeenOutcome {
     /// It was not started, because the stored secrets it reads hold no
     /// value; [`crate::MCP_SECRET_SET`] stores one.
     NeedsSecret { missing: Vec<McpSecretSlot> },
+    /// It was not started because it signs in with OAuth and no tokens
+    /// are stored for it; [`crate::MCP_LOGIN`] signs it in.
+    NeedsLogin,
     /// A value a newer daemon sends that this crate does not know; daemons
     /// never send it.
     #[serde(other)]

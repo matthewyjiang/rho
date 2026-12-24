@@ -1,4 +1,6 @@
-# Decisions
+---
+title: Decisions
+---
 
 The `decision` module asks typed questions about a state and returns one typed answer per question. A decision model answers them over the System One API (`POST /v1/systemone`): TypeSafe's Jev, Cloudflare's Clef, and the decision models Ollama serves locally; or over OpenAI's Decisions API (`POST /v1/decisions`): `gpt-6-luna`. A text model answers the same questions through `decision::text::TextDecisionModel`, so a feature written against `DecisionModel` runs on either.
 

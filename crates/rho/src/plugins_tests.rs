@@ -92,6 +92,7 @@ fn contributions<'a>(discovery: &'a super::PluginDiscovery, name: &str) -> Plugi
         skills: discovery
             .skills
             .iter()
+            .filter_map(|candidate| candidate.read.as_ref().ok())
             .filter(|skill| {
                 matches!(
                     &skill.source,
@@ -605,6 +606,7 @@ fn plugin_agents_load_contained_files_only() {
         discovery.agents,
         super::PluginAgentTiers {
             user: vec![super::PluginAgentFiles {
+                plugin: "agentic".into(),
                 files: vec![agents_dir.join("inside-agent.md")],
             }],
             project: Vec::new(),
@@ -931,7 +933,7 @@ fn translates_streamable_http_server_with_literal_headers() {
             headers,
             headers_from_env,
             headers_from_secret,
-            oauth: None,
+            oauth: crate::tools::mcp::config::McpOAuth::Off,
             allow_insecure_http: false,
         } => {
             assert!(headers_from_secret.is_empty());

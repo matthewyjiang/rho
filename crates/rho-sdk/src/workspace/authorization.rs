@@ -67,9 +67,17 @@ pub(crate) struct AuthorizationServices {
     audit: Arc<ApprovalAuditLog>,
     hooks: HookWiring,
     scope: AuthorizationScope,
+    /// The runtime's tool text filter, which every call run with these
+    /// services passes its progress and result through before hooks, events,
+    /// or history see them. Child tool hosts inherit it with the rest.
+    text_filter: Option<crate::tool::text_filter::TextFilter>,
 }
 
 impl AuthorizationServices {
+    pub(crate) fn hooks(&self) -> &HookWiring {
+        &self.hooks
+    }
+
     pub(crate) fn new(
         policy: Arc<dyn WorkspacePolicy>,
         approvals: Arc<dyn ApprovalHandler>,
@@ -85,7 +93,21 @@ impl AuthorizationServices {
             audit,
             hooks,
             scope,
+            text_filter: None,
         }
+    }
+
+    /// These services with the runtime's tool text filter, if it has one.
+    pub(crate) fn with_text_filter(
+        mut self,
+        text_filter: Option<crate::tool::text_filter::TextFilter>,
+    ) -> Self {
+        self.text_filter = text_filter;
+        self
+    }
+
+    pub(crate) fn text_filter(&self) -> Option<&crate::tool::text_filter::TextFilter> {
+        self.text_filter.as_ref()
     }
 
     /// Denies every capability and consults no hook. Used by hosts that build a

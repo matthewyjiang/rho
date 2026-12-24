@@ -194,6 +194,7 @@ async fn approvals_reach_the_host_only_when_it_answers_them() {
         };
         let input = UserInput::text("write it");
         let turn = Turn {
+            origin: None,
             display: input.clone(),
             model: input,
             calls: Vec::new(),
@@ -325,6 +326,7 @@ async fn classifier_template_records_allows_on_the_session_write_log() {
                 usage_recording: Default::default(),
                 session_writes: session_writes.clone(),
                 credentials: Arc::new(crate::credential_store::AppCredentialStore),
+                secrets: Default::default(),
             });
         let session_policy = AppPolicy::for_mode(
             PermissionMode::Auto,

@@ -9,11 +9,24 @@ fn only(roots: &[&str]) -> Workspaces {
 }
 
 fn scope(access: Access, workspaces: Workspaces) -> Scope {
-    Scope { access, workspaces }
+    Scope::of(access, workspaces)
 }
 
-// Covers: a scope passed down only narrows: the lesser access, and of two
-// nested workspace roots the deeper one, so neither side's limit is lost.
+/// `scope`, of a line linked machine `origin` started, capped at `cap`.
+fn stamped(scope: Scope, origin: &str, cap: PermissionMode) -> Scope {
+    Scope {
+        origin: Some(rho_protocol::DaemonId::new(origin).unwrap()),
+        max_mode: Some(ModeCap(cap)),
+        ..scope
+    }
+}
+
+const MAC: &str = "67e55044-10b1-426f-9247-bb680e5fe0c8";
+
+// Covers: a scope passed down only narrows: the lesser access, of two
+// nested workspace roots the deeper one, and of two mode caps the stricter,
+// so neither side's limit is lost; a linked machine's origin stamp, once
+// either side has one, stays.
 // Owner: caller-context scope.
 #[test]
 fn scopes_intersect_to_what_both_allow() {
@@ -32,6 +45,19 @@ fn scopes_intersect_to_what_both_allow() {
             scope(Access::Write, only(&["/work/a"])),
             scope(Access::Write, only(&["/work/ab"])),
             scope(Access::Write, only(&[])),
+        ),
+        (
+            stamped(Scope::FULL, MAC, PermissionMode::AllowEdits),
+            Scope::FULL,
+            stamped(Scope::FULL, MAC, PermissionMode::AllowEdits),
+        ),
+        (
+            stamped(Scope::FULL, MAC, PermissionMode::Auto),
+            Scope {
+                max_mode: Some(ModeCap(PermissionMode::Supervised)),
+                ..Scope::FULL
+            },
+            stamped(Scope::FULL, MAC, PermissionMode::Supervised),
         ),
     ];
     for (left, right, both) in cases {

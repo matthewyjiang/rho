@@ -2,18 +2,20 @@
 //! through the real binary: what a session's turn may do through session
 //! control is what the daemon recorded, not what its caller's environment
 //! says. A session another session started is held to the grant it opened
-//! with, which is no more than its parent's turn could give (#1796).
+//! with, which is no more than its parent's turn could give (#1796). A
+//! session's turns run at the depth it opened at, whatever depth a prompt
+//! or a reopen names; those only narrow its scope.
 
 use pretty_assertions::assert_eq;
 use rho_protocol::{
-    methods::{JobList, SessionAttach, SessionNew, SessionPrompt},
-    Client, ClientEnvironment, ContentBlock, GrantAccess, GrantWorkspaces, JobListParams,
-    JobSummary, SessionAttachParams, SessionGrant, SessionId, SessionNewParams,
-    SessionPromptParams, SessionSetup,
+    methods::{JobList, SessionAttach, SessionNew, SessionNewQueried, SessionPrompt},
+    Client, ClientEnvironment, ContentBlock, ErrorCode, GrantAccess, GrantWorkspaces,
+    JobListParams, JobSummary, PermissionMode, SessionAttachParams, SessionGrant, SessionId,
+    SessionNewParams, SessionNewQuery, SessionPromptParams, SessionSetup,
 };
 use serde_json::{json, Value};
 
-use super::sessions::{settled_job, Sandbox};
+use super::sessions::{settled_job, Sandbox, UNLOAD_SOON};
 
 /// The job of `session`'s turns.
 async fn job_of(client: &Client, session: &SessionId) -> JobSummary {
@@ -89,15 +91,18 @@ fn limited_to_the_workspace(sandbox: &Sandbox, depth: u32) -> SessionGrant {
         depth,
         access: GrantAccess::Write,
         workspaces: GrantWorkspaces::Only(vec![sandbox.workspace.clone()]),
+        origin: None,
+        max_permission_mode: None,
     }
 }
 
 // Covers: the daemon records the grant a request names on the session's job
 // and writes the session's variables from it, over what the client's
 // environment carried; a session started naming a parent records the
-// parent's job beside the grant it named; a prompt's grant replaces the
-// record's on a session that opened without a limit, and a prompt that
-// names none from an environment that carries none leaves no limit (#1780).
+// parent's job beside the grant it named; a prompt's grant scopes the
+// turn of a session that opened without a limit, which stays at depth 0
+// whatever depth the prompt names, and a prompt that names none from an
+// environment that carries none leaves no limit (#1780).
 // Owner: daemon job records, session grants.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn the_daemon_holds_each_sessions_grant_and_parent_on_its_job() {
@@ -108,11 +113,15 @@ async fn the_daemon_holds_each_sessions_grant_and_parent_on_its_job() {
         depth: 0,
         access: GrantAccess::Write,
         workspaces: GrantWorkspaces::Any,
+        origin: None,
+        max_permission_mode: None,
     };
     let prompting = SessionGrant {
         depth: 2,
         access: GrantAccess::Read,
         workspaces: GrantWorkspaces::Any,
+        origin: None,
+        max_permission_mode: None,
     };
     let deeper = limited_to_the_workspace(&sandbox, 2);
     // What the caller's environment claims loses to the grant it names.
@@ -150,10 +159,13 @@ async fn the_daemon_holds_each_sessions_grant_and_parent_on_its_job() {
             (Some(opened.id), Some(deeper)),
             (
                 (
-                    "2".to_owned(),
+                    "0".to_owned(),
                     json!({"access": "read", "workspaces": "any"})
                 ),
-                Some(prompting)
+                Some(SessionGrant {
+                    depth: 0,
+                    ..prompting
+                })
             ),
             (("unset".to_owned(), Value::Null), None),
         ),
@@ -164,16 +176,15 @@ async fn the_daemon_holds_each_sessions_grant_and_parent_on_its_job() {
 
 // Covers: a session that opened without a limit, which the daemon unloaded
 // and an attach reopens, runs under the grant the attaching client's
-// environment carries, and its job says so: the record never keeps a last
-// turn's grant the reopened session's processes no longer see (#1780).
+// environment carries, at its own depth, and its job says so: the record
+// never keeps a last turn's grant the reopened session's processes no
+// longer see (#1780).
 // Owner: daemon job records, session grants.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_reopened_sessions_job_holds_the_grant_it_reopened_under() {
     let sandbox = Sandbox::new();
     sandbox.set_permission_mode("bypass");
-    let client = sandbox
-        .start_daemon_with("tool-call", &["--unload-idle-after", "200ms"])
-        .await;
+    let client = sandbox.start_daemon_with("tool-call", &UNLOAD_SOON).await;
     let limited = limited_to_the_workspace(&sandbox, 1);
     let session = open(&sandbox, &client, sandbox.client_environment(), None, None).await;
     seen_in_a_turn(&sandbox, &client, &session, Some(limited.clone())).await;
@@ -195,7 +206,13 @@ async fn a_reopened_sessions_job_holds_the_grant_it_reopened_under() {
 
     assert_eq!(
         (before, reopened),
-        (Some(limited), None),
+        (
+            Some(SessionGrant {
+                depth: 0,
+                ..limited
+            }),
+            None
+        ),
         "log:\n{}",
         sandbox.isolated.daemon_log()
     );
@@ -203,12 +220,13 @@ async fn a_reopened_sessions_job_holds_the_grant_it_reopened_under() {
 
 // Covers: a session another session started never runs with more than its
 // parent's turn could give: opened asking for no limit, it gets the
-// parent's scope one level deeper, and its job reports that as its limit; a
-// person's prompt into it, which asks for no limit, runs under the same
-// limit, in the record and in what its processes see; a prompt that asks
-// for less gets less; and the parent, a session a person opened without a
-// limit, has none and loses its turn's grant to a person's prompt as before
-// (#1796).
+// parent's scope one level below the parent's own depth, and its job
+// reports that as its limit; a person's prompt into it, which asks for no
+// limit, runs under the same limit, in the record and in what its
+// processes see; a prompt that asks for less scope gets less, at the
+// session's own depth whatever depth it names; and the parent, a session a
+// person opened without a limit, has none and loses its turn's grant to a
+// person's prompt as before (#1796).
 // Owner: daemon job records, session grants.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_session_another_started_is_held_to_its_parents_grant() {
@@ -219,16 +237,20 @@ async fn a_session_another_started_is_held_to_its_parents_grant() {
         depth: 0,
         access: GrantAccess::Write,
         workspaces: GrantWorkspaces::Any,
+        origin: None,
+        max_permission_mode: None,
     };
-    let held = limited_to_the_workspace(&sandbox, 2);
+    let held = limited_to_the_workspace(&sandbox, 1);
     let less = SessionGrant {
         depth: 5,
         access: GrantAccess::Read,
         workspaces: GrantWorkspaces::Any,
+        origin: None,
+        max_permission_mode: None,
     };
     let held_and_less = SessionGrant {
-        workspaces: held.workspaces.clone(),
-        ..less.clone()
+        access: GrantAccess::Read,
+        ..held.clone()
     };
     let scope_seen =
         |access: &str| json!({"access": access, "workspaces": {"only": [sandbox.workspace]}});
@@ -269,11 +291,11 @@ async fn a_session_another_started_is_held_to_its_parents_grant() {
         (
             (Some(held.clone()), Some(held.clone())),
             (
-                ("2".to_owned(), scope_seen("write")),
+                ("1".to_owned(), scope_seen("write")),
                 (Some(held.clone()), Some(held.clone()))
             ),
             (
-                ("5".to_owned(), scope_seen("read")),
+                ("1".to_owned(), scope_seen("read")),
                 (Some(held_and_less), Some(held.clone()))
             ),
             (("unset".to_owned(), Value::Null), (None, None)),
@@ -301,9 +323,7 @@ async fn a_reopened_child_session_keeps_its_limit() {
             format!("echo \"${{RHO_SESSION_DEPTH-unset}}\" >> {}", opened.display())
         ),
     );
-    let client = sandbox
-        .start_daemon_with("tool-call", &["--unload-idle-after", "200ms"])
-        .await;
+    let client = sandbox.start_daemon_with("tool-call", &UNLOAD_SOON).await;
     let held = limited_to_the_workspace(&sandbox, 1);
     let parent = open(&sandbox, &client, sandbox.client_environment(), None, None).await;
     let child = open(
@@ -344,6 +364,106 @@ async fn a_reopened_child_session_keeps_its_limit() {
         (reopened, depths),
         // The child opening and reopening, and the parent opening.
         (Some(held), ["1", "1", "unset"].map(str::to_owned).to_vec()),
+        "log:\n{}",
+        sandbox.isolated.daemon_log()
+    );
+}
+
+// Covers: the mode a session's new asks for is held to what a mode change
+// on an open session may set, for each caller on this machine: a person's
+// client, under no limit, gets any mode its runtime takes, as a mode
+// change sets any, and one rho's loop does not take, Auto with no
+// classifier model, fails the open; a caller under a grant capped at a
+// mode, as session control passes down a line of sessions a linked machine
+// started, gets none above the cap, and neither does a session that a
+// capped session starts, which opens under its parent's grant; a mode
+// within the cap opens. A refused open opens nothing.
+// Owner: daemon session new (grant mode cap).
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_mode_asked_for_on_open_is_held_to_the_grants_cap() {
+    let sandbox = Sandbox::new();
+    sandbox.set_permission_mode("supervised");
+    let client = sandbox.start_daemon("tool-call").await;
+    let capped = SessionGrant {
+        max_permission_mode: Some(PermissionMode::AllowEdits),
+        ..limited_to_the_workspace(&sandbox, 0)
+    };
+    let open_in = |parent: Option<SessionId>, grant: Option<SessionGrant>, mode| {
+        let query = SessionNewQuery::from(SessionNewParams {
+            cwd: sandbox.workspace.clone(),
+            environment: sandbox.client_environment(),
+            agent: None,
+            setup: SessionSetup::default(),
+            parent,
+            grant,
+            worktree: false,
+        })
+        .permission_mode(mode);
+        let client = &client;
+        async move {
+            client
+                .request::<SessionNewQueried>(&query)
+                .await
+                .map(|opened| opened.options.permission_mode.current)
+                .map_err(|error| error.error_code())
+        }
+    };
+    let parent = open(
+        &sandbox,
+        &client,
+        sandbox.client_environment(),
+        /*parent*/ None,
+        Some(capped.clone()),
+    )
+    .await;
+
+    let opened = [
+        open_in(
+            /*parent*/ None,
+            /*grant*/ None,
+            PermissionMode::Bypass,
+        )
+        .await,
+        open_in(
+            /*parent*/ None,
+            /*grant*/ None,
+            PermissionMode::Auto,
+        )
+        .await,
+        open_in(
+            /*parent*/ None,
+            Some(capped.clone()),
+            PermissionMode::Bypass,
+        )
+        .await,
+        open_in(
+            /*parent*/ None,
+            Some(capped),
+            PermissionMode::AllowEdits,
+        )
+        .await,
+        open_in(Some(parent), /*grant*/ None, PermissionMode::Bypass).await,
+    ];
+    let jobs = client
+        .request::<JobList>(&JobListParams {})
+        .await
+        .unwrap()
+        .jobs
+        .len();
+
+    let above_the_cap = Err(Some(ErrorCode::InvalidParams));
+    assert_eq!(
+        (opened, jobs),
+        (
+            [
+                Ok(PermissionMode::Bypass),
+                Err(Some(ErrorCode::SessionOpenFailed)),
+                above_the_cap,
+                Ok(PermissionMode::AllowEdits),
+                above_the_cap,
+            ],
+            3,
+        ),
         "log:\n{}",
         sandbox.isolated.daemon_log()
     );

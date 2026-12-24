@@ -1,5 +1,23 @@
 use super::*;
 
+// Covers: neither a late key answer nor rollback after refusal may replace another edit.
+// Owner: provider profile persistence.
+#[test]
+fn cliproxyapi_edits_require_the_expected_profile() -> anyhow::Result<()> {
+    let mut providers = ProviderConfigs::default();
+    let mut first = ProxySetup::start(&providers)?.unwrap();
+    first.set_base("https://host.example/first/v1")?;
+    first.apply(&mut providers)?;
+    let mut second = ProxySetup::start(&providers)?.unwrap();
+    second.set_base("https://host.example/second/v1")?;
+    second.apply(&mut providers)?;
+    let current = providers.clone();
+    assert!(first.restore(&mut providers).is_err());
+    assert!(first.apply(&mut providers).is_err());
+    pretty_assertions::assert_eq!(providers, current);
+    Ok(())
+}
+
 #[test]
 fn config_normalizes_provider_profiles_for_top_level_and_internal_models() {
     let dir = tempfile::tempdir().unwrap();
@@ -239,6 +257,10 @@ fn endpoint_updates_preserve_unrelated_custom_options() {
         edit_tool: Some(rho_tools::EditFormat::ApplyPatch),
         prompt_cache_ttl: Some(std::time::Duration::from_secs(3600)),
         request_compression: Some(rho_providers::providers::RequestCompression::Zstd),
+        auth: Some(
+            crate::credential_command::CredentialCommandConfig::new(vec!["~/bin/token".into()])
+                .unwrap(),
+        ),
     };
     providers
         .custom
@@ -301,7 +323,8 @@ fn custom_provider_edit_tool_configures_auto_resolution() {
 
 // Covers: every custom endpoint option loads, interns into provider
 // construction, and survives a settings write and reload, while an omitted
-// api stays Chat Completions.
+// api stays Chat Completions. A host with a credential command takes only
+// that auth mode, and a selection saved as keyless moves to it.
 // Owner: provider config
 #[test]
 fn custom_endpoint_options_load_intern_and_persist() {
@@ -315,7 +338,7 @@ fn custom_endpoint_options_load_intern_and_persist() {
     let path = dir.path().join("config.toml");
     std::fs::write(
         &path,
-        "[model]\nprovider = \"litellm\"\nmodel = \"gpt-5.6\"\n[providers.custom.composer]\nbase_url = \"http://127.0.0.1:8787/v1\"\ncatalog_mode = \"model-id\"\n[providers.custom.litellm]\nbase_url = \"http://127.0.0.1:4000/v1\"\napi = \"responses\"\ncatalog = \"llmgateway\"\nprompt_cache_ttl = \"1h\"\nrequest_compression = \"zstd\"\n",
+        "[model]\nprovider = \"composer\"\nmodel = \"gpt-5.6\"\nauth = \"none\"\n[providers.custom.composer]\nbase_url = \"http://127.0.0.1:8787/v1\"\ncatalog_mode = \"model-id\"\nauth = { command = [\"~/bin/token\", \"--host\", \"composer\"] }\n[providers.custom.litellm]\nbase_url = \"http://127.0.0.1:4000/v1\"\napi = \"responses\"\ncatalog = \"llmgateway\"\nprompt_cache_ttl = \"1h\"\nrequest_compression = \"zstd\"\n",
     )
     .unwrap();
 
@@ -338,24 +361,44 @@ fn custom_endpoint_options_load_intern_and_persist() {
     );
     let composer = &config.providers.custom["composer"];
     assert_eq!(
-        (composer.api, composer.catalog_lookup),
+        (
+            composer.api,
+            composer.catalog_lookup,
+            composer.auth.as_ref().map(|auth| auth.command().to_vec()),
+        ),
         (
             OpenAiCompatibleApi::ChatCompletions,
-            CatalogLookupMode::ModelId
+            CatalogLookupMode::ModelId,
+            Some(vec![
+                "~/bin/token".into(),
+                "--host".into(),
+                "composer".into()
+            ]),
         )
     );
+    assert_eq!(config.expect_conversation_model().auth, "composer-command");
     let litellm = interned_custom_provider("litellm").unwrap();
     let composer = interned_custom_provider("composer").unwrap();
+    let auth_ids = |descriptor: &rho_providers::provider::ProviderDescriptor| {
+        descriptor
+            .auth_modes()
+            .map(|mode| mode.id)
+            .collect::<Vec<_>>()
+    };
     assert_eq!(
         (
             litellm.openai_compatible_api(),
             composer.openai_compatible_api(),
             composer.catalog_lookup(),
+            auth_ids(litellm),
+            auth_ids(composer),
         ),
         (
             OpenAiCompatibleApi::Responses,
             OpenAiCompatibleApi::ChatCompletions,
             CatalogLookupMode::ModelId,
+            vec!["none", "litellm-api-key"],
+            vec!["composer-command"],
         )
     );
 
@@ -429,6 +472,21 @@ fn invalid_endpoint_options_name_the_offending_field() {
             format!("{ollama}request_compression = \"zstd\"\n"),
             "providers.ollama does not accept request_compression",
         ),
+        (
+            "auth command without a program",
+            format!("{custom}auth = {{ command = [] }}\n"),
+            "providers.custom.cliproxy.auth",
+        ),
+        (
+            "auth command run through a shell",
+            format!("{custom}auth = {{ command = [\"token --host x\"] }}\n"),
+            "providers.custom.cliproxy.auth",
+        ),
+        (
+            "ollama auth",
+            format!("{ollama}auth = {{ command = [\"token\"] }}\n"),
+            "providers.ollama does not accept auth",
+        ),
     ];
     let dir = tempfile::tempdir().unwrap();
     for (case, table, field) in cases {
@@ -474,4 +532,73 @@ fn endpoint_login_is_recorded_and_forgotten_in_config() {
     assert!(configs.forget_login(ollama));
     assert!(configs.awaits_endpoint_login(ollama));
     assert!(!configs.forget_login(ollama));
+}
+
+// Covers: saving a profile must not create a custom host or change its wire defaults.
+// Owner: provider config
+#[test]
+fn cliproxyapi_opt_in_and_custom_namesake_round_trip_separately() {
+    use rho_providers::provider::{custom_provider_registry_test_lock, provider_descriptor};
+    let _lock = custom_provider_registry_test_lock();
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("config.toml");
+    let target = dir.path().join("saved.toml");
+    let custom = "[providers.custom.cliproxyapi]\nbase_url = 'https://gateway.example/private/v1'\ncatalog = 'llmgateway'";
+    let profile = "[providers.cliproxyapi]";
+    let chat = "[providers.cliproxyapi]\nbase_url = 'https://gateway.example/private/v1'\napi = 'chat-completions'";
+    for (table, url, wire, catalog) in [
+        (
+            custom,
+            "https://gateway.example/private/v1",
+            OpenAiCompatibleApi::ChatCompletions,
+            "llmgateway",
+        ),
+        (
+            profile,
+            "http://127.0.0.1:8317/v1",
+            OpenAiCompatibleApi::Responses,
+            "cliproxyapi",
+        ),
+        (
+            chat,
+            "https://gateway.example/private/v1",
+            OpenAiCompatibleApi::ChatCompletions,
+            "cliproxyapi",
+        ),
+    ] {
+        std::fs::write(
+            &path,
+            format!("[model.aliases]\npinned = 'cliproxyapi/team/alias'\n{table}\n"),
+        )
+        .unwrap();
+        let config = Config::load(Some(path.clone())).unwrap();
+        config.save(Some(target.clone())).unwrap();
+        let saved = Config::load(Some(target.clone())).unwrap();
+        assert_eq!(config.providers, saved.providers);
+        assert_eq!(
+            saved.providers.custom.contains_key("cliproxyapi"),
+            table == custom
+        );
+        let _scope = saved.providers.thread_scope().unwrap();
+        let descriptor = provider_descriptor("cliproxyapi").unwrap();
+        assert_eq!(descriptor.openai_compatible_api(), wire);
+        assert_eq!(descriptor.metadata_upstream, catalog);
+        assert_eq!(
+            saved
+                .resolved_provider_endpoint("cliproxyapi")
+                .unwrap()
+                .as_str(),
+            url
+        );
+    }
+    for invalid in [
+        custom,
+        "api = ''",
+        "api = 'anthropic-messages'",
+        "base_url = 'https://key@example.com'",
+        "api_key = 'secret'",
+    ] {
+        std::fs::write(&path, format!("{profile}\n{invalid}\n")).unwrap();
+        assert!(Config::load(Some(path.clone())).is_err(), "{invalid}");
+    }
 }

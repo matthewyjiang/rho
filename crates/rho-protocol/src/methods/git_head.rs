@@ -1,5 +1,5 @@
 //! What a git checkout's `HEAD` names, as host calls that look at
-//! checkouts answer it ([`super::FS_LOOK`]).
+//! checkouts answer it ([`super::FS_LOOK`], [`super::GIT_REPOS`]).
 
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};

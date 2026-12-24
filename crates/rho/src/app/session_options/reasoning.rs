@@ -36,6 +36,17 @@ pub(super) fn reasoning_options(
     }
 }
 
+/// The levels a model picker lists for `provider`'s `model`: those
+/// [`reasoning_options`] offers once a session runs on it at one of them,
+/// or none when its reasoning is not configurable.
+pub(super) fn model_reasoning_levels(provider: &str, model: &str) -> Vec<wire::ReasoningLevel> {
+    cached_reasoning_capabilities(provider, model)
+        .selectable_levels(&ReasoningLevel::ALL, /*current*/ None)
+        .into_iter()
+        .map(reasoning_to_wire)
+        .collect()
+}
+
 pub(crate) fn reasoning_to_wire(level: ReasoningLevel) -> wire::ReasoningLevel {
     match level {
         ReasoningLevel::Off => wire::ReasoningLevel::Off,

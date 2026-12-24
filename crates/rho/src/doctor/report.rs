@@ -79,9 +79,12 @@ pub(crate) enum DoctorCheckId {
     ClaudeAuth,
     ClaudeBinary,
     Antigravity,
+    Devin,
+    Kiro,
     Rtk,
     Herdr,
     ConfigPath,
+    ModelPrompts,
     SessionRoot,
     ClipboardText,
     ClipboardImage,
@@ -103,12 +106,18 @@ impl DoctorCheckId {
             | Self::ProviderEndpoint { .. }
             | Self::SelectedModel
             | Self::PermissionScreen => DoctorSectionId::Providers,
-            Self::ClaudeAuth | Self::ClaudeBinary | Self::Antigravity | Self::Rtk | Self::Herdr => {
-                DoctorSectionId::Runtimes
-            }
-            Self::ConfigPath | Self::SessionRoot | Self::ClipboardText | Self::ClipboardImage => {
-                DoctorSectionId::Workspace
-            }
+            Self::ClaudeAuth
+            | Self::ClaudeBinary
+            | Self::Antigravity
+            | Self::Devin
+            | Self::Kiro
+            | Self::Rtk
+            | Self::Herdr => DoctorSectionId::Runtimes,
+            Self::ConfigPath
+            | Self::ModelPrompts
+            | Self::SessionRoot
+            | Self::ClipboardText
+            | Self::ClipboardImage => DoctorSectionId::Workspace,
             Self::Mcp | Self::Plugins => DoctorSectionId::Extensions,
             Self::DaemonProcess
             | Self::DaemonSocket

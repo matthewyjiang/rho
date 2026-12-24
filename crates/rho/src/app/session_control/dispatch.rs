@@ -1,15 +1,14 @@
 //! Actions by name, with JSON in and out, for front ends that expose them
-//! as tools: each action's description and input schema, and one call
-//! path that parses the arguments, runs the action for its caller, and
-//! returns its result as JSON.
+//! as tools: each action's description and input schema, and how their
+//! arguments parse.
 
 use schemars::JsonSchema;
 use serde::{de::DeserializeOwned, Serialize};
 use serde_json::{Map, Value};
 
 use super::{
-    Action, AnswerParams, Caller, CancelParams, ControlError, ListParams, NewParams, PromptParams,
-    ReadParams, SessionControl, SteerParams, WaitParams,
+    Action, AnswerParams, CancelParams, ControlError, ListParams, NewParams, PromptParams,
+    ReadParams, SteerParams, WaitParams,
 };
 
 impl Action {
@@ -27,7 +26,8 @@ impl Action {
                  its turn in progress included. Pass `next_start` back as `start` to page on."
             }
             Self::New => {
-                "Start a rho session in a workspace and send it its first prompt. Returns the \
+                "Start a rho session in a workspace, or a `lead` in a folder of its own, and \
+                 send it its first prompt. Returns the \
                  session id at once; call `wait` to follow the turn."
             }
             Self::Prompt => "Start a new turn on a rho session whose last turn ended.",
@@ -94,20 +94,6 @@ impl Action {
             Self::Wait => parse::<WaitParams>(self, arguments),
             Self::Answer => parse::<AnswerParams>(self, arguments),
         }
-    }
-}
-
-impl SessionControl {
-    /// Checks and runs `action` with `arguments` for `caller` and returns
-    /// its result as JSON.
-    pub(crate) async fn call(
-        &self,
-        caller: &Caller,
-        action: Action,
-        arguments: Map<String, Value>,
-    ) -> Result<Value, ControlError> {
-        let checked = self.check(caller, action, arguments).await?;
-        self.run(caller, checked).await
     }
 }
 

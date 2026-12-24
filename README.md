@@ -1,3 +1,8 @@
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/public/prompt-dark.png">
+  <img src="docs/public/prompt.png" width="64" height="64" alt="">
+</picture>
+
 # Rho
 
 [![Ask DeepWiki](https://deepwiki.com/badge.svg)](https://deepwiki.com/matthewyjiang/rho)
@@ -31,6 +36,8 @@ Install on macOS and Linux:
 ```bash
 curl -fsSL https://matthewyjiang.github.io/rho/install.sh | sh
 ```
+
+The Linux binary is x86_64 and needs glibc 2.28 or newer, as in Amazon Linux 2023, Debian 10, RHEL 8, and Ubuntu 20.04. See [Installation](https://matthewyjiang.github.io/rho/installation).
 
 On Windows PowerShell:
 

@@ -2,7 +2,7 @@
 //! `rho daemon serve --http`: private-network bind checks, `Host` and `Origin`
 //! validation, bearer token extraction, and token secret/hash helpers.
 
-use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
+use std::net::{IpAddr, Ipv6Addr};
 
 use hyper::{header, Request, StatusCode};
 use sha2::{Digest, Sha256};
@@ -13,24 +13,29 @@ pub(crate) const LOOPBACK_HOSTS: [&str; 3] = ["localhost", "127.0.0.1", "::1"];
 /// Random bytes in a generated bearer token secret (256 bits).
 const SECRET_BYTES: usize = 32;
 
-/// Whether `ip` is loopback or on a private network (RFC 1918, RFC 6598
-/// shared space used by Tailscale/NetBird, or IPv6 ULA). Link-local and
-/// unspecified addresses are excluded.
+/// Whether `ip`, or the IPv4 address it maps, is loopback or on a private
+/// network ([`private_range`]). Link-local and unspecified addresses are
+/// excluded.
 pub(crate) fn is_private(ip: IpAddr) -> bool {
-    match ip {
-        IpAddr::V4(ip) => is_private_v4(ip),
-        IpAddr::V6(ip) => match ip.to_ipv4_mapped() {
-            Some(mapped) => is_private_v4(mapped),
-            None => ip.is_loopback() || is_unique_local(ip),
-        },
-    }
+    let ip = ip.to_canonical();
+    ip.is_loopback() || private_range(ip).is_some()
 }
 
-fn is_private_v4(ip: Ipv4Addr) -> bool {
-    let [first, second, ..] = ip.octets();
-    // RFC 6598 shared address space, 100.64.0.0/10.
-    let shared = first == 100 && (second & 0b1100_0000) == 64;
-    ip.is_loopback() || ip.is_private() || shared
+/// The private network range `ip` is in, as `address/prefix`: RFC 1918,
+/// RFC 6598 shared space, where Tailscale and NetBird give their machines
+/// addresses, or IPv6 ULA; none for any other address, an IPv4-mapped one
+/// included.
+pub(crate) fn private_range(ip: IpAddr) -> Option<&'static str> {
+    match ip {
+        IpAddr::V4(ip) => match ip.octets() {
+            [10, ..] => Some("10.0.0.0/8"),
+            [100, second, ..] if second & 0b1100_0000 == 64 => Some("100.64.0.0/10"),
+            [172, second, ..] if second & 0b1111_0000 == 16 => Some("172.16.0.0/12"),
+            [192, 168, ..] => Some("192.168.0.0/16"),
+            _ => None,
+        },
+        IpAddr::V6(ip) => is_unique_local(ip).then_some("fc00::/7"),
+    }
 }
 
 /// RFC 4193 unique local addresses, fc00::/7.
@@ -224,16 +229,21 @@ fn canonical_origin(raw: &str) -> Option<String> {
     Some(origin.ascii_serialization())
 }
 
+/// The longest name [`validate_name`] takes.
+pub(crate) const NAME_MAX: usize = 64;
+
 /// Refuses a `kind` name (a token's, a webhook's, a remote's) that refusals
 /// and lists could not show plainly.
 pub(crate) fn validate_name(kind: &str, name: &str) -> anyhow::Result<()> {
     let valid = !name.is_empty()
-        && name.len() <= 64
+        && name.len() <= NAME_MAX
         && name
             .chars()
             .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_');
     if !valid {
-        anyhow::bail!("{kind} name {name:?} must be 1 to 64 ASCII letters, digits, '-', or '_'");
+        anyhow::bail!(
+            "{kind} name {name:?} must be 1 to {NAME_MAX} ASCII letters, digits, '-', or '_'"
+        );
     }
     Ok(())
 }
@@ -248,22 +258,36 @@ pub(crate) fn sha256_hex(secret: &str) -> String {
     hex::encode(Sha256::digest(secret.as_bytes()))
 }
 
-/// The token in `tokens` whose secret `presented` is, if any, by comparing
-/// `presented`'s hash against every token's, each in constant time, so the
-/// time taken does not tell which matched.
+/// The token in `tokens` whose secret `presented` is, if any, as
+/// [`position_by_secret`] finds it.
 pub(crate) fn find_by_secret<'a, T>(
     tokens: &'a [T],
     presented: &str,
     sha256: impl Fn(&T) -> &str,
 ) -> Option<&'a T> {
+    position_by_secret(tokens, presented, sha256).map(|index| &tokens[index])
+}
+
+/// Where in `secrets` the one whose secret `presented` is sits, if any, by
+/// comparing `presented`'s hash against every one's, each in constant time
+/// and without stopping at a match, so the time taken does not tell which
+/// matched.
+pub(crate) fn position_by_secret<T>(
+    secrets: &[T],
+    presented: &str,
+    sha256: impl Fn(&T) -> &str,
+) -> Option<usize> {
     let presented = sha256_hex(presented);
-    tokens.iter().fold(None, |found, token| {
-        if crate::secrets::constant_time_eq(sha256(token).as_bytes(), presented.as_bytes()) {
-            Some(token)
-        } else {
-            found
-        }
-    })
+    secrets
+        .iter()
+        .enumerate()
+        .fold(None, |found, (index, secret)| {
+            if crate::secrets::constant_time_eq(sha256(secret).as_bytes(), presented.as_bytes()) {
+                Some(index)
+            } else {
+                found
+            }
+        })
 }
 
 #[cfg(test)]

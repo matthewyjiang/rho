@@ -2,18 +2,21 @@
 //! `process start` that asked for `keep_warm`. The policy is
 //! [`crate::cache_warm`]'s; this is the daemon's host of it.
 //!
-//! A session whose `process` tool offers `keep_warm` has one watcher, started
-//! as the session is added. It steps the session's [`CacheWarmer`], sends the
-//! pings, and tells the session's clients the ping counter and the pings'
-//! cost as a `cache_warm` event, and why warming stopped as a notice. The
-//! warming is the daemon's, so it goes on with no client attached.
+//! A session whose host warms it has one watcher, started as the session is
+//! added. It steps the session's [`CacheWarmer`], sends the pings, and tells
+//! the session's clients the ping counter and the pings' cost as a
+//! `cache_warm` event, and why warming stopped as a notice. The warming is
+//! the daemon's, so it goes on with no client attached.
 //!
 //! The watcher holds the session weakly: a process that holds the cache
 //! keeps the session loaded (see `unload`), and the watcher ends once the
 //! session is dropped.
+//!
+//! The same watcher compacts a quiet session the daemon marked for that,
+//! just before its cache runs out (see [`quiet`]).
 
 use std::{
-    sync::{Arc, Mutex, MutexGuard, PoisonError, Weak},
+    sync::{atomic::AtomicBool, Arc, Mutex, MutexGuard, PoisonError, Weak},
     time::{Duration, Instant},
 };
 
@@ -35,13 +38,17 @@ use crate::{
     usage::pricing::catalog_cost_usd_micros,
 };
 
+mod clock;
+mod quiet;
+
+use clock::now;
+
 /// How often the watcher looks again while a process holds the cache: for
 /// the turn that paused the warming to end, the setting to change, or the
 /// process to exit.
 ///
-/// Receipt: the in-process idle loop steps its warmer every 500 ms while a
-/// process is live (`tui/app_loop.rs`), so a hold is picked up, paused, and
-/// released as promptly here.
+/// Clients show the counter this look keeps true, so it is short enough that
+/// a finished process does not seem to go on warming.
 const HOLD_POLL: Duration = Duration::from_millis(500);
 
 /// A session's side of its cache warmer.
@@ -49,6 +56,10 @@ pub(super) struct KeepWarm {
     /// Whether the session's model can be pinged, and whether it still
     /// holds the cached prefix; the session's runtime keeps it up to date.
     route: CacheWarmRoute,
+    /// Whether the host pings, and so steps the session from its start.
+    pings: bool,
+    /// Whether the daemon marked the session to be compacted when quiet.
+    compacts_quiet: AtomicBool,
     warming: Mutex<Warming>,
     /// Wakes the watcher when a hold may have started.
     changed: Arc<Notify>,
@@ -61,6 +72,11 @@ struct Warming {
     /// When a request of the session, or a ping, last read the cached
     /// prefix on the current route.
     last_prefix_read: Option<Instant>,
+    /// How many prompt tokens the last request left in the cache: those it
+    /// read there and those it wrote. Zero once a compaction was tried on it.
+    cached_tokens: u64,
+    /// Whether a compaction of the quiet session waits for its time.
+    quiet_compaction_due: bool,
     /// The route's [`CacheWarmRoute::prefix_epoch`] the fields above are of.
     prefix_epoch: u64,
     /// The limits of the model the warmer last held on.
@@ -99,13 +115,16 @@ impl Report {
 }
 
 impl KeepWarm {
-    /// The warmer of the session `runtime` runs, when its host warms it.
+    /// The warmer of the session `runtime` runs, when its host follows its
+    /// cache.
     pub(super) fn of(runtime: &SessionRuntime) -> Option<Self> {
         let route = runtime.cache_warm_route()?.clone();
         Some(Self {
             warming: Mutex::new(Warming {
                 warmer: CacheWarmer::default(),
                 last_prefix_read: None,
+                cached_tokens: 0,
+                quiet_compaction_due: false,
                 prefix_epoch: route.prefix_epoch(),
                 // Replaced before the warmer first holds.
                 limits: WarmLimits {
@@ -118,6 +137,8 @@ impl KeepWarm {
                 reported: Report::default(),
             }),
             route,
+            pings: runtime.cache_is_warmed(),
+            compacts_quiet: AtomicBool::new(false),
             changed: Arc::new(Notify::new()),
             dropped: CancellationToken::new(),
         })
@@ -135,13 +156,18 @@ impl KeepWarm {
         self.changed.notify_one();
     }
 
-    /// A model call of the session's turn completed with `metrics`: it read
-    /// the prefix when it was sent, and a new idle stretch starts after it.
-    pub(super) fn model_call_completed(&self, metrics: &ModelCallMetrics) {
+    /// A model call of the session's turn completed with `metrics`, having
+    /// used `usage`: it read the prefix when it was sent, and a new idle
+    /// stretch starts after it.
+    pub(super) fn model_call_completed(&self, metrics: &ModelCallMetrics, usage: &ModelUsage) {
         let now = now();
         let sent_at = now.checked_sub(metrics.total_latency).unwrap_or(now);
         let mut warming = self.warming();
         warming.record_prefix_read(sent_at);
+        warming.cached_tokens = usage
+            .cache_read_tokens
+            .unwrap_or_default()
+            .saturating_add(usage.cache_write_tokens.unwrap_or_default());
         warming.warmer.record_request();
         drop(warming);
         // The call may have followed a `process start` that holds the cache.
@@ -154,6 +180,18 @@ impl KeepWarm {
         let mut warming = self.warming();
         warming.last_prefix_read = None;
         warming.warmer.prefix_rewritten();
+    }
+
+    /// Starts `session`'s watcher, whose [`Self`] this is. Call once.
+    fn start_watcher(&self, session: &Arc<LoadedSession>) {
+        let watcher = watch(Arc::downgrade(session), Arc::clone(&self.changed));
+        let dropped = self.dropped.clone();
+        tokio::spawn(async move {
+            tokio::select! {
+                () = dropped.cancelled() => {}
+                () = watcher => {}
+            }
+        });
     }
 
     /// The warming state, brought up to date with the route: a route that
@@ -228,39 +266,35 @@ impl Sessions {
     /// Starts `session`'s cache warmer, if its host warms it. Call once, as
     /// the session is added.
     pub(super) fn watch_cache_warm(&self, session: &Arc<LoadedSession>) {
-        let Some(keep) = &session.cache_warm else {
-            return;
-        };
-        let watcher = watch(Arc::downgrade(session), Arc::clone(&keep.changed));
-        let dropped = keep.dropped.clone();
-        tokio::spawn(async move {
-            tokio::select! {
-                () = dropped.cancelled() => {}
-                () = watcher => {}
-            }
-        });
+        if let Some(keep) = session.cache_warm.as_ref().filter(|keep| keep.pings) {
+            keep.start_watcher(session);
+        }
     }
 }
 
 /// Steps `session`'s warmer whenever a hold may have started, and, while a
 /// process holds the cache, at each ping's due time and every [`HOLD_POLL`],
-/// until the session is gone.
+/// and its quiet compaction as it comes due, until the session is gone.
 async fn watch(session: Weak<LoadedSession>, changed: Arc<Notify>) {
     loop {
         let next = {
             let Some(session) = session.upgrade() else {
                 return;
             };
-            session.step_cache_warm().await
+            let ping = session.step_cache_warm().await;
+            let compaction = session.step_quiet_compaction().await;
+            ping.into_iter().chain(compaction).min()
         };
         match next {
             Some(next) => {
                 tokio::select! {
                     () = changed.notified() => {}
-                    () = tokio::time::sleep_until(next.into()) => {}
+                    // A duration, not `sleep_until`: a stepped clock stands
+                    // still while tokio's runs on.
+                    () = tokio::time::sleep(next.saturating_duration_since(now())) => {}
                 }
             }
-            // Nothing holds the cache; only a turn starts a process.
+            // Nothing holds the cache or is due; only a turn changes that.
             None => changed.notified().await,
         }
     }
@@ -399,16 +433,19 @@ impl LoadedSession {
             }
             self.feed.publish(usage);
         }
+        let mut halted = None;
         if warming.warmer.is_current(sent.generation) {
             let result = PingResult::classify(outcome);
             if result == PingResult::Read {
                 warming.record_prefix_read(sent.sent_at);
             }
-            if let Some(halt) = warming.warmer.ping_finished(result) {
-                self.tell_cache_warm_halt(halt, outcome.error.as_deref(), warming.limits.max_pings);
-            }
+            halted = warming.warmer.ping_finished(result);
         }
+        // The spend first, so a client told of the halt has its last ping.
         self.report_cache_warm(&mut warming, now());
+        if let Some(halt) = halted {
+            self.tell_cache_warm_halt(halt, outcome.error.as_deref(), warming.limits.max_pings);
+        }
         drop(warming);
         // The next ping is due from this one's read.
         keep.changed.notify_one();
@@ -478,9 +515,4 @@ fn ping_cost(usage: &ModelUsage, metadata: Option<&ModelMetadata>) -> Option<u64
     usage
         .cost_usd_micros
         .or_else(|| catalog_cost_usd_micros(usage, metadata?).filter(|micros| *micros > 0))
-}
-
-/// Now, on the clock the watcher sleeps on.
-fn now() -> Instant {
-    tokio::time::Instant::now().into_std()
 }

@@ -1,4 +1,6 @@
-# Google Gemini
+---
+title: Google Gemini
+---
 
 Rho uses Google's native Gemini `generateContent` API. It supports streamed text, thought summaries, images, function calls and responses, thought-signature replay, and provider-reported token use.
 

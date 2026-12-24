@@ -1,4 +1,6 @@
-# Agents and delegation
+---
+title: Agents and delegation
+---
 
 Orchestrate agents across providers from one Rho parent session. Each agent can bind its own provider and model on the Rho runtime, or hand a delegated child to the [Claude Code runtime](/subagents/claude-cli) so it can use your Claude subscription while Rho keeps fan-out, attach, cancel, and the session tree.
 
@@ -7,6 +9,8 @@ Rho uses one agent definition model for interactive sessions, `rho run`, and del
 - `default` - standard root coding-agent behavior
 - `explorer` - fast read-only investigation
 - `lead` - takes a goal to merged pull requests by running other sessions; see [Leading a goal](#leading-a-goal)
+- `orchestrator` - coordinates investigations and any resulting pull requests for the session that started it; see [Leading a goal](#leading-a-goal)
+- `pr-worker` - owns one change and its pull request for the session that started it; see [Leading a goal](#leading-a-goal)
 - `reviewer` - code review and verification; it can run shell commands (diffs, targeted tests) but is instructed never to change code or repository state
 - `worker` - independent implementation
 
@@ -34,7 +38,7 @@ flowchart TD
 
 Edits take effect without rewriting the conversation. Each `agent` call reloads definitions from disk, so the next launch uses the latest prompt, model, reasoning, runtime, and tools. Already-running delegated agents and the root session keep their configuration. Prior messages, the system prompt, and the original tool schema never change.
 
-The `agent` tool advertises only agent IDs and descriptions. After saving or deleting an agent in `/agents`, Rho compares that advertised list, plus any earlier corrections, with the current definitions. If any agent became available or unavailable, or changed its description, Rho appends one correction listing those changes. The correction includes changes made by editing files outside `/agents` since the last correction. External edits never append a correction on their own, and edits to fields that are not advertised append nothing.
+The `agent` tool advertises only agent IDs and descriptions. After saving or deleting an agent in `/agents`, or through the daemon's [`rho/agents/file/*`](/protocol#agents) as a settings app does, Rho compares that advertised list, plus any earlier corrections, with the current definitions. If any agent became available or unavailable, or changed its description, Rho appends one correction listing those changes. The correction includes changes made by editing files outside `/agents` since the last correction. External edits never append a correction on their own, and edits to fields that are not advertised append nothing.
 
 ## Definition files
 
@@ -73,7 +77,7 @@ For the full value set, constraints, and defaults, see [Agent definition schema]
 | --- | --- | --- |
 | `id` | no | Stable lowercase identifier; defaults to the file name |
 | `description` | yes | Description shown by the `agent` tool |
-| `runtime` | no | Execution harness: `rho` (default), `claude-cli`, or `antigravity` |
+| `runtime` | no | Execution harness: `rho` (default), `claude-cli`, `antigravity`, `devin` ([a preview](/subagents/devin)), or `kiro` ([a preview](/subagents/kiro)) |
 | `prompt` | no | `extend` (default) or `replace` |
 | `model-policy` | no | For `runtime: rho`: `inherit`, `prefer`, `require`, or `select`. For `runtime: claude-cli`: omit, `inherit`, or `select` |
 | `model` | policy-dependent | Model selected by non-inherit policies. On `runtime: rho`, use `@name` to reference a [model alias](/configuration#model-aliases). On `runtime: claude-cli`, the value is passed through as the Claude session `model` option and must be a Claude model name or Claude alias such as `claude-opus-5` (Rho `@alias` references are rejected) |
@@ -82,14 +86,26 @@ For the full value set, constraints, and defaults, see [Agent definition schema]
 | `reasoning` | no | For `runtime: rho`: `off`, `minimal`, `low`, `medium`, `high`, `xhigh`, or `max`. For `runtime: claude-cli`: maps to Claude `effort` as `low`, `medium`, `high`, `xhigh`, or `max`. Omit to inherit Claude's default. `off` and `minimal` are rejected on `claude-cli` |
 | `tools` | no | Tool allowlist. Vocabulary depends on `runtime` (see [definition schema](/subagents/definition-schema)) |
 | `inherit_claude_config` | no | `true` or `false` (default). Opt in only with `runtime: claude-cli` to load the user's full Claude settings (`user,project,local`). Default stays closed |
+| `starter_hears` | no | `turn_ends` (default) or `reports`, with `runtime: rho` only. With `reports`, a session another session starts as this agent runs on the daemon's turns, so it works on its own between prompts, and tells its starter only what it reports with its `report_to_starter` tool: see [Sessions other sessions start](/daemon#sessions-other-sessions-start). Such an agent runs only as a started session and is not offered to the `agent` tool |
+| `options` | no | For `runtime: claude-cli`, `antigravity`, `devin`, or `kiro`: the agent's own session options, one indented `id: value` per line, such as Devin's `platform: macos` ([runtime options](/subagents/definition-schema#runtime-options)) |
+| `session_model` | no | `started_sessions` (default) or `starter`, with `runtime: rho` and no `model` or `reasoning` of its own. With `starter`, a session another session starts as this agent opens on its starter's own runtime, model and reasoning, on Rho's loop or Claude Code, instead of the ones chosen for the sessions its starter starts |
 
 ## Leading a goal
 
-`lead` is a session's own agent, like `default`: start it with `rho --agent lead` or a client that opens sessions as an agent. The built-in one is not offered to the `agent` tool. It does not write code. It plans a goal as pull requests, starts one [session](/daemon#sessions-other-sessions-start) per pull request in a worktree of its own, answers those sessions' questions when its instructions settle them, watches the pull requests, and asks you for the decisions it was not given.
+`lead` is a session's own agent, like `default`: start it with `rho --agent lead` or a client that opens sessions as an agent. The built-in one is not offered to the `agent` tool. It does not write code. It delegates whole goals before deciding how many pull requests they need. It hands each workstream to one [session](/daemon#sessions-other-sessions-start) and asks you for the decisions it was not given.
 
-What it knows between turns is a file, `brief.md` in its working directory: the goal, where it may work, what it may decide without you, the pull requests, and a log of decisions. It writes the brief from your first message when none exists, asking for the goal first when that message has none, and keeps it current as the work moves: it records a change to the goal, the scope, a pull request, or a decision in the turn it happens, without being asked. It reads the brief when it starts and again after its context is compacted, not every turn, since the conversation is still in its context until then. You can edit the brief at any time, but the lead does not see your edit until it rereads the file, so tell it when you change it. Start a lead in a directory of its own, since it spans repositories. The directories you add to its session (`--add-dir`, `/add-dir`, or a client's own control) are repositories it takes as chosen for it: it lists them in the brief with any you name, and asks before working in one you have not chosen.
+- Only a change already scoped to one well-defined pull request goes directly to a `pr-worker`, in a worktree of its own. The worker implements the change, opens the pull request, and keeps it green through CI, review and rebases. It reports once the pull request is ready, or when it needs a decision.
+- By default the lead starts an `orchestrator` in a folder beside the brief. It coordinates investigations and can finish with findings alone. When changes are in scope and needed, it plans one or more pull requests, writes the workstream's shared contract and a brief for each worker, starts a `pr-worker` per pull request, answers them from its brief, and merges their pull requests in order when the lead's merge rule lets it. It reports once the workstream is done, or when it needs a decision. When it may not merge, it also reports each pull request that is ready and can merge on its own, without waiting for the others. It runs on the lead's own model; the workers run on the model chosen for the sessions the lead starts.
+
+Both report to the session that started them (`starter_hears: reports`), so the lead hears of a workstream only when it reports, stops without a report, or asks something its orchestrator could not answer, and after a daemon restart. Neither is offered to the `agent` tool. A running lead, orchestrator or worker moves to a new text of its agent when its session is [next compacted](/configuration/compaction#updated-instructions); one on Claude Code keeps the text it started with.
+
+When a single blocked report wakes the built-in lead, it can use `sessions` `quiet_handoff` to send the reporting session a fix. If the session accepts the prompt, the turn can end without asking the model for a public reply. The tool call and result stay in the transcript and model context. Ordinary `prompt` never ends a turn this way. A decision, an unanswered question, a failed handoff or a final report still gets a reply. Asking the lead for status works as usual.
+
+What it knows between turns is a file, `brief.md` in its working directory: the goal, where it may work, what it may decide without you, the pull requests, and a log of decisions. It writes the brief from your first message when none exists, asking for the goal first when that message has none, and keeps it current as the work moves: it records a change to the goal, the scope, a pull request, or a decision in the turn it happens, without being asked. It keeps the brief under 64 KiB, the most Rho UI's brief panel shows, by condensing it in one go when it nears that size: it first copies the whole brief to `brief-archive-<date>.md` beside it, then keeps only what is open or still binds. It reads the brief when it starts and again after its context is compacted, not every turn, since the conversation is still in its context until then. You can edit the brief at any time, but the lead does not see your edit until it rereads the file, so tell it when you change it. Start a lead in a directory of its own, since it spans repositories. The directories you add to its session (`--add-dir`, `/add-dir`, or a client's own control) are repositories it takes as chosen for it: it lists them in the brief with any you name, and asks before working in one you have not chosen.
 
 It needs a running [daemon](/daemon) to start sessions, and a client that takes the daemon's turns to be told when one of them ends or asks a question; without that it only hears of them when you prompt it. It has a shell, to read git and GitHub state and to merge when the brief says it may. Its shell commands follow the [permission mode](/configuration/permissions) like any session's, so only its instructions keep it from changing code under Bypass. To change what it does, copy its prompt from `/agents` into `~/.rho/agents/lead.md` and edit that. An agent of your own with the id `lead` is offered to the `agent` tool like any other you define.
+
+A lead, its orchestrators and its workers can also run on Claude Code, through your Claude subscription: see [Leads and workers](/subagents/claude-cli#leads-and-workers).
 
 ## Delegating work
 
@@ -167,7 +183,7 @@ session; switching sessions does not transfer their notifications to the new one
 
 Parents can steer a running Rho-runtime child with `agents` action `message`, applied at the child's next provider turn. Claude children have neither `message_parent` nor `request_parent_action`.
 
-ACP children (Claude Code and Antigravity) take parent messages the same way. An agent on ACP v2 (Claude Code), or one on v1 that advertises steering (`_session/steering` in `initialize`), receives each message inside the turn that is running, and the attach view shows it as received. Otherwise, or when the agent declines because no turn is running, Rho sends the message as the child's next turn.
+ACP children (Claude Code, Antigravity, Devin and Kiro) take parent messages the same way. An agent on ACP v2 (Claude Code), or one on v1 that advertises steering (`_session/steering` in `initialize`), and Kiro, receives each message inside the turn that is running, and the attach view shows it as received. Otherwise, or when the agent declines because no turn is running, Rho sends the message as the child's next turn.
 
 In Supervised mode, Rho-runtime-delegated Write and Process operations fail closed. Claude-cli agents refuse to spawn under Supervised mode because Rho cannot ask a human to approve a Claude tool call. Auto and Allow edits spawn only when `tools:` are bare names and `inherit_claude_config` is false. Claude auto-approves read-only Bash and `allowedTools` entries, so a specifier such as `Bash(git *)` (which exposes the Bash base tool) or inherited Claude settings would run actions outside the bound set and is refused. Those runs load no Claude settings (`settingSources: []`) so project hooks cannot widen the child, and Rho rejects every permission request. See [Claude permission modes](/subagents/claude-cli#permission-modes). Interactive permission-mode changes apply to delegated agents launched after the change. An already-running delegated agent keeps the launch-time mode because it cannot be retroactively sandboxed; future launches receive the changed mode.
 

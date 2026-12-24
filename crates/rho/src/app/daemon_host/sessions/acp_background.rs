@@ -38,6 +38,13 @@
 //! answer waits to go back, as for a slot in the agent budget, would reach
 //! the agent ahead of it.
 //!
+//! Nor is anything sent into a turn that marked a report to the session's
+//! starter whose text the agent has yet to write (see
+//! `app::starter_report`), so that text ends the agent's turn. Results wait
+//! for the session's next turn, and a person's steer goes as the agent's
+//! next turn in this one, by when the report is taken
+//! ([`ParentMessageInbox::hold_while`]).
+//!
 //! How the session waits follows from whether the daemon wakes it
 //! ([`IdleDelivery`], decided as it opens; see [`idle_delivery`]):
 //!
@@ -64,6 +71,7 @@ use crate::{
         notification_delivery,
         peer_sessions::PeerInbox,
         session_runtime::BackgroundWait,
+        starter_report::StarterReport,
     },
     cli_runtime::parent_messages::{
         message_channel, DeliveryReceipt, ParentMessage, ParentMessageHandle, ParentMessageInbox,
@@ -110,7 +118,11 @@ fn wait(idle: IdleDelivery) -> BackgroundWait {
 
 /// The work the session delivers, from the tools it is `served`.
 fn sources(served: &ServedTools) -> BackgroundSources<'_> {
-    sources_of(served.set(), served.idle(), served.peers())
+    BackgroundSources {
+        // The answers to the questions the session passed up.
+        answers: served.report().map(|report| report.questions().answers()),
+        ..sources_of(served.set(), served.idle(), served.peers())
+    }
 }
 
 /// The work a session woken as `idle` says delivers, from its tools `set`
@@ -165,6 +177,7 @@ fn of_sources(
             surfaces: sources.surfaces.cloned(),
             pull_requests: sources.pull_requests.cloned(),
             peers: sources.peer_sessions.cloned(),
+            answers: sources.answers.cloned(),
         },
         sources.workflows.clone(),
     )
@@ -207,13 +220,31 @@ enum Moment {
 }
 
 /// What one turn's run takes for the session's background results: the
-/// inbox the run reads them from, and those its first prompt carries.
+/// inbox the run reads them from, the port into it, which a person's steer
+/// goes through too ([`super::acp_steer`]), and the results its first
+/// prompt carries.
 pub(super) struct TurnMailbox {
     inbox: ParentMessageInbox,
+    messages: ParentMessageHandle,
     prompt_results: Option<ParentMessage>,
 }
 
 impl TurnMailbox {
+    /// The mailbox of a turn no background results reach: steers alone.
+    pub(super) fn steers_only() -> Self {
+        let (messages, inbox) = message_channel();
+        Self {
+            inbox,
+            messages,
+            prompt_results: None,
+        }
+    }
+
+    /// The port into the turn's run.
+    pub(super) fn messages(&self) -> ParentMessageHandle {
+        self.messages.clone()
+    }
+
     /// The results that wait, which the turn's prompt carries, if any.
     pub(super) fn prompt_results(&self) -> Option<&ParentMessage> {
         self.prompt_results.as_ref()
@@ -224,6 +255,7 @@ impl TurnMailbox {
         let Self {
             inbox,
             prompt_results,
+            ..
         } = self;
         *launch.parent_messages_mut() = Some(inbox);
         launch.overrides_mut().prompt_results = prompt_results;
@@ -244,22 +276,31 @@ pub(super) struct TurnDelivery {
     /// What the agent does with the served tools, which holds back what is
     /// sent mid-turn.
     activity: AgentActivity,
+    /// Where the turn makes its reports, for a session that reports to its
+    /// starter.
+    report: Option<StarterReport>,
 }
 
 impl TurnDelivery {
     /// Starts delivering `delivery` into a turn whose agent's use of the
-    /// served tools `activity` tells: the turn's side, and what its run
-    /// takes, with what waits rendered for its prompt.
+    /// served tools `activity` tells, and which makes its reports, if any,
+    /// in `report`: the turn's side, and what its run takes, with what
+    /// waits rendered for its prompt.
     pub(super) fn start(
         delivery: BackgroundDelivery,
         activity: AgentActivity,
+        report: Option<StarterReport>,
     ) -> (Self, TurnMailbox) {
-        let (messages, inbox) = message_channel();
+        let (messages, mut inbox) = message_channel();
+        if let Some(report) = report.clone() {
+            inbox.hold_while(move || report.is_writing());
+        }
         let mut turn = Self {
             delivery,
-            messages,
+            messages: messages.clone(),
             in_flight: None,
             activity,
+            report,
         };
         let prompt_results = turn.due(Moment::TurnStart).map(|(message, in_flight)| {
             turn.in_flight = Some(in_flight);
@@ -269,6 +310,7 @@ impl TurnDelivery {
             turn,
             TurnMailbox {
                 inbox,
+                messages,
                 prompt_results,
             },
         )
@@ -276,7 +318,8 @@ impl TurnDelivery {
 
     /// Sends each result into the turn as it arrives, one at a time, each
     /// committed once the run delivered it, and none while the served tools
-    /// are busy. Returns once the run takes no more; cancel-safe, since a
+    /// are busy. Returns once the run takes no more, or the turn marked a
+    /// report, which what arrives from then on waits behind; cancel-safe, since a
     /// delivery in flight stays for [`Self::finish`].
     async fn deliver(&mut self) {
         loop {
@@ -296,6 +339,9 @@ impl TurnDelivery {
             self.activity
                 .until(|activity| !activity.served_tools_busy())
                 .await;
+            if self.report.as_ref().is_some_and(StarterReport::is_writing) {
+                return;
+            }
             // Subscribed before the look, so a result in between still
             // wakes the wait.
             let arrived = self.delivery.arrivals();
@@ -389,7 +435,9 @@ fn shown(display: DisplayTranscript) -> Vec<AttachmentEvent> {
             DisplayRow::Notification(row) => Some(AttachmentEvent::Message(Box::new(row.card))),
             DisplayRow::Notice(text) => Some(AttachmentEvent::Notice(text)),
             // A delivery renders none.
-            DisplayRow::Compaction(_) => None,
+            DisplayRow::Compaction(_)
+            | DisplayRow::Handoff { .. }
+            | DisplayRow::InstructionsUpdated => None,
         })
         .collect()
 }

@@ -1,7 +1,7 @@
 //! The agent rail: one row per child of the followed session, a subagent
 //! run or a session it started, under the activity spinner.
 
-use std::time::Duration;
+use std::{collections::HashMap, time::Duration};
 
 use ratatui::{
     layout::Rect,
@@ -10,8 +10,9 @@ use ratatui::{
 use rho_protocol::SessionId;
 
 use super::{
-    activity,
+    activity::{self, AgentCounts},
     attach_picker::WorkspaceRunFilter,
+    daemon_job::Waits,
     stacked_rail::{RailHit, RailItem, RailPointerPolicy, StackedRail},
     theme::Theme,
 };
@@ -141,6 +142,9 @@ pub(super) enum RailState {
     /// Waits on a person: a session's turn's request, or a question one of
     /// its subagents asked.
     NeedsInput,
+    /// A session that waits only on sessions it asked, which were given
+    /// its questions; a person may still answer them.
+    AsksSession,
     /// A session between turns: the turn its parent started ended, and it
     /// can be prompted again.
     Idle,
@@ -155,7 +159,11 @@ impl RailState {
     /// lists it while it shows running children only.
     pub(super) fn is_live(self) -> bool {
         match self {
-            Self::Queued | Self::Starting | Self::Working | Self::NeedsInput => true,
+            Self::Queued
+            | Self::Starting
+            | Self::Working
+            | Self::NeedsInput
+            | Self::AsksSession => true,
             Self::Idle | Self::Done | Self::Failed | Self::Stopped => false,
         }
     }
@@ -168,10 +176,20 @@ impl RailState {
             Self::Starting => "starting",
             Self::Working => activity_label(activity),
             Self::NeedsInput => "needs input",
+            Self::AsksSession => "asks a session",
             Self::Idle => "✓ idle",
             Self::Done => "✓ done",
             Self::Failed => "✗ error",
             Self::Stopped => "✗ stopped",
+        }
+    }
+}
+
+impl From<Waits> for RailState {
+    fn from(waits: Waits) -> Self {
+        match waits {
+            Waits::Person => Self::NeedsInput,
+            Waits::Session => Self::AsksSession,
         }
     }
 }
@@ -208,9 +226,9 @@ pub(super) struct SubagentAttachTarget {
     pub(super) agent_id: String,
 }
 
-/// A child to attach, from the rail, `/attach`, or `/jobs`: a subagent run,
-/// which opens read-only in place, or a session the followed session
-/// started, which attaching follows (`session_attach.rs`).
+/// A child to attach, from the rail, `/attach`, or the list of sessions: a
+/// subagent run, which opens read-only in place, or a session, which
+/// attaching follows (`session_attach.rs`).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) enum ChildTarget {
     Run(SubagentAttachTarget),
@@ -258,18 +276,25 @@ impl Default for AgentRail {
 }
 
 impl AgentRail {
-    /// Shows `snapshots`, the runs, before the sessions it shows; returns
-    /// whether the rows changed.
+    /// Shows `snapshots`, the runs, before the sessions it shows; `asking`
+    /// says who each run with an open question waits on. Returns whether the
+    /// rows changed.
     pub(super) fn ingest_runs(
         &mut self,
         snapshots: Vec<crate::tools::agent::SubagentSnapshot>,
+        asking: &HashMap<String, Waits>,
     ) -> bool {
         self.runs = snapshots
             .into_iter()
             .map(|snapshot| AgentRow {
+                // A run that ended waits on nobody, whatever the jobs said
+                // before it did.
+                state: match asking.get(&snapshot.id) {
+                    Some(&waits) if !snapshot.status.state.is_terminal() => waits.into(),
+                    _ => snapshot.status.state.into(),
+                },
                 id: snapshot.id,
                 title: snapshot.title,
-                state: snapshot.status.state.into(),
                 last_activity: snapshot.status.last_activity.clone(),
                 elapsed_seconds: Some(snapshot.elapsed.as_secs()),
                 child: RailChild::Run {
@@ -278,6 +303,12 @@ impl AgentRail {
                 },
             })
             .collect();
+        self.show()
+    }
+
+    /// Drops run `id`'s row; returns whether it had one.
+    pub(super) fn remove_run(&mut self, id: &str) -> bool {
+        self.runs.retain(|row| row.id != id);
         self.show()
     }
 
@@ -301,15 +332,18 @@ impl AgentRail {
         self.show()
     }
 
-    /// Shows the live rows, then the finished ones folded into one, so a
-    /// child that ended never takes the place of one at work.
+    /// Shows the live rows, those that need an answer first, then the
+    /// finished ones folded into one: the rail has room for few, so a child
+    /// that waits on a person is not hidden behind one that doesn't, and one
+    /// that ended never takes the place of one at work.
     fn show(&mut self) -> bool {
-        let (live, finished): (Vec<_>, Vec<_>) = self
+        let (mut live, finished): (Vec<_>, Vec<_>) = self
             .runs
             .iter()
             .chain(&self.sessions)
             .cloned()
             .partition(|row| row.state.is_live());
+        live.sort_by_key(|row| row.state != RailState::NeedsInput);
         let entries = live
             .into_iter()
             .map(RailEntry::Child)
@@ -318,8 +352,26 @@ impl AgentRail {
         self.rail.ingest(entries)
     }
 
-    pub(super) fn count(&self) -> usize {
-        self.rail.live_count()
+    /// What the subagent run `id` is doing, and how many seconds it has run,
+    /// when the daemon's jobs name it.
+    pub(super) fn run(&self, id: &str) -> Option<(RailState, Option<u64>)> {
+        let row = self.runs.iter().find(|row| row.id == id)?;
+        Some((row.state, row.elapsed_seconds))
+    }
+
+    /// The live children, by what they do.
+    pub(super) fn counts(&self) -> AgentCounts {
+        let mut counts = AgentCounts::default();
+        for row in self.runs.iter().chain(&self.sessions) {
+            match row.state {
+                RailState::NeedsInput => counts.needs_input += 1,
+                RailState::Starting | RailState::Working => counts.working += 1,
+                RailState::AsksSession => counts.asks_session += 1,
+                RailState::Queued => counts.queued += 1,
+                RailState::Idle | RailState::Done | RailState::Failed | RailState::Stopped => {}
+            }
+        }
+        counts
     }
 
     pub(super) fn is_active(&self) -> bool {
@@ -472,10 +524,10 @@ fn agent_line(
     let trailing = match (row_state, elapsed) {
         (activity::RailRowState::Idle, elapsed) => elapsed.unwrap_or_default(),
         (activity::RailRowState::Hovered | activity::RailRowState::Pressed, Some(elapsed)) => {
-            format!("⏎ {action_hint} · {elapsed}")
+            format!("{action_hint} · {elapsed}")
         }
         (activity::RailRowState::Hovered | activity::RailRowState::Pressed, None) => {
-            format!("⏎ {action_hint}")
+            action_hint.to_owned()
         }
     };
     let row_style = Theme::activity_rail_row(row_state);
@@ -556,9 +608,7 @@ fn summary_line(
 ) -> Line<'static> {
     let trailing = match row_state {
         activity::RailRowState::Idle => String::new(),
-        activity::RailRowState::Hovered | activity::RailRowState::Pressed => {
-            format!("⏎ {action_hint}")
-        }
+        activity::RailRowState::Hovered | activity::RailRowState::Pressed => action_hint.to_owned(),
     };
     let row_style = Theme::activity_rail_row(row_state);
     activity::RailRow {
@@ -598,7 +648,9 @@ fn rail_identity(agent: &AgentRow, row_style: ratatui::style::Style) -> Vec<Span
 
 fn agent_activity(agent: &AgentRow) -> (String, ratatui::style::Style) {
     let style = match agent.state {
-        RailState::Queued | RailState::Starting | RailState::Working => Theme::text(),
+        RailState::Queued | RailState::Starting | RailState::Working | RailState::AsksSession => {
+            Theme::text()
+        }
         RailState::NeedsInput => Theme::warning(),
         RailState::Idle | RailState::Done => Theme::activity_rail_success(),
         RailState::Failed => Theme::activity_rail_error(),

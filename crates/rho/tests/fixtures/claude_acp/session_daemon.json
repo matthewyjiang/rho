@@ -1,0 +1,35 @@
+{
+  "modes": ["default", "bypassPermissions"],
+  "mcp_over_acp": true,
+  "setup_mcp": [
+    {
+      "serverId": "$server",
+      "requestId": "discover",
+      "method": "server/discover",
+      "params": {"_meta": {"io.modelcontextprotocol/protocolVersion": "2026-07-28"}}
+    }
+  ],
+  "turns": [
+    [
+      {
+        "step": "mcp",
+        "envelope": {
+          "serverId": "$server",
+          "sessionId": "$session",
+          "toolCallId": "toolu_rho_run",
+          "requestId": "run",
+          "method": "tools/call",
+          "params": {
+            "name": "process",
+            "arguments": {
+              "action": "start",
+              "command": "\"$NESTED_RHO\" daemon status --json > status.tmp; mv status.tmp status.json"
+            },
+            "_meta": {"io.modelcontextprotocol/protocolVersion": "2026-07-28"}
+          }
+        }
+      },
+      {"step": "stop", "reason": "end_turn"}
+    ]
+  ]
+}

@@ -24,11 +24,12 @@ fn outcomes() -> OutcomePort {
 fn apply_prefers_delivered_entries_when_any_exist() {
     for deliver_first in [true, false] {
         let mut queue = SteeringQueue::new();
+        let (outcomes, _rx) = outcomes();
         let first = queue.accept(UserInput::text("s1"));
-        let second = queue.accept(UserInput::text("s2"));
         if deliver_first {
-            queue.mark_delivered(&first);
+            queue.offer_unoffered(outcomes).remove(0).accept();
         }
+        let second = queue.accept(UserInput::text("s2"));
 
         let mut history = Vec::new();
         let applied = queue.apply(&mut history);
@@ -82,11 +83,17 @@ fn retraction_table_offered_claimed_and_delivered() {
                 assert!(!requests[0].claim(), "a request is claimed at most once");
                 let retraction = queue.retract(&id);
                 requests.pop().unwrap().release();
+                queue.mark_released(&id);
+                assert_eq!(
+                    queue.apply_taken(&mut Vec::new()),
+                    [id],
+                    "what was reported delivered is kept"
+                );
                 (retraction, SteeringRetraction::Delivered)
             }
             "delivered" => {
                 let id = queue.accept(UserInput::text("s"));
-                queue.mark_delivered(&id);
+                queue.offer_unoffered(outcomes).remove(0).accept();
                 (queue.retract(&id), SteeringRetraction::Delivered)
             }
             "unknown" => (
@@ -107,8 +114,8 @@ fn reset_delivery_restages_delivered_and_offered() {
     let first = queue.accept(UserInput::text("s1"));
     let second = queue.accept(UserInput::text("s2"));
     let (first_outcomes, _rx) = outcomes();
-    let requests = queue.offer_unoffered(first_outcomes);
-    queue.mark_delivered(&first);
+    let mut requests = queue.offer_unoffered(first_outcomes);
+    requests.remove(0).accept();
     drop(requests);
 
     queue.reset_delivery();
@@ -126,4 +133,21 @@ fn reset_delivery_restages_delivered_and_offered() {
         requests[0].content(),
         [ContentBlock::Text("s1".into())].as_slice()
     );
+}
+
+// Covers: a provider that kept a request past its response could still accept
+// it, which changed what the next boundary applied after it was announced
+// Owner: sdk steering queue
+#[test]
+fn accepting_after_the_request_ended_changes_nothing() {
+    let mut queue = SteeringQueue::new();
+    let (outcomes, _rx) = outcomes();
+    let first = queue.accept(UserInput::text("s1"));
+    let second = queue.accept(UserInput::text("s2"));
+    let mut held = queue.offer_unoffered(outcomes);
+
+    queue.restage_unaccepted();
+    held.remove(0).accept();
+
+    assert_eq!(queue.apply(&mut Vec::new()), [first, second]);
 }

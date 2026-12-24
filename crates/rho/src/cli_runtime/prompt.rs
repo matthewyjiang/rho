@@ -32,7 +32,6 @@ impl CliPrompt {
     }
 
     /// A prompt of `blocks`, in order.
-    #[cfg(test)]
     pub(crate) fn from_blocks(blocks: Vec<PromptBlock>) -> Self {
         Self { blocks }
     }
@@ -57,6 +56,10 @@ impl CliPrompt {
 
     pub(crate) fn blocks(&self) -> &[PromptBlock] {
         &self.blocks
+    }
+
+    pub(crate) fn into_blocks(self) -> Vec<PromptBlock> {
+        self.blocks
     }
 
     /// Whether the prompt carries at least one image block.
@@ -85,6 +88,11 @@ impl CliPrompt {
             }
         }
         Self { blocks }
+    }
+
+    /// The prompt's text blocks, as an agent that takes text alone reads it.
+    pub(crate) fn text_content(&self) -> String {
+        text_of(&self.blocks)
     }
 
     /// The prompt as daemon wire content blocks. Empty text blocks are omitted
@@ -122,6 +130,19 @@ impl CliPrompt {
             _ => AttachmentEvent::PromptContent(self.to_wire_blocks()),
         }
     }
+}
+
+/// The text of `blocks`, without their images: each text block, a blank
+/// line between them.
+pub(crate) fn text_of(blocks: &[PromptBlock]) -> String {
+    blocks
+        .iter()
+        .filter_map(|block| match block {
+            PromptBlock::Text { text } => Some(text.as_str()),
+            PromptBlock::Image { .. } => None,
+        })
+        .collect::<Vec<_>>()
+        .join("\n\n")
 }
 
 impl From<String> for CliPrompt {

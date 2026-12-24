@@ -1,7 +1,8 @@
 //! What a client chooses for a session the daemon opens for it, through the
 //! real binary and its socket: the agent it runs as and its setup, the
 //! directories, MCP servers, parts left out, and host child threads that
-//! `rho acp` takes per session and `rho` takes as flags.
+//! `rho acp` takes per session and `rho` takes as flags, and which runtimes
+//! the runtime list offers a client to run one on.
 
 use std::{collections::BTreeSet, path::PathBuf};
 
@@ -15,7 +16,7 @@ use rho_protocol::{
 };
 use serde_json::Value;
 
-use super::sessions::{settled_job, Sandbox, ARCHIVIST_AGENT, DEADLINE};
+use super::sessions::{settled_job, Sandbox, ARCHIVIST_AGENT, DEADLINE, UNLOAD_SOON};
 
 /// A directory outside the sandbox's workspace, canonicalized as the
 /// daemon resolves it: `../extra` from the workspace.
@@ -311,9 +312,7 @@ async fn a_session_keeps_its_setup_when_a_reopen_brings_none() {
     let sandbox = Sandbox::new();
     let extra = extra_dir(&sandbox);
     // The fixture answers with the request it got.
-    let client = sandbox
-        .start_daemon_with("inspect", &["--unload-idle-after", "200ms"])
-        .await;
+    let client = sandbox.start_daemon_with("inspect", &UNLOAD_SOON).await;
     let setup = SessionSetup {
         additional_directories: vec![extra.clone()],
         without: BTreeSet::from([SessionPart::Tools]),
@@ -352,9 +351,7 @@ async fn a_session_keeps_its_setup_when_a_reopen_brings_none() {
 async fn a_reopen_that_narrows_a_session_saves_it_narrowed() {
     let sandbox = Sandbox::new();
     // The fixture answers with the request it got.
-    let client = sandbox
-        .start_daemon_with("inspect", &["--unload-idle-after", "200ms"])
-        .await;
+    let client = sandbox.start_daemon_with("inspect", &UNLOAD_SOON).await;
     let session = new_session(&sandbox, &client, None, SessionSetup::default())
         .await
         .unwrap();
@@ -400,9 +397,7 @@ async fn a_reopen_that_narrows_a_session_saves_it_narrowed() {
 async fn a_session_keeps_its_system_prompt_when_a_reopen_brings_none() {
     let sandbox = Sandbox::new();
     // The fixture answers with the request it got.
-    let client = sandbox
-        .start_daemon_with("inspect", &["--unload-idle-after", "200ms"])
-        .await;
+    let client = sandbox.start_daemon_with("inspect", &UNLOAD_SOON).await;
     let system = |request: &Value| request["messages"][0]["System"].as_str().map(str::to_owned);
     let setup = SessionSetup {
         system_prompt: Some(SystemPrompt::new(
@@ -457,6 +452,134 @@ async fn a_session_runs_as_the_agent_its_client_names() {
     assert_eq!(
         instructed,
         [(None, false), (Some("archivist"), true)],
+        "log:\n{}",
+        sandbox.isolated.daemon_log()
+    );
+}
+
+/// The system prompt of `request`, a model request the fixture echoed.
+fn system_of(request: &Value) -> String {
+    request["messages"][0]["System"]
+        .as_str()
+        .expect("the request has a system prompt")
+        .to_owned()
+}
+
+// Covers: a session saved as a user's own agent reopens, after the agent's
+// file changed, with the instructions it was created with, while a new
+// session gets the new ones; once the agent is gone, its session is refused
+// rather than reopened as another agent (#1661). A miss runs an old
+// conversation on instructions it was never given, or as the default agent.
+// Owner: daemon session reopening.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_edited_agents_sessions_reopen_with_their_own_instructions() {
+    let sandbox = Sandbox::new();
+    let archivist = sandbox.isolated.home.join(".agents/agents/archivist.md");
+    std::fs::create_dir_all(archivist.parent().unwrap()).unwrap();
+    std::fs::write(&archivist, ARCHIVIST_AGENT).unwrap();
+    // The fixture answers with the request it got.
+    let client = sandbox.start_daemon_with("inspect", &UNLOAD_SOON).await;
+    let instructed = |system: String| (system.contains("Archive."), system.contains("Catalog."));
+    let saved = new_session(
+        &sandbox,
+        &client,
+        Some("archivist"),
+        SessionSetup::default(),
+    )
+    .await
+    .unwrap();
+    let opened = system_of(&inspected_request(&sandbox, &client, &saved).await);
+    settled_job(&sandbox, &client, &saved).await;
+    sandbox.wait_unloaded(&saved, /*times*/ 1).await;
+
+    std::fs::write(&archivist, ARCHIVIST_AGENT.replace("Archive.", "Catalog.")).unwrap();
+    let reopened = system_of(&inspected_request(&sandbox, &client, &saved).await);
+    let fresh = new_session(
+        &sandbox,
+        &client,
+        Some("archivist"),
+        SessionSetup::default(),
+    )
+    .await
+    .unwrap();
+    let new = system_of(&inspected_request(&sandbox, &client, &fresh).await);
+    settled_job(&sandbox, &client, &saved).await;
+    sandbox.wait_unloaded(&saved, /*times*/ 2).await;
+    std::fs::remove_file(&archivist).unwrap();
+    let gone = sandbox.prompt(&client, &saved).await;
+
+    assert_eq!(
+        (
+            instructed(opened),
+            instructed(reopened),
+            instructed(new),
+            gone
+        ),
+        (
+            (true, false),
+            (true, false),
+            (false, true),
+            Err(Some(ErrorCode::SessionOpenFailed))
+        ),
+        "log:\n{}",
+        sandbox.isolated.daemon_log()
+    );
+}
+
+// Covers: a lead saved before sessions kept their agent's instructions,
+// under an earlier `lead.md` that rho no longer ships, reopens with that
+// earlier text, read back from its saved prompt, while a new lead gets the
+// current text. A miss refuses old lead sessions, or runs their
+// conversations on instructions they were never given.
+// Owner: daemon session reopening.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_lead_saved_under_an_earlier_text_reopens_with_it() {
+    // The last line of the current `lead.md`, and what an earlier text said
+    // in its place: as long, so the prompt's saved byte counts hold.
+    let current = include_str!("../../src/builtin_agents/lead.md")
+        .lines()
+        .rfind(|line| !line.trim().is_empty())
+        .unwrap();
+    let earlier: String = current.chars().rev().collect();
+    let sandbox = Sandbox::new();
+    // The fixture answers with the request it got.
+    let client = sandbox.start_daemon_with("inspect", &UNLOAD_SOON).await;
+    let instructed = |system: String| (system.contains(&earlier), system.contains(current));
+    let saved = new_session(&sandbox, &client, Some("lead"), SessionSetup::default())
+        .await
+        .unwrap();
+    inspected_request(&sandbox, &client, &saved).await;
+    settled_job(&sandbox, &client, &saved).await;
+    sandbox.wait_unloaded(&saved, /*times*/ 1).await;
+    // As an earlier rho saved it: a header that keeps no instructions and
+    // the fingerprint of a text this rho does not have, and a prompt that
+    // holds the earlier text.
+    let file = sandbox.session_dir(&saved).unwrap().join("session.jsonl");
+    let contents = std::fs::read_to_string(&file).unwrap();
+    let (header, rest) = contents.split_once('\n').unwrap();
+    let mut header: Value = serde_json::from_str(header).unwrap();
+    assert_eq!(header["agent_id"], "lead");
+    header.as_object_mut().unwrap().remove("agent_prompt");
+    header["agent_fingerprint"] = "f".repeat(64).into();
+    assert!(
+        rest.contains(current),
+        "the saved prompt holds the lead's text"
+    );
+    std::fs::write(
+        &file,
+        format!("{header}\n{}", rest.replace(current, &earlier)),
+    )
+    .unwrap();
+
+    let reopened = system_of(&inspected_request(&sandbox, &client, &saved).await);
+    let fresh = new_session(&sandbox, &client, Some("lead"), SessionSetup::default())
+        .await
+        .unwrap();
+    let new = system_of(&inspected_request(&sandbox, &client, &fresh).await);
+
+    assert_eq!(
+        (instructed(reopened), instructed(new)),
+        ((true, false), (false, true)),
         "log:\n{}",
         sandbox.isolated.daemon_log()
     );
@@ -535,9 +658,7 @@ async fn an_agent_command_runs_its_task_as_that_agent() {
 async fn a_rebound_session_keeps_its_root_agents_tools_after_a_reopen() {
     let sandbox = Sandbox::new();
     // The fixture answers with the request it got.
-    let client = sandbox
-        .start_daemon_with("inspect", &["--unload-idle-after", "200ms"])
-        .await;
+    let client = sandbox.start_daemon_with("inspect", &UNLOAD_SOON).await;
     let explorer = Some("explorer");
     let baseline = new_session(&sandbox, &client, explorer, SessionSetup::default())
         .await
@@ -641,9 +762,7 @@ async fn child_threads_follow_the_client_that_opened_the_session() {
     // No approval stands between the call and its result.
     sandbox.set_permission_mode("bypass");
     // The fixture makes the call the prompt spells out as JSON.
-    let client = sandbox
-        .start_daemon_with("tool-call", &["--unload-idle-after", "200ms"])
-        .await;
+    let client = sandbox.start_daemon_with("tool-call", &UNLOAD_SOON).await;
     let setup = SessionSetup {
         child_threads: ChildThreads::Host,
         ..SessionSetup::default()
@@ -690,7 +809,7 @@ async fn child_threads_follow_the_client_that_opened_the_session() {
 // Covers: only a session the daemon starts idle turns on offers pull
 // request tools, since news could wake no other: one whose client takes
 // daemon turns offers the model the two watch tools directly (the other
-// three load through `tool_search`); one whose client takes none
+// three are called through `codemode`); one whose client takes none
 // (`idle_wake: never`, as `rho run --detach` and ACP ask) offers none, so
 // its agent waits as a headless run does; and one whose host runs its
 // children, as T3 Code does, offers none, since T3 has its own. No tool
@@ -751,9 +870,7 @@ async fn only_a_session_the_daemon_wakes_offers_pull_request_tools() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_session_opened_without_saving_leaves_no_file() {
     let sandbox = Sandbox::new();
-    let client = sandbox
-        .start_daemon_with("fixed", &["--unload-idle-after", "200ms"])
-        .await;
+    let client = sandbox.start_daemon_with("fixed", &UNLOAD_SOON).await;
     let unsaved = SessionSetup {
         without: BTreeSet::from([SessionPart::Saving]),
         ..SessionSetup::default()
@@ -852,6 +969,46 @@ async fn a_session_the_daemon_cannot_set_up_does_not_open() {
             ],
             Vec::new(),
         ),
+        "log:\n{}",
+        sandbox.isolated.daemon_log()
+    );
+}
+
+// Covers: a Windows client's PATH, which Windows names `Path`, is the one
+// the daemon finds a runtime's program on, as a child started with it
+// would: the runtime list offers agy there rather than saying it is not on
+// the PATH the client sent. The Unix side of the lookup is
+// `daemon_acp_sessions.rs`'s.
+// Owner: daemon runtime list (runtimes.rs), through the client's variables.
+#[cfg(windows)]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_runtime_list_finds_agy_on_a_windows_clients_path() {
+    use rho_protocol::{methods::RuntimeList, AgentRuntime, ClientEnvironment, RuntimeListParams};
+
+    let sandbox = Sandbox::new();
+    let bin = sandbox.workspace.parent().unwrap().join("agy-bin");
+    std::fs::create_dir_all(&bin).unwrap();
+    std::fs::write(bin.join("agy.exe"), "").unwrap();
+    let windows_client: ClientEnvironment = sandbox
+        .client_environment()
+        .into_iter()
+        .filter(|(name, _)| !name.eq_ignore_ascii_case("PATH"))
+        .chain([("Path".to_owned(), bin.display().to_string())])
+        .collect();
+    let client = sandbox.start_daemon("tool-call").await;
+
+    let antigravity = client
+        .request::<RuntimeList>(&RuntimeListParams::new(windows_client))
+        .await
+        .unwrap()
+        .runtimes
+        .into_iter()
+        .find(|runtime| runtime.runtime == AgentRuntime::Antigravity)
+        .unwrap();
+
+    assert_eq!(
+        antigravity.unavailable,
+        None,
         "log:\n{}",
         sandbox.isolated.daemon_log()
     );

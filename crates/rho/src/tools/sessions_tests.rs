@@ -27,7 +27,8 @@ async fn archive_access_is_authorized_before_search_execution() {
             recall: Default::default(),
             max_output_bytes: rho_tools::DEFAULT_MAX_OUTPUT_BYTES,
             environment: Default::default(),
-            agent_concurrency: crate::config::DEFAULT_AGENT_CONCURRENCY,
+            agent_concurrency: Some(crate::config::DEFAULT_AGENT_CONCURRENCY),
+            max_session_depth: crate::config::DEFAULT_MAX_SESSION_DEPTH,
             root: Ok(root.path().to_path_buf()),
         };
         let provider = ScriptedProvider::new(

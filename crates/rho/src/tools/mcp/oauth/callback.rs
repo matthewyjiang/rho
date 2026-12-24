@@ -15,7 +15,7 @@ use tokio::{
     net::{TcpListener, TcpStream},
 };
 
-const CALLBACK_PATH: &str = "/oauth/callback";
+pub(super) const CALLBACK_PATH: &str = "/oauth/callback";
 /// A browser sends the request line immediately; this only bounds a peer that
 /// connects and then stalls.
 const REQUEST_READ_BUDGET: std::time::Duration = std::time::Duration::from_secs(10);
@@ -134,29 +134,31 @@ pub(super) fn callback_target<'a>(
             "callback request targeted `{path}` rather than `{CALLBACK_PATH}`"
         )));
     }
-    // Match rmcp's AuthorizationCallback::from_redirect_url: decoded
-    // application/x-www-form-urlencoded pairs, last-wins for duplicate keys.
-    // The listener must accept exactly the state value that handle_callback_url
-    // will validate after this request is turned into a full redirect URL.
     let callback_url = format!("http://127.0.0.1{target}");
     let url = url::Url::parse(&callback_url).map_err(|error| {
         CallbackReject::NotOurs(anyhow::anyhow!(
             "callback target was not a valid URL: {error}"
         ))
     })?;
-    let mut state = None;
-    for (name, value) in url.query_pairs() {
-        if name == "state" {
-            state = Some(value);
-        }
-    }
-    match state.as_deref() {
+    match redirect_state(&url).as_deref() {
         None => Err(CallbackReject::NotOurs(anyhow::anyhow!(
             "callback request carried no `state` parameter"
         ))),
         Some(value) if value == expected_state => Ok(target),
         Some(_) => Err(CallbackReject::WrongState),
     }
+}
+
+/// The CSRF `state` a redirect carries, read as rmcp's
+/// `AuthorizationCallback::from_redirect_url` reads the one
+/// `exchange_code_for_token_with_issuer` checks: decoded
+/// `application/x-www-form-urlencoded` pairs, the last of several winning.
+/// Whichever listener takes the redirect accepts exactly that value.
+pub(super) fn redirect_state(url: &url::Url) -> Option<std::borrow::Cow<'_, str>> {
+    url.query_pairs()
+        .filter(|(name, _)| name == "state")
+        .last()
+        .map(|(_, value)| value)
 }
 
 /// Pull the CSRF `state` parameter out of the authorization URL rmcp built.

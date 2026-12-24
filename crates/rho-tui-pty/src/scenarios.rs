@@ -4,10 +4,12 @@ mod activity_anchor;
 mod advisor;
 mod agent_messages;
 mod agent_prompt;
+mod asks_parent;
 mod assert_helpers;
 mod attach_picker;
 mod attach_view;
 mod background_agents;
+mod background_work;
 mod basic_steps;
 mod boundary_notifications;
 mod calibrated_context;
@@ -22,7 +24,6 @@ mod config;
 mod config_2x_upgrade;
 mod context_overlay;
 mod continue_latest;
-mod conversation_tree;
 mod copy_output;
 mod daemon_approval;
 mod daemon_build_skew;
@@ -30,12 +31,18 @@ mod daemon_config;
 mod daemon_context;
 mod daemon_detach;
 mod daemon_doctor;
+mod daemon_handoff;
+mod daemon_handoff_confirm;
 #[cfg(unix)]
-mod daemon_jobs_view;
+mod daemon_handoff_gate;
 #[cfg(unix)]
 mod daemon_lazy_session;
+#[cfg(unix)]
+mod daemon_leave;
 mod daemon_login;
 mod daemon_mcp;
+#[cfg(unix)]
+mod daemon_mcp_login;
 mod daemon_mcp_owner;
 mod daemon_new_session_config;
 mod daemon_openapi_startup;
@@ -50,6 +57,13 @@ mod path_links;
 mod daemon_restart_mcp;
 mod daemon_resume;
 mod daemon_rewind;
+#[cfg(unix)]
+mod daemon_sessions_list;
+#[cfg(unix)]
+mod daemon_sessions_problems;
+#[cfg(unix)]
+mod daemon_sessions_started;
+mod daemon_stop;
 mod daemon_switch;
 mod daemon_tree;
 #[cfg(unix)]
@@ -76,6 +90,7 @@ mod hooks;
 mod hover_clicks;
 mod init_command;
 mod inline_choice_click;
+#[cfg(unix)]
 mod inline_shell;
 mod keep_warm;
 mod limits;
@@ -84,8 +99,9 @@ mod login;
 mod markdown_stream;
 mod mcp;
 mod mcp_composer;
-mod mcp_secret;
 mod mermaid;
+#[cfg(unix)]
+mod message_origins;
 mod minimal_mode;
 mod model_cycle_reasoning;
 mod model_prompts;
@@ -95,11 +111,15 @@ mod palette_click;
 mod panel_pointer;
 mod paste;
 mod permission_cycle;
+mod persistent_reasoning;
 mod pickers;
 mod plan_exit;
 mod process_rail;
 mod program_status;
 mod prompt_history_search;
+// Unix: its forge adapter is a shell script.
+#[cfg(unix)]
+mod pull_request_status;
 mod questionnaire;
 mod questionnaire_timeout;
 #[cfg(unix)]
@@ -107,14 +127,14 @@ mod quiet_subagent;
 #[cfg(unix)]
 mod reasoning_output;
 mod remember;
-mod resume_delete;
+#[cfg(unix)]
+mod request_draft;
 mod resume_scrollback;
 mod run_events;
 mod runtime_info;
-#[cfg(unix)]
-mod send_confirm;
+mod session_commands;
+mod session_secret;
 mod sessions_control;
-mod sessions_hub;
 mod sessions_tool;
 mod shell_completion;
 mod side_chat;
@@ -133,7 +153,11 @@ mod text_selection;
 mod todo_card;
 mod todo_progress;
 mod tool_card_hover;
+mod tool_card_output;
+#[cfg(unix)]
+mod transcript_keys;
 mod transcript_search;
+mod turn_ends;
 mod turn_notifications;
 mod type_during_stream;
 mod workflow;
@@ -167,7 +191,6 @@ use command_palette::{
 };
 use compact::{SUBMIT_DURING_COMPACT_STEPS, TYPE_DURING_COMPACT_STEPS};
 use config::{setup_auto_without_classifier, AUTO_PERMISSION_MODE_STARTUP_STEPS};
-use conversation_tree::CONVERSATION_TREE_STEPS;
 use doctor::{DOCTOR_MCP_SCENARIO, DOCTOR_OVERLAY_SCENARIO};
 use document_attachment::DOCUMENT_ATTACHMENT_SCENARIO;
 use edit_diff::EDIT_DIFF_SCENARIO;
@@ -178,9 +201,8 @@ use first_run::{
 };
 #[cfg(unix)]
 use header_hints::HEADER_HINTS_SCENARIO;
-use hooks::HOOKS_CONTRACT_SCENARIO;
+use hooks::{HOOKS_CONTRACT_SCENARIO, HOOK_FAILURE_SCENARIO};
 use init_command::{INIT_COMMAND_SCENARIO, INIT_EXISTING_SCENARIO, INIT_PLAN_SCENARIO};
-use inline_shell::INLINE_SHELL_DURING_TURN_SCENARIO;
 use limits::LIMITS_OVERLAY_SCENARIO;
 use login::{
     LOGIN_CUSTOM_PROVIDER_STEPS, LOGIN_OAUTH_FLOW_CHOICE_SCENARIO, LOGIN_OLLAMA_STEPS,
@@ -188,12 +210,12 @@ use login::{
 };
 use markdown_stream::{MARKDOWN_HEADINGS_SCENARIO, STREAMING_MARKDOWN_STABILITY_SCENARIO};
 use mcp::{
-    MCP_CONNECTING_SCENARIO, MCP_CONNECT_RELEASE_SCENARIO, MCP_HOLD_TAKE_BACK_SCENARIO,
-    MCP_INVENTORY_SCENARIO, MCP_RELOAD_SCENARIO,
+    MCP_CONNECTING_SCENARIO, MCP_CONNECT_RELEASE_SCENARIO, MCP_HOLD_LEAVE_SCENARIO,
+    MCP_HOLD_TAKE_BACK_SCENARIO, MCP_INVENTORY_SCENARIO, MCP_RELOAD_SCENARIO,
 };
 use mermaid::MERMAID_FLOWCHART_RESIZE_SCENARIO;
 use no_save::NO_SAVE_SESSION_SCENARIO;
-use paste::PASTE_MULTILINE_SCENARIO;
+use paste::{PASTE_AFTER_ESC_SCENARIO, PASTE_MULTILINE_SCENARIO};
 use pickers::{
     setup_edit_user_agent, setup_invalid_user_agent, setup_pinned_models,
     CYCLE_AND_PINNED_MODEL_PICKER_STEPS, DELETE_USER_AGENT_STEPS, EDIT_USER_AGENT_STEPS,
@@ -202,16 +224,15 @@ use pickers::{
     PLUGIN_AGENT_MODEL_SCENARIO, VIEW_READ_ONLY_AGENT_PROMPT_STEPS,
 };
 use process_rail::{
-    PENDING_INPUT_BELOW_ACTIVITY_SCENARIO, PROCESS_RAIL_PEEK_SCENARIO, PROCESS_RAIL_SCENARIO,
+    ENDED_SERVICE_RAIL_SCENARIO, PENDING_INPUT_BELOW_ACTIVITY_SCENARIO, PROCESS_RAIL_PEEK_SCENARIO,
+    PROCESS_RAIL_SCENARIO,
 };
 use program_status::PROGRAM_STATUS_SCENARIO;
 use prompt_history_search::PROMPT_HISTORY_SEARCH_SCENARIO;
 #[cfg(unix)]
 use reasoning_output::REASONING_OUTPUT_RETROACTIVE_SCENARIO;
-use resume_delete::RESUME_PICKER_DELETE_STEPS;
 use resume_scrollback::RESUME_SCROLLBACK_ID;
 use runtime_info::RUNTIME_INFO_STEPS;
-use sessions_hub::{setup_sessions_hub, SESSIONS_HUB_STEPS};
 use shell_completion::SHELL_TAB_COMPLETION_SCENARIO;
 use side_chat::{
     SIDE_BTW_SCENARIO, SIDE_COMPOSER_SCENARIO, SIDE_DURING_TURN_SCENARIO, SIDE_OVERLAY_SCENARIO,
@@ -222,18 +243,20 @@ use startup::{
 };
 use statusline::STATUSLINE_HIERARCHY_SCENARIO;
 use steering::{
+    CANCELLED_STEER_KEEPS_ATTACHMENTS_SCENARIO, CANCEL_KEEPS_DELIVERED_STEER_SCENARIO,
     QUEUE_FOLLOW_UP_DURING_TURN_SCENARIO, RETRACT_STEERING_DURING_TOOL_SCENARIO,
-    STEER_APPEARS_IN_TRANSCRIPT_SCENARIO, STEER_DELIVERED_MARKER_SCENARIO,
+    STEER_APPEARS_IN_TRANSCRIPT_SCENARIO, STEER_CARRIES_ATTACHMENTS_SCENARIO,
+    STEER_DELIVERED_MARKER_SCENARIO,
 };
 use streaming_controls::STREAMING_CONTROLS_SCENARIO;
 use subagent_rail::{
-    ATTACH_STARTED_SESSION_SCENARIO, FINISHED_FOLD_SCENARIO, STARTED_SESSION_RAIL_SCENARIO,
+    ATTACH_STARTED_SESSION_SCENARIO, QUEUED_SESSION_SCENARIO, STARTED_SESSION_RAIL_SCENARIO,
     SUBAGENT_FOLLOW_UP_RAIL_SCENARIO, SUBAGENT_RAIL_MOUSE_SCENARIO,
 };
 use supervised_approval::SUPERVISED_APPROVAL_STEPS;
 use text_selection::{SCREEN_TEXT_SELECTION_STEPS, TEXT_SELECTION_DRAG_STEPS};
 use tool_card_hover::TOOL_CARD_HOVER_STEPS;
-use transcript_search::{TRANSCRIPT_SEARCH_HOLDS_HIT_SCENARIO, TRANSCRIPT_SEARCH_SCENARIO};
+use transcript_search::TRANSCRIPT_SEARCH_SCENARIO;
 use turn_notifications::TURN_NOTIFICATIONS_SCENARIO;
 use type_during_stream::TYPE_DURING_STREAM_STEPS;
 use workflow::{WORKFLOW_CANCEL_RESUME_ID, WORKFLOW_RUN_ID};
@@ -259,6 +282,12 @@ const DEFAULT_SIZE: PtySize = PtySize {
 pub(super) const STARTUP: WaitTimeout = WaitTimeout::secs(20, "startup");
 pub(super) const STREAM: WaitTimeout = WaitTimeout::secs(20, "stream response");
 pub(super) const SETTLE: WaitTimeout = WaitTimeout::secs(10, "ui settle");
+/// Waits until the running turn ends: the composer placeholder shows only
+/// while no turn runs (`esc abort` replaces it during one).
+pub(super) const TURN_IDLE: Step = Step::WaitText {
+    text: "Type a message",
+    timeout: STREAM,
+};
 use basic_steps::{
     CANCEL_AND_RESUBMIT_STEPS, CONCURRENT_PROGRESS_STEPS, PROGRESS_TOOL_STEPS,
     RESIZE_DURING_STREAM_STEPS, SCROLL_DURING_STREAM_STEPS, TERMINAL_RESTORATION_STEPS,
@@ -283,9 +312,17 @@ const ALL_SCENARIOS: &[Scenario] = &[
     PROGRAM_STATUS_SCENARIO,
     PROMPT_HISTORY_SEARCH_SCENARIO,
     TRANSCRIPT_SEARCH_SCENARIO,
-    TRANSCRIPT_SEARCH_HOLDS_HIT_SCENARIO,
+    #[cfg(unix)]
+    transcript_keys::MESSAGE_JUMPS_SCENARIO,
+    #[cfg(unix)]
+    transcript_keys::SELECT_CARDS_SCENARIO,
+    #[cfg(unix)]
+    transcript_keys::IDLE_QUESTION_BESIDE_CARDS_SCENARIO,
     STREAMING_CONTROLS_SCENARIO,
+    #[cfg(unix)]
+    inline_shell::INLINE_SHELL_DURING_TURN_SCENARIO,
     run_events::PROVIDER_RETRY_SCENARIO,
+    run_events::PROVIDER_OUTAGE_SCENARIO,
     run_events::WEB_SEARCH_ACTIVITY_SCENARIO,
     run_events::PROVIDER_DIAGNOSTIC_SCENARIO,
     AGENT_PROMPT_SCENARIO,
@@ -296,7 +333,6 @@ const ALL_SCENARIOS: &[Scenario] = &[
         CANCEL_AND_RESUBMIT_STEPS,
         true,
     ),
-    INLINE_SHELL_DURING_TURN_SCENARIO,
     Scenario::new(
         "type_during_stream",
         "Keep composer input responsive; overlay Esc must not abort, empty Esc must",
@@ -360,6 +396,7 @@ const ALL_SCENARIOS: &[Scenario] = &[
     #[cfg(any(target_os = "linux", target_os = "android"))]
     workflow_result_rail::SCENARIO,
     PASTE_MULTILINE_SCENARIO,
+    PASTE_AFTER_ESC_SCENARIO,
     composer_unicode::COMPOSER_UNICODE_SCENARIO,
     composer_vim::COMPOSER_VIM_SCENARIO,
     questionnaire_timeout::TIMEOUT,
@@ -374,6 +411,12 @@ const ALL_SCENARIOS: &[Scenario] = &[
     questionnaire::QUESTIONNAIRE_SCENARIO,
     questionnaire::QUESTIONNAIRE_CLICK_SCENARIO,
     questionnaire::APPROVAL_CLICK_SCENARIO,
+    #[cfg(unix)]
+    request_draft::REQUEST_KEEPS_DRAFT_SCENARIO,
+    #[cfg(unix)]
+    request_draft::QUESTION_ESC_SCENARIO,
+    #[cfg(unix)]
+    request_draft::SLASH_WORD_SCENARIO,
     inline_choice_click::INLINE_CHOICE_CLICK_SCENARIO,
     palette_click::SLASH_PALETTE_CLICK_SCENARIO,
     palette_click::FILE_PALETTE_CLICK_SCENARIO,
@@ -383,6 +426,10 @@ const ALL_SCENARIOS: &[Scenario] = &[
     panel_pointer::PANEL_POINTER_SCENARIO,
     panel_pointer::SIDE_POINTER_SCENARIO,
     status_clicks::STATUSLINE_MODEL_CLICK_SCENARIO,
+    #[cfg(unix)]
+    pull_request_status::SCENARIO,
+    #[cfg(unix)]
+    pull_request_status::AT_LAUNCH,
     status_clicks::STATUSLINE_NO_REASONING_CLICK_SCENARIO,
     status_clicks::ATTACHMENT_CLICK_REMOVE_SCENARIO,
     Scenario::new(
@@ -396,6 +443,9 @@ const ALL_SCENARIOS: &[Scenario] = &[
         true,
     ),
     config::PERMISSIONS_COMMAND_SCENARIO,
+    config::PERMISSIONS_AUTO_SAVED_CLASSIFIER_SCENARIO,
+    config::PERMISSIONS_AUTO_CHOICES,
+    config::AUTO_SAVED_DURING_SETUP,
     plan_exit::APPROVE_SCENARIO,
     plan_exit::IDLE_COMPLETION_SCENARIO,
     plan_exit::KEEP_SCENARIO,
@@ -413,12 +463,13 @@ const ALL_SCENARIOS: &[Scenario] = &[
     )
     .with_setup(setup_auto_without_classifier)
     .with_env(OPENAI_KEY_ENV),
-    // Custom multi-process scenario: see config::run_auto_recovered_handoff.
+    // Custom multi-process scenario: see daemon_handoff_gate::run_handoff_gate.
     #[cfg(unix)]
-    config::AUTO_RECOVERED_HANDOFF_SCENARIO,
-    // Custom multi-process scenario: see send_confirm::run_send_confirm_handoff.
+    daemon_handoff_gate::SCENARIO,
+    daemon_handoff::SCENARIO,
+    daemon_handoff_confirm::SCENARIO,
     #[cfg(unix)]
-    send_confirm::SCENARIO,
+    daemon_handoff_confirm::LAUNCH_SCENARIO,
     codemode_stream::CODEMODE_CARD_SCENARIO,
     codemode_stream::CODEMODE_LARGE_SCRIPT_SCENARIO,
     Scenario::new(
@@ -440,7 +491,10 @@ const ALL_SCENARIOS: &[Scenario] = &[
         false,
     ),
     STEER_APPEARS_IN_TRANSCRIPT_SCENARIO,
+    STEER_CARRIES_ATTACHMENTS_SCENARIO,
+    CANCELLED_STEER_KEEPS_ATTACHMENTS_SCENARIO,
     STEER_DELIVERED_MARKER_SCENARIO,
+    CANCEL_KEEPS_DELIVERED_STEER_SCENARIO,
     RETRACT_STEERING_DURING_TOOL_SCENARIO,
     QUEUE_FOLLOW_UP_DURING_TURN_SCENARIO,
     code_wrap::CODE_WRAP_GRAPHEME_SCENARIO,
@@ -463,6 +517,7 @@ const ALL_SCENARIOS: &[Scenario] = &[
     SIDE_BTW_SCENARIO,
     SIDE_DURING_TURN_SCENARIO,
     SIDE_COMPOSER_SCENARIO,
+    persistent_reasoning::SCENARIO,
     fast_discovery::FAST_DISCOVERY_SCENARIO,
     #[cfg(unix)]
     fast_discovery::DAEMON_FAST_OFF_SCENARIO,
@@ -489,32 +544,20 @@ const ALL_SCENARIOS: &[Scenario] = &[
     .with_env(&[("SSH_TTY", "rho-pty-clipboard")]),
     STATUSLINE_HIERARCHY_SCENARIO,
     CHANGELOG_SCENARIO,
-    Scenario::new(
-        "conversation_tree",
-        "Restore an earlier turn and continue on a new branch",
-        DEFAULT_SIZE,
-        CONVERSATION_TREE_STEPS,
-        false,
-    ),
     WORKSPACE_REWIND_SCENARIO,
     WORKSPACE_REWIND_OFF_SCENARIO,
     diff_viewer::DIFF_VIEWER_SCENARIO,
     copy_output::COPY_OUTPUT_SCENARIO,
     HOOKS_CONTRACT_SCENARIO,
+    HOOK_FAILURE_SCENARIO,
     MCP_INVENTORY_SCENARIO,
     MCP_RELOAD_SCENARIO,
     mcp_composer::MCP_COMPOSER_SCENARIO,
-    mcp_secret::MCP_REQUEST_SECRET_SCENARIO,
+    session_secret::REQUEST_SECRET_SCENARIO,
     MCP_CONNECTING_SCENARIO,
     MCP_CONNECT_RELEASE_SCENARIO,
+    MCP_HOLD_LEAVE_SCENARIO,
     MCP_HOLD_TAKE_BACK_SCENARIO,
-    Scenario::new(
-        "resume_picker_delete",
-        "Delete a saved session from the resume picker with confirm/cancel",
-        DEFAULT_SIZE,
-        RESUME_PICKER_DELETE_STEPS,
-        false,
-    ),
     Scenario::new(
         RESUME_SCROLLBACK_ID,
         "Resume a long session and page up to earlier transcript rows",
@@ -541,10 +584,13 @@ const ALL_SCENARIOS: &[Scenario] = &[
     #[cfg(unix)]
     pre_tree_session::SCENARIO,
     daemon_detach::SCENARIO,
+    turn_ends::SCENARIO,
     #[cfg(unix)]
     daemon_context::SCENARIO,
     #[cfg(unix)]
     daemon_login::SCENARIO,
+    #[cfg(unix)]
+    daemon_mcp_login::SCENARIO,
     #[cfg(unix)]
     daemon_reports::SCENARIO,
     #[cfg(unix)]
@@ -558,22 +604,33 @@ const ALL_SCENARIOS: &[Scenario] = &[
     #[cfg(unix)]
     daemon_switch::SCENARIO,
     #[cfg(unix)]
+    daemon_leave::SCENARIO,
+    #[cfg(unix)]
     daemon_lazy_session::SCENARIO,
     daemon_new_session_config::SCENARIO,
     #[cfg(unix)]
     daemon_restart::SCENARIO,
+    daemon_stop::SCENARIO,
     #[cfg(unix)]
     daemon_restart_mcp::SCENARIO,
     #[cfg(unix)]
+    message_origins::SCENARIO,
+    #[cfg(unix)]
     daemon_build_skew::SCENARIO,
     #[cfg(unix)]
-    daemon_jobs_view::SCENARIO,
+    daemon_sessions_started::WORKTREE_SCENARIO,
     #[cfg(unix)]
-    daemon_jobs_view::ACTIONS_SCENARIO,
+    daemon_sessions_started::CHILD_SCENARIO,
     #[cfg(unix)]
-    daemon_jobs_view::WORKTREE_SCENARIO,
+    daemon_sessions_list::SCENARIO,
     #[cfg(unix)]
-    daemon_jobs_view::CHILD_SCENARIO,
+    daemon_sessions_list::ACTIONS_SCENARIO,
+    #[cfg(unix)]
+    daemon_sessions_list::NO_SAVE_SCENARIO,
+    #[cfg(unix)]
+    daemon_sessions_problems::REFUSED_SCENARIO,
+    #[cfg(unix)]
+    daemon_sessions_problems::STOPPED_SCENARIO,
     #[cfg(unix)]
     daemon_mcp::SCENARIO,
     #[cfg(unix)]
@@ -593,24 +650,20 @@ const ALL_SCENARIOS: &[Scenario] = &[
     #[cfg(unix)]
     daemon_options::PERMISSION_MODE,
     compact::COMPACT_COMPLETES,
+    compact::COMPACT_UPDATES_INSTRUCTIONS,
     #[cfg(unix)]
     daemon_openapi_startup::HOLD_TAKE_BACK,
     #[cfg(unix)]
     daemon_openapi_startup::LOAD_RELEASE,
     #[cfg(unix)]
     daemon_config::DAEMON_CONFIG,
+    daemon_config::CONFIG_FEEDBACK,
     #[cfg(unix)]
     daemon_config::DAEMON_ADVISOR,
-    Scenario::new(
-        "sessions_hub",
-        "Inspect a foreign session safely, then browse, resume, and delete locally",
-        DEFAULT_SIZE,
-        SESSIONS_HUB_STEPS,
-        false,
-    )
-    .with_setup(setup_sessions_hub),
+    session_commands::SCENARIO,
     sessions_tool::SESSIONS_TOOL_SCENARIO,
     sessions_control::SESSIONS_CONTROL_SCENARIO,
+    tool_card_output::TOOL_CARD_OUTPUT_SCENARIO,
     Scenario::new(
         "open_model_picker",
         "Open and dismiss the model picker",
@@ -630,6 +683,7 @@ const ALL_SCENARIOS: &[Scenario] = &[
     .with_env(OPENAI_AND_XAI_KEY_ENV),
     model_prompts::MODEL_PROMPTS_SCENARIO,
     model_prompts::BEFORE_FIRST_PROMPT_SCENARIO,
+    model_prompts::BROKEN_CONFIG_MODEL_SCENARIO,
     model_cycle_reasoning::IDLE,
     model_cycle_reasoning::QUEUED,
     config_2x_upgrade::SCENARIO,
@@ -645,7 +699,7 @@ const ALL_SCENARIOS: &[Scenario] = &[
     ),
     Scenario::new(
         WORKFLOW_HUB_UNSUPPORTED_ID,
-        "List records saved before Rho 2.15 in the workflows hub and explain them without exiting",
+        "List records saved before Rho 2.15 in the workflows hub and explain and delete them without exiting",
         DEFAULT_SIZE,
         WORKFLOW_HUB_UNSUPPORTED_STEPS,
         false,
@@ -776,8 +830,9 @@ const ALL_SCENARIOS: &[Scenario] = &[
     SUBAGENT_RAIL_MOUSE_SCENARIO,
     SUBAGENT_FOLLOW_UP_RAIL_SCENARIO,
     STARTED_SESSION_RAIL_SCENARIO,
+    asks_parent::STARTED_SESSION_QUESTION_GOES_TO_USER_SCENARIO,
     ATTACH_STARTED_SESSION_SCENARIO,
-    FINISHED_FOLD_SCENARIO,
+    QUEUED_SESSION_SCENARIO,
     #[cfg(unix)]
     quiet_subagent::QUIET_SUBAGENT_SCENARIO,
     #[cfg(unix)]
@@ -798,9 +853,14 @@ const ALL_SCENARIOS: &[Scenario] = &[
     ATTACH_VIEW_CYCLE_SCENARIO,
     ATTACH_VIEW_PARENT_APPROVAL_SCENARIO,
     ATTACH_VIEW_QUIT_RESTORES_SCENARIO,
+    #[cfg(unix)]
     keep_warm::KEEP_WARM_PINGS_SCENARIO,
+    #[cfg(unix)]
+    keep_warm::KEEP_WARM_DAEMON_GONE_SCENARIO,
     keep_warm::KEEP_WARM_OFF_SCENARIO,
     PROCESS_RAIL_SCENARIO,
+    background_work::BACKGROUND_WORK_SCENARIO,
+    ENDED_SERVICE_RAIL_SCENARIO,
     PROCESS_RAIL_PEEK_SCENARIO,
     PENDING_INPUT_BELOW_ACTIVITY_SCENARIO,
     Scenario::new(

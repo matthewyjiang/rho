@@ -6,7 +6,9 @@
 
 use std::{
     ffi::OsString,
-    fs, io,
+    fs,
+    future::Future,
+    io,
     sync::Arc,
     time::{SystemTime, UNIX_EPOCH},
 };
@@ -19,15 +21,19 @@ use super::{
     executable::Executable,
     lock::{self, DaemonLock, DaemonRecord},
     paths::DaemonPaths,
-    platform::{self, Listener},
+    platform::{self, Accepted, Listener},
+    reverse::{self, Opened, ReverseChannels, ReverseKey},
     shutdown::{Ending, Shutdown},
 };
+use crate::accept::{Accepting, Listen};
 
 /// A daemon that owns its socket and is ready to serve.
 pub(crate) struct BoundDaemon {
     listener: Listener,
     paths: DaemonPaths,
     started_at: u64,
+    /// What a reverse channel to this daemon opens with.
+    reverse_key: ReverseKey,
     // Handed to the caller in [`Served`] once serving ends.
     lock: DaemonLock,
 }
@@ -132,8 +138,10 @@ pub(crate) fn bind(paths: &DaemonPaths, lock: DaemonLock) -> io::Result<BoundDae
         Err(error) if error.kind() == io::ErrorKind::NotFound => {}
         Err(error) => return Err(error),
     }
+    // Before the socket, so no bridge that reached it reads an older key.
+    let reverse_key = ReverseKey::mint(&paths.reverse_key)?;
     let listener = Listener::bind(paths)?;
-    publish(paths, listener, lock, "rho daemon listening")
+    publish(paths, listener, reverse_key, lock, "rho daemon listening")
 }
 
 /// Serves the listener the daemon this process restarted from handed it,
@@ -144,13 +152,29 @@ pub(crate) fn rebind(
     lock: DaemonLock,
     Inherited(listener): Inherited,
 ) -> io::Result<BoundDaemon> {
-    publish(paths, listener, lock, "rho daemon re-executed in place")
+    // The key the listener's daemon minted, which a bridge that reached
+    // the socket meanwhile, its connection waiting in the backlog, sent.
+    let reverse_key = match ReverseKey::read(&paths.reverse_key) {
+        Ok(key) => key,
+        Err(error) => {
+            tracing::warn!(%error, "could not read the reverse channel key; minting a new one");
+            ReverseKey::mint(&paths.reverse_key)?
+        }
+    };
+    publish(
+        paths,
+        listener,
+        reverse_key,
+        lock,
+        "rho daemon re-executed in place",
+    )
 }
 
 /// Writes the info file for the daemon `listener` serves.
 fn publish(
     paths: &DaemonPaths,
     listener: Listener,
+    reverse_key: ReverseKey,
     lock: DaemonLock,
     message: &'static str,
 ) -> io::Result<BoundDaemon> {
@@ -165,6 +189,7 @@ fn publish(
             protocol: PROTOCOL_VERSION,
             started_at,
             socket: paths.socket.clone(),
+            session: platform::login_session(),
         },
     )?;
     tracing::info!(
@@ -177,8 +202,17 @@ fn publish(
         listener,
         paths: paths.clone(),
         started_at,
+        reverse_key,
         lock,
     })
+}
+
+impl Listen for Listener {
+    type Connection = Accepted;
+
+    fn accept(&mut self) -> impl Future<Output = io::Result<Accepted>> + Send {
+        Listener::accept(self)
+    }
 }
 
 impl BoundDaemon {
@@ -191,27 +225,36 @@ impl BoundDaemon {
     /// Accepts connections and routes their requests to `service` until
     /// `shutdown` is requested, by the service (on `rho/daemon/stop` or
     /// `rho/daemon/restart`) or by the caller (for example on a signal).
+    /// A connection that opens as a reverse channel goes to `reverse`
+    /// instead ([`super::reverse`]), which owns it from then on.
     ///
-    /// Shutdown is graceful: stop accepting, let every connection answer the
-    /// requests it has already read, then remove the socket and info file.
+    /// Shutdown is graceful: stop accepting, await `before_closing` with how
+    /// the daemon ends, which may still use the open connections, as linked
+    /// machines' goodbyes do, let every connection answer the requests it
+    /// has already read, then remove the socket and info file.
     /// A restart keeps both, and the listener, in the returned [`Served`],
     /// which holds the lock until the caller releases it or re-executes.
-    pub(crate) async fn serve<Svc: Service + 'static>(
+    pub(crate) async fn serve<Svc: Service + 'static, Before: std::future::Future<Output = ()>>(
         self,
         service: Arc<Svc>,
         shutdown: Shutdown,
+        reverse: ReverseChannels,
+        before_closing: impl FnOnce(Ending) -> Before,
     ) -> Served {
         let Self {
             mut listener,
             paths,
             started_at: _,
+            reverse_key,
             lock,
         } = self;
+        let reverse_key = Arc::new(reverse_key);
         let info = Arc::new(DaemonInfo {
             version: env!("CARGO_PKG_VERSION").to_owned(),
             pid: std::process::id(),
             build: reported_build(),
         });
+        let mut accepting = Accepting::new(|notice| tracing::warn!("{notice}"));
         let mut connections = JoinSet::new();
         // Ends the connections, once the listener is closed or held. A
         // client reconnects as soon as its connection ends, so one that
@@ -225,12 +268,33 @@ impl BoundDaemon {
                 biased;
                 () = shutdown.requested() => break Ok(()),
                 Some(_) = connections.join_next(), if !connections.is_empty() => {}
-                accepted = listener.accept() => match accepted {
+                accepted = accepting.next(&mut listener) => match accepted {
                     Ok(stream) => {
                         let service = Arc::clone(&service);
                         let info = Arc::clone(&info);
                         let closing = closing.clone();
+                        let reverse = Arc::clone(&reverse);
+                        let reverse_key = Arc::clone(&reverse_key);
                         connections.spawn(async move {
+                            let opened = tokio::select! {
+                                opened = reverse::sort(stream, &reverse_key) => opened,
+                                () = closing.cancelled() => return,
+                            };
+                            let stream = match opened {
+                                Ok(Opened::Client(stream)) => stream,
+                                Ok(Opened::Reverse { peer, stream }) => {
+                                    reverse(peer, stream);
+                                    return;
+                                }
+                                Err(error) if error.kind() == io::ErrorKind::PermissionDenied => {
+                                    tracing::warn!(%error, "dropped a reverse channel");
+                                    return;
+                                }
+                                Err(error) => {
+                                    tracing::debug!(%error, "dropped a connection that opened wrongly");
+                                    return;
+                                }
+                            };
                             let served = rho_protocol::serve_connection(
                                 stream,
                                 &info,
@@ -251,9 +315,6 @@ impl BoundDaemon {
                             }
                         });
                     }
-                    Err(error) if is_transient_accept_error(&error) => {
-                        tracing::debug!(%error, "accept failed");
-                    }
                     Err(error) => {
                         tracing::error!(%error, "accept failed; shutting down");
                         shutdown.request(Ending::Stop, |_| {});
@@ -267,7 +328,8 @@ impl BoundDaemon {
         // instead. A restarting one holds it as the platform's restart
         // needs: where the new run inherits the socket, that client waits in
         // its backlog.
-        let listener = match (&result, shutdown.ending()) {
+        let ending = shutdown.ending();
+        let listener = match (&result, ending) {
             (Ok(()), Ending::Restart) => {
                 tracing::info!("rho daemon restarting");
                 listener.hold_for_restart();
@@ -279,6 +341,7 @@ impl BoundDaemon {
                 None
             }
         };
+        before_closing(ending).await;
         // Connections stop reading now, so this waits only for the requests
         // they have already read.
         closing.cancel();
@@ -324,17 +387,6 @@ fn remove_daemon_files(paths: &DaemonPaths) {
             }
         }
     }
-}
-
-/// Accept errors caused by one connection rather than by the listener.
-fn is_transient_accept_error(error: &io::Error) -> bool {
-    matches!(
-        error.kind(),
-        io::ErrorKind::ConnectionAborted
-            | io::ErrorKind::ConnectionReset
-            | io::ErrorKind::Interrupted
-            | io::ErrorKind::WouldBlock
-    )
 }
 
 #[cfg(test)]

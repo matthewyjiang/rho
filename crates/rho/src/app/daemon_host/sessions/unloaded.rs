@@ -13,23 +13,27 @@ use super::{
     engine::Engine,
     engine_replay::saved_engine,
     open::open_to_read,
-    opening::opening_feed,
+    opening::{command_menu, opening_feed},
     options::available_auths,
-    reopen::{saved_to_read, saved_workspace},
+    reopen::{saved_to_read, saved_workspace, ReopenGuard},
     worktree::{Restore, Restored},
     writing, Feed, Sessions,
 };
 use crate::{
     app::daemon_host::jobs::{JobId, JobRecord, SessionJob},
-    session::SessionEngine,
+    session::{HandedOff, SessionEngine, TurnEngine},
 };
 
 impl Sessions {
-    /// Saved session `id`, which the daemon has not loaded, read from what
-    /// its run left: opened only to be read (see [`open_to_read`]) and shut
-    /// down again, its worktree restored for the read and removed again.
-    /// Its reopen lock is held.
-    pub(super) async fn read_unloaded(&self, id: &SessionId) -> Result<Unloaded, RpcError> {
+    /// The saved session whose reopen lock `reopening` holds through the
+    /// read, which the daemon has not loaded, read from what its run left:
+    /// opened only to be read (see [`open_to_read`]) and shut down again,
+    /// its worktree restored for the read and removed again.
+    pub(super) async fn read_unloaded(
+        &self,
+        reopening: &ReopenGuard<'_>,
+    ) -> Result<Unloaded, RpcError> {
+        let id = reopening.id();
         let mut last = match self.jobs.session_job(id) {
             SessionJob::Busy(job) => return Err(writing(&job, id)),
             SessionJob::Last(record) => Some(*record),
@@ -37,11 +41,13 @@ impl Sessions {
         };
         // Read from what its run left, with no worktree to restore.
         let workspace = saved_workspace(id).await?;
-        if let Some(engine) = saved_engine(workspace.clone(), id).await? {
+        let TurnEngine { engine, handed_off } = saved_engine(workspace.clone(), id).await?;
+        if let Some(engine) = engine {
             let run = self.jobs.last_writer(id).map(Box::new);
             return Ok(Unloaded::Engine {
                 workspace,
                 engine: Box::new(engine),
+                handed_off: handed_off.map(Box::new),
                 run,
             });
         }
@@ -83,7 +89,9 @@ impl Sessions {
             &runtime,
             &opened.config,
             &available_auths(runtime.credentials()).await,
+            &command_menu(&runtime, &opened.config),
         );
+        self.seed_unloaded(id, &feed).await?;
         // Unloaded, so nothing of it runs or wakes it: it is settled.
         feed.update_activity(|| false);
         feed.close(DetachReason::NotLoaded);
@@ -103,6 +111,8 @@ pub(super) enum Unloaded {
     Engine {
         workspace: PathBuf,
         engine: Box<SessionEngine>,
+        /// How a handoff to that engine left it, if one did.
+        handed_off: Option<Box<HandedOff>>,
         /// The job that last wrote it.
         run: Option<Box<JobRecord>>,
     },

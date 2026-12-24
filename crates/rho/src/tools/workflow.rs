@@ -23,9 +23,12 @@ pub(crate) fn sdk_bundle(
     max_output_bytes: usize,
     caller: ToolCaller,
 ) -> StaticToolBundle {
-    StaticToolBundle::new(vec![Arc::new(
-        WorkflowTool::new(service, max_output_bytes).with_caller(caller),
-    )])
+    StaticToolBundle::script_only(
+        vec![Arc::new(
+            WorkflowTool::new(service, max_output_bytes).with_caller(caller),
+        )],
+        "`workflow`: validate, plan, run, inspect, cancel or resume a durable Starlark workflow",
+    )
 }
 
 /// Typed operations accepted by the model-facing workflow tool.

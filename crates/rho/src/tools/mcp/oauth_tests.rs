@@ -12,7 +12,7 @@ use sha2::Digest;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
 use super::*;
-use crate::tools::mcp::config::McpOAuthConfig;
+use crate::tools::mcp::config::{McpOAuth, McpOAuthConfig};
 
 const IDENTITY: &str = "docs";
 
@@ -38,48 +38,81 @@ fn header_map(pairs: &[(&str, &str)]) -> HashMap<HeaderName, HeaderValue> {
         .collect()
 }
 
+/// Authorizes the MCP endpoint at `url` as `opt_in` says, sending no headers.
+async fn authorize_at(
+    url: &str,
+    opt_in: OptIn,
+    mode: McpAuthorizationMode,
+    tokens: Arc<MemoryCredentialStore>,
+    prompt: AuthorizationPrompt,
+) -> anyhow::Result<Prepared> {
+    let (config, headers) = (McpOAuthConfig::default(), header_map(&[]));
+    let server = login::McpServerAuth {
+        identity: IDENTITY,
+        url,
+        config: &config,
+        headers: &headers,
+        tokens,
+    };
+    authorize(&server, opt_in, mode, prompt).await
+}
+
 // Failure mode: Rho starts a browser login even though the user already told
-// it which credential to send, minting a second identity nobody asked for.
+// it which credential to send, minting a second identity nobody asked for, or
+// a plugin's server asks for a sign-in only the user's config may ask for.
 // Owner layer: the MCP OAuth authorization plan.
 #[test]
 fn a_configured_authorization_header_suppresses_the_oauth_flow() {
-    let oauth = McpOAuthConfig::default();
+    let table = McpOAuthConfig {
+        client_id: Some("issued".into()),
+        scopes: Vec::new(),
+    };
+    let configured = McpOAuth::Configured(table.clone());
+    let run = |config: McpOAuthConfig, opt_in| {
+        AuthorizationPlan::Run(std::borrow::Cow::Owned(config), opt_in)
+    };
     let cases = [
         (
-            "no oauth table",
-            None,
+            "no oauth table is discovered",
+            McpOAuth::Discover,
+            header_map(&[]),
+            run(McpOAuthConfig::default(), OptIn::Discovered),
+        ),
+        (
+            "oauth table alone",
+            configured.clone(),
+            header_map(&[]),
+            run(table.clone(), OptIn::Configured),
+        ),
+        (
+            "a plugin's server never signs in",
+            McpOAuth::Off,
             header_map(&[]),
             AuthorizationPlan::Skip,
         ),
         (
-            "oauth table alone",
-            Some(&oauth),
-            header_map(&[]),
-            AuthorizationPlan::Run(&oauth),
-        ),
-        (
             "explicit Authorization header wins",
-            Some(&oauth),
+            configured.clone(),
             header_map(&[("authorization", "Bearer configured-token")]),
             AuthorizationPlan::Skip,
         ),
         (
-            "header name casing does not matter",
-            Some(&oauth),
+            "and wins over discovery",
+            McpOAuth::Discover,
             header_map(&[("Authorization", "Bearer configured-token")]),
             AuthorizationPlan::Skip,
         ),
         (
             "an unrelated header does not suppress",
-            Some(&oauth),
+            configured.clone(),
             header_map(&[("x-tenant", "acme")]),
-            AuthorizationPlan::Run(&oauth),
+            run(table.clone(), OptIn::Configured),
         ),
     ];
 
-    for (label, configured, headers, expected) in cases {
+    for (label, oauth, headers, expected) in cases {
         assert_eq!(
-            authorization_plan(IDENTITY, configured, &headers),
+            authorization_plan(IDENTITY, &oauth, &headers),
             expected,
             "{label}"
         );
@@ -174,37 +207,65 @@ fn a_plaintext_oauth_endpoint_is_refused() {
 }
 
 // Failure mode: a context that cannot open a browser waits for one anyway, or
-// fails with a reason that does not tell the user what to do next.
+// a server the config never opted into OAuth opens a browser by itself, from
+// a terminal's `rho run` or anywhere else, instead of waiting for a person to
+// choose to sign in.
 // Owner layer: the MCP OAuth entry point.
 #[tokio::test]
-async fn a_non_interactive_context_refuses_the_browser_login() {
-    let server = FakeAuthorizationServer::start(ProtectedResourceDocument::Wellformed).await;
-    let error = authorize(
-        IDENTITY,
-        &server.mcp_url(),
-        &McpOAuthConfig::default(),
-        &header_map(&[]),
-        McpAuthorizationMode::NonInteractive,
-        Arc::new(MemoryCredentialStore::default()),
-        no_browser(),
-    )
-    .await
-    .expect_err("a browser login must not start here");
+async fn only_a_person_starts_a_browser_login() {
+    for (opt_in, mode) in [
+        (OptIn::Configured, McpAuthorizationMode::NonInteractive),
+        (OptIn::Discovered, McpAuthorizationMode::Interactive),
+        (OptIn::Discovered, McpAuthorizationMode::NonInteractive),
+    ] {
+        let server = FakeAuthorizationServer::start(ProtectedResourceDocument::Wellformed).await;
+        let prepared = authorize_at(
+            &server.mcp_url(),
+            opt_in,
+            mode,
+            Arc::new(MemoryCredentialStore::default()),
+            no_browser(),
+        )
+        .await
+        .expect("a server without tokens needs a sign-in");
 
-    let reported = format!("{error:#}");
-    assert!(
-        reported.contains("cannot open a browser"),
-        "unexpected reason: {reported}"
-    );
-    assert!(
-        reported.contains("Start Rho interactively"),
-        "the error must say what to do instead: {reported}"
-    );
-    assert_eq!(
-        server.token_requests().len(),
-        0,
-        "nothing may be exchanged without a login"
-    );
+        assert!(
+            matches!(prepared, Prepared::NeedsLogin(_)),
+            "{opt_in:?} in {mode:?}: {prepared:?}"
+        );
+        assert_eq!(
+            (server.registrations().len(), server.token_requests().len()),
+            (0, 0),
+            "{opt_in:?} in {mode:?}: nothing may be registered or exchanged without a login"
+        );
+    }
+}
+
+// Failure mode: a server whose config has no `oauth` table, and that needs no
+// OAuth, stops connecting because Rho now looks for OAuth first.
+// Owner layer: OAuth discovery of servers without an `oauth` table.
+#[tokio::test]
+async fn a_server_that_needs_no_oauth_connects_as_configured() {
+    for document in [
+        ProtectedResourceDocument::NoAuthorization,
+        ProtectedResourceDocument::Malformed,
+    ] {
+        let server = FakeAuthorizationServer::start(document).await;
+        let client = authorize_at(
+            &server.mcp_url(),
+            OptIn::Discovered,
+            McpAuthorizationMode::Interactive,
+            Arc::new(MemoryCredentialStore::default()),
+            no_browser(),
+        )
+        .await
+        .expect("it connects as configured");
+
+        assert!(
+            matches!(client, Prepared::Client(McpHttpClient::Default)),
+            "{document:?}: {client:?}"
+        );
+    }
 }
 
 // Failure mode: a broken or missing discovery document is read as "this server
@@ -213,11 +274,9 @@ async fn a_non_interactive_context_refuses_the_browser_login() {
 #[tokio::test]
 async fn a_malformed_discovery_document_fails_with_a_reason() {
     let server = FakeAuthorizationServer::start(ProtectedResourceDocument::Malformed).await;
-    let error = authorize(
-        IDENTITY,
+    let error = authorize_at(
         &server.mcp_url(),
-        &McpOAuthConfig::default(),
-        &header_map(&[]),
+        OptIn::Configured,
         McpAuthorizationMode::Interactive,
         Arc::new(MemoryCredentialStore::default()),
         no_browser(),
@@ -270,11 +329,9 @@ async fn the_browser_login_derives_an_s256_challenge_and_stores_the_token() {
         query
     });
 
-    let client = authorize(
-        IDENTITY,
+    let client = authorize_at(
         &server.mcp_url(),
-        &McpOAuthConfig::default(),
-        &header_map(&[]),
+        OptIn::Configured,
         McpAuthorizationMode::Interactive,
         credentials.clone(),
         AuthorizationPrompt::Captured(prompt_sender),
@@ -297,6 +354,11 @@ async fn the_browser_login_derives_an_s256_challenge_and_stores_the_token() {
         authorize_query.get("resource").map(String::as_str),
         Some(server.mcp_url().as_str()),
         "the RFC 8707 resource indicator must name this MCP server"
+    );
+    assert_eq!(
+        authorize_query.get("scope").map(String::as_str),
+        Some("mcp"),
+        "the scopes the 401 named, not every scope the metadata lists"
     );
     let verifier = token_form.get("code_verifier").expect("a PKCE verifier");
     let derived = base64::engine::general_purpose::URL_SAFE_NO_PAD
@@ -322,7 +384,7 @@ async fn the_browser_login_derives_an_s256_challenge_and_stores_the_token() {
 
     // The token is usable and persisted, so the next session does not log in
     // or register again.
-    let McpHttpClient::Authorized(authorized) = client else {
+    let Prepared::Client(McpHttpClient::Authorized(authorized)) = client else {
         panic!("an OAuth server must produce an authorized client");
     };
     assert_eq!(
@@ -362,11 +424,9 @@ async fn an_expired_access_token_is_refreshed_without_a_browser() {
 
     // No prompt is wired up: needing one here would fail the test rather than
     // silently open a browser.
-    let client = authorize(
-        IDENTITY,
+    let client = authorize_at(
         &server.mcp_url(),
-        &McpOAuthConfig::default(),
-        &header_map(&[]),
+        OptIn::Discovered,
         McpAuthorizationMode::NonInteractive,
         credentials.clone(),
         no_browser(),
@@ -374,7 +434,7 @@ async fn an_expired_access_token_is_refreshed_without_a_browser() {
     .await
     .expect("stored credentials must be reused");
 
-    let McpHttpClient::Authorized(authorized) = client else {
+    let Prepared::Client(McpHttpClient::Authorized(authorized)) = client else {
         panic!("an OAuth server must produce an authorized client");
     };
     assert_eq!(
@@ -407,6 +467,42 @@ async fn an_expired_access_token_is_refreshed_without_a_browser() {
         .unwrap()
         .expect("the refreshed token is persisted");
     assert!(stored.contains("refreshed-access-token"));
+}
+
+// Failure mode: a login that lapsed, an expired access token with no
+// refresh token, reads as stored tokens, so the server fails to start
+// instead of asking for the sign-in that would fix it.
+// Owner layer: stored-credential reuse and refresh.
+#[tokio::test]
+async fn a_login_that_no_longer_refreshes_needs_a_sign_in() {
+    let server = FakeAuthorizationServer::start(ProtectedResourceDocument::Wellformed).await;
+    let credentials = Arc::new(MemoryCredentialStore::default());
+    let lapsed = serde_json::json!({
+        "client_id": "registered-client-id",
+        "token_response": {
+            "access_token": "stale-access-token",
+            "token_type": "bearer",
+            "expires_in": 60,
+        },
+        "granted_scopes": ["mcp"],
+        "token_received_at": 1_700_000_000_u64,
+        "issuer": serde_json::Value::Null,
+    });
+    credentials
+        .set_secret(&store::account_name(IDENTITY), &lapsed.to_string())
+        .unwrap();
+
+    let prepared = authorize_at(
+        &server.mcp_url(),
+        OptIn::Discovered,
+        McpAuthorizationMode::NonInteractive,
+        credentials,
+        no_browser(),
+    )
+    .await
+    .expect("a lapsed login is not an error");
+
+    assert!(matches!(prepared, Prepared::NeedsLogin(_)), "{prepared:?}");
 }
 
 // Failure mode: a token reaches the config inventory or `rho mcp list --json`,
@@ -465,7 +561,7 @@ fn the_oauth_table_is_parsed_strictly() {
     };
     assert_eq!(
         oauth,
-        Some(McpOAuthConfig {
+        McpOAuth::Configured(McpOAuthConfig {
             client_id: Some("c".into()),
             scopes: vec!["a".into(), "b".into()],
         })
@@ -473,8 +569,14 @@ fn the_oauth_table_is_parsed_strictly() {
 
     // An empty table is the bare opt-in.
     assert!(parse("[oauth]\n").is_ok());
-    // No table at all leaves the server unauthorized.
-    assert!(parse("").is_ok());
+    // No table at all leaves OAuth to discovery.
+    assert!(matches!(
+        parse("").unwrap().transport,
+        crate::tools::mcp::config::McpTransport::StreamableHttp {
+            oauth: McpOAuth::Discover,
+            ..
+        }
+    ));
 
     for rejected in [
         "[oauth]\nclientid = \"c\"\n",
@@ -497,10 +599,12 @@ fn form_fields(body: &str) -> HashMap<String, String> {
 }
 
 /// Whether the protected resource metadata document parses.
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum ProtectedResourceDocument {
     Wellformed,
     Malformed,
+    /// The MCP endpoint lets an unauthenticated request in.
+    NoAuthorization,
 }
 
 #[derive(Default)]
@@ -623,12 +727,16 @@ fn route(
     match (method, path) {
         // The unauthenticated probe: a 401 pointing at the protected resource
         // metadata document, exactly as the authorization spec describes.
+        ("POST", "/mcp") if document == ProtectedResourceDocument::NoAuthorization => {
+            json_response(&serde_json::json!({"jsonrpc": "2.0", "id": 0, "result": {}}))
+        }
         ("POST", "/mcp") => format!(
             "HTTP/1.1 401 Unauthorized\r\nwww-authenticate: Bearer resource_metadata=\"{origin}/.well-known/oauth-protected-resource\", scope=\"mcp\"\r\ncontent-length: 0\r\nconnection: close\r\n\r\n"
         ),
         ("GET", "/.well-known/oauth-protected-resource")
         | ("GET", "/.well-known/oauth-protected-resource/mcp") => match document {
-            ProtectedResourceDocument::Wellformed => json_response(&serde_json::json!({
+            ProtectedResourceDocument::Wellformed
+            | ProtectedResourceDocument::NoAuthorization => json_response(&serde_json::json!({
                 "resource": format!("{origin}/mcp"),
                 "authorization_servers": [origin],
                 "scopes_supported": ["mcp"],

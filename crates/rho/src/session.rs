@@ -11,20 +11,24 @@ use uuid::Uuid;
 #[cfg(test)]
 use rho_providers::model::ContentBlock;
 use rho_providers::model::Message;
-use rho_sdk::SessionSnapshot;
 #[cfg(test)]
 use rho_sdk::{CompactionState, Revision, SessionId};
 
 mod agent_identity;
 mod append_cursor;
 pub(crate) mod catalog;
+pub(crate) mod child_choice;
 mod delete;
+mod display_marks;
 mod display_rows;
 mod engine;
+mod engine_change;
 mod id_match;
 mod index;
+mod instructions;
 mod layout;
 mod lease;
+mod loaded_history;
 mod mark;
 mod persistence;
 pub(crate) mod recall;
@@ -35,6 +39,7 @@ mod search_journal;
 pub(crate) mod search_page;
 mod search_scope;
 mod search_window;
+pub(crate) mod seen_files;
 mod snapshot_delta;
 mod snapshot_store;
 #[cfg(test)]
@@ -44,10 +49,13 @@ mod summary_tests;
 #[path = "session_tests.rs"]
 mod tests;
 mod title;
+mod transcript;
 pub(crate) mod tree;
+mod tree_reader;
 #[cfg(test)]
 #[path = "session_tree_tests.rs"]
 mod tree_tests;
+pub(crate) mod uploads;
 #[cfg(test)]
 #[path = "session_version_tests.rs"]
 mod version_tests;
@@ -61,21 +69,22 @@ pub(crate) use layout::session_root_in;
 use persistence::{parse_timestamp, session_root, unix_timestamp_secs, SessionStore};
 #[cfg(test)]
 use persistence::{
-    read_entries, session_dir_in_root, summarize_session_file, SessionEntry, SESSION_VERSION,
+    read_entries, session_dir_in_root, summarize_session_file, SessionEntry, MAX_SESSION_VERSION,
 };
 
-pub(crate) use agent_identity::SavedAgent;
+pub(crate) use agent_identity::{SavedAgent, SavedRoot};
 pub use delete::{is_cross_project, DeleteOptions, DeleteOutcome};
-pub(crate) use delete::{
-    is_in_use, CleanupFailure, CleanupOutcome, ExactDelete, RunNotFinished, WorkspaceDeleteOutcome,
-};
+pub(crate) use delete::{BatchDeleteOutcome, CleanupOutcome, ExactDelete, RunNotFinished};
 pub(crate) use engine::{PromptRow, RunArtifacts, SessionEngine};
+pub(crate) use engine_change::{HandedOff, TurnEngine};
 pub(crate) use id_match::SavedInManyWorkspaces;
 pub(crate) use lease::{is_held_alone, InUseBy, SessionInUse};
 use lease::{LeasePurpose, SessionLease};
 pub(crate) use mark::{MarkChange, NewMark, SessionMark};
 pub(crate) use persistence::NoSessionFound;
 pub(crate) use title::TitleRejected;
+pub(crate) use transcript::SnapshotError;
+pub(crate) use tree_reader::{read_saved_tree, KeptByAgent, TreeReader};
 pub(crate) use workspace_scope::Workspace;
 
 #[derive(Clone, Debug)]
@@ -86,6 +95,7 @@ pub struct Session {
     cwd: PathBuf,
     workspace_key: String,
     write_lock: Arc<Mutex<AppendCursor>>,
+    prepared_instructions: instructions::Prepared,
     lease: SessionLease,
 }
 
@@ -112,6 +122,11 @@ pub struct SessionSummary {
     /// The session that started this one through session control, by id:
     /// see `SessionProvenance::started_by`.
     pub started_by: Option<String>,
+    /// The runtime that runs the session's turns, where its file names one:
+    /// the one the latest handoff on the active branch moved them to, else
+    /// the one its header names. `None` leaves it to [`Self::agent`]
+    /// ([`Self::runtime`]).
+    pub(crate) runs_on: Option<rho_protocol::AgentRuntime>,
     /// How a person has marked the session, if they have. Kept in the
     /// index alone: a summary read from the transcript has none.
     pub(crate) mark: Option<SessionMark>,
@@ -149,6 +164,12 @@ pub(crate) enum SessionOrigin {
 }
 
 impl SessionSummary {
+    /// The runtime that runs the session's turns.
+    pub(crate) fn runtime(&self) -> rho_protocol::AgentRuntime {
+        self.runs_on
+            .unwrap_or_else(|| crate::agent::session_engine(self.agent.as_deref()).into())
+    }
+
     /// Whether person-facing listings show this session: its origin is
     /// person-facing, or the file predates origins.
     pub(crate) fn is_person_facing(&self) -> bool {
@@ -211,27 +232,6 @@ pub(crate) enum SessionPersistence {
     /// subagents such a run starts, since their parent is nowhere on disk;
     /// its Claude subagents discard their Claude sessions.
     Ephemeral,
-}
-
-/// Which saved sessions a listing returns.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum SessionListing {
-    /// The sessions a person picks from: pickers, `rho sessions`,
-    /// `--continue` and ACP lists. Only person-facing origins (see
-    /// [`SessionOrigin::is_person_facing`]) and files older than origins.
-    PersonFacing,
-    /// Every saved session: exact-id lookups and bulk deletes that must not
-    /// strand a hidden session's files.
-    Everything,
-}
-
-impl SessionListing {
-    fn retain(self, sessions: &mut Vec<SessionSummary>) {
-        match self {
-            Self::PersonFacing => sessions.retain(SessionSummary::is_person_facing),
-            Self::Everything => {}
-        }
-    }
 }
 
 /// Exact identity for a session within its owning workspace. A child
@@ -388,7 +388,7 @@ impl Session {
             LeasePurpose::Open,
         )?;
         let tree = tree::SessionTree::load(&resolved.path)?;
-        let history = persistence::history_from_tree(&tree)?;
+        let history = loaded_history::history_from_tree(&tree)?;
         let session = Self::from_parts_with_lease(
             session_root,
             resolved.cwd,
@@ -484,17 +484,35 @@ impl Session {
             .ok()
             .flatten();
 
+        Self::export_tree(
+            tree,
+            record.summary.id,
+            record.summary.cwd,
+            record.summary.created_at,
+            record.summary.updated_at,
+            title,
+        )
+    }
+
+    fn export_tree(
+        tree: tree::SessionTree,
+        id: String,
+        cwd: PathBuf,
+        created_at: u64,
+        updated_at: u64,
+        title: Option<String>,
+    ) -> anyhow::Result<SessionExport> {
         let messages = match tree.active_leaf_id() {
-            Some(active_leaf_id) => persistence::insert_interrupted_display_placeholders(
+            Some(active_leaf_id) => loaded_history::insert_interrupted_display_placeholders(
                 tree.projected_display(active_leaf_id)?,
             ),
             None => Vec::new(),
         };
         Ok(SessionExport {
-            id: record.summary.id,
-            cwd: record.summary.cwd,
-            created_at: record.summary.created_at,
-            updated_at: record.summary.updated_at,
+            id,
+            cwd,
+            created_at,
+            updated_at,
             title,
             messages: messages
                 .into_iter()
@@ -504,30 +522,6 @@ impl Session {
                 })
                 .collect(),
         })
-    }
-
-    pub(crate) fn stored_agent_identity(&self) -> anyhow::Result<Option<(String, String)>> {
-        agent_identity::read_agent_identity(&self.path)
-    }
-
-    /// The root agent the session reopens under: its own agent, or the
-    /// root `/agent:` rebound it from. `None` for a delegated session
-    /// written before launch identities were saved; an error for a root
-    /// session whose header names no agent.
-    pub(crate) fn root_agent(&self) -> anyhow::Result<Option<SavedAgent>> {
-        agent_identity::read_root_agent(&self.path)
-    }
-
-    /// Rebinds the session to a delegated child agent, only before any
-    /// history has been persisted. An initial snapshot is committed atomically
-    /// with the identity so reload cannot observe half of the child binding.
-    pub(crate) fn rebind_fresh_delegated_agent(
-        &self,
-        agent_id: &str,
-        fingerprint: &str,
-        initial_snapshot: Option<&SessionSnapshot>,
-    ) -> anyhow::Result<()> {
-        self.rewrite_fresh_delegated_identity(agent_id, fingerprint, initial_snapshot)
     }
 
     /// The host that created the session, or `None` for a file written
@@ -546,41 +540,16 @@ impl Session {
         agent_identity::read_subagent_parent(&self.path)
     }
 
-    /// The child agent id when the session was rebound as a delegated agent.
-    pub(crate) fn delegated_agent_id(&self) -> anyhow::Result<Option<String>> {
-        agent_identity::read_delegated_agent_id(&self.path)
+    /// Lists the sessions a person picks from in workspace `cwd`, newest
+    /// first: those of person-facing origins (see
+    /// [`SessionOrigin::is_person_facing`]) and those older than origins.
+    pub(crate) fn list(cwd: &Path) -> anyhow::Result<Vec<SessionSummary>> {
+        Self::list_in_root(&session_root()?, cwd)
     }
 
-    /// Resume check that accepts the current fingerprint or an exact legacy
-    /// v1 fingerprint for definitions whose behavior still maps to the old
-    /// encoding.
-    pub(crate) fn validate_agent_definition_identity(
-        &self,
-        definition: &crate::agent::AgentDefinition,
-    ) -> anyhow::Result<()> {
-        agent_identity::validate(&self.path, definition)
-    }
-
-    /// [`Self::validate_agent_definition_identity`] for session `target`,
-    /// read without opening the session, which another process may hold.
-    pub(crate) fn validate_agent_definition_identity_of(
-        target: &SessionTarget,
-        definition: &crate::agent::AgentDefinition,
-    ) -> anyhow::Result<()> {
-        let resolved =
-            SessionStore::new(&session_root()?, &target.cwd).resolve_in_workspace(&target.id)?;
-        agent_identity::validate(&resolved.path, definition)
-    }
-
-    /// Lists `listing`'s sessions in workspace `cwd`, newest first.
-    pub(crate) fn list(cwd: &Path, listing: SessionListing) -> anyhow::Result<Vec<SessionSummary>> {
-        Self::list_in_root(&session_root()?, cwd, listing)
-    }
-
-    /// Lists `listing`'s sessions across every workspace under the session
-    /// root, newest first.
-    pub(crate) fn list_all(listing: SessionListing) -> anyhow::Result<Vec<SessionSummary>> {
-        Self::list_all_in_root(&session_root()?, listing)
+    /// As [`Self::list`], across every workspace under the session root.
+    pub(crate) fn list_all() -> anyhow::Result<Vec<SessionSummary>> {
+        Self::list_all_in_root(&session_root()?)
     }
 
     /// Lists sessions whose recorded workspace path is no longer a directory.
@@ -589,10 +558,6 @@ impl Session {
     /// inaccessible workspace as deleted.
     pub(crate) fn list_missing_workspaces() -> anyhow::Result<Vec<SessionSummary>> {
         delete::list_missing_workspaces_in_root(&session_root()?)
-    }
-
-    pub(crate) fn workspace_directory_is_missing(cwd: &Path) -> anyhow::Result<bool> {
-        delete::workspace_directory_is_missing(cwd)
     }
 
     pub(crate) fn cleanup_missing_targets(
@@ -663,7 +628,7 @@ impl Session {
     pub(crate) fn delete_targets(
         targets: &[SessionTarget],
         options: DeleteOptions,
-    ) -> anyhow::Result<WorkspaceDeleteOutcome> {
+    ) -> anyhow::Result<BatchDeleteOutcome> {
         delete::delete_targets_in_roots(
             &session_root()?,
             &crate::paths::rho_dir()?.join("subagents"),
@@ -728,13 +693,9 @@ impl Session {
         SessionStore::new(session_root, &resolved.cwd).title(&resolved.id)
     }
 
-    fn list_in_root(
-        session_root: &Path,
-        cwd: &Path,
-        listing: SessionListing,
-    ) -> anyhow::Result<Vec<SessionSummary>> {
+    fn list_in_root(session_root: &Path, cwd: &Path) -> anyhow::Result<Vec<SessionSummary>> {
         let mut sessions = SessionStore::new(session_root, cwd).list()?;
-        listing.retain(&mut sessions);
+        sessions.retain(SessionSummary::is_person_facing);
         Ok(sessions)
     }
 
@@ -742,9 +703,8 @@ impl Session {
     pub(crate) fn list_in_root_for_test(
         session_root: &Path,
         cwd: &Path,
-        listing: SessionListing,
     ) -> anyhow::Result<Vec<SessionSummary>> {
-        Self::list_in_root(session_root, cwd, listing)
+        Self::list_in_root(session_root, cwd)
     }
 
     #[cfg(test)]
@@ -767,12 +727,9 @@ impl Session {
         Self::set_generated_title_in_root(session_root, cwd, id_prefix, title)
     }
 
-    pub(crate) fn list_all_in_root(
-        session_root: &Path,
-        listing: SessionListing,
-    ) -> anyhow::Result<Vec<SessionSummary>> {
+    pub(crate) fn list_all_in_root(session_root: &Path) -> anyhow::Result<Vec<SessionSummary>> {
         let mut sessions = index::list_all_sessions(session_root)?;
-        listing.retain(&mut sessions);
+        sessions.retain(SessionSummary::is_person_facing);
         Ok(sessions)
     }
 
@@ -822,21 +779,14 @@ impl Session {
     }
 
     /// Creates the file of session `id`, which came from `provenance` as
-    /// the agent `agent_id` with `agent_fingerprint`.
+    /// the agent `agent`.
     pub(crate) fn create_with_id(
         cwd: &Path,
         id: &str,
-        agent_id: &str,
-        agent_fingerprint: &str,
+        agent: &SavedAgent,
         provenance: SessionProvenance,
     ) -> anyhow::Result<Self> {
-        Self::create_with_id_in_root(
-            &session_root()?,
-            cwd,
-            id,
-            Some((agent_id, agent_fingerprint)),
-            provenance,
-        )
+        Self::create_with_id_in_root(&session_root()?, cwd, id, Some(agent), provenance)
     }
 
     #[cfg(test)]
@@ -886,7 +836,7 @@ impl Session {
             session_root,
             cwd,
             &Uuid::new_v4().to_string(),
-            Some((agent_id, agent_fingerprint)),
+            Some(&SavedAgent::named(agent_id, agent_fingerprint)),
             SessionOrigin::Interactive.into(),
         )
     }
@@ -895,7 +845,7 @@ impl Session {
         session_root: &Path,
         cwd: &Path,
         id: &str,
-        agent: Option<(&str, &str)>,
+        agent: Option<&SavedAgent>,
         provenance: SessionProvenance,
     ) -> anyhow::Result<Self> {
         let store = SessionStore::new(session_root, cwd);
@@ -956,6 +906,7 @@ impl Session {
             session_root: session_root.to_path_buf(),
             cwd,
             write_lock: Arc::new(Mutex::new(AppendCursor::default())),
+            prepared_instructions: Default::default(),
             lease,
         }
     }
@@ -984,6 +935,12 @@ impl Session {
     /// Elided tool-result originals owned by this folder-layout session.
     pub(crate) fn recall_dir(&self) -> Option<PathBuf> {
         persistence::SessionUnit::from_path(&self.path)?.recall_dir()
+    }
+
+    /// Where this folder-layout session keeps what its agent saw of files
+    /// (see [`rho_tools::SeenFiles`]).
+    fn seen_files_log(&self) -> Option<PathBuf> {
+        persistence::SessionUnit::from_path(&self.path)?.seen_files_log()
     }
 
     pub fn id(&self) -> &str {

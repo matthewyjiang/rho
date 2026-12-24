@@ -23,13 +23,15 @@ pub(super) enum CommandPaletteKeyOutcome {
 
 impl App {
     /// What decides which commands and arguments are on offer. The session
-    /// says itself whether its model has a fast mode.
+    /// advertises its own model capabilities, and what its runtime cannot do.
     pub(super) fn command_context(&self) -> commands::CommandContext {
         commands::CommandContext {
+            persistent_reasoning_supported: self.persistent_reasoning.is_some(),
             fast_mode_supported: self
                 .daemon_options
                 .as_ref()
                 .is_some_and(|options| options.fast_mode.is_some()),
+            engine: Arc::clone(&self.session_engine),
         }
     }
 
@@ -93,7 +95,12 @@ impl App {
                 None => format!("/{}", command.name),
             },
             description: command.description.clone(),
-            kind: CommandChoiceKind::SessionCommand,
+            kind: CommandChoiceKind::SessionCommand {
+                input: match command.input_hint {
+                    Some(_) => commands::CommandInput::Takes,
+                    None => commands::CommandInput::Bare,
+                },
+            },
         };
         let mut builtins = commands::matching_commands(&prefix);
         builtins.retain(|command| context.is_discoverable(command.id));
@@ -221,19 +228,25 @@ impl App {
             (KeyModifiers::NONE, KeyCode::Tab) => {
                 if let Some(choice) = selected_command(&matches, self.input_ui.command_selection())
                 {
-                    self.complete_command_choice(&choice);
-                    self.input_ui.set_command_palette_dismissed(false);
-                    self.clamp_command_selection();
+                    self.complete_and_keep_palette(&choice);
                 }
                 CommandPaletteKeyOutcome::Handled
             }
             (KeyModifiers::NONE, KeyCode::Enter) => {
-                if let Some(choice) = selected_command(&matches, self.input_ui.command_selection())
+                let Some(choice) = selected_command(&matches, self.input_ui.command_selection())
                     .filter(|choice| self.enter_completes_choice(choice))
+                else {
+                    return CommandPaletteKeyOutcome::Submit;
+                };
+                // A row that leaves its argument to type completes as Tab
+                // does, since the command cannot run without it.
+                if matches!(choice.kind, CommandChoiceKind::BuiltinArgument(argument) if argument.awaits_argument())
                 {
-                    self.complete_command_choice(&choice);
-                    self.clamp_command_selection();
+                    self.complete_and_keep_palette(&choice);
+                    return CommandPaletteKeyOutcome::Handled;
                 }
+                self.complete_command_choice(&choice);
+                self.clamp_command_selection();
                 CommandPaletteKeyOutcome::Submit
             }
             (KeyModifiers::NONE, KeyCode::Esc) => {
@@ -242,6 +255,14 @@ impl App {
             }
             _ => CommandPaletteKeyOutcome::Ignored,
         }
+    }
+
+    /// Tab's completion: `choice` folds into the composer, and the palette
+    /// stays open for what follows it.
+    fn complete_and_keep_palette(&mut self, choice: &CommandChoice) {
+        self.complete_command_choice(choice);
+        self.input_ui.set_command_palette_dismissed(false);
+        self.clamp_command_selection();
     }
 
     /// Whether Enter folds the highlighted palette row into the composer
@@ -255,7 +276,7 @@ impl App {
     /// blind Enter must not spend that offer on the first row.
     pub(super) fn enter_completes_choice(&self, choice: &CommandChoice) -> bool {
         match choice.kind {
-            CommandChoiceKind::Builtin(_) | CommandChoiceKind::SessionCommand => true,
+            CommandChoiceKind::Builtin(_) | CommandChoiceKind::SessionCommand { .. } => true,
             CommandChoiceKind::BuiltinArgument(_) => self.input_ui.command_selection_explicit(),
             CommandChoiceKind::McpPromptArgument { .. } => {
                 self.input_ui.command_selection_explicit()
@@ -288,10 +309,15 @@ impl App {
             }
             // A session command completes to its slash token, which the
             // daemon resolves on submit.
-            CommandChoiceKind::SessionCommand => {
+            CommandChoiceKind::SessionCommand { input } => {
                 self.input_ui
                     .set_submission_mode(super::InputSubmissionMode::ParseCommands);
-                complete_slash_command(self.input_ui.text(), self.input_ui.cursor(), &choice.name)
+                commands::complete_command_name(
+                    self.input_ui.text(),
+                    self.input_ui.cursor(),
+                    &choice.name,
+                    *input,
+                )
             }
             // Only the argument's own range is rewritten: the command and every
             // other argument already typed stay exactly as they are.
@@ -341,30 +367,6 @@ pub(super) fn slash_command_args(input: &str) -> &str {
         .find_map(|(index, ch)| ch.is_whitespace().then_some(index))
         .unwrap_or(input.len());
     input[token_end..].trim_start()
-}
-
-pub(super) fn complete_slash_command(input: &str, cursor: usize, name: &str) -> (String, usize) {
-    let token_end = input
-        .char_indices()
-        .find_map(|(index, ch)| ch.is_whitespace().then_some(index))
-        .unwrap_or(input.len());
-    let token_len = input[..token_end].chars().count();
-    let args = slash_command_args(input);
-    let completed = if args.is_empty() {
-        format!("/{name}")
-    } else {
-        format!("/{name} {args}")
-    };
-    let completed_token_len = name.chars().count() + 1;
-    let new_cursor = if cursor <= token_len {
-        completed_token_len
-    } else {
-        completed
-            .chars()
-            .count()
-            .min(completed_token_len.saturating_add(cursor.saturating_sub(token_len)))
-    };
-    (completed, new_cursor)
 }
 
 #[cfg(test)]

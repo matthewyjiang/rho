@@ -1,0 +1,27 @@
+---
+// One claim in <Points>: a bold lead-in, then one or two sentences (the slot).
+interface Props {
+  title: string
+}
+---
+
+<li>
+  <h3 class="point__title">{Astro.props.title}</h3>
+  <p class="point__body"><slot /></p>
+</li>
+
+<style>
+  .point__title {
+    margin: 0 0 0.45rem;
+    font-size: 1rem;
+    font-weight: 620;
+    letter-spacing: -0.01em;
+    color: var(--fg);
+  }
+  .point__body {
+    margin: 0;
+    font-size: 0.95rem;
+    line-height: 1.6;
+    color: var(--fg-2);
+  }
+</style>

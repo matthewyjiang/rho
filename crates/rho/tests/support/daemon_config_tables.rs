@@ -25,6 +25,9 @@ fast = "xai/grok-fixture"
 
 [web_search]
 mode = "off"
+
+[behavior]
+permission_mode = "bypass"
 "#;
 
 async fn get(client: &Client, table: ConfigTable) -> ConfigTableGetResponse {

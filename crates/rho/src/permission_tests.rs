@@ -758,3 +758,43 @@ fn all_capability_kinds() -> [CapabilityKind; 7] {
         CapabilityKind::SessionControl,
     ]
 }
+
+// Covers: a mode a runtime does not admit gives way to the closest one it
+// admits that is at least as strict, never a looser one, and to nothing
+// when it admits none that strict (the handoff to another runtime's rule).
+// Owner: application permission policy
+#[test]
+fn a_mode_gives_way_to_the_closest_admitted_one_at_least_as_strict() {
+    use PermissionMode::{AllowEdits, Auto, Bypass, Plan, Supervised};
+    let antigravity = [Bypass, Plan];
+    let unattended_claude = [Bypass, Auto, AllowEdits, Plan];
+    let cases = [
+        (
+            "an admitted mode stays",
+            Bypass,
+            &antigravity[..],
+            Some(Bypass),
+        ),
+        ("auto gives way to plan", Auto, &antigravity[..], Some(Plan)),
+        (
+            "supervised gives way to plan, not to a looser mode",
+            Supervised,
+            &unattended_claude[..],
+            Some(Plan),
+        ),
+        (
+            "allow edits stays where admitted",
+            AllowEdits,
+            &unattended_claude[..],
+            Some(AllowEdits),
+        ),
+        ("nothing at least as strict", Plan, &[Bypass][..], None),
+    ];
+    for (name, mode, admitted, expected) in cases {
+        assert_eq!(
+            mode.closest_at_least_as_strict(admitted.iter().copied()),
+            expected,
+            "{name}"
+        );
+    }
+}

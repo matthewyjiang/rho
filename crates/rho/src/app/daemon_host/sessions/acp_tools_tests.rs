@@ -3,8 +3,8 @@ use std::sync::Arc;
 use pretty_assertions::assert_eq;
 
 use super::{
-    super::acp_background, antigravity_reach, claude_reach, listed, served_capabilities, Reach,
-    SurfaceSupport, CLAUDE_MCP_DESCRIPTION_LIMIT, SERVED,
+    super::acp_background, antigravity_reach, claude_reach, listed, served_capabilities,
+    served_within, McpClient, Reach, SurfaceSupport, CLAUDE_MCP_DESCRIPTION_LIMIT,
 };
 use crate::{
     agent::{AgentCapabilities, AntigravityTool, ToolCapability},
@@ -20,19 +20,14 @@ use crate::{
     diagnostics::RuntimeDiagnostics,
     tools::{
         sdk_registry::{AppToolSet, DelegationConfig, IdleDelivery, ToolCaller, ToolSetOptions},
-        ui::SurfaceHost,
+        ui::{express_prompt, notation_part, SurfaceHost},
         workflow_tracker::WorkflowRunTracker,
     },
 };
 
 /// Every capability rho may serve an agent.
 fn every_served() -> AgentCapabilities {
-    AgentCapabilities::new(
-        SERVED
-            .into_iter()
-            .map(|(capability, _)| capability)
-            .collect(),
-    )
+    AgentCapabilities::new(served_within(&Reach::ALL).collect())
 }
 
 /// The reach of a Claude definition with `tools`.
@@ -179,8 +174,7 @@ fn served_set(root: &std::path::Path, idle: IdleDelivery) -> AppToolSet {
 // Covers: every tool rho serves an agent, as listed to it, fits the
 // description Claude Code keeps whole, so none reaches the agent cut short,
 // whether or not the daemon wakes the session (each says how results reach
-// the agent, which differs): `ui`'s Express notation, some 15,000
-// characters, goes in the agent's instructions instead. agy kept a 20,000
+// the agent, which differs). agy kept a 20,000
 // character description whole (`ANTIGRAVITY_MCP_DESCRIPTION_KEPT`), so
 // what fits Claude Code fits agy too.
 // Owner: daemon sessions on an external runtime (served tools' listing).
@@ -219,6 +213,42 @@ fn every_served_tool_fits_the_description_claude_code_keeps() {
          characters) over Claude Code's {CLAUDE_MCP_DESCRIPTION_LIMIT}-character \
          description limit)"
     );
+}
+
+// Covers: the Express notation reaches the agent of every runtime whole:
+// each result a `ui` call returns it in fits what the runtime keeps, the
+// line that names the next part included, and the parts make the whole.
+// Owner: daemon sessions on an external runtime (served tools' results).
+#[test]
+fn the_ui_notation_fits_the_results_each_runtime_keeps() {
+    for (client, count) in [
+        (McpClient::ClaudeCode, 1),
+        (McpClient::Antigravity, 2),
+        (McpClient::Kiro, 1),
+    ] {
+        let limit = client.result_limit();
+        let parts: Vec<String> = (1..)
+            .map_while(|part| notation_part(Some(limit), part).ok())
+            .collect();
+        let mut rest = express_prompt();
+        for (index, part) in parts.iter().enumerate() {
+            let text = match index + 1 == parts.len() {
+                true => part.as_str(),
+                false => part.rsplit_once("\n[Part ").expect("it names the next").0,
+            };
+            rest = rest.strip_prefix(text).expect("the parts are in order");
+        }
+
+        assert_eq!(
+            (
+                parts.len(),
+                parts.iter().all(|part| part.len() <= limit),
+                rest,
+            ),
+            (count, true, ""),
+            "{client:?}"
+        );
+    }
 }
 
 // Covers: `watch_pull_request` (and its `unwatch_pull_request`) is served

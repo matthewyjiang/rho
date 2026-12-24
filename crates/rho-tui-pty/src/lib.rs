@@ -15,6 +15,7 @@
 pub mod artifacts;
 mod daemon;
 pub mod env;
+pub mod fake_oauth_mcp;
 pub mod harness;
 pub mod keys;
 pub mod pty;

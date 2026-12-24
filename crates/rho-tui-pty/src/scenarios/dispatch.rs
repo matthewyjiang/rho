@@ -20,12 +20,12 @@ pub fn run_named(runner: &ScenarioRunner, name: &str) -> Result<ScenarioOutcome>
         return workflow::run(runner, name);
     }
     #[cfg(unix)]
-    if name == super::config::AUTO_RECOVERED_HANDOFF_SCENARIO.id {
-        return super::config::run_auto_recovered_handoff(runner);
+    if name == super::daemon_handoff_gate::SCENARIO.id {
+        return super::daemon_handoff_gate::run_handoff_gate(runner);
     }
     #[cfg(unix)]
-    if name == super::send_confirm::SCENARIO.id {
-        return super::send_confirm::run_send_confirm_handoff(runner);
+    if name == super::daemon_handoff_confirm::LAUNCH_SCENARIO.id {
+        return super::daemon_handoff_confirm::run_launch(runner);
     }
     if resume_scrollback::is_resume_scrollback_scenario(name) {
         return resume_scrollback::run_resume_scrollback(runner);
@@ -48,6 +48,10 @@ pub fn run_named(runner: &ScenarioRunner, name: &str) -> Result<ScenarioOutcome>
     if name == super::daemon_login::SCENARIO.id {
         return super::daemon_login::run(runner);
     }
+    #[cfg(unix)]
+    if name == super::daemon_mcp_login::SCENARIO.id {
+        return super::daemon_mcp_login::run(runner);
+    }
     #[cfg(any(target_os = "linux", target_os = "android"))]
     if name == super::daemon_workflow_hold::SCENARIO.id {
         return super::daemon_workflow_hold::run(runner);
@@ -69,6 +73,10 @@ pub fn run_named(runner: &ScenarioRunner, name: &str) -> Result<ScenarioOutcome>
         return super::daemon_reports::run(runner);
     }
     #[cfg(unix)]
+    if name == super::pull_request_status::AT_LAUNCH.id {
+        return super::pull_request_status::run_at_launch(runner);
+    }
+    #[cfg(unix)]
     if name == super::daemon_context::SCENARIO.id {
         return super::daemon_context::run(runner);
     }
@@ -77,11 +85,18 @@ pub fn run_named(runner: &ScenarioRunner, name: &str) -> Result<ScenarioOutcome>
         return super::daemon_switch::run(runner);
     }
     #[cfg(unix)]
+    if name == super::daemon_leave::SCENARIO.id {
+        return super::daemon_leave::run(runner);
+    }
+    #[cfg(unix)]
     if name == super::daemon_lazy_session::SCENARIO.id {
         return super::daemon_lazy_session::run(runner);
     }
     if name == super::daemon_new_session_config::SCENARIO.id {
         return super::daemon_new_session_config::run(runner);
+    }
+    if name == super::turn_ends::SCENARIO.id {
+        return super::turn_ends::run(runner);
     }
     if name == super::daemon_detach::SCENARIO.id {
         return super::daemon_detach::run(runner);
@@ -91,16 +106,31 @@ pub fn run_named(runner: &ScenarioRunner, name: &str) -> Result<ScenarioOutcome>
         return super::daemon_restart_mcp::run(runner);
     }
     #[cfg(unix)]
+    if name == super::keep_warm::KEEP_WARM_DAEMON_GONE_SCENARIO.id {
+        return super::keep_warm::run_daemon_gone(runner);
+    }
+    #[cfg(unix)]
     if name == super::daemon_restart::SCENARIO.id {
         return super::daemon_restart::run(runner);
+    }
+    if name == super::daemon_stop::SCENARIO.id {
+        return super::daemon_stop::run(runner);
+    }
+    #[cfg(unix)]
+    if name == super::message_origins::SCENARIO.id {
+        return super::message_origins::run(runner);
     }
     #[cfg(unix)]
     if name == super::daemon_build_skew::SCENARIO.id {
         return super::daemon_build_skew::run(runner);
     }
     #[cfg(unix)]
-    if name == super::daemon_jobs_view::SCENARIO.id {
-        return super::daemon_jobs_view::run(runner);
+    if name == super::daemon_sessions_list::SCENARIO.id {
+        return super::daemon_sessions_list::run(runner);
+    }
+    #[cfg(unix)]
+    if name == super::daemon_sessions_problems::STOPPED_SCENARIO.id {
+        return super::daemon_sessions_problems::run_stopped(runner);
     }
     #[cfg(unix)]
     if name == super::daemon_mcp::SCENARIO.id {

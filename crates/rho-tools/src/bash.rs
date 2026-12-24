@@ -168,12 +168,18 @@ mod tests {
     // Covers: an agent command can take the TUI's terminal foreground and stop rho.
     // Owner: bash tool child isolation.
     #[tokio::test]
-    async fn command_runs_in_its_own_session() {
-        // The command's process group equals its session only when the tool
-        // started a new session, so it cannot reach the host's terminal.
+    async fn command_cannot_reach_the_host_terminal() {
+        // Whether or not the test runs under a terminal, the command has none
+        // to open, and runs in a process group of its own, which a kill of
+        // the group reaches without reaching the host.
+        // SAFETY: `getpgrp` takes nothing and cannot fail.
+        let host_group = unsafe { libc::getpgrp() };
+        let script = format!(
+            "python3 -c 'import os\ntry:\n open(\"/dev/tty\")\n print(\"has-tty\")\nexcept OSError:\n print(\"no-tty\")\nprint(\"host-group\" if os.getpgid(0) == {host_group} else \"own-group\")'"
+        );
         let result = Bash::new()
             .call(
-                json!({"command": "python3 -c 'import os; print(\"own-session\" if os.getsid(0) == os.getpgid(0) else \"host-session\")'"}),
+                json!({ "command": script }),
                 test_context(),
                 "call_1".into(),
             )
@@ -182,8 +188,8 @@ mod tests {
 
         assert!(!result.is_failure(), "command failed: {}", result.content);
         assert!(
-            result.content.contains("own-session"),
-            "command shares the host session: {}",
+            result.content.contains("no-tty") && result.content.contains("own-group"),
+            "command can reach the host terminal: {}",
             result.content
         );
     }
@@ -212,23 +218,6 @@ mod tests {
         }
     }
 
-    async fn wait_for_pid_file(path: &std::path::Path) -> i32 {
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
-        loop {
-            if let Ok(contents) = std::fs::read_to_string(path) {
-                if let Ok(pid) = contents.trim().parse::<i32>() {
-                    return pid;
-                }
-            }
-            assert!(
-                std::time::Instant::now() < deadline,
-                "escaped child did not write pid file at {}",
-                path.display()
-            );
-            tokio::time::sleep(std::time::Duration::from_millis(5)).await;
-        }
-    }
-
     #[tokio::test]
     async fn timeout_returns_when_an_escaped_process_holds_the_output_pipe() {
         let dir = tempfile::tempdir().unwrap();
@@ -237,18 +226,18 @@ mod tests {
         // missing on macOS CI, while Python is present on both runner images.
         // Keep the script on one Rust string so indentation inside the Python
         // block is not eaten by `\` line continuations.
-        // Flush+fsync the pid file before sleeping so the parent test can observe
-        // the escaped child even when the process keeps the pipe open.
-        let command = "python3 -c 'import os,time\nif os.fork()==0:\n os.setsid()\n f=open(\"escaped.pid\",\"w\")\n f.write(str(os.getpid()))\n f.flush()\n os.fsync(f.fileno())\n f.close()\n time.sleep(10)'; sleep 10";
+        // The escaped child publishes its pid atomically, and the shell waits for
+        // it before sleeping, so the pid exists whenever the tool call times out.
+        let command = "python3 -c 'import os,time\nif os.fork()==0:\n os.setsid()\n f=open(\"escaped.tmp\",\"w\")\n f.write(str(os.getpid()))\n f.close()\n os.replace(\"escaped.tmp\",\"escaped.pid\")\n time.sleep(300)'; while [ ! -e escaped.pid ]; do sleep 0.01; done; sleep 300";
 
         let result = tokio::time::timeout(
-            std::time::Duration::from_secs(8),
+            std::time::Duration::from_secs(30),
             Bash::new().call(
                 json!({
                     "command": command,
-                    // Leave enough startup time for Python to fork on loaded
-                    // macOS runners before exercising the timeout cleanup.
-                    "timeout_seconds": 3
+                    // Tripwire for Python to fork on loaded runners; the
+                    // timeout cleanup is what this test exercises.
+                    "timeout_seconds": 5
                 }),
                 ToolContext {
                     cwd: dir.path().to_path_buf(),
@@ -260,11 +249,14 @@ mod tests {
         .await
         .expect("timeout arm blocked on the escaped process");
 
-        let pid = wait_for_pid_file(&pid_path).await;
+        let pid = std::fs::read_to_string(&pid_path)
+            .expect("the shell waited for the escaped child's pid")
+            .parse()
+            .unwrap();
         let _kill_escaped = KillOnDrop(pid);
 
         let err = result.unwrap_err();
-        assert!(err.to_string().contains("timed out after 3s"));
+        assert!(err.to_string().contains("timed out after 5s"));
     }
 
     #[tokio::test]

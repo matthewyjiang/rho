@@ -10,9 +10,10 @@
 use super::{
     driver::CANCEL_DRAIN_BUDGET,
     handshake::{self, error},
+    latest_options::LatestOptions,
     permission::choose_option,
     person::Attendance,
-    policy::AcpAgentPolicy,
+    policy::{AcpAgentPolicy, NestedAgents},
     session::spawn_agent,
     transport::child_transport,
     turn::classify_stop,
@@ -20,6 +21,7 @@ use super::{
 };
 use crate::{
     cli_runtime::{agent_event::render::usd_cost, StderrTail},
+    runtime_options::RuntimeOptions,
     session_environment::Ambient,
 };
 use agent_client_protocol::{
@@ -28,8 +30,8 @@ use agent_client_protocol::{
         CancelNotification, ContentBlock, NewSessionRequest, RequestPermissionRequest,
         RequestPermissionResponse, SessionNotification, SessionUpdate,
     },
-    v1::{SessionMessage, SessionSetup},
-    Client, ConnectTo, Error, UntypedMessage,
+    v1::{self, SessionMessage, SessionSetup},
+    Client, ConnectTo, Error, Handled, UntypedMessage,
 };
 use rho_sdk::CancellationToken;
 use std::{path::Path, process::Stdio, sync::Mutex};
@@ -115,30 +117,48 @@ pub(super) async fn converse<P: AcpAgentPolicy>(
     mut on_progress: impl FnMut(OneShotProgress<'_>) + Send,
 ) -> Result<OneShotAnswer, OneShotError> {
     let policy = Mutex::new(policy);
+    let latest = LatestOptions::new(/*reopening*/ None);
+    let heard = latest.clone();
     let outcome = Client
         .v1()
         .name("rho")
+        .on_receive_dispatch(
+            async move |message: v1::Dispatch, _cx| {
+                heard.hear(&message);
+                Ok(Handled::No {
+                    message,
+                    retry: false,
+                })
+            },
+            agent_client_protocol::on_receive_dispatch!(),
+        )
         .connect_with(transport, async |cx| {
-            tokio::select! {
+            let features = tokio::select! {
                 biased;
                 () = cancellation.cancelled() => return Ok(None),
-                result = handshake::initialize(&cx, &policy, Attendance::Unattended) => { result?; }
-            }
-            let meta = policy.lock().expect("ACP policy").session_meta();
+                result = handshake::initialize(&cx, &policy, Attendance::Unattended, /*adapter*/ None) => result?,
+            };
+            let meta = policy
+                .lock()
+                .expect("ACP policy")
+                .session_meta(NestedAgents::Off);
             // Setup can be cancelled and is bounded like a delegated run's;
             // once the session exists, the loop below owns cancellation.
             let SessionSetup { mut session, response, .. } = tokio::select! {
                 biased;
                 () = cancellation.cancelled() => return Ok(None),
-                setup = handshake::new_session(&cx, NewSessionRequest::new(cwd.to_path_buf()).meta(meta), &policy) => setup?,
+                setup = handshake::new_session(&cx, NewSessionRequest::new(cwd.to_path_buf()).meta(meta), &policy, &features) => setup?,
             };
+            let set_up = response.into();
             tokio::select! {
                 biased;
                 () = cancellation.cancelled() => return Ok(None),
                 result = async {
-                    handshake::require_mode(&session, (&response).into(), &policy).await?;
-                    handshake::require_config(&session, (&response).into(), &policy).await
-                } => result?,
+                    handshake::require_mode(&session, &set_up, &policy).await?;
+                    // A one-shot run sets only its policy's choices, so none
+                    // is left out.
+                    handshake::require_config(&session, &latest, &policy, &RuntimeOptions::default()).await
+                } => { result?; }
             }
                     session.send_prompt(prompt)?;
                     let mut answer = OneShotAnswer::default();
@@ -178,7 +198,7 @@ pub(super) async fn converse<P: AcpAgentPolicy>(
         Ok(Some(answer)) => Ok(answer),
         Ok(None) => Err(OneShotError::Cancelled),
         Err(_) if cancellation.is_cancelled() => Err(OneShotError::Cancelled),
-        Err(source) => Err(OneShotError::Failed(format!("acp: {source}"))),
+        Err(source) => Err(OneShotError::Failed(super::connection::failure(&source))),
     }
 }
 

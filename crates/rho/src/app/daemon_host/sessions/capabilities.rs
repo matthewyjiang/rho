@@ -5,18 +5,45 @@
 //! [`unavailable`], so what a session advertises and what it refuses
 //! cannot disagree.
 //!
-//! Rho's own loop does everything but switch runtime, which no session
-//! does. An agent of another runtime keeps its own conversation, tools and
-//! context, so rho can do none of what needs them (see `acp_turns.rs`); it
-//! takes image attachments, and a model of its own runtime and a permission
-//! mode from its next turn on.
+//! Rho's own loop does everything, a switch to another runtime's agent
+//! included (see `runtime_switch.rs`). An agent of another runtime keeps
+//! its own conversation, tools and context, so rho can do none of what
+//! needs them (see `acp_turns.rs`), nor yet hand its session to another
+//! runtime; on Claude Code, the one of them that runs rho's own agents, it
+//! takes what the sessions it starts open with, and any takes image
+//! attachments, unless its adapter said it takes no images, steers once its
+//! adapter answered ACP v2, a model of its own runtime and a permission mode
+//! from its next turn on, and its runtime options until its first turn
+//! starts.
 
 use rho_protocol::{self as wire, ErrorCode, RpcError, SessionCapability};
 
-use crate::agent::AgentRuntime;
+use crate::{
+    acp_runtime::{adapters::AdapterFacts, policy::AcpProtocol},
+    agent::AgentRuntime,
+};
+
+/// What runs a session: its runtime, for an ACP runtime what its adapter
+/// said, once this daemon ran it, and whether a turn of it started.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct SessionEngine {
+    pub(super) runtime: AgentRuntime,
+    pub(super) adapter: Option<AdapterFacts>,
+    pub(super) turn_started: bool,
+}
+
+impl From<AgentRuntime> for SessionEngine {
+    fn from(runtime: AgentRuntime) -> Self {
+        Self {
+            runtime,
+            adapter: None,
+            turn_started: false,
+        }
+    }
+}
 
 /// Every capability the daemon knows, in the order clients get them.
-const ALL: [SessionCapability; 16] = [
+const ALL: [SessionCapability; 17] = [
     SessionCapability::Rewind,
     SessionCapability::Fork,
     SessionCapability::SideChat,
@@ -33,65 +60,83 @@ const ALL: [SessionCapability; 16] = [
     SessionCapability::Attachments,
     SessionCapability::Steer,
     SessionCapability::SwitchRuntime,
+    SessionCapability::RuntimeOptions,
 ];
 
 /// Why a session `engine` runs cannot do `capability`, for a person;
-/// `None` when it can. One row per runtime and capability, so a runtime
-/// that comes to do one changes its row alone.
-pub(super) fn unavailable(engine: AgentRuntime, capability: SessionCapability) -> Option<String> {
-    use AgentRuntime::{Antigravity, ClaudeCli, Rho};
+/// `None` when it can. Every runtime but Rho's loop shares one row per
+/// capability, so a runtime that comes to do one gets its own row first.
+pub(super) fn unavailable(engine: SessionEngine, capability: SessionCapability) -> Option<String> {
     use SessionCapability as Can;
-    let agent = engine.display_name();
-    let reason = match (engine, capability) {
-        // No session switches runtime.
-        (_, Can::SwitchRuntime) => "a session's runtime is fixed once it opens".to_owned(),
-        (Rho, _) => return None,
-        (ClaudeCli | Antigravity, Can::Rewind) => {
-            format!("{agent} keeps this conversation, so rho can't rewind it or show its tree")
+    let SessionEngine {
+        runtime,
+        adapter,
+        turn_started,
+    } = engine;
+    match (runtime, capability) {
+        (AgentRuntime::Rho, Can::RuntimeOptions) => {
+            return Some("rho's own loop takes no runtime options".to_owned())
         }
-        (ClaudeCli | Antigravity, Can::Fork) => {
-            format!("{agent} keeps this conversation, so rho can't fork it from an earlier message")
+        // Rho's loop hands a session off to an agent of another runtime
+        // (`runtime_switch.rs`); no agent hands one back yet.
+        (AgentRuntime::Rho, _) => return None,
+        // Kiro's own steering, which every build rho runs has.
+        (AgentRuntime::Kiro, Can::Steer) => return None,
+        (
+            AgentRuntime::ClaudeCli
+            | AgentRuntime::Antigravity
+            | AgentRuntime::Devin
+            | AgentRuntime::Kiro,
+            _,
+        ) => {}
+    }
+    let agent = runtime.display_name();
+    let keeps_conversation =
+        |so: &str| format!("{agent} keeps this conversation, so rho can't {so}");
+    let reason = match capability {
+        Can::SwitchRuntime => format!("{agent} can't hand the session to another runtime yet"),
+        Can::Rewind => keeps_conversation("rewind it or show its tree"),
+        Can::Fork => keeps_conversation("fork it from an earlier message"),
+        Can::SideChat => keeps_conversation("open a side chat on it"),
+        Can::Compact => format!("{agent} compacts its own context"),
+        Can::Attachments if adapter.is_some_and(|adapter| !adapter.images) => {
+            format!("{agent}'s ACP adapter takes no images: its initialize does not advertise them")
         }
-        (ClaudeCli | Antigravity, Can::SideChat) => {
-            format!("{agent} keeps this conversation, so rho can't open a side chat on it")
-        }
-        (ClaudeCli | Antigravity, Can::Compact) => format!("{agent} compacts its own context"),
         // SwitchModel and PermissionMode apply from the next turn, whose
-        // process starts on them; Attachments travel as ACP image content blocks.
-        (ClaudeCli | Antigravity, Can::SwitchModel | Can::PermissionMode | Can::Attachments) => {
+        // process starts on them; Attachments travel as ACP image content
+        // blocks.
+        Can::SwitchModel | Can::PermissionMode | Can::Attachments => return None,
+        Can::ModelSettings => format!("{agent} sets its model's reasoning itself"),
+        Can::AddDirectory => format!("{agent} reaches only the directories it opened with"),
+        Can::AddContext => format!("{agent} reads only what its prompts say"),
+        // Its agent starts them through the tools rho serves it, and may be
+        // one of rho's that leads others.
+        Can::Delegation if runtime == AgentRuntime::ClaudeCli => return None,
+        Can::Delegation => format!("{agent} can't start rho's subagents or sessions"),
+        Can::McpReload => format!("{agent} runs its own MCP servers"),
+        Can::Hooks => format!("rho's hooks don't run inside {agent}"),
+        Can::ContextReports => format!("{agent} keeps its own context, which rho can't report on"),
+        // A steer goes into the turn as another prompt, which ACP v2 takes.
+        Can::Steer if adapter.is_some_and(|adapter| adapter.protocol == AcpProtocol::V2) => {
             return None
         }
-        (ClaudeCli | Antigravity, Can::ModelSettings) => {
-            format!("{agent} sets its model's reasoning itself")
-        }
-        (ClaudeCli | Antigravity, Can::AddDirectory) => {
-            format!("{agent} reaches only the directories it opened with")
-        }
-        (ClaudeCli | Antigravity, Can::AddContext) => {
-            format!("{agent} reads only what its prompts say")
-        }
-        (ClaudeCli | Antigravity, Can::Delegation) => {
-            format!("{agent} can't start rho's subagents or sessions")
-        }
-        (ClaudeCli | Antigravity, Can::McpReload) => format!("{agent} runs its own MCP servers"),
-        (ClaudeCli | Antigravity, Can::Hooks) => format!("rho's hooks don't run inside {agent}"),
-        (ClaudeCli | Antigravity, Can::ContextReports) => {
-            format!("{agent} keeps its own context, which rho can't report on")
-        }
-        (ClaudeCli | Antigravity, Can::Steer) => {
-            format!("{agent} takes a message only between its turns")
-        }
+        Can::Steer => format!(
+            "{agent} takes a message mid-turn only over ACP v2, which its adapter has not been seen to speak"
+        ),
+        // Its agent's session opened on them as its first turn started.
+        Can::RuntimeOptions if turn_started => started(agent),
+        Can::RuntimeOptions => return None,
         // `Unknown`, which this daemon never asks about.
-        (ClaudeCli | Antigravity, _) => format!("{agent} can't do that"),
+        _ => format!("{agent} can't do that"),
     };
     Some(reason)
 }
 
 /// What a session `engine` runs tells its clients it can do: every
 /// capability, each it cannot with why.
-pub(super) fn engine_event(engine: AgentRuntime) -> wire::SessionEvent {
+pub(super) fn engine_event(engine: SessionEngine) -> wire::SessionEvent {
     wire::SessionEvent::Engine {
-        engine: engine.into(),
+        engine: engine.runtime.into(),
         capabilities: ALL
             .into_iter()
             .map(|capability| {
@@ -103,17 +148,20 @@ pub(super) fn engine_event(engine: AgentRuntime) -> wire::SessionEvent {
 
 /// `Ok` when a session `engine` runs can do `capability`, else the typed
 /// refusal, which names the capability and says why.
-pub(super) fn require(engine: AgentRuntime, capability: SessionCapability) -> Result<(), RpcError> {
+pub(super) fn require(
+    engine: SessionEngine,
+    capability: SessionCapability,
+) -> Result<(), RpcError> {
     match unavailable(engine, capability) {
         None => Ok(()),
-        Some(reason) => Err(refusal(engine, capability, reason)),
+        Some(reason) => Err(refusal(engine.runtime, capability, reason)),
     }
 }
 
 /// The refusal of `capability` for a session `engine` runs, which only
 /// Rho's own loop serves: the table's reason, which it must have.
 pub(super) fn rho_only(engine: AgentRuntime, capability: SessionCapability) -> RpcError {
-    let reason = unavailable(engine, capability);
+    let reason = unavailable(engine.into(), capability);
     debug_assert!(
         reason.is_some(),
         "{capability:?} is advertised for a {} session, yet only rho's loop serves it",
@@ -121,6 +169,14 @@ pub(super) fn rho_only(engine: AgentRuntime, capability: SessionCapability) -> R
     );
     let reason = reason.unwrap_or_else(|| format!("{} can't do that", engine.display_name()));
     refusal(engine, capability, reason)
+}
+
+/// Why a session `agent` runs cannot change its runtime options once a turn
+/// started.
+fn started(agent: &str) -> String {
+    format!(
+        "the session has already started, and {agent} opened it with its options at its first turn"
+    )
 }
 
 fn refusal(engine: AgentRuntime, capability: SessionCapability, reason: String) -> RpcError {

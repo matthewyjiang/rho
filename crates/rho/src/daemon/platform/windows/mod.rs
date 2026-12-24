@@ -1,28 +1,30 @@
 //! The daemon on Windows: a named pipe only the current user can open, a
-//! second pipe as its stop channel, and a restart that stops this process
-//! and starts another, which waits for this one to exit (#1665, #1778).
+//! second pipe as its stop channel, a restart that stops this process and
+//! starts another, which waits for this one to exit (#1665, #1778), and
+//! the bridge's scheduled task (`service`).
 //!
 //! The daemon's files live in the rho home, under the user's profile, and
-//! are private by the profile's access control list: nothing here narrows
-//! it further. The pipes are not files, so each carries its own security
-//! descriptor (see `security`).
+//! ordinarily protected by the profile ACL. Uploads and pipes additionally
+//! carry their own protected security descriptors (see `security`).
 
 mod account;
 mod endpoint;
 mod files;
 mod local;
 mod memory;
+mod open_files;
 mod pipe;
 mod process;
 mod restart;
 mod security;
 mod service;
+pub(crate) mod uploads;
 
 pub(crate) use account::{account_lock_path, lock_account_file};
-pub(crate) use endpoint::Stream;
 pub(in crate::daemon) use endpoint::{
     connect, connect_restarting, inspect_endpoint, remove_endpoint, Listener,
 };
+pub(crate) use endpoint::{Accepted, Stream};
 pub(crate) use files::{
     create_private_dir, create_private_file, prepare_private_dir, sync_dir, DaemonPathError,
     FileIdentity, REPLACEABLE_WHILE_RUNNING,
@@ -30,10 +32,17 @@ pub(crate) use files::{
 pub(in crate::daemon) use files::{open_lock_file, open_log_file, running_identity};
 pub(crate) use local::{connect_local, LocalConnected, LocalListener};
 pub(crate) use memory::release_freed_memory;
+pub(crate) use open_files::raise_open_file_limit;
+pub(crate) use process::{
+    end_process, login_session, process_image, session_of_new_daemon, stderr_is_journal_stream,
+    StopRequests,
+};
 pub(in crate::daemon) use process::{is_variable, request_stop, spawn_detached, MACHINE_VARIABLES};
-pub(crate) use process::{stderr_is_journal_stream, StopRequests};
+pub(crate) use restart::wait_for_exit;
 pub(in crate::daemon) use restart::{relaunch, take_handoff};
-pub(in crate::daemon) use service::stop_service;
+pub(crate) use security::current_user_sid;
+pub(crate) use service::keep_user_services_running;
+pub(in crate::daemon) use service::{reload_services, start_service, stop_service};
 
 #[cfg(test)]
 pub(crate) mod test_support;

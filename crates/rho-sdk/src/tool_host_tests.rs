@@ -183,7 +183,7 @@ impl Tool for BlockedProgressCancellationTool {
 // Covers: cancellation during blocked event delivery must preserve a bounded
 // cleanup result from a tool that opted in to completion.
 // Owner: SDK ToolHost cancellation orchestration.
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn cancellation_during_blocked_event_delivery_can_complete() {
     let (progress_blocked, ready) = tokio::sync::oneshot::channel();
     let host = ToolHost::builder()

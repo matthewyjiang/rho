@@ -1,0 +1,273 @@
+use std::{
+    future,
+    path::Path,
+    sync::{Arc, Mutex},
+    time::Duration,
+};
+
+use pretty_assertions::assert_eq;
+use rho_protocol::{methods::ForgeSource, PullRequestTrouble};
+use rho_sdk::SessionId;
+use tempfile::TempDir;
+
+use super::{ForgeRegistry, ReadForges, Runs};
+use crate::{
+    app::pull_requests::{
+        checkout::{resolve, Worktree},
+        model::{BranchId, Head, PrState, RepoId},
+        record::LinkOrigin,
+        service::PullRequests,
+        test_forge::ScriptedForge,
+    },
+    config::{ForgeProgram, ForgesConfig},
+    git::test_git::git,
+};
+
+/// In unix milliseconds.
+const NOW: u64 = 1_700_000_000_000;
+/// A host with an entry of its own, besides github.com.
+const REGISTERED: &str = "forge.example";
+const UNREGISTERED: &str = "ghe.example";
+
+/// Which forge a host's reads went through.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Through {
+    Gh,
+    /// The entry of [`REGISTERED`].
+    Entry,
+}
+
+/// A service over two forges: `gh`, and `entry` for [`REGISTERED`].
+struct Fixture {
+    dir: TempDir,
+    gh: Arc<ScriptedForge>,
+    entry: Arc<ScriptedForge>,
+    service: PullRequests,
+}
+
+impl Fixture {
+    /// Its workspace is on branch `feature`, with `origin` at `url`.
+    fn with_origin(url: &str) -> Self {
+        let dir = TempDir::new().unwrap();
+        git(dir.path(), &["init", "--quiet", "--initial-branch=feature"]);
+        git(dir.path(), &["remote", "add", "origin", url]);
+        let (gh, entry) = (ScriptedForge::new(), ScriptedForge::new());
+        let forges = ForgeRegistry::built_in(gh.clone()).with(REGISTERED, entry.clone());
+        let service = PullRequests::open(&dir.path().join("state"), forges);
+        Self {
+            dir,
+            gh,
+            entry,
+            service,
+        }
+    }
+
+    fn workspace(&self) -> &Path {
+        self.dir.path()
+    }
+
+    /// The branches asked for since the last call, and through which forge.
+    fn branches_asked(&self) -> Vec<(Through, BranchId)> {
+        [(Through::Gh, &self.gh), (Through::Entry, &self.entry)]
+            .into_iter()
+            .flat_map(|(through, forge)| {
+                let plans = forge.take_asked();
+                let branches = plans.into_iter().flat_map(|plan| plan.branches);
+                branches.map(move |branch| (through, branch))
+            })
+            .collect()
+    }
+}
+
+// Covers: a listed session's branch is looked up through the forge
+// registered for its origin's host, and not at all on a host without one,
+// which would send that host the user's sign-in.
+// Owner: PR service
+#[tokio::test]
+async fn a_branch_is_looked_up_through_its_hosts_entry() {
+    let cases = [
+        ("github.com", "github.com", Some(Through::Gh)),
+        ("Forge.Example", REGISTERED, Some(Through::Entry)),
+        (UNREGISTERED, UNREGISTERED, None),
+    ];
+    for (written, host, through) in cases {
+        let fixture = Fixture::with_origin(&format!("https://{written}/acme/widgets.git"));
+        let forges = fixture.service.forges();
+        let checkout = resolve(forges, fixture.workspace(), Worktree::Shared).await;
+
+        fixture.service.list(&SessionId::new(), checkout, NOW);
+        fixture.service.tick(NOW).await;
+
+        let branch = BranchId {
+            repo: RepoId {
+                host: host.to_owned(),
+                owner: "acme".to_owned(),
+                name: "widgets".to_owned(),
+            },
+            head: Head::Branch("feature".to_owned()),
+        };
+        let expected: Vec<_> = through
+            .map(|through| (through, branch))
+            .into_iter()
+            .collect();
+        assert_eq!(fixture.branches_asked(), expected, "origin on {written}");
+    }
+}
+
+// Covers: a linked pull request is read through its host's entry whatever
+// the workspace's origin, and one on an origin host without an entry is
+// still linked and read through gh, as on GitHub Enterprise.
+// Owner: PR service
+#[tokio::test]
+async fn a_linked_pull_request_is_read_through_its_hosts_forge() {
+    let cases = [(REGISTERED, Through::Entry), (UNREGISTERED, Through::Gh)];
+    for (host, through) in cases {
+        let fixture = Fixture::with_origin(&format!("git@{UNREGISTERED}:acme/widgets.git"));
+        let url = format!("https://{host}/acme/widgets/pull/12");
+        // Only the expected forge has it, so only its answer reads.
+        match through {
+            Through::Gh => fixture.gh.set_open(&url, &[], &[]),
+            Through::Entry => fixture.entry.set_open(&url, &[], &[]),
+        }
+        let inbox = fixture
+            .service
+            .inbox(&SessionId::new(), fixture.workspace());
+
+        inbox.link(&url, LinkOrigin::Agent, NOW).await.unwrap();
+        fixture.service.tick(NOW).await;
+
+        let read: Vec<_> = inbox
+            .list(NOW)
+            .into_iter()
+            .map(|listed| (listed.url, listed.last_read.map(|read| read.state)))
+            .collect();
+        assert_eq!(read, [(url, Some(PrState::Open))], "on {host}");
+    }
+}
+
+/// `[forges]` as `text` holds it.
+fn config(text: &str) -> ForgesConfig {
+    toml_edit::de::from_str(text).unwrap()
+}
+
+/// Reads whatever `[forges]` holds then.
+fn following(now: &Arc<Mutex<ForgesConfig>>) -> ReadForges {
+    let now = Arc::clone(now);
+    Box::new(move || Box::pin(future::ready(now.lock().unwrap().clone())))
+}
+
+// Covers: the one rule for which forge serves a host, a branch each: its
+// entry, github.com's included; github.com; another host only while gh
+// holds a sign-in, which is never asked of an empty host, gh's default one,
+// and whose failure is no "none"; and an edit of the config at once.
+// Owner: forge registry
+#[tokio::test]
+async fn an_entry_then_github_then_a_sign_in_serves_a_host() {
+    let entries = Arc::new(Mutex::new(ForgesConfig::default()));
+    let forges = ForgeRegistry::built_in(ScriptedForge::new()).following(following(&entries));
+    let served = |host: &'static str, signed_in: bool| {
+        let forges = &forges;
+        async move {
+            let signed_in = || future::ready(Ok::<_, &str>(signed_in));
+            let served = forges.serving(host, signed_in).await.unwrap()?;
+            match served.runs {
+                Runs::Gh(program) => Some((served.source, program)),
+                Runs::Adapter(_) => None,
+            }
+        }
+    };
+    let gh = ForgeProgram::gh;
+    let work = || ForgeProgram::Named("gh-work".to_owned());
+
+    assert_eq!(
+        served("github.com", false).await,
+        Some((ForgeSource::BuiltIn, gh()))
+    );
+    assert_eq!(
+        served(UNREGISTERED, true).await,
+        Some((ForgeSource::SignedIn, gh()))
+    );
+    assert_eq!(served(UNREGISTERED, false).await, None);
+    assert_eq!(served("", true).await, None);
+    let unsure = || future::ready(Err("the keyring is locked"));
+    let answered = forges.serving(UNREGISTERED, unsure).await;
+    assert_eq!(answered.err(), Some("the keyring is locked"));
+
+    *entries.lock().unwrap() =
+        config("\"github.com\".gh = \"gh-work\"\n\"forge.example\".gh = \"gh-work\"\n");
+    for host in ["github.com", REGISTERED] {
+        assert_eq!(
+            served(host, false).await,
+            Some((ForgeSource::Config, work())),
+            "{host}"
+        );
+    }
+    *entries.lock().unwrap() = ForgesConfig::default();
+    assert_eq!(served(REGISTERED, false).await, None);
+}
+
+// Covers: a pull request linked on an origin host that gh holds no sign-in
+// for is not read, and clients see that nothing serves its host.
+// Owner: PR service
+#[tokio::test]
+async fn a_host_nothing_serves_is_told_and_not_read() {
+    let fixture = Fixture::with_origin(&format!("git@{UNREGISTERED}:acme/widgets.git"));
+    let session = SessionId::new();
+    fixture.gh.sign_out();
+    let inbox = fixture.service.inbox(&session, fixture.workspace());
+
+    inbox.link("#12", LinkOrigin::Agent, NOW).await.unwrap();
+    fixture.service.tick(NOW).await;
+
+    let troubles: Vec<_> = fixture
+        .service
+        .view(&session, NOW)
+        .linked
+        .into_iter()
+        .map(|linked| linked.trouble)
+        .collect();
+    let host = UNREGISTERED.to_owned();
+    assert_eq!(troubles, [Some(PullRequestTrouble::NoForge { host })]);
+    assert_eq!(fixture.gh.take_asked(), []);
+}
+
+// Covers: a host that never answers holds up only its own reads: the poll
+// loop reads another host in the tick that waits, and again in later ones.
+// Owner: PR service
+#[tokio::test(start_paused = true)]
+async fn a_host_that_hangs_holds_up_no_other() {
+    let fixture = Fixture::with_origin("https://github.com/acme/widgets.git");
+    fixture.entry.hang();
+    let inbox = fixture
+        .service
+        .inbox(&SessionId::new(), fixture.workspace());
+    let link = |url: String| {
+        let inbox = &inbox;
+        async move { inbox.link(&url, LinkOrigin::Agent, NOW).await.unwrap() }
+    };
+    link(format!("https://{REGISTERED}/acme/widgets/pull/1")).await;
+
+    let polled = async {
+        for number in [2, 3] {
+            let url = format!("https://github.com/acme/widgets/pull/{number}");
+            fixture.gh.set_open(&url, &[], &[]);
+            link(url.clone()).await;
+            loop {
+                let changed = fixture.service.changes();
+                let listed = inbox.list(NOW);
+                if listed
+                    .iter()
+                    .any(|pr| pr.url == url && pr.last_read.is_some())
+                {
+                    break;
+                }
+                changed.await;
+            }
+        }
+    };
+    // The clock is paused, so this passes only while nothing else can run.
+    tokio::select! {
+        () = fixture.service.run(future::pending()) => unreachable!("it runs until stopped"),
+        read = tokio::time::timeout(Duration::from_secs(600), polled) => read.unwrap(),
+    }
+}

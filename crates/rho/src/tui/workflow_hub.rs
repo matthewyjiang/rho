@@ -2,6 +2,7 @@
 
 use std::{cmp::Reverse, str::FromStr};
 
+use crate::presentation::label::short_id;
 use crate::tui::DefaultTerminal;
 
 use super::{
@@ -53,8 +54,13 @@ fn item(
     }
 }
 
-fn short_id(id: &str) -> String {
-    id.chars().take(8).collect()
+/// `item`, also found by its full `id`, which the CLI prints and the row
+/// shows only the start of.
+fn with_id(id: &str, item: PickerItem) -> PickerItem {
+    PickerItem {
+        search_terms: vec![id.to_owned()],
+        ..item
+    }
 }
 
 fn lifecycle_label(lifecycle: RunLifecycle) -> &'static str {
@@ -96,17 +102,17 @@ fn run_progress(done: usize, total: usize) -> String {
 fn unsupported_run_item(record: &UnsupportedRecord<RunId>) -> PickerItem {
     let id = record.id.to_string();
     let short = short_id(&id);
-    item(
+    with_id(&id, item(
         Some("RUNS"),
         format!("Unsupported  ·  {short}"),
         format!(
-            "{}\nSaved by Rho before 2.15. Inspect it with Rho 2.x. Press d to delete.\nRun id {short}",
+            "{}\nSaved by Rho before 2.15. Inspect it with Rho 2.x. Press Del to delete.\nRun id {short}",
             record.name
         ),
         format!("{UNSUPPORTED_RUN_PREFIX}{id}"),
         Some(("unsupported".into(), PickerBadgeTone::Warning)),
         Some("close"),
-    )
+    ))
 }
 
 fn run_item(run: &RunInventoryItem) -> PickerItem {
@@ -122,14 +128,14 @@ fn run_item(run: &RunInventoryItem) -> PickerItem {
             lifecycle_tone(run.lifecycle),
         ),
     };
-    item(
+    with_id(&id, item(
         Some("RUNS"),
         format!("Watch  {label}  ·  {short}"),
-        format!("{}\n{label} · {}\nEnter opens the DAG watch screen. Press d to delete.\nRun id {short}", run.name, run_progress(run.done_steps, run.total_steps)),
+        format!("{}\n{label} · {}\nEnter opens the DAG watch screen. Press Del to delete.\nRun id {short}", run.name, run_progress(run.done_steps, run.total_steps)),
         format!("{RUN_PREFIX}{id}"),
         Some((label, tone)),
         Some("watch"),
-    )
+    ))
 }
 
 /// Root list: start workflows, open runs, or reuse a saved plan.
@@ -195,14 +201,14 @@ pub(super) fn hub_picker(
             if run.lifecycle == RunLifecycle::Planned {
                 let id = run.run_id.to_string();
                 let short = short_id(&id);
-                items.push(item(
+                items.push(with_id(&id, item(
                     Some("RUNS"),
                     format!("Retry start  ·  {short}"),
                     format!("{}\nRetry launching this ready run in the background using its existing frozen graph and run id. Watch only inspects it.\nRun id {short}", run.name),
                     format!("{RETRY_RUN_PREFIX}{id}"),
                     None,
                     Some("retry"),
-                ));
+                )));
             }
         }
         items.extend(runs.unsupported.iter().map(unsupported_run_item));
@@ -223,7 +229,7 @@ pub(super) fn hub_picker(
     UiPicker::workflow("Workflows", items)
         .with_key_hints(super::PickerKeyHints {
             tab: super::TabKey::None,
-            row_delete: super::RowDeleteKeys::DOrDelete,
+            row_delete: true,
             ..Default::default()
         })
         .with_layout(PickerLayout::Overlay)
@@ -570,7 +576,7 @@ impl App {
             })
             .await;
         self.terminal_session = Some(terminal_session);
-        self.program_status.invalidate();
+        self.terminal_returned();
 
         if let Err(resume_error) = suspended.resume_result {
             self.insert_entry(&Entry::Error(format!(

@@ -9,7 +9,7 @@ use serde_json::json;
 
 use super::{
     a_persons_running_session, bash, call, elsewhere, http_client, http_server, rotate,
-    stdio_server, Sandbox,
+    stdio_server, Follower, Sandbox,
 };
 
 // Covers: `list` names a session by its saved title once the daemon
@@ -19,10 +19,13 @@ use super::{
 async fn list_titles_a_session_the_daemon_unloaded() {
     let sandbox = Sandbox::new();
     let person = sandbox
-        .start_daemon_with("tool-call", &["--unload-idle-after", "200ms"])
+        .start_daemon_with("tool-call", &crate::sessions::UNLOAD_SOON)
         .await;
     let host = stdio_server(&sandbox, "tool-call", &[], &[]).await;
     let session = sandbox.new_session(&person).await;
+    // Followed until renamed, so the one unload comes after the rename and
+    // `list` reads an unloaded session's saved title.
+    let (follower, _) = Follower::attach(&sandbox, &session, Vec::new(), None).await;
     sandbox.prompt(&person, &session).await.unwrap();
     // The turn saves the session, which a rename needs.
     call(
@@ -39,6 +42,7 @@ async fn list_titles_a_session_the_daemon_unloaded() {
         })
         .await
         .unwrap();
+    follower.leave().await;
     sandbox.wait_unloaded(&session, 1).await;
 
     let listed = call(&host, "list", json!({})).await.unwrap();
@@ -65,7 +69,7 @@ async fn list_titles_a_session_the_daemon_unloaded() {
 // Owner: rho mcp serve --http token reach, over the session-control core.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_token_drives_a_session_a_person_opened_within_its_workspaces() {
-    let _ = rustls::crypto::ring::default_provider().install_default();
+    rho_providers::ensure_rustls_ring_provider();
     let sandbox = Sandbox::new();
     sandbox.set_permission_mode("bypass");
     let person = sandbox.start_daemon("tool-call").await;

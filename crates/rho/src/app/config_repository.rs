@@ -2,6 +2,8 @@ use std::path::PathBuf;
 #[cfg(test)]
 use std::sync::Arc;
 
+use anyhow::Context;
+
 use crate::config::Config;
 
 /// Loads and persists the application configuration at one configured path.
@@ -41,9 +43,24 @@ impl ConfigRepository {
         Config::load(self.path.clone())
     }
 
+    /// The config the file holds now, not waiting for a save under way
+    /// ([`crate::settled_file`]): for the terminal's event loop, and only
+    /// where a setting at its default does no harm.
+    pub(crate) fn load_unsettled(&self) -> anyhow::Result<Config> {
+        let path = self.configured_path()?;
+        match std::fs::read_to_string(&path) {
+            Ok(text) => Config::parse_settings(&text),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(Config::default()),
+            Err(error) => Err(error.into()),
+        }
+        .with_context(|| format!("invalid config file {}", path.display()))
+    }
+
     /// Opens the credential store this config chooses, as every rho process
-    /// does before it reads a secret.
-    pub(crate) fn open_credential_store(&self) -> anyhow::Result<()> {
+    /// does before it reads a secret, and says which it opened.
+    pub(crate) fn open_credential_store(
+        &self,
+    ) -> anyhow::Result<rho_providers::credentials::CredentialStoreBackend> {
         let path = self.configured_path()?;
         let mut config = self.load()?;
         crate::credential_store::initialize_from_config(&mut config, &path)

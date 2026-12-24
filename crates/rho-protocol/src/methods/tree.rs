@@ -14,16 +14,39 @@ use serde::{Deserialize, Serialize};
 
 use super::{is_zero, CompactionCounts, MessageId, SessionId};
 
-/// List a loaded session's conversation tree, between its turns, and the
-/// workspace checkpoint of each turn. An unloaded session is
-/// [`crate::ErrorCode::SessionNotLoaded`], and one with a turn under way
-/// [`crate::ErrorCode::SessionBusy`]. A daemon that predates it answers
+/// List a session's conversation tree, and the workspace checkpoint of each
+/// turn. A daemon that predates it answers
 /// [`crate::ErrorCode::MethodNotFound`].
+///
+/// A session the daemon has not loaded is read from its saved file, whoever
+/// has it open, without loading it or changing anything: every row's
+/// [`SessionTreeRow::checkpoints`] is left out, as only a loaded session
+/// rewinds. Attach to it, then ask again. A file that does not read is
+/// [`crate::ErrorCode::SessionOpenFailed`]. A daemon before rho 3.32
+/// answers [`crate::ErrorCode::SessionNotLoaded`] for every unloaded
+/// session.
+///
+/// A session that an agent on another runtime than rho's runs has no such
+/// tree, loaded or not, and is [`crate::ErrorCode::EngineUnsupported`]; an
+/// unloaded one on a runtime the daemon does not know, or a run whose
+/// record is gone, is `SessionOpenFailed`, as attaching to it is.
+///
+/// While a turn runs, or another job writes the session, the answer is the
+/// tree as last saved, without waiting for the turn: every row's
+/// [`SessionTreeRow::checkpoints`] is left out, as nothing rewinds then, and
+/// [`SessionTreeResponse::current`] is the row the turn is saving to, whose
+/// id changes as the turn saves. The turn's prompt is in it once the
+/// daemon sent the prompt's [`super::SessionEvent::UserMessage`], unless it
+/// ran a command that saves no prompt, such as `/compact`. Ask again once
+/// the turn ends. A daemon that predates this answers
+/// [`crate::ErrorCode::SessionBusy`] instead.
 pub const SESSION_TREE: &str = "rho/session/tree";
 
 /// Say what [`SESSION_REWIND`] of a checkpoint would do to the files as
-/// they are now, writing nothing. It is refused as [`SESSION_TREE`] is, and
-/// as the rewind would be: a checkpoint the session does not have, one off
+/// they are now, writing nothing. An unloaded session is
+/// [`crate::ErrorCode::SessionNotLoaded`], and one with a turn under way
+/// [`crate::ErrorCode::SessionBusy`]. It is refused too as the rewind would
+/// be: a checkpoint the session does not have, one off
 /// the conversation's current branch, a session in plan mode, or one with
 /// nothing saved is [`crate::ErrorCode::InvalidParams`]. A daemon that
 /// predates it answers [`crate::ErrorCode::MethodNotFound`].
@@ -101,7 +124,7 @@ pub struct SessionTreeResponse {
     /// nothing.
     pub rows: Vec<SessionTreeRow>,
     /// The row the conversation continues from; absent for a session that
-    /// has saved nothing.
+    /// has saved nothing. While a turn runs, the row it last saved to.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub current: Option<TreeNodeId>,
 }
@@ -137,7 +160,9 @@ pub struct SessionTreeRow {
     /// oldest first, which [`super::SessionChange::RewindWorkspace`]
     /// rewinds: a prompt's turn, then any turn that carried it on without
     /// a prompt of its own, such as one delivering background results.
-    /// Empty when they took none, or only ones too old to rewind.
+    /// Empty when they took none, or only ones too old to rewind, and on
+    /// every row of a tree answered while a turn runs or while the session
+    /// is not loaded ([`SESSION_TREE`]): ask again once it ended, or loaded.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub checkpoints: Vec<TurnCheckpoint>,
 }
@@ -172,6 +197,23 @@ pub enum TreeRowContent {
     Turn(TreeTurn),
     /// A compaction of the conversation.
     Compaction(CompactionCounts),
+    /// A handoff: a compaction that moved the session onto another model
+    /// or runtime ([`super::CompactionTrigger::Handoff`]), with its counts
+    /// and what it moved between. A daemon that predates it sends none.
+    ///
+    /// # Next major
+    ///
+    /// NEXT_MAJOR(rho-protocol): give TreeRowContent::Compaction an optional handoff and remove TreeRowContent::Handoff.
+    ///
+    /// `Compaction` is a newtype of [`CompactionCounts`], whose fields sit
+    /// flat in the row, so giving it a handoff is a major change; until
+    /// then a handoff's row is this variant, its counts flat in the row as
+    /// a compaction's are.
+    Handoff {
+        #[serde(flatten)]
+        counts: CompactionCounts,
+        handoff: super::ContextHandoff,
+    },
     /// A row a newer daemon sends that this crate does not know; daemons
     /// never send it.
     #[serde(other)]
@@ -578,3 +620,7 @@ pub enum RewoundConversation {
     #[schemars(extend("x-rho-other" = true))]
     Unknown,
 }
+
+#[cfg(test)]
+#[path = "tree_tests.rs"]
+mod tests;

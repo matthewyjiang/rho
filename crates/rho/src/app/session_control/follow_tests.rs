@@ -134,6 +134,8 @@ fn question(id: u64, asker: InputAsker) -> InputRequest {
         timeout: None,
         asker,
         subagent: None,
+        told_starter: false,
+        held_by: None,
     }
 }
 

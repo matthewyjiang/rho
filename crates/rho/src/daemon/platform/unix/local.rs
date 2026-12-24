@@ -22,6 +22,7 @@ use std::{
 use tokio::net::{UnixListener, UnixStream};
 
 use super::{endpoint::peer_is_owner, files::current_uid};
+use crate::accept::Listen;
 
 /// The listener's end of a connection.
 pub(crate) type LocalAccepted = UnixStream;
@@ -57,10 +58,14 @@ impl LocalListener {
         };
         Ok((listener, path.into_os_string()))
     }
+}
+
+impl Listen for LocalListener {
+    type Connection = LocalAccepted;
 
     /// The next connection from this user. Cancel safe: a connection is
     /// either returned or still waiting in the backlog.
-    pub(crate) async fn accept(&mut self) -> io::Result<LocalAccepted> {
+    async fn accept(&mut self) -> io::Result<LocalAccepted> {
         loop {
             let (stream, _) = self.socket.accept().await?;
             if peer_is_owner(&stream, self.uid) {

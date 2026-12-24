@@ -120,7 +120,7 @@ impl SessionPermission {
 
 /// `config` in `mode`, or [`SettingChangeError::Unsupported`] when it
 /// cannot run `mode`: auto without a classifier model.
-fn config_in_mode(
+pub(crate) fn config_in_mode(
     config: &Config,
     mode: PermissionMode,
     credentials: &dyn CredentialStore,
@@ -191,19 +191,6 @@ impl SessionRuntime {
         Ok(())
     }
 
-    /// `process_config` scoped to the session's model, in `mode`, or
-    /// [`SettingChangeError::Unsupported`] when that config cannot run
-    /// `mode`: auto without a classifier model.
-    pub(super) fn config_for_mode(
-        &self,
-        mode: PermissionMode,
-        process_config: &Config,
-    ) -> Result<Config, SettingChangeError> {
-        let config = model_scoped_config(&self.current_model(), process_config);
-        let credentials = self.build.host.environment.credentials();
-        config_in_mode(&config, mode, credentials.as_ref())
-    }
-
     /// Rebuilds the SDK runtime around the live conversation and the tool
     /// set as it stands, with `mode`'s policy and approvals over `writes`
     /// whatever mode `config` names, keeping the session's run shape. The
@@ -255,6 +242,7 @@ impl SessionRuntime {
             usage_recording: self.built.runtime.usage_recording(),
             session_writes: writes.clone(),
             credentials: self.build.host.environment.credentials(),
+            secrets: self.build.host.environment.secrets_view(),
         });
         let workspace = WorkspaceOptions {
             root: self.permission.workspace_root.clone(),
@@ -282,6 +270,7 @@ impl SessionRuntime {
                 system_prompt: self.built.prompt.system.clone(),
                 reasoning: self.built.session.reasoning_level(),
                 service_tier: self.built.session.service_tier(),
+                provider_max_retries: config.provider_max_retries,
                 compaction: CompactionConfig::from(config),
                 context_window: self.configured_context_window(),
                 usage_purpose: role.usage_purpose(),
@@ -291,6 +280,7 @@ impl SessionRuntime {
                 hooks: self.built.hooks.as_ref(),
                 diagnostics: self.built.diagnostics.clone(),
                 recall: self.built.tools.recall_store(),
+                next_prompt: self.built.next_prompt.clone(),
                 model_requests: self.build.host.model_requests.clone(),
             },
             *max_steps,
@@ -323,10 +313,10 @@ impl SessionRuntime {
         if moved_to.is_some() {
             let moved = session.snapshot();
             self.built.tools.todo_state().restore(&moved);
-            self.built.tools.code_mode().restore(&moved);
         }
         let previous = std::mem::replace(&mut self.built.runtime, runtime);
         self.built.session = session;
+        self.provider_changed();
         self.built.approval_receiver = approval.receiver;
         if let Some(advisor) = self.built.tools.advisor() {
             advisor.bind_session(self.built.session.clone());

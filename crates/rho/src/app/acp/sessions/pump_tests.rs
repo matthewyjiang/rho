@@ -310,6 +310,8 @@ impl Pump {
         self.routed(Routed::Event {
             seq: Seq(seq),
             event,
+            after_entry: None,
+            origin: None,
         });
     }
 

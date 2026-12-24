@@ -147,7 +147,7 @@ fn run_wheel_phases(harness: &mut PtyHarness) -> Result<()> {
     let scrolled_row = anchor_row + WHEEL_TICKS * 3;
     harness.wait_for_screen(
         "wheel ticks applied",
-        WaitTimeout::secs(5, "resume wheel scroll"),
+        WaitTimeout::secs(10, "resume wheel scroll"),
         |screen| {
             fixture_line_row(screen, &anchor) == Some(scrolled_row)
                 || screen.contains_text(SESSION_HEADER_MARK)

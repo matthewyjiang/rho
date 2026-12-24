@@ -8,7 +8,7 @@
 #[cfg(test)]
 use std::sync::Arc;
 
-use crate::protocol::openai_responses::collect_codex_sse_response;
+use crate::protocol::openai_responses::{collect_codex_sse_response, ResponsesBody};
 use crate::providers::responses_http::{
     ResponsesEndpoint, ResponsesHttpAuth, ResponsesHttpResult, ResponsesHttpTransport,
 };
@@ -89,15 +89,13 @@ impl XaiProvider {
 
     /// Puts `grok-4.7-build-fast` on the body when this turn's service tier is
     /// priority. Replay identity stays [`Self::model_identity`].
-    fn stamp_request_model(&self, body: &mut serde_json::Value, options: ModelRequestOptions) {
+    fn stamp_request_model(&self, body: &mut ResponsesBody, options: ModelRequestOptions) {
         let fast = options.service_tier() == Some(rho_sdk::model::ServiceTier::Priority);
         if fast
             && self.model == crate::providers::fast_mode::GROK_4_7
             && self.auth.allows_fast_request_model()
         {
-            body["model"] = serde_json::Value::String(
-                crate::providers::fast_mode::GROK_4_7_BUILD_FAST.to_string(),
-            );
+            body.set("model", crate::providers::fast_mode::GROK_4_7_BUILD_FAST);
         }
     }
 
@@ -105,7 +103,7 @@ impl XaiProvider {
         &self,
         request: crate::model::ModelRequest<'_>,
         options: ModelRequestOptions,
-    ) -> Result<serde_json::Value, ModelError> {
+    ) -> Result<ResponsesBody, ModelError> {
         let mut body = build_xai_responses_body(
             self.provider,
             &self.model,
@@ -121,7 +119,7 @@ impl XaiProvider {
         &self,
         request: crate::model::ModelRequest<'_>,
         options: ModelRequestOptions,
-    ) -> Result<serde_json::Value, ModelError> {
+    ) -> Result<ResponsesBody, ModelError> {
         let mut body = bodies::build_xai_compact_body(self.provider, &self.model, request)?;
         self.stamp_request_model(&mut body, options);
         Ok(body)
@@ -138,7 +136,7 @@ impl XaiProvider {
     pub(super) async fn post_responses(
         &self,
         endpoint: ResponsesEndpoint,
-        body: &serde_json::Value,
+        body: &ResponsesBody,
         cancellation: Option<&rho_sdk::CancellationToken>,
         before_retry: impl FnOnce() -> Result<(), ModelError>,
     ) -> ResponsesHttpResult {
@@ -220,7 +218,7 @@ impl XaiProvider {
             .send_request(request, options, on_request_event)
             .await?;
         let response = crate::provider_backend::http_error::error_for_status(response).await?;
-        collect_codex_sse_response(response, &mut on_event)
+        collect_codex_sse_response(response, /*deadline*/ None, &mut on_event)
             .await
             .map(|output| output.response)
     }

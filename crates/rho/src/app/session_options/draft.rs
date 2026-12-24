@@ -125,7 +125,9 @@ impl Setting {
             | wire::SessionChange::RewindWorkspace { .. }
             // The started sessions' settings, not this session's.
             | wire::SessionChange::StartedSessionPermissionMode { .. }
-            | wire::SessionChange::StartedSessionModel { .. } => None,
+            | wire::SessionChange::StartedSessionModel { .. }
+            | wire::SessionChange::StartedSessionRuntime { .. }
+            | wire::SessionChange::StartedSessionReasoning { .. } => None,
             // `SessionChange` is non-exhaustive; nothing else is a setting.
             _ => None,
         }
@@ -208,6 +210,11 @@ impl SettingOrigins {
             flags.reasoning = made_on_launch(SettingOrigin::Carried);
         }
         flags
+    }
+
+    /// Where the model comes from.
+    pub(crate) fn model_origin(&self) -> SettingOrigin {
+        self.model.from
     }
 
     /// Whether `change` moves a setting, which a choice of it records.
@@ -351,6 +358,46 @@ impl DraftOptions {
         self.switched_model = switched_model;
     }
 
+    /// Takes `config`, `config.toml` as it is now settled for the draft's
+    /// agent, for the settings that come from config, which the daemon will
+    /// open the session on. The ones someone chose stay, unchecked: the
+    /// daemon judges them as the session opens, and says so when it refuses
+    /// one. It drops a carried one it refuses, so a carried permission mode
+    /// that is no longer offered comes from config here too. The reasoning
+    /// level is rounded to one a new default model takes, as a switch to
+    /// that model rounds it.
+    pub(crate) fn follow_config(&mut self, config: Config) {
+        let fresh = Self::new(config, self.available_auths.clone(), Vec::new(), Vec::new());
+        let mode_offered = fresh
+            .options()
+            .permission_mode
+            .available
+            .contains(&self.permission_mode.into());
+        if self.origins.permission_mode.from == SettingOrigin::Carried && !mode_offered {
+            self.origins.permission_mode = Origin::default();
+        }
+        for setting in Setting::ALL {
+            if self.origins.origin(setting).from != SettingOrigin::Config {
+                continue;
+            }
+            match setting {
+                Setting::Model => self.current.clone_from(&fresh.current),
+                Setting::Reasoning => self.reasoning = fresh.reasoning,
+                Setting::FastMode => self.fast_mode = fresh.fast_mode,
+                Setting::PermissionMode => self.permission_mode = fresh.permission_mode,
+            }
+        }
+        self.process_config = fresh.process_config;
+        if let Some(level) = self.current.as_ref().and_then(|current| {
+            let kept = AuthPick::AnyOf(&self.available_auths);
+            let selection =
+                resolve_model(&current.provider, &current.model, Some(current), kept).ok()?;
+            resolve_switch_reasoning(&selection, self.reasoning).ok()
+        }) {
+            self.reasoning = level;
+        }
+    }
+
     /// Sets `setting` as `options` have it; whether the draft took it.
     fn take(&mut self, setting: Setting, options: &wire::SessionOptions) -> bool {
         match setting {
@@ -365,7 +412,7 @@ impl DraftOptions {
                 .set_fast_mode(options.fast_mode.as_ref().is_some_and(|fast| fast.enabled))
                 .is_ok(),
             Setting::PermissionMode => self
-                .set_permission_mode(options.permission_mode.current)
+                .take_permission_mode(options.permission_mode.current)
                 .is_ok(),
         }
     }
@@ -387,6 +434,23 @@ impl DraftOptions {
         self.origins.choose(change, made_on);
     }
 
+    /// Predict the Responses route until the daemon can check the actual provider.
+    pub(crate) fn supports_persistent_reasoning(&self) -> bool {
+        self.current.as_ref().is_some_and(|model| {
+            rho_providers::provider::resolve_profile(&model.provider, &model.auth).is_ok_and(
+                |profile| {
+                    rho_providers::providers::openai::supports_persistent_reasoning(
+                        &rho_sdk::model::ModelIdentity::new(
+                            profile.provider_name(),
+                            "openai-responses",
+                            &model.model,
+                        ),
+                    )
+                },
+            )
+        })
+    }
+
     /// The options these settings make now.
     pub(crate) fn options(&self) -> wire::SessionOptions {
         let mut options = build(
@@ -402,6 +466,11 @@ impl DraftOptions {
         );
         options.added_dirs.clone_from(&self.added_dirs);
         options
+    }
+
+    /// Lists `commands`.
+    pub(crate) fn set_commands(&mut self, commands: Vec<wire::SessionCommand>) {
+        self.commands = commands;
     }
 
     /// The model someone chose or carried here, for a setup's `model`;
@@ -554,8 +623,27 @@ impl DraftOptions {
         Ok(())
     }
 
-    /// Gates the session's tool calls with `mode`, one it offers.
+    /// Gates the session's tool calls with `mode`, one it offers with the
+    /// classifier models `now`, `config.toml` as it is now, names: a mode
+    /// change reads them as the daemon's does, and keeps them only once the
+    /// mode is taken.
     pub(crate) fn set_permission_mode(
+        &mut self,
+        mode: wire::PermissionMode,
+        now: &Config,
+    ) -> Result<(), SettingChangeError> {
+        let read = self.process_config.internal_agents.clone();
+        self.process_config.take_permission_classifier_models(now);
+        let taken = self.take_permission_mode(mode);
+        if taken.is_err() {
+            self.process_config.internal_agents = read;
+        }
+        taken
+    }
+
+    /// Gates the session's tool calls with `mode`, one it offers with the
+    /// classifier models it has read.
+    fn take_permission_mode(
         &mut self,
         mode: wire::PermissionMode,
     ) -> Result<(), SettingChangeError> {

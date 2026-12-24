@@ -77,13 +77,19 @@ impl Executable {
     /// The binary at [`started_path`], with the file it names now and the
     /// file the process runs, to tell a replacement from either.
     pub(crate) fn of_this_process() -> io::Result<Self> {
-        let path = started_path()?;
+        Ok(Self::at(started_path()?))
+    }
+
+    /// The binary at `path`, with the file it names now and the file the
+    /// process runs. A process that runs a copy of an installed rho, as a
+    /// Scoop install's bridge does, watches the installed path this way.
+    pub(crate) fn at(path: PathBuf) -> Self {
         let started = identity(&path);
-        Ok(Self {
+        Self {
             running: platform::running_identity().or(started),
             started,
             path,
-        })
+        }
     }
 
     /// The path the daemon re-executes.

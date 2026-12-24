@@ -29,6 +29,7 @@
 
 use std::{
     collections::HashMap,
+    num::NonZeroUsize,
     path::PathBuf,
     sync::{Arc, Mutex, MutexGuard, PoisonError},
 };
@@ -49,12 +50,12 @@ use crate::{
         agent_binding::CapacityClass,
         agent_concurrency::{AgentConcurrency, QueuePlace, QueueWatch, QueuedRun},
         subagent_pool::{
-            ChildEvent, ChildEvents, ChildObserver, HostedWorkflow, StartedSubagent,
+            ChildEvent, ChildEvents, ChildObserver, HostedWorkflow, RunStarter, StartedSubagent,
             StartedWorkflow, SubagentPool, WorkflowEnd,
         },
     },
     config::DEFAULT_AGENT_CONCURRENCY,
-    subagent::{RunState, RunStatus},
+    subagent::{RunFailure, RunState, RunStatus},
 };
 
 /// The daemon-wide budget and the jobs of the runs it admits.
@@ -77,7 +78,7 @@ impl Subagents {
     /// the config.
     pub(super) fn new(jobs: Arc<JobRegistry>, stopping: CancellationToken) -> Self {
         Self {
-            concurrency: AgentConcurrency::from_config(DEFAULT_AGENT_CONCURRENCY),
+            concurrency: AgentConcurrency::from_config(Some(DEFAULT_AGENT_CONCURRENCY)),
             jobs,
             queues: Queues::default(),
             feeds: ChildFeeds::default(),
@@ -168,8 +169,9 @@ impl TurnLine {
         (queued, listing)
     }
 
-    /// The budget's limit now: `behavior.agent_concurrency`.
-    pub(super) fn limit(&self) -> usize {
+    /// The budget's limit now, `behavior.agent_concurrency`; `None` for no
+    /// cap.
+    pub(super) fn limit(&self) -> Option<NonZeroUsize> {
         self.concurrency.total_limit()
     }
 }
@@ -193,8 +195,9 @@ fn listed_workspace(workspace: PathBuf) -> PathBuf {
     crate::paths::without_verbatim_prefix(workspace)
 }
 
-/// Records the runs a session or workflow run starts as children of its
-/// job.
+/// Records the runs a session, workflow run or subagent run starts as
+/// children of its job: a subagent run's are the children its agent starts
+/// on its own.
 #[derive(Clone)]
 struct ChildJobs {
     parent: JobId,
@@ -202,6 +205,16 @@ struct ChildJobs {
     queues: Queues,
     feeds: ChildFeeds,
     stopping: CancellationToken,
+}
+
+impl ChildJobs {
+    /// The same, recording children of job `parent`.
+    fn under(&self, parent: JobId) -> Self {
+        Self {
+            parent,
+            ..self.clone()
+        }
+    }
 }
 
 impl ChildObserver for ChildJobs {
@@ -226,10 +239,7 @@ impl ChildObserver for ChildJobs {
             self.stopping.clone(),
         ));
         HostedWorkflow {
-            observer: Arc::new(Self {
-                parent: job,
-                ..self.clone()
-            }),
+            observer: Arc::new(self.under(job)),
             end,
         }
     }
@@ -243,6 +253,7 @@ impl ChildObserver for ChildJobs {
             queue,
             events,
             task,
+            started_by,
         } = run;
         let workspace = listed_workspace(workspace);
         // Set before the run was handed over, as the executor's first status.
@@ -256,16 +267,26 @@ impl ChildObserver for ChildJobs {
                 status.title.clone().or(task),
             )
         };
+        let shown_as = session.as_ref().map(|session| session.id().clone());
+        let started = match started_by {
+            RunStarter::Rho => JobRecord::new_subagent(
+                self.parent.clone(),
+                workspace.clone(),
+                shown_as,
+                run_id.clone(),
+                worktree,
+            ),
+            RunStarter::Runtime => JobRecord::new_runtime_child(
+                self.parent.clone(),
+                workspace.clone(),
+                shown_as,
+                run_id.clone(),
+            ),
+        };
         let record = JobRecord {
             agent,
             title,
-            ..JobRecord::new_subagent(
-                self.parent.clone(),
-                workspace.clone(),
-                session.as_ref().map(|session| session.id().clone()),
-                run_id.clone(),
-                worktree,
-            )
+            ..started
         };
         let job = record.id.clone();
         // Listed before the job is, so a client that finds the job finds
@@ -275,6 +296,7 @@ impl ChildObserver for ChildJobs {
             stream: self
                 .feeds
                 .list(session.id().clone(), workspace, &record.state),
+            children: self.under(job.clone()),
         });
         if let Err(error) = self.jobs.register(record) {
             unlisted(&error, &self.parent, &run_id, "subagent");
@@ -313,11 +335,15 @@ fn unlisted(error: &RegisterError, parent: &JobId, run: &str, kind: &str) {
     }
 }
 
-/// A run whose session's events the daemon streams.
+/// A run whose session's events the daemon streams, and whose agent's own
+/// children it lists as the run's.
 struct Followed {
     /// What the run's child tells; `None` once the child let go of it.
     events: Option<ChildEvents>,
     stream: ChildStream,
+    /// Records the children the run's agent starts on its own as the run
+    /// job's.
+    children: ChildJobs,
 }
 
 impl Followed {
@@ -343,7 +369,8 @@ impl Followed {
         }
     }
 
-    /// Shows what the run's child told, with the run's `status` as it
+    /// Shows what the run's child told, or lists the child its agent
+    /// started, with the run's `status` as it
     /// stands: a stream that opens takes the title the run already has.
     fn show(&self, event: ChildEvent, status: &RunStatus) {
         match event {
@@ -356,6 +383,7 @@ impl Followed {
                 self.show_status(status);
             }
             ChildEvent::Session(event) => self.stream.publish([event]),
+            ChildEvent::RuntimeChild(started) => self.children.subagent_started(*started),
         }
     }
 
@@ -407,13 +435,23 @@ pub(in crate::app::daemon_host) fn outcome(end: &TurnEnd, run: &RunStatus) -> Op
         TurnEnd::Cancelled => Some(TurnOutcome::Cancelled),
         TurnEnd::Failed(message) => Some(TurnOutcome::Failed {
             error: TurnError {
-                kind: TurnErrorKind::Other,
+                kind: failure_kind(run.failure),
                 message: message.clone(),
             },
         }),
         TurnEnd::Interrupted => None,
         // A run has no time limit of the daemon's.
         TurnEnd::TimedOut { .. } => None,
+    }
+}
+
+/// What clients are told of a failed run of an external agent's, from what
+/// its status says of the failure.
+pub(super) fn failure_kind(failure: Option<RunFailure>) -> TurnErrorKind {
+    match failure {
+        Some(RunFailure::ConversationNotRestored) => TurnErrorKind::ConversationNotRestored,
+        Some(RunFailure::SignInRequired) => TurnErrorKind::Authentication,
+        Some(RunFailure::Other) | None => TurnErrorKind::Other,
     }
 }
 

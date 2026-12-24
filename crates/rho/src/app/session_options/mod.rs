@@ -29,7 +29,7 @@ mod draft;
 mod models;
 mod reasoning;
 
-pub(crate) use commands::{available_commands, drafted_commands};
+pub(crate) use commands::{available_commands, CommandMenu};
 pub(crate) use draft::{
     config_for_new_session, read_config_file, DraftOptions, LaunchFlag, SettingOrigin,
     SettingOrigins,
@@ -52,6 +52,21 @@ pub(crate) fn of(
 ) -> wire::SessionOptions {
     let home = crate::paths::home_dir();
     let scope = CommandScope::of(runtime, home.as_deref(), process_config);
+    listing(
+        runtime,
+        process_config,
+        available_auths,
+        available_commands(&scope, commands),
+    )
+}
+
+/// [`of`], listing `commands`, which the host listed itself.
+pub(crate) fn listing(
+    runtime: &SessionRuntime,
+    process_config: &Config,
+    available_auths: &[String],
+    commands: Vec<wire::SessionCommand>,
+) -> wire::SessionOptions {
     let mut options = build(
         Some(&runtime.current_model()),
         process_config,
@@ -61,7 +76,7 @@ pub(crate) fn of(
             enabled: runtime.fast_mode(),
         },
         runtime.permission_mode(),
-        available_commands(&scope, commands),
+        commands,
     );
     options.added_dirs = runtime.added_dirs().as_slice().to_vec();
     options
@@ -97,23 +112,29 @@ fn build(
             .then_some(fast_mode),
         permission_mode: wire::PermissionModeOptions {
             current: permission_mode.into(),
-            // Auto runs only with a classifier model, so a host offers it
-            // only then, or while the session already runs it.
-            available: PermissionMode::ALL
-                .into_iter()
-                .filter(|mode| {
-                    *mode != PermissionMode::Auto
-                        || permission_mode == PermissionMode::Auto
-                        || process_config
-                            .internal_agent_model(crate::agent::PERMISSION_CLASSIFIER_AGENT_ID)
-                            .is_some()
-                })
-                .map(Into::into)
-                .collect(),
+            available: permission_modes(permission_mode, process_config),
         },
         commands,
         added_dirs: Vec::new(),
     }
+}
+
+/// The modes a session in `current` may run in. Auto runs only with a
+/// classifier model, so a host offers it only then, or while the session
+/// already runs it.
+pub(crate) fn permission_modes(
+    current: PermissionMode,
+    process_config: &Config,
+) -> Vec<wire::PermissionMode> {
+    PermissionMode::ALL
+        .into_iter()
+        .filter(|mode| {
+            *mode != PermissionMode::Auto
+                || current == PermissionMode::Auto
+                || crate::permission_classifier::model_configured(process_config)
+        })
+        .map(Into::into)
+        .collect()
 }
 
 /// The auths `credentials` can use, whose models a session may switch to.

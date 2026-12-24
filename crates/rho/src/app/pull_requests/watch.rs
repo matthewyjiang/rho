@@ -13,6 +13,7 @@
 //! conflicts when it began the watch, so they are recorded and not told.
 
 use super::{
+    adapter::run::{AdapterFailed, FailedAs},
     gh::ReadError,
     model::{CheckRun, CheckStatus, Mergeable, Post, PrDetail, PrState},
     state::{Baseline, Change, CheckRef, End, Failure, Gate, Owed, Remark, WatchState},
@@ -27,7 +28,8 @@ pub(crate) const COMMENT_WAKE_LIMIT: u8 = 10;
 
 /// Refused reads in a row that end a watch as [`End::Unreadable`]: 8 min at
 /// the poller's 60 s cadence, t3's limit (`PullRequestWatchReactor.ts:49`).
-/// Only a definite refusal counts: `gh` missing or signed out, or a read
+/// Only a definite refusal counts: `gh` missing or signed out, no forge
+/// for the host, or a read
 /// that answered without this PR (not found, no access). A transport
 /// failure or a missed deadline resets the count and keeps the watch, as t3
 /// does (`PullRequestWatchReactor.ts:626-629`).
@@ -47,8 +49,12 @@ pub(crate) struct Report {
 /// What `read`, the pull request's full detail, tells a watch in `watch`.
 /// `_now` (unix milliseconds) is unused until a rule needs the clock.
 pub(crate) fn evaluate(watch: &WatchState, read: &PrDetail, _now: u64) -> Report {
-    let head = &read.summary.change.head_oid;
-    let head_moved = watch.head_oid.as_ref().is_some_and(|last| last != head);
+    // An adapter may not say; what the watch knew of the head stands then.
+    let head = Some(&read.summary.change.head_oid).filter(|head| !head.is_empty());
+    let seen = read.summary.change.seen();
+    let moved = |last: Option<&String>, now: Option<&String>| matches!((last, now), (Some(last), Some(now)) if last != now);
+    let head_moved =
+        moved(watch.head_oid.as_ref(), head) || moved(watch.seen.as_ref(), seen.as_ref());
     let baseline = watch.baseline == Baseline::Pending;
     let mut next = if head_moved {
         new_head(watch)
@@ -56,12 +62,13 @@ pub(crate) fn evaluate(watch: &WatchState, read: &PrDetail, _now: u64) -> Report
         watch.clone()
     };
     next.baseline = Baseline::Taken;
-    next.head_oid = Some(head.clone());
+    next.head_oid = head.cloned().or(next.head_oid);
+    next.seen = seen.or(next.seen);
     next.read_failures = 0;
 
     let mut changes = checks(&mut next, &read.checks, read.checks_to_come(), baseline);
     changes.extend(remarks(&mut next, read));
-    changes.extend(conflict(&mut next, read.mergeable, baseline));
+    changes.extend(conflict(&mut next, read.mergeable(), baseline));
     let comment_loop = comment_loop(&mut next, &changes, head_moved);
     Report {
         changes,
@@ -73,10 +80,21 @@ pub(crate) fn evaluate(watch: &WatchState, read: &PrDetail, _now: u64) -> Report
 /// What a read that failed with `error` tells a watch in `watch`.
 pub(crate) fn failed_read(watch: &WatchState, error: &ReadError) -> Report {
     match error {
-        ReadError::NotInstalled(why) | ReadError::SignedOut(why) => refused_read(watch, why),
-        // The network, the deadline, or GitHub having a bad moment: nothing
-        // about this pull request, so the watch carries on.
-        ReadError::Failed(_) => Report {
+        ReadError::NotInstalled(why) | ReadError::SignedOut(why) | ReadError::NoForge(why) => {
+            refused_read(watch, why)
+        }
+        ReadError::Adapter(AdapterFailed {
+            kind:
+                FailedAs::NoProgram | FailedAs::NoVariable | FailedAs::SignedOut | FailedAs::NotFound,
+            message,
+        }) => refused_read(watch, message),
+        // The network, the deadline, or the forge having a bad moment:
+        // nothing about this pull request, so the watch carries on.
+        ReadError::Failed(_)
+        | ReadError::Adapter(AdapterFailed {
+            kind: FailedAs::NotStarted | FailedAs::TimedOut | FailedAs::BadAnswer | FailedAs::Failed,
+            ..
+        }) => Report {
             changes: Vec::new(),
             next: WatchState {
                 read_failures: 0,

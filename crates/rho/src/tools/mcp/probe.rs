@@ -22,7 +22,6 @@ use rmcp::service::ClientInitializeError;
 
 use super::{
     config::{McpServerConfig, McpTransport},
-    oauth::McpLoginRequired,
     probe_redaction::{Origin, Served},
     probe_stores::{ScratchTokens, UnsavedFirst},
     session::{self, ConnectResult, McpStdioStartFailed, MCP_SERVER_STARTUP_BUDGET},
@@ -134,6 +133,9 @@ pub(crate) async fn probe(
             }
         }
         ConnectResult::NeedsSecrets { missing } => McpProbeOutcome::NeedsSecret { missing },
+        ConnectResult::NeedsLogin { error } => McpProbeOutcome::NeedsLogin {
+            error: one_line(&served.redact(&error.to_string())),
+        },
         ConnectResult::TimedOut => McpProbeOutcome::TimedOut {
             limit_secs: MCP_SERVER_STARTUP_BUDGET.as_secs(),
             stderr_tail: stderr_tail(&watch.finish().await, &served),
@@ -159,9 +161,6 @@ async fn failed(error: &anyhow::Error, watch: &McpStdioWatch, served: &Served) -
         };
     }
     let error_text = text(format!("{error:#}"));
-    if error.downcast_ref::<McpLoginRequired>().is_some() {
-        return McpProbeOutcome::NeedsLogin { error: error_text };
-    }
     let process = watch.finish().await;
     let stderr_tail = stderr_tail(&process, served);
     let ended_first = matches!(

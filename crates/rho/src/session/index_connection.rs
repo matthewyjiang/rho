@@ -13,13 +13,52 @@ use std::{
 
 use rusqlite::Connection;
 
-use super::migrate_index;
+use super::{migrate_index, paths::RootSpelling};
 use crate::sqlite_support::{OwnerOnlySqlite, ParentDirectoryPrivacy};
 
 const INDEX_FILE_NAME: &str = "index.sqlite3";
 
-static INDEX_CONNECTIONS: OnceLock<Mutex<HashMap<PathBuf, Arc<Mutex<Connection>>>>> =
-    OnceLock::new();
+/// An open session index, with how its rows spell the session root.
+#[derive(Clone)]
+pub(super) struct OpenIndex {
+    pub(super) db: Arc<Mutex<Connection>>,
+    /// Resolved at open, not after a home symlink might have moved.
+    pub(super) spelling: Arc<RootSpelling>,
+}
+
+static INDEX_CONNECTIONS: OnceLock<Mutex<HashMap<PathBuf, OpenIndex>>> = OnceLock::new();
+
+/// The daemon pins its canonical home, but foreground sessions may have
+/// recorded other spellings. Keep all those names with the selected handle.
+pub(super) struct TranscriptIndex {
+    pub(super) db: Arc<Mutex<Connection>>,
+    roots: Vec<PathBuf>,
+}
+
+impl TranscriptIndex {
+    pub(super) fn relative<'p>(&self, path: &'p Path) -> Option<&'p Path> {
+        self.roots
+            .iter()
+            .filter_map(|root| path.strip_prefix(root).ok())
+            .min_by_key(|relative| relative.components().count())
+    }
+}
+
+pub(super) fn cached_index(root: &Path) -> Option<TranscriptIndex> {
+    let cache = INDEX_CONNECTIONS.get()?.lock().ok()?;
+    let mut roots = vec![root.to_owned()];
+    let mut matched = None;
+    for (path, index) in cache.iter() {
+        if index.spelling.stored_root() == root {
+            roots.push(path.parent()?.to_owned());
+            matched = Some(&index.db);
+        }
+    }
+    Some(TranscriptIndex {
+        db: Arc::clone(matched?),
+        roots,
+    })
+}
 
 /// Fsyncs the index WAL so every commit this process can read is durable.
 ///
@@ -75,17 +114,23 @@ fn wal_path(connection: &Connection) -> anyhow::Result<PathBuf> {
     Ok(wal)
 }
 
+/// The index's connection, for callers that use no paths, or want them as the
+/// rows spell them.
 pub(in crate::session) fn open_index(
     session_root: &Path,
 ) -> anyhow::Result<Arc<Mutex<Connection>>> {
+    Ok(open_spelled(session_root)?.db)
+}
+
+pub(super) fn open_spelled(session_root: &Path) -> anyhow::Result<OpenIndex> {
     let path = session_root.join(INDEX_FILE_NAME);
     let connections = INDEX_CONNECTIONS.get_or_init(|| Mutex::new(HashMap::new()));
-    if let Some(connection) = connections
+    if let Some(cached) = connections
         .lock()
         .expect("session index cache poisoned")
         .get(&path)
     {
-        return Ok(Arc::clone(connection));
+        return Ok(cached.clone());
     }
     // Open without holding the cache lock: opening can wait on another
     // process's write lock, and that wait must not stall other index roots.
@@ -100,10 +145,14 @@ pub(in crate::session) fn open_index(
         ParentDirectoryPrivacy::EnforcePrivate,
         |connection| migrate_index(connection).map_err(IndexOpenError::from_migration),
     )?;
-    let opened = Arc::new(Mutex::new(database.into_connection()));
+    let opened = OpenIndex {
+        db: Arc::new(Mutex::new(database.into_connection())),
+        // Opening made the root if it was missing, so it resolves by now.
+        spelling: Arc::new(RootSpelling::of(session_root)),
+    };
     // A racing opener may have won; keep its connection so every caller shares one.
     let mut connections = connections.lock().expect("session index cache poisoned");
-    Ok(Arc::clone(connections.entry(path).or_insert(opened)))
+    Ok(connections.entry(path).or_insert(opened).clone())
 }
 
 /// Open failures. SQLite errors stay a direct `source()` (not transparent) so

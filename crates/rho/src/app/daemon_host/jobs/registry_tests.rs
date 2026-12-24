@@ -3,10 +3,14 @@ use std::path::PathBuf;
 use pretty_assertions::assert_eq;
 use tempfile::TempDir;
 
-use super::{JobRegistry, RegisterError, RunsUnder, SessionJob, StartTurnError};
+use super::{
+    JobRegistry, RegisterError, RunsUnder, SessionJob, StartTurnError, StarterNotice, WordChange,
+    WorkLeft,
+};
 use crate::app::daemon_host::jobs::{
     Admission, JobEvent, JobId, JobRecord, JobState, JobStore, TurnEnd, TurnRecord,
 };
+use crate::app::mesh::addressed::Addressed;
 
 fn states(records: Vec<JobRecord>) -> Vec<(JobId, JobState)> {
     let mut states: Vec<_> = records
@@ -162,9 +166,10 @@ fn a_closed_registry_interrupts_its_turns_and_takes_no_new_jobs() {
 
 // Covers: only a restart in place marks the session turns it interrupts
 // for the restarted daemon to continue, whether the turn ended interrupted
-// or the closing registry interrupted it, and only a turn its record says
-// may continue: never one with a time limit, or of a session whose client
-// takes no daemon turns, as `rho run --detach --timeout`'s. A dead daemon's
+// or the closing registry interrupted it, and only a turn that began and
+// its record says may continue: never one cut short before it saved its
+// prompt, one with a time limit, or one of a session whose client takes no
+// daemon turns, as `rho run --detach --timeout`'s. A dead daemon's
 // turn swept at the next start, a stop's, one of a restart a stop
 // overrode, a turn cancelled during a restart, and a subagent run are
 // never marked either. The next start takes a mark and clears it on disk,
@@ -184,18 +189,26 @@ fn only_a_restart_marks_the_turns_it_interrupts_to_continue() {
         /// The stop closes the registry with the turn still under way.
         Closed,
     }
-    // A session job running a turn that `continues` after a restart, as
-    // its record says.
-    let session_running = |continues: bool, session: &rho_sdk::SessionId| JobRecord {
+    // A session job running a turn that `began`, or has yet to save its
+    // prompt, and `continues` after a restart, as its record says.
+    let session_running = |began: bool, continues: bool, session: &rho_sdk::SessionId| JobRecord {
         state: JobState::Running,
         turn: Some(TurnRecord {
+            began,
             continues_after_restart: continues,
             ..TurnRecord::starting(/*key*/ None)
         }),
         ..JobRecord::new_session(JobId::generate(), PathBuf::from("/work"), session.clone())
     };
-    let running_session = |session: &rho_sdk::SessionId| session_running(true, session);
-    let running_not_continued = |session: &rho_sdk::SessionId| session_running(false, session);
+    let running_session = |session: &rho_sdk::SessionId| {
+        session_running(/*began*/ true, /*continues*/ true, session)
+    };
+    let running_not_continued = |session: &rho_sdk::SessionId| {
+        session_running(/*began*/ true, /*continues*/ false, session)
+    };
+    let not_begun = |session: &rho_sdk::SessionId| {
+        session_running(/*began*/ false, /*continues*/ true, session)
+    };
     let running_subagent = |session: &rho_sdk::SessionId| JobRecord {
         state: JobState::Running,
         ..JobRecord::new_subagent(
@@ -211,7 +224,7 @@ fn only_a_restart_marks_the_turns_it_interrupts_to_continue() {
     type Job<'a> = &'a dyn Fn(&rho_sdk::SessionId) -> JobRecord;
     // Name, job, the endings asked for in order, how the turn ends, and
     // whether the next start continues it.
-    let cases: [(&str, Job<'_>, &[Ending], Ends, bool); 9] = [
+    let cases: [(&str, Job<'_>, &[Ending], Ends, bool); 10] = [
         (
             "dead daemon",
             &running_session,
@@ -257,6 +270,13 @@ fn only_a_restart_marks_the_turns_it_interrupts_to_continue() {
             false,
         ),
         (
+            "restart, turn that had not begun",
+            &not_begun,
+            &[Restart],
+            interrupted(),
+            false,
+        ),
+        (
             "restart, subagent run",
             &running_subagent,
             &[Restart],
@@ -286,7 +306,16 @@ fn only_a_restart_marks_the_turns_it_interrupts_to_continue() {
             Ends::SweptAtStart => store.write(&job).unwrap(),
             Ends::Turn(end) => {
                 let registry = stopping(&store, job, endings);
-                registry.end_turn(&id, end, None).unwrap();
+                registry
+                    .end_turn(
+                        &id,
+                        end,
+                        None,
+                        StarterNotice::Owed,
+                        WordChange::Keep,
+                        WorkLeft::Nothing,
+                    )
+                    .unwrap();
             }
             Ends::Closed => stopping(&store, job, endings).close(),
         }
@@ -431,11 +460,14 @@ fn a_turns_grant_is_kept_on_its_jobs_record_across_daemons() {
     );
     let id = job.id.clone();
     registry.register(job).unwrap();
+    // At depth 0, the depth of a session a person opened.
     let limited = CallerContext {
-        depth: 2,
+        depth: 0,
         scope: Scope {
             access: Access::Read,
             workspaces: Workspaces::Only(vec![PathBuf::from("/work")]),
+            origin: None,
+            max_mode: None,
         },
     };
 
@@ -457,10 +489,36 @@ fn a_turns_grant_is_kept_on_its_jobs_record_across_daemons() {
     );
 }
 
-// Covers: a job with a grant limit, as a session an agent started has, never records more than the limit: a turn that asks for no limit, as
-// a person's prompt does, gets the limit; one that asks for less gets less;
-// a reopen is held the same; a daemon that starts over the records still
-// holds it; and a job without a limit takes each grant as asked (#1796).
+// Covers: the id a session gives its next input request is saved on its
+// job's record as it moves, with no transition to carry it, so a daemon
+// that starts over the records, as after a crash while a request was
+// open, goes on from it rather than give an id out again.
+// Owner: daemon job registry, input request ids.
+#[test]
+fn a_sessions_next_input_id_is_kept_on_its_jobs_record_across_daemons() {
+    let home = TempDir::new().unwrap();
+    let registry = JobRegistry::open(JobStore::open(home.path()).unwrap());
+    let session = rho_sdk::SessionId::new();
+    let job = JobRecord::new_session(JobId::generate(), PathBuf::from("/work"), session.clone());
+    let id = job.id.clone();
+    registry.register(job).unwrap();
+
+    registry.set_next_input_request(&id, rho_protocol::InputRequestId(3));
+    drop(registry);
+    let restarted = JobRegistry::open(JobStore::open(home.path()).unwrap());
+
+    let SessionJob::Last(record) = restarted.session_job(&session) else {
+        panic!("the restarted daemon reopens the session on its job");
+    };
+    assert_eq!(record.next_input_request, rho_protocol::InputRequestId(3));
+}
+
+// Covers: a job with a grant limit, as a session an agent started has, never
+// records more than the limit: a turn that asks for no limit, as a person's
+// prompt does, gets the limit; one that asks for less scope gets less, at
+// the limit's depth whatever depth it asks for; a reopen is held the same;
+// a daemon that starts over the records still holds it; and a job without a
+// limit takes each grant's scope as asked, at depth 0 (#1796).
 // Owner: daemon job registry, session grants.
 #[test]
 fn a_jobs_grant_never_exceeds_its_limit() {
@@ -471,6 +529,8 @@ fn a_jobs_grant_never_exceeds_its_limit() {
         scope: Scope {
             access: Access::Write,
             workspaces: only("/work"),
+            origin: None,
+            max_mode: None,
         },
     };
     let narrower = CallerContext {
@@ -478,7 +538,13 @@ fn a_jobs_grant_never_exceeds_its_limit() {
         scope: Scope {
             access: Access::Read,
             workspaces: only("/work/deep"),
+            origin: None,
+            max_mode: None,
         },
+    };
+    let at_depth = |depth| CallerContext {
+        depth,
+        scope: narrower.scope.clone(),
     };
     let home = TempDir::new().unwrap();
     let registry = JobRegistry::open(JobStore::open(home.path()).unwrap());
@@ -515,7 +581,7 @@ fn a_jobs_grant_never_exceeds_its_limit() {
     let asking_less = turn(&registry, &child, &narrower);
     registry.set_grant(&child, CallerContext::ROOT);
     let reopened = registry.grant_of(&child).unwrap();
-    let unlimited = turn(&registry, &top_level, &CallerContext::ROOT);
+    let unlimited = turn(&registry, &top_level, &narrower);
     drop(registry);
     let restarted = JobRegistry::open(JobStore::open(home.path()).unwrap());
     let after_a_restart = turn(&restarted, &child, &CallerContext::ROOT);
@@ -530,9 +596,9 @@ fn a_jobs_grant_never_exceeds_its_limit() {
         ),
         (
             (limit.clone(), limit.clone()),
-            (narrower.clone(), narrower),
+            (at_depth(2), at_depth(2)),
             limit.clone(),
-            (CallerContext::ROOT, CallerContext::ROOT),
+            (at_depth(0), at_depth(0)),
             (limit.clone(), limit),
         )
     );
@@ -556,6 +622,8 @@ fn a_run_runs_under_the_session_whose_turn_runs_it() {
         scope: Scope {
             access: Access::Read,
             workspaces: Workspaces::Any,
+            origin: None,
+            max_mode: None,
         },
     };
     let lead = rho_sdk::SessionId::new();
@@ -625,7 +693,8 @@ fn a_run_runs_under_the_session_whose_turn_runs_it() {
 // answering a session nobody started are refused. A subagent run's session
 // that started one may answer, under the grant of the session running it,
 // and is refused once that session's job is gone; another session's
-// subagent run, and the starter's own subagent run, are not the starter.
+// subagent run, and the starter's own subagent run, are not the starter,
+// and neither is a session of another machine with the starter's id.
 // Owner: daemon job registry, the rule `rho/session/answer_question` checks.
 #[test]
 fn only_the_starting_session_may_answer_with_write_access() {
@@ -638,6 +707,8 @@ fn only_the_starting_session_may_answer_with_write_access() {
         scope: Scope {
             access,
             workspaces: Workspaces::Any,
+            origin: None,
+            max_mode: None,
         },
     };
     let session = |parent: Option<&JobId>, access| JobRecord {
@@ -679,37 +750,68 @@ fn only_the_starting_session_may_answer_with_write_access() {
         /*worktree*/ None,
     );
     let orphan_subagents_worker = session(Some(&orphan_subagent.id), Access::Write);
+    // The session each answering job writes, as this daemon's, and the
+    // session of that id on another machine.
+    let here = |record: &JobRecord| {
+        let session = record
+            .subject
+            .session()
+            .expect("each answering job writes a session");
+        Addressed::Here(session.clone())
+    };
+    let elsewhere = |record: &JobRecord| {
+        let machine = rho_protocol::DaemonId::new("67e55044-10b1-426f-9247-bb680e5fe0c8").unwrap();
+        let session = record.subject.session().unwrap().as_str();
+        let session = rho_protocol::SessionId::new(session);
+        Addressed::There(rho_protocol::SessionAddress::new(machine, session))
+    };
     let cases = [
-        ("the starter", &worker, &lead, Ok(())),
-        ("a read-only starter", &watched, &watcher, Err(ReadOnly)),
-        ("a sibling", &worker, &sibling, Err(NotStarter)),
-        ("a grandparent", &grandchild, &lead, Err(NotStarter)),
-        ("a subagent run", &subagents_worker, &subagent, Ok(())),
+        ("the starter", &worker, here(&lead), Ok(true)),
+        (
+            "the starter's id on another machine",
+            &worker,
+            elsewhere(&lead),
+            Err(NotStarter),
+        ),
+        (
+            "a read-only starter",
+            &watched,
+            here(&watcher),
+            Err(ReadOnly),
+        ),
+        ("a sibling", &worker, here(&sibling), Err(NotStarter)),
+        ("a grandparent", &grandchild, here(&lead), Err(NotStarter)),
+        (
+            "a subagent run",
+            &subagents_worker,
+            here(&subagent),
+            Ok(true),
+        ),
         (
             "a subagent run whose session's job is gone",
             &orphan_subagents_worker,
-            &orphan_subagent,
+            here(&orphan_subagent),
             Err(NoGrant),
         ),
         (
             "another session's subagent run",
             &worker,
-            &siblings_subagent,
+            here(&siblings_subagent),
             Err(NotStarter),
         ),
         (
             "the starter's subagent run",
             &worker,
-            &subagent,
+            here(&subagent),
             Err(NotStarter),
         ),
         (
             "a starter whose job is gone",
             &orphan,
-            &lead,
+            here(&lead),
             Err(NotStarter),
         ),
-        ("nobody started it", &lead, &worker, Err(NotStarter)),
+        ("nobody started it", &lead, here(&worker), Err(NotStarter)),
     ];
     for record in [
         &lead,
@@ -731,11 +833,8 @@ fn only_the_starting_session_may_answer_with_write_access() {
     let decided: Vec<_> = cases
         .iter()
         .map(|(case, asking, by, _)| {
-            let by = by
-                .subject
-                .session()
-                .expect("each answering job writes a session");
-            (*case, registry.may_answer(&asking.id, by))
+            let decided = registry.may_answer(&asking.id, by);
+            (*case, decided.map(|id| Some(id) == by.local()))
         })
         .collect();
     let expected: Vec<_> = cases

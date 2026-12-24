@@ -5,7 +5,6 @@ use std::{
     fs::File,
     io::{self, Read as _},
     path::{Path, PathBuf},
-    time::UNIX_EPOCH,
 };
 
 use base64::Engine as _;
@@ -15,7 +14,7 @@ use rho_protocol::{
 };
 use tokio::io::AsyncReadExt as _;
 
-use super::{blocking, failed, not_a_folder, spawn_stream};
+use super::{blocking, failed, modified_ns, not_a_folder, spawn_stream};
 
 /// The most bytes a streamed file read asks the system for at once.
 //
@@ -103,16 +102,11 @@ fn open_to_read(
         .take(inline + 1)
         .read_to_end(&mut head)
         .map_err(could_not_read)?;
-    let modified_ns = metadata
-        .modified()
-        .ok()
-        .and_then(|time| time.duration_since(UNIX_EPOCH).ok())
-        .and_then(|since| u64::try_from(since.as_nanos()).ok());
     Ok(Some(Opened {
         file,
         path,
         size: metadata.len(),
-        modified_ns,
+        modified_ns: modified_ns(&metadata),
         head,
     }))
 }

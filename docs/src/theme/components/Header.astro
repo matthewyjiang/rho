@@ -1,0 +1,207 @@
+---
+// Starlight Header override: one top bar for the homepage and every
+// doc page. Brand, section links, Starlight's search, theme toggle, GitHub and
+// the primary pill, all from the site config.
+//
+// Wide screens show one row. Below 50rem the section links drop to a second
+// row so every one stays reachable; tokens.css raises --sl-nav-height to match.
+import config from 'virtual:starlight/user-config'
+import Search from 'virtual:starlight/components/Search'
+import ThemeToggle from './ThemeToggle.astro'
+import Mark from './Mark.astro'
+import GitHubIcon from './GitHubIcon.astro'
+import { site } from '../../site'
+import { base, currentNavItem, siteHref } from '../config'
+
+const route = Astro.locals.starlightRoute
+// Starlight also renders the 404 page with the splash template.
+const isLanding = Astro.url.pathname.replace(/\/?$/, '/') === base
+const current = isLanding
+  ? site.nav.find((item) => item.href === '')
+  : route.entry.data.template === 'splash' ? undefined : currentNavItem(site.nav, route.id)
+// Same rule as Starlight 0.43's components/Header.astro (Pagefind on, or a
+// site-provided Search); recheck on Starlight upgrades.
+const shouldRenderSearch =
+  config.pagefind || config.components.Search !== '@astrojs/starlight/components/Search.astro'
+---
+
+<div class="tb">
+  <a class="tb__brand" href={base} aria-label={site.title}>
+    <Mark size="sm" />
+  </a>
+  <nav class="tb__nav" aria-label="Sections">
+    {
+      site.nav.map((item) => (
+        <a
+          href={siteHref(item.href)}
+          class="tb__link"
+          aria-current={item === current ? 'true' : undefined}
+        >
+          {item.label}
+          {item.external && (
+            <svg class="tb__ext" viewBox="0 0 16 16" aria-hidden="true">
+              <path d="M6 3h7v7M13 3 4 12" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" />
+            </svg>
+          )}
+        </a>
+      ))
+    }
+  </nav>
+  <div class="tb__tools">
+    <ThemeToggle />
+    <a class="tb__icon" href={site.repo} aria-label="GitHub">
+      <GitHubIcon />
+    </a>
+    <a class="pill pill--primary pill--sm tb__cta" href={siteHref(site.cta.href)}>{site.cta.label}</a>
+    {/* Render controls before Starlight’s inline shortcut script pauses parsing. */}
+    {shouldRenderSearch && <div class="tb__search"><Search /></div>}
+  </div>
+</div>
+
+<style>
+  .tb {
+    display: grid;
+    /* Tab widths and underline positions must not depend on web font loading. */
+    font-family: system-ui, sans-serif;
+    grid-template-columns: auto 1fr auto;
+    grid-template-areas: 'brand nav tools';
+    align-items: center;
+    column-gap: 1.5rem;
+    height: 100%;
+    max-width: 71rem;
+    margin-inline: auto;
+  }
+  .tb__brand {
+    grid-area: brand;
+    justify-self: start;
+    display: inline-flex;
+    align-items: center;
+  }
+  .tb__brand :global(img) {
+    aspect-ratio: 1;
+  }
+  .tb__nav {
+    grid-area: nav;
+    display: flex;
+    gap: clamp(0.8rem, 1.6vw, 2rem);
+    align-self: stretch;
+    overflow-x: auto;
+    min-width: 0;
+  }
+  .tb__link {
+    display: inline-flex;
+    flex: none;
+    align-items: center;
+    gap: 0.25rem;
+    border-bottom: 3px solid transparent;
+    font-size: 0.875rem;
+    font-weight: 500;
+    color: var(--tb-link);
+    text-decoration: none;
+    white-space: nowrap;
+    transition:
+      color 0.15s ease,
+      background-color 0.15s ease;
+  }
+  .tb__link:focus-visible {
+    outline-offset: -2px;
+  }
+  .tb__link:hover {
+    color: var(--hot);
+  }
+  .tb__link[aria-current] {
+    color: var(--fg);
+    border-color: var(--accent);
+  }
+  .tb__ext {
+    width: 0.7rem;
+    height: 0.7rem;
+    opacity: 0.6;
+  }
+  .tb__tools {
+    grid-area: tools;
+    display: flex;
+    align-items: center;
+    gap: 0.25rem;
+  }
+  @supports (reading-flow: flex-visual) {
+    .tb__tools {
+      reading-flow: flex-visual;
+    }
+    .tb__search {
+      order: -1;
+    }
+  }
+  .tb__icon {
+    display: inline-grid;
+    place-items: center;
+    width: 2rem;
+    height: 2rem;
+    border-radius: var(--r-pill);
+    color: var(--tb-link);
+  }
+  .tb__icon:hover {
+    color: var(--hot);
+  }
+  .tb__icon :global(svg) {
+    width: 1.05rem;
+    height: 1.05rem;
+  }
+  .tb__cta {
+    margin-inline-start: 1.25rem;
+    justify-content: center;
+    width: 6rem;
+    padding-inline: 0;
+    font-weight: 500;
+  }
+
+  @media (min-width: 50rem) and (max-width: 65rem) {
+    .tb {
+      column-gap: 0.75rem;
+    }
+    .tb__nav {
+      gap: 0.75rem;
+    }
+  }
+  @media (max-width: 49.99rem) {
+    .tb {
+      grid-template-columns: 1fr auto;
+      grid-template-rows: var(--tb-row) 1fr;
+      grid-template-areas:
+        'brand tools'
+        'nav nav';
+      column-gap: 0.5rem;
+    }
+    .tb__cta {
+      margin-inline-start: 0.25rem;
+    }
+    /* Leave room for Starlight's fixed sidebar menu button. */
+    :global([data-has-sidebar]) .tb__tools {
+      margin-inline-end: calc(var(--sl-menu-button-size) + 0.5rem);
+    }
+    .tb__nav {
+      gap: 0.625rem;
+      margin-inline: calc(-1 * var(--sl-nav-pad-x));
+      padding-inline: var(--sl-nav-pad-x);
+
+      border-top: 1px solid var(--tb-line);
+    }
+  }
+  @media (max-width: 21rem) {
+    .tb__cta {
+      width: 5rem;
+    }
+  }
+  /* Reserve the same scrollbar space whether or not the site's tabs overflow. */
+  @media (max-width: 30rem) {
+    .tb__nav {
+      overflow-x: scroll;
+      scrollbar-width: thin;
+    }
+  }
+  @media (max-width: 28rem) {
+    .tb__link {
+      font-size: 0.8125rem;
+    }
+  }
+</style>

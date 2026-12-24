@@ -14,9 +14,10 @@ use rho_protocol::{
     Seq, SessionId, SessionWorktree, SteerId, StreamId, TurnId, TurnOutcome,
 };
 use schemars::JsonSchema;
-use serde::{Deserialize, Serialize};
+use serde::{de::Error as _, Deserialize, Deserializer, Serialize};
 
 use super::ControlError;
+use crate::agent::AgentRuntime;
 
 /// How many sessions `list` returns by default.
 //
@@ -40,10 +41,31 @@ const DEFAULT_WAIT_SECS: u64 = 30;
 // hosts behind an HTTP time limit call again with the cursor.
 pub(crate) const MAX_WAIT_SECS: u64 = 50;
 
+/// The arguments of a `wait` on `session` up to `timeout_secs`, from
+/// `cursor`, as a front end sends them to the core or to a remote.
+pub(crate) fn wait_arguments(
+    session: &SessionId,
+    timeout_secs: u64,
+    cursor: Option<&str>,
+) -> serde_json::Map<String, serde_json::Value> {
+    let mut arguments = serde_json::Map::from_iter([
+        ("session".to_owned(), session.as_str().into()),
+        ("timeout_secs".to_owned(), timeout_secs.into()),
+    ]);
+    if let Some(cursor) = cursor {
+        arguments.insert("cursor".to_owned(), cursor.into());
+    }
+    arguments
+}
+
 /// Params of `list`.
 #[derive(Debug, Default, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct ListParams {
+    /// A linked machine's name, to list its sessions instead of this
+    /// machine's, or `*` for this machine's and every linked machine's.
+    #[serde(default)]
+    pub(crate) machine: Option<String>,
     /// Only sessions in this workspace, an absolute path.
     #[serde(default)]
     pub(crate) workspace: Option<PathBuf>,
@@ -86,26 +108,11 @@ impl ListParams {
     }
 }
 
-/// What runs a session `new` opens.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, JsonSchema)]
-#[serde(rename_all = "kebab-case")]
-pub(crate) enum Runtime {
-    /// Rho's own loop.
-    Rho,
-    /// Claude Code.
-    ClaudeCli,
-    /// Antigravity.
-    Antigravity,
-}
-
-impl From<Runtime> for rho_protocol::AgentRuntime {
-    fn from(runtime: Runtime) -> Self {
-        match runtime {
-            Runtime::Rho => Self::Rho,
-            Runtime::ClaudeCli => Self::ClaudeCli,
-            Runtime::Antigravity => Self::Antigravity,
-        }
-    }
+/// A runtime by its name, as an agent definition names it.
+fn runtime<'de, D: Deserializer<'de>>(from: D) -> Result<Option<AgentRuntime>, D::Error> {
+    Option::<String>::deserialize(from)?
+        .map(|name| name.parse().map_err(D::Error::custom))
+        .transpose()
 }
 
 /// Who opened a session, as far as the daemon records it. It keeps the
@@ -138,11 +145,21 @@ impl Opener {
 }
 
 /// Result of `list`.
-#[derive(Debug, Serialize, Deserialize)]
+#[derive(Debug, Default, Serialize, Deserialize)]
 pub(crate) struct ListResult {
     pub(crate) sessions: Vec<SessionEntry>,
     /// Whether more sessions matched than `limit` let through.
     pub(crate) more: bool,
+    /// The machines a list of every machine could not list, each with why.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(crate) unreachable: Vec<ListFailure>,
+}
+
+/// A machine a list of every machine could not list.
+#[derive(Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) struct ListFailure {
+    pub(crate) machine: String,
+    pub(crate) error: String,
 }
 
 /// One session, as `list` reports it.
@@ -273,26 +290,52 @@ impl ReadResult {
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct NewParams {
-    /// The session's workspace, an absolute path to an existing directory.
-    pub(crate) workspace: PathBuf,
-    /// The first prompt, which starts the session's first turn.
+    /// The machine to start it on, a linked machine's name; this machine
+    /// when absent. Its workspace is then a path on that machine.
+    #[serde(default)]
+    pub(crate) machine: Option<String>,
+    /// The session's workspace, an absolute path to an existing directory;
+    /// for the agent `lead`, leave it out, and rho makes the lead a folder of
+    /// its own.
+    #[serde(default)]
+    pub(crate) workspace: Option<PathBuf>,
+    /// The first prompt, which starts the session's first turn; for the agent
+    /// `lead`, name in it the repositories the lead may work in, by absolute
+    /// path.
     pub(crate) prompt: String,
     /// The agent the session runs as, by id, one of the workspace's; the
-    /// default agent when absent. Only an agent of rho's runtime: a session
-    /// on another runs as that runtime's own agent (see `runtime`).
+    /// default agent when absent. Only an agent of rho's runtime, which
+    /// `runtime` may run on Claude Code.
     #[serde(default)]
     pub(crate) agent: Option<String>,
-    /// What runs the session: `rho`, the default, or `claude-cli` or
-    /// `antigravity`, which run it as that runtime's own agent, with its own
-    /// tools, model and conversation; `agent` and `model` are then left out.
-    #[serde(default)]
-    pub(crate) runtime: Option<Runtime>,
+    /// What runs the session: `rho`, the default, or `claude-cli`,
+    /// `antigravity` or `devin` (a preview), which run it as that runtime's
+    /// own agent, with its own tools, model and conversation, when `agent`
+    /// is left out. Devin works on its own Devin Cloud VM. `claude-cli` also
+    /// runs an `agent` that adds instructions to rho's, names no model of its
+    /// own, and lists only tools Claude Code or rho can give it there, such
+    /// as `lead`. `model` is then left out.
+    // A plain string in the schema, so that it holds nobody to the runtimes
+    // this text names: text for models leaves Kiro out while it is a
+    // preview, so no agent starts it unasked, and one told to use it still
+    // can.
+    #[serde(default, deserialize_with = "runtime")]
+    #[schemars(with = "Option<String>")]
+    pub(crate) runtime: Option<AgentRuntime>,
     /// The model, as `provider/model` or a model id one provider alone
-    /// offers; when absent, the agent's own when it names one, else the one
-    /// a person chose for the sessions the calling session starts, else the
+    /// offers; when absent, the agent's own when it names one, else the
+    /// calling session's own for an agent that opens on it, else the one a
+    /// person chose for the sessions the calling session starts, else the
     /// workspace's default.
     #[serde(default)]
     pub(crate) model: Option<String>,
+    /// Options the agent of a session on another runtime than rho's opens
+    /// it with, by the id of a select option it offers, such as Devin's
+    /// `{"platform": "macos"}`; one left out keeps the agent's default.
+    /// `rho/runtime/list` lists the ones a person chooses once a session
+    /// showed them; any the agent offers may be set here.
+    #[serde(default)]
+    pub(crate) options: BTreeMap<String, String>,
     /// Work in a new git worktree of the workspace's repository, on a new
     /// branch, so the session's edits cannot collide with other sessions' in
     /// that repository. The branch starts from `origin`'s default branch,
@@ -308,8 +351,9 @@ pub(crate) struct NewParams {
 /// Result of `new`: the session runs its first turn.
 #[derive(Debug, Serialize, Deserialize)]
 pub(crate) struct NewResult {
+    /// The session, qualified as `<machine>:<id>` on another machine.
     pub(crate) session: SessionId,
-    /// The workspace the call named.
+    /// The workspace the call named, or the folder rho made for a lead.
     pub(crate) workspace: PathBuf,
     /// The worktree the session works in, for a call that asked for one:
     /// its branch, its directory, and the workspace it was added from.

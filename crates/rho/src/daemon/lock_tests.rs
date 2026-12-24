@@ -24,6 +24,7 @@ fn second_acquire_names_the_running_daemon_until_the_first_releases() {
         protocol: PROTOCOL_VERSION,
         started_at: 1,
         socket: paths.socket.clone(),
+        session: None,
     };
     write_record(&paths, &record).unwrap();
 
@@ -111,4 +112,30 @@ fn a_lock_held_for_a_moment_is_taken_once_it_frees() {
             "{name}: {tries} tries"
         );
     }
+}
+
+// Covers: the login session in a record reads back as written, a record
+// without one (a daemon from before it, or not on macOS) reads as none, and
+// one a later rho might write reads as none instead of hiding the running
+// daemon behind an unreadable record.
+// Owner: daemon info file (record compatibility across versions).
+#[test]
+fn a_records_login_session_reads_back_and_an_unknown_one_reads_as_none() {
+    let root = TempDir::new().unwrap();
+    let paths = prepared_paths(&root);
+    paths.prepare_state_dir().unwrap();
+    let record = |session: &str| {
+        format!(
+            r#"{{"pid":4242,"version":"9.9.9","protocol":{{"major":0,"minor":1}},"started_at":1,"socket":"/s"{session}}}"#
+        )
+    };
+    let mut read = Vec::new();
+    for session in [r#","session":"gui""#, "", r#","session":"tty""#] {
+        std::fs::write(&paths.info_file, record(session)).unwrap();
+        read.push(read_record(&paths).map(|record| record.session));
+    }
+    assert_eq!(
+        read,
+        vec![Some(Some(LoginSession::Gui)), Some(None), Some(None)]
+    );
 }

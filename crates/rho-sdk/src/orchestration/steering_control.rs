@@ -3,11 +3,11 @@ use std::future::Future;
 use tokio::sync::mpsc;
 
 use crate::{
-    provider::ProviderSteeringOutcome, run::RunCommand, steering::SteeringQueue, CancellationToken,
-    Error, RunEvent,
+    model::Message, provider::ProviderSteeringOutcome, run::RunCommand, steering::SteeringQueue,
+    CancellationToken, Error, RunEvent,
 };
 
-use super::emit;
+use super::{emit, terminal::send_terminal};
 
 pub(in crate::orchestration) async fn handle_outcome(
     (id, outcome): (crate::SteeringId, ProviderSteeringOutcome),
@@ -17,7 +17,6 @@ pub(in crate::orchestration) async fn handle_outcome(
 ) -> Result<(), Error> {
     match outcome {
         ProviderSteeringOutcome::Accepted => {
-            steering.mark_delivered(&id);
             emit(events, cancellation, RunEvent::SteeringDelivered { id }).await
         }
         ProviderSteeringOutcome::Released => {
@@ -29,7 +28,7 @@ pub(in crate::orchestration) async fn handle_outcome(
 
 pub(in crate::orchestration) async fn apply_staged(
     steering: &mut SteeringQueue,
-    history: &mut Vec<crate::model::Message>,
+    history: &mut Vec<Message>,
     events: &mpsc::Sender<RunEvent>,
     cancellation: &CancellationToken,
 ) -> Result<(), Error> {
@@ -42,6 +41,19 @@ pub(in crate::orchestration) async fn apply_staged(
     emit(events, cancellation, RunEvent::SteeringApplied { ids }).await?;
     steering.apply(history);
     Ok(())
+}
+
+/// Applies the steers the provider took, for a run that makes no further
+/// request. Cancellation does not suppress the event: the steers are saved.
+pub(in crate::orchestration) async fn apply_taken(
+    steering: &mut SteeringQueue,
+    history: &mut Vec<Message>,
+    events: &mpsc::Sender<RunEvent>,
+) {
+    let ids = steering.apply_taken(history);
+    if !ids.is_empty() {
+        send_terminal(events, RunEvent::SteeringApplied { ids }).await;
+    }
 }
 
 pub(in crate::orchestration) fn accept_command(command: RunCommand, steering: &mut SteeringQueue) {
@@ -62,8 +74,8 @@ pub(in crate::orchestration) fn accept_command(command: RunCommand, steering: &m
 /// Awaits `work` while accepting the run's commands, so a steer or a
 /// withdrawal answers at once even while the run waits on something that
 /// takes no commands of its own: the host holding a checkpoint open for
-/// background work the turn waits for, a compaction, or a retry delay. A
-/// provider request and a tool batch accept commands themselves.
+/// background work the turn waits for, or a compaction. A provider request,
+/// the wait to retry one, and a tool batch accept commands themselves.
 pub(in crate::orchestration) async fn accepting_commands<T>(
     commands: &mut mpsc::Receiver<RunCommand>,
     steering: &mut SteeringQueue,

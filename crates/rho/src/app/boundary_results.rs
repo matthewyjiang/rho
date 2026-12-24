@@ -124,6 +124,15 @@ impl BoundaryResults<'_> {
                             .map(|row| DisplayRow::Notification(Box::new(row))),
                     );
                 }
+                Reserved::Answers(_, answers) => {
+                    model.push(answers.prompt());
+                    rows.extend(answers.answers().map(|answer| {
+                        DisplayRow::Notice(format!(
+                            "answer to \"{}\"\n{}",
+                            answer.title, answer.content
+                        ))
+                    }));
+                }
             }
         }
         BoundaryMessage { model, rows }

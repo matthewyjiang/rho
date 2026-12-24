@@ -23,7 +23,8 @@ use crate::{
     subscription, BrowserFrameSender, BrowserFrames, BuildSkew, Client, ClientEnvironment,
     ConfigWatch, DaemonNotification, ErrorCode, FrameError, FsService, JobWatch, LoginRelay,
     Message, MessageReader, ModelWatch, Notifications, ProtocolVersion, Published, Publisher,
-    RequestId, Response, StreamEvent, VersionFix, VersionMismatch, CLOSE_GRACE, PROTOCOL_VERSION,
+    RefusedConnection, RequestId, Response, ShellService, StreamEvent, VersionFix, VersionMismatch,
+    VersionRefusal, CLOSE_GRACE, PROTOCOL_VERSION,
 };
 
 /// Failure bound for each response a test waits for. The tests synchronize
@@ -93,6 +94,13 @@ macro_rules! nobody_uses_it {
         }
     };
 }
+
+#[cfg(not(target_family = "wasm"))]
+#[path = "upload_tests.rs"]
+mod uploads;
+
+#[path = "export_tests.rs"]
+mod exports;
 
 /// A handshake hook a service heard.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -246,6 +254,36 @@ fn hello_as(id: i64, protocol: ProtocolVersion, role: &str, capabilities: &[&str
     .to_string()
 }
 
+/// The hello the bridge sends for paired device `device`'s connection.
+fn device_hello(id: i64, device: &str) -> String {
+    let mut hello: serde_json::Value =
+        serde_json::from_str(&hello_line(id, PROTOCOL_VERSION)).unwrap();
+    hello["params"]["bridge_device"] = serde_json::json!(device);
+    hello.to_string()
+}
+
+/// The hello the bridge relays for a linked machine `peer`, declaring
+/// `role` and `capabilities`.
+fn linked_hello(role: &str, capabilities: &[&str], peer: serde_json::Value) -> String {
+    let mut hello: serde_json::Value =
+        serde_json::from_str(&hello_as(1, PROTOCOL_VERSION, role, capabilities)).unwrap();
+    hello["params"]["bridge_peer"] = peer;
+    hello.to_string()
+}
+
+/// The params of a `list` a front end on this machine asks
+/// [`SESSION_CONTROL_ACT`] for, as the person.
+fn a_local_act() -> serde_json::Value {
+    serde_json::json!({
+        "holder": {"kind": "local", "server": "4242-1a2b3c4d"},
+        "grant": {"depth": 0, "access": "write", "workspaces": "any"},
+        "limits": {"max_sessions": 10, "max_depth": 3},
+        "environment": {},
+        "action": "list",
+        "arguments": {},
+    })
+}
+
 fn request_line(id: i64, method: &str) -> String {
     serde_json::json!({"jsonrpc": "2.0", "id": id, "method": method}).to_string()
 }
@@ -332,17 +370,42 @@ async fn exchange<Svc: Service + 'static>(service: Svc, lines: &[String]) -> Vec
     outcomes
 }
 
+/// A linked machine's daemon id.
+const PEER: &str = "6f1c2a9e-4d0b-4b8e-9a51-0c77e3a2b41d";
+
 // Covers: the hello gate (nothing before hello, no second hello, a rejected
 // hello leaves the connection unhandshaken), the capabilities a hello
 // declares (#1780: answer and hold need `answer`, which an agent's role may
-// not declare, and so does asking for surfaces), unknown methods, and recoverable parse errors that keep the
-// connection open.
+// not declare, and so does asking for surfaces), a linked machine's
+// connection (an agent's, calling session control alone, its session calls
+// reaching the host's `LinkedService`), session control for a front end on
+// the daemon's own socket only, unknown methods, and recoverable parse
+// errors that keep the connection open.
 // Owner: protocol server dispatch.
 #[tokio::test]
 async fn dispatch_enforces_the_handshake_and_rejects_unknown_requests() {
     let id = |id| Some(RequestId::Number(id));
     let incompatible = ProtocolVersion::new(PROTOCOL_VERSION.major + 1, 0);
     let cases: Vec<(&str, Vec<String>, Vec<Outcome>)> = vec![
+        numbered(
+            "an agent cannot change or inherit child defaults but may still configure",
+            "agent",
+            &[],
+            {
+                use serde_json::json;
+                let configure = |change, outcome| {
+                    (SESSION_CONFIGURE, Some(json!({"session": "s", "change": change})), outcome)
+                };
+                vec![
+                    configure(json!({"kind":"started_session_permission_mode"}), CAPABILITY_REQUIRED),
+                    configure(json!({"kind":"started_session_model"}), CAPABILITY_REQUIRED),
+                    configure(json!({"kind":"started_session_runtime", "runtime":"rho"}), CAPABILITY_REQUIRED),
+                    configure(json!({"kind":"started_session_reasoning"}), CAPABILITY_REQUIRED),
+                    (SESSION_STARTED_INHERIT, Some(json!({"session":"s"})), CAPABILITY_REQUIRED),
+                    configure(json!({"kind":"permission_mode", "mode":"plan"}), Err(Some(ErrorCode::MethodNotFound))),
+                ]
+            },
+        ),
         (
             "request before hello",
             vec![request_line(1, DAEMON_STATUS)],
@@ -380,6 +443,95 @@ async fn dispatch_enforces_the_handshake_and_rejects_unknown_requests() {
         (
             "incompatible hello stays unhandshaken",
             vec![hello_line(1, incompatible), request_line(2, DAEMON_STATUS)],
+            vec![
+                (id(1), Err(Some(ErrorCode::VersionMismatch))),
+                (id(2), Err(Some(ErrorCode::HandshakeRequired))),
+            ],
+        ),
+        (
+            "a frontend declaring answer refused for its version may restart or update the daemon, and nothing else",
+            vec![
+                hello_line(1, incompatible),
+                request_line(2, DAEMON_STATUS),
+                request_line(3, DAEMON_RESTART),
+            ],
+            vec![
+                (id(1), Err(Some(ErrorCode::VersionMismatch))),
+                (id(2), Err(Some(ErrorCode::HandshakeRequired))),
+                (id(3), Ok(())),
+            ],
+        ),
+        (
+            "a refused frontend's connection reads its streams",
+            vec![
+                hello_line(1, incompatible),
+                request_with_params(
+                    2,
+                    HOST_STREAM_READ,
+                    serde_json::json!({"stream": "1", "offset": 0, "max_bytes": 1}),
+                ),
+            ],
+            vec![
+                (id(1), Err(Some(ErrorCode::VersionMismatch))),
+                (id(2), Err(Some(ErrorCode::InvalidParams))),
+            ],
+        ),
+        (
+            "a refused frontend that then sends an agent's hello may no longer restart the daemon",
+            vec![
+                hello_line(1, incompatible),
+                hello_as(2, incompatible, "agent", &[]),
+                request_line(3, DAEMON_RESTART),
+            ],
+            vec![
+                (id(1), Err(Some(ErrorCode::VersionMismatch))),
+                (id(2), Err(Some(ErrorCode::VersionMismatch))),
+                (id(3), Err(Some(ErrorCode::HandshakeRequired))),
+            ],
+        ),
+        (
+            "a refused frontend whose next hello is accepted is ready",
+            vec![
+                hello_line(1, incompatible),
+                hello_line(2, PROTOCOL_VERSION),
+                request_line(3, DAEMON_STATUS),
+            ],
+            vec![
+                (id(1), Err(Some(ErrorCode::VersionMismatch))),
+                (id(2), Ok(())),
+                (id(3), Ok(())),
+            ],
+        ),
+        (
+            "an agent refused for its version may not update or restart the daemon",
+            vec![
+                hello_as(1, incompatible, "agent", &[]),
+                request_line(2, DAEMON_UPDATE),
+                request_line(3, DAEMON_RESTART),
+            ],
+            vec![
+                (id(1), Err(Some(ErrorCode::VersionMismatch))),
+                (id(2), Err(Some(ErrorCode::HandshakeRequired))),
+                (id(3), Err(Some(ErrorCode::HandshakeRequired))),
+            ],
+        ),
+        (
+            "an agent claiming answer refused for its version may not update the daemon",
+            vec![
+                hello_as(1, incompatible, "agent", &["answer"]),
+                request_line(2, DAEMON_UPDATE),
+            ],
+            vec![
+                (id(1), Err(Some(ErrorCode::VersionMismatch))),
+                (id(2), Err(Some(ErrorCode::HandshakeRequired))),
+            ],
+        ),
+        (
+            "a frontend refused for its version that declared no answer may not restart the daemon",
+            vec![
+                hello_as(1, incompatible, "frontend", &[]),
+                request_line(2, DAEMON_RESTART),
+            ],
             vec![
                 (id(1), Err(Some(ErrorCode::VersionMismatch))),
                 (id(2), Err(Some(ErrorCode::HandshakeRequired))),
@@ -449,14 +601,40 @@ async fn dispatch_enforces_the_handshake_and_rejects_unknown_requests() {
             // it completes. The double serves no sync method, so it refuses
             // the recipient request that the gate lets through.
             vec![
+                (DEVICE_LIST, None, CAPABILITY_REQUIRED),
+                (DEVICE_PAIR, None, CAPABILITY_REQUIRED),
+                (DEVICE_PUSH_REGISTER, None, CAPABILITY_REQUIRED),
+                (DEVICE_PUSH_RELOAD, None, CAPABILITY_REQUIRED),
+                (DEVICE_PUSH_UNREGISTER, None, CAPABILITY_REQUIRED),
+                (DEVICE_REVOKE, None, CAPABILITY_REQUIRED),
                 (HOOKS_CONFIG_SET, None, CAPABILITY_REQUIRED),
                 (HOOKS_FILE_SET, None, CAPABILITY_REQUIRED),
+                (INSTRUCTIONS_FILE_SET, None, CAPABILITY_REQUIRED),
+                (MODEL_PROMPTS_FILE_DELETE, None, CAPABILITY_REQUIRED),
+                (MODEL_PROMPTS_FILE_SET, None, CAPABILITY_REQUIRED),
+                (PROMPT_TEMPLATES_FILE_DELETE, None, CAPABILITY_REQUIRED),
+                (PROMPT_TEMPLATES_FILE_SET, None, CAPABILITY_REQUIRED),
+                (SKILLS_DELETE, None, CAPABILITY_REQUIRED),
+                (SKILLS_FILE_SET, None, CAPABILITY_REQUIRED),
                 (MCP_CONFIG_SET, None, CAPABILITY_REQUIRED),
+                (LIMITS_READ, None, CAPABILITY_REQUIRED),
+                (USAGE_HISTORY_READ, None, CAPABILITY_REQUIRED),
                 (MCP_PROBE, None, CAPABILITY_REQUIRED),
                 (SESSION_ANSWER, None, CAPABILITY_REQUIRED),
+                (SESSION_EXPORT_BEGIN, None, CAPABILITY_REQUIRED),
+                (SESSION_EXPORT_CLOSE, None, CAPABILITY_REQUIRED),
+                (SESSION_EXPORT_READ, None, CAPABILITY_REQUIRED),
                 (SESSION_HOLD, None, CAPABILITY_REQUIRED),
+                (SHARED_FOLLOW, None, CAPABILITY_REQUIRED),
+                (SHARED_GET, None, CAPABILITY_REQUIRED),
+                (SHARED_ONLY_HERE, None, CAPABILITY_REQUIRED),
+                (SHARED_SET, None, CAPABILITY_REQUIRED),
+                (SHARED_START, None, CAPABILITY_REQUIRED),
+                (SHARED_STOP, None, CAPABILITY_REQUIRED),
                 (SYNC_COMPARE, None, CAPABILITY_REQUIRED),
                 (SYNC_EXPORT, None, CAPABILITY_REQUIRED),
+                (WORKTREE_DELETE, None, CAPABILITY_REQUIRED),
+                (WORKTREE_LIST, None, CAPABILITY_REQUIRED),
                 (SYNC_RECIPIENT, None, Err(Some(ErrorCode::MethodNotFound))),
             ],
         ),
@@ -485,8 +663,30 @@ async fn dispatch_enforces_the_handshake_and_rejects_unknown_requests() {
             vec![
                 (HOST_INFO, None, CAPABILITY_REQUIRED),
                 (HOST_STREAM_CLOSE, None, CAPABILITY_REQUIRED),
+                (HOST_UPLOAD_BEGIN, None, CAPABILITY_REQUIRED),
+                (HOST_UPLOAD_WRITE, None, CAPABILITY_REQUIRED),
+                (HOST_UPLOAD_FINISH, None, CAPABILITY_REQUIRED),
+                (HOST_UPLOAD_ABORT, None, CAPABILITY_REQUIRED),
                 (HOST_STREAM_READ, None, CAPABILITY_REQUIRED),
                 (FS_READ, None, CAPABILITY_REQUIRED),
+                (FS_WRITE, None, CAPABILITY_REQUIRED),
+                (GIT_DIFF, None, CAPABILITY_REQUIRED),
+                (DAEMON_UPDATE, None, CAPABILITY_REQUIRED),
+                (DAEMON_UPDATE_RESULT, None, CAPABILITY_REQUIRED),
+                (DAEMON_UPDATE_CHECK, None, CAPABILITY_REQUIRED),
+                (RUNTIME_INSTALL, None, CAPABILITY_REQUIRED),
+                (RUNTIME_LOGIN, None, CAPABILITY_REQUIRED),
+                (RUNTIME_LOGIN_CODE, None, CAPABILITY_REQUIRED),
+                (RUNTIME_SIGN_IN_STATUS, None, CAPABILITY_REQUIRED),
+                (FORGE_STATUS, None, CAPABILITY_REQUIRED),
+                (FORGE_LIST, None, CAPABILITY_REQUIRED),
+                // Above all a forge's own actions, which forge text an agent
+                // reads could otherwise talk it into.
+                (FORGE_ACT, Some(custom_act_params()), CAPABILITY_REQUIRED),
+                (HOST_SHELL_OPEN, None, CAPABILITY_REQUIRED),
+                (HOST_SHELL_INPUT, None, CAPABILITY_REQUIRED),
+                (HOST_SHELL_RESIZE, None, CAPABILITY_REQUIRED),
+                (HOST_SHELL_FOREGROUND, None, CAPABILITY_REQUIRED),
             ],
         ),
         (
@@ -544,10 +744,12 @@ async fn dispatch_enforces_the_handshake_and_rejects_unknown_requests() {
             vec![
                 hello_as(1, PROTOCOL_VERSION, "frontend", &[]),
                 request_line(2, SESSION_ANSWER),
+                request_line(3, HOST_UPLOAD_BEGIN),
             ],
             vec![
                 (id(1), Ok(())),
                 (id(2), Err(Some(ErrorCode::CapabilityRequired))),
+                (id(3), Err(Some(ErrorCode::CapabilityRequired))),
             ],
         ),
         (
@@ -624,6 +826,139 @@ async fn dispatch_enforces_the_handshake_and_rejects_unknown_requests() {
                 (id(1), Err(Some(ErrorCode::InvalidParams))),
                 (id(2), Err(Some(ErrorCode::HandshakeRequired))),
             ],
+        ),
+        (
+            "a linked machine's connection calls session control alone, which a host that lets no linked machine refuses",
+            vec![
+                linked_hello("agent", &[], serde_json::json!({"id": PEER, "name": "mac"})),
+                request_line(2, DAEMON_STATUS),
+                request_with_params(3, DEVICE_PAIR, serde_json::json!({})),
+                request_with_params(4, SESSION_DETACH, serde_json::json!({"session": "s"})),
+                request_with_params(5, SESSION_CONTROL_ACT, a_local_act()),
+                request_line(6, MCP_GET),
+                request_line(9, LIMITS_READ),
+                request_line(10, USAGE_HISTORY_READ),
+                request_line(30, WORKTREE_LIST),
+                request_line(31, WORKTREE_DELETE),
+                request_line(8, HOST_UPLOAD_WRITE),
+                request_line(11, INSTRUCTIONS_FILE_GET),
+                request_line(12, INSTRUCTIONS_FILE_SET),
+                request_line(13, PROMPT_TEMPLATES_LIST),
+                request_line(14, PROMPT_TEMPLATES_FILE_SET),
+                request_line(15, PROMPT_TEMPLATES_FILE_DELETE),
+                request_line(16, MODEL_PROMPTS_LIST),
+                request_line(17, MODEL_PROMPTS_FILE_SET),
+                request_line(18, MODEL_PROMPTS_FILE_DELETE),
+                request_line(19, SKILLS_LIST),
+                request_line(20, SKILLS_FILE_GET),
+                request_line(21, SKILLS_FILE_SET),
+                request_line(22, SKILLS_DELETE),
+                request_line(23, SHARED_FOLLOW),
+                request_with_params(
+                    7,
+                    SESSION_NEW,
+                    serde_json::json!({"cwd": "/", "environment": {}}),
+                ),
+            ],
+            vec![
+                (id(1), Ok(())),
+                (id(2), Err(Some(ErrorCode::NotForLinkedMachines))),
+                (id(3), Err(Some(ErrorCode::NotForLinkedMachines))),
+                (id(4), Ok(())),
+                (id(5), Err(Some(ErrorCode::NotForLinkedMachines))),
+                (id(6), Err(Some(ErrorCode::NotForLinkedMachines))),
+                (id(9), Err(Some(ErrorCode::NotForLinkedMachines))),
+                (id(10), Err(Some(ErrorCode::NotForLinkedMachines))),
+                (id(30), Err(Some(ErrorCode::NotForLinkedMachines))),
+                (id(31), Err(Some(ErrorCode::NotForLinkedMachines))),
+                (id(8), Err(Some(ErrorCode::NotForLinkedMachines))),
+                (id(11), Err(Some(ErrorCode::NotForLinkedMachines))),
+                (id(12), Err(Some(ErrorCode::NotForLinkedMachines))),
+                (id(13), Err(Some(ErrorCode::NotForLinkedMachines))),
+                (id(14), Err(Some(ErrorCode::NotForLinkedMachines))),
+                (id(15), Err(Some(ErrorCode::NotForLinkedMachines))),
+                (id(16), Err(Some(ErrorCode::NotForLinkedMachines))),
+                (id(17), Err(Some(ErrorCode::NotForLinkedMachines))),
+                (id(18), Err(Some(ErrorCode::NotForLinkedMachines))),
+                (id(19), Err(Some(ErrorCode::NotForLinkedMachines))),
+                (id(20), Err(Some(ErrorCode::NotForLinkedMachines))),
+                (id(21), Err(Some(ErrorCode::NotForLinkedMachines))),
+                (id(22), Err(Some(ErrorCode::NotForLinkedMachines))),
+                (id(23), Err(Some(ErrorCode::NotForLinkedMachines))),
+                (id(7), Err(Some(ErrorCode::NotForLinkedMachines))),
+            ],
+        ),
+        (
+            "session control for a front end reaches the service from a connection on the daemon's own socket",
+            vec![
+                hello_as(1, PROTOCOL_VERSION, "agent", &[]),
+                request_with_params(2, SESSION_CONTROL_ACT, a_local_act()),
+            ],
+            vec![(id(1), Ok(())), (id(2), Err(Some(ErrorCode::MethodNotFound)))],
+        ),
+        (
+            "history takes a fixed preset, not custom bounds; unsupported is not empty",
+            vec![
+                device_hello(1, "phone"),
+                request_with_params(2, USAGE_HISTORY_READ, serde_json::json!({"period":"all"})),
+                request_with_params(3, USAGE_HISTORY_READ, serde_json::json!({"period":"days7", "start":1})),
+                request_with_params(5, USAGE_HISTORY_READ, serde_json::json!(["days7"])),
+                request_with_params(6, USAGE_HISTORY_READ, serde_json::json!({"period":{"days7":null}})),
+                request_with_params(4, USAGE_HISTORY_READ, serde_json::json!({"period":"days7"})),
+            ],
+            vec![
+                (id(1), Ok(())),
+                (id(2), Err(Some(ErrorCode::InvalidParams))),
+                (id(3), Err(Some(ErrorCode::InvalidParams))),
+                (id(5), Err(Some(ErrorCode::InvalidParams))),
+                (id(6), Err(Some(ErrorCode::InvalidParams))),
+                (id(4), Err(Some(ErrorCode::MethodNotFound))),
+            ],
+        ),
+        (
+            "a service without device limits never serves local quota to a paired frontend",
+            vec![device_hello(1, "phone"), request_with_params(2, LIMITS_READ, serde_json::json!({"scope":"stored"}))],
+            vec![(id(1), Ok(())), (id(2), Err(Some(ErrorCode::LocalOnly)))],
+        ),
+        (
+            "a device's connection through the bridge may not ask for session control as a front end",
+            vec![
+                device_hello(1, "phone"),
+                request_with_params(2, SESSION_CONTROL_ACT, a_local_act()),
+            ],
+            vec![(id(1), Ok(())), (id(2), Err(Some(ErrorCode::LocalOnly)))],
+        ),
+        (
+            "a device's connection through the bridge reads the MCP server's status, which a host that keeps none answers as unknown",
+            vec![
+                device_hello(1, "phone"),
+                request_line(2, MCP_GET),
+            ],
+            vec![(id(1), Ok(())), (id(2), Err(Some(ErrorCode::MethodNotFound)))],
+        ),
+        (
+            "a linked machine's hello is an agent's with no capability, or is not accepted",
+            vec![
+                linked_hello("frontend", &["answer"], serde_json::json!({"id": PEER, "name": "mac"})),
+                request_line(2, DAEMON_STATUS),
+            ],
+            vec![
+                (id(1), Err(Some(ErrorCode::InvalidParams))),
+                (id(2), Err(Some(ErrorCode::HandshakeRequired))),
+            ],
+        ),
+        (
+            "a hello whose bridge_peer is null names no linked machine",
+            vec![
+                linked_hello("frontend", &["answer"], serde_json::Value::Null),
+                request_line(2, DAEMON_STATUS),
+            ],
+            vec![(id(1), Ok(())), (id(2), Ok(()))],
+        ),
+        (
+            "a hello naming a linked machine the daemon cannot read is not accepted",
+            vec![linked_hello("agent", &[], serde_json::json!("mac"))],
+            vec![(id(1), Err(Some(ErrorCode::InvalidParams)))],
         ),
         (
             "a hello must declare its role",
@@ -732,6 +1067,16 @@ async fn a_method_the_service_leaves_to_its_default_is_not_supported() {
         ),
         request_line(11, HOST_INFO),
         request_with_params(12, FS_IS_FILE, serde_json::json!({"paths": []})),
+        request_with_params(
+            13,
+            GIT_REPOS,
+            serde_json::json!({"folders": [], "icon_candidates": []}),
+        ),
+        request_with_params(
+            14,
+            HOST_SHELL_OPEN,
+            serde_json::json!({"cwd": "/", "term": "xterm", "columns": 80, "rows": 24}),
+        ),
     ];
 
     let mut outcomes = exchange(DefaultsService, &lines).await;
@@ -757,15 +1102,19 @@ async fn a_method_the_service_leaves_to_its_default_is_not_supported() {
             (id(10), not_supported),
             (id(11), not_supported),
             (id(12), not_supported),
+            (id(13), not_supported),
+            (id(14), not_supported),
         ]
     );
 }
 
-// Covers: a service that steers with text alone refuses a steer carrying
-// attachments rather than dropping them, and still passes one without on.
+// Covers: a service that reads only a method's params refuses what it
+// would drop rather than act without it: a steer's attachments or turn, an
+// answer's fingerprint, which it would take unchecked. It still passes on
+// a request without them.
 // Owner: Service defaults.
 #[tokio::test]
-async fn a_text_only_service_refuses_a_steer_with_attachments() {
+async fn a_service_that_reads_only_the_params_refuses_what_it_would_drop() {
     let image =
         serde_json::json!({"type": "image", "mime_type": "image/png", "data": "iVBORw0KGgo="});
     let lines = [
@@ -779,6 +1128,21 @@ async fn a_text_only_service_refuses_a_steer_with_attachments() {
             3,
             SESSION_STEER,
             serde_json::json!({"session": "s", "text": "go on"}),
+        ),
+        request_with_params(
+            4,
+            SESSION_ANSWER,
+            serde_json::json!({"session": "s", "request": 7, "answer": {"kind": "allow_once"}, "fingerprint": "EcYTbjOkUQSGXUGCQXDDTg"}),
+        ),
+        request_with_params(
+            5,
+            SESSION_ANSWER,
+            serde_json::json!({"session": "s", "request": 7, "answer": {"kind": "allow_once"}}),
+        ),
+        request_with_params(
+            6,
+            SESSION_STEER,
+            serde_json::json!({"session": "s", "text": "go on", "expected_turn": "t"}),
         ),
     ];
 
@@ -795,6 +1159,9 @@ async fn a_text_only_service_refuses_a_steer_with_attachments() {
             (id(1), Ok(())),
             (id(2), Err(Some(ErrorCode::InvalidParams))),
             (id(3), Err(Some(ErrorCode::SessionNotFound))),
+            (id(4), Err(Some(ErrorCode::InvalidParams))),
+            (id(5), Err(Some(ErrorCode::SessionNotFound))),
+            (id(6), Err(Some(ErrorCode::InvalidParams))),
         ]
     );
 }
@@ -818,6 +1185,14 @@ impl Service for HostingService {
 
     hosts_no_sessions!();
 
+    fn features(&self) -> BTreeSet<DaemonFeature> {
+        BTreeSet::from([
+            DaemonFeature::DaemonUpdate,
+            DaemonFeature::DaemonUpdateCheck,
+            DaemonFeature::Host,
+        ])
+    }
+
     fn host(&self) -> &impl HostService {
         self
     }
@@ -826,23 +1201,67 @@ impl Service for HostingService {
 impl SettingsService for HostingService {}
 
 impl HostService for HostingService {
+    async fn export_session(
+        &self,
+        _: Caller,
+        _: SessionExportBeginParams,
+    ) -> Result<crate::TranscriptStream, RpcError> {
+        std::future::pending().await
+    }
+
     async fn host_info(&self, caller: Caller, _: HostInfoParams) -> Result<HostInfo, RpcError> {
         let mut stream = caller.open_stream()?;
         tokio::spawn(async move {
-            stream.write(b"hello".to_vec()).await.unwrap();
-            stream.finish();
+            // A test that never reads the stream may close the connection
+            // first.
+            if stream.write(b"hello".to_vec()).await.is_ok() {
+                stream.finish();
+            }
         });
         self.callers.lock().unwrap().push(caller.client);
-        Ok(HostInfo::new(
-            HostPath::new("/home/me"),
-            HostPath::new("/home/me/.rho"),
-            ClientEnvironment::default(),
-        ))
+        Ok(hosting_machine())
     }
 
     fn fs(&self) -> &impl FsService {
         self
     }
+
+    async fn update(
+        &self,
+        caller: Caller,
+        _: DaemonUpdateParams,
+    ) -> Result<DaemonUpdateResponse, RpcError> {
+        let mut stream = caller.open_stream()?;
+        let progress = stream.id().clone();
+        tokio::spawn(async move {
+            stream.write(b"updating".to_vec()).await.unwrap();
+            stream.finish();
+        });
+        Ok(DaemonUpdateResponse::new(progress, "0.0.1"))
+    }
+
+    async fn update_check(
+        &self,
+        _: Caller,
+        _: DaemonUpdateCheckParams,
+    ) -> Result<DaemonUpdateCheck, RpcError> {
+        Ok(DaemonUpdateCheck::available(
+            "0.0.1",
+            "0.0.2",
+            UpdateMethod::Pacman,
+            "sudo pacman -Sy rho",
+            /*needs_terminal*/ true,
+        ))
+    }
+}
+
+/// The machine [`HostingService`] answers `rho/host/info` with.
+fn hosting_machine() -> HostInfo {
+    HostInfo::new(
+        HostPath::new("/home/me"),
+        HostPath::new("/home/me/.rho"),
+        ClientEnvironment::default(),
+    )
 }
 
 impl FsService for HostingService {
@@ -977,13 +1396,490 @@ async fn a_host_call_reaches_the_host_and_its_stream_reads_out() {
     assert_eq!(read_id, id(4));
     assert_eq!(
         outcome.unwrap(),
-        serde_json::json!({"data": "aGVsbG8=", "end": {"kind": "done"}})
+        serde_json::json!({"data": "aGVsbG8=", "end": {"kind": "done"}, "offset": 0})
     );
     let client = ClientInfo {
         name: "test".to_owned(),
         version: "0".to_owned(),
     };
     assert_eq!(*service.callers.lock().unwrap(), vec![client]);
+}
+
+// Covers: a person's frontend refused for its version starts an update on
+// that connection and reads its progress there while it runs, and a
+// `restart` the daemon does not know is refused before the host hears it.
+// Owner: protocol server handshake.
+#[tokio::test]
+async fn a_refused_frontend_reads_the_progress_of_the_update_it_started() {
+    let incompatible = ProtocolVersion::new(PROTOCOL_VERSION.major + 1, 0);
+    let (client, server) = duplex(64 * 1024);
+    let server = tokio::spawn(async move {
+        let service = Arc::new(HostingService::default());
+        serve_connection(server, &test_info(), service, std::future::pending()).await
+    });
+    let (read, mut write) = tokio::io::split(client);
+    let mut reader = MessageReader::new(read);
+    let id = |id| Some(RequestId::Number(id));
+    send_lines(
+        &mut write,
+        &[
+            hello_line(1, incompatible),
+            request_with_params(2, DAEMON_UPDATE, serde_json::json!({"restart": "someday"})),
+            request_line(3, DAEMON_UPDATE),
+        ],
+    )
+    .await;
+    assert_eq!(
+        next_outcome(&mut reader).await,
+        Some((id(1), Err(Some(ErrorCode::VersionMismatch))))
+    );
+    assert_eq!(
+        next_outcome(&mut reader).await,
+        Some((id(2), Err(Some(ErrorCode::InvalidParams))))
+    );
+    assert_eq!(next_outcome(&mut reader).await, Some((id(3), Ok(()))));
+
+    // The update opened the connection's first stream.
+    send_lines(
+        &mut write,
+        &[request_with_params(
+            4,
+            HOST_STREAM_READ,
+            serde_json::json!({"stream": "1", "offset": 0, "max_bytes": 100}),
+        )],
+    )
+    .await;
+    let line = reader.read_line().await.unwrap().unwrap();
+    let Message::Response(Response {
+        id: read_id,
+        outcome,
+    }) = Message::parse(&line).unwrap()
+    else {
+        panic!("expected a response");
+    };
+    write.shutdown().await.unwrap();
+    server.await.unwrap().unwrap();
+
+    assert_eq!(read_id, id(4));
+    assert_eq!(
+        outcome.unwrap(),
+        serde_json::json!({"data": "dXBkYXRpbmc=", "end": {"kind": "done"}, "offset": 0})
+    );
+}
+
+// Covers: a daemon naming `daemon_update_check` tells a person's frontend
+// it refused for its version that the connection serves checking for an
+// update, and answers the check there with the host's report, in the field
+// names `rho update --check --json` prints.
+// Owner: protocol server handshake.
+#[tokio::test]
+async fn a_refused_frontend_checks_for_an_update() {
+    let incompatible = ProtocolVersion::new(PROTOCOL_VERSION.major + 1, 0);
+    let (client, server) = duplex(64 * 1024);
+    let server = tokio::spawn(async move {
+        let service = Arc::new(HostingService::default());
+        serve_connection(server, &test_info(), service, std::future::pending()).await
+    });
+    let (read, mut write) = tokio::io::split(client);
+    let mut reader = MessageReader::new(read);
+    send_lines(
+        &mut write,
+        &[
+            hello_line(1, incompatible),
+            request_line(2, DAEMON_UPDATE_CHECK),
+        ],
+    )
+    .await;
+    let mut outcomes = Vec::new();
+    for _ in 0..2 {
+        let line = tokio::time::timeout(RESPONSE_DEADLINE, reader.read_line())
+            .await
+            .expect("the daemon answers within RESPONSE_DEADLINE")
+            .unwrap()
+            .unwrap();
+        let Message::Response(Response { outcome, .. }) = Message::parse(&line).unwrap() else {
+            panic!("expected a response");
+        };
+        outcomes.push(outcome);
+    }
+    write.shutdown().await.unwrap();
+    server.await.unwrap().unwrap();
+
+    let refusal: VersionRefusal =
+        serde_json::from_value(outcomes[0].clone().unwrap_err().data.unwrap()).unwrap();
+    assert_eq!(
+        refusal.connection,
+        Some(RefusedConnection::new(true, true).with_update_check(true))
+    );
+    assert_eq!(
+        outcomes[1].clone().unwrap(),
+        serde_json::json!({
+            "current": "0.0.1",
+            "latest": "0.0.2",
+            "update_available": true,
+            "method": "pacman",
+            "command": "sudo pacman -Sy rho",
+            "needs_terminal": true,
+        })
+    );
+}
+
+/// Records the shell input and resizes that reach it, in order.
+struct ShellRecorder {
+    seen: Mutex<Vec<String>>,
+    /// The output streams of the shells it opened, kept open.
+    shells: Mutex<Vec<crate::HostStreamWriter>>,
+}
+
+impl ShellRecorder {
+    fn new() -> Self {
+        Self {
+            seen: Mutex::default(),
+            shells: Mutex::default(),
+        }
+    }
+
+    fn record(&self, call: String) {
+        self.seen.lock().unwrap().push(call);
+    }
+}
+
+impl Service for ShellRecorder {
+    nobody_uses_it!();
+
+    async fn status(&self) -> DaemonStatus {
+        test_status()
+    }
+
+    async fn stop(&self) {}
+
+    hosts_no_sessions!();
+
+    fn host(&self) -> &impl HostService {
+        self
+    }
+}
+
+impl SettingsService for ShellRecorder {}
+
+impl HostService for ShellRecorder {
+    fn shell(&self) -> &impl ShellService {
+        self
+    }
+}
+
+impl ShellService for ShellRecorder {
+    async fn open(
+        &self,
+        caller: Caller,
+        _: HostShellOpenParams,
+    ) -> Result<HostShellOpenResponse, RpcError> {
+        let output = caller.open_stream_paced(crate::StreamPacing::Interactive)?;
+        let shell = output.id().clone();
+        self.shells.lock().unwrap().push(output);
+        Ok(HostShellOpenResponse::new(shell))
+    }
+
+    fn input(
+        &self,
+        _: &Caller,
+        params: HostShellInputParams,
+    ) -> Result<HostShellInputResponse, RpcError> {
+        let bytes = params.bytes().unwrap();
+        self.record(format!("input {}", String::from_utf8(bytes).unwrap()));
+        Ok(HostShellInputResponse {})
+    }
+
+    fn resize(
+        &self,
+        _: &Caller,
+        params: HostShellResizeParams,
+    ) -> Result<HostShellResizeResponse, RpcError> {
+        self.record(format!("resize {}x{}", params.columns, params.rows));
+        Ok(HostShellResizeResponse {})
+    }
+
+    fn foreground(
+        &self,
+        _: &Caller,
+        _: HostShellForegroundParams,
+    ) -> Result<HostShellForegroundResponse, RpcError> {
+        self.record("foreground".to_owned());
+        Ok(HostShellForegroundResponse::new(Some("vim".to_owned())))
+    }
+}
+
+// Covers: a shell's input and resizes reach the shell service in the order
+// the connection read them; and
+// input naming a stream the connection has not open, as another
+// connection's shell, which has the same ids, is refused before the
+// service hears it, as is a foreground asked of one.
+// Owner: protocol server dispatch.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_shells_input_and_resizes_reach_it_in_the_order_read() {
+    let service = Arc::new(ShellRecorder::new());
+    let (client, server) = duplex(64 * 1024);
+    let serving = Arc::clone(&service);
+    let server = tokio::spawn(async move {
+        serve_connection(server, &test_info(), serving, std::future::pending()).await
+    });
+    let (read, mut write) = tokio::io::split(client);
+    let mut reader = MessageReader::new(read);
+    let id = |id| Some(RequestId::Number(id));
+    send_lines(
+        &mut write,
+        &[
+            hello_line(1, PROTOCOL_VERSION),
+            request_with_params(
+                2,
+                HOST_SHELL_OPEN,
+                serde_json::json!({"cwd": "/", "term": "xterm", "columns": 80, "rows": 24}),
+            ),
+        ],
+    )
+    .await;
+    let opened = [
+        next_outcome(&mut reader).await,
+        next_outcome(&mut reader).await,
+    ];
+    // The connection's first stream is the shell's.
+    let input = |id, shell: &str, bytes: &[u8]| {
+        let params = HostShellInputParams::new(HostStreamId::new(shell), bytes);
+        request_with_params(id, HOST_SHELL_INPUT, serde_json::to_value(params).unwrap())
+    };
+    send_lines(
+        &mut write,
+        &[
+            input(3, "1", b"a"),
+            request_with_params(
+                4,
+                HOST_SHELL_RESIZE,
+                serde_json::json!({"shell": "1", "columns": 100, "rows": 30}),
+            ),
+            input(5, "1", b"b"),
+            input(6, "2", b"elsewhere"),
+            request_with_params(7, HOST_SHELL_FOREGROUND, serde_json::json!({"shell": "1"})),
+            request_with_params(8, HOST_SHELL_FOREGROUND, serde_json::json!({"shell": "2"})),
+        ],
+    )
+    .await;
+    let mut outcomes = Vec::new();
+    for _ in 0..6 {
+        outcomes.push(next_outcome(&mut reader).await);
+    }
+    write.shutdown().await.unwrap();
+    server.await.unwrap().unwrap();
+
+    assert_eq!(opened, [Some((id(1), Ok(()))), Some((id(2), Ok(())))]);
+    assert_eq!(
+        outcomes,
+        [
+            Some((id(3), Ok(()))),
+            Some((id(4), Ok(()))),
+            Some((id(5), Ok(()))),
+            Some((id(6), Err(Some(ErrorCode::InvalidParams)))),
+            Some((id(7), Ok(()))),
+            Some((id(8), Err(Some(ErrorCode::InvalidParams)))),
+        ]
+    );
+    assert_eq!(
+        *service.seen.lock().unwrap(),
+        ["input a", "resize 100x30", "input b", "foreground"]
+    );
+}
+
+/// The `host_info` of what `service` answers a hello of `params`, if any.
+async fn hello_host_info(
+    service: Arc<impl Service + 'static>,
+    params: serde_json::Value,
+) -> Option<serde_json::Value> {
+    let (client, server) = duplex(64 * 1024);
+    let server = tokio::spawn(async move {
+        serve_connection(server, &test_info(), service, std::future::pending()).await
+    });
+    let (read, mut write) = tokio::io::split(client);
+    send_lines(&mut write, &[request_with_params(1, HELLO, params)]).await;
+    write.shutdown().await.unwrap();
+    let line = tokio::time::timeout(RESPONSE_DEADLINE, MessageReader::new(read).read_line())
+        .await
+        .expect("the daemon answers within RESPONSE_DEADLINE")
+        .unwrap()
+        .expect("an answer to the hello");
+    server.await.unwrap().unwrap();
+    let Message::Response(Response { outcome, .. }) = Message::parse(&line).unwrap() else {
+        panic!("expected a response");
+    };
+    outcome
+        .expect("the hello is accepted")
+        .get("host_info")
+        .cloned()
+}
+
+// Covers: a hello that asks for `host_info` is answered with what
+// `rho/host/info` answers, read by the host as that connection's caller,
+// only from a person's frontend that declared `answer`, to a daemon that
+// serves host calls; any other hello, and one that does not ask, is
+// answered without it, and the host never reads the machine for it.
+// Owner: protocol server handshake.
+#[tokio::test]
+async fn a_hello_that_asks_is_answered_with_the_daemons_machine() {
+    let hello = |role: &str, capabilities: &[&str], asks: bool| {
+        let mut hello = serde_json::json!({
+            "protocol": PROTOCOL_VERSION,
+            "client": {"name": "test", "version": "0"},
+            "role": role,
+            "capabilities": capabilities,
+        });
+        if asks {
+            hello["host_info"] = serde_json::Value::Bool(true);
+        }
+        hello
+    };
+    let machine = serde_json::to_value(hosting_machine()).unwrap();
+    let cases = [
+        (
+            "a frontend declaring answer that asks",
+            hello("frontend", &["answer"], true),
+            Some(machine),
+            1,
+        ),
+        (
+            "a frontend declaring answer that does not ask",
+            hello("frontend", &["answer"], false),
+            None,
+            0,
+        ),
+        (
+            "a frontend that declared no answer",
+            hello("frontend", &[], true),
+            None,
+            0,
+        ),
+        ("an agent", hello("agent", &[], true), None, 0),
+    ];
+    for (case, hello, expected, reads) in cases {
+        let service = Arc::new(HostingService::default());
+        let answered = hello_host_info(Arc::clone(&service), hello).await;
+        assert_eq!(
+            (answered, service.callers.lock().unwrap().len()),
+            (expected, reads),
+            "{case}"
+        );
+    }
+    assert_eq!(
+        hello_host_info(
+            Arc::new(FakeService::costing(UNUSED)),
+            hello("frontend", &["answer"], true),
+        )
+        .await,
+        None,
+        "a daemon whose host could not read the machine"
+    );
+}
+
+/// A daemon whose host never finishes reading the machine, and says when
+/// it started.
+#[derive(Default)]
+struct StuckHost {
+    reading: Notify,
+}
+
+impl Service for StuckHost {
+    nobody_uses_it!();
+
+    async fn status(&self) -> DaemonStatus {
+        test_status()
+    }
+
+    async fn stop(&self) {}
+
+    hosts_no_sessions!();
+
+    fn host(&self) -> &impl HostService {
+        self
+    }
+}
+
+impl SettingsService for StuckHost {}
+
+impl HostService for StuckHost {
+    async fn host_info(&self, _: Caller, _: HostInfoParams) -> Result<HostInfo, RpcError> {
+        self.reading.notify_one();
+        std::future::pending().await
+    }
+}
+
+// Covers: a daemon that stops while a hello waits for the daemon's machine
+// still answers the hello, without it, rather than closing on a hello it
+// never answered. Owner: protocol server handshake.
+#[tokio::test]
+async fn a_daemon_that_stops_while_reading_the_machine_answers_the_hello() {
+    let (stop, stopped) = oneshot::channel::<()>();
+    let service = Arc::new(StuckHost::default());
+    let (client, server) = duplex(64 * 1024);
+    let server = tokio::spawn({
+        let service = Arc::clone(&service);
+        async move {
+            let shutdown = async {
+                let _ = stopped.await;
+            };
+            serve_connection(server, &test_info(), service, shutdown).await
+        }
+    });
+    let (read, mut write) = tokio::io::split(client);
+    let mut hello = serde_json::json!({
+        "protocol": PROTOCOL_VERSION,
+        "client": {"name": "test", "version": "0"},
+        "role": "frontend",
+        "capabilities": ["answer"],
+        "host_info": true,
+    });
+    send_lines(&mut write, &[request_with_params(1, HELLO, hello.take())]).await;
+    service.reading.notified().await;
+    stop.send(()).unwrap();
+    let line = tokio::time::timeout(RESPONSE_DEADLINE, MessageReader::new(read).read_line())
+        .await
+        .expect("the daemon answers within RESPONSE_DEADLINE")
+        .unwrap()
+        .expect("an answer to the hello");
+    server.await.unwrap().unwrap();
+    let Message::Response(Response { outcome, .. }) = Message::parse(&line).unwrap() else {
+        panic!("expected a response");
+    };
+    assert_eq!(
+        outcome.expect("the hello is accepted").get("host_info"),
+        None
+    );
+}
+
+// Covers: a Rust client whose handshake asks for the daemon's machine
+// keeps what the hello's answer carried, and one that does not ask has
+// none. Owner: protocol client handshake.
+#[tokio::test]
+async fn the_client_keeps_the_machine_its_hello_asked_for() {
+    for (options, expected) in [
+        (
+            crate::HandshakeOptions::default().with_host_info(),
+            Some(hosting_machine()),
+        ),
+        (crate::HandshakeOptions::default(), None),
+    ] {
+        let (client, server) = duplex(64 * 1024);
+        let server = tokio::spawn(async move {
+            let service = Arc::new(HostingService::default());
+            serve_connection(server, &test_info(), service, std::future::pending()).await
+        });
+        let hello = crate::ClientHello::frontend(ClientInfo {
+            name: "test".into(),
+            version: "0".into(),
+        });
+        let (client, _notifications, _) = Client::handshake_with_options(client, hello, options)
+            .await
+            .unwrap();
+        assert_eq!(client.host_info(), expected.as_ref());
+        drop(client);
+        server.await.unwrap().unwrap();
+    }
 }
 
 /// What a daemon whose restart costs `restart` answers the hello of a client
@@ -994,6 +1890,25 @@ async fn hello_answer(
     protocol: ProtocolVersion,
     build: Option<&BuildId>,
 ) -> (Result<HelloResponse, VersionMismatch>, Vec<Heard>) {
+    let (answer, heard) = hello_answer_declaring(restart, protocol, build, BTreeSet::new()).await;
+    let answer = answer.map_err(|refusal| {
+        assert_eq!(
+            refusal.connection, None,
+            "a frontend that declared no answer"
+        );
+        refusal.mismatch
+    });
+    (answer, heard)
+}
+
+/// What [`hello_answer`] answers a frontend declaring `capabilities`, its
+/// refusal whole.
+async fn hello_answer_declaring(
+    restart: RestartCost,
+    protocol: ProtocolVersion,
+    build: Option<&BuildId>,
+    capabilities: BTreeSet<ClientCapability>,
+) -> (Result<HelloResponse, VersionRefusal>, Vec<Heard>) {
     let (client, server) = duplex(64 * 1024);
     let service = Arc::new(FakeService::costing(restart));
     let server = tokio::spawn({
@@ -1007,7 +1922,7 @@ async fn hello_answer(
             version: "0".into(),
         },
         role: ClientRole::Frontend,
-        capabilities: BTreeSet::new(),
+        capabilities,
         build: build.cloned(),
     };
     let (read, mut write) = tokio::io::split(client);
@@ -1048,7 +1963,9 @@ async fn hello_answer(
 // helps it. A client of its version that names another build is accepted
 // and told what a restart would cost, asked of the service before it hears
 // the hello, so that client is not counted; one that names the daemon's
-// build, or none, hears nothing of builds.
+// build, or none, hears nothing of builds. A newer frontend declaring
+// `answer` is told it may still restart the daemon on that connection; an
+// older one is not, since no restart helps it.
 // Owner: protocol server handshake.
 #[tokio::test]
 async fn hello_tells_a_client_of_another_version_or_build_what_to_change() {
@@ -1082,6 +1999,20 @@ async fn hello_tells_a_client_of_another_version_or_build_what_to_change() {
             hello_answer(in_use, newer, Some(&another_build)).await,
             hello_answer(UNUSED, newer, None).await,
             hello_answer(in_use, older, None).await,
+            hello_answer_declaring(
+                UNUSED,
+                newer,
+                None,
+                BTreeSet::from([ClientCapability::Answer]),
+            )
+            .await,
+            hello_answer_declaring(
+                UNUSED,
+                older,
+                None,
+                BTreeSet::from([ClientCapability::Answer]),
+            )
+            .await,
         ),
         (
             (accepted(None), vec![Heard::Hello]),
@@ -1099,6 +2030,20 @@ async fn hello_tells_a_client_of_another_version_or_build_what_to_change() {
                 vec![],
             ),
             (Err(refusal(older, VersionFix::UpdateClient, None)), vec![]),
+            (
+                Err(VersionRefusal::new(
+                    refusal(newer, VersionFix::RestartDaemon, Some(UNUSED)),
+                    Some(RefusedConnection::new(false, true)),
+                )),
+                vec![],
+            ),
+            (
+                Err(VersionRefusal::new(
+                    refusal(older, VersionFix::UpdateClient, None),
+                    None,
+                )),
+                vec![],
+            ),
         )
     );
 }
@@ -1312,6 +2257,7 @@ enum Seen {
     ModelsChanged(ModelList),
     Stopping(DaemonStoppingParams),
     Frame(BrowserFrameParams),
+    Cursor(BrowserCursorParams),
 }
 
 fn answered(id: i64) -> Seen {
@@ -1400,6 +2346,7 @@ impl Peer {
                     MODEL_CHANGED => Seen::ModelsChanged(serde_json::from_value(params).unwrap()),
                     DAEMON_STOPPING => Seen::Stopping(serde_json::from_value(params).unwrap()),
                     BROWSER_FRAME => Seen::Frame(serde_json::from_value(params).unwrap()),
+                    BROWSER_CURSOR => Seen::Cursor(serde_json::from_value(params).unwrap()),
                     other => panic!("unexpected notification {other}"),
                 }
             }
@@ -2047,6 +2994,13 @@ fn frame(seq: u64) -> BrowserFrameParams {
     )
 }
 
+fn custom_act_params() -> serde_json::Value {
+    serde_json::json!({
+        "pull_request": {"host": "git.example.com", "owner": "team", "name": "app", "number": 12},
+        "action": {"kind": "custom", "id": "merge_without_approvals"},
+    })
+}
+
 fn watch_params() -> serde_json::Value {
     serde_json::json!({"session": "s", "tab": "tab-1", "max_width": 640, "max_height": 400})
 }
@@ -2068,15 +3022,18 @@ async fn watching() -> (Peer, BrowserFrameSender) {
 }
 
 // Covers: a browser watch's response precedes the frame its relay sent
-// before the service answered, later frames follow, and the forwarding
-// ends with the relay, sending nothing after.
+// before the service answered, later frames and cursors follow, and the
+// forwarding ends with the relay, sending nothing after.
 // Owner: protocol server forwarding.
 #[tokio::test]
 async fn a_browser_watch_answers_then_forwards_its_frames() {
     let (mut peer, sender) = watching().await;
+    let pointer = BrowserCursorParams::new(BrowserWatchId::new("w1"), BrowserCursor::Pointer);
 
     sender.send(frame(2)).unwrap();
     assert_eq!(peer.take(1).await, vec![Seen::Frame(frame(2))]);
+    sender.send_cursor(pointer.clone());
+    assert_eq!(peer.take(1).await, vec![Seen::Cursor(pointer)]);
     drop(sender);
     peer.close_input().await;
     assert_eq!(peer.remaining().await, Vec::new());
@@ -2276,6 +3233,7 @@ fn model_list(models: &[&str]) -> ModelList {
                         model: model.into(),
                     },
                     label: model.into(),
+                    reasoning: None,
                 }
             })
             .collect(),
@@ -2346,6 +3304,8 @@ fn job(id: &str, state: JobState) -> JobSummary {
         state,
         workspace: "/work".into(),
         parent: None,
+        parent_address: None,
+        started_by_machine: None,
         grant: None,
         grant_limit: None,
         session: None,
@@ -2360,6 +3320,8 @@ fn job(id: &str, state: JobState) -> JobSummary {
         worktree: None,
         worktree_stale: false,
         child: None,
+        seen: Default::default(),
+        prompted_by: None,
     }
 }
 
@@ -2580,6 +3542,7 @@ async fn a_takeover_sent_before_closing_is_heard_before_the_leaving() {
     peer.close_input().await;
     // Paused time moves only once every task waits: the reader has seen
     // the input end, and the takeover waits on its release.
+    // timing-ok: paused clock; elapses only once the reader and the takeover both wait.
     tokio::time::sleep(Duration::from_secs(1)).await;
     service.release.notify_one();
     peer.remaining().await;

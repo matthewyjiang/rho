@@ -187,7 +187,7 @@ impl McpBundle {
     }
 
     /// Every server's tools, in identity order. Servers can export hundreds
-    /// of tools, so a registry hides them until `tool_search` loads them.
+    /// of tools, so a registry hides them behind `codemode`.
     pub(crate) fn tools(&self) -> &[Arc<dyn Tool>] {
         &self.tools
     }
@@ -295,6 +295,15 @@ async fn start(
             ConnectResult::Failed { error } => {
                 tracing::warn!(server = %identity, error = %error, "MCP server failed to initialize");
                 servers.push(McpServerReport::failed(
+                    identity,
+                    transport,
+                    error.to_string(),
+                ));
+                continue;
+            }
+            ConnectResult::NeedsLogin { error } => {
+                tracing::info!(server = %identity, "MCP server needs a sign-in");
+                servers.push(McpServerReport::needs_login(
                     identity,
                     transport,
                     error.to_string(),

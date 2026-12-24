@@ -15,7 +15,7 @@ use serde_json::{json, Value};
 use crate::model::{
     Message, ModelError, ModelEvent, ModelIdentity, ProviderContextBlock, ReplayScope,
 };
-use crate::protocol::openai_responses::lower_codex_history_message;
+use crate::protocol::openai_responses::{lower_codex_history_message, InputItem};
 
 /// Provider-context kind for the effort that was in force for an assistant
 /// turn.
@@ -106,8 +106,8 @@ fn configuration_update_item(effort: &str) -> Value {
     })
 }
 
-fn is_configuration_update(item: &Value) -> bool {
-    item.get("type").and_then(Value::as_str) == Some(CONFIGURATION_UPDATE_TYPE)
+fn is_configuration_update(item: &InputItem) -> bool {
+    item.kind() == Some(CONFIGURATION_UPDATE_TYPE)
 }
 
 /// Effort GPT-6 models run at when a request omits it. Live Codex responses
@@ -145,7 +145,7 @@ fn baseline_effort<'a>(
 /// an update, so in-force stays at the last applied effort even if the user
 /// asked for a new level.
 pub(super) struct LoweredResponsesInput {
-    pub(super) input: Vec<Value>,
+    pub(super) input: Vec<InputItem>,
     pub(super) request_effort: Option<String>,
     pub(super) in_force_effort: Option<String>,
 }
@@ -210,7 +210,7 @@ fn interleave_configuration_updates(
     identity: &ModelIdentity,
     baseline: Option<&str>,
     trailing_effort: Option<&str>,
-) -> Result<(Vec<Value>, Option<String>), ModelError> {
+) -> Result<(Vec<InputItem>, Option<String>), ModelError> {
     let mut input = Vec::new();
     let mut current_effort = baseline;
     let mut index = 0;
@@ -246,7 +246,7 @@ fn interleave_configuration_updates(
         if let Some(desired) =
             desired_effort.filter(|desired| current_effort != Some(*desired) && !segment.is_empty())
         {
-            input.push(configuration_update_item(desired));
+            input.push(configuration_update_item(desired).into());
             current_effort = Some(desired);
         }
         input.append(&mut segment);
@@ -254,14 +254,14 @@ fn interleave_configuration_updates(
     Ok((input, current_effort.map(str::to_owned)))
 }
 
-pub(super) fn has_adjacent_configuration_updates(input: &[Value]) -> bool {
+pub(super) fn has_adjacent_configuration_updates(input: &[InputItem]) -> bool {
     input
         .windows(2)
         .any(|pair| is_configuration_update(&pair[0]) && is_configuration_update(&pair[1]))
 }
 
 #[cfg(test)]
-pub(super) fn is_configuration_update_item(item: &Value) -> bool {
+pub(super) fn is_configuration_update_item(item: &InputItem) -> bool {
     is_configuration_update(item)
 }
 

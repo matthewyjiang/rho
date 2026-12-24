@@ -16,11 +16,12 @@ pub(super) struct ToolInventory {
     /// Names and handles share registration order and are refreshed only at
     /// the mutation boundary, never during read-only inventory lookups.
     names: Vec<String>,
-    /// Handles their owners registered as [`ContextExposure::Hidden`]. Matched
-    /// by identity, so a same-named replacement never inherits the exposure,
-    /// while a removed handle that is restored keeps it. Bundles outlive the
-    /// inventory entries, so keeping removed handles here retains nothing new.
-    hidden: Vec<Arc<dyn Tool>>,
+    /// Handles their owners registered with an exposure other than
+    /// [`ContextExposure::Direct`]. Matched by identity, so a same-named
+    /// replacement never inherits the exposure, while a removed handle that
+    /// is restored keeps it. Bundles outlive the inventory entries, so
+    /// keeping removed handles here retains nothing new.
+    exposed: Vec<(Arc<dyn Tool>, ContextExposure)>,
     surface: Arc<CodeModeSurface>,
 }
 
@@ -41,7 +42,9 @@ impl ToolInventory {
     pub(super) fn extend(&mut self, tools: &[Arc<dyn Tool>], exposure: ContextExposure) {
         match exposure {
             ContextExposure::Direct => {}
-            ContextExposure::Hidden => self.hidden.extend(tools.iter().cloned()),
+            ContextExposure::Kept | ContextExposure::Hidden => self
+                .exposed
+                .extend(tools.iter().map(|tool| (tool.clone(), exposure))),
         }
         self.mutate(|all| all.extend(tools.iter().cloned()));
     }
@@ -49,21 +52,20 @@ impl ToolInventory {
     /// Removes `tools`, matched by identity, as their owner closed them.
     pub(super) fn remove(&mut self, tools: &[Arc<dyn Tool>]) {
         let removed = |tool: &Arc<dyn Tool>| tools.iter().any(|gone| Arc::ptr_eq(gone, tool));
-        self.hidden.retain(|tool| !removed(tool));
+        self.exposed.retain(|(tool, _)| !removed(tool));
         self.mutate(|all| all.retain(|tool| !removed(tool)));
     }
 
     pub(super) fn mutate<T>(&mut self, mutation: impl FnOnce(&mut Vec<Arc<dyn Tool>>) -> T) -> T {
         let result = mutation(&mut self.tools);
         self.names = self.tools.iter().map(|tool| tool.spec().name).collect();
-        let hidden = &self.hidden;
+        let exposed = &self.exposed;
         self.surface
             .sync_entries(self.named_tools().map(|(name, tool)| {
-                let exposure = if hidden.iter().any(|entry| Arc::ptr_eq(entry, tool)) {
-                    ContextExposure::Hidden
-                } else {
-                    ContextExposure::Direct
-                };
+                let exposure = exposed
+                    .iter()
+                    .find(|(entry, _)| Arc::ptr_eq(entry, tool))
+                    .map_or(ContextExposure::Direct, |&(_, exposure)| exposure);
                 ScriptTool::new(name.to_owned(), tool.clone(), exposure)
             }));
         result

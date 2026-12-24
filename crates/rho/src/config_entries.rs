@@ -226,16 +226,17 @@ pub(crate) fn load_edited(
     changed: &[Vec<&str>],
 ) -> Result<(Config, Vec<ConfigWarning>), ChangeError> {
     load::resolve(edited).map_err(|errors| {
-        if load::resolve(original).is_ok() {
+        let Err(file) = load::resolve(original) else {
             return ChangeError::Refused(errors);
-        }
+        };
         let mut untouched = original.clone();
         for path in changed {
             untouched.remove_at(path);
         }
         match load::resolve(&untouched) {
             Ok(_) => ChangeError::Refused(errors),
-            Err(_) => ChangeError::FileInvalid(errors),
+            // As the file has them, which is where a person mends them.
+            Err(_) => ChangeError::FileInvalid(file),
         }
     })
 }

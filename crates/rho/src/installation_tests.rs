@@ -268,3 +268,30 @@ fn detects_scoop_scope() {
         );
     }
 }
+
+// Covers: a daemon running from its own copy of a Scoop rho names the
+// global Scoop command only when rho is installed globally and not for the
+// user, so it never sends a person to an administrator's command for a
+// user install.
+// Owner: installation evidence, with injected Scoop roots.
+#[test]
+fn a_copied_scoop_rho_is_the_users_unless_only_global_has_it() {
+    let install = |root: &Path| std::fs::create_dir_all(root.join("apps/rho/current")).unwrap();
+    let (user, global) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let scope = || installed_scoop_scope_in(Some(user.path()), Some(global.path()));
+
+    let neither = scope();
+    install(global.path());
+    let global_only = scope();
+    install(user.path());
+    let both = scope();
+
+    assert_eq!(
+        (neither, global_only, both),
+        (
+            ScoopInstallScope::User,
+            ScoopInstallScope::Global,
+            ScoopInstallScope::User
+        )
+    );
+}

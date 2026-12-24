@@ -5,12 +5,12 @@ use rho_sdk::SessionId;
 
 use super::{due, show_reads, tick_period, Due, ShowOf, QUIET_REREAD};
 use crate::app::pull_requests::{
-    checkout::Checkout,
+    checkout::{Checkout, Worktree},
     gh::ReadError,
     interest::{Shown, SHOWN_POLL},
     model::{
-        BranchId, ChangeKey, CheckRun, CheckStatus, FetchPlan, Found, Mergeable, PrDetail, PrId,
-        PrState, PrSummary, RepoId, Review, Rollup,
+        BranchId, ChangeKey, CheckRun, CheckStatus, CustomOffers, FetchPlan, Found, Head,
+        Mergeable, PrDetail, PrId, PrState, PrSummary, RepoId, Review, Rollup,
     },
     poller::WATCH_POLL,
     record::{LinkOrigin, Stood},
@@ -48,7 +48,7 @@ fn pr(number: u32) -> PrId {
 fn branch(name: &str) -> BranchId {
     BranchId {
         repo: repo(),
-        branch: name.into(),
+        head: Head::Branch(name.into()),
     }
 }
 
@@ -64,17 +64,21 @@ fn quiet(number: u32) -> PrDetail {
             change: ChangeKey {
                 updated_at: "2026-11-22T00:00:00Z".into(),
                 head_oid: "1a2b3c4d5e6f".into(),
+                repos: Vec::new(),
                 rollup: Rollup::Passing,
             },
+            opened_at: None,
+            merged_at: None,
+            mergeable: Some(Mergeable::Yes),
+            review: Some(Review::None),
         },
         author: "me".into(),
         head: "feature".into(),
         base: "main".into(),
         body: String::new(),
-        additions: 1,
-        deletions: 1,
-        changed_files: 1,
-        review: Review::None,
+        additions: Some(1),
+        deletions: Some(1),
+        changed_files: Some(1),
         checks: vec![CheckRun {
             name: "ci".into(),
             workflow: None,
@@ -89,11 +93,12 @@ fn quiet(number: u32) -> PrDetail {
         older_posts: 0,
         threads: Vec::new(),
         older_threads: 0,
-        mergeable: Mergeable::Yes,
         merge_methods: Vec::new(),
         viewer: Some("me".into()),
         merged_by: None,
         merge_commit: None,
+        actions: Vec::new(),
+        custom: CustomOffers::default(),
     }
 }
 
@@ -164,7 +169,11 @@ fn default_branch(state: &mut State, name: &str, at: u64) {
 }
 
 fn on(name: &str) -> Checkout {
-    Checkout::Branch(branch(name))
+    Checkout::Branch {
+        branch: branch(name),
+        worktree: Worktree::Shared,
+        builds_on: Vec::new(),
+    }
 }
 
 /// What a tick asks github.com: `branches` looked up, of which those also
@@ -187,6 +196,15 @@ fn asks(
     })
 }
 
+/// PR `number`'s summary was read at `at`, when the forge was still working
+/// out whether it merges.
+fn read_undetermined(state: &mut State, number: u32, at: u64) {
+    read_summary(state, number, at);
+    let snapshot = state.snapshots.get_mut(&pr(number)).unwrap();
+    let summary = snapshot.summary.as_mut().unwrap();
+    summary.mergeable = Some(Mergeable::Unknown);
+}
+
 struct Case {
     name: &'static str,
     given: fn(&mut State),
@@ -199,7 +217,8 @@ struct Case {
 // link's summary, at its own slower cadence, until a read found its pull
 // request merged or closed, so a merge nobody asks about is found; a
 // listed session's links get summaries and its branch a lookup, never a
-// detail, once their cadence is due; a shown PR gets its detail when it needs one,
+// detail, once their cadence is due, which is the watched one while the
+// forge works out whether they merge; a shown PR gets its detail when it needs one,
 // else its summary, and a shown branch's PR comes with its lookup; the
 // default branch is not looked up while its observation is younger than the
 // reread period (else a default that moved is never seen), and a checkout on
@@ -289,6 +308,45 @@ fn a_lease_decides_what_a_tick_reads() {
             period: WATCH_POLL,
         },
         Case {
+            name: "listed, undetermined at its read a minute ago: again",
+            given: |state| {
+                link(state, 12);
+                state.interest.list(&session(), Checkout::NotGit, ago(60));
+                read_undetermined(state, 12, ago(60));
+            },
+            asked: asks(&[], &[12], &[], &[], &[]),
+            period: WATCH_POLL,
+        },
+        Case {
+            name: "listed, undetermined at its read moments ago: not yet",
+            given: |state| {
+                link(state, 12);
+                state.interest.list(&session(), Checkout::NotGit, ago(10));
+                read_undetermined(state, 12, ago(10));
+            },
+            asked: None,
+            period: WATCH_POLL,
+        },
+        Case {
+            name: "linked, no lease, undetermined at its read: no one sees it",
+            given: |state| {
+                link_read(state, 12, Stood::Open);
+                read_undetermined(state, 12, ago(60));
+            },
+            asked: None,
+            period: WATCH_POLL,
+        },
+        Case {
+            name: "a listed branch's pull request, undetermined a minute ago: by its number",
+            given: |state| {
+                state.interest.list(&session(), on("feature"), ago(60));
+                looked_up(state, Found::Pr(Box::new(quiet(12).summary)), ago(60));
+                read_undetermined(state, 12, ago(60));
+            },
+            asked: asks(&[], &[12], &[], &[], &[]),
+            period: WATCH_POLL,
+        },
+        Case {
             name: "a listed session's branch, never looked up",
             given: |state| {
                 state.interest.list(&session(), on("feature"), NOW);
@@ -365,7 +423,7 @@ fn a_lease_decides_what_a_tick_reads() {
                     .interest
                     .show(&session(), on("feature"), Shown::Branch, NOW);
                 let found = BranchRead {
-                    found: Some(Found::Pr(quiet(12).summary)),
+                    found: Some(Found::Pr(Box::new(quiet(12).summary))),
                     asked_at: Some(ago(30)),
                     trouble: None,
                 };
@@ -600,7 +658,7 @@ fn a_show_reads_only_what_nothing_kept_answers() {
         (
             "a branch whose lookup found a PR it read only as a summary",
             |state| {
-                looked_up(state, Found::Pr(quiet(12).summary), ago(5));
+                looked_up(state, Found::Pr(Box::new(quiet(12).summary)), ago(5));
                 read_summary(state, 12, ago(5));
             },
             Of::Feature,
@@ -610,7 +668,7 @@ fn a_show_reads_only_what_nothing_kept_answers() {
         (
             "a branch whose PR was read in full",
             |state| {
-                looked_up(state, Found::Pr(quiet(12).summary), ago(5));
+                looked_up(state, Found::Pr(Box::new(quiet(12).summary)), ago(5));
                 read_quiet(state, 12, ago(5));
             },
             Of::Feature,

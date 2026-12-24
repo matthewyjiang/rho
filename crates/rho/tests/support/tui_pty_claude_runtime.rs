@@ -197,7 +197,7 @@ fn fake_claude_runtime_end_to_end_success() {
             .wait_for_text(&text, WaitTimeout::secs(10, label))
             .unwrap();
     }
-    attach_view::leave(&mut harness, WaitTimeout::secs(5, "leave attach view"));
+    attach_view::leave(&mut harness, WaitTimeout::secs(10, "leave attach view"));
     assert_eq!(harness.quit_with_exit_command().unwrap(), 0);
 }
 

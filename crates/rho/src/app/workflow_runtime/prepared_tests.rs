@@ -37,6 +37,7 @@ fn agent_leaf() -> (Node, ResolvedNode) {
         max_output_bytes: 1024,
     };
     let agent = ResolvedNode::Agent(Box::new(ResolvedAgent {
+        options: Default::default(),
         agent_id: "frozen-reviewer".into(),
         fingerprint: "frozen-fingerprint".into(),
         runtime: AgentRuntime::Rho,

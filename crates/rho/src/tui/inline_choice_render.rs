@@ -6,7 +6,7 @@ use ratatui::{
     text::{Line, Span},
 };
 
-use super::{InlineChoice, InlineChoiceOption};
+use super::{ChoiceLayout, InlineChoice, InlineChoiceOption};
 use crate::tui::{
     composer_chrome::{wrap_footer_parts, SELECTION_MARKER_ACTIVE, SELECTION_MARKER_INACTIVE},
     composer_pointer::{ComposerChoice, ComposerHit},
@@ -31,15 +31,35 @@ pub(in crate::tui) fn inline_choice_frame(
         width,
         Theme::text().add_modifier(Modifier::BOLD),
     );
-    if !choice.description.is_empty() {
+    for line in choice.description.lines() {
         lines.extend(indented_wrapped_lines(
-            &choice.description,
+            line,
             /*indent*/ 0,
             width,
             Theme::dim(),
         ));
     }
     lines.push(Line::default());
+    let esc = if return_to_parent {
+        "Esc back"
+    } else {
+        "Esc cancel"
+    };
+    match &choice.layout {
+        ChoiceLayout::Options => {}
+        ChoiceLayout::Confirm { verb, hints } => {
+            let enter = format!("Enter {verb}");
+            let keys = std::iter::once(enter.as_str())
+                .chain(hints.iter().map(String::as_str))
+                .chain([esc]);
+            push_footer(&mut lines, keys, width);
+            return ComposerFrame::new(lines, Position { x: 0, y: 0 });
+        }
+        ChoiceLayout::Notice => {
+            push_footer(&mut lines, [esc], width);
+            return ComposerFrame::new(lines, Position { x: 0, y: 0 });
+        }
+    }
 
     let mut focused_row = 0;
     let mut previous_wrapped = false;
@@ -72,30 +92,20 @@ pub(in crate::tui) fn inline_choice_frame(
         .options
         .iter()
         .filter(|option| option.available)
-        .map(|option| option.shortcut.to_string())
+        .filter_map(|option| option.shortcut)
+        .map(String::from)
         .collect::<Vec<_>>()
         .join("/");
     let shortcut_hint = format!("{shortcuts} choose");
     lines.push(Line::default());
-    for part in wrap_footer_parts(
-        [
-            "↑↓ move",
-            "Enter/Space choose",
-            &shortcut_hint,
-            if return_to_parent {
-                "Esc back"
-            } else {
-                "Esc cancel"
-            },
-        ],
-        width,
-    ) {
-        lines.extend(indented_wrapped_lines(
-            &part,
-            /*indent*/ 0,
+    if shortcuts.is_empty() {
+        push_footer(&mut lines, ["↑↓ move", "Enter choose", esc], width);
+    } else {
+        push_footer(
+            &mut lines,
+            ["↑↓ move", "Enter/Space choose", &shortcut_hint, esc],
             width,
-            Theme::dim(),
-        ));
+        );
     }
     // The composer viewport follows this row even though choices hide the caret.
     ComposerFrame {
@@ -107,6 +117,22 @@ pub(in crate::tui) fn inline_choice_frame(
                 y: u16::try_from(focused_row).unwrap_or(u16::MAX),
             },
         )
+    }
+}
+
+/// The key hints `parts`, dim, wrapped to `width` as footers wrap.
+fn push_footer<'a>(
+    lines: &mut Vec<Line<'static>>,
+    parts: impl IntoIterator<Item = &'a str>,
+    width: usize,
+) {
+    for part in wrap_footer_parts(parts, width) {
+        lines.extend(indented_wrapped_lines(
+            &part,
+            /*indent*/ 0,
+            width,
+            Theme::dim(),
+        ));
     }
 }
 
@@ -127,7 +153,10 @@ fn option_lines(option: &InlineChoiceOption, focused: bool, width: usize) -> Vec
         Theme::dim()
     };
     // Reserve at least one cell for the label, even in a tiny terminal.
-    let prefix = format!("{marker} {}  ", option.shortcut);
+    let prefix = option.shortcut.map_or_else(
+        || format!("{marker} "),
+        |shortcut| format!("{marker} {shortcut}  "),
+    );
     let prefix = truncate_to_display_width(&prefix, width.saturating_sub(1));
     let indent = display_width(&prefix);
     let mut lines = Vec::new();

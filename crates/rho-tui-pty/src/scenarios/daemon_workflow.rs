@@ -96,7 +96,7 @@ pub(super) fn run(runner: &ScenarioRunner) -> Result<ScenarioOutcome> {
         })?;
         close_config(&mut harness)?;
         harness.submit_text("/codemode")?;
-        harness.wait_for_text("codemode only: tools use codemode", SETTLE)?;
+        harness.wait_for_text("codemode only: tools are called through codemode", SETTLE)?;
         let code = harness.quit_with_exit_command()?;
         ensure!(code == 0, "the resumed session exited with code {code}");
         Ok(())

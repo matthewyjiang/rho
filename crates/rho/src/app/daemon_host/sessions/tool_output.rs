@@ -16,7 +16,7 @@ use rho_protocol::{
     ToolOutputItem,
 };
 
-use super::{reopen::parse_session, unloaded::Unloaded, Sessions, ANSWER_LIMIT};
+use super::{locate::Located, reopen::parse_session, unloaded::Unloaded, Sessions, ANSWER_LIMIT};
 use crate::app::session_events::{encoded_len, NewestTurns, Wanted};
 
 impl Sessions {
@@ -36,31 +36,27 @@ impl Sessions {
         }
         let id = parse_session(&params.session)?;
         let mut wanted = Wanted::new(params.items);
-        let turns = loop {
-            let loaded = self.loaded().get(&id).cloned();
-            if let Some(session) = loaded {
-                break session.feed.find_tool_output(&mut wanted);
-            }
-            // A subagent run under way writes it: its stream holds what the
-            // run showed lately. What it no longer holds, the session's
-            // file may, which a run still writing it refuses to have read,
-            // below, as `SessionBusy`: a client asks again once it ends.
-            if let Some(feed) = self.subagents.feeds().feed(&id) {
-                let _ = feed.find_tool_output(&mut wanted);
+        let turns = match self.locate(&id).await {
+            Located::Loaded(session) => session.feed.find_tool_output(&mut wanted),
+            Located::Unloaded { run, reopening } => {
+                // A subagent run under way writes it: its stream's buffered
+                // events hold what the run showed lately. What they no
+                // longer hold, the session's file may, which a run still
+                // writing it refuses to have read, as `SessionBusy`: a
+                // client asks again once it ends.
+                if let Some(run) = run {
+                    run.find_tool_output(&mut wanted);
+                }
                 if wanted.complete() {
-                    break None;
+                    None
+                } else {
+                    match self.read_unloaded(&reopening).await? {
+                        // An agent runtime's session defers nothing.
+                        Unloaded::Engine { .. } => None,
+                        Unloaded::Saved { feed, .. } => feed.find_tool_output(&mut wanted),
+                    }
                 }
             }
-            // Held while reading, as history holds it.
-            let _reopening = self.reopening.lock(&id).await;
-            if self.loaded().contains_key(&id) {
-                continue;
-            }
-            break match self.read_unloaded(&id).await? {
-                // An agent runtime's session defers nothing.
-                Unloaded::Engine { .. } => None,
-                Unloaded::Saved { feed, .. } => feed.find_tool_output(&mut wanted),
-            };
         };
         let wanted = tokio::task::spawn_blocking(move || {
             search(turns, &mut wanted);

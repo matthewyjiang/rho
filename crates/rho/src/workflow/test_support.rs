@@ -61,6 +61,7 @@ pub(crate) fn workflow(nodes: Vec<Node>) -> FrozenWorkflow {
             (
                 id,
                 ResolvedNode::Agent(Box::new(ResolvedAgent {
+                    options: Default::default(),
                     agent_id: "reviewer".to_owned(),
                     fingerprint: "fingerprint".to_owned(),
                     runtime: AgentRuntime::Rho,

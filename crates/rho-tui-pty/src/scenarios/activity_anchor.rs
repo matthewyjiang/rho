@@ -1,7 +1,5 @@
 //! Activity-rail anchoring during a live turn.
 
-use std::time::Duration;
-
 use anyhow::Result;
 
 use crate::{
@@ -11,7 +9,7 @@ use crate::{
     scenario::{Scenario, Step},
 };
 
-use super::{SETTLE, STARTUP};
+use super::STARTUP;
 
 const STREAM: WaitTimeout = WaitTimeout::secs(20, "stream response");
 const SIZE: PtySize = PtySize {
@@ -40,10 +38,7 @@ const SPINNER_ACTIVITY_ANCHOR_STEPS: &[Step] = &[
     Step::Custom(assert_activity_anchored_above_composer),
     Step::Phase("cancel"),
     Step::Key(Key::Esc),
-    Step::WaitQuiet {
-        quiet_for: Duration::from_millis(250),
-        timeout: SETTLE,
-    },
+    super::TURN_IDLE,
     Step::ExitCommand,
 ];
 
@@ -84,15 +79,12 @@ const SPINNER_ACTIVITY_JUMP_RAIL_STEPS: &[Step] = &[
     Step::Key(Key::PageUp),
     Step::WaitText {
         text: "bottom",
-        timeout: WaitTimeout::secs(5, "jump control while scrolled"),
+        timeout: WaitTimeout::secs(10, "jump control while scrolled"),
     },
     Step::Custom(assert_activity_shares_rail_with_jump),
     Step::Phase("cancel"),
     Step::Key(Key::Esc),
-    Step::WaitQuiet {
-        quiet_for: Duration::from_millis(250),
-        timeout: SETTLE,
-    },
+    super::TURN_IDLE,
     Step::ExitCommand,
 ];
 

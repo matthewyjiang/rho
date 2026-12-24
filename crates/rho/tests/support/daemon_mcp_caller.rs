@@ -1,8 +1,8 @@
 //! The caller context (#1765) through the real binary: sessions that start
 //! sessions through `rho mcp serve`, over stdio and HTTP, stop at
-//! `--max-depth` whichever server they reach, a session reused from another
-//! ancestry included, and a restricted token's limits hold for the sessions
-//! it starts.
+//! `--max-depth` whichever server they reach, a server a session keeps
+//! across turns answers for the turn that calls it, and a restricted
+//! token's limits hold for the sessions it starts.
 
 use pretty_assertions::assert_eq;
 use rho_protocol::SessionId;
@@ -54,7 +54,11 @@ async fn answer(host: &McpClient, session: &SessionId) -> String {
                 .unwrap_or_else(|| panic!("{session} ended without an answer: {waited}"))
                 .to_owned();
         }
-        assert!(started.elapsed() < DEADLINE, "{session} still runs");
+        // timing-ok: the DEADLINE tripwire of a loop of 50 s `wait` calls.
+        assert!(
+            started.elapsed() < DEADLINE,
+            "{session} still runs after {DEADLINE:?}"
+        );
         cursor = waited["cursor"].clone();
     }
 }
@@ -75,16 +79,21 @@ fn started_session(answer: &str) -> SessionId {
 }
 
 // Covers: a session that starts sessions through its stdio `rho mcp serve`
-// stops at that server's `--max-depth`; and a session already loaded at a
-// shallow depth, prompted again from deeper, is held to the depth of the
-// turn that calls its still-running server, not the depth that server
-// started at (#1765).
+// stops at that server's `--max-depth`, over the config's
+// `behavior.max_session_depth`; and a session already loaded with no
+// workspace limit, prompted again by a caller that reaches one workspace,
+// is held to the scope of the turn that calls its still-running server,
+// not the scope that server started with (#1765).
 // Owner: caller context, stdio MCP client to rho mcp serve.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn delegation_over_stdio_stops_at_max_depth_even_through_a_reused_session() {
+async fn delegation_over_stdio_stops_at_max_depth_and_a_reused_server_answers_for_its_turn() {
     let sandbox = Sandbox::new();
     let starts = sandbox.isolated.home.join("starts.txt");
-    sandbox.set_config("bypass", &stdio_rho_server(&starts));
+    // The flag beats the config.
+    sandbox.set_config(
+        "bypass",
+        &format!("max_session_depth = 5\n{}", stdio_rho_server(&starts)),
+    );
     let workspace = elsewhere(&sandbox);
     let host = stdio_server(&sandbox, "tool-call", &[], &[]).await;
     let refusal = "session depth budget: limit 2, asked 3";
@@ -107,18 +116,30 @@ async fn delegation_over_stdio_stops_at_max_depth_even_through_a_reused_session(
     let second = started_session(&answer(&host, &first).await);
     let second_answer = answer(&host, &second).await;
 
-    // The first session, still loaded with the server it started at depth
-    // 1, now runs at depth 2.
-    let deeper = stdio_server(&sandbox, "tool-call", &[], &[("RHO_SESSION_DEPTH", "1")]).await;
+    // The first session, still loaded with the server it started with no
+    // workspace limit, now runs a turn that reaches only its own workspace.
+    let scope = json!({"access": "write", "workspaces": {"only": [workspace]}});
+    let narrower = stdio_server(
+        &sandbox,
+        "tool-call",
+        &[],
+        &[("RHO_SESSION_SCOPE", &scope.to_string())],
+    )
+    .await;
     let reprompted = call(
-        &deeper,
+        &narrower,
         "prompt",
         json!({
             "session": first,
-            "prompt": delegate(json!({"workspace": workspace, "prompt": "hello"})),
+            "prompt": delegate(json!({"workspace": sandbox.workspace, "prompt": "hello"})),
         }),
     )
     .await;
+    let out_of_reach = format!(
+        "this server's caller may not reach workspace {}; it may reach: {}",
+        sandbox.workspace.display(),
+        workspace.display()
+    );
     let reused_answer = answer(&host, &first).await;
     let started_at: Vec<String> = std::fs::read_to_string(&starts)
         .unwrap()
@@ -130,7 +151,7 @@ async fn delegation_over_stdio_stops_at_max_depth_even_through_a_reused_session(
         (
             second_answer.contains(refusal),
             reprompted.map(drop),
-            reused_answer.contains(refusal),
+            reused_answer.contains(&out_of_reach),
             started_at,
         ),
         (true, Ok(()), true, vec!["1".to_owned(), "2".to_owned()]),
@@ -153,7 +174,7 @@ fn http_rho_server(url: &str) -> String {
 // Owner: caller context, HTTP MCP client to rho mcp serve --http.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn delegation_over_http_stops_at_max_depth() {
-    let _ = rustls::crypto::ring::default_provider().install_default();
+    rho_providers::ensure_rustls_ring_provider();
     let sandbox = Sandbox::new();
     let allowed = sandbox.workspace.display().to_string();
     let secret = rotate(
@@ -205,7 +226,7 @@ async fn delegation_over_http_stops_at_max_depth() {
 // Owner: caller context scope, HTTP grant to stdio rho mcp serve.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_restricted_token_gains_nothing_through_the_sessions_it_starts() {
-    let _ = rustls::crypto::ring::default_provider().install_default();
+    rho_providers::ensure_rustls_ring_provider();
     let sandbox = Sandbox::new();
     let starts = sandbox.isolated.home.join("starts.txt");
     sandbox.set_config("bypass", &stdio_rho_server(&starts));

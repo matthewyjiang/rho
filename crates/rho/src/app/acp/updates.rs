@@ -197,6 +197,7 @@ impl Updates {
             | SessionEvent::InputRequested { .. }
             | SessionEvent::InputResolved { .. }
             | SessionEvent::InputHeld { .. }
+            | SessionEvent::InputHolderChanged { .. }
             | SessionEvent::InputTimeoutStarted { .. }
             | SessionEvent::OptionsChanged { .. }
             // The pump reports them, where the protocol has a place for them.

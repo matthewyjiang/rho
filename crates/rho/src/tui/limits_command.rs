@@ -1,103 +1,130 @@
-use std::{collections::BTreeMap, time::Instant};
+use std::{
+    borrow::Cow,
+    sync::{Arc, Weak},
+    time::Instant,
+};
 
 use ratatui::{
     style::Style,
     text::{Line, Span},
 };
-use rho_providers::credentials::CredentialStore;
+use rho_protocol::{
+    methods::LimitsRead, ErrorCode, LimitsFailure, LimitsOrigin, LimitsReadParams,
+    LimitsReadResponse, LimitsScope, LimitsSection, LimitsSectionId, LimitsWindow,
+};
 
 use super::{
     activity::LoadingSpinner,
     background_tasks::{TaskId, UiOutput},
+    daemon_failure::DaemonFailure,
     overlay_panel::{PanelBody, PanelState},
     panel_text::{heading_with_status, indented_wrapped_lines, truncate_to},
     render::display_width,
     theme::Theme,
     App, ComposerMode, PanelOverlay,
 };
-use crate::usage_limits::{
-    fetch_usage_provider, now_unix, usage_provider_is_connected, UsageFailure, UsageLimitWindow,
-    UsageProviderKind,
-};
-use crate::usage_limits_cache::{self, UsageLimitsCache};
-
-#[path = "limits_claude.rs"]
-mod limits_claude;
+use crate::{app::daemon_client::Link, claude_runtime::rate_limit::format_age_since};
 
 const BAR_WIDTH: usize = 10;
 const RELATIVE_RESET_CUTOFF_SECONDS: i64 = 24 * 60 * 60;
 const TITLE: &str = "Usage limits";
 const FOOTER: &str = "Enter/Esc close";
+const DISCONNECTED: &str = "not connected to the rho daemon";
+const UNAVAILABLE: &str = "could not read usage limits from the rho daemon";
 
-/// Display label for Claude Code limits. Presentation only — identity uses
-/// [`LimitsSectionId::ClaudeCode`].
-const CLAUDE_CODE_PROVIDER_LABEL: &str = "Claude Code";
+pub(super) type LimitsFetchResult = Result<LimitsReadResponse, &'static str>;
 
-pub(super) enum LimitsFetchResult {
-    ProviderReady {
-        limits: crate::usage_limits::ProviderUsageLimits,
-    },
-    ClaudeReady {
-        windows: Vec<UsageLimitWindow>,
-    },
-    Unavailable,
-    Failed {
-        reason: UsageFailure,
-    },
+fn read_error(error: DaemonFailure) -> &'static str {
+    if !error.was_refused() {
+        return DISCONNECTED;
+    }
+    match error.error_code() {
+        Some(ErrorCode::MethodNotFound) => "update and restart the rho daemon to see usage limits",
+        Some(ErrorCode::CapabilityRequired) => "this client cannot read usage limits",
+        Some(ErrorCode::LocalOnly | ErrorCode::NotForLinkedMachines) => {
+            "usage limits require a local daemon connection"
+        }
+        _ => UNAVAILABLE,
+    }
+}
+
+/// A reopen joins the whole outstanding read, including rows that finished
+/// while closed. Drop this view as soon as the last task settles.
+pub(super) struct PendingLimits {
+    link: Weak<Link>,
+    view: Arc<LimitsView>,
 }
 
 #[derive(Clone, Debug)]
-pub(super) enum LiveUsage {
-    Ready {
-        limits: crate::usage_limits::ProviderUsageLimits,
-        fetched_at_unix: i64,
-    },
-    Failed(UsageFailure),
+enum LimitsView {
+    Loading,
+    Error(&'static str),
+    Rows(Vec<Row>),
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum LimitsSectionId {
-    Provider(UsageProviderKind),
-    ClaudeCode,
+#[derive(Clone, Debug)]
+struct Row {
+    section: LimitsSection,
+    checking: bool,
 }
 
-impl LimitsSectionId {
-    fn provider_kind(self) -> Option<UsageProviderKind> {
+impl Row {
+    fn snapshot(section: LimitsSection) -> Self {
+        let checking = section.refreshable
+            && matches!(
+                section.failure,
+                None | Some(LimitsFailure::Unavailable | LimitsFailure::RateLimited)
+            )
+            && matches!(
+                section.sample.as_ref().map(|sample| sample.origin),
+                None | Some(LimitsOrigin::Cached | LimitsOrigin::Live | LimitsOrigin::Observed)
+            );
+        Self { section, checking }
+    }
+
+    fn windows(&self) -> &[LimitsWindow] {
+        self.section
+            .sample
+            .as_ref()
+            .map_or(&[], |sample| sample.windows.as_slice())
+    }
+}
+
+impl LimitsView {
+    fn is_checking(&self) -> bool {
         match self {
-            Self::Provider(kind) => Some(kind),
-            Self::ClaudeCode => None,
+            Self::Loading => true,
+            Self::Rows(rows) => rows.iter().any(|row| row.checking),
+            Self::Error(_) => false,
+        }
+    }
+
+    fn finish_refresh(&mut self, id: &LimitsSectionId, result: LimitsFetchResult) {
+        let Self::Rows(rows) = self else { return };
+        let Some(index) = rows
+            .iter()
+            .position(|row| row.checking && row.section.id == *id)
+        else {
+            return;
+        };
+        let row = &mut rows[index];
+        row.checking = false;
+        match result {
+            Ok(response) if response.sections.is_empty() => {
+                rows.remove(index);
+            }
+            Ok(mut response) if response.sections.len() == 1 && response.sections[0].id == *id => {
+                row.section = response.sections.remove(0);
+            }
+            // Do not interpret an unrelated response as removal or success.
+            _ => row.section.failure = Some(LimitsFailure::Unavailable),
         }
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
-enum LimitsSectionStatus {
-    Checking {
-        cached_at_unix: Option<i64>,
-    },
-    Live,
-    Observed {
-        observed_at_unix: i64,
-    },
-    Failed {
-        cached_at_unix: Option<i64>,
-        reason: UsageFailure,
-    },
-    Empty,
-}
-
-#[derive(Clone, Debug, PartialEq)]
-struct LimitsSection {
-    id: LimitsSectionId,
-    label: String,
-    status: LimitsSectionStatus,
-    windows: Vec<UsageLimitWindow>,
-}
-
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Debug)]
 pub(super) struct LimitsOverlay {
-    sections: Vec<LimitsSection>,
-    empty_note: Option<String>,
+    view: Arc<LimitsView>,
     panel: PanelState,
     checking_started: Instant,
 }
@@ -115,91 +142,26 @@ impl PanelBody for LimitsOverlay {
         TITLE
     }
 
-    fn footer(&self) -> &str {
-        FOOTER
+    fn footer(&self, _width: usize) -> Cow<'_, str> {
+        FOOTER.into()
     }
 
     fn body_lines(&self, width: usize, now: Instant) -> Vec<Line<'static>> {
         let spinner = self
             .is_checking()
             .then(|| LoadingSpinner::frame_since(self.checking_started, now));
-        overlay_body_lines(self, width, spinner, now_unix())
+        overlay_body_lines(&self.view, width, spinner, chrono::Utc::now().timestamp())
     }
 }
 
 impl LimitsOverlay {
     pub(super) fn is_checking(&self) -> bool {
-        self.sections
-            .iter()
-            .any(|section| matches!(section.status, LimitsSectionStatus::Checking { .. }))
+        self.view.is_checking()
     }
+}
 
-    fn apply_live(&mut self, id: LimitsSectionId, label: &str, windows: Vec<UsageLimitWindow>) {
-        self.upsert(id, label, windows, LimitsSectionStatus::Live);
-    }
-
-    fn apply_failed(
-        &mut self,
-        id: LimitsSectionId,
-        cached_at_unix: Option<i64>,
-        reason: UsageFailure,
-        insert_label: Option<&str>,
-    ) {
-        let status = LimitsSectionStatus::Failed {
-            cached_at_unix,
-            reason,
-        };
-        if let Some(section) = self.section_mut(id) {
-            section.status = status;
-            return;
-        }
-        if let Some(label) = insert_label {
-            self.sections.push(LimitsSection {
-                id,
-                label: label.into(),
-                status,
-                windows: Vec::new(),
-            });
-            self.empty_note = None;
-        }
-    }
-
-    fn section_mut(&mut self, id: LimitsSectionId) -> Option<&mut LimitsSection> {
-        self.sections.iter_mut().find(|section| section.id == id)
-    }
-
-    fn remove_id(&mut self, id: LimitsSectionId) {
-        self.sections.retain(|section| section.id != id);
-        if self.sections.is_empty() {
-            self.empty_note = Some(empty_note());
-        }
-    }
-
-    fn upsert(
-        &mut self,
-        id: LimitsSectionId,
-        label: &str,
-        windows: Vec<UsageLimitWindow>,
-        status: LimitsSectionStatus,
-    ) {
-        let status = if windows.is_empty() && matches!(status, LimitsSectionStatus::Live) {
-            LimitsSectionStatus::Empty
-        } else {
-            status
-        };
-        if let Some(section) = self.section_mut(id) {
-            section.windows = windows;
-            section.status = status;
-            return;
-        }
-        self.sections.push(LimitsSection {
-            id,
-            label: label.into(),
-            status,
-            windows,
-        });
-        self.empty_note = None;
-    }
+fn limits_task(id: &TaskId) -> bool {
+    matches!(id, TaskId::UsageLimits(_))
 }
 
 impl App {
@@ -213,213 +175,122 @@ impl App {
     }
 
     pub(super) fn start_limits_command(&mut self) {
-        let claude_disk = crate::claude_runtime::rate_limit::load();
-        self.open_limits_overlay(claude_disk.as_ref());
-        self.spawn_missing_usage_fetches(claude_disk.as_ref());
+        let link = self.info.session.daemon.settings_link();
+        let view = match (&self.pending_limits, link) {
+            (Some(pending), Some(link)) if pending.link.ptr_eq(&Arc::downgrade(&link)) => {
+                pending.view.clone()
+            }
+            (_, link) => {
+                // abort also removes completed outputs not yet dispatched.
+                self.tasks.abort(limits_task);
+                self.pending_limits = link.map(|link| {
+                    let params = LimitsReadParams::snapshot(LimitsScope::Models);
+                    self.spawn_limits_fetch(&link, params);
+                    PendingLimits {
+                        link: Arc::downgrade(&link),
+                        view: Arc::new(LimitsView::Loading),
+                    }
+                });
+                self.pending_limits.as_ref().map_or_else(
+                    || Arc::new(LimitsView::Error(DISCONNECTED)),
+                    |pending| pending.view.clone(),
+                )
+            }
+        };
+        let overlay = LimitsOverlay {
+            view,
+            panel: PanelState::default(),
+            checking_started: Instant::now(),
+        };
+        self.input_ui
+            .set_composer(ComposerMode::Panel(PanelOverlay::Limits(overlay)));
         self.set_status("usage limits");
     }
 
     pub(super) async fn cancel_limits_command(&mut self) {
-        self.tasks
-            .cancel(|id| matches!(id, TaskId::UsageLimits(_)))
-            .await;
-    }
-
-    /// Section ids with a usage fetch in flight.
-    fn pending_limits_sections(&self) -> Vec<LimitsSectionId> {
-        self.tasks
-            .ids()
-            .filter_map(|id| match id {
-                TaskId::UsageLimits(section) => Some(*section),
-                _ => None,
-            })
-            .collect()
-    }
-
-    /// Spawn a usage fetch for one section. A join error reads as a failure.
-    pub(super) fn spawn_limits_fetch(
-        &mut self,
-        section: LimitsSectionId,
-        fetch: impl std::future::Future<Output = LimitsFetchResult> + Send + 'static,
-    ) {
-        self.tasks
-            .spawn(TaskId::UsageLimits(section), fetch, move |result| {
-                let result = result.unwrap_or(LimitsFetchResult::Failed {
-                    reason: UsageFailure::Other,
-                });
-                UiOutput::UsageLimits(section, result).into()
-            });
-    }
-
-    fn limits_overlay_mut(&mut self) -> Option<&mut LimitsOverlay> {
-        match self.input_ui.composer_mut() {
-            ComposerMode::Panel(PanelOverlay::Limits(overlay)) => Some(overlay),
-            _ => None,
-        }
-    }
-
-    fn open_limits_overlay(
-        &mut self,
-        claude_disk: Option<&crate::claude_runtime::rate_limit::RateLimitState>,
-    ) {
-        let pending = self.pending_limits_sections();
-        let overlay = build_limits_overlay(
-            self.credential_store.as_ref(),
-            &self.usage_limits_live,
-            pending
-                .iter()
-                .filter_map(|section| section.provider_kind())
-                .collect::<Vec<_>>()
-                .as_slice(),
-            usage_limits_cache::load(),
-            limits_claude::ClaudeLimitsView {
-                disk: claude_disk,
-                pending: pending.contains(&LimitsSectionId::ClaudeCode),
-                probe_available: limits_claude::claude_probe_available(),
-            },
-            crate::claude_runtime::rate_limit::now_unix(),
-        );
-        self.input_ui
-            .set_composer(ComposerMode::Panel(PanelOverlay::Limits(overlay)));
-    }
-
-    fn spawn_missing_usage_fetches(
-        &mut self,
-        claude_disk: Option<&crate::claude_runtime::rate_limit::RateLimitState>,
-    ) {
-        let pending: Vec<UsageProviderKind> = self
-            .pending_limits_sections()
-            .into_iter()
-            .filter_map(LimitsSectionId::provider_kind)
-            .collect();
-        let kinds = connected_kinds(self.credential_store.as_ref());
-        for kind in kinds {
-            if pending.contains(&kind) {
-                continue;
-            }
-            let store = self.credential_store.clone();
-            let client = self
-                .usage_limits_client
-                .get_or_init(crate::reqwest_client)
-                .clone();
-            self.spawn_limits_fetch(LimitsSectionId::Provider(kind), async move {
-                match fetch_usage_provider(kind, store.as_ref(), client).await {
-                    Ok(Some(limits)) => LimitsFetchResult::ProviderReady { limits },
-                    Ok(None) => LimitsFetchResult::Unavailable,
-                    Err(error) => {
-                        tracing::warn!(provider = kind.label(), error = %error, "usage fetch failed");
-                        LimitsFetchResult::Failed {
-                            reason: error.failure(),
-                        }
-                    }
-                }
-            });
-            let live_fetched_at = match self.usage_limits_live.get(&kind) {
-                Some(LiveUsage::Ready {
-                    fetched_at_unix, ..
-                }) => Some(*fetched_at_unix),
-                _ => None,
-            };
-            if let Some(overlay) = self.limits_overlay_mut() {
-                if let Some(section) = overlay.section_mut(LimitsSectionId::Provider(kind)) {
-                    let cached_at_unix = match section.status {
-                        LimitsSectionStatus::Live => live_fetched_at,
-                        LimitsSectionStatus::Checking { cached_at_unix }
-                        | LimitsSectionStatus::Failed { cached_at_unix, .. } => cached_at_unix,
-                        LimitsSectionStatus::Observed { .. } | LimitsSectionStatus::Empty => None,
-                    };
-                    section.status = LimitsSectionStatus::Checking { cached_at_unix };
-                }
-            }
-        }
-        self.spawn_claude_usage_fetch(claude_disk);
-    }
-
-    /// Apply one finished usage fetch. Always changes the screen.
-    pub(super) fn apply_limits_fetch(
-        &mut self,
-        id: LimitsSectionId,
-        result: LimitsFetchResult,
-    ) -> bool {
-        self.apply_limits_result(id, result);
-        // Rows may have moved under a selection anchored by line.
-        if let Some(overlay) = self.limits_overlay_mut() {
+        self.pending_limits = None;
+        if let ComposerMode::Panel(PanelOverlay::Limits(overlay)) = self.input_ui.composer_mut() {
+            overlay.view = Arc::new(LimitsView::Error(
+                "credentials changed; reopen usage limits",
+            ));
             overlay.panel.pointer.clear_selection();
         }
+        self.tasks.cancel(limits_task).await;
+    }
+
+    fn spawn_limits_fetch(&mut self, link: &Arc<Link>, params: LimitsReadParams) {
+        let link = link.clone();
+        let id = params.refresh.clone();
+        self.tasks.spawn(
+            TaskId::UsageLimits(id.clone()),
+            async move { link.ask::<LimitsRead>(&params).await.map_err(read_error) },
+            move |result| UiOutput::UsageLimits(id, result.unwrap_or(Err(UNAVAILABLE))).into(),
+        );
+    }
+
+    pub(super) fn apply_limits_fetch(
+        &mut self,
+        id: Option<LimitsSectionId>,
+        result: LimitsFetchResult,
+    ) -> bool {
+        let Some(mut pending) = self.pending_limits.take() else {
+            return false;
+        };
+        let current = self
+            .info
+            .session
+            .daemon
+            .settings_link()
+            .filter(|link| pending.link.ptr_eq(&Arc::downgrade(link)));
+        if let Some(link) = current {
+            if let Some(id) = id {
+                Arc::make_mut(&mut pending.view).finish_refresh(&id, result);
+            } else {
+                // Closing before the passive snapshot arrived withdraws the
+                // request to start probes. Already-started rows can finish.
+                if !matches!(
+                    self.input_ui.composer(),
+                    ComposerMode::Panel(PanelOverlay::Limits(_))
+                ) {
+                    return false;
+                }
+                pending.view = Arc::new(match result {
+                    Ok(response) => {
+                        let mut seen = std::collections::HashSet::new();
+                        let rows: Vec<_> = response
+                            .sections
+                            .into_iter()
+                            .filter(|section| seen.insert(section.id.clone()))
+                            .map(Row::snapshot)
+                            .collect();
+                        for row in rows.iter().filter(|row| row.checking) {
+                            let params = LimitsReadParams::refresh(
+                                LimitsScope::Models,
+                                row.section.id.clone(),
+                            );
+                            self.spawn_limits_fetch(&link, params);
+                        }
+                        LimitsView::Rows(rows)
+                    }
+                    Err(message) => LimitsView::Error(message),
+                });
+            }
+        } else {
+            self.tasks.abort(limits_task);
+            pending.view = Arc::new(LimitsView::Error(DISCONNECTED));
+        }
+        let view = pending.view.clone();
+        if view.is_checking() {
+            self.pending_limits = Some(pending);
+        }
+        let ComposerMode::Panel(PanelOverlay::Limits(overlay)) = self.input_ui.composer_mut()
+        else {
+            return false;
+        };
+        overlay.view = view;
+        overlay.panel.pointer.clear_selection();
         true
     }
-
-    fn apply_limits_result(&mut self, id: LimitsSectionId, result: LimitsFetchResult) {
-        match result {
-            LimitsFetchResult::ProviderReady { limits } => {
-                if let Some(kind) = id.provider_kind() {
-                    self.apply_provider_ready(kind, limits);
-                }
-            }
-            LimitsFetchResult::ClaudeReady { windows } => {
-                if id == LimitsSectionId::ClaudeCode {
-                    limits_claude::apply_claude_live(self, windows);
-                }
-            }
-            LimitsFetchResult::Unavailable => match id {
-                LimitsSectionId::Provider(kind) => {
-                    self.usage_limits_live.remove(&kind);
-                    if let Some(overlay) = self.limits_overlay_mut() {
-                        overlay.remove_id(LimitsSectionId::Provider(kind));
-                    }
-                }
-                LimitsSectionId::ClaudeCode => {
-                    limits_claude::apply_claude_disk_fallback(self, None)
-                }
-            },
-            LimitsFetchResult::Failed { reason } => match id {
-                LimitsSectionId::Provider(kind) => self.mark_usage_failed(kind, reason),
-                LimitsSectionId::ClaudeCode => {
-                    limits_claude::apply_claude_disk_fallback(self, Some(reason))
-                }
-            },
-        }
-    }
-
-    fn apply_provider_ready(
-        &mut self,
-        kind: UsageProviderKind,
-        limits: crate::usage_limits::ProviderUsageLimits,
-    ) {
-        let fetched_at_unix = now_unix();
-        let windows = limits.windows.clone();
-        let mut cache = usage_limits_cache::load();
-        cache.upsert(kind, limits.windows.clone(), fetched_at_unix);
-        let _ = usage_limits_cache::save(&cache);
-        self.usage_limits_live.insert(
-            kind,
-            LiveUsage::Ready {
-                limits,
-                fetched_at_unix,
-            },
-        );
-        if let Some(overlay) = self.limits_overlay_mut() {
-            overlay.apply_live(LimitsSectionId::Provider(kind), kind.label(), windows);
-        }
-    }
-
-    fn mark_usage_failed(&mut self, kind: UsageProviderKind, reason: UsageFailure) {
-        self.usage_limits_live
-            .insert(kind, LiveUsage::Failed(reason));
-        let cached_at = usage_limits_cache::load()
-            .get(kind)
-            .map(|entry| entry.fetched_at_unix);
-        if let Some(overlay) = self.limits_overlay_mut() {
-            overlay.apply_failed(LimitsSectionId::Provider(kind), cached_at, reason, None);
-        }
-    }
-}
-
-fn connected_kinds(store: &dyn CredentialStore) -> Vec<UsageProviderKind> {
-    UsageProviderKind::ALL
-        .into_iter()
-        .filter(|kind| usage_provider_is_connected(*kind, store).unwrap_or(false))
-        .collect()
 }
 
 fn empty_note() -> String {
@@ -427,173 +298,108 @@ fn empty_note() -> String {
         .into()
 }
 
-fn build_limits_overlay(
-    store: &dyn CredentialStore,
-    live: &BTreeMap<UsageProviderKind, LiveUsage>,
-    pending: &[UsageProviderKind],
-    cache: UsageLimitsCache,
-    claude: limits_claude::ClaudeLimitsView<'_>,
-    now_unix: i64,
-) -> LimitsOverlay {
-    let mut sections = Vec::new();
-    for kind in UsageProviderKind::ALL {
-        match usage_provider_is_connected(kind, store) {
-            Ok(false) => {}
-            Ok(true) => sections.push(provider_section(kind, live, pending, &cache)),
-            Err(_) => {
-                let cached = cache.get(kind);
-                sections.push(LimitsSection {
-                    id: LimitsSectionId::Provider(kind),
-                    label: kind.label().into(),
-                    status: LimitsSectionStatus::Failed {
-                        cached_at_unix: cached.map(|entry| entry.fetched_at_unix),
-                        reason: UsageFailure::Other,
-                    },
-                    windows: cached
-                        .map(|entry| entry.windows.clone())
-                        .unwrap_or_default(),
-                });
-            }
-        }
-    }
-    if let Some(claude) = limits_claude::claude_provider_limits(claude, now_unix) {
-        sections.push(claude);
-    }
-    let empty_note = sections.is_empty().then(empty_note);
-    LimitsOverlay {
-        sections,
-        empty_note,
-        panel: PanelState::default(),
-        checking_started: Instant::now(),
-    }
-}
-
-fn provider_section(
-    kind: UsageProviderKind,
-    live: &BTreeMap<UsageProviderKind, LiveUsage>,
-    pending: &[UsageProviderKind],
-    cache: &UsageLimitsCache,
-) -> LimitsSection {
-    let cached = cache.get(kind);
-    let checking = pending.contains(&kind);
-    match live.get(&kind) {
-        Some(LiveUsage::Ready { limits, .. }) if !checking => LimitsSection {
-            id: LimitsSectionId::Provider(kind),
-            label: kind.label().into(),
-            status: if limits.windows.is_empty() {
-                LimitsSectionStatus::Empty
-            } else {
-                LimitsSectionStatus::Live
-            },
-            windows: limits.windows.clone(),
-        },
-        Some(LiveUsage::Failed(reason)) if !checking => LimitsSection {
-            id: LimitsSectionId::Provider(kind),
-            label: kind.label().into(),
-            status: LimitsSectionStatus::Failed {
-                cached_at_unix: cached.map(|entry| entry.fetched_at_unix),
-                reason: *reason,
-            },
-            windows: cached
-                .map(|entry| entry.windows.clone())
-                .unwrap_or_default(),
-        },
-        _ => LimitsSection {
-            id: LimitsSectionId::Provider(kind),
-            label: kind.label().into(),
-            status: LimitsSectionStatus::Checking {
-                cached_at_unix: cached.map(|entry| entry.fetched_at_unix),
-            },
-            windows: cached
-                .map(|entry| entry.windows.clone())
-                .unwrap_or_default(),
-        },
-    }
-}
-
 fn overlay_body_lines(
-    overlay: &LimitsOverlay,
+    view: &LimitsView,
     width: usize,
     spinner: Option<&str>,
     now_unix: i64,
 ) -> Vec<Line<'static>> {
+    let rows = match view {
+        LimitsView::Loading => {
+            return vec![Line::from(format!("  {} checking", spinner.unwrap_or("⠙")))];
+        }
+        LimitsView::Error(note) => return indented_wrapped_lines(note, 2, width, Theme::dim()),
+        LimitsView::Rows(rows) if rows.is_empty() => {
+            return indented_wrapped_lines(&empty_note(), 2, width, Theme::dim());
+        }
+        LimitsView::Rows(rows) => rows,
+    };
     let mut lines = Vec::new();
-    if let Some(note) = &overlay.empty_note {
-        lines.extend(indented_wrapped_lines(note, 2, width, Theme::dim()));
-        return lines;
-    }
-
-    let label_width = overlay
-        .sections
+    let label_width = rows
         .iter()
-        .flat_map(|section| section.windows.iter())
+        .flat_map(Row::windows)
         .map(|window| display_width(&window.label))
         .max()
         .unwrap_or(0)
         .max(display_width("Usage"));
 
-    for (index, section) in overlay.sections.iter().enumerate() {
+    for (index, row) in rows.iter().enumerate() {
         if index > 0 {
             lines.push(Line::default());
         }
         lines.push(heading_with_status(
-            &section.label,
-            &heading_status(section, spinner, now_unix),
+            &row.section.label,
+            &heading_status(row, spinner, now_unix),
             width,
         ));
-        if section.windows.is_empty() {
-            match section.status {
-                LimitsSectionStatus::Checking { .. } => {
-                    lines.push(placeholder_window_line(label_width, width));
-                }
-                LimitsSectionStatus::Empty
-                | LimitsSectionStatus::Failed { .. }
-                | LimitsSectionStatus::Live
-                | LimitsSectionStatus::Observed { .. } => {
-                    lines.push(Line::from(Span::styled(
-                        "  no active usage limit windows reported",
-                        Theme::dim(),
-                    )));
-                }
+        if row.windows().is_empty() {
+            if row.checking {
+                lines.push(placeholder_window_line(label_width, width));
+            } else if row.section.failure.is_none()
+                && row
+                    .section
+                    .sample
+                    .as_ref()
+                    .is_some_and(|sample| !sample.partial)
+            {
+                lines.push(Line::from(Span::styled(
+                    "  no active usage limit windows reported",
+                    Theme::dim(),
+                )));
             }
-            continue;
         }
-        lines.extend(section.windows.iter().flat_map(|window| {
+        lines.extend(row.windows().iter().flat_map(|window| {
             usage_limit_window_lines(window, label_width, width, now_unix, Theme::text())
         }));
     }
     lines
 }
 
-fn heading_status(section: &LimitsSection, spinner: Option<&str>, now_unix: i64) -> String {
-    match section.status {
-        LimitsSectionStatus::Checking { cached_at_unix } => {
-            let spin = spinner.unwrap_or("⠙");
-            match cached_at_unix.and_then(|cached_at| {
-                crate::claude_runtime::rate_limit::format_age_since(cached_at, now_unix)
-            }) {
-                Some(age) => format!("{spin} updating · {age}"),
-                None => format!("{spin} checking"),
+fn heading_status(row: &Row, spinner: Option<&str>, now: i64) -> String {
+    let section = &row.section;
+    let sample = section.sample.as_ref();
+    let mut parts = Vec::new();
+    if row.checking {
+        let verb = if sample.is_some() {
+            "updating"
+        } else {
+            "checking"
+        };
+        parts.push(format!("{} {verb}", spinner.unwrap_or("⠙")));
+    } else if let Some(failure) = section.failure.filter(|failure| {
+        *failure != LimitsFailure::Unavailable
+            || !sample.is_some_and(|s| s.origin == LimitsOrigin::Observed)
+    }) {
+        parts.push(
+            match (failure, sample) {
+                (LimitsFailure::RateLimited, Some(_)) => "rate limited · showing last known",
+                (LimitsFailure::RateLimited, None) => "rate limited · try again in a moment",
+                (_, Some(_)) => "update failed",
+                (_, None) => "unavailable",
             }
-        }
-        LimitsSectionStatus::Live => String::new(),
-        LimitsSectionStatus::Observed { observed_at_unix } => {
-            match crate::claude_runtime::rate_limit::format_age_since(observed_at_unix, now_unix) {
-                Some(age) => format!("last seen {age}"),
-                None => String::new(),
-            }
-        }
-        LimitsSectionStatus::Failed {
-            cached_at_unix,
-            reason,
-        } => match (reason, cached_at_unix) {
-            (UsageFailure::RateLimited, Some(_)) => "rate limited · showing last known".into(),
-            (UsageFailure::RateLimited, None) => "rate limited · try again in a moment".into(),
-            (UsageFailure::Other, Some(_)) => "update failed".into(),
-            (UsageFailure::Other, None) => "unavailable".into(),
-        },
-        LimitsSectionStatus::Empty => String::new(),
+            .into(),
+        );
+    } else if sample.is_none() {
+        parts.push("not checked".into());
     }
+    if let Some(sample) = sample {
+        if sample.partial {
+            parts.push("partial".into());
+        }
+        let age = format_age_since(sample.at_unix, now);
+        match sample.origin {
+            LimitsOrigin::Live if parts.is_empty() => {}
+            LimitsOrigin::Live | LimitsOrigin::Cached => {
+                parts.push(age.unwrap_or_else(|| "last known".into()));
+            }
+            LimitsOrigin::Observed => {
+                parts
+                    .push(age.map_or_else(|| "last seen".into(), |age| format!("last seen {age}")));
+            }
+            _ => parts.push("unknown source".into()),
+        }
+    }
+    parts.join(" · ")
 }
 
 fn placeholder_window_line(label_width: usize, width: usize) -> Line<'static> {
@@ -604,7 +410,7 @@ fn placeholder_window_line(label_width: usize, width: usize) -> Line<'static> {
 }
 
 fn usage_limit_window_lines(
-    window: &UsageLimitWindow,
+    window: &LimitsWindow,
     label_width: usize,
     width: usize,
     now: i64,
@@ -613,7 +419,15 @@ fn usage_limit_window_lines(
     let reset = window
         .resets_at_unix
         .map(|resets_at| format!("resets {}", format_reset_at(resets_at, now)));
-    let note = window.note.as_deref();
+    let observed = window
+        .observed_at_unix
+        .and_then(|at| format_age_since(at, now));
+    let note = match (&window.note, observed) {
+        (Some(note), Some(age)) => Some(format!("{note}, observed {age}")),
+        (None, Some(age)) => Some(format!("observed {age}")),
+        (note, None) => note.clone(),
+    };
+    let note = note.as_deref();
 
     if let Some(remaining) = window.remaining_percent {
         return remaining_window_lines(

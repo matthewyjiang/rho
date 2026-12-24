@@ -4,12 +4,13 @@
 
 use std::{
     ffi::OsStr,
-    io,
+    io::{self, Write},
     os::{
         fd::AsFd,
         unix::{fs::MetadataExt, process::CommandExt},
     },
-    process::{Child, Command},
+    process::Command,
+    time::SystemTime,
 };
 
 use tokio::signal::unix::{signal, Signal, SignalKind};
@@ -30,6 +31,7 @@ pub(in crate::daemon) const MACHINE_VARIABLES: &[&str] = &[
     "DYLD_LIBRARY_PATH",
     // The socket's directory, which the client resolved its path from.
     "XDG_RUNTIME_DIR",
+    DaemonPaths::RUNTIME_ENV,
     // Model catalog caches.
     "XDG_CACHE_HOME",
     // The global ignore file of the `git` the write gate asks, and of
@@ -50,11 +52,18 @@ pub(in crate::daemon) fn is_variable(name: &str, listed: &str) -> bool {
 
 /// Starts the daemon `command` runs, detached from the caller's terminal
 /// and, when the user's systemd manager runs the caller, from the caller's
-/// unit ([`super::user_scope`]).
+/// unit ([`super::user_scope`]). On macOS a caller outside the user's GUI
+/// login starts it in that login through the home's LaunchAgent instead,
+/// when the user has one ([`super::gui_login`]), and as a child of its own
+/// when launchd refuses. A child is reaped if it exits while the caller
+/// still runs.
+///
+/// `command` must clear its environment and set every variable the daemon
+/// gets, as the agent's definition holds only the variables set on it.
 pub(in crate::daemon) fn spawn_detached(
     command: &mut Command,
     paths: &DaemonPaths,
-) -> io::Result<Child> {
+) -> io::Result<()> {
     command
         // Its own process group, so Ctrl+C in the caller's terminal does
         // not reach the daemon.
@@ -63,10 +72,42 @@ pub(in crate::daemon) fn spawn_detached(
         // hold for its whole life (blocking an unmount, say). It opens
         // each session in that session's own workspace.
         .current_dir("/");
-    let child = command.spawn()?;
+    #[cfg(target_os = "macos")]
+    if let (super::gui_login::Placement::LaunchAgent, _) = super::gui_login::new_daemon_placement()
+    {
+        match super::launch_agent::start_in_gui_login(command, paths) {
+            Ok(()) => return Ok(()),
+            Err(error) => warn_in_daemon_log(
+                paths,
+                &format!(
+                    "could not start the rho daemon in your GUI login through launchd, so it runs in this login, where it cannot use the login keychain: {error}"
+                ),
+            ),
+        }
+    }
+    let mut child = command.spawn()?;
     // Before anyone reaps `child`, so its pid cannot name another process.
     super::user_scope::leave_caller_unit(child.id(), paths);
-    Ok(child)
+    std::thread::spawn(move || child.wait());
+    Ok(())
+}
+
+/// Logs `warning` about placing the daemon to this process's log and to the
+/// daemon's, which a client that logs nothing itself, such as `rho acp`
+/// under an editor host, still leaves behind.
+pub(super) fn warn_in_daemon_log(paths: &DaemonPaths, warning: &str) {
+    tracing::warn!("{warning}");
+    let line = format!(
+        "{}  WARN {}: {warning}\n",
+        humantime::format_rfc3339_micros(SystemTime::now()),
+        module_path!()
+    );
+    if let Err(error) = paths
+        .open_log_file()
+        .and_then(|mut log| log.write_all(line.as_bytes()))
+    {
+        tracing::warn!(%error, log_file = %paths.log_file.display(), "could not write to the rho daemon log");
+    }
 }
 
 /// Sends SIGTERM to the daemon running as `pid`, which triggers the same
@@ -122,4 +163,14 @@ pub(crate) fn stderr_is_journal_stream(stream: &OsStr) -> bool {
         .try_clone_to_owned()
         .and_then(|fd| std::fs::File::from(fd).metadata())
         .is_ok_and(|stderr| stderr.dev() == device && stderr.ino() == inode)
+}
+
+/// Ending a process by the executable it runs, which only Windows needs:
+/// there stopping the bridge's task leaves running a bridge that took over
+/// from it, where here stopping its service ends it.
+pub(crate) fn end_process(_pid: u32, _ends: &dyn Fn(&std::path::Path) -> bool) -> io::Result<()> {
+    Err(io::Error::new(
+        io::ErrorKind::Unsupported,
+        "ending a process by its executable runs only on Windows",
+    ))
 }

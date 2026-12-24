@@ -12,8 +12,8 @@
 //!
 //! An edit holds the file's edit lock from the read its revision is checked
 //! against through its write, as a `config.toml` edit does, so no other rho
-//! process replaces the file in between. A text editor takes no lock, so
-//! its save can still land in that window, which lasts microseconds.
+//! process replaces the file in between. A text editor takes no lock; its
+//! save in that window is a conflict too, and stays.
 
 use std::{
     io,
@@ -21,13 +21,12 @@ use std::{
 };
 
 use rho_protocol::{ConfigRevision, ErrorCode, RpcError};
-use sha2::{Digest, Sha256};
 
-use crate::hooks::HookConfigError;
-
-/// The revision of an absent file, which no hex digest equals, so it differs
-/// from an empty file's.
-const ABSENT: &str = "absent";
+use super::text_file;
+use crate::{
+    config_writer::{replace_if_unchanged, replace_regular_if_unchanged, ReplacedAccess},
+    hooks::HookConfigError,
+};
 
 /// The hooks files the daemon writes: the user's, and any project's a
 /// client names.
@@ -121,37 +120,43 @@ impl HooksStore {
     ) -> Result<ConfigRevision, RpcError> {
         let path = target.path();
         let _editing = self.edits.lock().await;
-        let _locked = lock(path)?;
+        let _locked = crate::config_writer::edit_lock::acquire_edit_lock(path)
+            .map_err(|error| text_file::not_locked(path, &error))?;
         let current = Snapshot::read(path)?;
         if current.revision != *expected {
-            return Err(RpcError::new(
-                ErrorCode::ConfigConflict,
-                format!(
-                    "{} changed since it was read; read it again",
-                    current.path.display()
-                ),
-            ));
+            return Err(text_file::changed(&current.path));
         }
         let replacement = edit(&current)?;
         let written = match &replacement {
             Replacement::Text(text) => {
+                target.refuse_project_link()?;
                 target
                     .check(text)
                     .map_err(|error| RpcError::new(ErrorCode::InvalidParams, error.to_string()))?;
-                crate::config_writer::write_bytes_atomically(path, text.as_bytes())
+                let replace = match target {
+                    HooksTarget::User(_) => replace_if_unchanged,
+                    HooksTarget::Project { .. } => replace_regular_if_unchanged,
+                };
+                let replaced = replace(
+                    path,
+                    current.bytes.as_deref(),
+                    text.as_bytes(),
+                    ReplacedAccess::KeptOrPrivate,
+                );
+                text_file::saved(path, replaced)
             }
-            Replacement::Delete => match std::fs::remove_file(path) {
-                Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
-                removed => removed,
-            },
+            // Already gone. A link that leads nowhere is still there to delete.
+            Replacement::Delete
+                if path
+                    .symlink_metadata()
+                    .is_err_and(|error| error.kind() == io::ErrorKind::NotFound) =>
+            {
+                Ok(())
+            }
+            Replacement::Delete => text_file::remove(path, current.bytes.as_deref()),
         };
-        written.map_err(|error| {
-            RpcError::new(
-                ErrorCode::InternalError,
-                format!("could not write {}: {error}", path.display()),
-            )
-        })?;
-        Ok(revision(match &replacement {
+        written?;
+        Ok(text_file::revision(match &replacement {
             Replacement::Text(text) => Some(text.as_bytes()),
             Replacement::Delete => None,
         }))
@@ -162,6 +167,19 @@ impl HooksTarget {
     fn path(&self) -> &Path {
         match self {
             Self::User(path) | Self::Project { path, .. } => path,
+        }
+    }
+
+    /// Refuses new text for a project's file that is itself a link: a project
+    /// may come from anyone, and could have the edit land in the user's. Its
+    /// `.rho` folder may be one, as when checkouts share it.
+    fn refuse_project_link(&self) -> Result<(), RpcError> {
+        match self {
+            Self::Project { path, .. } if path.is_symlink() => Err(text_file::invalid(format!(
+                "{} is a link, so rho does not change it",
+                path.display()
+            ))),
+            Self::Project { .. } | Self::User(_) => Ok(()),
         }
     }
 
@@ -177,19 +195,10 @@ impl HooksTarget {
 
 impl Snapshot {
     fn read(path: &Path) -> Result<Self, RpcError> {
-        let bytes = match std::fs::read(path) {
-            Ok(bytes) => Some(bytes),
-            Err(error) if error.kind() == io::ErrorKind::NotFound => None,
-            Err(error) => {
-                return Err(RpcError::new(
-                    ErrorCode::InternalError,
-                    format!("could not read {}: {error}", path.display()),
-                ));
-            }
-        };
+        let bytes = text_file::read(path)?;
         Ok(Self {
             path: crate::paths::without_verbatim_prefix(path.to_path_buf()),
-            revision: revision(bytes.as_deref()),
+            revision: text_file::revision(bytes.as_deref()),
             bytes,
         })
     }
@@ -199,41 +208,11 @@ impl Snapshot {
     pub(super) fn text(&self) -> Result<Option<&str>, RpcError> {
         self.bytes
             .as_deref()
-            .map(|bytes| {
-                std::str::from_utf8(bytes).map_err(|_| {
-                    RpcError::new(
-                        ErrorCode::ConfigInvalid,
-                        format!("{} is not UTF-8 text", self.path.display()),
-                    )
-                })
-            })
+            .map(|bytes| text_file::utf8(&self.path, bytes))
             .transpose()
     }
 }
 
-/// The revision of a file holding `bytes`, or of no file.
-fn revision(bytes: Option<&[u8]>) -> ConfigRevision {
-    ConfigRevision::new(bytes.map_or_else(
-        || ABSENT.to_owned(),
-        |bytes| hex::encode(Sha256::digest(bytes)),
-    ))
-}
-
-/// The edit lock of the file at `path`, which every rho writer of it takes.
-/// Held by another, it is a conflict the client can retry after reading
-/// again.
-fn lock(path: &Path) -> Result<crate::config_writer::edit_lock::EditFileLock, RpcError> {
-    crate::config_writer::edit_lock::acquire_edit_lock(path).map_err(|error| {
-        if error.kind() == io::ErrorKind::WouldBlock {
-            RpcError::new(
-                ErrorCode::ConfigConflict,
-                format!("{} is being edited; read it again", path.display()),
-            )
-        } else {
-            RpcError::new(
-                ErrorCode::InternalError,
-                format!("could not lock {}: {error}", path.display()),
-            )
-        }
-    })
-}
+#[cfg(test)]
+#[path = "hooks_store_tests.rs"]
+mod tests;

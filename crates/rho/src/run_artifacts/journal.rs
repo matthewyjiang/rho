@@ -21,6 +21,14 @@ pub(crate) enum AttachmentEvent {
     /// text prompts stay [`Self::Prompt`]. Absent from old journals; old
     /// readers render unknown variants as a skipped-event notice.
     PromptContent(Vec<rho_protocol::ContentBlock>),
+    /// A person's steer of a daemon session's turn the agent took: its
+    /// `content`, under the id `steer` its steer request answered with.
+    /// Absent from old journals; old readers render unknown variants as a
+    /// skipped-event notice.
+    Steered {
+        steer: rho_protocol::SteerId,
+        content: Vec<rho_protocol::ContentBlock>,
+    },
     Message(Box<rho_protocol::display::NotificationCard>),
     AssistantTextDelta(String),
     ReasoningDelta(String),
@@ -116,12 +124,15 @@ pub(crate) enum JournalStart {
 /// What a run's attach journal records for the run's prompt, which a live
 /// observer hears first and a replay shows as the journal has it, so both
 /// agree.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub(crate) enum PromptRecord {
     /// The prompt itself ([`AttachmentEvent::Prompt`]), which clients show
     /// as a user message: someone's words.
     #[default]
     Shown,
+    /// This in its place, as the prompt was written, where the agent is sent
+    /// more than that, as who wrote it.
+    ShownAs(AttachmentEvent),
     /// Not the prompt, which is its host's own and nobody's message, as a
     /// turn a daemon starts on its own sends: the notice that stands for it
     /// ([`AttachmentEvent::Notice`]), if any, else nothing.
@@ -133,6 +144,7 @@ impl PromptRecord {
     pub(crate) fn event(&self, shown: AttachmentEvent) -> Option<AttachmentEvent> {
         match self {
             Self::Shown => Some(shown),
+            Self::ShownAs(written) => Some(written.clone()),
             Self::Hidden { notice } => notice.clone().map(AttachmentEvent::Notice),
         }
     }
@@ -214,6 +226,7 @@ impl AttachmentWriter {
             | AttachmentEvent::Failed(_) => self.flush_previews()?,
             AttachmentEvent::Prompt(_)
             | AttachmentEvent::PromptContent(_)
+            | AttachmentEvent::Steered { .. }
             | AttachmentEvent::Message(_)
             | AttachmentEvent::AssistantTextDelta(_)
             | AttachmentEvent::ReasoningDelta(_)

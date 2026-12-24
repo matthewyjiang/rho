@@ -4,17 +4,20 @@
 //! down; the next prompt or attach reopens it from its file. A session that
 //! has saved nothing yet has no file to reopen from, so it is discarded
 //! instead: torn down the same way, and its job forgotten, so the daemon
-//! lists it no more and a request for it finds nothing saved. An unloaded
+//! lists it no more and a request for it finds nothing saved; the empty
+//! folder the daemon made for it goes too (see `dropped_folder`). An unloaded
 //! session that watches a pull request, whose client asked for daemon
-//! turns, leaves its opening in memory, so news can reopen it (see
-//! `pull_request_wake`).
+//! turns, leaves its opening in memory, so news can reopen it with its
+//! client's own environment and MCP servers (see `pull_request_wake`).
 //!
 //! A session is busy, never idle, while a turn or a subagent writes it, a
 //! settings change is queued on it or applying, a delete holds it, a client
 //! follows it, or background work its prompts started runs on or holds a
 //! result, or a turn it started in another session through session control
-//! runs on or left a notice it has not taken (see `peer_wake`), which an
-//! unload would lose.
+//! runs on or left a notice it has not taken (see `peer_wake`), or, as one
+//! that reports to its starter, it owes its starter word of its work, all of
+//! which an unload would lose. Nor is one that is to be compacted before its
+//! provider's cache runs out (see `cache_warm/quiet.rs`).
 //!
 //! A sweep every grace marks each idle session idle from then, and unloads
 //! or discards one a sweep already marked a grace ago, so a session leaves
@@ -30,7 +33,10 @@ use std::{sync::Arc, time::Duration};
 use rho_sdk::SessionId;
 use tokio::time::Instant;
 
-use super::{engine::Engine, worktree::Prune, LoadedSession, Sessions};
+use super::{
+    dropped_folder::Dropped, engine::Engine, self_questions::OwnQuestions, worktree::Act,
+    LoadedSession, Sessions, TurnSlot,
+};
 use crate::app::{
     background_delivery::CountedWork, daemon_host::jobs::SessionJob, peer_sessions::PeerInbox,
 };
@@ -90,7 +96,7 @@ impl Sessions {
     /// Marks each loaded session idle, or unloads or discards it once it was
     /// idle for `grace`. Once one leaves, the memory its transcript took goes
     /// back to the system.
-    async fn sweep(&self, grace: Duration) {
+    pub(super) async fn sweep(&self, grace: Duration) {
         let sessions: Vec<_> = self
             .loaded()
             .iter()
@@ -124,43 +130,62 @@ impl Sessions {
         // session's file until it is torn down.
         let _unloading = self.unloading.read().await;
         let _reopening = self.reopening.lock(id).await;
-        let idle_since = {
-            let mut turn = session.turn();
-            let busy = matches!(self.jobs.session_job(id), SessionJob::Busy(_))
-                || turn.hold.is_some()
-                || session.feed.followed()
-                || session.runtime_keeps_loaded()
-                || session
-                    .peer_wake
-                    .inbox()
-                    .is_some_and(PeerInbox::outstanding);
-            let now = Instant::now();
-            let idle_since = match turn.residency {
-                Residency::Unloaded => return false,
-                Residency::InUse | Residency::IdleSince(_) if busy => {
-                    turn.residency = Residency::InUse;
+        let mut staged = None;
+        let (idle_since, runtime) = loop {
+            {
+                let mut turn = session.turn();
+                let busy = session.at_work(&turn)
+                    || session.feed.followed()
+                    || session.quiet_compaction_due();
+                let now = Instant::now();
+                let idle_since = match turn.residency {
+                    Residency::Unloaded => return false,
+                    Residency::InUse | Residency::IdleSince(_) if busy => {
+                        turn.residency = Residency::InUse;
+                        return false;
+                    }
+                    Residency::InUse => {
+                        turn.residency = Residency::IdleSince(now);
+                        return false;
+                    }
+                    Residency::IdleSince(since) if now.duration_since(since) < grace => {
+                        return false;
+                    }
+                    Residency::IdleSince(since) => since,
+                };
+                let Ok(mut slot) = session.engine.try_lock() else {
                     return false;
+                };
+                if staged.is_some() || slot.as_ref().is_none_or(Engine::is_saved) {
+                    if !self.evict(&mut [(id, session, &mut *turn)]) {
+                        return false;
+                    }
+                    break (idle_since, slot.take());
                 }
-                Residency::InUse => {
-                    turn.residency = Residency::IdleSince(now);
-                    return false;
-                }
-                Residency::IdleSince(since) if now.duration_since(since) < grace => {
-                    return false;
-                }
-                Residency::IdleSince(since) => since,
-            };
-            // A session the stop did not drain is torn down before the
-            // stop's wait on `unloading`.
-            if !self.evict(&mut [(id, session, &mut *turn)]) {
-                return false;
             }
-            idle_since
+            // Recheck idleness and the actual engine after staging. A prompt,
+            // attach or stop may have won while the turn lock was free.
+            let Ok(retirement) = self.stage_discard(session).await else {
+                tracing::warn!("keeping idle session whose uploads could not be retired");
+                return false;
+            };
+            staged = Some(retirement);
         };
-        // Free: no turn runs, and none starts on an unloaded session.
-        let runtime = session.engine.lock().await.take();
         // Evicted, so no turn can save it now. `None`: the stop took it.
         let saved = runtime.as_ref().is_none_or(Engine::is_saved);
+        if let Some(retirement) = staged.flatten().filter(|_| !saved) {
+            self.record_discards(id, vec![retirement], std::iter::empty());
+        }
+        self.drain_uploads(session).await;
+        if !saved {
+            match self.retire_discarded(id).await {
+                Ok(true) => {
+                    self.complete_discards(id);
+                }
+                Ok(false) => (),
+                Err(_) => tracing::warn!("could not retire discarded session uploads"),
+            }
+        }
         if let Some(runtime) = runtime {
             runtime.shutdown().await;
         }
@@ -182,8 +207,9 @@ impl Sessions {
             let record = self.jobs.get(&session.job);
             self.jobs.remove(&session.job);
             self.pull_requests.forget(id);
+            self.background_history.forget(id);
             let kept = match record {
-                Some(record) => self.prune_worktree(&record, Prune::Now).await,
+                Some(record) => self.prune_worktree(&record, Act::Remove).await,
                 None => None,
             };
             // No record names it now, so nothing flags it stale later;
@@ -197,6 +223,8 @@ impl Sessions {
                     "kept the worktree of a discarded unsaved session; cleanup checks it as one no session owns"
                 );
             }
+            self.remove_dropped_folders(vec![Dropped::of(session)])
+                .await;
             tracing::info!(
                 session = %id,
                 job = %session.job,
@@ -214,9 +242,9 @@ impl Sessions {
     /// own a restart would cut short, which keeps an upgrade waiting
     /// (#1713): background work their prompts started, unless a client held
     /// its results (`rho/session/background/hold`), a queued settings
-    /// change, or, for one a client follows, nothing saved yet, so a
-    /// restarted daemon could not reopen it for that client. Turns under way
-    /// are the job registry's to count.
+    /// change, an open upload, or a followed session with nothing saved yet
+    /// that a restarted daemon could not reopen. Turns under way are the job
+    /// registry's to count.
     pub(in crate::app::daemon_host) fn upgrade_blockers(&self) -> usize {
         // Collected first: the turn lock comes before `loaded`, never after.
         let loaded: Vec<_> = self
@@ -228,7 +256,7 @@ impl Sessions {
             .iter()
             .filter(|(id, session)| {
                 !matches!(self.jobs.session_job(id), SessionJob::Busy(_))
-                    && session.keeps_upgrade_waiting()
+                    && (session.keeps_upgrade_waiting() || self.has_active_upload(session))
             })
             .count()
     }
@@ -248,6 +276,29 @@ impl LoadedSession {
             // A turn that just ended, or a change, still holds it.
             Err(_) => true,
         }
+    }
+
+    /// Whether anything but a client that follows the session keeps it from
+    /// being idle. `turn` is its turn lock, held.
+    pub(super) fn at_work(&self, turn: &TurnSlot) -> bool {
+        matches!(self.jobs.session_job(&self.id), SessionJob::Busy(_))
+            || turn.hold.is_some()
+            || turn.guest.as_ref().is_some_and(|end| !end.is_cancelled())
+            || self.runtime_keeps_loaded()
+            || self.waits_on_word()
+    }
+
+    /// Whether the session waits on word only it, loaded, takes or gives,
+    /// which unloading it would drop: peer notices it has not heard, word
+    /// of its work it owes its starter, which it waits loaded to report, or
+    /// its own questions, answerable only while it is loaded.
+    pub(super) fn waits_on_word(&self) -> bool {
+        self.peer_wake.inbox().is_some_and(PeerInbox::outstanding)
+            || self.peer_wake.owes_word()
+            || self
+                .own_questions
+                .as_ref()
+                .is_some_and(OwnQuestions::outstanding)
     }
 
     /// Whether the session's runtime keeps it loaded: background work its

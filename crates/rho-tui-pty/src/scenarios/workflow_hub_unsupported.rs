@@ -1,8 +1,9 @@
 //! Plans and runs saved before Rho 2.15 (version 1 manifests) stay listed in
 //! the workflows hub, but this release cannot open them. Enter explains that
-//! in the transcript and the TUI keeps running.
+//! in the transcript and the TUI keeps running. Delete removes them, also
+//! while a filter is typed.
 
-use std::{fs, path::Path, time::Duration};
+use std::{fs, path::Path};
 
 use anyhow::{Context, Result};
 use serde_json::json;
@@ -18,7 +19,8 @@ const SETTLE: WaitTimeout = WaitTimeout::secs(10, "ui settle");
 const STREAM: WaitTimeout = WaitTimeout::secs(20, "stream response");
 
 /// Writes a plan and a run manifest in the version 1 single-graph store format.
-/// Inventory reads only the manifest of such records.
+/// Inventory reads only the manifest of such records; deleting a run also takes
+/// its lock.
 pub(super) fn setup_workflow_hub_unsupported_records(home: &IsolatedHome) -> Result<()> {
     let workspace = fs::canonicalize(&home.workspace).context("canonicalize workspace")?;
     let workflows = home.home.join(".rho/workflows");
@@ -55,7 +57,8 @@ pub(super) fn setup_workflow_hub_unsupported_records(home: &IsolatedHome) -> Res
             "name": "old run",
             "step_count": 1,
         }),
-    )
+    )?;
+    write_private(&run.join("mutation.lock"), b"")
 }
 
 fn create_private_directory(path: &Path) -> Result<()> {
@@ -69,8 +72,11 @@ fn create_private_directory(path: &Path) -> Result<()> {
 }
 
 fn write_private_json(path: &Path, value: &serde_json::Value) -> Result<()> {
-    fs::write(path, serde_json::to_vec(value)?)
-        .with_context(|| format!("write {}", path.display()))?;
+    write_private(path, &serde_json::to_vec(value)?)
+}
+
+fn write_private(path: &Path, contents: &[u8]) -> Result<()> {
+    fs::write(path, contents).with_context(|| format!("write {}", path.display()))?;
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt as _;
@@ -106,8 +112,8 @@ pub(super) const WORKFLOW_HUB_UNSUPPORTED_STEPS: &[Step] = &[
         text: "could not open workflow run 1e9ac700",
         timeout: SETTLE,
     },
-    Step::WaitQuiet {
-        quiet_for: Duration::from_millis(150),
+    Step::WaitTextGone {
+        text: "WORKFLOWS",
         timeout: SETTLE,
     },
     Step::Phase("open_unsupported_plan"),
@@ -131,6 +137,46 @@ pub(super) const WORKFLOW_HUB_UNSUPPORTED_STEPS: &[Step] = &[
     Step::Key(Key::Enter),
     Step::WaitText {
         text: "could not open workflow plan 1e9ac700",
+        timeout: SETTLE,
+    },
+    Step::Phase("delete_filtered_run"),
+    Step::SubmitText("/workflow"),
+    Step::WaitText {
+        text: "WORKFLOWS",
+        timeout: SETTLE,
+    },
+    Step::TypeIntoField("old run"),
+    Step::Key(Key::Delete),
+    Step::WaitText {
+        text: "Delete run 1e9ac700?",
+        timeout: SETTLE,
+    },
+    Step::Key(Key::Enter),
+    Step::WaitText {
+        text: "deleted run 1e9ac700",
+        timeout: SETTLE,
+    },
+    Step::Phase("delete_filtered_plan"),
+    Step::TypeIntoField("Saved plans"),
+    Step::Key(Key::Enter),
+    Step::WaitText {
+        text: "Back to workflows",
+        timeout: SETTLE,
+    },
+    Step::TypeIntoField("old plan"),
+    Step::Key(Key::Delete),
+    Step::WaitText {
+        text: "Delete plan 1e9ac700?",
+        timeout: SETTLE,
+    },
+    Step::Key(Key::Enter),
+    Step::WaitText {
+        text: "deleted plan 1e9ac700",
+        timeout: SETTLE,
+    },
+    Step::Key(Key::Esc),
+    Step::WaitTextGone {
+        text: "Back to workflows",
         timeout: SETTLE,
     },
     Step::Phase("tui_still_running"),

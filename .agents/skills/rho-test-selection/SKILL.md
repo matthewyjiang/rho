@@ -81,6 +81,8 @@ Defaults:
 
 Tests must be deterministic under parallel `cargo test` and slow CI.
 
+Tests never synchronize on wall-clock time: wait for an event or condition behind the tripwire helper, or use a paused clock; the `check-test-timing` CI step enforces it (`// timing-ok: <reason>` to exempt).
+
 ### Reject
 
 - `std::thread::sleep` / `tokio::time::sleep` used so "the other task can finish"

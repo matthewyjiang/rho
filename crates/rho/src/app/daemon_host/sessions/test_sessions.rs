@@ -1,24 +1,57 @@
 //! Sessions loaded into a [`Sessions`] as session tests use them.
 
-use std::{path::PathBuf, sync::Arc, time::Duration};
+use std::{
+    collections::BTreeMap,
+    path::{Path, PathBuf},
+    process::Command,
+    sync::Arc,
+    time::Duration,
+};
 
 use rho_protocol as wire;
 use rho_sdk::provider::ModelProvider;
 use tempfile::TempDir;
 use tokio::time::timeout;
 
-use super::{background::SessionBackground, open::OpenedSession, LoadedSession, Owner, Sessions};
+use super::{
+    background::SessionBackground, open::OpenedSession, LoadedSession, Owner, SavedOpening,
+    Sessions,
+};
 use crate::{
     app::{
         daemon_host::jobs::{JobId, JobRecord, TurnRecord},
         session_runtime::{
-            idle_woken_runtime_on, unattended_runtime_on, unsaved_unattended_runtime_on,
-            HangUntilCancel, QuestionSupport,
+            idle_woken_runtime_on, reporting_runtime_on, unattended_runtime_on,
+            unsaved_unattended_runtime_on, HangUntilCancel, QuestionSupport,
         },
     },
     config::Config,
     session_environment::SessionEnvironment,
 };
+
+// The catalog resolves the process-wide RHO_HOME. Give each delete test its
+// own store without changing the environment of other library tests.
+pub(super) fn isolated_delete_home() -> Option<PathBuf> {
+    const CHILD: &str = "RHO_SESSION_DELETE_TEST";
+    let thread = std::thread::current();
+    let name = thread.name().expect("named test thread");
+    if std::env::var(CHILD).as_deref() == Ok(name) {
+        return Some(crate::paths::rho_dir().unwrap());
+    }
+    let home = TempDir::new().unwrap();
+    let status = Command::new(std::env::current_exe().unwrap())
+        .args(["--exact", name, "--nocapture"])
+        .env(CHILD, name)
+        .env("RHO_HOME", home.path())
+        .status()
+        .unwrap();
+    assert!(status.success());
+    assert!(
+        home.path().join("sessions").exists(),
+        "delete test did not run"
+    );
+    None
+}
 
 /// How a test session is loaded.
 #[derive(Clone, Copy)]
@@ -30,10 +63,23 @@ pub(super) enum Load {
     /// its tools hold its pull request inbox, and it has an inbox for the
     /// turns it starts in other sessions, as the daemon opens it.
     Waking,
+    /// As [`Self::Waking`], its workspace the root of a git worktree the
+    /// daemon added for it alone (#1673), as a worker a lead started has.
+    WakingInOwnWorktree,
+    /// As [`Self::Saved`], in a worktree of its own as
+    /// [`Self::WakingInOwnWorktree`] is: a worker a lead opened through
+    /// session control, which asks for no idle wake, so its tools hold no
+    /// pull request inbox.
+    InOwnWorktree,
     /// Saved, with its turn under way.
     Busy,
     /// Never saved, as a new session before its first prompt.
     Unsaved,
+    /// As [`Self::Saved`], a session that reports to a starter not loaded.
+    Reporting,
+    /// As [`Self::Reporting`], with a question of its own open, its answer
+    /// still to come.
+    Asking,
 }
 
 /// A session loaded in `sessions` as `load` says, on a new job, with a
@@ -50,7 +96,10 @@ pub(super) async fn load_on(
     load: Load,
     provider: Arc<dyn ModelProvider>,
 ) -> Arc<LoadedSession> {
-    insert(sessions, opened(sessions, root, load, provider).await)
+    insert(
+        sessions,
+        opened(sessions, root, load, provider, /*parent*/ None).await,
+    )
 }
 
 /// A saved session loaded in `sessions` as [`load`] loads it, whose
@@ -61,7 +110,14 @@ pub(super) async fn load_waiting_on(
     root: &TempDir,
     background: impl FnOnce(&str) -> SessionBackground,
 ) -> Arc<LoadedSession> {
-    let session = opened(sessions, root, Load::Saved, Arc::new(HangUntilCancel)).await;
+    let session = opened(
+        sessions,
+        root,
+        Load::Saved,
+        Arc::new(HangUntilCancel),
+        /*parent*/ None,
+    )
+    .await;
     let background = background(session.id.as_str());
     insert(
         sessions,
@@ -79,7 +135,14 @@ pub(super) async fn load_owned(
     root: &TempDir,
     owner: Owner,
 ) -> Arc<LoadedSession> {
-    let session = opened(sessions, root, Load::Saved, Arc::new(HangUntilCancel)).await;
+    let session = opened(
+        sessions,
+        root,
+        Load::Saved,
+        Arc::new(HangUntilCancel),
+        /*parent*/ None,
+    )
+    .await;
     insert(
         sessions,
         LoadedSession {
@@ -97,7 +160,14 @@ pub(super) async fn load_browsing(
     root: &TempDir,
     browser: crate::browser::SessionBrowser,
 ) -> Arc<LoadedSession> {
-    let session = opened(sessions, root, Load::Saved, Arc::new(HangUntilCancel)).await;
+    let session = opened(
+        sessions,
+        root,
+        Load::Saved,
+        Arc::new(HangUntilCancel),
+        /*parent*/ None,
+    )
+    .await;
     insert(
         sessions,
         LoadedSession {
@@ -107,7 +177,54 @@ pub(super) async fn load_browsing(
     )
 }
 
-fn insert(sessions: &Sessions, session: LoadedSession) -> Arc<LoadedSession> {
+/// A saved session loaded in `sessions` as [`load`] loads it, whose job
+/// `starter`'s started, as session control's `new` opens one.
+pub(super) async fn load_started(
+    sessions: &Sessions,
+    root: &TempDir,
+    starter: &LoadedSession,
+) -> Arc<LoadedSession> {
+    let provider = Arc::new(HangUntilCancel);
+    let session = opened(sessions, root, Load::Saved, provider, Some(&starter.job)).await;
+    insert(sessions, session)
+}
+
+/// A session that takes daemon turns, as [`load`] loads one, opened but not
+/// yet added, so a test can record what waits for its id before it loads.
+pub(super) async fn opened_waking(sessions: &Sessions, root: &TempDir) -> LoadedSession {
+    let provider = Arc::new(HangUntilCancel);
+    opened(sessions, root, Load::Waking, provider, /*parent*/ None).await
+}
+
+/// A session loaded in `sessions` as [`load`] loads one, which works in
+/// `workspace` as given (canonical, as `Workspace::parse` records one), as
+/// its job records.
+pub(super) async fn load_in(
+    sessions: &Sessions,
+    root: &TempDir,
+    load: Load,
+    workspace: PathBuf,
+) -> Arc<LoadedSession> {
+    let provider = Arc::new(HangUntilCancel);
+    let (record, opened) = opened_unadded(sessions, root, load, provider, /*parent*/ None).await;
+    let job = record.id.clone();
+    sessions
+        .jobs
+        .register(JobRecord {
+            workspace: workspace.clone(),
+            ..record
+        })
+        .unwrap();
+    let session = LoadedSession {
+        workspace,
+        ..recorded(sessions, &job, opened)
+    };
+    insert(sessions, session)
+}
+
+/// Adds `session` to `sessions`' loaded sessions, as the daemon adds one,
+/// without the watchers it starts.
+pub(super) fn insert(sessions: &Sessions, session: LoadedSession) -> Arc<LoadedSession> {
     let session = Arc::new(session);
     sessions
         .loaded()
@@ -120,26 +237,9 @@ async fn opened(
     root: &TempDir,
     load: Load,
     provider: Arc<dyn ModelProvider>,
+    parent: Option<&JobId>,
 ) -> LoadedSession {
-    let config = Config::with_test_model();
-    let sdk = rho_sdk::Rho::builder()
-        .provider_shared(Arc::clone(&provider))
-        .build()
-        .unwrap();
-    let runtime = match load {
-        Load::Saved | Load::Busy => {
-            let questions = QuestionSupport::Unavailable;
-            unattended_runtime_on(root.path(), &config, questions, sdk, provider).await
-        }
-        Load::Waking => {
-            let inbox =
-                |id: &rho_sdk::SessionId| Some(sessions.pull_requests.inbox(id, root.path()));
-            idle_woken_runtime_on(root.path(), &config, sdk, provider, inbox).await
-        }
-        Load::Unsaved => unsaved_unattended_runtime_on(root.path(), &config, sdk, provider).await,
-    };
-    let id = runtime.session_id().clone();
-    let record = JobRecord::new_session(JobId::generate(), PathBuf::from("/work"), id);
+    let (record, opened) = opened_unadded(sessions, root, load, provider, parent).await;
     let job = record.id.clone();
     sessions.jobs.register(record).unwrap();
     match load {
@@ -153,25 +253,121 @@ async fn opened(
                 )
                 .unwrap();
         }
-        Load::Saved | Load::Waking | Load::Unsaved => {}
+        Load::Saved
+        | Load::Waking
+        | Load::WakingInOwnWorktree
+        | Load::InOwnWorktree
+        | Load::Unsaved
+        | Load::Reporting
+        | Load::Asking => {}
     }
-    LoadedSession::new(
-        &sessions.jobs.get(&job).unwrap(),
+    recorded(sessions, &job, opened)
+}
+
+/// `opened` as a loaded session of `sessions` on `job`, which its registry
+/// already records, and which keeps what it opened with, as the daemon's
+/// `add` has it.
+fn recorded(sessions: &Sessions, job: &JobId, opened: OpenedSession) -> LoadedSession {
+    let session = LoadedSession::new(
+        &sessions.jobs.get(job).unwrap(),
         Arc::clone(&sessions.jobs),
+        opened,
+        /*auths*/ &[],
+        &sessions.wakes,
+        &sessions.settings,
+    );
+    sessions.jobs.set_opening(job, SavedOpening::of(&session));
+    session
+}
+
+/// A session opened as [`load`] opens one, with the job record it runs
+/// on, neither recorded nor added, as the daemon's `add` takes them.
+pub(super) async fn opened_unadded(
+    sessions: &Sessions,
+    root: &TempDir,
+    load: Load,
+    provider: Arc<dyn ModelProvider>,
+    parent: Option<&JobId>,
+) -> (JobRecord, OpenedSession) {
+    let config = Config::with_test_model();
+    let sdk = rho_sdk::Rho::builder()
+        .provider_shared(Arc::clone(&provider))
+        .build()
+        .unwrap();
+    let runtime = match load {
+        Load::Saved | Load::InOwnWorktree | Load::Busy => {
+            let questions = QuestionSupport::Unavailable;
+            unattended_runtime_on(root.path(), &config, questions, sdk, provider).await
+        }
+        Load::Waking | Load::WakingInOwnWorktree => {
+            let inbox =
+                |id: &rho_sdk::SessionId| Some(sessions.pull_requests.inbox(id, root.path()));
+            idle_woken_runtime_on(root.path(), &config, sdk, provider, inbox).await
+        }
+        Load::Unsaved => unsaved_unattended_runtime_on(root.path(), &config, sdk, provider).await,
+        Load::Reporting => reporting_runtime_on(root.path(), &config, sdk, provider).await,
+        Load::Asking => {
+            let runtime = reporting_runtime_on(root.path(), &config, sdk, provider).await;
+            let questions = runtime
+                .self_questions()
+                .expect("a reporting session's questions");
+            let form = crate::tools::questionnaire_tool::form(
+                serde_json::json!({"questions": [{"id": "color", "question": "Which color?", "choices": ["Red", "Blue"]}]}),
+            )
+            .expect("a form");
+            questions.ask(form);
+            runtime
+        }
+    };
+    let id = runtime.session_id().clone();
+    let idle_wake = match load {
+        Load::Waking | Load::WakingInOwnWorktree => wire::IdleWake::Turn,
+        Load::Saved
+        | Load::InOwnWorktree
+        | Load::Busy
+        | Load::Unsaved
+        | Load::Reporting
+        | Load::Asking => wire::IdleWake::Never,
+    };
+    let mut record = JobRecord {
+        parent: parent.cloned(),
+        ..JobRecord::new_session(JobId::generate(), PathBuf::from("/work"), id)
+    };
+    match load {
+        Load::WakingInOwnWorktree | Load::InOwnWorktree => {
+            record.worktree = Some(wire::SessionWorktree {
+                branch: "feature".into(),
+                path: root.path().to_owned(),
+                origin: root.path().to_owned(),
+            });
+        }
+        Load::Saved
+        | Load::Waking
+        | Load::Busy
+        | Load::Unsaved
+        | Load::Reporting
+        | Load::Asking => {}
+    }
+    (
+        record,
         OpenedSession {
+            freshness: super::Freshness::New,
+            local_starter: parent
+                .and_then(|job| sessions.jobs.runs_under(job))
+                .map(|owner| super::choices::LocalStarter::New(owner.session)),
             engine: super::engine::Engine::Rho(Box::new(runtime)),
             config,
             global: Arc::new(Config::with_test_model()),
             environment: SessionEnvironment::default(),
-            setup: rho_protocol::SessionSetup::default(),
+            setup: wire::SessionSetup {
+                idle_wake,
+                ..Default::default()
+            },
             owner: None,
             held_context: Default::default(),
             browser: None,
             model_slot: Arc::default(),
         },
-        /*auths*/ &[],
-        &sessions.wakes,
-        &sessions.settings,
     )
 }
 
@@ -220,6 +416,28 @@ pub(super) fn seen(session: &LoadedSession) -> Vec<Seen> {
     seen
 }
 
+/// Runs `git args` in `dir`, isolated from the caller's repository and
+/// config.
+pub(super) fn git(dir: &Path, args: &[&str]) {
+    let mut command = Command::new("git");
+    for name in crate::git::LOCATION_ENV {
+        command.env_remove(name);
+    }
+    let output = command
+        .arg("-C")
+        .arg(dir)
+        .args(["-c", "user.name=rho", "-c", "user.email=rho@example.com"])
+        .args(["-c", "commit.gpgsign=false"])
+        .args(args)
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "git {args:?}: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+}
+
 /// How many prompts `session`'s clients were shown.
 pub(super) fn prompts_shown(session: &LoadedSession) -> usize {
     session
@@ -228,4 +446,27 @@ pub(super) fn prompts_shown(session: &LoadedSession) -> usize {
         .iter()
         .filter(|event| matches!(event, wire::SessionEvent::UserMessage { .. }))
         .count()
+}
+
+/// Every file under `dir` by its path there, with what it holds, or where
+/// a symlink leads; `.git` folders of repositories inside it too.
+pub(super) fn files(dir: &Path) -> BTreeMap<PathBuf, Vec<u8>> {
+    let mut files = BTreeMap::new();
+    let mut pending = vec![dir.to_owned()];
+    while let Some(at) = pending.pop() {
+        for entry in std::fs::read_dir(&at).unwrap() {
+            let entry = entry.unwrap();
+            let kind = entry.file_type().unwrap();
+            let inside = entry.path().strip_prefix(dir).unwrap().to_owned();
+            if kind.is_dir() {
+                pending.push(entry.path());
+            } else if kind.is_symlink() {
+                let target = std::fs::read_link(entry.path()).unwrap();
+                files.insert(inside, target.into_os_string().into_encoded_bytes());
+            } else {
+                files.insert(inside, std::fs::read(entry.path()).unwrap());
+            }
+        }
+    }
+    files
 }

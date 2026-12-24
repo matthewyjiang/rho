@@ -22,36 +22,28 @@
 //! no turn under way and none the daemon or its host will start for work it
 //! waits on; see [`settle`].
 //!
-//! Clients attach to a loaded session to follow its events (#1657); see
-//! [`feed`]. A client that only reads a session observes it instead, which
-//! never loads it; see [`observe`]. Observing is also how a client follows
-//! a subagent run, by the session the run writes; see [`child_feeds`]. A client may change the session's settings, which apply
-//! between turns, a change sent during a turn once it ends, and which the
-//! session keeps with its file; see [`configure`] and [`options`]. A
-//! session that sits idle, with no turn under way and no client attached,
-//! is unloaded until a request reopens it, or discarded when it has saved
-//! nothing yet; see [`unload`]. Clients list, rename, and delete saved
-//! sessions, loaded or not; see [`catalog`].
+//! Clients attach to a loaded session ([`feed`]) or read without loading
+//! ([`observe`], [`child_feeds`]). Settings apply between turns ([`configure`])
+//! except for future children ([`choices`]). Idle sessions unload or, if
+//! unsaved, disappear ([`unload`]). See [`catalog`] for saved sessions.
 //!
 //! Once the daemon starts stopping, or restarting in place (#1713), it
 //! refuses new sessions and prompts and detaches every client, telling it
 //! which; then it stops the turns under way, waits for them to save, and
-//! records them interrupted. The daemon a restart re-executes continues
-//! those turns as clients attach again; see [`restart_resume`].
+//! records them interrupted; see [`stop`]. The daemon a restart re-executes
+//! continues those turns as clients attach again; see [`restart_resume`].
 
 use std::{
     collections::HashMap,
     path::{Path, PathBuf},
-    sync::{atomic::AtomicBool, Arc, Mutex, MutexGuard, PoisonError, Weak},
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        Arc, Mutex, MutexGuard, PoisonError, Weak,
+    },
     time::Duration,
 };
 
-use rho_protocol::{
-    DetachReason, ErrorCode, RpcError, SessionAnswerParams, SessionAnswerResponse,
-    SessionAttachAnswer, SessionAttachQuery, SessionCancelParams, SessionCancelResponse,
-    SessionHoldParams, SessionHoldResponse, SessionSurfaceActionParams,
-    SessionSurfaceActionResponse, Subscription, Surfaces, TurnOutcome,
-};
+use rho_protocol::{RpcError, SessionCancelParams, SessionCancelResponse, TurnOutcome};
 use rho_sdk::{CancellationToken, SessionId};
 
 use super::{
@@ -60,9 +52,11 @@ use super::{
     wire::state_event,
 };
 use crate::app::{
-    pull_requests::Forge, session_events::LiveEvents, session_runtime::SessionHandle,
+    mesh::addressed::Addressed, pull_requests::ForgeRegistry, session_events::LiveEvents,
+    session_runtime::SessionHandle,
 };
 use engine::Engine;
+use errors::{being_deleted, ended_early, stopping, writing};
 use opening::EngineParts;
 use owner::Owner;
 
@@ -75,12 +69,17 @@ const ANSWER_LIMIT: usize = rho_protocol::MAX_LINE_BYTES - 4 * 1024;
 mod acp_asks;
 mod acp_background;
 mod acp_instructions;
+mod acp_steer;
 mod acp_tools;
 mod acp_turns;
 mod agent_activity;
+mod agent_fit;
+mod answer;
 mod answer_question;
+mod attach;
 mod awaited;
 mod background;
+mod background_history;
 mod browser;
 #[cfg(feature = "browser")]
 mod browser_drive;
@@ -92,14 +91,23 @@ mod capabilities;
 mod catalog;
 mod child_feeds;
 mod child_questions;
+mod choices;
+mod commands_refresh;
 mod configure;
 mod cost;
+mod dropped_folder;
 mod engine;
 mod engine_replay;
+mod errors;
 mod feed;
 mod fork;
 mod grant;
+mod guest;
+mod handoff;
+#[cfg(test)]
+mod handoff_test_support;
 mod held_context;
+mod held_questions;
 mod history;
 mod hold;
 mod hooks;
@@ -108,44 +116,70 @@ mod idle_wake;
 mod inputs;
 mod inspect;
 mod job_record;
+mod keyed_locks;
+mod limit;
+mod line;
+mod locate;
 mod marks;
 mod mcp;
 mod mcp_reload;
+mod mode_cap;
 mod new;
 mod next_turn;
 mod observe;
 mod open;
+mod open_failed;
 mod opening;
 mod options;
 mod owner;
+mod peer_hops;
 mod peer_wake;
+#[cfg(test)]
+mod persistent_tests;
 mod processes;
 mod prompt_keys;
 mod pull_request_wake;
 mod pull_requests;
+mod push;
 mod queued;
+mod remote_notices;
 mod reopen;
+mod restart_notice;
 mod restart_resume;
+mod runtime_modes;
+mod runtime_switch;
 mod search;
 mod secret_answer;
+mod self_questions;
+mod sent_by;
 mod settle;
 mod setup;
 mod start;
+mod started_agent;
 mod steer;
+mod steer_keys;
+mod stop;
 mod store;
+mod surfaces;
 mod t3_wake;
 #[cfg(test)]
 mod test_events;
 #[cfg(test)]
+mod test_push;
+#[cfg(test)]
 mod test_sessions;
 mod tool_output;
 mod tool_sources;
+mod transcript;
 mod tree;
 mod turn;
+mod unattended;
 mod unload;
 mod unloaded;
+pub(super) mod uploads;
 mod workflows;
 mod worktree;
+mod worktree_delete;
 
 use super::settings::ConfigStore;
 use background::SessionBackground;
@@ -158,33 +192,28 @@ use hold::{Held, Hold};
 use idle_wake::IdleWatch;
 use inputs::Inputs;
 use job_record::{JobOpening, SessionJobRecord};
-use open::open_failed;
+pub(super) use limit::SessionLimit;
+pub(super) use new::{Opener, RemoteStarter};
 pub(super) use open::{session_environment, Workspace};
 use open::{OpenWith, OpenedSession};
+use open_failed::open_failed;
 pub(super) use prompt_keys::KeyDigest;
 use prompt_keys::PromptKeys;
 use queued::Queued;
+use reopen::FirstTurn;
 use reopen::ReopenLocks;
+use restart_notice::RestartNotices;
 use restart_resume::RestartResumes;
+pub(super) use runtime_modes::new_session_modes;
+use self_questions::OwnQuestions;
 use start::Entered;
 use t3_wake::{T3Wake, WakeDir};
 pub(in crate::app) use turn::DAEMON_COMMANDS;
 use turn::{DaemonTurn, PromptStart, TurnLimit, TurnTask};
+pub(super) use unattended::SavedOpening;
 use unload::Residency;
 pub(in crate::app) use unload::UNLOAD_IDLE_AFTER;
 pub(super) use worktree::{worktree_stale, Pass, Prune};
-
-/// How long the daemon's stop waits for its turns to save once it was
-/// asked to stop, before it records them interrupted and exits anyway.
-//
-// Tripwire, not measured: a cancelled turn saves in milliseconds, so this
-// fires only on a turn stuck in a tool that ignores the cancel. It runs from
-// the stop request and stays under `DAEMON_STOP_TIMEOUT` (5 s) with room for
-// the rest of the exit (44 ms max measured), so `rho daemon stop` still sees
-// the daemon go. `rho daemon restart` drains the same way; an upgrade waits
-// for the daemon to be idle first, so it has nothing to drain.
-// docs/protocol.md states it, beside `DAEMON_RESTART_TIMEOUT`.
-const DRAIN_TIMEOUT: Duration = Duration::from_secs(4);
 
 /// Every session the daemon has loaded, and the job registry that records
 /// their turns.
@@ -192,48 +221,82 @@ pub(super) struct Sessions {
     jobs: Arc<JobRegistry>,
     /// Lock order: a session's turn lock, then this; never the reverse.
     loaded: Mutex<HashMap<SessionId, Arc<LoadedSession>>>,
+    choices: choices::Transactions,
     /// The saved sessions being reopened, one at a time each, and those the
     /// idle unload or a delete is tearing down, which a reopen waits for. A
     /// delete holds a session's until its files are gone, so a reopen then
     /// finds nothing saved.
     reopening: ReopenLocks,
+    /// Reads of unloaded sessions' trees, one at a time each; no other
+    /// session lock is taken under one.
+    tree_reads: tree::FileReads,
+    uploads: uploads::Batches,
     /// The daemon-wide budget the sessions' subagents share, and their jobs.
     subagents: Subagents,
     /// The daemon's settings, which sessions open and turn with.
     settings: Arc<ConfigStore>,
     /// Cancelled once the daemon starts stopping ([`Self::begin_stop`]).
+    sharing: guest::Sharing,
     stopping: CancellationToken,
+    /// What the stop tells the clients it detaches, set before `stopping`
+    /// is cancelled.
+    stop_told: std::sync::OnceLock<rho_protocol::DetachReason>,
     /// Read-held from each idle unload decision through its teardown, and
-    /// through each delete; the stop write-locks it to wait for them.
+    /// through each delete or prune of a worktree; the stop write-locks it
+    /// to wait for them.
     unloading: tokio::sync::RwLock<()>,
     /// The daemon's Rho home, whose saved sessions [`marks`] marks.
     rho_home: PathBuf,
+    /// The folders the daemon made for sessions (see [`dropped_folder`]).
+    made_folders: Arc<super::machine_fs::MadeFolders>,
     /// Where the sessions' T3 wake watchers keep their files (see
     /// [`t3_wake`]).
     wakes: WakeDir,
-    /// Where the daemon adds the worktrees sessions ask to work in, under
-    /// its rho home (see `crate::worktree`).
-    worktrees: PathBuf,
+    /// The folder the daemon adds the worktrees sessions ask for in.
+    worktrees: worktree::Folders,
     /// This, for the tasks that start a turn on their own (see
     /// [`idle_wake`]).
     myself: Weak<Sessions>,
     /// The sessions whose turn the restart that ran this daemon interrupted,
     /// which continue once a client attaches (see [`restart_resume`]).
     restart_resumes: RestartResumes,
+    /// The sessions that reported and wait on unmerged pull requests, as
+    /// the daemon started, whose starters are yet to hear of them (see
+    /// `restart_notice`).
+    restart_notices: RestartNotices,
     /// Signals each time the models clients may pick may have changed
     /// (see [`Self::models_changed`]).
     model_lists: tokio::sync::watch::Sender<()>,
+    /// The environment of the user's login shell, which a session no client
+    /// opens runs in (see [`unattended`]).
+    login: Arc<crate::app::user_login::UserLogin>,
     /// The daemon's pull request service (see [`pull_request_wake`]).
     pull_requests: pull_request_wake::PullRequestWake,
+    /// Each session's ended background work (see [`background_history`]).
+    background_history: background_history::BackgroundHistory,
     /// The browser the daemon's sessions share; `None` in a build without
     /// it.
     browsers: Option<Arc<crate::browser::Browsers>>,
     /// The background build of the sessions search index (see [`search`]).
     index_build: search::IndexBuild,
+    /// Push notifications, which the sessions' waiting spells schedule;
+    /// off until push is set up.
+    push: Arc<crate::app::push::Push>,
+    /// The calls each session has yet to take in turn, in the order the
+    /// daemon read them (see [`line`]).
+    lines: line::Lines,
+    /// The sessions its sessions started on linked machines, once the
+    /// daemon's mesh handed them over ([`Self::list_remote_children`]).
+    remote_children: std::sync::OnceLock<crate::app::mesh::children::RemoteChildren>,
+    /// Write-held by a test to hold each change before it joins its
+    /// session's queue, as a change slow to get there would be.
+    #[cfg(test)]
+    hold_changes: tokio::sync::RwLock<()>,
 }
 
 /// A session this daemon loaded.
 struct LoadedSession {
+    choice: Arc<choices::Local>,
     /// The session's id, which its usage is recorded under in the usage
     /// ledger.
     id: SessionId,
@@ -248,6 +311,12 @@ struct LoadedSession {
     /// What runs the session, which never changes while it is loaded: read
     /// without the engine's lock, which a turn holds.
     runtime: crate::agent::AgentRuntime,
+    persistence: crate::session::SessionPersistence,
+    /// Where a steer reaches the running turn of an agent of another
+    /// runtime.
+    acp_steers: acp_steer::AcpSteers,
+    /// The steers it took under an idempotency key (see [`steer_keys`]).
+    steer_keys: steer_keys::SteerKeys,
     handle: SessionHandle,
     /// The config the session's turns read: the one it opened with, which
     /// each turn brings up to date (see [`next_turn`]).
@@ -259,7 +328,7 @@ struct LoadedSession {
     environment: crate::session_environment::SessionEnvironment,
     /// The directory the session works in.
     workspace: PathBuf,
-    /// The setup it opened with, kept to reopen it (see [`pull_request_wake`]).
+    /// The setup it opened with, kept to reopen it (see [`unattended`]).
     setup: rho_protocol::SessionSetup,
     /// The session whose delete takes it, which unloads it first, so the
     /// store can delete its file too.
@@ -278,6 +347,11 @@ struct LoadedSession {
     model_slot: Arc<budget::ModelSlot>,
     /// Shared inventory handles; reads never wait for the active turn.
     mcp: Mutex<crate::app::session_mcp::SessionMcp>,
+    /// What the command menu is listed again from without the runtime,
+    /// and which listing the feed shows (see [`commands_refresh`]); `None`
+    /// for an agent of another runtime, which lists its own. Locked while a
+    /// listing reaches the feed, so an older one never replaces a newer.
+    command_menu: Mutex<Option<commands_refresh::CommandListing>>,
     /// The session's background processes, workflow runs and subagents;
     /// reads never wait for the active turn (see [`background`]).
     background: SessionBackground,
@@ -306,9 +380,25 @@ struct LoadedSession {
     /// keeps it loaded no longer (see [`unload`]); cleared as a turn starts.
     /// Only [`settle`]'s methods touch it.
     wake_held: AtomicBool,
+    /// Set while the prompt that reopened the session has yet to start its
+    /// turn, which takes the session's results (see
+    /// [`LoadedSession::hold_wake_for_prompt`]).
+    wake_held_for_prompt: AtomicBool,
+    /// What a session on Claude Code runs on, for one its agent starts on
+    /// the same; `None` on another runtime.
+    claude_model: std::sync::Mutex<Option<started_agent::ClaudeModel>>,
+    /// Whether a turn of a session an agent runs started its agent's work,
+    /// which opened the agent's session on its runtime options
+    /// (`AcpTurns::turn_started`), as its clients are told
+    /// ([`capabilities::SessionEngine`]).
+    turn_started: AtomicBool,
     /// The session's side of the watcher that takes its subagents'
     /// questions, when a person can be asked (see [`child_questions`]).
     child_questions: Option<ChildQuestions>,
+    /// The session's side of the watcher that takes the questions it asks
+    /// without waiting, when it reports to its starter (see
+    /// [`self_questions`]).
+    own_questions: Option<OwnQuestions>,
     /// The session's side of the watcher that keeps its provider prompt
     /// cache warm, when its `process` tool offers that (see
     /// [`cache_warm`]).
@@ -319,10 +409,16 @@ struct LoadedSession {
     /// what its turn under way owes the session that started it (see
     /// [`peer_wake`]).
     peer_wake: peer_wake::PeerWake,
+    /// Where its waiting spells go to push, set once the
+    /// daemon loads it; a test's session has none (see [`push`]).
+    push: std::sync::OnceLock<push::SessionPush>,
 }
 
 /// The state a session's turn lock guards.
 struct TurnSlot {
+    guest: Option<CancellationToken>,
+    /// The turn a guarded steer can reach, from start through finish.
+    active: Option<rho_protocol::TurnId>,
     /// The cancel of the session's current or last turn. A prompt replaces
     /// it as its turn starts, and a cancel trips it and the session's
     /// handle, so a cancel never reaches a turn it did not see start. A
@@ -376,6 +472,7 @@ async fn time_out(session: Weak<LoadedSession>, id: rho_protocol::InputRequestId
 
 /// Whether a session being added is new to the daemon or one it reopened,
 /// which decides what tearing down a refused add leaves saved.
+#[derive(Clone, Copy)]
 enum Freshness {
     New,
     Reopened,
@@ -395,6 +492,8 @@ impl LoadedSession {
         settings: &Arc<ConfigStore>,
     ) -> Self {
         let OpenedSession {
+            freshness: _,
+            local_starter,
             engine,
             config,
             global,
@@ -409,6 +508,12 @@ impl LoadedSession {
             Engine::Rho(runtime) => EngineParts::rho(runtime, job, &config, auths, wakes),
             Engine::Acp(turns) => EngineParts::acp(turns, job, settings.agent_path()),
         };
+        // A reopened session's ids go on from where its last load's left off.
+        let inputs = Inputs::new(
+            config.questionnaire.expiry.duration(),
+            job.next_input_request,
+        );
+        let steer_keys = steer_keys::SteerKeys::loaded(job);
         let job = job.id.clone();
         let EngineParts {
             wake,
@@ -416,31 +521,51 @@ impl LoadedSession {
             cache_warm,
             peer_wake,
             child_questions,
+            own_questions,
             handle,
             live,
             mcp,
+            command_menu,
             background,
             feed,
             keys,
             engine,
         } = parts;
         let runtime = engine.runtime();
-        feed.seed_engine(runtime);
+        let (turn_started, claude_model) = match &engine {
+            Engine::Rho(_) => (false, None),
+            Engine::Acp(turns) => (turns.turn_started(), turns.claude_model()),
+        };
+        feed.seed_engine(capabilities::SessionEngine {
+            runtime,
+            adapter: super::runtimes::adapter(runtime, &environment.current()),
+            turn_started,
+        });
         Self {
             id: engine.session_id().clone(),
+            choice: Arc::new(choices::Local::new(local_starter, &engine)),
             runtime,
+            acp_steers: acp_steer::AcpSteers::default(),
+            steer_keys,
             wake,
             idle_wake,
             wake_gave_up: AtomicBool::new(false),
             wake_held: AtomicBool::new(false),
+            wake_held_for_prompt: AtomicBool::new(false),
+            claude_model: std::sync::Mutex::new(claude_model),
+            turn_started: AtomicBool::new(turn_started),
             cache_warm,
+            push: std::sync::OnceLock::new(),
             held_context: Mutex::new(held_context),
             peer_wake,
             child_questions,
+            own_questions,
             handle,
+            persistence: engine.persistence(),
             workspace: engine.workspace_root().to_path_buf(),
             live: Mutex::new(live),
             mcp: Mutex::new(mcp),
+            command_menu: Mutex::new(command_menu),
             background,
             feed,
             browser,
@@ -448,13 +573,15 @@ impl LoadedSession {
             job,
             jobs,
             engine: Arc::new(tokio::sync::Mutex::new(Some(engine))),
-            inputs: Mutex::new(Inputs::new(config.questionnaire.expiry.duration())),
+            inputs: Mutex::new(inputs),
             config: next_turn::SessionConfig::new(config, global),
             settings: Arc::clone(settings),
             environment,
             setup,
             owner,
             turn: Mutex::new(TurnSlot {
+                guest: None,
+                active: None,
                 cancel: CancellationToken::new(),
                 kind: TurnKind::Prompt,
                 keys,
@@ -470,7 +597,28 @@ impl LoadedSession {
     /// `Ok` when what runs the session can do `capability`, else the typed
     /// refusal, decided without waiting for the turn under way.
     fn require(&self, capability: rho_protocol::SessionCapability) -> Result<(), RpcError> {
-        capabilities::require(self.runtime, capability)
+        capabilities::require(self.engine(), capability)
+    }
+
+    /// What runs the session, with what its adapter said as far as this
+    /// daemon knows now, which the session's clients are told of.
+    fn engine(&self) -> capabilities::SessionEngine {
+        let ambient = self.environment.current();
+        let adapter = super::runtimes::adapter(self.runtime, &ambient);
+        let engine = capabilities::SessionEngine {
+            runtime: self.runtime,
+            adapter,
+            turn_started: self.turn_started.load(Ordering::Acquire),
+        };
+        self.feed.update_engine(engine);
+        engine
+    }
+
+    /// Notes that a turn of the session an agent runs started its agent's
+    /// work, so its runtime options no longer change. Its clients hear of
+    /// it as the turn's run reports its adapter ([`Self::engine`]).
+    fn mark_turn_started(&self) {
+        self.turn_started.store(true, Ordering::Release);
     }
 
     /// Records that the turn, queued for capacity, has its slot: `running`
@@ -506,14 +654,37 @@ impl LoadedSession {
     /// tells it then (see [`peer_wake`]).
     fn end_turn(&self, turn: rho_protocol::TurnId, outcome: Option<TurnOutcome>, end: TurnEnd) {
         self.report_background();
-        let told = self.peer_wake.ended(&end, outcome.as_ref());
+        // Where the questions this session holds go up, should it report
+        // to its starter (see `held_questions`).
+        let up = self.peer_wake.report_target();
+        let note = match &outcome {
+            Some(TurnOutcome::Answered { text, .. }) => Some(text.clone()),
+            _ => None,
+        };
+        let word = self.jobs.word_of(&self.job);
+        let left = self.background.left();
+        // A daemon that stops ends every turn so: the holder did not leave
+        // its questions, and their saved holders must outlive the stop.
+        let passes_on = !matches!(end, TurnEnd::Interrupted);
+        let told = self.peer_wake.ended(&end, outcome.as_ref(), word.as_ref());
+        // A session that reports to another tells the session that prompted
+        // the turn how it ended too, as no report (see `peer_wake`).
+        let prompted = self.peer_wake.prompted(&end, outcome.as_ref());
+        // Kept until the notice is delivered, so a daemon that ends first,
+        // as one whose end interrupts this turn, tells it again as the
+        // starter loads (see `peer_wake`).
+        let starter = told.notice();
+        self.keep_reports(told.reports);
         let ended = outcome
             .clone()
-            .map(|outcome| rho_protocol::SessionEvent::TurnEnded { turn, outcome });
+            .map(|outcome| rho_protocol::SessionEvent::TurnEnded {
+                turn: turn.clone(),
+                outcome,
+            });
         self.feed.publish_change(|| {
             let moved = self
                 .jobs
-                .end_turn(&self.job, end, outcome)
+                .end_turn(&self.job, end, outcome, starter, told.word, left)
                 .inspect_err(|error| {
                     tracing::warn!(job = %self.job, %error, "could not record a turn's end");
                 })
@@ -525,10 +696,17 @@ impl LoadedSession {
                     .chain(moved.map(|moved| state_event(&moved))),
             )
         });
-        // Once the job records the end, so a starter that looks once told
-        // finds the turn ended.
-        if let Some((owed, end)) = told {
-            owed.tell_ended(self.feed.name(), end);
+        self.tell_ended(&turn, told.owed, told.end);
+        if let Some((owed, end)) = prompted {
+            self.tell_ended(&turn, Some(owed), Some(end));
+        }
+        // What it owes another machine's session goes to that machine's
+        // outbox (see `remote_notices`).
+        self.hand_over_remote();
+        // Whatever this turn left unanswered of the questions it held moves
+        // on.
+        if passes_on {
+            self.pass_on_held(note, up);
         }
         self.report_activity();
     }
@@ -573,58 +751,75 @@ impl LoadedSession {
 impl Sessions {
     /// No sessions yet; their turns are recorded in `jobs`, they keep
     /// their T3 wake watchers' files under `rho_home`, the daemon's Rho
-    /// home, and their pull requests are read through `forge`.
-    pub(super) fn new(jobs: Arc<JobRegistry>, rho_home: &Path, forge: Arc<dyn Forge>) -> Arc<Self> {
+    /// home, and their pull requests are read through `forges`.
+    pub(super) fn new(
+        jobs: Arc<JobRegistry>,
+        rho_home: &Path,
+        forges: impl Into<ForgeRegistry>,
+    ) -> Arc<Self> {
         let stopping = CancellationToken::new();
         let subagents = Subagents::new(Arc::clone(&jobs), stopping.clone());
-        crate::tools::queue_in_agent_budget();
+        crate::tools::queue_in_agent_budget(subagents.concurrency());
         let settings = Arc::new(ConfigStore::new(rho_home, subagents.concurrency()));
-        let browsers = crate::browser::Browsers::for_daemon(rho_home, {
-            let settings = Arc::clone(&settings);
-            Box::new(move || {
-                let settings = Arc::clone(&settings);
-                Box::pin(async move {
-                    // A config that never loaded leaves the defaults; one
-                    // that stopped loading keeps its last good values.
-                    settings
-                        .agent_config()
-                        .await
-                        .map(|config| config.browser.clone())
-                        .unwrap_or_default()
-                })
-            })
-        });
+        let browsers = browser::service(rho_home, &settings);
+        let forges = forges
+            .into()
+            .following(pull_requests::read_forges(&settings));
+        let login = Arc::clone(forges.login());
         Arc::new_cyclic(|myself| Self {
             myself: Weak::clone(myself),
             settings,
             subagents,
             jobs,
             loaded: Mutex::default(),
+            choices: choices::Transactions::default(),
             reopening: ReopenLocks::default(),
+            tree_reads: Default::default(),
+            uploads: uploads::Batches::default(),
+            sharing: guest::Sharing::default(),
             stopping,
+            stop_told: std::sync::OnceLock::new(),
             unloading: tokio::sync::RwLock::new(()),
             rho_home: rho_home.to_path_buf(),
+            made_folders: Arc::new(super::machine_fs::MadeFolders::new(rho_home)),
             wakes: WakeDir::in_home(rho_home),
-            worktrees: crate::worktree::root(rho_home),
+            worktrees: worktree::Folders::new(rho_home),
             restart_resumes: RestartResumes::default(),
+            restart_notices: RestartNotices::default(),
             model_lists: tokio::sync::watch::Sender::new(()),
-            pull_requests: pull_request_wake::PullRequestWake::open(rho_home, forge),
+            login,
+            pull_requests: pull_request_wake::PullRequestWake::open(rho_home, forges),
+            background_history: background_history::BackgroundHistory::open(
+                &rho_home.join("daemon"),
+            ),
             browsers,
             index_build: search::IndexBuild::default(),
+            push: Arc::default(),
+            lines: line::Lines::default(),
+            remote_children: std::sync::OnceLock::new(),
+            #[cfg(test)]
+            hold_changes: tokio::sync::RwLock::new(()),
         })
     }
 
     /// What a session the daemon runs serves its tools from.
     fn run_services(&self) -> open::RunServices<'_> {
         open::RunServices {
+            rho_home: &self.rho_home,
             pull_requests: &self.pull_requests,
             browsers: self.browsers.as_ref(),
         }
     }
 
     /// The daemon's settings.
-    pub(super) fn settings(&self) -> &ConfigStore {
+    pub(super) fn settings(&self) -> &Arc<ConfigStore> {
         &self.settings
+    }
+
+    /// Push notifications, which the daemon host shares with the machine's
+    /// `rho/device/push/reload`.
+    pub(super) fn push(&self) -> &Arc<crate::app::push::Push> {
+        &self.push
     }
 
     /// Whether the daemon has any session loaded.
@@ -644,22 +839,6 @@ impl Sessions {
         &self.subagents
     }
 
-    /// Starts the daemon's stop, or its restart: from now on no session
-    /// opens, no turn starts, no client attaches, and every client attached
-    /// to a session, even by an attach that raced the stop, is detached as
-    /// `told`, `daemon_stopping` or `restarting`. Call before the transport
-    /// closes the connections, so each client learns why. Calling again
-    /// keeps what the first call told.
-    pub(super) fn begin_stop(&self, told: DetachReason) {
-        // Under the lock `add` checks `stopping` under, so no session is
-        // added after this with its feed open.
-        let loaded = self.loaded();
-        self.stopping.cancel();
-        for session in loaded.values() {
-            session.feed.close(told);
-        }
-    }
-
     /// Adds `opened`, whose turns are recorded as `job` says. Checked,
     /// recorded, and added under the lock the stop drains the sessions
     /// under, so a session opened while the daemon stops is shut down here,
@@ -669,15 +848,14 @@ impl Sessions {
         &self,
         job: SessionJobRecord,
         opened: OpenedSession,
+        first: FirstTurn,
     ) -> Result<Arc<LoadedSession>, RpcError> {
         let session = opened.engine.session_id().clone();
+        self.keep_added_dirs(opened.engine.added_dirs().as_slice());
         let agent = opened.engine.job_agent();
-        // A session new to the daemon leaves nothing saved if it is refused;
-        // a reopened one keeps its file.
-        let fresh = match &job {
-            SessionJobRecord::Register(_) => Freshness::New,
-            SessionJobRecord::Reuse(_) => Freshness::Reopened,
-        };
+        // A saved session may need a new job. Only the opening knows
+        // whether a refusal must discard a newly created file.
+        let fresh = opened.freshness;
         let (auths, tool_sources) = match opened.engine.as_rho() {
             Some(runtime) => (
                 options::available_auths(runtime.credentials()).await,
@@ -685,6 +863,7 @@ impl Sessions {
             ),
             None => (Vec::new(), None),
         };
+        let choices = self.choices.changes.lock().await;
         let entry = LoadedSession::new(
             job.job(),
             Arc::clone(&self.jobs),
@@ -693,19 +872,35 @@ impl Sessions {
             &self.wakes,
             &self.settings,
         );
+        let cap = job.job().grant.scope.max_mode;
+        let seeded = self.seed_choice(&entry, cap).await;
+        match first {
+            FirstTurn::Daemon => {}
+            // Before its idle watcher starts.
+            FirstTurn::Prompt => entry.hold_wake_for_prompt(),
+        }
         let opening = JobOpening {
             agent,
             title: entry.feed.title(),
+            reports_to: entry.peer_wake.reports_to().cloned(),
+            opening: SavedOpening::of(&entry),
         };
-        let refused = {
+        let refused = 'added: {
             let mut loaded = self.loaded();
-            match self
-                .refuse_when_stopping()
+            match seeded
+                .and_then(|()| self.refuse_when_stopping())
                 .and_then(|()| job.claim(&self.jobs, &session, opening))
             {
                 Ok(()) => {
                     let entry = Arc::new(entry);
+                    let _ = entry.push.set(push::SessionPush::new(
+                        Arc::clone(&self.push),
+                        self.push_context(),
+                    ));
                     loaded.insert(session, Arc::clone(&entry));
+                    // Before its first activity: questions it waits on keep
+                    // it from reading as settled.
+                    let reopening = self.reopen_self_questions(&entry);
                     // Before any attach, so every replay ends with it.
                     entry.report_activity();
                     self.watch_idle_results(&entry);
@@ -716,11 +911,18 @@ impl Sessions {
                     if let Some(loaded) = tool_sources {
                         tool_sources::attach_when_loaded(&entry, loaded);
                     }
+                    drop(loaded);
+                    // Once `loaded` is free: it reads the loaded sessions.
+                    self.watch_self_questions(&entry, reopening);
+                    // Once `loaded` is free: it takes other sessions' turn
+                    // locks.
+                    self.tell_untold_ends(&entry);
                     return Ok(entry);
                 }
-                Err(error) => error,
+                Err(error) => break 'added error,
             }
         };
+        drop(choices);
         // Never added, so nothing else holds the runtime or queues on it.
         if let Some(engine) = Arc::into_inner(entry.engine).and_then(tokio::sync::Mutex::into_inner)
         {
@@ -744,189 +946,6 @@ impl Sessions {
         Ok(SessionCancelResponse {})
     }
 
-    /// Hands a client's answer to one of a session's open input requests
-    /// (#1660). The first answer wins: a later one finds the request gone.
-    pub(super) async fn answer(
-        &self,
-        params: SessionAnswerParams,
-    ) -> Result<SessionAnswerResponse, RpcError> {
-        let Some(session) = self.loaded_session(&params.session).await? else {
-            return Err(inputs::not_open(params.request));
-        };
-        match params.answer {
-            rho_protocol::InputAnswer::Secret { value } => {
-                secret_answer::answer(&session, params.request, value).await?;
-            }
-            answer => session.change_inputs(|inputs| inputs.answer(params.request, answer))?,
-        }
-        Ok(SessionAnswerResponse {})
-    }
-
-    /// Hands a session what the user did on an A2UI surface its `ui` tool
-    /// showed. The `ui` call waiting on the surface returns it; with none,
-    /// the session's next turn delivers it, which the idle watcher starts
-    /// where the session's client asked for that (see [`idle_wake`]).
-    pub(super) async fn surface_action(
-        &self,
-        params: SessionSurfaceActionParams,
-    ) -> Result<SessionSurfaceActionResponse, RpcError> {
-        let invalid = |message: String| RpcError::new(ErrorCode::InvalidParams, message);
-        let surfaces = self
-            .loaded_session(&params.session)
-            .await?
-            .and_then(|session| session.background.surfaces())
-            .ok_or_else(|| invalid(format!("the session has no surface `{}`", params.surface)))?;
-        surfaces
-            .act(&params.surface, &params.action, params.data_model)
-            .map_err(invalid)?;
-        Ok(SessionSurfaceActionResponse {})
-    }
-
-    /// Stops one of a session's open input requests from timing out, for a
-    /// client whose user started on it (#1660).
-    pub(super) async fn hold(
-        &self,
-        params: SessionHoldParams,
-    ) -> Result<SessionHoldResponse, RpcError> {
-        let Some(session) = self.loaded_session(&params.session).await? else {
-            return Err(inputs::not_open(params.request));
-        };
-        session.change_inputs(|inputs| inputs.hold(params.request))?;
-        Ok(SessionHoldResponse {})
-    }
-
-    /// Subscribes a client to a session's events, resuming after its cursor
-    /// when the session's feed still can, and continues the session's turn
-    /// if the restart that ran this daemon interrupted it.
-    pub(super) async fn attach(
-        &self,
-        query: SessionAttachQuery,
-    ) -> Result<(SessionAttachAnswer, Subscription), RpcError> {
-        self.refuse_when_stopping()?;
-        let SessionAttachQuery {
-            params,
-            after_entry,
-            window,
-            defer_tool_output,
-            ..
-        } = query;
-        // Taken under the turn lock a prompt starts its turn under, so an
-        // attach never sees the last turn's end once the job list says the
-        // next turn runs, and the idle unload never takes a session a client
-        // just attached to.
-        // Applied only if this attach reopens the session: one the daemon
-        // has loaded keeps the environment and setup it opened with.
-        // Its grant is its environment's: an attach names none.
-        let draws = params.setup.surfaces;
-        // Applied to a loaded session too, from its next turn.
-        let prompt = params
-            .setup
-            .system_prompt
-            .as_ref()
-            .map(setup::host_prompt)
-            .transpose()?;
-        let with = OpenWith::under(
-            grant::asked(/*named*/ None, &params.environment)?,
-            &params.environment,
-            params.setup,
-        )?;
-        // A turn the restart interrupted continues first, so the client
-        // attaches to the turn that continues it.
-        let (session, (resumed, attached)) = self
-            .enter_session(&params.session, &with, |session, turn| {
-                let resumed = self.resume_interrupted(session, turn);
-                // Read from every attach, not only one that opens the
-                // session: a `ui` call waits for the user only while a
-                // client that draws surfaces follows the session.
-                let viewer = match draws {
-                    Surfaces::Unsupported => None,
-                    Surfaces::Drawn => session
-                        .background
-                        .surfaces()
-                        .map(|surfaces| surfaces.viewer()),
-                };
-                Ok((
-                    resumed,
-                    session.feed.attach_viewer(
-                        ResumeFrom {
-                            after: params.after.as_ref(),
-                            entry: after_entry.as_ref(),
-                            window,
-                            deferral: defer_tool_output,
-                        },
-                        viewer,
-                    ),
-                ))
-            })
-            .await?;
-        if let Some(prompt) = prompt {
-            host_prompt::apply_when_free(&session, prompt, self.stopping.clone());
-        }
-        if let Some(turn) = resumed {
-            // Spawned before anything awaits, as a prompt's turn is.
-            TurnTask {
-                session: Arc::clone(&session),
-                turn,
-                stopping: self.stopping.clone(),
-            }
-            .spawn_daemon(restart_resume::resume_turn());
-        }
-        Ok(attach_response(&session.workspace, attached))
-    }
-
-    /// Stops every session for the daemon's exit, beginning the stop if
-    /// [`Self::begin_stop`] has not. Stops each turn, waits until
-    /// [`DRAIN_TIMEOUT`] after `stop_requested` for the turns to save and
-    /// the runtimes to tear down, the idle unload's included, and records
-    /// every job still under way as interrupted. Returns whether every turn
-    /// saved and every runtime was torn down in time.
-    pub(super) async fn stop(&self, stop_requested: tokio::time::Instant) -> bool {
-        self.begin_stop(DetachReason::DaemonStopping);
-        let sessions: Vec<_> = self.loaded().drain().map(|(_, session)| session).collect();
-        for session in &sessions {
-            // The turn stops as one its client lost, so the session keeps
-            // what a later daemon resumes (#1661).
-            session.handle.close();
-        }
-        let teardowns = sessions.iter().map(|session| async {
-            // Free once the session's turn saved and recorded its end.
-            let engine = session.engine.lock().await.take();
-            if let Some(engine) = engine {
-                engine.shutdown().await;
-            }
-        });
-        let drained = tokio::time::timeout_at(
-            stop_requested + DRAIN_TIMEOUT,
-            futures_util::future::join(
-                futures_util::future::join_all(teardowns),
-                // The unload decides under the lock `begin_stop` took, so a
-                // session it took from `loaded` is torn down under this.
-                self.unloading.write(),
-            ),
-        )
-        .await;
-        if drained.is_err() {
-            tracing::warn!(
-                timeout = ?DRAIN_TIMEOUT,
-                "turns did not save within DRAIN_TIMEOUT of the stop request; exiting anyway"
-            );
-        }
-        // After the sessions, which close their contexts as they tear down.
-        if let Some(browsers) = &self.browsers {
-            browsers.close().await;
-        }
-        self.jobs.close();
-        drained.is_ok()
-    }
-
-    fn refuse_when_stopping(&self) -> Result<(), RpcError> {
-        if self.stopping.is_cancelled() {
-            Err(stopping())
-        } else {
-            Ok(())
-        }
-    }
-
     /// Takes each session, loaded as its id, out of `loaded` and marks it
     /// unloaded, all or none: none when the daemon is stopping or an id now
     /// names another session; whether it did. Each comes with its turn
@@ -946,6 +965,9 @@ impl Sessions {
         }
         for (id, _, turn) in sessions {
             loaded.remove(*id);
+            if let Some(guest) = turn.guest.take() {
+                guest.cancel();
+            }
             turn.residency = Residency::Unloaded;
         }
         true
@@ -956,41 +978,13 @@ impl Sessions {
         // panic cannot leave it half-changed.
         self.loaded.lock().unwrap_or_else(PoisonError::into_inner)
     }
-}
 
-/// The error for a session job `job` writes, so the daemon must not open it
-/// a second time.
-fn writing(job: &JobId, session: &SessionId) -> RpcError {
-    RpcError::new(
-        ErrorCode::SessionBusy,
-        format!("job {job} is writing session {session}"),
-    )
-}
-
-/// The error a request that needs the session answers while a delete
-/// unloads it.
-fn being_deleted() -> RpcError {
-    RpcError::new(ErrorCode::SessionBusy, "the session is being deleted")
-}
-
-fn stopping() -> RpcError {
-    RpcError::new(ErrorCode::DaemonStopping, "the daemon is stopping")
-}
-
-/// The error a prompt answers when its turn ended, as `outcome` says,
-/// before it began: `TurnEnded`, with the outcome as its data.
-fn ended_early(outcome: &TurnOutcome) -> RpcError {
-    let message = match outcome {
-        TurnOutcome::Failed { error } => error.message.clone(),
-        TurnOutcome::Cancelled => "the turn was cancelled before it started".to_owned(),
-        TurnOutcome::TimedOut { timeout_ms } => {
-            format!("the turn reached its {timeout_ms}ms time limit before it started")
-        }
-        // Only those three end a turn before it begins.
-        _ => "the turn ended before it started".to_owned(),
-    };
-    let data = serde_json::to_value(outcome).expect("a turn outcome serializes");
-    RpcError::new(ErrorCode::TurnEnded, message).with_data(data)
+    /// The session `session` names, if it is one of this daemon's and
+    /// loaded. Takes `loaded`, so not for a caller holding it.
+    fn loaded_at(&self, session: &Addressed) -> Option<Arc<LoadedSession>> {
+        let session = session.local()?;
+        self.loaded().get(session).cloned()
+    }
 }
 
 #[cfg(test)]

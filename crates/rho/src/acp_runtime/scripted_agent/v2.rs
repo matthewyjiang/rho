@@ -4,7 +4,7 @@
 //! the updates it plays between the prompt's acknowledgement and an `idle`
 //! state.
 
-use super::{fake_error, record_request, send_mcp, Record, Signal};
+use super::{fake_error, record_request, send_mcp, Record, Signal, WantsSignIn};
 use agent_client_protocol::{
     schema::ProtocolVersion,
     v2::{schema as v2, ConnectionTo, Responder},
@@ -32,12 +32,26 @@ pub(crate) struct V2Script {
     /// them, as an agent that keeps a value it was asked to change.
     #[serde(default)]
     pub(crate) sticky_config: Vec<String>,
+    /// Later pages of options that show their values a page at a time: a
+    /// `session/set_config_option` whose `_meta` is a page's `after`
+    /// answers with that page in place of its option, moving nothing, as
+    /// Devin Cloud pages `repos` (Devin CLI 3000.17.16, 2026-12-10).
+    #[serde(default)]
+    pub(crate) config_pages: Vec<V2ConfigPage>,
+    /// Right after answering `session/set_config_option`, move the mode
+    /// option to this value and report it, as an agent that changes its
+    /// own mode.
+    #[serde(default)]
+    pub(crate) mode_after_set: Option<String>,
     /// Advertise `session.mcp.acp`.
     #[serde(default)]
     pub(crate) mcp_over_acp: bool,
     /// Advertise `session.prompt.image`.
     #[serde(default)]
     pub(crate) image_prompts: bool,
+    /// Advertise `session.additionalDirectories`.
+    #[serde(default)]
+    pub(crate) added_dirs: bool,
     /// Each prompt plays the next turn, after acknowledging the prompt. A
     /// prompt while a turn plays steers it instead ([`V2Step::AwaitSteer`]).
     pub(crate) turns: Vec<Vec<V2Step>>,
@@ -49,6 +63,15 @@ pub(crate) struct V2Script {
     /// open: `running` goes out before the prompt's answer.
     #[serde(default)]
     pub(crate) hold_steers: bool,
+}
+
+/// A later page of a paged select option ([`V2Script::config_pages`]).
+#[derive(Clone, Serialize, Deserialize)]
+pub(crate) struct V2ConfigPage {
+    /// The `_meta` that asks for it.
+    pub(crate) after: serde_json::Map<String, serde_json::Value>,
+    /// The option as this page shows it, its own `_meta` included.
+    pub(crate) option: v2::SessionConfigOption,
 }
 
 /// A turn's steering: whether a turn plays, so a prompt steers it, and the
@@ -81,11 +104,29 @@ pub(crate) enum V2Step {
         stop_reason: Option<v2::StopReason>,
     },
     /// Signal readiness, await `session/cancel`, then report `idle` with
-    /// `cancelled`.
+    /// `cancelled`, which ends the turn: a prompt then plays the next one.
+    /// A held steering prompt is then refused, as the cancel dropped it.
     Hang,
+    /// Let `millis` of the agent's time pass, on tokio's clock, which a
+    /// test pauses so the time passes at once.
+    Wait { millis: u64 },
+    /// Signal readiness, then send nothing more, as an agent whose
+    /// background work never ends.
+    Rest,
+    /// End the turn's play without a state of its own, as after a scripted
+    /// `idle` update: a prompt then plays the next turn. Signals readiness.
+    Done,
     /// Ask permission, to allow or reject once, for what `title` names,
     /// about the tool call `call` when set, recording the answer.
     Permission {
+        title: String,
+        #[serde(default)]
+        call: Option<Box<v2::ToolCallUpdate>>,
+    },
+    /// Ask permission as [`Self::Permission`] does, then stop waiting for
+    /// the answer (`$/cancel_request`), as Claude does for a call it
+    /// aborts, and play on.
+    WithdrawnPermission {
         title: String,
         #[serde(default)]
         call: Option<Box<v2::ToolCallUpdate>>,
@@ -114,16 +155,26 @@ fn update_from_value<'de, D: serde::Deserializer<'de>>(
 
 pub(super) async fn run(
     script: V2Script,
+    wants_sign_in_at: Option<String>,
     record: Arc<Mutex<Record>>,
     signals: mpsc::UnboundedSender<Signal>,
     transport: impl ConnectTo<Agent> + 'static,
 ) -> Result<(), Error> {
     let options = Arc::new(Mutex::new(script.config_options));
     let turns = Arc::new(Mutex::new(VecDeque::from(script.turns)));
+    let wants_sign_in = Arc::new(WantsSignIn(wants_sign_in_at));
+    let (new_sign_in, resume_sign_in, prompt_sign_in) = (
+        Arc::clone(&wants_sign_in),
+        Arc::clone(&wants_sign_in),
+        wants_sign_in,
+    );
     let cancelled = RunCancellation::new();
     let sticky = script.sticky_config;
+    let pages = script.config_pages;
+    let mode_after_set = script.mode_after_set;
     let mcp_over_acp = script.mcp_over_acp;
     let image_prompts = script.image_prompts;
+    let added_dirs = script.added_dirs;
     let steering = Arc::new(Steering {
         refuse: script.refuse_steers,
         hold: script.hold_steers,
@@ -149,6 +200,9 @@ pub(super) async fn run(
             async move |request: v2::InitializeRequest, responder, _cx| {
                 record_request(&initialize_record, "initialize", &request);
                 let session = v2::SessionCapabilities::new()
+                    .additional_directories(
+                        added_dirs.then(v2::SessionAdditionalDirectoriesCapabilities::new),
+                    )
                     .mcp(
                         mcp_over_acp
                             .then(|| v2::McpCapabilities::new().acp(v2::McpAcpCapabilities::new())),
@@ -169,6 +223,9 @@ pub(super) async fn run(
         .on_receive_request(
             async move |request: v2::NewSessionRequest, responder, cx| {
                 record_request(&new_record, "session/new", &request);
+                if new_sign_in.at("session/new") {
+                    return responder.respond_with_error(Error::auth_required());
+                }
                 let options = new_options.lock().expect("script options").clone();
                 // Before its answer, as an agent that reports the options it
                 // starts with does.
@@ -180,6 +237,9 @@ pub(super) async fn run(
         .on_receive_request(
             async move |request: v2::ResumeSessionRequest, responder, cx| {
                 record_request(&resume_record, "session/resume", &request);
+                if resume_sign_in.at("session/resume") {
+                    return responder.respond_with_error(Error::auth_required());
+                }
                 // A resume sends the session's state before it answers.
                 cx.send_notification(idle(None))?;
                 let options = resume_options.lock().expect("script options").clone();
@@ -191,19 +251,47 @@ pub(super) async fn run(
             async move |request: v2::SetSessionConfigOptionRequest, responder, cx| {
                 record_request(&config_record, "session/set_config_option", &request);
                 let mut options = config_options.lock().expect("script options");
+                if let Some(page) = pages
+                    .iter()
+                    .find(|page| request.meta.as_ref() == Some(&page.after))
+                {
+                    let answer = options
+                        .iter()
+                        .map(|option| match option.config_id == page.option.config_id {
+                            true => page.option.clone(),
+                            false => option.clone(),
+                        })
+                        .collect();
+                    return responder.respond(v2::SetSessionConfigOptionResponse::new(answer));
+                }
                 if !sticky.contains(&request.config_id.to_string()) {
                     set_option(&mut options, &request)?;
                     // A change is also reported before the answer, as
                     // claude-agent-acp 0.114.0 does.
                     cx.send_notification(options_changed(&options))?;
                 }
-                responder.respond(v2::SetSessionConfigOptionResponse::new(options.clone()))
+                responder.respond(v2::SetSessionConfigOptionResponse::new(options.clone()))?;
+                if let Some(mode) = &mode_after_set {
+                    let moved = v2::SetSessionConfigOptionRequest::new(
+                        SESSION.to_owned(),
+                        "mode",
+                        v2::SessionConfigOptionValue::Id {
+                            value: mode.clone().into(),
+                        },
+                    );
+                    set_option(&mut options, &moved)?;
+                    cx.send_notification(options_changed(&options))?;
+                }
+                Ok(())
             },
             agent_client_protocol::on_receive_request!(),
         )
         .on_receive_request(
             async move |request: v2::PromptRequest, responder, cx| {
                 record_request(&prompt_record, "session/prompt", &request);
+                if prompt_sign_in.at("session/prompt") {
+                    return responder.respond_with_error(Error::auth_required());
+                }
                 if steering.playing.load(std::sync::atomic::Ordering::SeqCst) {
                     // The turn plays on either way.
                     steering.steered.notify_one();
@@ -348,42 +436,48 @@ async fn play_turn(
                 let _ = signals.send(Signal::Waiting);
                 steering.steered.notified().await;
             }
+            V2Step::Wait { millis } => {
+                tokio::time::sleep(std::time::Duration::from_millis(millis)).await;
+            }
+            V2Step::Done => {
+                steering
+                    .playing
+                    .store(false, std::sync::atomic::Ordering::SeqCst);
+                let _ = signals.send(Signal::Waiting);
+                return Ok(());
+            }
+            V2Step::Rest => {
+                let _ = signals.send(Signal::Waiting);
+                std::future::pending::<()>().await;
+            }
             V2Step::Hang => {
                 let _ = signals.send(Signal::Waiting);
                 cancelled.cancelled().await;
-                return cx.send_notification(idle(Some(v2::StopReason::Cancelled)));
+                // The turn ended: a prompt now plays the next one.
+                steering
+                    .playing
+                    .store(false, std::sync::atomic::Ordering::SeqCst);
+                cx.send_notification(idle(Some(v2::StopReason::Cancelled)))?;
+                let held = steering.held.lock().expect("held steer").take();
+                return match held {
+                    Some(held) => held.respond_with_error(fake_error("the cancel dropped it")),
+                    None => Ok(()),
+                };
             }
             V2Step::Permission { title, call } => {
-                let subject = call.map(|call| {
-                    v2::RequestPermissionSubject::ToolCall(Box::new(
-                        v2::ToolCallPermissionSubject::new(*call),
-                    ))
-                });
                 let answer = cx
-                    .send_request(
-                        v2::RequestPermissionRequest::new(
-                            SESSION.to_owned(),
-                            title,
-                            vec![
-                                v2::PermissionOption::new(
-                                    "allow",
-                                    "Allow",
-                                    v2::PermissionOptionKind::AllowOnce,
-                                ),
-                                v2::PermissionOption::new(
-                                    "reject",
-                                    "Reject",
-                                    v2::PermissionOptionKind::RejectOnce,
-                                ),
-                            ],
-                        )
-                        .subject(subject),
-                    )
+                    .send_request(permission_ask(title, call))
                     .block_task()
                     .await?;
                 record.lock().expect("script record").push_reply(
                     serde_json::json!({"method": "session/request_permission", "result": answer}),
                 );
+            }
+            V2Step::WithdrawnPermission { title, call } => {
+                let asked = cx.send_request(permission_ask(title, call));
+                asked.cancellation_handle().cancel()?;
+                // However it is answered, nobody reads it.
+                let _ = asked.block_task().await;
             }
             V2Step::Form { request } => {
                 let answer = cx.send_request(*request).block_task().await?;
@@ -397,4 +491,19 @@ async fn play_turn(
         }
     }
     Err(fake_error("script turn has no idle step"))
+}
+
+/// The ask to allow or reject once what `title` names, about `call`.
+fn permission_ask(
+    title: String,
+    call: Option<Box<v2::ToolCallUpdate>>,
+) -> v2::RequestPermissionRequest {
+    let subject = call.map(|call| {
+        v2::RequestPermissionSubject::ToolCall(Box::new(v2::ToolCallPermissionSubject::new(*call)))
+    });
+    let options = vec![
+        v2::PermissionOption::new("allow", "Allow", v2::PermissionOptionKind::AllowOnce),
+        v2::PermissionOption::new("reject", "Reject", v2::PermissionOptionKind::RejectOnce),
+    ];
+    v2::RequestPermissionRequest::new(SESSION.to_owned(), title, options).subject(subject)
 }

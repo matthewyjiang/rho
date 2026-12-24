@@ -1,7 +1,8 @@
 //! Operating system credential store backed by the platform keyring.
 //!
-//! Large secrets are chunked on platforms with entry-size limits. Behavior is
-//! unchanged from the historical [`super::OsCredentialStore`] implementation.
+//! Large secrets are chunked on platforms with entry-size limits. A read
+//! that races another process replacing or deleting a secret, chunked or
+//! not, reads what that process left ([`read_secret`]).
 
 use std::{
     collections::HashMap,
@@ -110,19 +111,7 @@ impl OsCredentialStore {
     }
 
     fn load_chunked_secret(account: &str) -> CredentialResult<Option<String>> {
-        let Some(manifest) = Self::get_entry_secret(&Self::chunk_manifest_account(account))? else {
-            return Ok(None);
-        };
-        let chunk_set = ChunkSet::parse(&manifest)?;
-        let mut secret = String::new();
-        for index in 0..chunk_set.count() {
-            let chunk = Self::get_entry_secret(&chunk_set.account_name(account, index))?
-                .ok_or_else(|| {
-                    CredentialError::InvalidData(format!("missing credential chunk {index}"))
-                })?;
-            secret.push_str(&chunk);
-        }
-        Ok(Some(secret))
+        read_chunked_secret(account, Self::get_entry_secret)
     }
 
     fn set_chunked_secret(account: &str, secret: &str) -> CredentialResult<()> {
@@ -257,6 +246,81 @@ impl ChunkSet {
     }
 }
 
+/// How many times one read of a chunked secret starts over because a writer
+/// replaced or deleted it meanwhile.
+//
+// A tripwire, not a tuned value: each start-over needs another whole write
+// of the same account to land within one read. Those writes are a person
+// running `rho daemon token` (serialized by its lock) or logging in, or a
+// provider's token refresh, so even two in a row are rare. Past this many,
+// something rewrites the account in a loop, and the read fails naming the
+// limit instead of chasing it forever.
+const CHUNKED_READ_RESTARTS: usize = 16;
+
+/// Reads `account` through `get`: its chunked secret, else its plain entry.
+///
+/// A writer that turns a plain secret into a chunked one points the manifest
+/// at the new chunks before it deletes the plain entry. So a read that found
+/// no manifest and then no plain entry raced that writer, and the manifest
+/// now names the secret: it is read once more.
+fn read_secret(
+    account: &str,
+    get: impl Fn(&str) -> CredentialResult<Option<String>>,
+) -> CredentialResult<Option<String>> {
+    if let Some(secret) = read_chunked_secret(account, &get)? {
+        return Ok(Some(secret));
+    }
+    match get(account)? {
+        Some(secret) => Ok(Some(secret)),
+        None => read_chunked_secret(account, &get),
+    }
+}
+
+/// Reads `account`'s chunked secret through `get`, or `None` when it has no
+/// chunk manifest.
+///
+/// A writer replaces a chunked secret by writing the new chunks under a new
+/// batch, pointing the manifest at them, and only then deleting the old
+/// batch; a delete removes the manifest before the chunks. So a read that
+/// started from the old manifest can find a chunk of its batch gone. That is
+/// a replaced or deleted secret, not a damaged one: the manifest no longer
+/// names that batch, so the read starts over from the manifest. A chunk
+/// missing from the batch the manifest still names is damage.
+fn read_chunked_secret(
+    account: &str,
+    get: impl Fn(&str) -> CredentialResult<Option<String>>,
+) -> CredentialResult<Option<String>> {
+    let manifest_account = OsCredentialStore::chunk_manifest_account(account);
+    let mut manifest = get(&manifest_account)?;
+    let mut restarts = 0;
+    'read: loop {
+        let Some(read_from) = manifest else {
+            return Ok(None);
+        };
+        if restarts > CHUNKED_READ_RESTARTS {
+            return Err(CredentialError::InvalidData(format!(
+                "credential {account} kept changing while it was read: it was rewritten more than CHUNKED_READ_RESTARTS ({CHUNKED_READ_RESTARTS}) times during one read"
+            )));
+        }
+        let chunk_set = ChunkSet::parse(&read_from)?;
+        let mut secret = String::new();
+        for index in 0..chunk_set.count() {
+            let Some(chunk) = get(&chunk_set.account_name(account, index))? else {
+                manifest = get(&manifest_account)?;
+                if manifest.as_deref() == Some(read_from.as_str()) {
+                    return Err(CredentialError::InvalidData(format!(
+                        "missing credential chunk {index}"
+                    )));
+                }
+                restarts += 1;
+                continue 'read;
+            };
+            secret.push_str(&chunk);
+        }
+        return Ok(Some(secret));
+    }
+}
+
 fn parse_chunk_count(count: &str) -> CredentialResult<usize> {
     count.parse::<usize>().map_err(|err| {
         CredentialError::InvalidData(format!("invalid credential chunk manifest: {err}"))
@@ -351,10 +415,7 @@ impl CredentialStore for OsCredentialStore {
     }
 
     fn get_secret_fresh(&self, account: &str) -> CredentialResult<Option<String>> {
-        match Self::load_chunked_secret(account)? {
-            Some(secret) => Ok(Some(secret)),
-            None => Self::get_entry_secret(account),
-        }
+        read_secret(account, Self::get_entry_secret)
     }
 
     fn set_secret(&self, account: &str, secret: &str) -> CredentialResult<()> {

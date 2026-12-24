@@ -14,6 +14,8 @@ fn job(id: &str, kind: JobKind, session: &str, state: JobState) -> JobSummary {
         state,
         workspace: PathBuf::from("/work"),
         parent: None,
+        parent_address: None,
+        started_by_machine: None,
         session: Some(wire::SessionId::new(session)),
         run: None,
         workflow_run: None,
@@ -28,6 +30,8 @@ fn job(id: &str, kind: JobKind, session: &str, state: JobState) -> JobSummary {
         worktree: None,
         worktree_stale: false,
         child: None,
+        seen: Default::default(),
+        prompted_by: None,
     }
 }
 

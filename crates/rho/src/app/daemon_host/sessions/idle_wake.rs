@@ -1,5 +1,6 @@
 //! Wakes an idle session whose client asked for it (`idle_wake: turn`, as
-//! the TUI does) when its background work finishes: the daemon starts a
+//! the TUI does), or that another session started as an agent that
+//! reports to its starter (see `open`), when its background work finishes: the daemon starts a
 //! turn of its own, with no prompt, whose first boundary gives the model
 //! the result. A session an agent of another runtime runs is woken alike
 //! for the work of the tools it is served; its delivery turn sends the
@@ -39,7 +40,8 @@ use rho_sdk::CancellationToken;
 use tokio::sync::watch;
 
 use super::{
-    awaited::AwaitedWork, DaemonTurn, Entered, LoadedSession, OpenWith, Sessions, TurnTask,
+    awaited::AwaitedWork, restart_resume, DaemonTurn, Entered, LoadedSession, OpenWith, Sessions,
+    TurnTask,
 };
 use crate::app::session_runtime::{BackgroundWait, SessionRuntime};
 
@@ -59,8 +61,8 @@ impl IdleWatch {
     }
 
     /// The wake state of a session whose background work waits as `wait`,
-    /// whatever runs its turns: only one whose client takes the turns the
-    /// daemon starts is woken.
+    /// whatever runs its turns: only one the daemon takes turns for is
+    /// woken.
     pub(super) fn for_wait(wait: BackgroundWait) -> Option<Self> {
         match wait {
             BackgroundWait::HoldPrompt | BackgroundWait::HostWakes => None,
@@ -75,6 +77,19 @@ impl IdleWatch {
     /// another.
     pub(super) fn turn_ended(&self) {
         self.turns_ended.send_modify(|ended| *ended += 1);
+    }
+
+    /// The watcher looks again for results to deliver, as once a turn
+    /// ended: a hold on them was given back.
+    pub(super) fn look_again(&self) {
+        self.turn_ended();
+    }
+
+    /// How many times the watcher was told to look again, turn ends
+    /// included.
+    #[cfg(test)]
+    pub(super) fn looks(&self) -> u64 {
+        *self.turns_ended.borrow()
     }
 }
 
@@ -125,6 +140,21 @@ impl Sessions {
         if session.wake_held() || !background.has_result() {
             return None;
         }
+        // A turn the restart interrupted continues first, here when its
+        // session's results wait before the attach that reopened it starts
+        // it (see `restart_resume`); it takes them at its first boundary.
+        if let Some(turn) = self.resume_interrupted(session, &mut slot) {
+            drop(slot);
+            let id = turn.id.clone();
+            TurnTask {
+                session: Arc::clone(session),
+                turn,
+                stopping: self.stopping.clone(),
+                pull_requests: self.pull_requests.service().clone(),
+            }
+            .spawn_daemon(restart_resume::resume_turn());
+            return Some(id);
+        }
         let grant = self.jobs.grant_of(&session.job)?;
         let with = OpenWith {
             // The environment and grant the last prompt brought.
@@ -135,7 +165,12 @@ impl Sessions {
         // A busy session delivers at its turn's boundaries, and the watcher
         // looks again once that turn ended.
         let Ok(Entered::Started(turn)) = self.start_turn(
-            session, &mut slot, &with, /*key*/ None, /*limit*/ None,
+            session,
+            &mut slot,
+            &with,
+            /*key*/ None,
+            /*limit*/ None,
+            Some(background.wakes_as()),
         ) else {
             return None;
         };
@@ -145,6 +180,7 @@ impl Sessions {
             session: Arc::clone(session),
             turn,
             stopping: self.stopping.clone(),
+            pull_requests: self.pull_requests.service().clone(),
         }
         .spawn_daemon(DaemonTurn::delivery());
         Some(id)

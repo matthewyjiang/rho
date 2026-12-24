@@ -43,11 +43,11 @@ fn running_card_ignores_call_rows() {
 }
 
 // Covers: finished cards are the script with the call count, live and replayed
-// alike (replay has no count); a failed script names its error, not its prints.
+// alike (a count an older rho did not save is left out); a failed script names its error, not its prints.
 // Owner: codemode presenter.
 #[test]
 fn finished_card_is_the_script() {
-    use crate::app::interactive_presenter::InteractiveToolPresenter;
+    use crate::{app::interactive_presenter::InteractiveToolPresenter, session::tree::ShownOutput};
     use rho_sdk::{model::ToolCall, tool::ToolOutput, ToolCallId, ToolCompletion};
 
     let call = ToolCall::new(
@@ -67,9 +67,18 @@ fn finished_card_is_the_script() {
     let want = expected(ToolCardStatus::Ok, Some("3 calls"), &script);
     assert_eq!(live.presentation, want.into());
 
-    let replayed = presenter.historical(&call, /*ok*/ true, "printed line");
-    let want = expected(ToolCardStatus::Ok, None, &script);
-    assert_eq!(replayed.presentation, want.into());
+    let saved = ShownOutput {
+        call: call.id.clone(),
+        newer: 0,
+        diff: None,
+        script_calls: Some(3),
+        surfaces: Vec::new(),
+    };
+    for (shown, count) in [(Some(&saved), Some("3 calls")), (None, None)] {
+        let replayed = presenter.historical(&call, /*ok*/ true, "printed line", shown);
+        let want = expected(ToolCardStatus::Ok, count, &script);
+        assert_eq!(replayed.presentation, want.into());
+    }
 
     presenter.proposed(call.clone());
     let failed_output = ToolOutput::text("[output truncated] printed line")

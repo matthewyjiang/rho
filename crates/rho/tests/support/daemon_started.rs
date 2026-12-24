@@ -1,20 +1,28 @@
 //! Sessions another session starts (#1714): the daemon records the job
 //! writing the starting session as the new session's parent, and the new
 //! session's turns wait for capacity in the daemon-wide agent budget, as
-//! subagent runs do. A new session opens in the permission mode and on the
-//! model a person chose for the sessions its parent starts, and keeps that
-//! choice for the sessions it starts.
+//! subagent runs do. A new session opens in the permission mode, on the
+//! model and at the reasoning level a person chose for the sessions its
+//! parent starts, and keeps that choice for the sessions it starts.
 
 use pretty_assertions::assert_eq;
 use rho_protocol::{
-    methods::{JobList, SessionCancel, SessionConfigure, SessionNew},
-    AgentRuntime, Budget, ChildInfo, ChildRole, Client, JobListParams, JobState, JobSummary,
-    PermissionMode, QueuePlace, SessionCancelParams, SessionChange, SessionConfigureParams,
-    SessionEvent, SessionId, SessionNewParams, SessionNewResponse, SessionOptions, SessionSetup,
-    StartedSessionDefaults,
+    methods::{
+        ConfigGet, ConfigSchemaAnswered, ConfigSet, JobList, SessionCancel, SessionConfigure,
+        SessionList, SessionNew,
+    },
+    AgentRuntime, Budget, ChildInfo, ChildRole, Client, ConfigGetParams, ConfigLayer,
+    ConfigNamespace, ConfigSchemaParams, ConfigSetParams, IdleWake, JobListParams, JobState,
+    JobSummary, MessageOrigin, PermissionMode, QueuePlace, ReasoningLevel, SessionCancelParams,
+    SessionChange, SessionConfigureParams, SessionEvent, SessionId, SessionListParams,
+    SessionNewParams, SessionNewResponse, SessionOptions, SessionSetup, SettingChange, SettingKey,
+    SettingValue, StartedSessionDefaults,
 };
 
-use super::sessions::{answer, blue, settled_job, Follower, Sandbox};
+use super::{
+    message_origins::replayed_user_messages,
+    sessions::{answer, blue, settled, settled_job, Follower, Sandbox, UNLOAD_SOON},
+};
 
 /// A `tool-call` fixture prompt that runs bash until `go` exists in its
 /// workspace.
@@ -35,17 +43,21 @@ async fn start_child(sandbox: &Sandbox, client: &Client, parent: &SessionId) -> 
 /// answer.
 async fn open_child(sandbox: &Sandbox, client: &Client, parent: &SessionId) -> SessionNewResponse {
     client
-        .request::<SessionNew>(&SessionNewParams {
-            cwd: sandbox.workspace.clone(),
-            environment: sandbox.client_environment(),
-            agent: None,
-            setup: SessionSetup::default(),
-            parent: Some(parent.clone()),
-            grant: None,
-            worktree: false,
-        })
+        .request::<SessionNew>(&child_request(sandbox, parent))
         .await
         .unwrap()
+}
+
+fn child_request(sandbox: &Sandbox, parent: &SessionId) -> SessionNewParams {
+    SessionNewParams {
+        cwd: sandbox.workspace.clone(),
+        environment: sandbox.client_environment(),
+        agent: None,
+        setup: SessionSetup::default(),
+        parent: Some(parent.clone()),
+        grant: None,
+        worktree: false,
+    }
 }
 
 /// Applies `change` to `session`; its options then.
@@ -124,9 +136,19 @@ async fn sessions_a_session_starts_are_its_children_and_share_the_agent_budget()
             position,
         })
     };
-    // A session opened with no agent named runs as the default agent.
-    let started =
-        || Some(ChildInfo::new(ChildRole::Started).running_as("default", AgentRuntime::Rho));
+    // A session opened with no agent named runs as the default agent, and
+    // shows as its prompt from the moment it queues, cut at a word to 80
+    // characters.
+    let started = || {
+        Some(
+            ChildInfo::new(ChildRole::Started)
+                .running_as("default", AgentRuntime::Rho)
+                .titled(
+                    r#"{"id":"bash","name":"bash","arguments":{"command":"while [ ! -e go ]; do sleep…"#
+                        .to_owned(),
+                ),
+        )
+    };
     assert_eq!(
         queued.map(|job| (job.parent, job.child, job.state, job.queue)),
         [
@@ -171,6 +193,135 @@ async fn sessions_a_session_starts_are_its_children_and_share_the_agent_budget()
             (JobState::Cancelled, None),
             (JobState::Queued, place(1)),
             [(JobState::Completed, None), (JobState::Completed, None)],
+        ),
+        "log:\n{}",
+        sandbox.isolated.daemon_log()
+    );
+}
+
+/// Sets `behavior.agent_concurrency` to `value`, as a client's settings
+/// screen does.
+async fn set_agent_concurrency(client: &Client, value: SettingValue) {
+    let namespace = ConfigNamespace::Agent;
+    let revision = client
+        .request::<ConfigGet>(&ConfigGetParams {
+            namespace: namespace.clone(),
+        })
+        .await
+        .unwrap()
+        .revision;
+    client
+        .request::<ConfigSet>(&ConfigSetParams {
+            namespace,
+            layer: ConfigLayer::Global,
+            revision,
+            writer: None,
+            changes: vec![SettingChange::Set {
+                key: SettingKey::new("behavior.agent_concurrency"),
+                value,
+            }],
+        })
+        .await
+        .unwrap();
+}
+
+// Covers: the schema says the agent cap can be turned off; turning it off
+// starts the turn waiting on it at once, and a number set again leaves both
+// running while the next one queues.
+// Owner: daemon settings and the shared agent budget.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn turning_the_agent_cap_off_and_on_applies_at_once() {
+    let sandbox = Sandbox::new();
+    sandbox.set_config("bypass", "agent_concurrency = 1\n");
+    let client = sandbox.start_daemon("tool-call").await;
+    let schema = client
+        .request::<ConfigSchemaAnswered>(&ConfigSchemaParams {})
+        .await
+        .unwrap();
+    assert_eq!(
+        schema.unlimited,
+        [SettingKey::new("behavior.agent_concurrency")]
+    );
+    let parent = sandbox.new_session(&client).await;
+    let [first, second, third] = [
+        start_child(&sandbox, &client, &parent).await,
+        start_child(&sandbox, &client, &parent).await,
+        start_child(&sandbox, &client, &parent).await,
+    ];
+    let reaches = async |session: &SessionId, state: JobState| {
+        sandbox
+            .poll_until("the turn to get there", async || {
+                (job_of(&client, session).await.state == state).then_some(())
+            })
+            .await;
+    };
+    sandbox.prompt_tool_call(&client, &first, &blocked()).await;
+    reaches(&first, JobState::Running).await;
+    sandbox.prompt_tool_call(&client, &second, &blocked()).await;
+    reaches(&second, JobState::Queued).await;
+
+    let unlimited = SettingValue::Text(SettingValue::UNLIMITED.into());
+    set_agent_concurrency(&client, unlimited).await;
+    reaches(&second, JobState::Running).await;
+
+    set_agent_concurrency(&client, SettingValue::Integer(1)).await;
+    sandbox.prompt_tool_call(&client, &third, &blocked()).await;
+    reaches(&third, JobState::Queued).await;
+    assert_eq!(
+        [
+            job_of(&client, &first).await.state,
+            job_of(&client, &second).await.state
+        ],
+        [JobState::Running, JobState::Running],
+    );
+    std::fs::write(sandbox.workspace.join("go"), "").unwrap();
+    for session in [&first, &second, &third] {
+        settled_job(&sandbox, &client, session).await;
+    }
+}
+
+// Covers: a session a `sessions new` call starts shows in the job list as
+// the first line of its prompt, as plain text, until it is titled, and
+// keeps it when no title lands; the session list labels it with its first
+// message as plain text too. A miss lists the child untitled, so clients
+// fall back to the raw prompt, Markdown and all.
+// Owner: daemon session jobs, session catalog.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_started_session_shows_its_prompts_plain_first_line_until_titled() {
+    let sandbox = Sandbox::new();
+    // Its title model titles no first message holding
+    // `fixture-untitled-session`.
+    let client = sandbox.start_titling_daemon("tool-call").await;
+    let parent = sandbox.new_session(&client).await;
+    let prompt = "# Fix the **parser** in `lexer.rs`\n\nSee [the issue](https://example.com/1). \
+                  fixture-untitled-session";
+    let start = serde_json::json!({
+        "id": "start",
+        "name": "sessions",
+        "arguments": {"action": "new", "workspace": sandbox.workspace, "prompt": prompt},
+    });
+    sandbox.prompt_tool_call(&client, &parent, &start).await;
+    let parent_job = settled_job(&sandbox, &client, &parent).await.id;
+    let started = settled(&sandbox, &client, |job| {
+        job.parent.as_ref() == Some(&parent_job)
+            && job.child.as_ref().map(|child| child.role) == Some(ChildRole::Started)
+    })
+    .await;
+    let session = started.session.clone().expect("a session job");
+    let listed = client
+        .request::<SessionList>(&SessionListParams::default())
+        .await
+        .unwrap()
+        .sessions
+        .into_iter()
+        .find(|summary| summary.session == session)
+        .and_then(|summary| summary.first_user_message);
+
+    assert_eq!(
+        (started.child.and_then(|child| child.title), listed),
+        (
+            Some("Fix the parser in lexer.rs".to_owned()),
+            Some("Fix the parser in lexer.rs See the issue. fixture-untitled-session".to_owned()),
         ),
         "log:\n{}",
         sandbox.isolated.daemon_log()
@@ -395,13 +546,102 @@ async fn a_started_session_waiting_for_a_person_lends_its_slot() {
     );
 }
 
-// Covers: the permission mode and model a person chose for the sessions a
-// session starts outlast a daemon restart, and a reset replay of that
-// session reports them; a session it starts then opens in that mode on
-// that model, and keeps them as its own choice, so a session that one
-// starts does too. The choosing session itself, and a session it started
-// before it chose, keep no settings of their own: after the restart both
-// follow the config's new mode.
+// Covers: a starter's choices must yield to a plugin agent's own model
+// and reasoning independently, whether set in its file or in config.
+// Owner: daemon setup of started sessions.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_started_session_keeps_the_agents_model_and_reasoning() {
+    let sandbox = Sandbox::new();
+    let plugin = sandbox.isolated.home.join(".agents/plugins/kit");
+    let agents = plugin.join("io.github.matthewyjiang.rho/agents");
+    std::fs::create_dir_all(&agents).unwrap();
+    std::fs::write(
+        plugin.join("plugin.json"),
+        r#"{"$schema":"https://agent-plugins.org/schemas/1.0.0/plugin.schema.json","name":"kit","version":"1.0.0"}"#,
+    )
+    .unwrap();
+    let cases = [
+        ("inheriting", "", "grok-4.7", ReasoningLevel::Low),
+        (
+            "declared",
+            "model: grok-4.6\nreasoning: high\n",
+            "grok-4.6",
+            ReasoningLevel::High,
+        ),
+        ("configured", "", "grok-4.6", ReasoningLevel::High),
+        ("model-only", "", "grok-4.6", ReasoningLevel::Low),
+    ];
+    for (id, fields, ..) in cases {
+        std::fs::write(
+            agents.join(format!("{id}.md")),
+            format!("---\ndescription: Fixture agent\n{fields}---\n\nDo the task.\n"),
+        )
+        .unwrap();
+    }
+    sandbox.set_config(
+        "supervised",
+        r#"[internal_agents.configured]
+provider = "xai"
+model = "grok-4.6"
+reasoning = "high"
+
+[internal_agents.model-only]
+provider = "xai"
+model = "grok-4.6"
+"#,
+    );
+    let client = sandbox.start_daemon("fixed").await;
+    let mut environment = sandbox.isolated.command_env();
+    environment.push(("XAI_API_KEY".into(), "fixture-only".into()));
+    let parent = sandbox.new_session(&client).await;
+    let chosen = rho_protocol::ModelRef {
+        provider: "xai".into(),
+        model: "grok-4.7".into(),
+    };
+    configure(
+        &client,
+        &parent,
+        SessionChange::StartedSessionModel {
+            model: Some(chosen),
+        },
+    )
+    .await;
+    configure(
+        &client,
+        &parent,
+        SessionChange::StartedSessionReasoning {
+            level: Some(ReasoningLevel::Low),
+        },
+    )
+    .await;
+    for (agent, _, model, level) in cases {
+        let options = client
+            .request::<SessionNew>(&SessionNewParams {
+                agent: Some(agent.to_owned()),
+                environment: environment.iter().cloned().collect(),
+                ..child_request(&sandbox, &parent)
+            })
+            .await
+            .unwrap()
+            .options;
+        assert_eq!(
+            (
+                options.model.current.model.as_str(),
+                options.reasoning.unwrap().current
+            ),
+            (model, level),
+            "{agent}"
+        );
+    }
+}
+
+// Covers: the permission mode, model and reasoning level a person chose for
+// the sessions a session starts outlast a daemon restart, and a reset
+// replay of that session reports them; a session it starts then opens in
+// that mode on that model at that level, and keeps them as its own choice,
+// so a session that one starts does too. The choosing session itself, and
+// a session it started before it chose, keep no settings of their own:
+// after the restart both follow the config's new mode.
 // Owner: daemon sessions other sessions start.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_started_session_opens_with_what_a_person_chose_for_its_parent() {
@@ -443,6 +683,14 @@ auth = "xai-oauth"
         },
     )
     .await;
+    configure(
+        &client,
+        &parent,
+        SessionChange::StartedSessionReasoning {
+            level: Some(ReasoningLevel::High),
+        },
+    )
+    .await;
     drop(client);
     let stop = sandbox
         .rho("fixed")
@@ -465,9 +713,17 @@ auth = "xai-oauth"
         (
             options.permission_mode.current,
             options.model.current.clone(),
+            options
+                .reasoning
+                .as_ref()
+                .map(|reasoning| reasoning.current),
         )
     };
-    let chosen = (PermissionMode::Auto, configured.clone());
+    let chosen = (
+        PermissionMode::Auto,
+        configured.clone(),
+        Some(ReasoningLevel::High),
+    );
     assert_eq!(
         (
             parent_options.permission_mode.current,
@@ -482,7 +738,9 @@ auth = "xai-oauth"
             Some(SessionEvent::StartedSessionDefaults(
                 StartedSessionDefaults {
                     permission_mode: Some(PermissionMode::Auto),
+                    runtime: None,
                     model: Some(configured),
+                    reasoning: Some(ReasoningLevel::High),
                 }
             )),
             chosen.clone(),
@@ -502,9 +760,7 @@ auth = "xai-oauth"
 async fn a_cleared_choice_stays_cleared_once_the_session_reopens() {
     let sandbox = Sandbox::new();
     sandbox.set_config("bypass", "");
-    let client = sandbox
-        .start_daemon_with("fixed", &["--unload-idle-after", "200ms"])
-        .await;
+    let client = sandbox.start_daemon_with("fixed", &UNLOAD_SOON).await;
     let parent = sandbox.new_session(&client).await;
     let mode = |mode| SessionChange::StartedSessionPermissionMode { mode };
     // Kept attached, so the session stays loaded until the change applied.
@@ -543,9 +799,7 @@ async fn a_cleared_choice_stays_cleared_once_the_session_reopens() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_rebound_child_lists_its_new_agent_once_it_unloads() {
     let sandbox = Sandbox::new();
-    let client = sandbox
-        .start_daemon_with("fixed", &["--unload-idle-after", "200ms"])
-        .await;
+    let client = sandbox.start_daemon_with("fixed", &UNLOAD_SOON).await;
     let parent = sandbox.new_session(&client).await;
     let child = start_child(&sandbox, &client, &parent).await;
     sandbox
@@ -613,4 +867,92 @@ async fn a_session_an_ended_subagent_starts_takes_its_owners_choice() {
         "log:\n{}",
         sandbox.isolated.daemon_log()
     );
+}
+
+// Covers: a message one session sends another, which the daemon accepted
+// while its turn waits for a slot, is in that session once after the daemon
+// stopped or restarted, though nothing of the session was saved before. A
+// restart also continues its turn, where a client takes the daemon's turns.
+// Owner: daemon session turns and the shared agent budget.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_message_accepted_while_waiting_for_a_slot_outlives_the_daemon() {
+    const MESSAGE: &str = "look at the parser next";
+    let taking_turns = || SessionSetup {
+        idle_wake: IdleWake::Turn,
+        ..SessionSetup::default()
+    };
+    for (ending, state) in [
+        ("stop", JobState::Interrupted),
+        ("restart", JobState::Completed),
+    ] {
+        let sandbox = Sandbox::new();
+        sandbox.set_config("bypass", "agent_concurrency = 1\n");
+        let client = sandbox.start_daemon("tool-call").await;
+        let sender = sandbox.new_session(&client).await;
+        let running = start_child(&sandbox, &client, &sender).await;
+        let receiver = client
+            .request::<SessionNew>(&SessionNewParams {
+                setup: taking_turns(),
+                ..child_request(&sandbox, &sender)
+            })
+            .await
+            .unwrap()
+            .session;
+        let reaches = async |session: &SessionId, state: JobState| {
+            sandbox
+                .poll_until("the turn to get there", async || {
+                    (job_of(&client, session).await.state == state).then_some(())
+                })
+                .await;
+        };
+        sandbox
+            .prompt_tool_call(&client, &running, &blocked())
+            .await;
+        reaches(&running, JobState::Running).await;
+        let send = serde_json::json!({
+            "id": "send",
+            "name": "sessions",
+            "arguments": {"action": "prompt", "session": receiver, "prompt": MESSAGE},
+        });
+        sandbox.prompt_tool_call(&client, &sender, &send).await;
+        reaches(&receiver, JobState::Queued).await;
+        reaches(&sender, JobState::Completed).await;
+
+        let ended = sandbox
+            .rho("tool-call")
+            .args(["daemon", ending])
+            .status()
+            .unwrap();
+        assert!(ended.success(), "log:\n{}", sandbox.isolated.daemon_log());
+        if ending == "stop" {
+            sandbox.start_daemon("tool-call").await;
+        }
+
+        let client = sandbox.connect().await;
+        // Its client comes back, which a restart waits for to go on.
+        let _attached = Follower::attach_with_setup(
+            &sandbox,
+            &receiver,
+            Vec::new(),
+            /*after*/ None,
+            taking_turns(),
+        )
+        .await;
+        let ended_as = settled_job(&sandbox, &client, &receiver).await.state;
+        let (_client, _notifications, shown) = replayed_user_messages(&sandbox, &receiver).await;
+        let senders: Vec<_> = shown
+            .into_iter()
+            .filter(|(text, _)| text == MESSAGE)
+            .map(|(_, origin)| match origin {
+                Some(MessageOrigin::Session { id, .. }) => Some(id),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            (ended_as, senders),
+            (state, vec![Some(sender)]),
+            "{ending}, log:\n{}",
+            sandbox.isolated.daemon_log()
+        );
+    }
 }

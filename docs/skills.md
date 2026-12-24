@@ -1,4 +1,6 @@
-# Skills
+---
+title: Skills
+---
 
 Skills give Rho reusable instructions for a task. Each skill lives in a
 `SKILL.md` file. Rho shows the model each skill's name and description through
@@ -105,6 +107,9 @@ Open the new file and follow the format above. To add a third-party skill, copy
 its directory into one of these locations.
 Read its instructions before you use it.
 
+A frontend can also list, add, edit and delete the skills of the two user
+folders through the daemon; see [the protocol](/protocol#skills).
+
 Plugin-owned skills arrive through [Agent Plugin packages](/integrations/plugins)
 (`rho plugins install` / `link`). Those skills keep the package as their owner
 and sit below every loose skill location in precedence. Loose skills and
@@ -123,8 +128,10 @@ choose them:
   `skill` calls before the first model request. Other text stays prose, so
   `$20` and `$HOME` are left alone. In the interactive TUI, typing `$` opens a
   skill palette, and `tab` completes the selected name.
-- Start a prompt with `/skill:<name>`. That skill loads first, followed by any
-  skills the rest of the prompt mentions.
+- In the interactive TUI, start a prompt with `/skill:<name>`. That skill loads
+  first, followed by any skills the rest of the prompt mentions. Elsewhere, as in
+  `rho run` and frontends of the daemon, `/skill:<name>` is plain text: start the
+  prompt with `/$<name>` instead.
 
 Mentions load only for prompts you send, including queued follow-ups. A
 steering message sent during a turn and the prompts that
@@ -133,15 +140,16 @@ the same rule; see [Agent Client Protocol](/integrations/acp/reference#skills).
 
 ## Built-in skills
 
-Rho includes three built-in skills:
+Rho includes four built-in skills:
 
 | Skill | Use |
 | --- | --- |
 | `rho-config` | Configure Rho, including models, providers, credentials, aliases, permission mode, and direct config-file edits |
 | `rho-agent-creator` | Power `/agents create` and `/create-agent`, including guided setup for `claude-cli` and `antigravity` delegated runtimes |
+| `rho-init` | Power `/init`, which creates or updates a repository's `AGENTS.md` |
 | `rho-workflow-authoring` | Write and operate deterministic, resumable Starlark workflows |
 
-The agent creator requires direct user invocation and does not appear in the model's automatic skill catalog. The `rho` tool documents its diagnostics actions directly in its input schema.
+`rho-agent-creator` and `rho-init` require direct user invocation and do not appear in the model's automatic skill catalog. The `rho` tool documents its diagnostics actions directly in its input schema.
 
 See [Tools and workspace](/tools-workspace) for details about the `skill` tool.
 See [Agents and delegation](/subagents) to learn how to define agents, including the [agent definition schema](/subagents/definition-schema).

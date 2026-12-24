@@ -1,4 +1,6 @@
-# Mistral AI
+---
+title: Mistral AI
+---
 
 Rho supports [Mistral AI](https://mistral.ai/) La Plateforme as a first-party provider. Rho talks to Mistral's Chat Completions API at `https://api.mistral.ai/v1`.
 

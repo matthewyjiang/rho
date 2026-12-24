@@ -44,6 +44,7 @@ async fn turn(
         .run_turn(
             &prompt,
             Turn {
+                origin: None,
                 display: UserInput::text(message),
                 // What the model is sent, with what a client adds to it.
                 model: UserInput::text(format!("context a client added\n\n{message}")),

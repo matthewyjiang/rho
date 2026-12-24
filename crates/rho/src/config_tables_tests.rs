@@ -130,6 +130,26 @@ fn a_refused_change_names_its_entry_and_applies_nothing() {
             "providers.custom.opencode",
         ),
         (
+            EditableTable::Forges,
+            put("https://ghe.example.com", json!({"gh": "gh"})),
+            "forges.\"https://ghe.example.com\"",
+        ),
+        (
+            EditableTable::Forges,
+            put("ghe.example.com", json!({"gh": "gh", "token": "t"})),
+            "forges.\"ghe.example.com\"",
+        ),
+        (
+            EditableTable::Forges,
+            put("github.com", json!({"command": ["rho-forge-gitea"]})),
+            "forges.\"github.com\"",
+        ),
+        (
+            EditableTable::Forges,
+            remove("ghe.example.com"),
+            "forges.\"ghe.example.com\"",
+        ),
+        (
             EditableTable::ModelAliases,
             put("fast", json!({"model": "gpt-5.5"})),
             "model.aliases.fast",
@@ -209,5 +229,39 @@ fn only_a_file_broken_elsewhere_is_invalid_and_one_the_changes_repair_saves() {
             &[put("fast", json!("openai/gpt-5.5"))]
         ),
         "[model]\nmodel = \"@fast\"\n\n[model.aliases]\nfast = \"openai/gpt-5.5\"\n"
+    );
+}
+
+// Covers: a save refused for a mistake elsewhere in the file gives that
+// mistake's place without the name it is under, and one refused for the entry
+// it sends points at no line of the file, which holds a good one there.
+// Owner: config tables.
+#[test]
+fn a_refused_save_gives_only_places_the_file_has() {
+    let _lock = rho_providers::provider::custom_provider_registry_test_lock();
+    let refused = |text: &str, table, change| {
+        let mut doc = ConfigDocument::parse(text).unwrap();
+        apply_table_changes(&mut doc, table, &[change]).unwrap_err()
+    };
+    let ChangeError::FileInvalid(errors) = refused(
+        "[providers.custom]\nghp_MADEUP = { url = \"x\" }\n",
+        EditableTable::Providers,
+        put("local", json!({"base_url": "http://10.0.0.2:8080/v1"})),
+    ) else {
+        panic!("the fault is the file's");
+    };
+    let said = errors[0].to_string();
+    assert!(said.contains("(line 2, column "), "{said}");
+    assert!(!said.contains("MADEUP"), "{said}");
+
+    assert_eq!(
+        refused(
+            "[model.aliases]\n\"gpt-5\" = \"openai/gpt-5\"\n\"gpt-5.5\" = \"openai/gpt-5.5\"\n",
+            EditableTable::ModelAliases,
+            put("gpt-5.5", json!("nosuch/x")),
+        ),
+        ChangeError::Refused(vec![ConfigError::unkeyed(
+            "`model.aliases.gpt-5.5`: names a provider rho does not have"
+        )])
     );
 }

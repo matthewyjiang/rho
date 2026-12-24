@@ -3,18 +3,30 @@
 //! The runtime is rebuilt around the node's conversation, as a permission
 //! mode change rebuilds it around the live one, and the session file's leaf
 //! moves there, so later turns branch from the node and the nodes after it
-//! stay in the tree. The session keeps its model, settings, tools, and
-//! added directories: those belong to the session, not to a node. Clients
-//! find the nodes in [`SessionRuntime::tree_rows`].
+//! stay in the tree. The session keeps its settings, tools, and added
+//! directories: those belong to the session, not to a node. Its model
+//! belongs to it too, unless it cannot read the node: the session then
+//! continues on the model that wrote what it cannot read, when that model
+//! reads all of it and the session can switch to it; else its next turn
+//! hands the node's conversation off first (see `handoff.rs`). A node
+//! another runtime ran is refused. Clients find the nodes in
+//! [`SavedTree::rows`].
 
-use std::collections::HashMap;
+use std::{
+    collections::HashMap,
+    path::Path,
+    sync::{Arc, OnceLock},
+};
 
 use super::{model_scoped_config, open::prompt_cache_key, SessionRuntime, SettingChangeError};
 use crate::{
     config::Config,
+    prompt::model_prompts::ModelPromptProblem,
     session::{
+        read_saved_tree,
         tree::{NodeId, SessionTreeItem},
         workspace_checkpoint::WorkspaceCheckpointSummary,
+        KeptByAgent, Session as StoredSession, TreeReader,
     },
 };
 
@@ -31,33 +43,64 @@ pub(crate) struct TreeRow {
     pub(crate) checkpoints: Vec<WorkspaceCheckpointSummary>,
 }
 
-/// Why [`SessionRuntime::select_node`] left the conversation where it was.
-#[derive(Debug, thiserror::Error)]
-pub(crate) enum SelectNodeError {
-    /// Nothing is saved yet, so the session has no tree.
-    #[error("the session has no saved conversation yet")]
-    Unsaved,
-    /// The session's tree holds no such node.
-    #[error("the session's tree has no node '{0}'")]
-    UnknownNode(NodeId),
-    #[error(transparent)]
-    Change(SettingChangeError),
+impl TreeRow {
+    fn without_checkpoints(item: SessionTreeItem) -> Self {
+        Self {
+            item,
+            checkpoints: Vec::new(),
+        }
+    }
 }
 
-impl SessionRuntime {
-    /// The session's saved tree, one row for each prompt, each with the
-    /// workspace checkpoints of the turns that started on it; empty when
-    /// nothing is saved.
-    pub(crate) fn tree_rows(&self) -> anyhow::Result<Vec<TreeRow>> {
-        let Some(stored) = self.storage.file() else {
-            return Ok(Vec::new());
+/// Whether [`SavedTree::rows`] reads the turns' workspace checkpoints, or
+/// leaves every row without.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum ListCheckpoints {
+    Yes,
+    No,
+}
+
+/// A session's saved tree, read beside the runtime, which a running turn
+/// holds (see [`TreeReader`]). Empty until the session's first save. Clones
+/// read the same session.
+#[derive(Clone, Default)]
+pub(crate) struct SavedTree(Arc<OnceLock<TreeReader>>);
+
+impl SavedTree {
+    /// The tree of `stored`, a session already saved.
+    pub(super) fn of(stored: &StoredSession) -> Self {
+        Self(Arc::new(OnceLock::from(TreeReader::of(stored))))
+    }
+
+    /// Reads `stored` from now on, which the session's first save made.
+    pub(super) fn saved_as(&self, stored: &StoredSession) {
+        self.0.get_or_init(|| TreeReader::of(stored));
+    }
+
+    /// The tree, one row for each prompt, each with the workspace
+    /// checkpoints of the turns that started on it if `checkpoints` asks;
+    /// empty when nothing is saved, and `None` once the session closed.
+    pub(crate) fn rows(
+        &self,
+        checkpoints: ListCheckpoints,
+    ) -> anyhow::Result<Option<Vec<TreeRow>>> {
+        let Some(reader) = self.0.get() else {
+            return Ok(Some(Vec::new()));
         };
-        let checkpoints = match stored.workspace_checkpoint_store()? {
-            Some(store) => store.list()?,
-            None => Vec::new(),
+        // Before the tree, which then holds every node they name.
+        let checkpoints = match checkpoints {
+            ListCheckpoints::Yes => reader.checkpoints()?,
+            ListCheckpoints::No => Vec::new(),
         };
-        stored.with_session_tree(|tree| {
+        reader.with_tree(|tree| {
             let items = tree.turn_items()?;
+            // As the loop below leaves them, without holding up a save.
+            if checkpoints.is_empty() {
+                return Ok(items
+                    .into_iter()
+                    .map(TreeRow::without_checkpoints)
+                    .collect());
+            }
             let row_of: HashMap<&NodeId, usize> = items
                 .iter()
                 .enumerate()
@@ -83,7 +126,47 @@ impl SessionRuntime {
                 .collect())
         })
     }
+}
 
+/// The rows of the tree the session file at `path`, under `rho_home`,
+/// holds, whoever has the session open or nobody, each without checkpoints,
+/// as only an open session rewinds (see [`read_saved_tree`]).
+pub(crate) fn rows_in_file(
+    rho_home: &Path,
+    path: &Path,
+) -> anyhow::Result<Result<Vec<TreeRow>, KeptByAgent>> {
+    let tree = match read_saved_tree(rho_home, path)? {
+        Ok(tree) => tree,
+        Err(kept) => return Ok(Err(kept)),
+    };
+    let items = tree.turn_items()?.into_iter();
+    Ok(Ok(items.map(TreeRow::without_checkpoints).collect()))
+}
+
+/// Why [`SessionRuntime::select_node`] left the conversation where it was.
+#[derive(Debug, thiserror::Error)]
+pub(crate) enum SelectNodeError {
+    /// Nothing is saved yet, so the session has no tree.
+    #[error("the session has no saved conversation yet")]
+    Unsaved,
+    /// The session's tree holds no such node.
+    #[error("the session's tree has no node '{0}'")]
+    UnknownNode(NodeId),
+    /// Another runtime ran the conversation at the node, which a session on
+    /// rho's loop cannot continue yet.
+    #[error("{} ran the conversation at that point, and a session cannot move back across a switch of runtime yet", runtime_name(*.0))]
+    OtherRuntime(rho_protocol::AgentRuntime),
+    #[error(transparent)]
+    Change(SettingChangeError),
+}
+
+/// A runtime as a refusal names it.
+fn runtime_name(runtime: rho_protocol::AgentRuntime) -> &'static str {
+    crate::agent::AgentRuntime::try_from(runtime)
+        .map_or("another runtime", crate::agent::AgentRuntime::display_name)
+}
+
+impl SessionRuntime {
     /// The row of the session's tree holding `node`.
     pub(crate) fn tree_row_of(&self, node: &NodeId) -> anyhow::Result<NodeId> {
         let stored = self
@@ -117,11 +200,27 @@ impl SessionRuntime {
             .cloned()
             .ok_or(SelectNodeError::Unsaved)?;
         let read = |error: anyhow::Error| SelectNodeError::Change(SettingChangeError::Apply(error));
-        let known = stored
-            .with_session_tree(|tree| Ok(tree.node(node).is_some()))
+        // What runs the conversation at `node`: `None` when the tree has no
+        // such node. Without a handoff on its path it is the runtime the
+        // session was created on, which is rho's for a session this
+        // runtime opened.
+        let runtime = stored
+            .with_session_tree(|tree| {
+                if tree.node(node).is_none() {
+                    return Ok(None);
+                }
+                Ok(Some(
+                    tree.latest_handoff_at(node)?
+                        .map_or(rho_protocol::AgentRuntime::Rho, |handoff| {
+                            handoff.to.runtime
+                        }),
+                ))
+            })
             .map_err(read)?;
-        if !known {
-            return Err(SelectNodeError::UnknownNode(node.clone()));
+        match runtime {
+            None => return Err(SelectNodeError::UnknownNode(node.clone())),
+            Some(rho_protocol::AgentRuntime::Rho) => {}
+            Some(runtime) => return Err(SelectNodeError::OtherRuntime(runtime)),
         }
         let conversation = stored
             .snapshot_for_node(
@@ -130,22 +229,79 @@ impl SessionRuntime {
                 prompt_cache_key(stored.id()),
             )
             .map_err(read)?;
+        let continuation = super::persistent::Continuation::load(&conversation);
         let previous = self.built.session.snapshot();
-        self.rebuild_onto(conversation, process_config)
-            .await
-            .map_err(SelectNodeError::Change)?;
+        // Each point runs on the instructions it had, not those a later
+        // compaction moved the session to.
+        let previous_instructions = self
+            .instructions_at(&stored, node, &conversation)
+            .map_err(read)?
+            .map(|instructions| self.replace_instructions(instructions));
+        if let Err(error) = self.rebuild_onto(conversation, process_config).await {
+            previous_instructions.map(|previous| self.replace_instructions(previous));
+            return Err(SelectNodeError::Change(error));
+        }
         if let Err(error) = stored.set_leaf(node) {
             // The file still continues from the old leaf; so must the
             // runtime.
+            previous_instructions.map(|previous| self.replace_instructions(previous));
             let error = match self.rebuild_onto(previous, process_config).await {
                 Ok(()) => error,
                 Err(rollback) => error.context(format!("rollback failed: {rollback}")),
             };
             return Err(SelectNodeError::Change(SettingChangeError::Apply(error)));
         }
+        self.continuation = continuation;
         // Later turns continue another conversation, not the compacted one.
         self.built.diagnostics.end_compaction_follow_up();
+        self.resume_on_writer(process_config).await;
         Ok(())
+    }
+
+    /// Moves the session to the model that wrote what of its conversation
+    /// the session's model cannot read, when that model reads all of it and
+    /// the session can switch to it, so the node's conversation goes on
+    /// unchanged rather than handed off. A session whose model reads all of
+    /// it keeps its model; otherwise it stays as it is, for the next turn
+    /// to hand off from.
+    async fn resume_on_writer(&mut self, process_config: &Config) {
+        let Some(writer) = self
+            .unreadable_writer()
+            .filter(|writer| self.reads_all(writer))
+        else {
+            return;
+        };
+        let auths = crate::app::session_options::available_auths(self.credentials()).await;
+        let Some(selection) = self.writer_selection(&writer, &auths) else {
+            return;
+        };
+        if let Err(error) = self.switch_model(&selection, process_config).await {
+            tracing::warn!(
+                %error,
+                provider = writer.provider,
+                model = writer.model,
+                "could not continue on the model that wrote this point; the next turn hands it off"
+            );
+            // The person can repair the file, so it is never passed over
+            // silently.
+            if let SettingChangeError::Apply(error) = &error {
+                if error.is::<ModelPromptProblem>() {
+                    self.notice_with_next_turn(Some(format!(
+                        "could not continue on {}: {error}",
+                        rho_providers::provider::model_reference(&writer.provider, &writer.model)
+                    )));
+                }
+            }
+            return;
+        }
+        if let Err(error) = self.keep_settings() {
+            tracing::warn!(
+                error = format!("{error:#}"),
+                provider = writer.provider,
+                model = writer.model,
+                "continues on the model that wrote this point, but could not save it; a reopen may not"
+            );
+        }
     }
 
     /// Rebuilds the runtime around `conversation`, a point of the

@@ -1,4 +1,4 @@
-//! Who may open the daemon's pipes: the user who runs the daemon, and
+//! Who may open the daemon's pipes and uploads: the user who runs the daemon, and
 //! nobody else.
 //!
 //! A pipe's name is visible to every account on the machine, so both ends
@@ -15,11 +15,14 @@ use windows_sys::Win32::{
     Security::{
         Authorization::{
             ConvertSidToStringSidW, ConvertStringSecurityDescriptorToSecurityDescriptorW,
-            GetSecurityInfo, SDDL_REVISION_1, SE_KERNEL_OBJECT,
+            GetSecurityInfo, SDDL_REVISION_1, SE_FILE_OBJECT, SE_KERNEL_OBJECT,
         },
-        EqualSid, GetTokenInformation, TokenUser, OWNER_SECURITY_INFORMATION, PSECURITY_DESCRIPTOR,
-        PSID, SECURITY_ATTRIBUTES, TOKEN_QUERY, TOKEN_USER,
+        EqualSid, GetAce, GetSecurityDescriptorControl, GetTokenInformation, TokenUser,
+        ACCESS_ALLOWED_ACE, ACE_HEADER, DACL_SECURITY_INFORMATION, OWNER_SECURITY_INFORMATION,
+        PSECURITY_DESCRIPTOR, PSID, SECURITY_ATTRIBUTES, SE_DACL_PROTECTED, TOKEN_QUERY,
+        TOKEN_USER,
     },
+    Storage::FileSystem::FILE_ALL_ACCESS,
     System::Threading::{GetCurrentProcess, OpenProcessToken},
 };
 
@@ -91,7 +94,13 @@ impl CurrentUser {
     }
 }
 
-/// A security descriptor that makes a pipe the current user's alone: owned
+/// The SID of the user this process runs as, in its string form, as a
+/// scheduled task names the user it runs as.
+pub(crate) fn current_user_sid() -> io::Result<String> {
+    CurrentUser::query()?.sid_string()
+}
+
+/// A security descriptor that makes an object the current user's alone: owned
 /// by that user, with full access for that user and none for anyone else.
 pub(super) struct OwnerOnly {
     descriptor: PSECURITY_DESCRIPTOR,
@@ -130,7 +139,7 @@ impl OwnerOnly {
         Ok(Self { descriptor })
     }
 
-    /// The attributes to create a pipe with. They point into `self`, so
+    /// The attributes to create an object with. They point into `self`, so
     /// they must not outlive it.
     pub(super) fn attributes(&self) -> SECURITY_ATTRIBUTES {
         SECURITY_ATTRIBUTES {
@@ -181,4 +190,58 @@ pub(super) fn owned_by_current_user(pipe: RawHandle) -> io::Result<bool> {
         same
     };
     Ok(same)
+}
+
+/// Require precisely our protected full-control grant, not just a matching owner.
+pub(super) fn verify_upload(file: &std::fs::File) -> io::Result<()> {
+    use std::os::windows::io::AsRawHandle as _;
+
+    let user = CurrentUser::query()?;
+    let mut owner = ptr::null_mut();
+    let mut acl = ptr::null_mut();
+    let mut descriptor = ptr::null_mut();
+    // SAFETY: file stays open and all requested outputs have writable storage.
+    let status = unsafe {
+        GetSecurityInfo(
+            file.as_raw_handle(),
+            SE_FILE_OBJECT,
+            OWNER_SECURITY_INFORMATION | DACL_SECURITY_INFORMATION,
+            &mut owner,
+            ptr::null_mut(),
+            &mut acl,
+            ptr::null_mut(),
+            &mut descriptor,
+        )
+    };
+    if status != ERROR_SUCCESS {
+        return Err(io::Error::from_raw_os_error(status as i32));
+    }
+    let mut control = 0;
+    let mut revision = 0;
+    let mut ace = ptr::null_mut();
+    // SAFETY: Windows returns a validated descriptor. Owner, ACL and its ACE
+    // borrow that allocation until LocalFree. Check the ACE type before using
+    // the ACCESS_ALLOWED_ACE layout (SidStart begins a variable-length SID).
+    let private = unsafe {
+        const ACCESS_ALLOWED_ACE_TYPE: u8 = 0; // winnt.h
+        let valid = !owner.is_null()
+            && EqualSid(owner, user.sid()) != 0
+            && GetSecurityDescriptorControl(descriptor, &mut control, &mut revision) != 0
+            && control & SE_DACL_PROTECTED != 0
+            && !acl.is_null()
+            && (*acl).AceCount == 1
+            && GetAce(acl, 0, &mut ace) != 0
+            && (*ace.cast::<ACE_HEADER>()).AceType == ACCESS_ALLOWED_ACE_TYPE
+            && (*ace.cast::<ACE_HEADER>()).AceFlags == 0;
+        let grant = ace.cast::<ACCESS_ALLOWED_ACE>();
+        let private = valid
+            && (*grant).Mask == FILE_ALL_ACCESS
+            && EqualSid(ptr::addr_of_mut!((*grant).SidStart).cast(), user.sid()) != 0;
+        LocalFree(descriptor);
+        private
+    };
+    if !private {
+        return Err(io::ErrorKind::PermissionDenied.into());
+    }
+    Ok(())
 }

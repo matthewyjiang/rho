@@ -2,7 +2,8 @@
 //! ([`crate::acp_runtime::person`]), as the session's input requests: a
 //! tool approval, a plan approval, or questions, which any client answers
 //! with `rho/session/answer` as it would Rho's own. The turn's end
-//! withdraws whatever is still open.
+//! withdraws whatever is still open, and the agent withdraws an ask of its
+//! own it stops waiting on, as when it aborts the call it asked for.
 //!
 //! The tools of rho's the turn serves the agent (see `acp_tools.rs`) ask
 //! through the same requests, in the same id space: an approval a call
@@ -11,22 +12,37 @@
 //!
 //! The agent is only ever answered `allow_once`, so nothing it would keep
 //! (Claude writes `allow_always` into its settings) outlives the session.
-//! An approval for the session is kept here instead, by the tool call's
-//! title, for the session's later turns while the daemon has it loaded; a
-//! tool call the agent gave no title is asked about every time.
+//! An approval for the session is kept here instead, by what it covers
+//! ([`AskedCall::covers`]), such as the tool call's title, for the session's
+//! later turns while the daemon has it loaded; a tool call that says nothing
+//! to go by is asked about every time.
+//!
+//! While the agent waits for a person, a budgeted turn may lend its slot
+//! (see `budget`), so each answer to an ask of the agent's own takes the
+//! slot back for the turn before the agent hears it, as each answer of the
+//! served tools does.
 
-use std::{collections::HashSet, sync::Arc, time::SystemTime};
+use std::{
+    collections::HashSet,
+    future::poll_fn,
+    sync::Arc,
+    task::{Context, Poll},
+    time::SystemTime,
+};
 
+use futures_util::{future::BoxFuture, stream::FuturesUnordered, StreamExt};
 use rho_protocol as wire;
 use rho_sdk::{ApprovalDecision, HostInputId, HostInputRefusal, HostInputResponse, ToolCallId};
 use tokio::sync::{mpsc, oneshot};
 
 use super::{
     acp_tools::{ServedApproval, ServedAsk, ServedQuestion},
+    agent_activity::AsksPerson,
+    budget::ModelSlot,
     LoadedSession,
 };
 use crate::{
-    acp_runtime::person::{Asked, PersonAnswer, PersonAsk},
+    acp_runtime::person::{Asked, AskedCall, PersonAnswer, PersonAsk},
     app::session_runtime::{
         ApprovalId, PlanApprovalId, PlanApprovalRequest, SessionEvent, TurnControl,
     },
@@ -34,7 +50,7 @@ use crate::{
     tools::plan_exit::PlanExitDecision,
 };
 
-/// The tool calls a person allowed for the session, by title.
+/// What a person allowed for the session ([`AskedCall::covers`]).
 #[derive(Default)]
 pub(super) struct AllowedForSession(HashSet<String>);
 
@@ -48,6 +64,13 @@ pub(super) struct TurnAsks {
     control: mpsc::UnboundedSender<TurnControl>,
     answers: mpsc::UnboundedReceiver<TurnControl>,
     open: OpenAsks,
+    /// The session's slot in the agent budget, which the turn may have lent
+    /// while the agent waits.
+    slot: Arc<ModelSlot>,
+    /// The answers to the agent's own asks on their way back, each once the
+    /// turn holds its slot again. They go with the turn: a run that ended
+    /// takes none.
+    going_back: FuturesUnordered<BoxFuture<'static, ()>>,
     /// Counts the agent's approvals and the served tools' alike, so their
     /// ids never collide.
     approvals: u64,
@@ -59,17 +82,23 @@ pub(super) struct TurnAsks {
 struct OpenAsks {
     approvals: Vec<(ApprovalId, ApprovalWaiter)>,
     /// The agent's alone: a served tool never asks to leave plan mode.
-    plans: Vec<(PlanApprovalId, oneshot::Sender<PersonAnswer>)>,
+    plans: Vec<(PlanApprovalId, AgentWaiter)>,
     questions: Vec<(HostInputId, QuestionWaiter)>,
+}
+
+/// The agent, waiting for the answer to an ask of its own.
+struct AgentWaiter {
+    reply: oneshot::Sender<PersonAnswer>,
+    /// Counts the agent as waiting on a person.
+    waits: AsksPerson,
 }
 
 enum ApprovalWaiter {
     /// The agent's own.
     Agent {
-        reply: oneshot::Sender<PersonAnswer>,
-        /// The title an approval for the session keeps: none for a tool
-        /// call the agent gave no title.
-        title: Option<String>,
+        waiter: AgentWaiter,
+        /// What an approval for the session keeps ([`AskedCall::covers`]).
+        covers: Option<String>,
     },
     /// A served call's.
     Served(Box<ServedApproval>),
@@ -77,7 +106,7 @@ enum ApprovalWaiter {
 
 enum QuestionWaiter {
     /// The agent's own form.
-    Agent(oneshot::Sender<PersonAnswer>),
+    Agent(AgentWaiter),
     /// A served call's.
     Served(Box<ServedQuestion>),
 }
@@ -109,6 +138,41 @@ fn take<K: PartialEq, W>(open: &mut Vec<(K, W)>, id: &K) -> Option<W> {
 }
 
 impl OpenAsks {
+    /// Takes out the next ask of the agent's own whose answer it no longer
+    /// waits for, and the event that withdraws it.
+    fn poll_withdrawn(&mut self, cx: &mut Context<'_>) -> Poll<SessionEvent> {
+        let mut gone = |waiter: &mut AgentWaiter| waiter.reply.poll_closed(cx).is_ready();
+        let approval = self
+            .approvals
+            .iter_mut()
+            .position(|(_, waiter)| match waiter {
+                ApprovalWaiter::Agent { waiter, .. } => gone(waiter),
+                ApprovalWaiter::Served(_) => false,
+            });
+        if let Some(at) = approval {
+            let (id, _) = self.approvals.swap_remove(at);
+            return Poll::Ready(SessionEvent::ApprovalWithdrawn { id });
+        }
+        if let Some(at) = self.plans.iter_mut().position(|(_, waiter)| gone(waiter)) {
+            let (id, _) = self.plans.swap_remove(at);
+            return Poll::Ready(SessionEvent::PlanApprovalWithdrawn { id });
+        }
+        let question = self
+            .questions
+            .iter_mut()
+            .position(|(_, waiter)| match waiter {
+                QuestionWaiter::Agent(waiter) => gone(waiter),
+                QuestionWaiter::Served(_) => false,
+            });
+        match question {
+            Some(at) => {
+                let (id, _) = self.questions.swap_remove(at);
+                Poll::Ready(SessionEvent::QuestionWithdrawn { id })
+            }
+            None => Poll::Pending,
+        }
+    }
+
     /// Takes out what served call `ended` still asks, and the events that
     /// withdraw it from the session's input requests. Dropping a served
     /// approval denies it, and a dropped question fails the tool's ask, as
@@ -140,21 +204,68 @@ impl OpenAsks {
 }
 
 impl TurnAsks {
-    pub(super) fn new(runtime: &str) -> Self {
+    /// The asks of a turn of the session whose slot in the agent budget is
+    /// `slot`, its agent on `runtime`.
+    pub(super) fn new(runtime: &str, slot: Arc<ModelSlot>) -> Self {
         let (control, answers) = mpsc::unbounded_channel();
         Self {
             runtime: runtime.to_owned(),
             control,
             answers,
             open: OpenAsks::default(),
+            slot,
+            going_back: FuturesUnordered::new(),
             approvals: 0,
             plans: 0,
         }
     }
 
-    /// The next answer a client gave.
-    pub(super) async fn answer(&mut self) -> Option<TurnControl> {
-        self.answers.recv().await
+    /// The next answer a client of `session` gave, handing the agent those
+    /// on their way back meanwhile, and withdrawing each ask the agent no
+    /// longer waits on: it works on, so the turn takes its slot back.
+    /// Cancel-safe.
+    pub(super) async fn answer(&mut self, session: &Arc<LoadedSession>) -> Option<TurnControl> {
+        loop {
+            tokio::select! {
+                Some(()) = self.going_back.next() => {}
+                withdrawn = poll_fn(|cx| self.open.poll_withdrawn(cx)) => {
+                    self.note(session, &withdrawn, SystemTime::now());
+                    let slot = Arc::clone(&self.slot);
+                    self.going_back.push(Box::pin(async move { slot.retake().await }));
+                }
+                answer = self.answers.recv() => return answer,
+            }
+        }
+    }
+
+    /// The agent waits for a person's answer to its own ask, for its tool
+    /// call `tool_call` when it names one, which `reply` takes.
+    fn wait(&self, tool_call: Option<String>, reply: oneshot::Sender<PersonAnswer>) -> AgentWaiter {
+        AgentWaiter {
+            reply,
+            waits: self.slot.activity().asks_person(tool_call),
+        }
+    }
+
+    /// Hands the agent the person's `answer`, once the turn holds its slot
+    /// again if it lent it meanwhile. The agent waits no more from now on,
+    /// so the turn keeps the slot it takes back.
+    fn hand_back(&self, waiter: AgentWaiter, answer: PersonAnswer) {
+        let AgentWaiter { reply, waits } = waiter;
+        drop(waits);
+        let slot = Arc::clone(&self.slot);
+        self.going_back.push(Box::pin(async move {
+            slot.retake().await;
+            // A run that stopped asking takes no answer.
+            let _ = reply.send(answer);
+        }));
+    }
+
+    /// Tells the agent the person approved its `plan`: it leaves plan mode,
+    /// and the person hears it did
+    /// ([`crate::acp_runtime::person::Heard::LeftPlan`]).
+    pub(super) fn tell(&self, plan: ApprovedPlan) {
+        self.hand_back(plan.waiter, PersonAnswer::Allow);
     }
 
     /// Opens `asked` as an input request of `session`, or answers it at
@@ -169,11 +280,19 @@ impl TurnAsks {
         let now = SystemTime::now();
         match ask {
             PersonAsk::Tool {
-                title: Some(title), ..
-            } if allowed.0.contains(&title) => {
+                asked:
+                    AskedCall {
+                        covers: Some(covers),
+                        ..
+                    },
+                ..
+            } if allowed.0.contains(&covers) => {
                 let _ = reply.send(PersonAnswer::Allow);
             }
-            PersonAsk::Tool { tool_call, title } => {
+            PersonAsk::Tool {
+                tool_call,
+                asked: AskedCall { title, covers },
+            } => {
                 let id = ApprovalId::nth(self.approvals);
                 self.approvals += 1;
                 let ask = wire::ApprovalAsk {
@@ -181,9 +300,10 @@ impl TurnAsks {
                         runtime: self.runtime.clone(),
                     },
                     operation: wire::Operation::AgentTool {
-                        title: title.clone().unwrap_or_else(|| UNTITLED.to_owned()),
+                        title: title.unwrap_or_else(|| UNTITLED.to_owned()),
                     },
-                    reason: "the agent asks before this tool call".to_owned(),
+                    // The agent gives none; the source and title say it all.
+                    reason: String::new(),
                 };
                 let control = &self.control;
                 session.change_inputs(|inputs| {
@@ -195,9 +315,10 @@ impl TurnAsks {
                         now,
                     );
                 });
+                let waiter = self.wait(Some(tool_call), reply);
                 self.open
                     .approvals
-                    .push((id, ApprovalWaiter::Agent { reply, title }));
+                    .push((id, ApprovalWaiter::Agent { waiter, covers }));
             }
             PersonAsk::PlanExit {
                 tool_call,
@@ -206,7 +327,7 @@ impl TurnAsks {
             } => {
                 let id = PlanApprovalId::nth(self.plans);
                 self.plans += 1;
-                let Ok(call_id) = ToolCallId::from_string(tool_call) else {
+                let Ok(call_id) = ToolCallId::from_string(tool_call.clone()) else {
                     // An agent's id Rho cannot name is no plan to approve.
                     let _ = reply.send(PersonAnswer::Deny);
                     return;
@@ -221,10 +342,12 @@ impl TurnAsks {
                     &SessionEvent::PlanApprovalRequested { id, request },
                     now,
                 );
-                self.open.plans.push((id, reply));
+                let waiter = self.wait(Some(tool_call), reply);
+                self.open.plans.push((id, waiter));
             }
             PersonAsk::Form { tool_call, request } => {
                 let id = request.id().clone();
+                let waiter = self.wait(tool_call.clone(), reply);
                 let call_id = tool_call.and_then(|id| ToolCallId::from_string(id).ok());
                 let event = SessionEvent::QuestionAsked {
                     id: id.clone(),
@@ -232,7 +355,9 @@ impl TurnAsks {
                     request,
                 };
                 self.note(session, &event, now);
-                self.open.questions.push((id, QuestionWaiter::Agent(reply)));
+                self.open
+                    .questions
+                    .push((id, QuestionWaiter::Agent(waiter)));
             }
         }
     }
@@ -289,7 +414,7 @@ impl TurnAsks {
     /// answer, `control`, keeping an agent's approval for the session in
     /// `allowed`. An answer to an ask no longer open goes nowhere. A plan
     /// the person approved is the caller's to tell the agent of
-    /// ([`ApprovedPlan::tell`]), once the turn runs in its mode.
+    /// ([`Self::tell`]), once the turn runs in its mode.
     #[must_use]
     pub(super) fn answered(
         &mut self,
@@ -297,37 +422,34 @@ impl TurnAsks {
         allowed: &mut AllowedForSession,
     ) -> Option<ApprovedPlan> {
         let answer = Answer::of(control)?;
-        // A run that stopped asking takes no answer.
         match answer {
             Answer::Approval(id, decision) => match take(&mut self.open.approvals, &id) {
-                Some(ApprovalWaiter::Agent { reply, title }) => {
+                Some(ApprovalWaiter::Agent { waiter, covers }) => {
                     let (answer, keep) = match decision {
                         ApprovalDecision::AllowOnce => (PersonAnswer::Allow, false),
                         ApprovalDecision::AllowForSession => (PersonAnswer::Allow, true),
                         // Deny, or a decision a newer SDK adds.
                         _ => (PersonAnswer::Deny, false),
                     };
-                    if let (true, Some(title)) = (keep, title) {
-                        allowed.0.insert(title);
+                    if let (true, Some(covers)) = (keep, covers) {
+                        allowed.0.insert(covers);
                     }
-                    let _ = reply.send(answer);
+                    self.hand_back(waiter, answer);
                 }
                 Some(ApprovalWaiter::Served(served)) => served.answer(decision),
                 None => {}
             },
             // The plan's one target: the agent tells whether it left.
             Answer::Plan(id, decision) => {
-                let reply = take(&mut self.open.plans, &id)?;
+                let waiter = take(&mut self.open.plans, &id)?;
                 match decision.approved() {
-                    Some(mode) => return Some(ApprovedPlan { mode, reply }),
-                    None => {
-                        let _ = reply.send(PersonAnswer::Deny);
-                    }
+                    Some(mode) => return Some(ApprovedPlan { mode, waiter }),
+                    None => self.hand_back(waiter, PersonAnswer::Deny),
                 }
             }
             Answer::Question(id, answer) => match take(&mut self.open.questions, &id) {
-                Some(QuestionWaiter::Agent(reply)) => {
-                    let _ = reply.send(PersonAnswer::Form(answer));
+                Some(QuestionWaiter::Agent(waiter)) => {
+                    self.hand_back(waiter, PersonAnswer::Form(answer));
                 }
                 Some(QuestionWaiter::Served(served)) => served.answer(answer),
                 None => {}
@@ -340,20 +462,13 @@ impl TurnAsks {
 /// A plan the person approved, which the agent has yet to hear of.
 pub(super) struct ApprovedPlan {
     mode: PermissionMode,
-    reply: oneshot::Sender<PersonAnswer>,
+    waiter: AgentWaiter,
 }
 
 impl ApprovedPlan {
     /// The mode the plan is carried out in.
     pub(super) fn mode(&self) -> PermissionMode {
         self.mode
-    }
-
-    /// Tells the agent: it leaves plan mode, and the person hears it did
-    /// ([`crate::acp_runtime::person::Heard::LeftPlan`]).
-    pub(super) fn tell(self) {
-        // A run that stopped asking takes no answer.
-        let _ = self.reply.send(PersonAnswer::Allow);
     }
 }
 

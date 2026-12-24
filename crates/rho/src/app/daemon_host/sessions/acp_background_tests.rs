@@ -18,7 +18,9 @@ use crate::{
     app::{
         agent_concurrency::RuntimePermits,
         background_delivery::{BackgroundDelivery, BackgroundSources},
+        mesh::addressed::here,
         session_runtime::{BackgroundWait, ChildAgents, IdleTurns},
+        starter_report::{ReportKind, StarterReport},
         subagent_manager::SubagentManager,
     },
     cli_runtime::parent_messages::Delivered,
@@ -47,6 +49,7 @@ fn sources<'a>(
         surfaces: None,
         pull_requests: None,
         peer_sessions: None,
+        answers: None,
     }
 }
 
@@ -93,10 +96,14 @@ async fn a_turn_commits_only_the_results_its_run_delivered() {
         let manager = manager(root.path());
         let workflows = WorkflowRunTracker::new();
         workflow(&workflows, "wf-1", /*finished*/ true);
-        let delivery =
-            BackgroundDelivery::bind(SESSION_ID.to_owned(), sources(&manager, &workflows), None);
+        let delivery = BackgroundDelivery::bind(
+            SESSION_ID.to_owned(),
+            sources(&manager, &workflows),
+            /*held*/ None,
+        );
 
-        let (turn, mailbox) = TurnDelivery::start(delivery, AgentActivity::default());
+        let (turn, mailbox) =
+            TurnDelivery::start(delivery, AgentActivity::default(), /*report*/ None);
         let carried = mailbox.prompt_results.is_some();
         match run {
             Run::SentThePrompt => {
@@ -169,9 +176,13 @@ async fn a_turn_is_sent_nothing_while_the_served_tools_are_busy() {
         let lending = budget_turn.run(budgeted, Lending::WhileAgentBlocked);
         tokio::pin!(lending);
         let activity = budget_turn.model.activity();
-        let delivery =
-            BackgroundDelivery::bind(SESSION_ID.to_owned(), sources(&manager, &workflows), None);
-        let (mut turn, mut mailbox) = TurnDelivery::start(delivery, activity.clone());
+        let delivery = BackgroundDelivery::bind(
+            SESSION_ID.to_owned(),
+            sources(&manager, &workflows),
+            /*held*/ None,
+        );
+        let (mut turn, mut mailbox) =
+            TurnDelivery::start(delivery, activity.clone(), /*report*/ None);
 
         let busying = match busy {
             Busy::CallRuns => Busying::Call(activity.call_running()),
@@ -241,4 +252,47 @@ fn only_a_session_whose_client_takes_daemon_turns_is_woken_for_a_result() {
 
     // (watched, waits on the finished result)
     assert_eq!(seen, vec![(true, true), (false, false)]);
+}
+
+// Covers: a result that lands once the turn marked a report, whose text the
+// agent has yet to write, is not sent into the turn, which the report then
+// ends, but waits for the session's next one. A miss steers it in, and the
+// starter reads what the agent said of it as the report.
+// Owner: daemon ACP background delivery (mid-turn gate on a report).
+#[tokio::test]
+async fn a_turn_that_marked_a_report_is_sent_no_result() {
+    let mut seen = Vec::new();
+    for marks in [false, true] {
+        let root = tempfile::tempdir().unwrap();
+        let manager = manager(root.path());
+        let workflows = WorkflowRunTracker::new();
+        let delivery = BackgroundDelivery::bind(
+            SESSION_ID.to_owned(),
+            sources(&manager, &workflows),
+            /*held*/ None,
+        );
+        let report = StarterReport::to(here("starter"));
+        let (mut turn, mut mailbox) =
+            TurnDelivery::start(delivery, AgentActivity::default(), Some(report.clone()));
+        if marks {
+            report.mark(ReportKind::Done);
+        }
+        workflow(&workflows, "wf-1", /*finished*/ true);
+        let _ = turn.deliver().now_or_never();
+        let next_turn = mailbox.inbox.take_next_or_close().is_some();
+        drop(mailbox);
+        let held = turn.finish();
+        let next =
+            BackgroundDelivery::bind(SESSION_ID.to_owned(), sources(&manager, &workflows), held);
+        let left = {
+            let mut next = next;
+            let lock = crate::app::notification_delivery::lock();
+            next.collect(&lock).has_results()
+        };
+        seen.push((marks, next_turn, left));
+    }
+
+    // (marked, sent into the turn's run, left for the session's next turn);
+    // a run that ends with a message it was sent puts it back.
+    assert_eq!(seen, vec![(false, true, true), (true, false, true)]);
 }

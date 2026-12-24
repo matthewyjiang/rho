@@ -13,7 +13,11 @@ use crate::{
     diagnostics::RuntimeDiagnostics,
 };
 
-use super::{assemble_tools_and_prompt, ToolsAndPromptOptions};
+use super::{assemble_tools_and_prompt, ModelSettles, ToolsAndPromptOptions};
+
+/// Tripwire for an assembly that finishes at once unless it waits on
+/// something it should not.
+const TEST_BUDGET: std::time::Duration = std::time::Duration::from_secs(10);
 
 fn advisor_config(advisor_mode: bool, with_model: bool) -> Config {
     let mut config = Config {
@@ -46,6 +50,8 @@ fn bound_agent(config: &Config) -> crate::app::agent_binding::BoundAgent {
                 model: ModelPolicy::Inherit,
                 reasoning: None,
             },
+            starter_hears: crate::agent::StarterHears::TurnEnds,
+            session_model: crate::agent::SessionModel::StartedSessions,
         }),
         AgentInvocation {
             role: AgentRole::InteractiveRoot,
@@ -68,6 +74,7 @@ async fn assemble_awaiting_catalog(
     let diagnostics = RuntimeDiagnostics::new(config);
     let agent = bound_agent(config);
     let assembled = assemble_tools_and_prompt(ToolsAndPromptOptions {
+        model_settles: ModelSettles::AtOpen,
         config,
         config_path: cwd.join("config.toml"),
         cwd,
@@ -79,7 +86,7 @@ async fn assemble_awaiting_catalog(
         pull_requests: None,
         browser: None,
         mcp_elicitation: crate::tools::mcp::McpElicitationSupport::Unavailable,
-        mcp_secret_asks: crate::tools::mcp::McpSecretAsks::Unavailable,
+        session_secret_asks: crate::tools::request_secret::SessionSecretAsks::Unavailable,
         tool_source_attach: super::ToolSourceAttach::Connect,
         mcp_authorization: crate::tools::mcp::McpAuthorizationMode::NonInteractive,
         await_catalog_names,
@@ -147,6 +154,7 @@ async fn the_advisor_receives_the_executor_system_prompt() {
     let agent = bound_agent(&config);
 
     let assembled = assemble_tools_and_prompt(ToolsAndPromptOptions {
+        model_settles: ModelSettles::AtOpen,
         config: &config,
         config_path: cwd.path().join("config.toml"),
         cwd: cwd.path(),
@@ -158,7 +166,7 @@ async fn the_advisor_receives_the_executor_system_prompt() {
         pull_requests: None,
         browser: None,
         mcp_elicitation: crate::tools::mcp::McpElicitationSupport::Unavailable,
-        mcp_secret_asks: crate::tools::mcp::McpSecretAsks::Unavailable,
+        session_secret_asks: crate::tools::request_secret::SessionSecretAsks::Unavailable,
         tool_source_attach: super::ToolSourceAttach::Connect,
         mcp_authorization: crate::tools::mcp::McpAuthorizationMode::NonInteractive,
         await_catalog_names: false,
@@ -202,7 +210,9 @@ async fn the_assembled_prompt_names_the_bound_model() {
 // models.dev hydrate. Interactive passes false to keep the first frame free;
 // this pins the flag itself, so making it a no-op fails here.
 // Owner: root tool/prompt assembly
-#[tokio::test(flavor = "current_thread")]
+// On a paused clock: a case that waits on the held hydrate leaves the
+// runtime idle, so TEST_BUDGET passes at once.
+#[tokio::test(flavor = "current_thread", start_paused = true)]
 async fn await_catalog_names_decides_whether_assembly_waits_for_a_hydrate() {
     let catalog = tempfile::tempdir().unwrap();
     let cwd = tempfile::tempdir().unwrap();
@@ -216,7 +226,7 @@ async fn await_catalog_names_decides_whether_assembly_waits_for_a_hydrate() {
 
     for (await_catalog_names, finishes) in [(false, true), (true, false)] {
         let assembled = tokio::time::timeout(
-            std::time::Duration::from_millis(500),
+            TEST_BUDGET,
             assemble_awaiting_catalog(&config, cwd.path(), await_catalog_names),
         )
         .await;
@@ -269,8 +279,9 @@ async fn deferred_mcp_connect_returns_pending_inventory_without_waiting() {
     let diagnostics = RuntimeDiagnostics::new(&config);
     let agent = bound_agent(&config);
     let assembled = tokio::time::timeout(
-        std::time::Duration::from_millis(500),
+        TEST_BUDGET,
         assemble_tools_and_prompt(ToolsAndPromptOptions {
+            model_settles: ModelSettles::AtOpen,
             config: &config,
             config_path: cwd.path().join("config.toml"),
             cwd: cwd.path(),
@@ -282,7 +293,7 @@ async fn deferred_mcp_connect_returns_pending_inventory_without_waiting() {
             pull_requests: None,
             browser: None,
             mcp_elicitation: crate::tools::mcp::McpElicitationSupport::Unavailable,
-            mcp_secret_asks: crate::tools::mcp::McpSecretAsks::Unavailable,
+            session_secret_asks: crate::tools::request_secret::SessionSecretAsks::Unavailable,
             tool_source_attach: super::ToolSourceAttach::Connect,
             mcp_authorization: crate::tools::mcp::McpAuthorizationMode::NonInteractive,
             await_catalog_names: false,
@@ -298,7 +309,7 @@ async fn deferred_mcp_connect_returns_pending_inventory_without_waiting() {
         }),
     )
     .await
-    .expect("deferred MCP connect awaited the handshake")
+    .expect("deferred MCP connect awaited the handshake past TEST_BUDGET (10 s)")
     .unwrap();
     assert_eq!(
         assembled
@@ -338,6 +349,7 @@ auth = { type = "bearer", token_env = "TOKEN" }"#,
     let diagnostics = RuntimeDiagnostics::new(&config);
     let agent = bound_agent(&config);
     let assembled = assemble_tools_and_prompt(ToolsAndPromptOptions {
+        model_settles: ModelSettles::AtOpen,
         config: &config,
         config_path: cwd.path().join("config.toml"),
         cwd: cwd.path(),
@@ -349,7 +361,7 @@ auth = { type = "bearer", token_env = "TOKEN" }"#,
         pull_requests: None,
         browser: None,
         mcp_elicitation: crate::tools::mcp::McpElicitationSupport::Unavailable,
-        mcp_secret_asks: crate::tools::mcp::McpSecretAsks::Unavailable,
+        session_secret_asks: crate::tools::request_secret::SessionSecretAsks::Unavailable,
         tool_source_attach: super::ToolSourceAttach::Connect,
         mcp_authorization: crate::tools::mcp::McpAuthorizationMode::NonInteractive,
         await_catalog_names: false,
@@ -405,7 +417,7 @@ fn deferred_mcp_catalog_replaces_startup_status() {
         ..Default::default()
     };
     let before = deferred.render(&running, None);
-    deferred.replace_tool_sources(&report, &Default::default(), crate::prompt::UiTool::Absent);
+    deferred.replace_tool_sources(&report, &Default::default(), &Default::default());
     let connecting = deferred.render(&running, None);
     assert_eq!(
         (connecting.text, connecting.sources),
@@ -426,10 +438,10 @@ fn deferred_mcp_catalog_replaces_startup_status() {
         })],
         ..Default::default()
     };
-    deferred.replace_tool_sources(&report, &Default::default(), crate::prompt::UiTool::Absent);
-    deferred.replace_tool_sources(&report, &Default::default(), crate::prompt::UiTool::Absent);
+    deferred.replace_tool_sources(&report, &Default::default(), &Default::default());
+    deferred.replace_tool_sources(&report, &Default::default(), &Default::default());
     let mut immediate = make_template();
-    immediate.replace_tool_sources(&report, &Default::default(), crate::prompt::UiTool::Absent);
+    immediate.replace_tool_sources(&report, &Default::default(), &Default::default());
     let deferred = deferred.render(&running, None);
     let immediate = immediate.render(&running, None);
     assert_eq!(

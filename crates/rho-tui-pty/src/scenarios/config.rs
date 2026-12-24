@@ -12,9 +12,118 @@ pub(super) const PERMISSIONS_COMMAND_SCENARIO: Scenario = Scenario::new(
 )
 .with_env(OPENAI_KEY_ENV);
 
-// Covers: slash mode changes preserve the Auto classifier gate and reject
-// invalid input without replacing the active policy. Auto setup then offers
-// the screen model, and Esc keeps the classifier model on the screen.
+pub(super) const PERMISSIONS_AUTO_SAVED_CLASSIFIER_SCENARIO: Scenario = Scenario::new(
+    "permissions_auto_saved_classifier",
+    "Turn Auto on with a classifier model saved after the session opened",
+    PtySize {
+        rows: 14,
+        cols: 100,
+    },
+    PERMISSIONS_AUTO_SAVED_CLASSIFIER_STEPS,
+    /*smoke*/ false,
+)
+.with_env(OPENAI_KEY_ENV);
+
+// Covers: stale session options hide a newly configured Auto from both pickers and cycling.
+// Owner: interactive TUI as a daemon client
+pub(super) const PERMISSIONS_AUTO_CHOICES: Scenario = Scenario::new(
+    "permissions_auto_choices",
+    "Offer Auto before any mode change after saving a classifier",
+    DEFAULT_SIZE,
+    &[
+        Step::WaitText {
+            text: "Allow edits ·",
+            timeout: STARTUP,
+        },
+        Step::SubmitText("open the session"),
+        Step::WaitText {
+            text: "fixture response: open the session",
+            timeout: STREAM,
+        },
+        Step::Custom(save_classifier_model),
+        Step::Custom(check_auto_choices),
+        Step::ExitCommand,
+    ],
+    /*smoke*/ false,
+)
+.with_env(OPENAI_KEY_ENV)
+.with_args(&["--permission-mode", "allow_edits"]);
+
+fn check_auto_choices(harness: &mut crate::PtyHarness) -> anyhow::Result<()> {
+    const PICKER: &str = "Permission mode · Type to search";
+    harness.submit_text("/permissions")?;
+    harness.wait_for_text(PICKER, SETTLE)?;
+    harness.assert_screen_contains("Auto")?;
+    harness.inject_key(&Key::Esc)?;
+    harness.wait_for_text_gone(PICKER, SETTLE)?;
+    daemon_config::open_category(harness, "permission mode", PICKER)?;
+    harness.assert_screen_contains("Auto")?;
+    daemon_config::close_config(harness)?;
+    harness.assert_screen_contains("Allow edits ·")?;
+    harness.inject_key(&Key::Alt('m'))?;
+    harness.wait_for_text("Auto ·", SETTLE)
+}
+
+/// Saves a classifier model to the isolated home's config, as `/config`, an
+/// editor or another client would, behind this screen's back.
+fn save_classifier_model(harness: &mut crate::PtyHarness) -> anyhow::Result<()> {
+    use std::io::Write;
+
+    let config = harness
+        .working_directory()
+        .and_then(std::path::Path::parent)
+        .ok_or_else(|| anyhow::anyhow!("matrix workspace has no isolated home parent"))?
+        .join("home/.rho/config.toml");
+    let mut file = std::fs::OpenOptions::new().append(true).open(config)?;
+    file.write_all(
+        b"\n[internal_agents.permission-classifier]\nprovider = \"openai\"\nmodel = \"gpt-5.5\"\nauth = \"api-key\"\n",
+    )?;
+    Ok(())
+}
+
+// Covers: a classifier model saved after the session opened, which neither
+// this screen's pickers nor the session's options know of, lets
+// `/permissions auto` turn Auto on rather than refuse it as not offered, and
+// a later picker dismissal does not ask for a classifier model again.
+// Owner: interactive TUI as a daemon client
+const PERMISSIONS_AUTO_SAVED_CLASSIFIER_STEPS: &[Step] = &[
+    Step::WaitText {
+        text: "Bypass ·",
+        timeout: STARTUP,
+    },
+    Step::SubmitText("open the session"),
+    Step::WaitText {
+        text: "fixture response: open the session",
+        timeout: STREAM,
+    },
+    Step::Custom(save_classifier_model),
+    Step::SubmitText("/permissions auto"),
+    Step::WaitText {
+        text: "Auto ·",
+        timeout: SETTLE,
+    },
+    // A picker dismissed back to the composer checks Auto's classifier
+    // again, in the same key press: it must find the saved one, not ask
+    // for a model, whose Esc would save Supervised.
+    Step::SubmitText("/permissions"),
+    Step::WaitText {
+        text: "Permission mode · Type to search",
+        timeout: SETTLE,
+    },
+    Step::Key(Key::Esc),
+    Step::WaitTextGone {
+        text: "Permission mode · Type to search",
+        timeout: SETTLE,
+    },
+    Step::AssertTextGone("select model for permission-classifier"),
+    Step::AssertText("Auto ·"),
+    Step::ExitCommand,
+];
+
+// Covers: `/permissions auto` with no classifier model asks for one first;
+// Esc keeps the mode, and a pick turns Auto on and offers the screen model,
+// whose Esc keeps the classifier model on the screen. Slash mode changes
+// reject invalid input without replacing the active policy.
 // Owner: interactive TUI
 const PERMISSIONS_COMMAND_STEPS: &[Step] = &[
     Step::WaitText {
@@ -57,10 +166,13 @@ const PERMISSIONS_COMMAND_STEPS: &[Step] = &[
     },
     Step::SubmitText("/permissions bypass extra"),
     Step::WaitText {
-        text: "could not change permission mode",
+        text: "usage: /permissions",
         timeout: SETTLE,
     },
     Step::AssertText("Plan ·"),
+    // The refused command stays in the message box.
+    Step::AssertText("/permissions bypass extra"),
+    Step::Key(Key::Ctrl('c')),
     Step::SubmitText("/permissions supervised"),
     Step::WaitText {
         text: "Supervised ·",
@@ -76,9 +188,17 @@ const PERMISSIONS_COMMAND_STEPS: &[Step] = &[
         text: "Bypass ·",
         timeout: SETTLE,
     },
+    // Bare `/permissions` picks among the modes the session offers, Auto
+    // among them now that it has a classifier model.
     Step::SubmitText("/permissions"),
     Step::WaitText {
-        text: "permission mode: bypass. usage:",
+        text: "Permission mode · Type to search",
+        timeout: SETTLE,
+    },
+    Step::AssertText("Auto"),
+    Step::Key(Key::Esc),
+    Step::WaitTextGone {
+        text: "Permission mode · Type to search",
         timeout: SETTLE,
     },
     Step::ExitCommand,
@@ -105,6 +225,61 @@ credential_store = "file"
     Ok(())
 }
 
+fn setup_resumed_auto(home: &crate::env::IsolatedHome) -> anyhow::Result<()> {
+    // `--continue` keys sessions by the resolved cwd, not macOS's /var alias.
+    // Keep the plain Windows path rather than adding a verbatim prefix.
+    let workspace = if cfg!(windows) {
+        home.workspace.clone()
+    } else {
+        home.workspace.canonicalize()?
+    };
+    let path = session_commands::write_seed_session(
+        home,
+        &workspace,
+        &workspace,
+        "44444444-0000-4000-8000-000000000004",
+        &["seed auto session"],
+    )?;
+    let transcript = std::fs::read_to_string(&path)?;
+    let (header, body) = transcript
+        .split_once('\n')
+        .ok_or_else(|| anyhow::anyhow!("missing seed session header"))?;
+    let mut header: serde_json::Value = serde_json::from_str(header)?;
+    header["agent_id"] = "default".into();
+    header["agent_fingerprint"] = "fixture".into();
+    header["agent_prompt"] = serde_json::json!({"extend":""});
+    std::fs::write(path, format!("{header}\n{body}"))?;
+    setup_auto_without_classifier(home)
+}
+
+// Covers: Esc after another client supplies the missing model must not report or save Supervised.
+// Owner: interactive TUI
+pub(super) const AUTO_SAVED_DURING_SETUP: Scenario = Scenario::new(
+    "auto_saved_during_setup",
+    "Keep Auto when a classifier is saved while the startup picker is open",
+    DEFAULT_SIZE,
+    &[
+        Step::WaitText {
+            text: "select model for permission-classifier",
+            timeout: STARTUP,
+        },
+        Step::Custom(save_classifier_model),
+        Step::Key(Key::Esc),
+        Step::WaitTextGone {
+            text: "select model for permission-classifier",
+            timeout: SETTLE,
+        },
+        Step::AssertTextGone("permission mode set to supervised"),
+        Step::AssertText("Auto ·"),
+        Step::AssertText("/permissions auto"),
+        Step::ExitCommand,
+    ],
+    /*smoke*/ false,
+)
+.with_args(&["--continue"])
+.with_setup(setup_resumed_auto)
+.with_env(OPENAI_KEY_ENV);
+
 pub(super) const AUTO_PERMISSION_MODE_STARTUP_STEPS: &[Step] = &[
     Step::Phase("startup_opens_classifier_picker"),
     Step::WaitText {
@@ -127,152 +302,6 @@ pub(super) const AUTO_PERMISSION_MODE_STARTUP_STEPS: &[Step] = &[
     },
     Step::ExitCommand,
 ];
-
-// Covers: resuming a session that needs a context handoff under Auto with no
-// classifier model opens the handoff, then the classifier gate.
-// Owner: interactive TUI
-#[cfg(unix)]
-pub(super) const AUTO_RECOVERED_HANDOFF_SCENARIO: Scenario = Scenario::new(
-    "daemon_auto_permission_mode_recovered_handoff",
-    "Resume a daemon session under Auto without a classifier and force the model pick",
-    PtySize {
-        rows: 16,
-        cols: 100,
-    },
-    &[],
-    /*smoke*/ false,
-);
-
-/// Two-process scenario: seed a real session (with agent identity), rewrite its
-/// assistant message to carry non-replayable provider context, switch config to
-/// Auto without a classifier, resume, continue the handoff, then confirm the
-/// classifier gate still opens.
-#[cfg(unix)]
-pub(super) fn run_auto_recovered_handoff(
-    runner: &crate::scenario::ScenarioRunner,
-) -> anyhow::Result<crate::scenario::ScenarioOutcome> {
-    use std::fs;
-
-    use crate::{
-        artifacts::ArtifactWriter,
-        env::{IsolatedHome, RhoLaunchPlan},
-        harness::PtyHarness,
-        pty::PtySize,
-        scenario::ScenarioOutcome,
-    };
-
-    const SIZE: PtySize = AUTO_RECOVERED_HANDOFF_SCENARIO.size;
-    const ID: &str = AUTO_RECOVERED_HANDOFF_SCENARIO.id;
-    const SEED_PROMPT: &str = "recovered auto handoff seed";
-
-    let home = IsolatedHome::new()?;
-    // Phase 1: create a session under Bypass so the transcript carries a real
-    // default-agent fingerprint (seeded JSONL cannot invent one safely).
-    fs::write(
-        &home.config_path,
-        r#"web_search.mode = "off"
-
-[model]
-provider = "openai"
-model = "gpt-5.5"
-auth = "api-key"
-
-[behavior]
-permission_mode = "bypass"
-credential_store = "file"
-"#,
-    )?;
-    let seed_plan = RhoLaunchPlan::matrix(&runner.binary, &home, SIZE)
-        .with_env("OPENAI_API_KEY", "sk-test-matrix");
-    let mut seed = PtyHarness::spawn_named(&seed_plan, "auto_recovered_seed")?;
-    seed.enable_timing(runner.record_timing);
-    if let Some(root) = &runner.artifact_root {
-        seed.set_artifact_writer(ArtifactWriter::new(root));
-    }
-    let seed_result = (|| -> anyhow::Result<()> {
-        seed.wait_for_text("gpt-5.5", STARTUP)?;
-        seed.submit_text(SEED_PROMPT)?;
-        seed.wait_for_text(&format!("fixture response: {SEED_PROMPT}"), STREAM)?;
-        let code = seed.quit_with_exit_command()?;
-        if code != 0 {
-            anyhow::bail!("seed session exited with code {code}");
-        }
-        Ok(())
-    })();
-    if let Err(error) = seed_result {
-        if seed.is_running() {
-            let _ = seed.kill();
-        }
-        return Ok(ScenarioOutcome {
-            id: ID.into(),
-            passed: false,
-            message: format!("seed phase failed: {error:#}"),
-            timing: seed.timing().clone(),
-            artifact_dir: runner.artifact_root.clone(),
-        });
-    }
-
-    let (session_id, session_path) = find_latest_session(&home)?;
-    // The daemon that hosted the seed still holds its session and config.
-    home.stop_daemon();
-    inject_non_replayable_provider_context(&session_path, StoredProviderRewrite::ToAnthropic)?;
-    setup_auto_without_classifier(&home)?;
-
-    let resume_plan = RhoLaunchPlan::matrix(&runner.binary, &home, SIZE)
-        .with_env("OPENAI_API_KEY", "sk-test-matrix")
-        .with_arg("--resume")
-        .with_arg(&session_id);
-    let mut harness = PtyHarness::spawn_named(&resume_plan, ID)?;
-    harness.enable_timing(runner.record_timing);
-    if let Some(root) = &runner.artifact_root {
-        harness.set_artifact_writer(ArtifactWriter::new(root));
-    }
-    let result = (|| -> anyhow::Result<()> {
-        harness.set_phase("loaded_session_handoff_opens");
-        harness.wait_for_text("How should Rho continue", STARTUP)?;
-        harness.assert_screen_contains("Auto ·")?;
-        harness.set_phase("continue_handoff_then_classifier_gate");
-        // Prefer Enter on the highlighted Continue option; number shortcuts vary
-        // when use-source/compact rows are present.
-        harness.inject_key(&Key::Enter)?;
-        harness.wait_for_text("select model for permission-classifier", SETTLE)?;
-        harness.assert_screen_contains("Auto ·")?;
-        harness.set_phase("escape_falls_back_to_supervised");
-        harness.inject_key(&Key::Esc)?;
-        harness.wait_for_text(
-            "permission mode set to supervised: no classifier model selected",
-            SETTLE,
-        )?;
-        harness.wait_for_text("Supervised ·", SETTLE)?;
-        let code = harness.quit_with_exit_command()?;
-        if code != 0 {
-            anyhow::bail!("resume session exited with code {code}");
-        }
-        Ok(())
-    })();
-
-    Ok(match result {
-        Ok(()) => ScenarioOutcome {
-            id: ID.into(),
-            passed: true,
-            message: "ok".into(),
-            timing: harness.timing().clone(),
-            artifact_dir: None,
-        },
-        Err(error) => {
-            if harness.is_running() {
-                let _ = harness.kill();
-            }
-            ScenarioOutcome {
-                id: ID.into(),
-                passed: false,
-                message: format!("{error:#}"),
-                timing: harness.timing().clone(),
-                artifact_dir: runner.artifact_root.clone(),
-            }
-        }
-    })
-}
 
 pub(super) fn find_latest_session(
     home: &crate::env::IsolatedHome,
@@ -328,121 +357,4 @@ pub(super) fn find_latest_session(
         .ok_or_else(|| anyhow::anyhow!("session header missing id"))?
         .to_string();
     Ok((id, path))
-}
-
-/// Whether session JSON should also rewrite stored provider identity to
-/// anthropic. Send-confirm keeps the stored openai provider so resume stays on
-/// the original runtime while assistant history still carries native blocks.
-#[derive(Clone, Copy)]
-pub(super) enum StoredProviderRewrite {
-    Keep,
-    ToAnthropic,
-}
-
-pub(super) fn inject_non_replayable_provider_context(
-    path: &std::path::Path,
-    stored_provider: StoredProviderRewrite,
-) -> anyhow::Result<()> {
-    use std::fs;
-
-    let raw = fs::read_to_string(path)?;
-    let mut out = Vec::new();
-    let mut rewritten = 0usize;
-    for line in raw.lines() {
-        let mut value: serde_json::Value = serde_json::from_str(line)?;
-        rewritten += rewrite_history_tree(&mut value, stored_provider);
-        out.push(serde_json::to_string(&value)?);
-    }
-    if rewritten == 0 {
-        anyhow::bail!(
-            "could not rewrite any assistant messages in {} for native-context omissions",
-            path.display()
-        );
-    }
-    fs::write(path, out.join("\n") + "\n")?;
-    Ok(())
-}
-
-fn rewrite_history_tree(
-    value: &mut serde_json::Value,
-    stored_provider: StoredProviderRewrite,
-) -> usize {
-    let mut count = 0;
-    match value {
-        serde_json::Value::Object(map) => {
-            // Full snapshots carry `history`; later commits after a baseline
-            // (such as the workspace-rewind root) carry `appended_history`.
-            for key in ["history", "appended_history"] {
-                if let Some(history) = map.get_mut(key).and_then(|h| h.as_array_mut()) {
-                    for item in history.iter_mut() {
-                        if rewrite_message_value(item) {
-                            count += 1;
-                        }
-                    }
-                }
-            }
-            if matches!(stored_provider, StoredProviderRewrite::ToAnthropic) {
-                if let Some(provider) = map.get_mut("provider") {
-                    if provider.get("provider").and_then(|v| v.as_str()) == Some("openai")
-                        || provider.get("api").and_then(|v| v.as_str()) == Some("tui-test-fixture")
-                    {
-                        *provider = serde_json::json!({
-                            "provider": "anthropic",
-                            "api": "messages",
-                            "model": "claude-fable-5"
-                        });
-                    }
-                }
-            }
-            if let Some(display) = map
-                .get_mut("display_messages")
-                .and_then(|h| h.as_array_mut())
-            {
-                for item in display.iter_mut() {
-                    if let Some(message) = item.get_mut("message") {
-                        if rewrite_message_value(message) {
-                            count += 1;
-                        }
-                    }
-                }
-            }
-            for child in map.values_mut() {
-                count += rewrite_history_tree(child, stored_provider);
-            }
-        }
-        serde_json::Value::Array(items) => {
-            for item in items.iter_mut() {
-                count += rewrite_history_tree(item, stored_provider);
-            }
-        }
-        _ => {}
-    }
-    count
-}
-
-fn rewrite_message_value(value: &mut serde_json::Value) -> bool {
-    let is_assistant = value.get("Assistant").is_some() || value.get("EnrichedAssistant").is_some();
-    if !is_assistant {
-        return false;
-    }
-    *value = serde_json::json!({
-        "EnrichedAssistant": {
-            "content": [{"Text": "prior answer"}],
-            "provenance": {
-                "provider": "anthropic",
-                "api": "messages",
-                "model": "claude-fable-5"
-            },
-            "provider_context": [{
-                "identity": {
-                    "provider": "anthropic",
-                    "api": "messages",
-                    "model": "claude-fable-5"
-                },
-                "kind": "anthropic_message",
-                "data": {"opaque": true}
-            }]
-        }
-    });
-    true
 }

@@ -75,8 +75,7 @@ impl Sessions {
                 )
             }
             SessionReport::ProviderContext => {
-                let auths = super::options::available_auths(runtime.credentials()).await;
-                let report = runtime.provider_context_report(&session.config(), &auths);
+                let report = runtime.provider_context_report();
                 (
                     serde_json::to_value(&report),
                     SessionReportData::ProviderContext((&report).into()),

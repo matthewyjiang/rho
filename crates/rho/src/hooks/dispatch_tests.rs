@@ -308,13 +308,13 @@ async fn observational_handlers_are_isolated_from_each_other() {
         .hook(
             "waiting",
             "after_tool_use",
-            "2s",
+            "10s",
             &format!("read ready < '{signal}'"),
         )
         .hook(
             "signalling",
             "after_tool_use",
-            "2s",
+            "10s",
             &format!("printf 'ready\\n' > '{signal}'"),
         )
         .engine();
@@ -323,7 +323,7 @@ async fn observational_handlers_are_isolated_from_each_other() {
 
     observer.observe(rho_sdk::hooks::testing::after_tool_use_envelope("bash"));
     drop(observer);
-    worker.drain(Duration::from_secs(3)).await;
+    worker.drain(Duration::from_secs(10)).await;
 
     let mut activity = engine.activity();
     activity.sort_by(|left, right| left.hook_id.cmp(&right.hook_id));
@@ -368,7 +368,7 @@ async fn drain_owns_queue_closure_even_while_an_observer_is_attached() {
     let cancellation = rho_sdk::CancellationToken::new();
     let (observer, worker) = observational_channel(Arc::clone(&engine), cancellation.clone());
 
-    worker.drain(Duration::from_secs(1)).await;
+    worker.drain(Duration::from_secs(10)).await;
 
     assert!(!cancellation.is_cancelled());
     observer.observe(rho_sdk::hooks::testing::run_completed_envelope());

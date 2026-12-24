@@ -1,4 +1,6 @@
-# Search tools
+---
+title: Search tools
+---
 
 Parent: [Tools and workspace](/tools-workspace).
 

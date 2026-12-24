@@ -119,11 +119,28 @@ impl App {
         if target.id != DECISION_SCREEN_ID {
             return false;
         }
+        let origin = target.origin;
         self.internal_agent_model_target = None;
         if restore_input {
             self.input_ui.set_composer(ComposerMode::Input);
         }
-        self.set_status("permission screen model unchanged");
+        let status = match origin {
+            InternalAgentModelPickerOrigin::PermissionScreenSetup => {
+                match self.info.runtime.internal_agents.get(DECISION_SCREEN_ID) {
+                    Some(screen) => format!(
+                        "the permission screen keeps {}",
+                        self.model_names().internal_agent(screen)
+                    ),
+                    None => "the classifier model answers the permission screen".into(),
+                }
+            }
+            InternalAgentModelPickerOrigin::AgentsPicker
+            | InternalAgentModelPickerOrigin::PermissionModeStartup
+            | InternalAgentModelPickerOrigin::PermissionModeCommand => {
+                "permission screen model unchanged".into()
+            }
+        };
+        self.set_status(status);
         true
     }
 
@@ -178,7 +195,7 @@ impl App {
             Ok(()) => self.set_status(format!("permission screen now uses {label}")),
             Err(err) => {
                 self.insert_entry(&Entry::Error(format!(
-                    "could not save the permission screen model: {err}"
+                    "could not save the permission screen model: {err:#}"
                 )));
                 self.set_status(format!(
                     "permission screen uses {label} for this session only"

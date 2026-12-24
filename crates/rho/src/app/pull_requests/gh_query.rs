@@ -4,31 +4,32 @@
 //! those aliases. A repository the account can't see fails only its own
 //! alias; the rest of the batch still answers.
 
+mod pull;
+
 use std::fmt::Write as _;
 
-use serde::Deserialize;
 use serde_json::Value;
 
+use self::pull::{GhDetail, GhSummary};
 use super::{
     gh::{classify, Ended, ReadError},
-    model::{
-        Batch, Budget, ChangeKey, CheckRun, CheckStatus, FetchPlan, Found, MergeMethod, Mergeable,
-        Post, PrDetail, PrId, PrState, PrSummary, RepoId, Review, Rollup, Thread, ThreadState,
-        Verdict,
-    },
+    model::{Batch, Budget, FetchPlan, Found, Head, RepoId},
 };
 
 /// The most summary lookups, branches and links together, that one query
-/// asks: a tripwire at the largest batch measured. On 2026-11-22
-/// (matthewyjiang/rho, gh 2.99.0), 25 summaries cost 1 point in 1.2 s, and
-/// 100 summary aliases still cost 1 point, in 3.0 s (35 KB).
+/// asks: a tripwire at the largest batch measured. On 2026-12-23
+/// (matthewyjiang/rho), 100 links cost 1 point, and 100 branches, each of
+/// which reads up to [`BRANCH_PRS`], cost 6 points in 2.0 to 3.2 s (51 KB).
+/// Whether each merges cleanly and its review cost no point of these.
 pub(crate) const SUMMARIES_PER_QUERY: usize = 100;
 
 /// The most full details one query asks: a tripwire at the largest batch
-/// measured. On 2026-11-22 (matthewyjiang/rho, gh 2.99.0, each detail with
-/// `isRequired`), 3 details cost 1 point in 1.6 s, 10 cost 4 points in
-/// 2.9 s, and 25 cost 10 points in 4.9 s (812 KB), a twelfth of
-/// [`super::gh::DEADLINE`].
+/// measured. On 2026-12-23 (matthewyjiang/rho), 1 detail cost 1 point, 10
+/// cost 7, and 25 cost 17 in 3.2 s (443 KB); with 100 branches in the same
+/// query, the most [`split`] puts in one, 23 points in 6.2 s (494 KB), a
+/// tenth of [`super::gh::DEADLINE`]. GitHub counts the lists a query asks
+/// for, 100 to a point, and the newest comments of each of [`DETAIL`]'s 30
+/// threads (`latest`) are 30 of a detail's: without them 25 cost 10.
 pub(crate) const DETAILS_PER_QUERY: usize = 25;
 
 /// `plan` as the plans to send it in, each within [`SUMMARIES_PER_QUERY`]
@@ -70,7 +71,8 @@ const BRANCH_PRS: usize = 5;
 
 /// What a summary reads of each PR.
 const SUMMARY: &str = "fragment Summary on PullRequest {
-  number title url state isDraft isCrossRepository updatedAt headRefOid
+  number title url state isDraft isCrossRepository createdAt mergedAt updatedAt headRefOid
+  mergeable reviewDecision
   commits(last: 1) { nodes { commit { statusCheckRollup { state } } } }
 }
 ";
@@ -79,10 +81,8 @@ const SUMMARY: &str = "fragment Summary on PullRequest {
 /// (far past the 2 rho-ui's CI runs) and its newest 30 comments, 30
 /// reviews and 30 threads of 10 comments each at one point a query, on
 /// rust-lang/rust#137944 (210 comments, 129 reviews, 84 threads), read in
-/// 1.5 s; whether it merges cleanly cost nothing more. Batches of it with
-/// `viewer` and `isRequired` were measured on 2026-11-22 (see
-/// [`DETAILS_PER_QUERY`]). Comment ids and `publishedAt`, `authorAssociation`, the merge
-/// fields and each thread's `latest` five came after those measurements:
+/// 1.5 s; whether it merges cleanly cost nothing more. Batches of all it
+/// asks now were measured on 2026-12-23 (see [`DETAILS_PER_QUERY`]), and
 /// the poller logs each query's `rateLimit.cost`. How the repository lets
 /// it merge cost nothing more (rho-ui measured it on matthewyjiang/rho-ui#35:
 /// still 1 point, 0.46 s). A new comment updates the PR's `updatedAt`
@@ -95,8 +95,8 @@ const SUMMARY: &str = "fragment Summary on PullRequest {
 /// without, each head having at most 12 suites.
 const DETAIL: &str = "fragment Detail on PullRequest {
   ...Summary
-  body author { login } headRefName baseRefName additions deletions changedFiles reviewDecision
-  mergeable mergedBy { login } mergeCommit { oid }
+  body author { login } headRefName baseRefName additions deletions changedFiles
+  mergedBy { login } mergeCommit { oid }
   repository { mergeCommitAllowed squashMergeAllowed rebaseMergeAllowed viewerDefaultMergeMethod }
   commits(last: 1) { nodes { commit {
     checkSuites(first: 100) { totalCount nodes { id status workflowRun { id } } }
@@ -170,12 +170,13 @@ pub(crate) fn query(plan: &FetchPlan) -> String {
             literal(&repo.name)
         );
         for (ix, branch) in plan.branches.iter().enumerate() {
-            if branch.repo == *repo {
+            // Only an adapter is asked by commit (`checkout::resolve`).
+            if let (true, Head::Branch(name)) = (branch.repo == *repo, &branch.head) {
                 let _ = writeln!(
                     query,
                     "    b{ix}: pullRequests(headRefName: {}, first: {BRANCH_PRS}, orderBy: \
                      {{field: UPDATED_AT, direction: DESC}}) {{ nodes {{ ...Summary }} }}",
-                    literal(&branch.branch)
+                    literal(name)
                 );
             }
         }
@@ -311,6 +312,10 @@ fn batch(plan: &FetchPlan, data: &Value, errors: &[Value]) -> Result<Batch, Read
             if branch.repo != *repo {
                 continue;
             }
+            if let Head::Commit { .. } = branch.head {
+                batch.branches.push((branch.clone(), Found::None));
+                continue;
+            }
             let nodes = answer[format!("b{ix}")]["nodes"].clone();
             let found: Vec<GhSummary> = serde_json::from_value(nodes).map_err(unreadable)?;
             batch.branches.push((branch.clone(), pick(repo, found)));
@@ -322,7 +327,9 @@ fn batch(plan: &FetchPlan, data: &Value, errors: &[Value]) -> Result<Batch, Read
             // A linked PR may be a fork's.
             let read: Option<GhSummary> =
                 serde_json::from_value(answer[format!("l{ix}")].clone()).map_err(unreadable)?;
-            let found = read.map_or(Found::None, |read| Found::Pr(read.into_summary(repo)));
+            let found = read.map_or(Found::None, |read| {
+                Found::Pr(Box::new(read.into_summary(repo)))
+            });
             batch.links.push((id.clone(), found));
         }
         for (ix, id) in plan.details.iter().enumerate() {
@@ -368,606 +375,9 @@ fn pick(repo: &RepoId, found: Vec<GhSummary>) -> Found {
         .collect();
     let open = own.iter().position(|pr| pr.state == "OPEN").unwrap_or(0);
     match own.into_iter().nth(open) {
-        Some(pr) => Found::Pr(pr.into_summary(repo)),
+        Some(pr) => Found::Pr(Box::new(pr.into_summary(repo))),
         None if read == BRANCH_PRS => Found::OnlyForks(BRANCH_PRS),
         None => Found::None,
-    }
-}
-
-/// A PR as a summary reads it.
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct GhSummary {
-    number: u32,
-    title: String,
-    url: String,
-    state: String,
-    is_draft: bool,
-    #[serde(default)]
-    is_cross_repository: bool,
-    updated_at: String,
-    head_ref_oid: String,
-    commits: Nodes<CommitNode>,
-}
-
-#[derive(Deserialize)]
-struct Nodes<T> {
-    nodes: Vec<T>,
-}
-
-#[derive(Deserialize)]
-struct CommitNode {
-    commit: Commit,
-}
-
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct Commit {
-    status_check_rollup: Option<GhRollup>,
-    /// Asked by a full read only.
-    #[serde(default)]
-    check_suites: Option<Connection<GhSuite>>,
-}
-
-/// A check suite of the head commit: one app's checks on it, such as one
-/// GitHub Actions workflow run's jobs.
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct GhSuite {
-    id: String,
-    status: String,
-    /// Set for a GitHub Actions workflow run's suite only.
-    workflow_run: Option<serde::de::IgnoredAny>,
-}
-
-#[derive(Deserialize)]
-struct GhRollup {
-    state: String,
-    #[serde(default)]
-    contexts: Option<Connection<GhCheck>>,
-}
-
-/// A check: a CI job, or a status another service set on the commit.
-#[derive(Deserialize)]
-#[serde(tag = "__typename", rename_all_fields = "camelCase")]
-enum GhCheck {
-    CheckRun {
-        name: String,
-        status: String,
-        conclusion: Option<String>,
-        details_url: Option<String>,
-        check_suite: Option<CheckSuite>,
-    },
-    StatusContext {
-        context: String,
-        state: String,
-        target_url: Option<String>,
-    },
-}
-
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct CheckSuite {
-    id: String,
-    workflow_run: Option<WorkflowRun>,
-}
-
-#[derive(Deserialize)]
-struct WorkflowRun {
-    workflow: Workflow,
-}
-
-#[derive(Deserialize)]
-struct Workflow {
-    name: String,
-}
-
-/// The `gate` alias's head commit: whether each check is required.
-#[derive(Deserialize)]
-struct GateNode {
-    commit: GateCommit,
-}
-
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct GateCommit {
-    status_check_rollup: Option<GateRollup>,
-}
-
-#[derive(Deserialize)]
-struct GateRollup {
-    /// `null` where GitHub couldn't say.
-    contexts: Nodes<Option<GhGate>>,
-}
-
-/// Whether one check is required, named so it can be matched to its check.
-#[derive(Deserialize)]
-#[serde(tag = "__typename", rename_all_fields = "camelCase")]
-enum GhGate {
-    CheckRun { name: String, is_required: bool },
-    StatusContext { context: String, is_required: bool },
-}
-
-impl GhGate {
-    /// Whether the check named `check` is required, if this is its gate.
-    fn required_for(self, check: &str) -> Option<bool> {
-        match self {
-            GhGate::CheckRun { name, is_required }
-            | GhGate::StatusContext {
-                context: name,
-                is_required,
-            } => (name == check).then_some(is_required),
-        }
-    }
-}
-
-/// A PR as a full read takes it.
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct GhDetail {
-    #[serde(flatten)]
-    summary: GhSummary,
-    body: String,
-    author: Option<Login>,
-    head_ref_name: String,
-    base_ref_name: String,
-    additions: u32,
-    deletions: u32,
-    changed_files: u32,
-    review_decision: Option<String>,
-    mergeable: String,
-    repository: GhMergeSettings,
-    #[serde(default)]
-    merged_by: Option<Login>,
-    #[serde(default)]
-    merge_commit: Option<Oid>,
-    comments: Connection<GhComment>,
-    reviews: Connection<GhReview>,
-    review_threads: Connection<GhThread>,
-    #[serde(default)]
-    gate: Option<Nodes<GateNode>>,
-}
-
-/// How a PR's repository lets PRs merge.
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct GhMergeSettings {
-    merge_commit_allowed: bool,
-    squash_merge_allowed: bool,
-    rebase_merge_allowed: bool,
-    viewer_default_merge_method: Option<String>,
-}
-
-impl GhMergeSettings {
-    /// The methods allowed, the viewer's default first, else in GitHub's
-    /// order.
-    fn methods(&self) -> Vec<MergeMethod> {
-        let default = match self.viewer_default_merge_method.as_deref() {
-            Some("SQUASH") => Some(MergeMethod::Squash),
-            Some("REBASE") => Some(MergeMethod::Rebase),
-            Some("MERGE") => Some(MergeMethod::Merge),
-            _ => None,
-        };
-        let mut methods: Vec<MergeMethod> = [
-            (MergeMethod::Merge, self.merge_commit_allowed),
-            (MergeMethod::Squash, self.squash_merge_allowed),
-            (MergeMethod::Rebase, self.rebase_merge_allowed),
-        ]
-        .into_iter()
-        .filter_map(|(method, allowed)| allowed.then_some(method))
-        .collect();
-        // Stable: the default first, the rest in GitHub's order.
-        methods.sort_by_key(|method| Some(*method) != default);
-        methods
-    }
-}
-
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct Login {
-    login: String,
-    /// Asked for posts' authors only.
-    #[serde(default)]
-    avatar_url: Option<String>,
-}
-
-#[derive(Deserialize)]
-struct Oid {
-    oid: String,
-}
-
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct Connection<T> {
-    total_count: u32,
-    nodes: Vec<T>,
-}
-
-impl<T> Connection<T> {
-    /// How many it has past those read.
-    fn unread(&self) -> u32 {
-        let read = u32::try_from(self.nodes.len()).unwrap_or(u32::MAX);
-        self.total_count.saturating_sub(read)
-    }
-}
-
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct GhComment {
-    #[serde(default)]
-    id: String,
-    author: Option<Login>,
-    #[serde(default)]
-    author_association: Option<String>,
-    body: String,
-    created_at: String,
-    /// When it was made public, which for a comment of a review written
-    /// over time is when the review was sent; `None` for a draft, or when
-    /// the read didn't ask.
-    #[serde(default)]
-    published_at: Option<String>,
-    url: String,
-}
-
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct GhReview {
-    #[serde(default)]
-    id: String,
-    author: Option<Login>,
-    #[serde(default)]
-    author_association: Option<String>,
-    body: String,
-    state: String,
-    submitted_at: Option<String>,
-    url: String,
-}
-
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct GhThread {
-    id: String,
-    is_resolved: bool,
-    is_outdated: bool,
-    path: String,
-    line: Option<u32>,
-    comments: Connection<GhComment>,
-    /// Its newest comments, which `comments` may not reach.
-    #[serde(default)]
-    latest: Option<Nodes<GhComment>>,
-}
-
-/// Whose it is, and their picture: a deleted account's reads as GitHub
-/// shows it, `ghost`, with none.
-fn login(author: Option<Login>) -> (String, Option<String>) {
-    author.map_or_else(
-        || ("ghost".to_owned(), None),
-        |author| (author.login, author.avatar_url),
-    )
-}
-
-impl GhComment {
-    fn into_post(self) -> Post {
-        let (author, avatar_url) = login(self.author);
-        Post {
-            id: self.id,
-            author,
-            author_association: self.author_association,
-            avatar_url,
-            at: unix_seconds(self.published_at.as_deref().unwrap_or(&self.created_at))
-                .unwrap_or_default(),
-            body: self.body,
-            verdict: None,
-            url: self.url,
-        }
-    }
-}
-
-impl GhReview {
-    /// The review as a post, unless it says nothing: a review that only
-    /// holds comments on lines, which their threads show, or one still
-    /// being written.
-    fn into_post(self) -> Option<Post> {
-        let verdict = match self.state.as_str() {
-            "APPROVED" => Verdict::Approved,
-            "CHANGES_REQUESTED" => Verdict::ChangesRequested,
-            "DISMISSED" => Verdict::Dismissed,
-            "COMMENTED" if !self.body.trim().is_empty() => Verdict::Commented,
-            _ => return None,
-        };
-        let (author, avatar_url) = login(self.author);
-        Some(Post {
-            id: self.id,
-            author,
-            author_association: self.author_association,
-            avatar_url,
-            at: unix_seconds(self.submitted_at.as_deref()?).unwrap_or_default(),
-            body: self.body,
-            verdict: Some(verdict),
-            url: self.url,
-        })
-    }
-}
-
-/// The newest comments and reviews, oldest first, and how many older ones
-/// weren't read. Of two lists cut short, each at its newest, the posts
-/// older than the newer cut go too: the other list's posts from then
-/// weren't read, and the timeline would have a hole.
-fn timeline(comments: Connection<GhComment>, reviews: Connection<GhReview>) -> (Vec<Post>, u32) {
-    let mut older = comments.unread() + reviews.unread();
-    let oldest = |posts: &[Post], unread: u32| {
-        (unread > 0)
-            .then(|| posts.iter().map(|post| post.at).min())
-            .flatten()
-    };
-    let comments_unread = comments.unread();
-    let reviews_unread = reviews.unread();
-    let comments: Vec<Post> = comments
-        .nodes
-        .into_iter()
-        .map(GhComment::into_post)
-        .collect();
-    let reviews: Vec<Post> = reviews
-        .nodes
-        .into_iter()
-        .filter_map(GhReview::into_post)
-        .collect();
-    let cut = oldest(&comments, comments_unread).max(oldest(&reviews, reviews_unread));
-    let mut posts: Vec<Post> = comments.into_iter().chain(reviews).collect();
-    if let Some(cut) = cut {
-        let before = posts.len();
-        posts.retain(|post| post.at >= cut);
-        older += u32::try_from(before - posts.len()).unwrap_or(u32::MAX);
-    }
-    posts.sort_by_key(|post| post.at);
-    (posts, older)
-}
-
-impl GhThread {
-    /// The thread with its first comments and its newest, each once.
-    fn into_thread(self) -> Thread {
-        let total = self.comments.total_count;
-        let mut comments: Vec<Post> = self
-            .comments
-            .nodes
-            .into_iter()
-            .map(GhComment::into_post)
-            .collect();
-        let latest = self.latest.into_iter().flat_map(|latest| latest.nodes);
-        for post in latest.map(GhComment::into_post) {
-            if !comments.iter().any(|read| read.url == post.url) {
-                comments.push(post);
-            }
-        }
-        comments.sort_by_key(|post| post.at);
-        let read = u32::try_from(comments.len()).unwrap_or(u32::MAX);
-        Thread {
-            id: self.id,
-            path: self.path,
-            line: self.line,
-            state: match (self.is_resolved, self.is_outdated) {
-                (true, _) => ThreadState::Resolved,
-                (false, true) => ThreadState::Outdated,
-                (false, false) => ThreadState::Open,
-            },
-            comments,
-            more_comments: total.saturating_sub(read),
-        }
-    }
-}
-
-impl GhSummary {
-    fn rollup(&self) -> Option<&GhRollup> {
-        self.commits
-            .nodes
-            .last()?
-            .commit
-            .status_check_rollup
-            .as_ref()
-    }
-
-    fn into_summary(self, repo: &RepoId) -> PrSummary {
-        let rollup = match self.rollup().map(|rollup| rollup.state.as_str()) {
-            None => Rollup::None,
-            Some("SUCCESS") => Rollup::Passing,
-            Some("FAILURE" | "ERROR") => Rollup::Failing,
-            Some(_) => Rollup::Pending,
-        };
-        let state = match (self.state.as_str(), self.is_draft) {
-            ("MERGED", _) => PrState::Merged,
-            ("CLOSED", _) => PrState::Closed,
-            (_, true) => PrState::Draft,
-            _ => PrState::Open,
-        };
-        PrSummary {
-            id: PrId {
-                repo: repo.clone(),
-                number: self.number,
-            },
-            title: self.title,
-            url: self.url,
-            state,
-            change: ChangeKey {
-                updated_at: self.updated_at,
-                head_oid: self.head_ref_oid,
-                rollup,
-            },
-        }
-    }
-}
-
-impl GhDetail {
-    /// The detail as `viewer` read it.
-    fn into_detail(mut self, repo: &RepoId, viewer: Option<&str>) -> PrDetail {
-        let commit = self
-            .summary
-            .commits
-            .nodes
-            .last_mut()
-            .map(|node| &mut node.commit);
-        let (contexts, suites) = commit.map_or((None, None), |commit| {
-            let contexts = commit
-                .status_check_rollup
-                .as_mut()
-                .and_then(|rollup| rollup.contexts.take());
-            (contexts, commit.check_suites.take())
-        });
-        let (queued_workflows, unread_suites) = suites.map_or((0, 0), |suites| {
-            let checks = contexts
-                .as_ref()
-                .map_or(&[][..], |contexts| &contexts.nodes);
-            (queued_workflows(&suites, checks), suites.unread())
-        });
-        let mut gates = self
-            .gate
-            .take()
-            .and_then(|gate| gate.nodes.into_iter().last())
-            .and_then(|node| node.commit.status_check_rollup)
-            .map(|rollup| rollup.contexts.nodes)
-            .unwrap_or_default()
-            .into_iter();
-        let (mut checks, checks_total) = match contexts {
-            Some(contexts) => (
-                contexts
-                    .nodes
-                    .into_iter()
-                    .map(|check| {
-                        let mut check = check.into_check();
-                        check.required = gates
-                            .next()
-                            .flatten()
-                            .and_then(|gate| gate.required_for(&check.name));
-                        check
-                    })
-                    .collect(),
-                contexts.total_count,
-            ),
-            None => (Vec::new(), 0),
-        };
-        checks.sort_by_key(|check: &CheckRun| check.status);
-        let review = match self.review_decision.as_deref() {
-            Some("APPROVED") => Review::Approved,
-            Some("CHANGES_REQUESTED") => Review::ChangesRequested,
-            Some("REVIEW_REQUIRED") => Review::Required,
-            _ => Review::None,
-        };
-        let (posts, older_posts) = timeline(self.comments, self.reviews);
-        let mergeable = match self.mergeable.as_str() {
-            "MERGEABLE" => Mergeable::Yes,
-            "CONFLICTING" => Mergeable::Conflicting,
-            _ => Mergeable::Unknown,
-        };
-        let older_threads = self.review_threads.unread();
-        PrDetail {
-            posts,
-            older_posts,
-            threads: self
-                .review_threads
-                .nodes
-                .into_iter()
-                .map(GhThread::into_thread)
-                .collect(),
-            older_threads,
-            summary: self.summary.into_summary(repo),
-            author: self.author.map(|author| author.login).unwrap_or_default(),
-            head: self.head_ref_name,
-            base: self.base_ref_name,
-            body: self.body,
-            additions: self.additions,
-            deletions: self.deletions,
-            changed_files: self.changed_files,
-            review,
-            checks,
-            checks_total,
-            queued_workflows,
-            unread_suites,
-            mergeable,
-            merge_methods: self.repository.methods(),
-            viewer: viewer.map(str::to_owned),
-            merged_by: self.merged_by.map(|author| author.login),
-            merge_commit: self.merge_commit.map(|commit| commit.oid),
-        }
-    }
-}
-
-/// How many of the head commit's GitHub Actions workflow runs are still
-/// going with none of their jobs listed as queued or running: queued before
-/// their first job, or between one job and those that need it. GitHub lists
-/// a job as a check only once it is made, so each such run has checks still
-/// to come that `checks` can't show. Another app's suite doesn't count:
-/// GitHub makes one for every installed app that listens for checks, and
-/// one whose app never reports stays `QUEUED` with no checks for good.
-fn queued_workflows(suites: &Connection<GhSuite>, checks: &[GhCheck]) -> u32 {
-    let busy: Vec<&str> = checks
-        .iter()
-        .filter_map(|check| match check {
-            GhCheck::CheckRun {
-                status,
-                check_suite: Some(CheckSuite { id, .. }),
-                ..
-            } if status != "COMPLETED" => Some(id.as_str()),
-            GhCheck::CheckRun { .. } | GhCheck::StatusContext { .. } => None,
-        })
-        .collect();
-    let queued = suites
-        .nodes
-        .iter()
-        .filter(|suite| {
-            suite.workflow_run.is_some()
-                && suite.status != "COMPLETED"
-                && !busy.contains(&suite.id.as_str())
-        })
-        .count();
-    u32::try_from(queued).unwrap_or(u32::MAX)
-}
-
-impl GhCheck {
-    /// The check, not yet knowing whether it is required.
-    fn into_check(self) -> CheckRun {
-        match self {
-            GhCheck::CheckRun {
-                name,
-                status,
-                conclusion,
-                details_url,
-                check_suite,
-            } => {
-                let status = match (status.as_str(), conclusion.as_deref()) {
-                    ("COMPLETED", Some("SUCCESS")) => CheckStatus::Passed,
-                    ("COMPLETED", Some("CANCELLED")) => CheckStatus::Cancelled,
-                    ("COMPLETED", Some("SKIPPED")) => CheckStatus::Skipped,
-                    ("COMPLETED", Some("NEUTRAL" | "STALE")) => CheckStatus::Neutral,
-                    ("COMPLETED", _) => CheckStatus::Failed,
-                    ("IN_PROGRESS", _) => CheckStatus::Running,
-                    _ => CheckStatus::Pending,
-                };
-                let workflow = check_suite
-                    .and_then(|suite| suite.workflow_run)
-                    .map(|run| run.workflow.name);
-                CheckRun {
-                    name,
-                    workflow,
-                    status,
-                    url: details_url,
-                    required: None,
-                }
-            }
-            GhCheck::StatusContext {
-                context,
-                state,
-                target_url,
-            } => CheckRun {
-                name: context,
-                workflow: None,
-                status: match state.as_str() {
-                    "SUCCESS" => CheckStatus::Passed,
-                    "FAILURE" | "ERROR" => CheckStatus::Failed,
-                    _ => CheckStatus::Pending,
-                },
-                url: target_url,
-                required: None,
-            },
-        }
     }
 }
 

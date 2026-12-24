@@ -36,6 +36,6 @@ impl Drop for RestoreTerminal {
         if let Some(keyboard) = self.keyboard.take() {
             keyboard.release();
         }
-        ratatui::restore();
+        crate::tui::synced_backend::restore(crate::tui::synced_backend::TerminalScreen::Alternate);
     }
 }

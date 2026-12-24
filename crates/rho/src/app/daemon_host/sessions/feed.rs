@@ -58,8 +58,7 @@ use std::{
 };
 
 use rho_protocol::{
-    self as wire, Cursor, DetachReason, EntryId, Published, Publisher, Seq, StreamEvent, StreamId,
-    Subscription,
+    self as wire, Cursor, DetachReason, EntryId, Seq, StreamEvent, StreamId, Subscription,
 };
 
 use crate::{
@@ -67,11 +66,14 @@ use crate::{
         pull_requests::unix_ms,
         session_events::{defer, Deferrables, FeedEvent, SavedTranscript, SavedTurn},
     },
-    session::catalog,
     tools::ui::SurfaceViewer,
 };
 
-use self::replay::{Replayed, ReplayedFrom};
+use self::{
+    replay::{Replayed, ReplayedFrom},
+    subscribers::Subscriber,
+};
+use super::capabilities::SessionEngine;
 
 /// How many events one client may fall behind before the daemon drops its
 /// subscription; it then reattaches with its cursor.
@@ -101,6 +103,7 @@ pub(super) struct Feed {
 }
 
 struct FeedState {
+    guest: guest::History,
     stream: StreamId,
     /// The seq of the last event sent; `Seq(0)` before the first.
     last: Seq,
@@ -128,10 +131,13 @@ struct FeedState {
     /// them even once the buffer no longer holds the events that opened
     /// them.
     inputs: BTreeMap<wire::InputRequestId, wire::InputRequest>,
+    /// How many waiting spells `inputs` started (`feed_spells.rs`), so a
+    /// push can tell its spell is still the one under way.
+    spells: u64,
     /// The session's title: the saved one, then the last title change sent,
     /// so an attach reports it though no transcript holds it.
     title: Option<String>,
-    /// The session's first message as a listing previews it, once the
+    /// The session's first message as it names the session, once the
     /// feed has seen it: in the transcript the session saved, or in a turn.
     /// Kept though the buffer evicts it.
     first_message: Option<String>,
@@ -140,13 +146,18 @@ struct FeedState {
     /// The id of the agent the session runs as: the one it opened as,
     /// then the last agent event sent.
     agent: String,
-    /// What the sessions this one starts open with: what it opened with
-    /// (see [`Feed::seed_started_session_defaults`]), then the last
-    /// [`wire::SessionEvent::StartedSessionDefaults`] sent.
+    /// Projected together for resets and live changes.
     started_session_defaults: wire::StartedSessionDefaults,
+    started_source: wire::StartedSessionsSource,
+    persistent_reasoning: Option<bool>,
     /// What runs the session, whose [`wire::SessionEvent::Engine`] every
     /// reset replays. `None` for a feed never told, as a subagent run's.
-    engine: Option<crate::agent::AgentRuntime>,
+    engine: Option<SessionEngine>,
+    /// The options its runtime's agent opens a session of another runtime
+    /// than rho's with, whose [`wire::SessionEvent::RuntimeOptions`] every
+    /// reset replays: what it opened with, then the last such event sent.
+    /// `None` for rho's own loop.
+    runtime_options: Option<BTreeMap<String, String>>,
     /// The session's background work, as the last background event sent
     /// it.
     background: Vec<wire::BackgroundWork>,
@@ -171,30 +182,15 @@ struct FeedState {
     closed: Option<DetachReason>,
 }
 
-/// One attached client.
-struct Subscriber {
-    publisher: Publisher,
-    /// The tool output its events leave out, if it asked and the session
-    /// defers any.
-    deferral: Option<wire::ToolOutputDeferral>,
-    /// Held while the client is attached, when it draws the session's
-    /// surfaces: the session's `ui` tool waits for the user only while one
-    /// such client follows it.
-    _viewer: Option<SurfaceViewer>,
-}
-
-impl Subscriber {
-    fn is_gone(&self) -> bool {
-        self.publisher.is_gone()
-    }
-}
-
 struct Buffered {
     event: rho_protocol::StreamEvent,
     bytes: usize,
     /// What a deferral may leave out of it, with the refs a read finds the
-    /// items by.
-    deferrables: Deferrables,
+    /// items by: worked out when it was pushed if a client that defers
+    /// followed the session, else by the first read by ref that searches
+    /// it. Each item costs about 0.8 ms per MB to hash, so a session no
+    /// client defers for pays nothing.
+    deferrables: Option<Deferrables>,
 }
 
 /// Where a client attaching resumes from: its seq cursor, and the last
@@ -298,6 +294,7 @@ impl Feed {
     ) -> Self {
         Self {
             state: Mutex::new(FeedState {
+                guest: Default::default(),
                 stream: StreamId::new(uuid::Uuid::new_v4().to_string()),
                 last: Seq(0),
                 buffer: VecDeque::new(),
@@ -312,12 +309,16 @@ impl Feed {
                 // run's does, times the turn from here.
                 turn_since: job.in_progress().then(Instant::now),
                 inputs: BTreeMap::new(),
+                spells: 0,
                 title,
                 first_message: None,
                 options,
                 agent,
                 started_session_defaults: wire::StartedSessionDefaults::default(),
+                started_source: wire::StartedSessionsSource::new(None, /*overridden*/ false),
+                persistent_reasoning: None,
                 engine: None,
+                runtime_options: None,
                 background: Vec::new(),
                 pull_requests: wire::SessionPullRequests::default(),
                 usage: None,
@@ -357,11 +358,46 @@ impl Feed {
         result
     }
 
+    /// Tells attached clients what runs the session is now `engine`, in a
+    /// fresh engine event, unless they know it: what the session can do
+    /// changes with what its ACP adapter said, as when it takes no images.
+    pub(super) fn update_engine(&self, engine: SessionEngine) {
+        let mut state = self.state();
+        if state.engine != Some(engine) {
+            state.engine = Some(engine);
+            state.push(super::capabilities::engine_event(engine));
+        }
+    }
+
+    /// Tells attached clients the session's runtime's agent opens it with
+    /// `options` now, unless they already know.
+    pub(super) fn update_runtime_options(&self, options: BTreeMap<String, String>) {
+        let mut state = self.state();
+        if state.runtime_options.as_ref() != Some(&options) {
+            state.push(wire::SessionEvent::RuntimeOptions { options });
+        }
+    }
+
     /// Tells attached clients the session's options are now `options`,
     /// unless they already are.
     pub(super) fn update_options(&self, options: wire::SessionOptions) {
         let mut state = self.state();
         if state.options != options {
+            state.push(wire::SessionEvent::OptionsChanged {
+                options: Box::new(options),
+            });
+        }
+    }
+
+    /// Tells attached clients the session's commands are now `commands`,
+    /// its other options as they are, unless they already are.
+    pub(super) fn update_commands(&self, commands: Vec<wire::SessionCommand>) {
+        let mut state = self.state();
+        if state.options.commands != commands {
+            let options = wire::SessionOptions {
+                commands,
+                ..state.options.clone()
+            };
             state.push(wire::SessionEvent::OptionsChanged {
                 options: Box::new(options),
             });
@@ -379,16 +415,27 @@ impl Feed {
 
     /// Tells attached clients the sessions this one starts open with
     /// `defaults` now, unless they already do.
-    pub(super) fn update_started_session_defaults(&self, defaults: wire::StartedSessionDefaults) {
+    pub(super) fn update_started_session_defaults(
+        &self,
+        defaults: wire::StartedSessionDefaults,
+        source: wire::StartedSessionsSource,
+    ) {
         let mut state = self.state();
-        if state.started_session_defaults != defaults {
+        if state.started_session_defaults != defaults || state.started_source != source {
             state.push(wire::SessionEvent::StartedSessionDefaults(defaults));
+            state.push(wire::SessionEvent::StartedSessionsSource(source));
         }
     }
 
-    /// What the sessions this one starts open with.
-    pub(super) fn started_session_defaults(&self) -> wire::StartedSessionDefaults {
-        self.state().started_session_defaults.clone()
+    pub(super) fn seed_persistent_reasoning(&self, enabled: Option<bool>) {
+        self.state().persistent_reasoning = enabled;
+    }
+
+    pub(super) fn update_persistent_reasoning(&self, enabled: Option<bool>) {
+        let mut state = self.state();
+        if state.persistent_reasoning != enabled {
+            state.push(wire::SessionEvent::PersistentReasoning { enabled });
+        }
     }
 
     /// Tells attached clients the session's background work is now what
@@ -425,8 +472,8 @@ impl Feed {
     /// already know: active while a turn is under way or `wake_due` says
     /// the daemon or the session's host will start one, settled otherwise.
     /// `wake_due` runs under the feed's lock, as [`Self::update_background`]'s
-    /// read does, and only between turns.
-    pub(super) fn update_activity(&self, wake_due: impl FnOnce() -> bool) {
+    /// read does, and only between turns. Returns the session's activity.
+    pub(super) fn update_activity(&self, wake_due: impl FnOnce() -> bool) -> wire::SessionActivity {
         let mut state = self.state();
         let activity = if state.job.in_progress() || wake_due() {
             wire::SessionActivity::Active
@@ -436,6 +483,7 @@ impl Feed {
         if state.activity != Some(activity) {
             state.push(wire::SessionEvent::Activity { state: activity });
         }
+        activity
     }
 
     /// Tells attached clients the session's browser is now `browser`,
@@ -518,6 +566,7 @@ impl Feed {
     {
         let mut state = self.state();
         state.stream = StreamId::new(uuid::Uuid::new_v4().to_string());
+        state.guest = Default::default();
         state.transcript = SavedTranscript::default();
         state.entry_stamp = None;
         // The moved conversation's, which a rewind of its first message
@@ -567,6 +616,7 @@ impl Feed {
         let Replayed {
             from: replayed_from,
             events,
+            owed,
         } = state.replay_from(from);
         // A replay's events are counted in memory, so far below `u64::MAX`.
         let replay_events = u64::try_from(events.len).unwrap_or(u64::MAX);
@@ -581,6 +631,7 @@ impl Feed {
             None => state.subscribers.push(Subscriber {
                 publisher,
                 deferral,
+                owed,
                 _viewer: viewer,
             }),
         }
@@ -609,16 +660,26 @@ impl Feed {
         state.saved_usage = state.usage;
     }
 
-    /// Starts the session with `defaults`, what the sessions it starts
-    /// open with as it opened with them. Sent to no live client; a reset
-    /// replays it.
-    pub(super) fn seed_started_session_defaults(&self, defaults: wire::StartedSessionDefaults) {
-        self.state().started_session_defaults = defaults;
+    pub(super) fn seed_choices(
+        &self,
+        (defaults, source): (wire::StartedSessionDefaults, wire::StartedSessionsSource),
+    ) {
+        let mut state = self.state();
+        state.started_session_defaults = defaults;
+        state.started_source = source;
     }
 
-    /// Starts the feed knowing what runs the session, `engine`, which
-    /// never changes while it is loaded.
-    pub(super) fn seed_engine(&self, engine: crate::agent::AgentRuntime) {
+    /// Starts a session of another runtime than rho's with `options`, the
+    /// ones its agent opens it with. Sent to no live client; a reset
+    /// replays it.
+    pub(super) fn seed_runtime_options(&self, options: BTreeMap<String, String>) {
+        self.state().runtime_options = Some(options);
+    }
+
+    /// Starts the feed knowing what runs the session, `engine`, whose
+    /// runtime never changes while it is loaded
+    /// ([`Self::update_engine`]).
+    pub(super) fn seed_engine(&self, engine: SessionEngine) {
         self.state().engine = Some(engine);
     }
 
@@ -627,11 +688,17 @@ impl Feed {
         self.state().title.clone()
     }
 
-    /// What names the session: its title, else its first message as a
-    /// listing previews it; `None` before its first message.
+    /// What names the session: its title, else its first message's first
+    /// line, as plain text (see [`message_name`]); `None` before its first
+    /// message.
     pub(super) fn name(&self) -> Option<String> {
         let state = self.state();
         state.title.clone().or_else(|| state.first_message.clone())
+    }
+
+    /// The session that holds open request `id`, if one does.
+    pub(super) fn holder_of(&self, id: wire::InputRequestId) -> Option<wire::SessionId> {
+        self.state().inputs.get(&id)?.held_by.clone()
     }
 
     /// What `rho/job/list` reports of the session's job from its stream.
@@ -684,19 +751,24 @@ fn first_message(mut events: impl Iterator<Item = FeedEvent>) -> Option<String> 
     })
 }
 
-/// A user message of `content`, as a listing previews it
-/// ([`catalog::preview`]): its text, on one line and cut short; `None`
-/// when it has none, as an image alone.
-fn message_name(content: &[wire::ContentBlock]) -> Option<String> {
-    let text = content
+/// What a user message of `content` names an untitled session as: its
+/// first line, as plain text, as the job list shows an untitled child
+/// ([`crate::title::placeholder`]); `None` when it has no text, as an
+/// image alone.
+pub(super) fn message_name(content: &[wire::ContentBlock]) -> Option<String> {
+    crate::title::placeholder(&message_text(content))
+}
+
+/// The text of a user message of `content`: its text blocks, a line apart.
+pub(super) fn message_text(content: &[wire::ContentBlock]) -> String {
+    content
         .iter()
         .filter_map(|block| match block {
             wire::ContentBlock::Text { text } => Some(text.as_str()),
             _ => None,
         })
         .collect::<Vec<_>>()
-        .join("\n");
-    catalog::preview(&text)
+        .join("\n")
 }
 
 /// `event` as a client gets it whose events leave `deferral`'s tool output
@@ -714,7 +786,7 @@ impl FeedState {
     /// its items once it unloads.
     fn defers(&self) -> bool {
         self.engine
-            .is_none_or(|engine| engine == crate::agent::AgentRuntime::Rho)
+            .is_none_or(|engine| engine.runtime == crate::agent::AgentRuntime::Rho)
     }
 
     /// The tool output a client that asks `asked` gets left out.
@@ -755,6 +827,7 @@ impl FeedState {
             pushed.after_entry = Some(entry);
         }
         let event = &pushed.event;
+        self.guest.observe(event);
         match event {
             wire::SessionEvent::State { state, turn } => {
                 // A turn waiting for input is still the same turn under way.
@@ -778,6 +851,11 @@ impl FeedState {
                     request.timeout = None;
                 }
             }
+            wire::SessionEvent::InputHolderChanged { id, held_by } => {
+                if let Some(request) = self.inputs.get_mut(id) {
+                    request.set_held_by(held_by.clone());
+                }
+            }
             wire::SessionEvent::InputTimeoutStarted { id, deadline_ms } => {
                 if let Some(timeout) = self.inputs.get_mut(id).and_then(|r| r.timeout.as_mut()) {
                     timeout.start(*deadline_ms);
@@ -790,8 +868,17 @@ impl FeedState {
             wire::SessionEvent::Usage { .. } => self.usage = usage_of(event),
             wire::SessionEvent::OptionsChanged { options } => self.options = (**options).clone(),
             wire::SessionEvent::Agent { id } => self.agent.clone_from(id),
+            wire::SessionEvent::PersistentReasoning { enabled } => {
+                self.persistent_reasoning = *enabled
+            }
             wire::SessionEvent::StartedSessionDefaults(defaults) => {
                 self.started_session_defaults.clone_from(defaults);
+            }
+            wire::SessionEvent::StartedSessionsSource(source) => {
+                self.started_source.clone_from(source)
+            }
+            wire::SessionEvent::RuntimeOptions { options } => {
+                self.runtime_options = Some(options.clone());
             }
             wire::SessionEvent::Background { work } => self.background.clone_from(work),
             wire::SessionEvent::PullRequests { pull_requests } => {
@@ -804,34 +891,9 @@ impl FeedState {
         let seq = Seq(self.last.0 + 1);
         self.last = seq;
         let event = pushed.into_stream(seq);
-        // Kept for reads by ref, so none is hashed under the lock again.
-        let deferrables = if self.defers() {
-            Deferrables::of(&event.event)
-        } else {
-            Deferrables::default()
-        };
-        // Thinned once for each deferral a client asked.
-        let mut thinned: Vec<(wire::ToolOutputDeferral, StreamEvent)> = Vec::new();
-        self.subscribers.retain(|subscriber| {
-            let sent = match subscriber.deferral {
-                Some(deferral) => match thinned.iter().find(|(asked, _)| *asked == deferral) {
-                    Some((_, sent)) => sent.clone(),
-                    None => {
-                        let mut sent = event.clone();
-                        if let Some(thin) = deferrables.thin(&event.event, deferral) {
-                            sent.event = thin;
-                        }
-                        thinned.push((deferral, sent.clone()));
-                        sent
-                    }
-                },
-                None => event.clone(),
-            };
-            match subscriber.publisher.try_publish_event(sent) {
-                Ok(()) => true,
-                Err(Published::Lagged | Published::Gone) => false,
-            }
-        });
+        // Worked out now only if a client thins it, and kept; else the
+        // first read by ref works it out, and keeps it.
+        let deferrables = subscribers::send(&mut self.subscribers, &event, &self.transcript);
         self.buffer.push_back(Buffered {
             event,
             bytes,
@@ -880,10 +942,17 @@ fn usage_event(usage: wire::JobUsage) -> wire::SessionEvent {
     }
 }
 
+#[path = "feed_guest.rs"]
+mod guest;
 #[path = "feed_history.rs"]
 mod history;
 #[path = "feed_replay.rs"]
 mod replay;
+#[path = "feed_spells.rs"]
+mod spells;
+pub(super) use spells::Spell;
+#[path = "feed_subscribers.rs"]
+mod subscribers;
 #[path = "feed_tool_output.rs"]
 mod tool_output;
 

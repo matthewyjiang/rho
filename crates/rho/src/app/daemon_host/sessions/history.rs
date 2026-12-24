@@ -8,7 +8,7 @@
 
 use rho_protocol::{ErrorCode, RpcError, SessionHistoryParams, SessionHistoryResponse};
 
-use super::{reopen::parse_session, unloaded::Unloaded, Sessions};
+use super::{locate::Located, reopen::parse_session, unloaded::Unloaded, Sessions};
 
 impl Sessions {
     /// A page of the session's saved conversation through `params.through`
@@ -19,35 +19,30 @@ impl Sessions {
     ) -> Result<SessionHistoryResponse, RpcError> {
         self.refuse_when_stopping()?;
         let id = parse_session(&params.session)?;
-        let page = loop {
-            let loaded = self.loaded().get(&id).cloned();
-            if let Some(session) = loaded {
-                break session.feed.history(
-                    &params.through,
-                    params.max_bytes,
-                    params.defer_tool_output,
-                )?;
+        let page = match self.locate(&id).await {
+            Located::Loaded(session) => {
+                session
+                    .feed
+                    .history(&params.through, params.max_bytes, params.defer_tool_output)?
             }
-            // Held while reading, so no request loads the session meanwhile
-            // and the read does not find its file held.
-            let _reopening = self.reopening.lock(&id).await;
-            // A request that held the lock first may have loaded it.
-            if self.loaded().contains_key(&id) {
-                continue;
-            }
-            break match self.read_unloaded(&id).await? {
-                Unloaded::Engine { .. } => {
-                    return Err(RpcError::new(
-                        ErrorCode::ConversationMoved,
-                        format!(
+            // A run's stream keeps no saved entries to page through, so a
+            // session a run writes is read from its file, once the run
+            // lets it be.
+            Located::Unloaded { run: _, reopening } => {
+                match self.read_unloaded(&reopening).await? {
+                    Unloaded::Engine { .. } => {
+                        return Err(RpcError::new(
+                            ErrorCode::ConversationMoved,
+                            format!(
                             "session {id} is run by an agent, whose journal names no saved entries"
                         ),
-                    ));
+                        ));
+                    }
+                    Unloaded::Saved { feed, .. } => {
+                        feed.history(&params.through, params.max_bytes, params.defer_tool_output)?
+                    }
                 }
-                Unloaded::Saved { feed, .. } => {
-                    feed.history(&params.through, params.max_bytes, params.defer_tool_output)?
-                }
-            };
+            }
         };
         tokio::task::spawn_blocking(move || page.render())
             .await

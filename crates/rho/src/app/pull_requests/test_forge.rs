@@ -8,11 +8,12 @@ use std::{
 };
 
 use super::{
-    gh::{Forge, ReadError},
+    gh::{Forge, ReadError, GH_ACTIONS},
     model::{
-        Batch, BranchId, Budget, ChangeKey, CheckRun, CheckStatus, FetchPlan, Found, MergeMethod,
-        Mergeable, PrDetail, PrId, PrState, PrSummary, RepoId, Review, Rollup,
+        Batch, BranchId, Budget, ChangeKey, CheckRun, CheckStatus, CustomOffers, FetchPlan, Found,
+        Head, MergeMethod, Mergeable, PrDetail, PrId, PrState, PrSummary, RepoId, Review, Rollup,
     },
+    registry::ForgeRegistry,
 };
 
 /// The default branch of every repository a [`ScriptedForge`] answers for.
@@ -22,7 +23,9 @@ pub(crate) const DEFAULT_BRANCH: &str = "main";
 /// ([`Self::set`]) and the branches it gave them ([`Self::set_branch`]),
 /// the way GitHub would answer that plan, and records each plan it was
 /// asked. Every repository's default branch is [`DEFAULT_BRANCH`]. A
-/// failure queued with [`Self::fail_next`] answers the next read instead.
+/// failure queued with [`Self::fail_next`] answers the next read instead,
+/// and one that [`Self::hang`]s answers none. It holds a sign-in for every
+/// host unless [`Self::sign_out`] says otherwise.
 #[derive(Default)]
 pub(crate) struct ScriptedForge {
     world: Mutex<World>,
@@ -36,6 +39,8 @@ struct World {
     branches: HashMap<BranchId, PrId>,
     failures: VecDeque<ReadError>,
     budget: Option<Budget>,
+    hangs: bool,
+    signed_out: bool,
 }
 
 impl ScriptedForge {
@@ -82,17 +87,21 @@ impl ScriptedForge {
                 change: ChangeKey {
                     updated_at: format!("2026-11-22T00:{:02}:00Z", failed.len()),
                     head_oid: "1a2b3c4d5e6f".into(),
+                    repos: Vec::new(),
                     rollup,
                 },
+                opened_at: None,
+                merged_at: None,
+                mergeable: Some(Mergeable::Yes),
+                review: Some(Review::None),
             },
             author: "me".into(),
             head: "feature".into(),
             base: "main".into(),
             body: String::new(),
-            additions: 1,
-            deletions: 1,
-            changed_files: 1,
-            review: Review::None,
+            additions: Some(1),
+            deletions: Some(1),
+            changed_files: Some(1),
             checks_total: u32::try_from(checks.len()).expect("a few checks"),
             queued_workflows: 0,
             unread_suites: 0,
@@ -101,11 +110,12 @@ impl ScriptedForge {
             older_posts: 0,
             threads: Vec::new(),
             older_threads: 0,
-            mergeable: Mergeable::Yes,
             merge_methods: vec![MergeMethod::Squash],
             viewer: Some("me".into()),
             merged_by: None,
             merge_commit: None,
+            actions: GH_ACTIONS.to_vec(),
+            custom: CustomOffers::default(),
         });
     }
 
@@ -120,7 +130,7 @@ impl ScriptedForge {
             .expect("the pull request was set open");
         detail.summary.state = PrState::Merged;
         detail.summary.change.updated_at = "2026-11-22T01:00:00Z".into();
-        detail.mergeable = Mergeable::Unknown;
+        detail.summary.mergeable = Some(Mergeable::Unknown);
     }
 
     /// Branch `branch` of pull request `target`'s (`owner/name#N`)
@@ -130,14 +140,32 @@ impl ScriptedForge {
         let id = PrId::parse(target, None).expect("an owner/name#N target");
         let branch = BranchId {
             repo: id.repo.clone(),
-            branch: branch.to_owned(),
+            head: Head::Branch(branch.to_owned()),
         };
         self.world().branches.insert(branch, id);
+    }
+
+    /// A lookup of `lookup` now finds pull request `target`
+    /// (`owner/name#N`), which reads as [`Self::set`] or [`Self::set_open`]
+    /// put it.
+    pub(crate) fn set_lookup(&self, target: &str, lookup: BranchId) {
+        let id = PrId::parse(target, None).expect("an owner/name#N target");
+        self.world().branches.insert(lookup, id);
     }
 
     /// The next read fails with `error`.
     pub(crate) fn fail_next(&self, error: ReadError) {
         self.world().failures.push_back(error);
+    }
+
+    /// No read is answered from now on, as from a host that is down.
+    pub(crate) fn hang(&self) {
+        self.world().hangs = true;
+    }
+
+    /// It holds no sign-in from now on.
+    pub(crate) fn sign_out(&self) {
+        self.world().signed_out = true;
     }
 
     /// Every answer from now on tells this budget.
@@ -164,10 +192,9 @@ impl ScriptedForge {
             return Err(error);
         }
         let summary = |pr: &PrId| {
-            world
-                .prs
-                .get(pr)
-                .map_or(Found::None, |detail| Found::Pr(detail.summary.clone()))
+            world.prs.get(pr).map_or(Found::None, |detail| {
+                Found::Pr(Box::new(detail.summary.clone()))
+            })
         };
         let branches = plan
             .branches
@@ -209,7 +236,16 @@ impl ScriptedForge {
             links,
             details,
             missing: Vec::new(),
+            failed_branches: Vec::new(),
+            failed_prs: Vec::new(),
         })
+    }
+}
+
+/// The scripted forge as the built-in `gh`, for tests that need no other.
+impl From<Arc<ScriptedForge>> for ForgeRegistry {
+    fn from(gh: Arc<ScriptedForge>) -> Self {
+        Self::built_in(gh)
     }
 }
 
@@ -219,6 +255,16 @@ impl Forge for ScriptedForge {
         _host: &'a str,
         plan: &'a FetchPlan,
     ) -> Pin<Box<dyn Future<Output = Result<Batch, ReadError>> + Send + 'a>> {
+        if self.world().hangs {
+            return Box::pin(future::pending());
+        }
         Box::pin(future::ready(self.answer(plan)))
+    }
+
+    fn signed_in<'a>(
+        &'a self,
+        _host: &'a str,
+    ) -> Pin<Box<dyn Future<Output = Result<bool, ReadError>> + Send + 'a>> {
+        Box::pin(future::ready(Ok(!self.world().signed_out)))
     }
 }

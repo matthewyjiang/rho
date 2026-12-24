@@ -1,0 +1,94 @@
+name: macOS
+
+# The full macOS checks: Clippy for the macOS-only code Linux's Clippy never
+# compiles, and the whole test suite on one runner. With one shard, archiving
+# only adds a second wait for a macOS slot.
+#
+# The account runs at most 5 macOS jobs at once, shared with rho-ui and
+# rho-mobile, so pull requests and single merges start none. macos-batch.yml
+# starts this on main about every 8th merge. Run it by hand for a change that
+# could break macOS, and before a release (docs/development.md, "macOS checks"):
+# `gh workflow run macos.yml --ref <branch>`.
+#
+# Keep workflow_dispatch the only trigger and every job unconditional:
+# macos-batch.yml counts each finished run on main as a full one.
+on:
+  workflow_dispatch:
+    inputs:
+      since:
+        description: Commit of the last macOS run on main. macos-batch.yml sets it; leave it empty by hand.
+        required: false
+        type: string
+
+permissions:
+  contents: read
+
+# No concurrency group: a newer run on the same ref would replace a pending
+# one, such as a release's. macos-batch.yml already counts queued runs.
+
+# Same as ci.yml's env; workspace-tests.yml repeats it for the tests.
+env:
+  CARGO_PROFILE_DEV_DEBUG: 0
+  CARGO_PROFILE_TEST_DEBUG: 0
+
+jobs:
+  clippy:
+    name: macOS clippy
+    runs-on: macos-latest
+    steps:
+      - name: Link the merges this run covers
+        if: inputs.since
+        env:
+          RANGE: ${{ github.server_url }}/${{ github.repository }}/compare/${{ inputs.since }}...${{ github.sha }}
+        run: |
+          echo "Merges since the last macOS run on main: $RANGE" >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/checkout@v7
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@stable
+      - name: Cache Cargo registry
+        uses: swatinem/rust-cache@v2
+        with:
+          # Its own key: two jobs saving one key keep only the first's, and
+          # Clippy's check build shares little with the test build.
+          shared-key: clippy-macos-latest
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - name: Run Clippy
+        run: cargo clippy --workspace --all-targets --all-features --locked -- -D warnings
+
+  tests:
+    name: macOS workspace
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@stable
+      - name: Cache Cargo registry
+        uses: swatinem/rust-cache@v2
+        with:
+          shared-key: workspace-tests-macos-latest
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - name: Install cargo-nextest
+        uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-nextest
+      - name: Build the workspace tests
+        # The same build flags as the test step, so that step rebuilds nothing.
+        # rust-cache saves after a failed job only if CACHE_ON_FAILURE is set.
+        # Setting it here keeps the cache when a test fails, but never saves a
+        # partial build: nothing replaces a cache until its key changes.
+        run: |
+          cargo nextest run --workspace --all-targets --locked --build-jobs 8 --no-run
+          echo "CACHE_ON_FAILURE=true" >> "$GITHUB_ENV"
+      - name: Run workspace tests
+        env:
+          RHO_PTY_ARTIFACTS: ${{ runner.temp }}/rho-pty-native-artifacts
+        run: >-
+          cargo nextest run --workspace --all-targets --locked --build-jobs 8
+          --profile ci-unix --test-threads 6 --no-fail-fast
+      - name: Upload native PTY failure artifacts
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: native-pty-macos-latest-1-artifacts
+          path: ${{ runner.temp }}/rho-pty-native-artifacts/
+          if-no-files-found: ignore

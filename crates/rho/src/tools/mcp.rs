@@ -32,7 +32,6 @@ mod reload_tool;
 pub(crate) mod report;
 pub(crate) mod result;
 pub(crate) mod roots;
-pub(crate) mod secret_tool;
 pub(crate) mod secrets;
 pub(crate) mod session;
 mod sightings;
@@ -44,12 +43,19 @@ pub(crate) use catalog::{
     McpCatalog, McpCatalogError, McpCompletionSupport, McpResource, McpResourceContent,
 };
 pub(crate) use elicitation::McpElicitationSupport;
-pub(crate) use oauth::McpAuthorizationMode;
+pub(crate) use oauth::{
+    login::{
+        ClientCallback, ClientRedirect, Redirect as McpLoginRedirect,
+        Redirected as McpLoginRedirected,
+    },
+    McpAuthorizationMode,
+};
 pub(crate) use report::{
     McpLoadMode, McpServerReport, McpServerStatus, McpSessionReport, McpSessionSummary,
     McpToolReport, McpTransportSummary,
 };
 pub(crate) use roots::McpRoots;
+pub(crate) use session::begin_login;
 pub(crate) use validate::{
     parse_remote_url, parse_remote_url_with, validate_environment_header_names, validate_identity,
     validate_literal_headers, validate_oauth_client, validate_secret_header_names,
@@ -60,19 +66,7 @@ pub(crate) use bundle::{McpBundle, McpReload, McpReloadChanges};
 pub(crate) use host::{McpChanges, McpDiscovery, McpHost, McpReloadError};
 pub(crate) use probe::{probe, McpProbeSecrets, McpProbeStoredSecrets, McpProbeTokens};
 pub(crate) use reload_tool::McpReloadBundle;
-pub(crate) use secret_tool::McpSecretBundle;
 pub(crate) use sightings::McpSightings;
-
-/// Whether a session's host shows a person a masked prompt for an MCP
-/// server's secret and stores what they type in its own credential store,
-/// as the daemon does for a client that declares it. Gives a session that
-/// reloads its servers the `mcp_request_secret` tool.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub(crate) enum McpSecretAsks {
-    Available,
-    #[default]
-    Unavailable,
-}
 
 /// Whether this session should connect MCP servers or only inventory config.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

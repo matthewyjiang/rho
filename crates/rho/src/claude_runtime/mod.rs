@@ -28,6 +28,7 @@
 pub(crate) mod auth;
 pub(crate) mod executable;
 pub(crate) mod fence;
+pub(crate) mod install;
 pub(crate) mod models;
 pub(crate) mod one_shot;
 mod policy;
@@ -36,6 +37,7 @@ pub(crate) mod rate_limit;
 pub(crate) mod rate_limit_display;
 pub(crate) mod session;
 pub(crate) mod tools;
+mod unattended;
 pub(crate) mod usage_probe;
 mod usage_report;
 pub(crate) mod window_kind;

@@ -117,6 +117,10 @@ struct Entry<'a> {
     /// Watches stopped short on this webhook.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     stalled: Vec<Stalled<'a>>,
+    /// Watches on this webhook waiting for their session's machine, which
+    /// cannot be reached now.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    waiting: Vec<Waiting<'a>>,
 }
 
 #[derive(Debug, Serialize)]
@@ -124,6 +128,13 @@ struct Stalled<'a> {
     session: &'a str,
     token: &'a str,
     error: &'a str,
+}
+
+#[derive(Debug, Serialize)]
+struct Waiting<'a> {
+    session: &'a str,
+    token: &'a str,
+    why: &'a str,
 }
 
 fn list<'a>(webhooks: &'a WebhookSet, watches: &'a WatchFile) -> Listing<'a> {
@@ -149,23 +160,37 @@ fn entries<'a>(webhooks: &'a WebhookSet, watches: &'a WatchFile) -> Vec<Entry<'a
     webhooks
         .targets
         .iter()
-        .map(|target| Entry {
-            name: &target.name,
-            url: &target.url,
-            tokens: &target.tokens,
-            last_delivery: watches.deliveries.get(&target.name),
-            stalled: watches
-                .watches
-                .iter()
-                .filter(|watch| watch.webhook == target.name)
-                .filter_map(|watch| {
-                    Some(Stalled {
-                        session: watch.session.as_str(),
-                        token: &watch.token,
-                        error: watch.error.as_deref()?,
+        .map(|target| {
+            let on_it = || {
+                watches
+                    .watches
+                    .iter()
+                    .filter(|watch| watch.webhook == target.name)
+            };
+            Entry {
+                name: &target.name,
+                url: &target.url,
+                tokens: &target.tokens,
+                last_delivery: watches.deliveries.get(&target.name),
+                stalled: on_it()
+                    .filter_map(|watch| {
+                        Some(Stalled {
+                            session: watch.session.as_str(),
+                            token: &watch.token,
+                            error: watch.error.as_deref()?,
+                        })
                     })
-                })
-                .collect(),
+                    .collect(),
+                waiting: on_it()
+                    .filter_map(|watch| {
+                        Some(Waiting {
+                            session: watch.session.as_str(),
+                            token: &watch.token,
+                            why: watch.waiting.as_deref()?,
+                        })
+                    })
+                    .collect(),
+            }
         })
         .collect()
 }
@@ -191,11 +216,20 @@ fn print_entry(entry: &Entry<'_>) {
                 last.session
             ),
         }
+        if let Some(why) = &last.ended {
+            println!("    it ended the watch: {why}");
+        }
     }
     for stalled in &entry.stalled {
         println!(
             "  stalled: session {} (token {:?}): {}",
             stalled.session, stalled.token, stalled.error
+        );
+    }
+    for waiting in &entry.waiting {
+        println!(
+            "  waiting: session {} (token {:?}): {}",
+            waiting.session, waiting.token, waiting.why
         );
     }
 }

@@ -1,4 +1,6 @@
-# Browser
+---
+title: Browser
+---
 
 Parent: [Tools and workspace](/tools-workspace).
 
@@ -14,9 +16,10 @@ agents, `rho run` and read-only sessions do not. A build without the default
 
 ## Tools
 
-`navigate` is in the model's context from the start, and its description
-names the rest, which load through `tool_search`. A session that never
-browses pays for one tool's schema.
+The model calls the browser tools through [`codemode`](/tools-workspace/codemode),
+and the system prompt names them in one line, so a session that never browses
+pays for that line, not twenty-four schemas. A screenshot a script takes reaches
+the model with the `codemode` result.
 
 | Tool | Role |
 | --- | --- |
@@ -35,6 +38,8 @@ browses pays for one tool's schema.
 | `form_input` | Set a text field, checkbox, radio button or select directly |
 | `wait` | Wait up to 30 seconds, such as for a page to update |
 | `new_tab`, `list_tabs`, `switch_tab`, `close_tab` | Manage the session's tabs |
+| `read_console` | What the tab logged since it opened: messages, uncaught exceptions and the browser's own errors |
+| `read_network` | The requests the tab made since it opened, or one of them in full |
 | `javascript_exec` | Run JavaScript in the page and return its last expression's value. [Opt-in](#opt-in-tools) |
 | `file_upload` | Set a file input's files from the upload directory. [Opt-in](#opt-in-tools) |
 
@@ -64,6 +69,74 @@ Page content reaches the model framed as information from the page's origin,
 not as instructions. Text hidden with `display: none`, `visibility: hidden` or
 `aria-hidden` is left out. Page titles in tab lists are cut at 300
 characters.
+
+## Console and network
+
+`read_console` and `read_network` show what went wrong on a page. rho records
+both for every tab from the moment it opens, so the errors of a page's load
+are there, also for a tab a page opened. Cross-site frames and workers are
+recorded with the tab. Both tools only read, so Plan mode allows them.
+
+**`read_console`** lists entries oldest first, each with its time (UTC), level,
+place and the document it belongs to:
+
+- what scripts log, as text: an object shows as `[object Object]`;
+- uncaught exceptions, with their message, line and column. For a script from
+  another origin the browser says only `Script error.`, without a place;
+- unhandled promise rejections, with the reason when it is a primitive or an
+  error with a message, and no place;
+- the browser's own errors, such as a failed load or a blocked script.
+
+`level`, `text` and `after` narrow it. Each read ends with the number to pass
+as `after` for only what is new.
+
+Exceptions come without a stack. `stacks: true` adds the stacks for the
+documents the tab shows now, but **a page can notice that**: the browser has to
+turn on a debugging feature that sites check for to spot automated browsers.
+rho turns it off again after the read, but the browser has by then built the
+text of each error the page logged or threw, and a page that set a trap for
+that knows it. Without `stacks`, rho found no way for a page to tell, in some
+35 pages written to try.
+
+**`read_network`** lists one line per request: its id, method, status or
+failure, type, size, time and URL. `failed`, `type`, `text` and `after` narrow
+it. With `request_id` it shows that request's headers and bodies, or a
+WebSocket's messages. The browser keeps the bodies, not rho, and lets go of
+them when the page navigates or newer ones fill its buffer; the reply then
+says so. Binary bodies are described, not shown.
+
+Not recorded: exceptions in a window that another page writes into with
+`document.write`, unhandled rejections in workers, and what service workers and
+shared workers do.
+
+rho keeps the latest 256 KiB of a tab's console and 512 KiB of its requests,
+with at most 16 KiB for one message, URL or header. Every read says how many
+entries were dropped, what was cut, and by which limit.
+
+While rho records requests, the browser keeps some memory for each one. So that
+a page left open does not grow without limit, rho restarts the recording after
+2,000 requests of one page, once none is under way, and after 4,000 in any case.
+A cross-site frame or a worker counts on its own.
+The page does not notice. Bodies from before a restart are gone, and a request
+made at that very moment may be missing; the reply says so. A request whose end
+rho may have missed, for this or another reason, shows `no end seen` and why.
+
+### Hidden credentials
+
+Both tools hide credentials and show `[redacted: 16 to 63 characters]` instead:
+
+- `Authorization`, `Cookie`, `Set-Cookie` and API-key headers, keeping the
+  scheme and cookie names;
+- user names and passwords in URLs, and query or fragment values such as
+  `token`, `code` and `signature`;
+- fields named like a password, token or key in forms, multipart bodies, HTML
+  inputs and JSON at any depth, also when the JSON is cut or invalid;
+- tokens known by their form, such as JWTs, `sk-…`, `ghp_…` and private keys.
+
+They cannot tell a secret in prose, in a URL's path, on the line after its
+name, after `=>`, past a doubled quote in a quoted value (`'it''s …'`), or under
+a name that says nothing or is spelled with escapes, such as `"x": "hunter2"`. Do not rely on them with accounts whose
+data the model must not see.
 
 ## Acting on a page
 
@@ -120,18 +193,22 @@ refuses them.
 The daemon runs one browser, started on the first browser call and closed
 once no session has used it for [`browser.unload_idle_after`](/configuration#browser)
 (5 minutes by default). A client watching one of a session's tabs, such as
-rho-ui's browser panel, counts as using it, so the browser stays open while
-you watch. Each session gets a browser context of its own, so
+Rho UI's browser panel, counts as using it, so the browser stays open while
+you watch. A person who has taken it over counts as using it too, and so does a
+[download](#downloads) that is still running. Each session gets a browser context of its own, so
 sessions share no cookies or storage with each other, and the browser's
 profile is fresh and empty, so nothing is shared with your own browser.
-Closing the session closes its tabs.
+Closing the session closes its tabs. Once no loaded session has a browser
+context left, the browser closes right away.
 
 When the browser closed since a session's last call, because it went idle or
 crashed, the next call starts it again and tells the model that the session's
 earlier tabs and references are gone.
 
-You can take a session's browser over from a client such as rho-ui and drive
-its tabs yourself: click, type, scroll, navigate, and open or close tabs. While
+You can take a session's browser over from a client such as Rho UI and drive
+its tabs yourself: click, type, scroll, navigate, and open or close tabs. This
+works in any session rho's own loop runs, also one whose agent's `tools:` leave
+out the browser, such as the built-in `lead`; its agent still can't browse. While
 you drive it, the agent's browser calls wait. They go on once you hand the
 browser back or your client disconnects, and the model is told that a person
 drove the browser, so references from its earlier reads may be stale.
@@ -148,7 +225,70 @@ the browser gives up after 10 seconds.
 
 The tab answers dialogs a page opens: it dismisses `alert`, `confirm` and
 `prompt`, and accepts a leave-page prompt, then tells the model what each
-said. Downloads are refused.
+said.
+
+## Downloads
+
+What a page downloads is saved in `downloads` in the session's
+[temp directory](/daemon), which only you can read. A click on a link that
+downloads and `navigate` to a file's address both work. The reply says each
+file's path, size and source. A file that takes longer than half a second is
+reported as still downloading, and the replies to later browser calls, `wait`
+included, say how far it is and where it was saved.
+
+- **Names** come from the site, so rho makes them safe: no directories,
+  control or invisible characters, leading dots or dashes, Windows device names,
+  or characters a shell or Windows gives a meaning. A long name is cut and keeps
+  its extension. When a name is taken, the new file gets a number, as in
+  `report (1).pdf`. A download never replaces a file.
+- **Limits:** a file may have 2 GiB, and `downloads` may hold 4 GiB with what is
+  still downloading. A download that passes either is cancelled, and the reply
+  names the limit. When several run at once, those that began first get the room.
+  Delete files from `downloads` to make room. When 20 downloads wait to be
+  reported, further ones are cancelled.
+- **Free space:** downloads leave 512 MiB free on the file system `downloads` is
+  on. One that wouldn't is cancelled, when its site states a size or while it
+  runs, and the reply says how much is free and how much the file needs. Two may
+  both start although only one fits: then one is cancelled on the way, in one
+  session the one that began last, in different sessions either. rho then waits
+  up to 3 seconds for its space to come back before it cancels another, unless
+  less than half of the 512 MiB is left. On Linux, where that file system is in
+  memory (tmpfs or ramfs), 512 MiB of the machine's available memory stay free
+  too, and the reply says which of the two ran short. That doesn't count swap or
+  the memory limit of a container rho runs in, and nothing stops other programs
+  from using up what downloads left.
+- **Long downloads:** a running download keeps the browser open, however long
+  it takes and whether or not the agent makes more calls. One that gets no new
+  bytes for 60 seconds is cancelled, and the reply says so. It doesn't keep the
+  session loaded: a session no client follows
+  [unloads](/daemon#unloading-idle-sessions) once idle, which cancels it. The
+  agent can keep its turn going with `wait`, whose reply says when the file was
+  saved. If the unload cut a download off, the next browser call after the
+  session opens again says so, unless the daemon restarted in between: then it
+  goes unreported.
+- **Unfinished downloads** stay out of `downloads`. One is cancelled and deleted
+  when it fails, when its tab is closed, and when the session closes or unloads.
+  A frame that is gone from the page by then, or that a full Chrome runs apart
+  from it because it is another site's, isn't counted as the tab's, so its
+  download goes on within the limits and is reported. A download that a frame in
+  the page starts, and that fails before the browser has made its file, goes
+  unreported. What a crashed daemon left is deleted when the next one opens its
+  first page; so is a file that Chrome on Windows still had open as its session
+  closed.
+- **Network:** downloads follow the same address rules as pages, described under
+  [Permissions](#permissions), so none comes from a link-local or metadata
+  address.
+
+rho never opens or runs a downloaded file, and saves it without execute
+permission. It doesn't check what is in it: treat it as you would any file from
+the web. A page can start a download without being asked, and the agent can then
+read the file, so its text is as untrusted as the page's.
+
+Deleting the session deletes its downloads, except when `rho sessions rm` runs
+with a `TMPDIR` that is neither the daemon's nor a session's, as in a Nix shell.
+Otherwise they stay until the system clears its temp files: Linux and macOS do so
+on a schedule or at a restart, and Windows only when you or Storage Sense clean
+up.
 
 ## Permissions
 

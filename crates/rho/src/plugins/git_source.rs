@@ -17,6 +17,7 @@ use std::{
 };
 
 use super::{contain, state::GitRecord};
+use crate::git::{forbid_prompts, SshCommand};
 
 /// URL prefixes `git` may fetch from. Other schemes are rejected.
 const REMOTE_PREFIXES: &[&str] = &["https://", "http://", "ssh://", "git://", "file://", "git@"];
@@ -35,52 +36,6 @@ pub(crate) enum GitPrompts {
     /// can neither stop git on the terminal that started the daemon nor wait
     /// on a dialog nobody is watching.
     Never,
-}
-
-/// Whose ssh command git runs for an ssh remote.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum SshCommand {
-    /// git's default `ssh`, which [`forbid_prompts`] runs in batch mode.
-    Default,
-    /// One the user set with `GIT_SSH_COMMAND`, `core.sshCommand`, or
-    /// `GIT_SSH`, left as it is: it may be a wrapper that takes no ssh
-    /// options. Without a terminal, a display, or an askpass program, an ssh
-    /// it runs still has nothing to prompt with.
-    UserConfigured,
-}
-
-/// Variables naming a program that asks the user something, or a display
-/// one would open a window on: an ssh older than 8.4, which ignores
-/// `SSH_ASKPASS_REQUIRE`, runs its built-in askpass when a display is set.
-const PROMPT_ENV: [&str; 4] = ["GIT_ASKPASS", "SSH_ASKPASS", "DISPLAY", "WAYLAND_DISPLAY"];
-
-/// The ssh command git runs for [`SshCommand::Default`].
-const BATCH_SSH_COMMAND: &str = "ssh -o BatchMode=yes";
-
-/// Make `command`, a git command line before its subcommand, fail rather
-/// than prompt: no terminal (its own session on Unix, and
-/// `GIT_TERMINAL_PROMPT=0`), no askpass program (`core.askPass` empty, which
-/// also keeps git from falling back to `SSH_ASKPASS`), no ssh askpass
-/// (`SSH_ASKPASS_REQUIRE=never`, and no display for an older ssh), no Git
-/// Credential Manager window, and ssh in batch mode unless the user chose
-/// the ssh command. Credential helpers still answer from what they stored.
-fn forbid_prompts(command: &mut Command, ssh: SshCommand) {
-    for name in PROMPT_ENV {
-        command.env_remove(name);
-    }
-    command
-        .env("GIT_TERMINAL_PROMPT", "0")
-        .env("SSH_ASKPASS_REQUIRE", "never")
-        .env("GCM_INTERACTIVE", "never")
-        .args(["-c", "core.askPass="]);
-    match ssh {
-        SshCommand::Default => {
-            command.env("GIT_SSH_COMMAND", BATCH_SSH_COMMAND);
-        }
-        SshCommand::UserConfigured => {}
-    }
-    #[cfg(unix)]
-    rho_tools::process_session::start_new_session(command);
 }
 
 /// Where `rho plugins install` reads a package from.
@@ -481,25 +436,22 @@ impl Git<'_> {
     /// Whose ssh command git would run: the user's when their environment
     /// or git configuration sets one.
     fn ssh_command(&self) -> anyhow::Result<SshCommand> {
-        if ["GIT_SSH_COMMAND", "GIT_SSH"]
+        if crate::git::SSH_COMMAND_ENV
             .iter()
             .any(|name| std::env::var_os(name).is_some())
         {
             return Ok(SshCommand::UserConfigured);
         }
-        // `git config --get` exits 1 when the key is unset.
         let output = self
-            .command(&["config", "--get", "core.sshCommand"])
+            .command(&crate::git::SSH_COMMAND_CONFIG)
             .output()
             .map_err(spawn_error)?;
-        match output.status.code() {
-            Some(0) => Ok(SshCommand::UserConfigured),
-            Some(1) => Ok(SshCommand::Default),
-            _ => anyhow::bail!(
+        SshCommand::from_config_exit(output.status.code()).ok_or_else(|| {
+            anyhow::anyhow!(
                 "git config failed: {}",
                 String::from_utf8_lossy(&output.stderr).trim()
-            ),
-        }
+            )
+        })
     }
 
     /// Run `git -C <repo> <args>` and return trimmed stdout.

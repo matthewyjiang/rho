@@ -3,9 +3,12 @@
 //!
 //! The server is a thin adapter: each MCP tool is one core action, its
 //! input schema the action's params, its result the action's JSON. It adds
-//! no policy. Over stdio the caller is whoever started the process, with a
-//! [`Grant::local`] of the access `--scope` gives; over HTTP each request's
-//! bearer token names its grant (`tokens.rs`). The core enforces both.
+//! no policy, and runs no core of its own: it sends every call to the
+//! daemon, which runs it through its core (`control.rs`). Over stdio the
+//! caller is whoever started the process, with a [`Grant::local`] of the
+//! access `--scope` gives; over HTTP each request's bearer token names its
+//! grant (`tokens.rs`). The daemon's core enforces both, with the server's
+//! limits.
 //!
 //! Each call's caller context (`crate::caller_context`) is the one a rho
 //! session's MCP client sends in the request's `_meta`, which the server
@@ -28,14 +31,19 @@
 //! A server with remotes is a hub (`remotes/`): every tool takes `server`,
 //! and a call for another machine goes to that machine's server. The hub
 //! keeps the watches of remote sessions itself, so remotes need no webhook.
+//!
+//! Every server records itself for its daemon, which reports it through
+//! `rho/mcp/get` (`status/`): how its clients reach it while it runs, and
+//! over HTTP each token's last use and the client that made it.
 
 use std::sync::Arc;
 
+use rmcp::transport::common::http_header::HEADER_SESSION_ID;
 use rmcp::{
     model::{
         CallToolRequestParams, CallToolResponse, CallToolResult, ContentBlock, Implementation,
-        ListToolsResult, MetaObject, PaginatedRequestParams, ServerCapabilities, ServerConfig,
-        Tool, ToolAnnotations,
+        InitializeRequestParams, InitializeResult, ListToolsResult, MetaObject,
+        PaginatedRequestParams, ServerCapabilities, ServerConfig, Tool, ToolAnnotations,
     },
     service::RequestContext,
     ErrorData, RoleServer, ServerHandler, ServiceExt,
@@ -43,19 +51,26 @@ use rmcp::{
 
 use rho_protocol::ClientEnvironment;
 
-use super::session_control::{Action, Caller, Grant, SessionControl};
+use super::session_control::{Action, Limits, OutsideCaller, OutsideGrant};
 use crate::caller_context::{Access, CallerContext};
 
+mod control;
 mod http_server;
+mod lasts;
 pub(crate) mod remotes;
+mod status;
 pub(crate) mod token_store;
 pub(crate) mod tokens;
 mod tool;
 pub(crate) mod watch;
 pub(crate) mod webhooks;
 
+pub(super) use control::DaemonControl;
 pub(super) use http_server::{serve_http, HttpOptions};
-use remotes::{Arrival, Asked, Lasts, Machines, Route, Servers, LASTING};
+use lasts::Lasts;
+use remotes::{Arrival, Asked, Machines, Route, Servers, LASTING};
+pub(crate) use status::{forget as forget_token_uses, read as read_status};
+use status::{RecordedTransport, UseRecorder, UsedBy};
 use tool::ServedTool;
 use watch::{WatchMode, Watches};
 
@@ -70,13 +85,16 @@ const INSTRUCTIONS: &str = "Start, drive, and follow rho agent sessions through 
 /// The MCP handler: every tool call goes to the core for its caller.
 #[derive(Clone)]
 pub(super) struct SessionTools {
-    control: Arc<SessionControl>,
+    control: DaemonControl,
     transport: Transport,
     /// This server, by name, and the remotes it reaches.
     servers: Servers,
     /// The environment the sessions a call starts or prompts run with, the
     /// call's context set in it: this process's.
     environment: ClientEnvironment,
+    /// What every call is held to: `--max-sessions`, and `--max-depth`,
+    /// else `behavior.max_session_depth`.
+    limits: Limits,
 }
 
 /// Where a call's grant, and its caller context when the request sends
@@ -86,13 +104,17 @@ enum Transport {
     /// The local caller's grant for every call, and the context the process
     /// started in.
     Stdio {
-        grant: Grant,
+        grant: Box<OutsideGrant>,
         context: CallerContext,
     },
     /// The grant the HTTP layer put on the request after it checked the
-    /// bearer token, which a request without one lacks and is refused; and
-    /// whether the server keeps the webhook watches.
-    Http { watches: WatchMode },
+    /// bearer token, which a request without one lacks and is refused;
+    /// whether the server keeps the webhook watches; and where it notes
+    /// each token's uses.
+    Http {
+        watches: WatchMode,
+        uses: UseRecorder,
+    },
 }
 
 impl Transport {
@@ -101,10 +123,12 @@ impl Transport {
         match self {
             Self::Http {
                 watches: WatchMode::On(watches),
+                ..
             } => Some(watches.as_ref()),
             Self::Stdio { .. }
             | Self::Http {
                 watches: WatchMode::Off,
+                ..
             } => None,
         }
     }
@@ -113,29 +137,66 @@ impl Transport {
 impl SessionTools {
     /// The call's caller: its transport's grant, narrowed by the context
     /// the request sends or the transport's own.
-    fn caller(&self, context: &RequestContext<RoleServer>) -> Result<Caller, ErrorData> {
+    fn caller(&self, context: &RequestContext<RoleServer>) -> Result<OutsideCaller, ErrorData> {
         let sent = CallerContext::from_meta(&context.meta)
             .map_err(|error| ErrorData::invalid_params(format!("{error:#}"), None))?;
         let (grant, default) = match &self.transport {
-            Transport::Stdio { grant, context } => (grant.clone(), context.clone()),
+            Transport::Stdio { grant, context } => (OutsideGrant::clone(grant), context.clone()),
             Transport::Http { .. } => {
-                let grant = context
-                    .extensions
-                    .get::<::http::request::Parts>()
-                    .and_then(|parts| parts.extensions.get::<Grant>())
-                    .cloned()
-                    .ok_or_else(|| {
-                        ErrorData::invalid_request("the request carries no token", None)
-                    })?;
+                let grant = request_grant(context).cloned().ok_or_else(|| {
+                    ErrorData::invalid_request("the request carries no token", None)
+                })?;
                 (grant, CallerContext::ROOT)
             }
         };
-        Ok(Caller::new(
+        Ok(OutsideCaller::new(
             grant,
             &sent.unwrap_or(default),
             self.environment.clone(),
+            self.limits,
         ))
     }
+
+    /// Notes, over HTTP, that the request's token was used now, by
+    /// `client`, if it named itself.
+    fn note_use(&self, context: &RequestContext<RoleServer>, client: Option<&Implementation>) {
+        let Transport::Http { uses, .. } = &self.transport else {
+            return;
+        };
+        if let Some(token) = request_grant(context).and_then(OutsideGrant::token_name) {
+            let client = client.map(|client| UsedBy::named(&client.name, &client.version));
+            uses.note(token, client);
+        }
+    }
+}
+
+/// The grant the HTTP layer put on the request after it checked the
+/// bearer token; `None` over stdio.
+fn request_grant(context: &RequestContext<RoleServer>) -> Option<&OutsideGrant> {
+    context
+        .extensions
+        .get::<::http::request::Parts>()
+        .and_then(|parts| parts.extensions.get::<OutsideGrant>())
+}
+
+/// The MCP client a request after the handshake names: the one its `_meta`
+/// names, as a client of MCP 2026-07-28 sends with every request, else,
+/// within an MCP session, the one its `initialize` named. rmcp gives a
+/// request outside any session a stand-in peer, naming rmcp itself, which
+/// is never taken for the client, nor for a 2026-07-28 request, which
+/// rmcp serves outside the session even when it names one.
+fn request_client(context: &RequestContext<RoleServer>) -> Option<Implementation> {
+    let in_session = context.meta.protocol_version().is_none()
+        && context
+            .extensions
+            .get::<::http::request::Parts>()
+            .is_some_and(|parts| parts.headers.contains_key(HEADER_SESSION_ID));
+    context.meta.client_info().or_else(|| {
+        in_session
+            .then(|| context.peer.peer_info())
+            .flatten()
+            .map(|info| info.client_info.clone())
+    })
 }
 
 impl ServerHandler for SessionTools {
@@ -153,11 +214,22 @@ impl ServerHandler for SessionTools {
             .with_instructions(instructions)
     }
 
+    async fn initialize(
+        &self,
+        request: InitializeRequestParams,
+        context: RequestContext<RoleServer>,
+    ) -> Result<InitializeResult, ErrorData> {
+        context.peer.set_peer_info(request.clone());
+        self.note_use(&context, Some(&request.client_info));
+        self.negotiate_initialize(&request)
+    }
+
     async fn list_tools(
         &self,
         _request: Option<PaginatedRequestParams>,
         context: RequestContext<RoleServer>,
     ) -> Result<ListToolsResult, ErrorData> {
+        self.note_use(&context, request_client(&context).as_ref());
         let watching = self.transport.watches().is_some();
         let machines = self.servers.load(Arrival::of(&context.meta)).await;
         let mut tools: Vec<Tool> = Action::ALL
@@ -190,6 +262,7 @@ impl ServerHandler for SessionTools {
         request: CallToolRequestParams,
         context: RequestContext<RoleServer>,
     ) -> Result<CallToolResponse, ErrorData> {
+        self.note_use(&context, request_client(&context).as_ref());
         // Refused before anything runs. Stdio serves no watch tools.
         let tool = match &self.transport {
             Transport::Stdio { .. } => ServedTool::core(&request.name),
@@ -199,14 +272,23 @@ impl ServerHandler for SessionTools {
             ErrorData::invalid_params(format!("no tool named {:?}", request.name), None)
         })?;
         let arrival = Arrival::of(&context.meta);
-        let caller = match (self.caller(&context)?, arrival) {
+        let caller = match arrival {
+            Arrival::Direct => self.caller(&context)?,
+            // Served on this machine's sessions, never sent on over a link.
+            Arrival::Forwarded(_) => self.caller(&context)?.here_only(),
+        };
+        let control = match arrival {
             // A hub's watch asks on nobody's call.
-            (caller, Arrival::Forwarded(Asked::ByWatch)) => caller.running_only(),
-            (caller, Arrival::Direct | Arrival::Forwarded(Asked::ByCall)) => caller,
+            Arrival::Forwarded(Asked::ByWatch) => self.control.running_only(),
+            Arrival::Direct | Arrival::Forwarded(Asked::ByCall) => self.control.clone(),
         };
         let machines = self.servers.load(arrival).await;
         let arguments = request.arguments.unwrap_or_default();
-        let result = match self.dispatch(&caller, &machines, tool, arguments).await {
+        let call = Asker {
+            control: &control,
+            caller: &caller,
+        };
+        let result = match self.dispatch(call, &machines, tool, arguments).await {
             Ok(value) => {
                 let text = serde_json::to_string_pretty(&value)
                     .map_err(|error| ErrorData::internal_error(error.to_string(), None))?;
@@ -232,11 +314,11 @@ impl ServerHandler for SessionTools {
 }
 
 impl SessionTools {
-    /// Runs `tool` for `caller` on the one of `machines` its `arguments`
-    /// name.
+    /// Runs `tool` for `call`'s caller on the one of `machines` its
+    /// `arguments` name.
     async fn dispatch(
         &self,
-        caller: &Caller,
+        call: Asker<'_>,
         machines: &Machines,
         tool: ServedTool,
         mut arguments: serde_json::Map<String, serde_json::Value>,
@@ -245,16 +327,16 @@ impl SessionTools {
             .route(tool, &mut arguments)
             .map_err(|error| (error.to_string(), error.lasts()))?
         {
-            Route::Every => return Ok(machines.list_every(&self.control, caller, arguments).await),
+            Route::Every => return Ok(machines.list_every(call, arguments).await),
             Route::One(target) => target,
         };
         let mut result = match (&self.transport, tool) {
-            (Transport::Http { watches }, tool) => watches
-                .call(&self.control, caller, tool, arguments, &target)
+            (Transport::Http { watches, .. }, tool) => watches
+                .call(call, tool, arguments, &target)
                 .await
                 .map_err(|error| (error.to_string(), error.lasts()))?,
             (Transport::Stdio { .. }, ServedTool::Core(action)) => target
-                .call(&self.control, caller, action, arguments)
+                .call(call, action, arguments)
                 .await
                 .map_err(|error| (error.to_string(), error.lasts()))?,
             // `call_tool` refused these already.
@@ -274,25 +356,49 @@ fn tool(action: Action, schema: serde_json::Map<String, serde_json::Value>) -> T
     Tool::new(action.name(), action.description(), schema).with_annotations(annotations)
 }
 
+/// Who asks for one call, and how the call reaches the daemon's session
+/// control.
+#[derive(Clone, Copy)]
+pub(crate) struct Asker<'a> {
+    pub(crate) control: &'a DaemonControl,
+    pub(crate) caller: &'a OutsideCaller,
+}
+
+/// This server's id, made once as it starts: its process id, for a reader
+/// of the daemon's log, and a random part, so a later process with the
+/// same id is another server. A stdio server holds its sessions under it
+/// in the daemon, and every server names its record for the daemon by it
+/// (`status/`).
+fn server_id() -> String {
+    let random = uuid::Uuid::new_v4().simple().to_string();
+    format!("{}-{}", std::process::id(), &random[..8])
+}
+
 /// Serves the tools over stdio until the host closes stdin, for the
 /// process's caller with `access`, in `context` unless a call sends its
-/// own, the sessions they start running with `environment`, as the server
-/// called `name`.
+/// own, the sessions they start running with `environment`, held to
+/// `limits`, as the server called `name`, recorded for the daemon in
+/// `dir`, `<rho home>/mcp-serve`, while it runs.
 pub(super) async fn serve_stdio(
-    control: Arc<SessionControl>,
+    control: DaemonControl,
     access: Access,
     context: CallerContext,
     environment: ClientEnvironment,
+    limits: Limits,
     name: String,
+    dir: &std::path::Path,
 ) -> anyhow::Result<()> {
+    let id = server_id();
+    let _registration = status::register(dir, &id, RecordedTransport::Stdio);
     let tools = SessionTools {
         control,
         transport: Transport::Stdio {
-            grant: Grant::local(access),
+            grant: Box::new(OutsideGrant::local(access, id)),
             context,
         },
         servers: Servers::new(name),
         environment,
+        limits,
     };
     let running = tools.serve(rmcp::transport::stdio()).await?;
     running.waiting().await?;

@@ -140,14 +140,13 @@ async fn a_reload_restarts_only_the_servers_whose_start_changed() {
     );
 
     let crashed = first.bundle.as_ref().unwrap().peer("crashed").await;
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
-    while !crashed.is_transport_closed() {
-        assert!(
-            std::time::Instant::now() < deadline,
-            "crash_tool never exited"
-        );
-        tokio::task::yield_now().await;
-    }
+    tokio::time::timeout(std::time::Duration::from_secs(10), async {
+        while !crashed.is_transport_closed() {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .expect("crash_tool never exited within the 10 s tripwire");
     secrets::store(store.as_ref(), "keyed", "TOKEN", "token-1").unwrap();
     let McpReload {
         outcome: second,

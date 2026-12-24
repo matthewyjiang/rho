@@ -139,7 +139,7 @@ fn cached_provider_model_exact(provider: &str, model: &str) -> Option<ProviderMo
             )
             .ok()?;
         statement
-            .query_row(params![provider, model], |row| {
+            .query_row(params![cache_key(provider), model], |row| {
                 let model: String = row.get(0)?;
                 let display_name: String = row.get(1)?;
                 let context_window: Option<u64> = row.get(2)?;
@@ -180,7 +180,7 @@ pub(crate) fn cached_provider_model_raw_json(provider: &str, model: &str) -> Opt
         let raw: Option<String> = connection
             .query_row(
                 "select raw_json from provider_models where provider = ?1 and model = ?2",
-                params![provider, model],
+                params![cache_key(provider), model],
                 |row| row.get(0),
             )
             .ok()?;
@@ -221,6 +221,12 @@ pub(crate) fn write_cached_provider_model_raw_json_for_tests(
     )
 }
 
+pub(super) fn cache_key(provider: &str) -> &str {
+    provider::provider_descriptor(provider)
+        .and_then(|d| d.bound_endpoint)
+        .map_or(provider, |endpoint| endpoint.cache_key)
+}
+
 pub fn cached_provider_models(provider: &str) -> Vec<ProviderModel> {
     with_provider_models_cache(|connection| {
         let Ok(mut statement) = connection.prepare_cached(
@@ -229,7 +235,7 @@ pub fn cached_provider_models(provider: &str) -> Vec<ProviderModel> {
         ) else {
             return Vec::new();
         };
-        let Ok(rows) = statement.query_map(params![provider], |row| {
+        let Ok(rows) = statement.query_map(params![cache_key(provider)], |row| {
             let model: String = row.get(0)?;
             let display_name: String = row.get(1)?;
             let context_window: Option<u64> = row.get(2)?;
@@ -308,7 +314,7 @@ fn cached_capability_row(provider: &str, model: &str) -> Option<CachedCapability
              from provider_models models
              left join provider_model_refresh refresh on refresh.provider = models.provider
              where models.provider = ?1 and models.model = ?2",
-            params![provider, model],
+            params![cache_key(provider), model],
             |row| {
                 Ok(CachedCapabilityRow {
                     cache_version: row.get(0)?,
@@ -364,9 +370,14 @@ pub async fn refresh_provider_models_with_store(
     endpoint: ProviderModelEndpoint<'_>,
 ) -> Result<ProviderModelRefresh, ModelError> {
     let (provider, records) = fetch_model_records(provider, auth, store, endpoint).await?;
-    replace_cached_provider_model_records(provider, &records)?;
+    replace_cached_provider_model_records(
+        provider
+            .bound_endpoint
+            .map_or(provider.name, |e| e.cache_key),
+        &records,
+    )?;
     Ok(ProviderModelRefresh {
-        provider: provider.to_string(),
+        provider: provider.name.to_string(),
         models: records.into_iter().map(|record| record.model).collect(),
     })
 }
@@ -436,7 +447,13 @@ async fn fetch_model_records(
     auth: &str,
     store: &dyn CredentialStore,
     endpoint: ProviderModelEndpoint<'_>,
-) -> Result<(&'static str, Vec<ProviderModelRecord>), ModelError> {
+) -> Result<
+    (
+        &'static provider::ProviderDescriptor,
+        Vec<ProviderModelRecord>,
+    ),
+    ModelError,
+> {
     let profile = provider::resolve_profile(provider, auth)
         .map_err(|error| ModelError::InvalidResponse(error.to_string()))?;
     let descriptor = profile.provider;
@@ -471,7 +488,7 @@ async fn fetch_model_records(
         }
         None => return Err(ModelError::UnsupportedProvider(provider.to_string())),
     };
-    Ok((provider, records))
+    Ok((descriptor, records))
 }
 
 fn discovery_api_base<'a>(
@@ -575,6 +592,7 @@ fn replace_cached_provider_model_records_with_context(
 /// Applications call this for a host the user has not set up, so a list
 /// fetched before setup cannot keep showing it.
 pub fn forget_provider_models(provider: &str) -> Result<(), ModelError> {
+    let provider = cache_key(provider);
     with_provider_models_cache(|connection| -> rusqlite::Result<()> {
         let tx = connection.transaction()?;
         tx.execute(
@@ -729,9 +747,11 @@ pub(super) async fn authorized_models_get(
 }
 
 pub(super) fn provider_models_client() -> Result<reqwest::Client, ModelError> {
-    Ok(crate::reqwest_client_builder()
-        .timeout(Duration::from_secs(5))
-        .build()?)
+    Ok(provider_models_client_builder().build()?)
+}
+
+fn provider_models_client_builder() -> reqwest::ClientBuilder {
+    crate::reqwest_client_builder().timeout(Duration::from_secs(5))
 }
 
 fn load_api_key_auth(provider: &str, store: &dyn CredentialStore) -> Result<String, ModelError> {

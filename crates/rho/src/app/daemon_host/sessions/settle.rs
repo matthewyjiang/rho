@@ -18,16 +18,60 @@
 //! starts or ends, and as its waker gives up. Each report reads the work
 //! under the feed's lock, taking only the work's own locks, never the
 //! turn's or the runtime's.
+//!
+//! A settled session that reports to its starter may never report on its
+//! own: [`LoadedSession::stop_unreported`] decides, and may queue a notice
+//! in its starter's inbox, whose lock is a leaf.
 
 use std::sync::atomic::Ordering;
 
-use super::{LoadedSession, TurnSlot};
+use super::{super::jobs::Delivered, LoadedSession, TurnSlot};
 
 impl LoadedSession {
     /// Tells the session's clients whether it is settled, if that changed
-    /// since they were last told.
+    /// since they were last told; a settled session that owes its starter
+    /// a report it will never make stops owing it (see
+    /// [`Self::stop_unreported`]).
     pub(super) fn report_activity(&self) {
-        self.feed.update_activity(|| self.wake_due());
+        if self.nothing_may_wake() {
+            self.stop_unreported();
+        }
+    }
+
+    /// Whether the session is settled and nothing may wake it, not even
+    /// news of a pull request it watches: a session that reports to its
+    /// starter then works no more on what it owes it. Tells the session's
+    /// clients whether it is settled, if that changed.
+    pub(super) fn nothing_may_wake(&self) -> bool {
+        let settled =
+            self.feed.update_activity(|| self.wake_due()) == rho_protocol::SessionActivity::Settled;
+        let news_may_wake = || {
+            self.background
+                .awaited()
+                .is_some_and(|work| work.watches_pull_requests())
+        };
+        settled && !news_may_wake()
+    }
+
+    /// Nothing may wake the session. Should it report to its starter, with
+    /// its last turn having answered without a report, it will never report
+    /// on its own: its job records that it stopped without a report, and
+    /// its starter is told, now if loaded, else as it loads. The job
+    /// records the stop only while no turn is under way, under the lock a
+    /// turn starts under, so a turn that starts meanwhile wins and nothing
+    /// is told (see `jobs::JobRegistry::stop_unreported`).
+    fn stop_unreported(&self) {
+        if self.peer_wake.reports_to().is_none() {
+            return;
+        }
+        self.peer_wake.tell_stopped(
+            self.feed.name(),
+            || self.jobs.stop_unreported(&self.job),
+            |starter| self.receipt(Delivered::Stopped { starter }),
+        );
+        // A starter on another machine hears through its outbox (see
+        // `remote_notices`).
+        self.hand_over_remote();
     }
 
     /// The daemon will not wake the session for the result its work holds
@@ -68,9 +112,30 @@ impl LoadedSession {
     }
 
     /// Whether the session's results wait for its next turn (see
-    /// [`Self::hold_wake`]).
+    /// [`Self::hold_wake`] and [`Self::hold_wake_for_prompt`]).
     pub(super) fn wake_held(&self) -> bool {
-        self.wake_held.load(Ordering::Relaxed)
+        self.wake_held.load(Ordering::Relaxed) || self.wake_held_for_prompt.load(Ordering::Relaxed)
+    }
+
+    /// The prompt that reopens the session starts its turn next, which
+    /// takes the session's results at its first boundary, so the daemon
+    /// starts no turn to deliver them meanwhile, which would leave that
+    /// prompt `SessionBusy`. Its turn starting clears the hold; a prompt
+    /// that starts none gives it back ([`Self::release_wake_for_prompt`]).
+    /// Call before the session's idle watcher starts.
+    pub(super) fn hold_wake_for_prompt(&self) {
+        self.wake_held_for_prompt.store(true, Ordering::Relaxed);
+    }
+
+    /// The prompt that reopened the session starts no turn after all: the
+    /// daemon delivers its results as it would have, if it held them for
+    /// that prompt.
+    pub(super) fn release_wake_for_prompt(&self) {
+        if self.wake_held_for_prompt.swap(false, Ordering::Relaxed) {
+            if let Some(wake) = &self.idle_wake {
+                wake.look_again();
+            }
+        }
     }
 
     /// Whether the daemon or the session's host gave up waking the session
@@ -87,6 +152,7 @@ impl LoadedSession {
     pub(super) fn rearm_wake(&self) {
         self.wake_gave_up.store(false, Ordering::Relaxed);
         self.wake_held.store(false, Ordering::Relaxed);
+        self.wake_held_for_prompt.store(false, Ordering::Relaxed);
     }
 
     /// Whether the daemon or the session's host will start a turn for work

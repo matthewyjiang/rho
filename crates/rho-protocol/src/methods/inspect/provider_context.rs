@@ -9,7 +9,12 @@ use crate::methods::ModelRef;
 /// The provider-native context blocks in the session's conversation that
 /// its model cannot be sent, because another model produced them. A
 /// frontend asks before a resume or a prompt sends the conversation
-/// without them.
+/// without them. A daemon that hands such history off before every turn
+/// always answers it empty.
+///
+/// # Next major
+///
+/// NEXT_MAJOR(rho-protocol): remove SessionReport::ProviderContext, SessionProviderContextReport and ProviderContextBlockId; the turn-start handoff keeps the report empty.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct SessionProviderContextReport {
     /// The model the session's next request goes to.

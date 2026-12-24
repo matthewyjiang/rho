@@ -3,9 +3,9 @@ use std::collections::BTreeMap;
 use pretty_assertions::assert_eq;
 use rho_protocol::{
     Applies, ClaudeCliModel, ConfigCategory, ConfigChangedParams, ConfigError, ConfigNamespace,
-    ConfigRevision, ConfigSchema, IntegerUnit, ModelChoice, ModelList, ModelRef, ModelRuntime,
-    ModelSelection, SettingChoice, SettingEntry, SettingKey, SettingKind, SettingSpec,
-    SettingValue, ValueSource,
+    ConfigRevision, ConfigSchema, ConfigSchemaAnswer, IntegerUnit, ModelChoice, ModelList,
+    ModelRef, ModelRuntime, ModelSelection, SettingChoice, SettingEntry, SettingKey, SettingKind,
+    SettingSpec, SettingValue, ValueSource,
 };
 
 use super::{Applied, DaemonSettings, ListedModels, NamespaceValues, SettingsNamespace};
@@ -56,6 +56,7 @@ fn models() -> ModelList {
                 model: "gpt-5.5".into(),
             },
             label: "GPT-5.5".into(),
+            reasoning: None,
         }],
         claude_cli: vec![ClaudeCliModel {
             model: None,
@@ -228,7 +229,7 @@ pub(in crate::tui) fn settings() -> DaemonSettings {
         Vec::new(),
     );
     DaemonSettings::new(
-        schema,
+        ConfigSchemaAnswer::new(schema, Vec::new()),
         vec![zen],
         agent,
         tui,
@@ -390,7 +391,7 @@ fn empty_help_omits_leading_separators_and_blank_detail() {
         }],
     );
     let settings = DaemonSettings::new(
-        schema,
+        ConfigSchemaAnswer::new(schema, Vec::new()),
         Vec::new(),
         agent,
         values("t1", Vec::new(), Vec::new()),

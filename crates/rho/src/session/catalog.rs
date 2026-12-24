@@ -6,7 +6,9 @@
 
 use std::{borrow::Cow, cmp::Ordering, num::NonZeroUsize, path::Path};
 
-use super::{index, session_root, Session, SessionListing, SessionSummary, SessionTarget};
+use super::{
+    index, layout::session_dir_in_root, session_root, Session, SessionSummary, SessionTarget,
+};
 
 /// Sessions per page unless a caller asks for another size. Zed's thread
 /// import walks every page, and each page reads the whole session index
@@ -16,10 +18,6 @@ use super::{index, session_root, Session, SessionListing, SessionSummary, Sessio
 /// daemon's `rho/session/list_detailed` rows are larger, 489 B at most each
 /// on a dev machine's store, so its default page is about 49 KB.
 pub(crate) const DEFAULT_PAGE_SIZE: NonZeroUsize = NonZeroUsize::new(100).unwrap();
-
-/// How many characters of a user message a listing shows: the `/resume`
-/// picker's preview length.
-const PREVIEW_CHARS: usize = 80;
 
 /// One page of the catalog, and the cursor of the next, if there is one.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -54,6 +52,22 @@ pub(crate) fn list(
 ) -> Result<CatalogPage, CatalogError> {
     let root = session_root().map_err(CatalogError::Store)?;
     list_in_root(&root, cwd, cursor, limit)
+}
+
+/// The id of the newest session [`list`] lists for workspace `cwd`. Unlike
+/// a listing, it creates neither the session index nor the workspace's
+/// directory when nothing was ever saved there, so it can run before the
+/// first prompt and under `--no-save`. Blocking, as [`list`] is.
+pub(crate) fn newest(cwd: &Path) -> Result<Option<String>, CatalogError> {
+    let root = session_root().map_err(CatalogError::Store)?;
+    let Ok(cwd) = crate::paths::canonicalize(cwd) else {
+        return Ok(None);
+    };
+    if !session_dir_in_root(&root, &cwd).is_dir() {
+        return Ok(None);
+    }
+    let page = list_in_root(&root, Some(&cwd), None, NonZeroUsize::MIN)?;
+    Ok(page.sessions.into_iter().next().map(|newest| newest.id))
 }
 
 /// The page of at most `limit` of the sessions session `owner` owns after
@@ -139,12 +153,10 @@ fn saved_in_root(root: &Path, cwd: Option<&Path>) -> Result<Vec<SessionSummary>,
         Some(cwd) => match crate::paths::canonicalize(cwd) {
             // Checked before listing, which creates the workspace's session
             // directory; a session in a missing workspace cannot load anyway.
-            Ok(cwd) if cwd.is_dir() => {
-                Session::list_in_root(root, &cwd, SessionListing::PersonFacing)
-            }
+            Ok(cwd) if cwd.is_dir() => Session::list_in_root(root, &cwd),
             Ok(_) | Err(_) => Ok(Vec::new()),
         },
-        None => Session::list_all_in_root(root, SessionListing::PersonFacing),
+        None => Session::list_all_in_root(root),
     }
     .map_err(CatalogError::Store)
 }
@@ -182,22 +194,6 @@ fn page(
         sessions: summaries,
         next_cursor,
     }
-}
-
-/// `message` on one line, cut to [`PREVIEW_CHARS`], or `None` when it has
-/// no text: how a listing shows a user message, and labels an untitled
-/// session with its first.
-pub(crate) fn preview(message: &str) -> Option<String> {
-    let line = message.split_whitespace().collect::<Vec<_>>().join(" ");
-    if line.is_empty() {
-        return None;
-    }
-    if line.chars().count() <= PREVIEW_CHARS {
-        return Some(line);
-    }
-    let mut cut = line.chars().take(PREVIEW_CHARS - 1).collect::<String>();
-    cut.push('…');
-    Some(cut)
 }
 
 /// A session's place in list order: newest `updated_at` first, then id, then

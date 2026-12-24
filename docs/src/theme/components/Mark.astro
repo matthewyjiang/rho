@@ -1,0 +1,38 @@
+---
+import { site } from '../../site'
+import { siteHref } from '../config'
+
+interface Props {
+  size: 'sm' | 'lg'
+}
+---
+
+<span class:list={['mark', `mark--${Astro.props.size}`]}>
+  <img class="light" src={siteHref(site.mark.light)} alt="" />
+  <img class="dark" src={siteHref(site.mark.dark)} alt="" />
+</span>
+
+<style>
+  .mark {
+    flex: none;
+    width: 2rem;
+  }
+  .mark--lg {
+    width: 7rem;
+    margin-inline-start: -0.4375rem;
+  }
+  @media (max-width: 65.625rem) {
+    .mark--lg {
+      width: 5rem;
+    }
+  }
+  img {
+    display: block;
+    width: 100%;
+    image-rendering: pixelated;
+  }
+  :global([data-theme='light']) .dark,
+  :global(:root:not([data-theme='light'])) .light {
+    display: none;
+  }
+</style>

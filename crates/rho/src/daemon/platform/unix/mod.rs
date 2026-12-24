@@ -4,30 +4,39 @@
 mod account;
 mod endpoint;
 mod files;
+mod gui_login;
 mod handoff;
+#[cfg(any(target_os = "macos", test))]
+mod launch_agent;
 mod local;
 mod memory;
+mod open_files;
 mod process;
 mod service;
+pub(crate) mod uploads;
 mod user_scope;
 
 pub(crate) use account::{account_lock_path, lock_account_file, login_account};
-pub(crate) use endpoint::Stream;
 pub(in crate::daemon) use endpoint::{
     connect, connect_restarting, inspect_endpoint, remove_endpoint, Listener,
 };
+pub(crate) use endpoint::{Accepted, Stream};
 pub(crate) use files::{
     create_private_dir, create_private_file, prepare_private_dir, sync_dir, DaemonPathError,
     FileIdentity, REPLACEABLE_WHILE_RUNNING,
 };
 pub(in crate::daemon) use files::{open_lock_file, open_log_file, running_identity};
+pub(crate) use gui_login::{login_session, session_of_new_daemon};
 pub(crate) use handoff::{adopt, reap_exited_children, set_close_on_exec};
 pub(in crate::daemon) use handoff::{relaunch, take_handoff};
 pub(crate) use local::{connect_local, LocalConnected, LocalListener};
 pub(crate) use memory::release_freed_memory;
+pub(crate) use open_files::raise_open_file_limit;
+pub(crate) use process::end_process;
 pub(in crate::daemon) use process::{is_variable, request_stop, spawn_detached, MACHINE_VARIABLES};
 pub(crate) use process::{stderr_is_journal_stream, StopRequests};
-pub(in crate::daemon) use service::stop_service;
+pub(crate) use service::{current_user_sid, keep_user_services_running};
+pub(in crate::daemon) use service::{reload_services, start_service, stop_service};
 
 #[cfg(test)]
 pub(crate) mod test_support;

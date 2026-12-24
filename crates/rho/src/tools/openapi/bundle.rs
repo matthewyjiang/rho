@@ -1,9 +1,9 @@
 //! Loading configured sources into one bundle of read-only tools.
 //!
 //! Only GET and HEAD operations become tools; write methods are not
-//! registered at all. The tools stay out of model context until `tool_search`
-//! loads them, the same as MCP tools, so a 600-operation API costs one prompt
-//! line rather than its whole catalog.
+//! registered at all. The tools stay out of model context and are called
+//! through `codemode`, the same as MCP tools, so a 600-operation API costs one
+//! prompt line rather than its whole catalog.
 
 use std::{
     collections::{BTreeMap, HashSet},
@@ -36,8 +36,7 @@ impl ToolBundle for OpenApiBundle {
         &self.tools
     }
 
-    /// GitHub alone has 651 read operations, so none cost context until
-    /// `tool_search` loads them.
+    /// GitHub alone has 651 read operations, so none cost context.
     fn context_exposure(&self) -> ContextExposure {
         ContextExposure::Hidden
     }

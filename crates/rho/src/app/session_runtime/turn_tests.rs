@@ -48,10 +48,50 @@ const TEST_BUDGET: Duration = Duration::from_secs(5);
 // automatically and still finishes with the model's reply.
 // Owner: session runtime turn (automatic compaction within a run)
 #[tokio::test]
-async fn a_run_that_crosses_its_compaction_threshold_compacts_and_finishes() {
+async fn persistent_turn_keeps_its_deadline_across_a_tool_and_automatic_compaction() {
+    use rho_sdk::provider::PersistentReasoningTurn;
+    use std::time::SystemTime;
+
+    struct Probe {
+        provider: ScriptedProvider,
+        server_limit: SystemTime,
+        requests: Mutex<Vec<Option<SystemTime>>>,
+    }
+    impl ModelProvider for Probe {
+        fn identity(&self) -> ModelIdentity {
+            self.provider.identity()
+        }
+        fn send_turn<'a>(&'a self, request: ModelRequest<'a>) -> ProviderFuture<'a> {
+            self.provider.send_turn(request)
+        }
+        fn send_turn_stream<'a>(
+            &'a self,
+            request: ModelRequest<'a>,
+            context: ProviderTurnContext,
+        ) -> ProviderFuture<'a> {
+            self.requests.lock().unwrap().push(
+                context
+                    .options
+                    .persistent_reasoning()
+                    .map(|deadline| deadline.cutoff()),
+            );
+            if let Some(turn) = &context.persistent_reasoning {
+                turn.shorten_to(self.server_limit);
+            }
+            self.provider.send_turn_stream(request, context)
+        }
+    }
     let provider = ScriptedProvider::new(
-        ModelIdentity::new("test", "test", "turn-compaction"),
+        ModelIdentity::new("openai", "openai-responses", "gpt-6.3-astra"),
         [
+            ScriptedTurn::failed(
+                rho_sdk::ProviderError::new(
+                    rho_sdk::ProviderErrorKind::Interrupted,
+                    "retry",
+                    rho_sdk::Retryability::Retryable,
+                )
+                .with_retry_after(Duration::ZERO),
+            ),
             ScriptedTurn::completed(ModelResponse::Assistant(vec![ContentBlock::ToolCall(
                 ToolCall::new("call-1".into(), "expand_context".into(), json!({})),
             )])),
@@ -75,7 +115,13 @@ async fn a_run_that_crosses_its_compaction_threshold_compacts_and_finishes() {
     inventory.add_bundle(StaticToolBundle::new(tools));
     let root = tempfile::tempdir().unwrap();
     let config = Config::with_test_model();
-    let shared: Arc<dyn ModelProvider> = Arc::new(provider.clone());
+    let server_limit = SystemTime::now() + Duration::from_secs(3600);
+    let probe = Arc::new(Probe {
+        provider: provider.clone(),
+        server_limit,
+        requests: Mutex::default(),
+    });
+    let shared: Arc<dyn ModelProvider> = probe.clone();
     let sdk = agent_runtime(
         Arc::clone(&shared),
         &inventory,
@@ -96,9 +142,14 @@ async fn a_run_that_crosses_its_compaction_threshold_compacts_and_finishes() {
         shared,
     )
     .await;
-    let prompt = runtime.begin_prompt(&config).await.unwrap();
+    let mut prompt = runtime.begin_prompt(&config).await.unwrap();
+    let budget = PersistentReasoningTurn::start();
+    let initial = budget.deadline().cutoff();
+    prompt.set_reasoning_turn(Some(budget));
+    runtime.begin_reasoning_turn(&prompt).unwrap();
     let input = UserInput::text("go");
     let turn = Turn {
+        origin: None,
         display: input.clone(),
         model: input,
         calls: Vec::new(),
@@ -121,7 +172,59 @@ async fn a_run_that_crosses_its_compaction_threshold_compacts_and_finishes() {
         TurnOutcome::Cancelled => panic!("the turn was cancelled"),
     };
     let requests = provider.recorded_requests();
-    let summary = requests[2]
+    assert_eq!(
+        *probe.requests.lock().unwrap(),
+        vec![Some(initial), Some(server_limit), None, Some(server_limit)]
+    );
+    let snapshot = runtime
+        .storage
+        .file()
+        .unwrap()
+        .snapshot_for_resume(probe.identity(), "resume".into())
+        .unwrap();
+    let mut built =
+        super::super::test_support::built_on(&config, snapshot.session_id().clone(), probe.clone())
+            .await;
+    built.session = built
+        .runtime
+        .session(SessionOptions::from_snapshot(snapshot))
+        .await
+        .unwrap();
+    let reopened = SessionRuntime::for_tests(
+        built,
+        super::super::SessionStorage::ephemeral(root.path().to_owned()),
+        &config,
+    );
+    let resumed = reopened.reasoning_turn(/*fresh*/ None).unwrap().unwrap();
+    assert_eq!(resumed.deadline().cutoff(), server_limit);
+    assert_eq!(reopened.persistent_reasoning(), Some(false));
+    assert!(reopened
+        .reasoning_turn(Some(PersistentReasoningTurn::start()))
+        .unwrap()
+        .is_none());
+    reopened.shutdown().await;
+
+    // Plan approval starts another run on the same scope. A crash after
+    // a subsequent shortening must not leave the previous cutoff usable.
+    let active = runtime.activate_reasoning(&prompt).unwrap().unwrap();
+    prompt
+        .reasoning
+        .as_ref()
+        .unwrap()
+        .shorten_to(SystemTime::UNIX_EPOCH);
+    let interrupted = runtime
+        .storage
+        .file()
+        .unwrap()
+        .snapshot_for_resume(probe.identity(), "resume".into())
+        .unwrap();
+    use super::super::persistent::Continuation;
+    assert!(matches!(
+        Continuation::load(&interrupted),
+        Continuation::Unavailable
+    ));
+    drop(active);
+    let summary = requests[3]
         .messages
         .iter()
         .find_map(|message| match message {
@@ -133,7 +236,7 @@ async fn a_run_that_crosses_its_compaction_threshold_compacts_and_finishes() {
         (reply, requests.len(), summary),
         (
             "done".to_owned(),
-            3,
+            4,
             Some(rho_sdk::CompactionTrigger::Automatic)
         )
     );
@@ -163,6 +266,7 @@ fn agent_runtime(
             system_prompt: SystemPrompt::None,
             reasoning: rho_sdk::ReasoningLevel::Off,
             service_tier: None,
+            provider_max_retries: rho_sdk::DEFAULT_PROVIDER_MAX_RETRIES,
             compaction,
             context_window: Some(1_000),
             usage_purpose: "agent",
@@ -172,6 +276,7 @@ fn agent_runtime(
             hooks: None,
             diagnostics: crate::diagnostics::test_diagnostics("test", "test"),
             recall: None,
+            next_prompt: Default::default(),
             model_requests: None,
         },
         /*max_steps*/ None,
@@ -194,6 +299,7 @@ async fn run_prompt(runtime: &mut SessionRuntime, config: &Config, text: &str) {
     let prompt = runtime.begin_prompt(config).await.unwrap();
     let input = UserInput::text(text);
     let turn = Turn {
+        origin: None,
         display: input.clone(),
         model: input,
         calls: Vec::new(),
@@ -390,6 +496,7 @@ async fn the_stamp_after_an_interrupted_reply_is_only_its_own_time() {
     let prompt = runtime.begin_prompt(&config).await.unwrap();
     let input = UserInput::text("hello");
     let turn = Turn {
+        origin: None,
         display: input.clone(),
         model: input,
         calls: Vec::new(),
@@ -490,6 +597,7 @@ async fn a_turns_final_save_records_how_the_turn_ended() {
     let prompt = runtime.begin_prompt(&config).await.unwrap();
     let input = UserInput::text("go");
     let turn = Turn {
+        origin: None,
         display: input.clone(),
         model: input,
         calls: Vec::new(),
@@ -560,5 +668,66 @@ fn row_kind(message: &Message) -> &'static str {
         Message::Assistant(_) | Message::EnrichedAssistant(_) => "assistant",
         Message::ToolResult(result) if result.is_interrupted() => "interrupted",
         _ => "other",
+    }
+}
+
+// Covers: the session whose host asks for secrets ends them with its turn,
+// while a turn whose host asks for none, as a delegated agent's that shares
+// the asker's environment, leaves them for the turn that asked.
+// Owner: session runtime turn (session secrets' lifetime)
+#[tokio::test]
+async fn only_the_asking_sessions_turn_ends_its_secrets() {
+    use crate::{
+        session_environment::{Ambient, SessionEnvironment},
+        session_secrets::EnvName,
+        tools::request_secret::SessionSecretAsks,
+    };
+    let variables = |pairs: &[(&str, &str)]| rho_sdk::ProcessEnvironment::Explicit {
+        variables: pairs
+            .iter()
+            .map(|(name, value)| ((*name).to_owned(), (*value).to_owned()))
+            .collect(),
+    };
+    for (asks, after) in [
+        (SessionSecretAsks::Available, variables(&[])),
+        (
+            SessionSecretAsks::Unavailable,
+            variables(&[("K", "given-value")]),
+        ),
+    ] {
+        let provider = ScriptedProvider::new(
+            ModelIdentity::new("test", "test", "secrets"),
+            [ScriptedTurn::completed(ModelResponse::Assistant(vec![
+                ContentBlock::Text("done".into()),
+            ]))],
+        );
+        let root = tempfile::tempdir().unwrap();
+        let config = Config::with_test_model();
+        let shared: Arc<dyn ModelProvider> = Arc::new(provider);
+        let tools = AppToolSet::disabled();
+        let sdk = agent_runtime(Arc::clone(&shared), &tools, root.path(), no_compaction());
+        let mut runtime = unattended_runtime_on(
+            root.path(),
+            &config,
+            QuestionSupport::Unavailable,
+            sdk,
+            shared,
+        )
+        .await;
+        let environment = SessionEnvironment::new(Ambient::client(&[]));
+        runtime.build.host.environment = environment.clone();
+        runtime.build.host.session_secret_asks = asks;
+        environment
+            .give_secret(
+                EnvName::parse("K").unwrap(),
+                zeroize::Zeroizing::new("given-value".to_owned()),
+                environment.secrets_view().turn(),
+            )
+            .unwrap();
+
+        run_prompt(&mut runtime, &config, "hello").await;
+
+        assert_eq!(environment.process().current(), after, "{asks:?}");
+        runtime.shutdown().await;
     }
 }

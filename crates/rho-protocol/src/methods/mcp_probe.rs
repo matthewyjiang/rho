@@ -164,8 +164,10 @@ pub enum McpProbeOutcome {
     /// It was not started, because secrets it reads hold no value, in the
     /// draft or in the store.
     NeedsSecret { missing: Vec<McpSecretSlot> },
-    /// It needs an OAuth login, which a probe cannot open; a session that
-    /// can show a person a browser logs in when it first starts it.
+    /// It signs in with OAuth and no tokens are stored for it, which a
+    /// probe does not ask for; [`crate::MCP_LOGIN`] signs it in, as a
+    /// person chooses to. A draft named after a saved server with the
+    /// saved `url` and `oauth` reads that server's tokens.
     NeedsLogin { error: String },
     /// Its program could not be started: `error` says why, such as a
     /// command not found on the session's `PATH`.

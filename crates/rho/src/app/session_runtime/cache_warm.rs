@@ -3,12 +3,17 @@
 
 use std::sync::Arc;
 
-use super::SessionRuntime;
+use super::{CacheWarming, SessionRuntime};
 use crate::{cache_warm::CacheWarmPing, tools::process::CacheWarmRoute};
 
 impl SessionRuntime {
-    /// The session's model route as its host's warmer reads it, when the
-    /// host runs one.
+    /// Whether the session's host pings its cache while a process holds it.
+    pub(crate) fn cache_is_warmed(&self) -> bool {
+        matches!(self.build.host.cache_warming, CacheWarming::Host(_))
+    }
+
+    /// The session's model route as its host reads it, when the host
+    /// follows what the cache holds.
     pub(crate) fn cache_warm_route(&self) -> Option<&CacheWarmRoute> {
         self.build.host.cache_warming.route()
     }

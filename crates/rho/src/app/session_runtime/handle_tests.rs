@@ -92,11 +92,12 @@ async fn steering_through_the_handle_reaches_only_a_running_model_turn() {
     let mut runtime = runtime_on(root.path(), &config, provider.clone()).await;
     let handle = runtime.handle();
 
-    let before_prompt = steered(&handle.steer(UserInput::text("too early")));
+    let before_prompt = steered(&handle.steer(UserInput::text("too early"), /*origin*/ None));
     let prompt = runtime.begin_prompt(&config).await.unwrap();
-    let while_starting = steered(&handle.steer(UserInput::text("still starting")));
+    let while_starting = steered(&handle.steer(UserInput::text("still starting"), /*origin*/ None));
     let input = UserInput::text("go");
     let turn = Turn {
+        origin: None,
         display: input.clone(),
         model: input,
         calls: Vec::new(),
@@ -116,7 +117,7 @@ async fn steering_through_the_handle_reaches_only_a_running_model_turn() {
         provider.started.notified().await;
         let before = MessageTime::now();
         let receipt = handle
-            .steer(UserInput::text("change course"))
+            .steer(UserInput::text("change course"), /*origin*/ None)
             .expect("a running model turn takes steering");
         let after = MessageTime::now();
         provider.release.notify_one();
@@ -143,9 +144,9 @@ async fn steering_through_the_handle_reaches_only_a_running_model_turn() {
     .expect("the turn ends");
     let ended = ended.expect("the turn succeeds");
     assert!(matches!(ended, TurnOutcome::Completed(_)), "{ended:?}");
-    let after_run = steered(&handle.steer(UserInput::text("too late")));
+    let after_run = steered(&handle.steer(UserInput::text("too late"), /*origin*/ None));
     drop(prompt);
-    let after_prompt = steered(&handle.steer(UserInput::text("after the prompt")));
+    let after_prompt = steered(&handle.steer(UserInput::text("after the prompt"), /*origin*/ None));
 
     // The steer took the time on either side of it, a minute apart at most.
     let reached_model = provider
@@ -213,6 +214,7 @@ async fn a_cancelled_prompt_takes_no_steering() {
     let prompt = runtime.begin_prompt(&config).await.unwrap();
     let input = UserInput::text("go");
     let turn = Turn {
+        origin: None,
         display: input.clone(),
         model: input,
         calls: Vec::new(),
@@ -222,7 +224,7 @@ async fn a_cancelled_prompt_takes_no_steering() {
     let parent = async {
         provider.started.notified().await;
         handle.cancel();
-        let after_cancel = steered(&handle.steer(UserInput::text("too late")));
+        let after_cancel = steered(&handle.steer(UserInput::text("too late"), /*origin*/ None));
         provider.release.notify_one();
         after_cancel
     };

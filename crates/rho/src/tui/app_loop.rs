@@ -6,9 +6,11 @@ use crossterm::event::{Event, KeyEventKind};
 use crate::herdr::{HerdrDelivery, HerdrSession};
 
 use super::herdr_resume::HerdrSyncStep;
-use super::program_status::{BlockedKind, ProgramStatus, ProgramStatusReporter};
+use super::notifications::Notification;
+use super::program_status::{BlockedKind, ProgramStatus};
+use super::questionnaire::Attention;
 use super::{
-    media_attach, ActivityPhase, ActivityStatus, App, BackgroundCounts, ComposerMode, ExitReceipt,
+    media_attach, ActivityPhase, ActivityStatus, App, BackgroundCounts, ComposerMode, ExitReport,
     HerdrState, PanelOverlay, UserWait,
 };
 
@@ -47,21 +49,21 @@ impl<'a> UserBlock<'a> {
 
 impl App {
     /// Drop task work for overlays that closed without their close path (for
-    /// example an approval replaced the composer), and drain side chat.
+    /// example an approval replaced the composer), keep the setup screen on
+    /// a picker or form, and drain side chat.
     /// Runs in both idle and running loops.
     pub(super) async fn reconcile_overlays(&mut self) -> anyhow::Result<bool> {
         self.cancel_orphaned_doctor_probes().await;
         self.cancel_orphaned_info_refresh().await;
         self.drop_closed_diff_viewer();
-        Ok(self.poll_side_chat())
+        let reopened = self.keep_setup_usable();
+        Ok(self.poll_side_chat() || reopened)
     }
 
     pub(super) fn run<'a>(
         mut self,
         terminal: &'a mut DefaultTerminal,
-    ) -> impl std::future::Future<
-        Output = (anyhow::Result<Option<ExitReceipt>>, ProgramStatusReporter),
-    > + 'a {
+    ) -> impl std::future::Future<Output = (anyhow::Result<ExitReport>, Vec<u8>)> + 'a {
         // Keep the event-loop future and its construction temporary off the
         // enclosing startup poll frames, which must fit Windows' main stack.
         Box::pin(async move {
@@ -69,32 +71,41 @@ impl App {
             let released = self.release_main_screen(terminal);
             // A loop error explains more than a failed release after it.
             let result = result.and_then(|receipt| released.map(|()| receipt).map_err(Into::into));
-            // Return the reporter on both success and error for startup's
-            // canonical teardown, without retaining App on its stack frame.
-            (result, self.program_status)
+            // What takes back this TUI's reports, on success and error alike,
+            // for startup's teardown to write last, without retaining App on
+            // its stack frame.
+            let mut farewell = self.program_status.clear().unwrap_or_default();
+            farewell.extend(self.window_title.show(None).unwrap_or_default());
+            (result, farewell)
         })
     }
 
-    async fn run_inner(
-        &mut self,
-        terminal: &mut DefaultTerminal,
-    ) -> anyhow::Result<Option<ExitReceipt>> {
+    async fn run_inner(&mut self, terminal: &mut DefaultTerminal) -> anyhow::Result<ExitReport> {
         self.show_taken_daemon_views(terminal).await?;
+        self.restore_draft();
         // After the replay the attach already delivered, so the note follows
         // a resumed conversation rather than opening it.
         if let Some(note) = self.info.services.config_upgrade_note.take() {
             self.insert_entry(&super::Entry::Notice(note));
         }
+        if let Some(problem) = super::Theme::problem(&self.info.services.settings.theme) {
+            self.insert_entry(&super::Entry::Error(problem));
+        }
         self.start_catalog_hydrate();
-        self.start_github_pr_fetch();
-        self.maybe_offer_loaded_session_context_handoff();
-        let open_resume_after_draw = self.info.session.open_resume_picker;
-        self.info.session.open_resume_picker = false;
         // A first launch opens the full-screen setup instead of a session.
         // Afterwards the header and statusline carry setup state, so a
         // signed-out session needs no history entry that would scroll away.
         self.start_setup_screen(terminal);
-        self.reconcile_auto_classifier_gate()?;
+        // Setup that opened keeps the screen: a list inside it would leave
+        // it over the session picked.
+        let open_sessions_after_draw =
+            std::mem::take(&mut self.info.session.open_sessions_at_start)
+                && self.setup_step().is_none();
+        // The gate needs a free composer; closing the list runs it for the
+        // new session, which then stays.
+        if !open_sessions_after_draw {
+            self.reconcile_auto_classifier_gate()?;
+        }
         if self.tool_sources_pending() {
             self.set_status_quiet("loading external tools");
             // Claim the status so `show_daemon_tool_sources_loaded` clears
@@ -123,11 +134,11 @@ impl App {
                 }
                 needs_redraw = true;
             }
-            let background_ready = self.tasks.has_finished() || self.prompt_history.load_finished();
+            let background_ready = self.background_ready();
             needs_redraw |= self.poll_background(terminal, first_frame).await?;
             self.sync_herdr_session().await;
             needs_redraw |= background_ready;
-            needs_redraw |= self.update_activity_panels()?;
+            needs_redraw |= self.update_activity_panels(terminal)?;
             // A subagent may ask while no turn runs.
             needs_redraw |= self.answer_idle_daemon_input(terminal).await?;
             if needs_redraw {
@@ -135,13 +146,18 @@ impl App {
                 needs_redraw = false;
                 if first_frame {
                     first_frame = false;
-                    if open_resume_after_draw {
-                        self.open_resume_picker()?;
+                    if open_sessions_after_draw {
+                        self.open_sessions_at_start();
+                        // Nothing to pick, so the new session stays.
+                        if matches!(self.input_ui.composer(), ComposerMode::Input) {
+                            self.start_setup_screen(terminal);
+                            self.reconcile_auto_classifier_gate()?;
+                        }
                     }
                     // Only skip the first event wait when startup work still
                     // needs a loop-top poll. A blanket continue changed paste
                     // timing on ordinary launches.
-                    if open_resume_after_draw || self.info.session.startup_prompt.is_some() {
+                    if open_sessions_after_draw || self.info.session.startup_prompt.is_some() {
                         needs_redraw = true;
                         continue;
                     }
@@ -157,16 +173,20 @@ impl App {
                 || self.prompt_history.load_pending()
                 || self.mcp_argument_completions.is_pending()
                 || self.daemon_mcp_offers.is_pending()
+                || self.command_refresh.is_pending()
                 || self.exclusive.wants_fast_ticks()
                 || !self.pending_inline_shells.is_empty()
                 || self.history.images().has_pending()
                 || self.loading_active()
                 || self.side_chat_busy()
+                || self.input_ui.request_awaits_keys()
             {
                 Duration::from_millis(100)
             } else if self.daemon_rail.shows_runs()
                 // Lists every session's jobs, which change with no turn here.
-                || self.jobs_view_open()
+                || self.sessions_view_open()
+                // Its times pass with nothing running.
+                || self.background_view_open()
                 || self.process_panel.is_active()
                 || self.questionnaire_timeout_running()
             {
@@ -176,20 +196,15 @@ impl App {
             } else {
                 Duration::from_secs(3600)
             };
-            // Wake for a due keep-warm ping even when nothing else is active.
-            let idle_timeout = self
-                .usage
-                .cache_warm
-                .next_wake()
-                .map_or(idle_timeout, |wake| {
-                    wake.saturating_duration_since(Instant::now())
-                        .min(idle_timeout)
-                });
             // About to wait for the user: a turn that finished since the
             // last wait notifies now, once per batch of turns, and the
             // terminal hears the resting status at the same moment.
-            let notification = self.notifier.take_ready();
-            self.send_notification(notification);
+            if let Some(notification) = self.notifier.take_ready() {
+                self.send_notification(notification);
+            }
+            if self.notifier.take_seen(self.exclusive.shows_session()) {
+                self.info.session.daemon.mark_seen();
+            }
             let resting = self.resting_program_status();
             self.report_program_status(resting);
             let redraw_on_timeout = self.animation_active(Instant::now());
@@ -206,12 +221,11 @@ impl App {
                     self.show_daemon_views(views, terminal).await?;
                     needs_redraw = true;
                 }
-                outcome = media_attach::next_media_attach_completion(&mut self.media_attach_tasks), if media_attach_pending => {
-                    self.finish_media_attach(outcome);
+                () = super::panel_overlay::advance(self.input_ui.composer_mut(), &mut self.sessions_leftovers) => {
                     needs_redraw = true;
                 }
-                output = super::sessions_hub_tasks::next_sessions_task(&mut self.pending_sessions_task) => {
-                    self.finish_sessions_task(output)?;
+                outcome = media_attach::next_media_attach_completion(&mut self.media_attach_tasks), if media_attach_pending => {
+                    self.finish_media_attach(outcome);
                     needs_redraw = true;
                 }
                 _ = tokio::time::sleep(timeout) => {
@@ -222,9 +236,10 @@ impl App {
             }
         }
         self.prompt_history.flush();
+        let kept_as_draft = self.finish_drafts(terminal).await;
         self.tasks.cancel_all().await;
         self.mcp_argument_completions.cancel();
-        Ok(self.exit_receipt())
+        Ok(self.exit_report(kept_as_draft))
     }
 
     fn poll_background<'a>(
@@ -238,7 +253,6 @@ impl App {
             let mut needs_redraw = self.apply_finished_tasks(terminal).await?;
             needs_redraw |= self.release_pending_held_turn(terminal).await?;
             needs_redraw |= self.start_next_follow_up(terminal).await?;
-            needs_redraw |= self.poll_cache_warm();
             if !first_frame {
                 needs_redraw |= self.start_startup_prompt(terminal).await?;
             }
@@ -246,6 +260,7 @@ impl App {
             needs_redraw |= self.reconcile_overlays().await?;
             // The composer decides what to ask about and changes on key events.
             needs_redraw |= self.poll_daemon_mcp_offers().await;
+            needs_redraw |= self.poll_command_refresh(terminal).await?;
             needs_redraw |= self.poll_mcp_argument_completion().await;
             needs_redraw |= self.poll_markdown_images();
             let shell_changed = self.finish_completed_inline_shells().await?;
@@ -263,7 +278,8 @@ impl App {
         terminal: &mut DefaultTerminal,
     ) -> anyhow::Result<()> {
         self.observe_questionnaire_input(&event);
-        self.notifier.observe_focus(&event);
+        self.observe_focus(&event);
+        self.pull_requests.observe(&event, Instant::now());
         match self.take_exclusive_event(event) {
             Ok(resize) => {
                 if resize {
@@ -277,7 +293,9 @@ impl App {
                     self.agent_rail.clear_pointer_state();
                     self.process_panel.clear_pointer_state();
                     self.workflow_panel.clear_pointer_state();
-                    self.handle_key(key, terminal).await?;
+                    if !self.settle_request_key(key, Instant::now()) {
+                        self.handle_key(key, terminal).await?;
+                    }
                 }
                 Event::Paste(text) => {
                     self.input_ui.cancel_pointer_click_sequence();
@@ -331,6 +349,13 @@ impl App {
         let now = Instant::now();
         let timeout = self.input_ui.paste_burst().poll_timeout(now, idle_timeout);
         let timeout = self
+            .pull_requests_due_in(now)
+            .map_or(timeout, |due| due.min(timeout));
+        let timeout = self
+            .session_calls
+            .due_in(self.info.session.daemon.id(), now)
+            .map_or(timeout, |due| due.min(timeout));
+        let timeout = self
             .history
             .copy_notice()
             .and_then(|notice| notice.visible_until().checked_duration_since(now))
@@ -351,6 +376,7 @@ impl App {
 
     pub(super) fn animation_active(&self, now: Instant) -> bool {
         self.loading_active()
+            || self.input_ui.request_awaits_keys()
             || self.transcript_search_indexing()
             || self.exclusive_should_redraw(now)
             || self.agent_rail.is_active()
@@ -400,11 +426,24 @@ impl App {
         self.confirm_herdr_claim(key, session.as_ref(), delivery);
     }
 
-    /// Writes a notification unless config turned them off or Herdr, which
-    /// already shows pane state, owns them.
-    fn send_notification(&self, bytes: Option<Vec<u8>>) {
-        let enabled = self.info.runtime.notifications && !self.info.services.herdr.is_enabled();
-        if let Some(bytes) = bytes.filter(|_| enabled) {
+    /// Notifies of the open session, unless the daemon says which sessions
+    /// call, this one among them (`session_calls.rs`).
+    fn send_notification(&self, notification: Notification) {
+        if !self.session_calls.followed() && self.notifies() {
+            self.write_notification(notification, &self.session_name());
+        }
+    }
+
+    /// Whether this TUI notifies: not when config turned it off, or under
+    /// Herdr, which already shows pane state.
+    pub(super) fn notifies(&self) -> bool {
+        self.info.runtime.notifications && !self.info.services.herdr.is_enabled()
+    }
+
+    /// Tells an unfocused terminal of `notification` in the session named
+    /// `session`.
+    pub(super) fn write_notification(&self, notification: Notification, session: &str) {
+        if let Some(bytes) = self.notifier.encode(notification, session) {
             super::notifications::write_to_terminal(&bytes);
         }
     }
@@ -490,8 +529,7 @@ impl App {
     /// A prompt now blocks the agent on the user: notify an unfocused
     /// terminal and show the wait in Herdr and the terminal's program status.
     pub(super) async fn wait_for_user(&mut self, wait: UserWait) {
-        let notification = self.notifier.user_wait(wait);
-        self.send_notification(notification);
+        self.send_notification(Notification::Wait(wait));
         let block = UserBlock::Prompt(wait);
         self.report_program_status(block.program_status());
         self.report_herdr_state(HerdrState::Blocked, Some(block.message()))
@@ -524,17 +562,24 @@ impl App {
     }
 
     fn resting_wait(&self) -> Option<UserBlock<'_>> {
-        let prompt = match self.input_ui.composer() {
+        let prompt = match self.input_ui.request_or_composer() {
             ComposerMode::Approval(_) => Some(UserWait::Approval),
-            ComposerMode::Questionnaire(_) => Some(UserWait::Questionnaire),
+            ComposerMode::Questionnaire(questionnaire) => match questionnaire.attention() {
+                Attention::User => Some(UserWait::Questionnaire),
+                // The session holding it answers it first: nothing blocks
+                // on the user.
+                Attention::Session => None,
+            },
             ComposerMode::SecretAsk(_) => Some(UserWait::Secret),
             ComposerMode::Input
             | ComposerMode::Picker(_)
             | ComposerMode::Panel(_)
             | ComposerMode::Side
             | ComposerMode::SecretInput(_)
+            | ComposerMode::ProxyMonitor(_)
             | ComposerMode::TextInput(_)
             | ComposerMode::TranscriptSearch(_)
+            | ComposerMode::Cards(_)
             | ComposerMode::InteractivePending(_)
             | ComposerMode::InlineChoice(_) => None,
         };
@@ -548,6 +593,15 @@ impl App {
             .map(UserBlock::Auth)
     }
 
+    /// Says again what a program that had the terminal may have changed: the
+    /// window's title and, at the next report, the program status.
+    pub(super) fn terminal_returned(&mut self) {
+        self.program_status.invalidate();
+        if let Some(bytes) = self.window_title.show_again() {
+            super::notifications::write_to_terminal(&bytes);
+        }
+    }
+
     /// Writes a program status report the terminal has not heard yet.
     fn report_program_status(&mut self, status: ProgramStatus) {
         if let Some(bytes) = self.program_status.report(status) {
@@ -559,24 +613,25 @@ impl App {
         // Keep the activity rail in zen mode. Zen only strips transcript chrome
         // (tools, reasoning, Thinking...); live status still belongs on screen so
         // agent rows are not an orphaned full-width strip.
-        let phase = match self.input_ui.composer() {
+        let phase = match self.input_ui.request_or_composer() {
             ComposerMode::Approval(_) => ActivityPhase::WaitingForApproval,
             ComposerMode::Questionnaire(_) | ComposerMode::SecretAsk(_) => {
                 ActivityPhase::WaitingForInput
             }
+            _ if self.turn.is_queued() => ActivityPhase::Queued,
             _ => self.turn.activity_phase(),
         };
-        let retry = match self.input_ui.composer() {
+        let retry = match self.input_ui.request_or_composer() {
             ComposerMode::Approval(_)
             | ComposerMode::Questionnaire(_)
             | ComposerMode::SecretAsk(_) => None,
-            _ => self.turn.provider_retry(),
+            _ => self.turn.provider_retry_at(Instant::now()),
         };
         ActivityStatus::from_parent_and_background(
             self.loading_active().then_some((phase, retry)),
             BackgroundCounts {
-                agent_count: self.agent_rail.count(),
-                job_count: self.process_panel.live_count(),
+                agents: self.agent_rail.counts(),
+                process_count: self.process_panel.live_count(),
                 workflow_count: self.workflow_panel.live_count(),
             },
             self.agent_rail.is_active()
@@ -605,13 +660,19 @@ impl App {
         self.clamp_history_scroll_for_terminal(terminal)
     }
 
-    pub(super) fn update_activity_panels(&mut self) -> anyhow::Result<bool> {
+    pub(super) fn update_activity_panels(
+        &mut self,
+        terminal: &DefaultTerminal,
+    ) -> anyhow::Result<bool> {
         // Tick the occupant first so a journal read error cannot leave the
         // panels half-applied.
         let mut changed = self.refresh_exclusive_screen()?;
         // The daemon's jobs and processes feed the rails as they arrive
         // (`daemon_jobs`).
         self.refresh_daemon_rail();
+        changed |= self.refresh_background_view(terminal);
+        self.refresh_pull_requests();
+        self.tell_session_calls();
         changed |= self.apply_finished_ui_tasks();
         self.restore_tool_sources_hold_activity_if_needed();
         if self.activity_status().is_some() {
@@ -639,18 +700,6 @@ impl App {
         self.usage.latest_usage = None;
         self.usage.model_performance.clear();
         self.usage.cache_stats.reset();
-        self.reset_cache_warm();
-    }
-
-    fn exit_receipt(&self) -> Option<ExitReceipt> {
-        self.current_session_id().map(|session_id| {
-            ExitReceipt::capture(
-                session_id,
-                self.session_title(),
-                self.usage.cumulative_usage.as_ref(),
-                self.model_metadata.as_ref(),
-                self.usage.extra_cost_usd_micros(),
-            )
-        })
+        self.usage.daemon_cache_warm = None;
     }
 }

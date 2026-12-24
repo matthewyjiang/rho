@@ -21,7 +21,6 @@
 //! environment changes neither.
 
 use std::{
-    collections::BTreeMap,
     ffi::OsString,
     fmt,
     sync::{Arc, OnceLock, PoisonError, RwLock},
@@ -31,7 +30,10 @@ use rho_providers::credentials::CredentialStore;
 use rho_sdk::ProcessEnvironment;
 
 use crate::{
+    client_variables::{self, ClientVariables},
     credential_store::{AppCredentialStore, ClientCredentialStore},
+    daemon::DaemonPaths,
+    session_secrets::{EnvName, GiveRefused, SecretFilter, SecretTurn, SessionSecrets},
     session_temp_dir::SessionTempDir,
     workspace::ProjectTrusts,
 };
@@ -44,7 +46,7 @@ pub(crate) enum Ambient {
     ThisProcess,
     /// A daemon client's variables, all of them, provider credentials
     /// included.
-    Client(Arc<BTreeMap<String, String>>),
+    Client(Arc<ClientVariables>),
 }
 
 impl Ambient {
@@ -54,7 +56,7 @@ impl Ambient {
     pub(crate) fn read(&self, name: &str) -> Option<String> {
         match self {
             Self::ThisProcess => std::env::var(name).ok(),
-            Self::Client(variables) => variables.get(name).cloned(),
+            Self::Client(variables) => variables.get(name).map(str::to_owned),
         }
     }
 
@@ -116,24 +118,42 @@ impl Ambient {
         self.read_os("PATH")
     }
 
-    /// The environment tools' processes start with: this one without
-    /// provider credentials, so commands cannot read API keys, and with
-    /// `temp_dir` as their temp directory. This process's credential names
-    /// are the ones set when this is called.
-    fn process_environment(&self, temp_dir: Option<&SessionTempDir>) -> ProcessEnvironment {
+    /// Whose [`Self::path`] it is, for an error saying a program is not on
+    /// it: a daemon client's may differ from the one its user's terminal
+    /// has, as a desktop app's does.
+    pub(crate) fn path_owner(&self) -> PathOwner {
         match self {
-            // Only a daemon session has a temp dir of its own, and each runs
-            // in a client's variables.
+            Self::ThisProcess => PathOwner::ThisProcess,
+            Self::Client(_) => PathOwner::Client,
+        }
+    }
+
+    /// The environment tools' processes start with: this one without
+    /// provider credentials, so commands cannot read API keys, with
+    /// `dirs` set by the serving daemon, and with `secrets`, the session's
+    /// secrets for this turn, over all of it. This process's credential
+    /// names are the ones set when this is called.
+    fn process_environment(
+        &self,
+        dirs: Option<&CommandDirs>,
+        secrets: Vec<(String, String)>,
+    ) -> ProcessEnvironment {
+        match self {
+            // Only a daemon session has command directories or secrets
+            // (`SessionEnvironment::give_secret` refuses them here), and each
+            // runs in a client's variables.
             Self::ThisProcess => {
                 ProcessEnvironment::inherit_except(rho_providers::credential_env_vars())
             }
             Self::Client(variables) => ProcessEnvironment::Explicit {
                 variables: variables
                     .iter()
-                    .filter(|(name, _)| !rho_providers::is_credential_env_var(name))
-                    .map(|(name, value)| (name.clone(), value.clone()))
+                    .filter(|(name, _)| !client_variables::is_credential(name))
+                    .filter(|(name, _)| dirs.is_none() || !CommandDirs::replaces(name))
+                    .map(|(name, value)| (name.to_owned(), value.to_owned()))
                     // Later pairs win.
-                    .chain(temp_dir.into_iter().flat_map(SessionTempDir::variables))
+                    .chain(dirs.into_iter().flat_map(CommandDirs::variables))
+                    .chain(secrets)
                     .collect(),
             },
         }
@@ -147,7 +167,7 @@ impl Ambient {
             Self::ThisProcess => rho_protocol::ClientEnvironment::of_this_process(),
             Self::Client(variables) => variables
                 .iter()
-                .map(|(name, value)| (name.clone(), value.clone()))
+                .map(|(name, value)| (name.to_owned(), value.to_owned()))
                 .collect(),
         }
     }
@@ -174,6 +194,25 @@ impl Ambient {
     }
 }
 
+/// Whose `PATH` a program was looked up on ([`Ambient::path_owner`]), as
+/// an error about a missing program names it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum PathOwner {
+    /// This process's own.
+    ThisProcess,
+    /// The one a daemon client sent, which the daemon searched in its place.
+    Client,
+}
+
+impl fmt::Display for PathOwner {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str(match self {
+            Self::ThisProcess => "PATH",
+            Self::Client => "the PATH the client sent",
+        })
+    }
+}
+
 /// Shows how many variables a client sent, never their values.
 impl fmt::Debug for Ambient {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -187,69 +226,25 @@ impl fmt::Debug for Ambient {
     }
 }
 
-/// The session's [`Ambient`], which its host may replace between turns;
-/// clones share it. A daemon session's is replaced by each prompt with the
-/// prompting client's (#1659).
-#[derive(Clone)]
-pub(crate) struct SessionEnvironment {
-    ambient: Arc<RwLock<Ambient>>,
-    /// `ambient`'s process environment, the handle process tools snapshot.
-    process: rho_tools::SharedProcessEnvironment,
-    /// The session's own temp directory, which its process environment
-    /// names in place of the client's once set (see [`Self::use_temp_dir`]).
-    /// Shared with clones and snapshots, as `ambient` is, so a
-    /// [`Self::replace`] through any of them keeps it.
-    temp_dir: Arc<OnceLock<SessionTempDir>>,
-    /// The trust the opening [`Ambient`] granted, which [`Self::replace`]
-    /// keeps.
-    project_trust: ProjectTrusts,
-    /// The [`Ambient`] the session opened with, whose credentials it keeps
-    /// through every [`Self::replace`].
-    opened_with: Ambient,
+/// Only local commands get the serving daemon's directories. Keep them out
+/// of the client's [`Ambient`], which also goes to agents and other sessions.
+struct CommandDirs {
+    rho_home: String,
+    runtime_dir: Option<String>,
+    temp_dir: Option<SessionTempDir>,
 }
 
-impl SessionEnvironment {
-    /// A session's environment, starting as `ambient`, with the project
-    /// trust `ambient` grants for as long as the session is open.
-    pub(crate) fn new(ambient: Ambient) -> Self {
-        Self {
-            process: ambient.process_environment(None).into(),
-            temp_dir: Arc::default(),
-            project_trust: ambient.project_trusts(),
-            opened_with: ambient.clone(),
-            ambient: Arc::new(RwLock::new(ambient)),
+impl CommandDirs {
+    fn replaces(name: &str) -> bool {
+        if cfg!(windows) {
+            name.eq_ignore_ascii_case("RHO_HOME")
+        } else {
+            name == "RHO_HOME"
         }
     }
 
-    /// This environment as it is now, on a handle of its own that no later
-    /// prompt replaces, with the session's project trust: what a workflow
-    /// run the session starts or resumes runs in (#1659).
-    pub(crate) fn snapshot(&self) -> Self {
-        let current = self.current();
-        Self {
-            process: self.process_environment_of(&current).into(),
-            temp_dir: Arc::clone(&self.temp_dir),
-            project_trust: self.project_trust,
-            opened_with: self.opened_with.clone(),
-            ambient: Arc::new(RwLock::new(current)),
-        }
-    }
-
-    /// Makes `temp_dir` its processes' temp directory, through every later
-    /// [`Self::replace`]: a daemon session's own (see
-    /// [`crate::session_temp_dir`]). A session has one temp dir; a second
-    /// call changes nothing.
-    pub(crate) fn use_temp_dir(&self, temp_dir: SessionTempDir) {
-        let current = self.ambient.write().unwrap_or_else(PoisonError::into_inner);
-        if self.temp_dir.set(temp_dir).is_ok() {
-            self.process.replace(self.process_environment_of(&current));
-        }
-    }
-
-    /// `ambient`'s process environment, with the session's temp dir when it
-    /// is there: made again if a temp cleaner removed it.
-    fn process_environment_of(&self, ambient: &Ambient) -> ProcessEnvironment {
-        let temp_dir = self.temp_dir.get().filter(|temp_dir| match temp_dir.ensure() {
+    fn variables(&self) -> impl Iterator<Item = (String, String)> + '_ {
+        let temp_dir = self.temp_dir.as_ref().filter(|temp_dir| match temp_dir.ensure() {
             Ok(()) => true,
             Err(error) => {
                 tracing::warn!(
@@ -259,7 +254,161 @@ impl SessionEnvironment {
                 false
             }
         });
-        ambient.process_environment(temp_dir)
+        std::iter::once(("RHO_HOME".to_owned(), self.rho_home.clone()))
+            .chain(self.runtime_dir.iter().flat_map(|dir| {
+                [
+                    (DaemonPaths::RUNTIME_ENV.to_owned(), dir.clone()),
+                    // Restored by rho_tools::login_shell_script after Bash startup.
+                    ("RHO_PARENT_HOME".to_owned(), self.rho_home.clone()),
+                    ("RHO_PARENT_RUNTIME_DIR".to_owned(), dir.clone()),
+                ]
+            }))
+            .chain(temp_dir.into_iter().flat_map(SessionTempDir::variables))
+    }
+}
+
+/// The session's [`Ambient`], which its host may replace between turns;
+/// clones share it. A daemon session's is replaced by each prompt with the
+/// prompting client's (#1659).
+#[derive(Clone)]
+pub(crate) struct SessionEnvironment {
+    ambient: Arc<RwLock<Ambient>>,
+    /// `ambient`'s process environment, the handle process tools snapshot.
+    process: rho_tools::SharedProcessEnvironment,
+    /// Shared by clones and snapshots across prompt replacements.
+    dirs: Arc<OnceLock<CommandDirs>>,
+    /// The trust the opening [`Ambient`] granted, which [`Self::replace`]
+    /// keeps.
+    project_trust: ProjectTrusts,
+    /// The [`Ambient`] the session opened with, whose credentials it keeps
+    /// through every [`Self::replace`].
+    opened_with: Ambient,
+    /// Secrets a person gave the session, which its processes get on top of
+    /// `ambient` until the turn that asked ends. Shared with clones, which
+    /// delegated agents run in; a [`Self::snapshot`] has none.
+    secrets: SessionSecrets,
+}
+
+impl SessionEnvironment {
+    /// A session's environment, starting as `ambient`, with the project
+    /// trust `ambient` grants for as long as the session is open.
+    pub(crate) fn new(ambient: Ambient) -> Self {
+        Self {
+            process: ambient.process_environment(None, Vec::new()).into(),
+            dirs: Arc::default(),
+            project_trust: ambient.project_trusts(),
+            opened_with: ambient.clone(),
+            ambient: Arc::new(RwLock::new(ambient)),
+            secrets: SessionSecrets::default(),
+        }
+    }
+
+    /// This environment as it is now, on a handle of its own that no later
+    /// prompt replaces, with the session's project trust: what a workflow
+    /// run the session starts or resumes runs in (#1659). Without the
+    /// session's secrets: a run outlives the turn they are given for, and
+    /// keeps what its commands print.
+    pub(crate) fn snapshot(&self) -> Self {
+        let current = self.current();
+        Self {
+            process: self
+                .process_environment_of(&current, /*secrets*/ Vec::new())
+                .into(),
+            dirs: Arc::clone(&self.dirs),
+            project_trust: self.project_trust,
+            opened_with: self.opened_with.clone(),
+            ambient: Arc::new(RwLock::new(current)),
+            secrets: SessionSecrets::default(),
+        }
+    }
+
+    /// Bind the session's temp directory and the paths a nested `rho` uses
+    /// to find this daemon, even when the client sent neither (#2424).
+    pub(crate) fn use_daemon_dirs(
+        &self,
+        rho_home: &std::path::Path,
+        temp_dir: Option<SessionTempDir>,
+    ) -> anyhow::Result<()> {
+        // ProcessEnvironment::Explicit takes UTF-8. A missing or lossy path
+        // could silently direct a nested rho to a different daemon.
+        let dirs = CommandDirs {
+            rho_home: rho_home
+                .to_str()
+                .ok_or_else(|| anyhow::anyhow!("the daemon's rho home is not UTF-8"))?
+                .to_owned(),
+            runtime_dir: if cfg!(unix) {
+                Some(
+                    DaemonPaths::runtime_root(|key| std::env::var_os(key))
+                        .filter(|root| std::path::Path::new(root).is_absolute())
+                        .unwrap_or_default()
+                        .into_string()
+                        .map_err(|_| {
+                            anyhow::anyhow!("the daemon's runtime directory is not UTF-8")
+                        })?,
+                )
+            } else {
+                None
+            },
+            temp_dir,
+        };
+        let current = self.ambient.write().unwrap_or_else(PoisonError::into_inner);
+        if self.dirs.set(dirs).is_ok() {
+            self.process.replace(self.process_environment_now(&current));
+        }
+        Ok(())
+    }
+
+    /// Gives every process the session starts from now until the turn ends
+    /// `value` as the variable `name` ([`crate::session_secrets`]), when
+    /// `turn`, the turn that asked, still runs. Refused for a session in
+    /// this process's own environment, whose processes inherit it rather
+    /// than take a list of variables: only daemon sessions, which run in a
+    /// client's, may take a secret.
+    pub(crate) fn give_secret(
+        &self,
+        name: EnvName,
+        value: zeroize::Zeroizing<String>,
+        turn: SecretTurn,
+    ) -> Result<(), SecretRefused> {
+        // Written, so a turn's end cannot rebuild the processes'
+        // environment between this give and its own.
+        let current = self.ambient.write().unwrap_or_else(PoisonError::into_inner);
+        if matches!(*current, Ambient::ThisProcess) {
+            return Err(SecretRefused::ThisProcess);
+        }
+        self.secrets.give(name, value, turn)?;
+        self.process.replace(self.process_environment_now(&current));
+        Ok(())
+    }
+
+    /// Ends the session's secrets with the turn: once the returned guard
+    /// drops, however the turn ended, processes started from then on run
+    /// without them and the turn's asks take none. Tool text keeps masking
+    /// them. Only the session that asks for secrets holds one; a delegated
+    /// agent's turn shares the environment and must leave them.
+    pub(crate) fn secrets_end_with_turn(&self) -> SecretTurnEnd {
+        SecretTurnEnd(self.clone())
+    }
+
+    /// What the session's tools see of its secrets: the mask, and the turn
+    /// an ask names.
+    pub(crate) fn secrets_view(&self) -> SecretsView {
+        SecretsView(self.secrets.clone())
+    }
+
+    /// [`Self::process_environment_of`] with the secrets given this turn.
+    fn process_environment_now(&self, ambient: &Ambient) -> ProcessEnvironment {
+        self.process_environment_of(ambient, self.secrets.variables())
+    }
+
+    /// `ambient`'s process environment, with the session's temp dir when it
+    /// is there, made again if a temp cleaner removed it, and `secrets`.
+    fn process_environment_of(
+        &self,
+        ambient: &Ambient,
+        secrets: Vec<(String, String)>,
+    ) -> ProcessEnvironment {
+        ambient.process_environment(self.dirs.get(), secrets)
     }
 
     /// The environment of a session opened only to read what it saved: no
@@ -327,8 +476,58 @@ impl SessionEnvironment {
     /// a host first refuses an `ambient` with a [`Self::trust_mismatch`].
     pub(crate) fn replace(&self, ambient: Ambient) {
         let mut current = self.ambient.write().unwrap_or_else(PoisonError::into_inner);
-        self.process.replace(self.process_environment_of(&ambient));
+        self.process.replace(self.process_environment_now(&ambient));
         *current = ambient;
+    }
+}
+
+/// Why a session took no secret.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
+pub(crate) enum SecretRefused {
+    #[error("this session's commands run in rho's own environment, which takes no secret; only a daemon session can")]
+    ThisProcess,
+    #[error(transparent)]
+    Give(#[from] GiveRefused),
+}
+
+/// Ends a session's secrets with its turn when dropped (see
+/// [`SessionEnvironment::secrets_end_with_turn`]).
+pub(crate) struct SecretTurnEnd(SessionEnvironment);
+
+impl Drop for SecretTurnEnd {
+    fn drop(&mut self) {
+        let environment = &self.0;
+        let current = environment
+            .ambient
+            .write()
+            .unwrap_or_else(PoisonError::into_inner);
+        if environment.secrets.end_turn() {
+            environment
+                .process
+                .replace(environment.process_environment_now(&current));
+        }
+    }
+}
+
+/// What a session's tools see of its secrets: which turn runs now, and the
+/// filter that masks them; never a value. The default sees none.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct SecretsView(SessionSecrets);
+
+impl SecretsView {
+    /// The turn running now, which a secret ask names.
+    pub(crate) fn turn(&self) -> SecretTurn {
+        self.0.turn()
+    }
+
+    /// The filter that masks every secret given to the session.
+    pub(crate) fn filter(&self) -> SecretFilter {
+        self.0.filter()
+    }
+
+    /// The variables that hold the secrets the session's processes get now.
+    pub(crate) fn names(&self) -> Vec<EnvName> {
+        self.0.names()
     }
 }
 

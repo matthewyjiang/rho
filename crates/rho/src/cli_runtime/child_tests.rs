@@ -21,8 +21,8 @@ async fn owned_child_terminate_stops_running_process() {
     let mut child = OwnedChild::spawn(cmd).expect("spawn child");
     // The child sleeps far longer than the budget, so a terminate that fails
     // to kill the group would run out the sleep and pass. Fail loud instead.
-    // Budget: 25x TERMINATION_GRACE_PERIOD, well under the 30 s sleep.
-    let budget = TERMINATION_GRACE_PERIOD * 25;
+    // Tripwire: 10 s, generous for a loaded runner and well under the 30 s sleep.
+    let budget = std::time::Duration::from_secs(10);
     let status = tokio::time::timeout(budget, async {
         child.terminate().await;
         child.wait().await

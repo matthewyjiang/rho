@@ -16,7 +16,9 @@ use super::ClientEnvironment;
 use crate::MAX_LINE_BYTES;
 
 /// What the daemon's machine is: its home folders, its kind of paths, and
-/// the environment a login shell there starts with.
+/// the environment a login shell there starts with. A hello can ask for it
+/// in its answer instead ([`super::HelloQuery::host_info`]); this says why
+/// the machine could not be read.
 pub const HOST_INFO: &str = "rho/host/info";
 /// Read the next bytes of a stream a host call opened.
 pub const HOST_STREAM_READ: &str = "rho/host/stream/read";
@@ -38,9 +40,26 @@ pub const HOST_STREAM_READ_MAX_BYTES: u32 = ((MAX_LINE_BYTES - 64 * 1024) / 4 * 
 // several times over.
 pub const HOST_STREAM_LIMIT: u32 = 64;
 
-/// The most bytes of a [`HostStreamEnd::Failed`] message, which
-/// [`HostStreamEnd::failed`] cuts a longer one to, so a read that answers
+/// The most reads of one stream that wait at once: the read the stream
+/// answers next and the [queued](HostStreamReadParams::queue) ones behind
+/// it. One more gets [`crate::ErrorCode::InvalidParams`].
+//
+// Through a proxy delaying each way 32.5 ms (65 ms round trip), the echo
+// of keys typed 30 ms apart into `cat` under a shell's stream came back,
+// p50/p90 over 200 keys, 3 runs: one read waiting 104-107/131-136 ms, two
+// 85-86/99-101 ms, three 73-74/74 ms, as ssh through the same proxy does
+// in 67/67-68 ms (the rest is the 5 ms linger). Keys 150 ms apart came
+// back in 74/74-75 ms whatever waited. A client keeps about one read per
+// key it types in a round trip, plus one.
+pub const HOST_STREAM_READS_WAITING: u32 = 3;
+
+/// The most bytes of the words an ending carries, a
+/// [`HostStreamEnd::Failed`] message or a [`HostStreamEnd::Signaled`]
+/// signal, which [`HostStreamEnd::failed`] and [`HostStreamEnd::signaled`]
+/// cut longer ones to, so a read that answers
 /// [`HOST_STREAM_READ_MAX_BYTES`] and its ending still fits one message.
+///
+/// NEXT_MAJOR(rho-protocol): rename HOST_STREAM_FAILURE_MAX_BYTES to HOST_STREAM_END_WORDS_MAX_BYTES, as it bounds a shell's signal too.
 pub const HOST_STREAM_FAILURE_MAX_BYTES: usize = 4 * 1024;
 
 /// Params of [`HOST_INFO`].
@@ -187,7 +206,10 @@ pub struct HostStreamReadParams {
     /// starts. One other than the daemon answered is
     /// [`crate::ErrorCode::InvalidParams`], so a client that dropped a read
     /// whose bytes the daemon sent anyway learns it lost them, rather than
-    /// reading on past a hole.
+    /// reading on past a hole. A [queued](Self::queue) read starts where
+    /// the reads ahead of it stop, which its client cannot know yet: its
+    /// `offset` may be behind that, not past it, and its answer's
+    /// [`HostStreamReadResponse::offset`] says where it started.
     pub offset: u64,
     /// The most bytes to answer. The daemon answers no more than
     /// [`HOST_STREAM_READ_MAX_BYTES`] whatever this asks. A read's bytes
@@ -196,6 +218,22 @@ pub struct HostStreamReadParams {
     /// client it hears nothing from for 60 s, so a client asks for what its
     /// link carries in a few seconds.
     pub max_bytes: NonZeroU32,
+    /// Wait behind a read of the stream that waits already, rather than be
+    /// refused, up to [`HOST_STREAM_READS_WAITING`] reads, so the next
+    /// bytes find a read waiting on the daemon instead of one crossing the
+    /// link: a terminal's echo comes back a round trip sooner. A client
+    /// that keeps several reads of a stream sets it on every one, the
+    /// first included, since reads sent together may start in any order.
+    /// Answers may cross the link in another order than the reads took
+    /// their bytes, so the client places each by its
+    /// [`HostStreamReadResponse::offset`]. A queued read that finds the
+    /// stream gone, as after another read answered its end, answers no
+    /// bytes, [`HostStreamEnd::Closed`] and no `offset`: the stream's own
+    /// ending is the one an answer with an `offset` carried, if any. Needs
+    /// the [`super::DaemonFeature::HostStreamQueuedReads`] feature; an
+    /// earlier daemon ignores it and refuses the read as waiting already.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub queue: bool,
 }
 
 impl HostStreamReadParams {
@@ -205,7 +243,14 @@ impl HostStreamReadParams {
             stream,
             offset,
             max_bytes,
+            queue: false,
         }
+    }
+
+    /// The same read, [queued](Self::queue) behind one that waits already.
+    pub fn queued(mut self) -> Self {
+        self.queue = true;
+        self
     }
 }
 
@@ -221,12 +266,28 @@ pub struct HostStreamReadResponse {
     /// After it, the stream is gone.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub end: Option<HostStreamEnd>,
+    /// Where in the stream `data` starts. Every answer of a daemon that
+    /// names [`super::DaemonFeature::HostStreamQueuedReads`] has it, but a
+    /// queued read's that found the stream gone; an earlier daemon's has
+    /// not, and starts where the read's `offset` said.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub offset: Option<u64>,
 }
 
 impl HostStreamReadResponse {
     /// `data`, base64-encoded, which `end` ends if set.
     pub fn new(data: String, end: Option<HostStreamEnd>) -> Self {
-        Self { data, end }
+        Self {
+            data,
+            end,
+            offset: None,
+        }
+    }
+
+    /// The same answer, its `data` starting at `offset` in the stream.
+    pub fn at(mut self, offset: u64) -> Self {
+        self.offset = Some(offset);
+        self
     }
 }
 
@@ -250,6 +311,23 @@ pub enum HostStreamEnd {
     /// [`HOST_STREAM_CLOSE`] closed it while this read waited, or the
     /// connection is closing.
     Closed,
+    /// The program writing it, a shell ([`super::HOST_SHELL_OPEN`]),
+    /// exited with `code`. A daemon before 3.12 never sends it.
+    #[non_exhaustive]
+    Exited {
+        /// As the machine reports it: 0 to 255 on Unix, any 32-bit value
+        /// on Windows, such as `0xC000013A` for a console closed with
+        /// Ctrl+C.
+        code: u32,
+    },
+    /// The program writing it, a shell, was killed by a signal, on Unix. A
+    /// daemon before 3.12 never sends it.
+    #[non_exhaustive]
+    Signaled {
+        /// The signal, as the machine describes it for people, such as
+        /// `Killed` or `Hangup`, at most [`HOST_STREAM_FAILURE_MAX_BYTES`].
+        signal: String,
+    },
     /// An ending a newer daemon sends that this crate does not know: treat
     /// it as [`Self::Failed`].
     #[serde(other)]
@@ -261,17 +339,37 @@ impl HostStreamEnd {
     /// [`Self::Failed`] because of `message`, cut to
     /// [`HOST_STREAM_FAILURE_MAX_BYTES`].
     pub fn failed(message: impl Into<String>) -> Self {
-        let mut message = message.into();
-        if message.len() > HOST_STREAM_FAILURE_MAX_BYTES {
-            let mut cut = HOST_STREAM_FAILURE_MAX_BYTES - '…'.len_utf8();
-            while !message.is_char_boundary(cut) {
-                cut -= 1;
-            }
-            message.truncate(cut);
-            message.push('…');
+        Self::Failed {
+            message: cut_for_ending(message.into()),
         }
-        Self::Failed { message }
     }
+
+    /// [`Self::Exited`] with `code`.
+    pub fn exited(code: u32) -> Self {
+        Self::Exited { code }
+    }
+
+    /// [`Self::Signaled`] by `signal`, cut to
+    /// [`HOST_STREAM_FAILURE_MAX_BYTES`].
+    pub fn signaled(signal: impl Into<String>) -> Self {
+        Self::Signaled {
+            signal: cut_for_ending(signal.into()),
+        }
+    }
+}
+
+/// `text` cut to [`HOST_STREAM_FAILURE_MAX_BYTES`] on a character boundary,
+/// so the largest read and its ending still fit one message.
+fn cut_for_ending(mut text: String) -> String {
+    if text.len() > HOST_STREAM_FAILURE_MAX_BYTES {
+        let mut cut = HOST_STREAM_FAILURE_MAX_BYTES - '…'.len_utf8();
+        while !text.is_char_boundary(cut) {
+            cut -= 1;
+        }
+        text.truncate(cut);
+        text.push('…');
+    }
+    text
 }
 
 /// Params of [`HOST_STREAM_CLOSE`].

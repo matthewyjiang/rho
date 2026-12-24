@@ -46,12 +46,10 @@ fn service_running(home: &std::path::Path, executable: std::path::PathBuf) -> Ar
 #[cfg(unix)]
 #[tokio::test]
 async fn a_cancelled_start_puts_the_state_back() {
-    use std::os::unix::fs::PermissionsExt;
     let home = tempfile::tempdir().unwrap();
     // A browser that never answers.
     let executable = home.path().join("silent-browser");
-    std::fs::write(&executable, "#!/bin/sh\nexec sleep 300\n").unwrap();
-    std::fs::set_permissions(&executable, std::fs::Permissions::from_mode(0o755)).unwrap();
+    crate::executable::write_program(&executable, "#!/bin/sh\nexec sleep 300\n");
     let browsers = service_running(home.path(), executable);
     let session = Browsers::session(Some(&browsers), &SessionId::new()).unwrap();
     let mut view = session.view();
@@ -158,13 +156,13 @@ async fn the_agent_waits_while_a_person_drives() {
     };
 
     turn(waits(&session)).await;
-    session.control(Driver::Person, person);
+    session.drive_unheld(person);
     let handed_back = waits(&session);
     tokio::task::yield_now().await;
     let waiting = !handed_back.is_finished();
-    session.control(Driver::Agent, person);
+    session.hand_back();
     turn(handed_back).await;
-    session.control(Driver::Person, person);
+    session.drive_unheld(person);
     let left = waits(&session);
     session.connection_left(other);
     tokio::task::yield_now().await;

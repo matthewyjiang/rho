@@ -15,13 +15,14 @@ use std::time::Instant;
 use rho_protocol::{PromptAuthor, TurnErrorKind, TurnOutcome};
 
 use super::{
+    daemon_failure::DaemonFailure,
     daemon_prompt,
+    daemon_session::CameBack,
+    drafts,
     during_turn::RunningTerminalError,
-    idle_input::{HeldOrigin, HeldTurn},
     pending_input::{AcceptedSteering, PendingInputAction},
-    send_confirm::SendSubmission,
-    App, ChatMedia, DefaultTerminal, Entry, FrameScheduler, PasteSegment, QueuedPrompt,
-    StreamControl, TurnPrompt,
+    App, ChatMedia, DefaultTerminal, Entry, FrameScheduler, PasteSegment, StreamControl,
+    TurnPrompt,
 };
 
 impl App {
@@ -31,14 +32,11 @@ impl App {
     }
 
     /// Sends `turn` with `media` to the daemon session as
-    /// [`Self::send_daemon_turn`] does, once the person confirmed it where
-    /// the session's model cannot be sent some of the conversation
-    /// (`send_confirm::daemon`): every prompt that starts a model request
-    /// goes through here. One held while the session's MCP servers connect
-    /// is confirmed when it is released.
+    /// [`Self::send_daemon_turn`] does: every prompt that starts a model
+    /// request goes through here.
     ///
-    /// The daemon starts a turn only once those servers connected, and the
-    /// TUI would wait for it meanwhile, so every path to
+    /// The daemon starts a turn only once the session's MCP servers
+    /// connected, and the TUI would wait for it meanwhile, so every path to
     /// [`Self::send_daemon_turn`] holds the turn here until they have.
     pub(super) async fn submit_daemon_turn(
         &mut self,
@@ -47,7 +45,10 @@ impl App {
         paste_segments: Vec<PasteSegment>,
         terminal: &mut DefaultTerminal,
     ) -> anyhow::Result<()> {
-        if !self.open_daemon_draft(terminal).await? {
+        if !self
+            .ensure_promptable_daemon_session("could not send the prompt", terminal)
+            .await?
+        {
             self.give_back_turn(turn, media, paste_segments);
             return Ok(());
         }
@@ -55,85 +56,80 @@ impl App {
             self.hold_turn(turn, media, paste_segments);
             return Ok(());
         }
-        let submission = SendSubmission::turn(turn, media, paste_segments);
-        self.submit_daemon_submission(submission, terminal).await
-    }
-
-    /// Sends a command that is no send to confirm, as `/compact`: held like
-    /// a prompt while the session's MCP servers connect, and released the
-    /// same way.
-    pub(super) async fn send_daemon_command(
-        &mut self,
-        turn: TurnPrompt,
-        media: Vec<ChatMedia>,
-        paste_segments: Vec<PasteSegment>,
-        terminal: &mut DefaultTerminal,
-    ) -> anyhow::Result<()> {
-        if !self.open_daemon_draft(terminal).await? {
-            self.give_back_turn(turn, media, paste_segments);
-            return Ok(());
-        }
-        if self.daemon_tool_sources_loading() {
-            self.hold(HeldTurn {
-                turn,
-                media,
-                paste_segments,
-                origin: HeldOrigin::Command,
-            });
-            return Ok(());
-        }
         self.send_daemon_turn(turn, media, paste_segments, terminal)
             .await
     }
 
-    /// Puts a turn that was not sent back in the composer.
-    fn give_back_turn(
+    /// Puts a turn that was not sent back in the composer, above what was
+    /// typed or came back there since.
+    pub(super) fn give_back_turn(
         &mut self,
         turn: TurnPrompt,
         media: Vec<ChatMedia>,
         paste_segments: Vec<PasteSegment>,
     ) {
-        self.restore_pending_prompt(QueuedPrompt {
-            prompt: turn.model,
-            display_prompt: turn.display,
-            paste_segments,
-            media,
-        });
+        self.show_draft(drafts::unsent(&turn.display, &paste_segments, &media));
     }
 
     pub(super) fn daemon_tool_sources_loading(&self) -> bool {
         self.info.session.daemon.tool_sources_loading()
     }
 
-    /// Opens the new session a first prompt opens, with the settings
-    /// chosen before it, ahead of the hold for its MCP servers, which only
-    /// an open session connects; `true` once it is open. When it could not
-    /// open, the transcript says why, and the caller gives the prompt back.
-    pub(super) async fn open_daemon_draft(
+    /// Has the daemon hold the session, ahead of a prompt or a command that
+    /// reads it: opens the new session a first prompt opens, with the
+    /// settings chosen before it, and attaches one whose daemon stopped
+    /// again, starting a daemon when none runs. Ahead of the hold for its MCP
+    /// servers, which only an open session connects. `None` when it could not
+    /// open, which the transcript says; the caller gives a prompt back.
+    pub(super) async fn ensure_daemon_session(
         &mut self,
         terminal: &mut DefaultTerminal,
-    ) -> anyhow::Result<bool> {
-        if !self.info.session.daemon.is_draft() {
-            return Ok(true);
-        }
-        let opened = self.info.session.daemon.open_drafted().await;
+    ) -> anyhow::Result<Option<CameBack>> {
+        let daemon = &mut self.info.session.daemon;
+        let (opened, failure) = if daemon.is_draft() {
+            let opened = daemon.open_drafted().await;
+            (
+                opened.map(|()| CameBack::AsItWas),
+                "could not open the session",
+            )
+        } else {
+            (daemon.reopen().await, "could not reopen the session")
+        };
         self.show_taken_daemon_views(terminal).await?;
-        match opened {
-            Ok(()) => Ok(true),
-            Err(error) => {
-                self.insert_entry(&Entry::Error(format!(
-                    "could not open the session: {error:#}"
-                )));
-                Ok(false)
-            }
+        if let Err(error) = &opened {
+            self.insert_entry(&Entry::Error(format!("{failure}: {error:#}")));
         }
+        Ok(opened.ok())
     }
 
-    /// Asks the daemon to run `turn` with `media`, now and unconfirmed: the
-    /// caller already held it while the session's MCP servers connected and
-    /// passed the send gate where one applies. On a refusal the transcript
-    /// says why and the composer gets the prompt back, so the caller clears
-    /// the composer before calling. A turn that ended before
+    /// As [`Self::ensure_daemon_session`], for a prompt: `false`, which the
+    /// transcript says too, `failure` first, also when the session came back
+    /// without the conversation, or with other persistent reasoning than the
+    /// person sent it to, so it must not run unseen.
+    pub(super) async fn ensure_promptable_daemon_session(
+        &mut self,
+        failure: &str,
+        terminal: &mut DefaultTerminal,
+    ) -> anyhow::Result<bool> {
+        let persistent = self.prompt_mode().expects_persistent();
+        let changed = match self.ensure_daemon_session(terminal).await? {
+            None => return Ok(false),
+            Some(CameBack::WithoutConversation) => "the session's conversation was not saved",
+            // A toggle the daemon has yet to confirm counts on both sides;
+            // the prompt waits for it as it is sent.
+            Some(CameBack::AsItWas) if self.prompt_mode().expects_persistent() != persistent => {
+                "persistent reasoning changed"
+            }
+            Some(CameBack::AsItWas) => return Ok(true),
+        };
+        self.insert_entry(&Entry::Error(format!("{failure}: {changed}")));
+        Ok(false)
+    }
+
+    /// Asks the daemon to run `turn` with `media` now: the caller already
+    /// held it while the session's MCP servers connected. On a refusal the
+    /// transcript says why and the composer gets the prompt back, so the
+    /// caller clears the composer before calling. A turn that ended before
     /// it saved its prompt is not a refusal: the daemon's own rows say how
     /// it ended, so the prompt comes back without another. A command the
     /// daemon refused, as `/init` in plan mode, does not come back either:
@@ -150,8 +146,8 @@ impl App {
             // after a daemon restart, shows first.
             self.show_taken_daemon_views(terminal).await?;
             let ended = error
-                .downcast_ref::<rho_protocol::ClientError>()
-                .and_then(rho_protocol::ClientError::turn_ended);
+                .downcast_ref::<DaemonFailure>()
+                .and_then(DaemonFailure::turn_ended);
             match ended {
                 // The daemon refused the command itself, and its row says
                 // why: sent, as far as the composer goes.
@@ -200,20 +196,12 @@ impl App {
             return Ok(false);
         }
         self.start_follow_ups = false;
-        let Some((prompt, consent)) = self.pending.pop_follow_up_with_consent() else {
+        let Some(prompt) = self.pending.pop_follow_up() else {
             return Ok(false);
         };
         self.pending_input_changed();
         self.select_pending_recall_target();
-        let turn = TurnPrompt::standard(prompt.prompt, prompt.display_prompt);
-        let submission = SendSubmission::turn(turn, prompt.media, prompt.paste_segments)
-            .with_compact_consent(consent);
-        // A confirmation takes the prompt, which it sends or returns to the
-        // composer; the rest of the queue stays parked.
-        let Some(submission) = self.gate_daemon_send(submission).await else {
-            return Ok(true);
-        };
-        let (turn, prompt) = submission.into_daemon_turn();
+        let turn = TurnPrompt::standard(prompt.prompt.clone(), prompt.display_prompt.clone());
         if let Err(error) = self.request_daemon_turn(&turn, &prompt.media).await {
             self.show_taken_daemon_views(terminal).await?;
             self.pending.push_follow_up_front(prompt);
@@ -251,10 +239,11 @@ impl App {
     ) -> anyhow::Result<()> {
         // The person moved on from a report still on its way.
         self.awaited_daemon_report = None;
+        let mode = self.prompt_mode();
         self.info
             .session
             .daemon
-            .prompt(daemon_prompt::prompt_content(turn, media), author)
+            .prompt(daemon_prompt::prompt_content(turn, media), author, mode)
             .await
     }
 
@@ -277,25 +266,23 @@ impl App {
         let mut frame_scheduler = FrameScheduler::new(Instant::now());
         self.draw_running_frame(terminal, &mut frame_scheduler)?;
         while self.daemon_turn_runs() && !self.should_quit {
-            let mut needs_redraw = self.update_activity_panels()?;
+            let mut needs_redraw = self.update_activity_panels(terminal)?;
             needs_redraw |= self.reconcile_overlays().await?;
-            needs_redraw |= self.poll_sessions_task()?;
             needs_redraw |= self.finish_completed_inline_shells().await?;
+            needs_redraw |= self.poll_command_refresh(terminal).await?;
             if needs_redraw {
                 self.draw_running_frame(terminal, &mut frame_scheduler)?;
             }
             let frame_deadline =
                 self.next_running_frame_deadline(frame_scheduler.deferred_deadline());
+            let media_attach_pending = !self.media_attach_tasks.is_empty();
             tokio::select! {
                 biased;
                 event = self.terminal_session.as_mut().expect("terminal session initialized").next_event() => {
                     let control = self
                         .handle_running_terminal_events(event?, terminal)
                         .await;
-                    // Before any cancel: Esc at an approval denies it, then
-                    // cancels the turn, in that order.
-                    let cancelling = matches!(control, Ok(StreamControl::Interrupt));
-                    self.answer_daemon_input(terminal, cancelling).await?;
+                    self.answer_daemon_input(terminal).await?;
                     match control {
                         // Quitting leaves the turn to the daemon, unless
                         // nothing could follow it again: a session with no
@@ -324,6 +311,14 @@ impl App {
                     if frame_scheduler.request_background_frame(Instant::now()) {
                         self.draw_running_frame(terminal, &mut frame_scheduler)?;
                     }
+                }
+                () = super::panel_overlay::advance(self.input_ui.composer_mut(), &mut self.sessions_leftovers) => {
+                    self.draw_running_frame(terminal, &mut frame_scheduler)?;
+                }
+                // An attachment pasted during the turn, which a steer carries.
+                outcome = super::media_attach::next_media_attach_completion(&mut self.media_attach_tasks), if media_attach_pending => {
+                    self.finish_media_attach(outcome);
+                    self.draw_running_frame(terminal, &mut frame_scheduler)?;
                 }
                 _ = tokio::time::sleep_until(frame_deadline) => {
                     self.drain_stream_tick(terminal)?;
@@ -370,7 +365,13 @@ impl App {
             self.finish_steering_retraction(action, retraction);
         }
         while let Some(prompt) = self.pending.steering_prompts_mut().pop_front() {
-            match self.info.session.daemon.steer(prompt.prompt.clone()).await {
+            match self
+                .info
+                .session
+                .daemon
+                .steer(prompt.prompt.clone(), &prompt.media)
+                .await
+            {
                 Ok(id) => {
                     self.pending
                         .accepted_steering_mut()

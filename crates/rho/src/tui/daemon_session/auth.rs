@@ -9,13 +9,13 @@
 use std::sync::Arc;
 
 use rho_protocol::{
-    methods::{AuthKey, AuthLogin, AuthLoginCancel, AuthLogout},
+    methods::{AuthKey, AuthLogin, AuthLoginCancel, AuthLogout, McpLogin},
     AuthKeyParams, AuthKeyResponse, AuthLoginCancelParams, AuthLoginParams, AuthLogoutParams,
-    ClientEnvironment, LoginFlow, LoginId,
+    ClientEnvironment, LoginFlow, LoginId, McpLoginParams,
 };
 use tokio::sync::mpsc;
 
-use super::{DaemonSession, Target};
+use super::{DaemonSession, Link, Target};
 use crate::{app::daemon_client::LoginEvent, tui::daemon_events::LoginUpdate};
 
 /// The next step of the login under way; never resolves without one.
@@ -53,6 +53,16 @@ fn update(event: LoginEvent) -> LoginUpdate {
 }
 
 impl DaemonSession {
+    pub(in crate::tui) async fn credential_store_status(
+        &self,
+    ) -> anyhow::Result<rho_protocol::CredentialStoreStatus> {
+        let link = self.connected_link().await?;
+        let status = link
+            .ask::<rho_protocol::methods::Status>(&rho_protocol::StatusParams {})
+            .await?;
+        Ok(status.credential_store)
+    }
+
     /// Has the daemon check `key` with its provider and save it for `auth`.
     pub(in crate::tui) async fn save_key(
         &self,
@@ -65,7 +75,7 @@ impl DaemonSession {
             environment: ClientEnvironment::of_this_process(),
         };
         let link = self.connected_link().await?;
-        Ok(link.request::<AuthKey>(&params).await?)
+        Ok(link.ask::<AuthKey>(&params).await?)
     }
 
     /// Has the daemon delete `auth`'s saved credentials.
@@ -75,39 +85,55 @@ impl DaemonSession {
             environment: ClientEnvironment::of_this_process(),
         };
         let link = self.connected_link().await?;
-        link.request::<AuthLogout>(&params).await?;
+        link.ask::<AuthLogout>(&params).await?;
         Ok(())
     }
 
-    /// Starts `auth`'s interactive login in the daemon and waits for its
-    /// first step, the prompt unless the login ended before one. The steps
-    /// after it arrive as `DaemonView::Login`.
+    /// Starts a provider login. Even the first step arrives as a
+    /// `DaemonView::Login`: acquiring a device code can take a round trip.
     pub(in crate::tui) async fn start_login(
         &mut self,
         auth: &str,
         flow: LoginFlow,
-    ) -> anyhow::Result<(LoginId, LoginUpdate)> {
-        let link = self.connected_link().await?;
-        let (sender, logins) = mpsc::unbounded_channel();
-        self.daemon.route_login(sender);
-        self.logins = Some(logins);
+    ) -> anyhow::Result<LoginId> {
         let params = AuthLoginParams {
             auth: auth.to_owned(),
             flow: Some(flow),
             environment: ClientEnvironment::of_this_process(),
         };
-        let started = match link.request::<AuthLogin>(&params).await {
-            Ok(started) => started.login,
-            Err(error) => {
-                self.end_login();
-                return Err(error.into());
-            }
-        };
-        // The route was dropped only if the connection's router ended.
-        let first = next_login(&mut self.logins)
-            .await
-            .unwrap_or(LoginUpdate::Lost);
-        Ok((started, first))
+        self.start_relayed_login(async |link: Arc<Link>| {
+            Ok(link.ask::<AuthLogin>(&params).await?.login)
+        })
+        .await
+    }
+
+    /// Starts MCP server `identity`'s OAuth sign-in in the daemon, on the
+    /// daemon's own loopback listener, which this machine's browser
+    /// reaches. Its steps all arrive as `DaemonView::Login`: the first
+    /// waits on the server's metadata and registration, for up to a
+    /// minute, which the TUI does not sit through.
+    pub(in crate::tui) async fn start_mcp_login(
+        &mut self,
+        identity: &str,
+    ) -> anyhow::Result<LoginId> {
+        let params = McpLoginParams::new(identity, ClientEnvironment::of_this_process());
+        self.start_relayed_login(async |link: Arc<Link>| {
+            Ok(link.ask::<McpLogin>(&params).await?.login)
+        })
+        .await
+    }
+
+    /// Listens for a login's steps, then has `start` start it. Listening
+    /// first, so its first step cannot arrive before anything reads it.
+    async fn start_relayed_login(
+        &mut self,
+        start: impl AsyncFnOnce(Arc<Link>) -> anyhow::Result<LoginId>,
+    ) -> anyhow::Result<LoginId> {
+        let link = self.connected_link().await?;
+        let (sender, logins) = mpsc::unbounded_channel();
+        self.daemon.route_login(sender);
+        self.logins = Some(logins);
+        start(link).await.inspect_err(|_| self.end_login())
     }
 
     /// Stops listening for the login that ended.
@@ -135,7 +161,7 @@ impl DaemonSession {
                 return;
             };
             let _ = link
-                .request::<AuthLoginCancel>(&AuthLoginCancelParams { login })
+                .ask::<AuthLoginCancel>(&AuthLoginCancelParams { login })
                 .await;
         });
     }

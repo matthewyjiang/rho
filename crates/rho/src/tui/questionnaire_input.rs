@@ -3,24 +3,35 @@ use ratatui::{backend::Backend, Terminal};
 
 use super::{
     composer_pointer::ChoiceClick,
-    questionnaire::{QuestionnaireComposer, QuestionnaireEnterAction, QuestionnaireTarget},
+    questionnaire::{
+        Attention, PlanScroll, QuestionnaireComposer, QuestionnaireEnterAction, QuestionnaireTarget,
+    },
     questionnaire_notice_text, App, ComposerMode, Entry, QuestionAnswerRequest, UserWait,
 };
 
 impl App {
+    /// Pauses the open form's countdown on the pointer. Keys and pastes do
+    /// once they are known to be the form's
+    /// ([`App::settle_request_key`], [`App::settle_request_paste`]).
     pub(super) fn observe_questionnaire_input(&mut self, event: &crossterm::event::Event) {
+        if matches!(
+            event,
+            crossterm::event::Event::Key(_) | crossterm::event::Event::Paste(_)
+        ) {
+            return;
+        }
         if let Some(questionnaire) = self.questionnaire_mut() {
             questionnaire.observe_input(event);
         }
     }
 
     pub(super) fn questionnaire_timeout_running(&self) -> bool {
-        matches!(self.input_ui.composer(), ComposerMode::Questionnaire(questionnaire) if questionnaire.timeout_running())
+        matches!(self.input_ui.request_or_composer(), ComposerMode::Questionnaire(questionnaire) if questionnaire.timeout_running())
     }
 
     /// Whether the person touched the open form's countdown.
     pub(super) fn questionnaire_timeout_paused(&self) -> bool {
-        matches!(self.input_ui.composer(), ComposerMode::Questionnaire(questionnaire) if questionnaire.timeout_paused())
+        matches!(self.input_ui.request_or_composer(), ComposerMode::Questionnaire(questionnaire) if questionnaire.timeout_paused())
     }
 
     /// Questionnaires own editing, but allow read-only transcript inspection
@@ -47,6 +58,22 @@ impl App {
         Ok(true)
     }
 
+    /// `PgUp` and `PgDn` scroll a long plan of a plan approval.
+    pub(super) fn handle_plan_scroll_key(&mut self, key: KeyEvent) -> bool {
+        let pages = match key.code {
+            KeyCode::PageUp => -1,
+            KeyCode::PageDown => 1,
+            _ => return false,
+        };
+        let scrolled = self
+            .questionnaire_mut()
+            .is_some_and(|form| form.scroll_plan(PlanScroll::Pages(pages)));
+        if scrolled {
+            self.ctrl_c_streak = 0;
+        }
+        scrolled
+    }
+
     pub(super) fn handle_questionnaire_key(&mut self, key: KeyEvent) -> anyhow::Result<bool> {
         if !matches!(self.input_ui.composer(), ComposerMode::Questionnaire(_)) {
             return Ok(false);
@@ -58,10 +85,10 @@ impl App {
                     if let Some(questionnaire) = self.questionnaire_mut() {
                         questionnaire.clear_active_answer();
                     }
-                    self.set_status("answer cleared; press ctrl-c again to cancel");
+                    self.set_status("answer cleared; press Ctrl+C again to dismiss");
                     self.ctrl_c_streak = 1;
                 } else {
-                    self.cancel_questionnaire_answer();
+                    self.dismiss_questionnaire();
                 }
             }
             (KeyModifiers::ALT, KeyCode::Up) | (_, KeyCode::BackTab) => {
@@ -91,10 +118,6 @@ impl App {
                     QuestionnaireEnterAction::Advance => {}
                     QuestionnaireEnterAction::Submit => self.submit_questionnaire_answer(),
                 }
-                self.ctrl_c_streak = 0;
-            }
-            (_, KeyCode::Esc) => {
-                self.cancel_questionnaire_answer();
                 self.ctrl_c_streak = 0;
             }
             (_, KeyCode::Up) => {
@@ -230,40 +253,59 @@ impl App {
     }
 
     fn submit_questionnaire_answer(&mut self) {
-        let ComposerMode::Questionnaire(mut questionnaire) = self.input_ui.take_composer() else {
+        let Some(questionnaire) = self.questionnaire_mut() else {
             return;
         };
         match questionnaire.submit() {
             Ok(submitted) => {
-                self.clear_submitted_input();
+                self.close_request();
                 self.set_status("answers submitted");
-                self.insert_entry(&Entry::User(submitted.display));
+                // Its own card shows them, too, once the agent has them,
+                // except in zen mode, which hides it.
+                let on_card = self.shown_questions_have_card() && !self.info.runtime.zen_mode;
+                if !on_card && !submitted.display.is_empty() {
+                    self.insert_entry(&Entry::User(submitted.display));
+                }
             }
-            Err(error) => {
-                self.input_ui
-                    .set_composer(ComposerMode::Questionnaire(questionnaire));
-                self.set_status(error);
-            }
+            Err(error) => self.set_status(error),
         }
     }
 
-    fn cancel_questionnaire_answer(&mut self) {
-        let ComposerMode::Questionnaire(mut questionnaire) = self.input_ui.take_composer() else {
+    /// Closes the form for good without an answer, which the agent is told.
+    fn dismiss_questionnaire(&mut self) {
+        let Some(questionnaire) = self.questionnaire_mut() else {
             return;
         };
         questionnaire.cancel_by_user();
+        self.close_request();
         self.ctrl_c_streak = 0;
-        self.clear_submitted_input();
-        self.set_status("answer cancelled");
+        self.set_status("question dismissed");
     }
 
     /// Closes the questionnaire unanswered, as when its request closed
     /// elsewhere.
     pub(super) fn withdraw_questionnaire(&mut self) {
-        match self.input_ui.take_composer() {
-            ComposerMode::Questionnaire(_) => self.clear_submitted_input(),
-            composer => self.input_ui.set_composer(composer),
+        if matches!(
+            self.input_ui.request_or_composer(),
+            ComposerMode::Questionnaire(_)
+        ) {
+            self.close_request();
         }
+    }
+
+    /// Asks the user for the open questionnaire its starter was given, once
+    /// it is theirs again: the status, the terminal and Herdr say so.
+    pub(super) async fn ask_user_for_questionnaire(&mut self) {
+        let ComposerMode::Questionnaire(questionnaire) = self.input_ui.request_or_composer_mut()
+        else {
+            return;
+        };
+        if questionnaire.attention() == Attention::User {
+            return;
+        }
+        questionnaire.ask_user();
+        self.set_status(UserWait::Questionnaire.message());
+        self.wait_for_user(UserWait::Questionnaire).await;
     }
 
     pub(super) async fn open_questionnaire(
@@ -271,16 +313,22 @@ impl App {
         request: QuestionAnswerRequest,
     ) -> std::io::Result<()> {
         self.finish_streams();
-        self.clear_submitted_input();
         let notice = request
             .notice
             .unwrap_or_else(|| questionnaire_notice_text(&request.request));
         self.insert_entry(&Entry::Notice(notice));
-        let composer = QuestionnaireComposer::new(request.request, request.response);
-        self.input_ui
-            .set_composer(ComposerMode::Questionnaire(composer));
-        self.set_status(UserWait::Questionnaire.message());
-        self.wait_for_user(UserWait::Questionnaire).await;
+        let composer = QuestionnaireComposer::new(request.request, request.response)
+            .asking(request.attention)
+            .under(request.plan);
+        self.open_request(ComposerMode::Questionnaire(composer));
+        match request.attention {
+            Attention::User => {
+                self.set_status(UserWait::Questionnaire.message());
+                self.wait_for_user(UserWait::Questionnaire).await;
+            }
+            // Its opener names the session in the status line.
+            Attention::Session => {}
+        }
         Ok(())
     }
 }

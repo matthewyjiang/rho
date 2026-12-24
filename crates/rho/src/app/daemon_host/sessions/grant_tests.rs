@@ -8,12 +8,12 @@ use crate::caller_context::{Access, Scope, Workspaces};
 fn grant(depth: u32, access: Access, roots: Option<&[&str]>) -> CallerContext {
     CallerContext {
         depth,
-        scope: Scope {
+        scope: Scope::of(
             access,
-            workspaces: roots.map_or(Workspaces::Any, |roots| {
+            roots.map_or(Workspaces::Any, |roots| {
                 Workspaces::Only(roots.iter().map(PathBuf::from).collect())
             }),
-        },
+        ),
     }
 }
 

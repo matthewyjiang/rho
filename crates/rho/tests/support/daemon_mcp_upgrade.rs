@@ -96,7 +96,7 @@ fn sse_result(body: &str, id: u64) -> Value {
 // Owner: rho mcp serve upgrade in place.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_replaced_server_finishes_its_calls_then_upgrades_in_place() {
-    let _ = rustls::crypto::ring::default_provider().install_default();
+    rho_providers::ensure_rustls_ring_provider();
     let sandbox = Sandbox::new();
     sandbox.set_permission_mode("bypass");
     let workspace = sandbox.workspace.display().to_string();
@@ -189,7 +189,7 @@ async fn a_replaced_server_finishes_its_calls_then_upgrades_in_place() {
 // Owner: rho mcp serve upgrade in place.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_replacement_that_is_not_rho_runs_once() {
-    let _ = rustls::crypto::ring::default_provider().install_default();
+    rho_providers::ensure_rustls_ring_provider();
     let sandbox = Sandbox::new();
     let workspace = sandbox.workspace.display().to_string();
     let secret = rotate(
@@ -203,24 +203,26 @@ async fn a_replacement_that_is_not_rho_runs_once() {
         listening(sandbox.rho_at(&install.rho, "tool-call"), &[]).await;
     let runs = install.beside("runs");
 
-    install.replace(&format!("echo run >> '{}'\nexit 1", runs.display()));
+    install.replace(&format!(
+        "printf '%s\\n' \"$*\" >> '{}'\nexit 1",
+        runs.display()
+    ));
     let refused = next_line(&mut stderr).await;
-    let mut listed = Vec::new();
+    assert!(refused.starts_with("rho mcp serve: "));
+    assert!(refused.ends_with("(`--version` failed with exit status: 1); not upgrading"));
+
+    // Each client opens a new connection. Keep them alive through the upgrade:
+    // on drop, DELETE can overtake the client's event-stream GET and log a 404.
+    let mut hosts = Vec::new();
     for _ in 0..5 {
-        // A client of its own, so each call comes on a new connection.
         let host = http_client(&url, &secret).await;
-        listed.push(call(&host, "list", json!({})).await.is_ok());
+        assert!(call(&host, "list", json!({})).await.is_ok());
+        hosts.push(host);
     }
     install.upgrade(&install.beside("served"));
-    let until_upgrading = until_line(&mut stderr, UPGRADING).await;
-
-    assert_eq!(
-        (
-            refused.starts_with("rho mcp serve: "),
-            listed,
-            fs::read_to_string(&runs).unwrap(),
-            until_upgrading.len(),
-        ),
-        (true, vec![true; 5], "run\n".to_owned(), 1),
-    );
+    let upgrading = next_line(&mut stderr).await;
+    assert!(upgrading.starts_with(&format!("{UPGRADING}{} ", env!("CARGO_PKG_VERSION"))));
+    let relistening = next_line(&mut stderr).await;
+    assert_eq!(relistening.strip_prefix(LISTENING), Some(url.as_str()));
+    assert_eq!(fs::read_to_string(&runs).unwrap(), "--version\n");
 }

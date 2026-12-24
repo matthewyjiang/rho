@@ -9,8 +9,8 @@ use rusqlite::params;
 
 use super::super::id_match::prefer_exact;
 use super::{
-    open_index, reconcile_all_workspaces, summary_from_row, workspace_key, SessionSummary,
-    SessionTarget, SUMMARY_COLUMNS,
+    open_spelled, reconcile_all_workspaces, summary_from_row, workspace_key, SessionSummary,
+    SessionTarget, ID_PREFIX_MATCH, SUMMARY_COLUMNS,
 };
 
 /// Lists sessions across every workspace under `session_root`.
@@ -22,10 +22,8 @@ pub(in crate::session) fn list_all_sessions(
     session_root: &Path,
 ) -> anyhow::Result<Vec<SessionSummary>> {
     reconcile_all_workspaces(session_root)?;
-    let connection = open_index(session_root)?;
-    let connection = connection
-        .lock()
-        .expect("session index connection poisoned");
+    let index = open_spelled(session_root)?;
+    let connection = index.db.lock().expect("session index connection poisoned");
     let mut statement = connection.prepare(&format!(
         "select {SUMMARY_COLUMNS}
          from (
@@ -39,7 +37,7 @@ pub(in crate::session) fn list_all_sessions(
          where rn = 1
          order by updated_at desc, created_at desc, id asc"
     ))?;
-    let rows = statement.query_map([], summary_from_row)?;
+    let rows = statement.query_map([], |row| summary_from_row(&index.spelling, row))?;
     Ok(rows
         .collect::<rusqlite::Result<Vec<_>>>()?
         .into_iter()
@@ -57,10 +55,8 @@ pub(in crate::session) fn child_summaries(
     session_root: &Path,
     parent: &SessionTarget,
 ) -> anyhow::Result<Vec<SessionSummary>> {
-    let connection = open_index(session_root)?;
-    let connection = connection
-        .lock()
-        .expect("session index connection poisoned");
+    let index = open_spelled(session_root)?;
+    let connection = index.db.lock().expect("session index connection poisoned");
     let mut statement = connection.prepare(&format!(
         "select {SUMMARY_COLUMNS}
          from (
@@ -75,10 +71,9 @@ pub(in crate::session) fn child_summaries(
          where rn = 1
          order by created_at asc, id asc"
     ))?;
-    let rows = statement.query_map(
-        params![workspace_key(&parent.cwd), parent.id],
-        summary_from_row,
-    )?;
+    let rows = statement.query_map(params![workspace_key(&parent.cwd), parent.id], |row| {
+        summary_from_row(&index.spelling, row)
+    })?;
     Ok(rows
         .collect::<rusqlite::Result<Vec<_>>>()?
         .into_iter()
@@ -94,10 +89,8 @@ pub(in crate::session) fn summaries_matching_id_prefix(
     session_root: &Path,
     id_prefix: &str,
 ) -> anyhow::Result<Vec<SessionSummary>> {
-    let connection = open_index(session_root)?;
-    let connection = connection
-        .lock()
-        .expect("session index connection poisoned");
+    let index = open_spelled(session_root)?;
+    let connection = index.db.lock().expect("session index connection poisoned");
     let mut statement = connection.prepare(&format!(
         "select {SUMMARY_COLUMNS}
          from (
@@ -107,12 +100,14 @@ pub(in crate::session) fn summaries_matching_id_prefix(
                         order by updated_at desc, cwd asc
                     ) as rn
              from sessions
-             where substr(id, 1, length(?1)) = ?1
+             where {ID_PREFIX_MATCH}
          )
          where rn = 1
          order by updated_at desc, created_at desc, id asc"
     ))?;
-    let rows = statement.query_map(params![id_prefix], summary_from_row)?;
+    let rows = statement.query_map(params![id_prefix], |row| {
+        summary_from_row(&index.spelling, row)
+    })?;
     let summaries = rows
         .collect::<rusqlite::Result<Vec<_>>>()?
         .into_iter()

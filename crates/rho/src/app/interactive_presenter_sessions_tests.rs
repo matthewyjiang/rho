@@ -42,7 +42,8 @@ fn pretty(value: Value) -> String {
 
 // Covers: before a result, a card names its target from the arguments
 // alone, in the running tense while the call runs or never ended: the
-// session shortened, a search's query; a new session's card reads as an
+// session shortened, after its machine's name for a linked machine's; a
+// search's query; a new session's card reads as an
 // `agent` call's, by the agent it runs as (the runtime's name for another
 // runtime, `session` with the verb alone for rho's default agent, named or
 // not) with its prompt's first line as a fact and the whole to expand; a
@@ -86,6 +87,18 @@ fn preview_names_the_target_in_the_running_tense() {
                 .with_facts(vec![meta("\"Port it\"")]),
         ),
         (
+            "new, as an agent of rho's on another runtime",
+            json!({"action": "new", "workspace": "/w", "prompt": "Port it", "agent": "lead", "runtime": "claude-cli"}),
+            running,
+            child(
+                running,
+                "lead (Claude Code)",
+                "starting session",
+                &["Port it"],
+            )
+            .with_facts(vec![meta("\"Port it\"")]),
+        ),
+        (
             "new, as a runtime's own agent",
             json!({"action": "new", "workspace": "/w", "prompt": "Port it", "agent": "antigravity"}),
             running,
@@ -104,6 +117,12 @@ fn preview_names_the_target_in_the_running_tense() {
             json!({"action": "wait", "session": ID}),
             running,
             card(running, "waiting on", "1a2b3c4d"),
+        ),
+        (
+            "wait on a linked machine's session",
+            json!({"action": "wait", "session": format!("laptop:{ID}")}),
+            running,
+            card(running, "waiting on", "laptop:1a2b3c4d"),
         ),
         (
             "interrupted wait",
@@ -166,7 +185,7 @@ fn finished_control_calls_name_the_session_and_the_outcome() {
             {"session": "9f8e7d6c-1", "workspace": "/src/rho", "state": "waiting_for_input",
              "opened_by": "agent", "updated_at": 1,
              "worktree": {"branch": "rho/fold", "path": "/t/fold", "origin": "/src/rho"}},
-            {"session": "5a5a5a5a-2", "workspace": "/src/ui", "state": "queued",
+            {"session": "laptop:5a5a5a5a-2", "workspace": "/src/ui", "state": "queued",
              "queue": {"budget": "agent_concurrency", "limit": 1, "position": 2},
              "opened_by": "person", "title": "Theme pass", "updated_at": 1},
         ],
@@ -219,9 +238,9 @@ fn finished_control_calls_name_the_session_and_the_outcome() {
                     meta("in rho · idle hidden"),
                 ])
                 .with_body(lines(&[
-                    "running      1a2b3c4d  Fix fold jump                             rho",
-                    "needs input  9f8e7d6c  untitled                                  worktree rho/fold",
-                    "queued #2    5a5a5a5a  Theme pass                                ui",
+                    "running      1a2b3c4d         Fix fold jump                             rho",
+                    "needs input  9f8e7d6c         untitled                                  worktree rho/fold",
+                    "queued #2    laptop:5a5a5a5a  Theme pass                                ui",
                 ])),
         ),
         (

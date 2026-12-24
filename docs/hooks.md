@@ -1,4 +1,6 @@
-# Hooks
+---
+title: Hooks
+---
 
 Hooks let you run your own programs when Rho does something, and let one of
 those programs stop a tool call. They are the rails for local automation: policy
@@ -71,7 +73,9 @@ fi
 ```
 
 Run `/hooks` in the interactive TUI to reload hooks and open a single-pane
-overlay showing exactly what each one will execute. Press Enter or Esc to close.
+overlay showing exactly what each one will execute, and the latest failure of a
+hook that failed in this session. A blocking hook that fails denies the tool
+call instead, which shows why. Press Enter or Esc to close.
 A session otherwise keeps the hooks it loaded when it opened: editing a hooks
 file changes nothing until `/hooks` reloads it or the session is opened again.
 If a file does not load, `/hooks` keeps the hooks the session runs and shows
@@ -166,7 +170,7 @@ contract and do not change with which tools a given run enables:
 
 A build with the default `browser` feature adds the [browser tools](/tools-workspace/browser):
 `close_tab`, `find`, `get_page_text`, `list_tabs`, `navigate`, `new_tab`,
-`read_page`, `screenshot`, `scroll`, `scroll_to`, `switch_tab`, `wait`, `zoom`.
+`read_console`, `read_network`, `read_page`, `screenshot`, `scroll`, `scroll_to`, `switch_tab`, `wait`, `zoom`.
 
 Each session exposes one file edit tool, `str_replace` or `apply_patch`,
 chosen by [`behavior.edit_tool`](/configuration#edit-tool) and the active

@@ -1,8 +1,66 @@
-# Custom OpenAI-compatible hosts
+---
+title: Custom OpenAI-compatible hosts
+---
 
 You can point Rho at any local or remote host that speaks OpenAI Chat Completions or the OpenAI Responses API. Add a name and a base URL in config, or create a host from `/login` with **Custom · Chat Completions** or **Custom · Responses**. Requests send an `Authorization` header only when you store an API key.
 
 This is not the first-party [OpenAI](/providers/openai) provider. First-party OpenAI API-key requests currently use Chat Completions. Custom hosts that set `api = "responses"` use the same `{base}/responses` HTTP contract as OpenAI's Responses API (not Codex WebSocket). If you know Codex's `wire_api` setting, that is a different surface; here the key is `api`.
+
+## CLIProxyAPI
+
+Select **CLIProxyAPI** on first launch or from `/login`, or run `rho login cliproxyapi` in a terminal. Confirm the API base, choose **Responses** or **Chat Completions**, then enter an optional **inference** key. Rho hides your input. At a new endpoint, leave the key blank for keyless access. If you already have a key for that endpoint, leave it blank to keep it or type a replacement. An environment key takes precedence; unset it before saving a replacement.
+
+Run `/login cliproxyapi` to edit the endpoint or change the key. Cancel before confirming to leave your setup unchanged. `/logout cliproxyapi` deletes the current endpoint's stored key, not its configuration. To stop discovery, remove the table from config and restart Rho.
+
+To configure CLIProxyAPI by hand at `http://127.0.0.1:8317/v1` with Responses, add this table to `~/.rho/config.toml` and restart Rho:
+
+```toml
+[providers.cliproxyapi]
+```
+
+Without the table, Rho does not probe that address. For a different API base or Chat Completions, use the same table with either or both settings:
+
+```toml
+[providers.cliproxyapi]
+base_url = "https://gateway.example/team/v1"
+api = "chat-completions"
+```
+
+Use the complete HTTP or HTTPS API base, including any path prefix. Rho appends `/models` for discovery and `/responses` (default, `api = "responses"`) or `/chat/completions` for turns. Use the final URL, not a redirect. Select an advertised ID as-is, for example `/model cliproxyapi/team/pinned/alias`. Use `/refresh-models` to fetch the list again.
+
+Never enter a management key at inference login or put keys in TOML or in the URL. Keys and model lists are specific to the API base, including its path. Changing just the wire API keeps the same key. Changing the base requires a separate login if the new endpoint needs a key.
+
+Already using `[providers.custom.cliproxyapi]`? Keep that table for your existing settings, credentials, environment override and Chat Completions default. The two tables cannot coexist. The new profile does not inherit the custom key or `RHO_CLIPROXYAPI_API_KEY`.
+
+### Optional daemon quota monitoring
+
+On first launch or in `/login cliproxyapi`, the local TUI offers monitoring **after saving inference**. Press `Esc` to skip it and keep any existing monitor, or `Enter` to set it up or change it. You can also run `rho daemon cliproxyapi setup` in an interactive terminal on the daemon machine.
+
+Enter the dashboard address (`https://gateway.example/team/management.html#/quota`) or the full management root (`https://gateway.example/team/v8/management`). Both select the same prefixed root. Rho drops the dashboard fragment. Don't enter just the host, a query, user info or a fragment on an API root. Use HTTPS or a literal loopback address such as `http://127.0.0.1:8317/v8/management`.
+
+Check the displayed destination **before** entering a separate, hidden management key. Press `Enter` to test: Rho reads the v8 credential list to count eligible accounts. It doesn't follow redirects, read quota or save the key during the test. At least one eligible account is required. Review any gaps and press `e` in the TUI (type `enable` in the standalone command) to save. Press `Esc` to cancel before enabling. A failed check leaves inference and any existing monitoring alone.
+
+Only enable this if you trust that service, its credential inventory, upstream connections and quota plugins. The key can have administrative powers. Rho keeps the address and key together in the daemon's configured credential store, not in `config.toml`. It allows local frontends with answer access on the daemon socket to refresh limits for **all current and future eligible accounts**. Paired devices cannot use this command.
+
+If `[providers.cliproxyapi]` is configured at setup, **use the management service for that proxy**. Setup associates it with the current inference base, including the path. Rho cannot verify that two independent addresses belong together. Paired frontends with answer access that can use the daemon's models there can [read and refresh](../protocol.md#provider-limits) anonymous quota for all those accounts. This requires a selectable model in the daemon's list, not a separate sign-in. Removing a saved key alone doesn't revoke access if models remain selectable without it. Revoke the device to end its access.
+
+Earlier setups and setups without this profile stay local-only. To associate one, forget it and set it up again. Removing or changing the inference base hides the monitor from devices; restoring the same base with selectable models restores access. A custom host named `cliproxyapi` does not count.
+
+Open `/limits` or `/usage` to refresh **CLIProxyAPI (daemon)**. Each refresh lists credentials. For each eligible, enabled, signed-in account, Rho asks the advertised v8 quota plugin first. If the service lists Claude or Codex without a plugin, Rho asks it to read usage directly from Anthropic or ChatGPT. Rho never tries a second route after a failed request. Ambiguous indices and unsupported accounts are skipped. Rho never falls back to the generic v0 quota route, which can change credentials. Account numbers only distinguish entries within this reading. A missing percentage is unknown, not zero. A partial result can include unavailable accounts or skipped work after throttling or a size or time limit. No background polling or account history is kept.
+
+The two built-in reads use the v8 `requests/api-call` route with fixed usage URLs. The proxy supplies authorization and may follow redirects. Keep its credential mappings stable during refresh: the proxy looks up the current login by index, not by the earlier inventory row. Rho does not ask it to refresh tokens, change accounts, check profiles or spend reset credits. The built-ins show plan windows (including weekly Fable when reported), not every dashboard balance or model-specific limit. Other providers need an advertised quota plugin.
+
+For Claude, the monitor can [estimate relative capacity](../protocol.md#provider-limits) from plan details saved by the proxy. These can be missing or outdated. Weekly Fable usage counts toward the general weekly limit. If a client shows an account average when plan details are missing, it counts each reporting account equally, not by plan size.
+
+The daemon keeps the last usable reading in memory, including partial results. Reopening Limits can show that reading and its original time without contacting the proxy. A failed refresh can leave the cached reading in place. A new reading replaces it entirely, even when the proxy confirms there are no accounts. Restarting the daemon, replacing the monitor or forgetting it starts fresh.
+
+The local `/limits` view counts skipped entries by reason. Rho shows recognized provider and window names locally and uses numbers when it cannot identify them or the names would exceed the window size limit. It never guesses a window from its reset time.
+
+For a certificate error, check the hostname, validity, complete server chain and issuing CA trust on the daemon machine. For connection failures, check the address, port, service and network from that machine. If setup succeeds but the first refresh fails, check the daemon's access to its credential store, the final management address, and certificate trust on the daemon machine. For access denials, check the dedicated management key and the server's access rules. Paired devices still see anonymous results without these local diagnostics.
+
+If credential cleanup fails, Rho keeps the affected credential references in `cliproxyapi-monitor.pending` in the daemon's Rho home. Check that the credential store is available. If the file is damaged, restore it from a matching backup before trying again. Deleting it can leave credentials behind.
+
+Changing inference hosts, signing in or logging out does **not** change this monitor. Run `rho daemon cliproxyapi forget` to disable it and delete the management credential. To change the service or key, forget it first, then run setup again.
 
 ## Define a host
 
@@ -78,6 +136,32 @@ auth = "vllm-api-key"
 ```
 
 Leave the `/login` key field blank to keep a stored or env-supplied key, or to run keyless when none is set. `/logout <name>` deletes a stored key. The CI/development override is `RHO_<NAME>_API_KEY`, with the provider name uppercased and hyphens turned into underscores (`RHO_VLLM_API_KEY`). The override applies to hosts defined in `config.toml`; Rho also strips those names from agent command environments so a tool cannot read them.
+
+### Credential command
+
+A host whose credential expires, such as a gateway that takes a short-lived token, can name a program that prints it, the way git's credential helpers and kubectl's exec plugins work:
+
+```toml
+[providers.custom.gateway]
+base_url = "https://gateway.example/v1"
+auth = { command = ["~/bin/gateway-token", "--audience", "inference"] }
+```
+
+The command prints one JSON object on standard output, a bearer token with an optional RFC 3339 expiry:
+
+```json
+{"token": "eyJhbGciOi...", "expires_at": "2026-12-23T18:00:00Z"}
+```
+
+The token is sent as `Authorization: Bearer <token>`.
+
+- **Where it can be set.** Only in `~/.rho/config.toml`. Providers can't be set from a project's `.rho/` folder, a repository's files or a plugin, so Rho only runs programs you named yourself.
+- **How it runs.** Rho runs it the way it runs a [forge adapter](/integrations/forge-adapters): the program and its arguments with no shell, with the base environment (`PATH`, `HOME`, locale) of your login shell and nothing else, from your home folder, with empty input. The program is an absolute path, a path from your home (`~/bin/token`), or a name on your login shell's `PATH`, so a daemon started with a shorter `PATH` finds the same program your terminal does. After 30 seconds, or 64 KiB of output, Rho stops it and everything it started. It can't prompt you, so sign in to whatever it reads from beforehand.
+- **When it runs.** Before the first request that needs a credential, and again 30 seconds before `expires_at`. Without `expires_at`, the token is kept until the host refuses it. A `401` runs the command once more and retries the request once. Requests that need a token while the command runs wait for that run and share its result: when it fails or hangs, they all fail together, and the next request runs it again. The token is kept only in the memory of the Rho process that sends requests (the daemon's, when one serves the session) and is shared by its sessions. Changing `command` or `base_url` drops it.
+- **Where it goes.** Only to `base_url`'s host, for turns and for `/models`. A redirect to another host is followed without the token, as with an API key.
+- **What sees it.** Rho never offers the command to the model as a tool, and never writes what it printed to transcripts, events, logs or session files or puts it in an agent command's environment. When the command fails, the turn's error says why: its program and how it ended, never what it printed on either stream.
+
+A host with `auth.command` has a single auth profile, `{name}-command`, chosen for you. `/login` and `/logout` have nothing to store for it. Restart Rho after you add, change or remove `auth`.
 
 ## Use it
 

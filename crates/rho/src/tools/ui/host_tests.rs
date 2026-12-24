@@ -6,6 +6,23 @@ use super::*;
 const CONFIRM: &str = r#"root = Column([question, Button(Text("Merge"), action=Event("merge", {branch: "fix"}))])
 question = Text("Merge?")"#;
 
+#[test]
+fn basic_surfaces_keep_their_wire_bytes() {
+    let basic = Express::new(vec![Catalog::basic().clone()]).unwrap();
+    let host = SurfaceHost::default();
+    for (call, source) in [
+        ("show", CONFIRM),
+        ("update", r#"question = Text(formatString("Ready?"))"#),
+    ] {
+        let expected = basic.compile(source, "review").unwrap();
+        let shown = host.show(call, &request(source, "review")).unwrap();
+        assert_eq!(
+            serde_json::to_string(&shown.messages).unwrap(),
+            serde_json::to_string(&expected).unwrap()
+        );
+    }
+}
+
 fn request(express: &str, surface: &str) -> SurfaceRequest {
     SurfaceRequest {
         express: express.to_owned(),
@@ -213,4 +230,33 @@ fn a_call_waits_only_while_a_client_that_draws_surfaces_follows() {
         (unwatched.is_some(), watched, left.is_some()),
         (true, true, true)
     );
+}
+
+// Covers: a reload shows again what a saved `ui` call showed live; a
+// notation call showed nothing, even when it also gave a block
+// Owner: surface replay
+#[test]
+fn replay_reads_a_saved_call_as_the_live_call_did() {
+    let cases = [
+        (
+            json!({"express": CONFIRM, "surface": "s"}),
+            Some(request(CONFIRM, "s")),
+        ),
+        (json!({"notation": true}), None),
+        (
+            json!({"notation": true, "express": CONFIRM, "surface": "s"}),
+            None,
+        ),
+        (
+            json!({"notation": false, "part": 1, "express": CONFIRM, "surface": "s"}),
+            Some(request(CONFIRM, "s")),
+        ),
+    ];
+    for (arguments, expected) in cases {
+        assert_eq!(
+            SurfaceRequest::of_arguments(&arguments),
+            expected,
+            "{arguments}"
+        );
+    }
 }

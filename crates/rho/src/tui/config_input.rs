@@ -6,10 +6,35 @@ use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use super::{
     masked_input::{apply_masked_key, MaskedKey},
     text_input::TextInputTarget,
-    App, ComposerMode,
+    App, ComposerMode, PendingLoginComposer, PendingLoginFinish, PendingLoginStage,
 };
 
 impl App {
+    /// Keys of the pending-login composer, idle or during a turn: Enter
+    /// records a login its provider cannot confirm, and the rest go to
+    /// [`Self::handle_interactive_pending_key`].
+    pub(super) async fn handle_pending_login_key(
+        &mut self,
+        key: KeyEvent,
+        terminal: &mut DefaultTerminal,
+    ) -> anyhow::Result<bool> {
+        let confirms = matches!(
+            self.input_ui.composer(),
+            ComposerMode::InteractivePending(PendingLoginComposer {
+                stage: PendingLoginStage::Prompted {
+                    finish: PendingLoginFinish::UserConfirms { .. },
+                    ..
+                },
+                ..
+            })
+        );
+        if confirms && key.code == KeyCode::Enter && key.modifiers.is_empty() {
+            self.record_daemon_login(terminal).await?;
+            return Ok(true);
+        }
+        self.handle_interactive_pending_key(key)
+    }
+
     pub(super) fn handle_interactive_pending_key(&mut self, key: KeyEvent) -> anyhow::Result<bool> {
         if !matches!(
             self.input_ui.composer(),
@@ -24,9 +49,10 @@ impl App {
                 if !modifiers.intersects(KeyModifiers::CONTROL | KeyModifiers::ALT) =>
             {
                 let url = match self.input_ui.composer() {
-                    ComposerMode::InteractivePending(pending) => {
-                        pending.prompt.copyable_url().to_string()
-                    }
+                    ComposerMode::InteractivePending(PendingLoginComposer {
+                        stage: PendingLoginStage::Prompted { prompt, .. },
+                        ..
+                    }) => prompt.copyable_url().to_string(),
                     _ => return Ok(true),
                 };
                 self.copy_text(&url, std::time::Instant::now());
@@ -56,7 +82,7 @@ impl App {
             }
             SecretKeyResult::Submit(submission) => {
                 self.clear_transient_key_state();
-                self.submit_api_key_login(submission, terminal).await?;
+                self.submit_api_key_login(*submission, terminal).await?;
                 Ok(true)
             }
         }
@@ -72,7 +98,7 @@ impl App {
             MaskedKey::Submit => {
                 let submission = secret.submission();
                 self.input_ui.set_composer(ComposerMode::Input);
-                SecretKeyResult::Submit(submission)
+                SecretKeyResult::Submit(Box::new(submission))
             }
             MaskedKey::Cancel => {
                 self.restore_after_cancelled_login();
@@ -135,6 +161,7 @@ impl App {
             }
             TextInputTarget::AgentField(field) => self.commit_agent_text_input(field, value)?,
             TextInputTarget::CustomHost(step) => self.submit_custom_host_step(step, value)?,
+            TextInputTarget::Machines { input, .. } => self.commit_machines_input(input, &value)?,
         }
         Ok(true)
     }
@@ -144,7 +171,9 @@ impl App {
             return Ok(true);
         };
         match input.target.clone() {
-            TextInputTarget::Setting { .. } => self.close_setting_input(),
+            TextInputTarget::Setting { .. } | TextInputTarget::Machines { .. } => {
+                self.close_setting_input();
+            }
             TextInputTarget::AgentField(field) => self.reopen_agent_field_picker(field.value()),
             TextInputTarget::CustomHost(_) => self.cancel_custom_host_step(),
         }
@@ -171,7 +200,7 @@ impl App {
 enum SecretKeyResult {
     NotSecret,
     Handled,
-    Submit(super::login::ApiKeySubmission),
+    Submit(Box<super::login::ApiKeySubmission>),
 }
 
 #[cfg(test)]

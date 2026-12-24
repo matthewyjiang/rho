@@ -10,7 +10,8 @@
 //! turn runs or the last list named a run the rails show, the only times
 //! one can start or change, at most once per [`RAIL_POLL`]. A daemon that
 //! follows the list sends its changes by itself (`daemon_requests/jobs_follow.rs`), and
-//! a read then asks nothing of it.
+//! a read then asks nothing of it. A subagent added to the followed list
+//! after the turn's last read wakes its session's rail.
 //!
 //! The daemon delivers results itself. A finished subagent row leaves when
 //! the transcript shows its result, or [`ENDED_RETENTION`] after its run
@@ -18,21 +19,27 @@
 //! as pending (`daemon_workflows`).
 
 use std::{
-    collections::HashSet,
+    collections::{HashMap, HashSet},
     time::{Duration, Instant},
 };
 
-use rho_protocol::{JobId, JobKind, JobState, JobSummary};
+use rho_protocol::{
+    JobChangedParams, JobId, JobKind, JobListResponse, JobState, JobSummary, SessionId,
+};
 
 use super::{
-    daemon_job, daemon_started::StartedSessions, daemon_subagents::SubagentRuns,
-    daemon_workflows::WorkflowRuns, App,
+    daemon_background::SessionBackground,
+    daemon_job,
+    daemon_started::StartedSessions,
+    daemon_subagents::{asking_runs, SubagentRuns},
+    daemon_workflows::WorkflowRuns,
+    App,
 };
 use crate::subagent;
 
 /// The least time between two job lists: the idle loop's tick while a rail
 /// shows runs (`app_loop.rs`).
-const RAIL_POLL: Duration = Duration::from_millis(500);
+pub(super) const RAIL_POLL: Duration = Duration::from_millis(500);
 
 /// How long a finished run stays on its rail, as the subagent manager's
 /// rail keeps a run whose result it will not see delivered
@@ -92,6 +99,7 @@ pub(super) struct DaemonRail {
     pub(super) subagents: SubagentRuns,
     pub(super) sessions: StartedSessions,
     pub(super) workflows: WorkflowRuns,
+    pub(super) background: SessionBackground,
 }
 
 impl DaemonRail {
@@ -110,6 +118,32 @@ impl DaemonRail {
     }
 }
 
+/// Applies a push and returns the sessions whose rails gained a subagent.
+/// Its parent may arrive in the same push. Updates to a known job, such
+/// as elapsed time, leave the regular rail refresh in charge.
+pub(super) fn apply_job_change(
+    list: &mut JobListResponse,
+    change: JobChangedParams,
+) -> Vec<SessionId> {
+    let parents: HashSet<_> = change
+        .jobs
+        .iter()
+        .filter(|job| {
+            job.kind == JobKind::Subagent && !list.jobs.iter().any(|known| known.id == job.id)
+        })
+        .filter_map(|job| job.parent.clone())
+        .collect();
+    list.apply(change);
+    if parents.is_empty() {
+        return Vec::new();
+    }
+    list.jobs
+        .iter()
+        .filter(|job| job.kind == JobKind::Session && parents.contains(&job.id))
+        .filter_map(|job| job.session.clone())
+        .collect()
+}
+
 /// The jobs of `kind` the session `session` started itself that a rail
 /// shows (see [`shows_on_rail`]).
 pub(super) fn rail_jobs<'a>(
@@ -124,6 +158,20 @@ pub(super) fn rail_jobs<'a>(
         .collect()
 }
 
+/// The jobs of the session `session` itself.
+pub(super) fn session_jobs<'a>(
+    jobs: &'a [JobSummary],
+    session: &'a str,
+) -> impl Iterator<Item = &'a JobSummary> {
+    jobs.iter().filter(move |job| {
+        job.kind == JobKind::Session
+            && job
+                .session
+                .as_ref()
+                .is_some_and(|id| id.as_str() == session)
+    })
+}
+
 /// The jobs of `kind` the session `session` started itself, whatever they
 /// are doing. A workflow's agent nodes are not the session's own, and keep
 /// their artifacts elsewhere.
@@ -132,17 +180,7 @@ pub(super) fn own_jobs<'a>(
     session: &str,
     kind: JobKind,
 ) -> Vec<&'a JobSummary> {
-    let own: HashSet<&JobId> = jobs
-        .iter()
-        .filter(|job| {
-            job.kind == JobKind::Session
-                && job
-                    .session
-                    .as_ref()
-                    .is_some_and(|id| id.as_str() == session)
-        })
-        .map(|job| &job.id)
-        .collect();
+    let own: HashSet<&JobId> = session_jobs(jobs, session).map(|job| &job.id).collect();
     jobs.iter()
         .filter(|job| {
             job.kind == kind
@@ -154,6 +192,13 @@ pub(super) fn own_jobs<'a>(
         .collect()
 }
 
+/// The job of the session that started `session`, while the daemon lists it.
+pub(super) fn starter_job<'a>(jobs: &'a [JobSummary], session: &str) -> Option<&'a JobSummary> {
+    let parent = session_jobs(jobs, session).find_map(|job| job.parent.as_ref())?;
+    jobs.iter()
+        .find(|job| job.kind == JobKind::Session && &job.id == parent)
+}
+
 /// Whether a rail shows `job` at `now` (Unix seconds): while it may still
 /// change, while the session has yet to be given its result, and no longer
 /// than [`ENDED_RETENTION`] after it ended. A session the session started
@@ -163,7 +208,7 @@ pub(super) fn shows_on_rail(job: &JobSummary, now: u64) -> bool {
     let working = match job.kind {
         // Between turns, one still waits on a person while its
         // subagent's question does.
-        JobKind::Session => job.state.in_progress() || daemon_job::needs_input(job),
+        JobKind::Session => job.state.in_progress() || daemon_job::waits_on(job).is_some(),
         JobKind::Subagent | JobKind::Workflow => may_still_change(job.state),
         // `JobKind` is non-exhaustive.
         _ => may_still_change(job.state),
@@ -193,10 +238,15 @@ impl App {
     pub(super) fn refresh_daemon_rail(&mut self) {
         self.refresh_daemon_processes();
         let session = &self.info.session.daemon;
+        // The rails wait for the session to come back; an open list shows
+        // the other sessions meanwhile.
+        if session.ended() && !self.sessions_view_open() {
+            return;
+        }
         // A run starts only in a turn, and changes only while it shows. An
-        // open `/jobs` lists every session's jobs, which change whatever
-        // this one is doing.
-        let may_change = self.turn.is_provider_turn() || self.jobs_view_open();
+        // open list of sessions shows every session's jobs, which
+        // change whatever this one is doing.
+        let may_change = self.turn.is_provider_turn() || self.sessions_view_open();
         let jobs = &mut self.daemon_rail.jobs;
         if jobs.due(may_change) && session.request_jobs().is_ok() {
             jobs.asked();
@@ -209,14 +259,18 @@ impl App {
     }
 
     /// Puts the followed session's runs among `jobs` on the subagent and
-    /// workflow rails. A failed list keeps the rows the rails have and is
+    /// workflow rails. A failed list keeps the rows the rails have, and is
     /// asked for again; the next one replaces them.
     pub(super) fn show_daemon_jobs(&mut self, jobs: Result<Vec<JobSummary>, String>) {
-        let Ok(jobs) = jobs else {
-            // Whether a run shows is unknown, such as one the turn that
-            // just ended started.
-            self.daemon_rail.jobs.answered(/*shows*/ true);
-            return;
+        let jobs = match jobs {
+            Ok(jobs) => jobs,
+            // An open list of sessions says why.
+            Err(_) => {
+                // Whether a run shows is unknown, such as one the turn that
+                // just ended started.
+                self.daemon_rail.jobs.answered(/*shows*/ true);
+                return;
+            }
         };
         let now = subagent::unix_now_secs();
         // A session not opened yet runs nothing.
@@ -231,9 +285,11 @@ impl App {
             Some(session) => own_jobs(&jobs, session, JobKind::Session),
             None => Vec::new(),
         };
+        let starter = session.and_then(|session| starter_job(&jobs, session));
+        let asking = session.map_or_else(HashMap::new, |session| asking_runs(&jobs, session));
         self.show_daemon_workflows(&workflows, now);
-        self.show_daemon_subagents(&subagents, now);
-        let shows_sessions = self.show_started_sessions(&sessions, now);
+        self.show_daemon_subagents(&subagents, &asking, now);
+        let shows_sessions = self.show_started_sessions(&sessions, starter, now);
         self.daemon_rail
             .jobs
             .answered(!workflows.is_empty() || !subagents.is_empty() || shows_sessions);
@@ -242,7 +298,7 @@ impl App {
     /// Forgets the session the rails showed, for the one followed next.
     pub(super) fn reset_daemon_rail(&mut self) {
         self.daemon_rail = DaemonRail::default();
-        self.agent_rail.ingest_runs(Vec::new());
+        self.agent_rail.ingest_runs(Vec::new(), &HashMap::new());
         self.agent_rail.ingest_sessions(Vec::new());
         self.workflow_panel.ingest(Vec::new());
         self.process_panel.ingest(Vec::new());

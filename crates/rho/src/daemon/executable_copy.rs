@@ -1,14 +1,16 @@
-//! Copies of the rho executable for a daemon to run instead of the
-//! installed file, so no process runs from the installation directory. Scoop
-//! refuses to update an app while a process runs from the app's directory,
-//! so without one the daemon would block every `scoop update`.
+//! Copies of the rho executable for a daemon or its bridge to run instead of
+//! the installed file, so no process runs from the installation directory.
+//! Scoop refuses to update an app while a process runs from the app's
+//! directory, so without one the daemon or the bridge would block every
+//! `scoop update`.
 //!
-//! The copies live in one directory, which holds nothing else. Each copy's
-//! name comes from the length and modification time of the file it copies,
-//! so starting from the same install again reuses its copy, and an update
-//! gets a new one. Each time a copy is staged, the others are removed. A copy
-//! that a daemon still runs may resist removal, as Windows refuses to delete
-//! a running program's file; a later start removes it.
+//! Each role's copies live in a directory of their own, which holds nothing
+//! else (`DaemonPaths::copies_dir`, `DaemonPaths::bridge_copies_dir`). Each
+//! copy's name comes from the length and modification time of the file it
+//! copies, so starting from the same install again reuses its copy, and an
+//! update gets a new one. Each time a copy is staged, the others are
+//! removed. A copy that a process still runs may resist removal, as Windows
+//! refuses to delete a running program's file; a later start removes it.
 
 use std::{
     ffi::OsString,
@@ -22,7 +24,7 @@ use super::platform;
 /// Returns the path of a copy of `executable` in `dir`, copying it there
 /// first unless a copy of the file as it is now is already there, and
 /// removes every other file in `dir`.
-pub(super) fn stage(executable: &Path, dir: &Path) -> io::Result<PathBuf> {
+pub(crate) fn stage(executable: &Path, dir: &Path) -> io::Result<PathBuf> {
     let name = copy_name(executable)?;
     let copy = dir.join(&name);
     platform::create_private_dir(dir)?;
@@ -30,11 +32,16 @@ pub(super) fn stage(executable: &Path, dir: &Path) -> io::Result<PathBuf> {
         // Copied under another name first, so `copy` never names a partial
         // file that a later start would trust.
         let partial = dir.join(format!(".partial-{}", std::process::id()));
-        fs::copy(executable, &partial)
-            .and_then(|_| fs::rename(&partial, &copy))
-            .inspect_err(|_| {
-                let _ = fs::remove_file(&partial);
-            })?;
+        let staged = fs::copy(executable, &partial).and_then(|_| fs::rename(&partial, &copy));
+        if let Err(error) = staged {
+            let _ = fs::remove_file(&partial);
+            // Another process staged the same copy meanwhile, as two bridges
+            // upgrading together do; Windows refuses to rename over it once
+            // it runs.
+            if !copy.try_exists().unwrap_or(false) {
+                return Err(error);
+            }
+        }
     }
     remove_others(dir, &name);
     Ok(copy)

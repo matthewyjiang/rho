@@ -1,4 +1,4 @@
-use std::{collections::BTreeMap, sync::Arc};
+use std::collections::BTreeMap;
 
 use pretty_assertions::assert_eq;
 
@@ -18,10 +18,10 @@ fn map(pairs: &[(&str, &str)]) -> BTreeMap<String, String> {
 // Owner: MCP probe redaction.
 #[test]
 fn a_probe_hides_the_values_each_transport_is_given() {
-    let environment = Ambient::Client(Arc::new(map(&[
+    let environment = Ambient::client(&[
         ("STDIO_VAR", "stdio-from-env"),
         ("HTTP_VAR", "http-from-env"),
-    ])));
+    ]);
     let cases = [
         (
             "stdio",
@@ -42,7 +42,7 @@ fn a_probe_hides_the_values_each_transport_is_given() {
                 headers: map(&[("X-Literal", "http-literal")]),
                 headers_from_env: map(&[("X-From", "HTTP_VAR")]),
                 headers_from_secret: vec!["Authorization".to_owned()],
-                oauth: None,
+                oauth: crate::tools::mcp::config::McpOAuth::Discover,
                 allow_insecure_http: false,
             },
             vec!["http-literal", "http-from-env"],

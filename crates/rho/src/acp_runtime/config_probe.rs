@@ -12,7 +12,10 @@ use std::process::Stdio;
 use agent_client_protocol::{v1::schema::NewSessionRequest, Client, ConnectTo};
 
 use super::{
-    handshake, person::Attendance, policy::AcpAgentPolicy, session::spawn_agent,
+    handshake,
+    person::Attendance,
+    policy::{AcpAgentPolicy, NestedAgents},
+    session::spawn_agent,
     transport::child_transport,
 };
 use crate::{cli_runtime::StderrTail, session_environment::Ambient};
@@ -58,16 +61,22 @@ async fn open_session<P: AcpAgentPolicy>(
         .v1()
         .name("rho")
         .connect_with(transport, async |cx| {
-            handshake::initialize(&cx, &policy, Attendance::Unattended).await?;
-            let meta = policy.lock().expect("ACP policy").session_meta();
+            let features =
+                handshake::initialize(&cx, &policy, Attendance::Unattended, /*adapter*/ None)
+                    .await?;
+            let meta = policy
+                .lock()
+                .expect("ACP policy")
+                .session_meta(NestedAgents::Off);
             handshake::new_session(
                 &cx,
                 NewSessionRequest::new(cwd.to_path_buf()).meta(meta),
                 &policy,
+                &features,
             )
             .await?;
             Ok(())
         })
         .await
-        .map_err(|error| error.to_string())
+        .map_err(|error| super::connection::failure(&error))
 }

@@ -17,6 +17,7 @@ fn file(error: Option<&str>) -> WatchFile {
                 inputs: vec![InputRequestId(3)],
             }),
             error: error.map(str::to_owned),
+            waiting: None,
         }],
         deliveries: BTreeMap::from([(
             "grok-routine".to_owned(),
@@ -24,6 +25,7 @@ fn file(error: Option<&str>) -> WatchFile {
                 at: 1_794_717_000,
                 session: SessionId::new("s1"),
                 result: DeliveryResult::Delivered(200),
+                ended: None,
             },
         )]),
         max_watches: Some(50),

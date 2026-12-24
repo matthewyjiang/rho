@@ -1,8 +1,8 @@
 //! `rho daemon` through the real binary. Here: its lifecycle (status,
-//! single instance, and stop), and a dropped test sandbox stopping the
-//! daemon a client in it started. The sessions it hosts are in
-//! [`sessions`], the agent and setup a client opens one with in
-//! [`setup`], forks of them in [`forks`], changing their settings in
+//! single instance, and stop), and a dropped test sandbox, or a killed test
+//! process, stopping the daemon a client in it started. The sessions it
+//! hosts are in [`sessions`], the agent and setup a client opens one with
+//! in [`setup`], forks of them in [`forks`], changing their settings in
 //! [`configure`], and listing,
 //! renaming, and deleting them in [`catalog`],
 //! `rho attach` following them in [`attach`], and `rho run --detach`
@@ -25,12 +25,20 @@
 //! cannot be reached is in [`unreachable`]; what a session records about
 //! what follows a compaction is in [`compaction`]; what a loaded session
 //! costs the daemon in memory is in [`memory`]; a session's pull requests,
-//! which clients list, show, link and unlink, are in [`pull_requests`].
+//! which clients list, show, link and unlink, are in [`pull_requests`]; the
+//! ids of a session's input requests across its reloads are in
+//! [`input_ids`]; a session's ended background work, which a client that
+//! came later lists, is in [`ended_background`]; a secret a person gives a
+//! session's commands is in [`session_secrets`]; a daemon that runs out of
+//! open files is in [`open_files`].
 
 use std::{
     fs::File,
+    io::{BufRead, BufReader},
     panic::AssertUnwindSafe,
-    process::{Output, Stdio},
+    path::PathBuf,
+    process::{Child, Output, Stdio},
+    time::{Duration, Instant},
 };
 
 use pretty_assertions::assert_eq;
@@ -38,6 +46,12 @@ use serde_json::{json, Value};
 
 #[path = "support/daemon_sessions.rs"]
 mod sessions;
+
+#[path = "support/daemon_guest.rs"]
+mod guest;
+
+#[path = "support/daemon_transcript.rs"]
+mod transcript;
 
 #[path = "support/daemon_setup.rs"]
 mod setup;
@@ -47,6 +61,46 @@ mod setup;
 #[path = "support/daemon_acp_sessions.rs"]
 mod acp_sessions;
 
+#[cfg(unix)]
+#[path = "support/daemon_acp_steer.rs"]
+mod acp_steer;
+
+// Unix: its agents are shell shims, one of which execs the scripted ACP
+// agent.
+#[cfg(unix)]
+#[path = "support/daemon_runtime_sign_in.rs"]
+mod runtime_sign_in;
+
+// Unix: its agents are shell scripts.
+#[cfg(unix)]
+#[path = "support/daemon_runtime_login.rs"]
+mod runtime_login;
+
+// Unix: its `devin` is a shell shim that execs the scripted ACP agent.
+#[cfg(unix)]
+#[path = "support/daemon_devin_sessions.rs"]
+mod devin_sessions;
+
+// Unix: its agent is a shell shim that execs the scripted ACP agent.
+#[cfg(unix)]
+#[path = "support/daemon_kiro_sessions.rs"]
+mod kiro_sessions;
+
+// Unix: the agent it hands off to is a shell shim that execs the scripted
+// ACP agent.
+#[cfg(unix)]
+#[path = "support/daemon_runtime_switch.rs"]
+mod runtime_switch;
+
+#[cfg(unix)]
+#[path = "support/daemon_acp_children.rs"]
+mod acp_children;
+
+// Unix: its agent is a shell shim that execs the scripted ACP agent.
+#[cfg(unix)]
+#[path = "support/daemon_acp_leads.rs"]
+mod acp_leads;
+
 #[path = "support/daemon_forks.rs"]
 mod forks;
 
@@ -55,6 +109,9 @@ mod surfaces;
 
 #[path = "support/daemon_configure.rs"]
 mod configure;
+
+#[path = "support/daemon_model_prompts.rs"]
+mod model_prompts;
 
 #[path = "support/daemon_catalog.rs"]
 mod catalog;
@@ -67,6 +124,22 @@ mod detach;
 
 #[path = "support/daemon_entries.rs"]
 mod entries;
+
+#[path = "support/daemon_input_ids.rs"]
+mod input_ids;
+
+#[path = "support/daemon_seen.rs"]
+mod seen;
+
+// Unix: the receiver's turn blocks in a shell command for the steer.
+#[cfg(unix)]
+#[path = "support/daemon_message_origins.rs"]
+mod message_origins;
+
+// Unix: the turn blocks in a shell command for the steers.
+#[cfg(unix)]
+#[path = "support/daemon_steer_retries.rs"]
+mod steer_retries;
 
 #[path = "support/git_repo.rs"]
 mod git_repo;
@@ -87,6 +160,11 @@ mod tools;
 #[path = "support/daemon_mcp_reload.rs"]
 mod mcp_reload;
 
+// Unix: its commands are shell commands that use `rev`.
+#[cfg(unix)]
+#[path = "support/daemon_session_secrets.rs"]
+mod session_secrets;
+
 // Unix: its MCP servers are Python scripts run through `python3`.
 #[cfg(unix)]
 #[path = "support/daemon_mcp_probe.rs"]
@@ -97,6 +175,11 @@ mod mcp_probe;
 #[path = "support/daemon_mcp_seen.rs"]
 mod mcp_seen;
 
+// Unix: its OAuth MCP server is a Python script run through `python3`.
+#[cfg(unix)]
+#[path = "support/daemon_mcp_login.rs"]
+mod mcp_login;
+
 #[path = "support/daemon_auth.rs"]
 mod auth;
 
@@ -105,6 +188,11 @@ mod login;
 
 #[path = "support/daemon_starting_auth.rs"]
 mod starting_auth;
+
+// Linux: other systems' trust stores do not read `SSL_CERT_FILE`.
+#[cfg(target_os = "linux")]
+#[path = "support/daemon_no_certificates.rs"]
+mod no_certificates;
 
 #[path = "support/daemon_headless.rs"]
 mod headless;
@@ -119,20 +207,84 @@ mod mcp;
 #[path = "support/daemon_child_delivery.rs"]
 mod child_delivery;
 
+// Unix: its background process is a shell command.
+#[cfg(unix)]
+#[path = "support/daemon_ended_background.rs"]
+mod ended_background;
+
+#[path = "support/daemon_agents.rs"]
+mod agents;
 #[path = "support/daemon_config.rs"]
 mod config;
+#[path = "support/daemon_config_secrets.rs"]
+mod config_secrets;
 #[path = "support/daemon_config_tables.rs"]
 mod config_tables;
 #[path = "support/daemon_configured.rs"]
 mod configured;
+#[path = "support/daemon_global_files.rs"]
+mod global_files;
 #[path = "support/daemon_hooks_config.rs"]
 mod hooks_config;
 #[path = "support/daemon_hooks_file.rs"]
 mod hooks_file;
 #[path = "support/daemon_plugins.rs"]
 mod plugins;
+#[path = "support/daemon_skills.rs"]
+mod skills;
 #[path = "support/daemon_sync.rs"]
 mod sync;
+// Unix: only there does `rho daemon bridge setup` record a bridge to pair
+// devices with.
+#[cfg(unix)]
+#[path = "support/daemon_devices.rs"]
+mod devices;
+#[cfg(unix)]
+#[path = "support/daemon_limits.rs"]
+mod limits;
+// Linux: only there can a test lower the open-file limit of a daemon that
+// runs.
+#[cfg(target_os = "linux")]
+#[path = "support/daemon_open_files.rs"]
+mod open_files;
+// Unix: it links with a machine whose bridge `devices` sets up.
+#[cfg(unix)]
+#[path = "support/daemon_mesh.rs"]
+mod mesh;
+// Unix: both its machines have the bridges `devices` sets up.
+#[cfg(unix)]
+#[path = "support/daemon_mesh_vouch.rs"]
+mod mesh_vouch;
+// Unix: its machines have the bridges `devices` sets up.
+#[cfg(unix)]
+#[path = "support/daemon_mesh_join.rs"]
+mod mesh_join;
+// Unix: both its machines have the bridges `devices` sets up.
+#[cfg(unix)]
+#[path = "support/daemon_mesh_revoke.rs"]
+mod mesh_revoke;
+// Unix: its machines have the bridges `devices` sets up.
+#[cfg(unix)]
+#[path = "support/daemon_mesh_shared.rs"]
+mod mesh_shared;
+// Unix: its machines' bridges are the ones `devices` sets up, and its
+// stand-ins are shell scripts.
+#[cfg(unix)]
+#[path = "support/daemon_machines.rs"]
+mod machines;
+// Unix: it runs on the machines of `machines`.
+#[cfg(unix)]
+#[path = "support/daemon_machines_join.rs"]
+mod machines_join;
+// Unix: it runs on the machines of `machines`.
+#[cfg(unix)]
+#[path = "support/daemon_machines_tui.rs"]
+mod machines_tui;
+// Windows: setup registers the bridge as a task there, through the real
+// Task Scheduler; `machines` covers systemd's and launchd's stand-ins.
+#[cfg(windows)]
+#[path = "support/daemon_bridge_task.rs"]
+mod bridge_task;
 // Unix: its sessions run shell commands.
 #[cfg(unix)]
 #[path = "support/daemon_started.rs"]
@@ -142,6 +294,26 @@ mod started;
 #[cfg(unix)]
 #[path = "support/daemon_upgrade.rs"]
 mod upgrade;
+
+// Windows: elsewhere a server re-executes in place, which `mcp`'s
+// `upgrade` covers.
+#[cfg(windows)]
+#[path = "support/daemon_serve_relaunch.rs"]
+mod serve_relaunch;
+
+#[path = "support/daemon_serve_copy.rs"]
+mod serve_copy;
+
+#[path = "support/daemon_serve_again.rs"]
+mod serve_again;
+
+#[path = "support/serve_http.rs"]
+mod serve_http;
+
+// Unix: it holds the daemon's reads up with the FIFOs `upgrade` makes.
+#[cfg(unix)]
+#[path = "support/daemon_start_config.rs"]
+mod start_config;
 
 // Unix: it holds turns open with the FIFOs `upgrade` makes.
 #[cfg(unix)]
@@ -184,6 +356,11 @@ mod memory;
 #[cfg(unix)]
 #[path = "support/daemon_pull_requests.rs"]
 mod pull_requests;
+
+// Unix: the `gh` it reads pull requests with is a shell script.
+#[cfg(unix)]
+#[path = "support/daemon_unattended.rs"]
+mod unattended;
 
 #[path = "support/key_checking_provider.rs"]
 mod key_checking_provider;
@@ -228,11 +405,9 @@ async fn daemon_lifecycle_through_the_cli() {
         "status, stop, and attach never spawn"
     );
 
-    let mut daemon = sandbox
-        .rho("fixed")
-        .args(["daemon", "run"])
-        .spawn()
-        .unwrap();
+    let mut daemon = sandbox.rho("fixed");
+    sessions::own_process_group(daemon.args(["daemon", "run"]));
+    let mut daemon = daemon.spawn().unwrap();
     let socket = sandbox
         .poll_until("the daemon socket", async || {
             sandbox.isolated.daemon_socket()
@@ -302,6 +477,47 @@ async fn daemon_status_counts_the_other_clients() {
     counts(1, "the daemon to count one other client").await;
     let _second = sandbox.connect().await;
     counts(2, "the daemon to count two other clients").await;
+}
+
+// Covers: the daemon names itself in its hello and in `rho daemon status
+// --json` with the identity it made for its rho home, its machine named by
+// the host name, and a daemon started again in that home names the same
+// one.
+// Owner: CLI process (daemon identity).
+#[tokio::test]
+async fn the_daemon_keeps_its_identity_across_restarts() {
+    let sandbox = Sandbox::new();
+    let status_identity = || {
+        let output = sandbox
+            .rho("fixed")
+            .args(["daemon", "status", "--json"])
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{output:?}");
+        let status: Value = serde_json::from_slice(&output.stdout).unwrap();
+        status["identity"].clone()
+    };
+
+    let first = sandbox.start_daemon("fixed").await;
+    let identity = first
+        .daemon_identity()
+        .cloned()
+        .expect("the hello names the daemon");
+    let host = gethostname::gethostname().to_string_lossy().into_owned();
+    assert_eq!(identity.name, host.split('.').next().unwrap());
+    assert_eq!(status_identity(), serde_json::to_value(&identity).unwrap());
+
+    drop(first);
+    let stop = sandbox
+        .rho("fixed")
+        .args(["daemon", "stop"])
+        .status()
+        .unwrap();
+    assert!(stop.success(), "log:\n{}", sandbox.isolated.daemon_log());
+    let again = sandbox.start_daemon("fixed").await;
+    assert_eq!(again.daemon_identity(), Some(&identity));
 }
 
 // Covers: `rho daemon start` starts a daemon when none runs and exits once
@@ -376,10 +592,11 @@ async fn a_frontend_starts_a_stopped_daemon_as_the_cli_does_then_finds_it() {
     };
     assert!(daemon.connect(hello()).await.unwrap().is_none(), "stopped");
 
-    let (_client, _notifications, started) = daemon
-        .connect_or_start(sandbox.rho("fixed"), hello())
-        .await
-        .unwrap();
+    // An explicit runtime directory wins even when the frontend runs
+    // inside a session whose commands would reach a different socket.
+    let mut rho = sandbox.rho("fixed");
+    rho.env("RHO_DAEMON_RUNTIME_DIR", "");
+    let (_client, _notifications, started) = daemon.connect_or_start(rho, hello()).await.unwrap();
     let pid = sandbox
         .isolated
         .daemon_pid()
@@ -497,6 +714,116 @@ fn a_dropped_sandbox_stops_the_daemon_a_client_started() {
     assert!(released, "the daemon (pid {pid}) still holds its lock");
 }
 
+/// Set on the test process [`a_killed_test_leaves_no_daemon_running`]
+/// starts, so [`a_test_that_is_killed`] runs only there.
+const KILLED_TEST: &str = "RHO_DAEMON_CLI_KILLED_TEST";
+
+/// What [`a_test_that_is_killed`] prints, followed by its daemon's pid and
+/// its sandbox's root, once a client in it started the daemon.
+const KILLED_TEST_SANDBOX: &str = "killed test sandbox: ";
+
+/// A test process that is killed, and reaped, when this drops, so a test
+/// that fails early never leaves it, or the daemon it owns, running.
+struct KilledOnDrop(Child);
+
+impl Drop for KilledOnDrop {
+    fn drop(&mut self) {
+        let _ = self.0.kill();
+        let _ = self.0.wait();
+    }
+}
+
+// Covers: a test process that dies without unwinding, as a killed or
+// timed-out test run's does, still leaves no daemon running: its sandbox
+// never drops, and the daemon a client in it started stops once the
+// process is gone.
+// Owner: daemon test sandbox teardown (process).
+#[test]
+fn a_killed_test_leaves_no_daemon_running() {
+    let mut test = KilledOnDrop(
+        std::process::Command::new(std::env::current_exe().unwrap())
+            .args([
+                "a_test_that_is_killed",
+                "--exact",
+                "--ignored",
+                "--nocapture",
+            ])
+            .env(KILLED_TEST, "1")
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap(),
+    );
+    // Anywhere on a line: a single-threaded libtest prints the test's name
+    // on the line its output starts.
+    let (pid, root) = BufReader::new(test.0.stdout.take().unwrap())
+        .lines()
+        .map_while(Result::ok)
+        .find_map(|line| {
+            let (_, sandbox) = line.split_once(KILLED_TEST_SANDBOX)?;
+            let (pid, root) = sandbox.split_once(' ')?;
+            Some((pid.parse::<u32>().ok()?, PathBuf::from(root)))
+        })
+        .expect("the killed test names its daemon before it exits");
+    // Whether a shared lock is granted, which the daemon's exclusive one
+    // refuses until it exits.
+    let lock = File::open(root.join("home/.rho/daemon/daemon.lock")).unwrap();
+    let free = || fs2::FileExt::try_lock_shared(&lock).is_ok();
+    let held = !free();
+
+    drop(test);
+    let started = Instant::now();
+    while !free() && started.elapsed() < sessions::DEADLINE {
+        // The interval the harness polls the same lock at
+        // (`DAEMON_POLL_INTERVAL` in `rho-tui-pty`).
+        // timing-ok: poll interval of a DEADLINE tripwire loop
+        std::thread::sleep(Duration::from_millis(10));
+    }
+
+    let released = free();
+    if !released {
+        // The daemon must not outlive a failed test either.
+        kill(pid);
+    }
+    drop(lock);
+    // The killed test never deleted it. Best effort, as its own teardown is.
+    let _ = std::fs::remove_dir_all(&root);
+    assert_eq!(
+        (held, released),
+        (true, true),
+        "whether the daemon (pid {pid}) held its lock before the kill, and let go after"
+    );
+}
+
+/// The test process [`a_killed_test_leaves_no_daemon_running`] kills: a
+/// client in its sandbox starts the daemon, it names that daemon and the
+/// sandbox, and it waits to be killed.
+#[test]
+#[ignore = "a_killed_test_leaves_no_daemon_running runs it, in a process it kills"]
+fn a_test_that_is_killed() {
+    if std::env::var_os(KILLED_TEST).is_none() {
+        return;
+    }
+    let sandbox = Sandbox::new();
+    let detached = sandbox
+        .rho("fixed")
+        .args(["run", "--detach", "hello"])
+        .status()
+        .unwrap();
+    assert!(
+        detached.success(),
+        "log:\n{}",
+        sandbox.isolated.daemon_log()
+    );
+    let pid = sandbox.isolated.daemon_pid().expect("the daemon's record");
+    println!(
+        "{KILLED_TEST_SANDBOX}{pid} {}",
+        sandbox.isolated.path().display()
+    );
+    loop {
+        std::thread::park();
+    }
+}
+
 /// Ends process `pid` at once.
 fn kill(pid: u32) {
     #[cfg(unix)]
@@ -509,3 +836,6 @@ fn kill(pid: u32) {
         .args(["/F", "/PID", &pid.to_string()])
         .output();
 }
+
+#[path = "support/daemon_uploads.rs"]
+mod uploads;

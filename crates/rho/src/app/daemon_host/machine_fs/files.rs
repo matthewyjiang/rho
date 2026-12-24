@@ -5,9 +5,8 @@
 use std::{
     collections::{HashSet, VecDeque},
     fs::ReadDir,
-    io,
     path::PathBuf,
-    process::{ExitStatus, Output, Stdio},
+    process::{ExitStatus, Output},
 };
 
 use rho_protocol::{
@@ -15,12 +14,12 @@ use rho_protocol::{
     Caller, ClientEnvironment, HostStreamClosed, HostStreamWriter, RpcError,
 };
 use tokio::{
-    io::{AsyncBufReadExt as _, AsyncReadExt as _, BufReader},
-    process::{Child, ChildStderr, Command},
+    io::{AsyncBufReadExt as _, BufReader},
+    process::Command,
 };
 
 use super::{blocking, failed, spawn_stream};
-use crate::git::GIT_DEADLINE;
+use crate::git::{did_not_start, git_failure, output_within, NoOutput, Running, UNTRACKED_FILES};
 
 /// The most entries a walk outside git reads from a folder in one hop to
 /// the blocking pool, so a folder of a million entries is read a batch at a
@@ -65,34 +64,25 @@ struct Git {
 impl Git {
     fn command(&self, args: &[&str]) -> Command {
         let mut command = crate::git::host_command(&self.folder, &self.environment);
-        command
-            .args(args)
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped());
+        command.args(args);
         command
     }
 
-    /// What git printed, run to its end within [`GIT_DEADLINE`]: for what
-    /// `files` asks before it opens the stream. Fails only when git doesn't
-    /// answer in time.
-    async fn output(&self, args: &[&str]) -> Result<io::Result<Output>, RpcError> {
-        tokio::time::timeout(GIT_DEADLINE, self.command(args).output())
-            .await
-            .map_err(|_| {
-                failed(format!(
-                    "git didn't answer within {} s in {}",
-                    GIT_DEADLINE.as_secs(),
-                    self.folder.display()
-                ))
-            })
+    /// What git printed, run to its end within [`crate::git::GIT_DEADLINE`]:
+    /// for what `files` asks before it opens the stream.
+    async fn output(&self, args: &[&str]) -> Result<Output, NoOutput> {
+        output_within(&mut self.command(args), &self.folder).await
     }
 
     /// Whether the folder is in a git work tree: not when git fails or is
-    /// missing, so the folder is walked instead, as rho-ui did.
+    /// missing, so the folder is walked instead, as rho-ui did. Fails only
+    /// when git doesn't answer in time.
     async fn inside_work_tree(&self) -> Result<bool, RpcError> {
-        let output = self.output(&["rev-parse", "--is-inside-work-tree"]).await?;
-        Ok(output
-            .is_ok_and(|output| output.status.success() && output.stdout.trim_ascii() == b"true"))
+        match self.output(&["rev-parse", "--is-inside-work-tree"]).await {
+            Ok(output) => Ok(output.status.success() && output.stdout.trim_ascii() == b"true"),
+            Err(NoOutput::DidNotStart(_)) => Ok(false),
+            Err(late @ NoOutput::Late) => Err(failed(late.message(&self.folder))),
+        }
     }
 
     /// The tracked files missing from the work tree, which
@@ -100,8 +90,8 @@ impl Git {
     async fn deleted(&self) -> Result<HashSet<Vec<u8>>, RpcError> {
         let output = self
             .output(&["ls-files", "-z", "--deleted"])
-            .await?
-            .map_err(|error| self.did_not_start(&error))?;
+            .await
+            .map_err(|no_output| failed(no_output.message(&self.folder)))?;
         if !output.status.success() {
             return Err(failed(git_failure(&output.stderr, output.status)));
         }
@@ -111,13 +101,6 @@ impl Git {
             .filter(|path| !path.is_empty())
             .map(<[u8]>::to_vec)
             .collect())
-    }
-
-    fn did_not_start(&self, error: &io::Error) -> RpcError {
-        failed(format!(
-            "Couldn't run git in {}: {error}",
-            self.folder.display()
-        ))
     }
 }
 
@@ -138,7 +121,7 @@ impl Listing {
 
     fn args(self) -> &'static [&'static str] {
         match self {
-            Self::Untracked => &["ls-files", "-z", "--others", "--exclude-standard"],
+            Self::Untracked => &UNTRACKED_FILES,
             Self::Tracked => &["ls-files", "-z", "--stage"],
         }
     }
@@ -171,16 +154,6 @@ enum Listed {
     Failed(String),
     /// The stream closed, so nothing more is written.
     Closed,
-}
-
-/// What git said when it failed: what it printed, or how it exited when
-/// it printed nothing.
-fn git_failure(stderr: &[u8], status: ExitStatus) -> String {
-    let said = String::from_utf8_lossy(stderr);
-    match said.trim() {
-        "" => format!("git exited with {status}"),
-        said => said.to_owned(),
-    }
 }
 
 /// The paths a `files` stream carries: each ended by a NUL and counted
@@ -261,9 +234,13 @@ impl Paths {
 async fn stream_git(git: Git, deleted: HashSet<Vec<u8>>, mut writer: HostStreamWriter, limit: u64) {
     let mut paths = Paths::new(limit);
     for listing in Listing::BOTH {
-        let listed = match git.command(listing.args()).spawn() {
-            Ok(child) => read_listing(child, listing, &deleted, &mut paths, &mut writer).await,
-            Err(error) => Listed::Failed(git.did_not_start(&error).message),
+        let started = Running::start(
+            &mut git.command(listing.args()),
+            HOST_STREAM_FAILURE_MAX_BYTES,
+        );
+        let listed = match started {
+            Ok(running) => read_listing(running, listing, &deleted, &mut paths, &mut writer).await,
+            Err(error) => Listed::Failed(did_not_start(&git.folder, &error)),
         };
         match listed {
             Listed::All => {}
@@ -275,22 +252,18 @@ async fn stream_git(git: Git, deleted: HashSet<Vec<u8>>, mut writer: HostStreamW
     paths.finish(writer).await;
 }
 
-/// Reads what `child`, git listing `listing`, prints into `paths`, handing
-/// the stream what is held before each wait on git, less the `deleted`
-/// paths and the repeats it lists for a file a merge left in conflict, one
-/// per stage.
+/// Reads what `git`, listing `listing`, prints into `paths`, handing the
+/// stream what is held before each wait on git, less the `deleted` paths
+/// and the repeats it lists for a file a merge left in conflict, one per
+/// stage. Returning before git is done drops it, which kills it.
 async fn read_listing(
-    mut child: Child,
+    mut git: Running,
     listing: Listing,
     deleted: &HashSet<Vec<u8>>,
     paths: &mut Paths,
     writer: &mut HostStreamWriter,
 ) -> Listed {
-    let (Some(stdout), Some(stderr)) = (child.stdout.take(), child.stderr.take()) else {
-        return Listed::Failed("git's output was not piped".to_owned());
-    };
-    let stderr = tokio::spawn(read_failure(stderr));
-    let mut stdout = BufReader::new(stdout);
+    let mut stdout = BufReader::new(&mut git.stdout);
     let mut record = Vec::new();
     let mut previous = Vec::new();
     loop {
@@ -322,25 +295,11 @@ async fn read_listing(
         previous.clear();
         previous.extend_from_slice(path);
     }
-    let status = child.wait().await;
-    let said = stderr.await.unwrap_or_default();
-    match status {
-        Ok(status) if status.success() => Listed::All,
-        Ok(status) => Listed::Failed(git_failure(&said, status)),
-        Err(error) => Listed::Failed(format!("Couldn't wait for git: {error}")),
+    drop(stdout);
+    match git.finish(ExitStatus::success).await {
+        Ok(()) => Listed::All,
+        Err(why) => Listed::Failed(why),
     }
-}
-
-/// What a process prints on `stderr`, up to what a failed stream carries,
-/// reading the rest so the process never waits on a full pipe.
-async fn read_failure(mut stderr: ChildStderr) -> Vec<u8> {
-    let mut said = Vec::new();
-    let _ = (&mut stderr)
-        .take(HOST_STREAM_FAILURE_MAX_BYTES as u64)
-        .read_to_end(&mut said)
-        .await;
-    let _ = tokio::io::copy(&mut stderr, &mut tokio::io::sink()).await;
-    said
 }
 
 /// One entry of a folder `files` walks.

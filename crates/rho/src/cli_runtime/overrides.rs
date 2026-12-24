@@ -20,6 +20,10 @@ pub(crate) struct CliSessionOverrides {
     /// The run then sends its prompt alone: the session already has the
     /// agent's instructions.
     pub(crate) resume: Option<String>,
+    /// Directories beside the run's own the agent works in, sent each time
+    /// its session opens or reopens: a daemon session's added ones. An agent
+    /// that does not take them fails the run. Taken by an ACP run only.
+    pub(crate) added_dirs: Vec<std::path::PathBuf>,
     /// Where the run's attach journal starts, for a run whose launcher
     /// wrote its starting status: after an earlier turn's, for a later turn.
     pub(crate) journal: crate::run_artifacts::JournalStart,
@@ -41,9 +45,59 @@ pub(crate) struct CliSessionOverrides {
     /// sent: a daemon session's agent gets what its work left since its
     /// last turn this way. Taken by an ACP run only.
     pub(crate) prompt_results: Option<super::parent_messages::ParentMessage>,
+    /// Whether the run asks its agent, after the agent compacted its own
+    /// conversation, to read the files its instructions name again: set by
+    /// a daemon session whose instructions may name some, which puts it in
+    /// [`Self::after_compaction`]. No other run reads it.
+    pub(crate) reread_after_compaction: bool,
+    /// What the run tells its agent after such a compaction, if anything.
+    /// Taken by an ACP run only, and heard of on ACP v2 only.
+    pub(crate) after_compaction: Option<super::after_compaction::AfterCompaction>,
     /// Rho's tools the run serves its ACP agent, when its host offers
     /// them ([`crate::acp_runtime::agent_tools`]).
     pub(crate) agent_tools: Option<std::sync::Arc<dyn crate::acp_runtime::agent_tools::AgentTools>>,
+    /// What the run does with work its agent leaves running after the
+    /// prompted turn, where the agent reports it (ACP v2).
+    pub(crate) background_work: BackgroundWork,
+    /// Who records the children the run's agent starts on its own, when
+    /// its host shows them ([`crate::acp_runtime::runtime_children`]).
+    pub(crate) runtime_children:
+        Option<std::sync::Arc<dyn crate::acp_runtime::runtime_children::RuntimeChildren>>,
+    /// The options an ACP run sets on its agent's session after its
+    /// policy's own, as its agent or session names them
+    /// ([`crate::runtime_options`]).
+    pub(crate) runtime_options: crate::runtime_options::RuntimeOptions,
+}
+
+impl CliSessionOverrides {
+    /// Puts `text` in the preamble after what it carries.
+    pub(crate) fn append_preamble(&mut self, text: String) {
+        self.preamble = Some(match self.preamble.take() {
+            Some(preamble) => format!("{preamble}\n\n{text}"),
+            None => text,
+        });
+    }
+
+    /// Puts `text` in the preamble ahead of what it carries.
+    pub(crate) fn prepend_preamble(&mut self, text: String) {
+        self.preamble = Some(match self.preamble.take() {
+            Some(preamble) => format!("{text}\n\n{preamble}"),
+            None => text,
+        });
+    }
+}
+
+/// What a run does with work its agent leaves running after the prompted
+/// turn, such as a Bash command or a subagent in the background.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) enum BackgroundWork {
+    /// Keep the agent until the work reported, within a budget: the run's
+    /// answer is the agent's report, not its placeholder.
+    #[default]
+    Await,
+    /// End the run with the prompted turn, as a turn of a daemon session
+    /// does, which the session would otherwise hold busy.
+    Leave,
 }
 
 pub(crate) type BeforeSpawn =

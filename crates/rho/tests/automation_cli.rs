@@ -33,6 +33,23 @@ fn composes_prompt_arguments_stdin_and_combined_input() {
     assert_eq!(user_prompt(&combined), "review\n\ndiff contents");
 }
 
+// Covers: a prompt file broken for another model must not stop a run, and is
+// said on stderr alone: its answer and its model's request stay clean.
+// Owner: `rho run` output.
+#[test]
+fn a_prompt_file_broken_for_another_model_is_a_warning_on_stderr() {
+    let root = TempDir::new().unwrap();
+    let folder = root.path().join(".rho/model-prompts");
+    std::fs::create_dir_all(&folder).unwrap();
+    std::fs::write(folder.join("broken-prompt.md"), "no frontmatter").unwrap();
+
+    let output = run(&root, "inspect", &["run", "hello"], None);
+
+    assert_success(&output);
+    let named = |text: &str| text.matches("broken-prompt.md").count();
+    assert_eq!((named(stderr(&output)), named(stdout(&output))), (1, 0));
+}
+
 #[test]
 fn applies_runtime_configuration_tools_and_workspace_instructions() {
     let root = TempDir::new().unwrap();
@@ -99,7 +116,6 @@ mode = "off"
         "process",
         shell_tool_name(),
         "skill",
-        "rho",
         "fetch_content",
         "get_search_content",
     ] {
@@ -495,10 +511,17 @@ fn timeout_stops_with_status_124() {
     );
 }
 
+// Covers: a config the run cannot load ends it as a configuration error
+// whose message says which key is wrong and why, on both outputs.
+// Owner: rho run JSONL contract (process contract)
 #[test]
 fn startup_failure_writes_only_run_ended() {
     let root = TempDir::new().unwrap();
-    std::fs::write(root.path().join("config.toml"), "not valid toml = [").unwrap();
+    std::fs::write(
+        root.path().join("config.toml"),
+        "[behavior]\nprovider_max_retries = 4294967296\npermission_mode = \"bypass\"\n",
+    )
+    .unwrap();
     let output = run(&root, "fixed", &["run", "--output", "jsonl", "hello"], None);
 
     assert_eq!(output.status.code(), Some(2));
@@ -508,10 +531,11 @@ fn startup_failure_writes_only_run_ended() {
     assert_eq!(events[0]["seq"], 1);
     assert_eq!(run_ended(&events), ("configuration_error", 2));
     let message = events[0]["message"].as_str().unwrap();
-    assert_ne!(message, "configuration failed");
     assert!(
-        !message.is_empty(),
-        "configuration failure must carry parse detail"
+        message.contains(
+            "`behavior.provider_max_retries`: must be at most 4294967295 (line 2, column 24)"
+        ),
+        "{message}"
     );
     assert!(
         stderr(&output).contains(message),
@@ -889,7 +913,7 @@ fn run(root: &TempDir, mode: &str, args: &[&str], input: Option<&str>) -> Output
 
 /// The conversation model the fixture provider answers as, which a test's
 /// own `config.toml` names, or [`command`] writes for one that has none.
-const MODEL: &str = "[model]\nprovider = \"openai\"\nmodel = \"gpt-5.5\"\n";
+const MODEL: &str = "[model]\nprovider = \"openai\"\nmodel = \"gpt-5.5\"\n\n[behavior]\npermission_mode = \"bypass\"\n";
 
 fn command(root: &TempDir, mode: &str) -> Command {
     let config = root.path().join("config.toml");

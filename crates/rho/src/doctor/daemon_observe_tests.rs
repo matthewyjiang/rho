@@ -212,18 +212,23 @@ fn the_systemd_unit_is_installed_once_saved_and_enabled_once_wanted() {
     );
 }
 
-// Covers: the LaunchAgents the docs have the user save are found by their labels.
+// Covers: the LaunchAgents the docs have the user save are found by their
+// labels, and the bridge's scheduled task by the definition setup
+// registers it from.
 // Owner: doctor daemon observation (service files).
 #[test]
-fn the_launch_agent_is_installed_once_saved() {
-    use crate::daemon::{DAEMON_HTTP_LAUNCHD_LABEL, LAUNCHD_LABEL};
+fn the_launch_agents_and_the_task_are_installed_once_saved() {
+    use crate::daemon::{DAEMON_HTTP_LAUNCHD_LABEL, DAEMON_HTTP_TASK, LAUNCHD_LABEL};
     let home = TempDir::new().unwrap();
     let agents = home.path().join("Library/LaunchAgents");
+    let tasks = home.path().join("AppData").join("Local").join("rho");
 
     let missing = find_service(home.path(), None);
     std::fs::create_dir_all(&agents).unwrap();
     std::fs::write(agents.join("dev.rho.mcp.plist"), "").unwrap();
     std::fs::write(agents.join("dev.rho.daemon-http.plist"), "").unwrap();
+    std::fs::create_dir_all(&tasks).unwrap();
+    std::fs::write(tasks.join("rho-daemon-http.xml"), "").unwrap();
     let saved = find_service(home.path(), None);
 
     assert_eq!(
@@ -236,6 +241,9 @@ fn the_launch_agent_is_installed_once_saved() {
                 },
                 InstalledService::Launchd {
                     label: DAEMON_HTTP_LAUNCHD_LABEL,
+                },
+                InstalledService::Task {
+                    name: DAEMON_HTTP_TASK,
                 },
             ]),
         ]

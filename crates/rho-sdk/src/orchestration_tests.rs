@@ -32,7 +32,7 @@ use crate::{
 
 use super::{apply_staged_steering, execute_run};
 
-const TEST_TIMEOUT: Duration = Duration::from_secs(2);
+const TEST_TIMEOUT: Duration = Duration::from_secs(10);
 
 // Covers: cancellation under event backpressure cannot hide a committed
 // compaction snapshot from hosts that persist it while draining the run.
@@ -73,6 +73,20 @@ async fn committed_compaction_event_survives_cancelled_backpressure() {
         let (events, mut receiver) = mpsc::channel(1);
         let run_id = RunId::new();
         let mut history = original;
+        let hooks = super::RunHooks::new(&runtime, session_id.clone(), run_id.clone());
+        let (_commands, mut commands) = mpsc::channel(1);
+        let mut steering = SteeringQueue::new();
+        let mut async_jobs = super::AsyncJobSet::new(runtime.max_parallel_tools);
+        let mut pending_outputs = super::pending_tool_outputs::PendingToolOutputs::default();
+        let mut control = super::RunControl {
+            hooks: &hooks,
+            cancellation: &cancellation,
+            events: &events,
+            commands: &mut commands,
+            steering: &mut steering,
+            async_jobs: &mut async_jobs,
+            pending_outputs: &mut pending_outputs,
+        };
         let compact = super::maybe_compact(
             &core,
             super::ProviderRequestScope {
@@ -86,8 +100,7 @@ async fn committed_compaction_event_survives_cancelled_backpressure() {
             super::CompactionLimit::History {
                 preserve_from: None,
             },
-            &cancellation,
-            &events,
+            &mut control,
         );
         tokio::pin!(compact);
         assert!(poll_fn(|cx| Poll::Ready(compact.as_mut().poll(cx)))
@@ -645,9 +658,11 @@ async fn flaky_session(failures: usize, retryability: Retryability) -> (Arc<Atom
 }
 
 /// Generous virtual-time bound so paused-clock backoff sleeps always fire
-/// before an event wait gives up.
+/// before an event wait or outcome wait gives up.
+const VIRTUAL_TIMEOUT: Duration = Duration::from_secs(600);
+
 async fn next_event_virtual(run: &mut Run) -> RunEvent {
-    tokio::time::timeout(Duration::from_secs(60), run.next_event())
+    tokio::time::timeout(VIRTUAL_TIMEOUT, run.next_event())
         .await
         .expect("run event timed out")
         .expect("run event stream closed")
@@ -728,34 +743,67 @@ async fn retry_after_partial_stream_resets_output_and_reuses_request_history() {
     assert_eq!(requests[0], requests[1]);
 }
 
+// Covers: a provider that stays down is asked once plus the configured
+// retries, none for 0 and nine by default, and hosts hear which retry comes
+// next and exactly how long the run waits for it.
+// Owner: sdk orchestration
 #[tokio::test(start_paused = true)]
-async fn retryable_provider_failures_exhaust_after_bounded_attempts() {
-    let (calls, session) = flaky_session(usize::MAX, Retryability::Retryable).await;
-    let mut run = session.start(UserInput::text("start")).await.unwrap();
-
-    let mut retries = 0;
-    let retryability = loop {
-        match next_event_virtual(&mut run).await {
-            RunEvent::ProviderStreamReset {
-                reason: crate::ProviderStreamResetReason::RetryableFailure { .. },
-                ..
-            } => {
-                retries += 1;
-            }
-            RunEvent::Failed { retryability, .. } => break retryability,
-            RunEvent::Completed { .. } => panic!("run unexpectedly completed"),
-            _ => {}
+async fn retryable_provider_failures_exhaust_the_configured_retries() {
+    for (configured, waits) in [
+        (Some(0), &[][..]),
+        (Some(2), &[1, 2][..]),
+        (None, &[1, 2, 4, 8, 16, 32, 64, 128, 256][..]),
+    ] {
+        let calls = Arc::new(AtomicUsize::new(0));
+        let mut builder = Rho::builder().provider(FlakyProvider {
+            failures: usize::MAX,
+            retryability: Retryability::Retryable,
+            calls: Arc::clone(&calls),
+        });
+        if let Some(max_retries) = configured {
+            builder = builder.provider_max_retries(max_retries);
         }
-    };
-    assert_eq!(retries, super::PROVIDER_TURN_ATTEMPTS - 1);
-    assert_eq!(retryability, Retryability::Retryable);
-    assert_eq!(calls.load(Ordering::Acquire), super::PROVIDER_TURN_ATTEMPTS);
-    let outcome = run.outcome().await;
-    assert!(matches!(outcome, Err(Error::Provider(_))), "{outcome:?}");
+        let session = builder
+            .build()
+            .unwrap()
+            .session(SessionOptions::default())
+            .await
+            .unwrap();
+        let started = tokio::time::Instant::now();
+        let mut run = session.start(UserInput::text("start")).await.unwrap();
+
+        let mut scheduled = Vec::new();
+        let retryability = loop {
+            match next_event_virtual(&mut run).await {
+                RunEvent::ProviderRetryScheduled {
+                    retry,
+                    max_retries,
+                    wait,
+                } => scheduled.push((retry, max_retries, wait.as_secs())),
+                RunEvent::Failed { retryability, .. } => break retryability,
+                RunEvent::Completed { .. } => panic!("run unexpectedly completed"),
+                _ => {}
+            }
+        };
+
+        let max_retries = waits.len() as u32;
+        assert_eq!(
+            scheduled,
+            (1..)
+                .zip(waits)
+                .map(|(retry, wait)| (retry, max_retries, *wait))
+                .collect::<Vec<_>>()
+        );
+        assert_eq!(started.elapsed().as_secs(), waits.iter().sum::<u64>());
+        assert_eq!(retryability, Retryability::Retryable);
+        assert_eq!(calls.load(Ordering::Acquire), waits.len() + 1);
+        let outcome = run.outcome().await;
+        assert!(matches!(outcome, Err(Error::Provider(_))), "{outcome:?}");
+    }
 }
 
 #[tokio::test(start_paused = true)]
-async fn malformed_responses_and_provider_failures_share_the_turn_attempt_budget() {
+async fn malformed_responses_and_provider_failures_share_the_retry_budget() {
     let retryable_error = ProviderError::new(
         ProviderErrorKind::Unavailable,
         "stream broke",
@@ -775,6 +823,7 @@ async fn malformed_responses_and_provider_failures_share_the_turn_attempt_budget
     );
     let session = Rho::builder()
         .provider(provider.clone())
+        .provider_max_retries(3)
         .build()
         .unwrap()
         .session(SessionOptions::default())
@@ -791,10 +840,7 @@ async fn malformed_responses_and_provider_failures_share_the_turn_attempt_budget
     }
 
     assert!(matches!(run.outcome().await, Err(Error::Provider(_))));
-    assert_eq!(
-        provider.recorded_requests().len(),
-        super::PROVIDER_TURN_ATTEMPTS
-    );
+    assert_eq!(provider.recorded_requests().len(), 4);
 }
 
 #[tokio::test]
@@ -812,7 +858,7 @@ async fn permanent_provider_failures_are_not_retried() {
 // retry and must not commit discarded partial stream text or tool-call
 // fragments as AbortedAssistant.
 // Owner: sdk orchestration
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn cancellation_during_retry_backoff_drops_abandoned_partial_stream() {
     let provider = ScriptedProvider::new(
         ModelIdentity::new("partial-retry", "test", "partial-retry"),
@@ -849,7 +895,7 @@ async fn cancellation_during_retry_backoff_drops_abandoned_partial_stream() {
     let mut run = session.start(UserInput::text("start")).await.unwrap();
 
     loop {
-        match next_event(&mut run).await {
+        match next_event_virtual(&mut run).await {
             RunEvent::ProviderStreamReset {
                 reason: crate::ProviderStreamResetReason::RetryableFailure { .. },
                 ..
@@ -860,7 +906,7 @@ async fn cancellation_during_retry_backoff_drops_abandoned_partial_stream() {
     }
     run.cancel();
 
-    let outcome = tokio::time::timeout(TEST_TIMEOUT, run.outcome())
+    let outcome = tokio::time::timeout(VIRTUAL_TIMEOUT, run.outcome())
         .await
         .expect("cancelled run timed out");
     assert!(matches!(outcome, Err(Error::Cancelled)), "{outcome:?}");

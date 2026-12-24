@@ -12,6 +12,7 @@ use super::{
     agent_tools::Served,
     driver::render,
     permission::PermissionDecision,
+    person::AskedCall,
     policy::{AcpAgentPolicy, AgentToolCallRef},
 };
 use crate::cli_runtime::{
@@ -46,13 +47,18 @@ impl<'p, P: AcpAgentPolicy> Deciders<'p, P> {
     }
 
     pub(super) fn decide(&self, request: &RequestPermissionRequest) -> PermissionDecision {
-        if self.served_tool((&request.tool_call).into()).is_some() {
+        if self.served_tool(request.into()).is_some() {
             return PermissionDecision::AllowOnce;
         }
         self.policy
             .lock()
             .expect("ACP policy")
             .decide_permission(request)
+    }
+
+    /// The tool call `request` asks for, as a person is asked about it.
+    pub(super) fn asked_call(&self, request: &RequestPermissionRequest) -> AskedCall {
+        self.policy.lock().expect("ACP policy").asked_call(request)
     }
 
     /// Renders `update` with the status the policy reads off it, such as a
@@ -94,7 +100,7 @@ impl<'p, P: AcpAgentPolicy> Deciders<'p, P> {
 
 /// A tool call the run rejected stays failed: a later snapshot that reports
 /// it completed must not turn its card successful.
-fn mark_rejected(update: &mut SessionUpdate, rejected: &HashSet<ToolCallId>) {
+pub(super) fn mark_rejected(update: &mut SessionUpdate, rejected: &HashSet<ToolCallId>) {
     if let SessionUpdate::ToolCallUpdate(call) = update {
         if call.fields.status == Some(ToolCallStatus::Completed)
             && rejected.contains(&call.tool_call_id)

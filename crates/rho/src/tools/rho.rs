@@ -19,11 +19,14 @@ pub(super) fn sdk_bundle(
     max_output_bytes: usize,
     project_trust: ProjectTrusts,
 ) -> super::sdk_registry::StaticToolBundle {
-    super::sdk_registry::StaticToolBundle::new(vec![Arc::new(SdkRho::with_max_output_bytes(
-        diagnostics,
-        max_output_bytes,
-        project_trust,
-    ))])
+    super::sdk_registry::StaticToolBundle::script_only(
+        vec![Arc::new(SdkRho::with_max_output_bytes(
+            diagnostics,
+            max_output_bytes,
+            project_trust,
+        ))],
+        "`rho`: inspect the running harness: its identity, context use, compaction, prompt sources, tools, hooks, config and agent definitions",
+    )
 }
 
 pub(super) struct SdkRho {

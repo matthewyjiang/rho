@@ -1,6 +1,7 @@
-//! The daemon's catalog of saved sessions, as the core reads it: where a
-//! session no job writes works, and the titles of sessions the daemon does
-//! not have loaded, which its job list carries none for.
+//! A daemon's catalog of saved sessions, as the core reads it, on this
+//! machine or a linked one: where a session no job writes works, and the
+//! titles of sessions the daemon does not have loaded, which its job list
+//! carries none for.
 
 use std::{
     collections::{HashMap, HashSet},
@@ -9,7 +10,7 @@ use std::{
 
 use rho_protocol::{methods::SessionList, SessionId, SessionListParams, SessionSummary};
 
-use super::{ControlError, Daemon};
+use super::{router::Reached, ControlError};
 
 /// The catalog page a walk asks for: the daemon's largest
 /// (`rho/session/list` refuses more than 1000).
@@ -20,7 +21,7 @@ const PAGE: u32 = 1000;
 /// when it never did. Each page is one request, for which the daemon reads
 /// its index of those sessions again.
 pub(super) async fn scan<T>(
-    daemon: &Daemon,
+    daemon: &Reached<'_>,
     cwd: Option<&Path>,
     mut visit: impl FnMut(SessionSummary) -> Option<T>,
 ) -> Result<Option<T>, ControlError> {
@@ -54,7 +55,7 @@ pub(super) async fn scan<T>(
 // list --json`, which reads the same index in its own process, lists a
 // workspace's 51 sessions in under 10 ms, and all 505 in 40 ms.
 pub(super) async fn titles<'a>(
-    daemon: &Daemon,
+    daemon: &Reached<'_>,
     wanted: impl IntoIterator<Item = (&'a SessionId, &'a Path)>,
 ) -> Result<HashMap<SessionId, String>, ControlError> {
     let mut workspaces: HashMap<&Path, HashSet<&SessionId>> = HashMap::new();

@@ -6,7 +6,7 @@ use tempfile::TempDir;
 
 use super::super::{
     persistence::{session_dir_in_root, test_transcript},
-    SessionListing, SessionSummary,
+    SessionSummary,
 };
 use super::*;
 
@@ -30,7 +30,7 @@ fn save(root: &Path, cwd: &Path, saved_at: u64, prompts: &[&str]) {
 
 /// The one session saved in `cwd` under `root`, as a list reports it.
 fn listed(root: &Path, cwd: &Path) -> SessionSummary {
-    let sessions = Session::list_in_root_for_test(root, cwd, SessionListing::Everything).unwrap();
+    let sessions = Session::list_in_root_for_test(root, cwd).unwrap();
     let [session] = <[_; 1]>::try_from(sessions).expect("one session is saved");
     session
 }

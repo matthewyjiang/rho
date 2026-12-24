@@ -1,4 +1,4 @@
-use std::{path::Path, process::Command, sync::Arc};
+use std::sync::Arc;
 
 use pretty_assertions::assert_eq;
 use rho_protocol::{self as wire, PullRequestRead, PullRequestTarget};
@@ -9,7 +9,7 @@ use crate::app::{
         jobs::{JobRegistry, JobStore},
         sessions::{
             pull_request_wake::TEST_PULL_REQUEST,
-            test_sessions::{load, Load},
+            test_sessions::{git, load, Load},
             LoadedSession, Sessions,
         },
         wire::session_to_wire,
@@ -52,7 +52,7 @@ fn linked(read: Option<(wire::PullRequestRollup, &str)>) -> wire::LinkedPullRequ
     let mut linked = wire::LinkedPullRequest::new(id.clone(), url, origin, NOW / 1000);
     linked.summary = read.map(|(rollup, updated_at)| {
         let state = wire::PullRequestState::Open;
-        wire::PullRequestSummary::new(
+        let mut summary = wire::PullRequestSummary::new(
             id,
             "Widgets",
             url,
@@ -60,7 +60,10 @@ fn linked(read: Option<(wire::PullRequestRollup, &str)>) -> wire::LinkedPullRequ
             rollup,
             "1a2b3c4d5e6f",
             updated_at,
-        )
+        );
+        summary.mergeable = Some(wire::PullRequestMergeable::Clean);
+        summary.review = Some(wire::PullRequestReview::None);
+        summary
     });
     linked
 }
@@ -122,28 +125,6 @@ async fn a_change_reaches_an_attached_client_once() {
                 wire::SessionPullRequests::new(not_git, vec![linked(Some(failing))]),
             ]
         )
-    );
-}
-
-/// Runs `git args` in `dir`, isolated from the caller's repository and
-/// config.
-fn git(dir: &Path, args: &[&str]) {
-    let mut command = Command::new("git");
-    for name in crate::git::LOCATION_ENV {
-        command.env_remove(name);
-    }
-    let output = command
-        .arg("-C")
-        .arg(dir)
-        .args(["-c", "user.name=rho", "-c", "user.email=rho@example.com"])
-        .args(["-c", "commit.gpgsign=false"])
-        .args(args)
-        .output()
-        .unwrap();
-    assert!(
-        output.status.success(),
-        "git {args:?}: {}",
-        String::from_utf8_lossy(&output.stderr)
     );
 }
 
@@ -214,4 +195,115 @@ async fn a_linked_pull_request_shows_by_the_text_that_linked_it() {
             "{name}"
         );
     }
+}
+
+// Covers: an edit of `[forges]` in config.toml reaches the running daemon's
+// registry without a restart, a host's removal included, while a file that
+// does not load keeps the entries it had.
+// Owner: daemon wiring
+#[tokio::test]
+async fn an_edit_of_the_forges_applies_without_a_restart() {
+    let home = TempDir::new().unwrap();
+    let sessions = daemon_sessions(&home, &ScriptedForge::new());
+    let config = home.path().join("config.toml");
+    let trusted = || async {
+        let trusted = sessions.forges().trusted().await;
+        trusted
+            .into_iter()
+            .map(|served| served.host)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(trusted().await, ["github.com"]);
+
+    std::fs::write(&config, "[forges.\"ghe.example.com\"]\ngh = \"gh\"\n").unwrap();
+    assert_eq!(trusted().await, ["github.com", "ghe.example.com"]);
+
+    std::fs::write(&config, "[forges.\"https://broken\"]\n").unwrap();
+    assert_eq!(trusted().await, ["github.com", "ghe.example.com"]);
+
+    std::fs::write(&config, "").unwrap();
+    assert_eq!(trusted().await, ["github.com"]);
+}
+
+// Covers: while an adapter hangs, a link and an unlink that wait for it
+// hold up no other request on their session, such as its delete; and once
+// it answers, they save no record for the session deleted meanwhile.
+// Owner: daemon session pull requests.
+#[cfg(unix)]
+#[tokio::test]
+async fn a_hanging_adapter_holds_up_no_other_request_on_the_session() {
+    use std::{
+        fs::OpenOptions,
+        io::{Read as _, Write as _},
+    };
+
+    /// Bounds each wait on an explicit signal; never the way a test syncs.
+    const TRIPWIRE: std::time::Duration = std::time::Duration::from_secs(30);
+
+    let Some(home) = super::super::test_sessions::isolated_delete_home() else {
+        return;
+    };
+    let root = TempDir::new().unwrap();
+    let pipe = |name: &str| {
+        let path = root.path().join(name);
+        let made = std::process::Command::new("mkfifo").arg(&path).status();
+        assert!(made.unwrap().success());
+        // Open to write too, so it never reads as ended between two writers.
+        let mut both = OpenOptions::new();
+        both.read(true).write(true).open(path).unwrap()
+    };
+    let (mut started, mut go) = (pipe("started"), pipe("go"));
+    let dir = root.path().display();
+    let adapter = root.path().join("adapter");
+    crate::executable::write_program(
+        &adapter,
+        &format!(
+            "#!/bin/sh\ncat > /dev/null\necho > '{dir}/started'\nread -r go < '{dir}/go'\necho '{{\"protocol\":1,\"name\":\"Slow\"}}'\n"
+        ),
+    );
+    let entry = format!("[forges.\"git.example.com\"]\ncommand = [{adapter:?}]\n");
+    std::fs::write(home.join("config.toml"), entry).unwrap();
+    let jobs = Arc::new(JobRegistry::open(JobStore::open(&home).unwrap()));
+    let sessions = Sessions::new(jobs, &home, ScriptedForge::new());
+    let session = load(&sessions, &root, Load::Saved).await;
+    let id = session_to_wire(session.id.clone());
+
+    let link = wire::SessionPullRequestLinkParams::new(id.clone(), TEST_PULL_REQUEST);
+    let unlink = wire::SessionPullRequestUnlinkParams::new(id.clone(), TEST_PULL_REQUEST);
+    // A thread of its own, which a failed test doesn't wait for.
+    let (both_wait, waiting) = tokio::sync::oneshot::channel();
+    std::thread::spawn(move || {
+        started.read_exact(&mut [0; 2]).unwrap();
+        both_wait.send(()).unwrap();
+    });
+    let delete = async {
+        waiting.await.unwrap();
+        let deleted = sessions.delete(wire::SessionDeleteParams {
+            session: id,
+            unless_attached: true,
+            work: wire::DeleteWork::Refuse,
+        });
+        deleted.await.unwrap();
+        go.write_all(b"\n\n").unwrap();
+    };
+    let (linked, unlinked, ()) = tokio::time::timeout(TRIPWIRE, async {
+        tokio::join!(
+            sessions.pull_request_link(link, NOW),
+            sessions.pull_request_unlink(unlink, NOW),
+            delete
+        )
+    })
+    .await
+    .expect("the delete doesn't wait for the adapter");
+
+    let not_found = Err(Some(wire::ErrorCode::SessionNotFound));
+    assert_eq!(
+        (
+            linked.map(drop).map_err(|error| error.error_code()),
+            unlinked.map(drop).map_err(|error| error.error_code()),
+        ),
+        (not_found, not_found)
+    );
+    let view = sessions.pull_requests.service().view(&session.id, NOW);
+    assert_eq!(view.linked, []);
 }

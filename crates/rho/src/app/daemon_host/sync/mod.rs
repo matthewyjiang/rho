@@ -2,7 +2,8 @@
 //! secret values copied from one daemon to another through a client that
 //! sees only ciphertext, and reverted. [`seal`] owns the recipient keys and
 //! the crypto, [`values`] what each item holds here, [`journal`] what a
-//! sync replaced, [`keys`] and [`mcp`] writing and restoring each kind, and
+//! sync replaced, [`keys`], [`mcp`] and [`mcp_restore`] writing and restoring each kind,
+//! [`stored`] an MCP server's stored secrets as they change with it, and
 //! [`revert`] status and revert over both; this module opens and seals
 //! bundles and runs each request's store work off the async workers.
 //!
@@ -10,7 +11,8 @@
 //! selects, with no client environment: a key held only in a variable is
 //! not saved, so it is not exported. Only API keys are: interactive logins
 //! hold refresh tokens the provider rotates, so a copy could sign both
-//! machines out. MCP values are read from `config.toml`'s `[mcp.servers]`.
+//! machines out. MCP values are read from `config.toml`'s `[mcp.servers]`,
+//! and the secrets its servers name from the same store.
 //!
 //! The sealed plaintext is the JSON array of the values in `items` order,
 //! and the `aad` is the JSON of `items`, so the list a bundle shows in the
@@ -19,14 +21,15 @@
 mod journal;
 mod keys;
 mod mcp;
+mod mcp_restore;
 mod revert;
 mod seal;
+mod stored;
 #[cfg(test)]
 mod test_stores;
 mod values;
 
 use std::{
-    collections::HashSet,
     sync::Arc,
     time::{Instant, SystemTime, UNIX_EPOCH},
 };
@@ -55,8 +58,10 @@ const SUITE: SealSuite = SealSuite::X25519HkdfSha256ChaCha20Poly1305;
 
 /// The daemon's sync state: the recipient keys it issued, and the lock
 /// every journal read and write takes, so a revert's check and its write
-/// see no import between them. Writers outside `rho/sync/*`, such as
-/// `rho/auth/key`, do not take it.
+/// see no import between them. `rho/mcp/secret/*` takes it too, so a
+/// secret stored during a sync is neither lost nor left out of its journal
+/// ([`SecretSync::hold_stored_secrets`]). Other writers outside
+/// `rho/sync/*`, such as `rho/auth/key`, do not take it.
 #[derive(Default)]
 pub(super) struct SecretSync {
     recipients: Arc<seal::Recipients>,
@@ -74,7 +79,7 @@ enum StoreSource {
     #[cfg(test)]
     Fixed {
         keys: Arc<dyn rho_providers::credentials::CredentialStore>,
-        journal: Arc<dyn rho_providers::credentials::CredentialStore>,
+        untracked: Arc<dyn rho_providers::credentials::CredentialStore>,
     },
 }
 
@@ -103,13 +108,32 @@ impl SecretSync {
         settings: &ConfigStore,
     ) -> Result<SyncExportResponse, RpcError> {
         let SyncExportParams {
-            recipient, items, ..
+            recipient,
+            items,
+            mcp_revision,
+            ..
         } = params;
         known_suite(recipient.suite)?;
-        let doc = settings.agent_document()?;
+        if mcp_revision.is_none() && values::any_stored(&items) {
+            return Err(invalid(
+                "a stored MCP secret is exported only with the `mcp_revision` its server was read at",
+            ));
+        }
+        // Held through the second check: the secrets of a set or revert under
+        // way are not all there, or not yet this server's.
+        let _held = self.hold_if_stored(&items).await;
+        let doc = match &mcp_revision {
+            Some(revision) => settings.mcp_document_at(revision)?,
+            None => settings.agent_document()?,
+        };
         let saved = self
-            .offload(move |stores, _| values::saved_values(stores.keys, &doc, items))
+            .offload(move |stores, _| values::saved_values(stores, &doc, items))
             .await?;
+        // Again after the store: a secret stored for a server that changed
+        // meanwhile must not go to the one the client read.
+        if let Some(revision) = &mcp_revision {
+            settings.mcp_document_at(revision)?;
+        }
         let sealed = seal_values(&recipient, saved.items, &saved.values)?;
         tracing::info!(
             sealed = sealed.items.len(),
@@ -128,10 +152,11 @@ impl SecretSync {
     ) -> Result<SyncCompareResponse, RpcError> {
         let SyncCompareParams { sealed, .. } = params;
         let values = open_values(&self.recipients, Instant::now(), &sealed)?;
-        let doc = settings.agent_document()?;
         let items = sealed.items;
+        let _held = self.hold_if_stored(&items).await;
+        let doc = settings.agent_document()?;
         let compared = self
-            .offload(move |stores, _| values::compare_values(stores.keys, &doc, items, &values))
+            .offload(move |stores, _| values::compare_values(stores, &doc, items, &values))
             .await?;
         Ok(SyncCompareResponse::new(compared))
     }
@@ -180,13 +205,31 @@ impl SecretSync {
     pub(super) async fn sweep_journal(&self) {
         let swept = self
             .with_journal(|stores, now| {
-                journal::load(stores.journal, now)
+                journal::load(stores.untracked, now)
                     .map(|_| ())
                     .map_err(|error| internal(format!("could not read the sync journal: {error}")))
             })
             .await;
         if let Err(error) = swept {
             tracing::warn!(error = %error.message, "could not sweep the sync journal");
+        }
+    }
+
+    /// Keeps every sync from reading or writing stored MCP secrets until the
+    /// guard is dropped.
+    pub(super) async fn hold_stored_secrets(&self) -> tokio::sync::MutexGuard<'_, ()> {
+        self.journal.lock().await
+    }
+
+    /// [`Self::hold_stored_secrets`] when `items` name one.
+    async fn hold_if_stored(
+        &self,
+        items: &[SecretItem],
+    ) -> Option<tokio::sync::MutexGuard<'_, ()>> {
+        if values::any_stored(items) {
+            Some(self.hold_stored_secrets().await)
+        } else {
+            None
         }
     }
 
@@ -206,7 +249,7 @@ impl SecretSync {
         &self,
         operation: impl FnOnce(keys::Stores, u64) -> Result<T, RpcError> + Send + 'static,
     ) -> Result<T, RpcError> {
-        let (keys, journal, daemon) = match &self.stores {
+        let (keys, untracked, daemon) = match &self.stores {
             StoreSource::Daemon => {
                 let environment = session_environment(&ClientEnvironment::default())?;
                 (
@@ -216,7 +259,9 @@ impl SecretSync {
                 )
             }
             #[cfg(test)]
-            StoreSource::Fixed { keys, journal } => (Arc::clone(keys), Arc::clone(journal), false),
+            StoreSource::Fixed { keys, untracked } => {
+                (Arc::clone(keys), Arc::clone(untracked), false)
+            }
         };
         off_workers(move || {
             if daemon {
@@ -224,7 +269,7 @@ impl SecretSync {
             }
             let stores = keys::Stores {
                 keys: keys.as_ref(),
-                journal: journal.as_ref(),
+                untracked: untracked.as_ref(),
             };
             operation(stores, unix_now())
         })
@@ -280,7 +325,7 @@ fn open_values(
             "the bundle holds a kind of secret this daemon does not know",
         ));
     }
-    refuse_duplicates(&sealed.items)?;
+    values::check_items(&sealed.items)?;
     let bundle = seal::Sealed {
         encapped_key: sealed.encapped_key.clone(),
         ciphertext: sealed.ciphertext.clone(),
@@ -314,17 +359,6 @@ fn known_suite(suite: SealSuite) -> Result<(), RpcError> {
 
 fn aad(items: &[SecretItem]) -> Result<Vec<u8>, RpcError> {
     serde_json::to_vec(items).map_err(internal)
-}
-
-/// Refuses `items` that name a secret twice, which would leave which value
-/// wins, and what a revert restores, to their order.
-fn refuse_duplicates(items: &[SecretItem]) -> Result<(), RpcError> {
-    let mut seen = HashSet::new();
-    if items.iter().all(|item| seen.insert(item)) {
-        Ok(())
-    } else {
-        Err(invalid("the items name a secret twice"))
-    }
 }
 
 /// The SHA-256 of `value`, which compare and the journal match on.
