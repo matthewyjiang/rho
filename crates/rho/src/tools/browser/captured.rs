@@ -434,16 +434,19 @@ fn request_line(request: &Request) -> String {
         "{} {} {} {}{size}{took}{} {}",
         request.id.0,
         shown(&request.method, 40),
-        outcome(request),
+        outcome(request, /*status_text*/ ""),
         shown(&request.kind, 40).to_lowercase(),
         origin(&request.origin),
         shown(&request.url, LISTED_URL)
     )
 }
 
-/// A request's status and, when it failed, why.
-fn outcome(request: &Request) -> String {
-    let status = request.status.map(|status| status.to_string());
+/// A request's status, with `status_text` unless that is empty, and why it
+/// failed, if it did. Prints `status_text` as given: pass it through [`shown`].
+fn outcome(request: &Request, status_text: &str) -> String {
+    let status = request
+        .status
+        .map(|status| format!("{status} {status_text}").trim_end().to_owned());
     let failure = request.failure.as_ref().map(|failure| {
         let blocked = failure
             .blocked
@@ -485,12 +488,11 @@ fn why_restarted() -> String {
 /// Everything about `request`: its headers and bodies, or its messages.
 async fn one_request(capture: &TabCapture, request: &Request, limit: usize) -> String {
     let mut text = format!(
-        "Request {}: {} {}\n{} {}, started {}{}{}\n",
+        "Request {}: {} {}\n{}, started {}{}{}\n",
         request.id.0,
         shown(&request.method, 40),
         shown(&request.url, 2 * TEXT_BYTES),
-        outcome(request),
-        shown(&request.status_text, 100),
+        outcome(request, &shown(&request.status_text, 100)),
         clock(request.started),
         request
             .took
@@ -513,7 +515,7 @@ async fn one_request(capture: &TabCapture, request: &Request, limit: usize) -> S
             "Request body: {length} bytes, not shown: over the {BODY_BYTES} rho reads of one.\n"
         )),
         // A page can send any amount to where it never arrives.
-        None => text.push_str("Request body: not shown. Its length comes with the headers really sent, which were not seen, so rho does not know that it is small enough to read.\n"),
+        None => text.push_str("Request body: not shown. No content-length was seen for it, so rho does not know that it is small enough to read.\n"),
         Some(_) => {
             let body = answer(capture.request_body(request)).await;
             let body = body.map(|body| (body.post_data, body.base64_encoded));

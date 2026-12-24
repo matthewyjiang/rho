@@ -159,7 +159,7 @@ impl SessionRuntime {
     pub(super) fn stored(&mut self) -> anyhow::Result<Option<&StoredSession>> {
         if let SessionFile::Unsaved(create) = &self.storage.file {
             let stored = create()?;
-            self.built.tools.bind_recall(Some(&stored));
+            self.built.tools.bind_storage(Some(&stored));
             self.storage.tree.saved_as(&stored);
             self.storage.file = SessionFile::Saved(stored);
         }

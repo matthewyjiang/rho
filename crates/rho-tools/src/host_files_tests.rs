@@ -21,7 +21,10 @@ async fn commits_check_text_past_the_input_limit() {
     let route = TextRoute::Host(Arc::clone(&host) as Arc<dyn HostTextFiles>);
 
     let read = route.read(&path, "big.txt").await.is_err();
-    let restored = route.commit(&path, "big.txt", &grown, "small\n").await.ok();
+    let restored = route
+        .commit(&path, "big.txt", grown.as_bytes(), "small\n")
+        .await
+        .ok();
 
     assert_eq!((read, restored), (true, Some("small\n".to_string())));
 }
@@ -49,10 +52,15 @@ async fn host_commits_to_one_path_do_not_interleave() {
 
     let first = tokio::spawn({
         let (route, path) = (route.clone(), path.clone());
-        async move { route.commit(&path, "a.txt", "base\n", "first\n").await.ok() }
+        async move {
+            route
+                .commit(&path, "a.txt", b"base\n", "first\n")
+                .await
+                .ok()
+        }
     });
     held.notified().await;
-    let second = route.commit(&path, "a.txt", "base\n", "second\n");
+    let second = route.commit(&path, "a.txt", b"base\n", "second\n");
     tokio::pin!(second);
     tokio::select! {
         biased;

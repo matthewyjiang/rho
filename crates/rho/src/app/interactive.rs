@@ -190,6 +190,6 @@ async fn run_inner(startup: Startup<'_>) -> anyhow::Result<()> {
         },
     })
     .await;
-    tui::print_exit_receipt(result?.as_ref())?;
+    tui::print_exit_report(&result?)?;
     Ok(())
 }

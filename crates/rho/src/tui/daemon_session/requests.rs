@@ -124,6 +124,30 @@ impl DaemonSession {
             .request_processes(output)
     }
 
+    /// Ask for the session's ended background work without waiting for the
+    /// active turn; it arrives as `BackgroundUpdate::Ended`.
+    pub(in crate::tui) fn request_background_ended(&self) -> anyhow::Result<()> {
+        self.ensure_followed()?;
+        self.requests
+            .as_ref()
+            .expect("attached session has requests")
+            .request_background_ended()
+    }
+
+    /// Ask the daemon to stop `item` of the session's background work
+    /// without waiting for the active turn. Its `Background` event says the
+    /// work ended; a refusal arrives as `BackgroundUpdate::NotStopped`.
+    pub(in crate::tui) fn stop_background(
+        &self,
+        item: rho_protocol::BackgroundItem,
+    ) -> anyhow::Result<()> {
+        self.ensure_followed()?;
+        self.requests
+            .as_ref()
+            .expect("attached session has requests")
+            .stop_background(item)
+    }
+
     /// A blocking delete of saved sessions through the daemon, which can
     /// let go of one it holds open: one answer per id, in order. For the
     /// blocking pool only, never a runtime thread.

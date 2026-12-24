@@ -62,6 +62,12 @@ rewrites `src/install/pin.rs`.
   the next call starts a new one. `Context::opened` returns `Opened::Replaced`
   for a user whose earlier context went with it, so the caller can say its
   tabs are gone.
+- **Downloads on request.** `Manager::context` denies them.
+  `Manager::context_saving` saves them to a directory of the user's under safe
+  names, never over another file, and within limits on each file and on the
+  directory (`downloads`). It reports each one, keeps the browser open while one
+  runs, ends one that gets no new bytes for `STALL_LIMIT`, and deletes what did
+  not finish.
 - **Diagnosed when it won't start.** When the browser exits before it
   answers, the error carries the problems `diagnose::diagnose` found that
   could explain that exit. A browser that could not be run, or that hung,

@@ -378,6 +378,7 @@ impl App {
             | CommandId::Skills
             | CommandId::Agents
             | CommandId::Attach
+            | CommandId::Background
             | CommandId::Changelog
             | CommandId::Diff
             | CommandId::Doctor
@@ -437,6 +438,7 @@ impl App {
             CommandId::Skills => self.execute_skills_command(),
             CommandId::Agents => self.execute_agents_command(),
             CommandId::Attach => self.execute_attach_command(),
+            CommandId::Background => self.execute_background_command(),
             CommandId::Changelog => self.execute_changelog_command(&invocation, terminal),
             CommandId::Diff => self.execute_diff_command(),
             CommandId::Doctor => self.start_doctor_command(),

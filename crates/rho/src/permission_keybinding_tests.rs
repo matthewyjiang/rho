@@ -70,6 +70,50 @@ fn permission_cycle_remaps_reject_collisions() {
     }
 }
 
+// Covers: the background key yields its default to a key another setting
+// took, so no hint names a key that does something else, and an explicit
+// clash fails loudly; between the two yielding keys the explicit one wins.
+// Owner: keybinding configuration parsing
+#[test]
+fn background_key_never_shadows_another_binding() {
+    let both = |cycle: Option<&str>, background: Option<&str>| {
+        Ok((cycle.map(str::to_owned), background.map(str::to_owned)))
+    };
+    let cases = [
+        ("", both(Some("alt+m"), Some("alt+j"))),
+        (
+            "insert_newline = \"alt+j\"",
+            both(Some("alt+m"), /*background*/ None),
+        ),
+        (
+            "cycle_permission_mode = \"alt+j\"",
+            both(Some("alt+j"), /*background*/ None),
+        ),
+        (
+            "open_background = \"alt+m\"",
+            both(/*cycle*/ None, Some("alt+m")),
+        ),
+        ("open_background = \"ctrl+o\"", Err(())),
+        ("open_background = \"ctrl+z\"", Err(())),
+        ("open_background = \"tab\"", Err(())),
+        (
+            "cycle_permission_mode = \"alt+n\"\nopen_background = \"alt+n\"",
+            Err(()),
+        ),
+    ];
+    for (text, expected) in cases {
+        let parsed = toml::from_str::<Keybindings>(text)
+            .map(|keys| {
+                (
+                    keys.cycle_permission_mode.map(|key| key.to_string()),
+                    keys.open_background.map(|key| key.to_string()),
+                )
+            })
+            .map_err(|_| ());
+        assert_eq!(parsed, expected, "{text}");
+    }
+}
+
 // Covers: terminals report Shift+Tab as either Tab+Shift or BackTab, sometimes
 // omitting Shift on BackTab; neither encoding may escape the reserved class.
 // Owner: pure composer key classification (BackTab is not a config spelling)
