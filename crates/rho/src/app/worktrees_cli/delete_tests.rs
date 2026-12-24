@@ -1,5 +1,5 @@
 use pretty_assertions::assert_eq;
-use rho_protocol::{WorktreeInFolder, WorktreeLossInFolder, WorktreeVerdict};
+use rho_protocol::{WorktreeInFolder, WorktreeInFolderLoss, WorktreeLossInFolder, WorktreeVerdict};
 use tempfile::TempDir;
 
 use super::*;
@@ -45,6 +45,11 @@ fn commits_are_lost_only_from_a_detached_head() {
         verdict: WorktreeVerdict::Dirty,
         stale: false,
     };
+    let within_loss = |changed, untracked, commits| WorktreeInFolderLoss::Worktree {
+        changed,
+        untracked,
+        commits,
+    };
     let lost = |path: &str, loss| WorktreeLossInFolder::new(path.into(), loss);
 
     assert_eq!(
@@ -60,9 +65,9 @@ fn commits_are_lost_only_from_a_detached_head() {
                 &several,
                 &WorktreeLoss::Worktrees {
                     worktrees: vec![
-                        lost("api", loss(1, 0, 2)),
-                        lost("web", loss(0, 0, 1)),
-                        lost("away", WorktreeLoss::Leftover { files: 2 }),
+                        lost("api", within_loss(1, 0, 2)),
+                        lost("web", within_loss(0, 0, 1)),
+                        lost("away", WorktreeInFolderLoss::Leftover { files: 2 }),
                     ],
                     loose_files: 3,
                 }
@@ -105,7 +110,7 @@ fn a_loss_this_rho_does_not_know_keeps_the_folder() {
             kept(WorktreeLoss::Worktrees {
                 worktrees: vec![WorktreeLossInFolder::new(
                     "api".into(),
-                    WorktreeLoss::Unknown
+                    WorktreeInFolderLoss::Unknown
                 )],
                 loose_files: 0,
             }),

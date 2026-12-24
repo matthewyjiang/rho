@@ -25,7 +25,7 @@ use std::{
     time::{SystemTime, UNIX_EPOCH},
 };
 
-use rho_protocol::{WorktreeLoss, WorktreeLossInFolder};
+use rho_protocol::{WorktreeInFolderLoss, WorktreeLoss, WorktreeLossInFolder};
 use sha2::{Digest as _, Sha256};
 use tokio::io::AsyncWriteExt as _;
 
@@ -241,9 +241,12 @@ pub(crate) async fn survey(dir: &Path, folder: &mut Folder) -> Result<Survey, Un
     }
     match folder {
         Folder::Worktree(linked, head) => {
-            let (survey, surveyed) = linked.survey(dir).await?;
+            let (loss, seen, surveyed) = linked.survey(dir).await?;
             *head = surveyed;
-            Ok(survey)
+            Ok(Survey {
+                loss: loss.into(),
+                seen,
+            })
         }
         Folder::Worktrees(worktrees) => survey_worktrees(dir, worktrees).await,
         Folder::Leftover => {
@@ -283,13 +286,13 @@ async fn survey_worktrees(dir: &Path, worktrees: &mut [InFolder]) -> Result<Surv
             ..
         } = worktree;
         let surveyed = linked.survey(&dir.join(&*place)).await;
-        let (survey, now) =
+        let (loss, seen, now) =
             surveyed.map_err(|unfit| Unfit::InWorktree(place.clone(), Box::new(unfit)))?;
         *head = now;
         add(&mut digest, place.as_os_str().as_encoded_bytes());
         add(&mut digest, linked.admin.as_os_str().as_encoded_bytes());
-        add(&mut digest, survey.seen.as_bytes());
-        losses.push(WorktreeLossInFolder::new(place.clone(), survey.loss));
+        add(&mut digest, seen.as_bytes());
+        losses.push(WorktreeLossInFolder::new(place.clone(), loss));
     }
     let mut loose = found.files;
     // The deepest first: one may be in another.
@@ -308,7 +311,7 @@ async fn survey_worktrees(dir: &Path, worktrees: &mut [InFolder]) -> Result<Surv
         let files = files.len() as u64;
         losses.push(WorktreeLossInFolder::new(
             place,
-            WorktreeLoss::Leftover { files },
+            WorktreeInFolderLoss::Leftover { files },
         ));
     }
     add(&mut digest, b"loose");
@@ -484,8 +487,9 @@ impl Linked {
         .map(drop)
     }
 
-    /// What deleting it, now at `dir`, loses, and the head that is of.
-    async fn survey(&self, dir: &Path) -> Result<(Survey, Head), Unfit> {
+    /// What deleting it, now at `dir`, loses, what stands for that as
+    /// [`Survey::seen`] does, and the head it is of.
+    async fn survey(&self, dir: &Path) -> Result<(WorktreeInFolderLoss, String, Head), Unfit> {
         self.refuse_hidden_commits().await?;
         self.refuse_unfinished().await?;
         let head = self.head().await?;
@@ -522,15 +526,12 @@ impl Linked {
             add(&mut digest, entry);
         }
         add_files(&mut digest, dir, &status.files);
-        let survey = Survey {
-            loss: WorktreeLoss::Worktree {
-                changed: status.changed,
-                untracked: status.untracked,
-                commits,
-            },
-            seen: hex::encode(digest.finalize()),
+        let loss = WorktreeInFolderLoss::Worktree {
+            changed: status.changed,
+            untracked: status.untracked,
+            commits,
         };
-        Ok((survey, head))
+        Ok((loss, hex::encode(digest.finalize()), head))
     }
 
     /// Refuses a worktree whose repository keeps commits for it that go

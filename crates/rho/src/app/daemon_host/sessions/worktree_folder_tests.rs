@@ -211,10 +211,16 @@ async fn reopen(sessions: &Sessions) -> Result<Restored, String> {
     restored.await.map_err(|error| error.message)
 }
 
-fn within(path: &str, why: WorktreeVerdict) -> WorktreeVerdict {
+fn within(path: &str, why: WorktreeInFolderVerdict) -> WorktreeVerdict {
     WorktreeVerdict::InWorktree {
         path: path.into(),
-        why: Box::new(why),
+        why,
+    }
+}
+
+fn failed_within() -> WorktreeInFolderVerdict {
+    WorktreeInFolderVerdict::Failed {
+        error: String::new(),
     }
 }
 
@@ -224,10 +230,10 @@ fn wordless(verdict: WorktreeVerdict) -> WorktreeVerdict {
         WorktreeVerdict::Failed { .. } => WorktreeVerdict::Failed {
             error: String::new(),
         },
-        WorktreeVerdict::InWorktree { path, why } => WorktreeVerdict::InWorktree {
+        WorktreeVerdict::InWorktree {
             path,
-            why: Box::new(wordless(*why)),
-        },
+            why: WorktreeInFolderVerdict::Failed { .. },
+        } => within(path.to_str().unwrap(), failed_within()),
         other => other,
     }
 }
@@ -245,7 +251,7 @@ async fn a_folder_goes_only_when_all_in_it_may() {
     let failed = || WorktreeVerdict::Failed {
         error: String::new(),
     };
-    let unmerged = || WorktreeVerdict::Unmerged {
+    let unmerged = || WorktreeInFolderVerdict::Unmerged {
         base: "main".to_owned(),
     };
     let merged = || WorktreeVerdict::Merged {
@@ -278,7 +284,7 @@ async fn a_folder_goes_only_when_all_in_it_may() {
         (
             "an edit",
             |shop| std::fs::write(shop.at("libs/auth/one.txt"), "edit").unwrap(),
-            within("libs/auth", WorktreeVerdict::Dirty),
+            within("libs/auth", WorktreeInFolderVerdict::Dirty),
         ),
         (
             "a commit",
@@ -295,7 +301,7 @@ async fn a_folder_goes_only_when_all_in_it_may() {
                 let lock = ["worktree", "lock", at.to_str().unwrap()];
                 git(&shop.repository("web"), &lock);
             },
-            within("web", WorktreeVerdict::Locked),
+            within("web", WorktreeInFolderVerdict::Locked),
         ),
         (
             "a second worktree of one repository, added by hand",
@@ -303,7 +309,7 @@ async fn a_folder_goes_only_when_all_in_it_may() {
                 let added = shop.add("api", "libs/api-2", &["--detach"]);
                 std::fs::write(added.join("notes.txt"), "notes").unwrap();
             },
-            within("libs/api-2", WorktreeVerdict::Dirty),
+            within("libs/api-2", WorktreeInFolderVerdict::Dirty),
         ),
         (
             "a loose file",
@@ -313,7 +319,7 @@ async fn a_folder_goes_only_when_all_in_it_may() {
         (
             "a worktree whose repository is gone",
             |shop| std::fs::rename(shop.repository("web"), shop.root.join("moved")).unwrap(),
-            within("web", failed()),
+            within("web", failed_within()),
         ),
         (
             "a clone",
@@ -334,7 +340,7 @@ async fn a_folder_goes_only_when_all_in_it_may() {
                 let add = ["worktree", "add", "--quiet", at.to_str().unwrap()];
                 git(&shop.at("api/ignored/clone"), &add);
             },
-            within("extra", failed()),
+            within("extra", failed_within()),
         ),
     ];
     let mut found = Vec::new();
@@ -448,8 +454,8 @@ async fn a_delete_takes_what_was_listed_by_repository_and_all_come_back() {
         WorktreeInFolder::new(path.into(), shop.repository(repository), head, verdict)
     };
     let main = || "main".to_owned();
-    let unmerged = WorktreeVerdict::Unmerged { base: main() };
-    let merged = || WorktreeVerdict::Merged { base: main() };
+    let unmerged = WorktreeInFolderVerdict::Unmerged { base: main() };
+    let merged = || WorktreeInFolderVerdict::Merged { base: main() };
     let detached = WorktreeHead::Detached {
         commit: web.clone(),
     };
@@ -463,7 +469,7 @@ async fn a_delete_takes_what_was_listed_by_repository_and_all_come_back() {
                     "libs/auth",
                     "libs/auth",
                     named(BRANCH),
-                    WorktreeVerdict::Dirty
+                    WorktreeInFolderVerdict::Dirty
                 ),
                 one("web", "web", detached, merged()),
             ],
@@ -473,7 +479,7 @@ async fn a_delete_takes_what_was_listed_by_repository_and_all_come_back() {
     );
     let lost = |path: &str, changed, commits| {
         let untracked = 0;
-        let loss = WorktreeLoss::Worktree {
+        let loss = WorktreeInFolderLoss::Worktree {
             changed,
             untracked,
             commits,
@@ -746,7 +752,7 @@ async fn a_worktree_whose_repository_is_away_is_not_dropped_unsaid() {
         panic!("{loss:?}");
     };
     // Its `.git` file too.
-    let left = WorktreeLoss::Leftover { files: 4 };
+    let left = WorktreeInFolderLoss::Leftover { files: 4 };
     let left = rho_protocol::WorktreeLossInFolder::new("web".into(), left);
     assert_eq!(
         (worktrees.len(), worktrees.last(), loose_files),

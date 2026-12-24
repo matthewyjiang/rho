@@ -123,7 +123,7 @@ pub enum WorktreeVerdict {
     /// for `why`. Others in it may too.
     InWorktree {
         path: PathBuf,
-        why: Box<WorktreeVerdict>,
+        why: WorktreeInFolderVerdict,
     },
     /// It is a folder of worktrees that holds this many files outside them,
     /// which no commit has.
@@ -299,7 +299,7 @@ pub struct WorktreeInFolder {
     /// something keeps the folder before each worktree in it is checked,
     /// which the folder's own verdict says.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub verdict: Option<WorktreeVerdict>,
+    pub verdict: Option<WorktreeInFolderVerdict>,
 }
 
 impl WorktreeInFolder {
@@ -308,13 +308,49 @@ impl WorktreeInFolder {
         path: PathBuf,
         origin: PathBuf,
         head: WorktreeHead,
-        verdict: Option<WorktreeVerdict>,
+        verdict: Option<WorktreeInFolderVerdict>,
     ) -> Self {
         Self {
             path,
             origin,
             head,
             verdict,
+        }
+    }
+}
+
+/// What a [`WORKTREE_PRUNE`] finds one worktree of a folder that holds
+/// several to be: what of a [`WorktreeVerdict`] is of that one alone.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+#[non_exhaustive]
+pub enum WorktreeInFolderVerdict {
+    /// As [`WorktreeVerdict::Merged`]. It goes only once all of them are.
+    Merged { base: String },
+    /// As [`WorktreeVerdict::Locked`].
+    Locked,
+    /// As [`WorktreeVerdict::Dirty`].
+    Dirty,
+    /// As [`WorktreeVerdict::Unmerged`].
+    Unmerged { base: String },
+    /// As [`WorktreeVerdict::Failed`].
+    Failed { error: String },
+    /// A value a newer daemon sends that this crate does not know.
+    #[serde(other)]
+    #[schemars(extend("x-rho-other" = true))]
+    Unknown,
+}
+
+impl From<WorktreeInFolderVerdict> for WorktreeVerdict {
+    /// What a folder that is that worktree would be.
+    fn from(verdict: WorktreeInFolderVerdict) -> Self {
+        match verdict {
+            WorktreeInFolderVerdict::Merged { base } => Self::Merged { base },
+            WorktreeInFolderVerdict::Locked => Self::Locked,
+            WorktreeInFolderVerdict::Dirty => Self::Dirty,
+            WorktreeInFolderVerdict::Unmerged { base } => Self::Unmerged { base },
+            WorktreeInFolderVerdict::Failed { error } => Self::Failed { error },
+            WorktreeInFolderVerdict::Unknown => Self::Unknown,
         }
     }
 }
@@ -375,7 +411,7 @@ pub enum WorktreeLoss {
     /// Of a [`WorktreeContents::Worktrees`].
     Worktrees {
         /// What each of them loses, in the order of the contents, then a
-        /// [`Self::Leftover`] for each place where one was whose repository
+        /// [`WorktreeInFolderLoss::Leftover`] for each place where one was whose repository
         /// is gone or away: that one never comes back.
         worktrees: Vec<WorktreeLossInFolder>,
         /// Files outside them, ignored by no repository.
@@ -393,14 +429,52 @@ pub enum WorktreeLoss {
 pub struct WorktreeLossInFolder {
     /// Its [`WorktreeInFolder::path`].
     pub path: PathBuf,
-    /// As for a folder that is that worktree.
-    pub loss: WorktreeLoss,
+    pub loss: WorktreeInFolderLoss,
 }
 
 impl WorktreeLossInFolder {
     /// Builds it from each of its fields.
-    pub fn new(path: PathBuf, loss: WorktreeLoss) -> Self {
+    pub fn new(path: PathBuf, loss: WorktreeInFolderLoss) -> Self {
         Self { path, loss }
+    }
+}
+
+/// What is lost of one worktree, as [`WorktreeLoss`] counts it for a folder
+/// that is that worktree.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+#[non_exhaustive]
+pub enum WorktreeInFolderLoss {
+    /// As [`WorktreeLoss::Worktree`].
+    Worktree {
+        changed: u64,
+        untracked: u64,
+        commits: u64,
+    },
+    /// Every file where a worktree was.
+    Leftover { files: u64 },
+    /// A value a newer daemon sends that this crate does not know.
+    #[serde(other)]
+    #[schemars(extend("x-rho-other" = true))]
+    Unknown,
+}
+
+impl From<WorktreeInFolderLoss> for WorktreeLoss {
+    /// What a folder that is that worktree would lose.
+    fn from(loss: WorktreeInFolderLoss) -> Self {
+        match loss {
+            WorktreeInFolderLoss::Worktree {
+                changed,
+                untracked,
+                commits,
+            } => Self::Worktree {
+                changed,
+                untracked,
+                commits,
+            },
+            WorktreeInFolderLoss::Leftover { files } => Self::Leftover { files },
+            WorktreeInFolderLoss::Unknown => Self::Unknown,
+        }
     }
 }
 
@@ -430,12 +504,45 @@ pub enum WorktreeRefusal {
     /// deleted, for `why`, whose own paths are relative to that worktree.
     InWorktree {
         path: PathBuf,
-        why: Box<WorktreeRefusal>,
+        why: WorktreeInFolderRefusal,
     },
     /// A value a newer daemon sends that this crate does not know.
     #[serde(other)]
     #[schemars(extend("x-rho-other" = true))]
     Unknown,
+}
+
+/// Why one worktree of a folder that holds several can't be deleted: what of
+/// a [`WorktreeRefusal`] is of that one alone.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+#[non_exhaustive]
+pub enum WorktreeInFolderRefusal {
+    /// As [`WorktreeRefusal::Locked`].
+    Locked,
+    /// As [`WorktreeRefusal::HoldsRepository`].
+    HoldsRepository {
+        /// Where, relative to the worktree.
+        path: PathBuf,
+    },
+    /// As [`WorktreeRefusal::Unreadable`].
+    Unreadable { error: String },
+    /// A value a newer daemon sends that this crate does not know.
+    #[serde(other)]
+    #[schemars(extend("x-rho-other" = true))]
+    Unknown,
+}
+
+impl From<WorktreeInFolderRefusal> for WorktreeRefusal {
+    /// Why a folder that is that worktree couldn't be deleted.
+    fn from(why: WorktreeInFolderRefusal) -> Self {
+        match why {
+            WorktreeInFolderRefusal::Locked => Self::Locked,
+            WorktreeInFolderRefusal::HoldsRepository { path } => Self::HoldsRepository { path },
+            WorktreeInFolderRefusal::Unreadable { error } => Self::Unreadable { error },
+            WorktreeInFolderRefusal::Unknown => Self::Unknown,
+        }
+    }
 }
 
 /// Params of [`WORKTREE_DELETE`].

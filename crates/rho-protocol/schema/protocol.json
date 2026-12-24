@@ -30118,7 +30118,7 @@
         "verdict": {
           "anyOf": [
             {
-              "$ref": "#/$defs/WorktreeVerdict"
+              "$ref": "#/$defs/WorktreeInFolderVerdict"
             },
             {
               "type": "null"
@@ -30133,6 +30133,235 @@
         "head"
       ],
       "type": "object"
+    },
+    "WorktreeInFolderLoss": {
+      "anyOf": [
+        {
+          "description": "As [`WorktreeLoss::Worktree`].",
+          "properties": {
+            "changed": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "commits": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "kind": {
+              "const": "worktree",
+              "type": "string"
+            },
+            "untracked": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "kind",
+            "changed",
+            "untracked",
+            "commits"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Every file where a worktree was.",
+          "properties": {
+            "files": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "kind": {
+              "const": "leftover",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "files"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Any other value: one a later protocol minor adds.",
+          "properties": {
+            "kind": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object",
+          "x-rho-other": true
+        }
+      ],
+      "description": "What is lost of one worktree, as [`WorktreeLoss`] counts it for a folder\nthat is that worktree."
+    },
+    "WorktreeInFolderRefusal": {
+      "anyOf": [
+        {
+          "description": "As [`WorktreeRefusal::Locked`].",
+          "properties": {
+            "kind": {
+              "const": "locked",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "As [`WorktreeRefusal::HoldsRepository`].",
+          "properties": {
+            "kind": {
+              "const": "holds_repository",
+              "type": "string"
+            },
+            "path": {
+              "description": "Where, relative to the worktree.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "path"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "As [`WorktreeRefusal::Unreadable`].",
+          "properties": {
+            "error": {
+              "type": "string"
+            },
+            "kind": {
+              "const": "unreadable",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "error"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Any other value: one a later protocol minor adds.",
+          "properties": {
+            "kind": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object",
+          "x-rho-other": true
+        }
+      ],
+      "description": "Why one worktree of a folder that holds several can't be deleted: what of\na [`WorktreeRefusal`] is of that one alone."
+    },
+    "WorktreeInFolderVerdict": {
+      "anyOf": [
+        {
+          "description": "As [`WorktreeVerdict::Merged`]. It goes only once all of them are.",
+          "properties": {
+            "base": {
+              "type": "string"
+            },
+            "kind": {
+              "const": "merged",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "base"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "As [`WorktreeVerdict::Locked`].",
+          "properties": {
+            "kind": {
+              "const": "locked",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "As [`WorktreeVerdict::Dirty`].",
+          "properties": {
+            "kind": {
+              "const": "dirty",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "As [`WorktreeVerdict::Unmerged`].",
+          "properties": {
+            "base": {
+              "type": "string"
+            },
+            "kind": {
+              "const": "unmerged",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "base"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "As [`WorktreeVerdict::Failed`].",
+          "properties": {
+            "error": {
+              "type": "string"
+            },
+            "kind": {
+              "const": "failed",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "error"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Any other value: one a later protocol minor adds.",
+          "properties": {
+            "kind": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object",
+          "x-rho-other": true
+        }
+      ],
+      "description": "What a [`WORKTREE_PRUNE`] finds one worktree of a folder that holds\nseveral to be: what of a [`WorktreeVerdict`] is of that one alone."
     },
     "WorktreeListParams": {
       "description": "Params of [`WORKTREE_LIST`].",
@@ -30228,7 +30457,7 @@
               "type": "integer"
             },
             "worktrees": {
-              "description": "What each of them loses, in the order of the contents, then a\n[`Self::Leftover`] for each place where one was whose repository\nis gone or away: that one never comes back.",
+              "description": "What each of them loses, in the order of the contents, then a\n[`WorktreeInFolderLoss::Leftover`] for each place where one was whose repository\nis gone or away: that one never comes back.",
               "items": {
                 "$ref": "#/$defs/WorktreeLossInFolder"
               },
@@ -30262,8 +30491,7 @@
       "description": "What deleting a folder loses of one worktree in it.",
       "properties": {
         "loss": {
-          "$ref": "#/$defs/WorktreeLoss",
-          "description": "As for a folder that is that worktree."
+          "$ref": "#/$defs/WorktreeInFolderLoss"
         },
         "path": {
           "description": "Its [`WorktreeInFolder::path`].",
@@ -30406,7 +30634,7 @@
               "type": "string"
             },
             "why": {
-              "$ref": "#/$defs/WorktreeRefusal"
+              "$ref": "#/$defs/WorktreeInFolderRefusal"
             }
           },
           "required": [
@@ -30623,7 +30851,7 @@
               "type": "string"
             },
             "why": {
-              "$ref": "#/$defs/WorktreeVerdict"
+              "$ref": "#/$defs/WorktreeInFolderVerdict"
             }
           },
           "required": [

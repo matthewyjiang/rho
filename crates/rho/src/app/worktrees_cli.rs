@@ -176,7 +176,10 @@ fn head_name(head: &WorktreeHead) -> String {
 fn within(worktree: &WorktreeInFolder) -> String {
     let detached = matches!(worktree.head, WorktreeHead::Detached { .. });
     let found = worktree.verdict.as_ref();
-    let found = found.map(|verdict| format!(": {}", verdict_text(verdict, detached)));
+    let found = found.map(|verdict| {
+        let verdict = WorktreeVerdict::from(verdict.clone());
+        format!(": {}", verdict_text(&verdict, detached))
+    });
     format!(
         "{} {} of {}{}",
         delete::shown(&worktree.path.display().to_string()),
@@ -215,7 +218,7 @@ fn verdict_text(verdict: &WorktreeVerdict, detached: bool) -> String {
         WorktreeVerdict::InWorktree { path, why } => format!(
             "{}: {}",
             delete::shown(&path.display().to_string()),
-            verdict_text(why, /*detached*/ false)
+            verdict_text(&why.clone().into(), /*detached*/ false)
         ),
         WorktreeVerdict::LooseFiles { files } => {
             format!("{} outside its worktrees", delete::counted(*files, "file"))

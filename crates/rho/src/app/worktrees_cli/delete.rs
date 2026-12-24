@@ -13,7 +13,7 @@ use anyhow::Context as _;
 use rho_protocol::{
     methods, Client, DaemonFeature, SessionId, SessionListParams, WorktreeContents,
     WorktreeDeleteOutcome, WorktreeDeleteParams, WorktreeDeletion, WorktreeFolder, WorktreeHead,
-    WorktreeListParams, WorktreeLoss, WorktreeRefusal, WorktreeToDelete,
+    WorktreeInFolderLoss, WorktreeListParams, WorktreeLoss, WorktreeRefusal, WorktreeToDelete,
 };
 
 use super::human_bytes;
@@ -180,7 +180,7 @@ pub(super) fn kept_by(deletion: &WorktreeDeletion) -> Option<String> {
         } if worktrees.iter().all(|lost| {
             matches!(
                 lost.loss,
-                WorktreeLoss::Worktree { .. } | WorktreeLoss::Leftover { .. }
+                WorktreeInFolderLoss::Worktree { .. } | WorktreeInFolderLoss::Leftover { .. }
             )
         }) =>
         {
@@ -301,7 +301,7 @@ fn effects(contents: &WorktreeContents, loss: &WorktreeLoss) -> Vec<String> {
             };
             let within = worktrees.iter().map(|lost| {
                 let path = shown(&lost.path.display().to_string());
-                if let WorktreeLoss::Leftover { files } = lost.loss {
+                if let WorktreeInFolderLoss::Leftover { files } = lost.loss {
                     let files = counted(files, "file");
                     return format!("{path}: loses {files}; its repository is gone or away, so it can't be brought back");
                 }
@@ -309,7 +309,7 @@ fn effects(contents: &WorktreeContents, loss: &WorktreeLoss) -> Vec<String> {
                     .iter()
                     .find(|worktree| worktree.path == lost.path)
                     .map(|worktree| &worktree.head);
-                let (loses, keeps) = worktree_effects(head, &lost.loss);
+                let (loses, keeps) = worktree_effects(head, &lost.loss.clone().into());
                 let keeps = keeps.map_or_else(String::new, |keeps| format!("; {keeps}"));
                 format!("{path}: {loses}{keeps}")
             });
@@ -400,7 +400,11 @@ fn refusal(why: &WorktreeRefusal) -> String {
             format!("rho can't tell what would be lost: {}", shown(error))
         }
         WorktreeRefusal::InWorktree { path, why } => {
-            format!("{}: {}", shown(&path.display().to_string()), refusal(why))
+            format!(
+                "{}: {}",
+                shown(&path.display().to_string()),
+                refusal(&why.clone().into())
+            )
         }
         _ => "the daemon gave a reason this rho does not know".to_owned(),
     }

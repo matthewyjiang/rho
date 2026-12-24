@@ -41,7 +41,8 @@ use std::{
 use futures_util::future::join_all;
 use rho_protocol::{
     ErrorCode, RpcError, WorktreeContents, WorktreeDeleteOutcome, WorktreeDeleteResult,
-    WorktreeDeletion, WorktreeFolder, WorktreeRefusal, WorktreeToDelete, WorktreeVerdict,
+    WorktreeDeletion, WorktreeFolder, WorktreeInFolderRefusal, WorktreeRefusal, WorktreeToDelete,
+    WorktreeVerdict,
 };
 
 use super::{
@@ -634,7 +635,7 @@ impl Sessions {
                 if let Some(locked) = worktrees.iter().find(|one| one.linked.locked()) {
                     return Err(WorktreeRefusal::InWorktree {
                         path: locked.place.clone(),
-                        why: Box::new(WorktreeRefusal::Locked),
+                        why: WorktreeInFolderRefusal::Locked,
                     });
                 }
             }
@@ -814,9 +815,15 @@ fn refusal(unfit: Unfit) -> WorktreeRefusal {
     match unfit {
         Unfit::HoldsRepository(path) => WorktreeRefusal::HoldsRepository { path: shown(path) },
         Unfit::Unreadable(error) => WorktreeRefusal::Unreadable { error },
-        Unfit::InWorktree(path, why) => WorktreeRefusal::InWorktree {
-            path,
-            why: Box::new(refusal(*why)),
+        Unfit::InWorktree(place, why) => WorktreeRefusal::InWorktree {
+            path: shown(place),
+            why: match *why {
+                // The second never comes up: none is read inside another.
+                Unfit::HoldsRepository(path) | Unfit::InWorktree(path, _) => {
+                    WorktreeInFolderRefusal::HoldsRepository { path: shown(path) }
+                }
+                Unfit::Unreadable(error) => WorktreeInFolderRefusal::Unreadable { error },
+            },
         },
     }
 }

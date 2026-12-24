@@ -635,6 +635,18 @@ fn enums_marked_open_read_unknown_values_as_unknown() {
             reads_as(unseen_kind(), WorktreeHead::Unknown),
         ),
         (
+            "WorktreeInFolderLoss",
+            reads_as(unseen_kind(), WorktreeInFolderLoss::Unknown),
+        ),
+        (
+            "WorktreeInFolderRefusal",
+            reads_as(unseen_kind(), WorktreeInFolderRefusal::Unknown),
+        ),
+        (
+            "WorktreeInFolderVerdict",
+            reads_as(unseen_kind(), WorktreeInFolderVerdict::Unknown),
+        ),
+        (
             "WorktreeLoss",
             reads_as(unseen_kind(), WorktreeLoss::Unknown),
         ),

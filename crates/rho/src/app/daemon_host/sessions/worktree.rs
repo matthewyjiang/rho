@@ -48,8 +48,8 @@ use std::{
 
 use futures_util::future::join_all;
 use rho_protocol::{
-    ErrorCode, RpcError, SessionWorktree, WorktreeHead, WorktreeRefusal, WorktreeReport,
-    WorktreeVerdict,
+    ErrorCode, RpcError, SessionWorktree, WorktreeHead, WorktreeInFolderRefusal,
+    WorktreeInFolderVerdict, WorktreeRefusal, WorktreeReport, WorktreeVerdict,
 };
 
 use super::{
@@ -684,6 +684,7 @@ impl Sessions {
                     crate::worktree::merge_of(&origin, head.commit()).await
                 })
                 .await
+                .into()
             }
             Folder::Worktrees(worktrees) => verdicts(worktrees, &survey.loss).await.0,
             Folder::Leftover => failed("it is no longer a git worktree"),
@@ -766,11 +767,13 @@ const STOPPING: &str = "the daemon is stopping";
 /// What `merge` finds of a worktree without changes.
 pub(super) async fn merge_verdict(
     merge: impl Future<Output = Result<Merge, WorktreeError>>,
-) -> WorktreeVerdict {
+) -> WorktreeInFolderVerdict {
     match merge.await {
-        Ok(Merge::Merged { base }) => WorktreeVerdict::Merged { base },
-        Ok(Merge::Unmerged { base }) => WorktreeVerdict::Unmerged { base },
-        Err(error) => failed(error),
+        Ok(Merge::Merged { base }) => WorktreeInFolderVerdict::Merged { base },
+        Ok(Merge::Unmerged { base }) => WorktreeInFolderVerdict::Unmerged { base },
+        Err(error) => WorktreeInFolderVerdict::Failed {
+            error: error.to_string(),
+        },
     }
 }
 
@@ -806,19 +809,35 @@ fn kept_by(why: &WorktreeRefusal) -> WorktreeVerdict {
         WorktreeRefusal::InUse => WorktreeVerdict::InUse,
         WorktreeRefusal::Occupied => WorktreeVerdict::Occupied,
         WorktreeRefusal::Locked => WorktreeVerdict::Locked,
-        WorktreeRefusal::HoldsRepository { path } => failed(format!(
-            "it holds another git repository, or a submodule's, at {}",
-            path.display()
-        )),
+        WorktreeRefusal::HoldsRepository { path } => failed(holds_repository(path)),
         WorktreeRefusal::Unreadable { error } => failed(error),
         WorktreeRefusal::InWorktree { path, why } => WorktreeVerdict::InWorktree {
             path: path.clone(),
-            why: Box::new(kept_by(why)),
+            why: match why {
+                WorktreeInFolderRefusal::Locked => WorktreeInFolderVerdict::Locked,
+                WorktreeInFolderRefusal::HoldsRepository { path } => {
+                    WorktreeInFolderVerdict::Failed {
+                        error: holds_repository(path),
+                    }
+                }
+                WorktreeInFolderRefusal::Unreadable { error } => WorktreeInFolderVerdict::Failed {
+                    error: error.clone(),
+                },
+                // As below.
+                _ => WorktreeInFolderVerdict::Failed {
+                    error: "rho can't tell what removing it would lose".to_owned(),
+                },
+            },
         },
         // `WorktreeRefusal` is non-exhaustive; no check of a folder gives
         // the others.
         _ => failed("rho can't tell what removing it would lose"),
     }
+}
+
+fn holds_repository(path: &Path) -> String {
+    let path = path.display();
+    format!("it holds another git repository, or a submodule's, at {path}")
 }
 
 /// A worktree one cleanup pass checks.

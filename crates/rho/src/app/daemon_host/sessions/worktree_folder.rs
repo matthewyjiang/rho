@@ -15,7 +15,10 @@
 
 use std::path::{Path, PathBuf};
 
-use rho_protocol::{ErrorCode, RpcError, WorktreeInFolder, WorktreeLoss, WorktreeVerdict};
+use rho_protocol::{
+    ErrorCode, RpcError, WorktreeInFolder, WorktreeInFolderLoss, WorktreeInFolderVerdict,
+    WorktreeLoss, WorktreeVerdict,
+};
 
 use super::{
     worktree::{failed, merge_verdict, wire_head, Restore, Restored},
@@ -32,7 +35,7 @@ use crate::{
 pub(super) async fn verdicts(
     worktrees: &[InFolder],
     loss: &WorktreeLoss,
-) -> (WorktreeVerdict, Vec<WorktreeVerdict>) {
+) -> (WorktreeVerdict, Vec<WorktreeInFolderVerdict>) {
     let WorktreeLoss::Worktrees {
         worktrees: losses, ..
     } = loss
@@ -41,7 +44,7 @@ pub(super) async fn verdicts(
     };
     let mut verdicts = Vec::with_capacity(worktrees.len());
     for (worktree, lost) in worktrees.iter().zip(losses) {
-        verdicts.push(match kept_by_changes(&lost.loss) {
+        verdicts.push(match kept_within(&lost.loss) {
             Some(kept) => kept,
             None => {
                 merge_verdict(crate::worktree::merge_of(
@@ -59,17 +62,17 @@ pub(super) async fn verdicts(
 /// loses `loss`: merged only when all are.
 fn verdict_of(
     worktrees: &[InFolder],
-    verdicts: &[WorktreeVerdict],
+    verdicts: &[WorktreeInFolderVerdict],
     loss: &WorktreeLoss,
 ) -> WorktreeVerdict {
     let mut bases: Vec<&str> = Vec::new();
     for (worktree, verdict) in worktrees.iter().zip(verdicts) {
         match verdict {
-            WorktreeVerdict::Merged { base } => bases.push(base),
+            WorktreeInFolderVerdict::Merged { base } => bases.push(base),
             kept => {
                 return WorktreeVerdict::InWorktree {
                     path: worktree.place.clone(),
-                    why: Box::new(kept.clone()),
+                    why: kept.clone(),
                 };
             }
         }
@@ -100,7 +103,7 @@ pub(super) fn kept_by_changes(loss: &WorktreeLoss) -> Option<WorktreeVerdict> {
             let within = worktrees.iter().find_map(|worktree| {
                 Some(WorktreeVerdict::InWorktree {
                     path: worktree.path.clone(),
-                    why: Box::new(kept_by_changes(&worktree.loss)?),
+                    why: kept_within(&worktree.loss)?,
                 })
             });
             let loose = (*loose_files > 0).then_some(WorktreeVerdict::LooseFiles {
@@ -108,10 +111,22 @@ pub(super) fn kept_by_changes(loss: &WorktreeLoss) -> Option<WorktreeVerdict> {
             });
             within.or(loose)
         }
-        WorktreeLoss::Leftover { .. } => Some(failed(
-            "it is no longer a git worktree, or its repository is away",
-        )),
         _ => Some(WorktreeVerdict::Dirty),
+    }
+}
+
+/// [`kept_by_changes`] for one worktree in a folder.
+fn kept_within(loss: &WorktreeInFolderLoss) -> Option<WorktreeInFolderVerdict> {
+    match loss {
+        WorktreeInFolderLoss::Worktree {
+            changed: 0,
+            untracked: 0,
+            ..
+        } => None,
+        WorktreeInFolderLoss::Leftover { .. } => Some(WorktreeInFolderVerdict::Failed {
+            error: "it is no longer a git worktree, or its repository is away".to_owned(),
+        }),
+        _ => Some(WorktreeInFolderVerdict::Dirty),
     }
 }
 
@@ -119,7 +134,7 @@ pub(super) fn kept_by_changes(loss: &WorktreeLoss) -> Option<WorktreeVerdict> {
 /// when they weren't checked one by one.
 pub(super) fn described(
     worktrees: &[InFolder],
-    verdicts: Vec<WorktreeVerdict>,
+    verdicts: Vec<WorktreeInFolderVerdict>,
 ) -> Vec<WorktreeInFolder> {
     let verdicts = verdicts.into_iter().map(Some);
     worktrees
