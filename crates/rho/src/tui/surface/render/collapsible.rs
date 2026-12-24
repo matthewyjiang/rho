@@ -15,7 +15,8 @@ const MARKS: usize = 4;
 
 /// The widest block, which leaves titles more than half of the room beside the
 /// marks on the widest surface. A row that needs more has its actions below
-/// its title, so that one long label does not widen the block for them all.
+/// its title, so that a long label or many actions do not widen the block for
+/// every item.
 const WIDEST_BLOCK: usize = (frame_inner(MAX_WIDTH) - MARKS) / 2 - ROW_GAP - 1;
 
 /// What the items of one list share.
@@ -25,7 +26,7 @@ struct List {
     indent: usize,
     /// The width of the block. `None` where it would leave titles half of the
     /// room or less: every item then has its actions below its title.
-    block: Option<usize>,
+    actions_width: Option<usize>,
 }
 
 impl Painter<'_> {
@@ -46,7 +47,8 @@ impl Painter<'_> {
         let list = List {
             width,
             indent,
-            block: (2 * (widest + ROW_GAP) < width.saturating_sub(indent)).then_some(widest),
+            actions_width: (2 * (widest + ROW_GAP) < width.saturating_sub(indent))
+                .then_some(widest),
         };
         let mut block = Block::default();
         for (item, needed) in items.iter().zip(needs) {
@@ -70,12 +72,12 @@ impl Painter<'_> {
         let List { width, indent, .. } = *list;
         let inner = width.saturating_sub(indent).max(1);
         let beside = list
-            .block
-            .filter(|block| !actions.is_empty() && needed <= *block);
+            .actions_width
+            .filter(|shared| !actions.is_empty() && needed <= *shared);
         let room = beside.unwrap_or(inner);
         let in_row = if needed <= room { actions.len() } else { 1 };
         let drawn = self.shared(actions, in_row, room);
-        let head = beside.map_or(width, |used| width - used - ROW_GAP);
+        let head = beside.map_or(width, |shared| width - shared - ROW_GAP);
         let title = self.title(Some(*focus), title, head.saturating_sub(indent).max(1));
         let mut marks = marks(icon.as_deref(), content.is_some());
         marks.spans[0].style = self.label(Some(*focus), marks.spans[0].style);
@@ -85,7 +87,7 @@ impl Painter<'_> {
         let mut block = Block::plain(title).indented(indent);
         block.lines[0].spans.splice(..1, marks.spans);
         match beside {
-            Some(used) => block = Block::beside(vec![(head, block), (used, drawn)]),
+            Some(shared) => block = Block::beside(vec![(head, block), (shared, drawn)]),
             None => block.append(drawn.indented(indent)),
         }
         // A share is too narrow for what an action's checks say.
@@ -142,8 +144,9 @@ impl Painter<'_> {
     }
 
     /// The width that gives each of `actions` an equal share with room for
-    /// the widest. One that holds other components takes a row of its own,
-    /// so it is never drawn to measure.
+    /// the widest. Only buttons, texts, icons, checkboxes and placeholders are
+    /// drawn to measure; anything else counts as too wide, and all of them get
+    /// a row each.
     fn shared_width(&self, actions: &[Node], width: usize) -> usize {
         let widest = actions.iter().map(|action| match action {
             Node::Button { .. }

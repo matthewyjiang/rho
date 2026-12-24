@@ -5,9 +5,11 @@
 //! `ui` call's messages go through once. [`tree`] reads one surface out of
 //! it as a typed [`tree::SurfaceTree`]: what to draw, and the controls the
 //! keyboard reaches, in order. [`render`] turns a tree into transcript
-//! lines, and [`focus`] is where the keyboard is. A [`SurfaceEntry`] holds
-//! a snapshot of its surface, so drawing the transcript stays a function
-//! of its entries; `app` takes a new snapshot after every change.
+//! lines, and [`focus`] is where the keyboard is. [`reconcile`] tells which
+//! of the reader's choices still belong to the same control after an update.
+//! A [`SurfaceEntry`] holds a snapshot of its surface, so drawing the
+//! transcript stays a function of its entries; `app` takes a new snapshot
+//! after every change.
 
 use rho_sdk::ToolCallId;
 

@@ -172,7 +172,7 @@ A call that waits for you gives its surface the keyboard, unless you are typing 
 | --- | --- |
 | `Alt+U` | From the composer, move the keyboard to the latest surface. A key you bound to something else in `[keybindings]` keeps that binding |
 | `Tab` / `Down`, `Shift+Tab` / `Up` | Move to the next or previous control |
-| `Enter` / `Space` | Press a button, toggle a checkbox or a choice, open or close a modal, or start editing a field |
+| `Enter` / `Space` | Press a button, toggle a checkbox or a choice, open or close a modal or a `Collapsible`, or start editing a field |
 | `Left` / `Right` | Move a slider or switch tabs; on other controls, move to the previous or next one |
 | `Enter` / `Esc` while editing | Stop editing the field. `Tab` and `Shift+Tab` stop and move on |
 | `Esc` | Return the keyboard to the composer. During a turn, a second `Esc` aborts the turn as usual |
@@ -198,7 +198,7 @@ The terminal draws these components:
 | `Slider` | `━━━━●──── 3` |
 | `Tabs` | A tab bar with the active tab bold in the accent color over a heavy rule, then that tab's content |
 | `Modal` | Its trigger as `▸ label`, and `▾ label` once opened, with the content in a border below it |
-| `Collapsible` | Enter or Space on `▸ title` expands the content below it. Tab visits its actions, then its content if open. The actions of neighboring items form one block at the right edge, as wide on every row, and the actions of an item share it equally. They fill the width below the titles where the block would leave the titles too little room, and an item whose labels are too long for the block has its actions below its title |
+| `Collapsible` | Enter or Space on `▸ title` expands the content below it. Tab visits its actions, then its content if open. The actions of neighboring items form one block at the right edge, equally wide on every row, and the actions of an item share it equally. They fill the width below the titles where the block would leave the titles too little room, and an item whose actions need more room than the block may take has them below its title |
 | `Icon` | One glyph for each icon name, `◆` for a name without one |
 | `Divider` | A rule |
 | `Image`, `Video`, `AudioPlayer` | One line with the description and the URL |
