@@ -29,10 +29,10 @@ A session keeps its agent's instructions while its conversation goes on, which k
 
 Only the agent's instructions change. The rest of the system prompt, the tools, the model and the permission mode stay as they are. An earlier point of the session's tree still runs on the instructions it had.
 
-These keep their instructions:
+A compaction does not update the instructions of:
 
 - Subagents, workflow agents, and a session you switched with `/agent:`.
-- Sessions on Claude Code, Antigravity or Devin, whose agents compact their conversations themselves. To move a lead there to a new text, start a new session.
+- Sessions on Claude Code, Antigravity, Devin or Kiro, whose agents compact their conversations themselves. A lead on Claude Code keeps the text it started with: start a new session for a new one.
 - A session whose agent is gone, invalid, in a project you have not trusted, or now set to another runtime.
 - A session whose agent went from `prompt: replace` to `extend`, since it runs without Rho's own prompt. Start a new session.
 
