@@ -159,7 +159,7 @@ const WORKSPACE_REWIND_STEPS: &[Step] = &[
     },
     Step::Key(Key::Enter),
     Step::WaitText {
-        text: "conflict  .rho-tui-fixture-output.txt",
+        text: "keep  .rho-tui-fixture-output.txt",
         timeout: SETTLE,
     },
     Step::Key(Key::Enter),

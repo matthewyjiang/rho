@@ -87,15 +87,19 @@ Most editing keys work the way they do in a normal terminal input. Run `/help` f
 | `$` | Open skill autocomplete. Sending the prompt loads every mentioned [skill](/skills#load-a-skill-yourself) first |
 | `up` / `down` | Re-enter previous prompts from this and earlier sessions, or select a command or file while a picker is open |
 | `tab` | Complete the selected command, skill, or file path, or complete a workspace path in shell mode |
+| `shift-tab` | Cycle the active model's reasoning levels and save the choice |
 | `ctrl-p` | Cycle to the next pinned model. `ctrl-shift-p` cycles backward on terminals that report it. Does nothing when no models are pinned |
 | `Alt+M` | Cycle permission modes until Rho exits (not saved); during a turn, queue the next mode. Skips Auto without a classifier; configurable as `cycle_permission_mode` |
 | `Alt+U` | Move the keyboard to the latest [surface](/tools-workspace#surfaces-in-the-terminal-ui) the `ui` tool showed: `tab` and the arrow keys move between its controls, `enter` or `space` operates one, and `esc` returns to the composer |
 | `Alt+S` | Cycle output streaming for this TUI, without saving: live → paragraph → off → live. Works during a turn; configurable as `cycle_streaming_mode` |
 | `enter` | Send a prompt, run a selected slash command, or steer after the current assistant turn while a response is running |
 | `alt-enter` | Queue the composer contents as a follow-up that runs after the current turn ends; while idle, insert a newline. `ctrl-enter` always works as a fallback for terminals that bind `alt-enter` to fullscreen (Windows Terminal, Windows Alacritty, WezTerm). Configurable as `queue_prompt` |
+| `shift-enter` / `ctrl-j` | Insert a newline. `ctrl-j` is configurable as `insert_newline` |
 | `alt-up` | Pull the most recent queued prompt back into the composer for editing |
+| `Alt+Q` | Move to the list of queued prompts: `up` and `down` select, `enter` edits, `delete` removes, and `esc` returns. Configurable as `manage_pending_input` |
 | `ctrl-r` | Search previous prompts, newest first. Type to filter, then `enter` recalls the prompt into the composer; `down` steps forward and back to your draft. Configurable as `search_prompt_history`. Start a new session with `/new`; `reset_conversation` has no default key |
 | `ctrl-f` | Find text in the transcript. See [Find in the transcript](/interactive-tui/transcript#find-in-the-transcript). Configurable as `search_transcript` |
+| `ctrl-o` | Expand or collapse the latest tool output that is cut short. Configurable as `toggle_tool_output` |
 | `pageup` / `pagedown` | Scroll the transcript viewport |
 | `ctrl-g` | Open the current composer text in a non-empty `$VISUAL`, else `$EDITOR` |
 | `ctrl-end` | Jump the transcript viewport back to the bottom |
@@ -103,6 +107,7 @@ Most editing keys work the way they do in a normal terminal input. Run `/help` f
 | left-click and drag | Select transcript text and copy it on release |
 | right-click | Paste clipboard text into the composer |
 | code block `COPY` | Copy the full code block contents |
+| `ctrl-v` / `alt-v` | Paste a clipboard image. `ctrl-v` is configurable as `paste_image` |
 | `ctrl-c` | Clear input, then quit if pressed again |
 | `ctrl-z` | Undo the last composer edit. Typing undoes a word at a time, and a run of `backspace` or `delete` undoes together. Configurable as `undo` |
 | `ctrl-shift-z` | Redo the last undone edit, on terminals that report it. A new edit clears the redo history. Configurable as `redo` |
@@ -240,7 +245,7 @@ Everything clickable reacts when you hover over it. In pickers, prompts, and pal
 - **Questionnaires, approvals, and confirmation prompts:** click a choice to focus it and double-click to confirm it. Clicks are ignored until the prompt has been drawn, so a stray click cannot move an approval off **Deny** before you see it.
 - **`/`, `$`, and `@` palettes:** click a row to select it, and scroll over the palette to move the selection. Double-click completes the row like `tab`; it never runs a command.
 - **Panels and side chat** (`/limits`, `/doctor`, `/hooks`, `/info`, `/spend`, `/side`, and similar): drag across text to copy it, drag the scrollbar to scroll, and click a copy target to copy it.
-- **Status line:** click the model, provider, or reasoning to open `/model`; context, cost, rate, or the cache-warming counter to open `/info`; permission mode to open its picker; and a sign-in warning to open `/login`.
+- **Status line:** click the model or provider to open `/model`; reasoning to cycle its level; context, cost, rate, or the cache-warming counter to open `/info`; permission mode to open its picker; and a sign-in warning to open `/login`.
 - **Attachments:** click the `✕` after a queued attachment's label to remove it. Clicking the preview or label does nothing, and a double click removes only one attachment.
 
 ## Status line

@@ -46,6 +46,11 @@ fn help_items(keybindings: &Keybindings) -> Vec<PickerItem> {
             "Type @ to open workspace file path autocomplete. Keep typing to fuzzy-search, then tab or enter to insert an @path reference.",
         ),
         entry(
+            "$",
+            "Use skill",
+            "Type $ to open skill autocomplete. Tab or Enter inserts the skill; sending the prompt loads it.",
+        ),
+        entry(
             "!",
             "Run shell",
             "Prefix a command with ! to run it in the configured inline shell. Output is shown in the transcript and included in model context. Press tab to complete a workspace path.",
@@ -152,7 +157,7 @@ fn help_items(keybindings: &Keybindings) -> Vec<PickerItem> {
         entry(
             manage_pending,
             "Manage queue",
-            "Open the pending-input panel to inspect, reorder, or remove queued prompts.",
+            "Open the pending-input panel to edit or remove queued prompts.",
         ),
         entry(
             undo,
