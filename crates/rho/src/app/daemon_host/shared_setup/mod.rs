@@ -2,6 +2,9 @@
 //! config.toml; this lock orders the decisions about what may replace it.
 
 mod apply;
+#[cfg(test)]
+#[path = "approval_tests.rs"]
+mod approval_tests;
 mod incoming;
 mod records;
 mod registry;
@@ -39,6 +42,8 @@ pub(in crate::app) struct SharedStore {
     // daemon runs must not advance the same sequence of counts.
     incarnation: Uuid,
     authorize: incoming::Authorize,
+    #[cfg(test)]
+    test_auths: Option<Vec<String>>,
     lock: Mutex<()>,
 }
 
@@ -190,6 +195,8 @@ impl SharedStore {
             incarnation: Uuid::new_v4(),
             lock: Mutex::new(()),
             authorize: incoming::authorize,
+            #[cfg(test)]
+            test_auths: None,
         }
     }
 
@@ -222,6 +229,10 @@ impl SharedStore {
             state.active.as_ref().and_then(Active::recovery).as_deref(),
         )
         .await?;
+        #[cfg(test)]
+        if let Some(auths) = &self.test_auths {
+            snapshot.auths.set(auths.clone()).unwrap();
+        }
         let mut recovered = false;
         if let Some(active) = &mut state.active {
             for (key, item) in &mut active.items {
