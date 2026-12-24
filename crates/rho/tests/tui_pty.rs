@@ -451,6 +451,14 @@ fn mcp_connect_release_starts_the_held_turn() {
     assert_pass("mcp_connect_release");
 }
 
+// Covers: a first turn held during MCP connect is not lost with its session,
+// which was never saved: the next new session has it in the message box.
+// Owner: interactive TUI
+#[test]
+fn mcp_hold_leave_gives_the_prompt_to_the_next_session() {
+    assert_pass("mcp_hold_leave");
+}
+
 // Covers: esc must return a turn held during MCP connect to the composer.
 // Owner: interactive TUI
 #[test]
@@ -2026,6 +2034,14 @@ fn daemon_restores_an_earlier_turn_from_the_tree() {
 #[test]
 fn daemon_tui_switches_the_session_it_follows() {
     assert_pass("daemon_switch");
+}
+
+// Covers: a session is left while its turn runs, and its queued messages and
+// unsent text come back on return, after a kill and after a quit.
+// Owner: interactive TUI as a daemon client
+#[test]
+fn daemon_tui_leaves_a_running_session_and_keeps_unsent_text() {
+    assert_pass("daemon_leave");
 }
 
 // Covers: the TUI opens its daemon session with the first prompt, so an

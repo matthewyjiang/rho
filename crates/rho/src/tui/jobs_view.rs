@@ -38,7 +38,6 @@ use super::{
     overlay_panel::{reveal_panel_cursor, terminal_area, PanelBody, PanelKeyOutcome, PanelState},
     panel_text::indented_wrapped_lines,
     render::{truncate_keep_end, truncate_one_line},
-    session_attach::AttachPhase,
     session_requests::{message, new_session, open, prompt},
     unfollowed_jobs::UnfollowedRead,
     App, ComposerMode, DefaultTerminal, PanelOverlay, Theme,
@@ -911,10 +910,10 @@ impl App {
         }
     }
 
-    /// Attaches the child a closed `/jobs` asked for, in `phase`.
-    pub(super) async fn attach_from_jobs_view(&mut self, phase: AttachPhase<'_>) {
+    /// Attaches the child a closed `/jobs` asked for.
+    pub(super) async fn attach_from_jobs_view(&mut self, terminal: &mut DefaultTerminal) {
         if let Some(child) = self.jobs_view_attach.take() {
-            self.attach_child(child, phase).await;
+            self.attach_child(child, terminal).await;
         }
     }
 }

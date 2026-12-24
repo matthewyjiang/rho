@@ -82,6 +82,7 @@ impl App {
 
     async fn run_inner(&mut self, terminal: &mut DefaultTerminal) -> anyhow::Result<ExitReport> {
         self.show_taken_daemon_views(terminal).await?;
+        self.restore_draft();
         // After the replay the attach already delivered, so the note follows
         // a resumed conversation rather than opening it.
         if let Some(note) = self.info.services.config_upgrade_note.take() {
@@ -240,9 +241,10 @@ impl App {
             }
         }
         self.prompt_history.flush();
+        let queued = self.finish_drafts(terminal).await;
         self.tasks.cancel_all().await;
         self.mcp_argument_completions.cancel();
-        Ok(self.exit_report())
+        Ok(self.exit_report(queued))
     }
 
     fn poll_background<'a>(

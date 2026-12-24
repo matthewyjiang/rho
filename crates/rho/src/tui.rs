@@ -1,5 +1,10 @@
 use anyhow::Context as _;
-use std::{collections::VecDeque, path::PathBuf, sync::Arc, time::Duration};
+use std::{
+    collections::{HashMap, VecDeque},
+    path::PathBuf,
+    sync::Arc,
+    time::Duration,
+};
 
 use questionnaire::QuestionnaireCancelReason;
 use synced_backend::{repaint_every_row, DefaultTerminal};
@@ -73,6 +78,7 @@ mod diff_pane;
 mod diff_viewer;
 mod divider;
 mod doctor_overlay;
+mod drafts;
 mod drag_selection;
 mod elapsed;
 pub(crate) mod event_adapter;
@@ -629,6 +635,9 @@ struct App {
     usage: UsageUi,
     model_metadata: Option<ModelMetadata>,
     prompt_history: prompt_history::PromptHistory,
+    drafts: drafts::Drafts,
+    /// The asides of the sessions this TUI left, by session id.
+    left_side_chats: HashMap<String, side_chat::SideChat>,
     /// Turns held until MCP connect settles.
     held_turns: VecDeque<idle_input::HeldTurn>,
     /// Set when a settled `/compact` made the queued prompts runnable.
@@ -695,7 +704,8 @@ struct App {
     /// matching.
     daemon_mcp_offers: mcp_source::DaemonMcpOffers,
     command_refresh: command_refresh::CommandRefresh,
-    /// In-memory `/side` aside. Survives overlay close until `/new` or resume.
+    /// In-memory `/side` aside. Survives overlay close, and waits with its
+    /// session while another is followed.
     side_chat: Option<side_chat::SideChat>,
     /// What Herdr last heard about the session, so idle changes are re-sent.
     herdr_sync: herdr_resume::HerdrSync,

@@ -41,6 +41,8 @@ mod daemon_jobs_problems;
 mod daemon_jobs_view;
 #[cfg(unix)]
 mod daemon_lazy_session;
+#[cfg(unix)]
+mod daemon_leave;
 mod daemon_login;
 mod daemon_mcp;
 #[cfg(unix)]
@@ -205,8 +207,8 @@ use login::{
 };
 use markdown_stream::{MARKDOWN_HEADINGS_SCENARIO, STREAMING_MARKDOWN_STABILITY_SCENARIO};
 use mcp::{
-    MCP_CONNECTING_SCENARIO, MCP_CONNECT_RELEASE_SCENARIO, MCP_HOLD_TAKE_BACK_SCENARIO,
-    MCP_INVENTORY_SCENARIO, MCP_RELOAD_SCENARIO,
+    MCP_CONNECTING_SCENARIO, MCP_CONNECT_RELEASE_SCENARIO, MCP_HOLD_LEAVE_SCENARIO,
+    MCP_HOLD_TAKE_BACK_SCENARIO, MCP_INVENTORY_SCENARIO, MCP_RELOAD_SCENARIO,
 };
 use mermaid::MERMAID_FLOWCHART_RESIZE_SCENARIO;
 use no_save::NO_SAVE_SESSION_SCENARIO;
@@ -545,6 +547,7 @@ const ALL_SCENARIOS: &[Scenario] = &[
     session_secret::REQUEST_SECRET_SCENARIO,
     MCP_CONNECTING_SCENARIO,
     MCP_CONNECT_RELEASE_SCENARIO,
+    MCP_HOLD_LEAVE_SCENARIO,
     MCP_HOLD_TAKE_BACK_SCENARIO,
     Scenario::new(
         "resume_picker_delete",
@@ -598,6 +601,8 @@ const ALL_SCENARIOS: &[Scenario] = &[
     daemon_workflow_hold::SCENARIO,
     #[cfg(unix)]
     daemon_switch::SCENARIO,
+    #[cfg(unix)]
+    daemon_leave::SCENARIO,
     #[cfg(unix)]
     daemon_lazy_session::SCENARIO,
     daemon_new_session_config::SCENARIO,

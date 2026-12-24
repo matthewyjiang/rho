@@ -124,9 +124,11 @@ impl App {
             self.feed_scrollback(terminal, feed_rows)?;
         }
         self.sync_path_workspace();
+        self.settle_draft();
         self.draw_frame(terminal)?;
         // Rendering queued the path mentions it met; check them off the UI thread.
         self.start_path_check();
+        self.keep_draft();
         Ok(())
     }
 

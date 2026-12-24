@@ -70,7 +70,7 @@ mod jobs_follow;
 mod reads;
 
 enum Request {
-    Configure(SessionChange, Asked, Option<Arc<Link>>),
+    Configure(SessionChange, Asked, Option<Arc<Link>>, Unanswered),
     Fence(oneshot::Sender<anyhow::Result<()>>),
     /// `rho/session/rewind` of `checkpoint`, held to `tip`.
     Rewind {
@@ -90,6 +90,9 @@ enum Request {
         result: oneshot::Sender<anyhow::Result<()>>,
     },
 }
+
+/// Held by a change from when it is queued until it is answered.
+type Unanswered = Arc<()>;
 
 /// Who asked for a change, which decides whether its end is reported.
 enum Asked {
@@ -373,6 +376,7 @@ pub(super) struct DaemonRequests {
     /// Set once a change saved rows, which saves a session that had
     /// nothing saved yet.
     saved_rows: Arc<AtomicBool>,
+    unanswered: Unanswered,
     /// The settings a change sent from here moved, once the daemon took it.
     picks: Arc<Mutex<SettingOrigins>>,
 }
@@ -590,7 +594,7 @@ impl DaemonRequests {
                     Request::Fence(done) => {
                         let _ = done.send(Ok(()));
                     }
-                    Request::Configure(change, asked, pinned) => {
+                    Request::Configure(change, asked, pinned, _unanswered) => {
                         let failure = change_failure(&change);
                         let saves_rows = matches!(
                             change,
@@ -723,7 +727,14 @@ impl DaemonRequests {
             control_task,
             saved_rows,
             picks,
+            unanswered: Unanswered::default(),
         }
+    }
+
+    /// How many changes the daemon has yet to answer. It has at most the
+    /// first; dropping this drops the rest.
+    pub(super) fn unanswered_changes(&self) -> usize {
+        Arc::strong_count(&self.unanswered) - 1
     }
 
     /// The settings a pick sent from here moved, as chosen, once the
@@ -827,7 +838,12 @@ impl DaemonRequests {
         pinned: Option<Arc<Link>>,
     ) -> anyhow::Result<()> {
         self.sender
-            .send(Request::Configure(change, Asked::ByApp { made_on }, pinned))
+            .send(Request::Configure(
+                change,
+                Asked::ByApp { made_on },
+                pinned,
+                Arc::clone(&self.unanswered),
+            ))
             .map_err(|_| anyhow::anyhow!(LOST))
     }
 
@@ -859,6 +875,7 @@ impl DaemonRequests {
                 change,
                 Asked::AtLaunch,
                 /*pinned*/ None,
+                Arc::clone(&self.unanswered),
             ))
             .map_err(|_| anyhow::anyhow!(LOST))
     }

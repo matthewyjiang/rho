@@ -193,6 +193,18 @@ impl QuestionnaireComposer {
         self.attention
     }
 
+    /// Whether the form holds answers the user gave, which closing it loses.
+    pub(super) fn has_answers(&self) -> bool {
+        let asked = self
+            .request
+            .questions()
+            .iter()
+            .map(QuestionnaireFieldState::new);
+        !asked.zip(&self.fields).all(|(asked, field)| {
+            asked.selection == field.selection && asked.other_value == field.other_value
+        })
+    }
+
     /// The questionnaire is the user's now, as when its starter's turn
     /// ended without answering it.
     pub(super) fn ask_user(&mut self) {

@@ -512,6 +512,11 @@ impl InputUi {
         self.history_draft = draft;
     }
 
+    /// The text typed before history was recalled over it.
+    pub(in crate::tui) fn history_draft(&self) -> Option<&InputDraft> {
+        self.history_draft.as_ref()
+    }
+
     pub(in crate::tui) fn take_history_draft(&mut self) -> Option<InputDraft> {
         self.history_draft.take()
     }

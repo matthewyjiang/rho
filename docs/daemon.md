@@ -39,6 +39,7 @@ Stopping the daemon also ends the commands and background processes your session
 `rho` opens the TUI as a client of the daemon. Things that work differently from Rho 2:
 
 - Quitting the TUI leaves a running turn going. The exit message shows `rho --resume <id>`. Run it later to see the reply, even one that finished while the TUI was closed.
+- You can open another session while a turn runs. The turn goes on, and [your unsent text waits](/sessions#leave-a-session) for you.
 - A new session reaches the daemon with its first prompt. If you open `rho` and quit without typing, nothing is left behind.
 - `/model`, `/permissions`, and the other settings commands change the current session. A change you make during a turn applies when the turn ends.
 - A workflow or background process that a turn started keeps running after the turn ends. When it finishes, the daemon starts a new turn that gives the model the result, whether or not a TUI is open. A process started as a service, such as a dev server, starts no turn: its result waits for your next message.
