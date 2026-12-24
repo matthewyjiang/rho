@@ -60,7 +60,7 @@ named = Collapsible("Approve?", Text("Ready"), actions=[Button(Text("Yes"), acti
 row = List(_template($choices, option))
 option = Collapsible("Run?", Text("Ready"), actions=[Button(Text("Go"), action=Event("go"))])"#, "s").unwrap();
     store.apply(&call("start"), "s", &create);
-    for pair in store.tree("s").unwrap().focusables.chunks_exact(2) {
+    for pair in store.tree("s").unwrap().focusables.as_chunks::<2>().0 {
         let group = pair[0].target.clone();
         store.open_section("s", &group, true);
         store.answered("s", group, pair[1].target.clone());
