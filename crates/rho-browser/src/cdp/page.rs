@@ -2,7 +2,9 @@
 
 use super::runtime::ExecutionContextId;
 use super::{Command, Empty, EventKind, FrameId};
-use serde::{Deserialize, Serialize};
+use serde::de::Error as _;
+use serde::{Deserialize, Deserializer, Serialize};
+use serde_json::value::RawValue;
 
 /// `Page.enable`: start sending `Page.*` events for this target.
 #[derive(Debug, Clone, Default, Serialize)]
@@ -263,20 +265,31 @@ pub struct FrameTreeResult {
     pub frame_tree: FrameTree,
 }
 
-#[derive(Debug, Clone, PartialEq, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct FrameTree {
-    pub frame: Frame,
-    #[serde(default)]
-    pub child_frames: Vec<FrameTree>,
-}
+/// The browser's tree of frames as a list: the outermost first, and each frame
+/// after the one it is in.
+#[derive(Debug, Clone, PartialEq)]
+pub struct FrameTree(pub Vec<Frame>);
 
-impl FrameTree {
-    /// The ids of the frame and every one inside it.
-    pub fn ids(&self) -> Vec<FrameId> {
-        let mut ids = vec![self.frame.id.clone()];
-        ids.extend(self.child_frames.iter().flat_map(Self::ids));
-        ids
+impl<'de> Deserialize<'de> for FrameTree {
+    /// Reads one level at a time, since a page may nest its frames deeper than
+    /// `serde_json` reads JSON.
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        #[derive(Deserialize)]
+        #[serde(rename_all = "camelCase")]
+        struct Level {
+            frame: Frame,
+            #[serde(default)]
+            child_frames: Vec<Box<RawValue>>,
+        }
+        let mut frames = Vec::new();
+        let mut next = vec![Level::deserialize(deserializer)?];
+        while let Some(level) = next.pop() {
+            frames.push(level.frame);
+            for child in level.child_frames.iter().rev() {
+                next.push(serde_json::from_str(child.get()).map_err(D::Error::custom)?);
+            }
+        }
+        Ok(Self(frames))
     }
 }
 
@@ -442,3 +455,7 @@ impl Command for ScreencastFrameAck {
     const METHOD: &'static str = "Page.screencastFrameAck";
     type Response = Empty;
 }
+
+#[cfg(test)]
+#[path = "page_tests.rs"]
+mod tests;

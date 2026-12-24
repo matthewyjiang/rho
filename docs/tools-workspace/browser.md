@@ -58,8 +58,8 @@ and frees its place; if it was current, the last tab opened becomes current.
 `read_page` is the usual way in. With no `filter` it lists the elements in the
 viewport; `interactive` keeps only controls, and `all` adds elements outside
 the viewport. `depth` (default 15) and `ref` narrow it to part of the tree.
-References stay valid until the page navigates; a stale one fails with a note
-to read the page again.
+References stay valid until the page navigates, or for an element in a frame,
+until that frame does; a stale one fails with a note to read the page again.
 
 Output is capped at 50,000 bytes, or at the session's
 [`max_output_bytes`](/configuration#tool-output-limit) when that is lower, and says when it was
@@ -69,6 +69,34 @@ Page content reaches the model framed as information from the page's origin,
 not as instructions. Text hidden with `display: none`, `visibility: hidden` or
 `aria-hidden` is left out. Page titles in tab lists are cut at 300
 characters.
+
+What a frame in the page shows, such as a payment form, is nested under the
+frame's line, which names the frame's origin (scheme, host and port) when it
+isn't the page's:
+
+```text
+Iframe "Card details" from "https://pay.example" [ref_12]
+  textbox "Card number" [ref_13]
+```
+
+- **Sandboxed.** A frame that the page denies an origin of its own shows the one
+  of its address, followed by `sandboxed`.
+- **Left out.** Only the line shows for a frame a person couldn't see: hidden,
+  transparent, under 10 pixels wide or high, or off the page's top or left. A read
+  of the viewport also leaves out frames outside it. Reading such a frame by its
+  reference says that it has nothing to show. A frame that something else covers
+  still shows.
+- **Limits.** One frame, with the frames in it, adds at most 5,000 bytes, and all
+  frames together 20,000, so that none crowds out the page. The reply says where
+  something was cut. A read that starts at the frame's reference, or at one inside
+  it, has only the limit of the whole read.
+- **Slow frames.** A frame that doesn't answer within 2 seconds is left out, and
+  the rest of the page still shows. The reply names the first three such frames
+  and counts the others.
+
+`find` searches the same frames. Of equal matches the page's own come first, and
+a match in a frame of another origin names it. `get_page_text` leaves frames out
+and says how many: their raw text could pass for the page's.
 
 ## Console and network
 
@@ -168,23 +196,24 @@ a timer, is not waited for; use `wait` or read the page again.
 
 ### Frames
 
-A click by coordinate and what `type` and `key` send can go to a frame inside
-the page, also one from another origin (scheme, host and port). `read_page`,
-`find` and references don't reach into frames; use a screenshot and
-coordinates there.
+References to elements in frames work like those in the page, for clicks,
+`hover`, `form_input`, `scroll_to` and `file_upload`. A click by coordinate and
+what `type` and `key` send can go to a frame too, also one from another origin.
 
 - **Permission.** When a frame of another origin gets the action, the policy is
   asked about that frame as well as about the page (see
-  [Permissions](#permissions)).
+  [Permissions](#permissions)). `scroll_to` asks about neither, and doesn't let
+  `type` or `key` send keys to the frame.
 - **Typing.** Keys go to whatever has the keyboard focus, and a frame can take
   the focus by script. So `type` and `key` send keys to a frame of another origin
   only if the agent's last action in the tab was in that frame, such as a click
-  on its field. Otherwise they stop, name the frame's origin and say to click the
+  on its field or a `form_input`. Otherwise they stop, name the frame's origin and say to click the
   field first. The same holds after the frame or the tab navigated, or a person
   drove the browser. rho checks this before every key, so a frame that takes the
   focus in the middle of a text gets at most one character of it, and the typing
   stops. If the page takes the focus back before the next check, the typing goes
-  on, and the frame can get another character the next time. A reply that typing
+  on, and the frame can get another character the next time. The reply then says
+  that the focus moved and to check the field, as some characters may be missing. A reply that typing
   stopped says how many characters were typed, never which.
 - **When rho can't tell** which frame would get an action, because the page's
   frames are just changing, one doesn't answer, or a click is within a pixel of a
@@ -329,7 +358,7 @@ both must be allowed. For an `about:srcdoc` frame, that is the address of the
 frame around it, which wrote it. Any other frame without an `http` or `https`
 address goes by its origin, so a `blob:` one by the site that made it, or, with
 no origin either, by its scheme alone, such as `data:`. If the tab has moved to
-another site than the one the policy was asked about, a click or key stops. Plan
+another site than the one the policy was asked about, a page action stops. Plan
 mode refuses page actions, since one can
 submit a form, and still lets the agent load, read and look at pages. Only
 `http` and `https` URLs load. A URL without a scheme is `https`, except

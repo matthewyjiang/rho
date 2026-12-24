@@ -8,6 +8,7 @@
 
 mod sizing;
 
+use super::documents::ANSWER_LIMIT;
 use super::recipient::ActedIn;
 use super::redact;
 use super::refs::{Refs, StaleRef};
@@ -16,16 +17,13 @@ use super::text::TabLine;
 use crate::browser::view::ViewTab;
 use crate::browser::{SessionBrowser, VIEWPORT};
 use rho_browser::capture::{Capture, TabCapture};
-use rho_browser::cdp::dom::{ResolveNode, ScrollIntoViewIfNeeded};
+use rho_browser::cdp::dom::ScrollIntoViewIfNeeded;
 use rho_browser::cdp::page::GetFrameTree;
-use rho_browser::cdp::runtime::{
-    CallArgument, CallFunctionOn, Evaluate, ExecutionContextId, ReleaseObject,
-};
 use rho_browser::cdp::target::{CloseTarget, GetTargets, TargetInfo};
-use rho_browser::cdp::{page::CreateIsolatedWorld, Command};
+use rho_browser::cdp::Command;
 use rho_browser::cdp::{BackendNodeId, BrowserContextId, TargetId};
 use rho_browser::downloads::Downloads;
-use rho_browser::frames::Frame;
+use rho_browser::frames::{Argument, Frame, FramePath};
 use rho_browser::manager::Context;
 use rho_browser::tab::{Dialogs, LoadError, Step, Tab, Viewport, Watch};
 use rho_browser::CdpError;
@@ -53,7 +51,7 @@ const NEXT_FRAMES: &str =
 /// as a consent dialog, so this is what such an action costs. Otherwise two
 /// frames took 33 ms, and up to 122 with a click handler that worked for 100
 /// (chrome-headless-shell 158, Linux).
-const FRAME_LIMIT: Duration = Duration::from_secs(1);
+pub(super) const FRAME_LIMIT: Duration = Duration::from_secs(1);
 
 /// How long one call to the browser may go unanswered before the tool gives
 /// up on it. The slowest call the tools make, reading Wikipedia's 24,324-node
@@ -99,9 +97,6 @@ pub(super) struct OpenTab {
     pub(super) id: String,
     tab: Tab,
     pub(super) refs: Refs,
-    /// The isolated world rho's own scripts run in, and the document it
-    /// belongs to.
-    world: Option<(String, ExecutionContextId)>,
     /// How many loads of the tab are under way, each held by a [`Loading`]:
     /// the tab shows loading until the last one ends.
     loads: Arc<AtomicUsize>,
@@ -535,7 +530,7 @@ impl Tabs {
         if downloads.is_running() {
             let tree = closing.tab.page().call(&GetFrameTree {});
             if let Ok(Ok(tree)) = tokio::time::timeout(FRAMES_LIMIT, tree).await {
-                frames = tree.frame_tree.ids();
+                frames = tree.frame_tree.0.into_iter().map(|it| it.id).collect();
             }
         }
         let index = self
@@ -608,7 +603,6 @@ impl OpenTab {
             id,
             tab,
             refs: Refs::default(),
-            world: None,
             loads: Arc::default(),
             size,
             acted_in: ActedIn::default(),
@@ -616,36 +610,27 @@ impl OpenTab {
         }
     }
 
-    /// The loader of the tab's current document, after which its refs
-    /// follow.
-    pub(super) async fn document(&mut self) -> Result<String, ToolError> {
-        let loader = self
-            .call(&GetFrameTree {})
-            .await?
-            .frame_tree
-            .frame
-            .loader_id;
-        self.refs.follow(&loader);
-        Ok(loader)
-    }
-
-    /// The node `name`, a ref such as `ref_3`, names in the tab's current
-    /// document.
-    pub(super) async fn node<'a>(&mut self, name: &'a str) -> Result<Node<'a>, ToolError> {
-        let loader = self.document().await?;
-        let id = self
-            .refs
-            .node(name, &loader)
-            .map_err(|error| execution(error.to_string()))?;
-        Ok(Node { id, name })
+    /// The node `name`, a ref such as `ref_3`, names in a document the tab
+    /// still shows.
+    pub(super) async fn node<'a>(&self, name: &'a str) -> Result<Node<'a>, ToolError> {
+        let stale = |error: StaleRef| execution(error.to_string());
+        let element = self.refs.element(name).map_err(stale)?;
+        let path = answer(self.tab.path_to(&element.document, ANSWER_LIMIT))
+            .await
+            .map_err(|error| execution(format!("the browser could not do that: {error}")))?
+            .ok_or_else(|| stale(StaleRef(name.to_owned())))?;
+        Ok(Node {
+            path,
+            id: element.node,
+            name,
+        })
     }
 
     /// Resolves after the page has drawn two frames since now, and so has
     /// `frame`, which an input went to, within [`FRAME_LIMIT`].
-    pub(super) async fn drawn(&mut self, frame: Option<&Frame>) -> Result<(), ToolError> {
-        let own = self.tab.page().session_id().clone();
+    pub(super) async fn drawn(&self, frame: Option<&Frame>) -> Result<(), ToolError> {
         // One in the page's process is drawn with the page.
-        let apart = frame.filter(|frame| *frame.session().session_id() != own);
+        let apart = frame.filter(|frame| self.is_apart(frame));
         let frame_drawn = async {
             if let Some(frame) = apart {
                 let drawn = frame.evaluate(NEXT_FRAMES);
@@ -693,29 +678,25 @@ impl OpenTab {
         self.tab.take_dialogs()
     }
 
-    /// Scrolls `node` into view.
+    /// Scrolls `node` into view, in its frame and in those around it.
     pub(super) async fn scroll_into_view(&self, node: &Node<'_>) -> Result<(), ToolError> {
         let command = ScrollIntoViewIfNeeded {
             backend_node_id: node.id,
         };
-        match self.on_node(&command).await? {
-            Some(_) => Ok(()),
-            None => Err(node.stale()),
+        on_node(node.frame().session().call(&command))
+            .await?
+            .ok_or_else(|| node.stale())?;
+        // The browser answers up to 5 ms before the frames around one with a
+        // process of its own are in place (chrome-headless-shell 158, Linux).
+        if self.is_apart(node.frame()) {
+            self.drawn(Some(node.frame())).await?;
         }
+        Ok(())
     }
 
-    /// Sends `command`, about a node, to the tab: `None` when the browser
-    /// refuses it, as for a node the page removed, or for a node it does
-    /// not draw when asked for its box.
-    pub(super) async fn on_node<C: Command>(
-        &self,
-        command: &C,
-    ) -> Result<Option<C::Response>, ToolError> {
-        match within_limit(self.tab.page().call(command)).await {
-            Ok(response) => Ok(Some(response)),
-            Err(CallError::Browser(CdpError::Protocol { .. })) => Ok(None),
-            Err(error) => Err(execution(format!("the browser could not do that: {error}"))),
-        }
+    /// Whether `frame` runs in a process of its own.
+    fn is_apart(&self, frame: &Frame) -> bool {
+        frame.session().session_id() != self.tab.page().session_id()
     }
 
     /// Sends `command` to the tab, failing when it goes unanswered for
@@ -726,101 +707,60 @@ impl OpenTab {
             .map_err(|error| execution(format!("the browser could not do that: {error}")))
     }
 
-    /// rho's isolated world of the tab's document, where the page's own
-    /// scripts cannot change what rho's scripts see.
-    async fn world(&mut self) -> Result<ExecutionContextId, ToolError> {
-        let loader = self.document().await?;
-        if let Some((world_loader, world)) = &self.world {
-            if *world_loader == loader {
-                return Ok(*world);
-            }
-        }
-        let world = self
-            .call(&CreateIsolatedWorld {
-                frame_id: self.tab.frame().clone(),
-                world_name: "rho".to_owned(),
-            })
-            .await?
-            .execution_context_id;
-        self.world = Some((loader, world));
-        Ok(world)
-    }
-
-    /// Runs `expression` in rho's isolated world and returns its value.
-    pub(super) async fn evaluate(&mut self, expression: &str) -> Result<Value, ToolError> {
-        let world = self.world().await?;
-        let evaluated = self
-            .call(&Evaluate {
-                expression: expression.to_owned(),
-                context_id: Some(world),
-                return_by_value: true,
-                await_promise: true,
-                timeout: None,
-            })
-            .await?;
-        if let Some(exception) = evaluated.exception_details {
-            return Err(execution(format!(
-                "the browser could not read the page: {}",
-                exception.text
-            )));
-        }
-        Ok(evaluated.result.value.unwrap_or(Value::Null))
-    }
-
-    /// Calls `function` in rho's isolated world with `node` as `this`, and
-    /// returns its value.
-    pub(super) async fn call_on(
-        &mut self,
-        node: &Node<'_>,
-        function: &str,
-        arguments: Vec<Value>,
-    ) -> Result<Value, ToolError> {
-        let world = self.world().await?;
-        let resolve = ResolveNode {
-            backend_node_id: node.id,
-            execution_context_id: world,
-        };
-        let object = self
-            .on_node(&resolve)
-            .await?
-            .and_then(|resolved| resolved.object.object_id)
-            .ok_or_else(|| node.stale())?;
-        let called = self
-            .call(&CallFunctionOn {
-                function_declaration: function.to_owned(),
-                object_id: object.clone(),
-                arguments: arguments
-                    .into_iter()
-                    .map(|value| CallArgument { value })
-                    .collect(),
-                return_by_value: true,
-                await_promise: false,
-            })
-            .await;
-        // Best effort: the handle goes with the document anyway.
-        let _ = answer(self.tab.page().call(&ReleaseObject { object_id: object })).await;
-        let called = called?;
-        if let Some(exception) = called.exception_details {
-            return Err(execution(format!(
-                "the browser could not do that: {}",
-                exception.text
-            )));
-        }
-        Ok(called.result.value.unwrap_or(Value::Null))
+    /// Runs `expression` in rho's isolated world of the page, where the page's
+    /// own scripts cannot change what rho's see, and returns its value.
+    pub(super) async fn evaluate(&self, expression: &str) -> Result<Value, ToolError> {
+        let evaluated = async { self.tab.page_frame().await?.evaluate(expression).await };
+        answer(evaluated)
+            .await
+            .map_err(|error| execution(format!("the browser could not read the page: {error}")))
     }
 }
 
 /// A node a ref names.
 pub(super) struct Node<'a> {
+    /// The frame whose document has it, with those around it.
+    pub(super) path: FramePath,
     pub(super) id: BackendNodeId,
     /// The ref, such as `ref_3`.
     pub(super) name: &'a str,
 }
 
 impl Node<'_> {
+    pub(super) fn frame(&self) -> &Frame {
+        self.path.frame()
+    }
+
+    /// Calls `function` in rho's isolated world of the node's frame with the
+    /// node as `this`, and returns its value.
+    pub(super) async fn call(
+        &self,
+        function: &str,
+        arguments: Vec<Argument>,
+    ) -> Result<Value, ToolError> {
+        on_node(self.frame().call_on(self.id, function, arguments))
+            .await?
+            .ok_or_else(|| self.stale())
+    }
+
     /// The error for a node the page no longer has.
     pub(super) fn stale(&self) -> ToolError {
         execution(StaleRef(self.name.to_owned()).to_string())
+    }
+}
+
+/// What a call about a node answers: `None` when the browser refuses it, as
+/// for a node the page removed or whose frame navigated, or for a node it does
+/// not draw when asked for its box.
+pub(super) async fn on_node<T>(
+    call: impl std::future::Future<Output = Result<T, CdpError>>,
+) -> Result<Option<T>, ToolError> {
+    match within_limit(call).await {
+        Ok(response) => Ok(Some(response)),
+        Err(CallError::Browser(
+            CdpError::Protocol { .. } | CdpError::AnotherDocument | CdpError::Detached { .. },
+        )) => Ok(None),
+        Err(error) => Err(execution(format!("the browser could not do that: {error}"))),
     }
 }
 

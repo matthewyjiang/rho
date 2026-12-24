@@ -4,12 +4,10 @@
 //! which hands the page files from the upload directory and nowhere else.
 
 use super::schema::SCRIPT_LIMIT;
-use super::tabs::{execution, Node, OpenTab};
+use super::tabs::{answer, execution, on_node, Node, OpenTab};
 use super::text::{self, READ_LIMIT};
 use rho_browser::cdp::dom::SetFileInputFiles;
-use rho_browser::cdp::runtime::{
-    CallArgument, CallFunctionOn, Evaluate, Evaluated, ReleaseObject, RemoteObject,
-};
+use rho_browser::cdp::runtime::{CallFunctionOn, Evaluate, Evaluated, ReleaseObject, RemoteObject};
 use rho_sdk::tool::ToolError;
 use serde::Deserialize;
 use serde_json::Value;
@@ -68,13 +66,9 @@ struct FileInput {
 }
 
 /// Sets the files of the file input `node` to `files`.
-pub(super) async fn upload(
-    open: &mut OpenTab,
-    node: &Node<'_>,
-    files: &Uploads,
-) -> Result<String, ToolError> {
+pub(super) async fn upload(node: &Node<'_>, files: &Uploads) -> Result<String, ToolError> {
     let element = node.name;
-    let input: FileInput = serde_json::from_value(open.call_on(node, FILE_INPUT, vec![]).await?)
+    let input: FileInput = serde_json::from_value(node.call(FILE_INPUT, vec![]).await?)
         .map_err(|error| execution(format!("the browser answered oddly: {error}")))?;
     if !input.file {
         return Err(execution(format!(
@@ -88,14 +82,26 @@ pub(super) async fn upload(
             files.len()
         )));
     }
+    // Not the node's number, which the frame's next document may use again.
+    let object = on_node(node.frame().object(node.id))
+        .await?
+        .ok_or_else(|| node.stale())?;
     let set = SetFileInputFiles {
         files: files
             .iter()
             .map(|file| file.display().to_string())
             .collect(),
-        backend_node_id: node.id,
+        object_id: object.clone(),
     };
-    open.on_node(&set).await?.ok_or_else(|| node.stale())?;
+    let set = on_node(node.frame().session().call(&set)).await;
+    // Best effort: the handle goes with the document anyway.
+    let _ = answer(
+        node.frame()
+            .session()
+            .call(&ReleaseObject { object_id: object }),
+    )
+    .await;
+    set?.ok_or_else(|| node.stale())?;
     let names: Vec<String> = files
         .iter()
         .map(|file| {
@@ -204,7 +210,7 @@ async fn object_text(open: &OpenTab, object: &RemoteObject) -> String {
         .call(&CallFunctionOn {
             function_declaration: OBJECT_TEXT.to_owned(),
             object_id: object_id.clone(),
-            arguments: Vec::<CallArgument>::new(),
+            arguments: Vec::new(),
             return_by_value: true,
             await_promise: false,
         })

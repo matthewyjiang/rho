@@ -102,10 +102,20 @@ pub(super) fn framed(url: &str, body: &str) -> String {
 /// `text`, or as much of it as fits in `limit` bytes with a note saying it
 /// was cut there and how to read less.
 pub(super) fn fit(text: String, limit: usize, narrower: &str) -> String {
-    if text.len() <= limit {
-        return text;
+    fit_with_notes(text, "", limit, narrower)
+}
+
+/// As [`fit`], with `notes` after the text, which stay when it is cut: they
+/// say what else a read leaves out.
+pub(super) fn fit_with_notes(text: String, notes: &str, limit: usize, narrower: &str) -> String {
+    let notes = match notes.trim_end() {
+        "" => String::new(),
+        notes => format!("\n{notes}"),
+    };
+    if text.len() + notes.len() <= limit {
+        return text + &notes;
     }
-    let note = format!("\n[Cut at {limit} bytes, the most one read returns. {narrower}]");
+    let note = format!("\n[Cut at {limit} bytes, the most one read returns. {narrower}]{notes}");
     let mut end = limit.saturating_sub(note.len());
     while !text.is_char_boundary(end) {
         end -= 1;

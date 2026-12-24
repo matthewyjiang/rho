@@ -266,6 +266,12 @@ fn view_without_footer() -> View {
         (24, [8.0, 2000.0, 1264.0, 18.0]),
         (25, [8.0, 2000.0, 30.0, 18.0]),
     ];
+    let viewport = Rect {
+        x: 0.0,
+        y: 0.0,
+        width: 1280.0,
+        height: 800.0,
+    };
     View::of(
         &DocumentSnapshot {
             nodes: NodeTreeSnapshot {
@@ -278,8 +284,7 @@ fn view_without_footer() -> View {
             scroll_offset_x: 0.0,
             scroll_offset_y: 0.0,
         },
-        1280,
-        800,
+        viewport,
     )
 }
 
@@ -291,10 +296,62 @@ fn read(filter: Filter) -> Read {
     }
 }
 
+fn document(name: &str, tree: Vec<AxNode>) -> Document {
+    Document {
+        id: DocumentId {
+            frame: name.into(),
+            loader: "loader".to_owned(),
+        },
+        tree,
+        view: None,
+        site: None,
+        frames: HashMap::new(),
+    }
+}
+
+/// A document with `elements` as its only ones, each a role and a name, with
+/// node ids from 1. Every document's repeat, as those of frames in processes
+/// of their own do.
+fn flat(name: &str, elements: &[(&str, &str)]) -> Document {
+    let ids: Vec<String> = (1..=elements.len()).map(|id| id.to_string()).collect();
+    let mut nodes = vec![json!({
+        "nodeId": "root",
+        "ignored": false,
+        "role": { "type": "role", "value": "RootWebArea" },
+        "childIds": ids,
+        "backendDOMNodeId": 1000,
+    })];
+    nodes.extend(elements.iter().zip(1..).map(|((role, name), id)| {
+        json!({
+            "nodeId": id.to_string(),
+            "ignored": false,
+            "role": { "type": "role", "value": role },
+            "name": { "type": "computedString", "value": name },
+            "backendDOMNodeId": id,
+        })
+    }));
+    document(name, serde_json::from_value(Value::Array(nodes)).unwrap())
+}
+
+fn holding(mut document: Document, frames: &[(i64, Inside)]) -> Document {
+    let frames = frames
+        .iter()
+        .map(|(owner, inside)| (BackendNodeId(*owner), inside.clone()));
+    document.frames = frames.collect();
+    document
+}
+
+fn from(mut document: Document, origin: &str) -> Document {
+    document.site = Some(Site::from_origin(origin));
+    document
+}
+
 fn rendered(text: &str, cut_at_depth: bool) -> Option<Rendered> {
     Some(Rendered {
         text: text.to_owned(),
         cut_at_depth,
+        frames_left_out: 0,
+        unread: Unread::default(),
     })
 }
 
@@ -304,10 +361,10 @@ fn rendered(text: &str, cut_at_depth: bool) -> Option<Rendered> {
 // Owner: browser page reads
 #[test]
 fn a_page_reads_as_its_elements_with_lasting_refs() {
-    let tree = page();
+    let page = [document("page", page())];
     let mut refs = Refs::default();
     assert_eq!(
-        render(&tree, None, &read(Filter::All), &mut refs),
+        render(&page, 0, &read(Filter::All), &mut refs),
         rendered(
             "\
 main [ref_1]
@@ -324,7 +381,7 @@ contentinfo [ref_7]
         )
     );
     assert_eq!(
-        render(&tree, None, &read(Filter::Interactive), &mut refs),
+        render(&page, 0, &read(Filter::Interactive), &mut refs),
         rendered(
             "\
 link \"to B\" [ref_4]
@@ -341,15 +398,15 @@ checkbox \"Remember\" checked [ref_6]
 // Owner: browser page reads
 #[test]
 fn the_default_read_is_the_viewport() {
-    let tree = page();
-    let view = view_without_footer();
-    let text = |filter| {
-        render(&tree, Some(&view), &read(filter), &mut Refs::default())
+    let mut page = [document("page", page())];
+    let text = |page: &[Document], filter| {
+        render(page, 0, &read(filter), &mut Refs::default())
             .unwrap()
             .text
     };
-    assert!(!text(Filter::Visible).contains("foot"));
-    assert!(text(Filter::All).contains("text \"foot\""));
+    assert!(text(&page, Filter::All).contains("text \"foot\""));
+    page[0].view = Some(view_without_footer());
+    assert!(!text(&page, Filter::Visible).contains("foot"));
 }
 
 // Covers: depth bounds a read and says so, and a ref reads that element's
@@ -357,32 +414,209 @@ fn the_default_read_is_the_viewport() {
 // Owner: browser page reads
 #[test]
 fn depth_and_ref_narrow_a_read() {
-    let tree = page();
+    let page = [document("page", page())];
     let mut refs = Refs::default();
     let shallow = Read {
         depth: 1,
         ..read(Filter::All)
     };
     assert_eq!(
-        render(&tree, None, &shallow, &mut refs),
+        render(&page, 0, &shallow, &mut refs),
         rendered("main [ref_1]\ncontentinfo [ref_2]\n", true)
     );
-    let paragraph = Read {
-        start: Some(BackendNodeId(9)),
+    let start = |node| Read {
+        start: Some(BackendNodeId(node)),
         ..read(Filter::All)
     };
     assert_eq!(
-        render(&tree, None, &paragraph, &mut refs),
+        render(&page, 0, &start(9), &mut refs),
         rendered(
             "paragraph [ref_3]\n  text \"Hello world\"\n  link \"to B\" [ref_4]\n",
             false
         )
     );
-    let gone = Read {
-        start: Some(BackendNodeId(99)),
+    assert_eq!(render(&page, 0, &start(99), &mut refs), None);
+}
+
+// Covers: a frame's content is under its element, whatever role the page gave
+// that, with the origin of another site's; a frame inside is one level deeper;
+// one that is hidden, or shows no elements, keeps its bare line, and one that
+// failed is counted. Node ids that repeat between documents get refs of their
+// own, and a ref to a frame, or into one, reads from there.
+// Owner: browser page reads
+#[test]
+fn frames_read_nested_under_their_elements() {
+    let documents = [
+        holding(
+            flat(
+                "page",
+                &[
+                    ("button", "Buy"),
+                    ("region", "Pay"),
+                    ("Iframe", "hidden"),
+                    ("Iframe", "empty"),
+                    ("Iframe", "stuck"),
+                ],
+            ),
+            &[
+                (2, Inside::Document(1)),
+                (3, Inside::LeftOut),
+                (4, Inside::Document(3)),
+                (5, Inside::Unread("no answer".to_owned())),
+            ],
+        ),
+        from(
+            holding(
+                flat("pay", &[("textbox", "Card"), ("Iframe", "")]),
+                &[(2, Inside::Document(2))],
+            ),
+            "https://pay.example",
+        ),
+        flat("own", &[("button", "Help")]),
+        from(flat("empty", &[]), "https://ads.example"),
+    ];
+    let mut refs = Refs::default();
+    let whole = "\
+button \"Buy\" [ref_1]
+region \"Pay\" from \"https://pay.example\" [ref_2]
+  textbox \"Card\" [ref_3]
+  Iframe [ref_4]
+    button \"Help\" [ref_5]
+Iframe \"hidden\" [ref_6]
+Iframe \"empty\" [ref_7]
+Iframe \"stuck\" [ref_8]
+";
+    let mut stuck = Unread::default();
+    stuck.add("ref_8".to_owned(), "no answer");
+    let with_stuck = |text| {
+        rendered(text, false).map(|rendered| Rendered {
+            unread: stuck.clone(),
+            ..rendered
+        })
+    };
+    assert_eq!(
+        render(&documents, 0, &read(Filter::All), &mut refs),
+        with_stuck(whole)
+    );
+    let controls = "\
+button \"Buy\" [ref_1]
+region \"Pay\" from \"https://pay.example\" [ref_2]
+  textbox \"Card\" [ref_3]
+  Iframe [ref_4]
+    button \"Help\" [ref_5]
+Iframe \"stuck\" [ref_8]
+";
+    assert_eq!(
+        render(&documents, 0, &read(Filter::Interactive), &mut refs),
+        with_stuck(controls)
+    );
+    let from_owner = Read {
+        start: Some(BackendNodeId(2)),
         ..read(Filter::All)
     };
-    assert_eq!(render(&tree, None, &gone, &mut refs), None);
+    assert_eq!(
+        [0, 1].map(|root| render(&documents, root, &from_owner, &mut refs)
+            .unwrap()
+            .text),
+        [
+            "\
+region \"Pay\" from \"https://pay.example\" [ref_2]
+  textbox \"Card\" [ref_3]
+  Iframe [ref_4]
+    button \"Help\" [ref_5]
+",
+            "Iframe [ref_4]\n  button \"Help\" [ref_5]\n",
+        ]
+    );
+    // A depth that ends at the frame's line cuts what is in it.
+    for start in [None, Some(BackendNodeId(2))] {
+        let shallow = Read {
+            start,
+            depth: 1,
+            ..read(Filter::All)
+        };
+        let Rendered {
+            text, cut_at_depth, ..
+        } = render(&documents, 0, &shallow, &mut refs).unwrap();
+        let line = "region \"Pay\" from \"https://pay.example\" [ref_2]\n";
+        assert!(text.contains(line) && !text.contains("Card") && cut_at_depth);
+        assert!(!text.contains(NOTHING_SHOWS), "{text}");
+    }
+    for owner in [3, 4] {
+        let from_empty = Read {
+            start: Some(BackendNodeId(owner)),
+            ..read(Filter::All)
+        };
+        let text = render(&documents, 0, &from_empty, &mut refs).unwrap().text;
+        assert!(
+            text.ends_with(&format!("\n  [{NOTHING_SHOWS}]\n")),
+            "{text}"
+        );
+    }
+}
+
+// Covers: a frame with thousands of elements, itself or in a frame inside it,
+// is cut at whole lines with a note, and the page's own content after it still
+// shows; many frames together stop at their own limit, which the read counts;
+// and a read that starts in a frame is not cut.
+// Owner: browser page reads
+#[test]
+fn frames_cannot_crowd_out_the_page() {
+    let many: Vec<(&str, &str)> = vec![("button", "Win a prize"); 2000];
+    let page = |frames: usize| {
+        let mut elements = vec![("Iframe", "ad"); frames];
+        elements.push(("button", "Checkout"));
+        flat("page", &elements)
+    };
+    let nested = holding(
+        flat("wrapper", &[("Iframe", "inner"), ("button", "after")]),
+        &[(1, Inside::Document(2))],
+    );
+    let read_all = |documents: &[Document]| {
+        render(documents, 0, &read(Filter::All), &mut Refs::default()).unwrap()
+    };
+
+    for documents in [
+        vec![
+            holding(page(1), &[(1, Inside::Document(1))]),
+            flat("ad", &many),
+        ],
+        vec![
+            holding(page(1), &[(1, Inside::Document(1))]),
+            nested,
+            flat("ad", &many),
+        ],
+    ] {
+        let text = read_all(&documents).text;
+        let lines: Vec<&str> = text.lines().collect();
+        assert!(text.len() < FRAME_BYTES + 300, "{} bytes", text.len());
+        assert!(lines[lines.len() - 1].starts_with("button \"Checkout\""));
+        assert!(
+            lines[lines.len() - 2].starts_with("  [Cut here:"),
+            "{}",
+            lines[lines.len() - 2]
+        );
+        let whole = |line: &&str| line.ends_with(']');
+        assert!(lines.iter().all(|line| whole(&line)));
+    }
+
+    let frames: Vec<(i64, Inside)> = (1..=10)
+        .map(|at| (at, Inside::Document(at as usize)))
+        .collect();
+    let mut documents = vec![holding(page(10), &frames)];
+    documents.extend((1..=10).map(|at| flat(&format!("ad {at}"), &many)));
+    let crowded = read_all(&documents);
+    assert!(crowded.text.len() < FRAMES_BYTES + 1500);
+    assert!(crowded.text.contains("\nbutton \"Checkout\""));
+    let cut = crowded.text.matches("[Cut here:").count();
+    assert_eq!(
+        cut + crowded.frames_left_out,
+        10,
+        "each frame is accounted for"
+    );
+
+    let inside = render(&documents, 1, &read(Filter::All), &mut Refs::default()).unwrap();
+    assert_eq!(inside.text.lines().count(), many.len());
 }
 
 // Covers: find matches plain words against roles, names and values, best
@@ -390,15 +624,50 @@ fn depth_and_ref_narrow_a_read() {
 // Owner: browser find
 #[test]
 fn find_matches_plain_descriptions() {
-    let tree = page();
+    let page = [document("page", page())];
     let mut refs = Refs::default();
     assert_eq!(
-        find(&tree, "the search field", 20, &mut refs),
+        find(&page, "the search field", 20, &mut refs),
         ["textbox \"Search docs\" value=\"x\" [ref_1]"]
     );
     assert_eq!(
-        find(&tree, "remember checkbox", 20, &mut refs),
+        find(&page, "remember checkbox", 20, &mut refs),
         ["checkbox \"Remember\" checked [ref_2]"]
     );
-    assert_eq!(find(&tree, "pricing", 20, &mut refs), Vec::<String>::new());
+    assert_eq!(find(&page, "pricing", 20, &mut refs), Vec::<String>::new());
+}
+
+// Covers: find looks into frames and says whose they are, a better match in
+// one comes first, and of equal ones the page's own do, so that a frame full
+// of buttons cannot take all the places; a frame the page's tree does not
+// show is not searched.
+// Owner: browser find
+#[test]
+fn find_puts_the_page_before_its_frames() {
+    let documents = [
+        holding(
+            flat("page", &[("Iframe", "ad"), ("button", "Sign in")]),
+            &[(1, Inside::Document(1)), (77, Inside::Document(2))],
+        ),
+        from(
+            flat(
+                "ad",
+                &[("button", "Sign in"), ("button", "Sign in to win now")],
+            ),
+            "https://ads.example",
+        ),
+        flat("not in the tree", &[("button", "Sign in")]),
+    ];
+    let mut refs = Refs::default();
+    assert_eq!(
+        find(&documents, "sign in", 2, &mut refs),
+        [
+            "button \"Sign in\" [ref_1]",
+            "button \"Sign in\" in frame from \"https://ads.example\" [ref_2]",
+        ]
+    );
+    assert_eq!(
+        find(&documents, "win now", 20, &mut refs),
+        ["button \"Sign in to win now\" in frame from \"https://ads.example\" [ref_3]"]
+    );
 }

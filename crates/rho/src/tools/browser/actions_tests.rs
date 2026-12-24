@@ -63,7 +63,7 @@ fn a_click_lands_on_and_outlines_the_part_of_the_box_in_the_viewport() {
         ),
     ];
     for (case, quads, expected) in cases {
-        let drawn = visible_box(&quads, VIEWPORT).map(|drawn| (drawn.center(), drawn.rect()));
+        let drawn = visible_box(&quads, &[], VIEWPORT).map(|drawn| (drawn.center(), drawn.rect()));
         assert_eq!(drawn, expected, "{case}");
     }
 }

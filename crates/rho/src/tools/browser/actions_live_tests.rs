@@ -102,8 +102,9 @@ impl Fixture {
             .unwrap()["node"]["backendNodeId"]
             .as_i64()
             .unwrap();
-        self.open.document().await.unwrap();
-        self.open.refs.name(BackendNodeId(node))
+        let document = self.open.tab().page_frame().await.unwrap().document;
+        self.open.refs.follow(&document);
+        self.open.refs.name(&document, BackendNodeId(node))
     }
 
     async fn read(&mut self, expression: &str) -> Value {
@@ -497,11 +498,13 @@ async fn form_input_sets_fields_as_a_user_would() {
         ("#fenced", json!("x"), false, untouched.clone()),
         ("#plain", json!("x"), false, untouched.clone()),
     ];
+    let context = denying();
+    let asks = fixture.asks(&context);
     let mut outcomes = Vec::new();
     for (selector, value, _, _) in &cases {
         fixture.reload().await;
         let element = fixture.refer(selector).await;
-        let set = form_input(&mut fixture.open, &element, value).await;
+        let set = form_input(&mut fixture.open, &element, value, &asks).await;
         outcomes.push((*selector, set.is_ok(), fixture.read(state).await));
     }
     let expected: Vec<_> = cases

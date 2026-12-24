@@ -6,7 +6,10 @@
 use super::super::actions::live_tests::{asks, denying};
 use super::super::actions::{self, Act, Pointer, Target};
 use super::super::calls::{BrowserTool, Offer};
+use super::super::reads;
+use super::super::snapshot::Filter;
 use super::super::tabs::{SessionTabs, CALL_LIMIT};
+use super::super::text::READ_LIMIT;
 use super::*;
 use crate::browser::config::BrowserConfig;
 use crate::browser::{Browsers, VIEWPORT};
@@ -19,16 +22,18 @@ use rho_sdk::model::{ContentBlock, ModelIdentity, ModelResponse, ToolCall};
 use rho_sdk::provider::{ScriptedProvider, ScriptedTurn};
 use rho_sdk::tool::ToolErrorKind;
 use rho_sdk::{
-    CapabilityOperation, CapabilityRequest, PolicyDecision, Rho, RunEvent, ScopedWorkspacePolicy,
-    SessionId, SessionOptions, ToolCompletion, UserInput, Workspace, WorkspacePolicy,
+    ApprovalDecision, ApprovalFuture, ApprovalHandler, ApprovalRequest, CapabilityOperation,
+    CapabilityRequest, PolicyDecision, Rho, RhoBuilder, RunEvent, ScopedWorkspacePolicy, SessionId,
+    SessionOptions, ToolCompletion, UserInput, Workspace, WorkspacePolicy,
 };
 use serde_json::{json, Value};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::sync::Notify;
 
-const PAGE_HOST: &str = "127.0.0.1";
-const FRAME_HOST: &str = "127.0.0.2";
+pub(in super::super) const PAGE_HOST: &str = "127.0.0.1";
+pub(in super::super) const FRAME_HOST: &str = "127.0.0.2";
 
 /// A field at `(50, 20)`, and below it a frame with one at `(50, 120)`. Once
 /// the page's field holds three characters, the frame takes the focus.
@@ -81,16 +86,89 @@ const TO_DATA: &str = "<script>location = 'data:text/html,<input>'</script>";
 const AROUND_PAGE: &str = r##"<body style="margin: 0"><iframe src="http://127.0.0.1:PORT/field" style="border: 0; width: 300px; height: 60px"></iframe>"##;
 const AROUND_SRCDOC: &str = r##"<body style="margin: 0"><iframe srcdoc="<body style='margin: 0'><input style='width: 300px; height: 50px'>" style="border: 0; width: 300px; height: 60px"></iframe>"##;
 
-async fn serve() -> u16 {
+/// A frame that the page draws smaller and turned, with a button in it that
+/// counts its clicks in the frame's title, below what the frame shows at first.
+const DRAWN: &str = r##"<body style="margin: 0; height: 3000px">
+<iframe src="http://127.0.0.2:PORT/button"
+  style="position: absolute; left: 100px; top: 1500px; width: 400px; height: 300px; border: 9px solid; transform: scale(0.6) rotate(20deg)"></iframe>"##;
+const COVER: &str = r##"<div id="banner" style="position: fixed; inset: 0"></div>"##;
+/// Frames that show, could show after scrolling, or never do, in an app that
+/// scrolls a part of its page, which is past the first one, and has a log that
+/// starts at its end.
+const PLACES: &str = r##"<body style="margin: 0"><style>iframe { display: block; width: 200px; height: 50px }</style>
+<iframe srcdoc="<button>hidden" style="visibility: hidden"></iframe>
+<iframe srcdoc="<button>faint" style="opacity: 0"></iframe>
+<iframe srcdoc="<button>off the page" style="position: absolute; left: -900px"></iframe>
+<main style="height: 300px; overflow: auto">
+<iframe srcdoc="<button>scrolled past"></iframe>
+<div style="height: 1000px"></div>
+<span style="overflow: hidden"><iframe role="generic" srcdoc="<button>shown"></iframe></span>
+<div style="height: 1000px"></div>
+<iframe srcdoc="<button>further down"></iframe>
+</main>
+<div style="display: flex; flex-direction: column-reverse; height: 100px; overflow: auto">
+<div style="height: 1000px; flex: none"></div>
+<iframe srcdoc="<button>further up a log" style="flex: none"></iframe>
+</div><script>document.querySelector('main').scrollTop = 1000</script>"##;
+const BUTTON: &str = r##"<title>0</title><body style="margin: 0; height: 2000px">
+<button onclick="document.title++" style="position: absolute; left: 200px; top: 900px">Press</button>"##;
+
+/// A page that moves to another site once a person is asked, with the same
+/// fields there.
+const MOVES: &str = r##"<title>before</title><input id="field"><input id="file" type="file">
+<script>fetch('/go').then(() => location = 'http://127.0.0.2:PORT/moved')</script>"##;
+const MOVED: &str = r##"<title>after</title><input id="field"><input id="file" type="file">
+<script>fetch('/arrived')</script>"##;
+
+/// When the page of [`MOVES`] goes, and when it has.
+#[derive(Default)]
+struct Moves {
+    go: Notify,
+    arrived: Notify,
+}
+
+/// Allows everything, once the tab has moved.
+struct Slow(Arc<Moves>);
+
+impl ApprovalHandler for Slow {
+    fn request<'a>(&'a self, _request: ApprovalRequest) -> ApprovalFuture<'a> {
+        Box::pin(async {
+            self.0.go.notify_one();
+            let arrived = tokio::time::timeout(CALL_LIMIT, self.0.arrived.notified());
+            arrived.await.expect("the tab should move");
+            ApprovalDecision::AllowOnce
+        })
+    }
+}
+
+struct AskFirst;
+
+impl WorkspacePolicy for AskFirst {
+    fn evaluate(&self, _request: &CapabilityRequest) -> PolicyDecision {
+        PolicyDecision::RequireApproval {
+            reason: "test".into(),
+        }
+    }
+}
+
+/// A page whose field loses the focus to a frame and gets it back, all in one
+/// script, once it holds three characters.
+const GIVES: &str = r##"<input id="field"
+  oninput="if (value.length === 3) { document.querySelector('iframe').focus(); focus() }">
+<iframe src="http://127.0.0.2:PORT/frame"></iframe>"##;
+
+async fn serve(moves: Arc<Moves>) -> u16 {
     let listener = tokio::net::TcpListener::bind("0.0.0.0:0").await.unwrap();
     let port = listener.local_addr().unwrap().port();
     tokio::spawn(async move {
         while let Ok((mut stream, _)) = listener.accept().await {
+            let moves = Arc::clone(&moves);
             tokio::spawn(async move {
                 let mut request = vec![0; 4096];
                 let read = stream.read(&mut request).await.unwrap_or(0);
                 let request = String::from_utf8_lossy(&request[..read]).into_owned();
                 let turns = PAGE.replace("/frame", "/turning");
+                let covered = format!("{DRAWN}{COVER}");
                 let body = match request.split_whitespace().nth(1) {
                     Some("/frame") => FRAME,
                     Some("/turns") => &turns,
@@ -105,6 +183,21 @@ async fn serve() -> u16 {
                     Some("/to-data") => TO_DATA,
                     Some("/around-page") => AROUND_PAGE,
                     Some("/around-srcdoc") => AROUND_SRCDOC,
+                    Some("/drawn") => DRAWN,
+                    Some("/covered") => &covered,
+                    Some("/button") => BUTTON,
+                    Some("/places") => PLACES,
+                    Some("/gives") => GIVES,
+                    Some("/moves") => MOVES,
+                    Some("/moved") => MOVED,
+                    Some("/go") => {
+                        moves.go.notified().await;
+                        ""
+                    }
+                    Some("/arrived") => {
+                        moves.arrived.notify_one();
+                        ""
+                    }
                     _ => PAGE,
                 };
                 let body = body.replace("PORT", &port.to_string());
@@ -136,15 +229,16 @@ impl WorkspacePolicy for Hosts {
 }
 
 /// A session with one tab.
-struct Fixture {
+pub(in super::super) struct Fixture {
     home: tempfile::TempDir,
-    browsers: Arc<Browsers>,
-    tabs: Arc<SessionTabs>,
+    pub(in super::super) browsers: Arc<Browsers>,
+    pub(in super::super) tabs: Arc<SessionTabs>,
     port: u16,
+    moves: Arc<Moves>,
 }
 
 impl Fixture {
-    async fn new(isolated: bool, path: &str) -> Self {
+    pub(in super::super) async fn new(isolated: bool, path: &str) -> Self {
         let home = tempfile::tempdir().unwrap();
         let executable: PathBuf = std::env::var_os("RHO_BROWSER_EXECUTABLE")
             .expect("needs chrome-headless-shell in RHO_BROWSER_EXECUTABLE")
@@ -165,7 +259,8 @@ impl Fixture {
         .unwrap();
         let browser = Browsers::session(Some(&browsers), &SessionId::new()).unwrap();
         let tabs = Arc::new(SessionTabs::new(browser));
-        let port = serve().await;
+        let moves = Arc::default();
+        let port = serve(Arc::clone(&moves)).await;
         let mut held = tabs.hold().await.unwrap();
         let context = Arc::clone(&held.context);
         let open = held.tabs.open(&context).await.unwrap();
@@ -178,16 +273,39 @@ impl Fixture {
             browsers,
             tabs,
             port,
+            moves,
         }
     }
 
     /// Makes `calls` in a session that may act on `hosts`: why each failed,
     /// and what the policy was asked.
-    async fn call(
+    pub(in super::super) async fn call(
         &self,
         hosts: &[&str],
         calls: &[(Action, Value)],
     ) -> (Vec<Option<ToolErrorKind>>, Vec<String>) {
+        let asked = Arc::default();
+        let policy = Hosts {
+            policy: hosts
+                .iter()
+                .fold(ScopedWorkspacePolicy::new(), |policy, host| {
+                    policy.allow_network_host(*host)
+                }),
+            asked: Arc::clone(&asked),
+        };
+        let failures = self
+            .run(Rho::builder().workspace_policy(policy), calls)
+            .await;
+        let asked = asked.lock().unwrap().clone();
+        (failures, asked)
+    }
+
+    /// Makes `calls` in a session of `runtime`: why each failed.
+    async fn run(
+        &self,
+        runtime: RhoBuilder,
+        calls: &[(Action, Value)],
+    ) -> Vec<Option<ToolErrorKind>> {
         let turns = calls.iter().enumerate().map(|(index, (action, input))| {
             let id = format!("call-{index}");
             let call = ToolCall::new(id, action.name().into(), input.clone());
@@ -199,24 +317,27 @@ impl Fixture {
             ModelIdentity::new("scripted", "test", "model"),
             turns.chain([done]),
         );
-        let asked = Arc::default();
-        let mut runtime = Rho::builder()
+        let mut runtime = runtime
             .provider(provider)
-            .workspace(Workspace::new(self.home.path()).unwrap())
-            .workspace_policy(Hosts {
-                policy: hosts
-                    .iter()
-                    .fold(ScopedWorkspacePolicy::new(), |policy, host| {
-                        policy.allow_network_host(*host)
-                    }),
-                asked: Arc::clone(&asked),
-            });
-        for action in [Action::LeftClick, Action::Type] {
+            .workspace(Workspace::new(self.home.path()).unwrap());
+        let actions = [
+            Action::LeftClick,
+            Action::Type,
+            Action::FormInput,
+            Action::ScrollTo,
+            Action::JavascriptExec,
+            Action::FileUpload,
+        ];
+        let offer = Arc::new(Offer {
+            upload_dir: Some(self.home.path().to_owned()),
+            ..Offer::default()
+        });
+        for action in actions {
             runtime = runtime.tool(BrowserTool {
                 tabs: Arc::clone(&self.tabs),
                 action,
                 max_output_bytes: 50_000,
-                offer: Arc::new(Offer::default()),
+                offer: Arc::clone(&offer),
             });
         }
         let runtime = runtime.build().unwrap();
@@ -232,12 +353,11 @@ impl Fixture {
             }
         }
         run.outcome().await.unwrap();
-        let asked = asked.lock().unwrap().clone();
-        (failures, asked)
+        failures
     }
 
     /// What the page's field holds, and the frame's.
-    async fn fields(&self) -> [String; 2] {
+    pub(in super::super) async fn fields(&self) -> [String; 2] {
         let mut held = self.tabs.hold().await.unwrap();
         let tab = held.tabs.get(None).unwrap().tab();
         let frames = tab.frames(CALL_LIMIT).await.unwrap().frames;
@@ -250,7 +370,7 @@ impl Fixture {
     }
 
     /// Waits until no frame shows an address with `path` in it.
-    async fn gone(&self, path: &str) {
+    pub(in super::super) async fn gone(&self, path: &str) {
         let mut held = self.tabs.hold().await.unwrap();
         let tab = held.tabs.get(None).unwrap().tab();
         let gone = async {
@@ -265,7 +385,7 @@ impl Fixture {
         tokio::time::timeout(CALL_LIMIT, gone).await.unwrap();
     }
 
-    fn address(&self, host: &str, path: &str) -> String {
+    pub(in super::super) fn address(&self, host: &str, path: &str) -> String {
         format!("http://{host}:{}{path}", self.port)
     }
 }
@@ -283,12 +403,12 @@ fn isolating(executable: &std::path::Path, dir: &std::path::Path) -> PathBuf {
     script
 }
 
-fn click(x: u32, y: u32) -> (Action, Value) {
+pub(in super::super) fn click(x: u32, y: u32) -> (Action, Value) {
     let target = json!({ "type": "coordinate", "x": x, "y": y });
     (Action::LeftClick, json!({ "target": target }))
 }
 
-fn type_text(text: &str) -> (Action, Value) {
+pub(in super::super) fn type_text(text: &str) -> (Action, Value) {
     (Action::Type, json!({ "text": text }))
 }
 
@@ -408,6 +528,94 @@ async fn an_action_stops_when_the_tab_moved_to_another_site() {
     fixture.browsers.close().await;
 }
 
+// Covers: when the tab moves to another site while a person decides about a
+// form_input, a file_upload or a javascript_exec, the call stops and the new
+// page is left alone. Otherwise a site nobody allowed gets a value, a file or a
+// script.
+// Owner: browser tools, as a session runs them
+#[tokio::test]
+#[ignore = "needs chrome-headless-shell in RHO_BROWSER_EXECUTABLE"]
+async fn a_call_stops_when_the_tab_moves_during_its_approval() {
+    let fixture = Fixture::new(/*isolated*/ false, "/").await;
+    std::fs::write(fixture.home.path().join("file.txt"), "file").unwrap();
+    let start = fixture.address(PAGE_HOST, "/moves");
+    let by_ref = |name| json!({ "type": "ref", "ref": name });
+    let calls = [
+        (
+            Action::FormInput,
+            json!({ "target": by_ref("ref_1"), "value": "set" }),
+        ),
+        (
+            Action::FileUpload,
+            json!({ "target": by_ref("ref_2"), "paths": ["file.txt"] }),
+        ),
+        (
+            Action::JavascriptExec,
+            json!({ "text": "document.title = 'ran'" }),
+        ),
+    ];
+    let mut outcomes = Vec::new();
+    for call in calls {
+        let mut held = fixture.tabs.hold().await.unwrap();
+        let open = held.tabs.get(None).unwrap();
+        open.load(&start).await.unwrap();
+        reads::read_page(open, Filter::All, /*depth*/ 15, None, READ_LIMIT)
+            .await
+            .unwrap();
+        drop(held);
+        let runtime = Rho::builder()
+            .workspace_policy(AskFirst)
+            .approval_handler(Slow(Arc::clone(&fixture.moves)));
+        let action = call.0;
+        let failures = fixture.run(runtime, &[call]).await;
+        let mut held = fixture.tabs.hold().await.unwrap();
+        let open = held.tabs.get(None).unwrap();
+        let state = "[document.title, document.getElementById('field').value, document.getElementById('file').files.length]";
+        outcomes.push((action.name(), failures, open.evaluate(state).await.unwrap()));
+    }
+    let stopped = |action: Action| {
+        let failures = vec![Some(ToolErrorKind::Execution)];
+        (action.name(), failures, json!(["after", "", 0]))
+    };
+    assert_eq!(
+        outcomes,
+        [
+            Action::FormInput,
+            Action::FileUpload,
+            Action::JavascriptExec
+        ]
+        .map(stopped)
+    );
+    fixture.browsers.close().await;
+}
+
+// Covers: when the focus goes to another frame and is back before the next
+// key, the reply no longer says that all characters were typed, though one may
+// be missing; without that it does.
+// Owner: browser tools, which frame gets an action
+#[tokio::test]
+#[ignore = "needs chrome-headless-shell in RHO_BROWSER_EXECUTABLE"]
+async fn a_reply_says_when_the_focus_left_mid_text() {
+    for isolated in [false, true] {
+        let fixture = Fixture::new(isolated, "/gives").await;
+        let mut held = fixture.tabs.hold().await.unwrap();
+        let open = held.tabs.get(None).unwrap();
+        open.evaluate("document.getElementById('field').focus()")
+            .await
+            .unwrap();
+        let context = denying();
+        let asks = asks(open, &context).await;
+        let mut replies = Vec::new();
+        for text in ["ab", "cdef"] {
+            let done = actions::run(open, &Act::Type(text.to_owned()), &asks).await;
+            replies.push(done.unwrap().text.starts_with("Typed"));
+        }
+        assert_eq!(replies, [true, false], "isolated: {isolated}");
+        drop(held);
+        fixture.browsers.close().await;
+    }
+}
+
 // Covers: when another site's frame takes the focus by script while the agent
 // types into the page, the typing stops within a key of it, and the next call
 // types nothing; once the agent clicks the frame's field, typing there works.
@@ -507,7 +715,7 @@ async fn an_action_in_a_frame_rho_cannot_reach_is_refused() {
         .await
         .unwrap();
     let mut open = OpenTab::new("tab-1".to_owned(), tab, VIEWPORT);
-    let port = serve().await;
+    let port = serve(Arc::default()).await;
     open.load(&format!("http://{PAGE_HOST}:{port}/"))
         .await
         .unwrap();

@@ -73,3 +73,23 @@ fn page_titles_stay_on_their_line() {
         );
     }
 }
+
+// Covers: what a read says it left out, such as frames it could not read, stays
+// when the page's text is cut at the limit; cut with it, the read would look
+// complete.
+// Owner: browser tool text
+#[test]
+fn notes_outlast_a_cut() {
+    let notes = "[Frames not read: ref_1.]\n";
+    let cut = fit_with_notes("é".repeat(500), notes, 300, "Read less.");
+    assert!(cut.len() <= 300, "{} bytes", cut.len());
+    assert!(cut.starts_with('é'));
+    assert!(
+        cut.ends_with("Read less.]\n[Frames not read: ref_1.]"),
+        "{cut}"
+    );
+    assert_eq!(
+        fit_with_notes("short".to_owned(), notes, 300, ""),
+        "short\n[Frames not read: ref_1.]"
+    );
+}

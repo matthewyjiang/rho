@@ -1,24 +1,34 @@
 //! Element refs: the `ref_N` names `read_page` and `find` give a tab's
 //! elements, which later calls pass back to act on one.
 //!
-//! A ref keeps its number for as long as the document that gave it does, so
-//! a second read names an element as the first did. A new document starts
-//! the numbering over: its node ids can repeat the old document's, since it
-//! may render in a new process, so an old ref must not reach a new node.
+//! A ref names a node of one document, the page's or a frame's, and keeps its
+//! number for as long as the page's document does, so a second read names an
+//! element as the first did. A new document's node ids can repeat the old
+//! one's, since it may render in a new process, so an old ref must not reach a
+//! new node: it goes stale with its document. A new page starts the numbering
+//! over; a frame that navigates takes only its own refs with it.
 
 use rho_browser::cdp::BackendNodeId;
+use rho_browser::frames::DocumentId;
 use std::collections::HashMap;
 
-/// One tab's refs, for the document its loader names.
-#[derive(Debug, Default)]
-pub(super) struct Refs {
-    loader: String,
-    numbers: HashMap<BackendNodeId, usize>,
-    /// The node of each ref, by its number less one.
-    nodes: Vec<BackendNodeId>,
+/// What a ref names.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub(super) struct Element {
+    pub(super) document: DocumentId,
+    pub(super) node: BackendNodeId,
 }
 
-/// A ref the tab's current document did not give.
+/// One tab's refs, for one document of its page.
+#[derive(Debug, Default)]
+pub(super) struct Refs {
+    page: Option<DocumentId>,
+    numbers: HashMap<Element, usize>,
+    /// The element of each ref, by its number less one.
+    elements: Vec<Element>,
+}
+
+/// A ref that names no element the tab shows now.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct StaleRef(pub(super) String);
 
@@ -33,41 +43,36 @@ impl std::fmt::Display for StaleRef {
 }
 
 impl Refs {
-    /// Forgets every ref when the tab's document is no longer the one of
-    /// `loader`.
-    pub(super) fn follow(&mut self, loader: &str) {
-        if self.loader != loader {
+    /// Forgets every ref when the tab's page is no longer `page`.
+    pub(super) fn follow(&mut self, page: &DocumentId) {
+        if self.page.as_ref() != Some(page) {
             *self = Self {
-                loader: loader.to_owned(),
+                page: Some(page.clone()),
                 ..Self::default()
             };
         }
     }
 
-    /// The ref of `node`, giving it the next number the first time.
-    pub(super) fn name(&mut self, node: BackendNodeId) -> String {
-        let number = *self.numbers.entry(node).or_insert_with(|| {
-            self.nodes.push(node);
-            self.nodes.len()
+    /// The ref of `node` in `document`, giving it the next number the first
+    /// time.
+    pub(super) fn name(&mut self, document: &DocumentId, node: BackendNodeId) -> String {
+        let element = Element {
+            document: document.clone(),
+            node,
+        };
+        let number = *self.numbers.entry(element).or_insert_with_key(|element| {
+            self.elements.push(element.clone());
+            self.elements.len()
         });
         format!("ref_{number}")
     }
 
-    /// The node `name`, such as `ref_3`, names in the document of `loader`.
-    pub(super) fn node(&self, name: &str, loader: &str) -> Result<BackendNodeId, StaleRef> {
-        let stale = || StaleRef(name.to_owned());
-        if self.loader != loader {
-            return Err(stale());
-        }
-        let number = name
-            .strip_prefix("ref_")
-            .and_then(|number| number.parse::<usize>().ok())
-            .ok_or_else(stale)?;
-        number
-            .checked_sub(1)
-            .and_then(|index| self.nodes.get(index))
-            .copied()
-            .ok_or_else(stale)
+    /// What `name`, such as `ref_3`, names. Its document may be gone since.
+    pub(super) fn element(&self, name: &str) -> Result<&Element, StaleRef> {
+        name.strip_prefix("ref_")
+            .and_then(|number| number.parse::<usize>().ok()?.checked_sub(1))
+            .and_then(|index| self.elements.get(index))
+            .ok_or_else(|| StaleRef(name.to_owned()))
     }
 }
 

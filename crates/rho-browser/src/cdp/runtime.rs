@@ -86,10 +86,13 @@ pub struct CallFunctionOn {
     pub await_promise: bool,
 }
 
-/// An argument to [`CallFunctionOn`], passed by value.
+/// An argument to [`CallFunctionOn`].
 #[derive(Debug, Clone, Serialize)]
-pub struct CallArgument {
-    pub value: Value,
+#[serde(rename_all = "camelCase")]
+pub enum CallArgument {
+    Value(Value),
+    /// An object in the same world.
+    ObjectId(RemoteObjectId),
 }
 
 impl Command for CallFunctionOn {

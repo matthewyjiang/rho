@@ -13,7 +13,7 @@
 
 use super::calls::authorize;
 use super::schema::Action;
-use super::tabs::{answer, execution, OpenTab};
+use super::tabs::{answer, execution, Node, OpenTab};
 use super::text;
 use rho_browser::frames::{DocumentId, Frame, FrameError, FramePath, Origin};
 use rho_sdk::tool::{ToolContext, ToolError};
@@ -74,6 +74,11 @@ impl<'a> Asks<'a> {
         self.recipient(open.tab().focused_frame()).await
     }
 
+    /// The frame that has the element a ref names.
+    pub(super) async fn recipient_of(&self, node: &Node<'_>) -> Result<Recipient, ToolError> {
+        self.recipient(async { Ok(node.path.clone()) }).await
+    }
+
     async fn recipient(
         &self,
         path: impl Future<Output = Result<FramePath, FrameError>>,
@@ -84,7 +89,13 @@ impl<'a> Asks<'a> {
             ))
         };
         let path = answer(path).await.map_err(unclear)?;
-        let page = &path.page().url;
+        self.still_on(&path.page().url)?;
+        Recipient::of(&path).await.map_err(unclear)
+    }
+
+    /// `Ok` while the tab, which shows `page` now, is on the site the policy
+    /// allowed.
+    pub(super) fn still_on(&self, page: &str) -> Result<(), ToolError> {
         // The browser's own page for a failed load goes by the URL that failed.
         if !page.starts_with("chrome-error:") && site(page) != site(&self.page) {
             return Err(execution(format!(
@@ -92,7 +103,7 @@ impl<'a> Asks<'a> {
                 text::url(page)
             )));
         }
-        Recipient::of(&path).await.map_err(unclear)
+        Ok(())
     }
 }
 
@@ -110,39 +121,91 @@ fn site(url: &str) -> Option<String> {
 pub(super) struct Recipient {
     pub(super) frame: Frame,
     /// Set when its origin is not the page's.
-    foreign: Option<Foreign>,
+    foreign: Option<Site>,
 }
 
-struct Foreign {
-    /// Such as `a frame from https://example.com`.
-    name: String,
+/// Whose document a frame shows, when that is not the page's own origin.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) struct Site {
+    /// Such as `https://example.com`. A sandboxed frame has none of its own:
+    /// then that of its address.
+    pub(super) origin: String,
+    sandboxed: bool,
     /// What the policy is asked about, unless that is the page.
     address: Option<String>,
+}
+
+impl Site {
+    /// Whose document the last frame of `path` shows, on a page of the origin
+    /// `around`. `None` for the page's own.
+    pub(super) async fn of(path: &FramePath, around: &Origin) -> Result<Option<Self>, String> {
+        let (page, frame) = (path.page(), path.frame());
+        let origin = answer(frame.origin()).await?;
+        if origin.is_same(around) {
+            return Ok(None);
+        }
+        let address = address(path).await?;
+        let (origin, sandboxed) = match origin {
+            Origin::Of(origin) => (origin, false),
+            Origin::Opaque => {
+                let at = address.as_deref().unwrap_or(&page.url);
+                (site(at).unwrap_or_else(|| format!("a {at} address")), true)
+            }
+        };
+        Ok(Some(Self {
+            origin,
+            sandboxed,
+            address,
+        }))
+    }
+
+    #[cfg(test)]
+    pub(super) fn from_origin(origin: &str) -> Self {
+        Self {
+            origin: origin.to_owned(),
+            sandboxed: false,
+            address: None,
+        }
+    }
+
+    /// Such as `a frame from https://example.com`.
+    fn name(&self) -> String {
+        format!("a {} from {}", self.kind(), self.origin)
+    }
+
+    /// How the line of the frame's element ends.
+    pub(super) fn of_frame(&self) -> String {
+        let sandboxed = if self.sandboxed { " sandboxed" } else { "" };
+        format!(" from {}{sandboxed}", text::quoted(&self.origin))
+    }
+
+    /// How the line of an element in the frame ends where the frame's own line
+    /// is not above it.
+    pub(super) fn within(&self) -> String {
+        format!(" in {} from {}", self.kind(), text::quoted(&self.origin))
+    }
+
+    fn kind(&self) -> &'static str {
+        if self.sandboxed {
+            "sandboxed frame"
+        } else {
+            "frame"
+        }
+    }
 }
 
 impl Recipient {
     async fn of(path: &FramePath) -> Result<Self, String> {
         let (page, frame) = (path.page(), path.frame());
-        let mut recipient = Self {
-            frame: frame.clone(),
-            foreign: None,
+        let foreign = if frame.document == page.document {
+            None
+        } else {
+            Site::of(path, &answer(page.origin()).await?).await?
         };
-        if frame.document == page.document {
-            return Ok(recipient);
-        }
-        let origins = async { tokio::try_join!(page.origin(), frame.origin()) };
-        let (around, origin) = answer(origins).await?;
-        if !origin.is_same(&around) {
-            let address = address(path).await?;
-            let at = address.as_deref().unwrap_or(&page.url);
-            let at = site(at).unwrap_or_else(|| format!("a {at} address"));
-            let name = match origin {
-                Origin::Of(origin) => format!("a frame from {origin}"),
-                Origin::Opaque => format!("a sandboxed frame from {at}"),
-            };
-            recipient.foreign = Some(Foreign { name, address });
-        }
-        Ok(recipient)
+        Ok(Self {
+            frame: frame.clone(),
+            foreign,
+        })
     }
 
     pub(super) fn is_foreign(&self) -> bool {
@@ -165,7 +228,7 @@ impl Recipient {
             Some(foreign) if self.frame.document != allowed.frame.document => {
                 Err(execution(format!(
                     "The page changed meanwhile: {} would get this now, so rho stopped. Take a screenshot to see the page.",
-                    foreign.name
+                    foreign.name()
                 )))
             }
             _ => Ok(()),
@@ -237,8 +300,12 @@ impl ActedIn {
 /// Who gets the keys of one call, checked before each of them.
 pub(super) struct Keyboard<'a> {
     asks: &'a Asks<'a>,
-    to: Option<Frame>,
+    /// The frame the last key went to, and how often its document had lost the
+    /// focus by then.
+    to: Option<(Frame, u64)>,
     asked: bool,
+    /// Whether a check noticed that the focus had left since the first key.
+    pub(super) lost: bool,
 }
 
 impl<'a> Keyboard<'a> {
@@ -247,12 +314,27 @@ impl<'a> Keyboard<'a> {
             asks,
             to: None,
             asked: false,
+            lost: false,
         }
     }
 
     /// The frame the last key went to.
     pub(super) fn frame(&self) -> Option<&Frame> {
-        self.to.as_ref()
+        self.to.as_ref().map(|(frame, _)| frame)
+    }
+
+    /// Whether the last key's document still has the focus, as far as it can
+    /// tell alone. Notes in `lost` when another had it, even if it is back.
+    pub(super) async fn holds(&mut self) -> bool {
+        let Some((frame, losses)) = &mut self.to else {
+            return false;
+        };
+        let Ok(now) = answer(frame.held_focus()).await else {
+            return false;
+        };
+        self.lost |= now.losses > *losses;
+        *losses = now.losses;
+        now.holds
     }
 
     /// `Ok` when the next key goes where the agent types, and may. A script
@@ -260,17 +342,15 @@ impl<'a> Keyboard<'a> {
     /// changed it took 0.3 ms, a key 0.5 to 1.3 (medians,
     /// chrome-headless-shell 158, Linux), so it runs before every key.
     pub(super) async fn ready(&mut self, open: &mut OpenTab) -> Result<(), ToolError> {
-        if let Some(frame) = &self.to {
-            if answer(async { Ok::<_, String>(frame.holds_focus().await) }).await == Ok(true) {
-                return Ok(());
-            }
+        if self.holds().await {
+            return Ok(());
         }
         let recipient = self.asks.recipient_of_keys(open).await?;
         if let Some(foreign) = &recipient.foreign {
             if !open.acted_in.is(&recipient) {
                 return Err(execution(format!(
                     "The keyboard focus is in {}, and your last action in this tab was not in that frame, so its site would get what is meant for another. Click the field you mean first, then go on.",
-                    foreign.name
+                    foreign.name()
                 )));
             }
             if !self.asked {
@@ -279,8 +359,21 @@ impl<'a> Keyboard<'a> {
                 self.asks.recipient_of_keys(open).await?.still(&recipient)?;
             }
         }
+        if self.frame().map(|frame| &frame.document) != Some(&recipient.frame.document) {
+            let now = answer(recipient.frame.held_focus()).await;
+            let now = now.map_err(|error| {
+                execution(format!("rho could not tell where the keys go: {error}."))
+            })?;
+            if !now.holds {
+                // It may have lost the focus before its losses were counted.
+                let again = self.asks.recipient_of_keys(open).await?;
+                again.still(&recipient)?;
+                self.lost |= again.frame.document != recipient.frame.document;
+            }
+            self.lost |= self.to.is_some();
+            self.to = Some((recipient.frame.clone(), now.losses));
+        }
         open.acted_in.acts(&recipient);
-        self.to = Some(recipient.frame);
         Ok(())
     }
 }
@@ -288,4 +381,4 @@ impl<'a> Keyboard<'a> {
 // Site isolation is turned on by a shell script around the browser.
 #[cfg(all(test, unix))]
 #[path = "recipient_live_tests.rs"]
-mod live_tests;
+pub(super) mod live_tests;

@@ -18,10 +18,16 @@
 //! likes. So each script gets its world anew, and its answer counts only if
 //! the frame still shows the same document after it.
 
-use crate::cdp::dom::{DescribeNode, GetBoxModel, GetNodeForLocation, Quad};
+use crate::cdp::dom::{
+    DescribeNode, GetBoxModel, GetContentQuads, GetFrameOwner, GetNodeForLocation, Quad,
+    ResolveNode,
+};
 use crate::cdp::page::{CreateIsolatedWorld, FrameTree, GetFrameTree};
-use crate::cdp::runtime::{Evaluate, ReleaseObject, RemoteObject};
-use crate::cdp::{Command, FrameId};
+use crate::cdp::runtime::{
+    CallArgument, CallFunctionOn, Evaluate, Evaluated, ExecutionContextId, ReleaseObject,
+    RemoteObject, RemoteObjectId,
+};
+use crate::cdp::{BackendNodeId, Command, FrameId};
 use crate::tab::Tab;
 use crate::{CdpError, PageSession};
 use serde::de::DeserializeOwned;
@@ -80,9 +86,28 @@ pub struct Frames {
     /// a process.
     pub frames: Vec<Frame>,
     /// Frames with a process of their own that did not answer in time, or not
-    /// as they should. What is inside them, and in the same process, is not
-    /// known.
-    pub silent: Vec<FrameId>,
+    /// as they should, each with the frame around it. What is inside them, and
+    /// in the same process, is not known.
+    pub silent: Vec<(FrameId, FrameId)>,
+    /// Whether frames with a process of their own are known at all, which
+    /// takes a capture of the tab.
+    pub isolated_known: bool,
+}
+
+impl Frames {
+    /// The frame that shows `document` now, with those around it. `None` once
+    /// it shows another, or when one around it is not known.
+    pub fn path(&self, document: &DocumentId) -> Option<FramePath> {
+        path(&self.frames, document)
+    }
+}
+
+fn path(frames: &[Frame], document: &DocumentId) -> Option<FramePath> {
+    let mut outward = vec![frames.iter().find(|it| it.document == *document)?];
+    while let Some(parent) = &outward[outward.len() - 1].parent {
+        outward.push(find(frames, parent)?);
+    }
+    Some(FramePath(outward.into_iter().rev().cloned().collect()))
 }
 
 /// A frame, and the frames around it.
@@ -103,6 +128,58 @@ impl FramePath {
     pub fn outward(&self) -> impl Iterator<Item = &Frame> {
         self.0.iter().rev()
     }
+
+    /// The page, the frame in it, and so on in to the frame.
+    pub fn frames(&self) -> &[Frame] {
+        &self.0
+    }
+
+    /// Where the tab draws `node`, of the path's last frame.
+    pub async fn drawn(&self, node: BackendNodeId) -> Result<Drawn, CdpError> {
+        let content = GetContentQuads {
+            backend_node_id: node,
+        };
+        let mut drawn = Drawn {
+            quads: self.frame().session.call(&content).await?.quads,
+            frames: Vec::new(),
+        };
+        for pair in self.0.windows(2).rev() {
+            let [around, inside] = pair else {
+                unreachable!("windows of two")
+            };
+            let owner = around.owner_of(&inside.document.frame).await?;
+            let area = GetBoxModel {
+                backend_node_id: owner,
+            };
+            let area = around.session.call(&area).await?.model.content;
+            // A session gives places in the viewport of its outermost frame.
+            if inside.session.session_id() != around.session.session_id() {
+                let view: View = inside.read(VIEW).await?;
+                for quad in drawn.quads.iter_mut().chain(&mut drawn.frames) {
+                    *quad = view.spread(quad, &area);
+                }
+            }
+            drawn.frames.push(area);
+        }
+        Ok(drawn)
+    }
+}
+
+/// Where an element is drawn, in the tab's viewport.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Drawn {
+    /// Its boxes, as in [`ContentQuads`](crate::cdp::dom::ContentQuads).
+    pub quads: Vec<Quad>,
+    /// The areas of the frames it is in, which show nothing outside them.
+    pub frames: Vec<Quad>,
+}
+
+/// What a pointer hits.
+#[derive(Debug, Clone)]
+pub struct Hit {
+    pub path: FramePath,
+    /// In the document of the path's last frame, closed shadow roots included.
+    pub node: BackendNodeId,
 }
 
 /// Why the frame that gets an input could not be told.
@@ -118,6 +195,8 @@ pub enum FrameError {
     Edge,
     #[error("a frame did not say whether it has the keyboard focus")]
     Silent,
+    #[error("the frame did not answer in time, or not as it should")]
+    Unanswered,
 }
 
 /// The element that has a document's keyboard focus, inside open shadow roots
@@ -131,7 +210,10 @@ const ACTIVE: &str = r##"(() => {
 })()"##;
 
 /// What [`ACTIVE`] is, and whether the document, or a frame in it, has the
-/// focus. The names are the elements that can have a shadow root.
+/// focus. The names are the elements that can have a shadow root. `losses`
+/// counts how often another document took the focus since this first ran in
+/// the document: the browser tells the window, and not of a move within it.
+/// The document's own scripts can keep that event from rho, a frame's cannot.
 const FOCUS: &str = r##"(at) => ({
   focused: Document.prototype.hasFocus.call(document),
   holder:
@@ -140,12 +222,33 @@ const FOCUS: &str = r##"(at) => ({
         "h1", "h2", "h3", "h4", "h5", "h6", "header", "main", "nav", "p", "section", "span"]
         .includes(at?.localName) ? "host"
     : "element",
+  losses: ((losses) => {
+    // Each time, as `document.open()` takes listeners away.
+    EventTarget.prototype.addEventListener.call(window, "blur", losses.add, true);
+    return losses.count;
+  })(globalThis[Symbol.for("rho.losses")] ??= {
+    count: 0,
+    add(event) {
+      if (event.isTrusted && event.target === window) globalThis[Symbol.for("rho.losses")].count += 1;
+    },
+  }),
 })"##;
 
 #[derive(Debug, Clone, Copy, Deserialize)]
 struct Focus {
     focused: bool,
     holder: Holder,
+    losses: u64,
+}
+
+/// What [`Frame::held_focus`] says.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct HeldFocus {
+    /// Whether an element of this very document has the keyboard focus. Says
+    /// no when only [`Tab::focused_frame`] can tell.
+    pub holds: bool,
+    /// How often another document took it, since the first call about this one.
+    pub losses: u64,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
@@ -170,6 +273,27 @@ struct View {
     height: f64,
 }
 
+impl View {
+    /// `quad` of this viewport, where the tab draws the viewport in `area`.
+    fn spread(&self, quad: &Quad, area: &Quad) -> Quad {
+        let drawn = Projection::onto(area);
+        let mut spread = *quad;
+        for corner in spread.chunks_exact_mut(2) {
+            let (x, y) = drawn.at(corner[0] / self.width, corner[1] / self.height);
+            corner.copy_from_slice(&[x, y]);
+        }
+        spread
+    }
+}
+
+/// An argument to [`Frame::call_on`].
+#[derive(Debug, Clone, PartialEq)]
+pub enum Argument {
+    Value(Value),
+    /// A node of the same document.
+    Node(BackendNodeId),
+}
+
 impl Frame {
     /// The session that serves the frame, for calls this type does not wrap.
     pub fn session(&self) -> &PageSession {
@@ -186,30 +310,96 @@ impl Frame {
     }
 
     async fn run(&self, expression: &str, return_by_value: bool) -> Result<RemoteObject, CdpError> {
-        let world = CreateIsolatedWorld {
-            frame_id: self.document.frame.clone(),
-            world_name: "rho".to_owned(),
-        };
-        let world = self.session.call(&world).await?.execution_context_id;
-        let evaluate = Evaluate {
+        let evaluated = self.in_world(|world| Evaluate {
             expression: expression.to_owned(),
             context_id: Some(world),
             return_by_value,
             await_promise: true,
             timeout: None,
+        });
+        let evaluated = evaluated.await?;
+        returned(evaluated)
+    }
+
+    /// Makes the call that `command` builds for rho's isolated world of the
+    /// frame. The answer counts only if the frame still shows the document.
+    async fn in_world<C: Command>(
+        &self,
+        command: impl FnOnce(ExecutionContextId) -> C,
+    ) -> Result<C::Response, CdpError> {
+        let world = CreateIsolatedWorld {
+            frame_id: self.document.frame.clone(),
+            world_name: "rho".to_owned(),
         };
-        // Sent in this order, so the frame is looked at after the script ran.
-        let (evaluated, now) = tokio::try_join!(
-            self.session.call(&evaluate),
+        let command = command(self.session.call(&world).await?.execution_context_id);
+        // Sent in this order, so the frame is looked at after the call.
+        let (answer, now) = tokio::try_join!(
+            self.session.call(&command),
             self.session.call(&GetFrameTree {})
         )?;
         if !shows(&now.frame_tree, &self.document) {
-            return Err(unexpected("the frame shows another document".to_owned()));
+            return Err(CdpError::AnotherDocument);
         }
-        match evaluated.exception_details {
-            Some(thrown) => Err(unexpected(thrown.text)),
-            None => Ok(evaluated.result),
+        Ok(answer)
+    }
+
+    /// Calls `function` in rho's isolated world of the frame with `node` as
+    /// `this`, and returns its value. Fails with [`CdpError::Protocol`] when
+    /// the frame no longer has one of the nodes.
+    pub async fn call_on(
+        &self,
+        node: BackendNodeId,
+        function: &str,
+        arguments: Vec<Argument>,
+    ) -> Result<Value, CdpError> {
+        let this = self.object(node).await?;
+        let mut held = vec![this.clone()];
+        let mut passed = Vec::with_capacity(arguments.len());
+        for argument in arguments {
+            passed.push(match argument {
+                Argument::Value(value) => CallArgument::Value(value),
+                Argument::Node(node) => {
+                    let object = self.object(node).await?;
+                    held.push(object.clone());
+                    CallArgument::ObjectId(object)
+                }
+            });
         }
+        let called = self
+            .session
+            .call(&CallFunctionOn {
+                function_declaration: function.to_owned(),
+                object_id: this,
+                arguments: passed,
+                return_by_value: true,
+                await_promise: false,
+            })
+            .await;
+        for object_id in held {
+            // Best effort: the handle goes with the document anyway.
+            let _ = self.session.call(&ReleaseObject { object_id }).await;
+        }
+        Ok(returned(called?)?.value.unwrap_or(Value::Null))
+    }
+
+    /// A handle to `node` in rho's isolated world of the frame. Unlike the
+    /// node's number, which the next document may use again, it names nothing
+    /// once the frame shows another.
+    pub async fn object(&self, node: BackendNodeId) -> Result<RemoteObjectId, CdpError> {
+        let resolved = self.in_world(|world| ResolveNode {
+            backend_node_id: node,
+            execution_context_id: world,
+        });
+        let object = resolved.await?.object.object_id;
+        object.ok_or_else(|| unexpected("the node has no object".to_owned()))
+    }
+
+    /// The element of this frame's document that holds the frame `inside`.
+    pub async fn owner_of(&self, inside: &FrameId) -> Result<BackendNodeId, CdpError> {
+        let owner = GetFrameOwner {
+            frame_id: inside.clone(),
+        };
+        Ok(self.session.call(&owner).await?.backend_node_id)
     }
 
     async fn read<T: DeserializeOwned>(&self, expression: &str) -> Result<T, CdpError> {
@@ -225,13 +415,14 @@ impl Frame {
         })
     }
 
-    /// Whether an element of this very document has the keyboard focus, and
-    /// the frame still shows it. Costs less than [`Tab::focused_frame`], and
-    /// says no when only that can tell.
-    pub async fn holds_focus(&self) -> bool {
-        self.focus()
-            .await
-            .is_ok_and(|focus| focus.focused && focus.holder == Holder::Element)
+    /// The keyboard focus as this document sees it, while the frame still shows
+    /// it. Costs less than [`Tab::focused_frame`].
+    pub async fn held_focus(&self) -> Result<HeldFocus, CdpError> {
+        let focus = self.focus().await?;
+        Ok(HeldFocus {
+            holds: focus.focused && focus.holder == Holder::Element,
+            losses: focus.losses,
+        })
     }
 
     async fn focus(&self) -> Result<Focus, CdpError> {
@@ -268,6 +459,13 @@ impl Frame {
     }
 }
 
+fn returned(evaluated: Evaluated) -> Result<RemoteObject, CdpError> {
+    match evaluated.exception_details {
+        Some(thrown) => Err(unexpected(thrown.text)),
+        None => Ok(evaluated.result),
+    }
+}
+
 fn unexpected(detail: String) -> CdpError {
     CdpError::Decode {
         method: Evaluate::METHOD.to_owned(),
@@ -276,32 +474,25 @@ fn unexpected(detail: String) -> CdpError {
 }
 
 /// Whether `tree` has `document`.
-fn shows(tree: &FrameTree, document: &DocumentId) -> bool {
-    (tree.frame.id == document.frame && tree.frame.loader_id == document.loader)
-        || tree.child_frames.iter().any(|child| shows(child, document))
+fn shows(FrameTree(frames): &FrameTree, document: &DocumentId) -> bool {
+    let mut frames = frames.iter();
+    frames.any(|it| it.id == document.frame && it.loader_id == document.loader)
 }
 
 /// The frames `session` serves, its outermost first, which is in `parent`.
 async fn served(session: PageSession, parent: Option<FrameId>) -> Result<Vec<Frame>, CdpError> {
-    fn add(tree: FrameTree, parent: Option<FrameId>, session: &PageSession, to: &mut Vec<Frame>) {
-        let id = tree.frame.id;
-        to.push(Frame {
-            document: DocumentId {
-                frame: id.clone(),
-                loader: tree.frame.loader_id,
-            },
-            parent,
-            url: tree.frame.url,
-            session: session.clone(),
-        });
-        for child in tree.child_frames {
-            add(child, Some(id.clone()), session, to);
-        }
-    }
-    let tree = session.call(&GetFrameTree {}).await?.frame_tree;
-    let mut frames = Vec::new();
-    add(tree, parent, &session, &mut frames);
-    Ok(frames)
+    let FrameTree(tree) = session.call(&GetFrameTree {}).await?.frame_tree;
+    let mut outermost = Some(parent);
+    let frames = tree.into_iter().map(|frame| Frame {
+        document: DocumentId {
+            frame: frame.id,
+            loader: frame.loader_id,
+        },
+        parent: outermost.take().unwrap_or(frame.parent_id),
+        url: frame.url,
+        session: session.clone(),
+    });
+    Ok(frames.collect())
 }
 
 fn find<'a>(frames: &'a [Frame], id: &FrameId) -> Option<&'a Frame> {
@@ -309,18 +500,55 @@ fn find<'a>(frames: &'a [Frame], id: &FrameId) -> Option<&'a Frame> {
 }
 
 impl Tab {
+    /// The tab's page as a frame.
+    pub async fn page_frame(&self) -> Result<Frame, CdpError> {
+        Ok(served(self.page().clone(), /*parent*/ None)
+            .await?
+            .swap_remove(0))
+    }
+
+    /// The frame that shows `document` now, as [`Frames::path`] finds it. Asks
+    /// frames in processes of their own, within `limit`, only for a document
+    /// that is not in the page's. Fails when one that did not answer may show
+    /// it.
+    pub async fn path_to(
+        &self,
+        document: &DocumentId,
+        limit: Duration,
+    ) -> Result<Option<FramePath>, FrameError> {
+        let own = served(self.page().clone(), /*parent*/ None).await?;
+        if let Some(path) = path(&own, document) {
+            return Ok(Some(path));
+        }
+        let now = self.frames(limit).await?;
+        match now.path(document) {
+            None if !now.silent.is_empty() => {
+                // It, or a frame around it, did not answer, unless it shows
+                // another document.
+                match find(&now.frames, &document.frame) {
+                    Some(frame) if frame.document != *document => Ok(None),
+                    _ => Err(FrameError::Unanswered),
+                }
+            }
+            path => Ok(path),
+        }
+    }
+
     /// The tab's frames. The page has as long as it takes; `limit` bounds the
     /// frames in processes of their own, all asked at once.
     pub async fn frames(&self, limit: Duration) -> Result<Frames, CdpError> {
         let mut asked = JoinSet::new();
-        for (parent, session) in self.isolated_frames().unwrap_or_default() {
+        let isolated = self.isolated_frames();
+        let isolated_known = isolated.is_some();
+        for (parent, session) in isolated.unwrap_or_default() {
             asked.spawn(async move {
                 let id = FrameId::from(session.target_id().as_str());
-                let frames = tokio::time::timeout(limit, served(session, Some(parent))).await;
-                (id, frames)
+                let served = served(session, Some(parent.clone()));
+                let frames = tokio::time::timeout(limit, served).await;
+                ((id, parent), frames)
             });
         }
-        let mut frames = served(self.page().clone(), None).await?;
+        let mut frames = served(self.page().clone(), /*parent*/ None).await?;
         let mut silent = Vec::new();
         while let Some(Ok((id, answer))) = asked.join_next().await {
             match answer {
@@ -330,13 +558,23 @@ impl Tab {
                 Ok(Err(_)) | Err(_) => silent.push(id),
             }
         }
-        Ok(Frames { frames, silent })
+        Ok(Frames {
+            frames,
+            silent,
+            isolated_known,
+        })
     }
 
     /// The frame that gets a pointer at `(x, y)` of the viewport.
     pub async fn frame_at(&self, x: f64, y: f64) -> Result<FramePath, FrameError> {
+        self.node_at(x, y).await.map(|hit| hit.path)
+    }
+
+    /// What a pointer at `(x, y)` of the viewport hits, whatever the page or a
+    /// frame lays over what is there.
+    pub async fn node_at(&self, x: f64, y: f64) -> Result<Hit, FrameError> {
         let mut path: Vec<Frame> = Vec::new();
-        let mut frames = served(self.page().clone(), None).await?;
+        let mut frames = served(self.page().clone(), /*parent*/ None).await?;
         // In the viewport of the outermost of `frames`.
         let (mut x, mut y) = (x, y);
         let mut view: View = frames[0].read(VIEW).await?;
@@ -366,7 +604,10 @@ impl Tab {
             // for a frame's element the frame inside.
             let inside = session.call(&node).await?.node.frame_id;
             let Some(inside) = inside.filter(|id| find(&frames, id).is_none()) else {
-                return Ok(FramePath(path));
+                return Ok(Hit {
+                    path: FramePath(path),
+                    node: hit.backend_node_id,
+                });
             };
             let (parent, inner) = self
                 .isolated_frames()
@@ -403,7 +644,10 @@ impl Tab {
             }
             if deep < 0.0 {
                 // On its border or padding, which the document around it gets.
-                return Ok(FramePath(path));
+                return Ok(Hit {
+                    path: FramePath(path),
+                    node: hit.backend_node_id,
+                });
             }
             (x, y) = inner;
         }
@@ -411,7 +655,7 @@ impl Tab {
 
     /// The frame that gets what the keyboard types.
     pub async fn focused_frame(&self) -> Result<FramePath, FrameError> {
-        let mut frames = Arc::new(served(self.page().clone(), None).await?);
+        let mut frames = Arc::new(served(self.page().clone(), /*parent*/ None).await?);
         let mut path = vec![frames[0].clone()];
         let mut focus = frames[0].focus().await?;
         while focus.holder != Holder::Element {
@@ -482,21 +726,50 @@ async fn first_focused(mut asked: JoinSet<Result<FocusOf, CdpError>>) -> Asked {
     }
 }
 
+/// How the unit square is drawn onto a quad, which is a rectangle as the
+/// page's transforms draw it, perspective included: after Heckbert,
+/// "Fundamentals of Texture Mapping and Image Warping", 2.2.3.
+struct Projection {
+    right: [f64; 3],
+    down: [f64; 3],
+    depth: [f64; 2],
+}
+
+impl Projection {
+    fn onto(quad: &Quad) -> Self {
+        let [x0, y0, x1, y1, x2, y2, x3, y3] = *quad;
+        let (dx1, dx2, sx) = (x1 - x2, x3 - x2, x0 - x1 + x2 - x3);
+        let (dy1, dy2, sy) = (y1 - y2, y3 - y2, y0 - y1 + y2 - y3);
+        let area = dx1 * dy2 - dx2 * dy1;
+        let g = (sx * dy2 - dx2 * sy) / area;
+        let h = (dx1 * sy - sx * dy1) / area;
+        Self {
+            right: [x1 - x0 + g * x1, x3 - x0 + h * x3, x0],
+            down: [y1 - y0 + g * y1, y3 - y0 + h * y3, y0],
+            depth: [g, h],
+        }
+    }
+
+    /// Where the point `right` and `down` in the square is drawn.
+    fn at(&self, right: f64, down: f64) -> (f64, f64) {
+        let ([a, b, c], [d, e, f], [g, h]) = (self.right, self.down, self.depth);
+        let depth = g * right + h * down + 1.0;
+        (
+            (a * right + b * down + c) / depth,
+            (d * right + e * down + f) / depth,
+        )
+    }
+}
+
 /// How far right and down in `quad` the point `(x, y)` is, each from 0 to 1
-/// inside it. The quad is a rectangle as the page's transforms draw it, so
-/// this undoes them, perspective included. `None` for a quad with no area.
+/// inside it: the inverse of [`Projection::at`]. `None` for a quad with no
+/// area.
 fn share(quad: &Quad, x: f64, y: f64) -> Option<(f64, f64)> {
-    let [x0, y0, x1, y1, x2, y2, x3, y3] = *quad;
-    // The projection from the unit square, after Heckbert, "Fundamentals of
-    // Texture Mapping and Image Warping", 2.2.3.
-    let (dx1, dx2, sx) = (x1 - x2, x3 - x2, x0 - x1 + x2 - x3);
-    let (dy1, dy2, sy) = (y1 - y2, y3 - y2, y0 - y1 + y2 - y3);
-    let area = dx1 * dy2 - dx2 * dy1;
-    let g = (sx * dy2 - dx2 * sy) / area;
-    let h = (dx1 * sy - sx * dy1) / area;
-    let (a, b, c) = (x1 - x0 + g * x1, x3 - x0 + h * x3, x0);
-    let (d, e, f) = (y1 - y0 + g * y1, y3 - y0 + h * y3, y0);
-    // And its inverse.
+    let Projection {
+        right: [a, b, c],
+        down: [d, e, f],
+        depth: [g, h],
+    } = Projection::onto(quad);
     let depth = (d * h - e * g) * x + (b * g - a * h) * y + (a * e - b * d);
     let right = ((e - f * h) * x + (c * h - b) * y + (b * f - c * e)) / depth;
     let down = ((f * g - d) * x + (a - c * g) * y + (c * d - a * f)) / depth;

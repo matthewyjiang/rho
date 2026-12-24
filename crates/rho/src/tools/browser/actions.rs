@@ -8,19 +8,21 @@
 //! navigation of the tab, until the page it leads to is ready (see
 //! [`Watch::settle`]).
 
+use super::documents::with_parent;
 use super::keys::Chord;
 use super::opt_in::{self, Uploads};
 use super::recipient::Asks;
 use super::schema::{FIND_LIMIT, NAVIGATION_LIMIT};
-use super::tabs::{execution, Node, OpenTab};
+use super::tabs::{answer, execution, on_node, Node, OpenTab};
 use super::text;
 use super::typing::{press_keys, type_text};
 use crate::browser::view::Placed;
 use crate::browser::VIEWPORT;
-use rho_browser::cdp::dom::GetContentQuads;
+use rho_browser::cdp::dom::Quad;
 use rho_browser::cdp::input::{DispatchMouseEvent, Modifiers, MouseButton, MouseEventKind};
-use rho_browser::frames::Frame;
+use rho_browser::frames::{Argument, Frame, Hit};
 use rho_browser::tab::{Effect, LoadError, Viewport, Watch};
+use rho_browser::CdpError;
 use rho_protocol::{BrowserRect, BrowserViewport};
 use rho_sdk::tool::ToolError;
 use serde::Deserialize;
@@ -124,38 +126,38 @@ pub(super) async fn run(open: &mut OpenTab, act: &Act, asks: &Asks<'_>) -> Resul
             chords,
             repeat,
         } => press_keys(open, text, chords, *repeat, asks).await,
-        Act::FormInput { element, value } => {
-            open.acted_in.clear();
-            form_input(open, element, value).await
-        }
+        Act::FormInput { element, value } => form_input(open, element, value, asks).await,
         Act::Script(script) => {
+            asks.still_on(&open.url().await)?;
             open.acted_in.clear();
             let watch = open.watch();
             let value = opt_in::run_script(open, script).await?;
             settle(open, watch, value, /*frame*/ None).await
         }
         Act::Upload { element, files } => {
-            open.acted_in.clear();
-            let node = open.node(element).await?;
+            let node = allowed_node(open, element, asks).await?;
             let watch = open.watch();
-            let done = opt_in::upload(open, &node, files).await?;
-            settle(open, watch, done, /*frame*/ None).await
+            let done = opt_in::upload(&node, files).await?;
+            settle(open, watch, done, Some(node.frame())).await
         }
     }
 }
 
-/// What is under `(x, y)`: `null` when it is `this` or inside it, or else
-/// the element there, if any. A text node stands for its element, and a
-/// label for the control it clicks.
-const UNCOVERED: &str = r##"function (x, y) {
-  const self = this.nodeType === Node.ELEMENT_NODE ? this : this.parentElement;
-  const root = this.getRootNode();
-  const hit = (typeof root.elementFromPoint === "function" ? root : document).elementFromPoint(x, y);
-  if (hit === null) return { tag: null, id: "", classes: "" };
-  if (self === null || self === hit || self.contains(hit)) return null;
-  if (hit.closest("label")?.control === self) return null;
-  const classes = typeof hit.className === "string" ? hit.className.trim() : "";
-  return { tag: hit.localName, id: hit.id, classes };
+/// What the node `hit` is: `null` when it is `this` or inside it. Without
+/// `hit`, what `this` is. A text node or pseudo-element stands for its
+/// element, and a label for the control it clicks. Runs after [`PARENT`].
+const COVER: &str = r##"function (hit) {
+  const element = (node) => node.nodeType === undefined ? node.element
+    : node.nodeType === Node.ELEMENT_NODE ? node : node.parentElement;
+  const at = element(hit ?? this);
+  if (at === null) return { tag: null, id: "", classes: "" };
+  if (hit) {
+    const self = element(this);
+    for (let up = at; up; up = parent(up)) if (up === self) return null;
+    if (self === null || at.closest("label")?.control === self) return null;
+  }
+  const classes = typeof at.className === "string" ? at.className.trim() : "";
+  return { tag: at.localName, id: at.id, classes };
 }"##;
 
 /// What covers the point an element would be clicked at.
@@ -326,22 +328,12 @@ async fn point(
     modifiers: Modifiers,
     asks: &Asks<'_>,
 ) -> Result<Done, ToolError> {
-    let ((x, y), placed) = match target {
-        Target::Point { x, y } => ((f64::from(*x), f64::from(*y)), None),
-        Target::Ref(element) => {
-            let drawn = element_box(open, element).await?;
-            let placed = Placed {
-                element: element.clone(),
-                rect: drawn.rect(),
-                viewport: BrowserViewport::new(VIEWPORT.width, VIEWPORT.height),
-            };
-            (drawn.center(), Some(placed))
-        }
-    };
+    let ((mut x, mut y), mut placed) = aim(open, target).await?;
     let allowed = asks.recipient_at(open, x, y).await?;
     if allowed.is_foreign() {
         allowed.ask(asks).await?;
         // A person may have taken long to answer, and a hover is an action too.
+        ((x, y), placed) = aim(open, target).await?;
         asks.recipient_at(open, x, y).await?.still(&allowed)?;
     }
     let mut frame = allowed.frame.clone();
@@ -398,13 +390,53 @@ async fn point(
     Ok(Done { placed, ..done })
 }
 
+/// The point `target` names, and for an element, where it is.
+async fn aim(open: &OpenTab, target: &Target) -> Result<((f64, f64), Option<Placed>), ToolError> {
+    match target {
+        Target::Point { x, y } => Ok(((f64::from(*x), f64::from(*y)), None)),
+        Target::Ref(element) => {
+            let drawn = element_box(open, element).await?;
+            let placed = Placed {
+                element: element.clone(),
+                rect: drawn.rect(),
+                viewport: BrowserViewport::new(VIEWPORT.width, VIEWPORT.height),
+            };
+            Ok((drawn.center(), Some(placed)))
+        }
+    }
+}
+
+/// The node `element` names, once the policy allowed acting in its frame,
+/// where the agent then acts.
+async fn allowed_node<'a>(
+    open: &mut OpenTab,
+    element: &'a str,
+    asks: &Asks<'_>,
+) -> Result<Node<'a>, ToolError> {
+    // Ahead of the ref, which a page that moved made stale.
+    asks.still_on(&open.url().await)?;
+    let mut node = open.node(element).await?;
+    let recipient = asks.recipient_of(&node).await?;
+    if recipient.is_foreign() {
+        recipient.ask(asks).await?;
+        // A person may have taken long to answer.
+        node = open.node(element).await?;
+    }
+    open.acted_in.acts(&recipient);
+    Ok(node)
+}
+
 /// Sets the form field `element` names to `value`.
-async fn form_input(open: &mut OpenTab, element: &str, value: &Value) -> Result<Done, ToolError> {
-    let node = open.node(element).await?;
+async fn form_input(
+    open: &mut OpenTab,
+    element: &str,
+    value: &Value,
+    asks: &Asks<'_>,
+) -> Result<Done, ToolError> {
+    let node = allowed_node(open, element, asks).await?;
     let watch = open.watch();
-    let answer = open
-        .call_on(&node, SET_VALUE, vec![value.clone(), json!(FIND_LIMIT)])
-        .await?;
+    let arguments = [value.clone(), json!(FIND_LIMIT)].map(Argument::Value);
+    let answer = node.call(SET_VALUE, arguments.into()).await?;
     let answer: SetValue = serde_json::from_value(answer)
         .map_err(|error| execution(format!("the browser answered oddly: {error}")))?;
     let shown = match answer {
@@ -419,24 +451,60 @@ async fn form_input(open: &mut OpenTab, element: &str, value: &Value) -> Result<
         open,
         watch,
         format!("Set {element} to {shown}."),
-        /*frame*/ None,
+        Some(node.frame()),
     )
     .await
 }
 
 /// The part of `element`'s box in the viewport, once scrolled into view,
 /// whose center a click lands on, if nothing covers it there.
-async fn element_box(open: &mut OpenTab, element: &str) -> Result<Visible, ToolError> {
+async fn element_box(open: &OpenTab, element: &str) -> Result<Visible, ToolError> {
     let node = open.node(element).await?;
     open.scroll_into_view(&node).await?;
-    let drawn = drawn_box(open, &node).await?;
+    let drawn = uncovered_box(open, &node).await;
+    if drawn.is_err() && is_zoomed(&node).await {
+        return Err(execution(format!(
+            "{element} is in a frame that the page zooms, where rho cannot tell its place, so it stopped. The element is scrolled into view: take a screenshot and use its coordinates."
+        )));
+    }
+    drawn
+}
+
+/// Whether the browser gives wrong boxes for `node`: it leaves out the CSS
+/// `zoom` of a frame's element when both documents are in one process.
+async fn is_zoomed(node: &Node<'_>) -> bool {
+    const ZOOM: &str = r##"function () {
+  return Object.getOwnPropertyDescriptor(Element.prototype, "currentCSSZoom").get.call(this);
+}"##;
+    let zoomed = async {
+        for pair in node.path.frames().windows(2) {
+            let [around, inside] = pair else {
+                unreachable!("windows of two")
+            };
+            if around.session().session_id() == inside.session().session_id() {
+                let owner = around.owner_of(&inside.document.frame).await?;
+                let zoom = around.call_on(owner, ZOOM, Vec::new()).await?;
+                if zoom.as_f64().is_some_and(|zoom| zoom != 1.0) {
+                    return Ok(true);
+                }
+            }
+        }
+        Ok::<_, CdpError>(false)
+    };
+    answer(zoomed).await.unwrap_or(false)
+}
+
+/// `node`'s box in the viewport, if nothing covers its center.
+async fn uncovered_box(open: &OpenTab, node: &Node<'_>) -> Result<Visible, ToolError> {
+    let element = node.name;
+    let drawn = drawn_box(node).await?;
     let (x, y) = drawn.center();
-    let cover = open
-        .call_on(&node, UNCOVERED, vec![json!(x), json!(y)])
-        .await?;
-    let cover: Option<Cover> = serde_json::from_value(cover)
-        .map_err(|error| execution(format!("the browser answered oddly: {error}")))?;
-    match cover {
+    let hit = answer(open.tab().node_at(x, y)).await.map_err(|error| {
+        execution(format!(
+            "rho could not tell what a click on {element} would hit, so it stopped: {error}. Take a screenshot to see the page, then try again."
+        ))
+    })?;
+    match cover(node, &hit).await? {
         None => Ok(drawn),
         Some(cover) => Err(execution(format!(
             "{element} is covered by {} at ({x:.0}, {y:.0}), which would get the click instead. Close or move what covers it, or click by coordinate.",
@@ -445,17 +513,39 @@ async fn element_box(open: &mut OpenTab, element: &str) -> Result<Visible, ToolE
     }
 }
 
-/// The part of `node`'s box in the viewport.
-async fn drawn_box(open: &OpenTab, node: &Node<'_>) -> Result<Visible, ToolError> {
-    let quads = open
-        .on_node(&GetContentQuads {
-            backend_node_id: node.id,
-        })
-        .await?
-        // A node the page does not draw has no box.
-        .map(|quads| quads.quads)
-        .unwrap_or_default();
-    visible_box(&quads, VIEWPORT).ok_or_else(|| {
+/// What `hit` is, unless it is `node` or inside it. Asked from the tab down,
+/// since a frame cannot tell what the page lays over it.
+async fn cover(node: &Node<'_>, hit: &Hit) -> Result<Option<Cover>, ToolError> {
+    let script = with_parent(COVER);
+    let frames = hit.path.frames();
+    let own = frames
+        .iter()
+        .position(|frame| frame.document == node.frame().document);
+    let cover = match own {
+        // In the node's document, or in a frame there.
+        Some(own) => {
+            let at = match frames.get(own + 1) {
+                Some(inside) => on_node(node.frame().owner_of(&inside.document.frame))
+                    .await?
+                    .ok_or_else(|| node.stale())?,
+                None => hit.node,
+            };
+            node.call(&script, vec![Argument::Node(at)]).await?
+        }
+        None => on_node(hit.path.frame().call_on(hit.node, &script, vec![]))
+            .await?
+            .ok_or_else(|| node.stale())?,
+    };
+    serde_json::from_value(cover)
+        .map_err(|error| execution(format!("the browser answered oddly: {error}")))
+}
+
+/// The part of `node`'s box in the viewport, and in the frames it is in.
+async fn drawn_box(node: &Node<'_>) -> Result<Visible, ToolError> {
+    // A node the page does not draw has no box.
+    let drawn = on_node(node.path.drawn(node.id)).await?;
+    let visible = drawn.and_then(|drawn| visible_box(&drawn.quads, &drawn.frames, VIEWPORT));
+    visible.ok_or_else(|| {
         execution(format!(
             "{} is not visible in the viewport, so it cannot be clicked: it may be hidden or have no size. Use read_page or screenshot to find what to click.",
             node.name
@@ -473,6 +563,27 @@ struct Visible {
 }
 
 impl Visible {
+    /// The smallest upright box around `quad`.
+    fn bounds(quad: &Quad) -> Self {
+        let [x0, y0, x1, y1, x2, y2, x3, y3] = *quad;
+        Self {
+            left: x0.min(x1).min(x2).min(x3),
+            top: y0.min(y1).min(y2).min(y3),
+            right: x0.max(x1).max(x2).max(x3),
+            bottom: y0.max(y1).max(y2).max(y3),
+        }
+    }
+
+    /// What both cover, which may be nothing.
+    fn common(self, other: Self) -> Self {
+        Self {
+            left: self.left.max(other.left),
+            top: self.top.max(other.top),
+            right: self.right.min(other.right),
+            bottom: self.bottom.min(other.bottom),
+        }
+    }
+
     /// Its center, where a click lands.
     fn center(self) -> (f64, f64) {
         (
@@ -494,33 +605,23 @@ impl Visible {
     }
 }
 
-/// The part within `viewport` of the first of `quads`, each four corners
-/// as `x, y` pairs, that is at least a pixel each way, so its center is on
-/// the element.
-fn visible_box(quads: &[[f64; 8]], viewport: Viewport) -> Option<Visible> {
-    let (width, height) = (f64::from(viewport.width), f64::from(viewport.height));
-    quads.iter().find_map(|quad| {
-        let xs = [quad[0], quad[2], quad[4], quad[6]];
-        let ys = [quad[1], quad[3], quad[5], quad[7]];
-        let left = xs.iter().copied().fold(f64::INFINITY, f64::min).max(0.0);
-        let right = xs
-            .iter()
-            .copied()
-            .fold(f64::NEG_INFINITY, f64::max)
-            .min(width);
-        let top = ys.iter().copied().fold(f64::INFINITY, f64::min).max(0.0);
-        let bottom = ys
-            .iter()
-            .copied()
-            .fold(f64::NEG_INFINITY, f64::max)
-            .min(height);
-        (right - left >= 1.0 && bottom - top >= 1.0).then_some(Visible {
-            left,
-            top,
-            right,
-            bottom,
-        })
-    })
+/// The part of the first of `quads` within `viewport` and all of `frames`, as
+/// far as their bounds go, that is at least a pixel each way, so its center is
+/// on the element.
+fn visible_box(quads: &[Quad], frames: &[Quad], viewport: Viewport) -> Option<Visible> {
+    let shown = Visible {
+        left: 0.0,
+        top: 0.0,
+        right: f64::from(viewport.width),
+        bottom: f64::from(viewport.height),
+    };
+    let shown = frames
+        .iter()
+        .fold(shown, |shown, frame| shown.common(Visible::bounds(frame)));
+    quads
+        .iter()
+        .map(|quad| shown.common(Visible::bounds(quad)))
+        .find(|it| it.right - it.left >= 1.0 && it.bottom - it.top >= 1.0)
 }
 
 /// Waits for the input sent since `watch` began to take effect in the page

@@ -2,22 +2,20 @@
 //! `get_page_text`.
 
 use super::calls::Reply;
-use super::refs::StaleRef;
+use super::documents::{count_frames, gather, Documents};
+use super::refs::{Element, StaleRef};
 use super::schema::FIND_LIMIT;
-use super::snapshot::{self, Filter, Read, View};
+use super::snapshot::{self, Filter, Read};
 use super::tabs::{execution, OpenTab};
 use super::text;
-use crate::browser::VIEWPORT;
-use rho_browser::cdp::accessibility::GetFullAxTree;
-use rho_browser::cdp::dom_snapshot::CaptureSnapshot;
 use rho_sdk::tool::ToolError;
 
 /// The visible text of the page's main content, or of the whole page.
 const PAGE_TEXT: &str =
     "(document.querySelector('main, [role=\"main\"], article') ?? document.body)?.innerText ?? ''";
 
-/// The page's accessibility tree from `element`, or from the top, cut at
-/// `limit` bytes.
+/// The accessibility tree of the page and its frames from `element`, or from
+/// the top, cut at `limit` bytes.
 pub(super) async fn read_page(
     open: &mut OpenTab,
     filter: Filter,
@@ -25,52 +23,73 @@ pub(super) async fn read_page(
     element: Option<&str>,
     limit: usize,
 ) -> Result<Reply, ToolError> {
-    let loader = open.document().await?;
     let start = element
-        .map(|element| open.refs.node(element, &loader))
+        .map(|name| Ok((name, open.refs.element(name)?.clone())))
         .transpose()
         .map_err(stale)?;
-    let tree = open.call(&GetFullAxTree { depth: None }).await?;
-    let view = match filter {
-        Filter::All => None,
-        Filter::Visible | Filter::Interactive => open
-            .call(&CaptureSnapshot::default())
-            .await?
-            .documents
-            .first()
-            .map(|document| View::of(document, VIEWPORT.width, VIEWPORT.height)),
+    let documents = gather(open, filter).await?;
+    let root = match &start {
+        Some((name, element)) => root_of(open, &documents, name, element).await?,
+        None => 0,
     };
     let read = Read {
         filter,
         depth,
-        start,
+        start: start.as_ref().map(|(_, element)| element.node),
     };
-    let rendered = snapshot::render(&tree.nodes, view.as_ref(), &read, &mut open.refs)
+    let rendered = snapshot::render(&documents.all, root, &read, &mut open.refs)
         .ok_or_else(|| stale(StaleRef(element.unwrap_or_default().to_owned())))?;
+    let mut notes = match filter {
+        Filter::Visible | Filter::Interactive => {
+            "[Viewport only; filter \"all\" reads the whole page.]\n".to_owned()
+        }
+        Filter::All => String::new(),
+    };
+    notes.push_str(&rendered.notes(depth));
+    notes.push_str(&documents.missing.note());
     let mut body = rendered.text;
     if body.is_empty() {
-        body.push_str(match filter {
-            Filter::Interactive => "No controls in the viewport.\n",
-            Filter::Visible | Filter::All => "No elements.\n",
+        body.push_str(match (filter, &start) {
+            (Filter::Interactive, _) => "No controls in the viewport.",
+            (Filter::Visible | Filter::All, Some(_)) => snapshot::NOTHING_SHOWS,
+            (Filter::Visible | Filter::All, None) => "No elements.",
         });
     }
-    match filter {
-        Filter::Visible | Filter::Interactive => {
-            body.push_str("[Viewport only; filter \"all\" reads the whole page.]\n")
-        }
-        Filter::All => {}
-    }
-    if rendered.cut_at_depth {
-        body.push_str(&format!(
-            "[Elements deeper than depth {depth} are left out; read one with its ref.]\n"
-        ));
-    }
-    let url = open.url().await;
-    Ok(Reply::text(text::fit(
-        text::framed(&url, body.trim_end()),
+    let from = match &documents.all[root].site {
+        Some(site) => site.origin.clone(),
+        None => open.url().await,
+    };
+    Ok(Reply::text(text::fit_with_notes(
+        text::framed(&from, body.trim_end()),
+        &notes,
         limit,
         "Read less with a smaller depth, a ref, or filter \"interactive\".",
     )))
+}
+
+/// Which of `documents` has `element`, which `name` names.
+async fn root_of(
+    open: &OpenTab,
+    documents: &Documents,
+    name: &str,
+    element: &Element,
+) -> Result<usize, ToolError> {
+    if let Some(why) = documents.unread.get(&element.document) {
+        return Err(execution(format!(
+            "The frame {name} is in could not be read: {why}."
+        )));
+    }
+    let mut all = documents.all.iter();
+    match all.position(|document| document.id == element.document) {
+        Some(root) => Ok(root),
+        None => {
+            // Stale unless its frame is there, and only left out.
+            open.node(name).await?;
+            Err(execution(format!(
+                "The frame {name} is in shows nothing in the viewport. scroll_to it, or read it with filter \"all\"; if that shows nothing either, the frame is hidden or did not answer."
+            )))
+        }
+    }
 }
 
 /// The elements matching `query`, at most [`FIND_LIMIT`].
@@ -79,25 +98,43 @@ pub(super) async fn find(
     query: &str,
     limit: usize,
 ) -> Result<Reply, ToolError> {
-    open.document().await?;
-    let tree = open.call(&GetFullAxTree { depth: None }).await?;
-    let lines = snapshot::find(&tree.nodes, query, FIND_LIMIT, &mut open.refs);
+    let documents = gather(open, Filter::All).await?;
+    let lines = snapshot::find(&documents.all, query, FIND_LIMIT, &mut open.refs);
     let body = if lines.is_empty() {
         format!("No elements match {query:?}.")
     } else {
         lines.join("\n")
     };
+    let mut notes = snapshot::unread(&documents.all, &mut open.refs).note();
+    notes.push_str(&documents.missing.note());
     let url = open.url().await;
-    Ok(Reply::text(text::fit(text::framed(&url, &body), limit, "")))
+    let text = text::framed(&url, &body);
+    Ok(Reply::text(text::fit_with_notes(text, &notes, limit, "")))
 }
 
-/// The page's visible text, from its main content when it marks one.
+/// The page's visible text, from its main content when it marks one. What
+/// frames show is left out: raw text could pass for rho's own lines about
+/// which site it is from.
 pub(super) async fn page_text(open: &mut OpenTab, limit: usize) -> Result<Reply, ToolError> {
     let value = open.evaluate(PAGE_TEXT).await?;
     let body = value.as_str().unwrap_or_default().trim();
+    // The text stands without the count.
+    let counted = count_frames(open).await;
+    let mut note = match &counted {
+        Err(_) => "[What frames show is left out; read_page reads it.]\n".to_owned(),
+        Ok((0, _)) => String::new(),
+        Ok((1, _)) => "[What 1 frame shows is left out; read_page reads it.]\n".to_owned(),
+        Ok((count, _)) => {
+            format!("[What {count} frames show is left out; read_page reads them.]\n")
+        }
+    };
+    if let Ok((_, missing)) = counted {
+        note.push_str(&missing.note());
+    }
     let url = open.url().await;
-    Ok(Reply::text(text::fit(
+    Ok(Reply::text(text::fit_with_notes(
         text::framed(&url, body),
+        &note,
         limit,
         "Use read_page with a ref to read one part.",
     )))
