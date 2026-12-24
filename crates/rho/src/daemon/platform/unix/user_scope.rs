@@ -16,18 +16,17 @@
 //! A client can run in such a unit without the variables that name the
 //! manager's bus, as one started with a clean environment does. The request
 //! for the scope then looks for the bus where logind puts it
-//! ([`manager_runtime_dir`]).
+//! ([`user_manager_request`]); the daemon's own environment, which places
+//! its socket, stays as the client gave it.
 
 use std::{
-    ffi::OsString,
     io,
-    os::unix::fs::MetadataExt,
-    path::{Path, PathBuf},
+    path::Path,
     process::Command,
     time::{Duration, Instant},
 };
 
-use super::service::run_manager_request;
+use super::service::{run_manager_request, user_manager_request};
 use crate::daemon::paths::DaemonPaths;
 
 /// How long the user's manager may take to answer the request for the
@@ -50,9 +49,6 @@ const MOVE_TIMEOUT: Duration = Duration::from_secs(1);
 
 const MOVE_POLL_INTERVAL: Duration = Duration::from_millis(1);
 
-/// Where logind makes each user's runtime directory, named by uid.
-const RUNTIME_DIRS: &str = "/run/user";
-
 /// Moves the daemon running as `pid` into a scope of its own, beside the
 /// unit this process runs in, when that unit is the user's systemd
 /// manager's. Blocks until systemd moved it, up to [`SCOPE_CALL_TIMEOUT`]
@@ -69,13 +65,8 @@ pub(super) fn leave_caller_unit(pid: u32, paths: &DaemonPaths) {
     let Some(slice) = caller_slice(&cgroup) else {
         return;
     };
-    // SAFETY: geteuid has no arguments or memory-safety preconditions.
-    let user = unsafe { libc::geteuid() };
-    let runtime_dir = manager_runtime_dir(&cgroup, Path::new(RUNTIME_DIRS), user, |name| {
-        std::env::var_os(name)
-    });
     let unit = format!("rho-daemon-{pid}.scope");
-    let mut request = scope_request(&unit, slice, pid, &paths.home, runtime_dir.as_deref());
+    let mut request = scope_request(&unit, slice, pid, &paths.home);
     let moved = run_manager_request(&mut request).and_then(|()| wait_until_moved(pid, &unit));
     let Err(error) = moved else {
         tracing::debug!(%unit, slice, "moved the rho daemon into a scope of its own");
@@ -105,7 +96,7 @@ fn unified_path(proc_cgroup: &str) -> Option<&str> {
 fn caller_slice(proc_self_cgroup: &str) -> Option<&str> {
     let components = unified_path(proc_self_cgroup)?
         .split('/')
-        .skip_while(|component| manager_uid(component).is_none())
+        .skip_while(|component| !is_user_manager(component))
         .skip(1);
     let mut slice = None;
     for component in components {
@@ -118,56 +109,22 @@ fn caller_slice(proc_self_cgroup: &str) -> Option<&str> {
     None
 }
 
-/// The uid whose systemd manager runs in the control group `component`.
-fn manager_uid(component: &str) -> Option<&str> {
+/// Whether a user's systemd manager runs in the control group `component`.
+fn is_user_manager(component: &str) -> bool {
     component
         .strip_prefix("user@")
         .and_then(|rest| rest.strip_suffix(".service"))
-        .filter(|uid| !uid.is_empty() && uid.bytes().all(|byte| byte.is_ascii_digit()))
-}
-
-/// The `XDG_RUNTIME_DIR` a request to the manager this process runs under,
-/// from the contents of `/proc/self/cgroup`, needs to find its bus: the
-/// manager's directory in `runtime_dirs`, if it is a directory of `user`'s.
-/// `None` also when `env` names a bus or a runtime directory, which the
-/// request then inherits.
-fn manager_runtime_dir(
-    proc_self_cgroup: &str,
-    runtime_dirs: &Path,
-    user: libc::uid_t,
-    env: impl Fn(&str) -> Option<OsString>,
-) -> Option<PathBuf> {
-    if ["DBUS_SESSION_BUS_ADDRESS", "XDG_RUNTIME_DIR"]
-        .into_iter()
-        .any(|name| env(name).is_some())
-    {
-        return None;
-    }
-    let uid = unified_path(proc_self_cgroup)?
-        .split('/')
-        .find_map(manager_uid)?;
-    let dir = runtime_dirs.join(uid);
-    let metadata = std::fs::symlink_metadata(&dir).ok()?;
-    (metadata.is_dir() && metadata.uid() == user).then_some(dir)
+        .is_some_and(|uid| !uid.is_empty() && uid.bytes().all(|byte| byte.is_ascii_digit()))
 }
 
 /// The request to the user's manager to start `unit`, a scope in `slice`
-/// holding `pid`, which it removes once the daemon exits. `runtime_dir` is
-/// the request's `XDG_RUNTIME_DIR` when this process has none; the daemon's
-/// environment, which places its socket, stays as the client gave it.
-fn scope_request(
-    unit: &str,
-    slice: &str,
-    pid: u32,
-    home: &Path,
-    runtime_dir: Option<&Path>,
-) -> Command {
+/// holding `pid`, which it removes once the daemon exits.
+fn scope_request(unit: &str, slice: &str, pid: u32, home: &Path) -> Command {
     let timeout = format!("--timeout={}", SCOPE_CALL_TIMEOUT.as_secs());
     let pid = pid.to_string();
     let description = format!("rho daemon for {}", home.display());
-    let mut request = Command::new("busctl");
+    let mut request = user_manager_request("busctl");
     request.args([
-        "--user",
         &timeout,
         "call",
         "org.freedesktop.systemd1",
@@ -193,9 +150,6 @@ fn scope_request(
         &description,
         "0",
     ]);
-    if let Some(runtime_dir) = runtime_dir {
-        request.env("XDG_RUNTIME_DIR", runtime_dir);
-    }
     request
 }
 

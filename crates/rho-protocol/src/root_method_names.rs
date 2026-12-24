@@ -19,6 +19,7 @@ pub use crate::methods::BROWSER_VIEWPORT;
 pub use crate::methods::BROWSER_WATCH;
 pub use crate::methods::CONFIG_TABLE_GET;
 pub use crate::methods::CONFIG_TABLE_SET;
+pub use crate::methods::DAEMON_RESTART_TIMEOUT_SECS;
 pub use crate::methods::DAEMON_UPDATE;
 pub use crate::methods::DAEMON_UPDATE_CHECK;
 pub use crate::methods::DAEMON_UPDATE_RESULT;
