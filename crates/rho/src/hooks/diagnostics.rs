@@ -76,6 +76,13 @@ pub struct HookActivityView {
     pub detail: Option<String>,
 }
 
+impl HookActivityView {
+    /// Why the invocation failed; `None` for any other outcome.
+    pub fn failure(&self) -> Option<&str> {
+        (self.outcome == HookOutcome::FAILED).then(|| self.detail.as_deref().unwrap_or_default())
+    }
+}
+
 impl From<&HookActivity> for HookActivityView {
     fn from(activity: &HookActivity) -> Self {
         Self {

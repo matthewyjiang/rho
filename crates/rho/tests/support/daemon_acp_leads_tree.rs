@@ -5,7 +5,7 @@ use pretty_assertions::assert_eq;
 use rho_protocol::{methods::SessionAttach, JobState, SessionAttachParams};
 use serde_json::{json, Value};
 
-use super::{prompts, report_done, start, told, Stage, REPORTED};
+use super::{prompts, reports_done, start, told, Stage, REPORTED};
 use crate::{
     acp_leads::{end, taking_turns},
     acp_sessions::{journaled, prompt, Part},
@@ -44,8 +44,8 @@ async fn a_claude_tree_reports_up_rereads_after_a_compaction_and_survives_a_rest
         .await
         .remove(0);
 
-    stage.script_in(&worker_folder, 1, vec![report_done(), end()]);
-    stage.script_in(&orchestrator_folder, 2, vec![report_done(), end()]);
+    stage.script_in(&worker_folder, 1, reports_done());
+    stage.script_in(&orchestrator_folder, 2, reports_done());
     // The turn goes on only once rho steered it.
     stage.script(
         2,
@@ -86,7 +86,7 @@ async fn a_claude_tree_reports_up_rereads_after_a_compaction_and_survives_a_rest
     // The orchestrator waits for its script, so it reports only once the
     // lead's turn has ended, which starts the lead's next.
     stage.script(4, vec![end()]);
-    stage.script_in(&orchestrator_folder, 3, vec![report_done(), end()]);
+    stage.script_in(&orchestrator_folder, 3, reports_done());
     let heard_again = stage.prompt_of(&lead_folder, 4).await;
     settled_job(&stage.sandbox, &client, &lead).await;
 

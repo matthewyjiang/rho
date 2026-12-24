@@ -27,7 +27,7 @@ use serde_json::Value;
 use sha2::{Digest, Sha256};
 use tokio::sync::{oneshot, Notify};
 
-use super::reach::{defined, Reached};
+use super::reach::{misplaced, reached, removed};
 
 /// The messages a `ui` call may compile to. Calls to renderer functions are
 /// left out: no client answers them yet.
@@ -406,7 +406,7 @@ impl State {
                 format!("{error}\nTo read the notation, call this tool with `notation: true`.")
             })?;
         let surface = one_surface(&messages)?;
-        let before = Reached::on(self.processor.surface(&surface));
+        let before = self.processor.surface(&surface).cloned();
         let processed = self.processor.process(&Value::Array(messages.clone()));
         let refused = processed
             .errors()
@@ -416,8 +416,6 @@ impl State {
             })
             .collect::<Vec<_>>();
         let shown = self.processor.surface(&surface);
-        let after = Reached::on(shown);
-        let defined = defined(&messages);
         let refused = if !refused.is_empty() {
             Some(refused.join("; "))
         } else if shows == Shows::ToActOn && shown.is_none() {
@@ -425,12 +423,10 @@ impl State {
                 "the block leaves no surface `{surface}`, so there is nothing to wait on; \
                  call again without `wait`"
             ))
-        } else if let Some(id) = defined.iter().filter(|id| !after.contains(id)).min() {
-            Some(format!("Component '{id}' is not reachable from 'root'"))
-        } else if let Some((parent, id)) = after.undefined(&before, &defined) {
-            Some(format!(
-                "Dangling reference: component '{parent}' references non-existent component '{id}'"
-            ))
+        } else if let Some(refused) =
+            shown.and_then(|shown| misplaced(before.as_ref(), shown, &messages))
+        {
+            Some(refused)
         } else {
             self.unresolved(&surface)
         };
@@ -445,10 +441,11 @@ impl State {
             }
             return Err(refused);
         }
+        let removed = removed(before.as_ref(), self.processor.surface(&surface));
         let content = Arc::new(SurfaceContent {
             surface,
             messages,
-            removed: before.removed(&after),
+            removed,
         });
         self.accepted.push(Arc::clone(&content));
         Ok(content)
@@ -501,8 +498,9 @@ impl State {
             return Err("the action lacks its `name` or `sourceComponentId`".to_owned());
         };
         // A click on a part that an update has just removed comes too late.
-        let reached = Reached::on(Some(shown));
-        let component = shown.component(source).filter(|_| reached.contains(source));
+        let component = shown
+            .component(source)
+            .filter(|_| reached(shown).contains(source));
         let Some(component) = component else {
             return Err(format!("surface `{surface}` has no component `{source}`"));
         };

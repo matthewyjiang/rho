@@ -73,7 +73,7 @@ fn agent(id: &str) -> wire::SessionEvent {
 /// before the lazily rendered events, and that a reset starts with those
 /// two, the defaults as [`idle_feed`]'s session has none.
 fn replay(feed: &Feed, after: Option<Cursor>) -> (Replay, Vec<(u64, wire::SessionEvent)>) {
-    let super::Replayed { from, events } =
+    let super::Replayed { from, events, .. } =
         feed.state().replay_from(ResumeFrom::cursor(after.as_ref()));
     let replay = from.replay();
     let len = events.len;

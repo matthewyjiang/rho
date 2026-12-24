@@ -137,6 +137,8 @@ impl App {
             side_chat: None,
             herdr_sync: Default::default(),
             notifier,
+            session_calls: Default::default(),
+            window_title: super::window_title::WindowTitle::new(|key| std::env::var(key).ok()),
             program_status: super::program_status::ProgramStatusReporter::new(
                 program_status_support,
             ),

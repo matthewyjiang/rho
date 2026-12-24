@@ -1,103 +1,86 @@
 //! What a surface's root reaches, which is all that its clients draw.
 //!
-//! A2UI v1.0 has no message that removes a component, so an update removes
-//! one by leaving it out of the tree. It may stay in a processor, unseen, but
-//! it is gone: a client that came later never got it, so an update that wants
+//! A2UI v1.0 has no message that removes a component: one that an update
+//! leaves out of the tree stays in every processor, unseen. It is gone all
+//! the same: a client that came later never got it, so an update that wants
 //! it back has to define it again.
 
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{HashMap, HashSet};
 
 use rho_a2ui::{ChildList, Component, Property, Surface};
 use serde_json::Value;
 
-/// The components a surface's root reaches, by id, each with its children's
-/// ids.
-#[derive(Default)]
-pub(super) struct Reached(BTreeMap<String, Vec<String>>);
-
-impl Reached {
-    /// What the root of `surface` reaches: nothing without a surface.
-    pub(super) fn on(surface: Option<&Surface>) -> Self {
-        let by_id: HashMap<&str, &Component> = surface
-            .into_iter()
-            .flat_map(Surface::components)
-            .map(|component| (component.id(), component))
-            .collect();
-        let mut reached = BTreeMap::new();
-        let mut pending = vec!["root".to_owned()];
-        while let Some(id) = pending.pop() {
-            let Some(component) = by_id.get(id.as_str()) else {
-                continue;
-            };
-            if reached.contains_key(&id) {
-                continue;
-            }
-            let mut children = Vec::new();
+/// The ids of the components the root of `surface` reaches, its own too.
+pub(super) fn reached(surface: &Surface) -> HashSet<&str> {
+    let by_id: HashMap<&str, &Component> = surface
+        .components()
+        .iter()
+        .map(|component| (component.id(), component))
+        .collect();
+    let mut reached = HashSet::new();
+    let mut pending = vec!["root"];
+    while let Some(id) = pending.pop() {
+        let Some(component) = by_id.get(id) else {
+            continue;
+        };
+        if reached.insert(id) {
             for property in component.properties().values() {
-                push_children(property, &mut children);
+                push_children(property, &mut pending);
             }
-            pending.extend(children.iter().cloned());
-            reached.insert(id, children);
         }
-        Self(reached)
     }
-
-    pub(super) fn contains(&self, id: &str) -> bool {
-        self.0.contains_key(id)
-    }
-
-    /// A component that `self` reaches, that `before`, the same surface
-    /// earlier, did not, and that the call between them does not define, with
-    /// the one that names it.
-    pub(super) fn undefined<'a>(
-        &'a self,
-        before: &Self,
-        defined: &HashSet<&str>,
-    ) -> Option<(&'a str, &'a str)> {
-        self.0.iter().find_map(|(parent, children)| {
-            let child = children
-                .iter()
-                .find(|id| !before.contains(id) && !defined.contains(id.as_str()))?;
-            Some((parent.as_str(), child.as_str()))
-        })
-    }
-
-    /// What `self` has and `after`, the same surface later, lacks: the top
-    /// of each part that went, without what was inside it. A surface that
-    /// was deleted lost no part.
-    pub(super) fn removed(&self, after: &Self) -> Vec<String> {
-        if after.0.is_empty() {
-            return Vec::new();
-        }
-        let gone = || self.0.iter().filter(|(id, _)| !after.contains(id));
-        let inside: HashSet<&String> = gone().flat_map(|(_, children)| children).collect();
-        gone()
-            .map(|(id, _)| id)
-            .filter(|id| !inside.contains(id))
-            .cloned()
-            .collect()
-    }
+    reached
 }
 
-/// Adds the ids of the children `property` names.
-fn push_children(property: &Property, children: &mut Vec<String>) {
-    match property {
-        Property::Child(id) => children.push(id.clone()),
-        Property::Children(ChildList::Ids(ids)) => children.extend(ids.iter().cloned()),
-        Property::Children(ChildList::Template { component_id, .. }) => {
-            children.push(component_id.clone());
-        }
-        Property::List(items) => items.iter().for_each(|item| push_children(item, children)),
-        Property::Object(members) => members
-            .values()
-            .for_each(|member| push_children(member, children)),
-        Property::Value(_) | Property::Action(_) => {}
+/// What a call took off a surface that was as `before` and is as `after`: the
+/// top of each part that went, without what was inside it, in the surface's
+/// order. A surface that was made or deleted lost no part.
+pub(super) fn removed(before: Option<&Surface>, after: Option<&Surface>) -> Vec<String> {
+    let (Some(before), Some(after)) = (before, after) else {
+        return Vec::new();
+    };
+    let (had, has) = (reached(before), reached(after));
+    let gone = || {
+        let components = before.components().iter();
+        components.filter(|component| had.contains(component.id()) && !has.contains(component.id()))
+    };
+    let mut inside = Vec::new();
+    for property in gone().flat_map(|component| component.properties().values()) {
+        push_children(property, &mut inside);
     }
+    gone()
+        .map(Component::id)
+        .filter(|id| !inside.contains(id))
+        .map(str::to_owned)
+        .collect()
+}
+
+/// Why the call that sent `messages` may not leave the surface that was as
+/// `before` as `after`: it defines a component that the root does not reach,
+/// or the root reaches one again that it does not define.
+pub(super) fn misplaced(
+    before: Option<&Surface>,
+    after: &Surface,
+    messages: &[Value],
+) -> Option<String> {
+    let had = before.map(reached).unwrap_or_default();
+    let has = reached(after);
+    let defined = defined(messages);
+    after.components().iter().map(Component::id).find_map(|id| {
+        match (defined.contains(id), has.contains(id)) {
+            (true, false) => Some(format!("Component '{id}' is not reachable from 'root'")),
+            (false, true) if !had.contains(id) => Some(format!(
+                "Dangling reference to non-existent component '{id}': an earlier update removed \
+                 it, so define it again"
+            )),
+            _ => None,
+        }
+    })
 }
 
 /// The ids of the components `messages` define, but for those of a surface
 /// that a later one of them deletes.
-pub(super) fn defined(messages: &[Value]) -> HashSet<&str> {
+fn defined(messages: &[Value]) -> HashSet<&str> {
     messages
         .rsplit(|message| message.get("deleteSurface").is_some())
         .next()
@@ -111,4 +94,20 @@ pub(super) fn defined(messages: &[Value]) -> HashSet<&str> {
         .flatten()
         .filter_map(|component| component.get("id")?.as_str())
         .collect()
+}
+
+/// Adds the ids of the children `property` names.
+fn push_children<'a>(property: &'a Property, children: &mut Vec<&'a str>) {
+    match property {
+        Property::Child(id) => children.push(id),
+        Property::Children(ChildList::Ids(ids)) => {
+            children.extend(ids.iter().map(String::as_str));
+        }
+        Property::Children(ChildList::Template { component_id, .. }) => children.push(component_id),
+        Property::List(items) => items.iter().for_each(|item| push_children(item, children)),
+        Property::Object(members) => members
+            .values()
+            .for_each(|member| push_children(member, children)),
+        Property::Value(_) | Property::Action(_) => {}
+    }
 }

@@ -28,12 +28,15 @@ pub enum HookOutcome {
 }
 
 impl HookOutcome {
+    /// [`Self::label`] of a failed invocation.
+    pub const FAILED: &str = "failed";
+
     pub fn label(&self) -> &'static str {
         match self {
             Self::Continued => "continued",
             Self::Denied { .. } => "denied",
             Self::Observed => "observed",
-            Self::Failed { .. } => "failed",
+            Self::Failed { .. } => Self::FAILED,
             Self::Dropped => "dropped",
         }
     }
