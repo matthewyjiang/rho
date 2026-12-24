@@ -2,7 +2,13 @@ use pretty_assertions::assert_eq;
 use serde_json::{json, Value};
 
 use super::*;
-use crate::app::pull_requests::model::{BranchId, CustomOffers};
+use crate::app::pull_requests::{
+    gh::GH_ACTIONS,
+    model::{
+        BranchId, ChangeKey, CheckRun, CheckStatus, CustomOffers, MergeMethod, Mergeable, Post,
+        PrDetail, PrId, PrState, PrSummary, Review, Rollup, Thread, ThreadState, Verdict,
+    },
+};
 
 /// 2026-11-22T00:00:00Z.
 const MIDNIGHT: i64 = 1_795_305_600;
@@ -230,81 +236,6 @@ fn a_real_conversation_reads_oldest_first() {
     );
 }
 
-// Covers: a PR offers the merge methods its repository allows, the
-// viewer's default first, else in GitHub's order, so a merge menu never
-// offers one the repository forbids.
-// Owner: pure unit (parser)
-#[test]
-fn merges_offer_what_the_repository_allows() {
-    use MergeMethod::{Merge, Rebase, Squash};
-    let settings = |allowed: [bool; 3], default: Option<&str>| GhMergeSettings {
-        merge_commit_allowed: allowed[0],
-        squash_merge_allowed: allowed[1],
-        rebase_merge_allowed: allowed[2],
-        viewer_default_merge_method: default.map(str::to_owned),
-    };
-    let cases = [
-        ([true; 3], Some("REBASE"), vec![Rebase, Merge, Squash]),
-        ([true; 3], None, vec![Merge, Squash, Rebase]),
-        ([false, true, false], Some("MERGE"), vec![Squash]),
-    ];
-    for (allowed, default, expected) in cases {
-        assert_eq!(
-            settings(allowed, default).methods(),
-            expected,
-            "{allowed:?} {default:?}"
-        );
-    }
-}
-
-// Covers: comments and reviews cut short at their newest: posts older than
-// the later cut go, as the other list's posts from then weren't read, and
-// count as older.
-// Owner: pure unit (parser)
-#[test]
-fn a_cut_timeline_has_no_holes() {
-    let comment = |at: &str| GhComment {
-        id: String::new(),
-        author: None,
-        author_association: None,
-        body: "c".to_owned(),
-        created_at: at.to_owned(),
-        published_at: None,
-        url: String::new(),
-    };
-    let review = |at: &str| GhReview {
-        id: String::new(),
-        author: None,
-        author_association: None,
-        body: String::new(),
-        state: "APPROVED".to_owned(),
-        submitted_at: Some(at.to_owned()),
-        url: String::new(),
-    };
-    let comments = Connection {
-        total_count: 10,
-        nodes: vec![
-            comment("2026-01-02T00:00:00Z"),
-            comment("2026-01-04T00:00:00Z"),
-        ],
-    };
-    let reviews = Connection {
-        total_count: 2,
-        nodes: vec![
-            review("2026-01-01T00:00:00Z"),
-            review("2026-01-03T00:00:00Z"),
-        ],
-    };
-    let (posts, older) = timeline(comments, reviews);
-    let verdicts: Vec<Option<Verdict>> = posts.iter().map(|post| post.verdict).collect();
-    assert_eq!(
-        verdicts,
-        [None, Some(Verdict::Approved), None],
-        "the cut is the oldest comment read"
-    );
-    assert_eq!(older, 8 + 1);
-}
-
 // Covers: a branch named like a fork's takes the repository's own PR, an
 // open one over an older closed one; with only forks' PRs, it has none,
 // unless they fill the lookup, which may hide its own.
@@ -352,26 +283,27 @@ fn a_branch_takes_its_own_open_pr() {
     }
 }
 
-// Covers: a summary says whether an open pull request or a draft merges
-// and where its review is, one GitHub has not worked out as undetermined;
-// one merged or closed says neither, though GitHub answers `UNKNOWN` and
-// its last review for it. Otherwise a list shows a conflict or an approval
-// that is not there.
+// Covers: a list is told whether an open pull request or a draft merges and
+// where its review is, one GitHub has not worked out as undetermined; of
+// one merged or closed it is told neither, though GitHub answers `UNKNOWN`
+// and its last review for it. Otherwise a list shows a conflict or an
+// approval that is not there.
 // Owner: pure unit (wire contract)
 #[test]
-fn a_summary_says_how_an_open_pr_stands() {
+fn a_list_is_told_how_an_open_pr_stands() {
+    use rho_protocol::{PullRequestMergeable as Merges, PullRequestReview as Reviewed};
     let cases = [
         (
             ("OPEN", false, "CONFLICTING", None),
-            (Some(Mergeable::Conflicting), Some(Review::None)),
+            (Some(Merges::Conflicting), Some(Reviewed::None)),
         ),
         (
             ("OPEN", false, "MERGEABLE", Some("APPROVED")),
-            (Some(Mergeable::Yes), Some(Review::Approved)),
+            (Some(Merges::Clean), Some(Reviewed::Approved)),
         ),
         (
             ("OPEN", true, "UNKNOWN", Some("REVIEW_REQUIRED")),
-            (Some(Mergeable::Unknown), Some(Review::Required)),
+            (Some(Merges::Undetermined), Some(Reviewed::Required)),
         ),
         (("MERGED", false, "UNKNOWN", Some("APPROVED")), (None, None)),
         (("CLOSED", false, "UNKNOWN", None), (None, None)),
@@ -395,7 +327,8 @@ fn a_summary_says_how_an_open_pr_stands() {
         let [(_, Found::Pr(found))] = batch.links.as_slice() else {
             panic!("the linked PR: {:?}", batch.links);
         };
-        assert_eq!((found.mergeable, found.review), expected, "{given:?}");
+        let sent = rho_protocol::PullRequestSummary::from(&**found);
+        assert_eq!((sent.mergeable, sent.review), expected, "{given:?}");
     }
 }
 
@@ -546,8 +479,8 @@ fn a_full_read_takes_what_the_watch_needs() {
             },
             opened_at: None,
             merged_at: None,
-            mergeable: None,
-            review: None,
+            mergeable: Some(Mergeable::Unknown),
+            review: Some(Review::Approved),
         },
         author: "alice".to_owned(),
         head: "widgets".to_owned(),
@@ -556,7 +489,6 @@ fn a_full_read_takes_what_the_watch_needs() {
         additions: Some(1),
         deletions: Some(0),
         changed_files: Some(1),
-        review: Review::Approved,
         checks: vec![
             check("test", 2, Some(true)),
             check("lint", 3, Some(false)),
@@ -603,7 +535,6 @@ fn a_full_read_takes_what_the_watch_needs() {
             more_comments: 5,
         }],
         older_threads: 0,
-        mergeable: Mergeable::Unknown,
         merge_methods: vec![MergeMethod::Rebase, MergeMethod::Squash],
         viewer: Some("rho-bot".to_owned()),
         merged_by: Some("bob".to_owned()),

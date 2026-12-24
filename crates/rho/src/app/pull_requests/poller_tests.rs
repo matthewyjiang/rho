@@ -121,7 +121,6 @@ fn open(number: u32, ci: CheckStatus) -> PrDetail {
         additions: Some(1),
         deletions: Some(1),
         changed_files: Some(1),
-        review: Review::None,
         checks: vec![check("ci", ci)],
         checks_total: 1,
         queued_workflows: 0,
@@ -130,7 +129,6 @@ fn open(number: u32, ci: CheckStatus) -> PrDetail {
         older_posts: 0,
         threads: Vec::new(),
         older_threads: 0,
-        mergeable: Mergeable::Yes,
         merge_methods: vec![MergeMethod::Squash],
         viewer: Some("me".into()),
         merged_by: None,
@@ -150,7 +148,6 @@ fn edited(mut detail: PrDetail) -> PrDetail {
 /// summary's change key moves, as after a push to its base.
 fn merging(mut detail: PrDetail, mergeable: Mergeable) -> PrDetail {
     detail.summary.mergeable = Some(mergeable);
-    detail.mergeable = mergeable;
     detail
 }
 
@@ -158,9 +155,7 @@ fn merging(mut detail: PrDetail, mergeable: Mergeable) -> PrDetail {
 fn merged(detail: PrDetail) -> PrDetail {
     let mut detail = edited(detail);
     detail.summary.state = PrState::Merged;
-    detail.summary.mergeable = None;
-    detail.summary.review = None;
-    detail.mergeable = Mergeable::Unknown;
+    detail.summary.mergeable = Some(Mergeable::Unknown);
     detail.merged_by = Some("bob".into());
     detail.merge_commit = Some("9f8e7d6".into());
     detail
@@ -235,7 +230,6 @@ async fn a_tick_reads_a_detail_only_when_the_watch_may_have_news() {
     let conflicting = merging(passing.clone(), Mergeable::Conflicting);
     let mut approved = passing.clone();
     approved.summary.review = Some(Review::Approved);
-    approved.review = Review::Approved;
     let cases = [
         (
             "its base moved: whether it merges is being worked out",
@@ -245,14 +239,14 @@ async fn a_tick_reads_a_detail_only_when_the_watch_may_have_news() {
             vec![summaries(&[12])],
         ),
         (
-            "it merges cleanly, once worked out",
+            "it merges cleanly, which its detail came too early to say",
             undetermined.clone(),
             passing.clone(),
             TICK,
-            vec![summaries(&[12])],
+            vec![summaries(&[12]), details(&[12])],
         ),
         (
-            "it conflicts, once worked out",
+            "it conflicts, which its detail came too early to say",
             undetermined.clone(),
             conflicting.clone(),
             TICK,

@@ -10,7 +10,8 @@ use pretty_assertions::assert_eq;
 use rho_protocol::{
     forge_adapter::{read_description, read_detail, read_summary},
     methods::{ForgePullRequestAction, PullRequestActionKind, PullRequestMergeMethod},
-    ClientEnvironment, PullRequestDetail, PullRequestReview, PullRequestRollup, PullRequestTrouble,
+    ClientEnvironment, PullRequestDetail, PullRequestMergeable, PullRequestReview,
+    PullRequestRollup, PullRequestSummary, PullRequestTrouble,
 };
 use rho_sdk::SessionId;
 use serde_json::{json, Value};
@@ -28,9 +29,7 @@ use crate::{
         pull_requests::{
             gh::{Forge as _, ReadError},
             inbox::PullRequestError,
-            model::{
-                BranchId, CheckStatus, FetchPlan, Found, Mergeable, PrId, PrState, RepoId, Review,
-            },
+            model::{BranchId, CheckStatus, FetchPlan, Found, PrId, PrState, RepoId},
             record::LinkOrigin,
             registry::ForgeRegistry,
             service::{Detailed, PullRequests, Snapshot},
@@ -1221,15 +1220,18 @@ fn a_list_shows_how_an_adapters_pull_request_stands() {
         detail(&pr(1), read, &offers).unwrap()
     };
     let stands = json!({ "mergeable": "conflicting", "review": "approved" });
-    let said = (Some(Mergeable::Conflicting), Some(Review::Approved));
+    let said = (
+        Some(PullRequestMergeable::Conflicting),
+        Some(PullRequestReview::Approved),
+    );
     let mut merged = stands.clone();
     merged["state"] = json!("merged");
 
     let mut snapshot = Snapshot::default();
     let mut listed = Vec::new();
     let mut list = |snapshot: &Snapshot| {
-        let summary = snapshot.summary.as_ref().unwrap();
-        listed.push((summary.mergeable, summary.review));
+        let sent = PullRequestSummary::from(snapshot.summary.as_ref().unwrap());
+        listed.push((sent.mergeable, sent.review));
     };
     snapshot.saw_summary(summary(stands.clone()), NOW);
     list(&snapshot);
@@ -1246,4 +1248,27 @@ fn a_list_shows_how_an_adapters_pull_request_stands() {
 
     let unsaid = (None, None);
     assert_eq!(listed, [said, unsaid, said, said, unsaid, unsaid]);
+}
+
+// Covers: a detail an adapter read before its forge had worked the merge out
+// no longer answers once the summary says how it merges, so a watch hears of
+// the conflict and a panel agrees with its row. One whose detail never says
+// still answers, or each tick would read it again.
+// Owner: forge adapters
+#[test]
+fn a_detail_read_too_early_to_say_whether_it_merges_is_read_again() {
+    let offers = offers(true, &[]);
+    let conflicting = answer(1, json!({ "mergeable": "conflicting" }));
+    for (detailed, answers) in [
+        (json!({ "mergeable": "undetermined" }), false),
+        (json!({}), true),
+    ] {
+        let read = read_detail(answer(1, detailed.clone()).to_string().as_bytes()).unwrap();
+        let mut snapshot = Snapshot::default();
+        snapshot.saw_detail(detail(&pr(1), read, &offers).unwrap(), NOW);
+        let read = read_summary(conflicting.to_string().as_bytes()).unwrap();
+        snapshot.saw_summary(summary(About::This(&pr(1)), read, &offers).unwrap(), NOW);
+
+        assert_eq!(snapshot.answer().is_some(), answers, "{detailed}");
+    }
 }

@@ -4,12 +4,12 @@
 //! at their leases' cadences ([`super::interest`]), each at the fastest
 //! cadence anything wants it at, and only once that cadence is due.
 //!
-//! A listed pull request gets its summary only, once more a minute later
-//! when the forge had yet to work out whether it merges, as does one read only
+//! A listed pull request gets its summary only, as does one read only
 //! because it is linked. A watched or shown one gets
 //! its detail when [`detail_due`] says so, else its summary, and its detail
 //! in the tick's second query when the summary moved; so does the PR a
-//! shown branch's lookup finds.
+//! shown branch's lookup finds. A listed one the forge had yet to work out
+//! the merge of gets one more summary a minute later ([`Due::early`]).
 //!
 //! Also what a client's show reads itself before it answers
 //! ([`show_reads`]).
@@ -22,7 +22,7 @@ use std::{
 
 use super::{
     interest::{Cadence, Shown, SHOWN_POLL},
-    model::{BranchId, FetchPlan, Found, Mergeable, PrId, PrSummary, Rollup},
+    model::{BranchId, FetchPlan, Found, PrId, PrSummary, Rollup},
     poller::WATCH_POLL,
     service::{ShowRead, Snapshot, State},
     state::Baseline,
@@ -379,22 +379,17 @@ pub(super) fn moved_since_detail(snapshot: Option<&Snapshot>, summary: &PrSummar
 /// same change key and state, and no other word on whether it merges or on
 /// its review, so a detail read now would not differ in what either shows.
 ///
-/// A push to the base can make it conflict, and moves nothing in its change
-/// key. After each such push the forge says for a while that it has not
-/// worked the merge out, for every pull request of that base: that differs
-/// from nothing, nor does the clean answer after it, or each push would
-/// read every detail again.
+/// A push to the base can make it conflict, which moves nothing in its
+/// change key. For a while after each such push the forge says of every pull
+/// request of that base that it has not worked the merge out: that is no
+/// word, or each push would read every detail again. Nor is an adapter's
+/// silence in one of the two.
 pub(super) fn reads_as(last: &PrSummary, summary: &PrSummary) -> bool {
-    let merge_moved = match (last.mergeable, summary.mergeable) {
-        (Some(Mergeable::Yes | Mergeable::Unknown), Some(Mergeable::Conflicting))
-        | (Some(Mergeable::Conflicting), Some(Mergeable::Yes)) => true,
-        (Some(Mergeable::Yes | Mergeable::Unknown), Some(Mergeable::Yes))
-        | (Some(Mergeable::Conflicting), Some(Mergeable::Conflicting))
-        | (_, Some(Mergeable::Unknown))
-        // An adapter that doesn't say in one of the two.
-        | (None, _)
-        | (_, None) => false,
-    };
+    let merge_moved = !summary.merge_undetermined()
+        && last
+            .mergeable
+            .zip(summary.mergeable)
+            .is_some_and(|(last, now)| last != now);
     let review_moved = last
         .review
         .zip(summary.review)

@@ -156,7 +156,6 @@ pub(crate) fn summary(
             state.word()
         ));
     }
-    let open = state.is_open();
     Ok(PrSummary {
         id,
         title: answer.title,
@@ -169,8 +168,8 @@ pub(crate) fn summary(
         },
         opened_at: answer.opened_at.map(|at| at.unix_seconds()),
         merged_at: answer.merged_at.map(|at| at.unix_seconds()),
-        mergeable: answer.mergeable.filter(|_| open).map(mergeable),
-        review: answer.review.filter(|_| open).map(review),
+        mergeable: answer.mergeable.map(mergeable),
+        review: answer.review.and_then(review),
     })
 }
 
@@ -208,13 +207,13 @@ fn mergeable(mergeable: format::Mergeable) -> Mergeable {
     }
 }
 
-fn review(review: format::Review) -> Review {
+fn review(review: format::Review) -> Option<Review> {
     match review {
-        format::Review::None => Review::None,
-        format::Review::Required => Review::Required,
-        format::Review::ChangesRequested => Review::ChangesRequested,
-        format::Review::Approved => Review::Approved,
-        _ => Review::Unsaid,
+        format::Review::None => Some(Review::None),
+        format::Review::Required => Some(Review::Required),
+        format::Review::ChangesRequested => Some(Review::ChangesRequested),
+        format::Review::Approved => Some(Review::Approved),
+        _ => None,
     }
 }
 
@@ -225,8 +224,6 @@ pub(crate) fn detail_of(summary: PrSummary, offers: &Offers) -> PrDetail {
     let custom = custom::offered(offers, summary.state, &[], Vec::new());
     PrDetail {
         custom,
-        review: summary.review.unwrap_or(Review::Unsaid),
-        mergeable: summary.mergeable.unwrap_or(Mergeable::Unknown),
         summary,
         author: String::new(),
         head: String::new(),
@@ -256,13 +253,7 @@ pub(crate) fn detail(
     answer: format::Detail,
     offers: &Offers,
 ) -> Result<PrDetail, String> {
-    // A detail's own `mergeable` and `review` leave its summary's absent.
-    // `undetermined` may be an adapter that doesn't say, so its summary
-    // doesn't either.
-    let mut said = answer.summary;
-    said.mergeable = Some(answer.mergeable).filter(|&said| said != format::Mergeable::Undetermined);
-    said.review = answer.review;
-    let summary = summary(About::This(pr), said, offers)?;
+    let summary = summary(About::This(pr), answer.summary, offers)?;
     let custom = custom::offered(
         offers,
         summary.state,
@@ -282,7 +273,6 @@ pub(crate) fn detail(
         additions: answer.additions,
         deletions: answer.deletions,
         changed_files: answer.changed_files,
-        review: answer.review.map_or(Review::Unsaid, review),
         checks: checks.listed,
         checks_total: checks.total,
         queued_workflows: checks.to_come,
@@ -306,7 +296,6 @@ pub(crate) fn detail(
             })
             .collect(),
         older_threads: answer.older_threads,
-        mergeable: mergeable(answer.mergeable),
         merge_methods: answer
             .merge_methods
             .into_iter()

@@ -9,7 +9,7 @@ use super::{
     adapter::run::{AdapterFailed, FailedAs},
     gh::ReadError,
     gh_query,
-    model::{Batch, BranchId, FetchPlan, Found, Mergeable, PrDetail, PrId, PrSummary, RepoId},
+    model::{Batch, BranchId, FetchPlan, Found, PrDetail, PrId, PrSummary, RepoId},
     reader::Reader,
     service::{DefaultBranch, State, Trouble},
 };
@@ -131,9 +131,12 @@ pub(super) fn keep(state: &mut State, reads: &Reads, now: u64) {
         if !early {
             snapshot.asked_at = Some(now);
         }
-        snapshot.second_read = !early
-            && matches!(read, Read::Summary(summary)
-                if summary.mergeable == Some(Mergeable::Unknown));
+        let undetermined = match read {
+            Read::Summary(summary) => summary.merge_undetermined(),
+            Read::Detail(detail) => detail.summary.merge_undetermined(),
+            Read::Refused(_) | Read::Failed(_) => false,
+        };
+        snapshot.second_read = undetermined && !early;
         match read {
             Read::Summary(summary) => snapshot.saw_summary(summary.clone(), now),
             Read::Detail(detail) => snapshot.saw_detail(PrDetail::clone(detail), now),

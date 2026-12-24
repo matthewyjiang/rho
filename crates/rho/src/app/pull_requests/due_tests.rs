@@ -81,7 +81,6 @@ fn quiet(number: u32) -> PrDetail {
         additions: Some(1),
         deletions: Some(1),
         changed_files: Some(1),
-        review: Review::None,
         checks: vec![CheckRun {
             name: "ci".into(),
             workflow: None,
@@ -96,7 +95,6 @@ fn quiet(number: u32) -> PrDetail {
         older_posts: 0,
         threads: Vec::new(),
         older_threads: 0,
-        mergeable: Mergeable::Yes,
         merge_methods: Vec::new(),
         viewer: Some("me".into()),
         merged_by: None,

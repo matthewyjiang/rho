@@ -113,9 +113,6 @@ pub struct Summary {
     /// When it merged. Absent while it has not.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub merged_at: Option<Timestamp>,
-    // NEXT_MAJOR(rho-protocol): drop forge_adapter::Detail::{review, mergeable}, which Summary has.
-    // Until then a detail read by `read_detail` holds them in its own
-    // fields, and its summary's are `None`.
     /// Whether it merges into its base, which a list of pull requests
     /// shows. Absent when the adapter does not say.
     #[serde(default, skip_serializing_if = "Option::is_none")]
