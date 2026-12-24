@@ -6,13 +6,21 @@
 //! types and never look a property up by name. A component or property
 //! this module does not know draws as a placeholder.
 
-use std::collections::{BTreeMap, HashMap};
+use std::{
+    collections::{BTreeMap, HashMap},
+    sync::Arc,
+};
 
 use rho_a2ui::{
-    resolve_path, Action, ChildRef, Expr, MessageProcessor, Pointer, Property, Resolved,
+    resolve_path, Action, ChildRef, Expr, Fact, MessageProcessor, Pointer, Property, Resolved,
     ResolvedComponent, Scope, Severity,
 };
 use serde_json::Value;
+
+use super::list::{List, ListView};
+
+mod list;
+pub(super) use list::Opened;
 
 /// How many components one surface draws. A template over a long list
 /// draws a component per item, and a surface that large is cut off here.
@@ -28,6 +36,8 @@ pub(super) struct SurfaceTree {
     /// The controls the keyboard reaches, in the order they are drawn.
     /// A [`Node`] names its control by its index here.
     pub(super) focusables: Vec<Focusable>,
+    /// Whether it may say how long ago something was.
+    pub(super) tells_time: bool,
 }
 
 /// A component instance: one component, in the scope it was resolved in.
@@ -42,12 +52,35 @@ pub(super) struct Target {
 pub(super) struct Focusable {
     pub(super) target: Target,
     pub(super) control: Control,
+    pub(super) reach: Reach,
+}
+
+/// From where the keyboard gets to a control.
+#[derive(Clone, Debug, PartialEq)]
+pub(super) enum Reach {
+    Always,
+    /// From the row of this list that the control is in.
+    Inside(Target),
+    /// Its row isn't the one the list's cursor is on.
+    Never,
 }
 
 /// What a control does, and what it writes to.
 #[derive(Clone, Debug, PartialEq)]
 pub(super) enum Control {
     Button(Button),
+    /// An `Items`: one stop, which moves among its own rows.
+    List,
+    /// An answer to the question of an item.
+    Answer {
+        /// What it sends, until one of them was sent.
+        action: Option<Box<Action>>,
+        list: Target,
+        item: String,
+        question: String,
+        option: String,
+        sent: bool,
+    },
     Collapsible {
         open: bool,
     },
@@ -77,6 +110,23 @@ pub(super) enum Control {
         max: f64,
         step: f64,
     },
+}
+
+impl Control {
+    /// Whether both are the same answer to the same question.
+    pub(super) fn asks_the_same(&self, other: &Self) -> bool {
+        let said = |control: &Self| match control {
+            Self::Answer {
+                list,
+                item,
+                question,
+                option,
+                ..
+            } => Some((list.clone(), item.clone(), question.clone(), option.clone())),
+            _ => None,
+        };
+        said(self).is_some() && said(self) == said(other)
+    }
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -211,6 +261,12 @@ pub(super) enum Node {
         max: f64,
         failures: Vec<Failure>,
     },
+    List {
+        focus: usize,
+        view: Arc<ListView>,
+        opened: Vec<Opened>,
+    },
+    Facts(Vec<Fact>),
     /// A component this client cannot draw, by its catalog name, or the
     /// place where a surface too large to draw was cut off.
     Placeholder(String),
@@ -235,6 +291,8 @@ impl Node {
             | Self::Tabs { .. }
             | Self::Modal { .. }
             | Self::Collapsible { .. }
+            | Self::List { .. }
+            | Self::Facts(_)
             | Self::Placeholder(_) => &[],
         }
     }
@@ -247,6 +305,14 @@ pub(super) struct LocalState {
     pub(super) sections: HashMap<Target, bool>,
     /// The button whose answer the session accepted, by group.
     pub(super) answers: HashMap<Target, Target>,
+    pub(super) lists: HashMap<Target, List>,
+}
+
+/// A surface as read.
+pub(super) struct Built {
+    pub(super) tree: SurfaceTree,
+    /// The lists it shows that the local state lacks. They draw nothing.
+    pub(super) missing: Vec<Target>,
 }
 
 /// Reads `surface` out of `processor`, or `None` when it has no such
@@ -255,25 +321,33 @@ pub(super) fn build(
     processor: &MessageProcessor,
     surface: &str,
     local: &LocalState,
-) -> Option<SurfaceTree> {
+) -> Option<Built> {
     let mut builder = Builder {
         processor,
         surface,
         local,
         section: None,
         parent: None,
+        list: None,
+        awake: true,
+        missing: Vec::new(),
         focusables: Vec::new(),
+        tells_time: false,
         nodes: 0,
     };
     let root = ChildRef {
         id: "root".to_owned(),
         scope: Scope::root(),
     };
-    processor.resolve(surface, &root.id, &root.scope)?;
+    processor.surface(surface)?.component(&root.id)?;
     let root = builder.node(&root, 0);
-    Some(SurfaceTree {
-        root,
-        focusables: builder.focusables,
+    Some(Built {
+        tree: SurfaceTree {
+            root,
+            focusables: builder.focusables,
+            tells_time: builder.tells_time,
+        },
+        missing: builder.missing,
     })
 }
 
@@ -283,7 +357,13 @@ struct Builder<'a> {
     local: &'a LocalState,
     section: Option<Target>,
     parent: Option<Target>,
+    /// The list whose rows are being read.
+    list: Option<Target>,
+    /// Whether the row being read is the one the list's cursor is on.
+    awake: bool,
+    missing: Vec<Target>,
     focusables: Vec<Focusable>,
+    tells_time: bool,
     nodes: usize,
 }
 
@@ -334,15 +414,18 @@ impl Builder<'_> {
             return Node::Placeholder("more".to_owned());
         }
         self.nodes += 1;
+        let target = Target {
+            component: child.id.clone(),
+            scope: child.scope.clone(),
+        };
+        if let Some(node) = self.unresolved(&target, depth) {
+            return node;
+        }
         let Some(resolved) = self
             .processor
             .resolve(self.surface, &child.id, &child.scope)
         else {
             return Node::Placeholder(child.id.clone());
-        };
-        let target = Target {
-            component: child.id.clone(),
-            scope: child.scope.clone(),
         };
         let properties = Properties(&resolved.properties);
         let failures = failures(&resolved);
@@ -618,11 +701,6 @@ impl Builder<'_> {
             chips: properties.literal("displayStyle") == Some("chips"),
             failures,
         }
-    }
-
-    fn focusable(&mut self, target: Target, control: Control) -> usize {
-        self.focusables.push(Focusable { target, control });
-        self.focusables.len() - 1
     }
 
     /// Where in the data model `property` of `target` is bound, for a

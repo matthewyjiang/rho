@@ -20,6 +20,7 @@ use super::code_mode::ContextExposure;
 use super::sdk_registry::{IdleDelivery, ToolBundle, ToolCaller};
 use crate::session::tree::ShownSurface;
 
+mod drawn;
 mod host;
 mod notation;
 mod reach;
@@ -31,6 +32,7 @@ pub(crate) use notation::notation_note;
 #[cfg(test)]
 pub(crate) use notation::notation_part;
 
+pub(crate) use drawn::Drawn;
 pub(crate) use host::{
     children as surface_children, surface_processor, SurfaceAction, SurfaceContent, SurfaceHost,
     SurfaceRequest, SurfaceViewer,
@@ -257,12 +259,19 @@ impl Tool for UiTool {
             let Arguments { request, wait } =
                 match Call::parse(&invocation.into_arguments()).map_err(invalid)? {
                     Call::Notation { part } => {
-                        return notation::notation_part(self.result_limit, part)
-                            .map(ToolOutput::text)
-                            .map_err(invalid);
+                        return notation::notation_part(
+                            &self.surfaces.drawn().notation(),
+                            self.result_limit,
+                            part,
+                        )
+                        .map(ToolOutput::text)
+                        .map_err(invalid);
                     }
                     Call::Show(arguments) => arguments,
                 };
+            if let Some(undrawn) = self.surfaces.undrawn(call_id.as_str(), &request) {
+                return Err(invalid(undrawn));
+            }
             let (content, waiting) = if wait {
                 let (content, waiting) = self
                     .surfaces

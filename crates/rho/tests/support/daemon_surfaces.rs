@@ -386,6 +386,45 @@ async fn a_waiting_call_is_refused_while_no_follower_draws_surfaces() {
     );
 }
 
+// Covers: a client refuses a whole surface over one component it does not
+// know, so while one that did not name `Items` follows the session, a call
+// that uses it must fail and say why, not leave that user with nothing
+// Owner: daemon session
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_component_is_shown_only_while_every_follower_draws_it() {
+    let knows = || SessionSetup {
+        surface_components: ["Items".to_owned()].into(),
+        ..drawing()
+    };
+    let list = json!({
+        "id": CALL,
+        "name": "ui",
+        "arguments": {
+            "express": "$/items = [{id: \"a\", title: \"A\"}]\nroot = Items($/items, \"title\")",
+        },
+    });
+    let sandbox = Sandbox::new();
+    let client = sandbox.start_daemon("tool-call").await;
+    for (name, second, status) in [
+        ("both draw it", knows(), ToolStatus::Completed),
+        ("one does not", drawing(), ToolStatus::Failed),
+    ] {
+        let session = sandbox.new_session_with_setup(&client, knows()).await;
+        let (_first, _) =
+            Follower::attach_with_setup(&sandbox, &session, Vec::new(), None, knows()).await;
+        let (mut follower, _) =
+            Follower::attach_with_setup(&sandbox, &session, Vec::new(), None, second).await;
+
+        sandbox.prompt_tool_call(&client, &session, &list).await;
+        follower.read_until(call_is(status)).await;
+
+        let (_, content) = shown(&follower.events);
+        let refused = status == ToolStatus::Failed;
+        assert_eq!(surface(&content).is_none(), refused, "{name}");
+        assert_eq!(text(&content).contains("`Items`"), refused, "{name}");
+    }
+}
+
 // Covers: a reload shows surfaces again from the saved calls' arguments,
 // so a call that showed nothing, here for want of a `ui` tool, must not
 // show a surface once a client that draws them reopens the session

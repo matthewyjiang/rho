@@ -76,6 +76,49 @@ async fn esc_leaves_a_request_that_interrupted_a_surface() {
     assert!(app.input_ui.request_or_composer().is_request());
 }
 
+// Covers: an answer that new data takes away under the keyboard leaves it on
+// the item's row, where the Enter meant for the answer must do nothing.
+// Owner: keyboard focus policy between a surface and its lists
+#[tokio::test]
+async fn enter_meant_for_an_answer_that_went_away_does_nothing() {
+    use rho_a2ui::{Catalog, Express};
+    let mut app = test_app();
+    let notation =
+        Express::with_default(Catalog::basic().clone(), vec![Catalog::rho().clone()]).unwrap();
+    let layout = r#"$/items = [{id: "a", title: "A", state: "failed", ask: {text: "Go?", options: ["Yes"]}}]
+root = Items($/items, "title", state="state", ask="ask", details=Text("more"), answer=Event("answer"))"#;
+    let show = |app: &mut App, call: &str, notation: Vec<Value>| {
+        let call = ToolCallId::from_string(call).unwrap();
+        app.show_surface(call, "s".into(), &notation, /*replayed*/ false);
+    };
+    show(&mut app, "one", notation.compile(layout, "s").unwrap());
+    let key = |code| KeyEvent::new(code, KeyModifiers::NONE);
+    let on = |app: &App| {
+        let (surface, index) = app.surfaces.focus.place().unwrap();
+        app.surfaces.store.control(surface, index).unwrap().control
+    };
+    app.handle_surface_focus_chord(KeyEvent::new(KeyCode::Char('u'), KeyModifiers::ALT));
+    app.handle_surface_key(key(KeyCode::Tab)).await;
+    assert!(matches!(on(&app), Control::Answer { .. }));
+
+    let changed = notation.compile(
+        r#"$/items = [{id: "a", title: "A", state: "running"}]"#,
+        "s",
+    );
+    show(&mut app, "two", changed.unwrap());
+    assert_eq!(on(&app), Control::List);
+    let open = |app: &App| {
+        let tree = app.surfaces.store.tree("s").unwrap();
+        format!("{:?}", tree.root).contains("open: true")
+    };
+    app.handle_surface_key(key(KeyCode::Enter)).await;
+    assert!(!open(&app));
+    app.handle_surface_key(key(KeyCode::Up)).await;
+    app.handle_surface_key(key(KeyCode::Down)).await;
+    app.handle_surface_key(key(KeyCode::Enter)).await;
+    assert!(open(&app));
+}
+
 // Covers: a held Enter must not send the draft once its button took the
 // answer or is gone, and a later press or the next message must get through.
 // Owner: keyboard focus policy

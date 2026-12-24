@@ -160,6 +160,19 @@ hold = Button(Text("Hold"), action=Event("hold"))
 
 `open=true` starts it expanded. After that the reader decides, even across updates, until the component is out of reach from `root` after a call. Template rows have no individual IDs, so changing their list resets their state. `waits=true` marks an item that needs an answer or action, not finished work. Both default to false.
 
+Two components show data that the other ones can't:
+
+- `Items` is a long list that you search, filter, group and order yourself. The agent says which value of an item is its title, state or question, and Rho draws the rows. It keeps items by `id`, so your place, search and opened rows stay when the data changes.
+- `Facts` is labelled values in columns. It leaves out values the data lacks.
+
+`Items` sorts the items into groups by state, in this order: needs you, being fixed, switched off, moving, waiting, done. A failure with an agent working on it is being fixed. Any other failure needs you.
+
+```text
+root = Items($/tests, "name", state="state", line=[{path: "file"}], details=Facts([{label: "Error", path: "error"}, {label: "Runs", path: "runs"}]), search=["name", "file"])
+```
+
+The agent gets these two only while every client that shows the session draws them, as the terminal UI does. A client that lacks them and is attached later shows the surface without that part, or not at all.
+
 ### Surfaces in the terminal UI
 
 The terminal UI centers a surface in the transcript under the card of the `ui` call that showed it. The rounded frame fills the available width up to 80 columns. The key hints line up with its left edge. The frame takes the accent color while the surface has the keyboard.
@@ -176,6 +189,22 @@ A call that waits for you gives its surface the keyboard, unless you are typing 
 | `Left` / `Right` | Move a slider or switch tabs; on other controls, move to the previous or next one |
 | `Enter` / `Esc` while editing | Stop editing the field. `Tab` and `Shift+Tab` stop and move on |
 | `Esc` | Return the keyboard to the composer. During a turn, a second `Esc` aborts the turn as usual |
+
+`Items` is one stop for the keyboard. The keys there move among the rows:
+
+| Key | Action |
+| --- | --- |
+| `Up` / `Down`, `PgUp` / `PgDn`, `Home` / `End` | Move among the rows. `Up` on the first and `Down` on the last leave the list |
+| `Right` / `Left` | Open a row or a group, and close it. `Left` on a closed row goes to its group |
+| `Space` | Open or close the row |
+| `Enter` | Send the event that opens the agent on the row, if it has one. Otherwise open or close the row |
+| `Tab` | Move to the answers and buttons in the row, then past the list |
+| `Esc` | From an answer or a button, return to the row. From the row, return to the composer |
+| `/` | Search |
+| `f` | Filter by state and by what the agent offers. `Enter` picks, and `Esc` closes the menu |
+| `g`, `s` | Group and order by the next choice |
+| `x` | Clear the search and the filters |
+| `n` | Show new items. While the keyboard is in the list no row moves, and a count such as `12 new` says what waits |
 
 Typing on a focused field starts editing it, and a paste goes into the field being edited. While a surface has the keyboard, keys it does not use never edit the composer's draft: only `Ctrl+C` and the chords that act on the app rather than the draft (search transcript, jump to bottom, toggle tool output, cycle streaming mode, cycle permission mode, open background work, cycle pinned model) go on to the rest of the TUI. Edits go to the surface's data model as you type, so its checks update at once and a button sends the values you entered. A check that fails shows its message under the control, and a button whose own check fails is disabled. In a multiline field the newline key (`insert_newline`, `Ctrl+J` by default) adds a line.
 
@@ -199,6 +228,8 @@ The terminal draws these components:
 | `Tabs` | A tab bar with the active tab bold in the accent color over a heavy rule, then that tab's content |
 | `Modal` | Its trigger as `▸ label`, and `▾ label` once opened, with the content in a border below it |
 | `Collapsible` | Enter or Space on `▸ title` expands the content below it. Tab visits its actions, then its content if open. The actions of all items in a column form one block at the right edge, equally wide on every row whatever stands between the items, and the actions of an item share it equally. They fill the width below the titles where the block would leave the titles too little room, and an item whose actions need more room than the block may take has them below its title |
+| `Items` | How many items there are and how they stand, then about 20 lines of rows around the one the keyboard is on, with the heading they are under. `↑ 12 more` and `↓ 80 more` count the rest. Marks: `✗` failed, `◆` needs you, `⊘` off, `◐` running, `■` cancelled, `▷` waiting, `□` blocked, `?` unknown, `–` skipped, `●` passed |
+| `Facts` | Aligned labels and values, in two columns when they fit |
 | `Icon` | One glyph for each icon name, `◆` for a name without one |
 | `Divider` | A rule |
 | `Image`, `Video`, `AudioPlayer` | One line with the description and the URL |

@@ -1,6 +1,7 @@
 use std::time::{Duration, Instant};
 
 use crate::tui::DefaultTerminal;
+use chrono::Utc;
 use crossterm::event::{Event, KeyEventKind};
 
 use crate::herdr::{HerdrDelivery, HerdrSession};
@@ -139,6 +140,7 @@ impl App {
             self.sync_herdr_session().await;
             needs_redraw |= background_ready;
             needs_redraw |= self.update_activity_panels(terminal)?;
+            needs_redraw |= self.tell_surface_times(Utc::now());
             // A subagent may ask while no turn runs.
             needs_redraw |= self.answer_idle_daemon_input(terminal).await?;
             if needs_redraw {
@@ -355,6 +357,9 @@ impl App {
             .map_or(timeout, |due| due.min(timeout));
         let timeout = self
             .pull_requests_due_in(now)
+            .map_or(timeout, |due| due.min(timeout));
+        let timeout = self
+            .surface_times_due_in(Utc::now())
             .map_or(timeout, |due| due.min(timeout));
         let timeout = self
             .session_calls

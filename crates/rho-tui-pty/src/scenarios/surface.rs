@@ -453,3 +453,81 @@ pub(super) const ZEN: Scenario = Scenario::new(
     /*smoke*/ false,
 )
 .with_setup(setup_zen);
+
+fn type_search(harness: &mut PtyHarness) -> Result<()> {
+    harness.inject_key(&Key::Text("oslo 21".to_owned()))
+}
+
+const ITEMS_STEPS: &[Step] = &[
+    Step::Phase("startup"),
+    Step::WaitText {
+        text: "gpt-5.5",
+        timeout: STARTUP,
+    },
+    Step::SubmitText("fixture surface items"),
+    Step::WaitText {
+        text: "▌ ▸ ✗ Freezer 7",
+        timeout: STREAM,
+    },
+    Step::WaitText {
+        text: "↓ ",
+        timeout: STREAM,
+    },
+    Step::Phase("search"),
+    Step::Key(Key::Char('/')),
+    Step::Custom(type_search),
+    Step::WaitText {
+        text: "1 of 30",
+        timeout: STREAM,
+    },
+    Step::Key(Key::Enter),
+    Step::Key(Key::Char('x')),
+    Step::WaitTextGone {
+        text: "1 of 30",
+        timeout: STREAM,
+    },
+    Step::Phase("filter"),
+    Step::Key(Key::Char('f')),
+    Step::WaitText {
+        text: "□ Bern 10",
+        timeout: STREAM,
+    },
+    Step::Key(Key::Down),
+    Step::Key(Key::Down),
+    Step::Key(Key::Enter),
+    Step::WaitText {
+        text: "■ Bern 10",
+        timeout: STREAM,
+    },
+    Step::Key(Key::Esc),
+    Step::WaitText {
+        text: "10 of 30",
+        timeout: STREAM,
+    },
+    Step::Phase("open_and_answer"),
+    Step::Key(Key::Right),
+    Step::WaitText {
+        text: "Alarm  Yes",
+        timeout: STREAM,
+    },
+    Step::Key(Key::Tab),
+    Step::Key(Key::Tab),
+    Step::Key(Key::Enter),
+    Step::WaitText {
+        text: r#"surface call returned: answer answer="Keep" item="f7""#,
+        timeout: STREAM,
+    },
+    Step::WaitText {
+        text: REACHABLE,
+        timeout: STREAM,
+    },
+    Step::ExitCommand,
+];
+
+pub(super) const ITEMS: Scenario = Scenario::new(
+    "surface_items",
+    "Search, filter, open and answer an item of a long list",
+    TALL,
+    ITEMS_STEPS,
+    /*smoke*/ false,
+);

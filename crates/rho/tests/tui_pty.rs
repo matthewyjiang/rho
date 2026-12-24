@@ -1344,6 +1344,14 @@ fn surface_stays_in_zen_mode() {
     assert_pass("surface_zen");
 }
 
+// Covers: a list longer than the screen is searched, filtered and opened
+// from the keyboard, and the answer to an item's question reaches the model.
+// Owner: interactive TUI
+#[test]
+fn surface_items_are_narrowed_and_answered_from_the_keyboard() {
+    assert_pass("surface_items");
+}
+
 // Covers: the questionnaire shows the agent's reason; hover lifts and drops
 // a choice, a click selects it without submitting, and a double click
 // confirms it like Enter.

@@ -356,6 +356,7 @@ async fn served_tools_follow_an_approved_plan_exit_within_the_turn() {
 fn drawing() -> SessionSetup {
     SessionSetup {
         surfaces: Surfaces::Drawn,
+        surface_components: Catalog::rho().components().keys().cloned().collect(),
         ..SessionSetup::default()
     }
 }

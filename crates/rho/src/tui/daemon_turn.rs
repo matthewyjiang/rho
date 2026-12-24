@@ -12,6 +12,7 @@
 
 use std::time::Instant;
 
+use chrono::Utc;
 use rho_protocol::{PromptAuthor, TurnErrorKind, TurnOutcome};
 
 use super::{
@@ -267,6 +268,7 @@ impl App {
         self.draw_running_frame(terminal, &mut frame_scheduler)?;
         while self.daemon_turn_runs() && !self.should_quit {
             let mut needs_redraw = self.update_activity_panels(terminal)?;
+            needs_redraw |= self.tell_surface_times(Utc::now());
             needs_redraw |= self.reconcile_overlays().await?;
             needs_redraw |= self.finish_completed_inline_shells().await?;
             needs_redraw |= self.poll_command_refresh(terminal).await?;

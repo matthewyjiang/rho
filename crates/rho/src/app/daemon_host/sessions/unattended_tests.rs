@@ -51,6 +51,7 @@ fn setup() -> SessionSetup {
         "idle_wake": "turn",
         "without": ["questions"],
         "surfaces": "drawn",
+        "surface_components": ["Items"],
         "session_secret_asks": "shown",
         "mcp_servers": [{
             "transport": "stdio",
@@ -134,6 +135,7 @@ fn a_saved_opening_holds_no_secret_and_is_read_whole_or_not_at_all() {
             "child_threads": "daemon",
             "questions": false,
             "surfaces": "drawn",
+            "surface_components": ["Items"],
             "session_secret_asks": "shown",
             "project_trust": {
                 "hooks": "trusted",

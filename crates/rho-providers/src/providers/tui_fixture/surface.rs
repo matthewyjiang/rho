@@ -76,13 +76,38 @@ root = Column([
   ])
 ])"#;
 
-fn block(prompt: &str) -> Option<(&'static str, bool)> {
-    match prompt {
-        "fixture surface" => Some((FORM, /*wait*/ true)),
-        REPLACED => Some((SIGNUP_OPEN, /*wait*/ false)),
-        "fixture surface gallery" => Some((GALLERY, /*wait*/ false)),
-        _ => None,
-    }
+/// A long list, whose data [`items`] writes.
+const ITEMS: &str = r#"
+root = Items($/items, "title", state="state", level="level", ask="ask", line=[{path: "site"}, {path: "hours", label: "Backup", unit: " h"}],
+  details=details, answer=Event("answer", {item: $id}), filter=[{label: "Site", path: "site"}], sort=[{label: "Title", path: "title"}], search=["title", "site"])
+details = Facts([{label: "Site", path: "site"}, {label: "Backup", path: "hours", unit: " h"}, {label: "Alarm", path: "alarm"}])"#;
+
+/// Two items that need the user, and 28 that run.
+fn items() -> String {
+    let item = |at: usize| {
+        let site = ["Oslo", "Bern", "York"][at % 3];
+        let rest = match at {
+            7 => {
+                r#"state: "failed", level: "critical", alarm: true, ask: {text: "Move the samples?", options: ["Move", "Keep"]}"#
+            }
+            20 => r#"state: "failed", level: "low""#,
+            _ => r#"state: "running""#,
+        };
+        format!(r#"{{id: "f{at}", title: "Freezer {at}", site: "{site}", hours: {at}, {rest}}}"#)
+    };
+    let items: Vec<String> = (0..30).map(item).collect();
+    format!("$/items = [{}]{ITEMS}", items.join(", "))
+}
+
+fn block(prompt: &str) -> Option<(String, bool)> {
+    let (express, wait) = match prompt {
+        "fixture surface" => (FORM.to_owned(), /*wait*/ true),
+        REPLACED => (SIGNUP_OPEN.to_owned(), /*wait*/ false),
+        "fixture surface gallery" => (GALLERY.to_owned(), /*wait*/ false),
+        "fixture surface items" => (items(), /*wait*/ true),
+        _ => return None,
+    };
+    Some((express, wait))
 }
 
 /// Holds a [`REPLACED`] prompt's second call until the PTY releases it, and

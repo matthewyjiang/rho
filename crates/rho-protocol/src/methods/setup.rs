@@ -38,7 +38,7 @@ use serde::{Deserialize, Serialize};
 /// NEXT_MAJOR(rho-protocol): make SessionSetup #[non_exhaustive] and build it with SessionSetup::default() plus with_* setters, so later fields are additive for Rust clients.
 ///
 /// Its fields are public and it is exhaustive, so each field a minor adds
-/// (`system_prompt`, `model`, `session_secret_asks`) breaks a struct literal
+/// (`system_prompt`, `model`, `surface_components`) breaks a struct literal
 /// that does not end in `..SessionSetup::default()`; build it that way
 /// until then.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -91,6 +91,20 @@ pub struct SessionSetup {
     /// ([`Surfaces::Drawn`]).
     #[serde(default, skip_serializing_if = "Surfaces::is_unsupported")]
     pub surfaces: Surfaces,
+    /// The components of Rho's own A2UI catalog that the client draws, by
+    /// name, beside those of the basic catalog. Read like
+    /// [`Self::surfaces`]. While a client that draws surfaces follows the
+    /// session and leaves one out, the `ui` tool doesn't offer it and
+    /// refuses a call that uses it, since that client could draw nothing of
+    /// the surface.
+    ///
+    /// # Next major
+    ///
+    /// NEXT_MAJOR(rho-protocol): offer `Collapsible` only to a client that names it here.
+    ///
+    /// It came before this field, so clients that draw it may not name it.
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    pub surface_components: BTreeSet<String>,
     /// Retired: whether the client shows an [`crate::Ask::Secret`] with a
     /// masked input, which gave the session an `mcp_request_secret` tool.
     /// A daemon whose `request_secret` tool replaced that one ignores it;

@@ -38,7 +38,11 @@ use crate::{
     },
     prompt::{HostPrompt, HostPromptMode},
     session::{Session as StoredSession, SessionPersistence},
-    tools::{mcp::config::McpConfig, request_secret::SessionSecretAsks, ui::SurfaceHost},
+    tools::{
+        mcp::config::McpConfig,
+        request_secret::SessionSecretAsks,
+        ui::{Drawn, SurfaceHost},
+    },
 };
 
 /// What a session opens with.
@@ -160,7 +164,9 @@ impl Setup {
         };
         let surfaces = match requested.surfaces {
             Surfaces::Unsupported => None,
-            Surfaces::Drawn => Some(SurfaceHost::default()),
+            Surfaces::Drawn => Some(SurfaceHost::opened_by(Drawn::by_client(
+                requested.surface_components.clone(),
+            ))),
         };
         // `requested.secret_asks` is for MCP servers' secret asks, which
         // this daemon never sends: `request_secret` replaced them.

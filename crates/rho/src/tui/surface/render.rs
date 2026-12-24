@@ -1,6 +1,7 @@
 //! Draws a surface as transcript lines: a function of its tree, where the
 //! keyboard is, and the width.
 
+use chrono::{DateTime, Utc};
 use ratatui::{
     style::{Modifier, Style},
     text::{Line, Span},
@@ -9,7 +10,10 @@ use unicode_width::UnicodeWidthChar;
 
 mod buttons;
 mod collapsible;
+mod facts;
+mod hint;
 mod layout;
+mod list;
 use super::{
     tree::{
         Button, ButtonVariant, ChoiceOption, Control, Failure, FieldKind, MediaKind, Node, TextRole,
@@ -57,6 +61,7 @@ pub(super) struct Block {
 pub(super) fn surface_layout(view: &SurfaceView, width: usize) -> Block {
     let painter = Painter {
         view,
+        now: view.now,
         focused: match &view.keyboard {
             Keyboard::On { index, .. } => Some(*index),
             Keyboard::Away { .. } => None,
@@ -77,13 +82,15 @@ pub(super) fn surface_layout(view: &SurfaceView, width: usize) -> Block {
         .card(content, frame_inner(width))
         .framed(width, border);
     if let Some(hint) = painter.hint() {
-        push_wrapped_text(
-            &mut block.lines,
-            hint,
-            width,
-            Theme::dim(),
-            LineFill::Natural,
-        );
+        // A key stays on one line with what it does.
+        let mut keys = Vec::new();
+        for key in hint.split("  ") {
+            if !keys.is_empty() {
+                keys.push(Span::raw(" ".repeat(ROW_GAP)));
+            }
+            keys.push(Span::styled(key.to_owned(), Theme::dim()));
+        }
+        block.lines.extend(flow(keys, width));
     }
     block.lines = block
         .lines
@@ -150,6 +157,7 @@ pub(super) fn icon_glyph(name: &str) -> &'static str {
 
 struct Painter<'a> {
     view: &'a SurfaceView,
+    now: DateTime<Utc>,
     /// The control the keyboard is on.
     focused: Option<usize>,
 }
@@ -209,33 +217,6 @@ impl Painter<'_> {
                 ..
             } if self.is_focused(focus) => Some(editing),
             Keyboard::On { .. } | Keyboard::Away { .. } => None,
-        }
-    }
-
-    fn hint(&self) -> Option<&'static str> {
-        match &self.view.keyboard {
-            Keyboard::Away { reachable: false } => None,
-            Keyboard::Away { reachable: true } => Some("Alt+U interact"),
-            Keyboard::On {
-                editing: Some(_), ..
-            } => Some("Enter/Esc done"),
-            Keyboard::On { index, .. } => {
-                Some(match self.view.tree.focusables.get(*index)?.control {
-                    Control::Field { .. } => "Tab move  Enter edit  Esc leave",
-                    Control::Slider { .. } | Control::Tabs { .. } => {
-                        "Tab move  Left/Right change  Esc leave"
-                    }
-                    Control::Collapsible { open: true } => "Tab move  Enter collapse  Esc leave",
-                    Control::Collapsible { open: false } => "Tab move  Enter expand  Esc leave",
-                    Control::Button(Button::Sent | Button::Locked) => {
-                        "Answer sent  Tab move  Esc leave"
-                    }
-                    Control::Button(_)
-                    | Control::Modal
-                    | Control::CheckBox { .. }
-                    | Control::Choice { .. } => "Tab move  Enter select  Esc leave",
-                })
-            }
         }
     }
 
@@ -533,6 +514,12 @@ impl Painter<'_> {
                 ]));
                 lines
             }
+            Node::List {
+                focus,
+                view,
+                opened,
+            } => return self.items(*focus, view, opened, width),
+            Node::Facts(facts) => self.facts(facts, width),
             Node::Placeholder(kind) => wrapped(&format!("[{kind}]"), width, Theme::dim()),
         };
         self.control(lines, active)

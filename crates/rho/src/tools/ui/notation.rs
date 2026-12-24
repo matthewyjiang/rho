@@ -20,10 +20,14 @@ pub(super) fn is_split(limit: Option<usize>) -> bool {
     limit.is_some_and(|limit| express_prompt().len() > limit)
 }
 
-/// Part `part`, from 1, of the notation in results of at most `limit`
-/// bytes. Each but the last ends by saying how to get the next.
-pub(crate) fn notation_part(limit: Option<usize>, part: usize) -> Result<String, String> {
-    let parts = split(express_prompt(), limit);
+/// Part `part`, from 1, of `notation` in results of at most `limit` bytes.
+/// Each but the last ends by saying how to get the next.
+pub(crate) fn notation_part(
+    notation: &str,
+    limit: Option<usize>,
+    part: usize,
+) -> Result<String, String> {
+    let parts = split(notation, limit);
     let count = parts.len();
     let text = part
         .checked_sub(1)

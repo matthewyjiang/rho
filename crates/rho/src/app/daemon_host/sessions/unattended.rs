@@ -31,7 +31,7 @@
 //! rho last opened. It waits to be opened once, which its starter hears as
 //! it loads (see `restart_notice`).
 
-use std::sync::Arc;
+use std::{collections::BTreeSet, sync::Arc};
 
 use rho_protocol::{
     ChildThreads, ClientEnvironment, ErrorCode, IdleWake, RpcError, SecretAsks, SessionOptions,
@@ -68,6 +68,8 @@ pub(in crate::app::daemon_host) struct SavedOpening {
     child_threads: ChildThreads,
     questions: bool,
     surfaces: Surfaces,
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    surface_components: BTreeSet<String>,
     session_secret_asks: SecretAsks,
     project_trust: ProjectTrusts,
     /// The mode the session was last in: the most permissive it opens in.
@@ -120,6 +122,7 @@ impl SavedOpening {
             // With no client, nobody could sign in.
             sign_in: _,
             surfaces,
+            surface_components,
             // Retired.
             secret_asks: _,
             session_secret_asks,
@@ -131,6 +134,7 @@ impl SavedOpening {
             child_threads: *child_threads,
             questions: !without.contains(&SessionPart::Questions),
             surfaces: *surfaces,
+            surface_components: surface_components.clone(),
             session_secret_asks: *session_secret_asks,
             project_trust,
             permission_mode: ModeCap(mode),
@@ -193,6 +197,7 @@ impl SavedOpening {
             child_threads: self.child_threads,
             idle_wake: self.idle_wake,
             surfaces: self.surfaces,
+            surface_components: self.surface_components.clone(),
             session_secret_asks: self.session_secret_asks,
             ..SessionSetup::default()
         };

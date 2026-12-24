@@ -3,14 +3,16 @@
 
 use std::{collections::HashMap, sync::Arc, time::Instant};
 
+use chrono::Utc;
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
-use rho_a2ui::{Action, Effect, Pointer, RendererMessage};
+use rho_a2ui::{Action, Effect, Pointer, RendererMessage, Scope};
 use rho_sdk::ToolCallId;
 use serde_json::Value;
 
 use super::{
-    focus::{is_focus_chord, EditKey, NavKey},
-    tree::{Button, Control, FieldKind, Focusable, SurfaceTree, Target},
+    focus::{is_focus_chord, list_at, EditKey, NavKey},
+    list::Outcome,
+    tree::{Button, Control, FieldKind, Focusable, Reach, SurfaceTree, Target},
     Editing, Keyboard, SurfaceEntry, SurfaceFocus, SurfaceView, Surfaces,
 };
 use crate::tui::{line_editor::LineEditor, tool_call_batch::LiveToolKey, App, ComposerMode, Entry};
@@ -105,7 +107,11 @@ impl App {
     /// after anything that changes one: messages, an edit, the keyboard
     /// moving. Entries whose snapshot is unchanged keep their lines.
     fn sync_surfaces(&mut self) {
+        self.surfaces.store.settle();
         self.surfaces.reveal = self.surfaces.has_keyboard();
+        self.follow_surface_focus();
+        self.hold_lists();
+        let now = Utc::now();
         let mut trees: HashMap<String, Option<Arc<SurfaceTree>>> = HashMap::new();
         let store = &self.surfaces.store;
         let mut tree_of = |surface: &str| {
@@ -114,55 +120,6 @@ impl App {
                 .or_insert_with(|| store.tree(surface).map(Arc::new))
                 .clone()
         };
-        // The index belongs to the last painted tree, even when a local
-        // edit (not an incoming call) reorders a templated list.
-        if let Some((surface, index)) = self.surfaces.focus.place() {
-            let old = self
-                .surfaces
-                .live
-                .iter()
-                .chain(
-                    self.history
-                        .entries()
-                        .iter()
-                        .rev()
-                        .filter_map(|entry| match entry {
-                            Entry::Surface(shown) => Some(shown),
-                            _ => None,
-                        }),
-                )
-                .find(|entry| entry.surface == surface && entry.view.is_some());
-            let next = tree_of(surface);
-            let incoming = old.is_some_and(|entry| store.drawn_under(surface) != Some(&entry.call));
-            if let Some((view, previous)) =
-                old.and_then(|entry| entry.view.as_ref()).and_then(|view| {
-                    view.tree
-                        .focusables
-                        .get(index)
-                        .map(|previous| (view, previous))
-                })
-            {
-                let same_stop =
-                    matches!(view.keyboard, Keyboard::On { index: old, .. } if old == index);
-                // Typing into a template's field changes the list it is in.
-                let typing =
-                    !incoming && matches!(self.surfaces.focus, SurfaceFocus::Editing { .. });
-                let now = store.stands_for(surface, previous);
-                if same_stop
-                    && (view.stands_for.context != now.context
-                        || !typing && view.stands_for.list != now.list)
-                {
-                    self.surfaces.focus = SurfaceFocus::LOST;
-                } else {
-                    self.surfaces.focus.follow(previous, next.as_deref());
-                }
-            } else if next
-                .as_ref()
-                .is_none_or(|tree| index >= tree.focusables.len())
-            {
-                self.surfaces.focus = SurfaceFocus::LOST;
-            }
-        }
         let reachable = store
             .latest_first()
             .find(|surface| tree_of(surface).is_some_and(|tree| !tree.focusables.is_empty()))
@@ -212,6 +169,7 @@ impl App {
                 ),
                 tree,
                 keyboard,
+                now,
             })
         };
         for entry in &mut self.surfaces.live {
@@ -224,7 +182,17 @@ impl App {
                 continue;
             };
             let view = view_of(entry);
-            if entry.view == view {
+            // The time alone is no change: `clock` redraws for that.
+            let same = |view: &SurfaceView| {
+                let old = entry.view.as_ref();
+                old.is_some_and(|old| {
+                    *old == SurfaceView {
+                        now: old.now,
+                        ..view.clone()
+                    }
+                })
+            };
+            if view.as_ref().map_or(entry.view.is_none(), same) {
                 continue;
             }
             // An entry that starts or stops drawing changes which rows
@@ -240,6 +208,97 @@ impl App {
             self.history.invalidate_from(index);
         }
         self.history.lines_mut().resplice_entries(redraw);
+    }
+
+    /// Keeps the keyboard on the control it is on, wherever that is now.
+    fn follow_surface_focus(&mut self) {
+        let store = &self.surfaces.store;
+        let mut lost = None;
+        // The index belongs to the last painted tree, even when a local
+        // edit (not an incoming call) reorders a templated list.
+        if let Some((surface, index)) = self.surfaces.focus.place() {
+            let old = self
+                .surfaces
+                .live
+                .iter()
+                .chain(
+                    self.history
+                        .entries()
+                        .iter()
+                        .rev()
+                        .filter_map(|entry| match entry {
+                            Entry::Surface(shown) => Some(shown),
+                            _ => None,
+                        }),
+                )
+                .find(|entry| entry.surface == surface && entry.view.is_some());
+            let next = store.tree(surface);
+            let incoming = old.is_some_and(|entry| store.drawn_under(surface) != Some(&entry.call));
+            if let Some((view, previous)) =
+                old.and_then(|entry| entry.view.as_ref()).and_then(|view| {
+                    view.tree
+                        .focusables
+                        .get(index)
+                        .map(|previous| (view, previous))
+                })
+            {
+                let same_stop =
+                    matches!(view.keyboard, Keyboard::On { index: old, .. } if old == index);
+                // Typing into a template's field changes the list it is in.
+                let typing =
+                    !incoming && matches!(self.surfaces.focus, SurfaceFocus::Editing { .. });
+                let now = store.stands_for(surface, previous);
+                if same_stop
+                    && (view.stands_for.context != now.context
+                        || !typing && view.stands_for.list != now.list)
+                {
+                    self.surfaces.focus.lose(previous, next.as_ref());
+                } else {
+                    self.surfaces.focus.follow(previous, next.as_ref());
+                }
+                if let (Reach::Inside(list), Some((surface, index))) =
+                    (&previous.reach, self.surfaces.focus.place())
+                {
+                    if list_at(next.as_ref(), list) == Some(index) {
+                        lost = Some((surface.to_owned(), list.clone()));
+                    }
+                }
+            } else if next
+                .as_ref()
+                .is_none_or(|tree| index >= tree.focusables.len())
+            {
+                self.surfaces.focus = SurfaceFocus::LOST;
+            }
+        }
+        if let Some((surface, list)) = lost {
+            if let Some(list) = self.surfaces.store.list_mut(&surface, &list) {
+                list.disarm();
+            }
+        }
+    }
+
+    /// Tells the lists which of them the keyboard is in. Leaving one may
+    /// move its rows, so the control it went to is looked up again.
+    fn hold_lists(&mut self) {
+        let Some((surface, index)) = self.surfaces.focus.place() else {
+            self.surfaces.store.hold(None);
+            return;
+        };
+        let surface = surface.to_owned();
+        let on = self.surfaces.store.control(&surface, index);
+        let list = on.as_ref().and_then(|on| match (&on.control, &on.reach) {
+            (Control::List, _) => Some(&on.target),
+            (_, Reach::Inside(list)) => Some(list),
+            (_, Reach::Always | Reach::Never) => None,
+        });
+        let moved = self
+            .surfaces
+            .store
+            .hold(list.map(|list| (surface.as_str(), list)));
+        if let Some(on) = on.filter(|_| moved) {
+            let tree = self.surfaces.store.tree(&surface);
+            self.surfaces.focus.follow(&on, tree.as_ref());
+        }
     }
 
     /// Moves the keyboard from the composer to the latest surface that
@@ -288,12 +347,25 @@ impl App {
             self.surfaces.focus = SurfaceFocus::Idle;
             return false;
         };
-        let kind = self.surfaces.store.tree(surface).and_then(|tree| {
-            match tree.focusables.get(index)?.control {
-                Control::Field { kind, .. } => Some(kind),
-                _ => None,
+        let surface = surface.to_owned();
+        let kind = match self.surfaces.store.control(&surface, index) {
+            Some(Focusable {
+                control: Control::Field { kind, .. },
+                ..
+            }) => Some(kind),
+            Some(Focusable {
+                control: Control::List,
+                target,
+                ..
+            }) => {
+                if let Some(list) = self.surfaces.store.list_mut(&surface, &target) {
+                    list.paste(text);
+                }
+                self.sync_surfaces();
+                return true;
             }
-        });
+            _ => None,
+        };
         let (Some(kind), SurfaceFocus::Editing { editor, .. }) = (kind, &mut self.surfaces.focus)
         else {
             return true;
@@ -339,10 +411,11 @@ impl App {
             return false;
         };
         let surface = surface.to_owned();
-        let Some(Focusable { target, control }) =
-            self.surfaces.store.tree(&surface).and_then(|mut tree| {
-                (index < tree.focusables.len()).then(|| tree.focusables.remove(index))
-            })
+        let Some(Focusable {
+            target,
+            control,
+            reach,
+        }) = self.surfaces.store.control(&surface, index)
         else {
             self.surfaces.focus = SurfaceFocus::LOST;
             self.sync_surfaces();
@@ -350,10 +423,15 @@ impl App {
         };
         let handled = if matches!(self.surfaces.focus, SurfaceFocus::Editing { .. }) {
             self.edit_field(key, &control)
+        } else if matches!(control, Control::List) {
+            self.press_list(key, &surface, index, &target).await
         } else {
             match NavKey::of(key) {
                 Some(nav) => {
                     self.navigate(nav, &surface, index, &target, control).await;
+                    if let (NavKey::Leave, Reach::Inside(list)) = (nav, &reach) {
+                        self.enter_list(&surface, list);
+                    }
                     true
                 }
                 None => false,
@@ -455,10 +533,7 @@ impl App {
         let Some(Control::Field { binding, kind }) = self
             .surfaces
             .store
-            .tree(surface)
-            .and_then(|mut tree| {
-                (*index < tree.focusables.len()).then(|| tree.focusables.remove(*index))
-            })
+            .control(surface, *index)
             .map(|focusable| focusable.control)
         else {
             return;
@@ -521,6 +596,30 @@ impl App {
             (NavKey::Activate, Control::Button(Button::Locked | Button::Sent)) => {
                 self.notify_status("answer already sent");
             }
+            (
+                NavKey::Activate,
+                Control::Answer {
+                    action: Some(action),
+                    list,
+                    item,
+                    question,
+                    option,
+                    ..
+                },
+            ) => {
+                if self
+                    .send_surface_action(surface, &target.component, &target.scope, &action)
+                    .await
+                {
+                    if let Some(list) = self.surfaces.store.list_mut(surface, &list) {
+                        list.answer(&item, option, question);
+                    }
+                    self.surfaces.focus = SurfaceFocus::pressed(Instant::now());
+                }
+            }
+            (NavKey::Activate, Control::Answer { action: None, .. }) => {
+                self.notify_status("answer already sent");
+            }
             (NavKey::Activate, Control::Collapsible { open }) => {
                 self.surfaces.store.open_section(surface, target, !open);
             }
@@ -571,29 +670,91 @@ impl App {
             (NavKey::Type(ch), Control::Field { binding, kind }) if kind.accepts(ch) => {
                 self.start_editing(surface, index, &binding, Some(ch));
             }
-            (NavKey::Activate, Control::Slider { .. } | Control::Tabs { .. })
+            (NavKey::Activate, Control::List | Control::Slider { .. } | Control::Tabs { .. })
             | (NavKey::Type(_), _) => {}
         }
     }
 
     fn move_focus(&mut self, surface: &str, index: usize, forward: bool) {
-        let controls = self
-            .surfaces
-            .store
-            .tree(surface)
-            .map_or(0, |tree| tree.focusables.len());
-        if controls == 0 {
+        self.move_focus_to(surface, index, forward, |_| true);
+    }
+
+    /// Moves the keyboard to the nearest control that `takes` it, around the
+    /// ends of the surface.
+    fn move_focus_to(
+        &mut self,
+        surface: &str,
+        index: usize,
+        forward: bool,
+        takes: impl Fn(&Focusable) -> bool,
+    ) {
+        let Some(tree) = self.surfaces.store.tree(surface) else {
             return;
+        };
+        let count = tree.focusables.len();
+        let next = (1..=count)
+            .map(|by| {
+                if forward {
+                    index + by
+                } else {
+                    index + count - by
+                }
+            })
+            .map(|next| next % count)
+            .find(|&next| {
+                let control = &tree.focusables[next];
+                control.reach != Reach::Never && takes(control)
+            });
+        if let Some(index) = next {
+            self.surfaces.focus = SurfaceFocus::Navigating {
+                surface: surface.to_owned(),
+                index,
+            };
         }
-        let index = if forward {
-            (index + 1) % controls
-        } else {
-            (index + controls - 1) % controls
+    }
+
+    /// Moves the keyboard to the list `target`, on the row it was on.
+    fn enter_list(&mut self, surface: &str, target: &Target) {
+        let tree = self.surfaces.store.tree(surface);
+        if let Some(index) = list_at(tree.as_ref(), target) {
+            self.surfaces.focus = SurfaceFocus::Navigating {
+                surface: surface.to_owned(),
+                index,
+            };
+        }
+    }
+
+    /// Does what `key` asks of the list `target`. Says whether the list has
+    /// a use for it.
+    async fn press_list(
+        &mut self,
+        key: KeyEvent,
+        surface: &str,
+        index: usize,
+        target: &Target,
+    ) -> bool {
+        let list = self.surfaces.store.list_mut(surface, target);
+        let Some(outcome) = list.and_then(|list| list.press(key)) else {
+            return false;
         };
-        self.surfaces.focus = SurfaceFocus::Navigating {
-            surface: surface.to_owned(),
-            index,
-        };
+        match outcome {
+            Outcome::Done => {}
+            Outcome::Inside => self.move_focus(surface, index, /*forward*/ true),
+            Outcome::Out { forward } => {
+                let inside = Reach::Inside(target.clone());
+                self.move_focus_to(surface, index, forward, |control| control.reach != inside);
+            }
+            Outcome::Leave => self.surfaces.focus = SurfaceFocus::Idle,
+            Outcome::Send { scope, action } => {
+                if self
+                    .send_surface_action(surface, &target.component, &scope, &action)
+                    .await
+                {
+                    self.surfaces.focus = SurfaceFocus::pressed(Instant::now());
+                }
+            }
+        }
+        true
     }
 
     fn start_editing(
@@ -637,13 +798,35 @@ impl App {
         action: &Action,
         group: &Target,
     ) {
-        let Some(dispatched) = self.surfaces.store.dispatch(surface, target, action) else {
-            return;
+        if self
+            .send_surface_action(surface, &target.component, &target.scope, action)
+            .await
+        {
+            self.surfaces
+                .store
+                .answered(surface, group.clone(), target.clone());
+            self.surfaces.focus = SurfaceFocus::pressed(Instant::now());
+        }
+    }
+
+    /// Runs `action`, which component `source` holds, in `scope`. Says
+    /// whether the session took an event from it.
+    async fn send_surface_action(
+        &mut self,
+        surface: &str,
+        source: &str,
+        scope: &Scope,
+        action: &Action,
+    ) -> bool {
+        let dispatched = self.surfaces.store.dispatch(surface, source, scope, action);
+        let Some(dispatched) = dispatched else {
+            return false;
         };
+        let mut sent = false;
         for message in &dispatched.outbound {
             match message {
                 RendererMessage::Action(_) => {
-                    let accepted = self
+                    sent |= self
                         .info
                         .session
                         .daemon
@@ -653,14 +836,6 @@ impl App {
                             dispatched.data_model.clone(),
                         )
                         .await;
-                    if accepted {
-                        self.surfaces
-                            .store
-                            .answered(surface, group.clone(), target.clone());
-                        self.surfaces.focus = SurfaceFocus::Disarmed {
-                            pressed: Some(Instant::now()),
-                        };
-                    }
                 }
                 RendererMessage::Error(error) => self.insert_entry(&Entry::Error(format!(
                     "could not run the surface action: {}",
@@ -681,6 +856,7 @@ impl App {
                 Effect::SetData { .. } => {}
             }
         }
+        sent
     }
 }
 

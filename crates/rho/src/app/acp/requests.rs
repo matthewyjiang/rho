@@ -115,6 +115,7 @@ impl Launch {
             sign_in: rho_protocol::SignIn::Required,
             // ACP has no A2UI surfaces to draw.
             surfaces: rho_protocol::Surfaces::Unsupported,
+            surface_components: Default::default(),
             // ACP has no masked input for a secret ask.
             secret_asks: rho_protocol::SecretAsks::Unsupported,
             session_secret_asks: rho_protocol::SecretAsks::Unsupported,

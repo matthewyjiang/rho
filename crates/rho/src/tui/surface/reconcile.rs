@@ -3,8 +3,8 @@
 //! tree does not. An incomplete walk cannot prove an item gone.
 
 use rho_a2ui::{
-    Action, DataContext, Expr, Functions, MessageProcessor, Resolved, ResolvedComponent, Scope,
-    Surface,
+    Action, Component, DataContext, Expr, Functions, MessageProcessor, Resolved, ResolvedComponent,
+    Scope, Surface,
 };
 use serde_json::Value;
 use std::{
@@ -63,6 +63,7 @@ impl LocalState {
         };
         self.sections.retain(|target, _| kept(target));
         self.selections.retain(|target, _| kept(target));
+        self.lists.retain(|target, _| kept(target));
         self.answers
             .retain(|group, answer| kept(group) && kept(answer));
     }
@@ -84,7 +85,10 @@ impl Snapshot {
                 return None;
             }
             let target = Target { component, scope };
-            if graph.nodes.contains_key(&target) {
+            // A list keeps what the reader chose in it by item, and what an
+            // item opens to is put back by `inner`.
+            let kind = surface.component(&target.component).map(Component::kind);
+            if graph.nodes.contains_key(&target) || kind == Some("Items") {
                 continue;
             }
             let mut node = processor.resolve(id, &target.component, &target.scope)?;

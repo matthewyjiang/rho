@@ -124,6 +124,7 @@ fn session_new(
             sign_in: rho_protocol::SignIn::Required,
             // Nobody watches a detached run.
             surfaces: rho_protocol::Surfaces::Unsupported,
+            surface_components: Default::default(),
             secret_asks: rho_protocol::SecretAsks::Unsupported,
             session_secret_asks: rho_protocol::SecretAsks::Unsupported,
             system_prompt: None,

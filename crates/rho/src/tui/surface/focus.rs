@@ -5,7 +5,7 @@ use std::time::{Duration, Instant};
 
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
-use super::tree::{Control, Focusable, SurfaceTree};
+use super::tree::{Control, Focusable, Reach, SurfaceTree, Target};
 use crate::tui::line_editor::LineEditor;
 
 /// A pause this long between two presses says the key was let go. Desktops
@@ -40,6 +40,11 @@ impl SurfaceFocus {
     /// The control the keyboard was on is gone, or stands for something else.
     pub(super) const LOST: Self = Self::Disarmed { pressed: None };
 
+    /// A key pressed at `now` sent an answer.
+    pub(super) fn pressed(now: Instant) -> Self {
+        Self::Disarmed { pressed: Some(now) }
+    }
+
     /// Whether a surface that waits for the user may take the keyboard: it
     /// is on the composer, and no key held since an answer would press what
     /// comes into view.
@@ -68,11 +73,17 @@ impl SurfaceFocus {
     /// tree: Enter could approve a different answer after a row vanishes.
     pub(super) fn follow(&mut self, previous: &Focusable, tree: Option<&SurfaceTree>) {
         let same = |candidate: &Focusable| {
-            candidate.target == previous.target
+            candidate.reach != Reach::Never
                 && match (&previous.control, &candidate.control) {
+                    // The item may have another place now.
+                    (Control::Answer { .. }, Control::Answer { .. }) => {
+                        candidate.control.asks_the_same(&previous.control)
+                    }
                     (Control::Collapsible { .. }, Control::Collapsible { .. })
-                    | (Control::Tabs { .. }, Control::Tabs { .. }) => true,
-                    (old, new) => old == new,
+                    | (Control::Tabs { .. }, Control::Tabs { .. }) => {
+                        candidate.target == previous.target
+                    }
+                    (old, new) => candidate.target == previous.target && old == new,
                 }
         };
         let Some((_, index)) = self.place() else {
@@ -86,13 +97,30 @@ impl SurfaceFocus {
                 .or_else(|| tree.focusables.iter().position(same))
         });
         let Some(next) = next else {
-            *self = Self::LOST;
+            self.lose(previous, tree);
             return;
         };
         match self {
             Self::Navigating { index, .. } | Self::Editing { index, .. } => *index = next,
             Self::Idle | Self::Disarmed { .. } => {}
         }
+    }
+
+    /// The control the keyboard was on is another one now, or gone. From a
+    /// row of a list the keyboard goes back to the row, which then has to be
+    /// disarmed: the key about to come was meant for that control.
+    pub(super) fn lose(&mut self, previous: &Focusable, tree: Option<&SurfaceTree>) {
+        let list = match &previous.reach {
+            Reach::Inside(list) => list_at(tree, list),
+            Reach::Always | Reach::Never => None,
+        };
+        *self = match (list, self.place()) {
+            (Some(index), Some((surface, _))) => Self::Navigating {
+                surface: surface.to_owned(),
+                index,
+            },
+            _ => Self::LOST,
+        };
     }
 
     /// The surface and control the keyboard is on.
@@ -104,6 +132,13 @@ impl SurfaceFocus {
             }
         }
     }
+}
+
+/// The index of the list `target`.
+pub(super) fn list_at(tree: Option<&SurfaceTree>, target: &Target) -> Option<usize> {
+    let is_list =
+        |control: &Focusable| matches!(control.control, Control::List) && control.target == *target;
+    tree?.focusables.iter().position(is_list)
 }
 
 /// Whether `key` is the chord that moves the keyboard from the composer

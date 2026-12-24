@@ -413,6 +413,7 @@ const ALL_SCENARIOS: &[Scenario] = &[
     surface::IDLE_MINIMAL,
     surface::RESET,
     surface::ZEN,
+    surface::ITEMS,
     questionnaire::QUESTIONNAIRE_SCENARIO,
     questionnaire::QUESTIONNAIRE_CLICK_SCENARIO,
     questionnaire::APPROVAL_CLICK_SCENARIO,

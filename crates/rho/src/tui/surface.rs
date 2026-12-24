@@ -14,7 +14,10 @@
 use rho_sdk::ToolCallId;
 
 mod app;
+mod clock;
 mod focus;
+mod inner;
+mod list;
 mod reconcile;
 mod render;
 mod store;
@@ -47,6 +50,8 @@ pub(super) struct SurfaceEntry {
 pub(super) struct SurfaceView {
     tree: std::sync::Arc<SurfaceTree>,
     keyboard: Keyboard,
+    /// The time its ages are told from.
+    now: chrono::DateTime<chrono::Utc>,
     /// Boxed, since every transcript entry has room for a view.
     stands_for: Box<StandsFor>,
 }
@@ -55,7 +60,8 @@ pub(super) struct SurfaceView {
 /// another item in its place.
 #[derive(Clone, Debug, Default, PartialEq)]
 struct StandsFor {
-    /// The list its template repeats for.
+    /// The list its template repeats for, or the item of an `Items` it is
+    /// in.
     list: Option<serde_json::Value>,
     /// What pressing it would send.
     context: Option<serde_json::Value>,

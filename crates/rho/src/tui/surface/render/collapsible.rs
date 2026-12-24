@@ -161,7 +161,9 @@ impl Painter<'_> {
             | Node::Collapsible { .. }
             | Node::Field { .. }
             | Node::Choices { .. }
-            | Node::Slider { .. } => usize::MAX,
+            | Node::Slider { .. }
+            | Node::List { .. }
+            | Node::Facts(_) => usize::MAX,
         });
         let widest = widest.max().unwrap_or(0);
         let gaps = ROW_GAP * actions.len().saturating_sub(1);

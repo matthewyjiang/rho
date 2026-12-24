@@ -16,7 +16,7 @@
 
 use std::{
     collections::{HashMap, HashSet, VecDeque},
-    sync::{Arc, LazyLock, Mutex, MutexGuard},
+    sync::{Arc, LazyLock, Mutex, MutexGuard, Weak},
 };
 
 use rho_a2ui::{
@@ -28,6 +28,7 @@ use serde_json::Value;
 use sha2::{Digest, Sha256};
 use tokio::sync::{oneshot, Notify};
 
+use super::drawn::Drawn;
 use crate::session::tree::ShownSurface;
 
 /// The messages a `ui` call may compile to. Calls to renderer functions are
@@ -49,15 +50,17 @@ static EXPRESS: LazyLock<Express> = LazyLock::new(|| {
         .expect("the basic and Rho catalogs compile together")
 });
 
-static EXPRESS_PROMPT: LazyLock<String> = LazyLock::new(|| {
-    EXPRESS
+static EXPRESS_PROMPT: LazyLock<String> = LazyLock::new(|| prompt(&EXPRESS));
+
+pub(super) fn prompt(express: &Express) -> String {
+    express
         .prompt(&PromptOptions {
             framing: Framing::Bare,
             allowed: Some(ALLOWED.to_vec()),
             examples: Vec::new(),
         })
         .expect("a prompt without examples has nothing to decompile")
-});
+}
 
 /// The Express notation for both catalogs, which a `ui` call with
 /// `notation: true` returns.
@@ -137,9 +140,11 @@ struct Shared {
     state: Mutex<State>,
     /// Told when an action no call waits for arrives.
     acted: Arc<Notify>,
-    /// Shared with every [`SurfaceViewer`], so its count says whether one
-    /// lives.
-    viewers: Arc<()>,
+    /// What the client that opened the session draws, which counts while no
+    /// client follows it.
+    opener: Drawn,
+    /// What each [`SurfaceViewer`] draws, for as long as it lives.
+    viewers: Mutex<Vec<Weak<Drawn>>>,
 }
 
 /// A client that draws the session's surfaces and follows the session, for
@@ -147,7 +152,7 @@ struct Shared {
 /// holds the client's subscription holds this next to it.
 #[derive(Debug)]
 pub(crate) struct SurfaceViewer {
-    _counted: Arc<()>,
+    _draws: Arc<Drawn>,
 }
 
 /// A `ui` call's wait for the user's next action on its surface.
@@ -200,8 +205,16 @@ impl std::fmt::Debug for SurfaceHost {
     }
 }
 
+/// The surfaces of a session whose client draws every component.
+#[cfg(test)]
 impl Default for SurfaceHost {
     fn default() -> Self {
+        Self::opened_by(Drawn::every_component())
+    }
+}
+
+impl SurfaceHost {
+    pub(crate) fn opened_by(client: Drawn) -> Self {
         Self(Arc::new(Shared {
             state: Mutex::new(State {
                 processor: new_processor(),
@@ -212,7 +225,8 @@ impl Default for SurfaceHost {
                 actions: VecDeque::new(),
             }),
             acted: Arc::new(Notify::new()),
-            viewers: Arc::new(()),
+            opener: client,
+            viewers: Mutex::default(),
         }))
     }
 }
@@ -289,7 +303,7 @@ impl SurfaceHost {
         request: &SurfaceRequest,
     ) -> Result<(Arc<SurfaceContent>, Waiting), String> {
         let mut state = self.state();
-        if Arc::strong_count(&self.0.viewers) == 1 {
+        if self.viewers().is_empty() {
             return Err(
                 "no client that draws surfaces is following the session, so nobody could act \
                  on one; ask in text, or show the surface without `wait`"
@@ -308,10 +322,35 @@ impl SurfaceHost {
 
     /// Counts a client that draws surfaces among the session's followers
     /// until the returned [`SurfaceViewer`] drops.
-    pub(crate) fn viewer(&self) -> SurfaceViewer {
-        SurfaceViewer {
-            _counted: Arc::clone(&self.0.viewers),
-        }
+    pub(crate) fn viewer(&self, draws: Drawn) -> SurfaceViewer {
+        let draws = Arc::new(draws);
+        let mut viewers = self.0.viewers.lock().expect("surface viewers");
+        viewers.retain(|viewer| viewer.strong_count() > 0);
+        viewers.push(Arc::downgrade(&draws));
+        SurfaceViewer { _draws: draws }
+    }
+
+    fn viewers(&self) -> Vec<Arc<Drawn>> {
+        let viewers = self.0.viewers.lock().expect("surface viewers");
+        viewers.iter().filter_map(Weak::upgrade).collect()
+    }
+
+    /// What all clients that show the session's surfaces now can draw.
+    pub(super) fn drawn(&self) -> Drawn {
+        let viewers = self.viewers();
+        let sets = viewers.iter().map(|viewer| (**viewer).clone());
+        sets.reduce(Drawn::and)
+            .unwrap_or_else(|| self.0.opener.clone())
+    }
+
+    /// Why `request` can't be shown to a client that follows the session, if
+    /// one of them can't draw it. One that lacks a component refuses the
+    /// whole surface, so the call would show the user nothing there.
+    pub(super) fn undrawn(&self, call_id: &str, request: &SurfaceRequest) -> Option<String> {
+        let messages = EXPRESS
+            .compile(&request.express, &request.surface_id(call_id))
+            .ok()?;
+        self.drawn().refuses(&messages)
     }
 
     /// Takes what the user did on `surface`: `message` is A2UI's `action`

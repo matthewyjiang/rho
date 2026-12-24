@@ -10,6 +10,7 @@ use super::{
     attach_response, grant, host_prompt, open::OpenWith, reopen::FirstTurn, restart_resume, setup,
     turn::TurnTask, ResumeFrom, Sessions,
 };
+use crate::tools::ui::Drawn;
 
 impl Sessions {
     /// Subscribes a client to a session's events, resuming after its cursor
@@ -34,7 +35,13 @@ impl Sessions {
         // Applied only if this attach reopens the session: one the daemon
         // has loaded keeps the environment and setup it opened with.
         // Its grant is its environment's: an attach names none.
-        let draws = params.setup.surfaces;
+        let draws = match params.setup.surfaces {
+            Surfaces::Unsupported => None,
+            Surfaces::Drawn => {
+                let components = params.setup.surface_components.clone();
+                Some(Drawn::by_client(components))
+            }
+        };
         // Applied to a loaded session too, from its next turn.
         let prompt = params
             .setup
@@ -59,13 +66,10 @@ impl Sessions {
                     // Read from every attach, not only one that opens the
                     // session: a `ui` call waits for the user only while a
                     // client that draws surfaces follows the session.
-                    let viewer = match draws {
-                        Surfaces::Unsupported => None,
-                        Surfaces::Drawn => session
-                            .background
-                            .surfaces()
-                            .map(|surfaces| surfaces.viewer()),
-                    };
+                    let viewer = draws.and_then(|draws| {
+                        let surfaces = session.background.surfaces()?;
+                        Some(surfaces.viewer(draws))
+                    });
                     Ok((
                         resumed,
                         session.feed.attach_viewer(

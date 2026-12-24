@@ -206,6 +206,7 @@ fn fork_setup(mut setup: SessionSetup) -> SessionSetup {
     // Only a new session takes it; the fork opens with it.
     setup.without.remove(&SessionPart::Saving);
     setup.surfaces = Surfaces::default();
+    setup.surface_components.clear();
     setup.secret_asks = SecretAsks::default();
     setup.session_secret_asks = SecretAsks::default();
     setup.idle_wake = IdleWake::default();

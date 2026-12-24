@@ -228,7 +228,7 @@ fn the_ui_notation_fits_the_results_each_runtime_keeps() {
     ] {
         let limit = client.result_limit();
         let parts: Vec<String> = (1..)
-            .map_while(|part| notation_part(Some(limit), part).ok())
+            .map_while(|part| notation_part(express_prompt(), Some(limit), part).ok())
             .collect();
         let mut rest = express_prompt();
         for (index, part) in parts.iter().enumerate() {

@@ -1,9 +1,16 @@
 use std::sync::Arc;
 
+use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use pretty_assertions::assert_eq;
+use rho_a2ui::{Catalog, Express};
+use rho_sdk::ToolCallId;
+use serde_json::json;
 
 use super::*;
-use crate::tui::surface::tree::{Focusable, SurfaceTree, Target};
+use crate::tui::surface::{
+    store::SurfaceStore,
+    tree::{Focusable, Reach, SurfaceTree, Target},
+};
 
 fn text(text: &str) -> Node {
     Node::Text {
@@ -35,7 +42,12 @@ fn checkbox(label: &str) -> Node {
 fn rows(root: Node, focusables: Vec<Focusable>, width: usize) -> Vec<String> {
     let view = SurfaceView {
         stands_for: Box::default(),
-        tree: Arc::new(SurfaceTree { root, focusables }),
+        tree: Arc::new(SurfaceTree {
+            root,
+            focusables,
+            tells_time: false,
+        }),
+        now: Utc::now(),
         keyboard: Keyboard::Away { reachable: false },
     };
     surface_lines(&view, width)
@@ -256,6 +268,7 @@ fn collapsibles_of_a_column_share_one_block_of_actions() {
                 scope: rho_a2ui::Scope::root(),
             },
             control,
+            reach: Reach::Always,
         });
         drawn_with(root, focusables.to_vec(), width)
     };
@@ -311,4 +324,102 @@ fn collapsibles_of_a_column_share_one_block_of_actions() {
     for (name, width, expected) in cases {
         assert_eq!(list(width), expected, "{name}");
     }
+}
+
+/// A list of 40 items that are done, each open to `lines` lines of text, with
+/// the keyboard where `keys` take it.
+fn long_list(lines: usize, keys: &[KeyCode]) -> SurfaceView {
+    let item = |at: usize| json!({"id": format!("p{at}"), "title": format!("an item with a long name {at}"), "state": "passed", "said": "said\n\n".repeat(lines)});
+    let items: Vec<serde_json::Value> = (0..40).map(item).collect();
+    let notation =
+        Express::with_default(Catalog::basic().clone(), vec![Catalog::rho().clone()]).unwrap();
+    let mut messages = notation
+        .compile(
+            r#"$/items = []
+root = Items($/items, "title", state="state", details=Text($said))"#,
+            "s",
+        )
+        .unwrap();
+    messages.push(json!({"version": "1.0", "updateDataModel": {"surfaceId": "s", "path": "/items", "value": items}}));
+    let mut store = SurfaceStore::default();
+    store.apply(&ToolCallId::from_string("call").unwrap(), "s", &messages);
+    store.settle();
+    let root = Target {
+        component: "root".to_owned(),
+        scope: rho_a2ui::Scope::root(),
+    };
+    store.hold(Some(("s", &root)));
+    for code in keys {
+        let list = store.list_mut("s", &root).unwrap();
+        list.press(KeyEvent::new(*code, KeyModifiers::NONE))
+            .unwrap();
+    }
+    SurfaceView {
+        tree: Arc::new(store.tree("s").unwrap()),
+        keyboard: Keyboard::On {
+            index: 0,
+            editing: None,
+        },
+        stands_for: Box::default(),
+        now: Utc::now(),
+    }
+}
+
+// Covers: a list of any length must stay short enough to read around the
+// cursor, keep the cursor's row in view, say what the first row belongs to
+// and how much is left, and fit any width.
+// Owner: pure layout
+#[test]
+fn a_long_list_draws_only_what_is_around_the_cursor() {
+    let shown = |view: &SurfaceView, width| -> (Vec<String>, String) {
+        let block = surface_layout(view, width);
+        let text = |line: &Line<'_>| -> String {
+            line.spans
+                .iter()
+                .map(|span| span.content.as_ref())
+                .collect()
+        };
+        let lines: Vec<String> = block.lines.iter().map(text).collect();
+        let focus = lines[block.focus.unwrap()].join("\n");
+        (lines, focus)
+    };
+    let end = long_list(1, &[KeyCode::End]);
+    let (lines, focus) = shown(&end, 80);
+    assert!(
+        focus.contains("▌ ▸ ● an item with a long name 39"),
+        "{lines:#?}"
+    );
+    let has = |lines: &[String], text: &str| lines.iter().any(|line| line.contains(text));
+    assert!(has(&lines, "▾ Done 40"), "{lines:#?}");
+    assert!(has(&lines, "↑ 20 more"), "{lines:#?}");
+
+    // An item longer than the window shows whole, with its heading.
+    let opened = long_list(30, &[KeyCode::Down, KeyCode::Right]);
+    let (lines, focus) = shown(&opened, 80);
+    assert!(
+        focus.contains("▌ ▾ ● an item with a long name 1"),
+        "{lines:#?}"
+    );
+    assert!(has(&lines, "▾ Done 40"), "{lines:#?}");
+    assert!(
+        has(&lines, "↑ 1 more") && has(&lines, "↓ 38 more"),
+        "{lines:#?}"
+    );
+    for (view, most) in [(&end, 60), (&opened, 200)] {
+        for width in [1, 7, 20, 40, 60, 80, 200] {
+            let (lines, _) = shown(view, width);
+            assert!(lines.len() < most, "{width}: {} lines", lines.len());
+            let widest = lines.iter().map(|line| display_width(line)).max();
+            assert!(widest <= Some(width), "{width}: {lines:#?}");
+        }
+    }
+}
+
+// Covers: two states drawn alike could only be told apart by color.
+// Owner: pure layout
+#[test]
+fn every_state_has_a_mark_of_its_own() {
+    let marks: std::collections::HashSet<_> =
+        rho_a2ui::State::ALL.into_iter().map(list::mark).collect();
+    assert_eq!(marks.len(), rho_a2ui::State::ALL.len());
 }
