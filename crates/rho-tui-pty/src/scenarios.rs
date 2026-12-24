@@ -646,6 +646,7 @@ const ALL_SCENARIOS: &[Scenario] = &[
     #[cfg(unix)]
     daemon_options::PERMISSION_MODE,
     compact::COMPACT_COMPLETES,
+    compact::COMPACT_UPDATES_INSTRUCTIONS,
     #[cfg(unix)]
     daemon_openapi_startup::HOLD_TAKE_BACK,
     #[cfg(unix)]

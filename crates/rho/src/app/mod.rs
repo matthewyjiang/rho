@@ -47,6 +47,7 @@ mod model_compactor;
 mod model_prompt_cli;
 mod model_prompt_metadata;
 pub(crate) mod model_refresh;
+mod next_system_prompt;
 pub(crate) mod notification_delivery;
 mod overlay;
 mod parent_steering;

@@ -29,7 +29,7 @@ use crate::{
     },
     config::Config,
     diagnostics::RuntimeDiagnostics,
-    display_transcript::{DisplayRow, DisplayTranscript},
+    display_transcript::{DisplayRow, DisplayTranscript, INSTRUCTIONS_UPDATED},
     session::tree::{DisplayMarks, ProjectedMessage, SubagentLink, TurnEnd},
     tools::{
         sdk_registry::{AppToolSet, ToolSetOptions},
@@ -263,7 +263,8 @@ fn a_transcript_marks_where_its_replay_passes_each_saved_row() {
 // Covers: a compaction replays where its row sits as the completed
 // compaction event a live one ends with, carrying its counts, under an id
 // from its row that stays the same on every load, rather than as agent text
-// a markdown client runs together into one line.
+// a markdown client runs together into one line; the line that it updated
+// the session's instructions replays as the notice it was live, not a card.
 // Owner: session event replay
 #[test]
 fn a_saved_compaction_replays_as_a_completed_compaction() {
@@ -278,6 +279,7 @@ fn a_saved_compaction_replays_as_a_completed_compaction() {
         replay_messages(&[
             Message::user_text("long talk"),
             DisplayTranscript(vec![DisplayRow::Compaction(counts)]).display_message(),
+            DisplayTranscript(vec![DisplayRow::InstructionsUpdated]).display_message(),
             Message::user_text("after"),
         ]),
         vec![
@@ -286,7 +288,10 @@ fn a_saved_compaction_replays_as_a_completed_compaction() {
                 id: CompactionId::new("saved-compaction-node-1"),
                 status: CompactionStatus::Completed { counts },
             },
-            user(saved_id(2, 0), "after"),
+            WireEvent::Notice {
+                text: INSTRUCTIONS_UPDATED.into(),
+            },
+            user(saved_id(3, 0), "after"),
         ]
     );
 }

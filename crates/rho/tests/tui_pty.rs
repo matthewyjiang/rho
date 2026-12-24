@@ -567,6 +567,15 @@ fn compact_completes() {
     assert_pass("compact_completes");
 }
 
+// Covers: a compaction that moves the session to its agent's edited
+// instructions says so below its card, and the next one, with nothing to
+// move to, does not.
+// Owner: interactive TUI
+#[test]
+fn compact_updates_instructions() {
+    assert_pass("compact_updates_instructions");
+}
+
 // Covers: idle usage calibration must survive into the next prompt's visible
 // auto-compaction, including fresh provider usage after a real session resume.
 // Owner: interactive TUI lifecycle, not SDK estimation policy.

@@ -113,6 +113,7 @@ impl Session {
                 current_tokens: outcome.current_tokens(),
                 cost_usd_micros: outcome.cost_usd_micros(),
                 handoff,
+                instructions: None,
             }),
             ..NodeMarks::default()
         };
@@ -167,8 +168,18 @@ impl Session {
                     .unwrap_or_default(),
                 cost_usd_micros: None,
                 handoff: None,
+                instructions: None,
             })
         });
+        // Whichever save writes the compaction: the snapshot says whether it
+        // moved the session to other instructions.
+        let compaction_facts = match compaction_facts {
+            Some(facts) => Some(StoredCompactionFacts {
+                instructions: self.instructions_moved_to(&tree, snapshot)?,
+                ..facts
+            }),
+            None => None,
+        };
         // A compacted baseline shares no delta continuity with its predecessor.
         let transition = if compaction_changed {
             StoredStateTransition::Snapshot {
@@ -259,6 +270,7 @@ impl Session {
                 current_tokens: 0,
                 cost_usd_micros: None,
                 handoff: Some(handoff),
+                instructions: None,
             }),
             ..NodeMarks::default()
         };
