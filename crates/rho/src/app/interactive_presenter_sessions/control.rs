@@ -13,15 +13,14 @@ use rho_protocol::{
 use serde::{de::DeserializeOwned, Deserialize};
 use serde_json::Value;
 
-use super::{
-    body, child_card, counted, quoted_first_line, result, session_arg, short_id, string_arg, Verb,
-};
+use super::{body, child_card, quoted_first_line, result, session_arg, short_id, string_arg, Verb};
 use crate::agent::{agent_display_name_on, AgentRuntime};
 use crate::app::session_control::{
     Action, AnswerResult, CancelResult, ListResult, NewResult, PromptResult, ReadResult,
     SteerResult, Titled, WaitResult,
 };
 use crate::paths::dir_name;
+use crate::presentation::label::plural;
 use crate::presentation::tool_output::strip_escapes;
 
 fn verb(action: Action) -> Verb {
@@ -219,7 +218,7 @@ fn list_card(card: impl Fn(String) -> ToolCard, listed: ListResult, arguments: &
     let count = listed.sessions.len();
     let mut card = card(match count {
         0 => "no sessions".to_owned(),
-        count => counted(count, "session"),
+        count => plural(count, "session"),
     });
     let mut tally: Vec<(&str, usize)> = Vec::new();
     for entry in &listed.sessions {
@@ -394,7 +393,7 @@ fn push_input(card: &mut ToolCard, body: &mut Vec<String>, input: &InputRequest)
             format!(
                 "asks \"{}\" · {} · request {}",
                 ask.title,
-                counted(ask.questions.len(), "question"),
+                plural(ask.questions.len(), "question"),
                 input.id
             )
         }

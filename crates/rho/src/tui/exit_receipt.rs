@@ -3,7 +3,6 @@ use std::io::{self, IsTerminal, Write};
 use crossterm::style::Stylize;
 use rho_providers::model::{ModelMetadata, ModelUsage};
 
-use super::session_labels::short_session_id;
 use super::{
     usage_cost::{
         cache_hit_percent, display_input_tokens, format_token_count, format_usd,
@@ -11,6 +10,7 @@ use super::{
     },
     App,
 };
+use crate::presentation::label::short_id;
 
 /// Facts printed to stdout after the interactive TUI restores the terminal.
 #[derive(Clone, Debug, PartialEq)]
@@ -96,7 +96,7 @@ impl App {
 
 /// Compact post-TUI session receipt. `styled` dims labels with ANSI.
 fn format_exit_receipt(receipt: &ExitReceipt, styled: bool) -> String {
-    let session = short_session_id(&receipt.session_id);
+    let session = short_id(&receipt.session_id);
     let headline = receipt
         .title
         .as_deref()

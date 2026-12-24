@@ -23,13 +23,13 @@ use std::{
 use rho_protocol::UnsteerOutcome;
 use tokio::time::{timeout_at, Instant};
 
-use super::session_labels::plural;
 use super::{
     chat_media::ChatTextDocument, idle_input::HeldTurn, inline_shell::InlineShellMode, App,
     ChatMedia, ComposerAttachment, DefaultTerminal, Entry, InputDraft, InputSubmissionMode,
     PasteSegment, QueuedPrompt,
 };
 use crate::drafts::{Draft, DraftAttachment, DraftMessage, DraftOwner, DraftPaste, DraftShell};
+use crate::presentation::label::plural;
 
 mod writer;
 

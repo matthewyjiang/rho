@@ -8,6 +8,7 @@ use std::path::Path;
 
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
+use crate::presentation::label::{format_updated_ago, short_id};
 use crate::subagent::{self, RunState, RunStatus, RunningRun};
 use crate::title::activity_label;
 
@@ -15,7 +16,6 @@ use super::{
     agent_rail::{ChildTarget, RailState, StartedSession, SubagentAttachTarget},
     daemon_started::StartedSessions,
     picker::{DetailBlock, DetailField, DetailSheet, DetailTone, ExcerptAnchor, OverlayChrome},
-    session_labels::short_session_id,
     usage_cost::format_token_count,
     App, ComposerMode, DefaultTerminal, PickerBadge, PickerBadgeTone, PickerItem, PickerLayout,
     UiPicker,
@@ -305,7 +305,7 @@ fn session_detail(started: &StartedSession, note: &str) -> DetailSheet {
             DetailBlock::Fields(vec![
                 DetailField::new(
                     "Session",
-                    short_session_id(started.session.as_str()),
+                    short_id(started.session.as_str()),
                     DetailTone::Normal,
                 ),
                 turn,
@@ -416,10 +416,9 @@ fn elapsed_field(candidate: &AttachCandidate, now: u64) -> DetailField {
         DetailTone::Normal,
     );
     match candidate.status.finished_at {
-        Some(finished_at) if candidate.state().is_terminal() => field.with_note(format!(
-            "finished {}",
-            super::session_labels::format_updated_ago(finished_at, now)
-        )),
+        Some(finished_at) if candidate.state().is_terminal() => {
+            field.with_note(format!("finished {}", format_updated_ago(finished_at, now)))
+        }
         _ => field,
     }
 }

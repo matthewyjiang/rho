@@ -259,7 +259,7 @@ impl App {
         if let Some(definition) = &self.info.session.resume_launch.definition {
             Session::validate_launch_agent_of(&target, definition)?;
         }
-        let short = super::session_labels::short_session_id(&target.id);
+        let short = crate::presentation::label::short_id(&target.id);
         self.switch_daemon_session(
             DaemonTarget::Resume(rho_protocol::SessionId::new(target.id)),
             &format!("resumed session {short}"),

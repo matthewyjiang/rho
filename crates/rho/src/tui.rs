@@ -224,7 +224,6 @@ mod session_actions;
 mod session_attach;
 mod session_calls;
 mod session_engine;
-mod session_labels;
 mod session_requests;
 mod session_states;
 mod session_title;
