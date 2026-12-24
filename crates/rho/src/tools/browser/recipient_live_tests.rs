@@ -190,7 +190,7 @@ impl Fixture {
     ) -> (Vec<Option<ToolErrorKind>>, Vec<String>) {
         let turns = calls.iter().enumerate().map(|(index, (action, input))| {
             let id = format!("call-{index}");
-            let call = ToolCall::new(id.into(), action.name().into(), input.clone());
+            let call = ToolCall::new(id, action.name().into(), input.clone());
             ScriptedTurn::completed(ModelResponse::Assistant(vec![ContentBlock::ToolCall(call)]))
         });
         let done = ContentBlock::Text("done".into());
@@ -431,7 +431,7 @@ async fn a_frame_that_takes_the_focus_gets_no_more_than_one_key() {
         assert_eq!(
             (stolen, leaked.len() <= 1, meant, frame.replace('s', "")),
             (
-                vec![None, refused.clone(), refused],
+                vec![None, refused, refused],
                 true,
                 vec![None, None],
                 "meant".to_owned()
