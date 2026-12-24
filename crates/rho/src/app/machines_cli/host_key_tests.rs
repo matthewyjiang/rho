@@ -131,7 +131,7 @@ async fn only_a_key_of_a_host_listed_nowhere_is_offered() {
 
 async fn offer(home: &Home) -> super::OfferedKey {
     match home.keys().examine("box").await {
-        Refused::New(key) => key,
+        Refused::New(key) => *key,
         other => panic!("a new key, not {other:?}"),
     }
 }

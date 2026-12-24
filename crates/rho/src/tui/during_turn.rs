@@ -402,6 +402,7 @@ impl App {
             | CommandId::Export
             | CommandId::Title
             | CommandId::Limits
+            | CommandId::Machines
             | CommandId::Spend
             | CommandId::Todo
             | CommandId::Side
@@ -479,6 +480,10 @@ impl App {
             CommandId::Title => self.execute_title_command(&invocation),
             CommandId::Limits => {
                 self.start_limits_command();
+                Ok(())
+            }
+            CommandId::Machines => {
+                self.execute_machines_command();
                 Ok(())
             }
             CommandId::Spend => self.execute_spend_command(),

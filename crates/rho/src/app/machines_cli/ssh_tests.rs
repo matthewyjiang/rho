@@ -47,7 +47,7 @@ fn a_failed_ssh_link_says_which_side_failed_and_what_to_do() {
         (
             exited(
                 2,
-                "error: unrecognized subcommand 'machines'\n\nUsage: rho [OPTIONS] [COMMAND]\n\nFor more information, try '--help'.\n",
+                "bash: warning: setlocale: LC_ALL: cannot change locale (C.UTF-8)\nerror: unrecognized subcommand 'machines'\n\nUsage: rho [OPTIONS] [COMMAND]\n\nFor more information, try '--help'.\n",
             ),
             "Rho on lab is too old to link machines; run `rho update` there",
         ),

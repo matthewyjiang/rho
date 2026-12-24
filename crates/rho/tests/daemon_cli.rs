@@ -272,6 +272,10 @@ mod machines;
 #[cfg(unix)]
 #[path = "support/daemon_machines_join.rs"]
 mod machines_join;
+// Unix: it runs on the machines of `machines`.
+#[cfg(unix)]
+#[path = "support/daemon_machines_tui.rs"]
+mod machines_tui;
 // Windows: setup registers the bridge as a task there, through the real
 // Task Scheduler; `machines` covers systemd's and launchd's stand-ins.
 #[cfg(windows)]

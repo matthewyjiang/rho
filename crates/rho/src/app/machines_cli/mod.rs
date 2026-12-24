@@ -9,9 +9,12 @@ mod host_key;
 mod join;
 mod link;
 mod ssh;
+mod ssh_hosts;
+mod steps;
 mod text;
 
 use std::{
+    future::Future,
     io::{self, IsTerminal, Write as _},
     path::PathBuf,
     time::Duration,
@@ -30,7 +33,15 @@ use rho_protocol::{
 
 use super::daemon_cli::{self, Reach};
 use crate::{cli::MachinesCommand, daemon::ConnectAs};
-use text::{Clock, Listing, Reader};
+use text::Listing;
+
+pub(crate) use host_key::{OfferedKey, Refused};
+pub(crate) use join::{OtherMachine, OtherResult, Others};
+pub(crate) use link::NoLinkString;
+pub(crate) use ssh::{SshFailure, INSTALL_COMMAND};
+pub(crate) use ssh_hosts::{is_host, ssh_hosts};
+pub(crate) use steps::*;
+pub(crate) use text::{and_list, link_state, may_here, may_there, shown_folder, Clock, Reader};
 
 /// How often a command waiting for another machine or a device to take
 /// its string asks the daemon whether one has.
@@ -386,7 +397,7 @@ async fn pair(client: &Client, name: Option<String>) -> anyhow::Result<Device> {
     let device = wait_for(
         paired.expires_at,
         &format!("could not {what}: no device took the string before it expired; run `rho machines pair` again"),
-        async || {
+        || async {
             let now = devices(client)
                 .await
                 .map_err(|error| could_not(what, error))?;
@@ -419,11 +430,16 @@ async fn device_pairing(
 
 /// Asks `poll` every [`WAIT_POLL`] until it finds what is waited for, or
 /// else, once Unix second `expires_at` passes, fails with `expired`.
-async fn wait_for<T>(
+//
+// Not `AsyncFnMut`: a task that waits like this could not be spawned.
+async fn wait_for<T, F>(
     expires_at: u64,
     expired: &str,
-    mut poll: impl AsyncFnMut() -> anyhow::Result<Option<T>>,
-) -> anyhow::Result<T> {
+    mut poll: impl FnMut() -> F,
+) -> anyhow::Result<T>
+where
+    F: Future<Output = anyhow::Result<Option<T>>>,
+{
     loop {
         tokio::time::sleep(WAIT_POLL).await;
         if let Some(found) = poll().await? {
@@ -500,20 +516,34 @@ async fn unpair(client: &Client, device: &str) -> anyhow::Result<()> {
 /// that turned its bridge on, with what a person should know about it;
 /// `could not {what}` with what a person does otherwise.
 async fn listen(client: &Client, what: &str) -> anyhow::Result<MeshListenResponse> {
-    let listening = client
-        .request::<MeshListen>(&MeshListenParams::default())
-        .await
-        .map_err(|error| could_not(what, error))?;
-    if listening.started {
-        eprintln!(
-            "turned this machine's bridge on; other machines and devices reach it at {}",
-            listening.url
-        );
-    }
-    for note in &listening.notes {
+    let listening = listen_quietly(client, what).await?;
+    for note in listening_notes(&listening) {
         eprintln!("{note}");
     }
     Ok(listening)
+}
+
+/// What a person should know of this machine's bridge, as `listening` says:
+/// that it was just turned on, and what may stop it.
+fn listening_notes(listening: &MeshListenResponse) -> Vec<String> {
+    let turned_on = listening.started.then(|| {
+        format!(
+            "turned this machine's bridge on; other machines and devices reach it at {}",
+            listening.url
+        )
+    });
+    turned_on
+        .into_iter()
+        .chain(listening.notes.clone())
+        .collect()
+}
+
+/// [`listen`], leaving what it says to the caller.
+async fn listen_quietly(client: &Client, what: &str) -> anyhow::Result<MeshListenResponse> {
+    client
+        .request::<MeshListen>(&MeshListenParams::default())
+        .await
+        .map_err(|error| could_not(what, error))
 }
 
 /// `text` as a QR code drawn in text, light on dark so a terminal with a

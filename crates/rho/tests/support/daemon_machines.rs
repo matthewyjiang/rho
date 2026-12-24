@@ -86,7 +86,7 @@ pub(super) struct Machine {
     bridge: Option<tokio::process::Child>,
     pub(super) sandbox: Sandbox,
     pub(super) client: Client,
-    bin: PathBuf,
+    pub(super) bin: PathBuf,
     /// Where its bridge listens, once it has one.
     pub(super) address: Option<String>,
 }
@@ -263,7 +263,7 @@ impl Machine {
 
     /// Has this machine's `ssh` reach `there`, for any host: a command it
     /// runs is rho there, in its sandbox.
-    fn ssh_to(&self, there: &Machine) {
+    pub(super) fn ssh_to(&self, there: &Machine) {
         let rho = Path::new(env!("CARGO_BIN_EXE_rho")).parent().unwrap();
         let mut environment: Vec<(String, String)> = there.sandbox.isolated.command_env();
         environment.retain(|(name, _)| name != "PATH");
@@ -284,7 +284,7 @@ impl Machine {
 }
 
 /// The `PATH` with `bin` first.
-fn path_with(bin: &Path) -> String {
+pub(super) fn path_with(bin: &Path) -> String {
     format!(
         "{}:{}",
         bin.display(),

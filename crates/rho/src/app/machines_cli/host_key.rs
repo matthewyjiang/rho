@@ -47,7 +47,7 @@ const LOCAL_TIMEOUT: Duration = Duration::from_secs(10);
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum Refused {
     /// The host is listed nowhere: the person may trust the key it showed.
-    New(OfferedKey),
+    New(Box<OfferedKey>),
     /// The host is listed with a key of its own, and showed another.
     Changed,
     /// Anything else, such as a revoked key, or files this can't check or
@@ -128,12 +128,12 @@ impl HostKeys {
         if let Some(line) = self.read_key(host, folder.path(), Some(&settings)).await? {
             let listed = self.listed(&line, &settings).await?;
             return Ok(if listed == Listed::default() {
-                Refused::New(OfferedKey {
+                Refused::New(Box::new(OfferedKey {
                     fingerprint: line.fingerprint()?,
                     line,
                     settings,
                     keys: self.clone(),
-                })
+                }))
             } else {
                 listed.refusal()
             });

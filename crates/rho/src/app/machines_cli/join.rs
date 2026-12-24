@@ -27,7 +27,7 @@ use rho_protocol::{
     DeviceVouchParams, ErrorCode, JoinOutcome, JoinedMachine, LinkState, LinkedMachine,
     MeshLinkAllParams, VouchRefusal, VouchedPairing,
 };
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 use super::{
     by_id, could_not, could_not_say, devices, link, machines, need, pair, qr, reported_join_once,
@@ -43,7 +43,7 @@ use super::{
 // (10 s) and one answer step (30 s, `mesh::dial_budget`), and the next try
 // starts 2 seconds later (the supervisor's MIN_BACKOFF): 47 s. 60 s leaves
 // that try 13 s, hundreds of times what one takes.
-const JOIN_WAIT: Duration = Duration::from_secs(60);
+pub(super) const JOIN_WAIT: Duration = Duration::from_secs(60);
 
 /// `rho machines pair --all`, as the module says, naming the device
 /// `name`, unless the device names itself.
@@ -311,20 +311,20 @@ fn hand_out(device: &str, machine: &str, vouched: &VouchedPairing) {
 /// What `rho machines link TARGET --all` did, and `--json` prints: the link
 /// with the machine TARGET names, then what came of each machine that one
 /// is linked with.
-#[derive(Debug, Serialize)]
-struct LinkedAll {
+#[derive(Debug, Serialize, Deserialize)]
+pub(super) struct LinkedAll {
     /// The machine TARGET names.
     machine: LinkedMachine,
     /// Whether the two were linked before.
     already_linked: bool,
     #[serde(flatten)]
-    others: Others,
+    pub(super) others: Others,
 }
 
 /// What came of linking with the machines another one is linked with.
-#[derive(Debug, Serialize)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(untagged)]
-enum Others {
+pub(crate) enum Others {
     Asked {
         others: Vec<OtherMachine>,
     },
@@ -335,17 +335,17 @@ enum Others {
     },
 }
 
-#[derive(Debug, Serialize)]
-struct OtherMachine {
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub(crate) struct OtherMachine {
     /// The machine, as it names itself.
-    machine: DaemonIdentity,
+    pub(crate) machine: DaemonIdentity,
     #[serde(flatten)]
-    result: OtherResult,
+    pub(crate) result: OtherResult,
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(tag = "result", rename_all = "snake_case")]
-enum OtherResult {
+pub(crate) enum OtherResult {
     Linked {
         link: Box<LinkedMachine>,
     },
@@ -355,7 +355,7 @@ enum OtherResult {
     /// `message` names the machine, why, and what to do; `refusal` is why
     /// it made no link code, when that is what went wrong.
     NotLinked {
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[serde(default, skip_serializing_if = "Option::is_none")]
         refusal: Option<VouchRefusal>,
         message: String,
     },

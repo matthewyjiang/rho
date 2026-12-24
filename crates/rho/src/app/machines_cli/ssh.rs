@@ -80,14 +80,16 @@ pub(crate) enum SshFailure {
 
 impl Remote<'_> {
     /// Runs `rho ARGS` there. Its output, once it succeeded, or whatever
-    /// its exit status when `ends_well` takes the output.
+    /// its exit status when `ends_well` takes the output. It runs at most
+    /// `limit`.
     pub(super) async fn run(
         &self,
         args: &str,
+        limit: Duration,
         ends_well: impl Fn(&Output) -> bool,
     ) -> Result<Output, SshFailure> {
         let started = Instant::now();
-        let output = tokio::time::timeout(SSH_TIMEOUT, async {
+        let output = tokio::time::timeout(limit, async {
             // A native Windows ssh host may have rho but no POSIX shell.
             let output = self.ssh(&self.command(args)).output().await?;
             if self.rho.is_none() && output.status.code() == Some(127) && output.stdout.is_empty()
@@ -99,7 +101,7 @@ impl Remote<'_> {
         })
         .await
         .map_err(|_| {
-            tracing::warn!(host = %self.host, limit = ?SSH_TIMEOUT, waited = ?started.elapsed(), "timed out running rho over ssh");
+            tracing::warn!(host = %self.host, limit = ?limit, waited = ?started.elapsed(), "timed out running rho over ssh");
             SshFailure::TimedOut
         })?
         .map_err(|error| SshFailure::NoSsh(match error.kind() {
@@ -226,8 +228,9 @@ fn classify(output: &Output) -> (SshFailure, bool) {
                 SshFailure::Ssh(said)
             }
         }
-        // How clap refuses a command or an option it does not know.
-        Some(2) if stderr.trim_start().starts_with("error: ") => SshFailure::RhoTooOld,
+        // How clap refuses a command or an option it does not know, after
+        // whatever the shell there warned of.
+        Some(2) if stderr.lines().any(|line| line.starts_with("error: ")) => SshFailure::RhoTooOld,
         // cmd.exe's and PowerShell's words for a program they can't find.
         _ if stderr.contains("is not recognized as") => SshFailure::Windows,
         _ => SshFailure::Rho(said.strip_prefix("Error: ").unwrap_or(said).to_owned()),
