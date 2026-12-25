@@ -156,9 +156,10 @@ impl App {
         if self.daemon_prompt_command_available(name) || discover::names_saved_workflow(name) {
             return SlashWord::Command;
         }
-        // The protocol's own form of `/skill:<name>`, sent as typed.
+        // The protocol's own form of `/skill:<name>`, sent as typed. Any
+        // other is prose, as `/$HOME` is.
         if let Some(skill) = name.strip_prefix('$') {
-            if self.daemon_may_load_skill(skill) {
+            if self.listed_skills().any(|listed| listed == skill) {
                 return SlashWord::Command;
             }
         }
@@ -253,13 +254,17 @@ impl App {
     /// skill at all: a session with the skill tool lists the built-in ones,
     /// so that one has no skill tool, and the daemon says so.
     pub(super) fn daemon_may_load_skill(&self, name: &str) -> bool {
-        let mut skills = self
-            .daemon_options
+        let mut skills = self.listed_skills().peekable();
+        skills.peek().is_none() || skills.any(|skill| skill == name)
+    }
+
+    /// The names of the skills the daemon's session lists.
+    fn listed_skills(&self) -> impl Iterator<Item = &str> {
+        self.daemon_options
             .iter()
             .flat_map(|options| &options.commands)
             .filter(|command| command.kind == rho_protocol::CommandKind::Skill)
-            .peekable();
-        skills.peek().is_none() || skills.any(|skill| skill.name == name)
+            .map(|command| command.name.as_str())
     }
 
     /// Dynamic commands must be sent verbatim, not expanded with the local
