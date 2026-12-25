@@ -49,7 +49,7 @@ fn sources<'a>(
         surfaces: None,
         pull_requests: None,
         triggers: None,
-        lost_processes: None,
+        lost_work: None,
         peer_sessions: None,
         answers: None,
     }

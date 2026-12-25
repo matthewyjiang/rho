@@ -107,9 +107,9 @@ fn a_session_with_no_lost_task_left_is_not_woken() {
     let dir = TempDir::new().unwrap();
     let id = session_with_lost_task(dir.path());
     let daemon = BackgroundHistory::open(dir.path());
-    assert!(daemon.lost(&id).has_task());
+    assert!(daemon.lost(&id).has_waking());
     daemon.forget(&id);
     assert!(!daemon.try_wake(&id));
-    let files = std::fs::read_dir(dir.path().join("background")).unwrap();
+    let files = std::fs::read_dir(dir.path().join("daemon/background")).unwrap();
     assert_eq!(files.count(), 0);
 }

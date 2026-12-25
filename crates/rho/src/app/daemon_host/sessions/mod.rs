@@ -818,9 +818,7 @@ impl Sessions {
             pull_requests: pull_request_wake::PullRequestWake::open(rho_home, forges),
             deleted_elsewhere: tokio::sync::Notify::new(),
             to_clear: tokio::sync::Notify::new(),
-            background_history: background_history::BackgroundHistory::open(
-                &rho_home.join("daemon"),
-            ),
+            background_history: background_history::BackgroundHistory::open(rho_home),
             hooks_trust_set: tokio::sync::Notify::new(),
             browsers,
             index_build: search::IndexBuild::default(),

@@ -43,6 +43,8 @@ pub(super) struct Record {
     pub(super) notify: Arc<Notify>,
     pub(super) observed: bool,
     pub(super) explicitly_observed: bool,
+    /// The conversation took the exit as a notice, not as a call's answer.
+    pub(super) noticed: bool,
     /// The saved conversation has the exit: a daemon that ends now owes the
     /// agent nothing of it.
     pub(super) told: bool,
@@ -83,6 +85,7 @@ impl Record {
             notify: Arc::new(Notify::new()),
             observed: false,
             explicitly_observed: false,
+            noticed: false,
             told: false,
             exit_claims: 0,
             read_to: 0,

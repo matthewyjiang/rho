@@ -305,6 +305,17 @@ impl ProcessManager {
     /// The conversation was saved with every answer the agent got so far:
     /// it is told of the ends among them, whatever becomes of the daemon.
     pub(crate) fn conversation_saved(&self) {
+        self.settle(|record| record.explicitly_observed);
+    }
+
+    /// The conversation was saved with the notices it took, but maybe not
+    /// with every answer its calls got: a turn that is cut off loses those of
+    /// a script.
+    pub(crate) fn notices_saved(&self) {
+        self.settle(|record| record.noticed);
+    }
+
+    fn settle(&self, saved: impl Fn(&Record) -> bool) {
         let records: Vec<_> = self
             .inner
             .lock()
@@ -316,7 +327,7 @@ impl ProcessManager {
         let mut any = false;
         for record in records {
             let mut record = record.lock().unwrap();
-            if record.explicitly_observed && !record.told {
+            if saved(&record) && !record.told {
                 record.told = true;
                 any = true;
             }
@@ -331,7 +342,9 @@ impl ProcessManager {
     pub(crate) fn delivered(&self, notifications: &[super::ProcessNotification]) {
         for notification in notifications.iter().filter(|news| terminal(news.state)) {
             if let Ok(record) = self.get(&notification.process_id) {
-                record.lock().unwrap().mark_answered();
+                let mut record = record.lock().unwrap();
+                record.mark_answered();
+                record.noticed = true;
             }
         }
     }

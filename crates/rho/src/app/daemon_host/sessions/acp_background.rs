@@ -121,7 +121,7 @@ fn sources(served: &ServedTools) -> BackgroundSources<'_> {
     BackgroundSources {
         // The answers to the questions the session passed up.
         answers: served.report().map(|report| report.questions().answers()),
-        lost_processes: Some(served.lost_processes()),
+        lost_work: Some(served.lost_work()),
         ..sources_of(served.set(), served.idle(), served.peers())
     }
 }
@@ -174,7 +174,7 @@ fn of_sources(
         wait(idle),
         Sources {
             processes: sources.processes.cloned(),
-            lost_processes: sources.lost_processes.cloned(),
+            lost_work: sources.lost_work.cloned(),
             subagents: sources.subagents.cloned(),
             surfaces: sources.surfaces.cloned(),
             pull_requests: sources.pull_requests.cloned(),

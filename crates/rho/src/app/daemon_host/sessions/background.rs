@@ -28,7 +28,8 @@ use super::{
 };
 use crate::{
     app::{
-        lost_processes::{LostInbox, LostKind},
+        lost_processes::LostKind,
+        lost_work::LostInbox,
         peer_sessions::PeerInbox,
         pull_requests::PullRequestInbox,
         self_questions::AnswerInbox,
@@ -71,8 +72,8 @@ pub(super) struct SessionBackground {
 #[derive(Clone, Default)]
 pub(super) struct Sources {
     pub(super) processes: Option<ProcessManager>,
-    /// Those an earlier daemon's end took from the session.
-    pub(super) lost_processes: Option<LostInbox>,
+    /// What an earlier daemon's end took from the session.
+    pub(super) lost_work: Option<LostInbox>,
     pub(super) subagents: Option<SubagentManager>,
     pub(super) surfaces: Option<SurfaceHost>,
     pub(super) pull_requests: Option<PullRequestInbox>,
@@ -88,7 +89,7 @@ impl Sources {
     fn of(runtime: &SessionRuntime) -> Self {
         Self {
             processes: runtime.tools().processes().cloned(),
-            lost_processes: runtime.lost_processes().cloned(),
+            lost_work: runtime.lost_work().cloned(),
             subagents: runtime.tools().subagents().cloned(),
             surfaces: runtime.tools().surfaces().cloned(),
             pull_requests: runtime.tools().pull_requests().cloned(),
@@ -196,9 +197,9 @@ impl SessionBackground {
         self.sources().processes
     }
 
-    /// The processes an earlier daemon's end took from the session.
-    pub(super) fn lost_processes(&self) -> Option<LostInbox> {
-        self.sources().lost_processes
+    /// The work an earlier daemon's end took from the session.
+    pub(super) fn lost_work(&self) -> Option<LostInbox> {
+        self.sources().lost_work
     }
 
     /// The workflow runs the session started.
@@ -264,7 +265,7 @@ impl SessionBackground {
         if let Some(history) = self.history.get() {
             history.set_held(held);
         }
-        if let Some(lost) = self.lost_processes() {
+        if let Some(lost) = self.lost_work() {
             lost.set_held(held);
         }
     }
@@ -306,7 +307,19 @@ impl SessionBackground {
             .subagents
             .iter()
             .flat_map(|subagents| subagents.kept_children(session))
-            .map(|(started, child)| Sighting::new(subagent_work(child), started));
+            .map(|kept| {
+                let mut work = subagent_work(kept.child);
+                // Nobody stopped it: it ended with its session's tools, as
+                // the daemon stopped.
+                if work.status == wire::BackgroundStatus::Cancelled && !kept.stop_asked {
+                    work.status = wire::BackgroundStatus::Lost;
+                }
+                let sighting = Sighting::new(work, kept.started);
+                match kept.told {
+                    true => sighting,
+                    false => sighting.untold(LostKind::Task),
+                }
+            });
         history.observe(
             &processes
                 .chain(workflows)
@@ -332,6 +345,7 @@ impl SessionBackground {
             .as_ref()
             .map(ProcessManager::started_owned);
         let told = sources.processes.as_ref().map(ProcessManager::told_owned);
+        let results = sources.subagents.as_ref().map(SubagentManager::told_owned);
         let subagents = sources.subagents.as_ref().map(SubagentManager::changed);
         // A turn it started may stop owing it, which settles it.
         let peers = sources.peers.as_ref().map(PeerInbox::arrived_owned);
@@ -346,6 +360,7 @@ impl SessionBackground {
                 () = or_pending(exited) => {}
                 () = or_pending(started) => {}
                 () = or_pending(told) => {}
+                () = or_pending(results) => {}
                 () = or_pending(subagents) => {}
                 () = or_pending(peers) => {}
                 () = finished => {}

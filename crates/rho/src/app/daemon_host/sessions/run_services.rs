@@ -11,7 +11,7 @@ use super::{
 use crate::{
     app::{
         bot::Bots,
-        lost_processes::LostInbox,
+        lost_work::LostInbox,
         triggers::{TriggerInbox, Triggers},
     },
     browser::Browsers,
@@ -30,7 +30,7 @@ pub(super) struct RunServices<'a> {
 }
 
 impl RunServices<'_> {
-    /// The processes an earlier daemon's end took from the session `id`.
+    /// The work an earlier daemon's end took from the session `id`.
     pub(super) fn lost_inbox(&self, id: &SessionId) -> LostInbox {
         self.background_history.lost(id)
     }

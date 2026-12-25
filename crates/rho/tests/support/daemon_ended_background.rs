@@ -325,3 +325,71 @@ call_tool("bash", {"command": "touch polled && exec sleep 600"})
         })
         .await;
 }
+
+// Covers: a daemon that stops ends a session's running subagent. The next
+// daemon gives its parent one turn that names it and its session, and a third
+// daemon none; it is listed lost, not cancelled, which nobody asked for.
+// Before this the parent waited for it for good.
+// Owner: daemon wake for lost background work.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_subagent_the_stop_ended_wakes_its_parent_once() {
+    let sandbox = Sandbox::new();
+    sandbox.set_permission_mode("bypass");
+    let client = sandbox.start_daemon_with(MODE, DAEMON_ARGS).await;
+    let setup = SessionSetup {
+        idle_wake: IdleWake::Turn,
+        ..SessionSetup::default()
+    };
+    let parent = sandbox.new_session_with_setup(&client, setup).await;
+    let work = json!({
+        "id": "work",
+        "name": "bash",
+        "arguments": {"command": "touch working && exec sleep 600"},
+    });
+    let call = json!({
+        "id": "child",
+        "name": "agent",
+        "arguments": {"agent_id": "worker", "prompt": work.to_string()},
+    });
+    sandbox.prompt_tool_call(&client, &parent, &call).await;
+    settled_job(&sandbox, &client, &parent).await;
+    let working = sandbox.workspace.join("working");
+    sandbox
+        .poll_until("the subagent to work", async || {
+            working.exists().then_some(())
+        })
+        .await;
+    // The cards the parent's file holds of notices that the daemon ended its
+    // subagent.
+    let notices = || {
+        let records = sandbox.session_records(&parent);
+        let notices = records.iter().filter(|record| {
+            // The card is saved as JSON in a string, its quotes escaped.
+            let record = record.to_string().replace('\\', "");
+            record.contains(r#""outcome":"interrupted""#)
+        });
+        notices.count()
+    };
+    drop(client);
+
+    let client = restart(&sandbox).await;
+    sandbox
+        .poll_until("the parent to hear of its lost subagent", async || {
+            (notices() > 0).then_some(())
+        })
+        .await;
+    let woken = settled_job(&sandbox, &client, &parent).await.state;
+    let listed = list(&client, &parent).await.work;
+    drop(client);
+    let client = restart(&sandbox).await;
+    sandbox.prompt(&client, &parent).await.unwrap();
+    settled_job(&sandbox, &client, &parent).await;
+
+    let listed: Vec<_> = listed.iter().map(|ended| ended.work.status).collect();
+    assert_eq!(
+        (woken, listed, notices()),
+        (JobState::Completed, vec![BackgroundStatus::Lost], 1),
+        "log:\n{}",
+        sandbox.isolated.daemon_log()
+    );
+}

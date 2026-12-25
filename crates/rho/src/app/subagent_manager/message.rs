@@ -5,7 +5,7 @@
 
 use std::time::Instant;
 
-use super::{AgentEntry, SubagentManager, ValidatedMessage};
+use super::{delivery::Got, AgentEntry, SubagentManager, ValidatedMessage};
 use crate::{
     app::{
         agent_executor::{AgentRunHandle, ChildConversation, LaunchWorkspace},
@@ -129,7 +129,9 @@ impl SubagentManager {
         entry.handle = handle.clone();
         entry.started = Instant::now();
         entry.observed = false;
-        entry.explicitly_observed = false;
+        entry.got = Got::NotYet;
+        entry.told = false;
+        entry.stop_asked = false;
         let started = StartedSubagent::of(
             id.to_owned(),
             works_in,

@@ -1,20 +1,7 @@
-//! The background processes a daemon's end took from a session before its
-//! agent heard how they ended, told to that agent once.
-//!
-//! The daemon keeps on disk which of a session's processes its agent has yet
-//! to be told of (see `daemon_host::sessions::background_history`). What an
-//! earlier daemon left there waits in the session's [`LostInbox`], and goes
-//! the way every result of a session's background work does (see
-//! `app::boundary_sources`): the next turn takes it at its first boundary,
-//! whatever started that turn. A lost task also wakes the session, as its
-//! exit would have; a lost service does not. It leaves the disk once the
-//! conversation is saved with it (see [`ReadEnds`]), so a daemon that ends
-//! before then tells it after all.
+//! The notice of the background processes a daemon's end took from a session
+//! (see `app::lost_work`).
 
-use std::{
-    fmt,
-    sync::{Arc, Mutex, MutexGuard, PoisonError},
-};
+use std::fmt;
 
 use chrono::{DateTime, Local, TimeZone};
 use rho_protocol::display::{
@@ -26,10 +13,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::{
     display_transcript::NotificationRow,
-    tools::{
-        notification_format::{join_budgeted_sections, MODEL_NOTIFICATION_BYTES},
-        process::ProcessManager,
-    },
+    tools::notification_format::{join_budgeted_sections, MODEL_NOTIFICATION_BYTES},
 };
 
 /// The most of one command a notice quotes.
@@ -93,199 +77,49 @@ impl LostProcess {
     }
 }
 
-/// A session's lost processes until a turn takes them. Cheap to clone;
-/// clones, and every load of the session, share them.
-#[derive(Clone)]
-pub(crate) struct LostInbox(Arc<Shared>);
-
-/// Runs with the processes the saved conversation has.
-type OnTold = dyn Fn(&[LostProcess]) + Send + Sync;
-
-struct Shared {
-    waiting: Mutex<Waiting>,
-    /// Records that the saved conversation has these.
-    told: Box<OnTold>,
+/// What the model reads of `processes`.
+pub(crate) fn prompt(processes: &[&LostProcess]) -> String {
+    prompt_in(processes, &Local)
 }
 
-#[derive(Default)]
-struct Waiting {
-    processes: Vec<LostProcess>,
-    /// Those a turn read, until the conversation is saved with them.
-    read: Vec<LostProcess>,
-    may_wake: bool,
-}
-
-impl LostInbox {
-    /// `processes` wait, and wake nothing before [`Self::set_may_wake`].
-    /// `told` runs with those a turn read, once that is saved.
-    pub(crate) fn new(
-        processes: Vec<LostProcess>,
-        told: impl Fn(&[LostProcess]) + Send + Sync + 'static,
-    ) -> Self {
-        Self(Arc::new(Shared {
-            waiting: Mutex::new(Waiting {
-                processes,
-                read: Vec::new(),
-                may_wake: false,
-            }),
-            told: Box::new(told),
-        }))
-    }
-
-    fn waiting(&self) -> MutexGuard<'_, Waiting> {
-        // Each change is one field write or one append.
-        self.0
-            .waiting
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-    }
-
-    /// Whether anything waits for the session's next turn.
-    pub(crate) fn has_any(&self) -> bool {
-        !self.waiting().processes.is_empty()
-    }
-
-    /// Whether a lost task waits, whose exit would have woken the session.
-    pub(crate) fn has_task(&self) -> bool {
-        self.waiting().processes.iter().any(LostProcess::wakes)
-    }
-
-    /// Whether the session may be woken for a lost task: not one the person
-    /// is through with.
-    pub(crate) fn set_may_wake(&self, may_wake: bool) {
-        self.waiting().may_wake = may_wake;
-    }
-
-    /// Whether what waits wakes the idle session.
-    pub(crate) fn wakes(&self) -> bool {
-        let waiting = self.waiting();
-        waiting.may_wake && waiting.processes.iter().any(LostProcess::wakes)
-    }
-
-    /// Takes what waits, for a turn to read.
-    pub(crate) fn take(&self) -> LostBatch {
-        LostBatch(std::mem::take(&mut self.waiting().processes))
-    }
-
-    /// Puts back what no turn read.
-    pub(crate) fn restore(&self, batch: &mut LostBatch) {
-        self.waiting().processes.append(&mut batch.0);
-    }
-
-    /// A turn read them.
-    pub(crate) fn commit(&self, batch: &mut LostBatch) {
-        self.waiting().read.append(&mut batch.0);
-    }
-
-    /// Whether a client asked that the session's results wait for its next
-    /// turn.
-    pub(crate) fn set_held(&self, held: bool) {
-        for process in &mut self.waiting().processes {
-            process.held = held;
+fn prompt_in<Z: TimeZone>(processes: &[&LostProcess], zone: &Z) -> String
+where
+    Z::Offset: fmt::Display,
+{
+    const HEADER: &str = "[process notification]\n\n";
+    const FOOTER: &str = " This is an automated notification, not a user message.";
+    // One paragraph's words for all that ended alike.
+    let mut groups: Vec<(Words, Vec<&LostProcess>)> = Vec::new();
+    for &process in processes {
+        let words = Words::of(process.end, zone);
+        match groups.iter_mut().find(|(known, _)| *known == words) {
+            Some((_, alike)) => alike.push(process),
+            None => groups.push((words, vec![process])),
         }
     }
-
-    /// The conversation was saved with what turns read so far.
-    fn conversation_saved(&self) {
-        let read = std::mem::take(&mut self.waiting().read);
-        if !read.is_empty() {
-            (self.0.told)(&read);
-        }
-    }
-}
-
-/// Where a session's agent reads how its processes ended: this daemon's and
-/// an earlier one's. A save of its conversation settles those it read, which
-/// a later daemon then does not tell again. Settling them as the agent reads
-/// them would lose those of a daemon that dies before the save.
-#[derive(Clone)]
-pub(crate) struct ReadEnds {
-    pub(crate) processes: Option<ProcessManager>,
-    pub(crate) lost: Option<LostInbox>,
-}
-
-impl ReadEnds {
-    /// The conversation was saved with all the agent read so far.
-    pub(crate) fn conversation_saved(&self) {
-        if let Some(processes) = &self.processes {
-            processes.conversation_saved();
-        }
-        self.notices_saved();
-    }
-
-    /// The conversation was saved with the notices of lost processes a turn
-    /// took, but maybe not with every answer its calls got.
-    pub(crate) fn notices_saved(&self) {
-        if let Some(lost) = &self.lost {
-            lost.conversation_saved();
-        }
-    }
-}
-
-impl fmt::Debug for LostInbox {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        formatter.debug_struct("LostInbox").finish_non_exhaustive()
-    }
-}
-
-/// The lost processes one turn takes at once.
-#[derive(Debug, Default)]
-pub(crate) struct LostBatch(Vec<LostProcess>);
-
-impl LostBatch {
-    pub(crate) fn is_empty(&self) -> bool {
-        self.0.is_empty()
-    }
-
-    /// What the model reads.
-    pub(crate) fn prompt(&self) -> String {
-        self.prompt_in(&Local)
-    }
-
-    fn prompt_in<Z: TimeZone>(&self, zone: &Z) -> String
-    where
-        Z::Offset: fmt::Display,
-    {
-        const HEADER: &str = "[process notification]\n\n";
-        const FOOTER: &str = " This is an automated notification, not a user message.";
-        // One paragraph's words for all that ended alike.
-        let mut groups: Vec<(Words, Vec<&LostProcess>)> = Vec::new();
-        for process in &self.0 {
-            let words = Words::of(process.end, zone);
-            match groups.iter_mut().find(|(known, _)| *known == words) {
-                Some((_, alike)) => alike.push(process),
-                None => groups.push((words, vec![process])),
-            }
-        }
-        let words: usize = groups
-            .iter()
-            .map(|(words, _)| words.before.len() + words.after.len() + 6 + LEFT_OUT_BYTES)
-            .sum();
-        let room = MODEL_NOTIFICATION_BYTES.saturating_sub(HEADER.len() + FOOTER.len() + words);
-        // An even share each, so that a long command hides no other process.
-        let share = room / self.0.len().max(1);
-        let command_bytes = share
-            .saturating_sub(ENTRY_FRAME_BYTES)
-            .clamp(LEAST_COMMAND_BYTES, COMMAND_BYTES);
-        let paragraphs: Vec<_> = groups
-            .iter()
-            .map(|(words, alike)| {
-                let entries = join_budgeted_sections(
-                    alike.iter().map(|process| process.entry(command_bytes)),
-                    "\n\n",
-                    share * alike.len() + LEFT_OUT_BYTES,
-                    |left_out| format!("... {left_out} more process(es) left out"),
-                );
-                format!("{}\n\n{entries}\n\n{}", words.before, words.after)
-            })
-            .collect();
-        format!("{HEADER}{}{FOOTER}", paragraphs.join("\n\n"))
-    }
-
-    /// A card for each process.
-    pub(crate) fn rows(&self) -> impl Iterator<Item = NotificationRow> + '_ {
-        self.0.iter().map(LostProcess::row)
-    }
+    let words: usize = groups
+        .iter()
+        .map(|(words, _)| words.before.len() + words.after.len() + 6 + LEFT_OUT_BYTES)
+        .sum();
+    let room = MODEL_NOTIFICATION_BYTES.saturating_sub(HEADER.len() + FOOTER.len() + words);
+    // An even share each, so that a long command hides no other process.
+    let share = room / processes.len().max(1);
+    let command_bytes = share
+        .saturating_sub(ENTRY_FRAME_BYTES)
+        .clamp(LEAST_COMMAND_BYTES, COMMAND_BYTES);
+    let paragraphs: Vec<_> = groups
+        .iter()
+        .map(|(words, alike)| {
+            let entries = join_budgeted_sections(
+                alike.iter().map(|process| process.entry(command_bytes)),
+                "\n\n",
+                share * alike.len() + LEFT_OUT_BYTES,
+                |left_out| format!("... {left_out} more process(es) left out"),
+            );
+            format!("{}\n\n{entries}\n\n{}", words.before, words.after)
+        })
+        .collect();
+    format!("{HEADER}{}{FOOTER}", paragraphs.join("\n\n"))
 }
 
 /// What a notice says around the processes that ended alike.
@@ -353,7 +187,7 @@ impl LostProcess {
         entry
     }
 
-    fn row(&self) -> NotificationRow {
+    pub(crate) fn row(&self) -> NotificationRow {
         use NotificationOutcome as Outcome;
         use NotificationTone as Tone;
         let (label, tone, outcome) = match self.end {
