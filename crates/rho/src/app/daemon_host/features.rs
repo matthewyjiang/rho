@@ -22,6 +22,7 @@ fn always() -> BTreeSet<DaemonFeature> {
         DaemonFeature::Forges,
         DaemonFeature::GrantUpdates,
         DaemonFeature::GuestHost,
+        DaemonFeature::GuestPackInstall,
         DaemonFeature::Host,
         DaemonFeature::HostForge,
         DaemonFeature::HostFs,

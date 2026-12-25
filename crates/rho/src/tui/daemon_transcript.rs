@@ -237,6 +237,7 @@ impl App {
                     self.usage.daemon_spend = Some(cost_usd_micros);
                     self.sync_daemon_main_cost();
                 }
+                DaemonView::Tokens(tokens) => self.usage.tokens = Some(tokens),
                 DaemonView::CacheWarm {
                     warming,
                     cost_usd_micros,
@@ -469,7 +470,10 @@ impl App {
         // A live counter is replayed too, but a restarted daemon that warms
         // nothing never says so.
         self.usage.daemon_cache_warm = None;
-        // Nor does a session not opened yet, or an older daemon, say what
+        // Token counts are replayed only for a session that has some, which
+        // one handed off to another runtime does not.
+        self.usage.tokens = None;
+        // A session not opened yet, or an older daemon, does not say what
         // runs the session.
         self.session_engine = Arc::default();
         self.set_history_entries(Vec::new());

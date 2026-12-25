@@ -298,6 +298,7 @@ impl HostCall {
             | Self::GuestCreate(_)
             | Self::GuestStatus(_)
             | Self::GuestRevoke(_)
+            | Self::GuestInstall(_)
             | Self::Update(_)
             | Self::UpdateResult(_)
             | Self::InstallRuntime(_)

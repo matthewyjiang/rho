@@ -335,6 +335,7 @@ async fn apply(
         | SessionEvent::ThoughtChunk { .. }
         | SessionEvent::Plan { .. }
         | SessionEvent::Usage { .. }
+        | SessionEvent::TokenUsage(_)
         | SessionEvent::TitleChanged { .. }
         | SessionEvent::MarkChanged { .. }
         | SessionEvent::Compaction { .. }

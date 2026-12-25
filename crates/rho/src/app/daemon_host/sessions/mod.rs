@@ -200,6 +200,7 @@ use cache_warm::KeepWarm;
 pub(super) use child_feeds::{ChildFeeds, ChildStream};
 use child_questions::ChildQuestions;
 use feed::{attach_response, Feed, ResumeFrom};
+pub(super) use guest::GuestInstalls;
 use hold::{Held, Hold};
 use idle_wake::IdleWatch;
 use inputs::Inputs;
@@ -248,8 +249,8 @@ pub(super) struct Sessions {
     subagents: Subagents,
     /// The daemon's settings, which sessions open and turn with.
     settings: Arc<ConfigStore>,
-    /// Cancelled once the daemon starts stopping ([`Self::begin_stop`]).
     sharing: guest::Sharing,
+    /// Cancelled once the daemon starts stopping ([`Self::begin_stop`]).
     stopping: CancellationToken,
     /// What the stop tells the clients it detaches, set before `stopping`
     /// is cancelled.
@@ -863,12 +864,13 @@ impl Sessions {
         // A saved session may need a new job. Only the opening knows
         // whether a refusal must discard a newly created file.
         let fresh = opened.freshness;
-        let (auths, tool_sources) = match opened.engine.as_rho() {
+        let (auths, tool_sources, spend) = match opened.engine.as_rho() {
             Some(runtime) => (
                 options::available_auths(runtime.credentials()).await,
                 runtime.tool_sources_loaded(),
+                cost::Spend::recorded(&session).await,
             ),
-            None => (Vec::new(), None),
+            None => (Vec::new(), None, Default::default()),
         };
         let choices = self.choices.changes.lock().await;
         let mut entry = LoadedSession::new(
@@ -881,6 +883,7 @@ impl Sessions {
         );
         entry.queue = self.queues.of(&session, entry.persistence);
         entry.forget_begun_messages(&self.jobs, job.job());
+        entry.feed.seed_spend(spend);
         let cap = job.job().grant.scope.max_mode;
         let seeded = self.seed_choice(&entry, cap).await;
         match first {

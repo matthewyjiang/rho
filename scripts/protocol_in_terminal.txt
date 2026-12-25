@@ -45,6 +45,7 @@ event/steering_delivered tui
 event/suggestion tui
 event/thought_chunk tui
 event/title_changed tui
+event/token_usage tui
 event/tool_call tui
 event/turn_ended tui
 event/usage tui
@@ -138,6 +139,7 @@ rho/hooks/file/set no: a file for your own editor
 rho/hooks/list no: /hooks shows the open session's hooks
 rho/hooks/trust/set tui
 rho/host/guest/create gap: sharing a session by a guest link
+rho/host/guest/install gap: sharing a session by a guest link
 rho/host/guest/revoke gap: sharing a session by a guest link
 rho/host/guest/status gap: sharing a session by a guest link
 rho/host/info no: the TUI runs on the machine itself

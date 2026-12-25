@@ -159,6 +159,7 @@
 //! | [`MCP_LIST`] | [`McpListParams`] | [`McpListResponse`] |
 //! | [`GUEST_CREATE`] | [`GuestCreateParams`] | [`GuestCreateResponse`] |
 //! | [`GUEST_STATUS`] | [`GuestStatusParams`] | [`GuestStatusResponse`] |
+//! | [`GUEST_INSTALL`] | [`GuestInstallParams`] | [`GuestInstallResponse`] |
 //! | [`GUEST_REVOKE`] | [`GuestRevokeParams`] | [`GuestRevokeResponse`] |
 //! | [`MCP_GET`] | [`McpGetParams`] | [`McpGetResponse`] |
 //! | [`HOOKS_LIST`] | [`HooksListParams`] | [`HooksListResponse`] |
@@ -327,6 +328,7 @@ mod store;
 mod surface;
 mod sync;
 mod sync_journal;
+mod token_usage;
 mod tool_output;
 pub(crate) mod transcript;
 mod tree;
@@ -418,6 +420,7 @@ pub use store::*;
 pub use surface::*;
 pub use sync::*;
 pub use sync_journal::*;
+pub use token_usage::*;
 pub use tool_output::*;
 pub use transcript::*;
 pub use tree::*;
@@ -429,8 +432,8 @@ pub use worktree::*;
 
 /// A request method with typed params and result.
 ///
-/// Implemented by the zero-sized markers this module declares, so
-/// [`crate::Client::request`] can check a call's types at compile time. Each
+/// Implemented by the zero-sized markers this module and `whole.rs` declare,
+/// so [`crate::Client::request`] can check a call's types at compile time. Each
 /// pairs `NAME` with the params and result types the daemon uses for that
 /// method.
 pub trait Method {
@@ -683,6 +686,7 @@ protocol! {
         McpList = MCP_LIST: McpListParams => McpListResponse,
         GuestCreate = GUEST_CREATE: GuestCreateParams => GuestCreateResponse,
         GuestStatus = GUEST_STATUS: GuestStatusParams => GuestStatusResponse,
+        GuestInstall = GUEST_INSTALL: GuestInstallParams => GuestInstallResponse,
         GuestRevoke = GUEST_REVOKE: GuestRevokeParams => GuestRevokeResponse,
         McpGet = MCP_GET: McpGetParams => McpGetResponse,
         McpConfigGet = MCP_CONFIG_GET: McpConfigGetParams => McpConfigGetResponse,

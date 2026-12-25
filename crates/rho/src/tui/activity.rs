@@ -239,7 +239,7 @@ impl ActivityPhase {
             | ViewModelEvent::SteeringDelivered(_)
             | ViewModelEvent::ContextUsage(_)
             | ViewModelEvent::Usage(_)
-            | ViewModelEvent::ModelCallCompleted { .. } => None,
+            | ViewModelEvent::ModelCallCompleted(_) => None,
         }
     }
 

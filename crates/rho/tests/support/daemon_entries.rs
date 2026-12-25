@@ -47,6 +47,7 @@ fn conversation(events: &[Kept]) -> Vec<Kept> {
                     | SessionEvent::StartedSessionDefaults(_)
                     | SessionEvent::Engine { .. }
                     | SessionEvent::Usage { .. }
+                    | SessionEvent::TokenUsage(_)
                     | SessionEvent::Activity { .. }
                     | SessionEvent::Browser { .. }
             )

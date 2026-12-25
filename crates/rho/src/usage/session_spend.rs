@@ -1,4 +1,4 @@
-//! One session's spend, kept up to date from the ledger's new rows.
+//! One session's spend and tokens, kept up to date from the ledger's new rows.
 //!
 //! The first read of a session counts all its rows. Each later read looks
 //! only at the rows recorded since, so a step costs what was added, not what
@@ -11,32 +11,49 @@ use std::{
     sync::{Mutex, MutexGuard, PoisonError},
 };
 
+use rho_protocol::TokenUsage;
 use rusqlite::{Connection, OptionalExtension};
 
 use super::{
-    open_ledger, priced_row, resolve_route_pricing, text_column, LedgerRows, ResolvedPrice,
-    RoutePrices, RoutePricing, SpendTotals, UsageLedgerError, PRICED_COLUMNS,
+    super::session_tokens::{join_tokens, request_tokens},
+    open_ledger, priced_row, resolve_route_pricing, text_column, LedgerRows, PricedRow,
+    ResolvedPrice, RoutePrices, RoutePricing, SpendTotals, UsageLedgerError, PRICED_COLUMNS,
 };
+
+/// What a session's requests cost and the tokens they used: both over the
+/// same requests, so the two belong together.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct SessionUsage {
+    pub(crate) spend: SpendTotals,
+    pub(crate) tokens: TokenUsage,
+}
+
+impl SessionUsage {
+    fn add(&mut self, row: &PricedRow<'_>) {
+        self.spend += row.totals();
+        self.tokens = join_tokens(self.tokens, request_tokens(&row.usage), u64::saturating_add);
+    }
+}
 
 /// The sessions read so far, by id.
 #[derive(Default)]
 pub(crate) struct SessionSpends(Mutex<HashMap<String, SessionSpend>>);
 
 impl SessionSpends {
-    /// Spend of session `session_id` across every purpose (agent turns,
+    /// Usage of session `session_id` across every purpose (agent turns,
     /// compaction, titles, advisor, classifier) plus the requests of sessions
     /// it started directly, such as subagents. Each request is priced as
     /// [`load_spend_reports`](super::load_spend_reports) prices it, except
     /// that a route without its own price borrows only from the session's
-    /// routes. A missing ledger has no spend.
+    /// routes. A missing ledger has no usage.
     pub(crate) fn read(
         &self,
         path: &Path,
         session_id: &str,
         mut price_route: impl FnMut(&str, &str) -> RoutePricing,
-    ) -> Result<SpendTotals, UsageLedgerError> {
+    ) -> Result<SessionUsage, UsageLedgerError> {
         let Some(connection) = open_ledger(path)? else {
-            return Ok(SpendTotals::default());
+            return Ok(SessionUsage::default());
         };
         let snapshot = connection.unchecked_transaction()?;
         // Taken out while it is read, so a failed read forgets it.
@@ -52,7 +69,7 @@ impl SessionSpends {
             Some(session) => session,
             None => match SessionSpend::count(&snapshot, session_id, &mut price_route)? {
                 Some(session) => session,
-                None => return Ok(SpendTotals::default()),
+                None => return Ok(SessionUsage::default()),
             },
         };
         let totals = session.totals;
@@ -67,7 +84,7 @@ impl SessionSpends {
 
 /// One session's total, over its own rows and its children's.
 struct SessionSpend {
-    totals: SpendTotals,
+    totals: SessionUsage,
     prices: RoutePrices,
     /// The sessions it started.
     children: HashSet<String>,
@@ -97,14 +114,14 @@ impl SessionSpend {
         };
         let scope = LedgerRows::Session(id);
         let prices = resolve_route_pricing(snapshot, scope, price_route)?;
-        let mut totals = SpendTotals::default();
+        let mut totals = SessionUsage::default();
         let mut statement = snapshot.prepare(&format!(
             "SELECT {PRICED_COLUMNS} FROM usage_events{}",
             scope.filter()
         ))?;
         let mut rows = statement.query(scope.params())?;
         while let Some(row) = rows.next()? {
-            totals += priced_row(row, &prices)?.totals();
+            totals.add(&priced_row(row, &prices)?);
         }
         let children = snapshot
             .prepare(
@@ -159,7 +176,7 @@ impl SessionSpend {
             if !models.is_some_and(|models| models.contains_key(model)) {
                 return Ok(false);
             }
-            self.totals += priced_row(row, &self.prices)?.totals();
+            self.totals.add(&priced_row(row, &self.prices)?);
         }
         Ok(true)
     }

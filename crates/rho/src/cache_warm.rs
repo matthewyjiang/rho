@@ -30,7 +30,7 @@ mod tests;
 /// Receipt: Pi `packages/coding-agent/src/core/cache-stats.ts` uses 1024
 /// because Anthropic cache breakpoints sit on ~1K-token alignment. Smaller
 /// gaps are noise.
-pub(crate) const CACHE_MISS_NOISE_FLOOR_TOKENS: u64 = 1024;
+const CACHE_MISS_NOISE_FLOOR_TOKENS: u64 = 1024;
 
 /// Lead time before TTL expiry at which a ping is sent.
 ///

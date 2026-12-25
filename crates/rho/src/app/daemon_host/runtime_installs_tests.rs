@@ -35,7 +35,7 @@ impl Held {
         let login = login.with_npm(RUNS, &waits);
         let shutdown = Shutdown::default();
         Self {
-            installs: Arc::new(RuntimeInstalls::new(&login.rho_home(), shutdown.clone())),
+            installs: Arc::new(RuntimeInstalls::new(&login.rho_home(), &shutdown)),
             login,
             shutdown,
         }

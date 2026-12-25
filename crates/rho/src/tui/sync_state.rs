@@ -212,6 +212,17 @@ impl App {
 
     /// Carries `settles` out in turn, up to the first that fails.
     pub(super) fn send_settles(&mut self, settles: Vec<Settle>) {
+        // Keeping a value, or trying one again that waits, may show nothing on
+        // the row, and the next change there would pass for the person's own.
+        let shows = settles.iter().any(|settle| match settle.decision {
+            Decision::KeepMine => false,
+            Decision::UseShared => !matches!(settle.setting.standing, Standing::Waiting { .. }),
+            Decision::ShareMine
+            | Decision::Pick(_)
+            | Decision::ForAll(_)
+            | Decision::ForAllWithKept(_)
+            | Decision::OnlyHere(_) => true,
+        });
         if let Err(error) = self
             .info
             .session
@@ -221,6 +232,8 @@ impl App {
             self.insert_entry(&Entry::Error(format!(
                 "could not change the settings: {error}"
             )));
+        } else if shows {
+            self.expect_own_change();
         }
     }
 

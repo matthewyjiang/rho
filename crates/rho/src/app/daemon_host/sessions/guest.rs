@@ -1,5 +1,6 @@
 //! A single guest grant follows one in-memory session. No open, attach or resume path.
 
+mod install;
 mod pack;
 mod server;
 
@@ -28,6 +29,7 @@ use crate::app::{
     http_guard::sha256_hex,
     prompt_content::Prompt,
 };
+pub(in crate::app::daemon_host) use install::GuestInstalls;
 use pack::Pack;
 
 const ADDRESS: &str = "127.0.0.1:8788";
@@ -37,7 +39,8 @@ pub(super) const MAX_TEXT: usize = 200 << 10;
 #[derive(Default)]
 pub(super) struct Sharing {
     active: Mutex<Option<Listener>>,
-    loading: Mutex<()>,
+    /// Held while the pack is read, or replaced by an install.
+    loading: Arc<Mutex<()>>,
 }
 
 struct Listener {
@@ -207,6 +210,15 @@ impl Sessions {
             .filter(|l| l.grant.open() && !l.task.is_finished())
             .map(|l| l.grant.info.clone());
         GuestStatusResponse::new(active, pack_error)
+    }
+
+    /// The installs of the pack these sessions are shared with, which
+    /// `stop` cuts short.
+    pub(in crate::app::daemon_host) fn guest_installs(
+        &self,
+        stop: CancellationToken,
+    ) -> GuestInstalls {
+        GuestInstalls::new(&self.rho_home, Arc::clone(&self.sharing.loading), stop)
     }
 
     pub(in crate::app::daemon_host) async fn guest_revoke(&self, id: Option<&str>) {

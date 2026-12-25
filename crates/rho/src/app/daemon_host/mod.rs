@@ -18,7 +18,8 @@
 //! (`sessions/restart_resume.rs`). It updates rho on its machine for a
 //! person's frontend, then moves onto it (`machine_update.rs`), and installs
 //! a runtime's missing program there (`runtime_installs.rs`) and runs its
-//! agent's own sign-in for a client (`runtime_logins.rs`).
+//! agent's own sign-in for a client (`runtime_logins.rs`). Such an install
+//! outlives the connection that asked for it (`installs.rs`).
 
 use std::{
     collections::BTreeSet,
@@ -60,6 +61,7 @@ mod global_files;
 mod hooks_config;
 mod hooks_file;
 mod hooks_store;
+mod installs;
 mod job_feed;
 mod job_records;
 mod jobs;
@@ -205,7 +207,8 @@ impl DaemonHost {
             jobs: Arc::clone(&jobs),
             logins: Arc::clone(&logins),
             sessions: Arc::clone(&sessions),
-            installs: Arc::new(RuntimeInstalls::new(rho_home, shutdown.clone())),
+            installs: Arc::new(RuntimeInstalls::new(rho_home, &shutdown)),
+            guest_installs: Arc::new(sessions.guest_installs(shutdown.token().clone())),
         };
         let daemon = Daemon {
             // What an update that moves once idle waits for.
@@ -229,6 +232,7 @@ impl DaemonHost {
             job_feed: JobFeed::new(Arc::clone(&jobs), Arc::clone(&sessions)),
             machine: machine::Machine::new(rho_home, daemon, uploads, &sessions, login)
                 .with_runtime_installs(Arc::clone(&work.installs))
+                .with_guest_installs(Arc::clone(&work.guest_installs))
                 .with_logins(Arc::clone(&logins))
                 .with_push(Arc::clone(&push))
                 .with_mesh(
@@ -305,6 +309,11 @@ impl DaemonHost {
         self.sync.sweep_journal().await;
     }
 
+    /// Removes what guest pack installs a killed daemon ran left.
+    pub(super) async fn sweep_guest_installs(&self) {
+        self.work.guest_installs.sweep().await;
+    }
+
     /// Finishes or undoes the deletes of worktrees the last daemon left
     /// midway. Run it before serving, so no session opens before.
     pub(super) async fn recover_worktree_deletes(&self) {
@@ -320,15 +329,16 @@ impl DaemonHost {
     /// Stops the turns under way, waits for them to save, and records them
     /// interrupted; that wait's budget runs from `stop_requested`, or from
     /// this call for a restart. Waits too for the runtime install the stop
-    /// cut short to kill its npm, and the sign-ins of runtimes' agents to end
-    /// theirs. Call once the transport stopped serving, before releasing the
-    /// daemon lock.
+    /// cut short to kill its npm, a guest pack's to end, and the sign-ins of
+    /// runtimes' agents to end theirs. Call once the transport stopped
+    /// serving, before releasing the daemon lock.
     /// Returns whether all of it finished in time: a turn stuck past the
     /// budget still holds processes only exiting ends.
     pub(super) async fn stop_sessions(&self, stop_requested: tokio::time::Instant) -> bool {
-        let (drained, (), ()) = tokio::join!(
+        let (drained, (), (), ()) = tokio::join!(
             self.sessions.stop(self.shutdown.ending(), stop_requested),
             self.work.installs.stopped(),
+            self.work.guest_installs.stopped(),
             self.logins.agents_stopped()
         );
         drained

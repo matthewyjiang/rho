@@ -24,7 +24,6 @@ use crate::{
 
 use super::super::{
     live_started_at,
-    model_performance::ModelPerformanceAggregate,
     provider_attempt::ProviderAttempt,
     render::truncate_one_line,
     scrollbar::{HistoryScrollChrome, HistoryScrollbar, ScrollbarMouseInput},
@@ -40,6 +39,7 @@ use super::chrome::{
     activity_metrics_line, attach_reasoning, footer_line, header_title_line, identity_line,
     ParentNotice,
 };
+use super::generation_rate::GenerationRate;
 use super::tool_toggle::{
     latest_toggle_target, status_fallback_items, tool_card_at_line, HistoryItem, PaintedHistory,
     ToggleTarget,
@@ -137,7 +137,7 @@ pub(crate) struct AttachmentApp {
     run_usage: AttemptAwareRunUsage,
     /// One average for the attached run. A subagent uses one model; a mid-run
     /// tier fallback blends into that same average instead of keyed profiles.
-    model_performance: ModelPerformanceAggregate,
+    generation_rate: GenerationRate,
     provider_attempt: ProviderAttempt,
     status: Option<RunStatus>,
     reasoning: Option<crate::agent::ReasoningLevel>,
@@ -175,7 +175,7 @@ impl AttachmentApp {
             pending_order: Vec::new(),
             context_usage: None,
             run_usage: AttemptAwareRunUsage::default(),
-            model_performance: ModelPerformanceAggregate::default(),
+            generation_rate: GenerationRate::default(),
             provider_attempt: ProviderAttempt::default(),
             status: None,
             reasoning: None,
@@ -311,13 +311,13 @@ impl AttachmentApp {
             }
             AttachmentEvent::ContextUsage(usage) => self.context_usage = Some(usage),
             AttachmentEvent::Usage(usage) => {
-                self.run_usage.apply_snapshot(usage, |snapshot| snapshot);
+                self.run_usage.apply_snapshot(usage);
             }
             AttachmentEvent::ModelCallCompleted {
                 generation_output_tokens,
                 generation_time_ms,
             } => {
-                self.model_performance.record_resolved(
+                self.generation_rate.record(
                     generation_output_tokens,
                     Duration::from_millis(generation_time_ms),
                 );
@@ -633,7 +633,7 @@ impl AttachmentApp {
             self.run_usage.current(),
             subagent::unix_now_secs(),
         );
-        let rate = self.model_performance.summary().rounded_generation_rate();
+        let rate = self.generation_rate.tokens_per_second();
         let activity_metrics = activity_metrics_line(
             activity,
             self.context_usage.as_ref(),

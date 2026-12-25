@@ -181,15 +181,12 @@ impl Settle {
                 return Ok(format!("{elsewhere}; choose for {this} in /machines"));
             }
             Some(Ok(Outcome::Moved(_))) | Some(Err(SyncError::Changed)) => {
-                DaemonView::Status(format!("{label} changed meanwhile; try again"))
+                format!("{label} changed meanwhile; try again")
             }
-            Some(Err(error)) if error.may_retry() => {
-                DaemonView::Status(format!("could not change {label}: {error}"))
-            }
-            Some(Err(error)) => DaemonView::Error(format!("could not change {label}: {error}")),
-            None => DaemonView::Error(format!("could not change {label}: {LOST}")),
+            Some(Err(error)) => format!("could not change {label}: {error}"),
+            None => format!("could not change {label}: {LOST}"),
         };
-        Err(Box::new(failed))
+        Err(Box::new(DaemonView::SettingRefused(failed)))
     }
 }
 

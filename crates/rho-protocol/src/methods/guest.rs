@@ -9,6 +9,9 @@ use super::SessionId;
 pub const GUEST_CREATE: &str = "rho/host/guest/create";
 /// Inspect the installed pack and any current grant, without its secret.
 pub const GUEST_STATUS: &str = "rho/host/guest/status";
+/// Install the pack a share serves, from a Rho UI release. Requires
+/// [`super::DaemonFeature::GuestPackInstall`].
+pub const GUEST_INSTALL: &str = "rho/host/guest/install";
 /// End only the named grant, even if called again after another was issued.
 pub const GUEST_REVOKE: &str = "rho/host/guest/revoke";
 
@@ -130,3 +133,46 @@ impl GuestRevokeParams {
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[non_exhaustive]
 pub struct GuestRevokeResponse {}
+
+/// Params of [`GUEST_INSTALL`]. The daemon alone decides where it downloads
+/// from, so they name a release and nothing else.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[non_exhaustive]
+pub struct GuestInstallParams {
+    /// The oldest Rho UI release that will do, as `0.31.0`: a pack of that
+    /// release or a newer one that the daemon can read stays. Absent: the
+    /// newest release.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub version: Option<String>,
+}
+
+impl GuestInstallParams {
+    /// Asks for the newest release's pack.
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Asks for the pack of Rho UI `version`, or of a newer release if that
+    /// is there.
+    #[must_use]
+    pub fn with_version(mut self, version: impl Into<String>) -> Self {
+        self.version = Some(version.into());
+        self
+    }
+}
+
+/// Result of [`GUEST_INSTALL`]: the pack is there and the daemon can read it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[non_exhaustive]
+pub struct GuestInstallResponse {
+    /// The Rho UI release whose pack is there now, as `0.31.0`.
+    pub version: String,
+}
+
+impl GuestInstallResponse {
+    pub fn new(version: impl Into<String>) -> Self {
+        Self {
+            version: version.into(),
+        }
+    }
+}

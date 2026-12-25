@@ -72,6 +72,7 @@ use crate::{
 use self::{
     replay::{Replayed, ReplayedFrom},
     subscribers::Subscriber,
+    usage::FeedUsage,
 };
 use super::capabilities::SessionEngine;
 
@@ -167,13 +168,13 @@ struct FeedState {
     /// The session's pull requests, as the last pull requests event sent
     /// them; empty until the first.
     pull_requests: wire::SessionPullRequests,
-    /// The session's context use and spend, as the last usage event sent
-    /// them.
-    usage: Option<wire::JobUsage>,
+    /// The session's context use, spend and tokens, as the last usage events
+    /// sent or seeded said.
+    usage: FeedUsage,
     /// `usage` as of `turn_start`, which a reset replays with the
     /// transcript: no saved row holds usage, and the turn in progress
     /// replays its own.
-    saved_usage: Option<wire::JobUsage>,
+    saved_usage: FeedUsage,
     /// Whether the session is settled, as the last activity event sent it;
     /// `None` until the first.
     activity: Option<wire::SessionActivity>,
@@ -333,8 +334,8 @@ impl Feed {
                 background: Vec::new(),
                 queue: wire::SessionQueue::default(),
                 pull_requests: wire::SessionPullRequests::default(),
-                usage: None,
-                saved_usage: None,
+                usage: Default::default(),
+                saved_usage: Default::default(),
                 activity: None,
                 browser: None,
                 suggestion: Default::default(),
@@ -594,7 +595,7 @@ impl Feed {
         state.turn_start = Seq(0);
         state.turn_start_evicted = false;
         // The moved conversation's usage arrives as a live event.
-        state.saved_usage = None;
+        state.saved_usage = Default::default();
         for subscriber in std::mem::take(&mut state.subscribers) {
             subscriber.publisher.close(DetachReason::Lagged);
         }
@@ -665,16 +666,6 @@ impl Feed {
         }
     }
 
-    /// Starts the session's usage at `usage`, a usage event of the context
-    /// its saved conversation fills, which no saved row holds. Sent to no
-    /// live client, but a reset replays it until a saved turn's usage, with
-    /// the session's cost, replaces it.
-    pub(super) fn seed_usage(&self, usage: &wire::SessionEvent) {
-        let mut state = self.state();
-        state.usage = usage_of(usage);
-        state.saved_usage = state.usage;
-    }
-
     pub(super) fn seed_choices(
         &self,
         (defaults, source): (wire::StartedSessionDefaults, wire::StartedSessionsSource),
@@ -726,7 +717,7 @@ impl Feed {
             turn_elapsed_ms: state
                 .turn_since
                 .map(|since| u64::try_from(since.elapsed().as_millis()).unwrap_or(u64::MAX)),
-            usage: state.usage,
+            usage: state.usage.context,
             inputs: state.inputs.values().cloned().collect(),
         }
     }
@@ -889,7 +880,9 @@ impl FeedState {
             wire::SessionEvent::UserMessage { content, .. } if self.first_message.is_none() => {
                 self.first_message = message_name(content);
             }
-            wire::SessionEvent::Usage { .. } => self.usage = usage_of(event),
+            wire::SessionEvent::Usage { .. } | wire::SessionEvent::TokenUsage(_) => {
+                self.usage.follow(event);
+            }
             wire::SessionEvent::OptionsChanged { options } => self.options = (**options).clone(),
             wire::SessionEvent::Agent { id } => self.agent.clone_from(id),
             wire::SessionEvent::PersistentReasoning { enabled } => {
@@ -941,32 +934,6 @@ impl FeedState {
     }
 }
 
-/// What `event` says of the session's context use and spend, if it is a
-/// usage event.
-fn usage_of(event: &wire::SessionEvent) -> Option<wire::JobUsage> {
-    match event {
-        wire::SessionEvent::Usage {
-            used_tokens,
-            window_tokens,
-            cost_usd_micros,
-        } => Some(wire::JobUsage {
-            used_tokens: *used_tokens,
-            window_tokens: *window_tokens,
-            cost_usd_micros: *cost_usd_micros,
-        }),
-        _ => None,
-    }
-}
-
-/// The usage event that reports `usage`; [`usage_of`] reverses it.
-fn usage_event(usage: wire::JobUsage) -> wire::SessionEvent {
-    wire::SessionEvent::Usage {
-        used_tokens: usage.used_tokens,
-        window_tokens: usage.window_tokens,
-        cost_usd_micros: usage.cost_usd_micros,
-    }
-}
-
 #[path = "feed_guest.rs"]
 mod guest;
 #[path = "feed_history.rs"]
@@ -985,6 +952,8 @@ mod suggestion;
 pub(super) use suggestion::SuggestionAsk;
 #[path = "feed_tool_output.rs"]
 mod tool_output;
+#[path = "feed_usage.rs"]
+mod usage;
 
 #[cfg(test)]
 #[path = "feed_tests.rs"]

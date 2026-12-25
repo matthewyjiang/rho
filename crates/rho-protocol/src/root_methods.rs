@@ -900,6 +900,7 @@ pub use crate::methods::SystemPrompt;
 pub use crate::methods::SystemPromptMode;
 pub use crate::methods::TableChange;
 pub use crate::methods::TableEntry;
+pub use crate::methods::TokenUsage;
 pub use crate::methods::ToolCallId;
 pub use crate::methods::ToolCallUpdate;
 pub use crate::methods::ToolContent;
