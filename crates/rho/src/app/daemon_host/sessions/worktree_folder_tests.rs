@@ -755,9 +755,11 @@ async fn commits_in_a_checkout_half_added_are_not_lost() {
         std::fs::write(at.join("one.txt"), "work").unwrap();
         git(&at, &["commit", "--quiet", "--all", "-m", "work"]);
         let commit = git(&at, &["rev-parse", "HEAD"]);
-        // Named too, as nobody would look for it.
-        let own = "refs/worktree/own";
-        git(&at, &["update-ref", own, "HEAD"]);
+        // All named too, as nobody would look for them.
+        let own = ["refs/worktree/one", "refs/worktree/two"];
+        for name in own {
+            git(&at, &["update-ref", name, "HEAD"]);
+        }
         if !adding {
             git(&repository, &["worktree", "unlock", path]);
             // Else it is there whole.
@@ -768,21 +770,57 @@ async fn commits_in_a_checkout_half_added_are_not_lost() {
         std::fs::rename(&at, shop.root.join("moved")).unwrap();
         let moved = reopen(&shop.sessions).await.unwrap_err();
         for said in [there, moved] {
-            let named = [commit.as_str(), own].map(|one| said.contains(one));
-            assert_eq!(named, [true; 2], "{adding}: {said}");
+            let named = [commit.as_str(), own[0], own[1]].map(|one| said.contains(one));
+            assert_eq!(named, [true; 3], "{adding}: {said}");
         }
         let listed = git(&repository, &["worktree", "list", "--porcelain"]);
         assert!(listed.contains(&commit), "{adding}");
 
         git(&repository, &["branch", "kept", &commit]);
         let record = kept.to_str().unwrap();
-        git(&repository, &["--git-dir", record, "update-ref", "-d", own]);
+        for name in own {
+            git(
+                &repository,
+                &["--git-dir", record, "update-ref", "-d", name],
+            );
+        }
         if !adding {
             let remove = ["worktree", "remove", "--force", "--force", path];
             git(&repository, &remove);
         }
         assert_eq!(reopen(&shop.sessions).await, Ok(Restored::OnBranch));
     }
+}
+
+// Covers: a half-added checkout whose branch moved since is kept, as what is
+// staged may be someone's; what rho says to do, which works without the
+// folder, brings the session back with the branch's newer commits.
+// Owner: adding back a folder of worktrees.
+#[tokio::test]
+async fn a_half_added_checkout_whose_branch_moved_loses_nothing() {
+    let shop = Shop::new();
+    let (_, seen) = allowed(&shop.sessions).await;
+    delete(&shop.sessions, seen).await;
+    let kept = added_whole(&shop);
+    let (repository, at) = (shop.repository("web"), shop.at("web"));
+    git(&at, &["checkout", "--quiet", BRANCH]);
+    std::fs::write(repository.join("newer.txt"), "newer").unwrap();
+    git(&repository, &["add", "newer.txt"]);
+    git(&repository, &["commit", "--quiet", "-m", "newer"]);
+    let newer = git(&repository, &["rev-parse", "HEAD"]);
+    let branch = format!("refs/heads/{BRANCH}");
+    git(&repository, &["update-ref", &branch, &newer]);
+    std::fs::rename(&at, shop.root.join("moved")).unwrap();
+
+    let refused = reopen(&shop.sessions).await.unwrap_err();
+
+    let record = kept.to_str().unwrap();
+    let said = refused.replace('\\', "/");
+    assert!(said.contains(&format!("--git-dir {record}")), "{refused}");
+    git(&repository, &["--git-dir", record, "reset", "--quiet"]);
+    assert_eq!(reopen(&shop.sessions).await, Ok(Restored::OnBranch));
+    let at_newer = git(&at, &["rev-parse", "HEAD"]);
+    assert_eq!((at_newer, at.join("newer.txt").exists()), (newer, true));
 }
 
 /// Leaves `web` on no branch, with all its files, as a git killed in its hook
@@ -822,6 +860,18 @@ async fn work_only_gits_record_of_a_half_added_checkout_has_is_not_lost() {
                 git(&at, &["commit", "--quiet", "--allow-empty", "-m", "work"]);
                 let stop = "sequence.editor=echo break >";
                 git(&at, &["-c", stop, "rebase", "--quiet", "-i", "main"]);
+            },
+            true,
+        ),
+        (
+            "a merge not committed yet",
+            |shop, kept| {
+                let at = shop.at("web");
+                let other = ["commit-tree", "-m", "other", "-p", "HEAD", "HEAD^{tree}"];
+                let other = git(&at, &other);
+                std::fs::write(at.join("one.txt"), "staged").unwrap();
+                git(&at, &["add", "one.txt"]);
+                std::fs::write(kept.join("MERGE_HEAD"), format!("{other}\n")).unwrap();
             },
             true,
         ),
@@ -909,8 +959,13 @@ async fn work_only_gits_record_of_a_half_added_checkout_has_is_not_lost() {
             assert_eq!(opened, Ok(Restored::OnBranch), "{case}");
             continue;
         }
-        assert!(opened.is_err(), "{case}");
+        let refused = opened.expect_err(case);
         assert_eq!((files(&shop.at("web")), files(&kept)), before, "{case}");
+        if kept.join("MERGE_HEAD").exists() {
+            // A reset would end the merge, whose other side nothing else names.
+            let said = [" diff --cached", " reset`"].map(|command| refused.contains(command));
+            assert_eq!(said, [true, false], "{refused}");
+        }
     }
 }
 

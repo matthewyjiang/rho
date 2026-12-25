@@ -200,9 +200,18 @@ impl ToBringBack<'_> {
         left: &mut Vec<PathBuf>,
     ) -> Result<(), WorktreeError> {
         self.refuse_worked_in().await?;
-        let work = own_work(linked, commit).await;
+        let mut work = own_work(linked, commit).await;
         let there = present(at)? && !remove_empty_folders(at);
-        let other = there && !(may_be(linked, at) && lacks_only(self.git_dir, at, commit).await?);
+        let other = match there && may_be(linked, at) {
+            true => match lacks_only(self.git_dir, at, commit).await {
+                Ok(lacks_only) => !lacks_only,
+                Err(error) => {
+                    work.push(error.to_string());
+                    false
+                }
+            },
+            false => there,
+        };
         if other || !work.is_empty() {
             let what = match (other, there) {
                 (true, _) => other_files(at),
@@ -211,12 +220,11 @@ impl ToBringBack<'_> {
                     format!("git still has the worktree that was at {}", at.display())
                 }
             };
-            let last = match work.is_empty() {
-                true => "move it away first".to_owned(),
-                false => last_step(at)?,
+            let steps = match work.is_empty() {
+                true => vec!["move it away first".to_owned()],
+                false => steps(linked, at, work)?,
             };
-            let why: Vec<_> = [what].into_iter().chain(work).chain([last]).collect();
-            return Err(self.failed(&why.join("; ")));
+            return Err(self.failed(&format!("{what}; {}", steps.join("; "))));
         }
         if present(at)? {
             let (root, name) = self.folder_in_root()?;
@@ -241,11 +249,10 @@ impl ToBringBack<'_> {
         commit: &str,
     ) -> Result<WorktreeError, WorktreeError> {
         let work = own_work(linked, commit).await;
-        let work: String = work.iter().map(|one| format!("{one}; ")).collect();
         Ok(self.failed(&format!(
-            "git has a worktree at {}, but it isn't there whole; {work}if you moved it, move it back, else {}",
+            "git has a worktree at {}, but it isn't there whole; {}",
             at.display(),
-            last_step(at)?
+            steps(linked, at, work)?.join("; ")
         )))
     }
 
@@ -296,20 +303,25 @@ pub(crate) fn on_no_branch(commit: &str) -> String {
 async fn own_work(linked: &Linked, commit: &str) -> Vec<String> {
     let checked = match never_had_head(linked).await {
         Ok(true) => return Vec::new(),
-        Ok(false) => vec![
-            refuse_own_commit(linked, commit).await,
-            refuse_staged(linked).await,
-            linked.refuse_hidden_commits().await,
-            linked.refuse_unfinished().await,
-        ],
+        Ok(false) => {
+            let unfinished = linked.refuse_unfinished().await;
+            vec![
+                refuse_staged(linked, &unfinished).await,
+                unfinished,
+                refuse_own_commit(linked, commit).await,
+                linked.refuse_submodules(),
+                linked.refuse_own_refs().await,
+            ]
+        }
         Err(error) => vec![Err(error.into())],
     };
     let found = checked.into_iter().filter_map(Result::err);
     let words = found.map(|unfit| match unfit {
         Unfit::Unreadable(why) => why,
-        Unfit::HoldsRepository(module) | Unfit::InWorktree(module, _) => format!(
-            "it has a submodule's repository, which may hold commits nothing else has; save what you need of {}, then delete that",
-            linked.admin.join("modules").join(module).display()
+        // The folder, as there may be more of them.
+        Unfit::HoldsRepository(_) | Unfit::InWorktree(..) => format!(
+            "the submodules' repositories in {} may hold commits nothing else has; save what you need of them, then delete that folder",
+            linked.admin.join("modules").display()
         ),
     });
     words.collect()
@@ -329,8 +341,9 @@ async fn refuse_own_commit(linked: &Linked, commit: &str) -> Result<(), Unfit> {
     Ok(())
 }
 
-/// Refuses a worktree with staged changes, which the files there may not have.
-async fn refuse_staged(linked: &Linked) -> Result<(), Unfit> {
+/// Refuses a worktree with anything else staged than it has checked out: the
+/// files there may not have it. `unfinished` is an operation under way in it.
+async fn refuse_staged(linked: &Linked, unfinished: &Result<(), Unfit>) -> Result<(), Unfit> {
     // Written last: without it git was still at work.
     if !present(&linked.admin.join("index"))? {
         return Ok(());
@@ -345,9 +358,19 @@ async fn refuse_staged(linked: &Linked) -> Result<(), Unfit> {
     let staged = in_git_dir(&linked.admin, staged);
     match answered(&linked.admin, "diff-index", staged).await? {
         Some(_) => Ok(()),
-        None => Err(Unfit::Unreadable(
-            "it has staged changes; commit them on a branch or unstage them first".to_owned(),
-        )),
+        // Not to be committed unseen: that takes back what a branch that
+        // moved got since. Told where git's record is, git needs no checkout.
+        None => {
+            let admin = linked.admin.display();
+            let unstage = match unfinished {
+                Ok(()) => format!(", then unstage it with `git --git-dir {admin} reset`"),
+                // That would end a merge.
+                Err(_) => String::new(),
+            };
+            Err(Unfit::Unreadable(format!(
+                "what is staged in it isn't what it has checked out, because someone staged changes or its branch moved; look at it with `git --git-dir {admin} diff --cached --ignore-submodules=none`; save what you need of it{unstage}"
+            )))
+        }
     }
 }
 
@@ -376,17 +399,30 @@ fn other_files(at: &Path) -> String {
     )
 }
 
-/// How a person gets past a worktree git has at `at`, whatever it holds.
-fn last_step(at: &Path) -> Result<String, WorktreeError> {
+/// How a person gets past `linked`, which git has at `at`, step by step, when
+/// it may hold `work`.
+fn steps(linked: &Linked, at: &Path, work: Vec<String>) -> Result<Vec<String>, WorktreeError> {
+    let there = present(at)?;
+    let is_its = matches!(admin_named_by(at), Ok(Some(admin)) if admin == linked.admin);
+    // First, as a checkout that is only elsewhere needs none of the rest.
+    let back = match (is_its, there) {
+        (true, _) => None,
+        (false, true) => Some(
+            "if you moved it, move away what is there, move it back and try again; else do this",
+        ),
+        (false, false) => Some("if you moved it, move it back and try again; else do this"),
+    };
     // The command deletes whatever is there.
-    let away = match present(at)? {
+    let away = match there {
         true => "move away what is there, then ",
         false => "",
     };
-    Ok(format!(
+    let last = format!(
         "once you have all you need of it, {away}run `git worktree remove --force --force {}` in the repository, which deletes all git has of it",
         at.display()
-    ))
+    );
+    let back = back.map(str::to_owned).into_iter();
+    Ok(back.chain(work).chain([last]).collect())
 }
 
 /// What went wrong, without which command it was and where.
