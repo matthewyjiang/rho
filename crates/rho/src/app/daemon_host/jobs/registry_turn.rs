@@ -1,12 +1,60 @@
-//! What happens to a session job's turn between its start and its end: its
-//! message waits, it begins, and it takes steers.
+//! The turn a job's record keeps: its start, that its message waits or that
+//! it began, the steers it took, and whether the daemon's stop cut it off.
+
+use std::sync::atomic::Ordering;
 
 use rho_protocol::{MessageId, TurnId};
 
-use super::{persist, JobRegistry};
-use crate::app::daemon_host::jobs::{JobId, SentSteer};
+use super::{persist, prompted, JobRegistry, Moved, StartTurnError, UnknownJob, Word};
+use crate::{
+    app::daemon_host::jobs::{Admission, JobEvent, JobId, SentSteer, TurnEnd, TurnRecord},
+    caller_context::CallerContext,
+};
 
 impl JobRegistry {
+    /// Starts a new turn, `turn`, on session job `id`, asking for `grant`,
+    /// unless a turn is already under way. The job's record keeps the grant
+    /// from then on, held to the job's own depth and limit (#1796, see
+    /// [`JobRecord::held`]). Returns the state the
+    /// turn starts in, `queued` for a session another job started, whose
+    /// turns wait for capacity in the daemon-wide budget (#1714), `running`
+    /// otherwise, and the grant the turn got. Checked and
+    /// applied under one lock, so of two prompts that race only one starts
+    /// a turn.
+    pub(in crate::app::daemon_host) fn start_turn(
+        &self,
+        id: &JobId,
+        turn: TurnRecord,
+        grant: CallerContext,
+    ) -> Result<(Moved, CallerContext), StartTurnError> {
+        let mut jobs = self.lock();
+        if self.closed.load(Ordering::Relaxed) {
+            return Err(StartTurnError::Closed);
+        }
+        let event = match jobs.get(id).map(|record| record.admission) {
+            Some(Admission::SharedBudget) => JobEvent::TurnQueued,
+            Some(Admission::Immediate) | None => JobEvent::TurnStarted,
+        };
+        let record = jobs.get_mut(id).ok_or(UnknownJob)?;
+        let was_in_progress = record.state.in_progress();
+        // A turn starts from every state but those of a turn under way.
+        self.transition(record, event)
+            .map_err(|_| StartTurnError::Busy)?;
+        // The outcome kept was the last turn's.
+        record.outcome = None;
+        record.turn = Some(turn);
+        prompted::turn_started(record);
+        // A session that owes its starter word is at work on it again: a
+        // stop it was about to be told of no longer holds (see
+        // `stop_unreported`, which this lock orders against).
+        if let Some(owed) = &mut record.word {
+            owed.word = Word::Working;
+        }
+        record.grant = record.held(grant);
+        let grant = record.grant.clone();
+        Ok((self.wrote(record, was_in_progress), grant))
+    }
+
     /// Notes that the message of job `id`'s turn `turn` waits in the queue
     /// from now on, as [`Self::turn_began`] then records. Not written: until
     /// the turn began the message is in the queue's own file.
@@ -37,6 +85,20 @@ impl JobRegistry {
                 record.queue_ran.append(&mut turn.waited_as);
                 persist(&self.store, record);
             }
+        }
+    }
+
+    /// Job `id`'s last turn, if the daemon stopped, or died, during it and
+    /// none started since.
+    pub(in crate::app::daemon_host) fn interrupted_turn(&self, id: &JobId) -> Option<TurnId> {
+        let jobs = self.lock();
+        let record = jobs.get(id)?;
+        match record.state.ended()? {
+            TurnEnd::Interrupted => Some(record.turn.as_ref()?.id.clone()),
+            TurnEnd::Completed
+            | TurnEnd::Cancelled
+            | TurnEnd::TimedOut { .. }
+            | TurnEnd::Failed(_) => None,
         }
     }
 

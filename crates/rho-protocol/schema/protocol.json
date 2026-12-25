@@ -12697,6 +12697,17 @@
           ],
           "description": "What keeps it from running, or kept its last run from a session."
         },
+        "last_failure": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/TriggerFailure"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The last run whose turn failed, for a day, also when a later one went\nwell."
+        },
         "last_run": {
           "anyOf": [
             {
@@ -17040,7 +17051,7 @@
           "type": "object"
         },
         {
-          "description": "Act on another agent session: `session` is the session the tool\nacts on, absent for one it starts, `workspace` that session's\nworkspace, and `text` what it sends, absent for a cancel.",
+          "description": "Act on another agent session: `session` is the session the tool\nacts on, absent for one it starts, `workspace` that session's\nworkspace, and `text` what it sends. `new`, `prompt`,\n`steer` or `answer` without `text` starts neither a session nor a turn,\nsuch as pausing a trigger that sends there: the ask's `reason` says what\nis done.",
           "properties": {
             "action": {
               "$ref": "#/$defs/SessionControlAction"
@@ -30715,6 +30726,25 @@
         "name",
         "prompt",
         "target"
+      ],
+      "type": "object"
+    },
+    "TriggerFailure": {
+      "description": "A run of a trigger whose turn did not finish: it failed, ran past its\nlimit, or Rho stopped during it. One that Rho continues after a restart ends\nas the continuation does.",
+      "properties": {
+        "at": {
+          "description": "When the run started, in Unix seconds, as in [`TriggerRun::at`].",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "session": {
+          "$ref": "#/$defs/SessionId"
+        }
+      },
+      "required": [
+        "at",
+        "session"
       ],
       "type": "object"
     },

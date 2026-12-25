@@ -683,6 +683,8 @@ impl LoadedSession {
     /// tells it then (see [`peer_wake`]).
     fn end_turn(&self, turn: rho_protocol::TurnId, outcome: Option<TurnOutcome>, end: TurnEnd) {
         self.report_background();
+        // Before the job says it ended, which lets a trigger's next run start.
+        self.background.tell_triggers(&turn, &end);
         // First, so a client that hears of the end has the count that stays.
         self.recount_waiting();
         // Where the questions this session holds go up, should it report

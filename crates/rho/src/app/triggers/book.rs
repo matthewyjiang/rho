@@ -5,7 +5,7 @@
 use std::{collections::BTreeSet, path::PathBuf};
 
 use chrono::TimeZone;
-use rho_protocol::{JobState, SessionId, Trigger, TriggerList, TriggerTarget};
+use rho_protocol::{JobState, SessionId, Trigger, TriggerList, TriggerTarget, TurnId};
 use serde::{Deserialize, Serialize};
 
 use super::{
@@ -13,7 +13,7 @@ use super::{
     limits::{admit_trigger, SHORTEST_EVERY, TRIGGERS},
     record::{parse, runs_at, By, Check, Record, Refused},
     rights::permit_limit,
-    run::{LastRun, Opened, Pending, Run, LATE},
+    run::{LastRun, Opened, Pending, Run, RunTurn},
     seen::{fitted, Seen},
 };
 
@@ -223,14 +223,22 @@ impl Book {
             if record.checking.is_some() {
                 continue;
             }
+            // Tried again after that, though its next time is far off.
+            if let Some(until) = record.waits_until(now) {
+                sooner(until);
+                continue;
+            }
             let mut since = record.since;
             let due = match since.look(schedule, now, zone) {
                 Look::At(at) => {
                     record.since = since;
                     sooner(at);
-                    continue;
+                    if !record.may_retry(now) {
+                        continue;
+                    }
+                    None
                 }
-                Look::Due(due) => due,
+                Look::Due(due) => Some(due),
             };
             // Of a clock set back meanwhile, nothing but the gap counts.
             let gone = self.started.map_or(START_GAP, |at| at.abs_diff(now));
@@ -245,19 +253,29 @@ impl Book {
                 continue;
             }
             self.started = Some(now);
-            step = Some(match record.check(Some(due)) {
+            // One tried again has its lines already.
+            let check = due.and_then(|due| record.check(Some(due)));
+            step = Some(match check {
                 Some(check) => {
                     record.checking = Some(since);
                     Step::Check(check)
                 }
                 None => {
                     record.since = since;
-                    record.wait_with(String::new(), Some(due), now);
+                    record.wait_with(String::new(), due, now);
                     Step::Waits(record.trigger.name.clone())
                 }
             });
         }
         (step, next)
+    }
+
+    /// A person wants the trigger `name` to run: a session that could not be
+    /// opened is tried again at once.
+    pub(super) fn end_wait(&mut self, name: &str) {
+        if let Some(pending) = self.pending_mut(name) {
+            pending.end_wait();
+        }
     }
 
     /// Runs the trigger `name` by hand, with `text` in place of its check.
@@ -359,17 +377,17 @@ impl Book {
 
     /// The session of the run of `name` is about to be opened. Save the book
     /// first.
-    pub(super) fn opening(&mut self, name: &str) {
-        if let Some(pending) = self.pending_mut(name) {
-            pending.opening();
+    pub(super) fn opening(&mut self, name: &str, now: u64) {
+        if let Ok(record) = self.get_mut(name) {
+            record.opening(now);
         }
     }
 
     /// What came of opening the session of `name`'s run, which waits on when
-    /// that failed: for the next run, or until someone opens the session.
-    pub(super) fn opened(&mut self, name: &str, opened: Opened) {
-        if let Some(pending) = self.pending_mut(name) {
-            pending.opened(opened);
+    /// that failed: for its next try, or until someone opens the session.
+    pub(super) fn opened(&mut self, name: &str, opened: Opened, now: u64) {
+        if let Ok(record) = self.get_mut(name) {
+            record.opened(opened, now);
         }
     }
 
@@ -451,16 +469,7 @@ impl Book {
             .triggers
             .iter_mut()
             .filter(|record| record.destination() == Some(session))
-            .filter_map(|record| {
-                let pending = record.pending.as_mut().filter(|run| run.waits())?;
-                Some(Run {
-                    name: record.trigger.name.clone(),
-                    prompt: record.trigger.prompt.clone(),
-                    text: pending.take(),
-                    at: now,
-                    due: pending.due.filter(|due| now.saturating_sub(*due) > LATE),
-                })
-            })
+            .filter_map(|record| record.take(now))
             .collect();
         if !runs.is_empty() {
             self.triggered.insert(session.clone());
@@ -475,11 +484,34 @@ impl Book {
                 continue;
             };
             record.pending = record.pending.take().and_then(Pending::read);
-            record.last_run = Some(LastRun {
+            record.taken(LastRun {
                 at: run.at,
                 due: run.due,
                 session: session.clone(),
+                turn: RunTurn::UnderWay,
             });
+        }
+    }
+
+    /// Whether the turn of `session` under way read a run.
+    pub(super) fn is_read_in(&self, session: &SessionId) -> bool {
+        self.triggers
+            .iter()
+            .flat_map(Record::read_runs)
+            .any(|run| run.is_under_way_in(session))
+    }
+
+    /// The turn of `session` under way ended so.
+    pub(super) fn turn_ended(&mut self, session: &SessionId, turn: &RunTurn) {
+        for record in &mut self.triggers {
+            record.turn_ended(session, turn);
+        }
+    }
+
+    /// Rho continues `turn`, which its stop cut off.
+    pub(super) fn continued(&mut self, turn: &TurnId) {
+        for record in &mut self.triggers {
+            record.continued(turn);
         }
     }
 
@@ -526,6 +558,7 @@ impl Book {
                 pending.forget(session);
             }
             record.last_run.take_if(|run| &run.session == session);
+            record.last_failure.take_if(|run| &run.session == session);
         }
         self.triggered.remove(session);
     }
@@ -540,7 +573,8 @@ impl Book {
                     _ => None,
                 };
                 let last = record.last_run.as_ref().map(|run| &run.session);
-                [runs_in, record.added_by.as_ref(), last]
+                let failed = record.last_failure.as_ref().map(|run| &run.session);
+                [runs_in, record.added_by.as_ref(), last, failed]
             })
             .flatten()
             .chain(&self.triggered)

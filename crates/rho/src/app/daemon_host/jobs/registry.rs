@@ -13,8 +13,8 @@ use std::{
 use super::{
     retention::{self, ENDED_RUNS_KEPT},
     state::TransitionRefused,
-    unix_now, Admission, JobAgent, JobEvent, JobId, JobRecord, JobState, JobStore, JobSubject,
-    Keeping, Removed, TurnEnd, TurnRecord,
+    unix_now, JobAgent, JobEvent, JobId, JobRecord, JobState, JobStore, JobSubject, Keeping,
+    Removed, TurnEnd, TurnRecord,
 };
 use crate::{
     app::mesh::addressed::Addressed,
@@ -594,49 +594,6 @@ impl JobRegistry {
     /// The grant job `id`'s record holds, if the job is known.
     pub(in crate::app::daemon_host) fn grant_of(&self, id: &JobId) -> Option<CallerContext> {
         self.lock().get(id).map(|record| record.grant.clone())
-    }
-
-    /// Starts a new turn, `turn`, on session job `id`, asking for `grant`,
-    /// unless a turn is already under way. The job's record keeps the grant
-    /// from then on, held to the job's own depth and limit (#1796, see
-    /// [`JobRecord::held`]). Returns the state the
-    /// turn starts in, `queued` for a session another job started, whose
-    /// turns wait for capacity in the daemon-wide budget (#1714), `running`
-    /// otherwise, and the grant the turn got. Checked and
-    /// applied under one lock, so of two prompts that race only one starts
-    /// a turn.
-    pub(in crate::app::daemon_host) fn start_turn(
-        &self,
-        id: &JobId,
-        turn: TurnRecord,
-        grant: CallerContext,
-    ) -> Result<(Moved, CallerContext), StartTurnError> {
-        let mut jobs = self.lock();
-        if self.closed.load(Ordering::Relaxed) {
-            return Err(StartTurnError::Closed);
-        }
-        let event = match jobs.get(id).map(|record| record.admission) {
-            Some(Admission::SharedBudget) => JobEvent::TurnQueued,
-            Some(Admission::Immediate) | None => JobEvent::TurnStarted,
-        };
-        let record = jobs.get_mut(id).ok_or(UnknownJob)?;
-        let was_in_progress = record.state.in_progress();
-        // A turn starts from every state but those of a turn under way.
-        self.transition(record, event)
-            .map_err(|_| StartTurnError::Busy)?;
-        // The outcome kept was the last turn's.
-        record.outcome = None;
-        record.turn = Some(turn);
-        prompted::turn_started(record);
-        // A session that owes its starter word is at work on it again: a
-        // stop it was about to be told of no longer holds (see
-        // `stop_unreported`, which this lock orders against).
-        if let Some(owed) = &mut record.word {
-            owed.word = Word::Working;
-        }
-        record.grant = record.held(grant);
-        let grant = record.grant.clone();
-        Ok((self.wrote(record, was_in_progress), grant))
     }
 
     /// Applies `event` to job `id`, rewrites its record, and returns where

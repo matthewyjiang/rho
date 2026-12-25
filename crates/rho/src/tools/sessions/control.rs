@@ -286,20 +286,22 @@ pub(in crate::tools) async fn trigger_target(
 }
 
 /// What pausing or removing a trigger that sends to `target` asks `session`
-/// to approve. `act` says what is done, in place of the prompt, so allowing
-/// it for the session doesn't allow a run as well. No session starts, so the
-/// folder may be gone.
+/// to approve. It sends nothing, so it has no text; the request's purpose says
+/// what is done. No session starts, so the folder may be gone.
 pub(in crate::tools) async fn ended_trigger_target(
     session: &SessionId,
     environment: &SessionEnvironment,
     target: &TriggerTarget,
-    act: &str,
 ) -> Result<SessionControlTarget, ToolError> {
-    let TriggerTarget::Workspace { path } = target else {
-        return trigger_target(session, environment, target, act).await;
+    let mut ended = if let TriggerTarget::Workspace { path } = target {
+        let workspace = path.canonicalize().unwrap_or_else(|_| path.clone());
+        SessionControlTarget::start(workspace, String::new())
+    } else {
+        // Checked as a prompt there would be, which is never empty.
+        trigger_target(session, environment, target, "nothing").await?
     };
-    let workspace = path.canonicalize().unwrap_or_else(|_| path.clone());
-    Ok(SessionControlTarget::start(workspace, act))
+    ended.text = None;
+    Ok(ended)
 }
 
 /// Adds the core's actions to the history `schema`, with each action's

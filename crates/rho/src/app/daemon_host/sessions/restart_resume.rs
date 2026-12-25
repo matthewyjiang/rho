@@ -150,6 +150,7 @@ impl Sessions {
         // The interrupted turn's, read before the continuing turn replaces it.
         let starter = self.jobs.starter_of(&session.job);
         let prompted_by = self.jobs.prompted_by(&session.job);
+        let interrupted = self.jobs.interrupted_turn(&session.job);
         let with = OpenWith::of_open(session, grant);
         match self.start_turn(
             session,
@@ -162,6 +163,9 @@ impl Sessions {
             Ok(Entered::Started(started)) => {
                 if let Some(starter) = starter {
                     self.carry_starter(session, &started.id, starter);
+                }
+                if let Some(interrupted) = interrupted {
+                    self.triggers.continued(&interrupted);
                 }
                 // It carries on work the interrupted turn began, so a second
                 // restart that cuts it short before it begins its own still
