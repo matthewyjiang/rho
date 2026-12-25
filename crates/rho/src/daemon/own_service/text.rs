@@ -13,7 +13,7 @@ use crate::daemon::{
     platform,
     service::{ServiceFiles, ServiceManager},
     spawn_env::{daemon_environment, test_environment},
-    DaemonPaths, Definition,
+    utf8, DaemonPaths, Definition,
 };
 
 /// What the file says first, so rho never changes one saved by hand.
@@ -156,9 +156,10 @@ pub(super) fn render(
         environment,
     };
     match service.manager {
-        ServiceManager::Systemd => {
-            definition.systemd_unit(&systemd_unit(program), &format!("{unset}{SYSTEMD_SERVICE}"))
-        }
+        ServiceManager::Systemd => definition.systemd_unit(
+            &systemd_unit(program)?,
+            &format!("{unset}{SYSTEMD_SERVICE}"),
+        ),
         ServiceManager::Launchd => definition.launchd_plist(&service.unit, LAUNCHD_SETTINGS),
         ServiceManager::TaskScheduler => definition.scheduled_task(
             &platform::current_user_sid().context("could not find this user's SID for the task")?,
@@ -168,10 +169,12 @@ pub(super) fn render(
 
 /// systemd never gives up on the daemon, except while there is no `program`
 /// to run, as after someone deleted rho: it would try every second for good.
-fn systemd_unit(program: &Path) -> String {
-    // `Definition` checks that it is UTF-8; `%` starts a specifier.
-    let program = program.to_string_lossy().replace('%', "%%");
-    format!("ConditionPathExists={program}\nStartLimitIntervalSec=0\n")
+fn systemd_unit(program: &Path) -> anyhow::Result<String> {
+    // `%` starts a specifier.
+    let program = utf8(program)?.replace('%', "%%");
+    Ok(format!(
+        "ConditionPathExists={program}\nStartLimitIntervalSec=0\n"
+    ))
 }
 
 /// With no output of its own the daemon logs to its file, as one a client

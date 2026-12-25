@@ -22,8 +22,9 @@ pub(crate) enum FailedStart {
 }
 
 /// Waits [`FAILED_START_WAIT`] in the service's process, whose manager would
-/// start it again within seconds. It holds no lock meanwhile, so a daemon a
-/// client starts runs all the same.
+/// start it again within seconds. It holds no lock meanwhile: a client that
+/// needs a daemon gives up on the service after a few seconds and starts one
+/// itself, which moves into the service later.
 pub(crate) async fn wait_after_failed_start(paths: &DaemonPaths) -> FailedStart {
     let waits_itself = matches!(
         platform::service_manager(),

@@ -48,7 +48,8 @@ pub(super) async fn run(command: Option<DaemonCommand>, cli: &Cli) -> anyhow::Re
         } => {
             let unload_idle_after = unload_idle_after.unwrap_or(UNLOAD_IDLE_AFTER);
             let ended = run_foreground(&paths, unload_idle_after, exec_handoff.as_deref()).await;
-            let served = ended.is_ok();
+            // A restart that failed is tried again at once, as a new start.
+            let failed_start = ended.is_err() && exec_handoff.is_none();
             let ended = ended.flatten().inspect_err(|error| {
                 // The daemon that restarted into this one may have had
                 // the service's process stay stopped meanwhile, which
@@ -61,8 +62,7 @@ pub(super) async fn run(command: Option<DaemonCommand>, cli: &Cli) -> anyhow::Re
                     tracing::error!(error = %format!("{error:#}"), "the rho daemon ended");
                 }
             });
-            // A restart that failed is tried again at once, as a new start.
-            if served || exec_handoff.is_some() {
+            if !failed_start {
                 return ended;
             }
             match own_service::wait_after_failed_start(&paths).await {
@@ -365,8 +365,9 @@ pub(super) fn runs_daemon(command: Option<&Command>) -> bool {
 /// Runs the daemon until it stops, unloading each session once it sat idle
 /// for `unload_idle_after`. A daemon restarted in place takes over its
 /// predecessor's lock and socket from `handoff`, the token it was run with.
-/// The inner result is how a daemon that served ended; the outer one fails
-/// where it never came to serve.
+/// The outer result fails where the start failed. The inner one is how the
+/// process ended after that: it served, stayed stopped, or left the daemon to
+/// a copy.
 async fn run_foreground(
     paths: &DaemonPaths,
     unload_idle_after: Duration,
