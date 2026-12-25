@@ -20,8 +20,8 @@
 
 use rho_protocol::{self as wire, Cursor, EntryId, Replay, Seq, StreamEvent};
 
-use super::{subscribers::within_message, FeedState, ResumeFrom, TURN_START_EVICTED};
-use crate::app::session_events::{Boundary, FeedEvent, OwedSurfaces, SavedTranscript};
+use super::{subscribers::within_message, Feed, FeedState, ResumeFrom, TURN_START_EVICTED};
+use crate::app::session_events::{Boundary, FeedEvent, OwedSurfaces, SavedTranscript, SavedTurn};
 
 /// The events an attach replays, oldest first, and how many there are. A
 /// transcript renders as its client takes it.
@@ -68,6 +68,27 @@ pub(super) struct Replayed {
     pub(super) events: ReplayEvents,
     /// The surfaces a window left out of the events.
     pub(super) owed: OwedSurfaces,
+}
+
+impl Feed {
+    /// Records that the turn under way saved `saved`, what it showed since
+    /// the last save up to event `through`.
+    pub(in crate::app::daemon_host::sessions) fn save_step(&self, saved: SavedTurn, through: Seq) {
+        let mut state = self.state();
+        state.save(saved);
+        // Clients were shown more than its last entry by now.
+        state.entry_stamp = None;
+        state.turn_start = through;
+        let oldest = state.buffer.front().map(|oldest| oldest.event.seq);
+        state.turn_start_evicted = oldest.is_none_or(|oldest| oldest.0 > through.0 + 1);
+        state.saved_usage = state.usage;
+        state.stepped = true;
+    }
+
+    /// The seq of the last event sent.
+    pub(in crate::app::daemon_host::sessions) fn last(&self) -> Seq {
+        self.state().last
+    }
 }
 
 impl FeedState {
@@ -223,9 +244,10 @@ impl FeedState {
     /// The agent, what the sessions this one starts open with, what runs
     /// the session and what it can do, if the feed knows, the options its
     /// runtime's agent opens it with, for another runtime than rho's, the
-    /// saved `transcript` from its `from`th event, and the usage as of the last
-    /// save, at seq 0 but the last event, which carries the point the turn
-    /// in progress began after, then `tail`, the turn's buffered events; and the
+    /// saved `transcript` from its `from`th event, the usage as of the last
+    /// save, and past a turn's saved steps its plan and state, at seq 0 but
+    /// the last event, which carries the point the rest of the turn in
+    /// progress began after, then `tail`, the turn's buffered events; and the
     /// transcript's boundaries from `from` on, counted from the replay's
     /// first event. No saved row holds the agent, that choice, or usage, so
     /// without them a client that resets would not know the agent or the
@@ -262,6 +284,14 @@ impl FeedState {
                 .map(|enabled| wire::SessionEvent::PersistentReasoning {
                     enabled: Some(enabled),
                 });
+        // No saved row holds them, and a client would take the steps for a
+        // finished turn.
+        let plan = self.plan.clone().filter(|_| self.stepped);
+        let plan = plan.map(|entries| wire::SessionEvent::Plan { entries });
+        let running = self.stepped.then(|| wire::SessionEvent::State {
+            state: self.job,
+            turn: self.turn.clone(),
+        });
         let state = 2
             + usize::from(persistent.is_some())
             + usize::from(engine.is_some())
@@ -269,8 +299,12 @@ impl FeedState {
             + usize::from(runtime_options.is_some());
         // The boundary at the transcript's end goes on the event after it.
         let stamps = shifted(&self.transcript, from..self.transcript.len() + 1, state);
-        let numbered =
-            state + (self.transcript.len() - from) + usize::from(evicted.is_some()) + usage.len();
+        let numbered = state
+            + (self.transcript.len() - from)
+            + usize::from(evicted.is_some())
+            + usage.len()
+            + usize::from(plan.is_some())
+            + usize::from(running.is_some());
         let turn_start = self.turn_start;
         let len = numbered + tail.len();
         let events = [agent, started]
@@ -283,6 +317,8 @@ impl FeedState {
             .chain(transcript)
             .chain(evicted.map(FeedEvent::from))
             .chain(usage.into_iter().map(FeedEvent::from))
+            .chain(plan.map(FeedEvent::from))
+            .chain(running.map(FeedEvent::from))
             .enumerate()
             .map(move |(index, event)| {
                 let seq = if index + 1 == numbered {
@@ -357,3 +393,7 @@ impl<I: Iterator<Item = StreamEvent>> Iterator for Stamped<I> {
 #[cfg(test)]
 #[path = "feed_surfaces_tests.rs"]
 pub(super) mod surfaces_tests;
+
+#[cfg(test)]
+#[path = "feed_steps_tests.rs"]
+mod steps_tests;

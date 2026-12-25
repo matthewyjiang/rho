@@ -115,6 +115,33 @@ pub(super) async fn load_on(
     )
 }
 
+/// A saved session loaded in `sessions` as [`load_on`] loads it, whose turns
+/// run as `sdk`, built on `provider`, says.
+pub(super) async fn load_running(
+    sessions: &Sessions,
+    root: &TempDir,
+    provider: Arc<dyn ModelProvider>,
+    sdk: rho_sdk::Rho,
+) -> Arc<LoadedSession> {
+    let (_, mut opened) = opened_unadded(
+        sessions,
+        root,
+        Load::Saved,
+        Arc::clone(&provider),
+        /*parent*/ None,
+    )
+    .await;
+    let questions = QuestionSupport::Unavailable;
+    let runtime =
+        unattended_runtime_on(root.path(), &opened.config, questions, sdk, provider).await;
+    let id = runtime.session_id().clone();
+    let record = JobRecord::new_session(JobId::generate(), PathBuf::from("/work"), id);
+    let job = record.id.clone();
+    sessions.jobs.register(record).unwrap();
+    opened.engine = super::engine::Engine::Rho(Box::new(runtime));
+    insert(sessions, recorded(sessions, &job, opened))
+}
+
 /// A saved session loaded in `sessions` as [`load`] loads it, whose
 /// background work is what `background` makes of its id rather than its
 /// runtime's tools'.

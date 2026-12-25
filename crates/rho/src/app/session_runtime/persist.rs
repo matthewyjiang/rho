@@ -38,16 +38,18 @@ use rho_sdk::{
     model::{ContentBlock, Message, SemanticMessage},
     RunOutcome, SessionId, SessionSnapshot, SessionStore, SessionStoreFuture, UserInput,
 };
+use tokio::sync::mpsc::WeakUnboundedSender;
 
 use super::{
-    events::{InsertedMessage, TurnKeys},
+    events::{InsertedMessage, SessionEvent, TurnKeys},
     left_out::LeftOut,
     saved_settings::SettingsRecord,
+    saved_steps::StepRows,
     shown_outputs::{FinishedCall, UnsavedOutputs},
     started_sessions::SharedChoice,
     subagent_links::linked_subagents,
     tree::SavedTree,
-    turn_anchor::Anchor,
+    turn_anchor::{Anchor, Counted, Followed},
     PromptScope, SessionRuntime,
 };
 use crate::{
@@ -290,6 +292,7 @@ impl SessionRuntime {
                 lost: self.lost_work().cloned(),
             },
             display: Mutex::new(display),
+            steps: OnceLock::new(),
         }));
         self.built
             .session
@@ -543,6 +546,16 @@ impl TurnCheckpoint {
         self.0.lock_display().turn_keys.clone()
     }
 
+    /// Reports the rows its saves add to `events`. A turn whose rows can't
+    /// be read shows whole once it ends.
+    pub(super) fn report_steps(&self, events: WeakUnboundedSender<SessionEvent>) {
+        let Some(stored) = &self.0.stored else { return };
+        match StepRows::of(stored, events) {
+            Ok(steps) => drop(self.0.steps.set(steps)),
+            Err(error) => tracing::warn!("could not follow a turn's saves: {error:#}"),
+        }
+    }
+
     /// Records the row shown for a steer the run may apply as `model`, so
     /// saves write `shown` in place of the stamped copy, marked with
     /// `origin` when the person did not write it.
@@ -612,6 +625,8 @@ struct CheckpointStore {
     /// turn take it on async workers. So only the turn's order keeps its
     /// saves one at a time, and two at once would write the same rows.
     display: Mutex<TurnDisplay>,
+    /// Told of each step saved, once the turn has a host to report to.
+    steps: OnceLock<StepRows>,
 }
 
 impl CheckpointStore {
@@ -637,9 +652,15 @@ impl CheckpointStore {
             self.state.started_sessions.commit(snapshot, |snapshot| {
                 stored.save_turn(snapshot, &pending.rows, marks, turn)
             })?;
-            self.lock_display().mark_written(pending);
+            let mut display = self.lock_display();
+            display.mark_written(pending);
+            let whole = display.outputs.all_written();
+            drop(display);
             // No call runs during a save, so it has every answer.
             self.read_ends.conversation_saved();
+            if let Some(steps) = self.steps.get().filter(|_| whole) {
+                steps.report(stored);
+            }
         }
         Ok(())
     }
@@ -723,16 +744,6 @@ struct Steered {
     shown: Message,
     /// Who wrote it, when the person did not.
     origin: Option<MessageOrigin>,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Followed {
-    /// History extends this turn; this many of its rows are written,
-    /// with `counted` replies and steers among them.
-    Tracking { written: usize, counted: Counted },
-    /// History stopped extending this turn, so its reply must be shown from
-    /// the run outcome instead.
-    Lost,
 }
 
 /// Which save is writing the turn.
@@ -963,14 +974,6 @@ impl TurnDisplay {
         };
         Some((history.get(start..)?, written, counted))
     }
-}
-
-/// Model replies and steers among a turn's rows, which [`TurnKeys`]
-/// numbers.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-struct Counted {
-    replies: u32,
-    steers: u32,
 }
 
 /// Whether `row` is a model reply: what one step of the run answered, whole

@@ -34,7 +34,7 @@ use crate::{
         session_runtime::{context_window, InsertedMessage, SessionEvent, SessionTools},
     },
     display_transcript::DisplayRow,
-    session::tree::ProjectedMessage,
+    session::tree::{DisplayRowOrigin, ProjectedMessage},
     tools::{mcp::exported_name::McpToolNames, todo::TodoState},
 };
 
@@ -134,9 +134,8 @@ pub(crate) struct LiveEvents {
     call_ids: CallIds,
     /// Wire ids of the calls [`Self::replay`] opened.
     replayed_ids: CallIds,
-    /// How many of the session's saved display rows [`Self::replay`] has
-    /// replayed.
-    replayed_rows: usize,
+    /// The last of the session's saved display rows replayed so far.
+    replayed_through: Option<DisplayRowOrigin>,
     /// The compaction under way.
     compaction: Option<CompactionId>,
     /// Names the messages chunks stream into.
@@ -249,7 +248,7 @@ impl LiveEvents {
             used_tokens: None,
             call_ids: CallIds::default(),
             replayed_ids: CallIds::default(),
-            replayed_rows: 0,
+            replayed_through: None,
             compaction: None,
             messages: MessageStream::default(),
             attempt_streamed: false,
@@ -294,12 +293,12 @@ impl LiveEvents {
         let Self {
             call_ids,
             replayed_ids,
-            replayed_rows,
+            replayed_through,
             ..
         } = std::mem::replace(self, rebound);
         self.call_ids = call_ids;
         self.replayed_ids = replayed_ids;
-        self.replayed_rows = replayed_rows;
+        self.replayed_through = replayed_through;
     }
 
     /// `display`, the prompt of a host command that runs no model turn, such
@@ -338,32 +337,41 @@ impl LiveEvents {
         workspace: &Path,
         tools: SessionTools<'_>,
     ) -> Option<SavedTurn> {
-        let from = std::mem::replace(&mut self.replayed_rows, rows.len());
-        match rows.get(from..) {
-            Some([]) => None,
-            Some(new) => Some(SavedTurn::capture(
-                new,
-                workspace,
-                tools,
-                &mut self.replayed_ids,
-            )),
-            // Display rows only grow along a daemon session's branch.
-            None => {
-                tracing::warn!(
-                    from,
-                    rows = rows.len(),
-                    "a session's saved rows shrank; its replay keeps the rows it had"
-                );
-                None
+        let new = match &self.replayed_through {
+            None => rows,
+            Some(through) => {
+                let Some(last) = rows
+                    .iter()
+                    .rposition(|row| row.origin.as_ref() == Some(through))
+                else {
+                    // Display rows only grow along a daemon session's branch.
+                    tracing::warn!(
+                        rows = rows.len(),
+                        "a session's saved rows lost the last one replayed; its replay keeps the rows it had"
+                    );
+                    return None;
+                };
+                // What the load added after that row replayed with it.
+                let after = &rows[last + 1..];
+                let added = after.iter().take_while(|row| row.origin.is_none());
+                &after[added.count()..]
             }
-        }
+        };
+        let last = new.iter().rev().find_map(|row| row.origin.clone())?;
+        self.replayed_through = Some(last);
+        Some(SavedTurn::capture(
+            new,
+            workspace,
+            tools,
+            &mut self.replayed_ids,
+        ))
     }
 
     /// Forgets which saved rows were replayed, so the next [`Self::replay`]
     /// replays every row: the session's conversation moved to another
     /// branch of its tree, whose rows are not the ones replayed so far.
     pub(crate) fn forget_replayed(&mut self) {
-        self.replayed_rows = 0;
+        self.replayed_through = None;
         self.replayed_ids = Default::default();
         // Numbered again from the rows replayed next, as a fresh mapper's.
         self.call_ids = Default::default();
@@ -455,6 +463,7 @@ impl LiveEvents {
             SessionEvent::Run(event) => self.run_event(event),
             // Mapped with what goes beside them by `Self::map`.
             SessionEvent::BoundaryApplied { .. }
+            | SessionEvent::StepSaved { .. }
             | SessionEvent::Card(_)
             | SessionEvent::MessageInserted(_) => Vec::new(),
             SessionEvent::Notice { text } => vec![WireEvent::Notice { text: text.clone() }],
@@ -951,6 +960,9 @@ pub(crate) use compaction::CompactionEnd;
 #[path = "live_previews.rs"]
 mod previews;
 use previews::StreamedPreview;
+
+#[path = "live_steps.rs"]
+mod steps;
 
 #[path = "live_steers.rs"]
 mod steers;

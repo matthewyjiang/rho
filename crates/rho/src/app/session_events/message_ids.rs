@@ -174,6 +174,13 @@ impl MessageStream {
         })
     }
 
+    /// The key of the reply after the one under way, in a run past its first
+    /// step.
+    pub(super) fn next_reply(&self) -> Option<MessageKey> {
+        let keys = self.keys.as_ref()?;
+        (self.steps > 0).then(|| keys.reply(self.steps + 1))
+    }
+
     /// The key of the reply under way, when its saves key it as shown.
     fn reply(&self) -> Option<MessageKey> {
         let keys = self.keys.as_ref()?;

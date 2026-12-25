@@ -220,6 +220,7 @@ impl DaemonView {
         mut events: mpsc::UnboundedReceiver<SessionEvent>,
         control: mpsc::UnboundedSender<TurnControl>,
         mut cost: cost::TurnCost,
+        mut steps: TurnSteps,
     ) {
         loop {
             // A streamed card held back for more arguments goes out when
@@ -244,6 +245,7 @@ impl DaemonView {
                 Some(event) => event,
                 None => break,
             };
+            steps.note(&self.session, &event);
             let wire = {
                 let mut live = self.session.live();
                 let mut wire = live.map(&event);
@@ -295,6 +297,10 @@ impl DaemonView {
 /// enough to read as the stream itself.
 const PREVIEW_PAUSE: std::time::Duration = std::time::Duration::from_millis(250);
 
+#[path = "turn_steps.rs"]
+mod steps;
+pub(in crate::app::daemon_host::sessions) use steps::TurnSteps;
+
 impl Drop for DaemonView {
     fn drop(&mut self) {
         if !self.ended {
@@ -320,6 +326,7 @@ impl TurnView for DaemonView {
                 event_receiver,
                 control_sender,
                 cost::TurnCost::on(&runtime.current_model()),
+                TurnSteps::new(runtime.tools().for_replay()),
             ),
         )
     }

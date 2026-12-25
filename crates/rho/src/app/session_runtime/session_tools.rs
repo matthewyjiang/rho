@@ -37,7 +37,13 @@ impl NoTools {
 }
 
 impl<'a> SessionTools<'a> {
-    pub(super) fn of(tools: &'a AppToolSet) -> Self {
+    /// A copy of what a replay reads of the tools, kept past a borrow of the
+    /// runtime a turn holds. It has no plan, which the turn's end replays.
+    pub(crate) fn for_replay(self) -> AppToolSet {
+        self.0.for_replay()
+    }
+
+    pub(crate) fn of(tools: &'a AppToolSet) -> Self {
         Self(tools)
     }
 

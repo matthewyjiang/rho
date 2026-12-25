@@ -693,6 +693,49 @@ fn live_user_messages_carry_who_wrote_them() {
     );
 }
 
+// Covers: a turn's saved steps replace its live events only up to a model
+// request before which clients were shown exactly what was saved: not the
+// run's first, whose turn a refusal takes back, nor one with a call or a
+// compaction open, or with an applied steer not shown yet. A client that
+// attaches after such a cut would miss or repeat what lies across it.
+// Owner: session event live mapping
+#[test]
+fn a_step_is_a_boundary_once_all_before_it_is_shown() {
+    let tool_set = AppToolSet::disabled();
+    let keys = TurnKeys::for_tests("turn");
+    let steer = rho_sdk::SteeringId::new();
+    let applied = || {
+        SessionEvent::Run(RunEvent::SteeringApplied {
+            ids: vec![steer.clone()],
+        })
+    };
+    let call = || vec![proposed("call", "ls"), started("call", ToolMetadata::new())];
+    let done = || finished("call", ToolCompletion::Completed(ToolOutput::text("out")));
+    let compacting = SessionEvent::Run(RunEvent::CompactionStarted {
+        trigger: rho_sdk::CompactionTrigger::Automatic,
+        message_count: 1,
+    });
+    let second = Some(keys.reply(2));
+    let cases = [
+        (
+            "a settled step",
+            call().into_iter().chain([done()]).collect(),
+            second.clone(),
+        ),
+        ("a call open", call(), None),
+        ("a compaction open", vec![compacting], None),
+        ("an unshown steer", vec![applied()], None),
+    ];
+    for (case, between, expected) in cases {
+        let mut live = live(&tool_set);
+        map(&mut live, &SessionEvent::RunStarted { keys: keys.clone() });
+        assert_eq!(live.next_reply(), None, "before the first step");
+        map(&mut live, &step(1));
+        map_all(&mut live, &between);
+        assert_eq!(live.next_reply(), expected, "{case}");
+    }
+}
+
 /// A call update with `status` and `content`, and nothing else.
 fn card(id: &str, status: ToolStatus, content: Vec<ToolContent>) -> ToolCallUpdate {
     ToolCallUpdate {

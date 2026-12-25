@@ -14,7 +14,7 @@ use super::title::TitleJob;
 use crate::{
     display_transcript::{DisplayTranscript, NotificationRow},
     permission::PermissionMode,
-    session::tree::{DisplayRowOrigin, MessageKey},
+    session::tree::{DisplayRowOrigin, MessageKey, ProjectedMessage},
     tools::{
         plan_exit::PlanExitDecision,
         request_secret::{SecretOutcome, SecretRequest},
@@ -141,6 +141,12 @@ pub(crate) enum SessionEvent {
     /// sent just before the [`RunEvent::BoundaryInputApplied`] that applies
     /// it. The turn saves the same rows.
     BoundaryApplied { transcript: DisplayTranscript },
+    /// A step of the turn saved `rows`, the ones after `after` on the
+    /// session's branch, with all that their calls showed.
+    StepSaved {
+        after: Option<DisplayRowOrigin>,
+        rows: Vec<ProjectedMessage>,
+    },
     /// A tool needs permission. Answer with [`TurnControl::RespondApproval`].
     ApprovalRequested {
         id: ApprovalId,

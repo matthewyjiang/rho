@@ -202,8 +202,9 @@ async fn show(view: &mut DaemonView, events: Vec<SessionEvent>) {
     }
     drop(event_sender);
     let (control, _control_receiver) = mpsc::unbounded_channel();
-    view.show(event_receiver, control, super::cost::TurnCost::unpriced())
-        .await;
+    let steps = super::view::TurnSteps::new(crate::tools::sdk_registry::AppToolSet::disabled());
+    let cost = super::cost::TurnCost::unpriced();
+    view.show(event_receiver, control, cost, steps).await;
 }
 
 /// A turn that shows `events`, and the job's `state` and the prompt

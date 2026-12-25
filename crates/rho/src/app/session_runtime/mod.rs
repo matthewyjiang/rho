@@ -78,6 +78,7 @@ mod providers;
 mod pump;
 mod ran_on;
 mod saved_settings;
+mod saved_steps;
 mod session_tools;
 mod settings;
 mod shown_outputs;

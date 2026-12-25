@@ -144,6 +144,18 @@ impl UnsavedOutputs {
             .collect()
     }
 
+    /// Whether every result written has what its call showed besides, which
+    /// else a later save writes.
+    pub(super) fn all_written(&self) -> bool {
+        let seen = |(call, written): (&String, &usize)| {
+            self.finished.get(call).is_some_and(|seen| seen >= written)
+        };
+        let owes = |(place, finished): &(usize, FinishedCall)| {
+            self.written.get(&finished.call).is_some_and(|n| n >= place)
+        };
+        self.written.iter().all(seen) && !self.unsaved.iter().any(owes)
+    }
+
     /// How many outputs wait for a save, for [`Self::mark_written`].
     pub(super) fn recorded(&self) -> usize {
         self.unsaved.len()

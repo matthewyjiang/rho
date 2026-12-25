@@ -13,7 +13,7 @@
 //! the same lock an attach reads both under, so a turn that saves while a
 //! client attaches is neither sent twice nor skipped. A turn that could not
 //! save stays in the buffer, so resets replay it live until a later turn
-//! saves it.
+//! saves it. A turn's steps save as it runs, and move there too.
 //!
 //! The feed also keeps the session's options, as the last
 //! [`wire::SessionEvent::OptionsChanged`] left them, and its background
@@ -118,6 +118,10 @@ struct FeedState {
     turn_start: Seq,
     /// Whether the buffer evicted events of the turn in progress.
     turn_start_evicted: bool,
+    /// Whether `turn_start` is within a turn, past steps it saved.
+    stepped: bool,
+    /// The plan, once changed since the last turn that saved.
+    plan: Option<Vec<wire::PlanEntry>>,
     /// The session's saved transcript, up to `turn_start`.
     transcript: SavedTranscript,
     /// The transcript's last entry, from when it last grew until the next
@@ -311,6 +315,8 @@ impl Feed {
                 buffered_bytes: 0,
                 turn_start: Seq(0),
                 turn_start_evicted: false,
+                stepped: false,
+                plan: None,
                 transcript: SavedTranscript::default(),
                 entry_stamp: None,
                 job,
@@ -576,6 +582,8 @@ impl Feed {
         state.turn_start = state.last;
         state.turn_start_evicted = false;
         state.saved_usage = state.usage;
+        state.stepped = false;
+        state.plan = None;
     }
 
     /// Replaces the conversation the feed holds with `transcript`, the
@@ -610,6 +618,8 @@ impl Feed {
         state.turn_start_evicted = false;
         // The moved conversation's usage arrives as a live event.
         state.saved_usage = Default::default();
+        state.stepped = false;
+        state.plan = None;
         for subscriber in std::mem::take(&mut state.subscribers) {
             subscriber.publisher.close(DetachReason::Lagged);
         }
@@ -897,6 +907,7 @@ impl FeedState {
             wire::SessionEvent::Usage { .. } | wire::SessionEvent::TokenUsage(_) => {
                 self.usage.follow(event);
             }
+            wire::SessionEvent::Plan { entries } => self.plan = Some(entries.clone()),
             wire::SessionEvent::OptionsChanged { options } => self.options = (**options).clone(),
             wire::SessionEvent::Agent { id } => self.agent.clone_from(id),
             wire::SessionEvent::PersistentReasoning { enabled } => {
