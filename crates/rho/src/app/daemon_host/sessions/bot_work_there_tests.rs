@@ -121,6 +121,7 @@ fn an_end_first_seen_in_another_stream_is_read_again() {
         Look {
             at: serde_json::from_value(at).unwrap(),
             person_wrote: false,
+            has_begun: true,
             stream: StreamId::new(stream),
         }
     };
@@ -150,6 +151,26 @@ fn an_end_first_seen_in_another_stream_is_read_again() {
             "{state:?}"
         );
     }
+}
+
+// Covers: work under way on a linked machine cancelled as its level is taken
+// away, while it waits for a slot again or for a later turn
+// Owner: pure unit
+#[test]
+fn only_work_whose_first_turn_waits_can_be_called_off() {
+    use JobState::{Queued, Running};
+    let look = |state: JobState, has_begun| Look {
+        at: serde_json::from_value(json!({ "session": "s", "state": state, "done": false }))
+            .unwrap(),
+        person_wrote: false,
+        has_begun,
+        stream: StreamId::new("a"),
+    };
+    assert_eq!(
+        [(Queued, false), (Queued, true), (Running, false)]
+            .map(|(state, has_begun)| waits_to_begin(&look(state, has_begun))),
+        [true, false, false]
+    );
 }
 
 // Covers: work told as over before that machine's Rho could wake it, as the

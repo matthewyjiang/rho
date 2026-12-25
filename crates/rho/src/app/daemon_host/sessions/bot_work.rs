@@ -384,7 +384,9 @@ impl Sessions {
             }
         }
         let loaded = self.session_unattended(&id).await?;
-        *loaded.works_for() = Some(bot.clone());
+        if bot.work_of(session)?.told != Told::Yes {
+            *loaded.works_for() = Some(bot.clone());
+        }
         self.go_on_interrupted(&loaded);
         if !has_begun {
             // Once, also if this Rho ends before it hears that it began.
@@ -460,11 +462,17 @@ impl LoadedSession {
             .unwrap_or_else(PoisonError::into_inner)
     }
 
-    /// Whether a turn may begin, as far as approved work goes: it may have
-    /// waited for long.
+    /// Whether a turn may begin, as far as approved work goes: its first may
+    /// have waited for long. Later ones aren't asked about.
     pub(super) fn may_begin_work(&self) -> bool {
-        let bot = self.works_for().clone();
-        bot.is_none_or(|bot| bot.may_begin(self.id.as_str()))
+        let mut works_for = self.works_for();
+        let may_begin = works_for
+            .as_ref()
+            .is_none_or(|bot| bot.may_begin(self.id.as_str()));
+        if may_begin {
+            *works_for = None;
+        }
+        may_begin
     }
 }
 

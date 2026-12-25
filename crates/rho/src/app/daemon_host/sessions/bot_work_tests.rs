@@ -98,7 +98,8 @@ async fn work_begins_in_a_session_that_is_saved_already_if_it_still_may() {
 }
 
 // Covers: work whose turn waited for others beginning though its level or its
-// folder was taken away meanwhile
+// folder was taken away meanwhile; or a later turn of its session cancelled,
+// the work being over
 // Owner: daemon bot work
 #[tokio::test]
 async fn work_that_waited_for_its_turn_begins_only_if_it_still_may() {
@@ -129,6 +130,20 @@ async fn work_that_waited_for_its_turn_begins_only_if_it_still_may() {
         match taken {
             Taken::Nothing => {
                 until(|| prompts_shown(&session) == 1, "it was told nothing").await;
+                let later = bots.first_message(id).unwrap();
+                bots.work_is_over(id, /*answer*/ None).unwrap();
+                session.cancel_turn();
+                turn.await.unwrap();
+                let again =
+                    sessions.start_bot_turn(&session, Asker::Other, /*key*/ None, || {
+                        Ok(Some(later.into()))
+                    });
+                assert!(again.unwrap().is_some());
+                until(
+                    || prompts_shown(&session) == 2,
+                    "a later turn was cancelled",
+                )
+                .await;
                 continue;
             }
             Taken::Level => bots.set_level(CHANNEL, JOHN, BotLevel::Ask).await.unwrap(),

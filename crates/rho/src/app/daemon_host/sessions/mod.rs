@@ -427,8 +427,8 @@ struct LoadedSession {
     /// It as a session of the machine's bot; `None` for any other (see
     /// [`bot_turns`] and [`bot_chat`]).
     bot: Option<crate::app::bot::BotSession>,
-    /// The bot whose approved work it does, unless its person wrote in it:
-    /// that is asked once more as a turn begins (see [`bot_work`]).
+    /// The bot whose approved work it is to begin, unless its person wrote in
+    /// it: that is asked once more as its first turn begins (see [`bot_work`]).
     works_for: Mutex<Option<crate::app::bot::Bots>>,
     /// What a session on Claude Code runs on, for one its agent starts on
     /// the same; `None` on another runtime.

@@ -428,9 +428,7 @@ impl Bots {
     pub(crate) fn may_begin(&self, session: &str) -> bool {
         let began = self.change(|record, _| {
             let discord = record.discord_mut()?;
-            if discord.started(session)?.2.told != Told::Yes {
-                discord.allowed(session)?;
-            }
+            discord.allowed(session)?;
             let started = discord.started_mut(session);
             started.ok_or(Refused::NotAsked)?.told = Told::Yes;
             Ok(())

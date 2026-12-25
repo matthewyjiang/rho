@@ -282,7 +282,7 @@ impl Sessions {
         };
         let id = wire::SessionId::new(session);
         match look(machine.name.clone(), link.clone(), id, /*after*/ None).await {
-            Ok(look) if look.at.state == JobState::Queued && !look.person_wrote => {
+            Ok(look) if waits_to_begin(&look) => {
                 cancel_there(&link, session).await?;
             }
             Ok(_) => {}
@@ -369,9 +369,10 @@ impl Sessions {
         if look.person_wrote {
             return Ok(taken_over(bot, session));
         }
-        // Its turn waits there for others to end.
-        if look.at.state == JobState::Queued {
-            if let Err(why) = bot.still_allowed(session) {
+        if let (JobState::Queued, Err(why)) = (look.at.state, bot.still_allowed(session)) {
+            // Work that began goes on, so this one looks at all of it.
+            let whole = look_from(None).await.map_err(|error| error.to_string())?;
+            if waits_to_begin(&whole) {
                 cancel_there(&link, session).await?;
                 return Ok(Looked::Over(WorkEnd::no_longer(&why)));
             }
@@ -419,6 +420,12 @@ fn judged(at: &WaitResult, went_on_after: Option<&str>) -> Looked {
 fn taken_over(bot: &Bots, session: &str) -> Looked {
     bot.person_wrote_in(session);
     Looked::Over(WorkEnd::Stopped)
+}
+
+/// Whether the first turn of the session waits for others to end, as a `look`
+/// from its start has it.
+fn waits_to_begin(look: &Look) -> bool {
+    look.at.state == JobState::Queued && !look.has_begun
 }
 
 async fn cancel_there(link: &PeerLink, session: &str) -> Result<(), String> {
