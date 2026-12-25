@@ -193,7 +193,7 @@ fn crash_while_queueing(runner: &ScenarioRunner) -> Result<()> {
     harness.inject_key(&Key::AltEnter)?;
     relay.wait_until_caught(STREAM.duration)?;
     sandbox.home.kill_daemon()?;
-    wait_for_list(&mut harness, HELD, &["hello first"])?;
+    harness.wait_for_text("could not send the prompt", STREAM)?;
     wait_for_composer(&mut harness, "hello first")?;
     harness.type_text(" changed")?;
     wait_for_composer(&mut harness, "hello first changed")?;

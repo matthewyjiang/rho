@@ -9,7 +9,7 @@ use rho_protocol::{
     },
     ErrorCode, InputAnswer, InputRequestId, SessionAnswerParams, SessionCancelParams,
     SessionCancelQuery, SessionHoldParams, SessionSteerParams, SessionSteerQuery,
-    SessionSurfaceActionParams, SessionUnsteerParams, SteerId, UnsteerOutcome,
+    SessionSurfaceActionParams, SessionUnsteerParams, SteerId, TurnId, UnsteerOutcome,
 };
 use rho_sdk::SteeringId;
 
