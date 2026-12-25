@@ -34,7 +34,10 @@ const LOOK_LIMIT: Duration = Duration::from_secs(2);
 /// answered included.
 //
 // The list above, with 20 ms a call, took 3.1 s one at a time and 0.44 s at
-// 8. Chosen; more would only help a slower disk.
+// 8. Chosen; more would only help a slower disk. A mount that hangs counts
+// for the disk it is mounted on, so with this many dead ones there, the rest
+// of that disk reads as unknown, and deleted folders' sessions show, until
+// one of them answers.
 const ASKS_PER_DISK: usize = 8;
 
 /// Whether a folder is there.
@@ -48,19 +51,11 @@ pub(super) enum Presence {
     Unknown,
 }
 
-static CHECKS: LazyLock<FolderChecks> =
-    LazyLock::new(|| FolderChecks::new(LOOK_LIMIT, Arc::new(ask)));
-
 /// Whether each of `folders` is there, within [`LOOK_LIMIT`]. Blocking.
 pub(super) fn look<'a>(folders: impl IntoIterator<Item = &'a Path>) -> Looked {
+    static CHECKS: LazyLock<FolderChecks> =
+        LazyLock::new(|| FolderChecks::new(LOOK_LIMIT, Arc::new(ask)));
     CHECKS.look(folders)
-}
-
-/// Whether `folder`, or one above it, was asked about and has not answered
-/// yet, so anything that touches it may hang. Asks the disk nothing.
-pub(super) fn is_unanswered(folder: &Path) -> bool {
-    let asking = lock(&CHECKS.asking);
-    folder.ancestors().any(|at| asking.contains_key(at))
 }
 
 /// What a look found.
