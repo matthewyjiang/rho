@@ -243,7 +243,8 @@ fn surface_input_waits_for_a_file_that_can_take_it() {
 
 // Covers: with history recalled over a message the daemon may have too,
 // sending the recalled one takes that message out of the queue, and its text
-// is gone; or it runs twice once its text is back.
+// is gone; or it runs twice once its text is back, or once Up put the same
+// text from history in its place.
 // Owner: composer drafts
 #[test]
 fn a_message_keeps_its_copies_while_history_is_recalled_over_it() {
@@ -252,12 +253,14 @@ fn a_message_keeps_its_copies_while_history_is_recalled_over_it() {
         unanswered: vec![rho_protocol::IdempotencyKey::new("sent")],
     };
     let mut app = crate::tui::tests::test_app();
-    app.input_ui.push_history_if_new("earlier");
+    for sent in ["earlier", "typed"] {
+        app.input_ui.push_history_if_new(sent);
+    }
     let mut draft = unsent("typed", &[], &[]);
     draft.message.copies = copies.clone();
     app.show_draft(draft);
 
-    app.recall_history_entry(0);
+    app.apply_input_edit_key(ComposerEditKey::Up);
     assert_eq!(
         (app.input_ui.text(), &app.drafts.copies),
         ("earlier", &DaemonCopies::default())
@@ -266,9 +269,17 @@ fn a_message_keeps_its_copies_while_history_is_recalled_over_it() {
     let saved = app.message_box().message;
     assert_eq!((saved.text.as_str(), &saved.copies), ("typed", &copies));
 
-    app.apply_input_edit_key(ComposerEditKey::Down);
-    assert_eq!(
-        (app.input_ui.text(), &app.drafts.copies),
-        ("typed", &copies)
-    );
+    // Back with Down, or by picking the same text in the history's search.
+    for back in [
+        |app: &mut App| app.apply_input_edit_key(ComposerEditKey::Down),
+        |app: &mut App| app.recall_history_entry(1),
+    ] {
+        back(&mut app);
+        assert_eq!(
+            (app.input_ui.text(), &app.drafts.copies),
+            ("typed", &copies)
+        );
+        app.apply_input_edit_key(ComposerEditKey::Up);
+        assert_eq!(app.input_ui.text(), "earlier");
+    }
 }

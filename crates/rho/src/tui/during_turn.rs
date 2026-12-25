@@ -274,8 +274,8 @@ impl App {
             .input_ui
             .take_ready_media()
             .expect("pending attachments block submission");
-        // Before the turn reads it, which a crash may keep it from: its text
-        // is easy to send again.
+        // Now rather than once the turn reads it: a crash may come first, and
+        // Up should still bring the text back.
         self.push_input_history(&prompt);
         let prompt = QueuedPrompt {
             prompt,
