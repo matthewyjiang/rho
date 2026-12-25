@@ -194,7 +194,10 @@ fn only_the_details_show_the_work() {
 // Owner: tui transcript
 #[test]
 fn a_card_for_the_person_stays_among_the_messages() {
-    let ended = NotificationSubject::BotApproval { session: None };
+    let ended = NotificationSubject::BotApproval {
+        session: None,
+        machine: None,
+    };
     let trigger = NotificationSubject::Trigger { name: "ci".into() };
     for (about, stays) in [(Some(ended), true), (Some(trigger), false), (None, false)] {
         let mut card = told(
