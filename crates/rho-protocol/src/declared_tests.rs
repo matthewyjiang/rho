@@ -74,6 +74,7 @@ fn only_a_persons_frontend_may_do_what_acts_for_the_person() {
             AUTH_CLIPROXYAPI_SET,
             DEVICE_VOUCH,
             GUEST_CREATE,
+            GUEST_INSTALL,
             GUEST_STATUS,
             GUEST_REVOKE,
             PLUGINS_INSTALL,

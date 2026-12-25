@@ -5,7 +5,10 @@
 use std::sync::Arc;
 
 use super::{
-    jobs::JobRegistry, logins::Logins, runtime_installs::RuntimeInstalls, sessions::Sessions,
+    jobs::JobRegistry,
+    logins::Logins,
+    runtime_installs::RuntimeInstalls,
+    sessions::{GuestInstalls, Sessions},
 };
 
 /// What the daemon looks at to count its work in progress.
@@ -15,6 +18,7 @@ pub(super) struct Work {
     pub(super) logins: Arc<Logins>,
     pub(super) sessions: Arc<Sessions>,
     pub(super) installs: Arc<RuntimeInstalls>,
+    pub(super) guest_installs: Arc<GuestInstalls>,
 }
 
 impl Work {
@@ -23,9 +27,13 @@ impl Work {
         u64::try_from(self.jobs.in_progress() + self.outside_jobs()).unwrap_or(u64::MAX)
     }
 
-    /// What it would cut short besides jobs in progress: logins and runtime
-    /// installs under way, and sessions with work of their own.
+    /// What it would cut short besides jobs in progress: logins, installs of
+    /// runtimes and of the guest pack under way, and sessions with work of
+    /// their own.
     pub(super) fn outside_jobs(&self) -> usize {
-        self.logins.under_way() + self.sessions.upgrade_blockers() + self.installs.under_way()
+        self.logins.under_way()
+            + self.sessions.upgrade_blockers()
+            + self.installs.under_way()
+            + self.guest_installs.under_way()
     }
 }
