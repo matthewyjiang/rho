@@ -242,10 +242,7 @@ impl Sessions {
         let asked = match &next {
             Next::Over(over) => AskedTurn {
                 prompt: over.prompt(),
-                origin: wire::MessageOrigin::session(
-                    wire::SessionId::new(&*over.session),
-                    /*title*/ None,
-                ),
+                origin: over.origin(),
             },
             Next::Ask(ask) => match bot.read_ask(channel, ask).await {
                 Ok(Some(asked)) => asked,
@@ -289,10 +286,10 @@ impl Sessions {
             }
         };
         if bot.wants_work(channel) {
-            let mode = self.mode_of_work(bot).await.inspect_err(|error| {
+            let modes = self.modes_of_work(bot).await.inspect_err(|error| {
                 tracing::warn!(%channel, %error, "could not tell in which mode work would run");
             });
-            bot.turn_with_work_was(channel, was, mode.ok());
+            bot.turn_with_work_was(channel, was, modes.ok());
         } else {
             bot.turn_was(channel, was);
         }

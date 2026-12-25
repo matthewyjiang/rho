@@ -61,7 +61,7 @@ fn turn(bot: &mut Discord, message: u64, asker: AccountId) -> bool {
     assert!(bot.take_ask(CHANNEL, &ask, SESSION));
     let channel = bot.channels.get_mut(&CHANNEL).unwrap();
     channel.answered(|answered| *answered == ask);
-    channel.turn_was(CHANNEL, TurnWas::Finished, /*mode*/ None);
+    channel.turn_was(CHANNEL, TurnWas::Finished, /*modes*/ None);
     true
 }
 

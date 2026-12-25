@@ -22,13 +22,14 @@ use rho_protocol::{
     methods::{SessionDetach, SessionObserve},
     Cursor, DaemonNotification, DetachReason, InputRequest, InputRequestId, JobState,
     Notifications, Replay, Seq, SessionActivity, SessionAttachResponse, SessionDetachParams,
-    SessionEvent, SessionId, SessionObserveParams, StreamId, TurnId, TurnOutcome,
+    SessionEvent, SessionEventEnvelope, SessionId, SessionObserveParams, StreamId, TurnId,
+    TurnOutcome,
 };
 
 use serde::{Deserialize, Serialize};
 
 use super::{
-    params::{format_cursor, WaitResult},
+    params::{format_cursor, parse_cursor, WaitResult},
     router::{unless_ending, within_timeout, MachineError, Reached, PEER_TIMEOUT},
     transcript::Transcript,
     ControlError,
@@ -100,6 +101,9 @@ struct Attached {
     observer: Observer,
     session: SessionId,
     response: SessionAttachResponse,
+    /// Whether an event read so far is a message its person wrote; only a
+    /// linked machine's events tell.
+    person_wrote: bool,
 }
 
 impl Attached {
@@ -142,6 +146,7 @@ impl Attached {
             observer,
             session: session.clone(),
             response,
+            person_wrote: false,
         })
     }
 
@@ -156,6 +161,16 @@ impl Attached {
                 Observer::Link { route, .. } => route.recv().await,
             };
             match notification {
+                // A link's come with who wrote a message.
+                Some(DaemonNotification::SessionEventEnvelope(SessionEventEnvelope {
+                    params,
+                    origin,
+                    ..
+                })) if params.session == self.session => {
+                    let is_message = matches!(params.event, SessionEvent::UserMessage { .. });
+                    self.person_wrote |= is_message && origin.is_none();
+                    return Notice::Event(params.seq, params.event);
+                }
                 Some(DaemonNotification::SessionEvent(params))
                     if params.session == self.session =>
                 {
@@ -270,6 +285,35 @@ pub(super) async fn wait(
     };
     follow.detach().await;
     Ok(result)
+}
+
+/// Where a session of a linked machine is, in one look.
+pub(crate) struct Look {
+    /// Its cursor is where the next look goes on.
+    pub(crate) at: WaitResult,
+    /// Whether its person wrote in it since the last look.
+    pub(crate) person_wrote: bool,
+}
+
+/// Looks at `session` on linked machine `machine`, from `after`. It holds the
+/// session from no other reader for longer than that.
+pub(crate) async fn look(
+    machine: String,
+    link: PeerLink,
+    session: SessionId,
+    after: Option<&str>,
+) -> Result<Look, ControlError> {
+    let after = after.map(parse_cursor).transpose()?;
+    let follow = Follow::open(Via::Link { machine, link }, session, after).await?;
+    if let Some(FollowEnd::Closed) = follow.ended {
+        return Err(rho_protocol::ClientError::Closed.into());
+    }
+    let look = Look {
+        at: follow.now(),
+        person_wrote: follow.attached.person_wrote,
+    };
+    follow.detach().await;
+    Ok(look)
 }
 
 /// A follow of one session: where it is, and its news as it comes.

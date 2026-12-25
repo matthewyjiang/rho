@@ -109,8 +109,11 @@ async fn work_is_wanted_only_by_who_may_and_where_the_bot_reads() {
 // Owner: bot record
 #[tokio::test]
 async fn the_question_goes_out_once_the_turn_answered() {
-    let bypass = Some(PermissionMode::Bypass);
-    for (answers, mode, asked, said) in [
+    let bypass = Some(Modes {
+        chosen: None,
+        otherwise: PermissionMode::Bypass,
+    });
+    for (answers, modes, asked, said) in [
         (true, bypass, 1, vec![]),
         (true, None, 0, vec!["Couldn't start."]),
         (false, bypass, 0, vec!["No answer."]),
@@ -121,12 +124,14 @@ async fn the_question_goes_out_once_the_turn_answered() {
         let project = project(&bots, &folder);
         may(&bots, BotLevel::Work).await;
         let ask = fake.turn_on(&bots, fake.at(201, JOHN, CHANNEL), "session");
-        bots.want_work(CHANNEL, &ask, &project, "x").unwrap();
+        bots.want_work(CHANNEL, &ask, project.to_str().unwrap(), "x")
+            .await
+            .unwrap();
         assert_eq!(bots.open_approvals().len(), 0);
         if answers {
             bots.answered(CHANNEL, &ask);
         }
-        bots.turn_with_work_was(CHANNEL, TurnWas::Finished, mode);
+        bots.turn_with_work_was(CHANNEL, TurnWas::Finished, modes);
         assert_eq!(bots.open_approvals().len(), asked);
         bots.say_owed(CHANNEL).await.unwrap();
         assert_eq!(fake.said(), said);
@@ -143,13 +148,18 @@ async fn an_account_has_only_so_many_questions_open() {
     let folder = tempfile::tempdir().unwrap();
     let project = project(&bots, &folder);
     may(&bots, BotLevel::Work).await;
-    let wants = async |ask: &Ask| bots.want_work(CHANNEL, ask, &project, "x");
+    let project = project.to_str().unwrap();
+    let wants = async |ask: &Ask| bots.want_work(CHANNEL, ask, project, "x").await;
     let ask = fake.turn_on(&bots, fake.at(201, JOHN, CHANNEL), "session");
     for _ in 1..MOST_OPEN_APPROVALS {
         wants(&ask).await.unwrap();
     }
+    let modes = Modes {
+        chosen: None,
+        otherwise: PermissionMode::Auto,
+    };
     bots.answered(CHANNEL, &ask);
-    bots.turn_with_work_was(CHANNEL, TurnWas::Finished, Some(PermissionMode::Auto));
+    bots.turn_with_work_was(CHANNEL, TurnWas::Finished, Some(modes));
 
     let ask = fake.turn_on(&bots, fake.at(202, JOHN, CHANNEL), "session");
     wants(&ask).await.unwrap();
@@ -169,7 +179,7 @@ async fn the_end_is_told_once_to_who_asked() {
     let bots = approved(&fake).await;
     bots.say_owed(CHANNEL).await.unwrap();
     assert_eq!(bots.works(), ["work"]);
-    let (_, first) = bots.first_message("work").unwrap();
+    let first = AskedTurn::from(bots.first_message("work").unwrap());
     assert!(
         first.prompt.starts_with("[Rho] john (account 3)") && first.prompt.ends_with("/clear $x")
     );
@@ -264,4 +274,28 @@ async fn work_is_its_persons_though_that_cannot_be_saved() {
     std::fs::write(&state, "in the way").unwrap();
     bots.person_wrote_in("work");
     assert_eq!(bots.works(), [""; 0]);
+}
+
+// Covers: work on a linked machine that runs with more than its question
+// says, or than the person lets the private chat's sessions do
+// Owner: pure unit
+#[test]
+fn work_there_runs_in_the_lower_of_both_modes() {
+    use PermissionMode::{Auto, Bypass, Plan};
+    let there = |mode| Project {
+        folder: "/code/shop".into(),
+        there: None,
+        mode,
+    };
+    for (chosen, on_it, runs_in) in [
+        (None, None, Auto),
+        (Some(Plan), None, Plan),
+        (None, Some(Bypass), Bypass),
+        (Some(Plan), Some(Bypass), Plan),
+        (Some(Bypass), Some(Plan), Plan),
+    ] {
+        let otherwise = Auto;
+        let modes = Modes { chosen, otherwise };
+        assert_eq!(modes.of(&there(on_it)), runs_in);
+    }
 }

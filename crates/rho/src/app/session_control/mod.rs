@@ -131,7 +131,7 @@ use dispatch::json;
 pub(crate) use dispatch::{parse_arguments, schema_of};
 pub(crate) use evidence::{Covered, HistoryOn};
 use follow::Via;
-pub(crate) use follow::{Connect, Follow, FollowEnd, Followed, NewsKey};
+pub(crate) use follow::{look, Connect, Follow, FollowEnd, Followed, NewsKey};
 pub(crate) use lead_folder::{serve_lead_folders, LeadFolders};
 pub(crate) use list::EVERY_MACHINE;
 pub(crate) use params::{

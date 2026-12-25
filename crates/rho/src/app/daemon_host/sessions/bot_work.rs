@@ -33,12 +33,12 @@ use super::{
 };
 use crate::{
     app::{
-        bot::{Asker, Bots, Work},
+        bot::{link_to, Asker, Bots, Modes, NoAnswer, Refused, There, Work},
         daemon_host::{jobs::SessionJob, wire::session_to_wire},
+        daemon_http::device_pair::machine_name,
     },
     hooks::{discover_for_cwd, HookConfigError, Presence},
     paths::BotPlace,
-    permission::PermissionMode,
     workspace::{ProjectTrust, ProjectTrusts},
 };
 
@@ -47,7 +47,7 @@ const PAUSE: Duration = Duration::from_secs(30);
 
 /// What a turn that ended with `outcome` answered. One that was stopped, by a
 /// limit or a refusal too, has no answer, whatever it wrote before.
-fn answered(outcome: TurnOutcome) -> Option<String> {
+pub(super) fn answered(outcome: TurnOutcome) -> Option<String> {
     let TurnOutcome::Answered {
         text,
         stop: AnswerStop::EndTurn,
@@ -70,17 +70,17 @@ fn hook_missing_in(folder: &Path, trust: ProjectTrust) -> Option<HookConfigError
 }
 
 impl Sessions {
-    /// The mode work would run in now: what a session gets that the private
-    /// chat starts.
-    pub(super) async fn mode_of_work(&self, bot: &Bots) -> Result<PermissionMode, RpcError> {
+    /// What decides the mode work would run in now: that of a session the
+    /// private chat starts.
+    pub(super) async fn modes_of_work(&self, bot: &Bots) -> Result<Modes, RpcError> {
         let chat = self
             .bot_session(bot, BotPlace::Chat, Presence::PersonThere)
             .await?;
         let chat = session_to_wire(chat.id.clone());
-        match self.linked_child_mode(&chat).await? {
-            Some(mode) => Ok(mode),
-            None => Ok(config_for_new(&self.settings).await?.permission_mode),
-        }
+        Ok(Modes {
+            chosen: self.linked_child_mode(&chat).await?,
+            otherwise: config_for_new(&self.settings).await?.permission_mode,
+        })
     }
 
     /// Opens the session that is to do `work`, which nothing prompts yet.
@@ -89,6 +89,9 @@ impl Sessions {
         chat: &LoadedSession,
         work: &Work,
     ) -> Result<wire::SessionId, RpcError> {
+        if let Some(there) = &work.there {
+            return self.open_work_there(chat, work, there).await;
+        }
         // The setting's word, as `Opener::ApprovedWork` opens it by.
         let config = config_for_new(&self.settings).await?;
         let hooks = ProjectTrust::of_hooks_setting(&config);
@@ -184,10 +187,14 @@ impl Sessions {
         earlier: Option<&TurnId>,
     ) -> Result<(), RpcError> {
         // Another session does it, or the person.
-        if bot.first_message(session).is_err() {
+        let Ok(on) = bot.work_of(session) else {
             return Ok(());
-        }
-        let answer = match self.work_ended(bot, session, earlier).await {
+        };
+        let ended = match &on.work.there {
+            Some(there) => Ok(self.work_ended_there(bot, &there.machine, session).await),
+            None => self.work_ended(bot, session, earlier).await,
+        };
+        let answer = match ended {
             Err(error)
                 if error.error_code() == Some(ErrorCode::SessionNotFound)
                     || cannot_open(&error) =>
@@ -199,13 +206,38 @@ impl Sessions {
         };
         // The next daemon goes on with one that this one's stop ended.
         if !self.stopping.is_cancelled() {
-            bot.work_is_over(session, answer)?;
+            self.end_work(bot, session, answer).await?;
+        }
+        Ok(())
+    }
+
+    /// The work of `session` is over. Its person sees in the private chat if
+    /// that was without an answer.
+    async fn end_work(
+        &self,
+        bot: &Bots,
+        session: &str,
+        answer: Option<String>,
+    ) -> Result<(), Refused> {
+        let stopped = answer
+            .is_none()
+            .then(|| bot.stopped_work(session, &machine_name()))
+            .flatten();
+        bot.work_is_over(session, answer)?;
+        let Some((line, work)) = stopped else {
+            return Ok(());
+        };
+        let chat = self.bot_session(bot, BotPlace::Chat, Presence::PersonThere);
+        match chat.await {
+            Ok(chat) => chat.leave_line(line, Some(work)),
+            Err(error) => tracing::warn!(%error, "could not open the private chat"),
         }
         Ok(())
     }
 
     /// Deletes `opened`, a session just opened for work that isn't to run
-    /// there, and its worktree.
+    /// there, and its worktree. One on a linked machine, which no job here
+    /// knows, was told nothing, so nothing of it is saved there.
     pub(super) async fn discard_work(&self, opened: &wire::SessionId) {
         let id = parse_session(opened);
         let Ok(SessionJob::Last(job)) = id.map(|id| self.jobs.session_job(&id)) else {
@@ -231,22 +263,32 @@ impl Sessions {
     /// was saved: another session does it.
     async fn open_lost_work(&self, bot: &Bots, session: &str) -> Result<(), RpcError> {
         let id = parse_session(&wire::SessionId::new(session))?;
-        if self.loaded().contains_key(&id) || self.is_saved(&id).await? {
+        // A linked machine says so itself, once asked to begin.
+        let is_here = bot.work_of(session).is_ok_and(|on| on.work.there.is_none());
+        if !is_here || self.loaded().contains_key(&id) || self.is_saved(&id).await? {
             return Ok(());
         }
-        let Ok((work, _)) = bot.first_message(session) else {
-            return Ok(());
-        };
+        self.open_work_again(bot, session).await
+    }
+
+    /// Another session does the work of `session`, which was told nothing.
+    pub(super) async fn open_work_again(&self, bot: &Bots, session: &str) -> Result<(), RpcError> {
+        let work = bot.work_of(session)?.work;
         let chat = self
             .bot_session(bot, BotPlace::Chat, Presence::PersonThere)
             .await?;
+        let is_away = |there: &There| matches!(link_to(&there.machine.id), Err(NoAnswer::Away));
         let another = match self.open_work(&chat, &work).await {
             Ok(another) => another,
-            Err(error) if self.stopping.is_cancelled() => return Err(error),
+            Err(error)
+                if self.stopping.is_cancelled() || work.there.as_ref().is_some_and(is_away) =>
+            {
+                return Err(error)
+            }
             // Its person sees that it stopped, rather than Rho trying for ever.
             Err(error) => {
                 tracing::warn!(session, %error, "could not open the bot's work again");
-                return Ok(bot.work_is_over(session, None)?);
+                return Ok(self.end_work(bot, session, None).await?);
             }
         };
         if let Err(error) = bot.work_moved(session, another.as_str()) {
@@ -275,7 +317,7 @@ impl Sessions {
         self.go_on_interrupted(&loaded);
         if !has_begun {
             self.start_bot_turn(&loaded, Asker::Other, || {
-                Ok(Some(bot.first_message(session)?.1))
+                Ok(Some(bot.first_message(session)?.into()))
             })?;
         }
         let settled = loaded.feed.until_settled().await;

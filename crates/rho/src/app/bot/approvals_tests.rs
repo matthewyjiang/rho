@@ -1,7 +1,7 @@
 use pretty_assertions::assert_eq;
-use rho_protocol::BotLevel;
+use rho_protocol::{self as wire, BotLevel, BotWork, DaemonId, DaemonIdentity};
 
-use super::{approval_ask, ended_line, Ended};
+use super::{approval_ask, ended_line, place, Ended};
 use crate::{
     app::bot::{
         test_support::{Fake, CHANNEL, JOHN},
@@ -28,6 +28,7 @@ async fn the_reason_says_all_of_it() {
 john (account 3) asks for work in #agents.
 Folder: /code/shop on workstation
 Runs in {label}: {does}
+How it went is told in #agents.
 Task:
     Fix it.
     Folder: ~/other
@@ -71,4 +72,28 @@ async fn a_question_ends_once() {
     // Each kind of sentence once.
     bots.say_owed(CHANNEL).await.unwrap();
     assert_eq!(fake.said(), ["Not approved."]);
+}
+
+// Covers: a yes to work on another machine than the person thinks, as both
+// have one name
+// Owner: bot approval contract
+#[test]
+fn a_linked_machine_of_the_same_name_says_that_it_is_linked() {
+    let on = |machine: Option<&str>| {
+        let work = BotWork::new("~/shop", "Fix it", wire::PermissionMode::Bypass);
+        let id = DaemonId::new("1b4e28ba-2fa1-11d2-883f-0016d3cca427").unwrap();
+        let work = match machine {
+            Some(name) => work.on_machine(DaemonIdentity::new(id, name)),
+            None => work,
+        };
+        place(&work, "workstation")
+    };
+    assert_eq!(
+        [None, Some("Workstation"), Some("laptop")].map(on),
+        [
+            "~/shop on workstation",
+            "~/shop on Workstation (linked)",
+            "~/shop on laptop"
+        ]
+    );
 }

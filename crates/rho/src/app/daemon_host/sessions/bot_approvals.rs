@@ -6,7 +6,6 @@
 use std::{sync::Arc, time::Duration};
 
 use rho_protocol::{
-    self as wire,
     display::{
         NotificationCard, NotificationDelivery, NotificationOutcome, NotificationPreview,
         NotificationSubject, NotificationTone, NotificationVisibility,
@@ -17,7 +16,7 @@ use rho_protocol::{
 use super::{engine::Engine, inputs::Answered, LoadedSession, Sessions};
 use crate::{
     app::{
-        bot::{self, BotSession, Bots, Ended, Refused},
+        bot::{self, BotSession, Bots, Ended, Refused, WorkSession},
         daemon_http::device_pair::machine_name,
         session_events::card,
     },
@@ -99,15 +98,11 @@ impl Sessions {
         // Its asker had the level a moment ago, or it would be withdrawn.
         let (ended, work) = match answered.allowed {
             false => (Ended::Refused, None),
-            true => match bot.project(deciding.channel, &work.folder) {
+            true => match bot.may_start(deciding.channel, work) {
                 Err(why @ Refused::FolderAway(_)) => return Err(not_counted(why)),
                 // Another try can't help.
                 Err(why) => (Ended::Closed(why.to_string()), None),
-                Ok(folder) if folder != work.folder => (
-                    Ended::Closed("the folder is another by now".to_owned()),
-                    None,
-                ),
-                Ok(_) => (Ended::Allowed, Some(self.open_work(session, work).await?)),
+                Ok(()) => (Ended::Allowed, Some(self.open_work(session, work).await?)),
             },
         };
         let resolution = match ended {
@@ -132,6 +127,7 @@ impl Sessions {
         if !waited.map_err(not_counted)? {
             return Err(not_counted(Refused::NotAsked));
         }
+        let work = work.map(|opened| deciding.work.done_in(opened.as_str()));
         let line = bot::ended_line(&answered.approval, &ended, &machine_name());
         session.leave_line(line, work);
         Ok(())
@@ -163,7 +159,17 @@ impl LoadedSession {
     /// Has `line` stay in the conversation, for the person alone, with the way
     /// to the session of the `work` it tells of: after the turn under way,
     /// which its row must not cut in two.
-    fn leave_line(self: &Arc<Self>, line: String, work: Option<wire::SessionId>) {
+    pub(super) fn leave_line(self: &Arc<Self>, line: String, work: Option<WorkSession>) {
+        let subject = match work {
+            Some(WorkSession { session, machine }) => NotificationSubject::BotApproval {
+                session: Some(session),
+                machine,
+            },
+            None => NotificationSubject::BotApproval {
+                session: None,
+                machine: None,
+            },
+        };
         let session = Arc::clone(self);
         tokio::spawn(async move {
             let mut engine = session.engine.lock().await;
@@ -186,10 +192,7 @@ impl LoadedSession {
                     output: None,
                     details: Vec::new(),
                 },
-                NotificationSubject::BotApproval {
-                    session: work,
-                    machine: None,
-                },
+                subject,
                 NotificationOutcome::Completed,
             );
             let row = DisplayRow::Notification(Box::new(row));

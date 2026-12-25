@@ -6,21 +6,25 @@ use std::{path::Path, time::Duration};
 
 use rho_protocol::{
     methods, BotFolder, BotLinkedFolderParams, BotLinkedFolderResponse, BotLinkedReadParams,
-    BotLinkedReadResponse, BotReadTool, ClientError, DaemonFeature, DaemonId, DaemonIdentity,
+    BotLinkedReadResponse, BotLinkedWork, BotReadTool, ClientError, DaemonFeature, DaemonId,
+    DaemonIdentity, MeshPingParams,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
 use super::{
+    approvals::There,
     ids::ChannelId,
     lent::stays_inside,
     service::{Bots, Refused},
     session::ChannelSession,
+    work::Project,
 };
 use crate::app::mesh::{
     reach::MeshReach,
     supervisor::{LinkUnavailable, Links, PeerLink},
 };
+use crate::permission::PermissionMode;
 
 /// How long a linked machine may take to answer.
 //
@@ -54,7 +58,7 @@ pub(crate) struct ReadThere {
 
 /// Why a linked machine gave no answer.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum NoAnswer {
+pub(crate) enum NoAnswer {
     Unlinked,
     /// It is off, asleep or away.
     Away,
@@ -70,7 +74,7 @@ fn links() -> Option<&'static Links> {
 }
 
 /// The live link to `machine`, whose Rho has the calls for a bot.
-fn link_to(machine: &DaemonId) -> Result<PeerLink, NoAnswer> {
+pub(crate) fn link_to(machine: &DaemonId) -> Result<PeerLink, NoAnswer> {
     // As it starts, this Rho doesn't know its links yet.
     let links = links().ok_or(NoAnswer::Away)?;
     let known = links.lookup(machine.as_str());
@@ -78,13 +82,27 @@ fn link_to(machine: &DaemonId) -> Result<PeerLink, NoAnswer> {
     known.ok_or(NoAnswer::Unlinked)?;
     let link = links.link(machine).map_err(|why| match why {
         LinkUnavailable::NotLinked(_) | LinkUnavailable::Unlinked { .. } => NoAnswer::Unlinked,
-        _ => NoAnswer::Away,
+        LinkUnavailable::NeedsUpdate { .. } => NoAnswer::TooOld,
+        LinkUnavailable::Connecting { .. }
+        | LinkUnavailable::NotDialed { .. }
+        | LinkUnavailable::Asleep { .. }
+        | LinkUnavailable::Stopped { .. }
+        | LinkUnavailable::Away { .. }
+        | LinkUnavailable::Unreachable { .. }
+        | LinkUnavailable::NotReadYet => NoAnswer::Away,
     })?;
     let features = link.client.daemon_features();
     if !features.contains(&DaemonFeature::LinkedBot) {
         return Err(NoAnswer::TooOld);
     }
     Ok(link)
+}
+
+/// As [`link_to`], once `machine` answered: one that fell asleep without a
+/// word looks connected for a minute or more.
+pub(crate) async fn answering_link_to(machine: &DaemonId) -> Result<PeerLink, NoAnswer> {
+    ask::<methods::MeshPing>(machine, &MeshPingParams::default()).await?;
+    link_to(machine)
 }
 
 async fn ask<M: methods::Method>(
@@ -134,16 +152,19 @@ impl FolderThere {
                 format!("{}:{}", drive.to_ascii_uppercase(), rest.replace('\\', "/"))
             }
         };
-        let (folder, path) = (written(&self.path), written(path));
-        let rest = path.strip_prefix(&folder)?;
-        match rest.strip_prefix('/') {
-            None if rest.is_empty() => Some(None),
-            None => None,
-            Some(rest) => {
-                let rest = rest.trim_matches('/');
-                Some((!rest.is_empty()).then(|| rest.to_owned()))
+        let path = written(path);
+        // Whoever asks may write it from `~`, and the model after them.
+        [&self.path, &self.shown].into_iter().find_map(|folder| {
+            let rest = path.strip_prefix(&written(folder))?;
+            match rest.strip_prefix('/') {
+                None if rest.is_empty() => Some(None),
+                None => None,
+                Some(rest) => {
+                    let rest = rest.trim_matches('/');
+                    Some((!rest.is_empty()).then(|| rest.to_owned()))
+                }
             }
-        }
+        })
     }
 }
 
@@ -155,6 +176,90 @@ impl Bots {
         discord
             .and_then(|discord| Some(discord.channels.get(&channel)?.can_read_there.clone()))
             .unwrap_or_default()
+    }
+
+    /// The folder on a linked machine that `channel` may read and `asked`, a
+    /// model's `machine:path`, is in, and what that is relative to it.
+    fn folder_there(
+        &self,
+        channel: ChannelId,
+        asked: &str,
+    ) -> Option<(FolderThere, Option<String>)> {
+        let (machine, path) = asked.split_once(':')?;
+        let folders = self.folders_there(channel).into_iter();
+        folders
+            .filter(|folder| folder.machine_name().eq_ignore_ascii_case(machine))
+            .filter_map(|folder| Some((folder.relative(path)?, folder)))
+            .map(|(path, folder)| (folder, path))
+            .max_by_key(|(folder, _)| folder.path.len())
+    }
+
+    /// Where work in `asked` would run, if that names a folder on a linked
+    /// machine that `channel` may read.
+    pub(super) async fn project_there(
+        &self,
+        channel: ChannelId,
+        asked: &str,
+    ) -> Option<Result<Project, Refused>> {
+        let (folder, _) = self.folder_there(channel, asked)?;
+        let (_, path) = asked.split_once(':')?;
+        let params = BotLinkedFolderParams::new(path);
+        let answer = ask::<methods::BotLinkedFolderAsked>(&folder.machine.id, &params).await;
+        let name = folder.machine_name();
+        let there = match answer {
+            // A link may lead out of what the channel may read.
+            Ok(BotLinkedFolderResponse::Allowed(there))
+                if folder.relative(&there.path.to_string_lossy()).is_some() =>
+            {
+                there
+            }
+            Ok(_) => {
+                let why = format!("{asked} is not in a folder allowed there");
+                return Some(Err(Refused::Folder(why)));
+            }
+            Err(why) => return Some(Err(refused(why, &name))),
+        };
+        let why = match there.work {
+            BotLinkedWork::Possible { mode } => match PermissionMode::try_from(mode) {
+                Ok(mode) => {
+                    let machine = DaemonIdentity::new(folder.machine.id, name);
+                    let shown = there.shown;
+                    return Some(Ok(Project {
+                        folder: there.path,
+                        there: Some(There { machine, shown }),
+                        mode: Some(mode),
+                    }));
+                }
+                Err(_) => format!("{name} would start work in a mode this Rho doesn't know"),
+            },
+            BotLinkedWork::NoRepository => format!("{asked} is in no Git project"),
+            BotLinkedWork::NoWorktrees => {
+                format!("{name} lets this machine work in certain folders only, so no work can start there")
+            }
+            _ => format!("no work can start in {asked}"),
+        };
+        Some(Err(Refused::Folder(why)))
+    }
+
+    /// Whether work for `channel` may still start in `folder` on `machine`.
+    pub(super) fn may_work_there(
+        &self,
+        channel: ChannelId,
+        machine: &DaemonIdentity,
+        folder: &Path,
+    ) -> Result<(), Refused> {
+        let is_in = |allowed: &FolderThere| {
+            allowed.machine.id == machine.id
+                && allowed.relative(&folder.to_string_lossy()).is_some()
+        };
+        if !self.folders_there(channel).iter().any(is_in) {
+            let why = format!("the bot can't read there any more, on {}", machine.name);
+            return Err(Refused::Folder(why));
+        }
+        match link_to(&machine.id) {
+            Err(why @ NoAnswer::Unlinked) => Err(refused(why, &machine.name)),
+            _ => Ok(()),
+        }
     }
 
     /// Lets the bot read the folder `path` on `machine` for `channel`, or no
@@ -224,7 +329,7 @@ impl Bots {
 }
 
 /// What the person is told when `machine` gave no answer.
-fn refused(why: NoAnswer, machine: &str) -> Refused {
+pub(crate) fn refused(why: NoAnswer, machine: &str) -> Refused {
     Refused::Folder(match why {
         NoAnswer::Unlinked => format!("{machine} is not linked with this one"),
         NoAnswer::Away | NoAnswer::TimedOut => format!("{machine} isn't connected"),
@@ -240,13 +345,7 @@ impl ChannelSession {
     pub(crate) fn named_there(&self, tool: BotReadTool, arguments: &Value) -> Option<ReadThere> {
         let mut arguments = arguments.as_object()?.clone();
         let asked = arguments.remove("path")?.as_str()?.to_owned();
-        let (machine, path) = asked.split_once(':')?;
-        let folders = self.bots().folders_there(self.channel_id()).into_iter();
-        let (folder, path) = folders
-            .filter(|folder| folder.machine_name() == machine)
-            .filter_map(|folder| Some((folder.relative(path)?, folder)))
-            .map(|(path, folder)| (folder, path))
-            .max_by_key(|(folder, _)| folder.path.len())?;
+        let (folder, path) = self.bots().folder_there(self.channel_id(), &asked)?;
         Some(ReadThere {
             folder,
             path,

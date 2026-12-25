@@ -1,7 +1,7 @@
 use pretty_assertions::assert_eq;
 use rho_protocol::{
-    Ask, BotLevel, InputAnswer, InputRequestId, QuestionAnswer, SessionAnswerParams,
-    SessionAnswerQuery,
+    Ask, BotLevel, DaemonId, DaemonIdentity, InputAnswer, InputRequestId, QuestionAnswer,
+    SessionAnswerParams, SessionAnswerQuery,
 };
 use tempfile::TempDir;
 
@@ -94,17 +94,21 @@ fn open(session: &LoadedSession) -> Vec<(InputRequestId, String)> {
         .collect()
 }
 
-/// The rows `session` saved that say how something ended.
-fn lines(session: &LoadedSession) -> Vec<String> {
+/// What `session` saved.
+fn saved_text(session: &LoadedSession) -> String {
     let engine = session.engine.try_lock();
-    let Some(saved) = engine
+    let file = engine
         .as_ref()
         .ok()
-        .and_then(|engine| engine.as_ref()?.as_rho()?.saved_file().cloned())
-    else {
-        return Vec::new();
-    };
-    let text = std::fs::read_to_string(saved.path()).unwrap();
+        .and_then(|engine| engine.as_ref()?.as_rho()?.saved_file().cloned());
+    file.map_or_else(String::new, |file| {
+        std::fs::read_to_string(file.path()).unwrap()
+    })
+}
+
+/// The rows `session` saved that say how something ended.
+fn lines(session: &LoadedSession) -> Vec<String> {
+    let text = saved_text(session);
     let rows = text.lines().filter(|line| line.contains("asked for work"));
     let how = ["approved", "refused", "closed"];
     rows.filter_map(|row| how.iter().find(|how| row.contains(*how)))
@@ -198,4 +202,33 @@ async fn a_question_follows_the_chat_until_it_is_withdrawn() {
     asking.sessions.show_bot_approvals_now(&asking.bots).await;
     assert_eq!(open(&second), []);
     until(|| lines(&second) == ["closed"], "no line stayed").await;
+}
+
+// Covers: a way to the work on a linked machine that is lost once the machine
+// has another name, or that leads to a session of this one
+// Owner: daemon bot approvals
+#[tokio::test]
+async fn the_line_of_work_elsewhere_names_its_machine_by_id() {
+    let asking = Asking::new().await;
+    let chat = asking.session(BotPlace::Chat).await;
+    let level = BotLevel::Work;
+    asking.bots.set_level(CHANNEL, JOHN, level).await.unwrap();
+    let id = DaemonId::new("6f1c2a9e-4d0b-4b8e-9a51-0c77e3a2b41d").unwrap();
+    let machine = Some(DaemonIdentity::new(id.clone(), "workstation"));
+    let folder = std::path::Path::new("/code/shop");
+    asking
+        .fake
+        .asks_for_work_on(&asking.bots, machine, folder, "Fix it");
+    let (question, _) = asking.bots.open_approvals().remove(0);
+    let deciding = asking.bots.decide(&question).unwrap();
+    assert!(deciding.started("work").unwrap());
+
+    let (line, work) = asking.bots.stopped_work("work", "here").unwrap();
+    chat.leave_line(line, Some(work));
+    // A row is saved as JSON in a string.
+    let saved = || {
+        let saved = saved_text(&chat).replace('\\', "");
+        saved.contains(&format!(r#""machine":"{id}""#)) && saved.contains(r#""session":"work""#)
+    };
+    until(saved, "the line doesn't lead to the work").await;
 }

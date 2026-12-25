@@ -12,7 +12,8 @@ use std::{
 };
 
 use rho_protocol::{
-    ApprovalAsk, ApprovalSource, Ask, BotAction, BotApproval, BotAsker, BotWork, Operation,
+    ApprovalAsk, ApprovalSource, Ask, BotAction, BotApproval, BotAsker, BotWork, DaemonId,
+    DaemonIdentity, Operation, SessionId,
 };
 use serde::{Deserialize, Serialize};
 
@@ -43,9 +44,39 @@ pub(super) struct Approval {
 /// What a yes starts.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) struct Work {
+    /// As the machine it is on writes it.
     pub(crate) folder: PathBuf,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) there: Option<There>,
     pub(crate) task: String,
     pub(crate) mode: PermissionMode,
+}
+
+/// The linked machine that work is on.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) struct There {
+    pub(crate) machine: DaemonIdentity,
+    /// The folder, as a person there reads it.
+    pub(super) shown: String,
+}
+
+/// The session that does approved work, for a client to open. Its machine is
+/// named by its id, as its name may be another by then.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct WorkSession {
+    pub(crate) session: SessionId,
+    /// The linked machine it is on, unless it is on this one.
+    pub(crate) machine: Option<DaemonId>,
+}
+
+impl Work {
+    /// `session`, which does it.
+    pub(crate) fn done_in(&self, session: &str) -> WorkSession {
+        WorkSession {
+            session: SessionId::new(session),
+            machine: self.there.as_ref().map(|there| there.machine.id.clone()),
+        }
+    }
 }
 
 impl Channel {
@@ -81,16 +112,27 @@ impl Channel {
 }
 
 impl Discord {
-    /// `approval`, asked for in `channel`, as a client shows it.
-    fn shown(&self, id: ChannelId, channel: &Channel, approval: &Approval) -> BotApproval {
-        let mut asker = self.asker(id, channel, approval.ask.asker);
+    /// `work` that `ask` in `channel` is for, as a client shows it.
+    pub(super) fn shown(
+        &self,
+        id: ChannelId,
+        channel: &Channel,
+        ask: &AtAsk,
+        work: &Work,
+    ) -> BotApproval {
+        let mut asker = self.asker(id, channel, ask.asker);
         asker.name = shown(&asker.name);
         asker.channel.name = shown(&asker.channel.name);
-        let work = &approval.work;
-        let folder = shown_folder(&work.folder, home_dir().as_deref());
+        let folder = match &work.there {
+            Some(there) => there.shown.clone(),
+            None => shown_folder(&work.folder, home_dir().as_deref()),
+        };
         let task = escape_controls(&work.task, LineBreaks::Keep);
-        let work = BotWork::new(shown(&folder), task, work.mode.into());
-        BotApproval::new(BotAction::StartWork(work), Some(asker))
+        let mut asked = BotWork::new(shown(&folder), task, work.mode.into());
+        if let Some(there) = &work.there {
+            asked = asked.on_machine(there.machine.clone());
+        }
+        BotApproval::new(BotAction::StartWork(asked), Some(asker))
     }
 }
 
@@ -125,7 +167,8 @@ pub(crate) fn approval_ask(approval: BotApproval, here: &str) -> ApprovalAsk {
         if let Ok(mode) = PermissionMode::try_from(work.mode) {
             reason += &format!("Runs in {}: {}\n", mode.label(), mode.description());
         }
-        reason += "Task:";
+        // Others read it there.
+        reason += &format!("How it went is told in #{}.\nTask:", asker.channel.name);
         for line in work.task.lines() {
             reason += &format!("\n    {line}");
         }
@@ -138,10 +181,15 @@ pub(crate) fn approval_ask(approval: BotApproval, here: &str) -> ApprovalAsk {
 }
 
 /// The folder of `work` and the machine it is on, which is `here` unless it
-/// says another.
+/// says another. A linked machine can have the name of this one, and the
+/// person must know which of both gets the work.
 fn place(work: &BotWork, here: &str) -> String {
-    let machine = work.machine.as_ref().map_or(here, |it| &it.name);
-    format!("{} on {}", work.folder, shown(machine))
+    let (machine, linked) = match &work.machine {
+        Some(machine) if machine.name.eq_ignore_ascii_case(here) => (&*machine.name, " (linked)"),
+        Some(machine) => (&*machine.name, ""),
+        None => (here, ""),
+    };
+    format!("{} on {}{linked}", work.folder, shown(machine))
 }
 
 /// What the bot asks for with `ask`, if it is the bot that asks: such a
@@ -160,16 +208,25 @@ pub(crate) fn asked_by_bot(ask: &Ask) -> Option<&BotApproval> {
 /// The line that stays in the private chat once `approval` ended. `here` is
 /// this machine's name.
 pub(crate) fn ended_line(approval: &BotApproval, ended: &Ended, here: &str) -> String {
+    let how = match ended {
+        Ended::Allowed => "approved".to_owned(),
+        Ended::Refused => "refused".to_owned(),
+        Ended::Closed(why) => format!("closed, {why}"),
+    };
+    line(approval, &how, here)
+}
+
+/// The one that follows once the work of `approval` ended with no answer.
+pub(crate) fn stopped_line(approval: &BotApproval, here: &str) -> String {
+    line(approval, "stopped without an answer", here)
+}
+
+fn line(approval: &BotApproval, how: &str, here: &str) -> String {
     let who = approval.asker.as_ref().map_or("The bot", |it| &it.name);
     let what = match &approval.action {
         BotAction::StartWork(work) => format!("asked for work in {}", place(work, here)),
         // Rho makes only the kinds above.
         _ => "asked for something".to_owned(),
-    };
-    let how = match ended {
-        Ended::Allowed => "approved".to_owned(),
-        Ended::Refused => "refused".to_owned(),
-        Ended::Closed(why) => format!("closed, {why}"),
     };
     format!("{who} {what}: {how}")
 }
@@ -182,7 +239,12 @@ impl Bots {
         let shown = discord.flat_map(|discord| {
             discord.channels.iter().flat_map(|(id, channel)| {
                 let approvals = channel.approvals.iter();
-                approvals.map(|it| (it.id.clone(), discord.shown(*id, channel, it)))
+                approvals.map(|it| {
+                    (
+                        it.id.clone(),
+                        discord.shown(*id, channel, &it.ask, &it.work),
+                    )
+                })
             })
         });
         shown.collect()
