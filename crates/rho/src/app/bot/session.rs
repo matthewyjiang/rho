@@ -9,7 +9,8 @@ use std::{
     sync::{Arc, Mutex, MutexGuard, PoisonError},
 };
 
-use rho_sdk::SessionId;
+use rho_protocol::DaemonId;
+use rho_sdk::{SessionId, Workspace};
 use rho_tools::{workspace_walk, FileLimit, SeenFiles};
 
 use super::{
@@ -85,6 +86,9 @@ struct Turn {
     reacted: bool,
     /// Its reaction is all it meant to say: no message failed after it.
     reaction_answers: bool,
+    /// The linked machines that let a call of it wait in vain. It asks them
+    /// no more, so that one that is off holds an answer up once.
+    silent: BTreeSet<DaemonId>,
     reminder: Reminder,
 }
 
@@ -150,14 +154,29 @@ pub(super) fn as_resolved(path: &Path) -> Option<PathBuf> {
     crate::paths::same(&resolved, path).then_some(resolved)
 }
 
+/// Whether a channel that may read `folder` sees `path`, which is resolved:
+/// files and folders, as opening a pipe can wait for good.
+pub(super) fn shares(folder: &Path, path: &Path) -> bool {
+    std::fs::metadata(path).is_ok_and(|found| found.is_file() || found.is_dir())
+        && as_resolved(folder).is_some_and(|folder| workspace_walk::lists(&folder, path))
+}
+
+/// When `path` last changed, as a channel is told below what it reads.
+pub(super) fn changed(path: &Path) -> Option<String> {
+    let changed = std::fs::metadata(path).ok()?.modified().ok()?;
+    let changed = chrono::DateTime::<chrono::Local>::from(changed);
+    Some(format!(
+        "(Last changed {}.)",
+        changed.format("%Y-%m-%d %H:%M")
+    ))
+}
+
 impl FileLimit for ChannelSession {
     fn allows(&self, path: &Path) -> bool {
-        let shares = |folder: &PathBuf| {
-            as_resolved(folder).is_some_and(|folder| workspace_walk::lists(&folder, path))
-        };
         // Its memory also where Git ignores it, as it can write that.
+        let folders = self.0.bots.folders(self.0.channel);
         self.is_current()
-            && (self.is_memory(path) || self.0.bots.folders(self.0.channel).iter().any(shares))
+            && (self.is_memory(path) || folders.iter().any(|folder| shares(folder, path)))
     }
 
     fn allows_write(&self, path: &Path) -> bool {
@@ -166,12 +185,7 @@ impl FileLimit for ChannelSession {
     }
 
     fn note(&self, path: &Path) -> Option<String> {
-        let changed = std::fs::metadata(path).ok()?.modified().ok()?;
-        let changed = chrono::DateTime::<chrono::Local>::from(changed);
-        Some(format!(
-            "(Last changed {}.)",
-            changed.format("%Y-%m-%d %H:%M")
-        ))
+        changed(path)
     }
 }
 
@@ -187,6 +201,43 @@ impl ChannelSession {
         let own = self.0.bots.chat_folder();
         let is_own = as_resolved(&own).is_some_and(|own| path == own.join(memory::FILE));
         is_own && memory::is_alone(path)
+    }
+
+    pub(super) fn bots(&self) -> &Bots {
+        &self.0.bots
+    }
+
+    pub(super) fn channel_id(&self) -> ChannelId {
+        self.0.channel
+    }
+
+    /// Whether `machine` left a call of this turn without an answer.
+    pub(super) fn is_silent(&self, machine: &DaemonId) -> bool {
+        self.turn().silent.contains(machine)
+    }
+
+    pub(super) fn went_silent(&self, machine: &DaemonId) {
+        self.turn().silent.insert(machine.clone());
+    }
+
+    /// Where its tools look for a path, relative ones from `root`: anywhere,
+    /// as the limit says what is read and written, but on a network share only
+    /// in a folder the channel may read and in the one of the bot's memory,
+    /// whatever the session's mode.
+    pub(crate) fn workspace(&self, root: &Path) -> Option<Workspace> {
+        let workspace = Workspace::new(root).ok()?;
+        let workspace = workspace
+            .with_unrestricted_file_access()
+            .without_network_paths();
+        let Inner { bots, channel, .. } = &*self.0;
+        let folders = bots.folders(*channel).into_iter();
+        let folders = folders.chain([bots.chat_folder()]);
+        Some(folders.fold(workspace, |workspace, folder| {
+            workspace
+                .clone()
+                .with_granted_root(folder)
+                .unwrap_or(workspace)
+        }))
     }
 
     /// Whether it is the one that answers in its channel, which another may
@@ -244,7 +295,10 @@ impl ChannelSession {
     pub(crate) fn host_prompt(&self, seen: &SeenFiles) -> HostPrompt {
         let Inner { bots, channel, .. } = &*self.0;
         // Both read files, so before the lock.
-        let folders = bots.folders(*channel);
+        let here = bots.folders(*channel).into_iter();
+        let here = here.map(|folder| folder.display().to_string());
+        let there = bots.folders_there(*channel).into_iter();
+        let folders: Vec<_> = here.chain(there.map(|folder| folder.named())).collect();
         let memory = memory::read(&bots.chat_folder(), seen);
         let state = bots.state();
         let place = state.record.name().and_then(|name| {

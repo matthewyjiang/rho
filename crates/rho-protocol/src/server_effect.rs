@@ -175,6 +175,7 @@ impl BotCall {
         match self {
             // They ask Discord with a token that no use spends.
             Self::Channels(_) | Self::ChannelWriters(_) => Effect::Reads,
+            Self::LinkedFolder(_) | Self::LinkedRead(_) => Effect::Reads,
             Self::Add(_)
             | Self::Set(_)
             | Self::Open(_)
@@ -355,14 +356,14 @@ impl StreamRequest {
     pub(crate) fn effect(&self) -> Effect {
         match self {
             Self::Watch(WatchRequest::Config(_) | WatchRequest::Models(_))
-            | Self::Jobs(_)
+            | Self::Jobs(..)
             | Self::Triggers(_)
             | Self::Bot(_) => Effect::Reads,
             // `SharedStore::get` may save recovered state and write
             // `config.toml`.
             Self::Watch(WatchRequest::Shared(_)) => Effect::Changes,
             // An observe restores a worktree as `rho/session/history` does.
-            Self::Attach(AttachRequest::Attach(_) | AttachRequest::Observe(_))
+            Self::Attach(AttachRequest::Attach(_) | AttachRequest::Observe(_), _)
             | Self::Login(_)
             | Self::McpLogin(_)
             | Self::RuntimeLogin(..)

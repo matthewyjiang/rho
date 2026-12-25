@@ -1,6 +1,11 @@
 //! The machine's bot as its sessions see it (see `crate::app::bot`).
 
-use std::{future::Future, path::Path, sync::Arc, time::Duration};
+use std::{
+    future::Future,
+    path::{Path, PathBuf},
+    sync::Arc,
+    time::Duration,
+};
 
 use rho_protocol::{
     self as wire, ErrorCode, IdleWake, PermissionMode, RpcError, SecretAsks, SessionNewParams,
@@ -14,7 +19,7 @@ use super::{
     grant::OpenWith,
     new::Opener,
     open::Opening,
-    reopen::{parse_session, FirstTurn},
+    reopen::{parse_session, saved_workspace, FirstTurn},
     ForgeRegistry, LoadedSession, Sessions,
 };
 use crate::{
@@ -26,7 +31,7 @@ use crate::{
     caller_context::CallerContext,
     credential_store::UntrackedCredentialStore,
     hooks::{Presence, Watch},
-    paths::{bot_place, BotPlace},
+    paths::{bot_folder, bot_place, BotPlace},
     quiet_compaction::AGENT_LIFETIME,
     session::SessionOrigin,
     workspace::{HooksSaid, ProjectTrust},
@@ -135,6 +140,24 @@ impl Sessions {
 
     pub(in crate::app::daemon_host) fn has_bot(&self) -> bool {
         self.bot.is_some()
+    }
+
+    /// Whether `folder` is the private chat's, also while the bot is off.
+    pub(in crate::app::daemon_host) fn is_chat_folder(&self, folder: &Path) -> bool {
+        bot_folder(folder, &self.rho_home) == Some(BotPlace::Chat)
+    }
+
+    /// The folder session `id` works in; `SessionNotFound` for none here.
+    pub(in crate::app::daemon_host) async fn folder_of(
+        &self,
+        id: &wire::SessionId,
+    ) -> Result<PathBuf, RpcError> {
+        let id = parse_session(id)?;
+        let loaded = self.loaded().get(&id).cloned();
+        match loaded {
+            Some(session) => Ok(session.workspace.clone()),
+            None => saved_workspace(&id).await,
+        }
     }
 
     /// The session of the bot that talks in `place`, loaded: the one that

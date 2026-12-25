@@ -8,7 +8,7 @@ use tokio::sync::watch;
 
 use crate::methods::*;
 use crate::{
-    server_calls::{answer, Answer},
+    server_calls::{answer, refuse, Answer},
     server_codec::{decode_params, unsupported},
     ErrorCode, RpcError,
 };
@@ -165,6 +165,10 @@ pub(crate) enum BotCall {
     ChannelWriters(BotChannelParams),
     ChannelLevel(BotChannelLevelParams),
     ChannelCanRead(BotChannelCanReadParams),
+    /// A linked machine's, which [`crate::LinkedService`] answers.
+    LinkedFolder(BotLinkedFolderParams),
+    /// As [`Self::LinkedFolder`].
+    LinkedRead(BotLinkedReadParams),
 }
 
 impl BotCall {
@@ -198,6 +202,10 @@ impl BotCall {
             BOT_CHANNEL_CAN_READ => {
                 decode_params::<BotChannelCanRead>(params).map(Self::ChannelCanRead)
             }
+            BOT_LINKED_FOLDER => {
+                decode_params::<BotLinkedFolderAsked>(params).map(Self::LinkedFolder)
+            }
+            BOT_LINKED_READ => decode_params::<BotLinkedRead>(params).map(Self::LinkedRead),
             method => Err(RpcError::new(
                 ErrorCode::MethodNotFound,
                 format!("unknown method {method}"),
@@ -233,6 +241,18 @@ impl BotCall {
             Self::ChannelCanRead(params) => {
                 answer::<BotChannelCanRead, _>(|| service.set_can_read(params))
             }
+            // A linked machine's never comes here: `ServiceCall::run_linked`
+            // answers it.
+            Self::LinkedFolder(_) => refuse(for_linked_machines(BOT_LINKED_FOLDER)),
+            Self::LinkedRead(_) => refuse(for_linked_machines(BOT_LINKED_READ)),
         }
     }
+}
+
+/// The refusal of `method` to anyone but a linked machine.
+fn for_linked_machines(method: &str) -> RpcError {
+    RpcError::new(
+        ErrorCode::InvalidRequest,
+        format!("only a linked machine's own connection calls {method}"),
+    )
 }

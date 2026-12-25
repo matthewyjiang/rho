@@ -34,7 +34,8 @@ async fn a_channel_writes_the_memory_and_nothing_else() {
     let own = bot_folder.join(FILE);
     let shared = tempfile::tempdir().unwrap();
     let shared = crate::paths::canonicalize(shared.path()).unwrap();
-    bots.set_can_read(CHANNEL, &shared, true).unwrap();
+    bots.set_can_read(CHANNEL, &shared, /*allowed*/ true)
+        .unwrap();
     let others = [
         folder.join(FILE),
         folder.join("AGENTS.md"),

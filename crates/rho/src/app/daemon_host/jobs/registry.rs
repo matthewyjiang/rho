@@ -194,6 +194,11 @@ impl JobRegistry {
         };
         {
             let mut jobs = registry.lock();
+            for record in jobs.values() {
+                if let Some(made) = record.made_worktree() {
+                    made.remember();
+                }
+            }
             registry.interrupt_unfinished(&mut jobs);
             registry.forget_ended_runs(&mut jobs);
             for record in jobs.values_mut() {
