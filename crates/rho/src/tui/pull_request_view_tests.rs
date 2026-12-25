@@ -198,7 +198,7 @@ fn lists_the_family_once_the_jobs_can_be_read() {
         CommentDrafts::default(),
         /*under_way*/ None,
     );
-    view.scope = Scope::Deciding(None);
+    view.scope = Scope::Deciding(/*tree*/ None);
     view.show_tree(Err("the daemon is not connected".into()));
     assert!(view.follows_jobs());
     assert_eq!(view.footer(/*width*/ 80), "Esc close", "no other key works");
@@ -246,7 +246,7 @@ fn lists_more_than_a_few_once_they_are_known() {
         let drafts = CommentDrafts::default();
         let mut view =
             PullRequestView::new(set, /*shown*/ None, drafts, /*under_way*/ None);
-        view.scope = Scope::Deciding(None);
+        view.scope = Scope::Deciding(/*tree*/ None);
         view.show_tree(Ok(Tree {
             members: vec![Member {
                 session: SessionId::new("top"),

@@ -3,8 +3,9 @@ use std::collections::HashMap;
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use pretty_assertions::assert_eq;
 use rho_protocol::{
-    BranchLookup, BranchPullRequest, LinkedPullRequest, PullRequestId, PullRequestLinkOrigin,
-    PullRequestRollup, PullRequestState, PullRequestSummary, SessionId, SessionPullRequests,
+    BranchLookup, BranchPullRequest, HostPath, LinkedPullRequest, PullRequestId,
+    PullRequestLinkOrigin, PullRequestRollup, PullRequestState, PullRequestSummary,
+    PullRequestTrouble, RepoPullRequest, SessionId, SessionPullRequests,
 };
 
 use super::{List, ListKey};
@@ -120,19 +121,69 @@ fn selecting_one_takes_it_out_of_its_fold() {
     }
 }
 
-// Covers: a session alone waits for a read of what it holds already, or one
-// that holds nothing yet is said to have none.
+// Covers: a list with no rows says there are none before that is known, or
+// says neither that a lookup failed nor why it will not go on.
 // Owner: pure logic.
 #[test]
-fn a_session_alone_is_read_once_its_own_are_known() {
-    let known = BranchPullRequest::new(None, BranchLookup::NotGit, None);
-    for (branch, read) in [(Some(known), true), (None, false)] {
+fn a_list_with_no_rows_says_why_once_nothing_is_looked_up() {
+    let failed = || {
+        Some(PullRequestTrouble::Failed {
+            message: "signed out".into(),
+        })
+    };
+    let holding = |lookup, trouble| {
+        let not_git = BranchPullRequest::new(None, BranchLookup::NotGit, None);
+        let branch = BranchPullRequest::new(Some("fix".into()), lookup, trouble);
+        let repo = RepoPullRequest::new(HostPath::new("/w/a"), branch);
+        SessionPullRequests::new(Some(not_git), Vec::new()).with_repos(
+            vec![repo],
+            /*repos_left_out*/ 12,
+            /*repos_cut_short*/ false,
+        )
+    };
+    let looking = || holding(BranchLookup::Looking, None);
+    let none = || holding(BranchLookup::None, None);
+    let troubled = || holding(BranchLookup::Looking, failed());
+    // The top session's set, that of its child if it has one and is read,
+    // whether it loads, and whether it says why the lookup failed.
+    for (top, child, loading, says_why) in [
+        (SessionPullRequests::default(), None, true, false),
+        (looking(), None, true, false),
+        (none(), None, false, false),
+        (troubled(), None, false, true),
+        (none(), Some(None), true, false),
+        (
+            SessionPullRequests::default(),
+            Some(Some(none())),
+            true,
+            false,
+        ),
+        (none(), Some(Some(none())), false, false),
+        (none(), Some(Some(troubled())), false, true),
+    ] {
         let mut tree = list().tree;
-        tree.members.truncate(1);
-        // Its only other is a lead, whose work is not listed.
-        tree.leads = vec!["lead".into()];
-        let list = List::new(tree, SessionPullRequests::new(branch, Vec::new()));
-        assert_eq!(list.is_read(), read);
+        if child.is_none() {
+            tree.members.truncate(1);
+            // Its only other is a lead, whose work is not listed.
+            tree.leads = vec!["lead".into()];
+        }
+        let case = format!("{top:?} {child:?}");
+        let has_child = child.is_some();
+        let mut list = List::new(tree, top.clone());
+        if has_child {
+            answer(&mut list, vec![("top", top)]);
+        }
+        if let Some(Some(child)) = child {
+            answer(&mut list, vec![("child", child)]);
+        }
+        assert_eq!(list.is_loading(), loading, "{case}");
+        let text = list.no_rows_text(/*now*/ 0);
+        assert_eq!(text.contains("signed out"), says_why, "{case}: {text}");
+
+        assert!(list.stopped("it ended"), "{case}");
+        assert!(!list.stopped("it ended"), "{case}: told twice");
+        let text = list.no_rows_text(/*now*/ 0);
+        assert_eq!(text.contains("it ended"), loading, "{case}: {text}");
     }
 }
 

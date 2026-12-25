@@ -23,12 +23,12 @@ use super::{
         listed_pull_requests::{Answered, ListedPullRequests},
         overlay_panel::PanelState,
         panel_text::indented_wrapped_lines,
-        pull_request_set::take_summary,
+        pull_request_set::{branches, is_looking, take_summary},
         pull_requests::LIST_EVERY,
         render::{display_width, truncate_keep_end, truncate_one_line},
         Theme,
     },
-    listed::listed,
+    listed::{listed, none_text},
     prompt::Linker,
     rows::{fold_of, gather, rows, Key, Listing, Naming, Rank, Row},
     tree::{Member, Tree},
@@ -179,6 +179,46 @@ impl List {
 
     pub(super) fn is_read(&self) -> bool {
         self.read
+    }
+
+    /// Whether a list with no rows may get some yet: a session was not read,
+    /// or a branch is still looked up for the first time.
+    fn is_loading(&self) -> bool {
+        let mut members = self.tree.members.iter();
+        let unknown = |member: &Member| match self.set_of(&member.session) {
+            // The daemon has not looked at its folder yet, or at a branch.
+            Some(set) => set.branch.is_none() || is_looking(set),
+            None => !self.pull_requests.is_missing(&member.session),
+        };
+        // Until a read, no row shows whatever is held.
+        !self.read || members.any(unknown)
+    }
+
+    /// What to say in place of rows. `now` is in unix seconds.
+    fn no_rows_text(&self, now: i64) -> String {
+        if self.read && !self.filter.is_empty() {
+            return "No matches".to_owned();
+        }
+        if self.is_loading() {
+            return match &self.unread {
+                Some(why) => format!("could not read pull requests: {why}"),
+                None => "Loading".to_owned(),
+            };
+        }
+        // One session says why it has none; of several, one that failed to
+        // look does.
+        let alone = self.tree.members.len() == 1;
+        let sets = self.tree.members.iter();
+        sets.filter_map(|member| self.set_of(&member.session))
+            .find(|set| alone || branches(set).any(|branch| branch.trouble.is_some()))
+            .map_or_else(|| "No pull requests".to_owned(), |set| none_text(set, now))
+    }
+
+    /// Nothing more is read, and `why`. Returns whether that is news.
+    pub(super) fn stopped(&mut self, why: &str) -> bool {
+        let news = self.unread.as_deref() != Some(why);
+        self.unread = Some(why.to_owned());
+        news
     }
 
     /// The list's own session.
@@ -405,12 +445,7 @@ impl List {
             lines.push(self.row_line(row, index == at, naming, number_columns, width));
         }
         if rows.is_empty() {
-            let text = match (&self.unread, self.read, self.filter.is_empty()) {
-                (Some(why), false, _) => format!("could not read pull requests: {why}"),
-                (None, false, _) => "Loading".to_owned(),
-                (_, true, true) => "No pull requests".to_owned(),
-                (_, true, false) => "No matches".to_owned(),
-            };
+            let text = self.no_rows_text(chrono::Utc::now().timestamp());
             lines.extend(indented_wrapped_lines(&text, 1, width, Theme::dim()));
         }
         if let (true, Some(text)) = (self.filter.is_empty(), self.not_listed()) {

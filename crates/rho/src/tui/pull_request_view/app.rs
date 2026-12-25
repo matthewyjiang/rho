@@ -19,6 +19,9 @@ use super::{
     CommentDrafts, PullRequestView, Scope,
 };
 
+/// Why nothing more is read once the followed session is gone.
+const ENDED: &str = "the session ended";
+
 /// A finished show.
 #[derive(Debug)]
 pub(in crate::tui) struct Shown {
@@ -48,7 +51,7 @@ impl App {
             view.show_detail(Box::new(detail.clone()));
         }
         if matches!(self.pull_request_subject(), Some(Subject::Session(_))) {
-            view.scope = Scope::Deciding(None);
+            view.scope = Scope::Deciding(/*tree*/ None);
             // One for a list closed since is not all of this one's.
             self.tasks.abort(|id| *id == TaskId::PullRequestList);
             self.owe_daemon_jobs();
@@ -126,8 +129,11 @@ impl App {
             changed = true;
         }
         if subject.is_none() && view.unread.is_none() {
-            view.unread = Some("the session ended".to_owned());
+            view.unread = Some(ENDED.to_owned());
             changed = true;
+        }
+        if let (None, Some(list)) = (&followed, view.list_mut()) {
+            changed |= list.stopped(ENDED);
         }
         let wanted = view.wanted.take();
         let due = view
