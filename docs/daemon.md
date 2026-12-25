@@ -246,7 +246,7 @@ If that turn ends any other way, such as when you cancel it or it fails, the mes
 
 The daemon never saves a client's environment. So after it stopped or restarted, a waiting message runs without the variables of the client that sent it: in the environment of the client that opens the session first, or, when the daemon runs the message by itself, in your login shell's.
 
-The daemon keeps waiting messages in `<rho home>/daemon/queues/`, one file per session. Deleting a session deletes its file. A session deleted without the daemon, or whose files were moved away, loses it at the daemon's next check, as it does its [pull requests](#pull-requests).
+The daemon keeps waiting messages in `<rho home>/daemon/queues/`, one file per session. A file it can't read, such as one a newer Rho saved before you went back to an older one, is kept there as `<session id>.unreadable` (a second one as `<session id>.unreadable-2`, and so on), and the session tells you its path when you next open it; those messages don't run. Deleting a session deletes its files. A session deleted without the daemon, or whose files were moved away, loses them at the daemon's next check, as it does its [pull requests](#pull-requests).
 
 ### Unloading idle sessions
 

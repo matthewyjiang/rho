@@ -29,6 +29,7 @@ use crate::{
     session::SessionPersistence,
 };
 
+mod aside;
 mod change;
 mod load;
 mod message;
@@ -49,6 +50,9 @@ pub(super) struct Queues {
     dir: PathBuf,
     sessions: Weak<Sessions>,
     queues: Mutex<HashMap<SessionId, Arc<Queue>>>,
+    /// The files that did not read, until their session told of them (see
+    /// [`aside`]).
+    untold: Mutex<HashMap<SessionId, Vec<PathBuf>>>,
 }
 
 impl Queues {
@@ -56,8 +60,10 @@ impl Queues {
     /// `jobs` leave them, whose messages `sessions` runs.
     pub(super) fn open(state_dir: &Path, jobs: &JobRegistry, sessions: Weak<Sessions>) -> Self {
         let dir = state_dir.join("queues");
+        let found = store::read_all(&dir);
         let queues =
-            store::read_all(&dir)
+            found
+                .queues
                 .into_iter()
                 .map(|(id, saved)| {
                     let last = match jobs.session_job(&id) {
@@ -81,6 +87,7 @@ impl Queues {
             dir,
             sessions,
             queues: Mutex::new(queues),
+            untold: Mutex::new(found.untold),
         }
     }
 
@@ -113,6 +120,7 @@ impl Queues {
     ///
     /// When a file on disk may still hold their text; call it again then.
     pub(super) fn forget(&self, id: &SessionId) -> io::Result<()> {
+        self.untold().remove(id);
         let queue = self.lock().remove(id);
         if let Some(queue) = queue {
             queue.edit(|state| state.messages.clear());
@@ -133,13 +141,14 @@ impl Queues {
         })
     }
 
-    /// The sessions in which messages wait.
+    /// The sessions in which messages wait, or that are yet to tell of a
+    /// file that did not read.
     pub(super) fn sessions(&self) -> Vec<SessionId> {
-        self.lock()
-            .iter()
-            .filter(|(_, queue)| !queue.is_empty())
-            .map(|(id, _)| id.clone())
-            .collect()
+        let mut sessions: Vec<_> = self.untold().keys().cloned().collect();
+        let queues = self.lock();
+        let waiting = queues.iter().filter(|(_, queue)| !queue.is_empty());
+        sessions.extend(waiting.map(|(id, _)| id.clone()));
+        sessions
     }
 
     /// The sessions whose queue runs on.
@@ -162,6 +171,10 @@ impl Queues {
     fn lock(&self) -> MutexGuard<'_, HashMap<SessionId, Arc<Queue>>> {
         // Only ever inserted into or removed from whole.
         self.queues.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn untold(&self) -> MutexGuard<'_, HashMap<SessionId, Vec<PathBuf>>> {
+        self.untold.lock().unwrap_or_else(PoisonError::into_inner)
     }
 }
 

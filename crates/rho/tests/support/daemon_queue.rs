@@ -4,8 +4,9 @@
 use pretty_assertions::assert_eq;
 use rho_protocol::{
     methods::{SessionAttachQueried, SessionPromptQueried},
-    Client, ContentBlock, DaemonNotification, IdempotencyKey, QueuedMessage, SessionAttachParams,
-    SessionEvent, SessionId, SessionPromptParams, SessionPromptQuery, SessionQueue, TurnId,
+    Client, ContentBlock, DaemonNotification, IdempotencyKey, Notifications, QueuedMessage,
+    SessionAttachParams, SessionAttachQuery, SessionEvent, SessionId, SessionPromptParams,
+    SessionPromptQuery, SessionQueue, TurnId,
 };
 
 use super::sessions::{settled_job, Sandbox, DEADLINE};
@@ -37,6 +38,29 @@ async fn queue(
 /// What a client that attaches to `session` now is told: its queue, and the
 /// text of each user message of its conversation.
 async fn attached(sandbox: &Sandbox, session: &SessionId) -> (Option<SessionQueue>, Vec<String>) {
+    let (queue, events, _) = follow(sandbox, session, |attach| attach).await;
+    let blocks = events.into_iter().flat_map(|event| match event {
+        SessionEvent::UserMessage { content, .. } => content,
+        _ => Vec::new(),
+    });
+    let texts = blocks.filter_map(|block| match block {
+        ContentBlock::Text { text } => Some(text),
+        _ => None,
+    });
+    (queue, texts.collect())
+}
+
+/// A client that attaches to `session` now, its request as `with` makes it:
+/// the queue and the replay it gets, and what it goes on hearing.
+async fn follow(
+    sandbox: &Sandbox,
+    session: &SessionId,
+    with: impl FnOnce(SessionAttachQuery) -> SessionAttachQuery,
+) -> (
+    Option<SessionQueue>,
+    Vec<SessionEvent>,
+    (Client, Notifications),
+) {
     let (client, mut notifications) = sandbox.connect_following().await;
     let params = SessionAttachParams {
         session: session.clone(),
@@ -45,10 +69,10 @@ async fn attached(sandbox: &Sandbox, session: &SessionId) -> (Option<SessionQueu
         setup: Default::default(),
     };
     let answer = client
-        .request::<SessionAttachQueried>(&params.into())
+        .request::<SessionAttachQueried>(&with(params.into()))
         .await
         .unwrap();
-    let mut texts = Vec::new();
+    let mut events = Vec::new();
     for _ in 0..answer.response.replay_events {
         let replayed = tokio::time::timeout(DEADLINE, notifications.recv())
             .await
@@ -56,14 +80,9 @@ async fn attached(sandbox: &Sandbox, session: &SessionId) -> (Option<SessionQueu
         let Some(DaemonNotification::SessionEvent(params)) = replayed else {
             panic!("expected a replayed event, got {replayed:?}");
         };
-        if let SessionEvent::UserMessage { content, .. } = params.event {
-            texts.extend(content.into_iter().filter_map(|block| match block {
-                ContentBlock::Text { text } => Some(text),
-                _ => None,
-            }));
-        }
+        events.push(params.event);
     }
-    (answer.queue, texts)
+    (answer.queue, events, (client, notifications))
 }
 
 async fn queue_of(sandbox: &Sandbox, session: &SessionId) -> Option<SessionQueue> {
@@ -258,6 +277,70 @@ async fn a_queued_message_outlives_a_killed_daemon_and_runs_once() {
             vec!["hello".to_owned(), "later".to_owned()],
             None,
         ),
+        "log:\n{}",
+        sandbox.isolated.daemon_log()
+    );
+}
+
+// Covers: a queue file this Rho can't read, as one a newer Rho saved. The
+// session says so, with the path the messages are kept in, to the first
+// person who opens it: a client that shows nothing leaves it to say, and the
+// next daemon does not say it again.
+// Kills: messages that are gone with only the log saying so.
+// Owner: daemon session queue (`sessions/queue/aside.rs`).
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_session_tells_once_that_its_queue_did_not_read() {
+    let sandbox = Sandbox::new();
+    let (mut daemon, client) = sandbox.spawn_daemon(sandbox.rho("delay"), &[]).await;
+    let session = sandbox.new_session(&client).await;
+    queue(&sandbox, &client, &session, "hello").await;
+    assert!(queue(&sandbox, &client, &session, "later").await.1);
+    drop(client);
+    daemon.kill().unwrap();
+    daemon.wait().unwrap();
+    let queues = sandbox.isolated.rho_home().join("daemon").join("queues");
+    let file = queues.join(format!("{session}.json"));
+    let saved = std::fs::read_to_string(&file).unwrap();
+    let newer = saved.replacen('{', r#"{"of_a_newer_rho":1,"#, 1);
+    std::fs::write(&file, &newer).unwrap();
+
+    let notices = |events: Vec<SessionEvent>| {
+        let notices = events.into_iter().filter_map(|event| match event {
+            SessionEvent::Notice { text } => Some(text),
+            _ => None,
+        });
+        notices.collect::<Vec<_>>()
+    };
+
+    let (mut daemon, client) = sandbox.spawn_daemon(sandbox.rho("fixed"), &[]).await;
+    follow(&sandbox, &session, SessionAttachQuery::unattended).await;
+    let (_, after_nobody, _) = follow(&sandbox, &session, SessionAttachQuery::unattended).await;
+    let (_, _, (_person, mut hears)) = follow(&sandbox, &session, |attach| attach).await;
+    let told = loop {
+        let heard = tokio::time::timeout(DEADLINE, hears.recv()).await;
+        let heard = heard.expect("the session tells of the file");
+        if let DaemonNotification::SessionEvent(params) = heard.expect("it stays connected") {
+            if let SessionEvent::Notice { text } = params.event {
+                break text;
+            }
+        }
+    };
+    let (_, path) = told.split_once("kept in ").unwrap();
+    drop(client);
+    daemon.kill().unwrap();
+    daemon.wait().unwrap();
+    // What the first client of the next daemon was told, the second replays.
+    let _client = sandbox.start_daemon("fixed").await;
+    follow(&sandbox, &session, |attach| attach).await;
+    let (_, after_told, _) = follow(&sandbox, &session, |attach| attach).await;
+
+    assert_eq!(
+        (
+            notices(after_nobody),
+            std::fs::read_to_string(path).unwrap(),
+            notices(after_told)
+        ),
+        (vec![], newer, vec![]),
         "log:\n{}",
         sandbox.isolated.daemon_log()
     );
