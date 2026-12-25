@@ -37,7 +37,6 @@ use std::{
     collections::HashMap,
     path::{Path, PathBuf},
     sync::{atomic::AtomicBool, Arc, Mutex, MutexGuard, PoisonError, Weak},
-    time::Duration,
 };
 
 use rho_protocol::{RpcError, SessionCancelParams, SessionCancelResponse, TurnOutcome};
@@ -467,6 +466,8 @@ struct TurnSlot {
     /// turn that arms a T3 wake watcher replaces it once more as its run
     /// ends, so a later cancel still reaches its host calls.
     cancel: CancellationToken,
+    /// The last turn's end, while a lookup may still mark the session for it.
+    settling: Option<marks::Settling>,
     /// What the session's current or last turn runs, which decides what a
     /// prompt sent while it runs does. A prompt sets it as its turn starts.
     kind: TurnKind,
@@ -503,15 +504,6 @@ enum TurnKind {
     /// sent meanwhile, as T3 Code sends once restarted after its `rho acp`
     /// was killed, cancels the wait and runs once it ended, resuming it.
     WakeWait,
-}
-
-/// Times out input request `id` of `session` after `after`, unless the
-/// request closed or was held by then, or the daemon dropped the session.
-async fn time_out(session: Weak<LoadedSession>, id: rho_protocol::InputRequestId, after: Duration) {
-    tokio::time::sleep(after).await;
-    if let Some(session) = session.upgrade() {
-        session.change_inputs(|inputs| inputs.time_out(id));
-    }
 }
 
 /// Whether a session being added is new to the daemon or one it reopened,
@@ -630,6 +622,7 @@ impl LoadedSession {
                 guest: None,
                 active: None,
                 cancel: CancellationToken::new(),
+                settling: None,
                 kind: TurnKind::Prompt,
                 keys,
                 residency: Residency::InUse,

@@ -7,6 +7,8 @@ use std::{
     sync::{Arc, Mutex, PoisonError},
 };
 
+use tokio::sync::{watch, Notify};
+
 use super::{
     gh::{Forge, ReadError, GH_ACTIONS},
     model::{
@@ -24,12 +26,14 @@ pub(crate) const DEFAULT_BRANCH: &str = "main";
 /// the way GitHub would answer that plan, and records each plan it was
 /// asked. Every repository's default branch is [`DEFAULT_BRANCH`]. A
 /// failure queued with [`Self::fail_next`] answers the next read instead,
-/// and one that [`Self::hang`]s answers none. It holds a sign-in for every
+/// and one that [`Self::hang`]s answers none until it [`Self::resume`]s. It holds a sign-in for every
 /// host unless [`Self::sign_out`] says otherwise.
 #[derive(Default)]
 pub(crate) struct ScriptedForge {
     world: Mutex<World>,
     asked: Mutex<Vec<FetchPlan>>,
+    hangs: watch::Sender<bool>,
+    waited_on: Notify,
 }
 
 #[derive(Default)]
@@ -39,7 +43,6 @@ struct World {
     branches: HashMap<BranchId, PrId>,
     failures: VecDeque<ReadError>,
     budget: Option<Budget>,
-    hangs: bool,
     signed_out: bool,
 }
 
@@ -158,9 +161,27 @@ impl ScriptedForge {
         self.world().failures.push_back(error);
     }
 
+    /// The next read fails as one past its deadline does. For tests outside
+    /// this module, which cannot name a [`ReadError`].
+    pub(crate) fn time_out_next(&self) {
+        self.fail_next(ReadError::Failed("timed out".into()));
+    }
+
     /// No read is answered from now on, as from a host that is down.
     pub(crate) fn hang(&self) {
-        self.world().hangs = true;
+        self.hangs.send_replace(true);
+    }
+
+    /// Resolves once a read hangs.
+    pub(crate) async fn waited_on(&self) {
+        self.waited_on.notified().await;
+    }
+
+    /// Every read is answered again. Resolves once those that hang got their
+    /// answer, or were dropped.
+    pub(crate) async fn resume(&self) {
+        self.hangs.send_replace(false);
+        self.hangs.closed().await;
     }
 
     /// It holds no sign-in from now on.
@@ -255,8 +276,14 @@ impl Forge for ScriptedForge {
         _host: &'a str,
         plan: &'a FetchPlan,
     ) -> Pin<Box<dyn Future<Output = Result<Batch, ReadError>> + Send + 'a>> {
-        if self.world().hangs {
-            return Box::pin(future::pending());
+        let mut hangs = self.hangs.subscribe();
+        if *hangs.borrow() {
+            self.waited_on.notify_one();
+            return Box::pin(async move {
+                let resumed = hangs.wait_for(|hangs| !hangs).await;
+                drop(resumed.expect("the forge outlives its reads"));
+                self.answer(plan)
+            });
         }
         Box::pin(future::ready(self.answer(plan)))
     }
