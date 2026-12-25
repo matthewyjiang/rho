@@ -360,18 +360,6 @@ impl SettingsWords {
     }
 }
 
-/// Looks again whether the sessions that call the person are still there,
-/// also for work that outlives a borrow of the session.
-#[derive(Clone)]
-pub(super) struct SessionCallsRecheck(mpsc::UnboundedSender<Control>);
-
-impl SessionCallsRecheck {
-    pub(super) fn ask(&self) {
-        // Once the requests ended, nothing calls.
-        let _ = self.0.send(Control::Read(Read::SessionCalls));
-    }
-}
-
 pub(super) struct DaemonRequests {
     sender: mpsc::UnboundedSender<Request>,
     pub(super) views: mpsc::UnboundedReceiver<DaemonView>,
@@ -781,10 +769,6 @@ impl DaemonRequests {
         self.control
             .send(Control::Read(Read::Jobs))
             .map_err(|_| anyhow::anyhow!(LOST))
-    }
-
-    pub(super) fn session_calls_recheck(&self) -> SessionCallsRecheck {
-        SessionCallsRecheck(self.control.clone())
     }
 
     pub(super) fn request_processes(

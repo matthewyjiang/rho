@@ -8,7 +8,7 @@ use super::*;
 use crate::{
     app::{
         daemon_host::{
-            jobs::{JobRegistry, JobStore},
+            jobs::{JobRegistry, JobStore, Presence},
             sessions::{test_sessions::files, worktree_delete::Step},
         },
         pull_requests::ScriptedForge,
@@ -252,6 +252,32 @@ async fn a_prune_removes_a_worktree_and_the_merged_one_added_from_it() {
             (inner, merged(), false),
         ]
     );
+}
+
+// Covers: a deleted session's worktree still counts as the session's, so the
+// daemon's own pass removes it once merged and clean, on Windows too, where
+// it keeps every worktree no session owns; the delete itself runs no git.
+// Owner: daemon worktree cleanup, what the daemon keeps of a session.
+#[tokio::test]
+async fn a_deleted_sessions_worktree_is_pruned_as_its_own() {
+    let home = TempDir::new().unwrap();
+    let (repository, sessions) = repository_and_sessions(&home);
+    let path = session_worktree(&sessions, &repository, 1).await;
+    let job = sessions.jobs.list().remove(0);
+
+    sessions.forget_session(job.subject.session().unwrap());
+    let deleted = (path.exists(), sessions.jobs.get(&job.id).unwrap().presence);
+    let reports = sessions
+        .prune_worktrees(Pass {
+            prune: Prune::Daily,
+            measure: false,
+        })
+        .await
+        .unwrap();
+
+    assert_eq!(deleted, (true, Presence::Deleted));
+    assert_eq!(outcomes(reports), vec![(path, merged(), false)]);
+    assert_eq!(sessions.jobs.get(&job.id), None);
 }
 
 /// The `kind` of each report's verdict.

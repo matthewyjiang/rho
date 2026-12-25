@@ -27,8 +27,6 @@ pub(super) enum Read {
     ChildSessions(crate::tui::child_sessions::Lookup),
     Mcp,
     Jobs,
-    /// Which sessions still call the person; answered only if that changed.
-    SessionCalls,
     /// The session's processes, and the output named, if any.
     Processes(Option<ProcessOutputParams>),
     /// The session's ended background work.
@@ -76,7 +74,6 @@ impl Read {
                 })
             }
             Self::Jobs => jobs.read(target, daemon, views).await,
-            Self::SessionCalls => return jobs.recheck_calls().await,
             Self::Processes(output) => {
                 let answer = on_attachment(&mut target, |link, session| {
                     let output = output.clone();

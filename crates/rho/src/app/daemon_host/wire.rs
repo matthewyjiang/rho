@@ -146,6 +146,8 @@ pub(super) fn job_summary(
         agent,
         title,
         keeping: _,
+        // One whose session is not there is not listed at all.
+        presence: _,
         // Not on the wire yet: the notices it makes are.
         word: _,
         // Not on the wire: the notices it makes are.
