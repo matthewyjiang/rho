@@ -109,14 +109,37 @@ pub(super) fn config_flags(cli: &Cli) -> Vec<&'static str> {
 /// The flags given that are for a session, beside those [`validate`] refuses
 /// with any command.
 fn session_flags(cli: &Cli) -> Vec<&'static str> {
+    // Each by name, so that a new one is refused or left out on purpose.
+    let Cli {
+        agent,
+        add_dirs,
+        no_tools,
+        no_system_prompt,
+        no_subagents,
+        minimal,
+        // In `config_flags`.
+        provider: _,
+        model: _,
+        config: _,
+        auth: _,
+        reasoning: _,
+        permission_mode: _,
+        save: _,
+        // Refused in `validate` with any command.
+        no_save: _,
+        resume: _,
+        continue_latest: _,
+        prompt: _,
+        command: _,
+    } = cli;
     let mut flags = config_flags(cli);
     flags.extend(given([
-        ("--agent", cli.agent.is_some()),
-        ("--add-dir", !cli.add_dirs.is_empty()),
-        ("--no-tools", cli.no_tools),
-        ("--no-system-prompt", cli.no_system_prompt),
-        ("--no-subagents", cli.no_subagents),
-        ("--minimal", cli.minimal),
+        ("--agent", agent.is_some()),
+        ("--add-dir", !add_dirs.is_empty()),
+        ("--no-tools", *no_tools),
+        ("--no-system-prompt", *no_system_prompt),
+        ("--no-subagents", *no_subagents),
+        ("--minimal", *minimal),
     ]));
     flags
 }

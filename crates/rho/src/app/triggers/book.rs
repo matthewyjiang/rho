@@ -13,7 +13,7 @@ use super::{
     limits::{admit_trigger, SHORTEST_EVERY, TRIGGERS},
     record::{parse, runs_at, By, Check, Record, Refused},
     rights::permit_limit,
-    run::{LastRun, Opened, Pending, Run, RunEnd},
+    run::{LastRun, Opened, Pending, Run, RunTurn},
     seen::{fitted, Seen},
 };
 
@@ -223,7 +223,7 @@ impl Book {
             if record.checking.is_some() {
                 continue;
             }
-            // Due as before once it may be tried again.
+            // Tried again after that, though its next time is far off.
             if let Some(until) = record.waits_until(now) {
                 sooner(until);
                 continue;
@@ -233,9 +233,12 @@ impl Book {
                 Look::At(at) => {
                     record.since = since;
                     sooner(at);
-                    continue;
+                    if !record.may_retry(now) {
+                        continue;
+                    }
+                    None
                 }
-                Look::Due(due) => due,
+                Look::Due(due) => Some(due),
             };
             // Of a clock set back meanwhile, nothing but the gap counts.
             let gone = self.started.map_or(START_GAP, |at| at.abs_diff(now));
@@ -250,14 +253,16 @@ impl Book {
                 continue;
             }
             self.started = Some(now);
-            step = Some(match record.check(Some(due)) {
+            // One tried again has its lines already.
+            let check = due.and_then(|due| record.check(Some(due)));
+            step = Some(match check {
                 Some(check) => {
                     record.checking = Some(since);
                     Step::Check(check)
                 }
                 None => {
                     record.since = since;
-                    record.wait_with(String::new(), Some(due), now);
+                    record.wait_with(String::new(), due, now);
                     Step::Waits(record.trigger.name.clone())
                 }
             });
@@ -479,28 +484,27 @@ impl Book {
                 continue;
             };
             record.pending = record.pending.take().and_then(Pending::read);
-            record.last_run = Some(LastRun {
+            record.taken(LastRun {
                 at: run.at,
                 due: run.due,
                 session: session.clone(),
-                in_turn: true,
+                turn: RunTurn::UnderWay,
             });
         }
     }
 
-    /// Whether the turn of `session` under way, or cut off last, read a run.
-    pub(super) fn is_in_turn(&self, session: &SessionId) -> bool {
-        self.triggers
-            .iter()
-            .any(|record| record.is_in_turn(session))
+    /// Whether a run's turn ends when `session`'s does.
+    pub(super) fn has_run_in(&self, session: &SessionId) -> bool {
+        self.triggers.iter().any(|record| {
+            let runs = [&record.last_run, &record.last_failure];
+            runs.into_iter().flatten().any(|run| run.ends_with(session))
+        })
     }
 
-    /// The turn of `session` that read the last run of its triggers ended.
-    pub(super) fn turn_ended(&mut self, session: &SessionId, end: RunEnd) {
+    /// A turn of `session` ended so.
+    pub(super) fn turn_ended(&mut self, session: &SessionId, turn: RunTurn) {
         for record in &mut self.triggers {
-            if record.is_in_turn(session) {
-                record.turn_ended(end);
-            }
+            record.turn_ended(session, turn);
         }
     }
 

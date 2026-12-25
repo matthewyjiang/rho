@@ -14,7 +14,7 @@ use crate::app::session_control::Refusal;
 use super::{
     due::{Look, Schedule, Since},
     limits::{runs_a_day, LimitReached, RecentRuns, DAY, MAY_RUN_A_DAY, SHORTEST_EVERY},
-    run::{LastRun, Opened, Pending, Run, RunEnd, LATE},
+    run::{LastRun, Opened, Pending, Run, RunTurn, LATE},
     seen::Seen,
 };
 
@@ -59,7 +59,7 @@ pub(crate) enum Refused {
     Check(String),
     #[error(transparent)]
     Limit(#[from] LimitReached),
-    #[error("its session could not be opened; it is tried again in {}", humantime::format_duration(std::time::Duration::from_secs(*seconds)))]
+    #[error("its session could not be opened; it may be tried again in {}", humantime::format_duration(std::time::Duration::from_secs(*seconds)))]
     TriedLater { seconds: u64 },
     /// The state file, and why it can't be read.
     #[error("{0}")]
@@ -104,9 +104,9 @@ pub(super) struct Record {
     pub(super) pending: Option<Pending>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) last_run: Option<LastRun>,
-    /// The last run whose turn did not finish.
+    /// The last run before that one whose turn did not finish.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub(super) last_failure: Option<TriggerFailure>,
+    pub(super) last_failure: Option<LastRun>,
     /// While the check the clock started runs: where its clock stands once
     /// that ends. Until then it is due, should Rho stop.
     #[serde(skip)]
@@ -298,7 +298,10 @@ impl Record {
         self.pending.as_ref().filter(|run| run.waits())?;
         self.count(now);
         let unfinished = match &self.trigger.target {
-            TriggerTarget::Workspace { .. } => self.unfinished().cloned(),
+            TriggerTarget::Workspace { .. } => {
+                let last = self.last_run.as_ref().filter(|run| run.failed());
+                last.map(|run| run.session.clone())
+            }
             _ => None,
         };
         let pending = self.pending.as_mut()?;
@@ -312,34 +315,29 @@ impl Record {
         })
     }
 
-    /// The session of the last run, if its turn did not finish.
-    fn unfinished(&self) -> Option<&SessionId> {
-        let last = self.last_run.as_ref()?;
-        let failure = self.last_failure.as_ref()?;
-        (failure.at == last.at && failure.session == last.session).then_some(&last.session)
+    /// A turn read `run`, which is the last one now.
+    pub(super) fn taken(&mut self, run: LastRun) {
+        if let Some(mut old) = self.last_run.take().filter(LastRun::failed) {
+            // Its session got another run in its place.
+            if old.session == run.session {
+                old.turn = RunTurn::Failed;
+            }
+            self.last_failure = Some(old);
+        }
+        self.last_run = Some(run);
     }
 
-    /// Whether the turn that read its last run is one of `session`'s, and has
-    /// yet to end.
-    pub(super) fn is_in_turn(&self, session: &SessionId) -> bool {
-        self.last_run
-            .as_ref()
-            .is_some_and(|run| run.in_turn && run.session == *session)
-    }
-
-    /// The turn that read its last run ended so.
-    pub(super) fn turn_ended(&mut self, end: RunEnd) {
-        // Continued after a stop of Rho cut it off, it may have finished.
-        if self.unfinished().is_some() {
-            self.last_failure = None;
+    /// A turn of `session` ended so.
+    pub(super) fn turn_ended(&mut self, session: &SessionId, turn: RunTurn) {
+        for run in [&mut self.last_run, &mut self.last_failure]
+            .into_iter()
+            .flatten()
+            .filter(|run| run.ends_with(session))
+        {
+            run.turn = turn;
         }
-        let Some(last) = &mut self.last_run else {
-            return;
-        };
-        last.in_turn = end == RunEnd::CutOff;
-        if end != RunEnd::Done {
-            self.last_failure = Some(TriggerFailure::new(last.at, last.session.clone()));
-        }
+        // Cut off by a stop of Rho, then continued and finished.
+        self.last_failure.take_if(|run| !run.failed());
     }
 
     /// Until when no run starts by itself, as the session of the last one
@@ -360,6 +358,12 @@ impl Record {
             Some(pending) if !pending.is_held() => Ok(()),
             Some(_) | None => Ok(self.runs.admit(now, runs_a_day(&self.trigger))?),
         }
+    }
+
+    /// Whether the pending run, whose session could not be opened, may be
+    /// tried again at `now`.
+    pub(super) fn may_retry(&self, now: u64) -> bool {
+        self.pending.as_ref().is_some_and(Pending::is_to_retry) && self.admit(now).is_ok()
     }
 
     /// The session that is to take the pending run, once there is one.
@@ -384,7 +388,7 @@ impl Record {
                 Look::Due(_) => now,
                 Look::At(next) => next,
             })
-            .map(|next| next.max(self.waits_until(now).unwrap_or(0)));
+            .map(|next| self.waits_until(now).unwrap_or(next));
         let last_run = self.last_run.as_ref().and_then(|run| {
             // Unknown once its job is forgotten.
             Some(TriggerRun::new(
@@ -396,11 +400,15 @@ impl Record {
         });
         ListedTrigger::new(self.trigger.clone(), next, last_run, self.held(now))
             .added_by(self.added_by.clone())
-            .last_failure(
-                self.last_failure
-                    .clone()
-                    .filter(|failure| now.saturating_sub(failure.at) < DAY),
-            )
+            .last_failure(self.shown_failure(now))
+    }
+
+    /// The last run whose turn did not finish, for a day.
+    fn shown_failure(&self, now: u64) -> Option<TriggerFailure> {
+        let last = self.last_run.as_ref().filter(|run| run.failed());
+        last.or(self.last_failure.as_ref())
+            .filter(|run| now.saturating_sub(run.at) < DAY)
+            .map(|run| TriggerFailure::new(run.at, run.session.clone()))
     }
 
     fn held(&self, now: u64) -> Option<TriggerHold> {

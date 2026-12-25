@@ -124,6 +124,11 @@ impl Pending {
         (self.is_held() && until > now).then_some(until)
     }
 
+    /// Whether its session could not be opened, so that it is tried again.
+    pub(super) fn is_to_retry(&self) -> bool {
+        self.failures > 0 && matches!(self.place, Place::Failed(_))
+    }
+
     /// Its next try waits no longer, nor do those after it.
     pub(super) fn end_wait(&mut self) {
         (self.failures, self.waits_until) = (0, 0);
@@ -225,6 +230,7 @@ impl Pending {
 
     /// Its text, for a turn that is about to read it.
     pub(super) fn take(&mut self) -> String {
+        self.end_wait();
         self.tries += 1;
         self.place = Place::Taken {
             bytes: self.text.len(),
@@ -247,11 +253,7 @@ impl Pending {
             return Some(self);
         };
         let rest = self.text.split_off(bytes);
-        // It joined a run that counts.
-        (!rest.is_empty()).then(|| Self {
-            counted: true,
-            ..Self::new(rest, None)
-        })
+        (!rest.is_empty()).then(|| Self::new(rest, None))
     }
 }
 
@@ -265,7 +267,7 @@ pub(crate) enum Opened {
     Busy,
 }
 
-/// The last run a turn read.
+/// A run a turn read.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub(super) struct LastRun {
     pub(super) at: u64,
@@ -273,21 +275,49 @@ pub(super) struct LastRun {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) due: Option<u64>,
     pub(super) session: SessionId,
-    /// Whether the turn that read it has yet to end. One that a stop of Rho
-    /// cut off, which may be continued, still has.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub(super) in_turn: bool,
+    /// Where the turn that read it is. One an earlier Rho saved, which did
+    /// not say, counts as done.
+    #[serde(default, skip_serializing_if = "RunTurn::is_done")]
+    pub(super) turn: RunTurn,
 }
 
-/// How the turn that read a run ended.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum RunEnd {
+/// Where the turn that read a run is.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum RunTurn {
+    UnderWay,
     /// It finished, or a person cancelled it.
+    #[default]
     Done,
     /// It failed or ran past its limit.
     Failed,
     /// Rho stopped during it. Should it be continued, it ends anew.
     CutOff,
+}
+
+impl RunTurn {
+    fn is_done(&self) -> bool {
+        *self == Self::Done
+    }
+}
+
+impl LastRun {
+    /// Whether its turn ended without finishing.
+    pub(super) fn failed(&self) -> bool {
+        match self.turn {
+            RunTurn::Failed | RunTurn::CutOff => true,
+            RunTurn::UnderWay | RunTurn::Done => false,
+        }
+    }
+
+    /// Whether the end of `session`'s turn is that of the one that read it.
+    pub(super) fn ends_with(&self, session: &SessionId) -> bool {
+        let open = match self.turn {
+            RunTurn::UnderWay | RunTurn::CutOff => true,
+            RunTurn::Done | RunTurn::Failed => false,
+        };
+        open && self.session == *session
+    }
 }
 
 /// A run a turn takes, as its model reads it.

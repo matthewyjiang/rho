@@ -43,6 +43,9 @@ fn the_list_shows_where_each_trigger_stands() {
         // Cut off by a stop of Rho: its own time says when.
         ListedTrigger::new(ci.clone(), None, Some(run(JobState::Interrupted)), None)
             .last_failure(Some(TriggerFailure::new(now - hour, session.clone()))),
+        // Failed, and then a person went on in its session.
+        ListedTrigger::new(ci.clone(), None, Some(run(JobState::Completed)), None)
+            .last_failure(Some(TriggerFailure::new(now - hour, session.clone()))),
         ListedTrigger::new(ci, Some(now + hour), None, Some(failed)),
         ListedTrigger::new(paused, None, None, None)
             .added_by(Some(SessionId::new("3f2a91c0deadbeef"))),
@@ -55,6 +58,8 @@ ci-main  Every hour  Needs you
   next 09:00 · last 07:00 · due 05:00 · failed 06:00 · session 01234567
 ci-main  Every hour  Turn failed
   last 07:00 · due 05:00 · session 01234567
+ci-main  Every hour  Ready
+  last 07:00 · due 05:00 · failed 07:00 · session 01234567
 ci-main  Every hour  Check failed
   next 09:00 · session 01234567
   exit status: 1

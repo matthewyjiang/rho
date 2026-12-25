@@ -10,7 +10,7 @@ use super::{
     super::{
         limits::{LimitReached, RUNS_A_DAY},
         record::{By, Refused},
-        run::{Opened, RunEnd, LATE, TRIES},
+        run::{Opened, RunTurn, LATE, TRIES},
     },
     Book, Checked, Destination, Step, Undelivered, START_GAP,
 };
@@ -403,10 +403,19 @@ fn a_run_not_opened_is_tried_again_though_its_check_finds_nothing_new() {
 // Owner: pure unit
 #[test]
 fn a_session_that_does_not_open_is_tried_less_and_less_and_counts_for_nothing() {
-    let mut every_minute = fresh("ci");
-    every_minute.when = Some(TriggerTime::Every { seconds: 60 });
-    every_minute.daily_limit = Some(1);
-    let mut book = book_of([every_minute]);
+    tries_less_and_less(/*every*/ 1);
+    // Its next time is far off, which must not hold back the next try.
+    tries_less_and_less(/*every*/ 24 * 60);
+}
+
+/// Checks that for a trigger that runs every so many minutes.
+fn tries_less_and_less(every: u64) {
+    let mut trigger = fresh("ci");
+    trigger.when = Some(TriggerTime::Every {
+        seconds: every * 60,
+    });
+    trigger.daily_limit = Some(1);
+    let mut book = book_of([trigger]);
     let mut now = NOW;
     let mut minutes = Vec::new();
     // Looks each minute, and fails each try.
@@ -424,7 +433,7 @@ fn a_session_that_does_not_open_is_tried_less_and_less_and_counts_for_nothing() 
         minutes.push(tried(&mut book, &mut now));
         book.opened("ci", Opened::Failed("no config".into()), now);
     }
-    assert_eq!(minutes, [1, 1, 2, 4, 8, 16, 32, 60, 60]);
+    assert_eq!(minutes, [every, 1, 2, 4, 8, 16, 32, 60, 60]);
 
     let run = |book: &mut Book| book.run("ci", None, MAX_BYTES, now).map(|_| ());
     assert_eq!(run(&mut book), Err(Refused::TriedLater { seconds: 3600 }));
@@ -465,13 +474,13 @@ fn a_run_whose_turn_failed_is_shown_for_a_day_and_told_to_the_next() {
         list.triggers[0].last_failure.clone()
     };
     let failure = Some(TriggerFailure::new(NOW, first.clone()));
-    let cases: [(&[RunEnd], _); 5] = [
-        (&[RunEnd::Done], None),
-        (&[RunEnd::Failed], failure.clone()),
+    let cases: [(&[RunTurn], _); 5] = [
+        (&[RunTurn::Done], None),
+        (&[RunTurn::Failed], failure.clone()),
         // A person who goes on in its session doesn't undo it.
-        (&[RunEnd::Failed, RunEnd::Done], failure.clone()),
-        (&[RunEnd::CutOff], failure),
-        (&[RunEnd::CutOff, RunEnd::Done], None),
+        (&[RunTurn::Failed, RunTurn::Done], failure.clone()),
+        (&[RunTurn::CutOff], failure),
+        (&[RunTurn::CutOff, RunTurn::Done], None),
     ];
     for (ends, failure) in cases {
         let mut book = book_of([fresh("ci")]);
@@ -481,7 +490,9 @@ fn a_run_whose_turn_failed_is_shown_for_a_day_and_told_to_the_next() {
             book = restarted(&book);
         }
         let told = read(&mut book, &second, NOW + hour);
-        book.turn_ended(&second, RunEnd::Done);
+        // Continued after a stop of Rho, it takes back only its own failure.
+        book.turn_ended(&second, RunTurn::CutOff);
+        book.turn_ended(&second, RunTurn::Done);
         assert_eq!(told, failure.clone().map(|run| run.session), "{ends:?}");
         assert_eq!(shown(&book, NOW + 23 * hour), failure, "{ends:?}");
         assert_eq!(shown(&book, NOW + 24 * hour), None, "{ends:?}");

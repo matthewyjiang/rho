@@ -21,7 +21,7 @@ use super::{
     delivery::TriggerInbox,
     record::{By, Check, Refused},
     rights::{Act, Rights},
-    run::{Opened, Run, RunEnd},
+    run::{Opened, Run, RunTurn},
     store::Store,
 };
 
@@ -502,10 +502,10 @@ impl Triggers {
     }
 
     /// A turn of `session` ended.
-    pub(super) fn turn_ended(&self, session: &SessionId, end: RunEnd) {
+    pub(super) fn turn_ended(&self, session: &SessionId, turn: RunTurn) {
         // Asked at the end of each turn.
-        if self.book().is_in_turn(session) {
-            self.record(|book| book.turn_ended(session, end));
+        if self.book().has_run_in(session) {
+            self.record(|book| book.turn_ended(session, turn));
         }
     }
 
@@ -514,7 +514,7 @@ impl Triggers {
     pub(crate) fn find_cut_off(&self) {
         for session in self.sessions() {
             if self.0.host.state(&session) == Some(JobState::Interrupted) {
-                self.turn_ended(&session, RunEnd::CutOff);
+                self.turn_ended(&session, RunTurn::CutOff);
             }
         }
     }

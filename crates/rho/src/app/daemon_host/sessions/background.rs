@@ -33,7 +33,7 @@ use crate::{
         self_questions::AnswerInbox,
         session_runtime::{BackgroundWait, SessionRuntime},
         subagent_manager::{BackgroundChild, SubagentManager},
-        triggers::{RunEnd, TriggerInbox},
+        triggers::{RunTurn, TriggerInbox},
     },
     subagent::RunState,
     tools::{
@@ -130,9 +130,9 @@ impl SessionBackground {
             return;
         };
         triggers.turn_ended(match end {
-            TurnEnd::Completed | TurnEnd::Cancelled => RunEnd::Done,
-            TurnEnd::Failed(_) | TurnEnd::TimedOut { .. } => RunEnd::Failed,
-            TurnEnd::Interrupted => RunEnd::CutOff,
+            TurnEnd::Completed | TurnEnd::Cancelled => RunTurn::Done,
+            TurnEnd::Failed(_) | TurnEnd::TimedOut { .. } => RunTurn::Failed,
+            TurnEnd::Interrupted => RunTurn::CutOff,
         });
     }
 

@@ -17,7 +17,7 @@ use rho_protocol::{
 };
 
 use super::{
-    run::{Run, RunEnd},
+    run::{Run, RunTurn},
     wording::ran_at,
     Triggers,
 };
@@ -93,8 +93,8 @@ impl TriggerInbox {
     }
 
     /// The session's turn ended.
-    pub(crate) fn turn_ended(&self, end: RunEnd) {
-        self.triggers.turn_ended(&self.session, end);
+    pub(crate) fn turn_ended(&self, turn: RunTurn) {
+        self.triggers.turn_ended(&self.session, turn);
     }
 }
 
