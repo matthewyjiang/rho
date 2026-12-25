@@ -561,3 +561,112 @@ pub(super) const BOARD: Scenario = Scenario::new(
     BOARD_STEPS,
     /*smoke*/ false,
 );
+
+/// One turn that shows two questions with one Send button, and runs until
+/// [`BOARD_RELEASE`].
+const SHOW_QUESTIONS: &str = concat!(
+    r#"fixture tools call [{"tool":"ui","arguments":{"surface":"board","express":""#,
+    r#"root = Column([q1, q2, send])\n"#,
+    r#"q1 = Collapsible(\"Token store?\", Text(\"first details\"), actions=[store])\n"#,
+    r#"store = ChoicePicker(variant=\"mutuallyExclusive\", options=[{label: \"File\", value: \"file\"}, {label: \"Keyring\", value: \"keyring\"}], value=$/a/store, displayStyle=\"chips\")\n"#,
+    r#"q2 = Collapsible(\"Changelog?\", Text(\"second details\"), actions=[log])\n"#,
+    r#"log = ChoicePicker(variant=\"mutuallyExclusive\", options=[{label: \"Yes\", value: \"yes\"}, {label: \"No\", value: \"no\"}], value=$/a/log, displayStyle=\"chips\")\n"#,
+    r#"send = Button(Text(\"Send answers\"), \"primary\", Event(\"answers\", {a: $/a}))"}},"#,
+    r#"{"tool":"bash","arguments":{"command":"until [ -e .rho-fixture-release-board ]; do sleep 0.05; done"}}]"#,
+);
+
+/// Keyboard stops: Token store?, File, Keyring, Changelog?, Yes, No, Send.
+/// `Alt+U` starts at the first.
+const SENT_CHOICE_STEPS: &[Step] = &[
+    Step::Phase("startup"),
+    Step::WaitText {
+        text: "gpt-5.5",
+        timeout: STARTUP,
+    },
+    Step::SubmitText(SHOW_QUESTIONS),
+    Step::WaitText {
+        text: REACHABLE,
+        timeout: STREAM,
+    },
+    Step::Phase("answer_one_question_and_send"),
+    Step::Key(Key::Alt('u')),
+    Step::WaitText {
+        text: FOCUSED,
+        timeout: STREAM,
+    },
+    Step::Key(Key::Tab),
+    Step::Key(Key::Enter),
+    Step::WaitText {
+        text: "● File",
+        timeout: STREAM,
+    },
+    Step::Key(Key::Tab),
+    Step::Key(Key::Tab),
+    Step::Key(Key::Tab),
+    Step::Key(Key::Tab),
+    Step::Key(Key::Tab),
+    Step::Key(Key::Enter),
+    Step::WaitText {
+        text: "✓ Send answers",
+        timeout: STREAM,
+    },
+    Step::Phase("the_sent_choice_is_locked_and_the_open_question_is_not"),
+    Step::Key(Key::Alt('u')),
+    Step::WaitText {
+        text: FOCUSED,
+        timeout: STREAM,
+    },
+    Step::Key(Key::Tab),
+    Step::Key(Key::Enter), // File, which takes back a choice not sent
+    Step::WaitText {
+        text: "answer already sent",
+        timeout: STREAM,
+    },
+    Step::Key(Key::Tab),
+    Step::Key(Key::Enter), // Keyring
+    Step::Key(Key::Tab),
+    Step::Key(Key::Tab),
+    Step::Key(Key::Enter), // Yes
+    Step::WaitText {
+        text: "● Yes",
+        timeout: STREAM,
+    },
+    Step::AssertText("● File"),
+    Step::AssertText("○ Keyring"),
+    Step::Phase("the_turn_ends_and_the_choice_is_open_again"),
+    Step::Key(Key::Esc),
+    Step::WaitText {
+        text: REACHABLE,
+        timeout: STREAM,
+    },
+    Step::Custom(|harness| release_fixture(harness, BOARD_RELEASE)),
+    Step::WaitText {
+        text: r#"surface action delivered: answers a={"store":["file"]}"#,
+        timeout: STREAM,
+    },
+    Step::WaitText {
+        text: "Type a message",
+        timeout: STREAM,
+    },
+    Step::Key(Key::Alt('u')),
+    Step::WaitText {
+        text: FOCUSED,
+        timeout: STREAM,
+    },
+    Step::Key(Key::Tab),
+    Step::Key(Key::Tab),
+    Step::Key(Key::Enter),
+    Step::WaitText {
+        text: "● Keyring",
+        timeout: STREAM,
+    },
+    Step::ExitCommand,
+];
+
+pub(super) const SENT_CHOICE: Scenario = Scenario::new(
+    "surface_sent_choice",
+    "A choice Send carried can't be changed until the turn ends; others can",
+    TALL,
+    SENT_CHOICE_STEPS,
+    /*smoke*/ false,
+);

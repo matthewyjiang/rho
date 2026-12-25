@@ -349,7 +349,8 @@ impl SessionEnvironment {
     /// A session's environment, starting as `ambient`, with the project
     /// trust `ambient` grants for as long as the session is open.
     pub(crate) fn new(ambient: Ambient) -> Self {
-        let ambient = ambient.naming(None);
+        // Whatever a client sent: only the daemon names it.
+        let ambient = ambient.naming(/*session*/ None);
         Self {
             session: Arc::default(),
             process: ambient.process_environment(None, Vec::new()).into(),

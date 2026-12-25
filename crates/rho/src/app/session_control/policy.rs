@@ -260,6 +260,20 @@ impl Caller {
         }
     }
 
+    /// Refuses a start deeper than the caller's [`Limits::max_depth`]. A
+    /// prompt runs its target at the target's own depth, so only a start is
+    /// counted.
+    pub(crate) fn check_depth(&self) -> Result<(), Refusal> {
+        let asked = self.depth.saturating_add(1);
+        if asked > self.limits.max_depth {
+            return Err(Refusal::Depth {
+                limit: self.limits.max_depth,
+                asked,
+            });
+        }
+        Ok(())
+    }
+
     /// The grant a session this caller starts or prompts runs under: one
     /// level deeper, and no more than the caller may do. The daemon opens a
     /// session it starts at that depth; a session it prompts keeps its own

@@ -11908,6 +11908,17 @@
     "ListedTrigger": {
       "description": "A trigger, and where it stands.",
       "properties": {
+        "added_by": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/SessionId"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The session whose agent added it; absent for a person's, and for one\na daemon before this field lists."
+        },
         "held": {
           "anyOf": [
             {
@@ -24916,7 +24927,7 @@
           "type": "array"
         },
         "repos_cut_short": {
-          "description": "Whether the daemon's search for the repositories the workspace holds\nstopped at its time limit, as for a folder on a disk that stopped\nanswering. What it did not reach is then as the daemon last knew it:\n`repos` holds those it found, then the others known from before, and\n`branch` is the last known one of a workspace in a repository. There\nmay be more, and some may be gone. With nothing known from before,\n`branch` may say [`BranchLookup::NotGit`] of a workspace that is in a\nrepository or holds some. Absent otherwise.",
+          "description": "Whether the daemon's search for the repositories the workspace holds\nstopped at its time limit, as for a folder on a disk that stopped\nanswering, or git did not say what a repository there, or the one the\nworkspace is in, has checked out. What it did not reach is then as\nthe daemon last knew it: `repos` holds those it found, then the others\nknown from before, and `branch` is the last known one of a workspace\nin a repository. There may be more, and some may be gone. With nothing\nknown from before, `branch` may say [`BranchLookup::NotGit`] of a\nworkspace that is in a repository or holds some. Absent otherwise.",
           "type": "boolean"
         },
         "repos_left_out": {
@@ -29796,6 +29807,17 @@
         "paused": {
           "description": "Whether it is paused from now on.",
           "type": "boolean"
+        },
+        "session": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/SessionId"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The session whose agent asks, as [`TriggersSaveParams::session`]."
         }
       },
       "required": [
@@ -29846,6 +29868,17 @@
     "TriggersSaveParams": {
       "description": "Params of [`TRIGGERS_SAVE`].",
       "properties": {
+        "session": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/SessionId"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The session whose agent asks, as the `RHO_SESSION_ID` its commands\nrun with names it: the daemon holds the request to what that agent\nmay do, and refuses a session it does not know. Absent, a person\nasks. An earlier daemon ignores it and takes a person to ask."
+        },
         "trigger": {
           "$ref": "#/$defs/Trigger"
         }

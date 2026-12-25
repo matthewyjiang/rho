@@ -18,6 +18,9 @@ use super::{
 use crate::drafts::DraftOwner;
 use crate::tui::{line_editor::LineEditor, tool_call_batch::LiveToolKey, App, ComposerMode, Entry};
 
+/// What a press on a control says while its answer is with the session.
+const ANSWER_SENT: &str = "answer already sent";
+
 impl App {
     /// Shows the surface a `ui` call carries. Every update of the call
     /// repeats it; only the first is applied.
@@ -398,8 +401,14 @@ impl App {
             self.edit_field(key, &stop.control)
         } else {
             match NavKey::of(key) {
+                Some(nav) if stop.locked && nav.changes(&stop.control) => {
+                    self.notify_status(ANSWER_SENT);
+                    true
+                }
                 Some(nav) => {
-                    let Focusable { target, control } = stop.clone();
+                    let Focusable {
+                        target, control, ..
+                    } = stop.clone();
                     self.navigate(nav, &surface, index, &target, control).await;
                     true
                 }
@@ -566,7 +575,7 @@ impl App {
                 self.notify_status("the button is disabled until its checks pass");
             }
             (NavKey::Activate, Control::Button(Button::Locked | Button::Sent)) => {
-                self.notify_status("answer already sent");
+                self.notify_status(ANSWER_SENT);
             }
             (NavKey::Activate, Control::Collapsible { open }) => {
                 self.surfaces.store.open_section(surface, target, !open);
@@ -703,6 +712,7 @@ impl App {
                     if accepted {
                         let store = &mut self.surfaces.store;
                         store.answered(surface, group.clone(), target.clone());
+                        store.lock_carried(surface, &target.scope, action);
                         store.sent(surface, target, action, &dispatched);
                         self.surfaces.focus = SurfaceFocus::Disarmed {
                             pressed: Some(Instant::now()),
