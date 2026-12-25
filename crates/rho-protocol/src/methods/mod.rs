@@ -152,6 +152,7 @@
 //! | [`MCP_LIST`] | [`McpListParams`] | [`McpListResponse`] |
 //! | [`GUEST_CREATE`] | [`GuestCreateParams`] | [`GuestCreateResponse`] |
 //! | [`GUEST_STATUS`] | [`GuestStatusParams`] | [`GuestStatusResponse`] |
+//! | [`GUEST_INSTALL`] | [`GuestInstallParams`] | [`GuestInstallResponse`] |
 //! | [`GUEST_REVOKE`] | [`GuestRevokeParams`] | [`GuestRevokeResponse`] |
 //! | [`MCP_GET`] | [`McpGetParams`] | [`McpGetResponse`] |
 //! | [`HOOKS_LIST`] | [`HooksListParams`] | [`HooksListResponse`] |
@@ -894,6 +895,7 @@ protocol! {
         McpList = MCP_LIST: McpListParams => McpListResponse,
         GuestCreate = GUEST_CREATE: GuestCreateParams => GuestCreateResponse,
         GuestStatus = GUEST_STATUS: GuestStatusParams => GuestStatusResponse,
+        GuestInstall = GUEST_INSTALL: GuestInstallParams => GuestInstallResponse,
         GuestRevoke = GUEST_REVOKE: GuestRevokeParams => GuestRevokeResponse,
         McpGet = MCP_GET: McpGetParams => McpGetResponse,
         McpConfigGet = MCP_CONFIG_GET: McpConfigGetParams => McpConfigGetResponse,

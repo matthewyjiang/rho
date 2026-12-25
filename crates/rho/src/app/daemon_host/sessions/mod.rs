@@ -199,6 +199,7 @@ use cache_warm::KeepWarm;
 pub(super) use child_feeds::{ChildFeeds, ChildStream};
 use child_questions::ChildQuestions;
 use feed::{attach_response, Feed, ResumeFrom};
+pub(super) use guest::GuestInstalls;
 use hold::{Held, Hold};
 use idle_wake::IdleWatch;
 use inputs::Inputs;
@@ -246,8 +247,8 @@ pub(super) struct Sessions {
     subagents: Subagents,
     /// The daemon's settings, which sessions open and turn with.
     settings: Arc<ConfigStore>,
-    /// Cancelled once the daemon starts stopping ([`Self::begin_stop`]).
     sharing: guest::Sharing,
+    /// Cancelled once the daemon starts stopping ([`Self::begin_stop`]).
     stopping: CancellationToken,
     /// What the stop tells the clients it detaches, set before `stopping`
     /// is cancelled.
