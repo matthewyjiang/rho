@@ -138,8 +138,8 @@ fn task_xml(printed: &[u8]) -> String {
     String::from_utf16_lossy(&units)
 }
 
-/// Registers the task from the definition just saved. One that runs keeps
-/// running.
+/// Registers the task from the definition just saved, which starts it. One
+/// that runs keeps running.
 pub(in crate::daemon) fn register_own_service(files: &ServiceFiles) -> io::Result<()> {
     let definition = files.definition.to_str().ok_or_else(|| {
         io::Error::new(
@@ -162,8 +162,9 @@ pub(in crate::daemon) fn start_own_service(files: &ServiceFiles) -> io::Result<(
     tell(&mut schtasks(&["/run", "/tn", &task_path(&files.unit)]))
 }
 
-/// Ends the task's process, which the caller knows is not the daemon. The
-/// task's next run is what the stop marker is for.
+/// Ends the task's `conhost`, whose daemon the caller knows is not there; a
+/// process of rho in it goes on (`OwnService::end_waiting`). The task's next
+/// run is what the stop marker is for.
 pub(in crate::daemon) fn stop_own_service(files: &ServiceFiles) -> io::Result<()> {
     // Fails for a task that does not run, which is what this asks for.
     ask(&mut schtasks(&["/end", "/tn", &task_path(&files.unit)])).map(drop)
