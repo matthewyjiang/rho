@@ -100,7 +100,12 @@ pub(super) fn permission_request(
                 }
                 _ => reason.to_owned(),
             };
-            fields.title(escape_controls(&title, LineBreaks::Escape))
+            let breaks = match &ask.operation {
+                // Its reason is all it asks, in lines the daemon wrote.
+                Operation::Bot(_) => LineBreaks::Keep,
+                _ => LineBreaks::Escape,
+            };
+            fields.title(escape_controls(&title, breaks))
         }
     };
     let fields = match card {
