@@ -214,7 +214,7 @@ rho --reasoning high
 rho --provider openai --auth api-key --model gpt-5.6-sol --save
 ```
 
-Without `--auth`, a provider selected by `--provider` or a `provider/model` reference uses an auth mode that has a stored credential or `RHO_<NAME>_API_KEY` set, the same way the `/model` picker does. It falls back to the provider's default auth only when none does. For example, `rho --model my-proxy/some-model run "hi"` sends the key saved with `/login my-proxy`.
+Without `--auth`, a provider selected by `--provider` or a `provider/model` reference uses an auth mode that has a stored credential or `RHO_<NAME>_API_KEY` set, the same way the `/model` picker does: [an account you signed in to before an API key](/authentication-and-models#providers). It falls back to the provider's default auth only when none does. For example, `rho --model my-proxy/some-model run "hi"` sends the key saved with `/login my-proxy`.
 
 `--config` selects the file to load and save. It does not override those keys:
 
@@ -355,7 +355,7 @@ model = "gpt-5.6-luna"
 auth = "api-key"
 ```
 
-Without `auth`, an entry on the conversation's provider uses the auth chosen for the conversation. Otherwise it uses one of its provider's sign-ins that has credentials, and Rho does not write that pick to the file. Model aliases work here.
+Without `auth`, an entry on the conversation's provider uses the auth chosen for the conversation. Otherwise it uses the sign-in [a new conversation on that provider would](/authentication-and-models#providers), and Rho does not write that pick to the file. Model aliases work here.
 
 The `session-title` agent names a session from its first message, images included, as that prompt starts, and names each delegated run from its task. It is given the read-only file tools (`read_file`, `grep`, `glob`, `list_dir`) so that a message such as `implement docs/plan.md` is named after the plan rather than the file name; a message that says what the work is gets its title in one request. The title model therefore sees the first message's images and may see workspace files, and each title costs a small agent request rather than a bare completion, so pick a fast, cheap model that accepts images. Its reads follow the workspace's read policy and your [`before_tool_use` hooks](/hooks#events), with nobody to approve a read the policy would ask about, which is denied. When the title model cannot be signed in to or reached, the session keeps its first message as its name and the failure is logged as a warning (`could not title session`).
 

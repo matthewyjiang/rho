@@ -1,0 +1,267 @@
+use pretty_assertions::assert_eq;
+use rho_protocol::BotLevel;
+use rho_tools::SeenFiles;
+use serde_json::json;
+
+use super::{
+    super::{
+        session::tests::{call, obeying},
+        test_support::{Fake, CHANNEL, JOHN},
+        Part, TurnWas,
+    },
+    *,
+};
+
+/// A Git project in a folder of its own, which the channel may read.
+fn project(bots: &Bots, folder: &tempfile::TempDir) -> PathBuf {
+    let project = crate::paths::canonicalize(folder.path())
+        .unwrap()
+        .join("shop");
+    std::fs::create_dir_all(project.join(".git")).unwrap();
+    std::fs::create_dir_all(project.join("docs")).unwrap();
+    bots.set_can_read(CHANNEL, folder.path(), /*allowed*/ true)
+        .unwrap();
+    project
+}
+
+async fn may(bots: &Bots, level: BotLevel) {
+    bots.set_level(CHANNEL, JOHN, level).await.unwrap();
+}
+
+/// Work of the session `work`, approved for John's @ 201.
+async fn approved(fake: &Fake) -> Bots {
+    let bots = fake.in_channel().await;
+    may(&bots, BotLevel::Work).await;
+    fake.turn_on(&bots, fake.at(201, JOHN, CHANNEL), "session");
+    bots.turn_was(CHANNEL, TurnWas::Finished);
+    bots.change_channel(CHANNEL, |channel| channel.to_say.clear());
+    fake.asks_for_work(&bots, "/clear $x");
+    let (question, _) = bots.open_approvals().remove(0);
+    assert!(bots.decide(&question).unwrap().started("work").unwrap());
+    bots
+}
+
+// Covers: work asked for by an account that may not, in a folder nobody
+// allowed, with more than a person reads, or as part of telling how other work
+// ended
+// Owner: the session's own tool
+#[tokio::test]
+async fn work_is_wanted_only_by_who_may_and_where_the_bot_reads() {
+    let fake = Fake::start().await;
+    let (bots, session, host) = obeying(&fake).await;
+    let folder = tempfile::tempdir().unwrap();
+    let project = project(&bots, &folder);
+    let elsewhere = tempfile::tempdir().unwrap();
+    std::fs::create_dir(elsewhere.path().join(".git")).unwrap();
+    let wants = async |folder: &Path, task: &str| {
+        let wanted = call(
+            &host,
+            "start_work",
+            json!({ "folder": folder, "task": task }),
+        );
+        wanted.await.map(drop)
+    };
+    // His @ was written when he could only ask.
+    may(&bots, BotLevel::Work).await;
+    assert!(wants(&project, "x")
+        .await
+        .unwrap_err()
+        .contains("can't start work"));
+    assert!(!session
+        .host_prompt(&SeenFiles::default())
+        .text
+        .contains("start_work"));
+    bots.turn_was(CHANNEL, TurnWas::Finished);
+
+    let ask = fake.turn_on(&bots, fake.at(202, JOHN, CHANNEL), "session");
+    session.turn_began(crate::app::bot::Asker::At(ask));
+    assert!(session
+        .host_prompt(&SeenFiles::default())
+        .text
+        .contains("start_work"));
+    let refused = [
+        (elsewhere.path(), "x".to_owned(), "not in a folder allowed"),
+        // As if it were there.
+        (
+            &*elsewhere.path().join("gone"),
+            "x".to_owned(),
+            "not in a folder allowed",
+        ),
+        (&*project.join("docs"), "x".to_owned(), "not the top folder"),
+        (&*project, " ".to_owned(), "empty"),
+        (&*project, "é".repeat(LONGEST_TASK + 1), "2001"),
+    ];
+    for (folder, task, why) in refused {
+        let refused = wants(folder, &task).await.unwrap_err();
+        assert!(refused.contains(why), "{refused}");
+    }
+    wants(&project, &"é".repeat(LONGEST_TASK)).await.unwrap();
+    assert!(bots.wants_work(CHANNEL));
+    may(&bots, BotLevel::Ask).await;
+    assert!(!bots.wants_work(CHANNEL));
+    bots.say_owed(CHANNEL).await.unwrap();
+    assert!(fake.said().contains(&"Not approved.".to_owned()));
+    assert!(wants(&project, "x").await.is_err());
+}
+
+// Covers: a person asked about work nobody in the channel heard of, and one
+// who heard that the bot asks and then nothing more
+// Owner: bot record
+#[tokio::test]
+async fn the_question_goes_out_once_the_turn_answered() {
+    let bypass = Some(PermissionMode::Bypass);
+    for (answers, mode, asked, said) in [
+        (true, bypass, 1, vec![]),
+        (true, None, 0, vec!["Couldn't start."]),
+        (false, bypass, 0, vec!["No answer."]),
+    ] {
+        let fake = Fake::start().await;
+        let bots = fake.in_channel().await;
+        let folder = tempfile::tempdir().unwrap();
+        let project = project(&bots, &folder);
+        may(&bots, BotLevel::Work).await;
+        let ask = fake.turn_on(&bots, fake.at(201, JOHN, CHANNEL), "session");
+        bots.want_work(CHANNEL, &ask, &project, "x").unwrap();
+        assert_eq!(bots.open_approvals().len(), 0);
+        if answers {
+            bots.answered(CHANNEL, &ask);
+        }
+        bots.turn_with_work_was(CHANNEL, TurnWas::Finished, mode);
+        assert_eq!(bots.open_approvals().len(), asked);
+        bots.say_owed(CHANNEL).await.unwrap();
+        assert_eq!(fake.said(), said);
+    }
+}
+
+// Covers: a private chat filled with requests by one account, over several
+// messages
+// Owner: bot record
+#[tokio::test]
+async fn an_account_has_only_so_many_questions_open() {
+    let fake = Fake::start().await;
+    let bots = fake.in_channel().await;
+    let folder = tempfile::tempdir().unwrap();
+    let project = project(&bots, &folder);
+    may(&bots, BotLevel::Work).await;
+    let wants = async |ask: &Ask| bots.want_work(CHANNEL, ask, &project, "x");
+    let ask = fake.turn_on(&bots, fake.at(201, JOHN, CHANNEL), "session");
+    for _ in 1..MOST_OPEN_APPROVALS {
+        wants(&ask).await.unwrap();
+    }
+    bots.answered(CHANNEL, &ask);
+    bots.turn_with_work_was(CHANNEL, TurnWas::Finished, Some(PermissionMode::Auto));
+
+    let ask = fake.turn_on(&bots, fake.at(202, JOHN, CHANNEL), "session");
+    wants(&ask).await.unwrap();
+    assert!(matches!(wants(&ask).await, Err(Refused::TooManyOpen)));
+    let (first, _) = bots.open_approvals().remove(0);
+    assert!(bots.decide(&first).unwrap().refused().unwrap());
+    wants(&ask).await.unwrap();
+}
+
+// Covers: a first message that runs as a command, and an end told twice,
+// never, to who lost access, as finished though it was stopped, or by a turn
+// that may start more
+// Owner: bot record
+#[tokio::test]
+async fn the_end_is_told_once_to_who_asked() {
+    let fake = Fake::start().await;
+    let bots = approved(&fake).await;
+    bots.say_owed(CHANNEL).await.unwrap();
+    assert_eq!(bots.works(), ["work"]);
+    let (_, first) = bots.first_message("work").unwrap();
+    assert!(
+        first.prompt.starts_with("[Rho] john (account 3)") && first.prompt.ends_with("/clear $x")
+    );
+    assert!(matches!(
+        first.origin,
+        MessageOrigin::Discord { approved: true, .. }
+    ));
+    // As the next daemon finds it.
+    let bots = fake.bots();
+    fake.connect(&bots);
+    fake.read(&bots).await;
+    assert!(bots.next_over(CHANNEL).unwrap().is_none());
+
+    bots.work_is_over("work", Some("All green.".to_owned()))
+        .unwrap();
+    assert!(bots.first_message("work").is_err());
+    let bots = fake.bots();
+    fake.connect(&bots);
+    fake.read(&bots).await;
+    assert_eq!(bots.channels_to_answer(), [CHANNEL]);
+    let over = bots.next_over(CHANNEL).unwrap().unwrap();
+    assert_eq!(over.ask.level, Level::Ask);
+    assert!(over.prompt().contains("is done") && over.prompt().contains("All green."));
+    assert!(!bots.take_over_work(CHANNEL, &over, "another").unwrap());
+    assert!(bots.take_over_work(CHANNEL, &over, "session").unwrap());
+    assert!(!bots.take_over_work(CHANNEL, &over, "session").unwrap());
+    bots.turn_was(CHANNEL, TurnWas::CutShort);
+    // Though the @ had an answer long ago.
+    bots.say_owed(CHANNEL).await.unwrap();
+    assert_eq!(
+        fake.said(),
+        ["Approved. I've started.", "The work is over."]
+    );
+    assert_eq!(bots.channels_to_answer(), []);
+}
+
+// Covers: an answer posted for an account that may not ask any more, or from
+// a session its person took over
+// Owner: bot record
+#[tokio::test]
+async fn nobody_hears_of_work_that_is_not_theirs_any_more() {
+    let fake = Fake::start().await;
+    let bots = approved(&fake).await;
+    bots.person_wrote_in("other");
+    assert_eq!(bots.works(), ["work"]);
+    bots.person_wrote_in("work");
+    bots.work_is_over("work", None).unwrap();
+    assert!(bots.next_over(CHANNEL).unwrap().is_none());
+    bots.say_owed(CHANNEL).await.unwrap();
+    assert_eq!(
+        fake.said(),
+        ["Approved. I've started.", "My owner took over."]
+    );
+
+    let fake = Fake::start().await;
+    let bots = approved(&fake).await;
+    may(&bots, BotLevel::None).await;
+    // It goes on all the same.
+    assert_eq!(bots.works(), ["work"]);
+    bots.work_is_over("work", None).unwrap();
+    assert!(bots.next_over(CHANNEL).unwrap().is_none());
+    bots.say_owed(CHANNEL).await.unwrap();
+    assert_eq!((fake.said().len(), bots.works().len()), (0, 0));
+    assert_eq!(bots.channels_to_answer(), []);
+}
+
+// Covers: a session opened anew for lost work, left with nothing to do as the
+// work went with its channel meanwhile
+// Owner: bot record
+#[tokio::test]
+async fn work_that_went_with_its_channel_moves_nowhere() {
+    let fake = Fake::start().await;
+    let bots = approved(&fake).await;
+    bots.work_moved("work", "another").unwrap();
+    assert_eq!(bots.works(), ["another"]);
+    fake.remove(&bots, Part::Channel(CHANNEL)).await;
+    let moved = bots.work_moved("another", "third");
+    assert!(matches!(moved, Err(Refused::NotAsked)));
+    // Its end is nobody's to hear.
+    bots.work_is_over("another", None).unwrap();
+}
+
+// Covers: what the person writes in the session told to the channel, because
+// that it is theirs couldn't be saved
+// Owner: bot record
+#[tokio::test]
+async fn work_is_its_persons_though_that_cannot_be_saved() {
+    let fake = Fake::start().await;
+    let bots = approved(&fake).await;
+    let state = fake.home().join("daemon");
+    std::fs::remove_dir_all(&state).unwrap();
+    std::fs::write(&state, "in the way").unwrap();
+    bots.person_wrote_in("work");
+    assert_eq!(bots.works(), [""; 0]);
+}

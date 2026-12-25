@@ -266,13 +266,15 @@ impl Sessions {
     }
 
     /// Keeps the bot connected, its channels answered and what it asks
-    /// open, until the daemon starts stopping.
+    /// open, and deletes what was removed of it, until the daemon starts stopping.
     pub(in crate::app::daemon_host) async fn run_bot(self: &Arc<Self>) {
         if let Some(bot) = &self.bot {
             tokio::join!(
                 bot.run(self.stopping.cancelled()),
                 self.answer_channels(bot),
                 self.show_bot_approvals(bot),
+                self.follow_works(bot),
+                self.finish_removals(bot),
             );
         }
     }

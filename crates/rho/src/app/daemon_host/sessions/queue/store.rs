@@ -13,7 +13,7 @@ use rho_sdk::SessionId;
 use serde::{Deserialize, Serialize};
 
 use super::Message;
-use crate::config_writer::{write_bytes_atomically_with_durability, WriteDurability};
+use crate::config_writer::{is_staged, write_bytes_atomically_with_durability, WriteDurability};
 
 const SUFFIX: &str = ".json";
 /// The extension of a file that did not read (see [`read_all`]).
@@ -82,6 +82,9 @@ impl QueueFile {
 
 /// Every queue saved in `dir`. A file that does not read is logged and set
 /// aside under another name, so the session's next queue does not replace it.
+/// What a daemon killed as it wrote one left behind is deleted: it holds the
+/// messages' text, and no session's delete would find it. Call before this
+/// daemon, the only one that writes here, writes any.
 pub(super) fn read_all(dir: &Path) -> Vec<(SessionId, Saved)> {
     let entries = match fs::read_dir(dir) {
         Ok(entries) => entries,
@@ -93,6 +96,12 @@ pub(super) fn read_all(dir: &Path) -> Vec<(SessionId, Saved)> {
     };
     let mut queues = Vec::new();
     for path in entries.filter_map(|entry| Some(entry.ok()?.path())) {
+        if is_staged(&path) {
+            if let Err(error) = fs::remove_file(&path) {
+                tracing::warn!(path = %path.display(), %error, "could not delete what a cut off write of a queue left");
+            }
+            continue;
+        }
         let session = path
             .file_name()
             .and_then(|name| name.to_str()?.strip_suffix(SUFFIX))

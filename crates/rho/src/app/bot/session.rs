@@ -21,10 +21,11 @@ use super::{
     memory,
     post::{Place, Post, LONGEST},
     prompts,
-    record::Ask,
+    record::{Ask, Level},
     reminder::Reminder,
     service::Bots,
     shown::cleaned,
+    work::LONGEST_TASK,
 };
 use crate::{
     paths::BotPlace,
@@ -240,6 +241,13 @@ impl ChannelSession {
         }))
     }
 
+    /// Whether what waits in its channel came before a message sent at
+    /// `sent_ms`, whose turn then waits for that.
+    pub(crate) fn goes_before(&self, sent_ms: u64) -> bool {
+        let since = self.0.bots.waits_since(self.0.channel);
+        since.is_some_and(|since| since <= sent_ms) && self.is_current()
+    }
+
     /// Whether it is the one that answers in its channel, which another may
     /// be by now.
     pub(crate) fn is_current(&self) -> bool {
@@ -300,6 +308,10 @@ impl ChannelSession {
         let there = bots.folders_there(*channel).into_iter();
         let folders: Vec<_> = here.chain(there.map(|folder| folder.named())).collect();
         let memory = memory::read(&bots.chat_folder(), seen);
+        let may_start = {
+            let turn = self.turn();
+            turn.asker.ask().is_some_and(|ask| ask.level == Level::Work)
+        };
         let state = bots.state();
         let place = state.record.name().and_then(|name| {
             let discord = state.record.discord()?;
@@ -307,7 +319,7 @@ impl ChannelSession {
         });
         let text = match place {
             Ok((name, discord, Some(channel))) => {
-                prompts::channel(name, discord, channel, &folders, &memory)
+                prompts::channel(name, discord, channel, &folders, &memory, may_start)
             }
             _ => String::new(),
         };
@@ -387,6 +399,28 @@ impl ChannelSession {
             None => "",
         };
         Ok(format!("Posted{whole}. This turn can post {left} more."))
+    }
+
+    /// Asks for `task` to be done in `folder`, for the account that @ed the
+    /// bot. Says what came of it, for the model.
+    pub(crate) fn start_work(&self, folder: &str, task: &str) -> Result<String, String> {
+        let task = task.trim();
+        match task.chars().count() {
+            0 => return Err("The task is empty.".to_owned()),
+            1..=LONGEST_TASK => {}
+            chars => {
+                return Err(format!(
+                    "A task can have {LONGEST_TASK} characters; this one has {chars}."
+                ))
+            }
+        }
+        let asker = self.turn().asker.clone();
+        self.may_post(&asker)?;
+        let Inner { bots, channel, .. } = &*self.0;
+        let ask = asker.ask().ok_or("Nobody asked for work in this turn.")?;
+        bots.want_work(*channel, ask, Path::new(folder.trim()), task)
+            .map_err(|why| format!("Not asked for: {why}."))?;
+        Ok("Your owner is asked once this turn ends. Say here that you're asking them; Rho posts their answer.".to_owned())
     }
 
     /// Reacts with `emoji` to the message that @ed the bot, once in a turn.

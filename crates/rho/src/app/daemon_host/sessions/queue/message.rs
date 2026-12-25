@@ -35,8 +35,9 @@ pub(in crate::app::daemon_host) enum Owner {
     Machine(DaemonId),
     /// An agent that named no session, as one over `rho mcp serve`.
     Agent,
-    /// The machine's bot, for whoever wrote in its channel. It keeps what it
-    /// owes itself, so its messages never wait here.
+    /// The machine's bot, for whoever wrote in its channel, or for the work
+    /// its person approved. It keeps what it owes itself, so its messages
+    /// never wait here.
     Bot,
 }
 
@@ -72,12 +73,19 @@ pub(in crate::app::daemon_host) struct Message {
     pub(in crate::app::daemon_host::sessions) timeout_ms: Option<u64>,
     /// Whether its client may answer what the session asks.
     pub(in crate::app::daemon_host::sessions) answers: bool,
+    /// Whether its client said that no person is there
+    /// ([`rho_protocol::SessionPromptQuery::unattended`]).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub(in crate::app::daemon_host::sessions) unattended: bool,
     /// Whether its client asked to keep it while the session is busy
     /// ([`rho_protocol::SessionPromptQuery::queue`]).
     pub(in crate::app::daemon_host::sessions) kept: bool,
     /// Whether the session that sent it registered for the notice of its
     /// turn's end, which the turn owes it after a restart too.
     pub(in crate::app::daemon_host::sessions) owed: bool,
+    /// When it was sent, in unix milliseconds.
+    #[serde(default)]
+    pub(in crate::app::daemon_host::sessions) sent_ms: u64,
     /// What its client sent along: gone once the daemon ends, when the turn
     /// runs in what the session opened with.
     #[serde(skip)]
@@ -132,6 +140,12 @@ impl Message {
             .cloned()
             .map(session_to_wire)
             .or_else(|| self.shell_of.clone())
+    }
+
+    /// Whether no person may be there for its turn: its client said so, or
+    /// it waited over a restart, which leaves nothing it brought.
+    pub(in crate::app::daemon_host::sessions) fn has_nobody_there(&self) -> bool {
+        self.unattended || self.brought.is_none()
     }
 
     /// Who asked for its turn, for a session that answers in a channel; the

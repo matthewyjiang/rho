@@ -45,10 +45,14 @@ impl Sender {
                 account,
                 name,
                 channel,
+                approved,
                 ..
             } => Some(Self {
                 name: format!("{name} in #{channel}"),
-                from: format!("from {name} on Discord ({account})"),
+                from: match approved {
+                    true => format!("asked for by {name} on Discord ({account}), approved by you"),
+                    false => format!("from {name} on Discord ({account})"),
+                },
             }),
             // A notification, or a notice a newer daemon sends: rho's.
             MessageOrigin::Rho { .. } => Some(Self {
@@ -65,8 +69,9 @@ pub(super) fn sender_name(origin: &MessageOrigin) -> Option<String> {
     Sender::of(origin).map(|sender| sender.name)
 }
 
-/// The view of a message `sender` wrote on Discord, which ends `messages`:
-/// what they say in place of what the model gets.
+/// The view of a message `sender` wrote on Discord, which ends `messages`, or
+/// of the task of approved work they asked for: what those say in place of
+/// what the model gets.
 fn discord_view(
     sender: Option<Sender>,
     messages: &[DiscordMessage],

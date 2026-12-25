@@ -3,12 +3,13 @@
 use rho_protocol::{
     BotAddParams, BotChangeResponse, BotChannelCanReadParams, BotChannelLevelParams,
     BotChannelOpenResponse, BotChannelParams, BotChannelWritersResponse, BotChannelsParams,
-    BotChannelsResponse, BotDiscordAddParams, BotGetParams, BotOpenParams, BotOpenResponse,
-    BotRemoveParams, BotService, BotSetParams, BotSetResponse, BotState, BotWatch, RpcError,
+    BotChannelsResponse, BotDiscordAddParams, BotDiscordRemoveParams, BotGetParams, BotOpenParams,
+    BotOpenResponse, BotRemoval, BotRemovalParams, BotRemoveParams, BotService, BotSetParams,
+    BotSetResponse, BotState, BotWatch, RpcError,
 };
 
 use super::machine::Machine;
-use crate::app::bot::id;
+use crate::app::bot::{id, Part};
 
 impl BotService for Machine {
     async fn get(&self, _: BotGetParams) -> Result<BotWatch, RpcError> {
@@ -36,8 +37,21 @@ impl BotService for Machine {
         Ok(self.sessions()?.bot()?.add_discord(&params.token).await?)
     }
 
+    async fn removal(&self, params: BotRemovalParams) -> Result<BotRemoval, RpcError> {
+        let part = Part::try_from(&params.part)?;
+        Ok(self.sessions()?.bot()?.would_remove(part).await?)
+    }
+
+    async fn remove_discord(
+        &self,
+        _: BotDiscordRemoveParams,
+    ) -> Result<BotChangeResponse, RpcError> {
+        self.sessions()?.remove_of_bot(Part::Discord).await?;
+        Ok(BotChangeResponse::default())
+    }
+
     async fn remove(&self, _: BotRemoveParams) -> Result<BotChangeResponse, RpcError> {
-        self.sessions()?.remove_bot().await?;
+        self.sessions()?.remove_of_bot(Part::Whole).await?;
         Ok(BotChangeResponse::default())
     }
 
@@ -58,9 +72,8 @@ impl BotService for Machine {
         &self,
         params: BotChannelParams,
     ) -> Result<BotChangeResponse, RpcError> {
-        self.sessions()?
-            .bot()?
-            .remove_channel(id(&params.channel)?)?;
+        let part = Part::Channel(id(&params.channel)?);
+        self.sessions()?.remove_of_bot(part).await?;
         Ok(BotChangeResponse::default())
     }
 

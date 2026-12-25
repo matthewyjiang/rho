@@ -42,7 +42,7 @@ use super::{
 use crate::{
     app::{
         mesh::addressed::Addressed, peer_sessions::PeerInbox, prompt_content::Prompt,
-        session_runtime::CancelCause,
+        pull_requests::unix_ms, session_runtime::CancelCause,
     },
     caller_context::SESSION_ID_ENV,
     session::tree::MessageKey,
@@ -253,8 +253,10 @@ impl Sessions {
             grant: with.grant.clone(),
             timeout_ms: params.timeout_ms,
             answers,
+            unattended,
             kept,
             owed: key.as_ref().is_some_and(PeerInbox::may_claim),
+            sent_ms: unix_ms(),
             brought: Some(Brought {
                 environment: with.environment.clone(),
                 hooks: with.hooks,
@@ -272,9 +274,10 @@ impl Sessions {
                     FirstTurn::Prompt,
                     |session, turn| {
                         let entered = self.take_prompt(session, turn, &message, limit)?;
-                        // As it is first sent: one that waited may run, and a
-                        // client may send one again, after a crash with
-                        // nobody there.
+                        // As it is first sent, also when it has to wait: how
+                        // what runs now ends is no more for the bot's asker.
+                        // One that waited may run, and a client may send one
+                        // again, after a crash with nobody there.
                         let new = matches!(
                             entered,
                             Entered::Started(_)
@@ -285,6 +288,7 @@ impl Sessions {
                         );
                         if new && prompted_by == PromptedBy::Person {
                             self.background_history.prompted(&session.id);
+                            self.person_wrote_in(&session.id);
                         }
                         Ok(entered)
                     },
@@ -407,6 +411,7 @@ impl Sessions {
         message: &Message,
         limit: Option<&SessionLimit>,
     ) -> Result<Entered, RpcError> {
+        session.check_chat_prompt(message.prompted_by(), message.has_nobody_there())?;
         // A turn the daemon starts may still queue behind a switch, which
         // refuses to move past it.
         Hold::admits_prompt(turn.hold)?;

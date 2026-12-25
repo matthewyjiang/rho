@@ -25,7 +25,7 @@ use crate::app::{
         },
         sessions::{
             start::StartedTurn,
-            test_sessions::{load, load_on, prompts_shown, until, Load},
+            test_sessions::{load, load_on, prompts_shown, shown, until, Load},
             turn::{DaemonView, PromptStart},
         },
         wire::session_to_wire,
@@ -84,21 +84,6 @@ async fn stop(sessions: &Sessions, session: &LoadedSession) {
     let session = session_to_wire(session.id.clone());
     let stopped = sessions.cancel(SessionCancelParams { session }.into());
     stopped.await.unwrap();
-}
-
-/// The prompts clients of `session` were shown, in order.
-fn shown(session: &LoadedSession) -> Vec<String> {
-    let events = session.feed.buffered_for_tests().into_iter();
-    events
-        .filter_map(|event| match event {
-            SessionEvent::UserMessage { content, .. } => content.into_iter().next(),
-            _ => None,
-        })
-        .filter_map(|block| match block {
-            ContentBlock::Text { text } => Some(text),
-            _ => None,
-        })
-        .collect()
 }
 
 // Covers: a message whose turn was accepted, as while it waits for a slot,

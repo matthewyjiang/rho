@@ -9,11 +9,7 @@ use std::{
 
 use anyhow::{ensure, Context};
 use rho_protocol::{LimitsSectionId, MonitorState};
-use rho_providers::{
-    credentials::{open_credential_store, CredentialStoreBackend},
-    model::catalog,
-    provider::CliProxyApi,
-};
+use rho_providers::{credentials::CredentialStoreBackend, model::catalog, provider::CliProxyApi};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use url::{Host, Url};
@@ -131,7 +127,7 @@ impl Activation {
     }
 
     pub(super) fn load(self) -> Option<Connection> {
-        let store = open_credential_store(self.backend).ok()?;
+        let store = credential_store::under_way::open(self.backend).ok()?;
         let secret = store.get_secret_fresh(&self.account()).ok()??;
         let saved: Saved = serde_json::from_str(&secret).ok()?;
         Some(Connection {
@@ -207,8 +203,8 @@ impl Snapshot {
             backend: self.backend,
             nonce: Uuid::new_v4(),
         };
-        let store =
-            open_credential_store(self.backend).map_err(|_| anyhow::anyhow!(STORE_ERROR))?;
+        let store = credential_store::under_way::open(self.backend)
+            .map_err(|_| anyhow::anyhow!(STORE_ERROR))?;
         let saved = serde_json::to_string(&Saved {
             root: connection.root.into(),
             key: connection.key,
@@ -265,7 +261,7 @@ fn cleanup(file: &Path, current: Option<Activation>) -> anyhow::Result<()> {
         match Activation::parse(line) {
             Ok(record) if current.is_some_and(|a| a.nonce == record.nonce) => {}
             Ok(record)
-                if open_credential_store(record.backend)
+                if credential_store::under_way::open(record.backend)
                     .and_then(|store| store.delete_secret(&record.account()))
                     .is_ok() => {}
             _ => retained.push(line.to_owned()),

@@ -4,14 +4,13 @@ use pretty_assertions::assert_eq;
 use rho_protocol::{
     self as wire,
     methods::{SessionConfigure, SessionPrompt},
-    BuildId, Client, ClientHello, ClientInfo, ContentBlock, DaemonInfo, DaemonStatus, RestartCost,
-    RpcError, Service, SessionChange, SessionConfigureParams, SessionConfigureResponse,
-    SessionPromptAnswer, SessionPromptParams, SettingsService,
+    ContentBlock, SessionChange, SessionConfigureParams, SessionPromptParams,
 };
 use tempfile::TempDir;
 use tokio::time::timeout;
 
 use super::super::{
+    test_connection::connect_person,
     test_sessions::{load, prompts_shown, until, Load},
     Sessions,
 };
@@ -25,58 +24,6 @@ use crate::app::{
 
 /// Bounds each wait on an explicit signal; never the way the test syncs.
 const TEST_BUDGET: Duration = Duration::from_secs(5);
-
-/// Serves prompts and changes as the daemon does, from `Sessions`, which
-/// lines them up.
-struct Serving(Arc<Sessions>);
-
-impl Service for Serving {
-    fn refused_newer(&self, _: wire::ProtocolVersion) -> RestartCost {
-        RestartCost {
-            in_progress: 0,
-            clients: 0,
-        }
-    }
-
-    fn skewed(&self, _: &ClientInfo, _: &BuildId) -> RestartCost {
-        RestartCost {
-            in_progress: 0,
-            clients: 0,
-        }
-    }
-
-    async fn status(&self) -> DaemonStatus {
-        unreachable!("the test asks no status")
-    }
-
-    async fn stop(&self) {}
-
-    async fn restart(&self) {}
-
-    async fn list_jobs(&self) -> wire::JobListResponse {
-        unreachable!("the test lists no jobs")
-    }
-
-    async fn answer_prompt(
-        &self,
-        params: SessionPromptParams,
-    ) -> Result<SessionPromptAnswer, RpcError> {
-        self.0.prompt(params).await
-    }
-
-    async fn configure_session(
-        &self,
-        params: SessionConfigureParams,
-    ) -> Result<SessionConfigureResponse, RpcError> {
-        self.0.configure(params).await
-    }
-
-    fn session_order(&self) -> &impl wire::SessionOrder {
-        &*self.0
-    }
-}
-
-impl SettingsService for Serving {}
 
 /// What clients saw, in the order they saw it.
 #[derive(Debug, PartialEq)]
@@ -101,21 +48,7 @@ async fn a_prompt_read_after_a_change_runs_after_it_however_slow_the_change() {
     );
     let session = load(&sessions, &root, Load::Saved).await;
     let id = session_to_wire(session.id.clone());
-    let (stream, served) = tokio::io::duplex(1 << 20);
-    let info = DaemonInfo {
-        version: "test".into(),
-        pid: 0,
-        build: BuildId::of_this_crate(),
-    };
-    let service = Arc::new(Serving(Arc::clone(&sessions)));
-    tokio::spawn(async move {
-        rho_protocol::serve_connection(served, &info, service, std::future::pending()).await
-    });
-    let hello = ClientHello::frontend(ClientInfo {
-        name: "session-line-test".into(),
-        version: "0".into(),
-    });
-    let (client, _notifications, _) = Client::handshake(stream, hello).await.unwrap();
+    let client = connect_person(&sessions).await;
 
     let held = sessions.hold_changes.write().await;
     let plan_mode = SessionConfigureParams {

@@ -57,7 +57,7 @@ use crate::{
         },
         workspace_rewind::rewind_audit_text,
     },
-    config::Config,
+    config::{AuthOrigin, Config},
     permission::PermissionMode,
     runtime_options::RuntimeOptions,
     session::tree::NodeId,
@@ -691,9 +691,10 @@ impl Change {
             // no history to hand off; `apply_change` hands a loaded
             // session's switch to `handoff::switch_model`.
             Self::Model { model, auth, setup } => {
-                let selection = model_selection(runtime, &model, auth.as_deref(), auths)?;
+                let (selection, origin) =
+                    model_selection(runtime, &model, auth.as_deref(), config, auths)?;
                 let switch = runtime
-                    .prepare_model_switch(&selection, config)
+                    .prepare_model_switch(&selection, origin, config)
                     .await
                     .map_err(setting_error)?;
                 return handoff::install(runtime, switch, setup);
@@ -747,21 +748,20 @@ pub(super) fn started_model(
 }
 
 /// The selection `model` names for `runtime`'s session, on `auth` when the
-/// change names one, else with an auth in `auths`.
+/// change names one, else the one `config` names for a provider it moves to,
+/// else with an auth in `auths`; and whether someone chose that auth.
 fn model_selection(
     runtime: &SessionRuntime,
     model: &wire::ModelRef,
     auth: Option<&str>,
+    config: &Config,
     auths: &[String],
-) -> Result<ModelSelection, RpcError> {
-    let auth = auth.map_or(AuthPick::AnyOf(auths), AuthPick::Named);
-    resolve_model(
-        &model.provider,
-        &model.model,
-        Some(&runtime.current_model()),
-        auth,
-    )
-    .map_err(|refused| invalid(refused.to_string()))
+) -> Result<(ModelSelection, AuthOrigin), RpcError> {
+    let current = runtime.current_model();
+    let auth = AuthPick::for_switch(auth, &model.provider, Some(&current), config, auths);
+    resolve_model(&model.provider, &model.model, Some(&current), auth)
+        .map(|selection| (selection, auth.origin()))
+        .map_err(|refused| invalid(refused.to_string()))
 }
 
 /// The error a refused change answers; the session keeps its old setting.

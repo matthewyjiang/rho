@@ -75,11 +75,12 @@ rho/bot/channel/remove cli: rho bot channel rm
 rho/bot/channel/writers cli: rho bot access
 rho/bot/channels cli: rho bot channel
 rho/bot/discord/add cli: rho bot add discord
-rho/bot/discord/remove gap: taking the bot off Discord and keeping it
+rho/bot/discord/remove cli: rho bot rm discord
 rho/bot/get cli: rho bot
 rho/bot/linked/folder no: between machines
 rho/bot/linked/read no: between machines
 rho/bot/open cli: rho bot chat
+rho/bot/removal cli: rho bot rm
 rho/bot/remove cli: rho bot rm
 rho/bot/set cli: rho bot set
 rho/browser/close no: a terminal can't show the browser

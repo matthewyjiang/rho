@@ -15,7 +15,9 @@ use super::{
     post::{Place, Post},
     record::{Ask, Channel, Discord, Level},
     service::{Bots, Refused, State},
+    work::OverWork,
 };
+use crate::permission::PermissionMode;
 
 /// A turn to start: what its model is sent, and who asked.
 pub(crate) struct AskedTurn {
@@ -23,14 +25,61 @@ pub(crate) struct AskedTurn {
     pub(crate) origin: MessageOrigin,
 }
 
+/// What the next turn in a channel is for.
+pub(crate) enum NextTurn {
+    Ask(Ask),
+    Over(OverWork),
+}
+
+/// Held while a task answers in a channel, so what waits there has its place
+/// before the messages sent to its session later ([`Bots::waits_since`]).
+/// Without one, as while Discord can't be reached, it holds up none.
+pub(crate) struct Attending {
+    bots: Bots,
+    channel: ChannelId,
+}
+
+impl Drop for Attending {
+    fn drop(&mut self) {
+        self.bots.state().live.attended.remove(&self.channel);
+    }
+}
+
 impl Bots {
+    /// The caller answers in `channel` until it drops the result.
+    pub(crate) fn attend(&self, channel: ChannelId) -> Attending {
+        self.state().live.attended.insert(channel);
+        Attending {
+            bots: self.clone(),
+            channel,
+        }
+    }
+
+    /// Since when the first of what a turn in `channel` is to answer or tell
+    /// waits, in unix milliseconds, if someone sees to it.
+    pub(super) fn waits_since(&self, channel: ChannelId) -> Option<u64> {
+        let state = self.state();
+        let live = &state.live;
+        if !live.attended.contains(&channel) || !live.can_read(channel) {
+            return None;
+        }
+        let added = state.record.discord().ok()?.channels.get(&channel)?;
+        let asks = added
+            .waiting
+            .iter()
+            .map(|ask| ask.message.at_ms().unsigned_abs());
+        asks.chain(added.work_over_since()).min()
+    }
+
     /// The channels where an @ waits or Rho has something to say, but those
     /// the bot can't read; none while it isn't connected, as its app may have
     /// another owner by then.
     pub(crate) fn channels_to_answer(&self) -> Vec<ChannelId> {
         let state = self.state();
         let discord = state.record.discord().ok();
-        let waits = |channel: &Channel| !channel.waiting.is_empty() || !channel.to_say.is_empty();
+        let waits = |channel: &Channel| {
+            !channel.waiting.is_empty() || !channel.to_say.is_empty() || channel.has_work_to_tell()
+        };
         discord
             .into_iter()
             .flat_map(|discord| &discord.channels)
@@ -46,7 +95,9 @@ impl Bots {
             let channels = discord
                 .into_iter()
                 .flat_map(|discord| discord.channels.iter_mut());
-            channels.for_each(|(id, channel)| channel.turn_was(*id, TurnWas::Unread));
+            channels.for_each(|(id, channel)| {
+                channel.turn_was(*id, TurnWas::Unread, /*mode*/ None)
+            });
             Ok(())
         });
         if let Err(error) = ended {
@@ -55,7 +106,7 @@ impl Bots {
     }
 
     /// Changes `channel`'s part of the record, if it is still there.
-    fn change_channel(&self, channel: ChannelId, change: impl FnOnce(&mut Channel)) {
+    pub(super) fn change_channel(&self, channel: ChannelId, change: impl FnOnce(&mut Channel)) {
         let changed = self.change(|record, _| {
             let discord = record.discord_mut().ok();
             if let Some(added) = discord.and_then(|discord| discord.channels.get_mut(&channel)) {
@@ -68,9 +119,24 @@ impl Bots {
         }
     }
 
+    /// What a turn in `channel` is for next: the first that came of the work
+    /// to tell of and the @s, as [`Self::waits_since`] counts them.
+    pub(crate) fn next_turn(&self, channel: ChannelId) -> Result<Option<NextTurn>, Refused> {
+        let over = self.next_over(channel)?;
+        let ask = self.next_ask(channel)?;
+        Ok(match (over, ask) {
+            (Some(over), Some(ask)) if over.at_ms <= ask.message.at_ms().unsigned_abs() => {
+                Some(NextTurn::Over(over))
+            }
+            (_, Some(ask)) => Some(NextTurn::Ask(ask)),
+            (Some(over), None) => Some(NextTurn::Over(over)),
+            (None, None) => None,
+        })
+    }
+
     /// The @ whose turn is next in `channel`, by what its asker may do now
     /// and the limit for bots. It waits on until [`Self::take_ask`].
-    pub(crate) fn next_ask(&self, channel: ChannelId) -> Result<Option<Ask>, Refused> {
+    pub(super) fn next_ask(&self, channel: ChannelId) -> Result<Option<Ask>, Refused> {
         self.change(|record, live| {
             let discord = record.discord_mut().ok().filter(|_| live.can_read(channel));
             Ok(discord.and_then(|discord| discord.next_ask(channel)))
@@ -106,9 +172,20 @@ impl Bots {
         });
     }
 
-    /// The turn that answered in `channel` ended.
+    /// The turn that answered in `channel` ended, and wants no work.
     pub(crate) fn turn_was(&self, channel: ChannelId, was: TurnWas) {
-        self.change_channel(channel, |added| added.turn_was(channel, was));
+        self.turn_with_work_was(channel, was, /*mode*/ None);
+    }
+
+    /// As [`Self::turn_was`]; the work it wants is to run in `mode`, if that
+    /// could be told.
+    pub(crate) fn turn_with_work_was(
+        &self,
+        channel: ChannelId,
+        was: TurnWas,
+        mode: Option<PermissionMode>,
+    ) {
+        self.change_channel(channel, |added| added.turn_was(channel, was, mode));
     }
 
     /// A message was posted that answers `ask`.
@@ -292,16 +369,23 @@ impl Bots {
         let Say { ask, what } = say;
         let api = self.api().await?;
         let place = ask.thread.unwrap_or(channel);
-        let answers = |message: &Message| {
+        let text = what.to_string();
+        let is_said = |message: &Message| {
             let to = message.referenced_message.as_ref().map(|to| to.id);
-            message.author.id == me && to == Some(ask.message)
+            message.author.id == me
+                && to == Some(ask.message)
+                && (what.is_for_an_answer() || message.content == text)
         };
         let newest = api.messages(place, /*before*/ None).await?;
-        if newest.iter().any(answers) || !self.may_still_ask(channel, ask) {
+        if newest.iter().any(is_said) || !self.may_still_ask(channel, ask) {
             return Ok(());
         }
-        // An @ gets one sentence at most.
-        let post = Post::sentence(what.to_string(), ask.message.to_string());
+        // An @ gets one sentence for an answer at most, and each other once.
+        let nonce = match what.is_for_an_answer() {
+            true => ask.message.to_string(),
+            false => format!("{}-{}", ask.message, *what as u8),
+        };
+        let post = Post::sentence(text, nonce);
         let place = Place {
             channel: place,
             reply_to: Some(ask.message),

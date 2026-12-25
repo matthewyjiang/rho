@@ -3,7 +3,7 @@ use std::sync::atomic::Ordering;
 use pretty_assertions::assert_eq;
 
 use super::{super::test_support::Fake, *};
-use crate::app::bot::test_support::CHANNEL;
+use crate::app::bot::{removal::Part, test_support::CHANNEL};
 
 fn id(session: &str) -> SessionId {
     SessionId::from_string(session).unwrap()
@@ -54,12 +54,12 @@ async fn a_chat_lasts_until_it_or_the_bot_is_deleted() {
     assert!(chat.is_current());
     // As the next daemon finds it.
     let bots = fake.bots();
-    bots.forget_chat(&id("other"));
+    bots.forget_session(&id("other"));
     assert_eq!(bots.chat(), Ok(Some("first".to_owned())));
-    bots.forget_chat(&id("first"));
+    bots.forget_session(&id("first"));
     assert_eq!(bots.chat(), Ok(None));
     bots.set_chat(&id("second")).unwrap();
-    bots.remove().await.unwrap();
+    fake.remove(&bots, Part::Whole).await;
     bots.add("Pop", Default::default()).unwrap();
     assert_eq!(bots.chat(), Ok(None));
 }
@@ -76,6 +76,9 @@ async fn it_knows_the_session_of_each_channel() {
     assert!(says("Lunar") && !says("0e1f-talk"));
     bots.set_session(CHANNEL, "0e1f-talk").unwrap();
     assert!(says("0e1f-talk"));
-    bots.remove_channel(CHANNEL).unwrap();
+    // Deleted by hand, it is found no more.
+    bots.forget_session(&id("0e1f-talk"));
+    assert!(says("Lunar") && !says("0e1f-talk"));
+    fake.remove(&bots, Part::Channel(CHANNEL)).await;
     assert!(!says("Lunar"));
 }

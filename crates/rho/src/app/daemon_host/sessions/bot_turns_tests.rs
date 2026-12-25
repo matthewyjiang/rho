@@ -9,14 +9,19 @@ use rho_sdk::{
 use tempfile::TempDir;
 
 use super::{
-    super::{open::session_environment, reopen::FirstTurn},
+    super::{
+        bot::NO_HOOKS, engine::Engine, open::session_environment, queue::tests::message,
+        reopen::FirstTurn,
+    },
     *,
 };
 use crate::app::{
     bot::test_support::{has_bot, Fake, CHANNEL, JOHN},
     daemon_host::{
         jobs::{JobRegistry, JobState, JobStore},
-        sessions::test_sessions::{isolated_delete_home, load_on, until, Load, TEST_BUDGET},
+        sessions::test_sessions::{
+            insert, isolated_delete_home, load_on, shown, until, Load, TEST_BUDGET,
+        },
     },
     pull_requests::ScriptedForge,
     session_runtime::HangUntilCancel,
@@ -51,6 +56,22 @@ impl Answers {
             fake,
             _folder: root,
         }
+    }
+
+    /// With the session knowing that it is the channel's, as one that was
+    /// opened there does.
+    async fn as_the_channels(self) -> Self {
+        let id = self.session.id.clone();
+        self.sessions.loaded().remove(&id);
+        let session = Arc::into_inner(self.session).unwrap();
+        {
+            let mut engine = session.engine.lock().await;
+            let runtime = engine.as_mut().and_then(Engine::as_rho_mut).unwrap();
+            runtime.leave_prompt_out_for_tests();
+        }
+        let bot = Some(self.bots.session_in(CHANNEL.place(), &id));
+        let session = insert(&self.sessions, LoadedSession { bot, ..session });
+        Self { session, ..self }
     }
 
     /// Runs the daemon's loop until `done`.
@@ -125,6 +146,38 @@ async fn a_level_taken_stops_the_turn_and_says_nothing() {
     answers.until(taken).await;
     assert_eq!(answers.bots.channels_to_answer(), []);
     assert_eq!(answers.fake.said(), [""; 0]);
+}
+
+// Covers: an @ and what its owner sent to the channel's session, both
+// waiting, answered in the order they came, and at once
+// Owner: daemon bot loop
+#[tokio::test]
+async fn an_ask_and_its_owners_message_are_answered_in_the_order_they_came() {
+    const LONG_AGO: u64 = 201;
+    const IN_2084: u64 = 1 << 63;
+    // An @ written anew counts from then on.
+    for (asks, owner_first) in [
+        (&[LONG_AGO][..], false),
+        (&[IN_2084][..], true),
+        (&[LONG_AGO, IN_2084][..], true),
+    ] {
+        // One more for the reminder that the asker has no answer.
+        let said = ["One.", "Two.", "Three."].map(text);
+        let answers = Answers::on(scripted(said)).await;
+        let answers = answers.as_the_channels().await;
+        let session = &answers.session;
+        let owners = message("owner's", Owner::Person);
+        session.queue_message(&owners).unwrap();
+        for ask in asks {
+            answers.fake.asks(&answers.bots, *ask);
+        }
+
+        let both = || shown(session).len() == 2;
+        answers.until(until(both, "one was not answered")).await;
+
+        let first = shown(session).remove(0);
+        assert_eq!(first == "owner's", owner_first, "{first}");
+    }
 }
 
 /// A session of the agent `bot`, saved in `home` with a prompt, that works in
@@ -233,7 +286,7 @@ async fn a_channels_session_never_has_an_mcp_tool() {
         cwd: work,
         environment: Default::default(),
         agent: None,
-        setup: SessionSetup::default(),
+        setup: wire::SessionSetup::default(),
         parent: None,
         grant: None,
         worktree: false,
@@ -250,6 +303,7 @@ async fn a_channels_session_never_has_an_mcp_tool() {
         "react",
         "read_file",
         "sessions",
+        "start_work",
         "str_replace",
         "write",
     ];
@@ -337,10 +391,7 @@ fn a_channel_is_not_told_what_is_wrong_with_a_hook() {
             let person = person.unwrap();
             let opened = sessions.session(&saved, &person, FirstTurn::Daemon).await;
             assert!(opened.err().unwrap().message.contains("hook 'guard'"));
-            // His own chat opens for him, and shows him the warning, but not
-            // for Rho alone, which asks him something there.
-            let alone = sessions.bot_session(&bots, BotPlace::Chat, Presence::NobodyThere);
-            assert!(alone.await.is_err());
+            // His own chat opens, and shows him the warning.
             let chat = sessions.open_bot_chat().await.unwrap();
             let chat = parse_session(&chat).unwrap();
             let chat = sessions.loaded().get(&chat).cloned().unwrap();
@@ -371,6 +422,12 @@ async fn only_the_bot_opens_a_channels_folder_and_no_other() {
     assert!(may(&folder, Opener::Bot(CHANNEL.place())) && may(other.path(), Opener::Client));
     assert!(may(&chat, Opener::Bot(BotPlace::Chat)) && !may(&chat, Opener::Client));
     assert!(!may(&folder, Opener::Client) && !may(other.path(), Opener::Bot(CHANNEL.place())));
+    // One in it goes with the bot, and its session would stay.
+    let home = crate::paths::canonicalize(answers.fake.home()).unwrap();
+    assert!(!may(
+        &home.join(crate::paths::BOT).join("project"),
+        Opener::Client
+    ));
 }
 
 // Covers: a channel's session, new or saved, that opens as any other, with
@@ -394,7 +451,7 @@ async fn with_the_bot_off_nothing_opens_a_channels_folder() {
 
     let with = OpenWith {
         environment: session_environment(&Default::default()).unwrap(),
-        setup: SessionSetup::default(),
+        setup: wire::SessionSetup::default(),
         hooks: NO_HOOKS,
         watch: Watch::new(Presence::NobodyThere),
         grant: CallerContext::ROOT,

@@ -20,7 +20,7 @@ use crate::app::{
         },
     },
     prompt_content::Prompt,
-    pull_requests::ScriptedForge,
+    pull_requests::{unix_ms, ScriptedForge},
 };
 use crate::caller_context::CallerContext;
 
@@ -71,8 +71,10 @@ async fn no_next_message_is_suggested_in_the_chat() {
                 grant: CallerContext::ROOT,
                 timeout_ms: None,
                 answers: true,
+                unattended: false,
                 kept: false,
                 owed: false,
+                sent_ms: unix_ms(),
                 brought: None,
                 claim: None,
             }),

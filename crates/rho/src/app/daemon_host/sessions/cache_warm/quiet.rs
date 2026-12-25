@@ -17,6 +17,8 @@
 //! question of its own, says what it is about (see
 //! [`LoadedSession::held_back`]).
 //!
+//! The bot's chat isn't compacted while it misses a hook (see `bot_hooks`).
+//!
 //! The price it is decided on is that of the summary on the cached prefix.
 //! If that request fails, `/handoff`'s other ways to summarize read the
 //! conversation uncached, and may cost more than leaving it.
@@ -167,7 +169,7 @@ impl LoadedSession {
             let metadata = warming.hold_on(runtime, &config);
             let now = now();
             let provider = runtime.current_model().provider;
-            let step = if config.auto_compact {
+            let step = if config.auto_compact && self.chat_misses().is_none() {
                 quiet_step(
                     now,
                     warming.cached_prefix(),

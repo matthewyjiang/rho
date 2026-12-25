@@ -21,6 +21,7 @@ impl LoadedSession {
             let changed = change(&self.queue);
             (changed, self.queue.listed())
         });
+        self.queue.moved.notify_waiters();
         self.report_activity();
         // Results that wait were left for the turn of a message that no
         // more starts one.

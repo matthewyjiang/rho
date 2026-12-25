@@ -27,7 +27,7 @@ use crate::{
             jobs::{JobId, JobRecord, JobRegistry, JobState, JobStore, TurnEnd, TurnRecord},
             sessions::{open::OpenedSession, t3_wake::WakeDir, LoadedSession},
         },
-        pull_requests::{PullRequests, ScriptedForge},
+        pull_requests::{unix_ms, PullRequests, ScriptedForge},
         session_runtime::{
             host_woken_runtime_on, unattended_runtime_on, HangUntilCancel, InsertedMessage,
             QuestionSupport, SessionEvent, TurnKeys,
@@ -57,8 +57,10 @@ fn message(text: &str, author: rho_protocol::PromptAuthor) -> Arc<Message> {
         grant: crate::caller_context::CallerContext::ROOT,
         timeout_ms: None,
         answers: false,
+        unattended: false,
         kept: false,
         owed: false,
+        sent_ms: unix_ms(),
         brought: None,
         claim: None,
     })

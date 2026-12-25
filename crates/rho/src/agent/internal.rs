@@ -243,7 +243,13 @@ impl ResolvedRhoModel {
     /// The auth a run signed in with `store` uses (see
     /// [`crate::config::RhoInternalAgentModel::auth_for`]).
     pub(crate) fn auth_for(&self, store: &dyn rho_providers::CredentialStore) -> String {
-        crate::config::auth_to_run(&self.provider, &self.auth, self.auth_origin, store)
+        crate::config::auth_to_run(
+            &self.provider,
+            &self.model,
+            &self.auth,
+            self.auth_origin,
+            store,
+        )
     }
 
     /// `selection`, what internal agent `id` runs on, looked up on

@@ -768,7 +768,7 @@ fn cli_custom_host_selection_without_auth_prefers_stored_key() {
             "keyedhost".into(),
             "vendor/model-a".into(),
             "keyedhost-api-key".into(),
-            AuthOrigin::Inferred,
+            AuthOrigin::Configured,
         );
         for args in [
             &["--model", "keyedhost/vendor/model-a"][..],

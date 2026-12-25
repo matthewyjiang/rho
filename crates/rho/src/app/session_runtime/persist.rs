@@ -516,6 +516,7 @@ impl DurableState {
         let snapshot = continuation.decorate(snapshot);
         let snapshot = todo.decorate(prompt.decorate(snapshot));
         let snapshot = super::host_prompt::decorate(host_prompt.as_ref(), snapshot);
+        let snapshot = super::ran_on::decorate(auth, snapshot);
         settings.decorate(super::agent::decorate_model_override(
             left_out.decorate(added_dirs.decorate(snapshot)),
             auth,

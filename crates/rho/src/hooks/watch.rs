@@ -23,7 +23,10 @@ pub(crate) struct Watch {
 
 #[derive(Default)]
 struct Missing {
+    /// With those of what it started.
     hooks: Mutex<Vec<HookConfigError>>,
+    /// The session's own alone.
+    own: Mutex<Vec<HookConfigError>>,
     /// The list of the session that started this one, which gets all of it
     /// too.
     starters: Option<Arc<Missing>>,
@@ -35,6 +38,11 @@ impl Missing {
     fn hooks(&self) -> MutexGuard<'_, Vec<HookConfigError>> {
         // Only ever pushed to or replaced whole.
         self.hooks.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn own(&self) -> MutexGuard<'_, Vec<HookConfigError>> {
+        // Only ever pushed to or replaced whole.
+        self.own.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
     fn started(&self) -> MutexGuard<'_, Vec<Weak<Missing>>> {
@@ -102,6 +110,11 @@ impl Watch {
         self.missing.hooks().clone()
     }
 
+    /// What the session itself runs without.
+    pub(crate) fn own_missing(&self) -> Vec<HookConfigError> {
+        self.missing.own().clone()
+    }
+
     /// [`Self::missing`], as the protocol lists it.
     pub(crate) fn reported(&self) -> Vec<rho_protocol::MissingHook> {
         self.missing().iter().map(missing_hook).collect()
@@ -109,6 +122,7 @@ impl Watch {
 
     /// Tells of `missing`, but for what was told already.
     pub(super) fn tell(&self, missing: &[HookConfigError]) {
+        add(&mut self.missing.own(), missing);
         let mut told = Some(&self.missing);
         while let Some(list) = told {
             add(&mut list.hooks(), missing);
@@ -119,6 +133,7 @@ impl Watch {
     /// `missing` in place of what the session itself was told, as a reload
     /// finds. What it started keeps what it misses, for as long as it runs.
     pub(super) fn replace(&self, missing: &[HookConfigError]) {
+        self.missing.own().clear();
         {
             // Held throughout, so nothing told meanwhile is lost. Only a
             // starter's list is ever held while one it started is read.
