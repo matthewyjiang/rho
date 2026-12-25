@@ -166,7 +166,7 @@ pub(crate) enum ServiceCall {
     Skills(SkillsCall),
     SharedStart(SharedStartParams),
     SharedStop(SharedStopParams),
-    SharedSet(SharedSetParams),
+    SharedSet(SharedSetQuery),
     SharedOnlyHere(SharedOnlyHereParams),
     SharedFollow(SharedFollowParams),
     Sync(SyncCall),
@@ -190,7 +190,7 @@ impl ServiceCall {
             }
             SHARED_START => decode_params::<SharedStart>(params).map(Self::SharedStart),
             SHARED_STOP => decode_params::<SharedStop>(params).map(Self::SharedStop),
-            SHARED_SET => decode_params::<SharedSet>(params).map(Self::SharedSet),
+            SHARED_SET => decode_params::<SharedSetQueried>(params).map(Self::SharedSet),
             SHARED_ONLY_HERE => decode_params::<SharedOnlyHere>(params).map(Self::SharedOnlyHere),
             SHARED_FOLLOW => decode_params::<SharedFollow>(params).map(Self::SharedFollow),
             method if method.starts_with(SyncCall::PREFIX) => {
@@ -962,7 +962,7 @@ impl ServiceCall {
             Self::Skills(call) => call.run(service),
             Self::SharedStart(params) => answer::<SharedStart, _>(|| service.shared_start(params)),
             Self::SharedStop(params) => answer::<SharedStop, _>(|| service.shared_stop(params)),
-            Self::SharedSet(params) => answer::<SharedSet, _>(|| service.shared_set(params)),
+            Self::SharedSet(query) => answer::<SharedSet, _>(|| service.shared_set_query(query)),
             Self::SharedOnlyHere(params) => {
                 answer::<SharedOnlyHere, _>(|| service.shared_only_here(params))
             }

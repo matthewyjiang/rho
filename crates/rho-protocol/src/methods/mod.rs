@@ -150,7 +150,7 @@
 //! | [`SHARED_GET`] | [`SharedGetParams`] | [`SharedSetup`] |
 //! | [`SHARED_START`] | [`SharedStartParams`] | [`SharedSetup`] |
 //! | [`SHARED_STOP`] | [`SharedStopParams`] | [`SharedStopResponse`] |
-//! | [`SHARED_SET`] | [`SharedSetParams`] | [`SharedItem`] |
+//! | [`SHARED_SET`] | [`SharedSetQuery`]: [`SharedSetParams`], with the value it replaces beside it | [`SharedItem`] |
 //! | [`SHARED_FOLLOW`] | [`SharedFollowParams`] | [`SharedItem`] |
 //! | [`SHARED_ONLY_HERE`] | [`SharedOnlyHereParams`] | [`SharedItem`] |
 //! | [`MODEL_LIST`] | [`ModelListParams`] | [`ModelList`] |
@@ -256,6 +256,7 @@ mod compression;
 mod config;
 mod config_table;
 mod daemon;
+mod daemon_stopping;
 mod daemon_update;
 mod device;
 mod device_join;
@@ -347,6 +348,7 @@ pub use compression::*;
 pub use config::*;
 pub use config_table::*;
 pub use daemon::*;
+pub use daemon_stopping::*;
 pub use daemon_update::*;
 pub use device::*;
 pub use device_join::*;
@@ -673,7 +675,8 @@ protocol! {
         SharedGet = SHARED_GET: SharedGetParams => SharedSetup,
         SharedStart = SHARED_START: SharedStartParams => SharedSetup,
         SharedStop = SHARED_STOP: SharedStopParams => SharedStopResponse,
-        SharedSet = SHARED_SET: SharedSetParams => SharedItem,
+        // NEXT_MAJOR(rho-protocol): fold SharedSetQuery::replaces into SharedSetParams::Edit and remove SharedSetQuery, SharedSetQueried and SettingsService::shared_set_query.
+        SharedSet = SHARED_SET: SharedSetParams as SharedSetQuery => SharedItem,
         SharedFollow = SHARED_FOLLOW: SharedFollowParams => SharedItem,
         SharedOnlyHere = SHARED_ONLY_HERE: SharedOnlyHereParams => SharedItem,
         ModelListMethod = MODEL_LIST: ModelListParams => ModelList,
