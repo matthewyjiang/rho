@@ -254,7 +254,7 @@ async fn the_newest_pack_replaces_an_older_one_under_an_active_link() {
     let page = |pack: &Pack| pack.get("/guest").unwrap().1;
     let served = page(&link);
 
-    let first = home.installs.install(None).await;
+    let first = home.installs.install(/*version*/ None).await;
     let second = home.installs.install(Some("0.31.0")).await;
 
     assert_eq!((first, second), (Ok("0.31.0".into()), Ok("0.31.0".into())));
@@ -484,7 +484,7 @@ async fn an_install_outlives_who_asked_and_later_calls_join_it() {
     ])
     .await;
     let home = Home::new(github.source());
-    let asked = home.ask(None);
+    let asked = home.ask(/*version*/ None);
     github.is_asked_for("/latest").await;
     asked.abort();
     let _ = asked.await;
@@ -601,7 +601,7 @@ async fn a_stopping_daemon_cuts_the_download_short() {
 #[tokio::test]
 async fn only_what_killed_installs_left_is_removed() {
     let github = GitHub::with_releases(&["0.31.0"]).await;
-    let home = Home::new(github.source()).holds(b"broken", None);
+    let home = Home::new(github.source()).holds(b"broken", /*version*/ None);
     let folder = |name: &str, file_age: Duration| {
         let folder = home.guest().join(name);
         fs::create_dir(&folder).unwrap();
