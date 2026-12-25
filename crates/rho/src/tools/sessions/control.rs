@@ -118,28 +118,34 @@ fn session_cap(agent_concurrency: Option<NonZeroUsize>) -> Option<u32> {
     }
 }
 
+/// The limits a calling session is held to: [`session_cap`]'s, and sessions no
+/// deeper than `max_depth`.
+pub(super) fn limits(agent_concurrency: Option<NonZeroUsize>, max_depth: u32) -> Limits {
+    Limits {
+        max_sessions: session_cap(agent_concurrency),
+        max_depth,
+    }
+}
+
 /// Checks `call` from `session`, whose children see `environment`, and
 /// prepares it. Acting calls ask for approval of what the check found;
 /// watching calls read other sessions' transcripts, so they ask for the
 /// read of the session store `root` that searching history asks for. A
 /// session with an inbox, `peers`, is told of the turns its `new` and
-/// `prompt` start (see `app::peer_sessions`). The sessions it starts run no
-/// deeper than `max_session_depth`.
+/// `prompt` start (see `app::peer_sessions`). The session is held to `limits`. A
+/// folder `call` names follows the rules of `workspace`, the session's.
 pub(super) async fn prepare<'a>(
     call: Call,
     session: &str,
-    agent_concurrency: Option<NonZeroUsize>,
-    max_session_depth: u32,
+    limits: Limits,
     peers: Option<PeerInbox>,
     environment: &SessionEnvironment,
     root: &Result<PathBuf, String>,
+    workspace: Option<&rho_sdk::Workspace>,
 ) -> Result<PreparedToolInvocation<'a>, ToolError> {
-    let limits = Limits {
-        max_sessions: session_cap(agent_concurrency),
-        max_depth: max_session_depth,
-    };
     let caller = Caller {
         told: peers,
+        tool_workspace: workspace.cloned(),
         ..caller(SessionId::new(session), environment, limits)?
     };
     let told = caller.told.is_some() && matches!(call.action, Action::New | Action::Prompt);

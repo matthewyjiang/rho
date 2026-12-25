@@ -330,11 +330,11 @@ impl Tool for Sessions {
                     return control::prepare(
                         call,
                         &self.current()?,
-                        self.agent_concurrency,
-                        self.max_session_depth,
+                        control::limits(self.agent_concurrency, self.max_session_depth),
                         peers,
                         &self.environment,
                         &self.root,
+                        context.workspace(),
                     )
                     .await;
                 }

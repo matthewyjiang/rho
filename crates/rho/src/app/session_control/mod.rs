@@ -930,8 +930,19 @@ fn absolute(path: &Path) -> Result<&Path, ControlError> {
     Ok(path)
 }
 
+/// `path`, which `caller` names, as [`resolved`] has it, if the workspace of
+/// the caller's tools takes it.
+fn canonical(caller: &Caller, path: &Path) -> Result<PathBuf, ControlError> {
+    if let Some(workspace) = &caller.tool_workspace {
+        workspace
+            .resolve(absolute(path)?)
+            .map_err(|error| ControlError::Invalid(error.to_string()))?;
+    }
+    resolved(path)
+}
+
 /// `path` resolved through symlinks, as the daemon records workspaces.
-fn canonical(path: &Path) -> Result<PathBuf, ControlError> {
+fn resolved(path: &Path) -> Result<PathBuf, ControlError> {
     match absolute(path)?.canonicalize() {
         Ok(resolved) if resolved.is_dir() => Ok(resolved),
         Ok(_) => Err(ControlError::Invalid(format!(

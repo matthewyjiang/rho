@@ -106,7 +106,7 @@ impl SessionControl {
         // Another machine records its own workspaces' canonical paths.
         let workspace = match (&params.workspace, target) {
             (None, _) => None,
-            (Some(path), Target::Local) => Some(canonical(path)?),
+            (Some(path), Target::Local) => Some(canonical(caller, path)?),
             (Some(path), Target::Peer(_)) => Some(super::absolute(path)?.to_path_buf()),
         };
         let jobs = jobs_of(&reached).await?;

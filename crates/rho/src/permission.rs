@@ -12,7 +12,7 @@ use serde::{Deserialize, Serialize};
 use rho_sdk::{
     ApprovalDecision, ApprovalFuture, ApprovalHandler, ApprovalRequest, CapabilityKind,
     CapabilityOperation, CapabilityRequest, CapabilitySource, NetworkTarget, PathScope,
-    PolicyDecision, WorkspacePolicy,
+    PolicyDecision, Workspace, WorkspacePolicy,
 };
 
 /// What a tool learns when a person denies its approval without a reason.
@@ -276,6 +276,18 @@ impl PermissionMode {
             },
             Self::Bypass | Self::Auto | Self::AllowEdits | Self::Supervised => {
                 self.decision_for(CapabilityKind::Network)
+            }
+        }
+    }
+
+    /// `workspace` as this mode's tools resolve paths in it: outside
+    /// [`Self::Bypass`], a network path is refused unless the workspace or an
+    /// added directory holds it.
+    pub(crate) fn tool_workspace(self, workspace: Workspace) -> Workspace {
+        match self {
+            Self::Bypass => workspace,
+            Self::Auto | Self::AllowEdits | Self::Plan | Self::Supervised => {
+                workspace.without_network_paths()
             }
         }
     }

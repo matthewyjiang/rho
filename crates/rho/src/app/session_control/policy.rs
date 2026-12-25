@@ -207,6 +207,9 @@ pub(crate) struct Caller {
     /// and `prompt` start, when it has an inbox (see `app::peer_sessions`):
     /// only a daemon session's native tool does.
     pub(crate) told: Option<crate::app::peer_sessions::PeerInbox>,
+    /// The workspace the calling session's tools resolve paths in, whose
+    /// rules a folder it names follows; `None` for any other caller.
+    pub(crate) tool_workspace: Option<rho_sdk::Workspace>,
     pub(crate) limits: Limits,
 }
 
@@ -236,6 +239,7 @@ impl Caller {
             session: None,
             environment,
             told: None,
+            tool_workspace: None,
             limits,
         }
     }
