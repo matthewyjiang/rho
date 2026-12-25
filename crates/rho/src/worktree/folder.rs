@@ -31,7 +31,7 @@ use tokio::io::AsyncWriteExt as _;
 
 use super::{
     answered, canonical, command, mounts, repository,
-    scan::{scan, walk},
+    scan::{first_repository, scan, walk},
     succeeded, unowned, WorktreeError,
 };
 
@@ -548,7 +548,16 @@ impl Linked {
     pub(super) async fn refuse_own_refs(&self) -> Result<(), Unfit> {
         let own = ["for-each-ref", "--format=%(refname)", "refs/worktree/"];
         let own = in_git_dir(&self.admin, own);
-        let own = succeeded(&self.admin, "for-each-ref", own).await?;
+        let mut own = succeeded(&self.admin, "for-each-ref", own).await?;
+        // Git 2.20 has them, but doesn't list them.
+        let refs = self.admin.join("refs/worktree");
+        if own.is_empty() && super::present(&refs)? {
+            let files = walk(&refs, HashSet::new()).await?;
+            let names = files
+                .iter()
+                .map(|file| format!("refs/worktree/{}", file.display()));
+            own = names.collect::<Vec<_>>().join("\n");
+        }
         if !own.is_empty() {
             return Err(Unfit::Unreadable(format!(
                 "only this worktree has {}, which would go with it; keep what you need with `git --git-dir \"{admin}\" branch <name> <ref>`, then delete each with `git --git-dir \"{admin}\" update-ref -d <ref>`",
@@ -964,30 +973,6 @@ fn changed_at(metadata: &std::fs::Metadata) -> Vec<u8> {
 #[cfg(not(unix))]
 fn changed_at(_metadata: &std::fs::Metadata) -> Vec<u8> {
     Vec::new()
-}
-
-/// The path in `modules`, where a repository keeps its submodules'
-/// repositories by name, of one of those; `None` when there is none.
-fn first_repository(modules: &Path) -> std::io::Result<Option<PathBuf>> {
-    let mut pending = vec![PathBuf::new()];
-    while let Some(inside) = pending.pop() {
-        let at = modules.join(&inside);
-        if at.join("HEAD").exists() {
-            return Ok(Some(inside));
-        }
-        let entries = match std::fs::read_dir(&at) {
-            Ok(entries) => entries,
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
-            Err(error) => return Err(error),
-        };
-        for entry in entries {
-            let entry = entry?;
-            if entry.file_type()?.is_dir() {
-                pending.push(inside.join(entry.file_name()));
-            }
-        }
-    }
-    Ok(None)
 }
 
 #[cfg(test)]

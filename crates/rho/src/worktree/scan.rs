@@ -128,3 +128,27 @@ fn scan_blocking(dir: &Path, ignored: &HashSet<PathBuf>) -> Found {
     found.lost.sort();
     found
 }
+
+/// The path in `modules`, where a repository keeps its submodules'
+/// repositories by name, of one of those; `None` when there is none.
+pub(super) fn first_repository(modules: &Path) -> std::io::Result<Option<PathBuf>> {
+    let mut pending = vec![PathBuf::new()];
+    while let Some(inside) = pending.pop() {
+        let at = modules.join(&inside);
+        if at.join("HEAD").exists() {
+            return Ok(Some(inside));
+        }
+        let entries = match std::fs::read_dir(&at) {
+            Ok(entries) => entries,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
+            Err(error) => return Err(error),
+        };
+        for entry in entries {
+            let entry = entry?;
+            if entry.file_type()?.is_dir() {
+                pending.push(inside.join(entry.file_name()));
+            }
+        }
+    }
+    Ok(None)
+}
