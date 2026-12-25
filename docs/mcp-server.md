@@ -209,6 +209,8 @@ When you update Rho, the HTTP server notices the new executable within a second,
 
 The server sends every call through this machine's daemon, and the daemon [switches later](/daemon#upgrading-in-place): only once nothing runs on it. When you update from a Rho older than 3.18, calls fail until it has switched, with "the rho daemon predates this server". While it waits, `rho daemon status` shows `upgrade pending`. Calls work again by themselves once it switches. `rho daemon restart` switches it right away, but interrupts running turns. With mise or Homebrew, the daemon doesn't switch by itself, so restart it once your work is done.
 
+When you stop the server (SIGTERM, as `systemctl stop` sends, or Ctrl+C), it gives up its address and its watches at once, so another server can take over, and lets the calls under way finish for at most 5 seconds. The sessions they started go on in the daemon.
+
 ### Tokens
 
 Every HTTP request needs a bearer token. Create one and name the workspaces it may reach:

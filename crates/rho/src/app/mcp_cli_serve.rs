@@ -17,6 +17,7 @@ use crate::{
             tokens::{MachineArgument, Rotation, TokenSet},
             watch, DaemonControl, HttpOptions, Settings,
         },
+        shutdown_signal::ShutdownSignals,
     },
     caller_context::{Access, CallerContext, Workspaces},
     cli::{Cli, McpServeArgs, McpTokenCommand, McpTokenScope},
@@ -74,6 +75,7 @@ pub(in crate::app) async fn serve(args: &McpServeArgs, cli: &Cli) -> anyhow::Res
             let credential_store =
                 ConfigRepository::new(cli.config.clone()).open_credential_store()?;
             remote::note_if_configured().await;
+            let mut signals = ShutdownSignals::install()?;
             mcp_server::serve_http(
                 DaemonControl::for_http(),
                 HttpOptions {
@@ -89,6 +91,14 @@ pub(in crate::app) async fn serve(args: &McpServeArgs, cli: &Cli) -> anyhow::Res
                     upgrade: upgrade(),
                 },
                 environment,
+                async move {
+                    match signals.recv().await {
+                        Ok(signal) => eprintln!("rho mcp serve: stopping on {signal}"),
+                        Err(error) => eprintln!(
+                            "rho mcp serve: stopping; could not wait for a signal: {error}"
+                        ),
+                    }
+                },
             )
             .await
         }

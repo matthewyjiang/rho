@@ -31,6 +31,7 @@
 //! no longer knows.
 
 use std::{
+    future::Future,
     net::{IpAddr, SocketAddr},
     path::PathBuf,
     sync::Arc,
@@ -39,7 +40,6 @@ use std::{
 
 use anyhow::Context;
 use bytes::Bytes;
-use futures_util::FutureExt as _;
 use http_body_util::{BodyExt, Full};
 use hyper::{body::Incoming, header, Request, Response, StatusCode};
 use rho_protocol::ClientEnvironment;
@@ -80,6 +80,18 @@ const LOG: ServerLog = ServerLog::Stderr("rho mcp serve");
 /// re-executing in place: one forwarded call (`CALL_TIMEOUT`) plus 20 s to
 /// flush its answer.
 const DRAIN_TIMEOUT: Duration = CALL_TIMEOUT.saturating_add(Duration::from_secs(20));
+
+/// The longest the server waits for calls under way once it was told to
+/// stop. A call can last as long as `CALL_TIMEOUT`, for a host that waits on
+/// a session; the session goes on without it, and the host calls again.
+//
+// A tripwire, as long as the bridge's: whoever stops the server waits for
+// it, and launchd kills an agent 20 s after it told it to stop.
+const STOP_TIMEOUT: Duration = Duration::from_secs(5);
+
+/// How long a stop waits for the webhook watches to be given up, which is at
+/// most one write of a small file.
+const CLOSE_TIMEOUT: Duration = Duration::from_secs(1);
 
 #[path = "http_sessions.rs"]
 mod sessions;
@@ -288,12 +300,14 @@ pub(crate) struct HttpMcpAddress {
     service: Service,
 }
 
-/// Serves the tools on `options.address` until the process is stopped,
-/// the sessions they start running with `environment`.
+/// Serves the tools on `options.address` until `shutdown` resolves or the
+/// executable is replaced and upgraded in place, the sessions they start
+/// running with `environment`.
 pub(crate) async fn serve_http(
     control: DaemonControl,
     options: HttpOptions,
     environment: ClientEnvironment,
+    shutdown: impl Future<Output = ()>,
 ) -> anyhow::Result<()> {
     let ip = options.address.ip();
     if !is_private(ip) {
@@ -353,25 +367,62 @@ pub(crate) async fn serve_http(
         let served = served.clone();
         async move { served.handle(request, &progress).await }
     };
-    let accept_until = |until| {
-        http_connection::accept_until(
-            &listener,
-            &newcomers,
-            &drain,
-            HalfSent::Awaited,
-            LOG,
-            handle,
-            until,
-        )
+    tokio::pin!(shutdown);
+    let ending = async {
+        let replaced = async {
+            match &options.upgrade {
+                Some(upgrade) => upgrade.replaced().await,
+                None => std::future::pending().await,
+            }
+        };
+        tokio::select! {
+            () = &mut shutdown => None,
+            version = replaced => Some(version),
+        }
     };
-    let Some(upgrade) = options.upgrade else {
-        accept_until(std::future::pending::<String>().boxed()).await?;
-        return Ok(());
-    };
-    let version = accept_until(upgrade.replaced().boxed()).await?;
-    Err(drain
-        .finish(upgrade, &version, listener, DRAIN_TIMEOUT)
-        .await)
+    let replaced = http_connection::accept_until(
+        &listener,
+        &newcomers,
+        &drain,
+        HalfSent::Awaited,
+        LOG,
+        handle,
+        ending,
+    )
+    .await?;
+    if let (Some(version), Some(upgrade)) = (replaced, options.upgrade) {
+        tokio::select! {
+            biased;
+            // Told to stop meanwhile, it does not go on as the new rho.
+            () = shutdown => {}
+            () = drain.settle_to_upgrade(&upgrade, &version, DRAIN_TIMEOUT) => {
+                return Err(upgrade.relaunch(listener, &version))
+            }
+        }
+    }
+    stop(&server, listener, &drain).await;
+    drop(note);
+    Ok(())
+}
+
+/// Has another server able to take this one's place at once: it finds the
+/// webhook watches free, and then the address. Calls under way are answered
+/// meanwhile, for at most [`STOP_TIMEOUT`].
+async fn stop(server: &Arc<HttpMcp>, listener: tokio::net::TcpListener, drain: &Drain) {
+    let closing = Arc::clone(server);
+    let closed = tokio::task::spawn_blocking(move || closing.close());
+    if tokio::time::timeout(CLOSE_TIMEOUT, closed).await.is_err() {
+        eprintln!(
+            "rho mcp serve: still writing the webhook watches after CLOSE_TIMEOUT ({CLOSE_TIMEOUT:?}); the next MCP server may start without them"
+        );
+    }
+    drop(listener);
+    let left = drain.settle(STOP_TIMEOUT).await;
+    if left > 0 {
+        eprintln!(
+            "rho mcp serve: {left} calls still under way after STOP_TIMEOUT ({STOP_TIMEOUT:?}); ending them"
+        );
+    }
 }
 
 impl HttpMcpAddress {

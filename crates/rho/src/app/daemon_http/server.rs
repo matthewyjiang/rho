@@ -592,33 +592,40 @@ pub(crate) async fn serve_http(
     let newcomers = Newcomers::new(LOG);
     let Some(upgrade) = options.upgrade else {
         accept_until(&listener, &newcomers, &state, shutdown).await?;
-        stop(&state.end.drain).await;
+        stop(listener, &state.end.drain).await;
         return Ok(());
     };
+    tokio::pin!(shutdown);
     let replaced = accept_until(&listener, &newcomers, &state, async {
         tokio::select! {
-            () = shutdown => None,
+            () = &mut shutdown => None,
             version = upgrade.replaced() => Some(version),
         }
     })
     .await?;
-    match replaced {
-        Some(version) => Err(state
-            .end
-            .drain
-            .finish(upgrade, &version, listener, DRAIN_TIMEOUT)
-            .await),
-        None => {
-            stop(&state.end.drain).await;
-            Ok(())
+    let drain = &state.end.drain;
+    if let Some(version) = replaced {
+        tokio::select! {
+            biased;
+            // Told to stop meanwhile, it does not go on as the new rho.
+            () = shutdown => {}
+            () = drain.settle_to_upgrade(&upgrade, &version, DRAIN_TIMEOUT) => {
+                return Err(upgrade.relaunch(listener, &version))
+            }
         }
     }
+    stop(listener, drain).await;
+    drop(note);
+    Ok(())
 }
 
-/// Closes every open WebSocket once the daemon has answered what it sent,
-/// and every other connection once it answered the request it serves, such
-/// as a pairing code's redeem, waiting at most [`DRAIN_TIMEOUT`].
-async fn stop(drain: &Drain) {
+/// Gives up `listener`, so that another server can take the address at
+/// once, and closes every open WebSocket once the daemon has answered what
+/// it sent, and every other connection once it answered the request it
+/// serves, such as a pairing code's redeem, waiting at most
+/// [`DRAIN_TIMEOUT`].
+async fn stop(listener: TcpListener, drain: &Drain) {
+    drop(listener);
     let left = drain.settle(DRAIN_TIMEOUT).await;
     if left > 0 {
         eprintln!(

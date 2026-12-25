@@ -120,10 +120,21 @@ impl Upgrade {
         }
     }
 
-    /// Moves onto the replacement, `version`, handing it `listener` (Unix)
-    /// or this process's pid (Windows) unless it is older than this server.
-    /// Returns only with why that failed.
-    pub(crate) fn relaunch(self, listener: TcpListener, version: &str) -> anyhow::Error {
+    /// Moves onto the replacement, `version`, handing it `listener` (Unix),
+    /// which the caller stopped accepting on, or this process's pid (Windows)
+    /// unless it is older than this server. Returns only with why that
+    /// failed.
+    pub(crate) fn relaunch(
+        self,
+        listener: tokio::net::TcpListener,
+        version: &str,
+    ) -> anyhow::Error {
+        let listener = match listener.into_std() {
+            Ok(listener) => listener,
+            Err(error) => {
+                return anyhow::Error::new(error).context("could not hand on the listening socket")
+            }
+        };
         let running = env!("CARGO_PKG_VERSION");
         let older = crate::update::version_is_newer(running, version);
         if older {
@@ -301,16 +312,15 @@ impl Drain {
         self.calls.count()
     }
 
-    /// Waits for the calls under way, at most `timeout`, then re-executes
-    /// `upgrade`'s replacement, `version`, handing it `listener`, which the
-    /// caller stopped accepting on. Returns only with why that failed.
-    pub(crate) async fn finish(
+    /// Says that the server moves onto `upgrade`'s replacement, `version`,
+    /// and waits for the calls under way, at most `timeout`, before
+    /// [`Upgrade::relaunch`].
+    pub(crate) async fn settle_to_upgrade(
         &self,
-        upgrade: Upgrade,
+        upgrade: &Upgrade,
         version: &str,
-        listener: tokio::net::TcpListener,
         timeout: Duration,
-    ) -> anyhow::Error {
+    ) {
         // Begun before announcing it, so a call that ends once a client sees
         // the announcement already finds its connection told to close.
         self.begin.send_replace(true);
@@ -324,12 +334,6 @@ impl Drain {
                 "{}: {left} still under way after {timeout:?}; cutting them short to upgrade",
                 upgrade.label,
             );
-        }
-        match listener.into_std() {
-            Ok(listener) => upgrade.relaunch(listener, version),
-            Err(error) => {
-                anyhow::Error::new(error).context("could not hand on the listening socket")
-            }
         }
     }
 }

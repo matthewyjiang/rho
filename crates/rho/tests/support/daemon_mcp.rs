@@ -11,8 +11,8 @@
 //! in [`act`]; a token driving a session a person opened is in [`reach`];
 //! webhook watches are in
 //! [`webhooks`]; a hub driving another machine's server is in [`remotes`];
-//! an HTTP server upgrading in place is in [`upgrade`]; the HTTP server
-//! saying the requests it refuses is in [`refusals`].
+//! an HTTP server upgrading in place is in [`upgrade`], one told to stop in
+//! `stop`; the HTTP server saying the requests it refuses is in [`refusals`].
 
 use std::{path::PathBuf, process::Stdio};
 
@@ -55,6 +55,11 @@ mod refusals;
 
 #[path = "daemon_mcp_remotes.rs"]
 mod remotes;
+
+// Unix: a service manager on Windows ends the process.
+#[cfg(unix)]
+#[path = "daemon_mcp_stop.rs"]
+mod stop;
 
 #[path = "daemon_mcp_upgrade.rs"]
 mod upgrade;

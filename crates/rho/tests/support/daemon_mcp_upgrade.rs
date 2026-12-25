@@ -89,6 +89,41 @@ fn sse_result(body: &str, id: u64) -> Value {
         .unwrap_or_else(|| panic!("no result for call {id} in {body:?}"))
 }
 
+/// A raw `wait` on `session` as call 3, whose response headers arrive once
+/// the server took it.
+async fn waiting_on(url: &str, bearer: &str, session: &Value) -> reqwest::Response {
+    let initialized = initialize(url, &[("Authorization", bearer)]).await;
+    let mcp_session = initialized.headers()["mcp-session-id"]
+        .to_str()
+        .unwrap()
+        .to_owned();
+    drop(initialized);
+    let headers = [("Authorization", bearer), ("Mcp-Session-Id", &mcp_session)];
+    http_request(
+        url,
+        Method::POST,
+        &headers,
+        &json!({"jsonrpc": "2.0", "method": "notifications/initialized"}).to_string(),
+    )
+    .await;
+    http_request(
+        url,
+        Method::POST,
+        &headers,
+        &json!({
+            "jsonrpc": "2.0",
+            "id": 3,
+            "method": "tools/call",
+            "params": {
+                "name": "wait",
+                "arguments": {"session": session, "timeout_secs": 50},
+            },
+        })
+        .to_string(),
+    )
+    .await
+}
+
 // Covers: a server whose executable `rho update` replaced keeps serving a
 // `wait` under way until the turn it waits on ends, then re-executes the
 // replacement as the same process on the same address, which serves a new
@@ -119,40 +154,7 @@ async fn a_replaced_server_finishes_its_calls_then_upgrades_in_place() {
     .await
     .unwrap();
 
-    // A raw `wait`, whose response headers arrive once the server took it.
-    let initialized = initialize(&url, &[("Authorization", &bearer)]).await;
-    let mcp_session = initialized.headers()["mcp-session-id"]
-        .to_str()
-        .unwrap()
-        .to_owned();
-    drop(initialized);
-    let headers = [
-        ("Authorization", bearer.as_str()),
-        ("Mcp-Session-Id", mcp_session.as_str()),
-    ];
-    http_request(
-        &url,
-        Method::POST,
-        &headers,
-        &json!({"jsonrpc": "2.0", "method": "notifications/initialized"}).to_string(),
-    )
-    .await;
-    let waiting = http_request(
-        &url,
-        Method::POST,
-        &headers,
-        &json!({
-            "jsonrpc": "2.0",
-            "id": 3,
-            "method": "tools/call",
-            "params": {
-                "name": "wait",
-                "arguments": {"session": started["session"], "timeout_secs": 50},
-            },
-        })
-        .to_string(),
-    )
-    .await;
+    let waiting = waiting_on(&url, &bearer, &started["session"]).await;
 
     let served = install.beside("served");
     install.upgrade(&served);
@@ -181,6 +183,51 @@ async fn a_replaced_server_finishes_its_calls_then_upgrades_in_place() {
         "daemon log:\n{}",
         sandbox.isolated.daemon_log()
     );
+}
+
+// Covers: a server told to stop while it waits for a call under way, to
+// upgrade, ends as asked: it neither waits for the call nor starts the new
+// rho, which would never hear of the stop.
+// Owner: rho mcp serve upgrade in place.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_server_stopped_while_it_upgrades_ends() {
+    rho_providers::ensure_rustls_ring_provider();
+    let sandbox = Sandbox::new();
+    sandbox.set_permission_mode("bypass");
+    let workspace = sandbox.workspace.display().to_string();
+    let secret = rotate(
+        &sandbox,
+        "host",
+        &["--scope", "write", "--workspace", &workspace],
+    );
+    let bearer = format!("Bearer {secret}");
+    let install = Install::new();
+    let _daemon = sandbox.spawn_daemon(sandbox.rho("tool-call"), &[]).await;
+    let (mut server, mut stderr, url) =
+        listening(sandbox.rho_at(&install.rho, "tool-call"), &[]).await;
+    let host = http_client(&url, &secret).await;
+    let started = call(
+        &host,
+        "new",
+        json!({"workspace": workspace, "prompt": bash(BLOCKED)}),
+    )
+    .await
+    .unwrap();
+    let _waiting = waiting_on(&url, &bearer, &started["session"]).await;
+
+    let served = install.beside("served");
+    install.upgrade(&served);
+    until_line(&mut stderr, UPGRADING).await;
+    let pid = server.id().unwrap().try_into().unwrap();
+    // SAFETY: `server` is this test's child, not waited for yet.
+    assert_eq!(unsafe { libc::kill(pid, libc::SIGTERM) }, 0);
+    let ended = tokio::time::timeout(super::DEADLINE, server.wait())
+        .await
+        .expect("the server ends")
+        .unwrap();
+
+    assert!(ended.success(), "{ended}");
+    assert!(!served.exists(), "it went on as the new rho");
 }
 
 // Covers: a replacement that is not rho runs with `--version` once, however
