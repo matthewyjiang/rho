@@ -34,7 +34,10 @@ pub(crate) use process::in_service;
 pub(in crate::daemon) use process::pass_on;
 pub use process::take_service_variable;
 pub(crate) use stop_marker::clear as clear_stop;
-pub(crate) use stop_marker::{is_stopped, mark_stopped};
+pub(crate) use stop_marker::{
+    is_stopped, mark_ending, mark_stopped, mark_stopped_by_rho,
+    stopped_by_person_since_this_process,
+};
 
 use super::{
     executable_copy,

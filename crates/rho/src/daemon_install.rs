@@ -123,7 +123,7 @@ pub(crate) async fn before_update(
 async fn make_way(paths: &DaemonPaths, output: &mut impl Write) -> anyhow::Result<()> {
     // Nothing may start the daemon again before the installer has replaced
     // the executable it would hold.
-    match stop_if_idle(paths, AfterStop::Nothing).await? {
+    match stop_if_idle(paths, AfterStop::Update).await? {
         Retired::NotRunning => {}
         Retired::Stopped => writeln!(
             output,

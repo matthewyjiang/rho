@@ -27,6 +27,9 @@ const DAEMON_STOP_TIMEOUT: Duration = Duration::from_secs(5);
 pub(crate) enum AfterStop {
     /// Nothing starts it again by itself: `rho daemon stop`, an uninstall.
     Nothing,
+    /// As [`Self::Nothing`], but nobody asked for the stop itself: an update
+    /// replaces the executable the daemon holds.
+    Update,
     /// Another daemon takes its place: the command starts it, or the next
     /// client that connects does.
     Replacement,
@@ -84,6 +87,7 @@ pub(crate) async fn stop(paths: &DaemonPaths, after: AfterStop) -> anyhow::Resul
 fn mark_before(paths: &DaemonPaths, after: AfterStop) {
     match after {
         AfterStop::Nothing => own_service::mark_stopped(paths),
+        AfterStop::Update => own_service::mark_stopped_by_rho(paths),
         AfterStop::Replacement => {}
     }
 }
@@ -129,7 +133,7 @@ async fn ask_to_stop(client: &rho_protocol::Client, after: AfterStop) -> Result<
             .request::<methods::Replace>(&ReplaceParams::default())
             .await
             .map(drop),
-        AfterStop::Replacement | AfterStop::Nothing => client
+        AfterStop::Replacement | AfterStop::Nothing | AfterStop::Update => client
             .request::<methods::Stop>(&StopParams {})
             .await
             .map(drop),

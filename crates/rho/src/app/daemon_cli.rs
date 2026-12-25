@@ -588,7 +588,7 @@ async fn run_foreground(
             if on_signal.stopping() {
                 tracing::warn!(%signal, "exiting without waiting for in-flight requests");
                 if on_shutdown.ending() != Ending::Replace {
-                    own_service::mark_stopped(&signalled);
+                    own_service::mark_ending(&signalled);
                 }
                 // The service's manager starts one that failed again.
                 std::process::exit(if own_service::in_service() { 0 } else { 1 });
@@ -698,7 +698,7 @@ async fn run_foreground(
         (served, ending, _) => {
             if !matches!(served, Served::Stopped { result: Err(_), .. }) {
                 if ending == Ending::Stop {
-                    own_service::mark_stopped(paths);
+                    own_service::mark_ending(paths);
                 }
                 if own_service::in_service() {
                     remove_service_leftovers(paths);

@@ -7,7 +7,10 @@ use std::{
 use pretty_assertions::assert_eq;
 use tempfile::TempDir;
 
-use super::{clear_stop, mark_stopped, wait_for_turn_observing, Turn};
+use super::{
+    clear_stop, mark_ending, mark_stopped, mark_stopped_by_rho,
+    stop_marker::stopped_by_person_since, wait_for_turn_observing, Turn,
+};
 use crate::daemon::{lock, DaemonPaths};
 
 // Covers: the service's process must wait while another daemon runs and take
@@ -76,5 +79,29 @@ fn a_free_lock_is_taken_unless_the_daemon_was_stopped_since_the_process_started(
         let turn = wait_for_turn_observing(&paths, now - hour, login, || {}).unwrap();
 
         assert_eq!(matches!(turn, Turn::StayStopped), stays_stopped, "{name}");
+    }
+}
+
+// Covers: a server beside the daemon starts it again after an update stopped
+// it for a moment, but not after a person did, also once the daemon noted its
+// own end over what the one who asked had noted.
+// Owner: what keeps a stopped daemon stopped.
+#[test]
+fn only_a_persons_stop_holds_for_the_servers_beside_the_daemon() {
+    let root = TempDir::new().unwrap();
+    let paths = DaemonPaths::resolve(root.path(), |_| None).unwrap();
+    paths.prepare_state_dir().unwrap();
+    let since = SystemTime::now() - Duration::from_secs(3600);
+    assert!(!stopped_by_person_since(&paths, since), "none stopped");
+    type Ask = fn(&DaemonPaths);
+    for (who, ask, holds) in [
+        ("a person", mark_stopped as Ask, true),
+        ("an update", mark_stopped_by_rho, false),
+        ("a signal", |_| {}, true),
+    ] {
+        clear_stop(&paths).unwrap();
+        ask(&paths);
+        mark_ending(&paths);
+        assert_eq!(stopped_by_person_since(&paths, since), holds, "{who}");
     }
 }

@@ -61,7 +61,7 @@ pub(in crate::daemon) fn relaunch(
     // this restart interrupts. The new one forgets the stop as it starts.
     let outside_service = !own_service::in_service();
     if outside_service {
-        own_service::mark_stopped(&paths);
+        own_service::mark_stopped_by_rho(&paths);
     }
     restarting.release();
     tracing::info!(executable = %executable.display(), "starting the rho daemon again");
