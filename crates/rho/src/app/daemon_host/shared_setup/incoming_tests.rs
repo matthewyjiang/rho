@@ -69,6 +69,50 @@ async fn a_stop_for_another_machine_is_passed_on_by_one_that_does_not_share() {
     assert_eq!(targets(&offered), vec![&asleep]);
 }
 
+// Covers: a person can tell a machine that stops once it wakes from one that
+// goes on sharing: whoever brought the stop, after this machine stopped too
+// and started again, but only for the start it names and until that machine
+// says it stopped.
+// Owner: shared setup's stops.
+#[tokio::test]
+async fn a_machine_that_stops_once_it_wakes_is_told_from_one_that_goes_on() {
+    for by_way_of_another in [false, true] {
+        let dir = TempDir::new().unwrap();
+        let store = store(dir.path());
+        let this = store.start().await.unwrap().writer.unwrap();
+        let (asleep, goes_on) = (writer(), writer());
+        for peer in [&asleep, &goes_on] {
+            call(&store, &peer.machine, sharing(peer)).await.unwrap();
+        }
+        let listed = async |store: &SharedStore| store.get().await.unwrap().stopping;
+        assert_eq!(listed(&store).await, vec![]);
+
+        let mut stop = SharedStopParams::new(this);
+        if by_way_of_another {
+            let mut brought = stopping(asleep.clone());
+            brought.writer = Some(goes_on.clone());
+            call(&store, &goes_on.machine, brought).await.unwrap();
+        } else {
+            stop.stop_others = vec![asleep.clone()];
+        }
+        store.stop(stop).await.unwrap();
+        let store = restarted(&store);
+        assert_eq!(store.get().await.unwrap().machines.len(), 2);
+        assert_eq!(listed(&store).await, vec![asleep.clone()]);
+
+        let anew = SharedWriter::new(asleep.machine.clone(), Uuid::new_v4().to_string());
+        call(&store, &anew.machine, sharing(&anew)).await.unwrap();
+        assert_eq!(listed(&store).await, vec![]);
+        call(&store, &asleep.machine, sharing(&asleep))
+            .await
+            .unwrap();
+        assert_eq!(listed(&store).await, vec![asleep.clone()]);
+        let stopped = SharedExchange::default();
+        call(&store, &asleep.machine, stopped).await.unwrap();
+        assert_eq!(listed(&store).await, vec![]);
+    }
+}
+
 #[tokio::test]
 async fn a_change_that_could_not_be_read_or_saved_is_an_error_until_it_is_taken() {
     let dir = TempDir::new().unwrap();

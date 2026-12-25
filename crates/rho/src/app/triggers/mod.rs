@@ -25,7 +25,7 @@ mod book;
 mod check;
 mod delivery;
 mod due;
-pub(crate) mod limits;
+mod limits;
 mod record;
 mod rights;
 mod run;

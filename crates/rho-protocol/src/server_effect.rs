@@ -55,6 +55,7 @@ impl ServiceCall {
             | Self::ListSessionsDetailed(_)
             | Self::ListOwnedSessions(_)
             | Self::SearchSessions(_)
+            | Self::SessionEvidence(_)
             | Self::ReadUsageHistory(_)
             | Self::ListProviders(_)
             | Self::GetCliProxyApi(_)
@@ -345,7 +346,7 @@ impl ForgeCall {
     fn effect(&self) -> Effect {
         match self {
             // They run `gh` or a forge adapter, which may refresh a sign-in.
-            Self::List(_) | Self::Status(_) => Effect::Changes,
+            Self::List(_) | Self::Status(_) | Self::Diff(_) => Effect::Changes,
             Self::ActByHost(_) | Self::Act(_) | Self::Fetch(_) => Effect::Changes,
         }
     }

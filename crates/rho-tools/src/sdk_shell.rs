@@ -13,13 +13,16 @@ use serde_json::Value;
 
 use crate::{
     cancellation::RunCancellation,
-    shell_process::ShellArgs,
+    shell_process::{ShellArgs, TIMED_OUT},
     tool::{Tool as AppTool, ToolError as AppToolError},
     DEFAULT_MAX_OUTPUT_BYTES,
 };
 
 use super::{
-    rtk::{CommandRun, DiscoverRecord, Prepared, Rtk},
+    rtk::{
+        note::{self, Rewrite},
+        CommandRun, DiscoverRecord, Prepared, Rtk,
+    },
     sdk_support::{map_app_error, map_invalid_app_error},
 };
 
@@ -80,13 +83,15 @@ impl ShellToolOptions {
 
     /// Rewrite commands through [RTK](https://github.com/rtk-ai/rtk) when an
     /// `rtk` 0.23+ binary is on `PATH`. Off by default, and off for a
-    /// command whose environment has `RTK_DISABLED=1`.
+    /// command whose environment has `RTK_DISABLED=1` or that starts with it.
     ///
     /// The rewrite happens before authorization, so approval and hooks see the
     /// command that runs (`rtk git status`), while start metadata keeps the
     /// command the model wrote. Nothing is rewritten or recorded while `rtk`
-    /// is unavailable. Each run is also recorded under the Claude Code projects
-    /// directory (`$CLAUDE_CONFIG_DIR` or `~/.claude`) for `rtk discover`.
+    /// is unavailable. A result RTK may have shortened starts with a line that
+    /// says so and how to get all of it. Each run is also recorded under the
+    /// Claude Code projects directory (`$CLAUDE_CONFIG_DIR` or `~/.claude`)
+    /// for `rtk discover`.
     pub fn rtk(mut self, enabled: bool) -> Self {
         self.rtk = enabled.then(Rtk::system);
         self
@@ -146,6 +151,8 @@ impl SdkShellTool {
 struct ShellPlan {
     execution: ProcessExecution,
     resolved_cwd: ResolvedWorkspacePath,
+    /// Set when RTK changed the command, whose result may then need a note.
+    rewrite: Option<Rewrite>,
     /// Written for `rtk discover` once the command finishes.
     discover_record: Option<DiscoverRecord>,
 }
@@ -173,14 +180,22 @@ impl ShellPlan {
             .resolve_for_read(workspace.root())
             .map_err(|error| ToolError::new(ToolErrorKind::PolicyDenied, error.to_string()))?;
         let requested = arguments.command;
-        let Prepared { command, record } = match rtk {
+        let Prepared {
+            command,
+            rewrite,
+            record,
+        } = match rtk {
             Some(rtk) => {
                 rtk.prepare(requested.clone(), resolved_cwd.path(), &environment)
                     .await
             }
             None => Prepared::unchanged(requested.clone()),
         };
-        let rewritten = command != requested;
+        // The note goes on top of a result that is already cut to size.
+        let max_output_bytes = match rewrite {
+            Some(_) => max_output_bytes.saturating_sub(note::MAX_BYTES).max(1),
+            None => max_output_bytes,
+        };
         let execution = ProcessExecution::new(
             resolved_cwd.path(),
             kind.invocation(command),
@@ -188,7 +203,7 @@ impl ShellPlan {
             ProcessOutputLimits::new(max_output_bytes, timeout),
         );
         // Hooks see what the model asked for next to what runs.
-        let execution = if rewritten {
+        let execution = if rewrite.is_some() {
             execution.with_requested_command(requested)
         } else {
             execution
@@ -196,6 +211,7 @@ impl ShellPlan {
         Ok(Self {
             execution,
             resolved_cwd,
+            rewrite,
             discover_record: record,
         })
     }
@@ -219,6 +235,7 @@ impl ShellPlan {
         let Self {
             execution,
             resolved_cwd,
+            rewrite,
             discover_record,
         } = self;
         let workspace = context.workspace().ok_or_else(|| {
@@ -251,11 +268,13 @@ impl ShellPlan {
                     context.progress(),
                 )
                 .await
-                .map_err(map_app_error)?;
+                .map_err(|error| timeout_noted(map_app_error(error), rewrite.as_ref()))?;
                 metadata = metadata.host_terminal(terminal);
                 run
             }
-            None => execute_with_progress(kind, execution, context).await?,
+            None => execute_with_progress(kind, execution, context)
+                .await
+                .map_err(|error| timeout_noted(error, rewrite.as_ref()))?,
         };
         if let Some(record) = discover_record {
             let run = CommandRun {
@@ -266,8 +285,10 @@ impl ShellPlan {
         }
         // Taken before `limit_data`, which may drop the structured view.
         let process = run.data().map(|outcome| outcome.process.clone());
+        let note = rewrite.and_then(|rewrite| rewrite.note(process.as_ref()));
         let mut output = run
             .limit_data(max_output_bytes)?
+            .map_text(|text| note::on_top(note, text))
             .into_tool_output(metadata)?;
         if let Some(process) = process {
             output = output.with_process_result(process);
@@ -388,6 +409,17 @@ impl Tool for SdkShellTool {
             ))
         })
     }
+}
+
+/// A timeout with the note its partial output needs. Other errors hold none.
+// NEXT_MAJOR(rho-tools): add a TimedOut variant to tool::ToolError and match it here instead of the text.
+fn timeout_noted(error: ToolError, rewrite: Option<&Rewrite>) -> ToolError {
+    if !error.message().starts_with(TIMED_OUT) {
+        return error;
+    }
+    let note = rewrite.and_then(|rewrite| rewrite.note(/*finished*/ None));
+    let message = note::on_top(note, error.message().to_owned());
+    ToolError::new(error.kind(), message)
 }
 
 async fn execute_with_progress(

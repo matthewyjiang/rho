@@ -6,8 +6,10 @@
 # releases. Callers should only publish draft GitHub releases after this
 # script succeeds for the same candidate SHA.
 #
-# Dry-run validation uses scripts/crate_publish_prep.py so path patches apply
-# only for internal deps whose exact workspace version is not on crates.io yet.
+# A rerun finishes what is left: versions that are already on crates.io are kept.
+#
+# scripts/crate_publish_prep.py asks crates.io. It tells "not published" from
+# "no answer", which stops this script, and picks the path patches for dry runs.
 set -euo pipefail
 
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -139,64 +141,56 @@ a2ui_version="$(crate_version rho-a2ui)"
 browser_version="$(crate_version rho-browser)"
 app_version="$(crate_version rho-coding-agent)"
 
-crates_io_curl=(
-  curl
-  -fsS
-  --user-agent "rho-release-publisher/1.0 (https://github.com/matthewyjiang/rho)"
-)
+prep="$root/scripts/crate_publish_prep.py"
 
-wait_for_crate() {
+# Publishes one crate. crates.io's own word that it already has this very version
+# counts as published: the index can lag behind it. Any other failure stops.
+upload_crate() {
   local name="$1"
   local version="$2"
-  local attempt
-  for attempt in $(seq 1 36); do
-    if "${crates_io_curl[@]}" "https://crates.io/api/v1/crates/${name}/${version}" >/dev/null; then
-      echo "${name}@${version} is visible on crates.io"
-      return 0
-    fi
-    echo "Waiting for ${name}@${version} to index (attempt ${attempt}/36)"
-    sleep 10
-  done
-  echo "${name}@${version} did not become visible on crates.io" >&2
-  return 1
-}
-
-crate_already_published() {
-  local name="$1"
-  local version="$2"
-  "${crates_io_curl[@]}" "https://crates.io/api/v1/crates/${name}/${version}" >/dev/null 2>&1
-}
-
-if [[ "$publish_sdk" == true ]]; then
-  echo "Validating rho-sdk ${sdk_version} at ${sha}"
-  cargo publish --dry-run --locked -p rho-sdk
-  if [[ "$dry_run" == true ]]; then
-    echo "Dry-run complete for rho-sdk"
-  elif crate_already_published rho-sdk "$sdk_version"; then
-    echo "rho-sdk@${sdk_version} already published; reusing existing crate"
-  else
-    echo "Publishing rho-sdk ${sdk_version}"
-    cargo publish "${publish_flags[@]}" -p rho-sdk
-    wait_for_crate rho-sdk "$sdk_version"
+  local log
+  log="$(mktemp)"
+  # Without colors, so the messages below can be matched.
+  if CARGO_TERM_COLOR=never cargo publish "${publish_flags[@]}" -p "$name" 2>&1 | tee "$log"; then
+    rm -f "$log"
+    return 0
   fi
-fi
+  # cargo's own check before the upload, then the answer to the upload.
+  if grep -qF "crate ${name}@${version} already exists on" "$log" ||
+    { grep -qF "failed to publish ${name} v${version} to registry" "$log" &&
+      grep -qF "crate version \`${version}\` is already uploaded" "$log"; }; then
+    rm -f "$log"
+    echo "${name}@${version} already published; reusing existing crate"
+    return 0
+  fi
+  rm -f "$log"
+  # cargo can also fail after the upload, while it waits for the index.
+  echo "cargo publish failed for ${name}@${version}, which may still be uploaded. Fix the cause above, if any, and rerun: a version that is out is kept." >&2
+  exit 1
+}
 
 publish_crate() {
   local name="$1"
   local version="$2"
-  shift 2
-  local validation_flags=("$@")
+  local answer flags
+  local validation_flags=()
 
   # Exact crate versions are immutable on crates.io. Skip packaging work when
   # the version is already public so a later app/providers release cannot fail
   # by re-verifying drifted workspace sources under an already-shipped version.
-  if crate_already_published "$name" "$version"; then
-    if [[ "$dry_run" == true ]]; then
-      echo "${name}@${version} already published; dry-run reuses existing crate"
-    else
-      echo "${name}@${version} already published; reusing existing crate"
-    fi
+  answer="$(python3 "$prep" --is-published "$name" "$version")" || exit 1
+  if [[ "$answer" == published ]]; then
+    echo "${name}@${version} already published; reusing existing crate"
     return 0
+  fi
+
+  if [[ "$dry_run" == true ]]; then
+    flags="$(python3 "$prep" --print-cargo-config "$name")" || exit 1
+    if [[ -n "$flags" ]]; then
+      mapfile -t validation_flags <<<"$flags"
+    fi
+  else
+    python3 "$prep" --wait-for-dependencies "$name" || exit 1
   fi
 
   echo "Validating ${name} ${version} at ${sha}"
@@ -207,86 +201,31 @@ publish_crate() {
   fi
 
   echo "Publishing ${name} ${version}"
-  cargo publish "${publish_flags[@]}" -p "$name"
-  wait_for_crate "$name" "$version"
+  upload_crate "$name" "$version"
 }
 
-load_dry_run_validation_flags() {
-  # Populate dry_run_validation_flags with selective cargo --config tokens.
-  local package="$1"
-  local out
-  out="$(
-    python3 "$root/scripts/crate_publish_prep.py" --print-cargo-config "$package"
-  )" || return 1
-  dry_run_validation_flags=()
-  if [[ -z "$out" ]]; then
-    return 0
-  fi
-  while IFS= read -r line; do
-    [[ -n "$line" ]] || continue
-    dry_run_validation_flags+=("$line")
-  done <<<"$out"
-}
-
-# rho-agent-tools and rho-coding-agent depend on rho-protocol, so it goes
-# before them; a real publish of a dependent resolves it from crates.io.
+# In dependency order: a real publish resolves the crates before it from
+# crates.io.
+if [[ "$publish_sdk" == true ]]; then
+  publish_crate rho-sdk "$sdk_version"
+fi
 if [[ "$publish_protocol" == true ]]; then
-  # rho-protocol has no internal dependencies, so it needs no path patches.
-  # publish_crate reuses a version that is already on crates.io.
   publish_crate rho-protocol "$protocol_version"
 fi
-
 if [[ "$publish_a2ui" == true ]]; then
-  # rho-a2ui has no internal dependencies, so it needs no path patches.
   publish_crate rho-a2ui "$a2ui_version"
 fi
-
 if [[ "$publish_browser" == true ]]; then
-  # rho-browser has no internal dependencies, so it needs no path patches.
   publish_crate rho-browser "$browser_version"
 fi
-
 if [[ "$publish_tools" == true ]]; then
-  tools_validation_flags=()
-  if [[ "$dry_run" == true ]]; then
-    load_dry_run_validation_flags rho-agent-tools
-    tools_validation_flags=("${dry_run_validation_flags[@]}")
-  else
-    if [[ "$publish_sdk" != true ]]; then
-      wait_for_crate rho-sdk "$sdk_version"
-    fi
-    if [[ "$publish_protocol" != true ]]; then
-      wait_for_crate rho-protocol "$protocol_version"
-    fi
-  fi
-  publish_crate rho-agent-tools "$tools_version" "${tools_validation_flags[@]}"
+  publish_crate rho-agent-tools "$tools_version"
 fi
-
 if [[ "$publish_providers" == true ]]; then
-  providers_validation_flags=()
-  if [[ "$dry_run" == true ]]; then
-    load_dry_run_validation_flags rho-providers
-    providers_validation_flags=("${dry_run_validation_flags[@]}")
-  else
-    if [[ "$publish_sdk" != true ]]; then
-      wait_for_crate rho-sdk "$sdk_version"
-    fi
-    if [[ "$publish_tools" != true ]]; then
-      wait_for_crate rho-agent-tools "$tools_version"
-    fi
-  fi
-  publish_crate rho-providers "$providers_version" "${providers_validation_flags[@]}"
+  publish_crate rho-providers "$providers_version"
 fi
-
 if [[ "$publish_app" == true ]]; then
-  app_validation_flags=()
-  if [[ "$dry_run" == true ]]; then
-    load_dry_run_validation_flags rho-coding-agent
-    app_validation_flags=("${dry_run_validation_flags[@]}")
-  elif [[ "$publish_sdk" != true ]]; then
-    wait_for_crate rho-sdk "$sdk_version"
-  fi
-  publish_crate rho-coding-agent "$app_version" "${app_validation_flags[@]}"
+  publish_crate rho-coding-agent "$app_version"
 fi
 
 echo "Workspace crate publication finished for ${sha}"

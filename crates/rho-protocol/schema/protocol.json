@@ -1494,6 +1494,38 @@
       ],
       "type": "object"
     },
+    "BotAction": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/BotWork",
+          "description": "Start work in a project.",
+          "properties": {
+            "kind": {
+              "const": "start_work",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Any other value: one a later protocol minor adds.",
+          "properties": {
+            "kind": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object",
+          "x-rho-other": true
+        }
+      ],
+      "description": "What the bot asks to do. Protocol minors may add kinds."
+    },
     "BotAddParams": {
       "description": "Params of [`BOT_ADD`].",
       "properties": {
@@ -1507,6 +1539,51 @@
       "required": [
         "name",
         "face"
+      ],
+      "type": "object"
+    },
+    "BotApproval": {
+      "description": "The bot asks to do exactly `action`. Built with [`BotApproval::new`],\nso a later minor can add an optional field.",
+      "properties": {
+        "action": {
+          "$ref": "#/$defs/BotAction"
+        },
+        "asker": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/BotAsker"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Who had the bot ask, on Discord; absent when nobody there did."
+        }
+      },
+      "required": [
+        "action"
+      ],
+      "type": "object"
+    },
+    "BotAsker": {
+      "description": "An account on Discord that had the bot ask for something.",
+      "properties": {
+        "channel": {
+          "$ref": "#/$defs/BotChannelName",
+          "description": "Where it asked."
+        },
+        "id": {
+          "type": "string"
+        },
+        "name": {
+          "description": "Its name, which another account may share.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "name",
+        "channel"
       ],
       "type": "object"
     },
@@ -1539,7 +1616,7 @@
           "type": "string"
         },
         "lacks": {
-          "description": "The permission the bot needs there and doesn't have, as Discord calls\nit. Until it does, the @s wait.",
+          "description": "The permission the bot needs there and doesn't have, as Discord calls\nit. Until it can read the channel's history, the @s wait.",
           "type": [
             "string",
             "null"
@@ -1564,7 +1641,7 @@
               "type": "null"
             }
           ],
-          "description": "The session that answers here now; absent until someone first @s the\nbot or it is opened. Another takes its place once an account that had\nno access gets a level."
+          "description": "The session that answers here now; absent until someone first @s the\nbot or it is opened."
         }
       },
       "required": [
@@ -1620,6 +1697,22 @@
         "channel",
         "account",
         "level"
+      ],
+      "type": "object"
+    },
+    "BotChannelName": {
+      "description": "A channel the bot answers in, to show and to find.",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "name"
       ],
       "type": "object"
     },
@@ -1998,6 +2091,29 @@
         "id",
         "name",
         "server"
+      ],
+      "type": "object"
+    },
+    "BotWork": {
+      "description": "Work the bot starts for `asker`: a session of the person's own with\n`task`, in a new worktree of `folder`.",
+      "properties": {
+        "folder": {
+          "description": "The project, as a person reads it: from `~` under their home.",
+          "type": "string"
+        },
+        "mode": {
+          "$ref": "#/$defs/PermissionMode",
+          "description": "What the session may do without asking."
+        },
+        "task": {
+          "description": "All of it, word for word, with its line breaks.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "folder",
+        "task",
+        "mode"
       ],
       "type": "object"
     },
@@ -5203,7 +5319,7 @@
     "DaemonEnding": {
       "anyOf": [
         {
-          "description": "It exits, as for [`DAEMON_STOP`] or a signal. No daemon answers on\nits endpoint until something starts one, which a client that must\nnot start a daemon the user stopped leaves to the user.",
+          "description": "It exits, as for [`super::DAEMON_STOP`] or a signal. No daemon answers on\nits endpoint until something starts one, which a client that must\nnot start a daemon the user stopped leaves to the user.",
           "properties": {
             "kind": {
               "const": "stop",
@@ -5216,7 +5332,7 @@
           "type": "object"
         },
         {
-          "description": "It re-executes its executable in place, as for [`DAEMON_RESTART`],\nand answers on the same endpoint again: connect again. Where the\nplatform keeps the endpoint across a restart, as on Unix, a connect\nwaits until the restarted daemon answers; where it does not, as on\nWindows, retry connecting, without starting a daemon, until one\nanswers. It had not found that executable replaced, though one\nreplaced since the daemon last checked may run all the same. A\nrestart that cannot re-execute ends as a stop, so a client that\nconnects again may find no daemon.",
+          "description": "It re-executes its executable in place, as for [`super::DAEMON_RESTART`],\nand answers on the same endpoint again: connect again. Where the\nplatform keeps the endpoint across a restart, as on Unix, a connect\nwaits until the restarted daemon answers; where it does not, as on\nWindows, retry connecting, without starting a daemon, until one\nanswers. It had not found that executable replaced, though one\nreplaced since the daemon last checked may run all the same. A\nrestart that cannot re-execute ends as a stop, so a client that\nconnects again may find no daemon.",
           "properties": {
             "kind": {
               "const": "restart",
@@ -5247,7 +5363,7 @@
           "type": "object"
         },
         {
-          "description": "It exits for a client that has another daemon, possibly of another\nversion, take its place ([`DAEMON_REPLACE`]): that client starts it\nat once, or leaves it to the next client that connects, as an update\nthat installed the new version at another path does. Retry\nconnecting, without starting a daemon, as after a restart where the\nendpoint closes, so the client that asked starts the one it means\nto; a client that starts daemons may start one once none answered.",
+          "description": "It exits for a client that has another daemon, possibly of another\nversion, take its place ([`super::DAEMON_REPLACE`]): that client starts it\nat once, or leaves it to the next client that connects, as an update\nthat installed the new version at another path does. Retry\nconnecting, without starting a daemon, as after a restart where the\nendpoint closes, so the client that asked starts the one it means\nto; a client that starts daemons may start one once none answered.",
           "properties": {
             "kind": {
               "const": "replace",
@@ -5294,7 +5410,7 @@
         },
         {
           "const": "stopping_notice",
-          "description": "It sends [`DAEMON_STOPPING`] on every connection whose hello it\naccepted before it closes them for a stop, a restart, or an upgrade,\nso a connection it closes while its client still sends and reads,\nwithout one, ended some other way, as by a crash. It also serves\n[`DAEMON_REPLACE`]. An earlier daemon closes connections without\nsaying why, and answers [`DAEMON_REPLACE`] with\n[`crate::ErrorCode::MethodNotFound`].",
+          "description": "It sends [`super::DAEMON_STOPPING`] on every connection whose hello it\naccepted before it closes them for a stop, a restart, or an upgrade,\nso a connection it closes while its client still sends and reads,\nwithout one, ended some other way, as by a crash. It also serves\n[`DAEMON_REPLACE`]. An earlier daemon closes connections without\nsaying why, and answers [`DAEMON_REPLACE`] with\n[`crate::ErrorCode::MethodNotFound`].",
           "type": "string"
         },
         {
@@ -5543,6 +5659,16 @@
           "type": "string"
         },
         {
+          "const": "shared_checks",
+          "description": "It says what a restore would allow ([`super::SharedSetup::restore`])\nand which machines still have to stop\n([`super::SharedSetup::stopping`]), and checks what the person saw\n([`super::SharedStopParams::allows`],\n[`super::SharedSetQuery::replaces`]). An earlier daemon leaves the\nfirst two out and ignores the others.\n\n# Next major\n\nNEXT_MAJOR(rho-protocol): drop the SharedChecks gate once every daemon that names SharedSetup does this.",
+          "type": "string"
+        },
+        {
+          "const": "forge_diff",
+          "description": "It serves [`super::FORGE_DIFF`], which reads what a pull request\nchanges. A daemon that names [`Self::Forges`] but not this answers it\nwith [`crate::ErrorCode::MethodNotFound`], so a client opens the\nchanges in a browser.\n\n# Next major\n\nNEXT_MAJOR(rho-protocol): drop the ForgeDiff feature gate; every daemon serves rho/forge/diff.\n\nA daemon of an earlier minor does not serve the method, so a client\ntells one that does by this name until then.",
+          "type": "string"
+        },
+        {
           "const": "triggers",
           "description": "It keeps triggers and serves `rho/triggers/*`.\n\n# Next major\n\nNEXT_MAJOR(rho-protocol): drop the Triggers feature gate; every daemon keeps triggers.\n\nA daemon of an earlier minor does not serve the methods, so a client\ntells one that does by this name until then.",
           "type": "string"
@@ -5560,6 +5686,11 @@
         {
           "const": "guest_pack_install",
           "description": "It serves [`super::GUEST_INSTALL`], so a client reaching it over a\nbridge too can have it download the pack a guest link serves. An\nearlier daemon only reads a pack something else put there.\n\n# Next major\n\nNEXT_MAJOR(rho-protocol): drop the GuestPackInstall feature gate; every daemon serves the call.\n\nA daemon of an earlier minor does not serve the method, so a client\ntells one that does by this name until then.",
+          "type": "string"
+        },
+        {
+          "const": "trigger_daily_limit",
+          "description": "It takes a trigger's own daily limit ([`super::Trigger::daily_limit`]).\nAn earlier daemon ignores it and keeps the normal one, so a client\nsends it only once the daemon names this.\n\n# Next major\n\nNEXT_MAJOR(rho-protocol): drop the TriggerDailyLimit feature gate; every daemon takes a trigger's daily limit.\n\nA daemon of an earlier minor ignores the field, so a client tells one\nthat takes it by this name until then.",
           "type": "string"
         },
         {
@@ -6831,6 +6962,95 @@
     },
     "ForgeActResponse": {
       "description": "Result of [`FORGE_ACT`]: the forge did it. When it fails, or no forge\nserves the pull request's host, the call gets\n[`crate::ErrorCode::HostCallFailed`] saying why, for people.",
+      "type": "object"
+    },
+    "ForgeDiff": {
+      "anyOf": [
+        {
+          "description": "The patch streams. Each file the pull request changes is in it, or in\n`left_out`, or only counted in `files`: `files` less those two are\nfiles nothing names, as past the 3,000 that GitHub lists.",
+          "properties": {
+            "files": {
+              "description": "How many files the pull request changes. One that turns into a\nlink, or back, is one file, though git writes it as two patches.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "head_oid": {
+              "description": "The pull request's head commit it was read at.",
+              "type": "string"
+            },
+            "kind": {
+              "const": "patch",
+              "type": "string"
+            },
+            "left_out": {
+              "description": "The files that are not in the patch, in the forge's order.",
+              "items": {
+                "$ref": "#/$defs/LeftOutFile"
+              },
+              "type": "array"
+            },
+            "stream": {
+              "$ref": "#/$defs/HostStreamId",
+              "description": "The changes since the pull request left its base, in git's patch\nformat: whole files only, the bytes as the forge gives them. It\nends [`super::HostStreamEnd::Truncated`] when `limit` left out a\nfile."
+            }
+          },
+          "required": [
+            "kind",
+            "head_oid",
+            "files",
+            "left_out",
+            "stream"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "The forge's adapter can't read what a pull request changes.",
+          "properties": {
+            "kind": {
+              "const": "unsupported",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Any other value: one a later protocol minor adds.",
+          "properties": {
+            "kind": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object",
+          "x-rho-other": true
+        }
+      ],
+      "description": "Result of [`FORGE_DIFF`]. When the forge fails, or none serves the pull\nrequest's host, the call gets [`crate::ErrorCode::HostCallFailed`] saying\nwhy, for people. Protocol minors may add outcomes, and fields to them,\nnone of which carries a stream a client did not ask for: one that doesn't\nknow it could not close it."
+    },
+    "ForgeDiffParams": {
+      "description": "Params of [`FORGE_DIFF`].",
+      "properties": {
+        "limit": {
+          "description": "The most bytes of patch to stream, at most [`FORGE_DIFF_MAX_BYTES`].\nPast it the stream holds the leading whole files that fit, and\n[`ForgeDiff::Patch::left_out`] names the rest.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "pull_request": {
+          "$ref": "#/$defs/PullRequestId",
+          "description": "The pull request, whose host says which forge reads it. It may be\nmerged or closed."
+        }
+      },
+      "required": [
+        "pull_request",
+        "limit"
+      ],
       "type": "object"
     },
     "ForgeFetchParams": {
@@ -8355,7 +8575,7 @@
           "description": "The repository it is in; absent outside one, as for a folder that\nis gone or one git cannot read, and with an `error`."
         },
         "repos": {
-          "description": "For a folder in no repository, the repositories it holds up to two\nfolders below `project`, such as `<project>/<repo>` and\n`<project>/src/<repo>`, most recently used first. Hidden folders and\nsymlinks are passed over, and a repository's own folders are not\nsearched. A client asks [`GIT_DIFF`] of each for its changes. Absent\notherwise, and from a daemon before it.",
+          "description": "For a folder in no repository, the repositories it holds up to two\nfolders below `project`, such as `<project>/<repo>` and\n`<project>/src/<repo>`, most recently used first. Hidden folders and\nsymlinks are passed over, and a repository's own folders are not\nsearched. A bare one, which has no files checked out, is left out and\nits worktrees there are held like any other. A client asks\n[`GIT_DIFF`] of each for its changes. Absent otherwise, and from a\ndaemon before it.",
           "items": {
             "$ref": "#/$defs/GitFolderRepo"
           },
@@ -10516,7 +10736,7 @@
         },
         {
           "const": "session",
-          "description": "The session itself, asking without waiting: a session that reports\nto the session that started it asks, ends its turn, and takes the\nanswer in a later turn. No turn waits on the request: only an\nanswer, or the timeout of a question with fallback answers, ends it.\nThe daemon keeps it across restarts.",
+          "description": "The session itself, asking without waiting: a session that reports\nto the session that started it asks, ends its turn, and takes the\nanswer in a later turn, and Rho does what an [`Operation::Bot`]\nallowed. No turn waits on the request: only an answer, the timeout of\na question with fallback answers, or the bot withdrawing what it asks\nends it.\nThe daemon keeps it across restarts.",
           "type": "string"
         },
         {
@@ -11309,6 +11529,57 @@
         "outcome"
       ],
       "type": "object"
+    },
+    "LeftOutFile": {
+      "description": "A file a pull request changes that is not in [`ForgeDiff::Patch`]'s\nstream.",
+      "properties": {
+        "additions": {
+          "description": "How many lines are added in it.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "deletions": {
+          "description": "How many lines are deleted in it.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "path": {
+          "description": "Its path in the repository, the new one if it was renamed. What is\nnot UTF-8 in it reads as U+FFFD.",
+          "type": "string"
+        },
+        "why": {
+          "$ref": "#/$defs/LeftOutWhy"
+        }
+      },
+      "required": [
+        "path",
+        "additions",
+        "deletions",
+        "why"
+      ],
+      "type": "object"
+    },
+    "LeftOutWhy": {
+      "anyOf": [
+        {
+          "const": "no_text",
+          "description": "The forge gave no text for it, as GitHub for one that is too large, or\ndidn't say what changed in it, as for a binary file or one that only\nmoved when the patch is made from GitHub's list of files.",
+          "type": "string"
+        },
+        {
+          "const": "limit",
+          "description": "It, or a file before it, did not fit: in [`ForgeDiffParams::limit`],\nor in what the forge's adapter may answer.",
+          "type": "string"
+        },
+        {
+          "description": "Any other value: one a later protocol minor adds.",
+          "type": "string",
+          "x-rho-other": true
+        }
+      ],
+      "description": "Why a file's changes were left out of a patch. Protocol minors may add\nreasons."
     },
     "LimitsFailure": {
       "anyOf": [
@@ -16222,6 +16493,30 @@
           "type": "object"
         },
         {
+          "description": "How something the machine's bot asked its person ended\n([`crate::Operation::Bot`]). Such a card is for the person alone; no\nmodel reads it.",
+          "properties": {
+            "kind": {
+              "const": "bot_approval",
+              "type": "string"
+            },
+            "session": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/SessionId"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The session a yes started; absent when it started none."
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object"
+        },
+        {
           "description": "Something none of the other kinds names.",
           "properties": {
             "kind": {
@@ -16500,6 +16795,20 @@
           "required": [
             "kind",
             "title"
+          ],
+          "type": "object"
+        },
+        {
+          "$ref": "#/$defs/BotApproval",
+          "description": "What the machine's bot asks for, of its person alone\n([`InputAsker::Session`]). Rho keeps it and does just that itself\nonce it is allowed, so no turn waits, and the request outlives a\nrestart. The ask's `reason` says all of it in plain lines, for a\nclient that doesn't know the kind. Answer [`InputAnswer::AllowOnce`]\nor [`InputAnswer::Deny`]; [`InputAnswer::AllowForSession`] is refused.",
+          "properties": {
+            "kind": {
+              "const": "bot",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind"
           ],
           "type": "object"
         },
@@ -19070,7 +19379,7 @@
           "type": "string"
         },
         "line": {
-          "description": "The line it is on, which an outdated thread no longer has.",
+          "description": "The line it is on. Absent for one on a whole file, or on a line that\nis gone.",
           "format": "uint32",
           "minimum": 0,
           "type": [
@@ -19087,6 +19396,17 @@
           "description": "The file it is on.",
           "type": "string"
         },
+        "side": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PullRequestThreadSide"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Which version of the file [`Self::line`] counts in. Absent when there\nis no line, when the forge doesn't say, and from a daemon of an\nearlier minor."
+        },
         "state": {
           "$ref": "#/$defs/PullRequestThreadState"
         }
@@ -19099,6 +19419,26 @@
         "more_comments"
       ],
       "type": "object"
+    },
+    "PullRequestThreadSide": {
+      "anyOf": [
+        {
+          "const": "old",
+          "description": "The one before the pull request, which has the lines it removes.",
+          "type": "string"
+        },
+        {
+          "const": "new",
+          "description": "The one the pull request makes.",
+          "type": "string"
+        },
+        {
+          "description": "Any other value: one a later protocol minor adds.",
+          "type": "string",
+          "x-rho-other": true
+        }
+      ],
+      "description": "A version of a file that a pull request changes. Protocol minors may add\nsides."
     },
     "PullRequestThreadState": {
       "anyOf": [
@@ -19593,7 +19933,7 @@
       "type": "object"
     },
     "ReplaceResponse": {
-      "description": "Result of [`DAEMON_REPLACE`]: the daemon has begun stopping, as for\n[`DAEMON_STOP`], telling each connection [`DaemonEnding::Replace`].",
+      "description": "Result of [`DAEMON_REPLACE`]: the daemon has begun stopping, as for\n[`DAEMON_STOP`], telling each connection [`super::DaemonEnding::Replace`].",
       "type": "object"
     },
     "Replay": {
@@ -19705,7 +20045,7 @@
       "type": "object"
     },
     "RestartResponse": {
-      "description": "Result of [`DAEMON_RESTART`]: the daemon has begun restarting. It detaches\nevery attached client as [`crate::DetachReason::Restarting`], finishes\nin-flight responses, closes connections, each told how it restarts\n([`DAEMON_STOPPING`]), records the turns it interrupts\nas interrupted, and re-executes its executable as the same process. A\nclient that connects meanwhile waits until the restarted daemon answers.",
+      "description": "Result of [`DAEMON_RESTART`]: the daemon has begun restarting. It detaches\nevery attached client as [`crate::DetachReason::Restarting`], finishes\nin-flight responses, closes connections, each told how it restarts\n([`super::DAEMON_STOPPING`]), records the turns it interrupts\nas interrupted, and re-executes its executable as the same process. A\nclient that connects meanwhile waits until the restarted daemon answers.",
       "type": "object"
     },
     "RetryReason": {
@@ -23238,6 +23578,33 @@
         "session",
         "seq",
         "event"
+      ],
+      "type": "object"
+    },
+    "SessionEvidenceParams": {
+      "additionalProperties": false,
+      "description": "Params of [`SESSION_EVIDENCE`].\n\nUnknown fields and unknown arguments are refused: an older daemon must\nnot answer as if it had held to a limit it doesn't know.",
+      "properties": {
+        "arguments": {
+          "additionalProperties": true,
+          "description": "The tool call's arguments, its `action` included. Any the tool\ndoesn't take are [`crate::ErrorCode::InvalidParams`].",
+          "type": "object"
+        }
+      },
+      "required": [
+        "arguments"
+      ],
+      "type": "object"
+    },
+    "SessionEvidenceResponse": {
+      "description": "Result of [`SESSION_EVIDENCE`].",
+      "properties": {
+        "result": {
+          "description": "The tool's result. The daemon limits its size: a search ends its page\nearly and says so, and a read over the limit is refused."
+        }
+      },
+      "required": [
+        "result"
       ],
       "type": "object"
     },
@@ -26866,8 +27233,24 @@
       ],
       "type": "object"
     },
-    "SharedSetParams": {
-      "description": "`writer` is the receiving machine's current writer in both cases.",
+    "SharedRestore": {
+      "description": "What a restore would do here now.",
+      "properties": {
+        "allows": {
+          "description": "What it would allow that isn't allowed now, as in\n[`SharedChoice::allows`]. An app that can't show one of them doesn't\noffer the restore.",
+          "items": {
+            "$ref": "#/$defs/SharedEffect"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "allows"
+      ],
+      "type": "object"
+    },
+    "SharedSetQuery": {
+      "description": "What [`SHARED_SET`]'s params carry: [`SharedSetParams`], flat, and what\nthat enum's published variants cannot take in a protocol minor. Sent with\n[`super::SharedSetQueried`].\n\n# Next major\n\nNEXT_MAJOR(rho-protocol): fold SharedSetQuery::replaces into SharedSetParams::Edit and remove SharedSetQuery, SharedSetQueried and SettingsService::shared_set_query.",
       "oneOf": [
         {
           "description": "Stamp a change against all counts the person saw, concatenating\nconcurrent records' counts without removing duplicates. Refuse\na stale view with [`crate::ErrorCode::ConfigConflict`].",
@@ -26936,7 +27319,21 @@
           ],
           "type": "object"
         }
-      ]
+      ],
+      "properties": {
+        "replaces": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/SharedLocal"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The value here that the person saw, whatever an edit publishes: if\nthis machine's value or its revision is another now, the edit is\nrefused with [`crate::ErrorCode::ConfigConflict`] and\n[`SharedMoved::Local`]. Absent, nothing is checked. A delivery that\ncarries it is refused. A daemon that doesn't name\n[`super::DaemonFeature::SharedChecks`] ignores it."
+        }
+      },
+      "type": "object"
     },
     "SharedSettings": {
       "anyOf": [
@@ -27017,8 +27414,26 @@
           },
           "type": "array"
         },
+        "restore": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/SharedRestore"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "What [`SharedStopParams::undo`] would do now. Present, with nothing\nin it, when that would put nothing back. Absent while `can_undo` is\nfalse, which it is from seven days after the start, while the\nsettings can't be read, and from a daemon that doesn't name\n[`super::DaemonFeature::SharedChecks`]."
+        },
         "settings": {
           "$ref": "#/$defs/SharedSettings"
+        },
+        "stopping": {
+          "description": "The starts in `machines` that this machine holds a stop for, also\nafter it stopped itself: each stops once it hears of it, if it lets\nthe stop in. One that is connected and stays listed hasn't answered\nyet, or refused. A daemon that doesn't name\n[`super::DaemonFeature::SharedChecks`] leaves it out.",
+          "items": {
+            "$ref": "#/$defs/SharedWriter"
+          },
+          "type": "array"
         },
         "writer": {
           "anyOf": [
@@ -27167,6 +27582,16 @@
     },
     "SharedStopParams": {
       "properties": {
+        "allows": {
+          "description": "With `undo`, what the person was shown that it allows\n([`SharedSetup::restore`]), empty when that was nothing. If it would\nallow anything else now, it is refused with\n[`crate::ErrorCode::ConfigConflict`] and [`SharedMoved::Allows`]:\nnothing is written, and this machine goes on sharing. Absent, as from\nan app that doesn't know the field, nothing is checked. A daemon that\ndoesn't name [`super::DaemonFeature::SharedChecks`] ignores it.",
+          "items": {
+            "$ref": "#/$defs/SharedEffect"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        },
         "stop_others": {
           "description": "Other machines the person asked to stop, including sleeping ones.",
           "items": {
@@ -27983,7 +28408,7 @@
       "type": "object"
     },
     "StopResponse": {
-      "description": "Result of [`DAEMON_STOP`]: the daemon has begun shutting down. It finishes\nin-flight responses, closes connections, each told\n[`DaemonEnding::Stop`] ([`DAEMON_STOPPING`]), interrupts running turns,\nand exits.",
+      "description": "Result of [`DAEMON_STOP`]: the daemon has begun shutting down. It finishes\nin-flight responses, closes connections, each told\n[`super::DaemonEnding::Stop`] ([`super::DAEMON_STOPPING`]), interrupts running turns,\nand exits.",
       "type": "object"
     },
     "StoreSelectedBy": {
@@ -29810,6 +30235,15 @@
             "null"
           ]
         },
+        "daily_limit": {
+          "description": "The most it runs in 24 hours, from 1 to 1440; absent for the normal\n50. Only a person sets it: a save that names a\n[`TriggersSaveParams::session`] and this is refused, and one without\nthis puts the trigger back to the normal limit. A daemon that does\nnot name [`super::DaemonFeature::TriggerDailyLimit`] ignores it.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
         "name": {
           "description": "Names it, once on the machine.",
           "type": "string"
@@ -29875,7 +30309,7 @@
           "type": "object"
         },
         {
-          "description": "It ran as often as one trigger may in a day.",
+          "description": "It reached its limit of runs in 24 hours.",
           "properties": {
             "kind": {
               "const": "limit",
@@ -33466,6 +33900,14 @@
         "$ref": "#/$defs/ForgeActResponse"
       }
     },
+    "rho/forge/diff": {
+      "params": {
+        "$ref": "#/$defs/ForgeDiffParams"
+      },
+      "result": {
+        "$ref": "#/$defs/ForgeDiff"
+      }
+    },
     "rho/forge/fetch": {
       "params": {
         "$ref": "#/$defs/ForgeFetchParams"
@@ -34322,6 +34764,14 @@
         "$ref": "#/$defs/SessionDetachResponse"
       }
     },
+    "rho/session/evidence": {
+      "params": {
+        "$ref": "#/$defs/SessionEvidenceParams"
+      },
+      "result": {
+        "$ref": "#/$defs/SessionEvidenceResponse"
+      }
+    },
     "rho/session/export/begin": {
       "params": {
         "$ref": "#/$defs/SessionExportBeginParams"
@@ -34660,7 +35110,7 @@
     },
     "rho/shared/set": {
       "params": {
-        "$ref": "#/$defs/SharedSetParams"
+        "$ref": "#/$defs/SharedSetQuery"
       },
       "result": {
         "$ref": "#/$defs/SharedItem"

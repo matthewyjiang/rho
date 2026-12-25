@@ -94,7 +94,8 @@ impl LoadedSession {
         self.check_channel_model(&runtime.current_model().provider)
             .map_err(anyhow::Error::msg)?;
         bot.turn_began(asker);
-        runtime.set_host_prompt(bot.host_prompt())
+        let prompt = bot.host_prompt(runtime.seen_files());
+        runtime.set_host_prompt(prompt)
     }
 }
 
@@ -223,13 +224,14 @@ impl Sessions {
         Ok(done.ok_or_else(stopping)??)
     }
 
-    /// Keeps the bot connected, and its channels answered, until the daemon
-    /// starts stopping.
+    /// Keeps the bot connected, its channels answered and what it asks
+    /// open, until the daemon starts stopping.
     pub(in crate::app::daemon_host) async fn run_bot(self: &Arc<Self>) {
         if let Some(bot) = &self.bot {
             tokio::join!(
                 bot.run(self.stopping.cancelled()),
                 self.answer_channels(bot),
+                self.show_bot_approvals(bot),
             );
         }
     }

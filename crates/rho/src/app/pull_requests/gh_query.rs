@@ -113,7 +113,7 @@ const DETAIL: &str = "fragment Detail on PullRequest {
     id author { login avatarUrl(size: 72) } authorAssociation body state submittedAt url
   } }
   reviewThreads(last: 30) { totalCount nodes {
-    id isResolved isOutdated path line
+    id isResolved isOutdated path line diffSide subjectType
     comments(first: 10) { totalCount nodes { ...Post } }
     latest: comments(last: 5) { nodes { ...Post } }
   } }

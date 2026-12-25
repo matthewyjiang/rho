@@ -19,7 +19,7 @@ pub struct CodingToolOptions {
     edit_tool: EditFormat,
     host_files: Option<Arc<dyn crate::HostTextFiles>>,
     seen_files: crate::SeenFiles,
-    read_limit: Option<Arc<dyn crate::ReadLimit>>,
+    file_limit: Option<Arc<dyn crate::FileLimit>>,
 }
 
 impl Default for CodingToolOptions {
@@ -30,7 +30,7 @@ impl Default for CodingToolOptions {
             edit_tool: EditFormat::default(),
             host_files: None,
             seen_files: crate::SeenFiles::default(),
-            read_limit: None,
+            file_limit: None,
         }
     }
 }
@@ -74,10 +74,10 @@ impl CodingToolOptions {
         self
     }
 
-    /// What [`CodingToolKind::ReadFile`], [`CodingToolKind::Grep`] and
-    /// [`CodingToolKind::Glob`] may reach. The other kinds take no notice.
-    pub fn read_limit(mut self, limit: Arc<dyn crate::ReadLimit>) -> Self {
-        self.read_limit = Some(limit);
+    /// What the tools may reach. [`CodingToolKind::ListDir`] and an
+    /// [`EditFormat::ApplyPatch`] edit tool take no notice.
+    pub fn file_limit(mut self, limit: Arc<dyn crate::FileLimit>) -> Self {
+        self.file_limit = Some(limit);
         self
     }
 
@@ -108,13 +108,14 @@ pub fn coding_tool(kind: CodingToolKind, options: CodingToolOptions) -> Arc<dyn 
             max_output_bytes: options.max_output_bytes,
             host_files: options.host_files.clone(),
             seen_files: options.seen_files.clone(),
-            limit: options.read_limit,
+            limit: options.file_limit,
         }),
         CodingToolKind::WriteFile => Arc::new(WriteFileTool {
             max_output_bytes: options.max_output_bytes,
             mutation_observer: options.mutation_observer.clone(),
             host_files: options.host_files.clone(),
             seen_files: options.seen_files.clone(),
+            limit: options.file_limit,
         }),
         CodingToolKind::Edit => super::build_edit_sdk_tool(
             options.edit_tool,
@@ -122,12 +123,13 @@ pub fn coding_tool(kind: CodingToolKind, options: CodingToolOptions) -> Arc<dyn 
             options.mutation_observer.clone(),
             options.host_files.clone(),
             options.seen_files.clone(),
+            options.file_limit,
         ),
         CodingToolKind::Grep => {
-            Arc::new(GrepTool::grep(options.max_output_bytes, options.read_limit))
+            Arc::new(GrepTool::grep(options.max_output_bytes, options.file_limit))
         }
         CodingToolKind::Glob => {
-            Arc::new(GlobTool::new(options.max_output_bytes, options.read_limit))
+            Arc::new(GlobTool::new(options.max_output_bytes, options.file_limit))
         }
     }
 }

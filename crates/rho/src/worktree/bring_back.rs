@@ -6,7 +6,7 @@
 //! before its first file until rho knows that git is done. One still locked
 //! so is taken away and made again, but only when no process works there,
 //! as a git that outlived its daemon does, and when it holds nothing but
-//! files as the commit has them.
+//! files as the commit has them, and no commits of its own.
 
 use std::{
     ffi::OsString,
@@ -83,6 +83,16 @@ impl ToBringBack<'_> {
         .await?;
         if kept.is_some() {
             self.refuse_worked_in().await?;
+        }
+        // Also when its folder is gone: git's record of it names them.
+        if let Some(linked) = &kept {
+            if let Some(own) = own_commit(linked, &add.commit).await? {
+                return Err(self.failed(&format!(
+                    "the checkout at {} {}",
+                    at.display(),
+                    on_no_branch(&own)
+                )));
+            }
         }
         // Empty folders are in nobody's way, such as those of a read cut
         // short.
@@ -260,6 +270,27 @@ impl ToBringBack<'_> {
 fn is_adding(linked: &Linked) -> bool {
     crate::git::read_small(&linked.admin.join("locked"))
         .is_some_and(|reason| reason.trim_end() == ADDING)
+}
+
+/// What a checkout has that keeps it in its place for `commit`, which no
+/// branch has, and how a person gets past that.
+pub(crate) fn on_no_branch(commit: &str) -> String {
+    format!(
+        "has commits that are on no branch; run `git branch <name> {commit}` in its repository first"
+    )
+}
+
+/// The commit that `linked`, being added at `commit`, has checked out instead
+/// when no branch or tag has it. A `HEAD` git can't read is most likely one it
+/// had not written yet.
+async fn own_commit(linked: &Linked, commit: &str) -> Result<Option<String>, WorktreeError> {
+    match linked.head().await {
+        Ok(head) if head.branch().is_none() && head.commit() != commit => {
+            let commits = linked.commits(&head).await?;
+            Ok((commits > 0).then(|| head.commit().to_owned()))
+        }
+        Ok(_) | Err(_) => Ok(None),
+    }
 }
 
 /// Whether what is at `at` can be the unfinished checkout of `linked`: its

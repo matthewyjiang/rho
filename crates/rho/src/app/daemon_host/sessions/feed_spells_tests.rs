@@ -92,6 +92,46 @@ fn giving_a_held_question_back_starts_a_spell_only_if_none_is_under_way() {
     }
 }
 
+// Covers: a question of the bot that waits for days and keeps every tool
+// approval of the chat meanwhile from the person's phone, or that is pushed
+// again with each
+// Owner: feed waiting spells.
+#[test]
+fn a_question_of_the_bot_holds_back_no_turn() {
+    let of_bot = |id| {
+        let action = wire::BotAction::StartWork(wire::BotWork::new(
+            "~/shop",
+            "Fix it",
+            wire::PermissionMode::Bypass,
+        ));
+        let mut event = opened(id, None);
+        if let wire::SessionEvent::InputRequested { request } = &mut event {
+            request.ask = wire::Ask::Approval(wire::ApprovalAsk {
+                source: wire::ApprovalSource::Rho,
+                operation: wire::Operation::Bot(wire::BotApproval::new(action, None)),
+                reason: String::new(),
+            });
+        }
+        event
+    };
+    let answered = |id| wire::SessionEvent::InputResolved {
+        id: InputRequestId(id),
+        resolution: wire::Resolution::Answered,
+    };
+    let feed = idle_feed();
+    let begun = [
+        of_bot(0),
+        of_bot(1),
+        opened(2, None),
+        opened(3, None),
+        answered(2),
+        answered(3),
+        opened(4, None),
+    ]
+    .map(|event| Some(feed.publish_inputs([event])?.request.id.0));
+    assert_eq!(begun, [Some(0), None, Some(2), None, None, None, Some(4)]);
+}
+
 // Covers: a spell's push is due only while that spell is under way. A
 // question the person waits on (as one reopened after a restart is, for a
 // moment) that goes to its holder and comes back within the grace period

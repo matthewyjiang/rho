@@ -16,7 +16,7 @@
 use std::{collections::HashSet, sync::Arc, time::Duration};
 
 use rho_protocol::{self as wire, ErrorCode, PromptedBy, RpcError, SessionSetup};
-use rho_sdk::UserInput;
+use rho_sdk::{StopReason, UserInput};
 use tokio::task::{JoinError, JoinHandle, JoinSet};
 
 use super::{
@@ -84,6 +84,13 @@ impl LoadedSession {
             return Err("A session that answers in a Discord channel can't run on xAI, whose models search X by themselves.".to_owned());
         }
         Ok(())
+    }
+
+    /// The turn's model stopped for `reason`, before another turn can begin.
+    pub(super) fn channel_turn_stopped(&self, reason: StopReason) {
+        if let (Some(channel), StopReason::EndTurn) = (self.channel(), reason) {
+            channel.finished();
+        }
     }
 }
 
@@ -275,7 +282,9 @@ impl Sessions {
                 return Ok(None);
             }
             let by = Some(PromptedBy::Agent);
-            let entered = self.start_turn(session, &mut turn, &with, None, None, by);
+            let entered = self.start_turn(
+                session, &mut turn, &with, /*key*/ None, /*limit*/ None, by,
+            );
             match entered {
                 Ok(Entered::Started(turn)) => turn,
                 // With no key and no wake wait it starts, or is refused.

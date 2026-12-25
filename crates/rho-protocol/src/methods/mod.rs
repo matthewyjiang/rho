@@ -97,6 +97,7 @@
 //! | [`SESSION_LIST_DETAILED`] | [`SessionListParams`] | [`SessionListDetailedResponse`] |
 //! | [`SESSION_OWNED`] | [`SessionOwnedParams`] | [`SessionOwnedResponse`] |
 //! | [`SESSION_SEARCH`] | [`SessionSearchParams`] | [`SessionSearchResponse`] |
+//! | [`SESSION_EVIDENCE`] | [`SessionEvidenceParams`] | [`SessionEvidenceResponse`] |
 //! | [`SESSION_RENAME`] | [`SessionRenameParams`] | [`SessionRenameResponse`] |
 //! | [`SESSION_MARK`] | [`SessionMarkParams`] | [`SessionMarkResponse`] |
 //! | [`SESSION_SEEN`] | [`SessionSeenParams`] | [`SessionSeenResponse`] |
@@ -152,7 +153,7 @@
 //! | [`SHARED_GET`] | [`SharedGetParams`] | [`SharedSetup`] |
 //! | [`SHARED_START`] | [`SharedStartParams`] | [`SharedSetup`] |
 //! | [`SHARED_STOP`] | [`SharedStopParams`] | [`SharedStopResponse`] |
-//! | [`SHARED_SET`] | [`SharedSetParams`] | [`SharedItem`] |
+//! | [`SHARED_SET`] | [`SharedSetQuery`]: [`SharedSetParams`], with the value it replaces beside it | [`SharedItem`] |
 //! | [`SHARED_FOLLOW`] | [`SharedFollowParams`] | [`SharedItem`] |
 //! | [`SHARED_ONLY_HERE`] | [`SharedOnlyHereParams`] | [`SharedItem`] |
 //! | [`MODEL_LIST`] | [`ModelListParams`] | [`ModelList`] |
@@ -251,6 +252,7 @@ mod agents;
 mod auth;
 mod background;
 mod bot;
+mod bot_approval;
 mod browser;
 mod catalog;
 mod cliproxyapi;
@@ -259,13 +261,14 @@ mod config;
 mod config_table;
 mod daemon;
 mod daemon_status;
+mod daemon_stopping;
 mod daemon_update;
 mod device;
 mod device_join;
 mod device_revoke;
 mod entries;
 mod event;
-mod forge;
+pub(crate) mod forge;
 mod fs;
 mod git;
 mod git_head;
@@ -320,6 +323,7 @@ mod session;
 mod session_address;
 mod session_commands;
 mod session_control;
+mod session_evidence;
 mod session_hooks;
 mod setup;
 mod shared_setup;
@@ -343,6 +347,7 @@ pub use agents::*;
 pub use auth::*;
 pub use background::*;
 pub use bot::*;
+pub use bot_approval::*;
 pub use browser::*;
 pub use catalog::*;
 pub use cliproxyapi::*;
@@ -351,6 +356,7 @@ pub use config::*;
 pub use config_table::*;
 pub use daemon::*;
 pub use daemon_status::*;
+pub use daemon_stopping::*;
 pub use daemon_update::*;
 pub use device::*;
 pub use device_join::*;
@@ -412,6 +418,7 @@ pub use session::*;
 pub use session_address::*;
 pub use session_commands::*;
 pub use session_control::*;
+pub use session_evidence::*;
 pub use session_hooks::*;
 pub use setup::*;
 pub use shared_setup::*;
@@ -622,6 +629,7 @@ protocol! {
         SessionListDetailed = SESSION_LIST_DETAILED: SessionListParams => SessionListDetailedResponse,
         SessionOwned = SESSION_OWNED: SessionOwnedParams => SessionOwnedResponse,
         SessionSearch = SESSION_SEARCH: SessionSearchParams => SessionSearchResponse,
+        SessionEvidenceRead = SESSION_EVIDENCE: SessionEvidenceParams => SessionEvidenceResponse,
         SessionRename = SESSION_RENAME: SessionRenameParams => SessionRenameResponse,
         SessionMarkMethod = SESSION_MARK: SessionMarkParams => SessionMarkResponse,
         SessionSeenMethod = SESSION_SEEN: SessionSeenParams => SessionSeenResponse,
@@ -679,7 +687,8 @@ protocol! {
         SharedGet = SHARED_GET: SharedGetParams => SharedSetup,
         SharedStart = SHARED_START: SharedStartParams => SharedSetup,
         SharedStop = SHARED_STOP: SharedStopParams => SharedStopResponse,
-        SharedSet = SHARED_SET: SharedSetParams => SharedItem,
+        // NEXT_MAJOR(rho-protocol): fold SharedSetQuery::replaces into SharedSetParams::Edit and remove SharedSetQuery, SharedSetQueried and SettingsService::shared_set_query.
+        SharedSet = SHARED_SET: SharedSetParams as SharedSetQuery => SharedItem,
         SharedFollow = SHARED_FOLLOW: SharedFollowParams => SharedItem,
         SharedOnlyHere = SHARED_ONLY_HERE: SharedOnlyHereParams => SharedItem,
         ModelListMethod = MODEL_LIST: ModelListParams => ModelList,
@@ -760,6 +769,7 @@ protocol! {
         GitClone = GIT_CLONE: GitCloneParams => GitCloneResponse,
         ForgeList = FORGE_LIST: ForgeListParams => ForgeListResponse,
         ForgeAct = FORGE_ACT: ForgeActParams => ForgeActResponse,
+        ForgeDiffMethod = FORGE_DIFF: ForgeDiffParams => ForgeDiff,
         ForgeStatus = FORGE_STATUS: ForgeStatusParams => GhStatus,
         ForgePullRequestAct = FORGE_PULL_REQUEST_ACT: ForgePullRequestActParams => ForgePullRequestActResponse,
         ForgeFetch = FORGE_FETCH: ForgeFetchParams => ForgeFetchResponse,

@@ -8,6 +8,10 @@ mod approval_tests;
 mod incoming;
 mod records;
 mod registry;
+mod restore;
+#[cfg(test)]
+#[path = "restore_tests.rs"]
+mod restore_tests;
 #[cfg(test)]
 #[path = "saving_tests.rs"]
 pub(super) mod saving_tests;
@@ -37,6 +41,7 @@ use super::{
 use crate::app::mesh::state_file;
 pub(in crate::app) use incoming::{Came, Offer};
 use registry::{Before, Lines, Snapshot};
+use restore::planned_restore;
 
 pub(in crate::app) struct SharedStore {
     machine: DaemonId,
@@ -141,6 +146,11 @@ fn conflict() -> RpcError {
     )
 }
 
+/// [`conflict`], naming what isn't as the person saw it.
+fn moved(what: SharedMoved) -> RpcError {
+    conflict().with_data(serde_json::json!(what))
+}
+
 fn invalid(message: &str) -> RpcError {
     RpcError::new(ErrorCode::InvalidParams, message)
 }
@@ -178,7 +188,16 @@ impl State {
                 reason: self.unavailable(error),
             },
         };
-        view.can_undo = self.active.as_ref().is_some_and(Active::can_undo);
+        let undoable = self.active.as_ref().filter(|active| active.can_undo());
+        view.can_undo = undoable.is_some();
+        view.restore = (undoable.zip(read.as_ref().ok())).map(|(active, snapshot)| {
+            SharedRestore::new(planned_restore(active, snapshot).allows(snapshot))
+        });
+        let shares = |writer: &SharedWriter| self.peers.values().any(|peer| peer.writer == *writer);
+        view.stopping = (self.stops.iter())
+            .map(|stop| stop.target.clone())
+            .filter(shares)
+            .collect();
         view.machines.extend(self.peers.values().map(|peer| {
             let received = peer.received && self.active.is_some();
             SharedMachine::new(peer.writer.clone(), received)
@@ -362,39 +381,19 @@ impl SharedStore {
             // One snapshot and one write: a save in progress refuses the
             // whole undo, leaving sharing on and the restoration retryable.
             let snapshot = registry::read(&self.config, active.recovery().as_deref()).await?;
-            let mut next = snapshot.setup();
-            let mut restoring = Vec::new();
-            let mut items: Vec<_> = active.items.iter().collect();
-            // A classifier may take what it leaves out from this one.
-            items.sort_by_key(|(key, _)| key.as_str() != CONVERSATION_MODEL);
-            for (key, item) in items {
-                if item.blocked() {
-                    response.skipped.push(key.clone());
-                    continue;
-                }
-                let Some(before) = &item.before else { continue };
-                let current = snapshot.lines_now(before);
-                if current == before.lines {
-                    continue;
-                }
-                let restored = (item.untouched(&current))
-                    .then(|| snapshot.restore(&next, before))
-                    .flatten();
-                if let Some(setup) = restored {
-                    next = setup;
-                    restoring.push(key.clone());
-                } else {
-                    response.skipped.push(key.clone());
-                }
+            let plan = planned_restore(active, &snapshot);
+            if (params.allows).is_some_and(|shown| shown != plan.allows(&snapshot)) {
+                return Err(moved(SharedMoved::Allows));
             }
-            if !restoring.is_empty() {
+            response.skipped = plan.skipped;
+            if !plan.restored.is_empty() {
                 match snapshot
-                    .write(&self.config, &next.0, active.recovery().as_deref())
+                    .write(&self.config, &plan.next.0, active.recovery().as_deref())
                     .await?
                 {
                     WriteOutcome::Saved => {}
                     WriteOutcome::Stranded(error) => {
-                        for key in restoring {
+                        for key in plan.restored {
                             active
                                 .items
                                 .get_mut(&key)

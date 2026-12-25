@@ -51,6 +51,8 @@ impl SyncChange {
             }
             Self::Stop { view, how } => {
                 let _ = views.send(end_sync(&view, how, target, daemon).await);
+                // If it was refused, the next question says what is so now.
+                let _ = views.send(DaemonView::Sync(SyncUpdate::Changed));
             }
             Self::FollowTheSame(view) => {
                 // The daemon tells what it changed. One that fails is still
@@ -181,15 +183,12 @@ impl Settle {
                 return Ok(format!("{elsewhere}; choose for {this} in /machines"));
             }
             Some(Ok(Outcome::Moved(_))) | Some(Err(SyncError::Changed)) => {
-                DaemonView::Status(format!("{label} changed meanwhile; try again"))
+                format!("{label} changed meanwhile; try again")
             }
-            Some(Err(error)) if error.may_retry() => {
-                DaemonView::Status(format!("could not change {label}: {error}"))
-            }
-            Some(Err(error)) => DaemonView::Error(format!("could not change {label}: {error}")),
-            None => DaemonView::Error(format!("could not change {label}: {LOST}")),
+            Some(Err(error)) => format!("could not change {label}: {error}"),
+            None => format!("could not change {label}: {LOST}"),
         };
-        Err(Box::new(failed))
+        Err(Box::new(DaemonView::SettingRefused(failed)))
     }
 }
 
@@ -227,6 +226,11 @@ async fn end_sync(
                 true => DaemonView::Status(said),
                 false => DaemonView::Notice(said),
             }
+        }
+        // Not asked again by itself: an Enter meant for the first question
+        // could answer the second.
+        Some(Err(error @ SyncError::RestoreChanged)) => {
+            could_not(&format!("{error}; choose again"))
         }
         Some(Err(error)) => could_not(&error.to_string()),
         None => could_not(LOST),

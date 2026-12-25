@@ -11,13 +11,13 @@ use super::{
     *,
 };
 
-const MODE: &str = "behavior.permission_mode";
-const CLASSIFIER: &str = "internal_agents.permission-classifier";
+pub(super) const MODE: &str = "behavior.permission_mode";
+pub(super) const CLASSIFIER: &str = "internal_agents.permission-classifier";
 const ADVISOR: &str = "internal_agents.advisor";
 /// Not xai's default sign-in, so no setter fills it in.
 const OWN: &str = "provider = 'xai'\nmodel = 'grok-4'\nauth = 'xai-oauth'\n";
 
-fn model(key: &str, provider: &str, model: &str) -> SettingChange {
+pub(super) fn model(key: &str, provider: &str, model: &str) -> SettingChange {
     SettingChange::Set {
         key: SettingKey::new(key),
         value: SettingValue::Model(ModelSelection::Rho {
@@ -36,7 +36,7 @@ fn claude(key: &str) -> SharedValue {
 }
 
 /// The permission group with `mode` and its classifier on `chosen`.
-fn policy(mode: &str, chosen: SettingChange) -> SharedValue {
+pub(super) fn policy(mode: &str, chosen: SettingChange) -> SharedValue {
     let mode = SettingChange::Set {
         key: SettingKey::new(MODE),
         value: SettingValue::Text(mode.into()),
@@ -45,7 +45,7 @@ fn policy(mode: &str, chosen: SettingChange) -> SharedValue {
 }
 
 /// A machine that shares `key` as `text` has it and is signed in everywhere.
-async fn following(home: &TempDir, text: &str, key: &str) -> (SharedStore, SharedItem) {
+pub(super) async fn following(home: &TempDir, text: &str, key: &str) -> (SharedStore, SharedItem) {
     fs::write(home.path().join("config.toml"), text).unwrap();
     let mut store = store(home.path());
     store.test_auths = Some(
@@ -62,7 +62,11 @@ async fn following(home: &TempDir, text: &str, key: &str) -> (SharedStore, Share
 }
 
 /// Has another machine's change of `base` to `value` arrive.
-async fn deliver(store: &SharedStore, base: &SharedItem, value: SharedValue) -> SharedItem {
+pub(super) async fn deliver(
+    store: &SharedStore,
+    base: &SharedItem,
+    value: SharedValue,
+) -> SharedItem {
     let peer = SharedWriter::new(id(), "peer".into());
     let counts = (base.records.iter())
         .flat_map(|record| record.counts.clone())
@@ -76,7 +80,7 @@ async fn deliver(store: &SharedStore, base: &SharedItem, value: SharedValue) -> 
 }
 
 /// Has this machine take `value` from another, agreeing where it must.
-async fn take(store: &SharedStore, key: &str, value: SharedValue) {
+pub(super) async fn take(store: &SharedStore, key: &str, value: SharedValue) {
     let item = get(store, key).await;
     let mut taken = deliver(store, &item, value).await;
     if taken.status != SharedStatus::Following {

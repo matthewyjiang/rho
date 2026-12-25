@@ -12,9 +12,9 @@ use std::{
 use futures_util::{stream::FuturesUnordered, StreamExt as _};
 use rho_protocol::{
     forge_adapter::{
-        read_acted, read_branch, read_description, read_detail, read_resolved, read_status,
-        read_summary, ActRequest, Action, BranchRequest, CommitId, HostRequest, MergeMethod,
-        PullRequestRequest, Repo, ResolveRequest, Status, Summary,
+        read_acted, read_branch, read_description, read_detail, read_diff, read_resolved,
+        read_status, read_summary, ActRequest, Action, BranchRequest, CommitId, HostRequest,
+        MergeMethod, PullRequestRequest, Repo, ResolveRequest, Status, Summary,
     },
     methods::{ForgePullRequestAction, PullRequestActionKind, PullRequestMergeMethod},
 };
@@ -32,6 +32,7 @@ use crate::{
         model::{
             Batch, BranchId, FetchPlan, Found, Head, PrDetail, PrId, PrState, PrSummary, RepoId,
         },
+        patch::Changes,
     },
     config::{AdapterConfig, ForgeProgram},
     daemon::user_login::UserLogin,
@@ -288,6 +289,25 @@ impl ExternalForge {
             .ask(Verb::Act, &about, &request, read_acted)
             .await
             .map(|_| ())
+    }
+
+    /// What `pr` changes, its patch cut to `limit` bytes, or `None` when it
+    /// has no `diff`.
+    pub(crate) async fn diff(
+        &self,
+        pr: &PrId,
+        limit: u64,
+    ) -> Result<Option<Changes>, AdapterFailed> {
+        let ready = self.adapter.ready().await?;
+        if !self.offers(&ready).await?.diff {
+            return Ok(None);
+        }
+        let answer = ready
+            .ask(Verb::Diff, &pr.to_string(), &self.request(pr), read_diff)
+            .await?;
+        answer::diff(answer, limit)
+            .map(Some)
+            .map_err(|why| AdapterFailed::bad_answer(Verb::Diff, why))
     }
 
     /// Whether `reference` is one of its forge's links or ids, which only

@@ -7,7 +7,7 @@ use super::ids::{AccountId, ChannelId, MessageId};
 /// The longest message Discord takes, in characters.
 //
 // Counted in UTF-16 units here, which are never fewer.
-pub(super) const LONGEST: usize = 2_000;
+pub(crate) const LONGEST: usize = 2_000;
 
 /// The file that holds a longer one whole.
 pub(super) const FILE: &str = "answer.md";

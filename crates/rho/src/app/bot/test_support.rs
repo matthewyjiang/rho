@@ -18,11 +18,13 @@ use tokio::{
 };
 
 use super::{
+    approvals::Work,
     discord::{gateway::Event, wire::Guild, Hosts},
     ids::{AccountId, ChannelId, MessageId},
     record::{Ask, Level},
-    service::Bots,
+    service::{Bots, Refused},
 };
+use crate::permission::PermissionMode;
 
 pub(super) const TOKEN: &str = "fake-token";
 pub(in crate::app) const CHANNEL: ChannelId = ChannelId(100);
@@ -46,6 +48,10 @@ pub(super) struct World {
     pub(super) asked: Vec<String>,
     /// What the bot posted, and where, the oldest first.
     pub(super) posted: Vec<(ChannelId, Value)>,
+    /// The reactions of the bot, each with where, on what and as it came.
+    pub(super) reactions: Vec<String>,
+    /// Refuses what the bot writes, with this code of Discord's.
+    pub(super) refuses: Option<u64>,
     /// Lets the bot read what is written as it comes, but no history.
     pub(super) no_history: bool,
     /// Answers nothing but this error.
@@ -116,6 +122,8 @@ impl Fake {
             archived: Vec::new(),
             asked: Vec::new(),
             posted: Vec::new(),
+            reactions: Vec::new(),
+            refuses: None,
             no_history: false,
             down: None,
             meanwhile: None,
@@ -175,6 +183,16 @@ impl Fake {
         bots.set_level(CHANNEL, JOHN, ask).await.unwrap();
         self.world().asked.clear();
         bots
+    }
+
+    /// John asks for work in the channel.
+    pub(in crate::app) fn asks_for_work(&self, bots: &Bots, task: &str) -> Result<(), Refused> {
+        let work = Work {
+            folder: "/code/shop".into(),
+            task: task.to_owned(),
+            mode: PermissionMode::Bypass,
+        };
+        bots.ask_for_work(CHANNEL, JOHN, work)
     }
 
     /// Begins a new session, as after one that could not be resumed.
@@ -378,6 +396,13 @@ impl World {
                     Some(message) => message.clone(),
                     None => return (404, json!({})),
                 }
+            }
+            ["channels", ..] if self.refuses.is_some() && method != "get" => {
+                return (403, json!({ "code": self.refuses }))
+            }
+            ["channels", _, "messages", _, "reactions", ..] => {
+                self.reactions.push(path.to_owned());
+                return (204, Value::Null);
             }
             // A reply shows an older message.
             ["channels", _, "messages"] if self.no_history && replies(body) => {

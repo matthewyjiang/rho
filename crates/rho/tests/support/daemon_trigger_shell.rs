@@ -143,6 +143,33 @@ async fn a_trigger_from_a_sessions_shell_is_its_agents() {
     );
 }
 
+// Covers: `rho triggers` in a session's shell setting a daily limit, or a
+// person's own dropping the one they gave
+// Owner: daemon triggers (who sets a daily limit)
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_sessions_shell_sets_no_daily_limit() {
+    let sandbox = Sandbox::new();
+    let client = sandbox.start_daemon("tool-call").await;
+    let session = open(&sandbox, &client, /*parent*/ None, /*grant*/ None).await;
+    let add = format!("'{RHO}' triggers add agents Look. --daily-limit 60");
+    let by_agent = run(&sandbox, &client, &session, &add).await;
+    let by_person = sandbox
+        .rho("tool-call")
+        .args(["triggers", "add", "persons", "Look.", "--daily-limit", "60"])
+        .output()
+        .unwrap();
+
+    let params = TriggersListParams::default();
+    let list = client.request::<TriggersList>(&params).await.unwrap();
+    let limits = list.triggers.into_iter().map(|listed| listed.trigger);
+    let limits: Vec<_> = limits.map(|set| (set.name, set.daily_limit)).collect();
+    assert_eq!(
+        (by_agent.0, by_person.status.success(), limits),
+        (false, true, vec![("persons".to_owned(), Some(60))]),
+        "{by_agent:#?}"
+    );
+}
+
 // Covers: a session kept to its folder and to a nesting depth going past
 // either, or into another session, through a trigger from its shell, or its
 // check losing those limits

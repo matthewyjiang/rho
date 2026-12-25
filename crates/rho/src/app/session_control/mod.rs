@@ -113,6 +113,7 @@ mod catalog;
 mod check;
 mod dispatch;
 mod driven;
+mod evidence;
 mod follow;
 mod lead_folder;
 mod list;
@@ -122,15 +123,17 @@ mod policy;
 mod router;
 mod transcript;
 
-pub(crate) use super::daemon_cli::Reach;
+pub(crate) use super::{daemon_cli::Reach, mesh::addressed};
 pub(crate) use act::{FrontEnds, OutsideCaller, OutsideGrant};
 use check::CheckedCall;
 pub(crate) use check::{ActedOn, Checked};
 use dispatch::json;
 pub(crate) use dispatch::{parse_arguments, schema_of};
+pub(crate) use evidence::{Covered, HistoryOn};
 use follow::Via;
 pub(crate) use follow::{Connect, Follow, FollowEnd, Followed, NewsKey};
 pub(crate) use lead_folder::{serve_lead_folders, LeadFolders};
+pub(crate) use list::EVERY_MACHINE;
 pub(crate) use params::{
     wait_arguments, AnswerResult, CancelResult, ListResult, NewResult, PromptResult, ReadResult,
     SteerResult, Titled, WaitResult, MAX_WAIT_SECS,
@@ -220,7 +223,8 @@ impl ControlError {
                 | MachineError::Origin { .. }
                 | MachineError::Folders { .. }
                 | MachineError::Token { .. }
-                | MachineError::NoStarter { .. },
+                | MachineError::NoStarter { .. }
+                | MachineError::NoHistory { .. },
             ) => ControlFailureKind::MachineRefused,
             Self::Machine(MachineError::Unavailable(link)) => match link {
                 // It stays so until a person links the machines again.
