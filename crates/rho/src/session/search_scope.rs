@@ -43,6 +43,8 @@ pub(super) enum Reader {
     Session,
     /// The private chat of the machine's bot, which reads its channels too.
     BotChat,
+    /// A session of a linked machine.
+    Linked,
 }
 
 impl Reader {
@@ -62,7 +64,7 @@ impl Reader {
             Self::Session if !crate::app::bot::is_on() => {
                 "f.person_facing and f.bot is not 'channel'"
             }
-            Self::Session => "f.person_facing and f.bot is null",
+            Self::Session | Self::Linked => "f.person_facing and f.bot is null",
             Self::BotChat => "f.person_facing and f.bot is not 'chat'",
         }
     }
@@ -73,6 +75,27 @@ impl Reader {
         match (self, scope) {
             (Self::BotChat, Scope::Repo | Scope::Worktree) => Scope::All,
             _ => scope,
+        }
+    }
+}
+
+/// The machines a search covers.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum Machines {
+    Here,
+    /// This one and every linked one.
+    Every,
+    /// The linked machine a call names, or this one by its name.
+    Named(String),
+}
+
+impl Machines {
+    /// Those a search covers that names none, from a session in `cwd` whose
+    /// history is in `root`. This alone decides it.
+    pub fn by_default(root: &Path, cwd: &Path) -> Self {
+        match Reader::of(root, cwd) {
+            Reader::Session | Reader::Linked => Self::Here,
+            Reader::BotChat => Self::Every,
         }
     }
 }
@@ -157,6 +180,22 @@ impl Places {
             repos,
             added,
         })
+    }
+
+    /// For what a linked machine asks: every person's session here but the
+    /// bot's, from no folder of this machine.
+    pub fn for_linked(root: &Path) -> Self {
+        let nowhere = Workspace {
+            worktree: PathBuf::new(),
+            repo: PathBuf::new(),
+        };
+        Self {
+            root: root.to_path_buf(),
+            reader: Reader::Linked,
+            own: nowhere,
+            repos: Vec::new(),
+            added: Added::Own,
+        }
     }
 
     /// What to say when a search of `scope`, limited to `period`, found

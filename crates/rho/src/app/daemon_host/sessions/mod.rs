@@ -100,6 +100,7 @@ mod dropped_folder;
 mod engine;
 mod engine_replay;
 mod errors;
+mod evidence;
 mod feed;
 mod forget;
 mod fork;

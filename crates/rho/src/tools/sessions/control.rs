@@ -231,7 +231,7 @@ pub(super) async fn prepare<'a>(
 }
 
 /// `session`'s agent, whose children see `environment`, held to `limits`.
-fn caller(
+pub(super) fn caller(
     session: SessionId,
     environment: &SessionEnvironment,
     limits: Limits,
@@ -576,7 +576,7 @@ fn metadata(
 
 /// The tool's failure for `error`, whose text is what `rho mcp serve`
 /// returns for it too.
-fn tool_error(error: ControlError) -> ToolError {
+pub(super) fn tool_error(error: ControlError) -> ToolError {
     let kind = match error {
         ControlError::Invalid(_) => ToolErrorKind::InvalidArguments,
         ControlError::Refused(_)

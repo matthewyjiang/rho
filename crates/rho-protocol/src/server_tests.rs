@@ -901,6 +901,22 @@ async fn dispatch_enforces_the_handshake_and_rejects_unknown_requests() {
             vec![(id(1), Ok(())), (id(2), Err(Some(ErrorCode::MethodNotFound)))],
         ),
         (
+            "another machine's history is for its links alone, not a client on the daemon's own socket",
+            vec![
+                hello_line(1, PROTOCOL_VERSION),
+                request_with_params(2, SESSION_EVIDENCE, serde_json::json!({"arguments": {}})),
+            ],
+            vec![(id(1), Ok(())), (id(2), Err(Some(ErrorCode::MethodNotFound)))],
+        ),
+        (
+            "nor a device's connection through the bridge",
+            vec![
+                device_hello(1, "phone"),
+                request_with_params(2, SESSION_EVIDENCE, serde_json::json!({"arguments": {}})),
+            ],
+            vec![(id(1), Ok(())), (id(2), Err(Some(ErrorCode::MethodNotFound)))],
+        ),
+        (
             "history takes a fixed preset, not custom bounds; unsupported is not empty",
             vec![
                 device_hello(1, "phone"),

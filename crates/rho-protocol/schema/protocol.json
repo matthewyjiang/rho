@@ -23091,6 +23091,33 @@
       ],
       "type": "object"
     },
+    "SessionEvidenceParams": {
+      "additionalProperties": false,
+      "description": "Params of [`SESSION_EVIDENCE`].\n\nUnknown fields and unknown arguments are refused: an older daemon must\nnot answer as if it had held to a limit it doesn't know.",
+      "properties": {
+        "arguments": {
+          "additionalProperties": true,
+          "description": "The tool call's arguments, its `action` included. Any the tool\ndoesn't take are [`crate::ErrorCode::InvalidParams`].",
+          "type": "object"
+        }
+      },
+      "required": [
+        "arguments"
+      ],
+      "type": "object"
+    },
+    "SessionEvidenceResponse": {
+      "description": "Result of [`SESSION_EVIDENCE`].",
+      "properties": {
+        "result": {
+          "description": "The tool's result. The daemon limits its size: a search ends its page\nearly and says so, and a read over the limit is refused."
+        }
+      },
+      "required": [
+        "result"
+      ],
+      "type": "object"
+    },
     "SessionExportBeginParams": {
       "additionalProperties": false,
       "description": "All choices are explicit. No preset or destination crosses the wire.",
@@ -34133,6 +34160,14 @@
       },
       "result": {
         "$ref": "#/$defs/SessionDetachResponse"
+      }
+    },
+    "rho/session/evidence": {
+      "params": {
+        "$ref": "#/$defs/SessionEvidenceParams"
+      },
+      "result": {
+        "$ref": "#/$defs/SessionEvidenceResponse"
       }
     },
     "rho/session/export/begin": {
