@@ -103,7 +103,9 @@ impl Listening {
         params: DaemonServiceOnParams,
     ) -> Result<DaemonServiceOnResponse, RpcError> {
         let _one = self.turning.lock().await;
-        if let Some(store) = credential_store::environment_backend().map_err(store_error)? {
+        if let Some(store) =
+            credential_store::environment_backend().map_err(|error| store_error(error.into()))?
+        {
             let kept = self.network.change(move |record| {
                 changes::keep_store(record, store);
                 Ok(())
