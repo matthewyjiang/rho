@@ -25,7 +25,9 @@ use serde::{Deserialize, Serialize};
 /// opening client owns its MCP servers, whether it shows questions and
 /// draws surfaces, and whether its host runs the session's children: a
 /// reopened session has those its opening request names, and none when a
-/// prompt reopens it.
+/// client's prompt reopens it; a prompt from another session reopens it
+/// with those it last opened with, but for the MCP servers, which are not
+/// saved, and for children a host ran.
 ///
 /// That holds across the daemon's reopens. A host that opens the session
 /// file in its own process does not keep it yet: `rho acp`'s
