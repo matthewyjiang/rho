@@ -116,9 +116,18 @@ pub(super) fn offer(node: &Node) -> Option<Offer> {
     }
 }
 
-/// Whether `offer` has `choice`.
-fn offers(offer: Option<Offer>, choice: ApprovalChoice) -> bool {
-    offer.is_some_and(|offer| offer.choices().contains(&choice))
+/// What `offer` has for the list, where some of the request may be cut off
+/// (`is_cut`). A stranger wrote what the bot asks, so nobody allows it where
+/// they can't see all of it: `Enter` opens the chat, which shows it to the end.
+fn choices_here(offer: Offer, is_cut: bool) -> Vec<ApprovalChoice> {
+    let mut choices = offer.choices().to_vec();
+    match offer {
+        Offer::Bot { .. } if is_cut => {
+            choices.retain(|&choice| choice != ApprovalChoice::AllowOnce);
+        }
+        Offer::Bot { .. } | Offer::Capability => {}
+    }
+    choices
 }
 
 impl SessionsView {
@@ -184,18 +193,27 @@ impl SessionsView {
         PanelKeyOutcome::Handled
     }
 
-    fn act_key(&mut self, key: KeyEvent) -> PanelKeyOutcome {
+    /// What the selected approval can be answered with here.
+    fn choices(&self) -> Vec<ApprovalChoice> {
         let offer = self.selected_node().and_then(offer);
+        offer.map_or_else(Vec::new, |offer| {
+            choices_here(offer, self.scroll.ask_cut.get())
+        })
+    }
+
+    fn act_key(&mut self, key: KeyEvent) -> PanelKeyOutcome {
+        let choices = self.choices();
+        let offers = |choice| choices.contains(&choice);
         match key.code {
             KeyCode::Tab => self.next_ask(),
             KeyCode::Esc => self.letters = Letters::Filter,
-            KeyCode::Char('y') if offers(offer, ApprovalChoice::AllowOnce) => {
+            KeyCode::Char('y') if offers(ApprovalChoice::AllowOnce) => {
                 self.answer(InputAnswer::AllowOnce)
             }
-            KeyCode::Char('a') if offers(offer, ApprovalChoice::AllowForSession) => {
+            KeyCode::Char('a') if offers(ApprovalChoice::AllowForSession) => {
                 self.answer(InputAnswer::AllowForSession);
             }
-            KeyCode::Char('d') if offers(offer, ApprovalChoice::Deny) => {
+            KeyCode::Char('d') if offers(ApprovalChoice::Deny) => {
                 self.answer(InputAnswer::Deny { reason: None })
             }
             KeyCode::Char('m') => self.begin_message(),
@@ -360,8 +378,12 @@ impl SessionsView {
             (None, Letters::Act) => {
                 if let Some(node) = node {
                     let answerable = self.answerable_ask(Instant::now()).is_some();
-                    if let Some(offer) = offer(node).filter(|_| answerable) {
-                        for choice in offer.choices() {
+                    if offer(node).is_some() && answerable {
+                        let choices = self.choices();
+                        if !choices.contains(&ApprovalChoice::AllowOnce) {
+                            hints.push(hint("Enter read it all", 14));
+                        }
+                        for choice in choices {
                             hints.push(match choice {
                                 ApprovalChoice::AllowOnce => hint("y allow once", 14),
                                 ApprovalChoice::AllowForSession if width < ANSWERS_WIDTH => {
@@ -507,3 +529,7 @@ fn edit(field: &mut LineEditor, code: KeyCode) {
         _ => {}
     }
 }
+
+#[cfg(test)]
+#[path = "keys_tests.rs"]
+mod tests;

@@ -1,0 +1,70 @@
+use std::{sync::Arc, time::Instant};
+
+use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+use pretty_assertions::assert_eq;
+use ratatui::layout::Rect;
+use rho_protocol::{
+    ApprovalAsk, ApprovalSource, Ask, BotAction, BotApproval, BotWork, JobState, Operation,
+    PermissionMode,
+};
+
+use super::{
+    super::{nodes::tests::job, Scope, SessionsView},
+    Letters,
+};
+use crate::{
+    app::daemon_client::Daemon,
+    tui::{overlay_panel::PanelBody, request_focus::KEY_HOLD},
+};
+
+/// The list with one session, where the bot asks for work that is `task`.
+fn asking_for(task: &str) -> SessionsView {
+    let app = crate::tui::tests::test_app();
+    let mut view = SessionsView::new(
+        Scope::All,
+        Arc::new(Daemon::for_frontend_if_running()),
+        /*followed*/ None,
+        app.info.session.daemon.launch().clone(),
+        app.sessions_leftovers.outlet(),
+    );
+    let mut asks = job("chat", None, JobState::WaitingForInput, 1);
+    let work = BotWork::new("~/shop", task, PermissionMode::Bypass);
+    asks.live.as_mut().unwrap().inputs[0].ask = Ask::Approval(ApprovalAsk {
+        source: ApprovalSource::Rho,
+        operation: Operation::Bot(BotApproval::new(BotAction::StartWork(work), None)),
+        reason: format!("john asks for work.\nTask:\n{task}"),
+    });
+    view.jobs = vec![asks];
+    view.rebuild();
+    view.select_row(0);
+    view.letters = Letters::Act;
+    view
+}
+
+// Covers: work allowed in the sessions list by a person who can't see all of
+// its task there, or before the list has drawn it; a refusal that has to wait
+// for more than that
+// Owner: sessions list (unit).
+#[tokio::test]
+async fn work_is_allowed_only_where_all_of_its_task_shows() {
+    let long: String = (0..60).map(|line| format!("    step {line}\n")).collect();
+    // The test ends before a request it makes is under way.
+    let answers = |task: &str, is_drawn: bool, key: char| {
+        let mut view = asking_for(task);
+        if is_drawn {
+            let long_ago = Instant::now() - KEY_HOLD * 2;
+            view.frame(Rect::new(0, 0, 100, 24), long_ago);
+        }
+        view.act_key(KeyEvent::new(KeyCode::Char(key), KeyModifiers::NONE));
+        view.answered.len()
+    };
+    assert_eq!(
+        [
+            answers("    Fix it", true, 'y'),
+            answers("    Fix it", false, 'y'),
+            answers(&long, true, 'y'),
+            answers(&long, true, 'd'),
+        ],
+        [1, 0, 0, 1]
+    );
+}

@@ -11,7 +11,9 @@ use rho_sdk::ApprovalDecision;
 
 use crate::tui::{
     activity::{ActivityPhase, ActivityStatus},
+    composer_pointer::ChoiceClick,
     request_focus::RequestKeys,
+    App,
 };
 
 use super::{
@@ -388,6 +390,55 @@ fn detail_paging_reaches_command_suffix_and_meta() {
         end.iter().any(|line| line.contains("↑ earlier")),
         "clamped end window on a short viewport should still offer paging back"
     );
+}
+
+// Covers: work that is allowed before the screen has shown its task to the end,
+// also with keys faster than the screen; a refusal that has to wait for it
+// Owner: approval prompt
+#[tokio::test]
+async fn work_starts_only_once_its_task_was_shown_to_the_end() {
+    let mut terminal = Terminal::new(TestBackend::new(80, 24)).unwrap();
+    let mut asked = bot_asks();
+    let task: Vec<_> = (0..60).map(|line| format!("    step {line}")).collect();
+    asked.details.primary.extend(task);
+    let press = |app: &mut App, code| {
+        let key = KeyEvent::new(code, KeyModifiers::NONE);
+        app.handle_approval_key(key, 80, 24).unwrap();
+    };
+
+    let mut app = crate::tui::tests::test_app();
+    let (reply, mut decision) = tokio::sync::oneshot::channel();
+    app.open_replying_approval(asked.clone(), reply).await;
+    let mut shown = String::new();
+    let mut frame = |app: &mut App| {
+        terminal.draw(|frame| app.draw(frame)).unwrap();
+        shown += &terminal.backend().to_string();
+        shown.contains("step 59")
+    };
+    assert!(!frame(&mut app));
+    app.go_to_request();
+    press(&mut app, KeyCode::Down);
+    let mut is_shown = false;
+    while !is_shown {
+        press(&mut app, KeyCode::Enter);
+        assert_eq!(decision.try_recv().ok(), None);
+        press(&mut app, KeyCode::PageDown);
+        press(&mut app, KeyCode::PageDown);
+        is_shown = frame(&mut app);
+    }
+    for line in 0..60 {
+        assert!(shown.contains(&format!("step {line} ")), "step {line}");
+    }
+    press(&mut app, KeyCode::Enter);
+    assert_eq!(decision.try_recv().ok(), Some(ApprovalDecision::AllowOnce));
+
+    let (reply, mut decision) = tokio::sync::oneshot::channel();
+    app.open_replying_approval(asked, reply).await;
+    app.go_to_request();
+    app.click_approval_choice(ApprovalChoice::AllowOnce, ChoiceClick::Double);
+    assert_eq!(decision.try_recv().ok(), None);
+    app.click_approval_choice(ApprovalChoice::Deny, ChoiceClick::Double);
+    assert!(decision.try_recv().is_ok());
 }
 
 #[test]

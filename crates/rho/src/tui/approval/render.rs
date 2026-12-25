@@ -3,7 +3,7 @@ use std::path::Path;
 use ratatui::{style::Style, text::Line};
 use rho_sdk::CapabilityKind;
 
-use super::{ApprovalChoice, ApprovalComposer, Offer};
+use super::{seen::Page, ApprovalChoice, ApprovalComposer, Offer};
 use crate::{
     control_chars::{escape_controls, LineBreaks},
     tui::{
@@ -60,6 +60,7 @@ impl ApprovalPrompt {
 pub(in crate::tui) struct ApprovalFrame {
     pub(in crate::tui) lines: Vec<Line<'static>>,
     pub(in crate::tui) hits: Vec<ComposerHit<ApprovalChoice>>,
+    pub(in crate::tui) page: Page,
 }
 
 pub(in crate::tui) fn approval_frame(
@@ -68,14 +69,24 @@ pub(in crate::tui) fn approval_frame(
     viewport_height: usize,
     keys: RequestKeys,
 ) -> ApprovalFrame {
-    approval_frame_for_position(
+    let mut frame = approval_frame_for_position(
         approval.prompt(),
         approval.active(),
         approval.detail_offset(),
         width,
         viewport_height,
         keys,
-    )
+    );
+    if !approval.seen.all_with(frame.page) {
+        for hit in &frame.hits {
+            if approval.is_locked(hit.target) {
+                let line = &mut frame.lines[hit.lines.start];
+                let label = format!("{line} (read to the end first: PgDn)");
+                *line = Line::styled(truncate_one_line(&label, width.max(1)), Theme::warning());
+            }
+        }
+    }
+    frame
 }
 
 pub(super) fn approval_frame_for_position(
@@ -94,8 +105,7 @@ pub(super) fn approval_frame_for_position(
     )];
 
     let details = wrapped_detail_lines(prompt, width);
-    let max_offset = details.len().saturating_sub(page_lines);
-    let detail_offset = detail_offset.min(max_offset);
+    let detail_offset = detail_offset.min(details.len().saturating_sub(page_lines));
     let detail_end = (detail_offset + page_lines).min(details.len());
     lines.extend(details[detail_offset..detail_end].iter().cloned());
 
@@ -165,7 +175,13 @@ pub(super) fn approval_frame_for_position(
         ),
         Theme::dim(),
     ));
-    ApprovalFrame { lines, hits }
+    let page = Page {
+        width,
+        first: detail_offset,
+        past_last: detail_end,
+        of: details.len(),
+    };
+    ApprovalFrame { lines, hits, page }
 }
 
 pub(super) fn approval_detail_line_count(prompt: &ApprovalPrompt, width: usize) -> usize {

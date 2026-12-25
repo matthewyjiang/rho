@@ -1,3 +1,5 @@
+use std::ops::Range;
+
 use crossterm::event::{KeyCode, KeyEvent};
 use rho_sdk::ApprovalDecision;
 use tokio::sync::oneshot;
@@ -9,9 +11,12 @@ use super::{
 
 mod daemon_ask;
 mod render;
+mod seen;
 
 use render::{approval_detail_line_count, approval_detail_page_lines};
 pub(in crate::tui) use render::{approval_frame, push_indented, ApprovalPrompt};
+pub(in crate::tui) use seen::Page;
+use seen::Seen;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum ApprovalKeyOutcome {
@@ -81,6 +86,8 @@ pub(super) struct ApprovalComposer {
     active: Option<ApprovalChoice>,
     /// First visible detail line, measured from the start of the request.
     detail_offset: usize,
+    /// What the screen has shown of the details.
+    seen: Seen,
 }
 
 impl ApprovalComposer {
@@ -94,6 +101,7 @@ impl ApprovalComposer {
             reply: Some(reply),
             active,
             detail_offset: 0,
+            seen: Seen::default(),
         }
     }
 
@@ -125,6 +133,10 @@ impl ApprovalComposer {
         } else {
             current.saturating_add(delta_lines as usize).min(max_offset)
         };
+        if self.is_locked(ApprovalChoice::AllowOnce) {
+            // Two keys before a frame would pass over a page.
+            self.detail_offset = self.detail_offset.min(self.seen.until(width));
+        }
     }
 
     /// Highlights the choice `by` places on, as far as there is one, or the
@@ -136,6 +148,21 @@ impl ApprovalComposer {
             .position(|&choice| Some(choice) == self.active);
         let next = at.map_or(0, |at| at.saturating_add_signed(by));
         self.active = Some(choices[next.min(choices.len() - 1)]);
+    }
+
+    /// The screen has rows `shown` of a frame with `page`.
+    pub(super) fn painted(&mut self, page: Page, shown: Range<usize>) {
+        self.seen.painted(page, shown);
+    }
+
+    /// Whether `choice` can't be made yet: a stranger wrote what the bot asks,
+    /// so nobody allows a part of it that no screen has shown them.
+    fn is_locked(&self, choice: ApprovalChoice) -> bool {
+        match (self.prompt.offer, choice) {
+            (Offer::Bot { .. }, ApprovalChoice::AllowOnce) => !self.seen.all(),
+            (Offer::Bot { .. }, ApprovalChoice::AllowForSession | ApprovalChoice::Deny)
+            | (Offer::Capability, _) => false,
+        }
     }
 
     fn set_active(&mut self, choice: ApprovalChoice) {
@@ -258,6 +285,9 @@ impl App {
         let (Some(choice), offer) = (approval.active, approval.prompt.offer) else {
             return;
         };
+        if approval.is_locked(choice) {
+            return self.set_status("read it to the end first: PgDn");
+        }
         if let Some(ComposerMode::Approval(mut approval)) = self.close_request() {
             approval.respond(choice.decision());
             match offer {

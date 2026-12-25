@@ -57,7 +57,8 @@ fn columns() -> usize {
 /// would pass for Rho's.
 fn indented_rows(text: &str, columns: usize) -> String {
     let mut rows = Vec::new();
-    for line in text.lines() {
+    // How wide a tab is depends on where the terminal has it.
+    for line in text.replace('\t', "    ").lines() {
         let rest = line.trim_start_matches(' ');
         let indent = &line[..(line.len() - rest.len()).min(columns / 2)];
         let mut row = indent.to_owned();
