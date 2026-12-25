@@ -306,6 +306,12 @@ impl Sandbox {
     #[cfg(unix)]
     pub(super) async fn hold_credentials(&self) -> std::fs::File {
         use std::os::unix::fs::PermissionsExt;
+        // The one read of the credentials the daemon begins on its own.
+        self.poll_until("the daemon to look for push's setup", async || {
+            let log = self.isolated.daemon_log();
+            log.contains("push notifications are off").then_some(())
+        })
+        .await;
         let lock = std::fs::File::options()
             .read(true)
             .write(true)

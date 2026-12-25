@@ -23,10 +23,10 @@ static READS: AtomicUsize = AtomicUsize::new(0);
 /// Each write holds it shared, and [`finish_writes`] alone.
 static WRITES: RwLock<()> = RwLock::new(());
 
-/// How often an exit looks whether another daemon runs while a write is
-/// under way. It must see one before anyone signed in through it, which
-/// takes a person seconds; each look reads one small file.
-pub(crate) const GIVE_UP_POLL: Duration = Duration::from_millis(100);
+/// How often [`finish_writes`] asks whether to give up. It must see a new
+/// daemon before anyone signed in through it, which takes a person seconds;
+/// each look reads one small file.
+const GIVE_UP_POLL: Duration = Duration::from_millis(100);
 
 /// Opens `backend`, [`watched`], as this crate opens every store it keeps
 /// credentials in.

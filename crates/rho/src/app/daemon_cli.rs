@@ -29,12 +29,7 @@ use {
         methods, AwayReason, ClientError, DaemonStatus, DaemonStatusAnswer, JobListParams,
         JobSummary, PendingUpgrade, RestartParams, StatusParams, VersionMismatch,
     },
-    std::{
-        ffi::OsString,
-        path::PathBuf,
-        sync::Arc,
-        time::{Duration, Instant},
-    },
+    std::{ffi::OsString, path::PathBuf, sync::Arc, time::Duration},
 };
 
 pub(super) async fn run(command: Option<DaemonCommand>, cli: &Cli) -> anyhow::Result<()> {
@@ -620,21 +615,19 @@ async fn run_foreground(
     // it what the daemon listens for stops on. A successor that started
     // before then could find that still taken.
     let _ = signal_task.await;
-    let mut relaunched = false;
     let ended = match (served, shutdown.ending(), executable) {
         (Served::Restarting(restarting), Ending::Restart, Some(executable)) if drained => {
             crate::program_run::stop_all().await;
             let args = |handoff| rerun_args(unload_idle_after, handoff);
             restarting
                 .relaunch(&executable, network, args)
-                .inspect(|()| relaunched = true)
                 .context("could not re-execute the rho daemon")
         }
         // A turn stuck past the drain budget holds processes only exiting
         // ends, as a stop does; the next client starts a new daemon.
         (served, ..) => served.release().map_err(Into::into),
     };
-    exit_past_unfinished_work(paths, relaunched, i32::from(ended.is_err()));
+    exit_past_unfinished_work(paths, i32::from(ended.is_err()));
     ended
 }
 
@@ -653,19 +646,18 @@ const UNFINISHED_WORK_GRACE: Duration = Duration::from_secs(2);
 ///
 /// A credential write under way is still waited for, until it ends or
 /// another daemon runs: a sign-in saved through that one must not be
-/// replaced by this older write. A daemon this one `relaunched` runs only
-/// once this process is gone, so it is waited for no longer than the rest.
-fn exit_past_unfinished_work(paths: &DaemonPaths, relaunched: bool, code: i32) {
+/// replaced by this older write. Where another can start only once this
+/// process is gone, a write is given up with the rest.
+fn exit_past_unfinished_work(paths: &DaemonPaths, code: i32) {
     let paths = paths.clone();
     std::thread::spawn(move || {
         // First, so that no signal ends the process halfway through a swap.
         let _no_swap = crate::update::hold_swaps();
         StopRequests::end_the_process();
-        let deadline = Instant::now() + UNFINISHED_WORK_GRACE;
-        while Instant::now() < deadline && !(under_way::writing() && daemon::successor_runs(&paths))
-        {
-            std::thread::sleep(under_way::GIVE_UP_POLL);
-        }
+        // Also for a write while another daemon runs already: a client
+        // starts one within milliseconds, but a person signs in through it
+        // only seconds later.
+        std::thread::sleep(UNFINISHED_WORK_GRACE);
         match (under_way::reads(), under_way::writing()) {
             (0, true) => {}
             (0, false) => tracing::warn!(
@@ -682,10 +674,10 @@ fn exit_past_unfinished_work(paths: &DaemonPaths, relaunched: bool, code: i32) {
                     "waiting to exit until a credential is saved, or another daemon runs"
                 )
             },
-            || relaunched || daemon::successor_runs(&paths),
+            || !daemon::STARTS_BESIDE_A_STOPPED_ONE || daemon::successor_runs(&paths),
         );
         if written == under_way::Writes::GivenUp {
-            tracing::warn!("another daemon runs; gave up on saving a credential");
+            tracing::warn!("gave up on saving a credential, for another daemon");
         }
         std::process::exit(code);
     });

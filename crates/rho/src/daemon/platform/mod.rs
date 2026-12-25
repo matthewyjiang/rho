@@ -85,6 +85,7 @@ pub(crate) use imp::{
     login_session, prepare_private_dir, raise_open_file_limit, release_freed_memory,
     session_of_new_daemon, stderr_is_journal_stream, sync_dir, Accepted, DaemonPathError,
     FileIdentity, LocalConnected, LocalListener, StopRequests, Stream, REPLACEABLE_WHILE_RUNNING,
+    STARTS_BESIDE_A_STOPPED_ONE,
 };
 pub(super) use imp::{
     connect, connect_restarting, inspect_endpoint, is_variable, open_lock_file, open_log_file,

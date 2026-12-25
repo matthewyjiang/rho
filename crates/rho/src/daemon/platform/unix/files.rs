@@ -183,6 +183,10 @@ impl FileIdentity {
 /// daemon on the old file until it re-executes.
 pub(crate) const REPLACEABLE_WHILE_RUNNING: bool = true;
 
+/// Whether a daemon can start while the process of one that stopped still
+/// runs. It can: the lock and the socket's path are free by then.
+pub(crate) const STARTS_BESIDE_A_STOPPED_ONE: bool = true;
+
 /// The binary this process runs, even once an installer replaced the path
 /// it started from. Only Linux names it; elsewhere the daemon takes the
 /// path's file at startup.
