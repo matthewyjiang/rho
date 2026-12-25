@@ -136,8 +136,10 @@ impl Sessions {
         let (idle_since, runtime) = loop {
             {
                 let mut turn = session.turn();
-                let busy = session.at_work(&turn)
+                let busy = session.taken(&turn)
                     || session.feed.followed()
+                    || session.runtime_keeps_loaded()
+                    || session.waits_on_word()
                     || session.quiet_compaction_due();
                 let now = Instant::now();
                 let idle_since = match turn.residency {
@@ -281,14 +283,12 @@ impl LoadedSession {
         }
     }
 
-    /// Whether anything but a client that follows the session keeps it from
-    /// being idle. `turn` is its turn lock, held.
-    pub(super) fn at_work(&self, turn: &TurnSlot) -> bool {
+    /// Whether a turn, a settings change, a delete or a guest has the
+    /// session. `turn` is its turn lock, held.
+    pub(super) fn taken(&self, turn: &TurnSlot) -> bool {
         matches!(self.jobs.session_job(&self.id), SessionJob::Busy(_))
             || turn.hold.is_some()
             || turn.guest.as_ref().is_some_and(|end| !end.is_cancelled())
-            || self.runtime_keeps_loaded()
-            || self.waits_on_word()
     }
 
     /// Whether the session waits on word only it, loaded, takes or gives,

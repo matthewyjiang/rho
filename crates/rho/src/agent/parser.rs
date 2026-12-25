@@ -36,6 +36,7 @@ struct RawDefinition {
     tools: Option<RawTools>,
     starter_hears: Option<StarterHears>,
     session_model: Option<SessionModel>,
+    compact_when_quiet: Option<bool>,
     options: Option<RuntimeOptions>,
 }
 
@@ -134,6 +135,14 @@ pub(crate) fn parse_definition(
         (AgentRuntime::Rho, _) | (_, StarterHears::TurnEnds) => {}
     }
     let session_model = raw.session_model.unwrap_or_default();
+    let compact_when_quiet = raw.compact_when_quiet.unwrap_or_default();
+    if compact_when_quiet && runtime != AgentRuntime::Rho {
+        return Err(AgentCatalogError::at_field(
+            path.to_path_buf(),
+            "compact_when_quiet",
+            format!("true needs runtime: rho; {runtime} compacts its own conversations"),
+        ));
+    }
     let options = raw.options.unwrap_or_default();
     // What the runtime itself rules out; what its agent offers, its runs
     // check.
@@ -190,6 +199,7 @@ pub(crate) fn parse_definition(
         )?,
         starter_hears,
         session_model,
+        compact_when_quiet,
     })
 }
 
@@ -612,6 +622,7 @@ fn parse_fields(path: &Path, lines: &[&str]) -> Result<RawDefinition, AgentCatal
                 | "tools"
                 | "starter_hears"
                 | "session_model"
+                | "compact_when_quiet"
                 | "options"
         ) {
             return Err(AgentCatalogError::at_field(
@@ -663,6 +674,9 @@ fn parse_fields(path: &Path, lines: &[&str]) -> Result<RawDefinition, AgentCatal
             "tools" => raw.tools = Some(RawTools::Names(parse_inline_list(path, &value)?)),
             "starter_hears" => raw.starter_hears = Some(parse_starter_hears(path, &value)?),
             "session_model" => raw.session_model = Some(parse_session_model(path, &value)?),
+            "compact_when_quiet" => {
+                raw.compact_when_quiet = Some(parse_bool(path, "compact_when_quiet", &value)?)
+            }
             _ => unreachable!(),
         }
     }
