@@ -54,6 +54,7 @@ use tokio::sync::{mpsc, oneshot, watch};
 
 use super::daemon_launch::{DaemonLaunch, DaemonTarget, InitialSettings};
 use super::{
+    bot_talk::count_as_work,
     daemon_background::BackgroundUpdate,
     daemon_events::{DaemonEvents, DaemonView},
     daemon_requests::{DaemonRequests, Target},
@@ -566,7 +567,11 @@ impl DaemonSession {
                         }
                         _ => {}
                     }
-                    let mapped = attachment.events.map(event, origin.map(|origin| *origin));
+                    let mut mapped = attachment.events.map(event, origin.map(|origin| *origin));
+                    if attachment.events.bot().is_some() {
+                        let about = notification.as_ref().map(|info| &info.subject);
+                        count_as_work(&mut mapped, about);
+                    }
                     views.extend(match notification.as_deref() {
                         Some(info) if info.subject == NotificationSubject::ProjectHooks => {
                             mapped.into_iter().map(DaemonView::hooks_off).collect()

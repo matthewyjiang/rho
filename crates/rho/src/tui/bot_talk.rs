@@ -6,8 +6,8 @@ use std::{collections::HashMap, path::Path};
 
 use rho_protocol::{
     display::{
-        NotificationCard, NotificationDelivery, NotificationPreview, NotificationTone,
-        NotificationVisibility,
+        NotificationCard, NotificationDelivery, NotificationPreview, NotificationSubject,
+        NotificationTone, NotificationVisibility,
     },
     AnswerStop, MessageId, MessageOrigin, PastEnd, SessionEvent, SessionId, ToolCallId,
     ToolCallUpdate, ToolStatus, TurnOutcome,
@@ -16,7 +16,6 @@ use rho_protocol::{
 use super::{daemon_events::DaemonView, sent_message::OLDER_LEFT_OUT, App, RuntimeModelView};
 use crate::{
     app::bot::{saved_talk, SavedTalk},
-    paths::BotPlace,
     session::discord_writer,
     tools::message_channel::TOOL_NAME,
 };
@@ -55,7 +54,6 @@ impl SavedTalk {
     pub(super) fn chat_with(bot: &str) -> Self {
         Self {
             bot: bot.to_owned(),
-            place: BotPlace::Chat,
             channel: None,
         }
     }
@@ -76,11 +74,8 @@ impl SavedTalk {
 
     /// Where the others read what the bot answers, in a channel's talk.
     fn answers_in(&self) -> Option<String> {
-        match (self.place, &self.channel) {
-            (BotPlace::Chat, _) => None,
-            (BotPlace::Channel(_), Some(channel)) => Some(format!("Answers in #{channel}")),
-            (BotPlace::Channel(_), None) => Some("Answers in the Discord channel".to_owned()),
-        }
+        let channel = self.channel.as_ref()?;
+        Some(format!("Answers in #{channel}"))
     }
 }
 
@@ -180,7 +175,7 @@ impl BotTalk {
         };
         let turn = std::mem::replace(self, self.again());
         let wrote = whole.or(turn.wrote.map(|(_, text)| text));
-        let wrote = wrote.filter(|_| turn.shown.place == BotPlace::Chat);
+        let wrote = wrote.filter(|_| turn.shown.channel.is_none());
         let wrote = wrote.unwrap_or_default();
         (answered && !turn.sent).then(|| self.message(wrote, Speaker::Unsent))
     }
@@ -231,8 +226,14 @@ pub(super) fn told(title: String, plain: String) -> NotificationCard {
     }
 }
 
-/// Counts what `views` tell the model as the bot's work.
-pub(super) fn count_as_work(views: &mut [DaemonView]) {
+/// Counts what `views` tell the model as the bot's work. A card `about`
+/// something that no model reads is for the person, and stays among the
+/// messages.
+pub(super) fn count_as_work(views: &mut [DaemonView], about: Option<&NotificationSubject>) {
+    if let Some(NotificationSubject::BotApproval { .. } | NotificationSubject::ProjectHooks) = about
+    {
+        return;
+    }
     for view in views {
         if let DaemonView::LineCard(card) | DaemonView::Card(card) = view {
             card.visibility = NotificationVisibility::Activity;

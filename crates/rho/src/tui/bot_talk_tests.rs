@@ -1,12 +1,12 @@
 use pretty_assertions::assert_eq;
-use rho_protocol::TurnId;
+use rho_protocol::{display::Presentation, TurnId};
 use serde_json::json;
 
 use super::*;
 use crate::tui::{
     history_cache::{HistoryLineCache, HistoryLineSlice},
     tests::test_app,
-    types::AssistantEntry,
+    types::{AssistantEntry, ToolEntry},
     Entry, ReasoningEntry,
 };
 
@@ -109,7 +109,7 @@ fn a_turn_that_sent_nothing_ends_with_what_the_model_wrote() {
     assert_eq!(talk.unsent(&whole), shown);
 
     let mut talk = BotTalk::with(SavedTalk {
-        place: BotPlace::Channel(1),
+        channel: Some("agents".into()),
         ..SavedTalk::chat_with("Pip")
     });
     talk.unsent(&wrote("a", "for the owner"));
@@ -176,4 +176,28 @@ fn only_the_details_show_the_work() {
     assert!(details.contains(&" hmm".to_owned()), "{details:?}");
     assert!(app.toggle_bot_details());
     assert_eq!(lines(&app), messages);
+}
+
+// Covers: how an approval ended hidden with the bot's work, or news for the
+// model shown among the messages
+// Owner: tui transcript
+#[test]
+fn a_card_for_the_person_stays_among_the_messages() {
+    let ended = NotificationSubject::BotApproval { session: None };
+    let trigger = NotificationSubject::Trigger { name: "ci".into() };
+    for (about, stays) in [(Some(ended), true), (Some(trigger), false), (None, false)] {
+        let mut card = told(
+            "john asked for work in ~/shop: approved".into(),
+            String::new(),
+        );
+        card.visibility = NotificationVisibility::Conversation;
+        let mut views = [DaemonView::Card(Box::new(card))];
+        count_as_work(&mut views, about.as_ref());
+        let [DaemonView::Card(card)] = views else {
+            unreachable!("it stays a card");
+        };
+        let card = Presentation::Notification(card);
+        let entry = ToolEntry::new(card, /*expanded*/ false, None, None);
+        assert_eq!(entry.is_said(), stays, "{about:?}");
+    }
 }

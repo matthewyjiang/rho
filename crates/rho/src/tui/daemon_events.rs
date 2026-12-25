@@ -42,7 +42,7 @@ use open_cards::OpenCards;
 
 use super::{
     activity::ProviderRetryHint,
-    bot_talk::{count_as_work, from_discord, told, BotTalk, Said},
+    bot_talk::{from_discord, told, BotTalk, Said},
     daemon_background::BackgroundUpdate,
     daemon_compaction::DaemonCompactions,
     daemon_content::{card_text, todo_list, user_text},
@@ -552,9 +552,6 @@ impl DaemonEvents {
             .into_iter()
             .collect();
         views.extend(self.map_event(event, origin));
-        if self.talk.is_some() {
-            count_as_work(&mut views);
-        }
         views
     }
 

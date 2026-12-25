@@ -404,8 +404,7 @@ async fn work_starts_only_once_its_task_was_shown_to_the_end() {
     let task: Vec<_> = (0..60).map(|line| format!("    step {line}")).collect();
     asked.details.primary.extend(task);
     let mut screen = Terminal::new(TestBackend::new(80, 24)).unwrap();
-    let mut press = |app: &mut App, code| {
-        let key = KeyEvent::new(code, KeyModifiers::NONE);
+    let mut press = |app: &mut App, key: KeyEvent| {
         assert!(!app.handle_history_key(key, &mut screen).unwrap());
         let height = app.request_viewport_height(80, 24);
         app.handle_approval_key(key, 80, height).unwrap();
@@ -422,20 +421,23 @@ async fn work_starts_only_once_its_task_was_shown_to_the_end() {
     };
     assert!(!frame(&mut app));
     app.go_to_request();
-    press(&mut app, KeyCode::Down);
+    press(&mut app, KeyCode::Down.into());
     // Each round shows at least one new line of the 60.
     let is_shown = (0..60).any(|_| {
-        press(&mut app, KeyCode::Enter);
+        press(&mut app, KeyCode::Enter.into());
         assert_eq!(decision.try_recv().ok(), None);
-        press(&mut app, KeyCode::PageDown);
-        press(&mut app, KeyCode::PageDown);
+        press(&mut app, KeyCode::PageDown.into());
+        press(
+            &mut app,
+            KeyEvent::new(KeyCode::PageDown, KeyModifiers::SHIFT),
+        );
         frame(&mut app)
     });
     assert!(is_shown);
     for line in 0..60 {
         assert!(shown.contains(&format!("step {line} ")), "step {line}");
     }
-    press(&mut app, KeyCode::Enter);
+    press(&mut app, KeyCode::Enter.into());
     assert_eq!(decision.try_recv().ok(), Some(ApprovalDecision::AllowOnce));
 
     let (reply, mut decision) = tokio::sync::oneshot::channel();
@@ -472,7 +474,7 @@ async fn jumps_leave_the_approval_and_its_own_keys_alone() {
         (chip, is_at_end, decision.try_recv().is_ok())
     };
     for is_during_turn in [false, true] {
-        for binding in ["ctrl+end", "ctrl+enter"] {
+        for binding in ["ctrl+end", "ctrl+enter", "shift+pagedown"] {
             let chip = format!("↓ approval needed  {binding}");
             assert_eq!(jump_with(binding, is_during_turn), (chip, true, false));
         }

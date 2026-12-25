@@ -3,8 +3,8 @@ use std::collections::BTreeMap;
 use pretty_assertions::assert_eq;
 
 use super::{
-    Account, AccountId, ApplicationId, Ask, At, Channel, ChannelId, Discord, Level, MessageId,
-    Owner, Server, ServerId,
+    Account, AccountId, ApplicationId, Ask, At, Bot, BotFace, BotPlace, Channel, ChannelId,
+    Discord, Level, MessageId, Owner, Record, SavedTalk, Server, ServerId, Talk,
 };
 
 const CHANNEL: ChannelId = ChannelId(10);
@@ -107,4 +107,35 @@ fn each_asker_waits_once_in_each_place_where_he_first_asked() {
             ask(103, thread, JOHN, Level::Ask),
         ]
     );
+}
+
+// Covers: a subagent's session, which works in the folder of a talk, shown as
+// that talk with its replies hidden
+// Owner: pure unit
+#[test]
+fn only_its_own_session_is_a_talk() {
+    let mut discord = bot();
+    discord.channels.get_mut(&CHANNEL).unwrap().talk = Some(Talk {
+        session: "channel".to_owned(),
+        read: BTreeMap::new(),
+    });
+    let mut pip = Bot::new("Pip".to_owned(), BotFace::default());
+    pip.chat = Some("chat".to_owned());
+    pip.discord = Some(discord);
+    let record = Record { bot: Some(pip) };
+    let talk = |channel: Option<&str>| {
+        let (bot, channel) = ("Pip".to_owned(), channel.map(str::to_owned));
+        Some(SavedTalk { bot, channel })
+    };
+    for (place, own, shown) in [
+        (BotPlace::Chat, "chat", talk(None)),
+        (
+            BotPlace::Channel(CHANNEL.0),
+            "channel",
+            talk(Some("agents")),
+        ),
+    ] {
+        assert_eq!(record.talk(own, place), shown);
+        assert_eq!(record.talk("subagent", place), None);
+    }
 }

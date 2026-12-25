@@ -207,22 +207,23 @@ impl App {
     }
 
     /// Whether an approval has the keyboard and `key` picks, reads, answers or
-    /// leaves it, so the key does nothing else.
+    /// leaves it, so the key does nothing else. PgUp and PgDn read it with any
+    /// modifier, unless that is a jump in the history.
     pub(super) fn is_approvals_own(&self, key: KeyEvent) -> bool {
         matches!(self.input_ui.composer(), ComposerMode::Approval(_))
-            && key.modifiers.is_empty()
-            && matches!(
-                key.code,
+            && match key.code {
+                KeyCode::PageUp | KeyCode::PageDown => {
+                    key.modifiers.is_empty() || !self.is_history_jump(key)
+                }
                 KeyCode::Left
-                    | KeyCode::Right
-                    | KeyCode::Up
-                    | KeyCode::Down
-                    | KeyCode::PageUp
-                    | KeyCode::PageDown
-                    | KeyCode::Enter
-                    | KeyCode::Esc
-                    | KeyCode::Tab
-            )
+                | KeyCode::Right
+                | KeyCode::Up
+                | KeyCode::Down
+                | KeyCode::Enter
+                | KeyCode::Esc
+                | KeyCode::Tab => key.modifiers.is_empty(),
+                _ => false,
+            }
     }
 
     /// [`Self::handle_approval_key`] at the size of `terminal`; returns
