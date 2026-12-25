@@ -83,4 +83,4 @@ pub(crate) use removal::{Part, Removal};
 pub(crate) use service::{bot_sessions, is_saved_chat, Bots, Refused};
 pub(crate) use session::{Asker, ChannelSession, POSTS};
 pub(crate) use setup::id;
-pub(crate) use work::{OverWork, LONGEST_TASK};
+pub(crate) use work::LONGEST_TASK;

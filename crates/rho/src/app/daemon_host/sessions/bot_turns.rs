@@ -283,7 +283,7 @@ impl Sessions {
             },
         };
         // Before the try, so nothing that is over by its end is missed.
-        let moved = session.queue.moved();
+        let (moved, changed) = (session.queue.moved(), bot.changed());
         let started = self.start_bot_turn(&session, Asker::At(ask.clone()), || {
             let answers = session.id.as_str();
             let taken = match &next {
@@ -302,7 +302,12 @@ impl Sessions {
                     // A turn, or a message sent before this, goes first. It
                     // may wait for an @ that is gone or was written anew.
                     session.run_what_waits();
-                    let _ = tokio::time::timeout(MAX_PAUSE, moved).await;
+                    // An older @ may be found meanwhile too.
+                    tokio::select! {
+                        () = moved => {}
+                        () = changed => {}
+                        () = tokio::time::sleep(MAX_PAUSE) => {}
+                    }
                     return Ok(true);
                 }
                 return not_started.map(|_| true);

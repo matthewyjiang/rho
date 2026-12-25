@@ -150,8 +150,8 @@ async fn an_ask_and_its_owners_message_are_answered_in_the_order_they_came() {
     // An @ written anew counts from then on.
     for (asks, owner_first) in [
         (&[LONG_AGO][..], false),
-        (&[IN_2084], true),
-        (&[LONG_AGO, IN_2084], true),
+        (&[IN_2084][..], true),
+        (&[LONG_AGO, IN_2084][..], true),
     ] {
         let answers = Answers::on(scripted([text("One."), text("Two.")])).await;
         let answers = answers.as_the_channels();
