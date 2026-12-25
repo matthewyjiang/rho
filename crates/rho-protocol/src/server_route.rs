@@ -450,6 +450,7 @@ impl ServiceCall {
             | Self::ListSessionsDetailed(_)
             | Self::ListOwnedSessions(_)
             | Self::SearchSessions(_)
+            | Self::SessionEvidence(_)
             | Self::RenameSession(_)
             | Self::MarkSession(_)
             | Self::SeeSession(_)

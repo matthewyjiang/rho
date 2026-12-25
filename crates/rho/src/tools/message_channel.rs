@@ -1,5 +1,5 @@
-//! The `message_channel` tool: the one way a bot channel's session says
-//! something there (see `app::bot`).
+//! The `message_channel` and `react` tools: the only ways a bot channel's
+//! session answers there (see `app::bot`).
 
 use std::sync::Arc;
 
@@ -7,7 +7,7 @@ use rho_sdk::tool::{
     OperationKind, Tool, ToolContext, ToolError, ToolErrorKind, ToolFuture, ToolInvocation,
     ToolMetadata, ToolOutput, ToolSecurity,
 };
-use serde::Deserialize;
+use serde::{de::DeserializeOwned, Deserialize};
 
 use super::{
     code_mode::ContextExposure,
@@ -16,10 +16,16 @@ use super::{
 use crate::app::bot::{ChannelSession, ChatSession};
 
 pub(crate) const TOOL_NAME: &str = "message_channel";
+const REACT: &str = "react";
 
-/// The tool of a session that answers in a channel.
+/// The tools of a session that answers in a channel.
 pub(super) fn bundle(channel: ChannelSession) -> StaticToolBundle {
-    StaticToolBundle::new(vec![Arc::new(MessageChannel { channel })])
+    StaticToolBundle::new(vec![
+        Arc::new(MessageChannel {
+            channel: channel.clone(),
+        }),
+        Arc::new(React { channel }),
+    ])
 }
 
 struct MessageChannel {
@@ -34,6 +40,28 @@ struct Arguments {
     text: String,
     #[serde(default)]
     mention: Option<Vec<String>>,
+}
+
+struct React {
+    channel: ChannelSession,
+}
+
+// No message among them: it is always the @ the turn answers.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Reaction {
+    emoji: String,
+}
+
+fn arguments<T: DeserializeOwned>(invocation: ToolInvocation) -> Result<T, ToolError> {
+    serde_json::from_value(invocation.into_arguments())
+        .map_err(|error| ToolError::new(ToolErrorKind::InvalidArguments, error.to_string()))
+}
+
+fn output(tool: &str, said: Result<String, String>) -> Result<ToolOutput, ToolError> {
+    let said = said.map_err(|why| ToolError::new(ToolErrorKind::Execution, why))?;
+    let metadata = ToolMetadata::new().operation(OperationKind::Other(tool.into()));
+    Ok(ToolOutput::text(said).metadata(metadata))
 }
 
 impl Tool for MessageChannel {
@@ -65,15 +93,38 @@ impl Tool for MessageChannel {
 
     fn call<'a>(&'a self, invocation: ToolInvocation, _context: ToolContext) -> ToolFuture<'a> {
         Box::pin(async move {
-            let Arguments { text, mention } = serde_json::from_value(invocation.into_arguments())
-                .map_err(|error| {
-                ToolError::new(ToolErrorKind::InvalidArguments, error.to_string())
-            })?;
+            let Arguments { text, mention } = arguments(invocation)?;
             let mention = mention.unwrap_or_default();
-            let posted = self.channel.post(&text, &mention).await;
-            let said = posted.map_err(|why| ToolError::new(ToolErrorKind::Execution, why))?;
-            let metadata = ToolMetadata::new().operation(OperationKind::Other(TOOL_NAME.into()));
-            Ok(ToolOutput::text(said).metadata(metadata))
+            output(TOOL_NAME, self.channel.post(&text, &mention).await)
+        })
+    }
+}
+
+impl Tool for React {
+    fn spec(&self) -> rho_sdk::model::ToolSpec {
+        rho_sdk::model::ToolSpec {
+            name: REACT.into(),
+            description:
+                "React with an emoji to the message that asked you, when it needs no words.".into(),
+            input_schema: serde_json::json!({
+                "type": "object",
+                "properties": {
+                    "emoji": {"type": "string", "description": "A standard emoji, such as 👍"}
+                },
+                "required": ["emoji"],
+                "additionalProperties": false
+            }),
+        }
+    }
+
+    fn security(&self) -> ToolSecurity {
+        ToolSecurity::built_in([])
+    }
+
+    fn call<'a>(&'a self, invocation: ToolInvocation, _context: ToolContext) -> ToolFuture<'a> {
+        Box::pin(async move {
+            let Reaction { emoji } = arguments(invocation)?;
+            output(REACT, self.channel.react(&emoji).await)
         })
     }
 }
@@ -130,14 +181,8 @@ impl Tool for MessageChat {
 
     fn call<'a>(&'a self, invocation: ToolInvocation, _context: ToolContext) -> ToolFuture<'a> {
         Box::pin(async move {
-            let ChatArguments { text } = serde_json::from_value(invocation.into_arguments())
-                .map_err(|error| {
-                    ToolError::new(ToolErrorKind::InvalidArguments, error.to_string())
-                })?;
-            let said = self.chat.say(&text);
-            said.map_err(|why| ToolError::new(ToolErrorKind::Execution, why))?;
-            let metadata = ToolMetadata::new().operation(OperationKind::Other(TOOL_NAME.into()));
-            Ok(ToolOutput::text("Sent.").metadata(metadata))
+            let ChatArguments { text } = arguments(invocation)?;
+            output(TOOL_NAME, self.chat.say(&text).map(|_| "Sent.".into()))
         })
     }
 }

@@ -254,6 +254,8 @@ impl Linked {
     }
 }
 
+#[path = "daemon_mcp_native_mesh_history.rs"]
+mod history;
 #[path = "daemon_mcp_native_mesh_machine.rs"]
 mod machine;
 #[path = "daemon_mcp_native_mesh_notices.rs"]

@@ -496,6 +496,17 @@ pub enum DaemonFeature {
     ///
     /// NEXT_MAJOR(rho-protocol): drop the SharedSetup gate once every daemon serves rho/shared/* and rho/mesh/shared/exchange.
     SharedSetup,
+    /// It says what a restore would allow ([`super::SharedSetup::restore`])
+    /// and which machines still have to stop
+    /// ([`super::SharedSetup::stopping`]), and checks what the person saw
+    /// ([`super::SharedStopParams::allows`],
+    /// [`super::SharedSetQuery::replaces`]). An earlier daemon leaves the
+    /// first two out and ignores the others.
+    ///
+    /// # Next major
+    ///
+    /// NEXT_MAJOR(rho-protocol): drop the SharedChecks gate once every daemon that names SharedSetup does this.
+    SharedChecks,
     /// It keeps triggers and serves `rho/triggers/*`.
     ///
     /// # Next major

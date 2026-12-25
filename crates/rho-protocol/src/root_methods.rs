@@ -732,6 +732,8 @@ pub use crate::methods::SessionDetachedParams;
 pub use crate::methods::SessionEvent;
 pub use crate::methods::SessionEventEnvelope;
 pub use crate::methods::SessionEventParams;
+pub use crate::methods::SessionEvidenceParams;
+pub use crate::methods::SessionEvidenceResponse;
 pub use crate::methods::SessionForkParams;
 pub use crate::methods::SessionForkResponse;
 pub use crate::methods::SessionGrant;

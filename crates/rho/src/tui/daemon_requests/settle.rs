@@ -51,6 +51,8 @@ impl SyncChange {
             }
             Self::Stop { view, how } => {
                 let _ = views.send(end_sync(&view, how, target, daemon).await);
+                // If it was refused, the next question says what is so now.
+                let _ = views.send(DaemonView::Sync(SyncUpdate::Changed));
             }
             Self::FollowTheSame(view) => {
                 // The daemon tells what it changed. One that fails is still
@@ -224,6 +226,11 @@ async fn end_sync(
                 true => DaemonView::Status(said),
                 false => DaemonView::Notice(said),
             }
+        }
+        // Not asked again by itself: an Enter meant for the first question
+        // could answer the second.
+        Some(Err(error @ SyncError::RestoreChanged)) => {
+            could_not(&format!("{error}; choose again"))
         }
         Some(Err(error)) => could_not(&error.to_string()),
         None => could_not(LOST),

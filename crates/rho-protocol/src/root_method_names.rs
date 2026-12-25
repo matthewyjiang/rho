@@ -147,6 +147,7 @@ pub use crate::methods::SESSION_COMMANDS_REFRESH;
 pub use crate::methods::SESSION_CONFIGURE;
 pub use crate::methods::SESSION_CONTROL_ACT;
 pub use crate::methods::SESSION_DELETE;
+pub use crate::methods::SESSION_EVIDENCE;
 pub use crate::methods::SESSION_HISTORY;
 pub use crate::methods::SESSION_HOLD;
 pub use crate::methods::SESSION_HOOKS_RELOAD;

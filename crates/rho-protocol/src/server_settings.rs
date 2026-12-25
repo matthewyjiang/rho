@@ -79,6 +79,22 @@ pub trait SettingsService: Send + Sync {
         unsupported(SHARED_SET)
     }
 
+    /// Handles [`SHARED_SET`] as [`Self::shared_set`] does, with the value the
+    /// person saw here ([`SharedSetQuery::replaces`]). By default,
+    /// [`Self::shared_set`] with the params alone, so nothing is checked. A
+    /// service that checks it, and does the rest, names
+    /// [`crate::methods::DaemonFeature::SharedChecks`].
+    ///
+    /// # Next major
+    ///
+    /// NEXT_MAJOR(rho-protocol): fold SharedSetQuery::replaces into SharedSetParams::Edit and remove SharedSetQuery, SharedSetQueried and SettingsService::shared_set_query.
+    fn shared_set_query(
+        &self,
+        query: SharedSetQuery,
+    ) -> impl Future<Output = Result<SharedItem, RpcError>> + Send {
+        self.shared_set(query.params)
+    }
+
     /// Pin a local override. See [`SHARED_ONLY_HERE`].
     fn shared_only_here(
         &self,

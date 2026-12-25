@@ -1514,7 +1514,7 @@
           "type": "string"
         },
         "lacks": {
-          "description": "The permission the bot needs there and doesn't have, as Discord calls\nit. Until it does, the @s wait.",
+          "description": "The permission the bot needs there and doesn't have, as Discord calls\nit. Until it can read the channel's history, the @s wait.",
           "type": [
             "string",
             "null"
@@ -1539,7 +1539,7 @@
               "type": "null"
             }
           ],
-          "description": "The session that answers here now; absent until someone first @s the\nbot or it is opened. Another takes its place once an account that had\nno access gets a level."
+          "description": "The session that answers here now; absent until someone first @s the\nbot or it is opened."
         }
       },
       "required": [
@@ -5178,7 +5178,7 @@
     "DaemonEnding": {
       "anyOf": [
         {
-          "description": "It exits, as for [`DAEMON_STOP`] or a signal. No daemon answers on\nits endpoint until something starts one, which a client that must\nnot start a daemon the user stopped leaves to the user.",
+          "description": "It exits, as for [`super::DAEMON_STOP`] or a signal. No daemon answers on\nits endpoint until something starts one, which a client that must\nnot start a daemon the user stopped leaves to the user.",
           "properties": {
             "kind": {
               "const": "stop",
@@ -5191,7 +5191,7 @@
           "type": "object"
         },
         {
-          "description": "It re-executes its executable in place, as for [`DAEMON_RESTART`],\nand answers on the same endpoint again: connect again. Where the\nplatform keeps the endpoint across a restart, as on Unix, a connect\nwaits until the restarted daemon answers; where it does not, as on\nWindows, retry connecting, without starting a daemon, until one\nanswers. It had not found that executable replaced, though one\nreplaced since the daemon last checked may run all the same. A\nrestart that cannot re-execute ends as a stop, so a client that\nconnects again may find no daemon.",
+          "description": "It re-executes its executable in place, as for [`super::DAEMON_RESTART`],\nand answers on the same endpoint again: connect again. Where the\nplatform keeps the endpoint across a restart, as on Unix, a connect\nwaits until the restarted daemon answers; where it does not, as on\nWindows, retry connecting, without starting a daemon, until one\nanswers. It had not found that executable replaced, though one\nreplaced since the daemon last checked may run all the same. A\nrestart that cannot re-execute ends as a stop, so a client that\nconnects again may find no daemon.",
           "properties": {
             "kind": {
               "const": "restart",
@@ -5204,7 +5204,7 @@
           "type": "object"
         },
         {
-          "description": "It re-executes in place, as [`Self::Restart`] does, an executable\nthat was replaced and reports `version` ([`PendingUpgrade`]): an\nupgrade it began once idle, or a restart while that upgrade waited.",
+          "description": "It re-executes in place, as [`Self::Restart`] does, an executable\nthat was replaced and reports `version` ([`super::PendingUpgrade`]): an\nupgrade it began once idle, or a restart while that upgrade waited.",
           "properties": {
             "kind": {
               "const": "upgrade",
@@ -5222,7 +5222,7 @@
           "type": "object"
         },
         {
-          "description": "It exits for a client that has another daemon, possibly of another\nversion, take its place ([`DAEMON_REPLACE`]): that client starts it\nat once, or leaves it to the next client that connects, as an update\nthat installed the new version at another path does. Retry\nconnecting, without starting a daemon, as after a restart where the\nendpoint closes, so the client that asked starts the one it means\nto; a client that starts daemons may start one once none answered.",
+          "description": "It exits for a client that has another daemon, possibly of another\nversion, take its place ([`super::DAEMON_REPLACE`]): that client starts it\nat once, or leaves it to the next client that connects, as an update\nthat installed the new version at another path does. Retry\nconnecting, without starting a daemon, as after a restart where the\nendpoint closes, so the client that asked starts the one it means\nto; a client that starts daemons may start one once none answered.",
           "properties": {
             "kind": {
               "const": "replace",
@@ -5269,7 +5269,7 @@
         },
         {
           "const": "stopping_notice",
-          "description": "It sends [`super::DAEMON_STOPPING`] on every connection whose hello it\naccepted before it closes them for a stop, a restart, or an upgrade,\nso a connection it closes while its client still sends and reads,\nwithout one, ended some other way, as by a crash. It also serves\n[`super::DAEMON_REPLACE`]. An earlier daemon closes connections without\nsaying why, and answers [`super::DAEMON_REPLACE`] with\n[`crate::ErrorCode::MethodNotFound`].",
+          "description": "It sends [`super::DAEMON_STOPPING`] on every connection whose hello it\naccepted before it closes them for a stop, a restart, or an upgrade,\nso a connection it closes while its client still sends and reads,\nwithout one, ended some other way, as by a crash. It also serves\n[`DAEMON_REPLACE`]. An earlier daemon closes connections without\nsaying why, and answers [`DAEMON_REPLACE`] with\n[`crate::ErrorCode::MethodNotFound`].",
           "type": "string"
         },
         {
@@ -5289,7 +5289,7 @@
         },
         {
           "const": "host",
-          "description": "It serves [`super::HOST_INFO`] and the streams host calls open\n([`super::HOST_STREAM_READ`], [`super::HOST_STREAM_CLOSE`]) to a connection\nthat declared [`super::ClientCapability::Answer`]. A daemon that does not\nname it answers [`super::HOST_INFO`] with\n[`crate::ErrorCode::MethodNotFound`] and opens no stream.",
+          "description": "It serves [`super::HOST_INFO`] and the streams host calls open\n([`super::HOST_STREAM_READ`], [`super::HOST_STREAM_CLOSE`]) to a connection\nthat declared [`ClientCapability::Answer`]. A daemon that does not\nname it answers [`super::HOST_INFO`] with\n[`crate::ErrorCode::MethodNotFound`] and opens no stream.",
           "type": "string"
         },
         {
@@ -5329,7 +5329,7 @@
         },
         {
           "const": "daemon_update",
-          "description": "It serves [`super::DAEMON_UPDATE`] and\n[`super::DAEMON_UPDATE_RESULT`] to a connection that declared\n[`super::ClientCapability::Answer`], also one whose hello it refused for its\nversion ([`crate::RefusedConnection`]). A daemon that does not name\nit answers them with [`crate::ErrorCode::MethodNotFound`].",
+          "description": "It serves [`super::DAEMON_UPDATE`] and\n[`super::DAEMON_UPDATE_RESULT`] to a connection that declared\n[`ClientCapability::Answer`], also one whose hello it refused for its\nversion ([`crate::RefusedConnection`]). A daemon that does not name\nit answers them with [`crate::ErrorCode::MethodNotFound`].",
           "type": "string"
         },
         {
@@ -5349,7 +5349,7 @@
         },
         {
           "const": "daemon_update_check",
-          "description": "It serves [`super::DAEMON_UPDATE_CHECK`] to a connection that\ndeclared [`super::ClientCapability::Answer`], also one whose hello it\nrefused for its version, where [`crate::RefusedConnection`] says so.\nA daemon that does not name it answers it with\n[`crate::ErrorCode::MethodNotFound`], or, on a refused connection,\n[`crate::ErrorCode::HandshakeRequired`].",
+          "description": "It serves [`super::DAEMON_UPDATE_CHECK`] to a connection that\ndeclared [`ClientCapability::Answer`], also one whose hello it\nrefused for its version, where [`crate::RefusedConnection`] says so.\nA daemon that does not name it answers it with\n[`crate::ErrorCode::MethodNotFound`], or, on a refused connection,\n[`crate::ErrorCode::HandshakeRequired`].",
           "type": "string"
         },
         {
@@ -5379,7 +5379,7 @@
         },
         {
           "const": "devices",
-          "description": "It serves the `rho/device/*` methods, such as [`super::DEVICE_PAIR`],\nto a connection that declared [`super::ClientCapability::Answer`]. A daemon\nthat does not name it answers them with\n[`crate::ErrorCode::MethodNotFound`].",
+          "description": "It serves the `rho/device/*` methods, such as [`super::DEVICE_PAIR`],\nto a connection that declared [`ClientCapability::Answer`]. A daemon\nthat does not name it answers them with\n[`crate::ErrorCode::MethodNotFound`].",
           "type": "string"
         },
         {
@@ -5504,7 +5504,7 @@
         },
         {
           "const": "worktree_delete",
-          "description": "It serves [`super::WORKTREE_LIST`] and [`super::WORKTREE_DELETE`] to\na connection that declared [`super::ClientCapability::Answer`]. An earlier\ndaemon answers them with [`crate::ErrorCode::MethodNotFound`], so a\nclient offers to delete a worktree only once the daemon names this.\n\n# Next major\n\nNEXT_MAJOR(rho-protocol): drop the WorktreeDelete feature gate; every daemon lists and deletes worktrees.\n\nA daemon of an earlier minor does not serve the methods, so a client\ntells one that does by this name until then.",
+          "description": "It serves [`super::WORKTREE_LIST`] and [`super::WORKTREE_DELETE`] to\na connection that declared [`ClientCapability::Answer`]. An earlier\ndaemon answers them with [`crate::ErrorCode::MethodNotFound`], so a\nclient offers to delete a worktree only once the daemon names this.\n\n# Next major\n\nNEXT_MAJOR(rho-protocol): drop the WorktreeDelete feature gate; every daemon lists and deletes worktrees.\n\nA daemon of an earlier minor does not serve the methods, so a client\ntells one that does by this name until then.",
           "type": "string"
         },
         {
@@ -5514,17 +5514,17 @@
         },
         {
           "const": "shared_setup",
-          "description": "A frontend with [`super::ClientCapability::Answer`] can manage shared\nsettings with `rho/shared/*`. This feature also gates\n[`super::MESH_SHARED_EXCHANGE`] between linked machines.\nIt does not mean sharing is on.\n\n# Next major\n\nNEXT_MAJOR(rho-protocol): drop the SharedSetup gate once every daemon serves rho/shared/* and rho/mesh/shared/exchange.",
+          "description": "A frontend with [`ClientCapability::Answer`] can manage shared\nsettings with `rho/shared/*`. This feature also gates\n[`super::MESH_SHARED_EXCHANGE`] between linked machines.\nIt does not mean sharing is on.\n\n# Next major\n\nNEXT_MAJOR(rho-protocol): drop the SharedSetup gate once every daemon serves rho/shared/* and rho/mesh/shared/exchange.",
+          "type": "string"
+        },
+        {
+          "const": "shared_checks",
+          "description": "It says what a restore would allow ([`super::SharedSetup::restore`])\nand which machines still have to stop\n([`super::SharedSetup::stopping`]), and checks what the person saw\n([`super::SharedStopParams::allows`],\n[`super::SharedSetQuery::replaces`]). An earlier daemon leaves the\nfirst two out and ignores the others.\n\n# Next major\n\nNEXT_MAJOR(rho-protocol): drop the SharedChecks gate once every daemon that names SharedSetup does this.",
           "type": "string"
         },
         {
           "const": "triggers",
           "description": "It keeps triggers and serves `rho/triggers/*`.\n\n# Next major\n\nNEXT_MAJOR(rho-protocol): drop the Triggers feature gate; every daemon keeps triggers.\n\nA daemon of an earlier minor does not serve the methods, so a client\ntells one that does by this name until then.",
-          "type": "string"
-        },
-        {
-          "const": "prompt_queue",
-          "description": "It keeps a session's queue: it takes [`super::SessionPromptQuery::queue`],\nserves `rho/session/queue/*` and reports the queue\n([`super::SessionEvent::Queue`]). An earlier daemon answers a prompt\nsent during a turn with [`crate::ErrorCode::SessionBusy`], whatever\nit carries.\n\n# Next major\n\nNEXT_MAJOR(rho-protocol): drop the PromptQueue feature gate; every daemon keeps sessions' queues.\n\nA daemon of an earlier minor keeps no queue, so a client tells one\nthat does by this name until then.",
           "type": "string"
         },
         {
@@ -5548,7 +5548,7 @@
           "x-rho-other": true
         }
       ],
-      "description": "Something a daemon does that one of an earlier release may not, which it\nnames in [`super::HelloAnswer::features`]. Later releases may add features."
+      "description": "Something a daemon does that one of an earlier release may not, which it\nnames in [`HelloAnswer::features`]. Later releases may add features."
     },
     "DaemonId": {
       "description": "A daemon's stable id: a UUID the daemon makes once for its rho home and\nkeeps, in the lowercase hyphenated form. It names the daemon for as long\nas that home lasts, across restarts, upgrades and renames.\n\nIt is parsed, not trusted: [`DaemonId::new`] and decoding accept any\nUUID in its hyphenated form, either case, and keep it lowercase, so two\nids of one daemon compare equal.",
@@ -19364,66 +19364,6 @@
       ],
       "type": "object"
     },
-    "QueueRemoval": {
-      "anyOf": [
-        {
-          "const": "removed",
-          "description": "It left the queue and never runs.",
-          "type": "string"
-        },
-        {
-          "const": "started",
-          "description": "Its turn started before the removal.",
-          "type": "string"
-        },
-        {
-          "const": "not_found",
-          "description": "The queue holds no such message, as after an earlier removal.",
-          "type": "string"
-        },
-        {
-          "description": "Any other value: one a later protocol minor adds.",
-          "type": "string",
-          "x-rho-other": true
-        }
-      ],
-      "description": "What became of a message [`SESSION_QUEUE_REMOVE`] names. Protocol minors\nmay add values."
-    },
-    "QueuedMessage": {
-      "description": "A message that waits in a session's queue, as a list shows it.",
-      "properties": {
-        "attachments": {
-          "description": "How many blocks it carries besides text, such as images.",
-          "format": "uint32",
-          "minimum": 0,
-          "type": "integer"
-        },
-        "from": {
-          "anyOf": [
-            {
-              "$ref": "#/$defs/MessageOrigin"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "description": "Who sent it, when the person did not."
-        },
-        "text": {
-          "description": "The start of its text, on one line. [`SESSION_QUEUE_READ`] answers\nwith all of it.",
-          "type": "string"
-        },
-        "turn": {
-          "$ref": "#/$defs/TurnId",
-          "description": "The turn it starts, which names it: the one its\n[`super::SESSION_PROMPT`] answered with, unless the daemon ended\nbetween the turn's start and its beginning; the message then waits\nunder a new one."
-        }
-      },
-      "required": [
-        "turn",
-        "text"
-      ],
-      "type": "object"
-    },
     "Range_of_uint32": {
       "properties": {
         "end": {
@@ -19570,7 +19510,7 @@
       "type": "object"
     },
     "ReplaceResponse": {
-      "description": "Result of [`DAEMON_REPLACE`]: the daemon has begun stopping, as for\n[`DAEMON_STOP`], telling each connection [`DaemonEnding::Replace`].",
+      "description": "Result of [`DAEMON_REPLACE`]: the daemon has begun stopping, as for\n[`DAEMON_STOP`], telling each connection [`super::DaemonEnding::Replace`].",
       "type": "object"
     },
     "Replay": {
@@ -19682,7 +19622,7 @@
       "type": "object"
     },
     "RestartResponse": {
-      "description": "Result of [`DAEMON_RESTART`]: the daemon has begun restarting. It detaches\nevery attached client as [`crate::DetachReason::Restarting`], finishes\nin-flight responses, closes connections, each told how it restarts\n([`DAEMON_STOPPING`]), records the turns it interrupts\nas interrupted, and re-executes its executable as the same process. A\nclient that connects meanwhile waits until the restarted daemon answers.",
+      "description": "Result of [`DAEMON_RESTART`]: the daemon has begun restarting. It detaches\nevery attached client as [`crate::DetachReason::Restarting`], finishes\nin-flight responses, closes connections, each told how it restarts\n([`super::DAEMON_STOPPING`]), records the turns it interrupts\nas interrupted, and re-executes its executable as the same process. A\nclient that connects meanwhile waits until the restarted daemon answers.",
       "type": "object"
     },
     "RetryReason": {
@@ -21120,17 +21060,6 @@
           "$ref": "#/$defs/SessionOptions",
           "description": "The session's options when the attachment began; a later\n[`super::SessionEvent::OptionsChanged`] replaces them."
         },
-        "queue": {
-          "anyOf": [
-            {
-              "$ref": "#/$defs/SessionQueue"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "description": "The session's queue; absent when nothing waits, as from a daemon\nthat does not name [`super::DaemonFeature::PromptQueue`].\n\nNEXT_MAJOR(rho-protocol): move SessionAttachAnswer::queue into SessionAttachResponse."
-        },
         "replay": {
           "$ref": "#/$defs/Replay"
         },
@@ -21415,22 +21344,11 @@
       ],
       "description": "What a `sessions` call did to the session it names, as\n[`SessionRef::call`] says. Protocol minors may add kinds."
     },
-    "SessionCancelQuery": {
-      "description": "What [`SESSION_CANCEL`]'s params carry: [`SessionCancelParams`], flat,\nand what that struct cannot take in a protocol minor.\n\n# Next major\n\nNEXT_MAJOR(rho-protocol): add turn to SessionCancelParams and remove SessionCancelQuery, SessionCancelQueried and QueueService::stop_turn.\n\n`SessionCancelParams` has only public fields and is not\n`#[non_exhaustive]`, so a field is a major change. Until then the schema\npublishes [`SESSION_CANCEL`]'s params as this type.",
+    "SessionCancelParams": {
+      "description": "Params of [`SESSION_CANCEL`].",
       "properties": {
         "session": {
           "$ref": "#/$defs/SessionId"
-        },
-        "turn": {
-          "anyOf": [
-            {
-              "$ref": "#/$defs/TurnId"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "description": "Stop only this turn. When it ended before the cancel came, nothing\nis stopped or held, so a stop never reaches the turn of the message\nthat waited behind it. Absent, whichever turn is under way.\n\nA daemon without [`super::DaemonFeature::PromptQueue`] ignores it."
         }
       },
       "required": [
@@ -21439,7 +21357,7 @@
       "type": "object"
     },
     "SessionCancelResponse": {
-      "description": "Result of [`SESSION_CANCEL`]: the turn in progress, if any, has been\nasked to stop. The turn saves what it did and ends\n[`crate::JobState::Cancelled`], or [`crate::JobState::Interrupted`] when\nthe daemon is stopping; one already past its\n[`super::SessionPromptParams::timeout_ms`] ends [`crate::JobState::TimedOut`].\nA cancel that arrives before a prompted turn begins still cancels it,\nand that prompt answers [`crate::ErrorCode::TurnEnded`].",
+      "description": "Result of [`SESSION_CANCEL`]: the turn in progress, if any, has been\nasked to stop. The turn saves what it did and ends\n[`crate::JobState::Cancelled`], or [`crate::JobState::Interrupted`] when\nthe daemon is stopping; one already past its\n[`SessionPromptParams::timeout_ms`] ends [`crate::JobState::TimedOut`].\nA cancel that arrives before a prompted turn begins still cancels it,\nand that prompt answers [`crate::ErrorCode::TurnEnded`].",
       "type": "object"
     },
     "SessionCapability": {
@@ -23086,20 +23004,6 @@
           "type": "object"
         },
         {
-          "$ref": "#/$defs/SessionQueue",
-          "description": "The session's queue changed: all of it, replacing the last one this\nstream or the attach answer ([`super::SessionAttachAnswer::queue`])\ngave.",
-          "properties": {
-            "type": {
-              "const": "queue",
-              "type": "string"
-            }
-          },
-          "required": [
-            "type"
-          ],
-          "type": "object"
-        },
-        {
           "$ref": "#/$defs/TokenUsage",
           "description": "The tokens the session has used so far, over the same requests as\n[`Self::Usage`]'s cost: every purpose (turns, compaction, titles,\nprompt suggestions, keep-warm pings, advisor, permission classifier)\nand the sessions it started directly, such as subagents, turns before\na daemon restart included. Sent after each [`Self::Usage`], live and\nin a replay, once a request reported tokens. Daemons before 3.35\nnever send it.\n\n# Next major\n\nNEXT_MAJOR(rho-protocol): fold SessionEvent::TokenUsage into a tokens field of SessionEvent::Usage and JobUsage.\n\nNeither is `#[non_exhaustive]`, so a field is a major change; until\nthen read both events.",
           "properties": {
@@ -23189,6 +23093,33 @@
         "session",
         "seq",
         "event"
+      ],
+      "type": "object"
+    },
+    "SessionEvidenceParams": {
+      "additionalProperties": false,
+      "description": "Params of [`SESSION_EVIDENCE`].\n\nUnknown fields and unknown arguments are refused: an older daemon must\nnot answer as if it had held to a limit it doesn't know.",
+      "properties": {
+        "arguments": {
+          "additionalProperties": true,
+          "description": "The tool call's arguments, its `action` included. Any the tool\ndoesn't take are [`crate::ErrorCode::InvalidParams`].",
+          "type": "object"
+        }
+      },
+      "required": [
+        "arguments"
+      ],
+      "type": "object"
+    },
+    "SessionEvidenceResponse": {
+      "description": "Result of [`SESSION_EVIDENCE`].",
+      "properties": {
+        "result": {
+          "description": "The tool's result. The daemon limits its size: a search ends its page\nearly and says so, and a read over the limit is refused."
+        }
+      },
+      "required": [
+        "result"
       ],
       "type": "object"
     },
@@ -24831,10 +24762,6 @@
           ],
           "description": "The user message the prompt inserted, which its turn's\n[`SessionEvent::UserMessage`] carries and a replay of the saved\nmessage repeats; for a prompt sent again, the one the first prompt\ninserted. Absent when the daemon does not know it: the turn queued\nfor capacity before it inserted one, a client's workflow start\ninserts none, or the daemon predates the field."
         },
-        "queued": {
-          "description": "Whether the prompt waits in the session's queue\n([`super::SessionPromptQuery::queue`]), so its turn has not started.\n\nNEXT_MAJOR(rho-protocol): move SessionPromptAnswer::queued into SessionPromptResponse.",
-          "type": "boolean"
-        },
         "sent_again": {
           "description": "Whether the prompt's key is one an earlier prompt on the session\nnamed, so the prompt started nothing: `turn` and `message` are the\nearlier prompt's.",
           "type": "boolean"
@@ -24910,10 +24837,6 @@
             }
           ],
           "description": "The client's name for this prompt, which makes sending it again\nsafe, as after a connection that closed before the answer came. A\nprompt whose key an earlier prompt on the session named starts no\nturn: it answers as the first one does, once that one's turn began,\nwith [`SessionPromptAnswer::sent_again`] set. The daemon compares\nonly the key, never the content. It knows a key as long as the\nsession keeps the user message its prompt saved, across restarts\ntoo, and the key of a prompt that saved none, such as `/compact`,\nwhile the daemon has the session loaded or the prompt's turn is the\nsession's latest. A turn that ended before it began ran nothing and\nfrees its key: sending the prompt again starts a turn. An empty key\nis [`crate::ErrorCode::InvalidParams`]. The daemon never shows a key\nto clients."
-        },
-        "queue": {
-          "description": "Keep the prompt when the session has a turn under way, instead of\nrefusing it with [`crate::ErrorCode::SessionBusy`]: the daemon saves\nit in the session's queue ([`super::SessionQueue`]) before it\nanswers, with [`super::SessionPromptAnswer::queued`] set. In a\nsession with no turn under way, nor a setting still to apply, its\nturn starts at once. A daemon that does not name\n[`super::DaemonFeature::PromptQueue`] ignores it.\n\nA prompt that starts with a [`super::CommandKind::Slash`] command the\nsession lists ([`super::SessionOptions::commands`]) is never kept:\nwhile a turn is under way it is refused with `SessionBusy` all the\nsame. Keep its text, and say that it can run once the turn ends.\n\nNEXT_MAJOR(rho-protocol): move SessionPromptQuery::queue into SessionPromptParams.",
-          "type": "boolean"
         },
         "session": {
           "$ref": "#/$defs/SessionId"
@@ -25205,85 +25128,6 @@
       },
       "required": [
         "linked"
-      ],
-      "type": "object"
-    },
-    "SessionQueue": {
-      "description": "A session's whole queue, in the order it runs:\n[`super::SessionEvent::Queue`] and\n[`super::SessionAttachAnswer::queue`] carry it, each replacing the last.",
-      "properties": {
-        "held": {
-          "description": "Whether the messages wait for a person's next message rather than\nfor the turn under way.",
-          "type": "boolean"
-        },
-        "messages": {
-          "items": {
-            "$ref": "#/$defs/QueuedMessage"
-          },
-          "type": "array"
-        },
-        "problem": {
-          "description": "Why the daemon could not run the first, as when the session does not\nopen, on one line.",
-          "type": [
-            "string",
-            "null"
-          ]
-        }
-      },
-      "type": "object"
-    },
-    "SessionQueueMessageParams": {
-      "description": "Params of [`SESSION_QUEUE_READ`] and [`SESSION_QUEUE_REMOVE`]: one\nmessage of `session`'s queue.",
-      "properties": {
-        "from": {
-          "anyOf": [
-            {
-              "$ref": "#/$defs/SessionId"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "description": "The session that asks, which reaches only the messages it sent, as\n[`super::SessionPromptQuery::from`] names a sender. Absent, a\nperson's client reaches every message, and an agent's none. A linked\nmachine reaches those its own sessions sent, whatever this says."
-        },
-        "session": {
-          "$ref": "#/$defs/SessionId"
-        },
-        "turn": {
-          "$ref": "#/$defs/TurnId",
-          "description": "The message, by [`QueuedMessage::turn`]."
-        }
-      },
-      "required": [
-        "session",
-        "turn"
-      ],
-      "type": "object"
-    },
-    "SessionQueueReadResponse": {
-      "description": "Result of [`SESSION_QUEUE_READ`].",
-      "properties": {
-        "content": {
-          "description": "The message, as its prompt carried it\n([`super::SessionPromptParams::content`]).",
-          "items": {
-            "$ref": "#/$defs/ContentBlock"
-          },
-          "type": "array"
-        }
-      },
-      "required": [
-        "content"
-      ],
-      "type": "object"
-    },
-    "SessionQueueRemoveResponse": {
-      "description": "Result of [`SESSION_QUEUE_REMOVE`].",
-      "properties": {
-        "outcome": {
-          "$ref": "#/$defs/QueueRemoval"
-        }
-      },
-      "required": [
-        "outcome"
       ],
       "type": "object"
     },
@@ -26904,8 +26748,24 @@
       ],
       "type": "object"
     },
-    "SharedSetParams": {
-      "description": "`writer` is the receiving machine's current writer in both cases.",
+    "SharedRestore": {
+      "description": "What a restore would do here now.",
+      "properties": {
+        "allows": {
+          "description": "What it would allow that isn't allowed now, as in\n[`SharedChoice::allows`]. An app that can't show one of them doesn't\noffer the restore.",
+          "items": {
+            "$ref": "#/$defs/SharedEffect"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "allows"
+      ],
+      "type": "object"
+    },
+    "SharedSetQuery": {
+      "description": "What [`SHARED_SET`]'s params carry: [`SharedSetParams`], flat, and what\nthat enum's published variants cannot take in a protocol minor. Sent with\n[`super::SharedSetQueried`].\n\n# Next major\n\nNEXT_MAJOR(rho-protocol): fold SharedSetQuery::replaces into SharedSetParams::Edit and remove SharedSetQuery, SharedSetQueried and SettingsService::shared_set_query.",
       "oneOf": [
         {
           "description": "Stamp a change against all counts the person saw, concatenating\nconcurrent records' counts without removing duplicates. Refuse\na stale view with [`crate::ErrorCode::ConfigConflict`].",
@@ -26974,7 +26834,21 @@
           ],
           "type": "object"
         }
-      ]
+      ],
+      "properties": {
+        "replaces": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/SharedLocal"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The value here that the person saw, whatever an edit publishes: if\nthis machine's value or its revision is another now, the edit is\nrefused with [`crate::ErrorCode::ConfigConflict`] and\n[`SharedMoved::Local`]. Absent, nothing is checked. A delivery that\ncarries it is refused. A daemon that doesn't name\n[`super::DaemonFeature::SharedChecks`] ignores it."
+        }
+      },
+      "type": "object"
     },
     "SharedSettings": {
       "anyOf": [
@@ -27055,8 +26929,26 @@
           },
           "type": "array"
         },
+        "restore": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/SharedRestore"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "What [`SharedStopParams::undo`] would do now. Present, with nothing\nin it, when that would put nothing back. Absent while `can_undo` is\nfalse, which it is from seven days after the start, while the\nsettings can't be read, and from a daemon that doesn't name\n[`super::DaemonFeature::SharedChecks`]."
+        },
         "settings": {
           "$ref": "#/$defs/SharedSettings"
+        },
+        "stopping": {
+          "description": "The starts in `machines` that this machine holds a stop for, also\nafter it stopped itself: each stops once it hears of it, if it lets\nthe stop in. One that is connected and stays listed hasn't answered\nyet, or refused. A daemon that doesn't name\n[`super::DaemonFeature::SharedChecks`] leaves it out.",
+          "items": {
+            "$ref": "#/$defs/SharedWriter"
+          },
+          "type": "array"
         },
         "writer": {
           "anyOf": [
@@ -27205,6 +27097,16 @@
     },
     "SharedStopParams": {
       "properties": {
+        "allows": {
+          "description": "With `undo`, what the person was shown that it allows\n([`SharedSetup::restore`]), empty when that was nothing. If it would\nallow anything else now, it is refused with\n[`crate::ErrorCode::ConfigConflict`] and [`SharedMoved::Allows`]:\nnothing is written, and this machine goes on sharing. Absent, as from\nan app that doesn't know the field, nothing is checked. A daemon that\ndoesn't name [`super::DaemonFeature::SharedChecks`] ignores it.",
+          "items": {
+            "$ref": "#/$defs/SharedEffect"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        },
         "stop_others": {
           "description": "Other machines the person asked to stop, including sleeping ones.",
           "items": {
@@ -28021,7 +27923,7 @@
       "type": "object"
     },
     "StopResponse": {
-      "description": "Result of [`DAEMON_STOP`]: the daemon has begun shutting down. It finishes\nin-flight responses, closes connections, each told\n[`DaemonEnding::Stop`] ([`DAEMON_STOPPING`]), interrupts running turns,\nand exits.",
+      "description": "Result of [`DAEMON_STOP`]: the daemon has begun shutting down. It finishes\nin-flight responses, closes connections, each told\n[`super::DaemonEnding::Stop`] ([`super::DAEMON_STOPPING`]), interrupts running turns,\nand exits.",
       "type": "object"
     },
     "StoreSelectedBy": {
@@ -34285,7 +34187,7 @@
     },
     "rho/session/cancel": {
       "params": {
-        "$ref": "#/$defs/SessionCancelQuery"
+        "$ref": "#/$defs/SessionCancelParams"
       },
       "result": {
         "$ref": "#/$defs/SessionCancelResponse"
@@ -34321,6 +34223,14 @@
       },
       "result": {
         "$ref": "#/$defs/SessionDetachResponse"
+      }
+    },
+    "rho/session/evidence": {
+      "params": {
+        "$ref": "#/$defs/SessionEvidenceParams"
+      },
+      "result": {
+        "$ref": "#/$defs/SessionEvidenceResponse"
       }
     },
     "rho/session/export/begin": {
@@ -34531,22 +34441,6 @@
         "$ref": "#/$defs/SessionPullRequestUnlinkResponse"
       }
     },
-    "rho/session/queue/read": {
-      "params": {
-        "$ref": "#/$defs/SessionQueueMessageParams"
-      },
-      "result": {
-        "$ref": "#/$defs/SessionQueueReadResponse"
-      }
-    },
-    "rho/session/queue/remove": {
-      "params": {
-        "$ref": "#/$defs/SessionQueueMessageParams"
-      },
-      "result": {
-        "$ref": "#/$defs/SessionQueueRemoveResponse"
-      }
-    },
     "rho/session/rename": {
       "params": {
         "$ref": "#/$defs/SessionRenameParams"
@@ -34677,7 +34571,7 @@
     },
     "rho/shared/set": {
       "params": {
-        "$ref": "#/$defs/SharedSetParams"
+        "$ref": "#/$defs/SharedSetQuery"
       },
       "result": {
         "$ref": "#/$defs/SharedItem"

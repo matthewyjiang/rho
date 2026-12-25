@@ -46,6 +46,10 @@ pub(super) struct World {
     pub(super) asked: Vec<String>,
     /// What the bot posted, and where, the oldest first.
     pub(super) posted: Vec<(ChannelId, Value)>,
+    /// The reactions of the bot, each with where, on what and as it came.
+    pub(super) reactions: Vec<String>,
+    /// Refuses what the bot writes, with this code of Discord's.
+    pub(super) refuses: Option<u64>,
     /// Lets the bot read what is written as it comes, but no history.
     pub(super) no_history: bool,
     /// Answers nothing but this error.
@@ -116,6 +120,8 @@ impl Fake {
             archived: Vec::new(),
             asked: Vec::new(),
             posted: Vec::new(),
+            reactions: Vec::new(),
+            refuses: None,
             no_history: false,
             down: None,
             meanwhile: None,
@@ -378,6 +384,13 @@ impl World {
                     Some(message) => message.clone(),
                     None => return (404, json!({})),
                 }
+            }
+            ["channels", ..] if self.refuses.is_some() && method != "get" => {
+                return (403, json!({ "code": self.refuses }))
+            }
+            ["channels", _, "messages", _, "reactions", ..] => {
+                self.reactions.push(path.to_owned());
+                return (204, Value::Null);
             }
             // A reply shows an older message.
             ["channels", _, "messages"] if self.no_history && replies(body) => {

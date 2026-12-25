@@ -17,7 +17,7 @@ use std::{
 use rho_protocol::SearchLocation;
 use rho_sdk::CancellationToken;
 use rusqlite::{params, Connection, OptionalExtension, Transaction};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
 use crate::{
@@ -46,7 +46,7 @@ pub(crate) type Locate = fn(&[ProjectedMessage]) -> Vec<Option<SearchLocation>>;
 #[path = "search_index_tests.rs"]
 mod tests;
 
-#[derive(Default, Debug, Serialize)]
+#[derive(Default, Debug, Serialize, Deserialize)]
 pub(crate) struct Refresh {
     pub reconciled: bool,
     pub files_checked: usize,
@@ -55,8 +55,12 @@ pub(crate) struct Refresh {
     pub skipped_files: usize,
     pub omitted_records: usize,
     /// Another refresh kept the index busy, so what it holds may be behind.
-    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub may_miss_recent: bool,
+    /// The index has not read every transcript yet, so a search may miss
+    /// matches.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub indexing: bool,
 }
 
 /// Opens session root `root`'s search index, creating or rebuilding it

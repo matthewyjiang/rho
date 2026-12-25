@@ -82,6 +82,14 @@ impl LinkedService for Named {
     ) -> impl Future<Output = Result<SessionAnswerQuestionByAgentResponse, RpcError>> + Send {
         named(SESSION_ANSWER_QUESTION_BY_AGENT)
     }
+
+    fn session_evidence(
+        &self,
+        _: &DaemonIdentity,
+        _: SessionEvidenceParams,
+    ) -> impl Future<Output = Result<SessionEvidenceResponse, RpcError>> + Send {
+        named(SESSION_EVIDENCE)
+    }
 }
 
 /// Where a linked machine's call went.
@@ -107,7 +115,7 @@ async fn a_linked_machines_session_calls_reach_the_linked_service_alone() {
         "mac",
     );
     let answer = json!({"kind": "answers", "answers": {"q": ["yes"]}});
-    let calls: [(&str, Value, Went); 12] = [
+    let calls: [(&str, Value, Went); 13] = [
         (
             SESSION_NEW,
             json!({"cwd": "/", "environment": {}}),
@@ -147,6 +155,11 @@ async fn a_linked_machines_session_calls_reach_the_linked_service_alone() {
             SESSION_ANSWER_QUESTION_BY_AGENT,
             json!({"session": "s", "request": 1, "answer": answer}),
             Went::Linked(SESSION_ANSWER_QUESTION_BY_AGENT.to_owned()),
+        ),
+        (
+            SESSION_EVIDENCE,
+            json!({"arguments": {}}),
+            Went::Linked(SESSION_EVIDENCE.to_owned()),
         ),
         (SESSION_LIST, json!({}), Went::Read),
         (

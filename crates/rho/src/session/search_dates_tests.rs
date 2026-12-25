@@ -46,6 +46,29 @@ fn a_date_covers_all_it_names_in_the_machines_zone() {
     assert!(since_after_until.is_err());
 }
 
+// Covers: a day asked of a machine in another time zone becomes that
+// machine's day, or an excerpt's time comes back in its zone.
+// Owner: session search dates.
+#[test]
+fn a_period_means_the_same_in_another_zone() {
+    let [here, there] = [-8, 9].map(|hours| FixedOffset::east_opt(hours * 3600).unwrap());
+    let day = date("2026-12-20").ok();
+    for (since, until) in [(day, day), (day, None), (None, day), (None, None)] {
+        let period = Period::new(since, until, &here).unwrap();
+        let [since, until] = period.map_or([None, None], Period::exact);
+        let [since, until] = [since, until].map(|end| end.map(|end| date(&end).unwrap()));
+        assert_eq!(Period::new(since, until, &there).unwrap(), period);
+    }
+    let last = Period::new(day, date("9999-12-31").ok(), &here).unwrap();
+    let [since, until] = last.unwrap().exact();
+    assert_eq!((since.is_some(), until), (true, None));
+    let sent = exact_time(1_797_753_600).unwrap();
+    assert_eq!(
+        show_exact(&sent, &here).as_deref(),
+        Some("2026-12-20 00:00")
+    );
+}
+
 /// UTC until `at`, in unix seconds, and an hour behind it from then on, so
 /// the hour before `at` shows twice. Names the later of two times first, and
 /// takes the moment of the change for ambiguous, as chrono does on Unix.

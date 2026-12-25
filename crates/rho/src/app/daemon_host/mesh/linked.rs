@@ -3,7 +3,8 @@
 //! a changed grant applies to the next call and an unlinked machine's calls
 //! are refused:
 //!
-//! - With sessions off it may only list, read and wait for sessions.
+//! - With sessions off it may only list, read, search and wait for
+//!   sessions.
 //! - A session it starts works in one of its folders, and in one its call
 //!   names for its caller, in no worktree while
 //!   its folders are limited, with no parent here, and opens in no more
@@ -45,9 +46,10 @@ use rho_protocol::{
     DaemonId, DaemonIdentity, ErrorCode, LinkGrant, LinkedService, MachineStarter, RpcError,
     SessionAddress, SessionAnswerQuestionByAgentParams, SessionAnswerQuestionByAgentResponse,
     SessionAnswerQuestionParams, SessionAnswerQuestionResponse, SessionCancelParams,
-    SessionCancelResponse, SessionGrant, SessionNewQuery, SessionNewResponse, SessionPromptAnswer,
-    SessionPromptQuery, SessionQueueMessageParams, SessionQueueReadResponse,
-    SessionQueueRemoveResponse, SessionSteerQuery, SessionSteerResponse,
+    SessionCancelResponse, SessionEvidenceParams, SessionEvidenceResponse, SessionGrant,
+    SessionNewQuery, SessionNewResponse, SessionPromptAnswer, SessionPromptQuery,
+    SessionQueueMessageParams, SessionQueueReadResponse, SessionQueueRemoveResponse,
+    SessionSteerQuery, SessionSteerResponse,
 };
 
 use super::{load_links, Mesh};
@@ -324,6 +326,25 @@ impl LinkedService for Mesh {
         sessions
             .answer_question_by_agent_within(params, Some(&limit))
             .await
+    }
+
+    /// A read, which no grant withholds, as it lists and reads every session
+    /// here.
+    async fn session_evidence(
+        &self,
+        peer: &DaemonIdentity,
+        params: SessionEvidenceParams,
+    ) -> Result<SessionEvidenceResponse, RpcError> {
+        let Some(this) = &self.this else {
+            return Err(RpcError::new(
+                ErrorCode::NotForLinkedMachines,
+                format!(
+                    "{} finds no sessions here: this daemon runs none",
+                    peer.name
+                ),
+            ));
+        };
+        this.sessions.evidence(params).await
     }
 }
 

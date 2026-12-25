@@ -228,6 +228,7 @@ rho/session/delete tui
 rho/session/detach tui
 rho/session/detached tui
 rho/session/event tui
+rho/session/evidence no: one daemon asks another
 rho/session/export/begin no: /export reads the session file
 rho/session/export/close no: /export reads the session file
 rho/session/export/read no: /export reads the session file

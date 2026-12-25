@@ -121,11 +121,24 @@ pub trait LinkedService: Send + Sync {
         let _ = params;
         refused(peer, SESSION_ANSWER_QUESTION_BY_AGENT)
     }
+
+    /// Answers `rho/session/evidence`, which only a linked machine may ask:
+    /// `peer`'s `sessions` tool's search of this machine's conversations, or
+    /// its read of a passage a search found.
+    fn session_evidence(
+        &self,
+        peer: &DaemonIdentity,
+        params: SessionEvidenceParams,
+    ) -> impl Future<Output = Result<SessionEvidenceResponse, RpcError>> + Send {
+        let _ = params;
+        refused(peer, SESSION_EVIDENCE)
+    }
 }
 
 impl ServiceCall {
     /// Breaks with the [`Answer`] `linked` gives the call linked machine
-    /// `peer` made, when it starts or drives a session. A read,
+    /// `peer` made, when it starts or drives a session or reads this
+    /// machine's history. A read any connection may make,
     /// and a call that keeps the link to the caller up, continue, to run as
     /// any connection's does; any other call is refused.
     pub(crate) fn run_linked<'a>(
@@ -150,6 +163,9 @@ impl ServiceCall {
                 answer::<SessionAnswerQuestionByAgent, _>(|| {
                     linked.answer_question_by_agent(peer, params)
                 })
+            }
+            Self::SessionEvidence(params) => {
+                answer::<SessionEvidenceRead, _>(|| linked.session_evidence(peer, params))
             }
             read @ (Self::ListSessions(_) | Self::SessionHistory(_)) => {
                 return ControlFlow::Continue(read)

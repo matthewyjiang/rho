@@ -20,7 +20,7 @@ use super::{
 use crate::{
     app::{
         machines_cli::and_list,
-        machines_sync::{is_near, Setting, Standing, Stop, View},
+        machines_sync::{is_near, NoRestore, Setting, Standing, Stop, View},
     },
     tui::inline_choice::InlineChoiceOption,
 };
@@ -295,18 +295,23 @@ fn stop_choice(view: &View) -> anyhow::Result<InlineChoice> {
             detail,
         ));
     }
-    if view.can_restore() {
-        let allows =
-            (view.restore_allows()).map_or_else(String::new, |allows| format!("{allows} "));
-        options.push(InlineChoiceOption::available(
-            RESTORE,
-            'r',
-            format!("Stop on {this} and restore previous settings"),
-            format!(
+    let restore = format!("Stop on {this} and restore previous settings");
+    match view.restore() {
+        Ok(allows) => {
+            let allows: String = allows.iter().map(|allows| format!("{allows} ")).collect();
+            let detail = format!(
                 "Puts back the values that syncing replaced here. {allows}Values given to other \
                  machines stay there{others_go_on}"
-            ),
-        ));
+            );
+            options.push(InlineChoiceOption::available(RESTORE, 'r', restore, detail));
+        }
+        Err(NoRestore::Expired) => {}
+        Err(why @ (NoRestore::Unreadable(_) | NoRestore::UpdateRequired)) => {
+            let detail = format!("Not now: {why}");
+            options.push(InlineChoiceOption::unavailable(
+                RESTORE, 'r', restore, detail,
+            ));
+        }
     }
     InlineChoice::new(
         "Stop syncing settings?",

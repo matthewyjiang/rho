@@ -179,6 +179,8 @@ async fn a_broken_file_leaves_the_rest_of_the_setup_readable() {
         }
     ));
     expected.settings = broken.settings.clone();
+    // What a restore allows can't be told either.
+    expected.restore = None;
     assert_eq!(broken, expected);
     store
         .stop(SharedStopParams::new(undo.writer))
