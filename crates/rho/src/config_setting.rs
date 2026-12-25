@@ -288,7 +288,8 @@ pub(crate) fn save_settings<S>(
 }
 
 /// One error per key in `doc` that no setting owns and that is not inside
-/// one of the `tables` (dotted keys of hand-edited structured tables).
+/// one of the `tables` (dotted keys of hand-edited structured tables, or of
+/// settings since removed).
 pub(crate) fn unknown_keys<S>(
     doc: &ConfigDocument,
     settings: &[&dyn AnySetting<S>],

@@ -36,10 +36,7 @@
 use std::{
     collections::HashMap,
     path::{Path, PathBuf},
-    sync::{
-        atomic::{AtomicBool, Ordering},
-        Arc, Mutex, MutexGuard, PoisonError, Weak,
-    },
+    sync::{atomic::AtomicBool, Arc, Mutex, MutexGuard, PoisonError, Weak},
     time::Duration,
 };
 
@@ -167,6 +164,7 @@ mod steer;
 mod steer_keys;
 mod stop;
 mod store;
+mod suggestion;
 mod surfaces;
 mod t3_wake;
 #[cfg(test)]
@@ -189,6 +187,7 @@ mod waiting;
 mod workflows;
 mod worktree;
 mod worktree_delete;
+mod worktree_folder;
 
 use super::settings::ConfigStore;
 use background::SessionBackground;
@@ -395,6 +394,9 @@ struct LoadedSession {
     /// turn, which takes the session's results (see
     /// [`LoadedSession::hold_wake_for_prompt`]).
     wake_held_for_prompt: AtomicBool,
+    /// Whether a prompt reopened it, rather than a client or the daemon: a
+    /// client whose setup it has may be gone (see [`restart_resume`]).
+    reopened_by_prompt: bool,
     /// What a session on Claude Code runs on, for one its agent starts on
     /// the same; `None` on another runtime.
     claude_model: std::sync::Mutex<Option<started_agent::ClaudeModel>>,
@@ -563,6 +565,7 @@ impl LoadedSession {
             wake_gave_up: AtomicBool::new(false),
             wake_held: AtomicBool::new(false),
             wake_held_for_prompt: AtomicBool::new(false),
+            reopened_by_prompt: false,
             claude_model: std::sync::Mutex::new(claude_model),
             turn_started: AtomicBool::new(turn_started),
             cache_warm,
@@ -603,33 +606,6 @@ impl LoadedSession {
                 compacted_prompt: None,
             }),
         }
-    }
-
-    /// `Ok` when what runs the session can do `capability`, else the typed
-    /// refusal, decided without waiting for the turn under way.
-    fn require(&self, capability: rho_protocol::SessionCapability) -> Result<(), RpcError> {
-        capabilities::require(self.engine(), capability)
-    }
-
-    /// What runs the session, with what its adapter said as far as this
-    /// daemon knows now, which the session's clients are told of.
-    fn engine(&self) -> capabilities::SessionEngine {
-        let ambient = self.environment.current();
-        let adapter = super::runtimes::adapter(self.runtime, &ambient);
-        let engine = capabilities::SessionEngine {
-            runtime: self.runtime,
-            adapter,
-            turn_started: self.turn_started.load(Ordering::Acquire),
-        };
-        self.feed.update_engine(engine);
-        engine
-    }
-
-    /// Notes that a turn of the session an agent runs started its agent's
-    /// work, so its runtime options no longer change. Its clients hear of
-    /// it as the turn's run reports its adapter ([`Self::engine`]).
-    fn mark_turn_started(&self) {
-        self.turn_started.store(true, Ordering::Release);
     }
 
     /// Records that the turn, queued for capacity, has its slot: `running`
@@ -867,7 +843,7 @@ impl Sessions {
             None => (Vec::new(), None),
         };
         let choices = self.choices.changes.lock().await;
-        let entry = LoadedSession::new(
+        let mut entry = LoadedSession::new(
             job.job(),
             Arc::clone(&self.jobs),
             opened,
@@ -880,7 +856,10 @@ impl Sessions {
         match first {
             FirstTurn::Daemon => {}
             // Before its idle watcher starts.
-            FirstTurn::Prompt => entry.hold_wake_for_prompt(),
+            FirstTurn::Prompt => {
+                entry.hold_wake_for_prompt();
+                entry.reopened_by_prompt = true;
+            }
         }
         let opening = JobOpening {
             agent,

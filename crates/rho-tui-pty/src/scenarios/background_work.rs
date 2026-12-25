@@ -37,9 +37,10 @@ pub(super) const BACKGROUND_WORK_SCENARIO: Scenario = Scenario::new(
         Step::Phase("start_services"),
         START_SERVICES,
         Step::WaitText {
-            text: "Worked for",
+            text: "tools calls complete: 2",
             timeout: STREAM,
         },
+        super::TURN_IDLE,
         Step::WaitText {
             text: "2 processes running",
             timeout: STREAM,

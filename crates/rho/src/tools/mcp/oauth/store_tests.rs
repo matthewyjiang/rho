@@ -49,15 +49,18 @@ async fn credentials_round_trip_through_rhos_store() {
 }
 
 // Failure mode: an entry written by an older layout makes the server
-// permanently unusable instead of prompting one fresh login.
+// permanently unusable instead of prompting one fresh login, or the warning
+// about it holds something that was stored.
 // Owner layer: the rmcp credential-store adapter's read path.
-#[tokio::test]
-async fn an_unreadable_entry_reads_as_absent_rather_than_failing() {
+#[test]
+fn an_unreadable_entry_reads_as_absent_and_is_not_quoted() {
     let backing = Arc::new(MemoryCredentialStore::default());
     backing
-        .set_secret(&account_name("docs"), "{ not json")
+        .set_secret(&account_name("docs"), "{\n\"client_id\": 918273}")
         .unwrap();
-
     let store = McpOAuthCredentialStore::new("docs", backing);
-    assert!(store.load().await.unwrap().is_none());
+
+    let logged = crate::logging::journal_lines(|| assert!(store.read().unwrap().is_none()));
+    assert!(logged.contains("mcp-oauth:docs line=2"), "{logged}");
+    assert!(!logged.contains("918273"), "{logged}");
 }

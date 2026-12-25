@@ -53,6 +53,8 @@ pub(crate) enum Change {
     },
     /// 2.x ignored the key, here because a grouped key overrode it.
     Dropped { key: String },
+    /// Rho no longer has the setting.
+    Retired { key: String },
     /// A plaintext web-search key, now in [`Migrated::secrets`].
     Secret { key: String },
 }
@@ -82,11 +84,6 @@ const MOVES: &[(&str, MigratedFile, &str)] = &[
         "display.prompt_history_limit",
         MigratedFile::ClientTui,
         "prompt_history_limit",
-    ),
-    (
-        "display.cache_miss_notices",
-        MigratedFile::ClientTui,
-        "cache_miss_notices",
     ),
     (
         "display.show_header_hints",
@@ -173,6 +170,12 @@ const MOVES: &[(&str, MigratedFile, &str)] = &[
         MigratedFile::ClientTui,
         "check_for_updates",
     ),
+];
+
+/// 2.x settings rho no longer has.
+const RETIRED: &[&str] = &[
+    "behavior.experimental_workspace_rewind",
+    "display.cache_miss_notices",
 ];
 
 /// Plaintext web-search keys, grouped spelling first.
@@ -277,13 +280,11 @@ pub(crate) fn migrate_2x(doc: DocumentMut) -> Migrated {
 
     migrate_web_search(&mut agent, &mut report);
 
-    // 2.x saved this retired opt-in on every write and ignored it on load.
-    const RETIRED_REWIND: &str = "behavior.experimental_workspace_rewind";
-    if agent.get(RETIRED_REWIND).is_some() {
-        agent.remove(RETIRED_REWIND);
-        report.push(Change::Dropped {
-            key: RETIRED_REWIND.into(),
-        });
+    for key in RETIRED {
+        if agent.get(key).is_some() {
+            agent.remove(key);
+            report.push(Change::Retired { key: (*key).into() });
+        }
     }
 
     // The hashline edit format is gone; 2.x loaded it as str_replace.

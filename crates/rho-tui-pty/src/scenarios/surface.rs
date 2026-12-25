@@ -42,8 +42,37 @@ const FORM_STEPS: &[Step] = &[
         text: FOCUSED,
         timeout: STREAM,
     },
+    Step::Phase("required_field_is_quiet_until_left"),
+    Step::AssertText("a name is required"),
+    Step::AssertTextGone("! a name is required"),
+    Step::Custom(assert_single_requirement),
+    Step::Key(Key::Up),
+    Step::Key(Key::Enter),
+    Step::WaitText {
+        text: "disabled until its checks pass",
+        timeout: STREAM,
+    },
+    Step::Key(Key::Tab),
+    Step::Key(Key::Tab),
+    Step::WaitText {
+        text: "! a name is required",
+        timeout: STREAM,
+    },
+    Step::Key(Key::Up),
+    Step::WaitText {
+        text: "Tab move  Enter edit",
+        timeout: STREAM,
+    },
+    Step::AssertText("! a name is required"),
     Step::Phase("edit_each_control"),
     Step::Key(Key::Enter),
+    Step::Key(Key::Char('A')),
+    Step::Key(Key::Char('d')),
+    Step::Key(Key::Char('a')),
+    Step::WaitTextGone {
+        text: "a name is required",
+        timeout: STREAM,
+    },
     Step::Key(Key::Backspace),
     Step::Key(Key::Backspace),
     Step::Key(Key::Backspace),
@@ -88,6 +117,20 @@ const FORM_STEPS: &[Step] = &[
     Step::ExitCommand,
 ];
 
+fn assert_single_requirement(harness: &mut PtyHarness) -> Result<()> {
+    anyhow::ensure!(
+        harness
+            .screen()
+            .contents()
+            .matches("a name is required")
+            .count()
+            == 1,
+        "the field and Submit must share their required message:\n{}",
+        harness.screen().debug_dump()
+    );
+    Ok(())
+}
+
 fn type_grace(harness: &mut PtyHarness) -> Result<()> {
     harness.inject_key(&Key::Text("Grace".to_owned()))
 }
@@ -95,21 +138,10 @@ fn type_grace(harness: &mut PtyHarness) -> Result<()> {
 pub(super) const FORM: Scenario = Scenario::new(
     "surface_form",
     "Edit a waiting ui call's form from the keyboard and submit it",
-    DEFAULT_SIZE,
+    TALL,
     FORM_STEPS,
     /*smoke*/ false,
 );
-
-fn typing_reached_the_composer(harness: &mut PtyHarness) -> Result<()> {
-    harness.wait_for_text("draft", STREAM)?;
-    if harness.screen().contains_text("Adadraft") {
-        anyhow::bail!(
-            "typing after Esc went to the surface's field:\n{}",
-            harness.screen().debug_dump()
-        );
-    }
-    Ok(())
-}
 
 /// The keyboard's button shows without color, which this scenario has none of.
 fn cancel_is_filled(harness: &mut PtyHarness) -> Result<()> {
@@ -144,7 +176,10 @@ const ESCAPE_STEPS: &[Step] = &[
         timeout: STREAM,
     },
     Step::TypeText("draft"),
-    Step::Custom(typing_reached_the_composer),
+    Step::WaitText {
+        text: "> draft",
+        timeout: STREAM,
+    },
     Step::Phase("chord_returns_to_the_surface"),
     Step::Key(Key::Alt('u')),
     Step::WaitText {

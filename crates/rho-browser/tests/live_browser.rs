@@ -8,7 +8,7 @@ use rho_browser::cdp::runtime::Evaluate;
 use rho_browser::cdp::target;
 use rho_browser::screencast::{Fit, Screencast};
 use rho_browser::tab::{Dialogs, Effect, LoadError, Step, Tab, Viewport};
-use rho_browser::{guard, proxy, Browser, LaunchOptions};
+use rho_browser::{guard, proxy, Browser, CdpError, LaunchOptions};
 use std::collections::BTreeSet;
 use std::time::Duration;
 use tokio::sync::mpsc::{unbounded_channel, UnboundedReceiver};
@@ -125,14 +125,11 @@ async fn a_tab_loads_pages_and_steps_through_history() {
     tab.go(Step::Forward, LIMIT).await.unwrap();
     tab.go(Step::Reload, LIMIT).await.unwrap();
     assert_eq!(url().await, second);
-    // A port just bound and released has nothing listening on it. Chrome
-    // refuses low ports such as 1 before connecting.
-    let closed = std::net::TcpListener::bind("127.0.0.1:0")
-        .unwrap()
-        .local_addr()
-        .unwrap();
+    // Port 4, which is assigned to nothing. The system could hand a port
+    // just given up to another program before Chrome connects, and Chrome
+    // refuses some low ports, such as 1, without connecting.
     assert_eq!(
-        tab.load(&format!("http://{closed}/"), LIMIT).await,
+        tab.load("http://127.0.0.1:4/", LIMIT).await,
         Err(LoadError::Failed("net::ERR_CONNECTION_REFUSED".to_owned()))
     );
     // A server that takes the connection and never answers: the limit
@@ -415,29 +412,45 @@ async fn the_browser_checks_every_page_it_loads() {
     within(browser.close()).await.expect("the exit status");
 }
 
-/// Serves HTTP on this machine, answering each request for a path with
-/// `respond(path)`, a whole response.
 /// A path [`serve`] never answers, keeping the request open.
 const HANG: &str = "/hang";
 
+/// Serves HTTP on this machine, answering each request for a path with
+/// `respond(path)`, a whole response.
 async fn serve(respond: fn(&str) -> String) -> std::net::SocketAddr {
+    serve_later(move |path| async move {
+        if path == HANG {
+            return std::future::pending().await;
+        }
+        respond(&path)
+    })
+    .await
+}
+
+/// As [`serve`], with each response sent once its future gives it.
+async fn serve_later<F>(
+    respond: impl Fn(String) -> F + Send + Sync + 'static,
+) -> std::net::SocketAddr
+where
+    F: std::future::Future<Output = String> + Send + 'static,
+{
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let address = listener.local_addr().unwrap();
+    let respond = std::sync::Arc::new(respond);
     tokio::spawn(async move {
         loop {
             let Ok((mut stream, _)) = listener.accept().await else {
                 return;
             };
+            let respond = std::sync::Arc::clone(&respond);
             tokio::spawn(async move {
                 let mut request = vec![0; 4096];
                 let read = stream.read(&mut request).await.unwrap_or(0);
                 let request = String::from_utf8_lossy(&request[..read]).into_owned();
                 let path = request.split_whitespace().nth(1).unwrap_or("/").to_owned();
-                if path == HANG {
-                    return std::future::pending().await;
-                }
-                let _ = stream.write_all(respond(&path).as_bytes()).await;
+                let response = respond(path).await;
+                let _ = stream.write_all(response.as_bytes()).await;
             });
         }
     });
@@ -618,6 +631,92 @@ async fn a_watcher_that_acks_late_still_gets_the_pages_last_draw() {
     within(browser.close()).await.unwrap();
 
     assert!(last_draw.is_ok(), "the page's last draw never came");
+}
+
+// Covers: a screencast asked for while the browser swaps the tab's page waits
+// for the new page and shows it. Otherwise a person who has the Browser panel
+// open as the agent opens a page is told that it can't be shown.
+// Owner: screencast, end to end
+#[tokio::test]
+#[ignore = "needs chrome-headless-shell in RHO_BROWSER_EXECUTABLE"]
+async fn a_screencast_waits_for_the_page_being_swapped_in() {
+    let profile = tempfile::tempdir().unwrap();
+    let browser = launch(&profile).await;
+    let tab = blank_tab(&browser).await;
+    let (holds, mut held) = unbounded_channel();
+    let server = serve_later(move |path| {
+        let holds = holds.clone();
+        async move {
+            if path == "/hold" {
+                let (release, released) = tokio::sync::oneshot::channel::<()>();
+                let _ = holds.send(release);
+                let _ = released.await;
+            }
+            "HTTP/1.1 200 OK\r\ncontent-type: text/html\r\ncontent-length: 11\r\n\
+             connection: close\r\n\r\n<p>page</p>"
+                .to_owned()
+        }
+    })
+    .await;
+    let url = format!("http://{server}/");
+    within(tab.load(&url, Duration::from_secs(30)))
+        .await
+        .unwrap();
+    // The page's renderer also takes the next page of its site, but not while
+    // this request keeps its only thread waiting.
+    let busy = tab.page().clone();
+    tokio::spawn(async move {
+        busy.call(&Evaluate {
+            expression: "const held = new XMLHttpRequest();\
+                held.open('GET', '/hold', false); held.send()"
+                .to_owned(),
+            context_id: None,
+            return_by_value: true,
+            await_promise: false,
+            timeout: None,
+        })
+        .await
+    });
+    let release = within(held.recv()).await.unwrap();
+    // Answers once the server has, with the new page still to be swapped in.
+    within(tab.page().call(&page::Navigate { url }))
+        .await
+        .unwrap();
+    let on_swap = within(tab.page().call(&page::StartScreencast {
+        format: page::ImageFormat::Jpeg,
+        quality: 60,
+        max_width: 640,
+        max_height: 400,
+        send_last_frame: true,
+    }))
+    .await;
+
+    let fit = Fit {
+        max_width: 640,
+        max_height: 400,
+    };
+    let started = Screencast::start(browser.connection(), tab.page().target_id(), fit, 60);
+    let release = async {
+        // The browser answers in order, so by then it has answered the
+        // screencast's attach and its first start.
+        for _ in 0..5 {
+            tab.info().await.unwrap();
+        }
+        release.send(()).unwrap();
+    };
+    let (started, ()) = within(async { tokio::join!(started, release) }).await;
+    let shown = match started {
+        Ok(mut screencast) => Ok(within(screencast.next()).await.is_some()),
+        Err(error) => Err(error),
+    };
+    within(browser.close()).await.unwrap();
+
+    assert!(
+        matches!(&on_swap, Err(CdpError::Protocol { message, .. })
+            if message == "Not attached to an active page"),
+        "the browser was not swapping the page: {on_swap:?}"
+    );
+    assert_eq!(shown, Ok(true));
 }
 
 // Covers: the browser says when it drew a frame on the clock that keeps a

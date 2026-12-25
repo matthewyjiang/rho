@@ -324,6 +324,10 @@ fn enums_marked_open_read_unknown_values_as_unknown() {
             reads_as(json!({"status":"new"}), MonitorValidateResponse::Unknown),
         ),
         (
+            "NetworkService",
+            reads_as(unseen(), NetworkService::Unknown),
+        ),
+        (
             "NotificationDelivery",
             reads_as(unseen(), NotificationDelivery::Unknown),
         ),
@@ -644,6 +648,18 @@ fn enums_marked_open_read_unknown_values_as_unknown() {
         (
             "WorktreeHead",
             reads_as(unseen_kind(), WorktreeHead::Unknown),
+        ),
+        (
+            "WorktreeInFolderLoss",
+            reads_as(unseen_kind(), WorktreeInFolderLoss::Unknown),
+        ),
+        (
+            "WorktreeInFolderRefusal",
+            reads_as(unseen_kind(), WorktreeInFolderRefusal::Unknown),
+        ),
+        (
+            "WorktreeInFolderVerdict",
+            reads_as(unseen_kind(), WorktreeInFolderVerdict::Unknown),
         ),
         (
             "WorktreeLoss",

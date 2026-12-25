@@ -141,6 +141,7 @@ pub(super) fn job_summary(
         worktree_removed_at: _,
         worktree_git_dir: _,
         worktree_branch: _,
+        worktrees_removed: _,
         resume_after_restart: _,
         agent,
         title,
@@ -167,15 +168,20 @@ pub(super) fn job_summary(
     let session = subject.session().cloned().map(session_to_wire);
     let child = child_role(&subject, parent_job).map(|role| {
         let child = wire::ChildInfo::new(role);
-        let child = match agent {
-            Some(agent) => child.running_as(agent.id, agent.engine),
+        let child = match &agent {
+            Some(agent) => child.running_as(&agent.id, agent.engine),
             None => child,
         };
-        match title {
+        match &title {
             Some(title) => child.titled(title),
             None => child,
         }
     });
+    let (agent, title) = match subject {
+        JobSubject::Session { .. } => (agent, title),
+        JobSubject::Subagent { .. } | JobSubject::Workflow { .. } => (None, None),
+    };
+    let (agent, engine) = agent.map(|agent| (agent.id, agent.engine)).unzip();
     // A session job's worktree is the record's; a subagent run's, its
     // subject's.
     let (kind, run, workflow_run, worktree) = match subject {
@@ -219,6 +225,9 @@ pub(super) fn job_summary(
         seen,
         prompted_by: turn.and_then(|turn| turn.prompted_by),
         waiting: waiting.wire(),
+        agent,
+        engine,
+        title,
     }
 }
 

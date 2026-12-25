@@ -35,6 +35,9 @@ fn drive(id: &str, run: RunId, created_at: u64, state: JobState) -> JobSummary {
         seen: Default::default(),
         prompted_by: None,
         waiting: None,
+        agent: None,
+        engine: None,
+        title: None,
     }
 }
 

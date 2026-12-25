@@ -126,7 +126,7 @@ pub(super) struct UiPicker {
     pub(super) key_hints: PickerKeyHints,
     pub(super) items: Vec<PickerItem>,
     /// What the page applies to, when it says so. Boxed, like
-    /// `overlay_chrome`.
+    /// `overlay_options`.
     scope: Option<Box<PickerScope>>,
     /// Index into `items`; past the last one while none is selected.
     pub(super) selected: usize,
@@ -160,7 +160,7 @@ pub(super) struct UiPicker {
     space_confirms: bool,
     /// Boxed: few pickers set it, and `ComposerMode::Picker` holds this
     /// struct inline, so its size counts against clippy's variant budget.
-    pub(super) overlay_chrome: Option<Box<OverlayChrome>>,
+    overlay_options: Option<Box<OverlayOptions>>,
     pub(super) overlay_shape: OverlayShape,
     pub(super) label_overflow: LabelOverflow,
     /// Config page this picker shows. Returning to it from a child rebuilds
@@ -168,13 +168,21 @@ pub(super) struct UiPicker {
     config_page: Option<crate::tui::settings_screen::ConfigPage>,
     /// What went wrong with the last action here, shown in place of the
     /// selected row's detail until the selection moves. Boxed, like
-    /// `overlay_chrome`.
+    /// `overlay_options`.
     error: Option<Box<PickerDetail>>,
     parent: Option<Box<UiPicker>>,
-    /// Boxed, like `overlay_chrome`, to keep the struct within the same
+    /// Boxed, like `overlay_options`, to keep the struct within the same
     /// variant budget.
     matches: Box<RefCell<PickerMatchCache>>,
     detail_wrap_cache: Box<RefCell<DetailWrapCache>>,
+}
+
+#[derive(Clone, Debug, Default)]
+struct OverlayOptions {
+    chrome: Option<OverlayChrome>,
+    subtitle: Option<String>,
+    footnote: Option<String>,
+    close_hint: bool,
 }
 
 #[derive(Clone, Debug)]
@@ -260,6 +268,8 @@ pub(super) enum PickerBadgeTone {
 pub(super) enum PickerBadgePlacement {
     #[default]
     Navigation,
+    /// Align values after the widest label, even without row previews.
+    Column,
     Detail,
 }
 
@@ -343,7 +353,7 @@ impl UiPicker {
             restore_status: "ready",
             own_filter_mode: None,
             space_confirms: false,
-            overlay_chrome: None,
+            overlay_options: None,
             overlay_shape: OverlayShape::Compact,
             label_overflow: LabelOverflow::KeepStart,
             config_page: None,
@@ -453,7 +463,23 @@ impl UiPicker {
     }
 
     pub(super) fn with_overlay_chrome(mut self, chrome: OverlayChrome) -> Self {
-        self.overlay_chrome = Some(Box::new(chrome));
+        self.overlay_options.get_or_insert_default().chrome = Some(chrome);
+        self
+    }
+
+    pub(super) fn with_overlay_notes(
+        mut self,
+        subtitle: Option<String>,
+        footnote: Option<String>,
+    ) -> Self {
+        let options = self.overlay_options.get_or_insert_default();
+        options.subtitle = subtitle;
+        options.footnote = footnote;
+        self
+    }
+
+    pub(super) fn with_close_hint(mut self) -> Self {
+        self.overlay_options.get_or_insert_default().close_hint = true;
         self
     }
 
@@ -740,9 +766,12 @@ impl UiPicker {
         if self.has_parent() {
             return "back";
         }
-        match self.confirm_action_label() {
-            "close" => "close",
-            _ => "cancel",
+        if self.confirm_action_label() == "close"
+            || self.overlay_options.as_ref().is_some_and(|o| o.close_hint)
+        {
+            "close"
+        } else {
+            "cancel"
         }
     }
 

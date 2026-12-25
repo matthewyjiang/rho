@@ -10,9 +10,9 @@
 //! so the first event after the state carries the entry a resume started
 //! after, or a later one that meets it, and the event after the transcript
 //! carries its last entry. A replay with no event after the transcript, as
-//! one with no usage, turn in progress, browser or activity to send, has
-//! nothing to carry that last one: a client resuming from the entry before
-//! it gets one entry more.
+//! one with no usage, turn in progress, browser, suggestion or activity to
+//! send, has nothing to carry that last one: a client resuming from the entry
+//! before it gets one entry more.
 //!
 //! A reset a window bounds carries each surface whole in the first call it
 //! shows the surface in, beyond the window's budget. A surface it shows in
@@ -72,8 +72,9 @@ pub(super) struct Replayed {
 
 impl FeedState {
     /// What a client resuming from `resume` is sent before the live
-    /// events, ending with the session's browser, once its tools ran, and
-    /// its activity, once the feed reports it: the buffer after its seq
+    /// events, ending with the session's browser, once its tools ran, the
+    /// person's suggested next message, while there is one, and its
+    /// activity, once the feed reports it: the buffer after its seq
     /// cursor, else the transcript after its saved entry unless that sends
     /// more than its window's reset would, else that reset.
     pub(super) fn replay_from(&self, resume: ResumeFrom<'_>) -> Replayed {
@@ -128,8 +129,8 @@ impl FeedState {
         // alone outgrew the buffer and was evicted (an activity event never
         // does), so the back says the level only while its seq is the last.
         // NEXT_MAJOR(rho-protocol): report a session's activity as SessionAttachResponse::activity and stop replaying a trailing synthetic SessionEvent::Activity.
-        // A replay that ends with the browser says the activity after it
-        // again.
+        // A replay that ends with the browser or the suggestion says the
+        // activity after it again.
         // NEXT_MAJOR(rho-protocol): report a session's browser as SessionAttachResponse::browser and stop replaying a trailing synthetic SessionEvent::Browser.
         let browser = self.browser.clone().map(|browser| {
             StreamEvent::new(
@@ -139,7 +140,12 @@ impl FeedState {
                 },
             )
         });
+        // NEXT_MAJOR(rho-protocol): report a session's suggestion as SessionAttachResponse::suggestion and stop replaying a trailing synthetic SessionEvent::Suggestion.
+        let suggestion = self
+            .shown_suggestion()
+            .map(|shown| StreamEvent::new(self.last, shown));
         let said = browser.is_none()
+            && suggestion.is_none()
             && self.buffer.back().is_some_and(|newest| {
                 newest.event.seq == self.last
                     && newest.event.seq > buffered
@@ -150,9 +156,16 @@ impl FeedState {
             .filter(|_| !said)
             .map(|state| StreamEvent::new(self.last, wire::SessionEvent::Activity { state }));
         let events = ReplayEvents {
-            len: events.len + usize::from(browser.is_some()) + usize::from(activity.is_some()),
+            len: events.len
+                + usize::from(browser.is_some())
+                + usize::from(suggestion.is_some())
+                + usize::from(activity.is_some()),
             events: Box::new(Stamped::new(
-                events.events.chain(browser).chain(activity),
+                events
+                    .events
+                    .chain(browser)
+                    .chain(suggestion)
+                    .chain(activity),
                 stamps,
             )),
         };

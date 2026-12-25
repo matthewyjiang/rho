@@ -13,6 +13,7 @@
 //! by git ([`held_by_git`]).
 
 use std::{
+    collections::HashSet,
     path::{Path, PathBuf},
     process::{Output, Stdio},
 };
@@ -34,6 +35,14 @@ use crate::git::output_within;
 /// time, against 240 ms one at a time, without starting 60 processes at
 /// once. Chosen; a larger list only takes longer.
 pub(crate) const RESOLVES_AT_ONCE: usize = 8;
+
+/// The most repositories a session follows of those its workspace holds,
+/// the most recently used; the rest are counted as left out.
+//
+// What a sidebar can show under one session. Each followed repository is
+// one branch lookup on its forge per period while a client lists the
+// session.
+pub(crate) const MAX_REPOS: usize = 100;
 
 /// The most commits below HEAD a checkout looked up by commit keeps the
 /// pull request of ([`Checkout::builds_on`]). Chosen: more than a review
@@ -73,17 +82,102 @@ pub(crate) enum Checkout {
     },
     /// In no repository, but holding some: each on a branch other than its
     /// `origin`'s default, or looked up by its commit, of a repository on a
-    /// host the registry trusts, most recently used first, at most the
-    /// daemon host's `MAX_REPOS`;
-    /// `left_out` counts those past it. Each is a checkout others share, as
-    /// [`Worktree::Shared`]: its pull request is shown, never linked.
-    /// `cut_short` when the search for them stopped at its time limit, so
-    /// there may be more, or some when `repos` is empty.
+    /// host the registry trusts, most recently used first, at most
+    /// [`MAX_REPOS`]; `left_out` counts those past it. Each is a checkout
+    /// others share, as [`Worktree::Shared`]: its pull request is shown,
+    /// never linked.
     Repos {
         repos: Vec<HeldRepo>,
         left_out: usize,
-        cut_short: bool,
     },
+}
+
+/// What a look at a workspace found it has checked out.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Looked {
+    pub(crate) checkout: Checkout,
+    /// How far the search of a workspace in no repository got, when it
+    /// stopped at its time limit: `checkout` is then only what it found, and
+    /// [`Checkout::NotGit`] when that was nothing.
+    pub(crate) cut_short: Option<CutShort>,
+}
+
+/// How far a search that stopped at its time limit got.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum CutShort {
+    /// Not through the folders: the workspace may hold others, or be in a
+    /// repository.
+    Walking,
+    /// Through the folders, but git had not answered for the repositories at
+    /// `unread`.
+    Reading { unread: HashSet<PathBuf> },
+}
+
+impl From<Checkout> for Looked {
+    fn from(checkout: Checkout) -> Self {
+        Self {
+            checkout,
+            cut_short: None,
+        }
+    }
+}
+
+impl Looked {
+    /// What the workspace has checked out as far as is known, when it had
+    /// `before` until now: what this found, and, where its search was cut
+    /// short, what it did not reach as it was. That is each repository the
+    /// workspace may still hold, after those found, or the one it is in.
+    pub(super) fn or_before(self, before: &Checkout) -> Checkout {
+        let Some(cut_short) = self.cut_short else {
+            return self.checkout;
+        };
+        match before {
+            Checkout::NotGit => self.checkout,
+            Checkout::Repos {
+                repos: before,
+                left_out: left_out_before,
+            } => {
+                let (mut repos, left_out) =
+                    if let Checkout::Repos { repos, left_out } = self.checkout {
+                        (repos, left_out)
+                    } else {
+                        (Vec::new(), 0)
+                    };
+                for repo in before {
+                    let may_be_there = match &cut_short {
+                        CutShort::Walking => true,
+                        CutShort::Reading { unread } => unread.contains(&repo.folder),
+                    };
+                    if may_be_there && repos.iter().all(|found| found.folder != repo.folder) {
+                        repos.push(repo.clone());
+                    }
+                }
+                // Those left out have no names, so one may be in both.
+                let may_be_left_out = match &cut_short {
+                    CutShort::Walking => *left_out_before,
+                    CutShort::Reading { unread } => unread.len().min(*left_out_before),
+                };
+                let left_out = left_out
+                    .max(may_be_left_out)
+                    .max(repos.len().saturating_sub(MAX_REPOS));
+                repos.truncate(MAX_REPOS);
+                if repos.is_empty() {
+                    return Checkout::NotGit;
+                }
+                Checkout::Repos { repos, left_out }
+            }
+            Checkout::Detached { .. }
+            | Checkout::NoForge { .. }
+            | Checkout::DefaultBranch { .. }
+            | Checkout::Branch { .. } => {
+                if self.checkout == Checkout::NotGit && cut_short == CutShort::Walking {
+                    before.clone()
+                } else {
+                    self.checkout
+                }
+            }
+        }
+    }
 }
 
 /// One repository a workspace in no repository holds, whose checkout is
@@ -131,18 +225,6 @@ impl Checkout {
             }
             Self::NotGit | Self::NoForge { .. } | Self::Repos { .. } => None,
         }
-    }
-
-    /// Whether the search of the workspace stopped at its time limit, so it
-    /// may have more checked out than this says.
-    pub(super) fn cut_short(&self) -> bool {
-        matches!(
-            self,
-            Self::Repos {
-                cut_short: true,
-                ..
-            }
-        )
     }
 
     /// What the repository at `folder` the workspace holds has checked out;

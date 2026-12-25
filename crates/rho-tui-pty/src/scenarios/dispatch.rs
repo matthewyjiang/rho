@@ -16,6 +16,9 @@ pub fn run_named(runner: &ScenarioRunner, name: &str) -> Result<ScenarioOutcome>
     if calibrated_context::owns(name) {
         return calibrated_context::run(runner, scenario);
     }
+    if name == super::child_sessions::SCENARIO.id {
+        return super::child_sessions::run(runner);
+    }
     if workflow::is_workflow_scenario(name) {
         return workflow::run(runner, name);
     }

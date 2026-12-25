@@ -31,6 +31,9 @@ fn job(id: &str, kind: JobKind, parent: Option<&str>, session: Option<&str>) -> 
         seen: Default::default(),
         prompted_by: None,
         waiting: None,
+        agent: None,
+        engine: None,
+        title: None,
     }
 }
 

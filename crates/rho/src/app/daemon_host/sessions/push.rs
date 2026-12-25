@@ -32,10 +32,12 @@ impl SessionPush {
 /// The grace period `settings` give; a config that does not load keeps the
 /// default.
 pub(super) async fn grace_period(settings: &ConfigStore) -> Duration {
-    let seconds = settings.agent_config().await.map_or(
-        crate::app::push::trigger::DEFAULT_GRACE.as_secs(),
-        |config| config.push_grace_secs,
-    );
+    let seconds = settings
+        .agent_config()
+        .await
+        .map_or(crate::config::DEFAULT_PUSH_GRACE_SECS, |config| {
+            config.push_grace_secs
+        });
     Duration::from_secs(seconds)
 }
 

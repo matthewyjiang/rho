@@ -24,6 +24,7 @@ use crate::{
 /// A control request that only reads; its answer arrives as a view.
 #[derive(Debug, PartialEq)]
 pub(super) enum Read {
+    ChildSessions(crate::tui::child_sessions::Lookup),
     Mcp,
     Jobs,
     /// Which sessions still call the person; answered only if that changed.
@@ -48,6 +49,20 @@ impl Read {
         views: &mpsc::UnboundedSender<DaemonView>,
     ) {
         let view = match self {
+            Self::ChildSessions(lookup) => {
+                // An optional title can take a walk through the whole session
+                // list. It must not hold up a change behind the read barrier.
+                let views = views.clone();
+                tokio::spawn(async move {
+                    tokio::select! {
+                        () = views.closed() => {}
+                        update = lookup.read(&mut target) => {
+                            let _ = views.send(DaemonView::ChildSessions(update));
+                        }
+                    }
+                });
+                return;
+            }
             Self::Mcp => {
                 let answer = on_attachment(&mut target, |link, session| async move {
                     link.ask::<SessionMcp>(&SessionMcpParams { session }).await

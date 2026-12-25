@@ -8,7 +8,7 @@ pub(crate) mod agent_executor;
 mod agent_reopen;
 mod attach;
 mod automation;
-pub(crate) mod automation_protocol;
+mod automation_protocol;
 pub(crate) mod background_delivery;
 mod bootstrap;
 pub(crate) mod boundary_results;
@@ -26,7 +26,7 @@ mod daemon_cli;
 pub(crate) mod daemon_client;
 mod daemon_host;
 mod daemon_http;
-pub(crate) mod daemon_install;
+mod daemon_listen;
 mod daemon_start_report;
 mod detach;
 mod doctor_cli;
@@ -57,18 +57,18 @@ mod parent_steering;
 pub(crate) mod peer_sessions;
 mod plugins_cli;
 mod policy;
-mod prompt_content;
+pub(crate) mod prompt_content;
 pub(crate) mod provider_context_report;
 pub(crate) mod pull_requests;
-pub(crate) mod push;
+mod push;
 pub(crate) mod question_choices;
 #[cfg(debug_assertions)]
 pub(crate) mod quiet_notice_signal;
 mod read_only_session;
 mod retry_wait;
 mod runtime_builder;
-pub(crate) mod sdk_config;
 mod secret_input;
+mod server_log;
 mod session_assembly;
 mod session_commands;
 pub(crate) mod workspace_rewind;
@@ -95,6 +95,7 @@ mod title_agent;
 mod tools_prompt;
 pub(crate) mod triggers;
 mod triggers_cli;
+mod uninstall;
 pub(crate) mod user_login;
 pub(crate) mod workflow_cli;
 pub(crate) mod workflow_runtime;
@@ -104,11 +105,11 @@ pub(crate) use agent_binding::relaunch_config;
 pub use automation::{AutomationExit, AutomationInterrupted};
 pub use bootstrap::run;
 pub(crate) use daemon_host::new_session_commands;
-pub(crate) use daemon_http::setup::stop_for_uninstall;
 pub(crate) use login::confirms_sign_in;
 pub(crate) use session_events::{row_locations, RESUME_NOTICE};
 pub(crate) use session_options::{
-    available_auths, config_for_new_session, read_config_file, reasoning_from_wire, DraftOptions,
-    LaunchFlag, ModelIds, OfferedModels, SettingOrigin, SettingOrigins,
+    available_auths, config_for_new_session, read_config_file, reasoning_from_wire,
+    reasoning_to_wire, DraftOptions, LaunchFlag, ModelIds, OfferedModels, SettingOrigin,
+    SettingOrigins,
 };
 pub(crate) use session_runtime::SettingChangeError;

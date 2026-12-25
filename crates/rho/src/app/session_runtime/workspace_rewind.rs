@@ -9,12 +9,10 @@
 
 use super::{build::SessionRole, SelectNodeError, SessionRuntime};
 use crate::{
-    app::{
-        sdk_config::WorkspaceOptions,
-        workspace_rewind::{plans_full_restore, restored_fully, PlannedRewind},
-    },
+    app::workspace_rewind::{plans_full_restore, restored_fully, PlannedRewind},
     config::Config,
     permission::PermissionMode,
+    sdk_config::WorkspaceOptions,
     session::{
         tree::NodeId,
         workspace_checkpoint::{

@@ -39,3 +39,19 @@ fn an_abandoned_draft_puts_back_the_journal_it_found() {
     assert_eq!(journal.sync, SyncId::new("first"));
     assert!(journal.find(&SyncItem::mcp_server("docs")).is_some());
 }
+
+// Covers: the warning about a journal that does not parse says where it is
+// damaged and holds nothing that was stored.
+// Owner: sync journal (`sync/journal.rs`).
+#[test]
+fn a_damaged_journal_is_deleted_without_quoting_it() {
+    let store = MemoryCredentialStore::default();
+    store
+        .set_secret(JOURNAL_ACCOUNT, "{\n\"sync\": 918273}")
+        .unwrap();
+
+    let logged = crate::logging::journal_lines(|| assert!(load(&store, NOW).unwrap().is_none()));
+    assert!(logged.contains("line=2"), "{logged}");
+    assert!(!logged.contains("918273"), "{logged}");
+    assert_eq!(store.get_secret(JOURNAL_ACCOUNT).unwrap(), None);
+}

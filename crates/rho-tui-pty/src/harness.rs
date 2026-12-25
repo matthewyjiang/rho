@@ -477,6 +477,16 @@ impl PtyHarness {
         )
     }
 
+    /// Wait until the turn that shows `reply`, which its prompt must not hold,
+    /// is over.
+    pub fn wait_for_turn_end(&mut self, reply: &str, timeout: WaitTimeout) -> Result<()> {
+        self.wait_for_screen(
+            &format!("the end of the turn that says {reply:?}"),
+            timeout,
+            |screen| screen.turn_ended_after(reply),
+        )
+    }
+
     /// Wait until `met` holds for the reconstructed screen. For conditions the
     /// named waits cannot express, such as one row's text or a pair of rows.
     pub fn wait_for_screen(

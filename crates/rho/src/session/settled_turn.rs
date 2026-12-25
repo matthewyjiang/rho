@@ -107,6 +107,11 @@ impl TurnMark {
         }
     }
 
+    /// Whether a turn made the save, as far as its file says.
+    pub(super) fn in_turn(&self) -> bool {
+        self.turn_save.is_some()
+    }
+
     /// How the turn ended, when this is its final save.
     fn settled(&self) -> Option<SettledTurn> {
         Some(SettledTurn {

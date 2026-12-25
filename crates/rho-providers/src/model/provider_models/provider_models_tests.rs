@@ -409,9 +409,9 @@ async fn ollama_probe_distinguishes_models_empty_invalid_and_unreachable() {
             if error.contains("[response body truncated]") && error.len() < 20 * 1024
     ));
 
-    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let unreachable = Url::parse(&format!("http://{}/v1", listener.local_addr().unwrap())).unwrap();
-    drop(listener);
+    // Port 1 (tcpmux), which nothing serves. The system could hand a port
+    // just given up to another program before the probe connects.
+    let unreachable = Url::parse("http://127.0.0.1:1/v1").unwrap();
     assert!(matches!(
         probe_provider_models("ollama", &unreachable, &store).await,
         ProviderModelHealth::Unreachable { .. }
