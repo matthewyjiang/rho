@@ -25,19 +25,26 @@ fn loads_ollama_generated_pem_wrapped_at_64_columns() {
         .unwrap();
 }
 
-// Covers: the error of a damaged key holds nothing of the key, whether its
-// base64 (`J` is 74) or what that encodes is damaged.
-// Owner: `parse_openssh_private_key`.
+// Covers: the error of a damaged key names its file and holds nothing of the
+// key, whether its base64 (`J` is 74) or what that encodes is damaged.
+// Owner: `OllamaDeviceKey::load_from_dir`.
 #[test]
 fn a_damaged_key_is_said_without_quoting_it() {
     // The format's magic, then a cipher name of six bytes.
     let contents = general_purpose::STANDARD.encode(b"openssh-key-v1\0\0\0\0\x06sEcret");
     for (payload, stored) in [("QUJ=", "74"), (contents.as_str(), "sEcret")] {
         let pem = format!("{OPENSSH_PEM_BEGIN}\n{payload}\n{OPENSSH_PEM_END}");
-        let Err(error) = OllamaDeviceKey::from_openssh_private_key(&pem) else {
+        let dir = tempdir().unwrap();
+        let path = dir.path().join(DEFAULT_PRIVATE_KEY_NAME);
+        fs::write(&path, pem).unwrap();
+        let Err(error) = OllamaDeviceKey::load_from_dir(dir.path()) else {
             panic!("a damaged key loaded");
         };
-        assert!(!format!("{error} {error:?}").contains(stored), "{error}");
+        let path = path.display().to_string();
+        assert!(error.to_string().contains(&path), "{error}");
+        // The folder's random name could hold `stored` by chance.
+        let said = error.to_string().replace(&path, "");
+        assert!(!said.contains(stored), "{said}");
     }
 }
 
