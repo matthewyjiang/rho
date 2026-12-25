@@ -1,7 +1,7 @@
 //! The dates a search is limited to, in the machine's own time zone, which
 //! is what a person means by a day, and how an excerpt shows its own.
 
-use chrono::{DateTime, NaiveDate, NaiveDateTime, NaiveTime, TimeDelta, TimeZone};
+use chrono::{DateTime, Datelike, NaiveDate, NaiveDateTime, NaiveTime, TimeDelta, TimeZone};
 use serde::Deserialize;
 
 /// How an excerpt shows when its message was saved. [`Date`] reads it back.
@@ -28,10 +28,14 @@ impl TryFrom<String> for Date {
 
     fn try_from(text: String) -> Result<Self, NotADate> {
         let date = text.trim();
-        if let Ok(day) = date.parse() {
+        // chrono reads `26-12-20` as a day in the year 26, which would limit
+        // nothing.
+        let is_recent = |day: NaiveDate| day.year() >= 1970;
+        if let Some(day) = date.parse().ok().filter(|day| is_recent(*day)) {
             return Ok(Self::Day(day));
         }
-        if let Ok(time) = NaiveDateTime::parse_from_str(&date.replacen('T', " ", 1), SHOWN) {
+        let time = NaiveDateTime::parse_from_str(&date.replacen('T', " ", 1), SHOWN);
+        if let Some(time) = time.ok().filter(|time| is_recent(time.date())) {
             return Ok(Self::Minute(time));
         }
         DateTime::parse_from_rfc3339(date)

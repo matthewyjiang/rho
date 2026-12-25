@@ -27,6 +27,8 @@ fn a_date_covers_all_it_names_in_the_machines_zone() {
         ("2026-12-20T08:00:00Z", Some((day, day + 1))),
         ("2026-13-20", None),
         ("20.12.2026", None),
+        ("26-12-20", None),
+        ("26-12-20 17:22", None),
         ("yesterday", None),
     ] {
         assert_eq!(

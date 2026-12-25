@@ -404,8 +404,8 @@ fn search_current(
             |row| row.get(0),
         )
         .optional()?;
-    // Materialized so SQLite cannot flatten bm25() into the window query.
     let period_sql = period.map_or_else(|| "true".to_owned(), Period::sql);
+    // Materialized so SQLite cannot flatten bm25() into the window query.
     let matches = format!(
         "with matches as materialized (
             select e.rowid, bm25(evidence_fts) as score
