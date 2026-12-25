@@ -79,6 +79,34 @@ pub(crate) fn open_regular(path: &Path) -> io::Result<Option<(File, Metadata)>> 
     Ok(Some((file, metadata)))
 }
 
+/// Whether `folder` is there and it or one above it has a `.git`, or is a
+/// bare repository or a git dir itself, or may be: one that can't be looked
+/// at counts, so a repository is never taken for a folder in none.
+pub(crate) fn may_be_in_repository(folder: &Path) -> bool {
+    may_have(folder, "")
+        && folder
+            .ancestors()
+            .any(|dir| may_have(dir, ".git") || may_be_git_dir(dir))
+}
+
+/// Whether `dir` may be a bare repository or a git dir itself: git takes
+/// one for it that has a `HEAD`, `objects` and `refs`, so a file that is
+/// only named `HEAD` is none.
+fn may_be_git_dir(dir: &Path) -> bool {
+    ["HEAD", "objects", "refs"]
+        .into_iter()
+        .all(|name| may_have(dir, name))
+}
+
+/// Whether `dir` has an entry `name`, or may: one that can't be looked at
+/// counts.
+pub(crate) fn may_have(dir: &Path, name: &str) -> bool {
+    match std::fs::symlink_metadata(dir.join(name)) {
+        Ok(_) => true,
+        Err(error) => !is_missing(&error),
+    }
+}
+
 /// Whether `error` says nothing is at the path, as when a part of it is a
 /// file.
 pub(crate) fn is_missing(error: &io::Error) -> bool {

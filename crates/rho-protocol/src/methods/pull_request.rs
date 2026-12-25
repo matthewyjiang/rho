@@ -301,7 +301,8 @@ pub struct SessionPullRequests {
     pub repos_left_out: u32,
     /// Whether the daemon's search for the repositories the workspace holds
     /// stopped at its time limit, as for a folder on a disk that stopped
-    /// answering. What it did not reach is then as the daemon last knew it:
+    /// answering, or git did not say what a repository there, or the one the
+    /// workspace is in, has checked out. What it did not reach is then as the daemon last knew it:
     /// `repos` holds those it found, then the others known from before, and
     /// `branch` is the last known one of a workspace in a repository. There
     /// may be more, and some may be gone. With nothing known from before,

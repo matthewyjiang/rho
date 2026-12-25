@@ -9,7 +9,9 @@ use rho_protocol::ClientEnvironment;
 use rho_sdk::SessionId;
 use tempfile::TempDir;
 
-use super::{resolve, ByCommit, Checkout, CutShort, HeldRepo, Looked, Worktree, MAX_REPOS};
+use super::{
+    resolve, ByCommit, Checkout, CutShort, HeldRepo, Looked, Unanswered, Worktree, MAX_REPOS,
+};
 use crate::app::pull_requests::{
     model::{BranchId, Head, RepoId},
     registry::ForgeRegistry,
@@ -126,7 +128,9 @@ async fn a_workspace_names_its_checkout() {
         }
 
         assert_eq!(
-            resolve(&forges, dir.path(), Worktree::Shared).await,
+            resolve(&forges, dir.path(), Worktree::Shared)
+                .await
+                .unwrap(),
             expected,
             "{name}"
         );
@@ -156,7 +160,7 @@ async fn an_adapters_checkout_has_a_nested_owner_and_gits_default_branch() {
         &[&head[..], &["refs/remotes/origin/main"]].concat(),
     );
     assert_eq!(
-        resolve(&forges, workspace, Worktree::Shared).await,
+        resolve(&forges, workspace, Worktree::Shared).await.unwrap(),
         Checkout::Branch {
             branch: BranchId {
                 repo: RepoId {
@@ -176,7 +180,7 @@ async fn an_adapters_checkout_has_a_nested_owner_and_gits_default_branch() {
         &[&head[..], &["refs/remotes/origin/feature"]].concat(),
     );
     assert_eq!(
-        resolve(&forges, workspace, Worktree::Shared).await,
+        resolve(&forges, workspace, Worktree::Shared).await.unwrap(),
         Checkout::DefaultBranch {
             branch: "feature".to_owned(),
             lookup: None,
@@ -379,7 +383,7 @@ async fn a_checkout_is_looked_up_by_commit_when_the_adapter_goes_by_commit() {
             },
         };
         assert_eq!(
-            resolve(&forges, workspace, Worktree::Shared).await,
+            resolve(&forges, workspace, Worktree::Shared).await.unwrap(),
             expected,
             "{name}"
         );
@@ -490,7 +494,11 @@ async fn the_first_lookup_goes_as_describe_says_without_holding_up_resolve() {
             let mut checkouts = Vec::new();
             for (_, workspace, _) in &sessions {
                 let workspace = workspace.path();
-                checkouts.push(resolve(service.forges(), workspace, Worktree::Shared).await);
+                checkouts.push(
+                    resolve(service.forges(), workspace, Worktree::Shared)
+                        .await
+                        .unwrap(),
+                );
             }
             checkouts
         };
@@ -583,6 +591,34 @@ async fn the_first_lookup_goes_as_describe_says_without_holding_up_resolve() {
     }
 }
 
+// Covers: git that fails in a repository, as one whose config or `HEAD`
+// can't be read, says nothing of what it has checked out; a folder with no
+// repository, or that is gone, as a worktree its session removed, is in
+// none. Otherwise a repository reads as none, and its branch's pull request
+// is forgotten or never linked.
+// Owner: OS/process (git)
+#[tokio::test]
+async fn git_that_fails_in_a_repository_is_no_answer() {
+    let forges = ForgeRegistry::from(ScriptedForge::new());
+    let dir = TempDir::new().unwrap();
+    let (repo, plain) = (dir.path().join("repo"), dir.path().join("plain"));
+    for folder in [&repo, &plain] {
+        std::fs::create_dir(folder).unwrap();
+    }
+    git(&repo, &["init", "--quiet", "--initial-branch=feature"]);
+    std::fs::write(repo.join(".git/config"), "[not a config\n").unwrap();
+
+    let cases = [
+        ("a repository", repo, Err(Unanswered)),
+        ("no repository", plain, Ok(Checkout::NotGit)),
+        ("gone", dir.path().join("gone"), Ok(Checkout::NotGit)),
+    ];
+    for (name, folder, expected) in cases {
+        let resolved = resolve(&forges, &folder, Worktree::Shared).await;
+        assert_eq!(resolved, expected, "{name}");
+    }
+}
+
 // Covers: a folder whose search was cut short has what it found, then each
 // repository it may still hold as it was before, once and at most
 // `MAX_REPOS`, with the rest counted. One that git alone kept from ending
@@ -651,6 +687,20 @@ fn a_search_cut_short_leaves_what_it_did_not_reach_as_it_was() {
             on("old"),
             Checkout::NotGit,
             reading(&[0]),
+            Checkout::NotGit,
+        ),
+        (
+            "in a repository git says nothing of",
+            on("old"),
+            Checkout::NotGit,
+            CutShort::Git,
+            on("old"),
+        ),
+        (
+            "in a repository now, git says nothing of it",
+            repos(old(2), 1),
+            Checkout::NotGit,
+            CutShort::Git,
             Checkout::NotGit,
         ),
     ];
