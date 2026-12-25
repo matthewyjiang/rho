@@ -1,6 +1,6 @@
 use pretty_assertions::assert_eq;
 
-use super::ensure_program_launchable;
+use super::{ensure_program_launchable, resolve_nodes_with_host, DiscoveringPlanHost};
 use crate::{
     agent::{AgentCatalog, AgentCatalogSources, AgentSource},
     workflow::{
@@ -100,4 +100,39 @@ fn planning_rejects_process_nodes_only_where_they_cannot_launch() {
             result.err()
         );
     }
+}
+
+// Covers: planning freezes the auth the run's own credentials settle on, not
+// the daemon's: a client's key frozen as another sign-in bills elsewhere.
+// Owner: workflow planning.
+#[test]
+fn planning_freezes_the_auth_of_whoever_runs_it() {
+    use rho_providers::credentials::{save_provider_api_key, MemoryCredentialStore};
+    let workspace = tempfile::tempdir().unwrap();
+    let store = MemoryCredentialStore::default();
+    save_provider_api_key(&store, "aws-bedrock-api-key", "fixture-key").unwrap();
+    let config = crate::config::Config::with_model("aws-bedrock", "m", "aws-login");
+    let tools = crate::agent::AgentCapabilities::all_host_tools();
+    let host = DiscoveringPlanHost {
+        workspace: workspace.path(),
+        config: &config,
+        catalog: catalog(),
+        available_tools: &tools,
+        search_path: None,
+        credentials: &store,
+    };
+    let program = test_support::workflow(vec![rho_agent("a")]).program;
+    let launchable =
+        ensure_program_launchable(&program, &host.catalog, HandleLaunch::Supported).unwrap();
+
+    let nodes = resolve_nodes_with_host(launchable, &host).unwrap();
+
+    let frozen = nodes
+        .into_values()
+        .map(|node| match node {
+            crate::workflow::ResolvedNode::Agent(agent) => agent.auth_profile,
+            other => panic!("expected an agent: {other:?}"),
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(frozen, [Some("aws-bedrock-api-key".to_owned())]);
 }
