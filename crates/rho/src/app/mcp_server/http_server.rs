@@ -139,8 +139,9 @@ pub(crate) struct HttpMcp {
 impl HttpMcp {
     /// A server that logs to `log`, on `terms`, with its tokens, webhook
     /// targets and remotes in `accounts`, of the store `credential_store`, and
-    /// its files in `dir`, `<rho home>/mcp-serve`, reaching the daemon through `control`. Fails where
-    /// the watches in `dir` cannot be read. Blocking, within a runtime.
+    /// its files in `dir`, `<rho home>/mcp-serve`, reaching the daemon through
+    /// `control`. Fails where the watches in `dir` cannot be read. Blocking,
+    /// within a runtime.
     pub(crate) fn new(
         log: ServerLog,
         control: DaemonControl,

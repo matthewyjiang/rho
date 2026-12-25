@@ -31,7 +31,7 @@ pub(crate) use uses::{forget, last_client, UseRecorder, UsedBy};
 /// Records this process as server `id`, serving on `transport`, in `dir`,
 /// `<rho home>/mcp-serve`, until the registration drops. A server that
 /// cannot record itself still serves, said in a warning: its daemon does
-/// not list it.
+/// not list it, and [`running_http`] does not either.
 pub(crate) fn register(dir: &Path, id: &str, transport: RecordedTransport) -> Option<Registration> {
     let record = record::ServerRecord {
         transport,
@@ -40,7 +40,7 @@ pub(crate) fn register(dir: &Path, id: &str, transport: RecordedTransport) -> Op
     };
     Registration::register(dir, id, &record)
         .inspect_err(|error| {
-            tracing::warn!(error = %format!("{error:#}"), "could not record this MCP server for the daemon; rho/mcp/get will not list it");
+            tracing::warn!(error = %format!("{error:#}"), "could not record this MCP server for the daemon; rho/mcp/get will not list it, nor will changes of its tokens find it");
         })
         .ok()
 }

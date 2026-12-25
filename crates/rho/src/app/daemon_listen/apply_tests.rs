@@ -173,10 +173,11 @@ fn recorded(daemon: &Daemon) -> Vec<SocketAddr> {
 }
 
 // Covers: a change leaves an address it does not touch, or whose URL for
-// devices alone it changes, as it is, socket and connections; one whose settings change keeps its socket, on which a client
-// connects right away, but not its connections; one taken away keeps
-// neither, nor its place in the bridge's record; and one that cannot be
-// listened on leaves the others alone. No record closes them all.
+// devices alone it changes, as it is, socket and connections; one whose
+// settings change keeps its socket, on which a client connects right away,
+// but not its connections; one taken away keeps neither, nor its place in
+// the bridge's record; and one that cannot be listened on leaves the others
+// alone. No record closes them all.
 // Owner: daemon_listen's `apply`.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_change_touches_only_the_addresses_it_changes() {
@@ -427,8 +428,9 @@ async fn a_service_lasts_as_long_as_an_address_that_serves_it() {
     assert_eq!(notes(&status), [waits.clone(), waits]);
     let recorded = bridge_store::recorded(&daemon.paths.state_dir).unwrap();
     assert_eq!(recorded.unwrap().backend, CredentialStoreBackend::File);
-    let servers = running_http(&daemon.paths.home.join(watch::DIR)).unwrap();
-    let stores: Vec<_> = servers
+    let running = running_http(&daemon.paths.home.join(watch::DIR)).unwrap();
+    let stores: Vec<_> = running
+        .servers
         .iter()
         .map(|server| server.credential_store)
         .collect();
