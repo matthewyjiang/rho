@@ -371,7 +371,7 @@ async fn an_allowed_origin_is_of_one_port_for_mcp_too() {
 /// A record that has `address` serve `serves`.
 fn record_of(address: SocketAddr, serves: &str) -> ListenRecord {
     serde_json::from_value(serde_json::json!({
-        "version": 1,
+        "version": 2,
         "addresses": [{"address": address, "serves": serves, "environment": {}}],
     }))
     .unwrap()
