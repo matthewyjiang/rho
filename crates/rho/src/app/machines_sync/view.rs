@@ -314,6 +314,13 @@ impl View {
         (self.linked().iter()).filter(|machine| restricted_here(machine))
     }
 
+    /// Whether settings that differ on `machine` become conflicts if it turns
+    /// out to sync: not where neither takes the other's.
+    pub(crate) fn may_conflict(&self, machine: &LinkedMachine) -> bool {
+        self.syncs(&machine.identity.id) == Syncs::Unknown
+            && !(restricted_here(machine) && restricted_there(machine))
+    }
+
     /// The linked machines that don't sync yet, and could: their rho can, as
     /// far as known, and neither they nor this one restricts the other.
     pub(crate) fn could_join(&self) -> impl Iterator<Item = &LinkedMachine> {
