@@ -149,7 +149,7 @@ A change the daemon refuses shows why under the list, and nothing is saved.
 
 The theme and **Clear prompt history** at the bottom are this machine's TUI's own. To pick the credential store, run `rho credential-store set` ([Credential store](/authentication-and-models#where-credentials-live)).
 
-If a hand edit breaks the file, the TUI shows the error. Open sessions keep the last good settings, and new sessions fail to open until you fix it.
+If a hand edit breaks the file, the TUI shows the error, and `/config` says what is wrong when you open it. Open sessions keep the last good settings, and new sessions fail to open until you fix it.
 
 When a change applies:
 

@@ -7,13 +7,16 @@
 //! its members here. A row shows its own member's values.
 
 use rho_protocol::{
-    methods::SharedValue, SettingChange, SettingKey, SettingKind, SettingSpec, SettingValue,
+    methods::SharedValue, ConfigError, SettingChange, SettingKey, SettingKind, SettingSpec,
+    SettingValue,
 };
 
 use super::{
     config_row::ConfigRow,
     daemon_requests::Settle,
-    daemon_settings::{capitalized, selected_badge, DaemonSettings, SettingsNamespace},
+    daemon_settings::{
+        capitalized, selected_badge, unused_edits, DaemonSettings, SettingsNamespace, LAST_GOOD,
+    },
     machines::shown,
     picker::{PickerDetail, PickerScope},
     settings_screen::{applies_status, status_label, ConfigPage},
@@ -517,7 +520,8 @@ impl App {
         Some(synced.value_rows(scope))
     }
 
-    /// `picker` with the scope line, when what `page` changes syncs.
+    /// `picker` with the scope line, when what `page` changes syncs, or with
+    /// why its settings can't be read or changed.
     pub(super) fn with_config_scope(&self, picker: UiPicker, page: &ConfigPage) -> UiPicker {
         // A command that opened the page alone changes this machine.
         let trouble = (self.config_scope.is_some())
@@ -527,10 +531,12 @@ impl App {
             // Some of its rows belong to this machine or session alone, so
             // each category says the scope instead.
             ConfigPage::Root => {
-                return match trouble {
-                    Some(trouble) => picker.with_scope(PickerScope::Only(trouble.text())),
-                    None => picker,
-                }
+                let why = match (trouble, self.file_problems()) {
+                    (Some(trouble), _) => trouble.text(),
+                    (None, []) => return picker,
+                    (None, problems) => unused_edits(problems),
+                };
+                return picker.with_scope(PickerScope::Only(why));
             }
             ConfigPage::Category { namespace, .. } => *namespace == SettingsNamespace::Agent,
             ConfigPage::Setting { namespace, key } => {
@@ -568,6 +574,10 @@ impl App {
             };
             return picker.with_scope(PickerScope::Only(text.into()));
         }
+        // The first page says why.
+        if !self.file_problems().is_empty() {
+            return picker.with_scope(PickerScope::Only(LAST_GOOD.into()));
+        }
         let (Some(scope), Some(view)) = (self.scope(), self.syncing()) else {
             return picker;
         };
@@ -576,6 +586,14 @@ impl App {
             other: scope.other().names(view),
             scopes: [ConfigScope::AllMachines, ConfigScope::ThisMachine].map(name),
         })
+    }
+
+    /// What keeps `config.toml` from loading, where `/config` is to say so.
+    fn file_problems(&self) -> &[ConfigError] {
+        match (self.config_scope, &self.daemon_settings) {
+            (Some(_), Some(settings)) => &settings.values(SettingsNamespace::Agent).errors,
+            _ => &[],
+        }
     }
 
     /// The value `/config` changes `key` from: `scope`'s while it syncs, else

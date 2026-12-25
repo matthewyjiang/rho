@@ -25,9 +25,9 @@ use super::{
     acting_row::withdraw_unseen,
     config_row::ConfigRow,
     daemon_requests::SettingsWords,
-    daemon_settings::{DaemonSettings, SettingsNamespace},
+    daemon_settings::{unused_edits, DaemonSettings, SettingsNamespace},
     sync_config::ConfigScope,
-    sync_state::{SyncRead, SyncReading},
+    sync_state::SyncRead,
     text_input::TextInput,
     App, ComposerMode, Entry, PanelOverlay, PickerItem, TuiSettings, UiPicker,
 };
@@ -103,13 +103,13 @@ pub(super) enum SettingsUpdate {
 }
 
 impl App {
+    /// Opens `/config`. The daemon looks for hand edits of `config.toml` only
+    /// when something asks it for the settings, which reading what syncs does,
+    /// also on a machine that doesn't sync; what it finds refreshes the page.
+    /// One too old to sync isn't asked.
     pub(super) fn open_daemon_config(&mut self) {
         self.config_scope = Some(ConfigScope::AllMachines);
-        if let Some(SyncReading::Failed(_)) =
-            (self.daemon_settings.as_ref()).map(DaemonSettings::sync_reading)
-        {
-            self.read_sync();
-        }
+        self.read_sync();
         if let Some(picker) = self.config_page_picker(&ConfigPage::Root) {
             self.input_ui.set_composer(ComposerMode::Picker(picker));
         }
@@ -771,14 +771,7 @@ impl App {
             }
         };
         if !problems.is_empty() {
-            let problems = problems
-                .into_iter()
-                .map(|error| error.message)
-                .collect::<Vec<_>>()
-                .join("; ");
-            self.insert_entry(&Entry::Error(format!(
-                "could not use the edited settings, so the last good ones stay: {problems}"
-            )));
+            self.insert_entry(&Entry::Error(unused_edits(&problems)));
         }
         if let Some(values) = tui_values {
             // A saved streaming mode replaces the shortcut's.

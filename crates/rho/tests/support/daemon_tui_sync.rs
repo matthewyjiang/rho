@@ -165,6 +165,23 @@ impl Terminal {
             .unwrap();
     }
 
+    /// Waits until the open page says `text`, however it wraps, and not only
+    /// the transcript above it.
+    fn page_says(&mut self, text: &str) {
+        (self.0)
+            .wait_for_screen(&format!("{text} on the page"), WAIT, |screen| {
+                let rows = screen.rows_text();
+                let page = rows.iter().rposition(|row| row.starts_with('>'));
+                page.is_some_and(|page| {
+                    let words: Vec<_> = (rows[page..].iter())
+                        .flat_map(|row| row.split_whitespace())
+                        .collect();
+                    words.join(" ").contains(text)
+                })
+            })
+            .unwrap();
+    }
+
     fn gone(&mut self, text: &str) {
         self.0.wait_for_text_gone(text, WAIT).unwrap();
     }
@@ -705,6 +722,47 @@ async fn an_open_page_says_when_what_syncs_cannot_be_read() {
         std::fs::write(config, own).unwrap();
         wait_config(&machine, ConfigFile::Readable).await;
         terminal.gone("could not read what syncs");
+    }
+}
+
+// Covers: `/config` opened after a hand edit shows the settings as edited, and
+// what is wrong with a file that no longer loads, though nothing else asked
+// the daemon for them since; on a machine that syncs and on one that doesn't.
+// Owner: the TUI over a real daemon.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn config_opened_after_a_hand_edit_shows_it() {
+    for syncs in [false, true] {
+        let machine = Machine::start().await;
+        prepare(&machine, "workstation", [8, 300]).await;
+        if syncs {
+            (machine.client)
+                .request::<SharedStart>(&SharedStartParams::default())
+                .await
+                .unwrap();
+        }
+        let config = &machine.sandbox.isolated.config_path;
+        let own = std::fs::read_to_string(config).unwrap();
+        let mut terminal = Terminal::open(&machine, 100);
+
+        std::fs::write(config, own.replace("= 300", "= 77")).unwrap();
+        terminal.command("/config", "Config ·");
+        terminal.enter("Questionnaire timeout", "Permission mode");
+        terminal.row_shows("Questionnaire timeout", "77s");
+        terminal.back_to("Config ·");
+        terminal.clear_search();
+        terminal.close("Config ·");
+
+        std::fs::write(config, format!("{own}\nnot = = toml\n")).unwrap();
+        terminal.command("/config", "Config ·");
+        if syncs {
+            terminal.sees("could not read what syncs");
+        } else {
+            terminal.page_says("is not valid TOML");
+            terminal.enter("Questionnaire timeout", "Permission mode");
+            // The last that loaded, on the settings' own page.
+            terminal.row_shows("Questionnaire timeout", "77s");
+            terminal.page_says("the last good ones stay");
+        }
     }
 }
 

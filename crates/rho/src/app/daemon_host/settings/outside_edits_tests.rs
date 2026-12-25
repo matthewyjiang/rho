@@ -158,3 +158,20 @@ async fn a_change_after_one_that_met_an_edit_is_refused_until_read() {
         );
     }
 }
+
+// Covers: a file that can't be read as text is told to those who show the
+// settings by a read of what syncs too, which is how `/config` asks.
+// Owner: settings store
+#[tokio::test]
+async fn a_read_of_what_syncs_tells_that_the_file_is_unreadable() {
+    let home = home();
+    let mut told = home.store.agent_state.subscribe();
+    let good = told.borrow_and_update().clone();
+    std::fs::write(&home.path, b"# caf\xe9\n").unwrap();
+
+    assert!(home.store.shared_document(/*recovery*/ None).await.is_err());
+
+    assert!(told.has_changed().unwrap());
+    let now = told.borrow_and_update().clone();
+    assert_eq!((now.errors.len(), &now.values), (1, &good.values));
+}
