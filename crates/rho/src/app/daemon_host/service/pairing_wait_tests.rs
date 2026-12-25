@@ -8,7 +8,7 @@ fn caller(connection: u64) -> Caller {
         name: "test".to_owned(),
         version: "0".to_owned(),
     };
-    Caller::new(ConnectionId(connection), client)
+    Caller::new(ConnectionId::new(connection), client)
 }
 
 // Covers: the daemon stays while a code just minted is good, and while the

@@ -48,7 +48,7 @@ async fn served_at() -> anyhow::Result<Option<String>> {
         if serve_beside_bridge(&paths)? {
             status = apply(&client).await?;
         } else {
-            let params = MeshListenParams::default().with_loopback_only();
+            let params = MeshListenParams::default().allowing_loopback_only();
             let listening =
                 client
                     .request::<MeshListen>(&params)
