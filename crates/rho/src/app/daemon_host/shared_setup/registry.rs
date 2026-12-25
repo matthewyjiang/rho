@@ -21,7 +21,7 @@ use crate::{
     config::{
         agent_schema, agent_values, apply_agent_changes,
         entries::{to_item, to_json},
-        parse_search_endpoint_url, resolve_document, settled_inferred_auth, AuthOrigin, Config,
+        parse_search_endpoint_url, resolve_document, unchosen_auth, AuthOrigin, Config,
         ConfigDocument, InternalAgentModelConfig, InternalAgentTarget, ModelKind, MODEL_LEAVES,
     },
     permission::PermissionMode,
@@ -494,7 +494,9 @@ impl Snapshot {
             let auth = match model.auth_source.origin() {
                 AuthOrigin::Configured => model.auth.clone(),
                 AuthOrigin::Inferred => {
-                    settled_inferred_auth(&model.provider, &model.auth, available)
+                    unchosen_auth(&model.provider, &model.model, None, available)
+                        .unwrap_or(&model.auth)
+                        .to_owned()
                 }
             };
             require(&model.provider, &auth)?;

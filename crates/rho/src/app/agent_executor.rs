@@ -5,7 +5,7 @@ use std::{
 
 use {
     crate::agent::{AgentCapabilities, AgentDefinition, ToolCapability},
-    crate::config::Config,
+    crate::config::{AuthOrigin, Config, ConversationModel},
     crate::session::SessionPersistence,
     crate::subagent::{self, RunState, RunStatus},
     crate::tools::mcp::config::McpConfig,
@@ -361,22 +361,33 @@ impl AgentExecutor {
     }
 
     /// Atomically updates the parent session's provider selection inherited by
-    /// future **Rho** runtime delegated agents. The parent runs on `auth`,
-    /// so a child starts on it as chosen rather than settling it again.
+    /// future **Rho** runtime delegated agents. A parent that stays on its
+    /// auth keeps whether someone chose it, unless it moves to another model
+    /// with an auth chosen for that one: renewed credentials choose nothing.
     ///
     /// Claude-cli agents never read this snapshot for spawn: binding copies
     /// Claude model/tools/inherit from the definition only, byte-for-byte.
     pub(crate) fn update_selection(
         &self,
-        provider: &str,
-        model: &str,
+        running_on: ConversationModel,
         reasoning: rho_sdk::ReasoningLevel,
-        auth: &str,
     ) {
         let mut config = self.config.write().expect("delegated config lock");
-        config
-            .run_conversation_on(provider.into(), model.into(), auth.into())
-            .choose_auth(auth);
+        let ConversationModel {
+            provider,
+            model,
+            auth,
+            auth_origin,
+            ..
+        } = running_on;
+        let stays = config.conversation_model.as_ref().is_some_and(|current| {
+            (&current.provider, &current.auth) == (&provider, &auth)
+                && (current.model == model || auth_origin == AuthOrigin::Inferred)
+        });
+        let current = config.run_conversation_on(provider, model, auth);
+        if !stays {
+            current.auth_origin = auth_origin;
+        }
         config.reasoning = reasoning;
     }
 

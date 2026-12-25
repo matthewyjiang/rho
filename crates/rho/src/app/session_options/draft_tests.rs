@@ -195,6 +195,13 @@ fn a_draft_on_an_auth_nothing_chose_follows_the_credentials() {
             [oauth, key],
         ),
         (
+            "signed in beside a key",
+            AuthOrigin::Inferred,
+            false,
+            [&[key][..], &[key, oauth]],
+            [key, oauth],
+        ),
+        (
             "signed out",
             AuthOrigin::Inferred,
             false,

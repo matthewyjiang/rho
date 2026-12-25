@@ -246,6 +246,9 @@ async fn open_on_own_model(
     if current.is_none() && auth.is_none() && model.provider.is_empty() && model.model.is_empty() {
         return Ok(());
     }
+    // One config names for this provider is named for this session too.
+    let named = config.named_auth(&model.provider).map(str::to_owned);
+    let auth = auth.or(named.as_deref());
     let auths = available_auths(environment.credentials()).await;
     let pick = auth.map_or(AuthPick::AnyOf(&auths), AuthPick::Named);
     match resolve_model(&model.provider, &model.model, current.as_ref(), pick) {

@@ -25,7 +25,7 @@ use super::{build, models::AuthPick, reasoning_from_wire, resolve_model};
 use crate::{
     agent::AgentDefinition,
     app::session_runtime::{resolve_switch_reasoning, CurrentModel, SettingChangeError},
-    config::{settled_inferred_auth, AuthOrigin, Config},
+    config::{unchosen_auth, AuthOrigin, Config},
     permission::PermissionMode,
 };
 
@@ -514,11 +514,15 @@ impl DraftOptions {
                     .as_ref()
                     .is_some_and(|chosen| chosen.auth_origin == AuthOrigin::Configured);
                 if !chosen_auth {
-                    current.auth = settled_inferred_auth(
+                    let settled = unchosen_auth(
                         &current.provider,
-                        &current.auth,
+                        &current.model,
+                        /*ran_on*/ None,
                         &self.available_auths,
                     );
+                    if let Some(auth) = settled {
+                        current.auth = auth.into();
+                    }
                 }
             }
         }
@@ -543,7 +547,13 @@ impl DraftOptions {
             self.switched_model = true;
             return Ok(());
         }
-        let pick = auth.map_or(AuthPick::AnyOf(&self.available_auths), AuthPick::Named);
+        let pick = AuthPick::for_switch(
+            auth,
+            &model.provider,
+            self.current.as_ref(),
+            &self.process_config,
+            &self.available_auths,
+        );
         let selection = resolve_model(&model.provider, &model.model, self.current.as_ref(), pick)
             .map_err(|refused| SettingChangeError::Unsupported(refused.to_string()))?;
         self.reasoning = resolve_switch_reasoning(&selection, self.reasoning)?;
