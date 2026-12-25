@@ -113,7 +113,7 @@ impl SessionControl {
             (None, _) => (None, None),
             (Some(wanted), true) => {
                 let listed = reached
-                    .request::<ModelListMethod>(&ModelListParams {
+                    .read::<ModelListMethod>(&ModelListParams {
                         environment: environment.clone(),
                     })
                     .await?;

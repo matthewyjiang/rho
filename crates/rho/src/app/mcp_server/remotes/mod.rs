@@ -39,7 +39,7 @@ use serde_json::{Map, Value};
 use super::{
     control::ActError,
     lasts::{control_lasts, Lasts},
-    token_store,
+    token_store::Accounts,
     tool::ServedTool,
     Asker,
 };
@@ -262,19 +262,23 @@ impl Arrival {
 }
 
 /// This server's name, and how it reads its remotes.
-#[derive(Clone, Debug)]
+#[derive(Clone)]
 pub(crate) struct Servers {
     local: String,
+    /// Where its remotes are.
+    accounts: Accounts,
     /// Whether a failure to read the remotes was logged already: a store a
     /// stdio host's environment cannot reach fails every call alike.
     warned: Arc<AtomicBool>,
 }
 
 impl Servers {
-    /// A server called `local`, as `server` names it.
-    pub(crate) fn new(local: String) -> Self {
+    /// A server called `local`, as `server` names it, whose remotes are in
+    /// `accounts`.
+    pub(crate) fn new(local: String, accounts: Accounts) -> Self {
         Self {
             local,
+            accounts,
             warned: Arc::default(),
         }
     }
@@ -285,7 +289,9 @@ impl Servers {
         let forwarded = matches!(arrival, Arrival::Forwarded(_));
         let remotes = match arrival {
             Arrival::Forwarded(_) => Ok(RemoteSet::default()),
-            Arrival::Direct => token_store::load_fresh::<RemoteSet>()
+            Arrival::Direct => self
+                .accounts
+                .load_fresh::<RemoteSet>()
                 .await
                 .map_err(|error| {
                     let error = format!("{error:#}");

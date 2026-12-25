@@ -15834,7 +15834,7 @@
           "type": "boolean"
         },
         "problem": {
-          "description": "What is wrong there, as a person reads it: why it does not listen, or\nfor one that does, why it refuses every connection, as while the\ncredential store is locked, or what it does not serve.",
+          "description": "What is wrong there, as a person reads it: why it does not listen, or\nfor one that does, why it refuses connections, as while the credential\nstore is locked.",
           "type": [
             "string",
             "null"

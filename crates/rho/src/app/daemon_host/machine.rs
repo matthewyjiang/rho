@@ -81,6 +81,8 @@ pub(super) struct Machine {
     /// the sessions, so a folder has one at a time.
     folder_repos: std::sync::Arc<super::machine_git::FolderRepos>,
     pub(super) uploads: super::sessions::uploads::Service,
+    /// Answers `rho/mcp/get`.
+    pub(super) mcp_status: super::mcp_status::McpStatus,
     /// Whether a closing connection gave up on a call that only reads
     /// ([`HostService::closing_slowly`]).
     abandoned_reads: AtomicBool,
@@ -158,6 +160,7 @@ impl Machine {
     ) -> Self {
         Self {
             uploads,
+            mcp_status: super::mcp_status::McpStatus::default(),
             sessions: std::sync::Arc::downgrade(sessions),
             made_folders: std::sync::Arc::clone(sessions.made_folders()),
             forges: std::sync::Arc::clone(sessions.forges()),
@@ -229,6 +232,7 @@ impl Machine {
             folder_repos: std::sync::Arc::default(),
             uploads: super::sessions::uploads::Service::default(),
             abandoned_reads: AtomicBool::new(false),
+            mcp_status: super::mcp_status::McpStatus::default(),
             login,
         }
     }
@@ -598,9 +602,9 @@ impl HostService for Machine {
         &crate::app::session_control::FrontEnds
     }
 
-    /// Answered from what this machine's `rho mcp serve` records.
+    /// Answered from what this machine's MCP servers record.
     fn mcp_status(&self) -> &impl rho_protocol::McpStatusService {
-        &super::mcp_status::McpStatus
+        &self.mcp_status
     }
 
     fn worktrees(&self) -> &impl rho_protocol::WorktreeService {

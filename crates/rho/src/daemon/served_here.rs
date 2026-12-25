@@ -10,8 +10,9 @@
 //! daemon was asked to end.
 //!
 //! `connect_raw` doesn't ask: it returns without waiting for an answer. Nor
-//! does `connect_restarting`, whose callers want the restarted daemon and
-//! are other processes.
+//! does `connect_restarting`, whose callers want the restarted daemon: other
+//! processes, and the webhook watches of the daemon's own MCP server, which
+//! no restart waits for.
 
 use std::{
     collections::BTreeMap,
@@ -20,6 +21,8 @@ use std::{
 };
 
 use rho_sdk::CancellationToken;
+
+use super::paths::DaemonPaths;
 
 /// By socket, what is cancelled once its daemon was asked to end.
 static SERVED: Mutex<BTreeMap<PathBuf, CancellationToken>> = Mutex::new(BTreeMap::new());
@@ -57,6 +60,16 @@ pub(super) async fn ending(socket: &Path) {
     match ending {
         Some(ending) => ending.cancelled().await,
         None => std::future::pending().await,
+    }
+}
+
+/// Resolves once this process was asked to end as this rho home's daemon,
+/// for a request it runs that would wait for something else past that;
+/// never in a process that is not the daemon.
+pub(crate) async fn ending_here() {
+    match DaemonPaths::of_this_process() {
+        Ok(paths) => ending(&paths.socket).await,
+        Err(_) => std::future::pending().await,
     }
 }
 

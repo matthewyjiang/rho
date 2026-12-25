@@ -8,9 +8,9 @@ use std::{ffi::OsString, path::PathBuf, process::Stdio, time::Duration};
 use rho_protocol::ClientEnvironment;
 use tokio::sync::Mutex;
 
+use crate::caller_context::outside_sessions;
 #[cfg(unix)]
 use crate::process_tree::kill_group;
-use crate::{caller_context, client_variables};
 
 /// How long the login shell may take to print its environment.
 //
@@ -213,20 +213,6 @@ impl UserLogin {
         }
         answer
     }
-}
-
-/// `environment` without what says which session a process is of, which the
-/// daemon's own has when a command of one started it: a login is in none.
-fn outside_sessions(environment: ClientEnvironment) -> ClientEnvironment {
-    let of_session = |name: &str| {
-        let context = caller_context::ENV_NAMES;
-        let mut names = context.iter().chain([&caller_context::SESSION_ID_ENV]);
-        names.any(|of_session| client_variables::same_name(name, of_session))
-    };
-    environment
-        .into_iter()
-        .filter(|(name, _)| !of_session(name))
-        .collect()
 }
 
 /// What `login`'s shell prints as its environment, or what it starts from

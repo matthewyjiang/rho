@@ -41,6 +41,9 @@ mod answer;
 #[path = "daemon_mcp_caller.rs"]
 mod caller;
 
+#[path = "daemon_mcp_listen.rs"]
+mod listen;
+
 #[path = "daemon_mcp_native.rs"]
 mod native;
 

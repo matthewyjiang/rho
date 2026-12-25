@@ -140,7 +140,10 @@ impl Linked {
         let b_id = named(&b_client, "b").await;
         let a = Sandbox::new();
         a.set_permission_mode("bypass");
-        let a_client = a.start_daemon("tool-call").await;
+        // Its log says which calls it took.
+        let mut a_daemon = a.rho("tool-call");
+        a_daemon.env("RHO_LOG", "info,rho_coding_agent=debug");
+        let (_, a_client) = a.spawn_daemon(a_daemon, &[]).await;
         let a_id = named(&a_client, "a").await;
         rho_providers::ensure_rustls_ring_provider();
         let code = b_client
