@@ -36,10 +36,7 @@
 use std::{
     collections::HashMap,
     path::{Path, PathBuf},
-    sync::{
-        atomic::{AtomicBool, Ordering},
-        Arc, Mutex, MutexGuard, PoisonError, Weak,
-    },
+    sync::{atomic::AtomicBool, Arc, Mutex, MutexGuard, PoisonError, Weak},
     time::Duration,
 };
 
@@ -606,33 +603,6 @@ impl LoadedSession {
                 compacted_prompt: None,
             }),
         }
-    }
-
-    /// `Ok` when what runs the session can do `capability`, else the typed
-    /// refusal, decided without waiting for the turn under way.
-    fn require(&self, capability: rho_protocol::SessionCapability) -> Result<(), RpcError> {
-        capabilities::require(self.engine(), capability)
-    }
-
-    /// What runs the session, with what its adapter said as far as this
-    /// daemon knows now, which the session's clients are told of.
-    fn engine(&self) -> capabilities::SessionEngine {
-        let ambient = self.environment.current();
-        let adapter = super::runtimes::adapter(self.runtime, &ambient);
-        let engine = capabilities::SessionEngine {
-            runtime: self.runtime,
-            adapter,
-            turn_started: self.turn_started.load(Ordering::Acquire),
-        };
-        self.feed.update_engine(engine);
-        engine
-    }
-
-    /// Notes that a turn of the session an agent runs started its agent's
-    /// work, so its runtime options no longer change. Its clients hear of
-    /// it as the turn's run reports its adapter ([`Self::engine`]).
-    fn mark_turn_started(&self) {
-        self.turn_started.store(true, Ordering::Release);
     }
 
     /// Records that the turn, queued for capacity, has its slot: `running`
