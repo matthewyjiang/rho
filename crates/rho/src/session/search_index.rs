@@ -735,10 +735,14 @@ impl Transcript {
             "session workspace mismatch"
         );
         // A header without an origin predates them, so its evidence stays in
-        // person-facing scopes, like an unreadable one's.
+        // person-facing scopes, like an unreadable one's. What people write
+        // to the machine's bot reaches no other session's search.
         let person_facing = serde_json::from_value::<SessionOrigin>(header["origin"].clone())
             .ok()
-            .is_none_or(SessionOrigin::is_person_facing);
+            .is_none_or(SessionOrigin::is_person_facing)
+            && root
+                .parent()
+                .is_none_or(|rho_home| crate::paths::bot_channel(&cwd, rho_home).is_none());
         let rows = active_display_from_tree(&SessionTree::load(path)?)?;
         // A load skips a last record still being written, which the index
         // reports as omitted until it ends.

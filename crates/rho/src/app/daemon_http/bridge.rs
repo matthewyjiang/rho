@@ -71,7 +71,7 @@ use tokio_tungstenite::{
 };
 
 use crate::{
-    app::server_log::ServerLog, client_variables, daemon::Opener,
+    app::server_log::ServerLog, caller_context::SESSION_ID_ENV, client_variables, daemon::Opener,
     workspace::TRUST_PROJECT_HOOKS_ENV,
 };
 
@@ -788,11 +788,17 @@ fn stamp_opener(hello: &mut Value, opener: &Opener) {
 
 /// The variables a bridge gives requests for sessions on this machine: its
 /// process's own, but for `RHO_TRUST_PROJECT_HOOKS`, which would trust hooks
-/// for clients that said nothing of them, whatever Rho's setting shows.
+/// for clients that said nothing of them, whatever Rho's setting shows, and
+/// `RHO_SESSION_ID`: who writes through a bridge that a session's command
+/// started is not that session's agent.
 pub(crate) fn host_environment(process: ClientEnvironment) -> Map<String, Value> {
     process
         .into_iter()
-        .filter(|(name, _)| !client_variables::same_name(name, TRUST_PROJECT_HOOKS_ENV))
+        .filter(|(name, _)| {
+            [TRUST_PROJECT_HOOKS_ENV, SESSION_ID_ENV]
+                .iter()
+                .all(|dropped| !client_variables::same_name(name, dropped))
+        })
         .map(|(name, value)| (name, Value::String(value)))
         .collect()
 }

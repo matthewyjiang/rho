@@ -4,17 +4,23 @@
 use std::{collections::HashMap, time::Duration};
 
 use reqwest::{
-    header::{HeaderMap, HeaderValue, AUTHORIZATION},
+    header::{HeaderMap, HeaderValue, AUTHORIZATION, CONTENT_TYPE},
     Method, RequestBuilder, Response, StatusCode,
 };
 use rho_protocol::SecretValue;
-use serde::{de::DeserializeOwned, Deserialize};
+use serde::{
+    de::{DeserializeOwned, IgnoredAny},
+    Deserialize,
+};
 use serde_json::json;
 use tokio::{sync::Mutex, time::Instant};
 
 use super::{
-    super::ids::{AccountId, ChannelId, MessageId, ServerId},
-    wire::{Application, Channel, Guild, Message, Threads, User},
+    super::{
+        ids::{AccountId, ChannelId, MessageId, ServerId},
+        post::{Place, Post, FILE},
+    },
+    wire::{Application, Attachment, Channel, Guild, Message, Threads, User},
     Hosts, ANSWER_WITHIN, MAX_ANSWER_BYTES,
 };
 
@@ -48,6 +54,9 @@ pub(crate) enum ApiError {
     NotShown,
     #[error("Discord asks to wait {} seconds before the next request", .0.as_secs())]
     TooSoon(Duration),
+    /// It would be the same again.
+    #[error("Discord did not take that: {0}")]
+    Refused(String),
     #[error("could not reach Discord: {0}")]
     Unreachable(String),
 }
@@ -180,6 +189,74 @@ impl Api {
         .await
     }
 
+    pub(in crate::app::bot) async fn message(
+        &self,
+        channel: ChannelId,
+        message: MessageId,
+    ) -> Result<Message, ApiError> {
+        let path = format!("/channels/{channel}/messages/{message}");
+        let request = self.request(Method::GET, &path, "");
+        self.send("GET /channels/messages", request).await
+    }
+
+    pub(in crate::app::bot) async fn post(
+        &self,
+        place: Place,
+        post: &Post,
+    ) -> Result<(), ApiError> {
+        let route = format!("/channels/{}/messages", place.channel);
+        let request = self.request(Method::POST, &route, "");
+        let body = post.body(place);
+        let request = match &post.whole {
+            None => request.json(&body),
+            Some(whole) => {
+                let (kind, form) = with_file(&body.to_string(), whole);
+                request.header(CONTENT_TYPE, kind).body(form)
+            }
+        };
+        self.send::<IgnoredAny>(&format!("POST {route}"), request)
+            .await
+            .map(drop)
+    }
+
+    /// Shows for about ten seconds that the bot is writing in `channel`.
+    pub(in crate::app::bot) async fn typing(&self, channel: ChannelId) -> Result<(), ApiError> {
+        let route = format!("/channels/{channel}/typing");
+        let request = self.request(Method::POST, &route, "");
+        self.send::<IgnoredAny>(&format!("POST {route}"), request)
+            .await
+            .map(drop)
+    }
+
+    /// What `attachment` says, if it is text of at most `room` bytes. Asked
+    /// of Discord's own file hosts, without the token.
+    pub(in crate::app::bot) async fn text_of(
+        &self,
+        attachment: &Attachment,
+        room: usize,
+    ) -> Option<String> {
+        const NO_TEXT: [&str; 3] = ["image/", "video/", "audio/"];
+        let kind = attachment.content_type.as_deref().unwrap_or_default();
+        let is_small = usize::try_from(attachment.size).is_ok_and(|size| size <= room);
+        if !is_small || NO_TEXT.iter().any(|no_text| kind.starts_with(no_text)) {
+            return None;
+        }
+        let url = super::file(&attachment.url)?;
+        let mut response = self.http.get(url).send().await.ok()?;
+        if !response.status().is_success() {
+            return None;
+        }
+        let mut text = Vec::new();
+        while let Some(chunk) = response.chunk().await.ok()? {
+            // Its size is only what the message says.
+            if text.len() + chunk.len() > room {
+                return None;
+            }
+            text.extend_from_slice(&chunk);
+        }
+        String::from_utf8(text).ok()
+    }
+
     /// The threads of `server` that are open.
     pub(in crate::app::bot) async fn open_threads(
         &self,
@@ -265,12 +342,19 @@ impl Api {
                 StatusCode::UNAUTHORIZED => return Err(ApiError::BadToken),
                 StatusCode::FORBIDDEN | StatusCode::NOT_FOUND => return Err(ApiError::NotShown),
                 StatusCode::TOO_MANY_REQUESTS => {
-                    let slow: SlowDown = read(response).await?;
+                    // What stands in front of Discord says it in its own words.
+                    let slow: SlowDown = read(response)
+                        .await
+                        .map_err(|_| ApiError::Unreachable("it asked to slow down".to_owned()))?;
                     let key = if slow.global { EVERY_ROUTE } else { route };
                     let pause = Duration::try_from_secs_f64(slow.retry_after).unwrap_or(MAX_PAUSE);
                     free_at.insert(key.to_owned(), Instant::now() + pause);
                 }
+                StatusCode::NO_CONTENT => return parsed(b"null"),
                 status if status.is_success() => return read(response).await,
+                status if status.is_client_error() && status != StatusCode::REQUEST_TIMEOUT => {
+                    return Err(ApiError::Refused(format!("it answered {status}")))
+                }
                 status => return Err(ApiError::Unreachable(format!("it answered {status}"))),
             }
         }
@@ -299,9 +383,33 @@ async fn read<T: DeserializeOwned>(mut response: Response) -> Result<T, ApiError
         }
         body.extend_from_slice(&chunk);
     }
+    parsed(&body)
+}
+
+fn parsed<T: DeserializeOwned>(body: &[u8]) -> Result<T, ApiError> {
     // What serde says quotes the answer, which may be someone's message.
-    serde_json::from_slice(&body)
-        .map_err(|_| ApiError::Unreachable("it answered something Rho can't read".to_owned()))
+    serde_json::from_slice(body)
+        .map_err(|_| ApiError::Refused("it answered something Rho can't read".to_owned()))
+}
+
+/// The form of a message with its file `whole`, and its content type. By
+/// hand: reqwest's own can't be sent a second time.
+fn with_file(message: &str, whole: &str) -> (String, String) {
+    // Random, so that no text ends a part early.
+    let boundary = format!("rho-{:032x}", rand::random::<u128>());
+    let part = |head: &str, body: &str| {
+        format!("--{boundary}\r\nContent-Disposition: form-data; {head}\r\n\r\n{body}\r\n")
+    };
+    let form = part(
+        "name=\"payload_json\"\r\nContent-Type: application/json",
+        message,
+    ) + &part(
+        &format!(
+            "name=\"files[0]\"; filename=\"{FILE}\"\r\nContent-Type: text/markdown; charset=utf-8"
+        ),
+        whole,
+    ) + &format!("--{boundary}--\r\n");
+    (format!("multipart/form-data; boundary={boundary}"), form)
 }
 
 fn unreachable(error: reqwest::Error) -> ApiError {

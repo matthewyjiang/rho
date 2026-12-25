@@ -80,7 +80,7 @@ use crate::{
     app::{
         daemon_host::jobs::TurnEnd,
         peer_sessions::PeerTurnEnd,
-        pull_requests::{unix_ms, AllMerged, PullRequestInbox, PullRequests},
+        pull_requests::{checkout::Unanswered, unix_ms, AllMerged, PullRequestInbox, PullRequests},
         starter_report::{ReportKind, StarterReport},
     },
     session::{MarkChange, NewMark, Session as StoredSession, SessionMark},
@@ -496,7 +496,9 @@ fn remark_saved(session: &LoadedSession, marked: Marked<'_>, remark: Remark) {
 /// now links a pull request the turn opened there, as a worker's `gh pr
 /// create` does, which no client may have listed it for. Read from the
 /// service, not the session's tools: a session a lead opens through session
-/// control has no inbox there, as its client asked for no idle wake.
+/// control has no inbox there, as its client asked for no idle wake. When
+/// git doesn't say which branch that is, a pull request may be missing, so
+/// the work is not known to be over.
 async fn work_over(session: &LoadedSession, pull_requests: &PullRequests, over: WorkOver) -> bool {
     let inbox = pull_requests.inbox(&session.id, &session.workspace);
     let own = session
@@ -505,7 +507,10 @@ async fn work_over(session: &LoadedSession, pull_requests: &PullRequests, over: 
         .pop()
         .flatten();
     let worktree = worktree_of(&session.workspace, own.as_ref());
-    inbox.look_up_own_branch(worktree, unix_ms()).await;
+    if let Err(Unanswered) = inbox.look_up_own_branch(worktree, unix_ms()).await {
+        tracing::info!(session = %session.id, "left a session's mark as its turn ended: git did not say which branch it is on");
+        return false;
+    }
     match over {
         WorkOver::Merged => inbox.all_merged(),
         WorkOver::Reported => inbox.none_unmerged(),

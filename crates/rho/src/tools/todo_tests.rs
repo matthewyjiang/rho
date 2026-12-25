@@ -5,11 +5,11 @@ use super::*;
 
 // Covers: malformed replacement lists must fail instead of showing misleading
 // progress; valid lists report all status counts, including an empty reset.
-// Owner: todo argument parser and summary.
+// Owner: todo whole-list replacement.
 #[test]
 fn todo_lists_validate_and_summarize() {
     let pending = json!({"content": "next step", "status": "pending"});
-    let invalid = |message: &str| Err((ToolErrorKind::InvalidArguments, message.to_owned()));
+    let invalid = |message: &str| Err(message.to_owned());
     let cases = [
         (
             json!({"todos": [{"content": "step", "status": "unknown"}]}),
@@ -52,13 +52,13 @@ fn todo_lists_validate_and_summarize() {
         ),
         (
             json!({}),
-            invalid("invalid todo arguments: missing field `todos`"),
+            invalid("give todos for a whole list, or update or add to change items"),
         ),
     ];
     for (arguments, expected) in cases {
-        let actual = TodoList::parse(arguments.clone())
-            .map(|list| list.summary())
-            .map_err(|error| (error.kind(), error.message().to_owned()));
+        let actual = TodoChange::parse(arguments.clone())
+            .and_then(|change| TodoState::default().apply(change))
+            .map(|output| output.content().to_owned());
         assert_eq!(actual, expected, "arguments: {arguments}");
     }
 }

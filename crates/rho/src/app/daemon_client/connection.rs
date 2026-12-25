@@ -55,7 +55,7 @@ pub(crate) enum Routed {
         seq: Seq,
         event: SessionEvent,
         after_entry: Option<EntryId>,
-        origin: Option<MessageOrigin>,
+        origin: Option<Box<MessageOrigin>>,
         /// What a card is about. Boxed for `clippy::large_enum_variant`.
         subject: Option<Box<NotificationSubject>>,
     },
@@ -431,7 +431,7 @@ fn deliver(routes: &Mutex<Routes>, notification: DaemonNotification) {
                 seq: envelope.params.seq,
                 event: envelope.params.event,
                 after_entry: envelope.after_entry,
-                origin: envelope.origin,
+                origin: envelope.origin.map(Box::new),
                 subject: envelope.notification.map(|info| Box::new(info.subject)),
             },
         ),

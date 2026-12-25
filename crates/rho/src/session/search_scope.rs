@@ -10,6 +10,7 @@ use serde::{Deserialize, Serialize};
 use super::{
     folder_check::{self, Presence},
     index,
+    search_dates::Period,
     workspace_scope::Workspace,
 };
 
@@ -54,11 +55,25 @@ enum Added {
     Starter,
 }
 
-/// Where a search that found nothing looked.
+/// Where a search that found nothing looked, and what would look further.
 #[derive(Debug, Serialize)]
 pub(super) struct Searched {
+    #[serde(skip_serializing_if = "Vec::is_empty")]
     searched: Vec<String>,
-    hint: &'static str,
+    hint: String,
+}
+
+/// Added to the hint of a search limited to dates.
+const WITHOUT_DATES: &str = "a search without dates is wider";
+
+impl Searched {
+    /// For a search of `period` that no other scope is wider than.
+    pub fn in_period(period: Option<Period>) -> Option<Self> {
+        period.map(|_| Self {
+            searched: Vec::new(),
+            hint: WITHOUT_DATES.to_owned(),
+        })
+    }
 }
 
 impl Places {
@@ -89,16 +104,16 @@ impl Places {
         Ok(Self { own, repos, added })
     }
 
-    /// What to say when a search of `scope` found nothing, so that it isn't
-    /// taken for "never discussed"; `None` when no scope is wider.
-    pub fn searched(&self, scope: Scope) -> Option<Searched> {
+    /// What to say when a search of `scope`, limited to `period`, found
+    /// nothing, so that it isn't taken for "never discussed"; `None` when no
+    /// search is wider.
+    pub fn searched(&self, scope: Scope, period: Option<Period>) -> Option<Searched> {
         let shown = |place: &Path| {
             crate::paths::display(&crate::paths::without_verbatim_prefix(place.to_path_buf()))
         };
-        match scope {
-            Scope::Repo => Some(Searched {
-                searched: self
-                    .repos
+        let (searched, hint) = match scope {
+            Scope::Repo => (
+                self.repos
                     .iter()
                     .map(|place| match place.repo.parent() {
                         Some(checkout) if place.repo.ends_with(".git") => shown(checkout),
@@ -107,19 +122,21 @@ impl Places {
                         _ => shown(&place.worktree),
                     })
                     .collect(),
-                hint: match self.added {
+                match self.added {
                     Added::Starter => {
                         "repositories of the session that started this one; scope `all` is wider"
                     }
                     Added::Own => "scope `all` is wider",
                 },
-            }),
-            Scope::Worktree => Some(Searched {
-                searched: vec![shown(&self.own.worktree)],
-                hint: "scope `all` is wider",
-            }),
-            Scope::All | Scope::Current => None,
-        }
+            ),
+            Scope::Worktree => (vec![shown(&self.own.worktree)], "scope `all` is wider"),
+            Scope::All | Scope::Current => return Searched::in_period(period),
+        };
+        let hint = match period {
+            Some(_) => format!("{hint}; {WITHOUT_DATES}"),
+            None => hint.to_owned(),
+        };
+        Some(Searched { searched, hint })
     }
 }
 

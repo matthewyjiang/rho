@@ -44,6 +44,7 @@ use crate::{
 use super::{
     list_dir::{list_directory, ListDir},
     read_file::{read_file_content, read_file_display_content, ReadFile},
+    read_limit,
     write_file::{write_file_content, WriteFile},
 };
 
@@ -84,6 +85,7 @@ pub(super) struct ReadFileTool {
     pub(super) max_output_bytes: usize,
     pub(super) host_files: Option<Arc<dyn crate::HostTextFiles>>,
     pub(super) seen_files: crate::SeenFiles,
+    pub(super) limit: Option<Arc<dyn crate::ReadLimit>>,
 }
 
 pub(super) struct WriteFileTool {
@@ -198,9 +200,7 @@ impl Tool for ReadFileTool {
             check_preparation_cancelled(&context)?;
             let args: ReadArgs = parse_args(invocation.into_arguments())?;
             let workspace = preparation_workspace(&context)?.clone();
-            let resolved = workspace
-                .resolve_for_read(&args.path)
-                .map_err(map_path_error)?;
+            let resolved = read_limit::resolve(&workspace, &args.path, self.limit.as_ref()).await?;
             let metadata =
                 path_start_metadata(&serde_json::json!({"path": args.path}), OperationKind::Read);
             Ok(PreparedToolInvocation::resource_aware(
@@ -213,7 +213,7 @@ impl Tool for ReadFileTool {
                     Box::pin(async move {
                         workspace.revalidate(&resolved).map_err(map_path_error)?;
                         let display_path = compact_display_path(workspace.root(), &args.path);
-                        let output = read_file_content(
+                        let mut output = read_file_content(
                             resolved.path(),
                             &display_path,
                             args.offset,
@@ -224,6 +224,13 @@ impl Tool for ReadFileTool {
                         )
                         .await
                         .map_err(map_app_error)?;
+                        if let Some(note) = self
+                            .limit
+                            .as_ref()
+                            .and_then(|limit| limit.note(resolved.path()))
+                        {
+                            output.content = format!("{}\n{note}", output.content.trim_end());
+                        }
                         let display = read_file_display_content(
                             workspace.root(),
                             &args.path,

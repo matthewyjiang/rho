@@ -47,6 +47,15 @@ impl<'a> SessionTools<'a> {
         Self(tools)
     }
 
+    /// The names of all it can call, those only a script can too, sorted.
+    #[cfg(test)]
+    pub(crate) fn names(self) -> Vec<String> {
+        let tools = self.0.tools().iter();
+        let mut names: Vec<_> = tools.map(|tool| tool.spec().name).collect();
+        names.sort();
+        names
+    }
+
     /// Whether the session offers a tool named `name`.
     pub(crate) fn contains(self, name: &str) -> bool {
         self.0.contains(name)

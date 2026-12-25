@@ -46,6 +46,7 @@ use super::{
     budget::ModelSlot,
     engine::Engine,
     open_failed::open_failed,
+    reopen::reading_trust,
     run_services::RunServices,
     setup::{Base, Setup},
     Owner,
@@ -80,7 +81,7 @@ use crate::{
     session_environment::{Ambient, SessionEnvironment},
     session_temp_dir::{self, SessionTempDir},
     tools::mcp::McpAuthorizationMode,
-    workspace::{HooksSaid, ProjectTrust, ProjectTrusts},
+    workspace::{HooksSaid, ProjectTrust},
 };
 
 /// The directory a session works in: an existing directory, canonicalized
@@ -403,12 +404,27 @@ pub(super) async fn open_session(
         job,
         remote_starter,
     } = under;
+    let channel = crate::paths::bot_channel(opening.cwd(), services.rho_home).is_some();
+    if channel && services.bot.is_none() {
+        // It would open as any other, with all its tools.
+        return Err(RpcError::new(
+            ErrorCode::InvalidParams,
+            "This session answers in a Discord channel, and this Rho has no bot.",
+        ));
+    }
     let base = match &opening {
         Opening::New { .. } => Base::New,
         Opening::Saved(stored) => Base::Reopened(stored),
         Opening::Fork(parent) => Base::Forked(parent),
     };
-    let setup = Setup::resolve(&with.setup, opening.cwd(), base)?;
+    let mut setup = Setup::resolve(&with.setup, opening.cwd(), base)?;
+    let mut environment = SessionEnvironment::new(with.environment.clone())
+        .with_hooks(with.hooks, ProjectTrust::of_hooks_setting(&global));
+    if channel {
+        // Whatever its client brought: the channel alone gives it tools.
+        setup.confine();
+        environment = environment.trusting_no_project();
+    }
     let opener = Opener::of(&with.grant);
     let sign_in = match with.setup.sign_in {
         rho_protocol::SignIn::Required => SignIn::Required,
@@ -416,8 +432,7 @@ pub(super) async fn open_session(
     };
     open_runtime(
         opening,
-        SessionEnvironment::new(with.environment.clone())
-            .with_hooks(with.hooks, ProjectTrust::of_hooks_setting(&global)),
+        environment,
         setup,
         Purpose::Run {
             sign_in,
@@ -432,29 +447,6 @@ pub(super) async fn open_session(
     )
     .await
     .map_err(open_failed)
-}
-
-/// The project trust `stored` is read under, which no client is there to
-/// grant: none when the agents it was saved as are found without, so a
-/// project file never stands in for an agent saved without trust; else the
-/// project's agents and plugins, which a session saved as one of them
-/// needs. A read only parses them: it starts no hooks, tool sources, or
-/// turns.
-fn reading_trust(stored: &StoredSession) -> anyhow::Result<ProjectTrusts> {
-    let catalog = AgentCatalog::discover(stored.cwd(), ProjectTrusts::UNTRUSTED)?;
-    let found = |saved: &SavedAgent| catalog.find(&saved.id).is_ok();
-    let (root, delegated) = (stored.root_agent()?, stored.delegated_agent()?);
-    let root = root.as_ref().map(SavedRoot::agent);
-    let found_untrusted = root.into_iter().chain(delegated.iter()).all(found);
-    Ok(if found_untrusted {
-        ProjectTrusts::UNTRUSTED
-    } else {
-        ProjectTrusts {
-            agents: ProjectTrust::Trusted,
-            plugins: ProjectTrust::Trusted,
-            ..ProjectTrusts::UNTRUSTED
-        }
-    })
 }
 
 /// Opens `stored` only to read what it saved, its turns recorded on job
@@ -597,10 +589,16 @@ async fn open_runtime(
     // the tools that need a wake, for Rho's loop and an agent of another
     // runtime alike.
     let background_wait = BackgroundWait::of(children, idle_turns);
+    let is_channel = services
+        .is_some_and(|services| crate::paths::bot_channel(cwd, services.rho_home).is_some());
     // An agent on another runtime runs the session's turns itself, with
     // none of what Rho's loop builds below.
     let agent = match agent.into_external() {
         Ok(external) => {
+            anyhow::ensure!(
+                !is_channel,
+                "A session that answers in a Discord channel runs on Rho alone."
+            );
             let (Some(opener), Some(services)) = (opener, services) else {
                 anyhow::bail!("an agent's session is read from its journal, not opened");
             };
@@ -653,11 +651,15 @@ async fn open_runtime(
         }
         Err(rho) => *rho,
     };
+    let agent = match is_channel {
+        true => agent.with_prompt(agent.prompt().clone().alone()),
+        false => agent,
+    };
     // The agent's own config, which may pin a model and reasoning, replaces
     // the loaded one.
     let config = agent.rho_config().cloned().unwrap_or(config);
     let SettledConfig {
-        config,
+        mut config,
         diagnostics,
     } = settle_bound_config(
         config,
@@ -667,6 +669,9 @@ async fn open_runtime(
         rho_providers::model::ReasoningRequestSource::PersistedOrDefault,
     )
     .await?;
+    if is_channel {
+        config.drop_xai_summarizer();
+    }
     // Warming is for a model that ends its turn and sits idle on a process,
     // which only a session whose turns do not wait for one does. Decided as
     // the session opens: the setting's later changes stop or resume the
@@ -705,7 +710,9 @@ async fn open_runtime(
     // above (`acp_background::idle_delivery`). Likewise, only such a session
     // hears of the turns it starts in other sessions through session
     // control (see `peer_wake`), and takes triggers' runs.
+    // A session that answers in a channel has the channel's tools alone.
     let (pull_requests, triggers, peer_sessions) = match background_wait {
+        _ if is_channel => (None, None, None),
         BackgroundWait::HostTurns => (
             services.map(|services| services.pull_requests.inbox(&id, cwd)),
             services.map(|services| services.trigger_inbox(&id)),
@@ -715,8 +722,10 @@ async fn open_runtime(
     };
     // Every session the daemon runs may browse, whoever starts its turns:
     // the browser needs nothing to wake it.
+    let browsers = services.filter(|_| !is_channel);
     let browser =
-        crate::browser::Browsers::session(services.and_then(|services| services.browsers), &id);
+        crate::browser::Browsers::session(browsers.and_then(|services| services.browsers), &id);
+    let channel = services.and_then(|services| services.bot?.channel_session(cwd, &id));
     let model_slot = Arc::new(ModelSlot::default());
     let build = SessionBuild {
         launch: SessionLaunch {
@@ -753,6 +762,7 @@ async fn open_runtime(
             },
             cache_warming,
             model_requests: Some(Arc::clone(&model_slot) as Arc<dyn rho_sdk::ModelRequestGate>),
+            channel,
         },
         run: RunShape {
             role: SessionRole::Daemon,
@@ -767,17 +777,7 @@ async fn open_runtime(
         cwd,
         added_dirs,
     };
-    let owner = match &opening {
-        Opening::Fork(parent) => Some(Owner::Forked(rho_sdk::SessionId::from_string(parent.id())?)),
-        Opening::Saved(stored) => match stored.forked_from()? {
-            Some(parent) => Some(Owner::Forked(rho_sdk::SessionId::from_string(&parent.id)?)),
-            None => stored
-                .subagent_parent()?
-                .map(|parent| rho_sdk::SessionId::from_string(&parent.id).map(Owner::Delegated))
-                .transpose()?,
-        },
-        Opening::New { .. } => None,
-    };
+    let owner = Owner::of(&opening)?;
     // Opening a session builds a large future; keep it on the heap.
     let runtime = match opening {
         Opening::New {

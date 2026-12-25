@@ -10,7 +10,7 @@
 
 use rho_protocol::{
     ContentBlock, ErrorCode, IdempotencyKey, IdleWake, ProjectTrustMismatch, PromptAuthor,
-    PromptedBy, RpcError, SessionCapability, SessionPromptAnswer, SessionPromptQuery,
+    PromptedBy, RpcError, SessionCapability, SessionId, SessionPromptAnswer, SessionPromptQuery,
     SessionPromptResponse, SessionPromptSentParams, SessionPromptSentResponse, SessionSetup,
     TurnId,
 };
@@ -21,7 +21,7 @@ use super::{
     super::{
         jobs::{JobState, StartTurnError, TurnRecord},
         subagents::TurnBudget,
-        wire::state_event,
+        wire::{session_to_wire, state_event},
     },
     ended_early,
     engine::Engine,
@@ -29,11 +29,16 @@ use super::{
     peer_hops::Tally,
     prompt_keys::{row_key, KeyDigest, PromptMessage, SentBefore},
     reopen::parse_session,
+    sent_by::speaker,
     stopping, FirstTurn, Hold, LoadedSession, OpenWith, PromptStart, Queued, SessionLimit,
     Sessions, TurnKind, TurnLimit, TurnSlot, TurnTask,
 };
 use crate::{
-    app::{prompt_content::Prompt, session_runtime::CancelCause},
+    app::{
+        bot::Asker, mesh::addressed::Addressed, prompt_content::Prompt,
+        session_runtime::CancelCause,
+    },
+    caller_context::SESSION_ID_ENV,
     session::tree::MessageKey,
     session_environment::TrustMismatch,
 };
@@ -200,9 +205,18 @@ impl Sessions {
             marks::Sender::Person if from_person => PromptedBy::Person,
             marks::Sender::Person | marks::Sender::SessionControl => PromptedBy::Agent,
         };
+        self.check_channel_sender(&params.session, prompted_by)?;
         if prompted_by == PromptedBy::Agent {
             self.limit_hooks_to(&parse_session(&params.session)?, &mut with);
         }
+        let agent = prompter.as_ref().and_then(Addressed::local);
+        // One that a session's shell sent, as with `rho run --detach`, names
+        // that session only in its environment.
+        let agent = agent
+            .cloned()
+            .map(session_to_wire)
+            .or_else(|| with.environment.read(SESSION_ID_ENV).map(SessionId::new));
+        let speaker = speaker(agent.as_ref(), prompted_by == PromptedBy::Person);
         let mut written_by = prompter
             .as_ref()
             .and_then(|prompter| self.written_by(prompter, limit));
@@ -256,8 +270,8 @@ impl Sessions {
                             Some(prompted_by),
                         )?;
                         if let Entered::Started(started) = &entered {
-                            if prompted_by == PromptedBy::Person {
-                                self.triggers.person_spoke(&params.session);
+                            if let Some(by) = speaker {
+                                self.triggers.spoke(by, &params.session);
                             }
                             if answers
                                 && prompted_by == PromptedBy::Person
@@ -285,7 +299,16 @@ impl Sessions {
                         stopping: self.stopping.clone(),
                         pull_requests: self.pull_requests.service().clone(),
                     }
-                    .spawn(prompt, params.author, sender, written_by.take());
+                    .spawn(
+                        prompt,
+                        params.author,
+                        sender,
+                        written_by.take(),
+                        match prompted_by {
+                            PromptedBy::Person => Asker::Owner,
+                            _ => Asker::Other,
+                        },
+                    );
                     break (sent, /*sent_again*/ false);
                 }
                 Entered::SentAgain(sent) => {
@@ -389,7 +412,15 @@ impl Sessions {
         Hold::admits_turn(turn.hold)?;
         // Before anything of the session changes: its job, its feed, and
         // the clients attached to it stay as they were.
-        if let Some(mismatch) = session
+        if let Some(channel) = &session.channel {
+            // It trusts no project, whoever prompts it.
+            if !channel.is_current() {
+                return Err(RpcError::new(
+                    ErrorCode::InvalidParams,
+                    "This session no longer answers in its channel. It can only be read.",
+                ));
+            }
+        } else if let Some(mismatch) = session
             .environment
             .trust_mismatch(&with.environment, with.hooks)
         {
@@ -409,8 +440,10 @@ impl Sessions {
         // asked, as one that reports to its starter, has no client to attach
         // and continue it, so its starter is told it was interrupted instead
         // (see `peer_wake`). So does one a prompt reopened with the setup of
-        // a client that closed it, unless a client follows it by now.
+        // a client that closed it, unless a client follows it by now. A
+        // channel's asker is told so too (see `bot_turns`).
         let client_takes_turns = session.setup.idle_wake == IdleWake::Turn
+            && session.channel.is_none()
             && (!session.reopened_by_prompt || session.feed.followed());
         let record = TurnRecord {
             continues_after_restart: session.idle_wake.is_some()
@@ -484,9 +517,12 @@ impl Sessions {
         // project trust is the session's, carrying the grant the job gave
         // the turn: less than the prompt asked for when the job holds a
         // limit.
-        session
-            .environment
-            .replace(grant::carrying(&grant, &with.environment));
+        // A channel's session keeps its own, which grants no trust.
+        if session.channel.is_none() {
+            session
+                .environment
+                .replace(grant::carrying(&grant, &with.environment));
+        }
         turn.active = Some(id.clone());
         turn.cancel = CancellationToken::new();
         turn.kind = TurnKind::Prompt;

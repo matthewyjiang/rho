@@ -44,6 +44,9 @@ pub(super) struct Target {
 pub(super) struct Focusable {
     pub(super) target: Target,
     pub(super) control: Control,
+    /// Whether its value was sent, and takes no change until the lock ends. A
+    /// button's own lock is in its [`Button`].
+    pub(super) locked: bool,
 }
 
 /// What a control does, and what it writes to.
@@ -298,6 +301,9 @@ pub(super) struct LocalState {
     pub(super) sections: HashMap<Target, bool>,
     /// The button whose answer the session accepted, by group.
     pub(super) answers: HashMap<Target, Target>,
+    /// The controls beside a title whose value an accepted event brought to
+    /// the session, with the Collapsible each stands beside.
+    pub(super) carried: HashMap<Target, Target>,
     /// The fields the user edited or left, with the data each was bound to:
     /// a field bound elsewhere starts untouched.
     pub(super) touched: HashMap<Target, Pointer>,
@@ -736,7 +742,11 @@ impl Builder<'_> {
     }
 
     fn focusable(&mut self, target: Target, control: Control) -> usize {
-        self.focusables.push(Focusable { target, control });
+        self.focusables.push(Focusable {
+            locked: self.local.carried.contains_key(&target),
+            target,
+            control,
+        });
         self.focusables.len() - 1
     }
 

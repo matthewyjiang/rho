@@ -71,6 +71,15 @@ pub trait BotService: Send + Sync {
         unsupported(BOT_CHANNEL_ADD)
     }
 
+    /// Handles `rho/bot/channel/open`.
+    fn open_channel(
+        &self,
+        params: BotChannelParams,
+    ) -> impl Future<Output = Result<BotChannelOpenResponse, RpcError>> + Send {
+        let _ = params;
+        unsupported(BOT_CHANNEL_OPEN)
+    }
+
     /// Handles `rho/bot/channel/remove`.
     fn remove_channel(
         &self,
@@ -114,6 +123,7 @@ pub(crate) enum BotCall {
     Remove(BotRemoveParams),
     Channels(BotChannelsParams),
     ChannelAdd(BotChannelParams),
+    ChannelOpen(BotChannelParams),
     ChannelRemove(BotChannelParams),
     ChannelWriters(BotChannelParams),
     ChannelLevel(BotChannelLevelParams),
@@ -132,6 +142,7 @@ impl BotCall {
             BOT_REMOVE => decode_params::<BotRemove>(params).map(Self::Remove),
             BOT_CHANNELS => decode_params::<BotChannels>(params).map(Self::Channels),
             BOT_CHANNEL_ADD => decode_params::<BotChannelAdd>(params).map(Self::ChannelAdd),
+            BOT_CHANNEL_OPEN => decode_params::<BotChannelOpen>(params).map(Self::ChannelOpen),
             BOT_CHANNEL_REMOVE => {
                 decode_params::<BotChannelRemove>(params).map(Self::ChannelRemove)
             }
@@ -158,6 +169,9 @@ impl BotCall {
             Self::Remove(params) => answer::<BotRemove, _>(|| service.remove(params)),
             Self::Channels(params) => answer::<BotChannels, _>(|| service.channels(params)),
             Self::ChannelAdd(params) => answer::<BotChannelAdd, _>(|| service.add_channel(params)),
+            Self::ChannelOpen(params) => {
+                answer::<BotChannelOpen, _>(|| service.open_channel(params))
+            }
             Self::ChannelRemove(params) => {
                 answer::<BotChannelRemove, _>(|| service.remove_channel(params))
             }

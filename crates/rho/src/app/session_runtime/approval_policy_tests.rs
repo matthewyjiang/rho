@@ -332,11 +332,13 @@ async fn classifier_template_records_allows_on_the_session_write_log() {
             PermissionMode::Auto,
             session_writes,
             /*search_path*/ None,
+            /*channel*/ None,
         );
         let template_policy = AppPolicy::for_mode(
             PermissionMode::Auto,
             template_writes,
             /*search_path*/ None,
+            /*channel*/ None,
         );
         assert_eq!(session_policy.evaluate(&request), require_approval);
 

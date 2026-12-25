@@ -93,7 +93,9 @@ async fn a_branch_is_looked_up_through_its_hosts_entry() {
     for (written, host, through) in cases {
         let fixture = Fixture::with_origin(&format!("https://{written}/acme/widgets.git"));
         let forges = fixture.service.forges();
-        let checkout = resolve(forges, fixture.workspace(), Worktree::Shared).await;
+        let checkout = resolve(forges, fixture.workspace(), Worktree::Shared)
+            .await
+            .unwrap();
 
         fixture.service.list(&SessionId::new(), checkout, NOW);
         fixture.service.tick(NOW).await;

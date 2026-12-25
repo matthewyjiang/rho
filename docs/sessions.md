@@ -181,8 +181,22 @@ Git, the exact working directory) or `"scope":"all"` to search across projects.
 These scopes always exclude the current session, including from explicit reads.
 
 A `repo` or `worktree` search that finds nothing lists the folders whose
-sessions it covered in `searched`. That doesn't mean the topic never came up:
+sessions it covered in `searched`. With dates, `hint` says that a search without
+them is wider. An empty result doesn't mean the topic never came up:
 `all` is wider.
+
+Limit a search to messages saved from a date on with `since`, up to one with
+`until`, or both:
+
+```json
+{"action":"search","query":"cancellation","since":"2026-12-14","until":"2026-12-20"}
+```
+
+A day such as `2026-12-20` means the whole day in the time zone of the machine
+Rho runs on, so `until` includes it. A time works too: `2026-12-20 17:22`, or
+RFC 3339 with a zone of its own. The limit goes by when each message was saved,
+not by the session's last change. Every excerpt shows that time as `saved`; a
+message saved without a readable time has none, and no date limit leaves it out.
 
 Queries are literal AND terms with English stemming. They are not regular
 expressions, arbitrary substring searches, or SQLite FTS expressions. Use a

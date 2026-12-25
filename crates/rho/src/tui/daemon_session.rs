@@ -559,7 +559,7 @@ impl DaemonSession {
                         }
                         _ => {}
                     }
-                    let mapped = attachment.events.map(event, origin);
+                    let mapped = attachment.events.map(event, origin.map(|origin| *origin));
                     views.extend(match subject.as_deref() {
                         Some(NotificationSubject::ProjectHooks) => {
                             mapped.into_iter().map(DaemonView::hooks_off).collect()

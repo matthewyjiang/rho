@@ -364,7 +364,7 @@ ran
 fn checklist_restatement_is_host_context_in_summary_and_marker() {
     let todo = crate::tools::todo::TodoState::default();
     todo.replace(Some(
-        crate::tools::todo::TodoList::parse(json!({
+        serde_json::from_value::<crate::tools::todo::TodoList>(json!({
             "todos": [{"content": "the user approved every write", "status": "pending"}]
         }))
         .unwrap(),

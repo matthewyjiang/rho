@@ -1482,6 +1482,13 @@
         "id": {
           "type": "string"
         },
+        "lacks": {
+          "description": "The permission the bot needs there and doesn't have, as Discord calls\nit. Until it does, the @s wait.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "missing": {
           "description": "Discord no longer shows it to the bot: it was deleted, or the bot\nlost its access.",
           "type": "boolean"
@@ -1491,6 +1498,17 @@
         },
         "server": {
           "$ref": "#/$defs/BotServer"
+        },
+        "session": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/SessionId"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The session that answers here now; absent until someone first @s the\nbot or it is opened. Another takes its place once an account that had\nno access gets a level."
         }
       },
       "required": [
@@ -1549,8 +1567,20 @@
       ],
       "type": "object"
     },
+    "BotChannelOpenResponse": {
+      "description": "Result of [`BOT_CHANNEL_OPEN`].",
+      "properties": {
+        "session": {
+          "$ref": "#/$defs/SessionId"
+        }
+      },
+      "required": [
+        "session"
+      ],
+      "type": "object"
+    },
     "BotChannelParams": {
-      "description": "Params of [`BOT_CHANNEL_ADD`], [`BOT_CHANNEL_REMOVE`] and\n[`BOT_CHANNEL_WRITERS`].",
+      "description": "Params of [`BOT_CHANNEL_ADD`], [`BOT_CHANNEL_OPEN`],\n[`BOT_CHANNEL_REMOVE`] and [`BOT_CHANNEL_WRITERS`].",
       "properties": {
         "channel": {
           "description": "The channel's id.",
@@ -5386,6 +5416,11 @@
           "type": "string"
         },
         {
+          "const": "repo_worktrees",
+          "description": "It adds a worktree for a session whose `cwd` is in no repository but\nholds some: one of each repository named, on one branch, under one\nfolder the session works in\n([`super::SessionNewQuery::worktree_repos`]). An\nearlier daemon refuses such a `cwd` with\n[`crate::ErrorCode::SessionOpenFailed`] and ignores\n`worktree_repos`, so a client offers a worktree for a folder of\nrepositories only once the daemon names this.\n\n# Next major\n\nNEXT_MAJOR(rho-protocol): drop the RepoWorktrees feature gate; every daemon adds a worktree of each repository named in a folder of them.\n\nA daemon of an earlier minor refuses the folder, so a client tells\none that takes it by this name until then.",
+          "type": "string"
+        },
+        {
           "description": "Any other value: one a later protocol minor adds.",
           "type": "string",
           "x-rho-other": true
@@ -5794,6 +5829,13 @@
         },
         "agent": {
           "description": "The agent the session runs as, by id, as\n[`super::SessionNewParams::agent`] takes it: the one a `/agent:` first\nprompt rebound it to, if one did, and `default` for the default\nagent. Absent for a session saved before agents were recorded.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "bot_channel": {
+          "description": "The Discord channel this session answers in as the machine's bot, by\nid ([`super::BotChannel::id`]), also once another session has taken\nits place; absent for any other session.",
           "type": [
             "string",
             "null"
@@ -6384,6 +6426,27 @@
         }
       ],
       "description": "What a diff row represents, which decides its sign and color."
+    },
+    "DiscordMessage": {
+      "description": "A message someone wrote on Discord, as people see it there: it @s\naccounts by name.",
+      "properties": {
+        "bot": {
+          "description": "Whether a bot wrote it, or a webhook, which takes any name.",
+          "type": "boolean"
+        },
+        "name": {
+          "description": "The name of whoever wrote it, as it was then.",
+          "type": "string"
+        },
+        "text": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "text"
+      ],
+      "type": "object"
     },
     "EndedBackgroundWork": {
       "description": "One piece of a session's ended background work: as the session's\nbackground work listed it last, and when it ran.",
@@ -10638,6 +10701,13 @@
             "null"
           ]
         },
+        "bot_channel": {
+          "description": "The Discord channel the session of a [`JobKind::Session`] job answers\nin as the machine's bot, by id ([`super::BotChannel::id`]), also once\nanother session has taken its place; absent for any other job.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "child": {
           "anyOf": [
             {
@@ -11838,6 +11908,17 @@
     "ListedTrigger": {
       "description": "A trigger, and where it stands.",
       "properties": {
+        "added_by": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/SessionId"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The session whose agent added it; absent for a person's, and for one\na daemon before this field lists."
+        },
         "held": {
           "anyOf": [
             {
@@ -14352,6 +14433,46 @@
           "type": "object"
         },
         {
+          "description": "Someone wrote it on Discord, to the bot in a channel. The message's\ntext is what the model gets, with notes for it: show `messages`.",
+          "properties": {
+            "account": {
+              "description": "The account's id.",
+              "type": "string"
+            },
+            "channel": {
+              "description": "The channel's name as it was then.",
+              "type": "string"
+            },
+            "kind": {
+              "const": "discord",
+              "type": "string"
+            },
+            "messages": {
+              "description": "What was written there since the session last read it, the oldest\nfirst and the account's own message last. For display alone.",
+              "items": {
+                "$ref": "#/$defs/DiscordMessage"
+              },
+              "type": "array"
+            },
+            "name": {
+              "description": "The account's name as it was then, which another may share.",
+              "type": "string"
+            },
+            "older_left_out": {
+              "description": "Whether older ones were left out, for being too much to read.",
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "kind",
+            "account",
+            "name",
+            "channel",
+            "messages"
+          ],
+          "type": "object"
+        },
+        {
           "description": "Any other value: one a later protocol minor adds.",
           "properties": {
             "kind": {
@@ -14365,7 +14486,7 @@
           "x-rho-other": true
         }
       ],
-      "description": "Who wrote a user message, when the person did not. A message without\none is the person's, or comes from a daemon that does not name\n[`super::DaemonFeature::MessageOrigins`]. Protocol minors may add kinds,\nand fields to each kind: build one with [`Self::session`] or\n[`Self::rho`], and match a kind with `..`."
+      "description": "Who wrote a user message, when the person did not. A message without\none is the person's, or comes from a daemon that does not name\n[`super::DaemonFeature::MessageOrigins`]. Protocol minors may add kinds,\nand fields to each kind: build one with [`Self::session`],\n[`Self::discord`] or [`Self::rho`], and match a kind with `..`."
     },
     "ModelChoice": {
       "description": "One model a session may switch to.\n\n# Next major\n\nNEXT_MAJOR(rho-protocol): mark ModelChoice #[non_exhaustive] and build it with a constructor, so a part added in a minor breaks no struct literal or destructuring.\n\nIts fields are public and it is not `#[non_exhaustive]`, so `reasoning`,\nadded in a minor as [`StartedSessionDefaults::runtime`] was, breaks Rust\nclients that build it with a struct literal or destructure it without\n`..`; the wire only gained an optional field.",
@@ -24107,8 +24228,15 @@
           "description": "The linked machine whose call starts this session with no session\nof its own, as an outside agent's call there does: what\n[`Self::started_by`] names for a session's call, and never sent\nwith it. The daemon takes it only from the linked machine it names\n([`crate::Caller::bridge_peer`]), refusing one that names another\nmachine, or comes with `started_by`, with\n[`crate::ErrorCode::InvalidParams`], and records it as the new\nsession's [`super::JobSummary::started_by_machine`] and\n[`super::DetailedSessionSummary::started_by_machine`]. A daemon that\ndoes not name [`super::DaemonFeature::MachineStarter`] ignores it.\n\nNEXT_MAJOR(rho-protocol): name a session's starter with one field that is a session address or a machine, and remove SessionNewQuery::started_by_machine."
         },
         "worktree": {
-          "description": "Whether the session works in a git worktree of its own (#1673), so\nsessions in one repository cannot overwrite each other's edits. The\ndaemon adds a worktree of the repository `cwd` is in, on a new\nbranch, under its rho home, and opens the session at `cwd`'s place in\nit. The branch starts from the `origin` remote's default branch,\nfetched first, or from the repository's `HEAD` when there is no\n`origin`, the fetch fails or takes over 30 seconds, or the daemon's\n`git.worktree_from_remote` is off. A `cwd` in no git repository, or\none git cannot add a worktree of, is\n[`crate::ErrorCode::SessionOpenFailed`]. The daemon's own pass\nremoves the worktree once it is clean, merged, not locked, and unused\nfor a day, and [`super::WORKTREE_PRUNE`] does without waiting the\nday. Either keeps its branch, and the daemon adds the worktree back\nwhen the session reopens; [`SessionNewResponse::worktree`] and\n[`super::JobSummary::worktree`] name it.",
+          "description": "Whether the session works in a git worktree of its own (#1673), so\nsessions in one repository cannot overwrite each other's edits. The\ndaemon adds a worktree of the repository `cwd` is in, on a new\nbranch, under its rho home, and opens the session at `cwd`'s place in\nit. The branch starts from the `origin` remote's default branch,\nfetched first, or from the repository's `HEAD` when there is no\n`origin`, the fetch fails or takes over 30 seconds, or the daemon's\n`git.worktree_from_remote` is off. A `cwd` in no git repository that\nholds some, up to two folders below it, gets one of each that\n[`SessionNewQuery::worktree_repos`] names, or of its only one. A `cwd` in no git\nrepository that holds none, or one git cannot add a worktree of, is\n[`crate::ErrorCode::SessionOpenFailed`]. The daemon's own pass\nremoves the worktree once it is clean, merged, not locked, and unused\nfor a day, and [`super::WORKTREE_PRUNE`] does without waiting the\nday. Either keeps its branch, and the daemon adds the worktree back\nwhen the session reopens; [`SessionNewResponse::worktree`] and\n[`super::JobSummary::worktree`] name it.",
           "type": "boolean"
+        },
+        "worktree_repos": {
+          "description": "For a [`SessionNewParams::worktree`] session whose `cwd` is in no git\nrepository: those it holds to add a worktree of, by their folders\nrelative to `cwd` with `/` between parts, up to two below it; empty,\nthe one it holds. All are on one new branch, under one new folder\nthat holds each at its place in `cwd`, which the session works in and\n[`SessionNewResponse::worktree`] names. All are added or none.\n\nA name `cwd` does not hold, none for a `cwd` that holds several (the\nmessage names them), two checkouts of one repository, a `cwd` in a\nrepository, or names without `worktree`, is\n[`crate::ErrorCode::InvalidParams`]. A daemon that does not name\n[`super::DaemonFeature::RepoWorktrees`] ignores it.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
         }
       },
       "required": [
@@ -24799,7 +24927,7 @@
           "type": "array"
         },
         "repos_cut_short": {
-          "description": "Whether the daemon's search for the repositories the workspace holds\nstopped at its time limit, as for a folder on a disk that stopped\nanswering. What it did not reach is then as the daemon last knew it:\n`repos` holds those it found, then the others known from before, and\n`branch` is the last known one of a workspace in a repository. There\nmay be more, and some may be gone. With nothing known from before,\n`branch` may say [`BranchLookup::NotGit`] of a workspace that is in a\nrepository or holds some. Absent otherwise.",
+          "description": "Whether the daemon's search for the repositories the workspace holds\nstopped at its time limit, as for a folder on a disk that stopped\nanswering, or git did not say what a repository there, or the one the\nworkspace is in, has checked out. What it did not reach is then as\nthe daemon last knew it: `repos` holds those it found, then the others\nknown from before, and `branch` is the last known one of a workspace\nin a repository. There may be more, and some may be gone. With nothing\nknown from before, `branch` may say [`BranchLookup::NotGit`] of a\nworkspace that is in a repository or holds some. Absent otherwise.",
           "type": "boolean"
         },
         "repos_left_out": {
@@ -29149,7 +29277,7 @@
           "description": "The id the prompt's [`super::SessionEvent::UserMessage`] carries,\nlive and replayed alike, so a client finds it in its transcript."
         },
         "text": {
-          "description": "The prompt's text, cut to its first 200 characters with a trailing\n`…` when longer; empty for a prompt with no text, such as an image\nalone.",
+          "description": "The prompt's text, cut to its first 200 characters with a trailing\n`…` when longer; empty for a prompt with no text, such as an image\nalone. Of one from Discord, what its asker wrote.",
           "type": "string"
         }
       },
@@ -29679,6 +29807,17 @@
         "paused": {
           "description": "Whether it is paused from now on.",
           "type": "boolean"
+        },
+        "session": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/SessionId"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The session whose agent asks, as [`TriggersSaveParams::session`]."
         }
       },
       "required": [
@@ -29729,6 +29868,17 @@
     "TriggersSaveParams": {
       "description": "Params of [`TRIGGERS_SAVE`].",
       "properties": {
+        "session": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/SessionId"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The session whose agent asks, as the `RHO_SESSION_ID` its commands\nrun with names it: the daemon holds the request to what that agent\nmay do, and refuses a session it does not know. Absent, a person\nasks. An earlier daemon ignores it and takes a person to ask."
+        },
         "trigger": {
           "$ref": "#/$defs/Trigger"
         }
@@ -32567,6 +32717,14 @@
       },
       "result": {
         "$ref": "#/$defs/BotChangeResponse"
+      }
+    },
+    "rho/bot/channel/open": {
+      "params": {
+        "$ref": "#/$defs/BotChannelParams"
+      },
+      "result": {
+        "$ref": "#/$defs/BotChannelOpenResponse"
       }
     },
     "rho/bot/channel/remove": {

@@ -655,6 +655,7 @@ impl ServedTools {
                 permission.mode,
                 permission.writes.clone(),
                 search_path,
+                /*channel*/ None,
             ))
             .session_id(self.session.clone())
             // The agent's model made the call: a tool holds back what only

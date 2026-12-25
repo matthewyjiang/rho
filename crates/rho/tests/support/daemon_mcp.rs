@@ -997,3 +997,47 @@ async fn a_host_starts_a_session_in_a_worktree_over_mcp() {
         sandbox.isolated.daemon_log()
     );
 }
+
+// Covers: the repositories an MCP host's `new` lists as its `worktree` reach
+// the daemon, which adds a worktree of each, and only those, in one folder;
+// an empty list is refused, not read as `true`.
+// Owner: rho mcp serve (stdio) over the session-control core.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_host_names_the_repositories_to_add_worktrees_of() {
+    let sandbox = Sandbox::new();
+    sandbox.set_permission_mode("bypass");
+    let workspace = elsewhere(&sandbox);
+    for repository in ["api", "docs", "src/web"] {
+        let repository = workspace.join(repository);
+        std::fs::create_dir_all(&repository).unwrap();
+        crate::git_repo::init_repo(&repository);
+    }
+    let host = stdio_server(&sandbox, "tool-call", &[], &[]).await;
+    let new = |workspace: PathBuf, worktree: Value| {
+        let arguments =
+            json!({"workspace": workspace, "prompt": bash("true"), "worktree": worktree});
+        call(&host, "new", arguments)
+    };
+
+    // It holds one repository, which `true` takes.
+    let none = new(workspace.join("src"), json!([])).await;
+    let started = new(workspace.clone(), json!(["src/web", "api"]))
+        .await
+        .unwrap();
+
+    let worktree = &started["worktree"];
+    let path = PathBuf::from(worktree["path"].as_str().expect("a worktree path"));
+    let branch = |repository: &str| {
+        crate::git_repo::git(&path.join(repository), &["branch", "--show-current"])
+    };
+    assert_eq!(
+        (
+            none.is_err(),
+            json!([branch("api"), branch("src/web")]),
+            path.join("docs").exists(),
+        ),
+        (true, json!([worktree["branch"], worktree["branch"]]), false),
+        "log:\n{}",
+        sandbox.isolated.daemon_log()
+    );
+}

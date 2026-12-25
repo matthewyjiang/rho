@@ -49,13 +49,9 @@ use super::{
     wire::state_event,
 };
 use crate::app::{
-    mesh::addressed::Addressed,
-    pull_requests::ForgeRegistry,
-    session_events::LiveEvents,
-    session_runtime::{SessionHandle, SessionRuntime},
-    triggers::Triggers,
+    mesh::addressed::Addressed, pull_requests::ForgeRegistry, session_events::LiveEvents,
+    session_runtime::SessionHandle, triggers::Triggers,
 };
-use crate::quiet_compaction::AGENT_LIFETIME;
 use engine::Engine;
 use errors::{being_deleted, ended_early, stopping, writing};
 use opening::EngineParts;
@@ -82,6 +78,7 @@ mod awaited;
 mod background;
 mod background_history;
 mod bot;
+mod bot_turns;
 mod browser;
 #[cfg(feature = "browser")]
 mod browser_drive;
@@ -190,6 +187,8 @@ mod workflows;
 mod worktree;
 mod worktree_delete;
 mod worktree_folder;
+mod worktree_repos;
+mod worktree_used;
 
 use super::settings::ConfigStore;
 use background::SessionBackground;
@@ -404,6 +403,9 @@ struct LoadedSession {
     /// Whether a prompt reopened it, rather than a client or the daemon: a
     /// client whose setup it has may be gone (see [`restart_resume`]).
     reopened_by_prompt: bool,
+    /// What it may do as a session that answers in a channel of the
+    /// machine's bot; `None` for any other (see [`bot_turns`]).
+    channel: Option<crate::app::bot::ChannelSession>,
     /// What a session on Claude Code runs on, for one its agent starts on
     /// the same; `None` on another runtime.
     claude_model: std::sync::Mutex<Option<started_agent::ClaudeModel>>,
@@ -552,6 +554,7 @@ impl LoadedSession {
             engine,
         } = parts;
         let runtime = engine.runtime();
+        let channel = bot::channel_of(&engine);
         let (turn_started, claude_model) = match &engine {
             Engine::Rho(_) => (false, None),
             Engine::Acp(turns) => (turns.turn_started(), turns.claude_model()),
@@ -573,6 +576,7 @@ impl LoadedSession {
             wake_held: AtomicBool::new(false),
             wake_held_for_prompt: AtomicBool::new(false),
             reopened_by_prompt: false,
+            channel,
             claude_model: std::sync::Mutex::new(claude_model),
             turn_started: AtomicBool::new(turn_started),
             cache_warm,
@@ -732,10 +736,12 @@ impl Sessions {
     /// No sessions yet; their turns are recorded in `jobs`, they keep
     /// their T3 wake watchers' files under `rho_home`, the daemon's Rho
     /// home, and their pull requests are read through `forges`.
-    pub(super) fn new(
+    /// `bot` is the machine's; none while that is off.
+    fn with_bot(
         jobs: Arc<JobRegistry>,
         rho_home: &Path,
         forges: impl Into<ForgeRegistry>,
+        bot: Option<crate::app::bot::Bots>,
     ) -> Arc<Self> {
         let stopping = CancellationToken::new();
         let subagents = Subagents::new(Arc::clone(&jobs), stopping.clone());
@@ -748,7 +754,7 @@ impl Sessions {
         let login = Arc::clone(forges.login());
         Arc::new_cyclic(|myself| Self {
             triggers: triggers::open(rho_home, myself, &jobs, &settings, &login),
-            bot: bot::open(rho_home, &jobs),
+            bot,
             myself: Weak::clone(myself),
             settings,
             subagents,
@@ -791,6 +797,7 @@ impl Sessions {
             rho_home: &self.rho_home,
             pull_requests: &self.pull_requests,
             triggers: &self.triggers,
+            bot: self.bot.as_ref(),
             browsers: self.browsers.as_ref(),
         }
     }
@@ -837,10 +844,7 @@ impl Sessions {
         let session = opened.engine.session_id().clone();
         self.keep_added_dirs(opened.engine.added_dirs().as_slice());
         let agent = opened.engine.job_agent();
-        let compacts_quiet = opened
-            .engine
-            .as_rho()
-            .is_some_and(SessionRuntime::agent_compacts_when_quiet);
+        let compacts_quiet = bot::quiet_lifetime(&opened.engine);
         // A saved session may need a new job. Only the opening knows
         // whether a refusal must discard a newly created file.
         let fresh = opened.freshness;
@@ -899,8 +903,8 @@ impl Sessions {
                     self.watch_background(&entry);
                     watch_browser(&entry);
                     self.watch_cache_warm(&entry);
-                    if compacts_quiet {
-                        entry.compact_when_quiet(AGENT_LIFETIME);
+                    if let Some(shortest) = compacts_quiet {
+                        entry.compact_when_quiet(shortest);
                     }
                     self.watch_child_questions(&entry);
                     if let Some(loaded) = tool_sources {

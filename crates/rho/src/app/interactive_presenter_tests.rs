@@ -106,6 +106,67 @@ fn todo_cards_project_streaming_arguments_and_completion_outcomes() {
     }
 }
 
+// Covers: a call that changes single checklist items shows its changes while
+// it runs and the whole list once it finished, live and on replay; a saved call
+// without the list still shows its changes.
+// Owner: interactive presenter argument-to-card mapping
+#[test]
+fn a_todo_changes_card_shows_the_whole_list_once_finished() {
+    use rho_protocol::display::{ToolCardStatus, ToolFact, ToolFamily, ToolHeader};
+
+    let call = ToolCall::new(
+        "todo-1".into(),
+        "todo".into(),
+        serde_json::json!({
+            "update": [
+                {"item": "insp", "status": "completed"},
+                {"item": "old", "status": "removed"}
+            ],
+            "add": [{"content": "verify", "status": "pending"}]
+        }),
+    );
+    let list = serde_json::json!({"todos": [
+        {"content": "inspect", "status": "completed"},
+        {"content": "implement", "status": "in_progress"},
+        {"content": "verify", "status": "pending"}
+    ]});
+    let card = |status, lines: [&str; 3]| {
+        ToolCard::new(status, ToolFamily::Form, ToolHeader::call("todo", None)).with_facts(
+            lines
+                .map(|text| ToolFact::Text { text: text.into() })
+                .to_vec(),
+        )
+    };
+    let changes = ["✓ insp", "− old", "○ verify"];
+    let whole = card(ToolCardStatus::Ok, ["✓ inspect", "▸ implement", "○ verify"]);
+
+    let mut presenter = InteractiveToolPresenter::new(PathBuf::from("."), Default::default());
+    let running = presenter.proposed(call.clone()).card;
+    pretty_assertions::assert_eq!(running, card(ToolCardStatus::Running, changes));
+    let output = rho_sdk::tool::ToolOutput::text("").with_structured_content(list.clone());
+    let (_, live) = presenter.finished(
+        &ToolCallId::from_string("todo-1").unwrap(),
+        &ToolCompletion::Completed(output),
+    );
+    let saved = crate::session::tree::ShownOutput {
+        call: "todo-1".into(),
+        newer: 0,
+        diff: None,
+        script_calls: None,
+        todo: Some(list),
+        surfaces: Vec::new(),
+    };
+    let replay = |shown| {
+        presenter
+            .historical(&call, /*ok*/ true, "", shown)
+            .presentation
+    };
+    pretty_assertions::assert_eq!(
+        [live.presentation, replay(Some(&saved)), replay(None)],
+        [whole.clone(), whole, card(ToolCardStatus::Ok, changes)].map(Into::into)
+    );
+}
+
 // Covers: a `sessions new` call's card keeps the agent family its builder
 // gives it through the presenter, live and on replay, so every client draws
 // it as an `agent` call's card, while other sessions calls stay default.

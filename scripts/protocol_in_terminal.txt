@@ -67,6 +67,7 @@ rho/bot/changed cli: rho bot add discord
 rho/bot/channel/add cli: rho bot channel add
 rho/bot/channel/can_read cli: rho bot can-read
 rho/bot/channel/level cli: rho bot access
+rho/bot/channel/open gap: opening a channel's session with the bot
 rho/bot/channel/remove cli: rho bot channel rm
 rho/bot/channel/writers cli: rho bot access
 rho/bot/channels cli: rho bot channel

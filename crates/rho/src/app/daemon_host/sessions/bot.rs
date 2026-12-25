@@ -1,19 +1,20 @@
 //! The machine's bot as its sessions see it (see `crate::app::bot`).
 
-use std::{future::Future, path::Path, sync::Arc};
+use std::{future::Future, path::Path, sync::Arc, time::Duration};
 
 use rho_protocol::{ErrorCode, RpcError};
 
-use super::{super::jobs::JobRegistry, errors::stopping, Sessions};
+use super::{super::jobs::JobRegistry, engine::Engine, errors::stopping, ForgeRegistry, Sessions};
 use crate::{
     agent::LEAD_AGENT_ID,
-    app::bot::{self, Bots, Refused},
+    app::bot::{self, Bots, ChannelSession, Refused},
     credential_store::UntrackedCredentialStore,
+    quiet_compaction::AGENT_LIFETIME,
 };
 
 /// The bot of the daemon at `rho_home`, whose sessions' jobs are `jobs`;
 /// none, and nothing read of it, while the bot is off.
-pub(super) fn open(rho_home: &Path, jobs: &Arc<JobRegistry>) -> Option<Bots> {
+fn open(rho_home: &Path, jobs: &Arc<JobRegistry>) -> Option<Bots> {
     if !bot::is_on() {
         return None;
     }
@@ -35,7 +36,35 @@ pub(super) fn open(rho_home: &Path, jobs: &Arc<JobRegistry>) -> Option<Bots> {
     ))
 }
 
+/// What `engine`'s session may do as one that answers in a channel.
+pub(super) fn channel_of(engine: &Engine) -> Option<ChannelSession> {
+    engine.as_rho()?.channel().cloned()
+}
+
+/// The shortest cache lifetime `engine`'s session is compacted under when
+/// it is quiet; `None` for one that isn't. One that answers in a channel
+/// lasts, so it is under each lifetime Rho knows.
+pub(super) fn quiet_lifetime(engine: &Engine) -> Option<Duration> {
+    let runtime = engine.as_rho()?;
+    match runtime.channel() {
+        Some(_) => Some(Duration::ZERO),
+        None => runtime
+            .agent_compacts_when_quiet()
+            .then_some(AGENT_LIFETIME),
+    }
+}
+
 impl Sessions {
+    /// [`Self::with_bot`], with the bot saved in `rho_home`.
+    pub(in crate::app::daemon_host) fn new(
+        jobs: Arc<JobRegistry>,
+        rho_home: &Path,
+        forges: impl Into<ForgeRegistry>,
+    ) -> Arc<Self> {
+        let bot = open(rho_home, &jobs);
+        Self::with_bot(jobs, rho_home, forges, bot)
+    }
+
     /// The bot, or the answer of a daemon that has none to offer.
     pub(in crate::app::daemon_host) fn bot(&self) -> Result<&Bots, RpcError> {
         self.bot
@@ -57,10 +86,14 @@ impl Sessions {
         Ok(done.ok_or_else(stopping)??)
     }
 
-    /// Keeps the bot connected until the daemon starts stopping.
-    pub(in crate::app::daemon_host) async fn run_bot(&self) {
+    /// Keeps the bot connected, and its channels answered, until the daemon
+    /// starts stopping.
+    pub(in crate::app::daemon_host) async fn run_bot(self: &Arc<Self>) {
         if let Some(bot) = &self.bot {
-            bot.run(self.stopping.cancelled()).await;
+            tokio::join!(
+                bot.run(self.stopping.cancelled()),
+                self.answer_channels(bot),
+            );
         }
     }
 }

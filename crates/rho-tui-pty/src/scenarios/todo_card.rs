@@ -10,6 +10,9 @@ use crate::{
 
 use super::{DEFAULT_SIZE, STARTUP, STREAM};
 
+/// Ticks one item, takes one off the list and adds one.
+const CHANGE: &str = r#"fixture tools call {"tool":"todo","arguments":{"update":[{"item":"implement","status":"completed"},{"item":"check tool","status":"removed"}],"add":[{"content":"report result","status":"in_progress"}]}}"#;
+
 pub(super) const TODO_CARD_SCENARIO: Scenario = Scenario::new(
     "todo_card",
     "Render native checklist statuses and overflow in Plan mode",
@@ -39,6 +42,25 @@ pub(super) const TODO_CARD_SCENARIO: Scenario = Scenario::new(
         Step::Key(Key::Ctrl('o')),
         Step::WaitTextGone {
             text: "remaining step 12",
+            timeout: STREAM,
+        },
+        // A call that changes single items shows the whole list too.
+        Step::SubmitText(CHANGE),
+        Step::WaitText {
+            text: "tools calls complete: 1",
+            timeout: STREAM,
+        },
+        Step::AssertText("✓ implement checklist"),
+        Step::AssertText("○ remaining step 4"),
+        Step::Key(Key::Ctrl('o')),
+        Step::WaitText {
+            text: "▸ report result",
+            timeout: STREAM,
+        },
+        Step::AssertText("○ remaining step 12"),
+        Step::Key(Key::Ctrl('o')),
+        Step::WaitTextGone {
+            text: "▸ report result",
             timeout: STREAM,
         },
         Step::ExitCommand,

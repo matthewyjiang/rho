@@ -67,6 +67,9 @@ impl LoadedSession {
         // Only what changed globally: a re-read that changed nothing, or
         // changed other settings, leaves the agent's own values alone.
         let changes = next.take_next_turn_settings(&applied, &global);
+        if self.channel.is_some() {
+            next.drop_xai_summarizer();
+        }
         let mut notices = Vec::new();
         let mut failed = false;
         // Compaction first: the advisor's rebuild reads `next`, which must

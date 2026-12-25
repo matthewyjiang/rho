@@ -58,7 +58,7 @@ impl Sessions {
         let read = self.read_saved(id, last.clone()).await;
         // Removed again however the read went.
         if let (Restored::ForReading, Some(record)) = (restored, &last) {
-            Self::end_read_checkout(record).await;
+            self.end_read_checkout(record).await;
         }
         read
     }

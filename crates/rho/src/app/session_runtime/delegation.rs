@@ -47,10 +47,11 @@ use tokio::sync::mpsc;
 use crate::{
     app::{
         background_delivery::{BackgroundDelivery, BackgroundSources, HeldNotices, Notices},
+        bot::ChannelSession,
         boundary_sources::BoundarySource,
         starter_report::StarterReport,
     },
-    display_transcript::DisplayTranscript,
+    display_transcript::{DisplayRow, DisplayTranscript},
     session::SessionPersistence,
 };
 
@@ -66,6 +67,9 @@ pub(super) struct Delegation {
     /// Where the prompt makes its reports, for a session that reports to
     /// its starter.
     report: Option<StarterReport>,
+    /// Reminds the prompt of an answer it owes, in a session that answers in
+    /// a channel of the machine's bot.
+    channel: Option<ChannelSession>,
     /// Display rows for each delivery offered to the runtime, when a host asked.
     displays: Option<mpsc::UnboundedSender<(UserInput, DisplayTranscript)>>,
 }
@@ -127,6 +131,7 @@ impl Delegation {
             prompt_started: Instant::now(),
             background_wait: wait,
             report: None,
+            channel: None,
             displays: None,
         })
     }
@@ -135,6 +140,12 @@ impl Delegation {
     /// reports to its starter.
     pub(super) fn ends_on(mut self, report: Option<StarterReport>) -> Self {
         self.report = report;
+        self
+    }
+
+    /// Reminds the prompt, before it ends, of an answer it owes in `channel`.
+    pub(super) fn answering(mut self, channel: Option<ChannelSession>) -> Self {
+        self.channel = channel;
         self
     }
 
@@ -183,6 +194,18 @@ impl Delegation {
         if held {
             let _ = request.respond(None).await;
             return;
+        }
+        if boundary == InputBoundary::BeforeCompletion {
+            let reminder = self.channel.as_ref().and_then(ChannelSession::reminder);
+            if let Some(reminder) = reminder {
+                let input = UserInput::text(reminder);
+                if let Some(sink) = &self.displays {
+                    let shown = DisplayRow::Notice("Reminded to answer in the channel".to_owned());
+                    let _ = sink.send((input.clone(), DisplayTranscript(vec![shown])));
+                }
+                let _ = request.respond(Some(input)).await;
+                return;
+            }
         }
         let (receipt, reservation, notices) = loop {
             // Subscribe before collecting so a finish between the snapshot
