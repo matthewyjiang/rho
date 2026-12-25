@@ -499,7 +499,8 @@ impl WorkflowRuntime {
         if needs_provider_credentials {
             crate::credential_store::initialize_from_config(&mut config, &config_path)?;
         }
-        let workspace = Workspace::new(&cwd)?.with_unrestricted_file_access();
+        let workspace =
+            permission_mode.tool_workspace(Workspace::new(&cwd)?.with_unrestricted_file_access());
         let hooks = crate::hooks::start_for_cwd(&cwd, environment.clone());
         let hook_engine = hooks.as_ref().map(|pipeline| Arc::clone(pipeline.engine()));
         let command_classifier = approvals

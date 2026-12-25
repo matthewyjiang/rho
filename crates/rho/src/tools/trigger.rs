@@ -15,7 +15,7 @@ use rho_sdk::{
         PreparedToolInvocation, Tool, ToolError, ToolErrorKind, ToolInvocation, ToolMetadata,
         ToolOutput, ToolPreparationContext, ToolPrepareFuture, ToolSecurity,
     },
-    CapabilityKind, CapabilityRequest, CapabilitySource, SessionControlTarget,
+    CapabilityKind, CapabilityRequest, CapabilitySource, SessionControlTarget, Workspace,
 };
 use serde::Deserialize;
 use serde_json::{json, Value};
@@ -132,7 +132,9 @@ fn refused(refused: Refused) -> ToolError {
 }
 
 impl TriggerTool {
-    fn parse(&self, arguments: Value) -> Result<Call, ToolError> {
+    /// The call `arguments` make. A folder they name follows the rules
+    /// of `workspace`, the session's.
+    fn parse(&self, arguments: Value, workspace: Option<&Workspace>) -> Result<Call, ToolError> {
         let arguments: Arguments =
             serde_json::from_value(arguments).map_err(|error| invalid(error.to_string()))?;
         if arguments.action == Action::List {
@@ -143,7 +145,7 @@ impl TriggerTool {
             .clone()
             .ok_or_else(|| invalid("`name` says which trigger"))?;
         Ok(match arguments.action {
-            Action::Add => Call::Add(Box::new(self.trigger(name, arguments)?)),
+            Action::Add => Call::Add(Box::new(self.trigger(name, arguments, workspace)?)),
             Action::Run => Call::Run(self.saved(&name)?),
             Action::Resume => Call::Resume(self.saved(&name)?),
             Action::Pause => Call::Pause(self.saved(&name)?),
@@ -157,7 +159,12 @@ impl TriggerTool {
         Ok(Box::new(trigger))
     }
 
-    fn trigger(&self, name: String, arguments: Arguments) -> Result<Trigger, ToolError> {
+    fn trigger(
+        &self,
+        name: String,
+        arguments: Arguments,
+        workspace: Option<&Workspace>,
+    ) -> Result<Trigger, ToolError> {
         let target =
             match (arguments.session, arguments.workspace) {
                 (None, None) => TriggerTarget::Session {
@@ -171,10 +178,17 @@ impl TriggerTool {
                     return Err(invalid("`workspace` is an absolute folder"))
                 }
                 // Resolved, so that what is approved is where it runs.
-                (None, Some(path)) => TriggerTarget::Workspace {
-                    path: crate::paths::canonicalize(&path)
-                        .map_err(|error| invalid(format!("{}: {error}", path.display())))?,
-                },
+                (None, Some(path)) => {
+                    if let Some(workspace) = workspace {
+                        workspace
+                            .resolve(&path)
+                            .map_err(|error| invalid(error.to_string()))?;
+                    }
+                    TriggerTarget::Workspace {
+                        path: crate::paths::canonicalize(&path)
+                            .map_err(|error| invalid(format!("{}: {error}", path.display())))?,
+                    }
+                }
                 (Some(_), Some(_)) => return Err(invalid(
                     "a trigger sends to one `session`, or to a new one in `workspace` each time",
                 )),
@@ -395,10 +409,10 @@ impl Tool for TriggerTool {
     fn prepare<'a>(
         &'a self,
         invocation: ToolInvocation,
-        _context: ToolPreparationContext,
+        context: ToolPreparationContext,
     ) -> ToolPrepareFuture<'a> {
         Box::pin(async move {
-            let call = self.parse(invocation.into_arguments())?;
+            let call = self.parse(invocation.into_arguments(), context.workspace())?;
             let capabilities = self.asks(&call).await?;
             let summary = summary(&call);
             let metadata = ToolMetadata::new().command_summary(summary.clone());

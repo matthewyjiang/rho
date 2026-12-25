@@ -650,7 +650,7 @@ impl ServedTools {
         };
         let permission = &wired.permission;
         let mut builder = ToolHost::builder()
-            .workspace(workspace)
+            .workspace(permission.mode.tool_workspace(workspace))
             .workspace_policy(AppPolicy::for_mode(
                 permission.mode,
                 permission.writes.clone(),

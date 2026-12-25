@@ -116,3 +116,34 @@ fn only_an_open_question_takes_an_answer() {
         .collect();
     assert_eq!(found, expected);
 }
+
+// Covers: a new session's folder, or the one a list is held to, taken on the
+// network where the calling session's tools take no network path.
+// Owner: session control's folders, on Windows.
+#[cfg(windows)]
+#[test]
+fn a_callers_folder_on_the_network_is_refused() {
+    let folder = tempfile::tempdir().unwrap();
+    let workspace = rho_sdk::Workspace::new(folder.path())
+        .unwrap()
+        .with_unrestricted_file_access()
+        .without_network_paths();
+    let caller = Caller {
+        tool_workspace: Some(workspace.clone()),
+        ..Caller::session(
+            SessionId::new("s"),
+            &crate::caller_context::CallerContext::ROOT,
+            Default::default(),
+            super::super::Limits::NONE,
+        )
+    };
+    let path = std::path::Path::new(r"\\localhost\C$\");
+    let refused = workspace.resolve(path).unwrap_err().to_string();
+
+    let error = canonical(&caller, path).unwrap_err();
+
+    assert_eq!(
+        error.to_string(),
+        ControlError::Invalid(refused).to_string()
+    );
+}

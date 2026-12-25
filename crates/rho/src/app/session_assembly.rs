@@ -324,7 +324,9 @@ where
     };
     let live_provider = Arc::clone(&provider);
     let workspace_root = sdk_options.workspace.root.clone();
-    let workspace = sdk_options.workspace.build_workspace(added_dirs)?;
+    let workspace = config
+        .permission_mode
+        .tool_workspace(sdk_options.workspace.build_workspace(added_dirs)?);
     let ToolsAndPrompt {
         tools: tool_set,
         prompt,
