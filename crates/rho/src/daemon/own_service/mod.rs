@@ -268,9 +268,21 @@ impl OwnService {
 
     /// Removes what [`Self::turn_off`] left for the daemon that ran in the
     /// service. That daemon calls it as the last thing it does: systemd
-    /// keeps the settings it read until told to reload.
+    /// keeps the settings it read until told to reload. It waits for no
+    /// command that changes the service, which could hang and the daemon's
+    /// end with it; what that leaves, the next daemon's start removes.
     pub(crate) fn remove_leftovers(&self) -> anyhow::Result<()> {
-        let _changing = self.lock()?;
+        let (lock, path) = self.lock_file()?;
+        match fs2::FileExt::try_lock_exclusive(&lock) {
+            Ok(()) => {}
+            Err(error) if lock::is_contended(&error) => {
+                tracing::info!("the rho service is being changed; not looking for its leftovers");
+                return Ok(());
+            }
+            Err(error) => {
+                return Err(error).with_context(|| format!("could not lock {}", path.display()))
+            }
+        }
         let files = self.files();
         if let Saved::Ours { record, .. } = Saved::of(&files)? {
             if record.off {
@@ -286,14 +298,19 @@ impl OwnService {
     /// Held while the service changes, so of two commands the last one wins
     /// whole.
     fn lock(&self) -> anyhow::Result<File> {
+        let (lock, path) = self.lock_file()?;
+        fs2::FileExt::lock_exclusive(&lock)
+            .with_context(|| format!("could not lock {}", path.display()))?;
+        Ok(lock)
+    }
+
+    /// The file whose lock says the service is being changed, and its path.
+    fn lock_file(&self) -> anyhow::Result<(File, PathBuf)> {
         self.paths.prepare_state_dir()?;
         let path = self.paths.service_lock();
-        let lock = || {
-            let file = platform::open_lock_file(&path)?;
-            fs2::FileExt::lock_exclusive(&file)?;
-            io::Result::Ok(file)
-        };
-        lock().with_context(|| format!("could not lock {}", path.display()))
+        let file = platform::open_lock_file(&path)
+            .with_context(|| format!("could not open {}", path.display()))?;
+        Ok((file, path))
     }
 }
 

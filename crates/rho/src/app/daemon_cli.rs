@@ -595,7 +595,6 @@ async fn run_foreground(
         let own_store = || crate::credential_store::current_selection(store_environment).backend;
         network.listen(paths, pipes, own_store, &shutdown)
     });
-    let listened = listening.is_some();
     // `stop_requested` is when the stop was asked for, whether by `rho
     // daemon stop` or a signal: the turns' drain budget runs from then, and
     // only a restart's from when the requests in flight finished.
@@ -702,11 +701,7 @@ async fn run_foreground(
             served.release().map_err(Into::into)
         }
     };
-    // The network's own reads of the credential store are on no connection
-    // the host hears of, and one can hang, as on a keychain that asks.
-    if host.abandoned_reads() || listened {
-        exit_past_abandoned_reads(i32::from(ended.is_err()));
-    }
+    exit_past_blocked_threads(i32::from(ended.is_err()));
     ended
 }
 
@@ -746,20 +741,22 @@ fn remove_service_leftovers(paths: &DaemonPaths) {
     }
 }
 
-/// How long a stopped daemon's process may take to end where a read it no
-/// longer waits for may still run.
+/// How long a stopped daemon's process may take to end where a blocking
+/// thread no one waits for any more still runs.
 //
 // Tripwire: ending the runtime drops every task at once and then waits for
-// its blocking threads, which finish in milliseconds unless one runs such a
-// read, as a list of the sessions on a slow disk, for minutes.
-const ABANDONED_READS_GRACE: Duration = Duration::from_secs(2);
+// its blocking threads, which finish in milliseconds unless one hangs: a
+// list of the sessions on a slow disk, for minutes, or the daemon's own read
+// of a credential store whose keychain asks, for good.
+const BLOCKED_THREADS_GRACE: Duration = Duration::from_secs(2);
 
-/// Exits with `code` [`ABANDONED_READS_GRACE`] from now, unless the process
-/// ended by then. Another daemon may already run, but whoever watches this
-/// process, as a service manager does, would think it never stopped.
-fn exit_past_abandoned_reads(code: i32) {
+/// Exits with `code` [`BLOCKED_THREADS_GRACE`] from now, unless the process
+/// ended by then, so whatever must finish has to be waited for before.
+/// Another daemon may already run, but whoever watches this process, as a
+/// service manager does, would think it never stopped.
+fn exit_past_blocked_threads(code: i32) {
     std::thread::spawn(move || {
-        std::thread::sleep(ABANDONED_READS_GRACE);
+        std::thread::sleep(BLOCKED_THREADS_GRACE);
         std::process::exit(code);
     });
 }

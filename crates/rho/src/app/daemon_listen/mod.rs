@@ -44,7 +44,8 @@ use crate::daemon::{DaemonPaths, Ending, Pipes, Shutdown};
 const RETRY_INTERVAL: Duration = Duration::from_secs(1);
 
 /// How long a stopping daemon waits for the requests under way on the
-/// addresses it listened on, beside its sessions' own wait.
+/// addresses it listened on, and to take back its record of them, beside its
+/// sessions' own wait.
 //
 // A pairing, the slowest of them, took 10 ms at most with the file store and
 // 38 ms with gnome-keyring (50 each, one Linux machine), and none of 240
@@ -203,7 +204,7 @@ impl Network {
         let recorded = Arc::new(RecordedAddresses {
             state_dir: paths.state_dir.clone(),
             backend,
-            addresses: tokio::sync::Mutex::default(),
+            addresses: Arc::new(Mutex::new(Some(Vec::new()))),
         });
         // One for all, so more addresses hold no more connections open.
         let newcomers = Newcomers::new(ServerLog::Daemon);
@@ -332,7 +333,13 @@ impl Address {
         let bound = listener.local_addr()?;
         // Before the first connection, as a bridge does: whatever acts on
         // its devices reads the store it reads.
-        self.recorded.add(bound).await?;
+        tokio::select! {
+            biased;
+            // The record can hang, as while another process holds its lock.
+            // The socket is there all the same, to be handed on.
+            () = self.shutdown.requested() => return Ok(listener),
+            added = self.recorded.add(bound) => added?,
+        }
         tracing::info!(address = %bound, "listening for other machines");
         *self.state.now() = Now::Listening(bound);
         let served = self
@@ -340,7 +347,10 @@ impl Address {
             .serve(&listener, &self.newcomers, self.shutdown.requested())
             .await;
         if let Err(error) = served {
-            self.recorded.remove(bound).await;
+            tokio::select! {
+                () = self.shutdown.requested() => {}
+                () = self.recorded.remove(bound) => {}
+            }
             return Err(error).context("it stopped taking connections");
         }
         Ok(listener)
@@ -348,48 +358,56 @@ impl Address {
 }
 
 /// The addresses the daemon is recorded as the bridge on
-/// ([`bridge_store`]).
+/// ([`bridge_store`]). A change of the record can hang, and runs on when
+/// whoever asked for it no longer waits.
 struct RecordedAddresses {
     state_dir: PathBuf,
     backend: CredentialStoreBackend,
-    addresses: tokio::sync::Mutex<Vec<SocketAddr>>,
+    /// Held while the record changes, so only ever locked where blocking is
+    /// fine. `None` once the daemon took its addresses back: a change that
+    /// comes later must not record them again.
+    addresses: Arc<Mutex<Option<Vec<SocketAddr>>>>,
 }
 
 impl RecordedAddresses {
     async fn add(&self, address: SocketAddr) -> anyhow::Result<()> {
-        let mut addresses = self.addresses.lock().await;
-        let mut with = addresses.clone();
-        with.push(address);
-        self.record(with.clone()).await?;
-        *addresses = with;
-        Ok(())
+        self.record(address, /*listens*/ true).await
     }
 
     async fn remove(&self, address: SocketAddr) {
-        let mut addresses = self.addresses.lock().await;
-        addresses.retain(|recorded| *recorded != address);
-        if let Err(error) = self.record(addresses.clone()).await {
+        if let Err(error) = self.record(address, /*listens*/ false).await {
             tracing::warn!(%address, "could not take back a listening address: {error:#}");
         }
     }
 
-    async fn record(&self, addresses: Vec<SocketAddr>) -> anyhow::Result<()> {
+    async fn record(&self, address: SocketAddr, listens: bool) -> anyhow::Result<()> {
         let (state_dir, backend) = (self.state_dir.clone(), self.backend);
+        let addresses = Arc::clone(&self.addresses);
         tokio::task::spawn_blocking(move || {
+            let mut addresses = addresses.lock().unwrap_or_else(PoisonError::into_inner);
+            let addresses = addresses.as_mut().context("the daemon is stopping")?;
+            addresses.retain(|recorded| *recorded != address);
+            let mut now = addresses.clone();
+            now.extend(listens.then_some(address));
             let daemon = Recording {
                 backend,
                 pid: std::process::id(),
                 predecessor: None,
             };
-            bridge_store::record(&state_dir, daemon, &addresses)
+            bridge_store::record(&state_dir, daemon, &now)?;
+            *addresses = now;
+            Ok(())
         })
         .await?
     }
 
-    /// Takes back every address, as the daemon stops serving.
+    /// Takes back every address, for good, as the daemon stops serving.
     async fn withdraw(&self) {
         let state_dir = self.state_dir.clone();
+        let addresses = Arc::clone(&self.addresses);
         let withdrawn = tokio::task::spawn_blocking(move || {
+            let mut addresses = addresses.lock().unwrap_or_else(PoisonError::into_inner);
+            *addresses = None;
             bridge_store::withdraw(&state_dir, std::process::id())
         });
         if let Err(error) = withdrawn.await.map_err(Into::into).and_then(|done| done) {
@@ -409,8 +427,12 @@ pub(super) struct Listening {
 impl Listening {
     /// Ends serving, once the daemon closed its connections: waits at most
     /// [`CLOSE_TIMEOUT`] for the requests under way, such as a pairing whose
-    /// code is spent. Returns the sockets of a daemon about to restart,
-    /// which still hold the connections made meanwhile.
+    /// code is spent, and as long to take back the record of its addresses.
+    /// One not taken back names a process that is gone, or is written anew
+    /// by a restarted daemon that listens; one that no longer does, with the
+    /// same pid, is taken for a bridge until it ends. Returns the sockets of
+    /// a daemon about to restart, which still hold the connections made
+    /// meanwhile.
     pub(super) async fn close(self) -> Vec<TcpListener> {
         let Self {
             bridge,
@@ -419,7 +441,8 @@ impl Listening {
             watching,
         } = self;
         watching.abort();
-        // Each ended as the daemon was asked to stop.
+        // Each ends as the daemon is asked to stop, whatever it waits for
+        // then, and cut off would lose its socket.
         let mut sockets = Vec::new();
         while let Some(served) = serving.join_next().await {
             match served {
@@ -428,7 +451,15 @@ impl Listening {
                 Err(error) => tracing::error!(%error, "serving a network address broke off"),
             }
         }
-        let (left, ()) = tokio::join!(bridge.settle(CLOSE_TIMEOUT), recorded.withdraw());
+        let (left, withdrawn) = tokio::join!(
+            bridge.settle(CLOSE_TIMEOUT),
+            tokio::time::timeout(CLOSE_TIMEOUT, recorded.withdraw()),
+        );
+        if withdrawn.is_err() {
+            tracing::warn!(
+                "no longer waiting to take back where the daemon listened after CLOSE_TIMEOUT ({CLOSE_TIMEOUT:?}); another process may hold the lock of the bridge's record"
+            );
+        }
         if left > 0 {
             tracing::warn!(
                 left,

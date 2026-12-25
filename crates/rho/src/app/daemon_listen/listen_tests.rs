@@ -11,7 +11,8 @@ use rho_protocol::{
     NetworkStatus,
 };
 use rho_providers::credentials::{
-    CredentialError, CredentialResult, CredentialStore, MemoryCredentialStore,
+    CredentialError, CredentialResult, CredentialStore, CredentialStoreBackend,
+    MemoryCredentialStore,
 };
 use tokio::{
     io::AsyncReadExt as _,
@@ -23,10 +24,10 @@ use tokio_tungstenite::{
     MaybeTlsStream, WebSocketStream,
 };
 
-use super::{take_over, AddressState, NetworkState, Now};
+use super::{take_over, AddressState, NetworkState, Now, RecordedAddresses};
 use crate::{
     app::{
-        daemon_http::{hosted::HostedBridge, tokens::DaemonTokenSet},
+        daemon_http::{bridge_store, hosted::HostedBridge, tokens::DaemonTokenSet},
         http_newcomers::Newcomers,
         mcp_server::{shared_reads::READ_PATIENCE, token_store::Accounts},
         mesh::store::{DialToken, LinkSet, Linked},
@@ -340,4 +341,27 @@ fn an_address_of_any_port_leaves_a_socket_to_the_one_that_names_it() {
     });
 
     assert_eq!(taken, [Some(on[1]), Some(on[0])]);
+}
+
+// Covers: an address still being recorded as the daemon stops, which no one
+// waits for any more, is not recorded after the daemon took them all back.
+// Owner: daemon_listen's `RecordedAddresses`.
+#[tokio::test]
+async fn an_address_is_not_recorded_after_they_were_taken_back() {
+    let home = tempfile::tempdir().unwrap();
+    let recorded = RecordedAddresses {
+        state_dir: home.path().to_owned(),
+        backend: CredentialStoreBackend::File,
+        addresses: Arc::new(Mutex::new(Some(Vec::new()))),
+    };
+    let listening = || bridge_store::recorded(home.path()).unwrap().unwrap();
+    let address = |port| SocketAddr::from(([127, 0, 0, 1], port));
+    recorded.add(address(1)).await.unwrap();
+    let before = listening();
+    recorded.withdraw().await;
+    let withdrawn = listening();
+    assert_ne!(withdrawn, before);
+
+    assert!(recorded.add(address(2)).await.is_err());
+    assert_eq!(listening(), withdrawn);
 }
