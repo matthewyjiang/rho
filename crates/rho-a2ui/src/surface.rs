@@ -1,6 +1,8 @@
 //! A surface: the components an agent placed on it, its data model, and the
 //! catalog its components and calls default to.
 
+use std::collections::BTreeMap;
+
 use serde_json::Value;
 
 use crate::component::Component;
@@ -21,9 +23,29 @@ pub struct Surface {
     pub(crate) data: DataModel,
     /// In the order they arrived; an update keeps a component's place.
     pub(crate) components: Vec<Component>,
+    /// Where each component is in `components`, by its id.
+    places: BTreeMap<String, usize>,
 }
 
 impl Surface {
+    /// A surface without components or data, as `create` sets it up.
+    pub(crate) fn new(
+        id: String,
+        default_catalog: Option<String>,
+        send_data_model: bool,
+        metadata: Option<Metadata>,
+    ) -> Self {
+        Self {
+            id,
+            default_catalog,
+            send_data_model,
+            metadata,
+            data: DataModel::default(),
+            components: Vec::new(),
+            places: BTreeMap::new(),
+        }
+    }
+
     /// The surface id.
     #[must_use]
     pub fn id(&self) -> &str {
@@ -63,7 +85,19 @@ impl Surface {
     /// The component `id`.
     #[must_use]
     pub fn component(&self, id: &str) -> Option<&Component> {
-        self.components.iter().find(|component| component.id == id)
+        self.components.get(*self.places.get(id)?)
+    }
+
+    /// Puts `component` in the place of the one with its id, which it
+    /// returns, or after all others.
+    pub(crate) fn place(&mut self, component: Component) -> Option<Component> {
+        if let Some(&place) = self.places.get(&component.id) {
+            return Some(std::mem::replace(&mut self.components[place], component));
+        }
+        self.places
+            .insert(component.id.clone(), self.components.len());
+        self.components.push(component);
+        None
     }
 
     /// Writes `value` at `path`, as a two-way binding does when the user
