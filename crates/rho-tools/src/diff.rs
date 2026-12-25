@@ -1,6 +1,7 @@
 use similar::TextDiff;
 
-const MAX_DIFF_INPUT_BYTES: usize = 128 * 1024;
+/// Texts longer than this together are not compared line by line.
+pub(super) const MAX_DIFF_INPUT_BYTES: usize = 128 * 1024;
 const LARGE_DIFF_MESSAGE: &str = "Diff omitted: file is too large.";
 pub(super) const UNREADABLE_FILE_DIFF_MESSAGE: &str =
     "Diff omitted: existing file could not be read.";

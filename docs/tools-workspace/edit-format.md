@@ -21,7 +21,8 @@ UTF-8 sources that the edit tool can express.
 
 `str_replace` takes `path`, `old_string`, `new_string`, and an optional
 `replace_all`. By default `old_string` must match exactly once; with
-`replace_all` every match is replaced. Matching treats CRLF and LF newlines as
+`replace_all` every match is replaced. An ambiguous match fails and names the
+lines it found. Matching treats CRLF and LF newlines as
 equal, and the write keeps the file's existing newline style.
 
 ## `apply_patch`
@@ -49,6 +50,15 @@ targets must not exist.
 `grep` content mode groups `N | text` match previews under each path. Rich
 documents and images are not text-editable; see
 [documents and images](/tools-workspace/documents-and-images).
+
+After an edit, the agent reads what it can't already know: how many lines the
+file has now, the numbers of the lines that changed, and each changed place
+with two lines around it. The middle of a long replacement is what the agent
+just sent, so the result names those lines instead of repeating them. When
+there are too many places to show, the result says how many it leaves out. `write`
+returns only the line count. If an editor connected over ACP changed the text
+as it saved, for example by formatting it, every one of these tools says so and
+shows the lines that differ from what the agent sent.
 
 Unified diffs are tool metadata for UI cards. They are not repeated in
 model-facing content. In the interactive TUI, added and removed lines wash
