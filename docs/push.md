@@ -43,6 +43,19 @@ The notification waits out a **grace period** first and goes only if the request
 
 **Delivery** is HTTP/2 to Apple's endpoint for the device's environment, with an ES256 provider token signed by your key and renewed every 40 minutes. A `429` or `5xx`, or no answer, is retried 5 times with a doubling gap from 1 second; anything else is not. When APNs answers `410 Unregistered` or `400 BadDeviceToken`, the device's token is dead and its registration is dropped; the app registers again when it next runs. The daemon logs failures by device name, never with a token or the payload.
 
+### What waits on a surface
+
+An agent can also leave something on a [surface](/tools-workspace#surfaces) that waits for you, and end its turn. The daemon sends one notification for that too, after the same grace period, and only if something that began to wait within it still does.
+
+Any agent can mark as much as it likes, so these hold it back:
+
+- **One for everything new.** What begins to wait during the grace period joins the same notification, which names the first and says how many more there are.
+- **Then none until you come back** to the session: you open it, prompt or steer it, answer a request, or act on a surface. Having the session on screen as its turn ends doesn't count: the daemon ignores a `rho/session/seen` that comes within about 5 seconds of the session's job changing `state` for this. It learns that you opened the session only from a client that says so each time ([seen sessions](/protocol#seen-sessions)).
+- **Only for something new.** A surface written again, a part that comes back under its id, a reload and a restart send nothing. The daemon remembers the last 256 parts of each session.
+- **Not for a session you put away:** one you snoozed, or marked done with nothing happening in it since.
+
+If the daemon stops during the grace period, the next one waits a whole one again and then sends. What begins to wait while push is off is never sent later.
+
 ## Registering a device
 
 A device registers itself with `rho/device/push/register` ([protocol](/protocol#pairing-a-device)):
@@ -66,7 +79,7 @@ Nothing in a registration names who sends. Today the daemon sends with your own 
 
 ## The notification
 
-The daemon sends one notification per waiting spell of a session, when it needs a person: an approval, a plan approval, a question, or a secret. Apple, which carries it, sees the clear part only:
+The daemon sends one notification per waiting spell of a session, when it needs a person: an approval, a plan approval, a question, or a secret. It sends another kind for [what waits on a surface](#what-waits-on-a-surface). Apple, which carries it, sees the clear part only:
 
 ```json
 {
@@ -90,6 +103,7 @@ The daemon sends one notification per waiting spell of a session, when it needs 
   | `rho.plan` | Leaving plan mode | None: open the app, where the person picks the permission mode to carry the plan out in |
   | `rho.question` | Questions for you | None: open the app |
   | `rho.secret` | A secret an MCP server reads | None: open the app |
+  | `rho.surface` | None: something waits on a surface | None: open the app |
 
   Actions that answer from the lock screen are marked to need the device unlocked (`.authenticationRequired`), and answer with `rho/session/answer` through the bridge, with the `session` and `request` the sealed content names, and its `fingerprint` echoed. A notification can sit on the lock screen while its request closes and the daemon reloads the session or restarts. A daemon that names the `unique_input_ids` feature never gives a request's number to another request of the session, so such an answer gets `InputNotOpen` rather than approve a different request, and the app opens instead. A daemon that names the `answer_fingerprints` feature also refuses an answer whose `fingerprint` isn't what the open request asks, with `FingerprintMismatch`, and leaves that request open; the app opens instead then too ([answering from a notification](/protocol#answering-from-a-notification)). The app never computes a fingerprint: it echoes the one it got. An earlier daemon ignores `fingerprint`, so the app answers from the lock screen only on a connection whose hello names `answer_fingerprints`, and otherwise opens.
 - **`thread-id`** groups a session's notifications: the session's id, or its SHA-256 when over 64 bytes. It's opaque, but it is in the clear.
@@ -101,7 +115,7 @@ The request carries these headers:
 | --- | --- | --- |
 | `apns-push-type` | `alert` | A notification the person sees. |
 | `apns-topic` | the setup's `--topic` | The app it's for. |
-| `apns-collapse-id` | the session's id (its SHA-256 when over 64 bytes) | A newer notification about a session replaces an older one. |
+| `apns-collapse-id` | the session's id (its SHA-256 when over 64 bytes) | A newer notification about a session's requests replaces an older one. One about its surfaces has an id of its own, so it replaces only its own kind, never a request you can still answer. |
 | `apns-expiration` | now + 1 hour | Apple keeps trying a device it can't reach for an hour. Past that, "needs you" is likely stale: you've answered elsewhere or the turn moved on. |
 | `apns-priority` | `10` | Delivered at once. |
 
@@ -124,6 +138,14 @@ The request carries these headers:
 | `choices` | The answers the notification offers, in order: a tool approval's Allow once and Deny. Absent for any other request, which is answered in the app. |
 
 Later versions may add fields; a device ignores ones it doesn't know.
+
+A `rho.surface` notification holds a [`SurfacePushContent`] instead, version 2, sealed the same way:
+
+```json
+{"v": 2, "session": "sess-1", "title": "Release 3.32", "question": "Where should secrets be stored? (and 2 more)"}
+```
+
+It names no request, so there is nothing to answer from the lock screen. An app that reads only version 1 shows the clear alert. Read `v` first: it says which of the two the rest is. In Rust, `rho_protocol::open_surface_push` opens it.
 
 **Sealing** is HPKE ([RFC 9180](https://www.rfc-editor.org/rfc/rfc9180)) in base mode with the suite DHKEM(X25519, HKDF-SHA256), HKDF-SHA256, ChaCha20-Poly1305 (KEM `0x0020`, KDF `0x0001`, AEAD `0x0003`), single-shot:
 
@@ -165,3 +187,4 @@ A device's opener can check itself against this vector. Its keys are those of RF
 All keys and bytes are unpadded base64url. A real sender draws `ikmE` at random for every notification; only the vector fixes it.
 
 [`PushContent`]: https://docs.rs/rho-protocol/latest/rho_protocol/struct.PushContent.html
+[`SurfacePushContent`]: https://docs.rs/rho-protocol/latest/rho_protocol/struct.SurfacePushContent.html
