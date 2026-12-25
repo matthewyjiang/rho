@@ -314,6 +314,11 @@ async fn prompt_for_approval(
         }
         ApprovalConcurrency::Concurrent => None,
     };
+    let reason = match request.purpose() {
+        None => reason,
+        Some(purpose) if reason.is_empty() => purpose.to_owned(),
+        Some(purpose) => format!("{purpose} ({reason})"),
+    };
     let approval_request = ApprovalRequest::new(request.clone(), reason)
         .with_tool_call_id(tool_call_id.cloned())
         .with_context(services.approval_context(cancellation));

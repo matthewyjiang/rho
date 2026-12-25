@@ -245,7 +245,7 @@ pub trait Service: SettingsService + Send + Sync {
     ///
     /// # Next major
     ///
-    /// NEXT_MAJOR(rho-protocol): fold SessionPromptQuery::from into PromptAuthor as Session { id } and remove SessionPromptQuery, SessionPromptQueried and Service::answer_prompt_query.
+    /// NEXT_MAJOR(rho-protocol): fold SessionPromptQuery::from into PromptAuthor as Session { id }, add unattended to SessionPromptParams and remove SessionPromptQuery, SessionPromptQueried and Service::answer_prompt_query.
     fn answer_prompt_query(
         &self,
         query: SessionPromptQuery,
@@ -686,7 +686,7 @@ pub trait Service: SettingsService + Send + Sync {
     ///
     /// # Next major
     ///
-    /// NEXT_MAJOR(rho-protocol): add after_entry, window and defer_tool_output to SessionAttachParams and SessionObserveParams, and resumed_after and earlier to SessionAttachResponse, and remove SessionAttachQuery, SessionObserveQuery, SessionAttachAnswer, SessionAttachQueried, SessionObserveQueried, Service::attach_session_query and Service::observe_session_query.
+    /// NEXT_MAJOR(rho-protocol): add after_entry, window and defer_tool_output to SessionAttachParams and SessionObserveParams, unattended to SessionAttachParams, and resumed_after, earlier and missing to SessionAttachResponse, and remove SessionAttachQuery, SessionObserveQuery, SessionAttachAnswer, SessionAttachQueried, SessionObserveQueried, Service::attach_session_query and Service::observe_session_query.
     fn attach_session_query(
         &self,
         query: SessionAttachQuery,
@@ -702,7 +702,7 @@ pub trait Service: SettingsService + Send + Sync {
     ///
     /// # Next major
     ///
-    /// NEXT_MAJOR(rho-protocol): add after_entry, window and defer_tool_output to SessionAttachParams and SessionObserveParams, and resumed_after and earlier to SessionAttachResponse, and remove SessionAttachQuery, SessionObserveQuery, SessionAttachAnswer, SessionAttachQueried, SessionObserveQueried, Service::attach_session_query and Service::observe_session_query.
+    /// NEXT_MAJOR(rho-protocol): add after_entry, window and defer_tool_output to SessionAttachParams and SessionObserveParams, unattended to SessionAttachParams, and resumed_after, earlier and missing to SessionAttachResponse, and remove SessionAttachQuery, SessionObserveQuery, SessionAttachAnswer, SessionAttachQueried, SessionObserveQueried, Service::attach_session_query and Service::observe_session_query.
     fn observe_session_query(
         &self,
         query: SessionObserveQuery,

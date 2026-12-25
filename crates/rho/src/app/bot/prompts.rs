@@ -2,8 +2,6 @@
 //! things are then. It comes after the text of the agent `bot`, which a person
 //! may write and which is empty otherwise, so it holds with any.
 
-use std::path::PathBuf;
-
 use serde_json::json;
 
 use super::{
@@ -16,13 +14,13 @@ pub(super) fn channel(
     name: &str,
     discord: &Discord,
     channel: &Channel,
-    folders: &[PathBuf],
+    folders: &[String],
     memory: &Memory,
 ) -> String {
     let owner = &discord.owner;
     let folders: String = folders
         .iter()
-        .map(|folder| format!("\n- {}", folder.display()))
+        .map(|folder| format!("\n- {folder}"))
         .collect();
     let kept = kept(memory);
     format!(

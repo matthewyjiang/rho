@@ -24,6 +24,7 @@ use crate::{
         session_events::card,
     },
     display_transcript::{DisplayRow, NotificationRow},
+    hooks::Presence,
     paths::BotPlace,
 };
 
@@ -50,7 +51,10 @@ impl Sessions {
     async fn show_bot_approvals_now(&self, bot: &Bots) {
         let is_chat = |session: &Arc<LoadedSession>| matches!(&session.bot, Some(bot @ BotSession::Chat(_)) if bot.is_current());
         if !bot.open_approvals().is_empty() && !self.loaded().values().any(is_chat) {
-            if let Err(error) = self.bot_session(bot, BotPlace::Chat).await {
+            // The person sees a question that waits once they open the chat,
+            // if it can't open without them.
+            let opened = self.bot_session(bot, BotPlace::Chat, Presence::NobodyThere);
+            if let Err(error) = opened.await {
                 tracing::warn!(%error, "could not open the private chat, where the bot asks something");
             }
         }

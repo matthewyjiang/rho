@@ -76,6 +76,8 @@ rho/bot/channels cli: rho bot channel
 rho/bot/discord/add cli: rho bot add discord
 rho/bot/discord/remove gap: taking the bot off Discord and keeping it
 rho/bot/get cli: rho bot
+rho/bot/linked/folder no: between machines
+rho/bot/linked/read no: between machines
 rho/bot/open cli: rho bot chat
 rho/bot/remove cli: rho bot rm
 rho/bot/set cli: rho bot set

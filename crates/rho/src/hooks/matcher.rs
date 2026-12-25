@@ -9,8 +9,46 @@
 pub enum ToolMatcherError {
     Empty,
     BlankPattern,
-    UnsupportedGlob { pattern: String },
-    UnknownTool { pattern: String },
+    UnsupportedGlob {
+        pattern: String,
+    },
+    UnknownTool {
+        pattern: String,
+    },
+    /// A tool of a server the user set up, which no hook can name.
+    ServerTool {
+        pattern: String,
+        kind: ServerTools,
+    },
+}
+
+/// Which servers' tools a pattern names.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ServerTools {
+    Mcp,
+    OpenApi,
+}
+
+impl ServerTools {
+    /// The kind whose tools `pattern` names, by the prefix they all have.
+    fn named_by(pattern: &str) -> Option<Self> {
+        if pattern.starts_with("mcp__") {
+            Some(Self::Mcp)
+        } else if pattern.starts_with("openapi__") {
+            Some(Self::OpenApi)
+        } else {
+            None
+        }
+    }
+}
+
+impl std::fmt::Display for ServerTools {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str(match self {
+            Self::Mcp => "MCP",
+            Self::OpenApi => "OpenAPI",
+        })
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -99,6 +137,12 @@ fn parse_pattern(pattern: &str, canonical: &[&str]) -> Result<Pattern, ToolMatch
     let trimmed = pattern.trim();
     if trimmed.is_empty() {
         return Err(ToolMatcherError::BlankPattern);
+    }
+    if let Some(kind) = ServerTools::named_by(trimmed) {
+        return Err(ToolMatcherError::ServerTool {
+            pattern: trimmed.to_owned(),
+            kind,
+        });
     }
     let Some(prefix) = trimmed.strip_suffix('*') else {
         if trimmed.contains('*') {

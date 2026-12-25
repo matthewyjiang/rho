@@ -7,8 +7,13 @@ use std::sync::Arc;
 use rho_protocol::{RpcError, SessionAttachAnswer, SessionAttachQuery, Subscription, Surfaces};
 
 use super::{
-    attach_response, grant, host_prompt, open::OpenWith, reopen::FirstTurn, restart_resume, setup,
-    turn::TurnTask, ResumeFrom, Sessions,
+    attach_response,
+    grant::{self, OpenWith},
+    host_prompt,
+    reopen::FirstTurn,
+    restart_resume, setup,
+    turn::TurnTask,
+    ResumeFrom, Sessions,
 };
 
 impl Sessions {
@@ -25,6 +30,7 @@ impl Sessions {
             after_entry,
             window,
             defer_tool_output,
+            unattended,
             ..
         } = query;
         // Taken under the turn lock a prompt starts its turn under, so an
@@ -42,11 +48,14 @@ impl Sessions {
             .as_ref()
             .map(setup::host_prompt)
             .transpose()?;
-        let with = OpenWith::under(
+        let mut with = OpenWith::under(
             grant::asked(/*named*/ None, &params.environment)?,
             &params.environment,
             params.setup,
         )?;
+        if unattended {
+            with = with.watched_like(None);
+        }
         // A turn the restart interrupted continues first, so the client
         // attaches to the turn that continues it.
         let (session, (resumed, attached)) = self
@@ -94,6 +103,8 @@ impl Sessions {
             }
             .spawn_daemon(restart_resume::resume_turn());
         }
-        Ok(attach_response(&session.workspace, attached))
+        let (answer, subscription) = attach_response(&session.workspace, attached);
+        let missing = session.environment.watch().reported();
+        Ok((answer.with_missing(missing), subscription))
     }
 }

@@ -774,7 +774,7 @@
           "description": "What it would do."
         },
         "reason": {
-          "description": "Why the policy asks, in its words.",
+          "description": "Why it asks: what the tool says it is for, or the policy's own reason.\nEmpty when neither says.",
           "type": "string"
         },
         "source": {
@@ -1665,8 +1665,19 @@
           "description": "The channel's id.",
           "type": "string"
         },
+        "machine": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/DaemonId"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The linked machine the folder is on, which has to name\n[`super::DaemonFeature::LinkedBot`]. Absent for the daemon's own."
+        },
         "path": {
-          "description": "An absolute path. A folder of Rho's own is refused, except a lead's.",
+          "description": "An absolute path. A folder of Rho's own is refused, except a lead's.\nOn a linked `machine` it may also start with `~`, its home there.",
           "type": "string"
         }
       },
@@ -1944,7 +1955,19 @@
             "null"
           ]
         },
+        "machine": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/DaemonIdentity"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The linked machine it is on, by the name it had last. Absent for one\non the daemon's own."
+        },
         "path": {
+          "description": "Its path, on `machine` if there is one.",
           "type": "string"
         }
       },
@@ -1982,6 +2005,301 @@
       ],
       "description": "What an account may do in a channel. Protocol minors may add levels."
     },
+    "BotLinkedFolder": {
+      "description": "A folder the caller's bot may use.",
+      "properties": {
+        "lead": {
+          "description": "The name of the lead whose folder it is, if it is one's.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "path": {
+          "description": "The folder with every link on its way resolved. This is what the\nbot's machine keeps, and sends with [`BOT_LINKED_READ`].",
+          "type": "string"
+        },
+        "shown": {
+          "description": "The same as its person reads it: from `~` under their home. Never for\na channel.",
+          "type": "string"
+        },
+        "work": {
+          "$ref": "#/$defs/BotLinkedWork"
+        }
+      },
+      "required": [
+        "path",
+        "shown",
+        "work"
+      ],
+      "type": "object"
+    },
+    "BotLinkedFolderParams": {
+      "description": "Params of [`BOT_LINKED_FOLDER`].",
+      "properties": {
+        "folder": {
+          "description": "A path on the machine asked: absolute, or from `~`, its home.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "folder"
+      ],
+      "type": "object"
+    },
+    "BotLinkedFolderResponse": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/BotLinkedFolder",
+          "description": "The bot may read it, once its person allows a channel that.",
+          "properties": {
+            "kind": {
+              "const": "allowed",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "The link lets the caller start no sessions here, so its bot reads\nnothing either.",
+          "properties": {
+            "kind": {
+              "const": "sessions_off",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "It is in none of the folders the link is limited to.",
+          "properties": {
+            "kind": {
+              "const": "outside_link",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "It isn't there, is no folder, or is one no channel may read, such as\na whole home or a folder of Rho's own that isn't a lead's.",
+          "properties": {
+            "kind": {
+              "const": "not_readable",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Any other value: one a later protocol minor adds.",
+          "properties": {
+            "kind": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object",
+          "x-rho-other": true
+        }
+      ],
+      "description": "Result of [`BOT_LINKED_FOLDER`]. Protocol minors may add kinds."
+    },
+    "BotLinkedReadParams": {
+      "description": "Params of [`BOT_LINKED_READ`].",
+      "properties": {
+        "arguments": {
+          "additionalProperties": true,
+          "description": "The tool's other arguments, as the model gave them. A pattern for\nfile names in them is held to what `path` is, and a `path` in them is\n[`BotLinkedReadResponse::BadArguments`].",
+          "type": "object"
+        },
+        "folder": {
+          "description": "A [`BotLinkedFolder::path`].",
+          "type": "string"
+        },
+        "max_bytes": {
+          "description": "The most bytes of text to answer with. The machine asked answers with\nfewer if its own limit is lower.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "path": {
+          "description": "What to read or search, relative to `folder` with `/` between its\nparts; absent for the folder itself. An absolute one, or one with a\n`..`, is [`BotLinkedReadResponse::Nothing`].",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "tool": {
+          "$ref": "#/$defs/BotReadTool"
+        }
+      },
+      "required": [
+        "folder",
+        "tool",
+        "max_bytes"
+      ],
+      "type": "object"
+    },
+    "BotLinkedReadResponse": {
+      "anyOf": [
+        {
+          "description": "What the tool answers, its paths relative to the folder.",
+          "properties": {
+            "content": {
+              "type": "string"
+            },
+            "kind": {
+              "const": "read",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "content"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Nothing is there, or nothing a channel may see: which of the two, it\ndoesn't say.",
+          "properties": {
+            "kind": {
+              "const": "nothing",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "The link no longer lets the caller read the folder, or the folder\nisn't what it was when it was allowed.",
+          "properties": {
+            "kind": {
+              "const": "not_allowed",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "kind": {
+              "const": "bad_arguments",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "kind": {
+              "const": "too_slow",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Any other value: one a later protocol minor adds.",
+          "properties": {
+            "kind": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object",
+          "x-rho-other": true
+        }
+      ],
+      "description": "Result of [`BOT_LINKED_READ`]. It holds no error's text: the bot's machine\nhas a sentence of its own for each kind. Protocol minors may add kinds."
+    },
+    "BotLinkedWork": {
+      "anyOf": [
+        {
+          "description": "A session the caller starts there now opens in `mode`, which the\nlink's grant already lowered if it had to.",
+          "properties": {
+            "kind": {
+              "const": "possible",
+              "type": "string"
+            },
+            "mode": {
+              "$ref": "#/$defs/PermissionMode"
+            }
+          },
+          "required": [
+            "kind",
+            "mode"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "The folder is in no Git repository, so it has no worktrees.",
+          "properties": {
+            "kind": {
+              "const": "no_repository",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "The link is limited to certain folders, and a worktree lies outside\nthem.",
+          "properties": {
+            "kind": {
+              "const": "no_worktrees",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Any other value: one a later protocol minor adds.",
+          "properties": {
+            "kind": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object",
+          "x-rho-other": true
+        }
+      ],
+      "description": "Whether the bot may start work in a folder, once its person approved it:\na session in a new worktree. Protocol minors may add kinds."
+    },
     "BotOpenParams": {
       "description": "Params of [`BOT_OPEN`].",
       "type": "object"
@@ -2002,6 +2320,24 @@
         "folder"
       ],
       "type": "object"
+    },
+    "BotReadTool": {
+      "anyOf": [
+        {
+          "enum": [
+            "read_file",
+            "grep",
+            "glob"
+          ],
+          "type": "string"
+        },
+        {
+          "description": "Any other value: one a later protocol minor adds.",
+          "type": "string",
+          "x-rho-other": true
+        }
+      ],
+      "description": "A tool that reads for a channel. Protocol minors may add tools."
     },
     "BotRemoveParams": {
       "description": "Params of [`BOT_REMOVE`].",
@@ -5679,6 +6015,11 @@
           "type": "string"
         },
         {
+          "const": "linked_bot",
+          "description": "It serves `rho/bot/linked/*`, so the bot of a machine it is linked\nwith can use folders here.\n\n# Next major\n\nNEXT_MAJOR(rho-protocol): drop the LinkedBot feature gate; every daemon serves rho/bot/linked/*.",
+          "type": "string"
+        },
+        {
           "const": "repo_worktrees",
           "description": "It adds a worktree for a session whose `cwd` is in no repository but\nholds some: one of each repository named, on one branch, under one\nfolder the session works in\n([`super::SessionNewQuery::worktree_repos`]). An\nearlier daemon refuses such a `cwd` with\n[`crate::ErrorCode::SessionOpenFailed`] and ignores\n`worktree_repos`, so a client offers a worktree for a folder of\nrepositories only once the daemon names this.\n\n# Next major\n\nNEXT_MAJOR(rho-protocol): drop the RepoWorktrees feature gate; every daemon adds a worktree of each repository named in a folder of them.\n\nA daemon of an earlier minor refuses the folder, so a client tells\none that takes it by this name until then.",
           "type": "string"
@@ -5820,7 +6161,7 @@
           "description": "Which daemon answered, as [`super::HelloAnswer::identity`] says. Absent from\na daemon that predates it.\n\n# Next major\n\nNEXT_MAJOR(rho-protocol): add clients, network, service and a required identity to DaemonStatus and remove DaemonStatusAnswer, StatusAnswered and Service::answer_status.\n\n[`DaemonStatus`] cannot take a field in a minor, so the identity\ntravels here, optional, until then. [`crate::serve_connection`]\nfills it from [`crate::Service::identity`] when\n[`crate::Service::answer_status`] left it empty."
         },
         "in_progress": {
-          "description": "How many things stopping or restarting the daemon would interrupt:\nthe jobs counted in `jobs`, logins, runtime installs\n([`super::RUNTIME_INSTALL`]) and guest pack installs\n([`super::GUEST_INSTALL`]) under way, and sessions with work of\ntheir own, such as a background process. Zero is what the daemon\nwaits for before it upgrades in place.",
+          "description": "How many things stopping or restarting the daemon would interrupt:\nthe jobs counted in `jobs`, logins, runtime installs\n([`super::RUNTIME_INSTALL`]) and guest pack installs\n([`super::GUEST_INSTALL`]) under way, sessions being opened, and\nsessions with work of their own, such as a background process. Zero\nis what the daemon waits for before it upgrades in place.",
           "format": "uint64",
           "minimum": 0,
           "type": "integer"
@@ -9522,7 +9863,7 @@
         },
         {
           "const": "disabled",
-          "description": "Its file loads, but another hooks file a session would load is\ninvalid, so a session runs no hooks at all. Only\n[`crate::HOOKS_LIST`] sends it.",
+          "description": "Its file loads, but another hooks file a session would load is\ninvalid, so a session runs no hooks at all. Only a daemon of an\nearlier minor sends it, in [`crate::HOOKS_LIST`].\n\nNEXT_MAJOR(rho-protocol): remove HookStatus::Disabled, which no daemon sends since one wrong hooks file stopped switching off the other.",
           "type": "string"
         },
         {
@@ -9763,6 +10104,13 @@
           },
           "type": "array"
         },
+        "missing": {
+          "description": "The entries of a `loaded` file that do not run because something in\nthem is wrong, in file order; `hooks` lists the others.",
+          "items": {
+            "$ref": "#/$defs/MissingHook"
+          },
+          "type": "array"
+        },
         "path": {
           "type": "string"
         },
@@ -9890,7 +10238,7 @@
           "type": "object"
         },
         {
-          "description": "A session loads it and runs its hooks.",
+          "description": "A session loads it and runs its hooks, but for those in\n[`HooksFile::missing`].",
           "properties": {
             "type": {
               "const": "loaded",
@@ -9903,7 +10251,7 @@
           "type": "object"
         },
         {
-          "description": "It parses and would load, but the file at `by` is `invalid`, so a\nsession runs no hooks at all, this file's included.",
+          "description": "It parses and would load, but the file at `by` is `invalid`, so a\nsession runs no hooks at all, this file's included. Only a daemon of\nan earlier minor sends it.\n\nNEXT_MAJOR(rho-protocol): remove HooksFileStatus::Disabled, which no daemon sends since one wrong hooks file stopped switching off the other.",
           "properties": {
             "by": {
               "type": "string"
@@ -9920,7 +10268,7 @@
           "type": "object"
         },
         {
-          "description": "The project's file, which a session skips because the client does\nnot trust the project; `error` says why it could not be read or\nparsed, when it could not, without the path [`HooksFile::path`]\ngives.",
+          "description": "The project's file, which a session skips because the client does\nnot trust the project; `error` says why it could not be read or\nparsed, or else what is wrong in its first wrong entry, without the\npath [`HooksFile::path`] gives.",
           "properties": {
             "error": {
               "type": [
@@ -9939,7 +10287,7 @@
           "type": "object"
         },
         {
-          "description": "A file a session would load could not be read or parsed; `error`\nsays why, without the path [`HooksFile::path`] gives. A session then\nruns no hooks at all: the other file, if it would load, is\n`disabled`.",
+          "description": "A file a session would load could not be read or parsed; `error`\nsays why, without the path [`HooksFile::path`] gives. A session runs\nnone of its hooks.",
           "properties": {
             "error": {
               "type": "string"
@@ -10939,7 +11287,7 @@
       "description": "What a [`SettingKind::Integer`] counts."
     },
     "InvalidHooksFile": {
-      "description": "A hooks file that loads but could not be read or validated.",
+      "description": "A hooks file a reload refuses.",
       "properties": {
         "error": {
           "description": "What is wrong with it, as rho words it, without its `path`.",
@@ -14989,6 +15337,36 @@
         }
       ],
       "description": "Who wrote a user message, when the person did not. A message without\none is the person's, or comes from a daemon that does not name\n[`super::DaemonFeature::MessageOrigins`]. Protocol minors may add kinds,\nand fields to each kind: build one with [`Self::session`],\n[`Self::discord`] or [`Self::rho`], and match a kind with `..`."
+    },
+    "MissingHook": {
+      "description": "An entry of a hooks file, or a whole file, that does not run because\nsomething in it is wrong. Every other entry and file still does.",
+      "properties": {
+        "error": {
+          "description": "What is wrong, as rho words it, naming the entry but not the `path`.",
+          "type": "string"
+        },
+        "hook": {
+          "description": "The entry's id, as its file gives it. Absent for a file that could\nnot be read, and for an entry whose id is what is wrong.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "may_block": {
+          "description": "Whether it blocks tools, or may: rho cannot always tell.",
+          "type": "boolean"
+        },
+        "path": {
+          "description": "The hooks file.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "path",
+        "error",
+        "may_block"
+      ],
+      "type": "object"
     },
     "ModelChoice": {
       "description": "One model a session may switch to.\n\n# Next major\n\nNEXT_MAJOR(rho-protocol): mark ModelChoice #[non_exhaustive] and build it with a constructor, so a part added in a minor breaks no struct literal or destructuring.\n\nIts fields are public and it is not `#[non_exhaustive]`, so `reasoning`,\nadded in a minor as [`StartedSessionDefaults::runtime`] was, breaks Rust\nclients that build it with a struct literal or destructure it without\n`..`; the wire only gained an optional field.",
@@ -21514,7 +21892,7 @@
       "type": "object"
     },
     "SessionAttachAnswer": {
-      "description": "What a [`super::SESSION_ATTACH`] or [`super::SESSION_OBSERVE`] answer\ncarries: [`SessionAttachResponse`], flat, and what that struct cannot take\nin a protocol minor. A client that reads only [`SessionAttachResponse`]\nignores the rest.\n\n# Next major\n\nNEXT_MAJOR(rho-protocol): add after_entry, window and defer_tool_output to SessionAttachParams and SessionObserveParams, and resumed_after and earlier to SessionAttachResponse, and remove SessionAttachQuery, SessionObserveQuery, SessionAttachAnswer, SessionAttachQueried, SessionObserveQueried, Service::attach_session_query and Service::observe_session_query.\n\n`SessionAttachResponse` has only public fields and is not\n`#[non_exhaustive]`, so a field is a major change. Until then the schema\npublishes both methods' result as this type.",
+      "description": "What a [`super::SESSION_ATTACH`] or [`super::SESSION_OBSERVE`] answer\ncarries: [`SessionAttachResponse`], flat, and what that struct cannot take\nin a protocol minor. A client that reads only [`SessionAttachResponse`]\nignores the rest.\n\n# Next major\n\nNEXT_MAJOR(rho-protocol): add after_entry, window and defer_tool_output to SessionAttachParams and SessionObserveParams, unattended to SessionAttachParams, and resumed_after, earlier and missing to SessionAttachResponse, and remove SessionAttachQuery, SessionObserveQuery, SessionAttachAnswer, SessionAttachQueried, SessionObserveQueried, Service::attach_session_query and Service::observe_session_query.\n\n`SessionAttachResponse` has only public fields and is not\n`#[non_exhaustive]`, so a field is a major change. Until then the schema\npublishes both methods' result as this type.",
       "properties": {
         "background": {
           "description": "The session's background work when the attachment began; a later\n[`super::SessionEvent::Background`] replaces it.",
@@ -21538,6 +21916,13 @@
           "description": "The input requests open when the attachment began, oldest first:\nwhat a client may answer even when the replay no longer holds the\nevents that opened them (#1660). The replay may repeat some; an\ninput request's id names it.",
           "items": {
             "$ref": "#/$defs/InputRequest"
+          },
+          "type": "array"
+        },
+        "missing": {
+          "description": "What the session runs without because a hooks file is wrong, as its\nhooks report lists it ([`super::SessionHooksReport::missing`]), which\na daemon refuses during a turn. A client that shows it tells the\nperson at once. Empty from a daemon of an earlier minor, and for a\nsession the client only observes.",
+          "items": {
+            "$ref": "#/$defs/MissingHook"
           },
           "type": "array"
         },
@@ -21617,7 +22002,7 @@
       "type": "object"
     },
     "SessionAttachQuery": {
-      "description": "What [`super::SESSION_ATTACH`] reads: [`SessionAttachParams`], flat, and\nwhat that struct cannot take in a protocol minor. A daemon that reads\nonly [`SessionAttachParams`] ignores the rest.\n\n# Next major\n\nNEXT_MAJOR(rho-protocol): add after_entry, window and defer_tool_output to SessionAttachParams and SessionObserveParams, and resumed_after and earlier to SessionAttachResponse, and remove SessionAttachQuery, SessionObserveQuery, SessionAttachAnswer, SessionAttachQueried, SessionObserveQueried, Service::attach_session_query and Service::observe_session_query.\n\n`SessionAttachParams` has only public fields and is not\n`#[non_exhaustive]`, so a field is a major change. Until then the schema\npublishes [`super::SESSION_ATTACH`] with this type, and a client sends\nit with [`super::SessionAttachQueried`].",
+      "description": "What [`super::SESSION_ATTACH`] reads: [`SessionAttachParams`], flat, and\nwhat that struct cannot take in a protocol minor. A daemon that reads\nonly [`SessionAttachParams`] ignores the rest.\n\n# Next major\n\nNEXT_MAJOR(rho-protocol): add after_entry, window and defer_tool_output to SessionAttachParams and SessionObserveParams, unattended to SessionAttachParams, and resumed_after, earlier and missing to SessionAttachResponse, and remove SessionAttachQuery, SessionObserveQuery, SessionAttachAnswer, SessionAttachQueried, SessionObserveQueried, Service::attach_session_query and Service::observe_session_query.\n\n`SessionAttachParams` has only public fields and is not\n`#[non_exhaustive]`, so a field is a major change. Until then the schema\npublishes [`super::SESSION_ATTACH`] with this type, and a client sends\nit with [`super::SessionAttachQueried`].",
       "properties": {
         "after": {
           "anyOf": [
@@ -21662,6 +22047,10 @@
         "setup": {
           "$ref": "#/$defs/SessionSetup",
           "description": "The client's choices for the session if this attach reopens it. A\nsession the daemon has loaded keeps its own, and one a prompt\nreopened has none."
+        },
+        "unattended": {
+          "description": "As [`super::SessionNewQuery::unattended`], for a session this attach\nreopens. One that is loaded is attached to as it is.",
+          "type": "boolean"
         },
         "window": {
           "anyOf": [
@@ -23916,10 +24305,10 @@
       "type": "object"
     },
     "SessionHooksReport": {
-      "description": "The session's hooks and their recent activity.\n\nThe report reads the hooks files again but leaves the session's hooks as\nthey are: a session runs the hooks it loaded when it opened, or when its\nhooks were last reloaded. Each hook's [`HookStatus`] says whether the\nsession runs it as its file now defines it.",
+      "description": "The session's hooks and their recent activity.\n\nThe report reads the hooks files again but leaves the session's hooks as\nthey are: a session runs the hooks it loaded when it opened, or when its\nhooks were last reloaded. Each hook's [`HookStatus`] says whether the\nsession runs it as its file now defines it.\n\n# Next major\n\nNEXT_MAJOR(rho-protocol): mark SessionHooksReport #[non_exhaustive] and build it with a constructor, so a part added in a minor breaks no struct literal or destructuring.\n\nIts fields are public and it is not `#[non_exhaustive]`, so `missing`,\nadded in a minor, breaks Rust code that builds it with a struct literal,\nas a client's fake daemon does, or destructures it without `..`; the wire\nonly gained an optional field.",
       "properties": {
         "enabled": {
-          "description": "Whether the session runs hooks: false when it started without them,\nbecause none were configured, they failed to load, or a hook started\nthe session. Its report still lists what its files define.",
+          "description": "Whether the session runs hooks: false when it started without them,\nbecause none were configured or a hook started the session. Its\nreport still lists what its files define.",
           "type": "boolean"
         },
         "files": {
@@ -23945,7 +24334,14 @@
               "type": "null"
             }
           ],
-          "description": "A hooks file that loads but could not be read or validated now. A\nsession runs no part of a policy it cannot read whole, so while it is\ninvalid the session keeps the hooks it runs, and the report lists\nthose."
+          "description": "A hooks file that now may miss a blocking hook: it could not be read,\nor an entry of it that blocks tools, or may, is wrong. A reload is\nrefused while it is, so the session keeps the hooks it runs, and the\nreport lists those."
+        },
+        "missing": {
+          "description": "What the session runs without because a hooks file is wrong, as of\nwhen it loaded its hooks, and what the sessions and subagents it\nstarted do. A person should see it for as long as it is listed:\n[`MissingHook::may_block`] says whether a tool may run that a hook\nwould have stopped. Reloading the hooks once the file is right clears\nit. Empty from a daemon of an earlier minor.",
+          "items": {
+            "$ref": "#/$defs/MissingHook"
+          },
+          "type": "array"
         },
         "recent_activity": {
           "description": "The latest hook invocations, oldest first. rho keeps a bounded\nnumber of them.",
@@ -24807,10 +25203,10 @@
       "description": "A server's startup outcome in a session."
     },
     "SessionNewQuery": {
-      "description": "What [`SESSION_NEW`]'s params carry: [`SessionNewParams`], flat, and\nwhat that struct cannot take in a protocol minor. A client that sends\nonly [`SessionNewParams`] opens a session on the runtime its `agent`\nnames, rho's own loop by default; one that sends this type asks with\n[`super::SessionNewQueried`].\n\n# Next major\n\nNEXT_MAJOR(rho-protocol): add runtime, runtime_options and permission_mode to SessionNewParams and remove SessionNewQuery, SessionNewQueried and Service::new_session_query.\n\n`SessionNewParams` has only public fields and is not\n`#[non_exhaustive]`, so a field is a major change. Until then the schema\npublishes [`SESSION_NEW`]'s params as this type.",
+      "description": "What [`super::SESSION_NEW`]'s params carry: [`SessionNewParams`], flat, and\nwhat that struct cannot take in a protocol minor. A client that sends\nonly [`SessionNewParams`] opens a session on the runtime its `agent`\nnames, rho's own loop by default; one that sends this type asks with\n[`super::SessionNewQueried`].\n\n# Next major\n\nNEXT_MAJOR(rho-protocol): add runtime, runtime_options, permission_mode and unattended to SessionNewParams and remove SessionNewQuery, SessionNewQueried and Service::new_session_query.\n\n`SessionNewParams` has only public fields and is not\n`#[non_exhaustive]`, so a field is a major change. Until then the schema\npublishes [`super::SESSION_NEW`]'s params as this type.",
       "properties": {
         "agent": {
-          "description": "The agent the session runs as, by id, one of the workspace's as\n`rho --agent` finds them; absent, the default agent. One the\nworkspace does not define, or that cannot run as a session's own\nagent, is [`crate::ErrorCode::SessionOpenFailed`]; one whose\ndefinition names another runtime than rho's, except that runtime's\nbuilt-in agent, is [`crate::ErrorCode::AgentNotForSessions`]. What\nruns the agent is [`SessionNewQuery::runtime`]. A session reopened\nlater runs as the agent, and on the runtime, it was saved with.",
+          "description": "The agent the session runs as, by id, one of the workspace's as\n`rho --agent` finds them; absent, the default agent. One the\nworkspace does not define, or that cannot run as a session's own\nagent, is [`crate::ErrorCode::SessionOpenFailed`]; one whose\ndefinition names another runtime than rho's, except that runtime's\nbuilt-in agent, is [`crate::ErrorCode::AgentNotForSessions`]. What\nruns the agent is [`super::SessionNewQuery::runtime`]. A session reopened\nlater runs as the agent, and on the runtime, it was saved with.",
           "type": [
             "string",
             "null"
@@ -24901,12 +25297,16 @@
           ],
           "description": "The linked machine whose call starts this session with no session\nof its own, as an outside agent's call there does: what\n[`Self::started_by`] names for a session's call, and never sent\nwith it. The daemon takes it only from the linked machine it names\n([`crate::Caller::bridge_peer`]), refusing one that names another\nmachine, or comes with `started_by`, with\n[`crate::ErrorCode::InvalidParams`], and records it as the new\nsession's [`super::JobSummary::started_by_machine`] and\n[`super::DetailedSessionSummary::started_by_machine`]. A daemon that\ndoes not name [`super::DaemonFeature::MachineStarter`] ignores it.\n\nNEXT_MAJOR(rho-protocol): name a session's starter with one field that is a session address or a machine, and remove SessionNewQuery::started_by_machine."
         },
+        "unattended": {
+          "description": "Whether nobody is there to see a warning as the session opens, as\nfor `rho run --detach`, or the client shows none. The session then\ndoes not open while a hook that blocks tools may be missing\n([`super::MissingHook::may_block`]):\n[`crate::ErrorCode::SessionOpenFailed`], naming the file and the\nentry. A session another session starts follows its starter instead.\nA daemon of an earlier minor ignores it.",
+          "type": "boolean"
+        },
         "worktree": {
-          "description": "Whether the session works in a git worktree of its own (#1673), so\nsessions in one repository cannot overwrite each other's edits. The\ndaemon adds a worktree of the repository `cwd` is in, on a new\nbranch, under its rho home, and opens the session at `cwd`'s place in\nit. The branch starts from the `origin` remote's default branch,\nfetched first, or from the repository's `HEAD` when there is no\n`origin`, the fetch fails or takes over 30 seconds, or the daemon's\n`git.worktree_from_remote` is off. A `cwd` in no git repository that\nholds some, up to two folders below it, gets one of each that\n[`SessionNewQuery::worktree_repos`] names, or of its only one. A `cwd` in no git\nrepository that holds none, or one git cannot add a worktree of, is\n[`crate::ErrorCode::SessionOpenFailed`]. The daemon's own pass\nremoves the worktree once it is clean, merged, not locked, and unused\nfor a day, and [`super::WORKTREE_PRUNE`] does without waiting the\nday. Either keeps its branch, and the daemon adds the worktree back\nwhen the session reopens; [`SessionNewResponse::worktree`] and\n[`super::JobSummary::worktree`] name it.",
+          "description": "Whether the session works in a git worktree of its own (#1673), so\nsessions in one repository cannot overwrite each other's edits. The\ndaemon adds a worktree of the repository `cwd` is in, on a new\nbranch, under its rho home, and opens the session at `cwd`'s place in\nit. The branch starts from the `origin` remote's default branch,\nfetched first, or from the repository's `HEAD` when there is no\n`origin`, the fetch fails or takes over 30 seconds, or the daemon's\n`git.worktree_from_remote` is off. A `cwd` in no git repository that\nholds some, up to two folders below it, gets one of each that\n[`super::SessionNewQuery::worktree_repos`] names, or of its only one. A `cwd` in no git\nrepository that holds none, or one git cannot add a worktree of, is\n[`crate::ErrorCode::SessionOpenFailed`]. The daemon's own pass\nremoves the worktree once it is clean, merged, not locked, and unused\nfor a day, and [`super::WORKTREE_PRUNE`] does without waiting the\nday. Either keeps its branch, and the daemon adds the worktree back\nwhen the session reopens; [`SessionNewResponse::worktree`] and\n[`super::JobSummary::worktree`] name it.",
           "type": "boolean"
         },
         "worktree_repos": {
-          "description": "For a [`SessionNewParams::worktree`] session whose `cwd` is in no git\nrepository: those it holds to add a worktree of, by their folders\nrelative to `cwd` with `/` between parts, up to two below it; empty,\nthe one it holds. All are on one new branch, under one new folder\nthat holds each at its place in `cwd`, which the session works in and\n[`SessionNewResponse::worktree`] names. All are added or none.\n\nA name `cwd` does not hold, none for a `cwd` that holds several (the\nmessage names them), two checkouts of one repository, a `cwd` in a\nrepository, or names without `worktree`, is\n[`crate::ErrorCode::InvalidParams`]. A daemon that does not name\n[`super::DaemonFeature::RepoWorktrees`] ignores it.",
+          "description": "For a [`SessionNewParams::worktree`] session whose `cwd` is in no git\nrepository: those it holds to add a worktree of, by their folders\nrelative to `cwd` with `/` between parts, up to two below it; empty,\nthe one it holds. All are on one new branch, under one new folder\nthat holds each at its place in `cwd`, which the session works in and\n[`super::SessionNewResponse::worktree`] names. All are added or none.\n\nA name `cwd` does not hold, none for a `cwd` that holds several (the\nmessage names them), two checkouts of one repository, a `cwd` in a\nrepository, or names without `worktree`, is\n[`crate::ErrorCode::InvalidParams`]. A daemon that does not name\n[`super::DaemonFeature::RepoWorktrees`] ignores it.",
           "items": {
             "type": "string"
           },
@@ -24948,7 +25348,7 @@
       "type": "object"
     },
     "SessionObserveQuery": {
-      "description": "What [`super::SESSION_OBSERVE`] reads: [`SessionObserveParams`], flat,\nwith [`SessionAttachQuery`]'s `after_entry`, `window` and\n`defer_tool_output` beside it. A\nsession observed unloaded has no stream, so it resumes from an entry\nalone, and resets without one.\n\n# Next major\n\nNEXT_MAJOR(rho-protocol): add after_entry, window and defer_tool_output to SessionAttachParams and SessionObserveParams, and resumed_after and earlier to SessionAttachResponse, and remove SessionAttachQuery, SessionObserveQuery, SessionAttachAnswer, SessionAttachQueried, SessionObserveQueried, Service::attach_session_query and Service::observe_session_query.\n\n`SessionObserveParams` has only public fields and is not\n`#[non_exhaustive]`, so a field is a major change. Until then the schema\npublishes [`super::SESSION_OBSERVE`] with this type, and a client sends\nit with [`super::SessionObserveQueried`].",
+      "description": "What [`super::SESSION_OBSERVE`] reads: [`SessionObserveParams`], flat,\nwith [`SessionAttachQuery`]'s `after_entry`, `window` and\n`defer_tool_output` beside it. A\nsession observed unloaded has no stream, so it resumes from an entry\nalone, and resets without one.\n\n# Next major\n\nNEXT_MAJOR(rho-protocol): add after_entry, window and defer_tool_output to SessionAttachParams and SessionObserveParams, unattended to SessionAttachParams, and resumed_after, earlier and missing to SessionAttachResponse, and remove SessionAttachQuery, SessionObserveQuery, SessionAttachAnswer, SessionAttachQueried, SessionObserveQueried, Service::attach_session_query and Service::observe_session_query.\n\n`SessionObserveParams` has only public fields and is not\n`#[non_exhaustive]`, so a field is a major change. Until then the schema\npublishes [`super::SESSION_OBSERVE`] with this type, and a client sends\nit with [`super::SessionObserveQueried`].",
       "properties": {
         "after": {
           "anyOf": [
@@ -25262,7 +25662,7 @@
       "type": "object"
     },
     "SessionPromptQuery": {
-      "description": "What [`super::SESSION_PROMPT`]'s params carry: [`SessionPromptParams`],\nflat, and what that struct cannot take in a protocol minor. A client\nthat sends only [`SessionPromptParams`] prompts as the person; one that\nsends this type asks with [`super::SessionPromptQueried`].\n\n# Next major\n\nNEXT_MAJOR(rho-protocol): fold SessionPromptQuery::from into PromptAuthor as Session { id } and remove SessionPromptQuery, SessionPromptQueried and Service::answer_prompt_query.\n\n`SessionPromptParams` has only public fields and is not\n`#[non_exhaustive]`, so a field is a major change. Until then the schema\npublishes [`super::SESSION_PROMPT`]'s params as this type.",
+      "description": "What [`super::SESSION_PROMPT`]'s params carry: [`SessionPromptParams`],\nflat, and what that struct cannot take in a protocol minor. A client\nthat sends only [`SessionPromptParams`] prompts as the person; one that\nsends this type asks with [`super::SessionPromptQueried`].\n\n# Next major\n\nNEXT_MAJOR(rho-protocol): fold SessionPromptQuery::from into PromptAuthor as Session { id }, add unattended to SessionPromptParams and remove SessionPromptQuery, SessionPromptQueried and Service::answer_prompt_query.\n\n`SessionPromptParams` has only public fields and is not\n`#[non_exhaustive]`, so a field is a major change. Until then the schema\npublishes [`super::SESSION_PROMPT`]'s params as this type.",
       "properties": {
         "author": {
           "$ref": "#/$defs/PromptAuthor",
@@ -25334,6 +25734,10 @@
             "integer",
             "null"
           ]
+        },
+        "unattended": {
+          "description": "As [`super::SessionNewQuery::unattended`], for a session this prompt\nreopens. One that is loaded runs as it is, and one another session\nprompts follows that session instead.",
+          "type": "boolean"
         }
       },
       "required": [
@@ -28308,7 +28712,7 @@
       "description": "A hooks file the session did not load because it does not trust the\nproject.",
       "properties": {
         "error": {
-          "description": "Why the file could not be read or parsed, when it could not, without\nits `path`. Its hooks are then not listed.",
+          "description": "What is wrong in the file, without its `path`: why it could not be\nread or parsed, so none of its hooks are listed, or else its first\nwrong entry, which alone is not.",
           "type": [
             "string",
             "null"
@@ -33586,6 +33990,22 @@
       },
       "result": {
         "$ref": "#/$defs/BotState"
+      }
+    },
+    "rho/bot/linked/folder": {
+      "params": {
+        "$ref": "#/$defs/BotLinkedFolderParams"
+      },
+      "result": {
+        "$ref": "#/$defs/BotLinkedFolderResponse"
+      }
+    },
+    "rho/bot/linked/read": {
+      "params": {
+        "$ref": "#/$defs/BotLinkedReadParams"
+      },
+      "result": {
+        "$ref": "#/$defs/BotLinkedReadResponse"
       }
     },
     "rho/bot/open": {

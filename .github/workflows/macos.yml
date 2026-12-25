@@ -52,6 +52,8 @@ jobs:
           # Clippy's check build shares little with the test build.
           shared-key: clippy-macos-latest
           save-if: ${{ github.ref == 'refs/heads/main' }}
+      - name: Keep the cached packages
+        uses: ./.github/actions/keep-packages
       - name: Run Clippy
         run: cargo clippy --workspace --all-targets --all-features --locked -- -D warnings
 
@@ -67,6 +69,8 @@ jobs:
         with:
           shared-key: workspace-tests-macos-latest
           save-if: ${{ github.ref == 'refs/heads/main' }}
+      - name: Keep the cached packages
+        uses: ./.github/actions/keep-packages
       - name: Install cargo-nextest
         uses: taiki-e/install-action@v2
         with:

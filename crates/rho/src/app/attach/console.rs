@@ -475,6 +475,13 @@ fn asked(ask: &Ask) -> String {
             if !approval.reason.is_empty() {
                 text.push_str(&format!(" ({})", one_line(&approval.reason)));
             }
+            // After the reason, as an agent writes it at any length.
+            if let Operation::ControlSession {
+                text: Some(sent), ..
+            } = &approval.operation
+            {
+                text.push_str(&format!(": {}", one_line(sent)));
+            }
             text
         }
         Ask::PlanApproval(_) => "its plan to be approved".to_owned(),
@@ -536,18 +543,16 @@ fn operation(operation: &Operation) -> String {
             action,
             session,
             workspace,
-            text,
+            // `asked` says it.
+            text: _,
         } => format!(
-            "{} session{} in {}{}",
+            "{} session{} in {}",
             action.as_str(),
             session
                 .as_ref()
                 .map(|session| format!(" {}", one_line(session.as_str())))
                 .unwrap_or_default(),
             one_line(&workspace.to_string_lossy()),
-            text.as_deref()
-                .map(|text| format!(": {}", one_line(text)))
-                .unwrap_or_default()
         ),
         Operation::AgentTool { title } => format!("use its tool: {}", one_line(title)),
         // `Operation` is non-exhaustive.

@@ -185,6 +185,10 @@ impl App {
                     },
                 )
             });
+        let missing_hooks = (slot == ComposerDividerSlot::Top)
+            .then(|| self.missing_hooks_caption())
+            .flatten();
+        let right = DividerCaption::joined(missing_hooks, right);
         labeled_divider_line(left, right, style, width)
     }
 

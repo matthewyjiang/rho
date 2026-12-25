@@ -147,6 +147,33 @@ async fn it_reads_the_channels_folders_and_nothing_else() {
     assert!(read(&shared.join("notes.md")).await.is_err());
 }
 
+// Covers: a channel's session, in bypass here, that goes to a share nobody
+// allowed it, or can't read one its owner did
+// Owner: the session's tools, as the daemon builds them
+#[cfg(windows)]
+#[tokio::test]
+async fn it_reads_a_share_only_if_that_is_a_channels_folder() {
+    let fake = Fake::start().await;
+    let (bots, session, host) = obeying(&fake).await;
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("notes.md"), "a needle").unwrap();
+    let real = crate::paths::canonicalize(dir.path()).unwrap();
+    let (drive, rest) = real.to_str().unwrap().split_once(':').unwrap();
+    let share = PathBuf::from(format!(r"\\localhost\{drive}$")).join(rest.trim_start_matches('\\'));
+    let notes = share.join("notes.md");
+    let is_refused = || {
+        let workspace = session.workspace(&bots.folder(CHANNEL)).unwrap();
+        workspace.resolve(&notes).is_err()
+    };
+    let read = || call(&host, "read_file", json!({ "path": notes }));
+
+    assert!(is_refused() && read().await.is_err());
+    bots.set_can_read(CHANNEL, &share, /*allowed*/ true)
+        .unwrap();
+    assert!(!is_refused());
+    assert!(read().await.unwrap().contains("a needle"));
+}
+
 // Covers: an obeying model that posts elsewhere, pings everyone, floods the
 // channel or keeps another bot busy
 // Owner: the session's tools and policy, as the daemon builds them

@@ -196,6 +196,8 @@ impl BotCall {
             | Self::ChannelLevel(_) => Answers::Eventually,
             // They may start the session of the bot's chat or of a channel.
             Self::Open(_) | Self::ChannelOpen(_) => Answers::Eventually,
+            // A linked machine asks them, as it does `SessionEvidence`.
+            Self::LinkedFolder(_) | Self::LinkedRead(_) => Answers::Eventually,
             Self::Add(_) | Self::ChannelRemove(_) | Self::ChannelCanRead(_) => Answers::Promptly,
         }
     }
@@ -254,12 +256,12 @@ impl StreamRequest {
             Self::BrowserWatch(_) => Answers::Eventually,
             // It may open the session, which starts what runs it, and waits
             // for a turn that is starting.
-            Self::Attach(AttachRequest::Attach(_)) => Answers::Eventually,
+            Self::Attach(AttachRequest::Attach(_), _) => Answers::Eventually,
             // They read the credential store, as listing the sign-ins does.
             Self::Watch(WatchRequest::Models(_) | WatchRequest::Shared(_)) => Answers::Eventually,
-            Self::Attach(AttachRequest::Observe(_))
+            Self::Attach(AttachRequest::Observe(_), _)
             | Self::Watch(WatchRequest::Config(_))
-            | Self::Jobs(_)
+            | Self::Jobs(..)
             | Self::Triggers(_)
             | Self::Bot(_) => Answers::Promptly,
         }

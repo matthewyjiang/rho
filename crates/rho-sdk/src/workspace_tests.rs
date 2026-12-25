@@ -482,6 +482,13 @@ async fn remembered_approval_matches_only_the_exact_session_request() {
     )
     .await
     .unwrap();
+    // The same command, for something the first approval didn't say.
+    authorize(
+        &services(&policy, &erased, &remembered, &audit),
+        process_request("cargo test").with_purpose("Every hour"),
+    )
+    .await
+    .unwrap();
 
     assert_eq!(first, super::AuthorizationOutcome::AllowedForSession);
     assert_eq!(
@@ -496,13 +503,21 @@ async fn remembered_approval_matches_only_the_exact_session_request() {
         repeated,
         super::AuthorizationOutcome::AllowedByRememberedApproval
     );
+    let reasons: Vec<_> = approvals
+        .requests
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .iter()
+        .map(|request| request.reason().to_owned())
+        .collect();
+    let policy_reason = &reasons[0];
     assert_eq!(
-        approvals
-            .requests
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
-            .len(),
-        2
+        reasons,
+        [
+            policy_reason.clone(),
+            policy_reason.clone(),
+            format!("Every hour ({policy_reason})"),
+        ]
     );
     assert_eq!(
         audit
@@ -513,6 +528,7 @@ async fn remembered_approval_matches_only_the_exact_session_request() {
         vec![
             ApprovalAuditDecision::AllowedForSession,
             ApprovalAuditDecision::AllowedByRememberedApproval,
+            ApprovalAuditDecision::AllowedForSession,
             ApprovalAuditDecision::AllowedForSession,
         ]
     );

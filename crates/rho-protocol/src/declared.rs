@@ -374,6 +374,10 @@ const NEEDS_ANSWER: &[&str] = &[
 /// ([`crate::MeshService::device_mint`], [`crate::MeshService::link_mint`]);
 /// the rest read, or take access away.
 const FOR_LINKED_MACHINES: &[&str] = &[
+    // What the caller's bot may do in a folder here, and what it reads there:
+    // no more than a session the link lets it start there could.
+    BOT_LINKED_FOLDER,
+    BOT_LINKED_READ,
     JOB_LIST,
     // What two linked machines say to each other over their live link,
     // each about the link to the caller alone.
