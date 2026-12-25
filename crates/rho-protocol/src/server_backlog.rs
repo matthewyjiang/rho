@@ -1,6 +1,6 @@
 //! What waits for one connection's client: the answers it has not read, and
 //! its requests not answered yet. While too much does, the connection's
-//! reader takes no more requests ([`Backlog::room`]), so a client that does
+//! reader runs no more requests ([`Backlog::room`]), so a client that does
 //! not read slows itself down instead of growing the daemon's memory.
 //! Nothing is dropped or reordered, and reading goes on by itself.
 
@@ -10,8 +10,7 @@ use tokio::sync::watch;
 
 /// How many bytes of answers may wait for a client before its connection
 /// reads no more requests. It holds up requests, never an answer, so
-/// one of any size goes, and the request the connection already waits for as
-/// the limit is reached is still taken. Events are bounded on their own
+/// one of any size goes. Events are bounded on their own
 /// ([`crate::forward::NOTIFICATION_QUEUE`]) and do not count, so they never
 /// hold up a request, such as a cancel.
 //

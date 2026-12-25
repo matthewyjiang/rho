@@ -19,8 +19,8 @@ use crate::{
 /// When a call answers.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Answers {
-    /// As soon as this machine's files and memory tell it. One that hangs,
-    /// as on a dead disk, is not meant to.
+    /// As soon as this machine's files and memory tell it, or git on them.
+    /// One that hangs, as on a dead disk, is not meant to.
     Promptly,
     /// Once something else happens: a person, a turn, a program, another
     /// machine, or a call the client sent before. Counting it could lock the
@@ -36,9 +36,16 @@ impl ServiceCall {
             Self::ControlAct(_) => Answers::Eventually,
             // They take the session in turn, behind a handoff or a turn's
             // start.
-            Self::PromptSession(_) | Self::ConfigureSession(_) | Self::RewindSession(_) => {
-                Answers::Eventually
-            }
+            Self::PromptSession(_)
+            | Self::PromptSent(_)
+            | Self::ConfigureSession(_)
+            | Self::RewindSession(_) => Answers::Eventually,
+            // They wait for what holds the session's engine, such as a model
+            // change that writes a summary.
+            Self::InspectSession(_)
+            | Self::ReportSession(_)
+            | Self::PreviewSessionRewind(_)
+            | Self::ReloadSessionHooks(_) => Answers::Eventually,
             // They run the ordered lane, behind the calls before them, a
             // browser's among them.
             Self::InheritStartedSessions(_) | Self::Browser(_) => Answers::Eventually,
@@ -51,7 +58,8 @@ impl ServiceCall {
             | Self::ProbeMcpServer(_)
             | Self::ListRuntimes(_)
             | Self::SurfaceAction(_) => Answers::Eventually,
-            // A turn or its tool may have to take these first.
+            // A turn or its tool may have to take these first, or a check
+            // the user wrote to run.
             Self::CancelSession(_)
             | Self::SteerSession(_)
             | Self::UnsteerSession(_)
@@ -61,18 +69,23 @@ impl ServiceCall {
             | Self::HoldSession(_)
             | Self::SessionBackgroundStop(_)
             | Self::DeleteSession(_)
+            | Self::SaveTrigger(_)
             | Self::RunTrigger(_) => Answers::Eventually,
             // They ask a forge, a provider or a plugin's source, over the
-            // network.
+            // network, or wait for one that does.
             Self::ListSessionPullRequests(_)
             | Self::ShowSessionPullRequest(_)
             | Self::LinkSessionPullRequest(_)
+            | Self::UnlinkSessionPullRequest(_)
             | Self::ReadLimits(..)
             | Self::MonitorGet(_)
             | Self::MonitorValidate(_)
             | Self::MonitorEnable(_)
             | Self::RefreshModels(_)
+            | Self::SetCliProxyApi(_)
             | Self::InstallPlugin(_)
+            | Self::SetPluginEnabled(_)
+            | Self::RemovePlugin(_)
             | Self::UpdatePlugins(_) => Answers::Eventually,
             // Sign-ins, and the credential store, which may ask the person to
             // unlock it.
@@ -81,6 +94,8 @@ impl ServiceCall {
             | Self::SaveAuthKey(_)
             | Self::LogoutAuth(_)
             | Self::ListAuths(_)
+            | Self::GetCliProxyApi(_)
+            | Self::GetMcpStatus(_)
             | Self::ChooseStore(_)
             | Self::SetMcpSecret(_)
             | Self::DeleteMcpSecret(_)
@@ -95,22 +110,21 @@ impl ServiceCall {
             // They wait for what the daemon runs to end.
             Self::Stop | Self::Restart | Self::Replace(_) => Answers::Eventually,
             Self::Host(call) => call.answers(),
-            Self::Status
-            | Self::PromptSent(_)
-            | Self::SessionMcp(_)
+            // Opening a session that is not loaded can hold up the reads among
+            // these, and ends by itself; they count as their answers are the
+            // largest.
+            Self::SessionHistory(_) | Self::SessionToolOutput(_) => Answers::Promptly,
+            // It checks the credential store, which ends without another
+            // request from the client, and each check holds a thread. So it
+            // counts, though the store may be slow.
+            Self::Status => Answers::Promptly,
+            Self::SessionMcp(_)
             | Self::SessionMcpCatalog(_)
             | Self::SessionProcesses(_)
             | Self::ListSessionBackground
             | Self::SessionBackgroundHold(_)
             | Self::SessionBackgroundEnded(_)
-            | Self::UnlinkSessionPullRequest(_)
-            | Self::InspectSession(_)
-            | Self::ReportSession(_)
             | Self::SessionTree(_)
-            | Self::SessionHistory(_)
-            | Self::SessionToolOutput(_)
-            | Self::PreviewSessionRewind(_)
-            | Self::ReloadSessionHooks(_)
             | Self::RefreshSessionCommands(_)
             | Self::ListSessions(_)
             | Self::ListSessionsDetailed(_)
@@ -122,15 +136,11 @@ impl ServiceCall {
             | Self::PruneWorktrees(_)
             | Self::ListWorktrees(_)
             | Self::DeleteWorktrees(_)
-            | Self::SaveTrigger(_)
             | Self::RemoveTrigger(_)
             | Self::PauseTrigger(_)
             | Self::ReadUsageHistory(_)
             | Self::ListProviders(_)
-            | Self::GetCliProxyApi(_)
-            | Self::SetCliProxyApi(_)
             | Self::ListMcpServers(_)
-            | Self::GetMcpStatus(_)
             | Self::GetMcpConfig(_)
             | Self::SetMcpConfig(_)
             | Self::ListHooks(_)
@@ -145,8 +155,6 @@ impl ServiceCall {
             | Self::WriteAgentFile(_)
             | Self::DeleteAgentFile(_)
             | Self::ListPlugins(_)
-            | Self::SetPluginEnabled(_)
-            | Self::RemovePlugin(_)
             | Self::ConfigSchema
             | Self::RegisterConfig(_)
             | Self::SetConfig(_)
@@ -205,10 +213,10 @@ impl StreamRequest {
             // It may open the session, which starts what runs it, and waits
             // for a turn that is starting.
             Self::Attach(AttachRequest::Attach(_)) => Answers::Eventually,
+            // It reads the credential store, as listing the sign-ins does.
+            Self::Watch(WatchRequest::Models(_)) => Answers::Eventually,
             Self::Attach(AttachRequest::Observe(_))
-            | Self::Watch(
-                WatchRequest::Shared(_) | WatchRequest::Config(_) | WatchRequest::Models(_),
-            )
+            | Self::Watch(WatchRequest::Shared(_) | WatchRequest::Config(_))
             | Self::Jobs(_)
             | Self::Triggers(_) => Answers::Promptly,
         }

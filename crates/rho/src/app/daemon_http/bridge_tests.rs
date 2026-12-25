@@ -24,7 +24,7 @@ use crate::{app::server_log::ServerLog, daemon::Opener};
 
 use super::{
     close_frame, prepare_daemon_line, relay_websocket, Flow, Relayed as Relay, TooLarge,
-    CUT_OFF_DRAIN, ENVIRONMENT_METHODS, IDLE_TIMEOUT,
+    CUT_OFF_CLOSE, CUT_OFF_DRAIN, DRAIN_WRITE, ENVIRONMENT_METHODS, IDLE_TIMEOUT,
 };
 
 /// The opener of a device's WebSocket.
@@ -336,10 +336,11 @@ async fn a_client_lives_while_it_takes_a_large_message_slowly() {
     );
 }
 
-/// A relay of `client` to `daemon` by a phone, until `cut_off`.
+/// A relay of `client` to `daemon` by a phone, until `draining` or `cut_off`.
 fn relaying(
     client: tokio::io::DuplexStream,
     daemon: tokio::io::DuplexStream,
+    draining: impl Future<Output = ()> + Send + 'static,
     cut_off: impl Future<Output = CloseFrame> + Send + 'static,
 ) -> tokio::task::JoinHandle<()> {
     tokio::spawn(async move {
@@ -348,8 +349,9 @@ fn relaying(
             host_env: &empty,
             opener: &phone(),
             flow: Flow::Asks,
+            log: ServerLog::Stderr("test"),
         };
-        relay_websocket(client, daemon, &relayed, std::future::pending(), cut_off).await;
+        relay_websocket(client, daemon, &relayed, draining, cut_off).await;
     })
 }
 
@@ -370,7 +372,7 @@ async fn a_revoked_client_goes_while_the_daemon_reads_no_requests() {
         let (client, socket) = tokio::io::duplex(64 * 1024);
         let (mut daemon, daemon_side) = tokio::io::duplex(1024);
         let (revoke, revoked) = tokio::sync::oneshot::channel::<()>();
-        let relay = relaying(socket, daemon_side, async move {
+        let relay = relaying(socket, daemon_side, std::future::pending(), async move {
             let _ = revoked.await;
             close_frame(CloseCode::Policy, "revoked".to_owned())
         });
@@ -400,7 +402,7 @@ async fn a_revoked_client_goes_while_the_daemon_reads_no_requests() {
         }
         relay.await.unwrap();
         assert!(
-            asked.elapsed() <= CUT_OFF_DRAIN * 3,
+            asked.elapsed() <= CUT_OFF_DRAIN + CUT_OFF_CLOSE,
             "{:?}",
             asked.elapsed()
         );
@@ -416,15 +418,33 @@ async fn a_revoked_client_goes_while_the_daemon_reads_no_requests() {
 async fn only_a_client_that_takes_nothing_goes_while_the_daemon_reads_no_requests() {
     let (client, socket) = tokio::io::duplex(64 * 1024);
     let (mut daemon, daemon_side) = tokio::io::duplex(1024);
-    let _relay = relaying(socket, daemon_side, std::future::pending());
+    let _relay = relaying(
+        socket,
+        daemon_side,
+        std::future::pending(),
+        std::future::pending(),
+    );
     let mut client = WebSocketStream::from_raw_socket(client, Role::Client, None).await;
     let request = long_request();
     for _ in 0..2 {
         client.send(WsMessage::text(request.clone())).await.unwrap();
     }
     // Reading is what answers the pings.
-    let reading = tokio::spawn(async move { while client.next().await.is_some() {} });
+    let (answered, answer) = tokio::sync::oneshot::channel();
+    let reading = tokio::spawn(async move {
+        let mut answered = Some(answered);
+        while let Some(Ok(message)) = client.next().await {
+            if let WsMessage::Text(text) = message {
+                answered.take().unwrap().send(text.len()).unwrap();
+            }
+        }
+    });
     tokio::time::sleep(IDLE_TIMEOUT * 3).await;
+    // The first write to it that has to wait for room, after far longer than
+    // IDLE_TIMEOUT in which nobody listened to it.
+    let large = "x".repeat(256 * 1024);
+    daemon.write_all(&sent(large.as_bytes())).await.unwrap();
+    assert_eq!(answer.await.unwrap(), large.len());
     let mut arrived = vec![0; 2 * (request.len() + 1)];
     daemon.read_exact(&mut arrived).await.unwrap();
     assert_eq!(arrived, sent(request.as_bytes()).repeat(2));
@@ -434,7 +454,12 @@ async fn only_a_client_that_takes_nothing_goes_while_the_daemon_reads_no_request
 
     let (client, socket) = tokio::io::duplex(1024);
     let (daemon, daemon_side) = tokio::io::duplex(1024);
-    let relay = relaying(socket, daemon_side, std::future::pending());
+    let relay = relaying(
+        socket,
+        daemon_side,
+        std::future::pending(),
+        std::future::pending(),
+    );
     let mut client = WebSocketStream::from_raw_socket(client, Role::Client, None).await;
     let (_unread, mut answers) = tokio::io::split(daemon);
     tokio::spawn(async move { while answers.write_all(b"{\"id\":0}\n").await.is_ok() {} });
@@ -442,6 +467,46 @@ async fn only_a_client_that_takes_nothing_goes_while_the_daemon_reads_no_request
     let quiet = Instant::now();
     relay.await.unwrap();
     assert_eq!(quiet.elapsed(), IDLE_TIMEOUT);
+}
+
+// Covers: a bridge that drains while a request is on its way to the daemon
+// delivers it whole to a daemon that reads, and does not wait for one that
+// does not.
+// Owner: daemon_http::bridge.
+#[tokio::test(start_paused = true)]
+async fn a_drain_delivers_the_request_on_its_way_unless_the_daemon_reads_none() {
+    for reads in [true, false] {
+        let (client, socket) = tokio::io::duplex(64 * 1024);
+        let (mut daemon, daemon_side) = tokio::io::duplex(1024);
+        let (drain, draining) = tokio::sync::oneshot::channel::<()>();
+        let draining = async move {
+            let _ = draining.await;
+        };
+        let relay = relaying(socket, daemon_side, draining, std::future::pending());
+        let mut client = WebSocketStream::from_raw_socket(client, Role::Client, None).await;
+        let request = long_request();
+        client.send(WsMessage::text(request.clone())).await.unwrap();
+        let mut arrived = vec![daemon.read_u8().await.unwrap()];
+
+        drain.send(()).unwrap();
+        // timing-ok: the clock is paused, so the relay has seen the drain.
+        let waits = if reads { Duration::ZERO } else { DRAIN_WRITE };
+        tokio::time::sleep(waits + Duration::from_millis(1)).await;
+        // The end comes once the bridge gave up or delivered it.
+        daemon.read_to_end(&mut arrived).await.unwrap();
+        let whole = sent(request.as_bytes());
+        assert_eq!(arrived == whole, reads, "{} bytes arrived", arrived.len());
+        drop(daemon);
+        let close = loop {
+            match client.next().await {
+                Some(Ok(WsMessage::Close(frame))) => break frame.map(|frame| frame.code),
+                Some(Ok(_)) => {}
+                other => panic!("no close: {other:?}"),
+            }
+        };
+        assert_eq!(close, Some(CloseCode::Away));
+        relay.await.unwrap();
+    }
 }
 
 /// A `rho/hello` with `id`, offering zstd.

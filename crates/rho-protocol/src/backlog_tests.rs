@@ -8,13 +8,15 @@ use tokio::sync::{watch, Semaphore};
 
 use crate::server_backlog::{UNANSWERED_REQUESTS, UNREAD_ANSWERS_BYTES};
 
-/// Answers a status with `padding` once `gate` lets it, and a prompt once the
-/// session is cancelled.
+/// Answers a session list once `gate` lets it, with `padding`, and a prompt
+/// once the session is cancelled.
 struct HeldService {
     padding: String,
     gate: Semaphore,
-    /// How many status calls began.
+    /// How many lists began.
     began: watch::Sender<usize>,
+    /// How many clients left.
+    left: watch::Sender<usize>,
     prompts: watch::Sender<usize>,
     cancelled: watch::Sender<bool>,
 }
@@ -25,6 +27,7 @@ impl HeldService {
             padding: "x".repeat(padding),
             gate: Semaphore::new(open),
             began: watch::Sender::new(0),
+            left: watch::Sender::new(0),
             prompts: watch::Sender::new(0),
             cancelled: watch::Sender::new(false),
         })
@@ -35,17 +38,25 @@ impl Service for HeldService {
     nobody_uses_it!();
 
     async fn status(&self) -> DaemonStatus {
-        self.began.send_modify(|began| *began += 1);
-        self.gate.acquire().await.unwrap().forget();
-        DaemonStatus {
-            version: self.padding.clone(),
-            ..test_status()
-        }
+        test_status()
     }
 
     async fn stop(&self) {}
 
+    fn left_connection(&self, _: crate::ConnectionId) {
+        self.left.send_modify(|left| *left += 1);
+    }
+
     hosts_no_sessions!();
+
+    async fn list_sessions(&self, _: SessionListParams) -> Result<SessionListResponse, RpcError> {
+        self.began.send_modify(|began| *began += 1);
+        self.gate.acquire().await.unwrap().forget();
+        Ok(SessionListResponse {
+            sessions: Vec::new(),
+            next_cursor: Some(self.padding.clone()),
+        })
+    }
 
     async fn prompt_session(
         &self,
@@ -67,6 +78,22 @@ impl Service for HeldService {
 }
 
 impl SettingsService for HeldService {}
+
+// Covers: a client that leaves while as many of its requests hang as may is
+// noticed, so what the connection holds for it goes.
+// Owner: protocol server reading.
+#[tokio::test(start_paused = true)]
+async fn a_client_that_leaves_behind_hanging_requests_is_noticed() {
+    let service = HeldService::new(0, 0);
+    let mut peer = Peer::connect(Arc::clone(&service));
+    peer.send(hello_line(1, PROTOCOL_VERSION)).await;
+    for id in 0..UNANSWERED_REQUESTS as i64 {
+        peer.send(request_line(2 + id, SESSION_LIST)).await;
+    }
+    assert!(reaches(&service.began, UNANSWERED_REQUESTS).await);
+    peer.close_input().await;
+    assert!(reaches(&service.left, 1).await);
+}
 
 /// Whether `count` reaches `wanted` before nothing more can happen.
 async fn reaches(count: &watch::Sender<usize>, wanted: usize) -> bool {
@@ -100,15 +127,12 @@ async fn a_client_that_does_not_read_is_read_no_further_and_loses_nothing() {
     loop {
         asked += 1;
         assert!(asked < 1_000, "the connection never stops reading");
-        peer.send(request_line(1 + asked, DAEMON_STATUS)).await;
+        peer.send(request_line(1 + asked, SESSION_LIST)).await;
         if !reaches(&service.began, asked as usize).await {
             break;
         }
     }
-    // The connection already waited for one more request as the limit was
-    // reached.
-    let full = UNREAD_ANSWERS_BYTES / ANSWER;
-    assert_eq!(*service.began.borrow(), full + 1);
+    assert_eq!(*service.began.borrow(), UNREAD_ANSWERS_BYTES / ANSWER);
 
     peer.close_input().await;
     assert_eq!(ids(peer.remaining().await), (1..=1 + asked).collect());
@@ -124,7 +148,7 @@ async fn a_burst_is_answered_whole_with_a_bounded_number_under_way() {
     let mut peer = Peer::connect(Arc::clone(&service));
     let last = 1 + 4 * UNANSWERED_REQUESTS as i64;
     let mut lines = vec![hello_line(1, PROTOCOL_VERSION)];
-    lines.extend((2..=last).map(|id| request_line(id, DAEMON_STATUS)));
+    lines.extend((2..=last).map(|id| request_line(id, SESSION_LIST)));
     let sent = tokio::spawn(async move {
         send_lines(&mut peer.writer, &lines).await;
         peer
@@ -177,9 +201,9 @@ async fn only_requests_not_meant_to_wait_stop_a_connection() {
     let answers = peer.take(2 + 2 * count as usize).await;
     assert!(answers.contains(&refused(9_999)));
 
-    // The same connection, with as many status calls that hang.
+    // The same connection, with as many lists that hang.
     for id in 10_000..10_000 + count {
-        peer.send(request_line(id, DAEMON_STATUS)).await;
+        peer.send(request_line(id, SESSION_LIST)).await;
     }
     assert!(reaches(&service.began, count as usize).await);
     peer.send(request_with_params(20_000, SESSION_CANCEL, session()))

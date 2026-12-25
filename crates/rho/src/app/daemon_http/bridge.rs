@@ -123,6 +123,17 @@ const IDLE_TIMEOUT: Duration = Duration::from_secs(300);
 // only keep a revoked device receiving the output of slow requests.
 pub(super) const CUT_OFF_DRAIN: Duration = rho_protocol::CLOSE_GRACE;
 
+/// The longest the close of a WebSocket that was cut off, and what is queued
+/// before it, takes to go once [`CUT_OFF_DRAIN`] is over: a client that takes
+/// nothing is gone after both.
+pub(super) const CUT_OFF_CLOSE: Duration = rho_protocol::CLOSE_GRACE;
+
+/// How long a request the bridge already read may take to reach the daemon
+/// once the bridge drains. A daemon that reads takes the largest in a
+/// fraction of this ([`CUT_OFF_DRAIN`]'s measurement); one that reads no
+/// requests for now would hold the drain, which has 5 s in all.
+const DRAIN_WRITE: Duration = rho_protocol::CLOSE_GRACE;
+
 /// Protocol methods whose `params` include `environment: ClientEnvironment`.
 /// A test holds this to the protocol schema.
 const ENVIRONMENT_METHODS: [&str; 32] = [
@@ -265,8 +276,9 @@ pub(super) async fn relay_frames<S, D>(
         };
         if cut_off {
             // One that takes nothing gets no close, only the end.
-            let _ = tokio::time::timeout(CUT_OFF_DRAIN, last).await;
-            Ended::CutOff
+            let by = Instant::now() + CUT_OFF_CLOSE;
+            let _ = tokio::time::timeout_at(by, last).await;
+            Ended::CutOff { by }
         } else {
             last.await;
             Ended::Closed
@@ -283,8 +295,8 @@ pub(super) async fn relay_frames<S, D>(
     };
     match ended {
         Ended::Closed => writer.await,
-        Ended::CutOff => {
-            let _ = tokio::time::timeout(CUT_OFF_DRAIN, writer).await;
+        Ended::CutOff { by } => {
+            let _ = tokio::time::timeout_at(by, writer).await;
         }
     }
 }
@@ -293,9 +305,9 @@ pub(super) async fn relay_frames<S, D>(
 enum Ended {
     /// The frames already queued are delivered first.
     Closed,
-    /// The client was cut off: they have [`CUT_OFF_DRAIN`] to go, so one that
-    /// takes nothing does not stay connected.
-    CutOff,
+    /// The client was cut off: they have until `by` ([`CUT_OFF_CLOSE`]), so
+    /// one that takes nothing does not stay connected.
+    CutOff { by: Instant },
 }
 
 /// Which direction of the relay ended first.
@@ -429,6 +441,7 @@ where
 {
     tokio::pin!(draining);
     tokio::pin!(cut_off);
+    let mut drains = false;
     let ended = loop {
         let next = tokio::select! {
             biased;
@@ -461,15 +474,21 @@ where
                         daemon.write_all(&line.bytes).await?;
                         daemon.flush().await
                     };
+                    let out_of_time = async {
+                        (&mut draining).await;
+                        drains = true;
+                        tokio::time::sleep(DRAIN_WRITE).await;
+                    };
                     tokio::select! {
                         biased;
                         close = &mut cut_off => break Inbound::CutOff(close),
                         written = written => if written.is_err() {
                             break Inbound::DaemonGone;
                         },
-                        // After the write, so a request already read goes
-                        // if the daemon takes it.
-                        () = &mut draining => break Inbound::Draining,
+                        () = out_of_time => break Inbound::Draining,
+                    }
+                    if drains {
+                        break Inbound::Draining;
                     }
                 }
                 Err(TooLarge { bytes }) => {
@@ -493,9 +512,9 @@ where
 
 /// The client's socket, which fails a read once the client has been silent
 /// for [`IDLE_TIMEOUT`] while the bridge listened to it, or a write once it
-/// took nothing for that long either. Bytes count rather than frames: on a slow uplink
-/// one large frame takes longer than that to arrive whole, and a client
-/// mid-frame can send no pong. So does a write that waited for room, since
+/// took nothing for that long either. Bytes count rather than frames: on a
+/// slow uplink one large frame takes longer than that to arrive whole, and a
+/// client mid-frame can send no pong. So does a write that waited for room, since
 /// only the client taking bytes makes room: on a slow downlink the bridge
 /// may send one large frame for longer than that, and a client mid-frame
 /// gets no ping to answer. A write that never waits proves nothing; pings

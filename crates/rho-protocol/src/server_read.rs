@@ -91,19 +91,6 @@ where
     let mut connection = Connection::new(this, streams.0.clone());
     let mut pauses = Pauses::default();
     loop {
-        if let Some(full) = outbox.backlog.full() {
-            pauses.log(full, this);
-            tokio::select! {
-                biased;
-                () = &mut shutdown => {
-                    return Ok(Stopped::Shutdown {
-                        accepted: accepted.is_some(),
-                    });
-                }
-                () = outbox.closed() => return Ok(Stopped::Left),
-                () = outbox.backlog.room() => {}
-            }
-        }
         // `read_line` is not cancel-safe, so only branches that end the
         // connection may race it.
         let line = tokio::select! {
@@ -133,6 +120,21 @@ where
             }
             Err(error @ (FrameError::Io(_) | FrameError::Stalled { .. })) => return Err(error),
         };
+        // Once it has the line, so that a client which leaves while its
+        // requests hang is still noticed.
+        if let Some(full) = outbox.backlog.full() {
+            pauses.log(full, this);
+            tokio::select! {
+                biased;
+                () = &mut shutdown => {
+                    return Ok(Stopped::Shutdown {
+                        accepted: accepted.is_some(),
+                    });
+                }
+                () = outbox.closed() => return Ok(Stopped::Left),
+                () = outbox.backlog.room() => {}
+            }
+        }
         let (response, context) = match Message::parse(&line) {
             Ok(Message::Request(Request { id, method, params })) => {
                 let context = response_context(&method, params.as_ref());
