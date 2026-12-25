@@ -92,6 +92,9 @@ pub(crate) fn may_be_in_repository(folder: &Path) -> bool {
 /// there: `false` only where it finds none, as [`may_be_in_repository`] and
 /// also when `folder` is gone, git's search ends at a mount below the
 /// repository, or the `.git` it finds names a git dir that is gone.
+/// One on a drive that is not mounted now reads as gone, as git reads it.
+/// `GIT_DISCOVERY_ACROSS_FILESYSTEM`, with which git searches on past a
+/// mount, is not read.
 pub(crate) fn git_may_find_repository(folder: &Path) -> bool {
     let started = folder
         .canonicalize()
