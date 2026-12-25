@@ -6,22 +6,22 @@
 //! [`crate::run_artifacts::RunArtifactSink`]. [`SdkAttachmentWriter`] is a
 //! test-only convenience that owns a journal writer for unit coverage.
 
-use super::super::event_adapter::{SdkEventAdapter, ViewEvent, ViewModelEvent};
-use crate::run_artifacts::AttachmentEvent;
+use super::event_adapter::{SdkEventAdapter, ViewEvent};
+use crate::{presentation::view_model_event::ViewModelEvent, run_artifacts::AttachmentEvent};
 use rho_protocol::display::ToolFact;
 
 /// Test-only helper that records Rho SDK run events into a journal writer.
 ///
 /// Production uses [`translate_run_event`] with [`crate::run_artifacts::RunArtifactSink`].
 #[cfg(test)]
-pub(crate) struct SdkAttachmentWriter {
+pub(super) struct SdkAttachmentWriter {
     writer: crate::run_artifacts::AttachmentWriter,
     adapter: SdkEventAdapter,
 }
 
 #[cfg(test)]
 impl SdkAttachmentWriter {
-    pub(crate) fn new(
+    pub(super) fn new(
         result_path: &std::path::Path,
         cwd: std::path::PathBuf,
         prompt: &str,
@@ -37,7 +37,7 @@ impl SdkAttachmentWriter {
         })
     }
 
-    pub(crate) fn on_event(&mut self, event: &rho_sdk::RunEvent) -> anyhow::Result<()> {
+    pub(super) fn on_event(&mut self, event: &rho_sdk::RunEvent) -> anyhow::Result<()> {
         for attachment in translate_run_event(&mut self.adapter, event) {
             self.writer.write_event(&attachment)?;
         }
@@ -46,7 +46,7 @@ impl SdkAttachmentWriter {
 }
 
 /// Translate one SDK event into zero or more attachment events.
-pub(crate) fn translate_run_event(
+pub(super) fn translate_run_event(
     adapter: &mut SdkEventAdapter,
     event: &rho_sdk::RunEvent,
 ) -> Vec<AttachmentEvent> {
@@ -80,14 +80,14 @@ pub(crate) fn translate_run_event(
 
 /// Whether a running call waits for an answer to a question it asked.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum CallWaits {
+pub(super) enum CallWaits {
     ForAnswer,
     No,
 }
 
 /// The card of the running call `call_id` at its last `progress`, saying so
 /// while it `waits` for an answer.
-pub(crate) fn translate_running_call(
+pub(super) fn translate_running_call(
     adapter: &mut SdkEventAdapter,
     call_id: rho_sdk::ToolCallId,
     progress: rho_sdk::tool::ToolProgress,

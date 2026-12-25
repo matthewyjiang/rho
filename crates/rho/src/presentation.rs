@@ -7,10 +7,12 @@ use rho_protocol::display::{
 };
 
 pub(crate) mod checklist;
+pub(crate) mod compaction;
 pub(crate) mod diff;
 pub(crate) mod label;
 pub(crate) mod number;
 pub(crate) mod tool_output;
+pub(crate) mod view_model_event;
 pub(crate) mod workflow;
 
 /// Closes a call's last running `card` as `status`, for a call that ended

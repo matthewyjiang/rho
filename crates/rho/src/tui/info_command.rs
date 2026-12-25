@@ -9,9 +9,8 @@ use super::{
     model_performance::ModelPerformanceSummary,
     types::ExtraCosts,
     usage_cost::{
-        cache_hit_percent, context_fill_percent, display_input_tokens, format_usd,
-        resolved_context_window, resolved_usage_cost_usd_micros, session_total_cost_usd_micros,
-        CostSource,
+        cache_hit_percent, context_fill_percent, display_input_tokens, resolved_context_window,
+        resolved_usage_cost_usd_micros, session_total_cost_usd_micros, CostSource,
     },
     workspace::git_branch,
     App,
@@ -20,6 +19,7 @@ use crate::agent::AgentRuntime;
 use crate::app::compaction_report::CompactionReport;
 use crate::claude_runtime::auth;
 use crate::commands::SessionEngine;
+use crate::presentation::number::format_usd;
 use crate::presentation::number::grouped as format_number;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

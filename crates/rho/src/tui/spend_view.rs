@@ -14,9 +14,8 @@ use super::{
     panel_text::{indented_wrapped_lines, truncate_to},
     render::display_width,
     theme::Theme,
-    usage_cost::format_token_count as count,
 };
-use crate::presentation::number::grouped;
+use crate::presentation::number::{format_token_count as count, grouped};
 use crate::usage::report::{
     SpendGroup, SpendRange, SpendReport, SpendTotals, Timeline, TimelineUnit, Valuation,
 };

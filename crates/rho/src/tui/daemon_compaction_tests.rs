@@ -5,8 +5,8 @@ use rho_protocol::{
 };
 
 use super::DaemonCompactions;
+use crate::presentation::compaction::{CompactionDisplayFacts, CompactionUiOutcome};
 use crate::tui::{
-    compaction_display::{CompactionDisplayFacts, CompactionUiOutcome},
     daemon_events::DaemonView,
     handoff_display::{HandoffUiEnd, HandoffUiOutcome},
 };

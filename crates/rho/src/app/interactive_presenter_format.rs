@@ -390,7 +390,11 @@ fn edit_preview_card(
 const MAX_EDIT_PLAN_FILE_BYTES: u64 = 1_048_576;
 
 /// Resolve `path` inside `cwd`, reject escapes, and read only small enough files.
+/// A path that names another computer is not read.
 fn read_planned_edit_file(cwd: &std::path::Path, path: &str) -> Option<String> {
+    if crate::paths::names_another_computer(std::path::Path::new(path)) {
+        return None;
+    }
     let candidate = resolve_path(cwd, path);
     let cwd_canon = std::fs::canonicalize(cwd).ok()?;
     let path_canon = std::fs::canonicalize(&candidate).ok()?;

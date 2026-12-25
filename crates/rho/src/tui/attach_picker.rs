@@ -16,10 +16,10 @@ use super::{
     agent_rail::{ChildTarget, RailState, StartedSession, SubagentAttachTarget},
     daemon_started::StartedSessions,
     picker::{DetailBlock, DetailField, DetailSheet, DetailTone, ExcerptAnchor, OverlayChrome},
-    usage_cost::format_token_count,
     App, ComposerMode, DefaultTerminal, PickerBadge, PickerBadgeTone, PickerItem, PickerLayout,
     UiPicker,
 };
+use crate::presentation::number::format_token_count;
 
 const RUNNING_ONLY_KEYS_HINT: &str = "↑↓ agents · Ctrl-R show finished";
 const ALL_RUNS_KEYS_HINT: &str = "↑↓ agents · Ctrl-R running only";
