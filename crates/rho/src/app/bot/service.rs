@@ -18,7 +18,7 @@ use super::{
         Hosts,
     },
     ids::{AccountId, ChannelId, MessageId, RoleId, ServerId},
-    record::Record,
+    record::{Channel, Discord, Record},
 };
 use crate::app::mesh::state_file;
 
@@ -238,6 +238,19 @@ impl Live {
     /// Whether the bot can read `channel` now, as far as Rho knows.
     pub(super) fn can_read(&self, channel: ChannelId) -> bool {
         self.is_connected() && !self.unreadable.contains_key(&channel)
+    }
+
+    /// The connection as clients are told of it. The servers come one by one
+    /// after it stands, and no level can be raised in a channel before its
+    /// server is there, so it is `connecting` until each came.
+    pub(super) fn shown_connection(&self, discord: &Discord) -> BotConnection {
+        let is_there = |(id, channel): (&ChannelId, &Channel)| {
+            self.unreadable.contains_key(id) || self.servers.contains_key(&channel.server.id)
+        };
+        match self.is_connected() && !discord.channels.iter().all(is_there) {
+            true => BotConnection::Connecting,
+            false => self.connection.clone(),
+        }
     }
 }
 

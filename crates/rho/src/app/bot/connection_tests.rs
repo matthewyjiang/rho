@@ -1,4 +1,5 @@
 use pretty_assertions::assert_eq;
+use rho_protocol::{BotConnection, BotLevel};
 use serde_json::json;
 use tokio::time::timeout;
 
@@ -119,6 +120,24 @@ async fn what_is_owed_waits_until_the_bot_can_reply() {
     assert_eq!(bots.channels_to_answer(), [CHANNEL]);
     bots.say_owed(CHANNEL).await.unwrap();
     assert_eq!(fake.said(), ["No answer."]);
+}
+
+// Covers: a command that waited until the bot is connected told that it is
+// not, as its channel's server is still to come
+// Owner: runtime contract
+#[tokio::test]
+async fn it_is_shown_connected_once_a_level_can_be_raised() {
+    let fake = Fake::start().await;
+    drop(fake.in_channel().await);
+    let bots = fake.bots();
+    let connection = || bots.shown().bot.unwrap().discord.unwrap().connection;
+    let raise = || bots.set_level(CHANNEL, JOHN, BotLevel::Work);
+    bots.hear(Event::Ready);
+    assert_eq!(raise().await, Err(Refused::NotConnected));
+    assert_eq!(connection(), BotConnection::Connecting);
+    bots.hear(fake.server());
+    assert_eq!(connection(), BotConnection::Connected);
+    assert_eq!(raise().await, Ok(()));
 }
 
 // Covers: a former owner of the app keeping his level, also for what he

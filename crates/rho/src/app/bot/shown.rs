@@ -73,7 +73,7 @@ impl Bots {
             &discord.owner.name,
             invite(discord.application),
         );
-        shown.connection = live.connection.clone();
+        shown.connection = live.shown_connection(discord);
         shown.servers = live
             .servers
             .iter()
