@@ -49,8 +49,13 @@ const MAX_GREP_LOCATIONS: usize = 20;
 /// A call's kind, from its operation. Rho's checklist and plan-exit tools
 /// declare none, so their names decide, and a patch that only deletes or
 /// only moves files says so.
+///
+/// Clients say it in words, such as "Read 1 file", so a read that names no
+/// path, such as a search of saved sessions, is `other`. Approvals ask by
+/// capability, never by this.
 pub(super) fn kind(name: &str, arguments: Option<&Value>, metadata: &ToolMetadata) -> ToolKind {
     match metadata.operation_kind() {
+        Some(OperationKind::Read) if metadata.affected_paths().is_empty() => ToolKind::Other,
         Some(OperationKind::Read) => ToolKind::Read,
         Some(OperationKind::Search) => ToolKind::Search,
         Some(OperationKind::Write) => match (EditFormat::from_tool_name(name), arguments) {
