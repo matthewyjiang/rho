@@ -112,9 +112,21 @@ pub(super) enum ButtonVariant {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum MediaKind {
-    Image,
+    /// With the size to draw the picture at. `None` for an icon or an avatar,
+    /// which are too small for a terminal to draw.
+    Image(Option<PictureSize>),
     Video,
     Audio,
+}
+
+/// How large the agent wants a picture, by A2UI's `variant`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum PictureSize {
+    Small,
+    Medium,
+    Large,
+    /// As wide as it can be.
+    Header,
 }
 
 /// How much a `Text` weighs among the text around it.
@@ -255,6 +267,56 @@ pub(super) enum Node {
 }
 
 impl Node {
+    /// Adds the address of every `Image` in it that a terminal can draw. A
+    /// picture among a Collapsible's `actions` shows while the item is closed,
+    /// so it stays a line.
+    pub(super) fn picture_urls<'a>(&'a self, urls: &mut Vec<&'a str>) {
+        match self {
+            Self::Media {
+                kind: MediaKind::Image(Some(_)),
+                url,
+                ..
+            } => urls.push(url),
+            Self::Row { items, .. } => {
+                for item in items {
+                    item.node.picture_urls(urls);
+                }
+            }
+            Self::Column { children, .. } => {
+                for child in children {
+                    child.picture_urls(urls);
+                }
+            }
+            Self::Card(content)
+            | Self::Tabs {
+                body: Some(content),
+                ..
+            }
+            | Self::Modal {
+                content: Some(content),
+                ..
+            }
+            | Self::Collapsible {
+                content: Some(content),
+                ..
+            } => content.picture_urls(urls),
+            Self::Text { .. }
+            | Self::Icon(_)
+            | Self::Media { .. }
+            | Self::Divider
+            | Self::VerticalRule
+            | Self::Tabs { body: None, .. }
+            | Self::Modal { content: None, .. }
+            | Self::Collapsible { content: None, .. }
+            | Self::Button { .. }
+            | Self::CheckBox { .. }
+            | Self::Field { .. }
+            | Self::Choices { .. }
+            | Self::Slider { .. }
+            | Self::Placeholder(_) => {}
+        }
+    }
+
     /// The checks of its own that failed.
     pub(super) fn failures(&self) -> &[Failure] {
         match self {
@@ -412,7 +474,16 @@ impl Builder<'_> {
                 },
             },
             "Icon" => Node::Icon(properties.literal("name").unwrap_or_default().to_owned()),
-            "Image" => media(MediaKind::Image, &properties),
+            "Image" => {
+                let size = match properties.literal("variant") {
+                    Some("icon" | "avatar") => None,
+                    Some("smallFeature") => Some(PictureSize::Small),
+                    Some("largeFeature") => Some(PictureSize::Large),
+                    Some("header") => Some(PictureSize::Header),
+                    _ => Some(PictureSize::Medium),
+                };
+                media(MediaKind::Image(size), &properties)
+            }
             "Video" => media(MediaKind::Video, &properties),
             "AudioPlayer" => media(MediaKind::Audio, &properties),
             "Divider" if properties.literal("axis") == Some("vertical") => Node::VerticalRule,

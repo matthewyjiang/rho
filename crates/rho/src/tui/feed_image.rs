@@ -1,5 +1,6 @@
 use std::{cell::RefCell, fmt, ops::Range, rc::Rc};
 
+use crossterm::style::Colored;
 use image::{
     error::{DecodingError, ImageFormatHint},
     DynamicImage, ImageError,
@@ -16,7 +17,7 @@ use ratatui_image::{
 };
 use rho_sdk::tool::ToolAsset;
 
-use super::handled_panic;
+use super::{handled_panic, render::TRANSCRIPT_LEADING_GUTTER};
 
 /// Compact-terminal floor so reserved images stay paintable in short panes.
 pub(super) const COMPACT_IMAGE_HEIGHT: u16 = 12;
@@ -147,6 +148,13 @@ pub(super) struct DecodedFeedImage {
     image: DynamicImage,
 }
 
+/// The same render state, not an equal picture.
+impl PartialEq for FeedImage {
+    fn eq(&self, other: &Self) -> bool {
+        Rc::ptr_eq(&self.inner, &other.inner)
+    }
+}
+
 impl fmt::Debug for FeedImage {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         formatter.debug_struct("FeedImage").finish_non_exhaustive()
@@ -189,6 +197,15 @@ impl FeedImage {
             .await
             .ok()
             .flatten()
+    }
+
+    pub(super) fn estimated_bytes(&self) -> usize {
+        self.inner.source.as_bytes().len()
+    }
+
+    /// Whether it is the picture `decoded` holds.
+    pub(super) fn shows(&self, decoded: &DecodedFeedImage) -> bool {
+        self.inner.source == decoded.image
     }
 
     pub(super) fn height_for_width(&self, width: usize, max_height: u16) -> usize {
@@ -279,6 +296,10 @@ impl RenderedImagePlacements {
         }
     }
 
+    pub(super) fn new(placements: Vec<RenderedImagePlacement>) -> Option<Self> {
+        (!placements.is_empty()).then_some(Self { placements })
+    }
+
     pub(super) fn iter(&self) -> impl Iterator<Item = &RenderedImagePlacement> {
         self.placements.iter()
     }
@@ -288,6 +309,41 @@ impl RenderedImagePlacements {
 pub(super) struct RenderedImagePlacement {
     pub(super) image: FeedImage,
     pub(super) rows: Range<usize>,
+    pub(super) columns: Range<usize>,
+}
+
+impl RenderedImagePlacement {
+    /// The placement in lines that start `rows` further up and `columns`
+    /// further left.
+    pub(super) fn moved(mut self, rows: usize, columns: usize) -> Self {
+        self.rows = self.rows.start + rows..self.rows.end + rows;
+        self.columns = self.columns.start + columns..self.columns.end + columns;
+        self
+    }
+
+    /// The part of it in `window`, where `top` is the row its lines start at.
+    pub(super) fn visible(
+        &self,
+        top: usize,
+        window: &Range<usize>,
+    ) -> Option<VisibleImagePlacement> {
+        let rows = top + self.rows.start..top + self.rows.end;
+        let start = rows.start.max(window.start);
+        let end = rows.end.min(window.end);
+        (start < end).then(|| VisibleImagePlacement {
+            image: self.image.clone(),
+            columns: self.columns.clone(),
+            row: start - window.start,
+            height: end - start,
+            total_height: rows.len(),
+            skip_rows: start - rows.start,
+        })
+    }
+}
+
+/// The columns of an image as wide as a padded transcript row's content.
+fn content_columns(width: usize) -> Range<usize> {
+    TRANSCRIPT_LEADING_GUTTER..TRANSCRIPT_LEADING_GUTTER + width
 }
 
 pub(super) fn reserve_image_rows(
@@ -302,6 +358,7 @@ pub(super) fn reserve_image_rows(
     RenderedImagePlacement {
         image: image.clone(),
         rows: start..start + height,
+        columns: content_columns(width),
     }
 }
 
@@ -338,10 +395,11 @@ pub(super) fn reserve_markdown_image_rows(
         placements.push(RenderedImagePlacement {
             image: image.clone(),
             rows: start..start + 1 + extra_rows,
+            columns: content_columns(width),
         });
         offset += extra_rows;
     }
-    (!placements.is_empty()).then_some(RenderedImagePlacements { placements })
+    RenderedImagePlacements::new(placements)
 }
 
 pub(super) fn reserve_entry_image_rows(
@@ -362,6 +420,7 @@ pub(super) fn reserve_entry_image_rows(
 #[derive(Clone, Debug)]
 pub(super) struct VisibleImagePlacement {
     pub(super) image: FeedImage,
+    pub(super) columns: Range<usize>,
     pub(super) row: usize,
     /// Number of image rows inside the current viewport.
     pub(super) height: usize,
@@ -441,13 +500,14 @@ impl super::App {
             if visible_height == 0 {
                 continue;
             }
-            // History lines are padded by one column on each side.
+            let columns = &placement.columns;
             let image_area = Rect::new(
-                history_area.x.saturating_add(1),
+                history_area.x.saturating_add(columns.start as u16),
                 image_y,
-                history_area.width.saturating_sub(2),
+                columns.len() as u16,
                 visible_height,
-            );
+            )
+            .intersection(history_area);
             placement.image.render_partial(
                 frame,
                 image_area,
@@ -465,7 +525,13 @@ impl super::App {
 /// Under Herdr, Ghostty/Kitty variables describe the outer host terminal.
 /// Herdr renders standard Kitty graphics from pane PTYs natively and reports
 /// pixel sizes through the pane winsize, so it takes the same path.
+///
+/// Kitty graphics name the picture in a cell's color, which `NO_COLOR` leaves
+/// out, so there are none under it.
 pub(super) fn picker_from_environment() -> Option<Picker> {
+    if Colored::ansi_color_disabled_memoized() {
+        return None;
+    }
     let in_tmux = std::env::var_os("TMUX").is_some()
         || std::env::var("TERM_PROGRAM").is_ok_and(|value| value.eq_ignore_ascii_case("tmux"));
     let host_supports_kitty = kitty_graphics_environment(

@@ -3,6 +3,7 @@
 //! Every block keeps the focused control's rows in its own coordinates.
 use super::{clip_line, Block, Node, Painter, TextRole, Theme, GUTTER};
 use crate::tui::{
+    feed_image::RenderedImagePlacement,
     render::spans_display_width,
     surface::tree::{Align, Justify, RowItem},
 };
@@ -23,15 +24,26 @@ const MIN_CARD: usize = 22;
 
 impl Block {
     pub(super) fn plain(lines: Vec<Line<'static>>) -> Self {
-        Self { lines, focus: None }
+        Self {
+            lines,
+            ..Self::default()
+        }
     }
 
     pub(super) fn append(&mut self, other: Self) {
+        let top = self.lines.len();
         if let Some(range) = other.focus {
-            let top = self.lines.len();
             self.focus = Some(top + range.start..top + range.end);
         }
+        self.place(other.pictures, top, /*left*/ 0);
         self.lines.extend(other.lines);
+    }
+
+    /// Takes in `pictures` of a block whose first cell is at `top` and `left`.
+    fn place(&mut self, pictures: Vec<RenderedImagePlacement>, top: usize, left: usize) {
+        let pictures = pictures.into_iter();
+        self.pictures
+            .extend(pictures.map(|picture| picture.moved(top, left)));
     }
 
     /// Adds what failed checks say, in view with the control above them.
@@ -48,6 +60,8 @@ impl Block {
             for line in &mut self.lines {
                 line.spans.insert(0, Span::raw(" ".repeat(indent)));
             }
+            let pictures = std::mem::take(&mut self.pictures);
+            self.place(pictures, /*top*/ 0, indent);
         }
         self
     }
@@ -58,6 +72,8 @@ impl Block {
         if width >= MIN_FRAMED {
             self.focus = self.focus.map(|range| range.start + 1..range.end + 1);
             self.lines = framed(self.lines, width, border, left);
+            let pictures = std::mem::take(&mut self.pictures);
+            self.place(pictures, /*top*/ 1, left.chars().count());
         }
         self
     }
@@ -67,13 +83,14 @@ impl Block {
         let height = cells.iter().map(|(_, block)| block.lines.len()).max();
         let mut joined = Self {
             lines: vec![Line::default(); height.unwrap_or(0)],
-            focus: None,
+            ..Self::default()
         };
         for (x, block) in cells {
             let top = offset(joined.lines.len() - block.lines.len(), align);
             if let Some(range) = block.focus {
                 joined.focus = Some(top + range.start..top + range.end);
             }
+            joined.place(block.pictures, top, x);
             for (line, row) in joined.lines.iter_mut().skip(top).zip(block.lines) {
                 let pad = x.saturating_sub(spans_display_width(&line.spans));
                 if pad > 0 {
@@ -90,7 +107,7 @@ impl Painter<'_> {
     pub(super) fn control(&self, lines: Vec<Line<'static>>, focus: Option<usize>) -> Block {
         Block {
             focus: self.is_focused(focus).then_some(0..lines.len()),
-            lines,
+            ..Block::plain(lines)
         }
     }
 
@@ -203,9 +220,15 @@ impl Painter<'_> {
             | Node::Field { .. }
             | Node::Divider => width,
             Node::VerticalRule => self.gutter() + 1,
+            // Its box, not its lines, which say nothing of a picture's width.
+            Node::Media { kind, url, .. } => {
+                match self.picture_width(*kind, url, self.inset(width)) {
+                    Some(columns) => (self.gutter() + columns).min(width),
+                    None => block_width(&self.block(node, width).lines).min(width),
+                }
+            }
             Node::Text { .. }
             | Node::Icon(_)
-            | Node::Media { .. }
             | Node::Modal { content: None, .. }
             | Node::Button { .. }
             | Node::CheckBox { .. }

@@ -5,13 +5,18 @@ use std::ops::Range;
 
 use ratatui::text::Line;
 
-use super::{tool_call_batch::LiveToolKey, tool_card_hover::ToolCardTarget};
+use super::{
+    feed_image::RenderedImagePlacement, tool_call_batch::LiveToolKey,
+    tool_card_hover::ToolCardTarget,
+};
 
 /// Live history paint output: lines plus the card spans in that walk.
 #[derive(Default)]
 pub(super) struct LiveHistory {
     pub(super) lines: Vec<Line<'static>>,
     pub(super) cards: Vec<LiveCard>,
+    /// Pictures of the surfaces, by row of `lines`.
+    pub(super) pictures: Vec<RenderedImagePlacement>,
     /// The focused part of a surface, relative to the start of `lines`.
     pub(super) surface_focus: Option<Range<usize>>,
 }

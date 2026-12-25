@@ -3,7 +3,16 @@ use std::sync::Arc;
 use pretty_assertions::assert_eq;
 
 use super::*;
-use crate::tui::surface::tree::{Align, Failure, Focusable, Justify, RowItem, SurfaceTree, Target};
+use crate::tui::{
+    feed_image::{FeedImage, DEFAULT_IMAGE_HEIGHT},
+    surface::{
+        pictures::{Picture, ShownPictures},
+        tree::{
+            Align, Failure, Focusable, Justify, MediaKind, PictureSize, RowItem, SurfaceTree,
+            Target,
+        },
+    },
+};
 
 fn row(nodes: Vec<Node>) -> Node {
     Node::Row {
@@ -67,6 +76,7 @@ fn checkbox(label: &str) -> Node {
 fn rows(root: Node, focusables: Vec<Focusable>, width: usize) -> Vec<String> {
     let view = SurfaceView {
         stands_for: Box::default(),
+        pictures: None,
         tree: Arc::new(SurfaceTree {
             root,
             field_checks: Default::default(),
@@ -74,7 +84,8 @@ fn rows(root: Node, focusables: Vec<Focusable>, width: usize) -> Vec<String> {
         }),
         keyboard: Keyboard::Away { reachable: false },
     };
-    surface_lines(&view, width)
+    surface_layout(&view, width, DEFAULT_IMAGE_HEIGHT)
+        .lines
         .into_iter()
         .map(|line| {
             line.spans
@@ -509,6 +520,126 @@ fn wrapped_field_preserves_the_caret() {
     }
 }
 
+fn image(size: PictureSize) -> Node {
+    Node::Media {
+        kind: MediaKind::Image(Some(size)),
+        description: "What it shows".into(),
+        url: "shot.png".into(),
+    }
+}
+
+// Covers: a picture's cells must follow every step of the layout, or it is
+// drawn over the text and frame around it, and must be free before the file
+// is read, or the rows below jump when it arrives.
+// Owner: pure layout. A PTY has no pixels to check.
+#[test]
+fn a_picture_has_free_cells_of_its_own_before_it_is_read() {
+    let picker = ratatui_image::picker::Picker::halfblocks();
+    let mut png = std::io::Cursor::new(Vec::new());
+    image::RgbImage::new(4, 4)
+        .write_to(&mut png, image::ImageFormat::Png)
+        .unwrap();
+    let ready = FeedImage::decode(png.get_ref())
+        .unwrap()
+        .to_feed_image(&picker);
+    let item = |content: Node| Node::Collapsible {
+        focus: 0,
+        title: "Merge?".into(),
+        icon: None,
+        actions: Vec::new(),
+        content: Some(Box::new(content)),
+    };
+    let modal = |content: Node| Node::Modal {
+        focus: 0,
+        label: "Details".into(),
+        content: Some(Box::new(content)),
+    };
+    let cases = [
+        ("large", image(PictureSize::Large), 80, vec![(1..17, 4..60)]),
+        (
+            "under text in an item",
+            column(vec![item(column(vec![
+                text("Which one?"),
+                image(PictureSize::Large),
+            ]))]),
+            80,
+            vec![(3..19, 4..60)],
+        ),
+        (
+            "two share a row",
+            row(vec![image(PictureSize::Large), image(PictureSize::Large)]),
+            80,
+            vec![(1..11, 4..38), (1..11, 40..74)],
+        ),
+        (
+            "small, beside text",
+            row(vec![text("Ada"), image(PictureSize::Small)]),
+            80,
+            vec![(1..5, 9..22)],
+        ),
+        (
+            "at the bottom of its row",
+            Node::Row {
+                items: [text("a\n\nb\n\nc\n\nd"), image(PictureSize::Small)]
+                    .map(|node| RowItem { node, weight: None })
+                    .into(),
+                justify: Justify::Start,
+                align: Align::End,
+            },
+            80,
+            vec![(3..7, 7..20)],
+        ),
+        (
+            "in a card's dialog",
+            column(vec![Node::Card(Box::new(modal(image(
+                PictureSize::Medium,
+            ))))]),
+            80,
+            vec![(3..11, 7..33)],
+        ),
+        (
+            "narrow",
+            image(PictureSize::Header),
+            24,
+            vec![(1..9, 4..20)],
+        ),
+    ];
+    for (name, root, width, expected) in cases {
+        let draw = |picture: Picture| {
+            let view = SurfaceView {
+                stands_for: Box::default(),
+                pictures: Some(Box::new(ShownPictures {
+                    cell: (10, 20),
+                    pictures: vec![("shot.png".into(), picture)],
+                })),
+                tree: Arc::new(SurfaceTree {
+                    root: root.clone(),
+                    field_checks: Default::default(),
+                    focusables: Vec::new(),
+                }),
+                keyboard: Keyboard::Away { reachable: false },
+            };
+            surface_layout(&view, width, DEFAULT_IMAGE_HEIGHT)
+        };
+        let block = draw(Picture::Ready(ready.clone()));
+        let places: Vec<_> = block
+            .pictures
+            .iter()
+            .map(|picture| (picture.rows.clone(), picture.columns.clone()))
+            .collect();
+        assert_eq!(places, expected, "{name}");
+        for (rows, columns) in places {
+            for line in &block.lines[rows] {
+                let line = line.to_string();
+                let mut free = line.chars().skip(columns.start).take(columns.len());
+                assert!(free.all(|cell| cell == ' '), "{name}: {line}");
+            }
+        }
+        let before = draw(Picture::Reading);
+        assert_eq!(before.lines.len(), block.lines.len(), "{name}");
+    }
+}
+
 // Covers: a modal inside a card has just one gutter cell. A second cell of
 // indentation must not push the last character through the right border.
 // Owner: pure layout
@@ -516,7 +647,7 @@ fn wrapped_field_preserves_the_caret() {
 fn nested_modal_preserves_a_full_width_url() {
     let url = "https://example.org/map";
     let child = Node::Media {
-        kind: MediaKind::Image,
+        kind: MediaKind::Image(Some(PictureSize::Large)),
         description: String::new(),
         url: url.into(),
     };
