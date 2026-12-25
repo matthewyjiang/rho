@@ -48,8 +48,9 @@ use rho_protocol::{
 use super::{
     keyed_locks::KeyGuard,
     reopen::ReopenGuard,
-    worktree::{used_at, wire_head, worktree_stale, Removable},
+    worktree::{wire_head, worktree_stale, Removable},
     worktree_folder::{described, removed_with, still_removed, verdicts},
+    worktree_used::used_at,
     Sessions,
 };
 use crate::{

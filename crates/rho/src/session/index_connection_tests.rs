@@ -1,16 +1,10 @@
-use rusqlite::ErrorCode;
+use rusqlite::ffi;
 
 use super::IndexOpenError;
 use crate::sqlite_support::is_lock_contention;
 
-fn sqlite_failure(code: ErrorCode) -> rusqlite::Error {
-    rusqlite::Error::SqliteFailure(
-        rusqlite::ffi::Error {
-            code,
-            extended_code: 0,
-        },
-        None,
-    )
+fn sqlite_failure(code: i32) -> rusqlite::Error {
+    rusqlite::Error::SqliteFailure(ffi::Error::new(code), None)
 }
 
 // Covers: a busy migration on first open must reach the shared open's
@@ -19,8 +13,8 @@ fn sqlite_failure(code: ErrorCode) -> rusqlite::Error {
 #[test]
 fn migration_lock_contention_is_retryable() {
     let errors = [
-        anyhow::Error::from(sqlite_failure(ErrorCode::DatabaseBusy)),
-        anyhow::Error::from(sqlite_failure(ErrorCode::DatabaseLocked)),
+        anyhow::Error::from(sqlite_failure(ffi::SQLITE_BUSY)),
+        anyhow::Error::from(sqlite_failure(ffi::SQLITE_LOCKED)),
         anyhow::anyhow!("unsupported session index schema 9"),
     ];
     let retryable = errors.map(|error| is_lock_contention(&IndexOpenError::from_migration(error)));

@@ -71,7 +71,7 @@ use tokio_tungstenite::{
 };
 
 use crate::{
-    app::server_log::ServerLog, client_variables, daemon::Opener,
+    app::server_log::ServerLog, caller_context::SESSION_ID_ENV, client_variables, daemon::Opener,
     workspace::TRUST_PROJECT_HOOKS_ENV,
 };
 
@@ -122,6 +122,17 @@ const IDLE_TIMEOUT: Duration = Duration::from_secs(300);
 // it gives each write once the bridge stops sending. Waiting longer would
 // only keep a revoked device receiving the output of slow requests.
 pub(super) const CUT_OFF_DRAIN: Duration = rho_protocol::CLOSE_GRACE;
+
+/// The longest the close of a WebSocket that was cut off, and what is queued
+/// before it, takes to go once [`CUT_OFF_DRAIN`] is over: a client that takes
+/// nothing is gone after both.
+pub(super) const CUT_OFF_CLOSE: Duration = rho_protocol::CLOSE_GRACE;
+
+/// How long a request the bridge already read may take to reach the daemon
+/// once the bridge drains. A daemon that reads takes the largest in a
+/// fraction of this ([`CUT_OFF_DRAIN`]'s measurement); one that reads no
+/// requests for now would hold the drain, which has 5 s in all.
+const DRAIN_WRITE: Duration = rho_protocol::CLOSE_GRACE;
 
 /// Protocol methods whose `params` include `environment: ClientEnvironment`.
 /// A test holds this to the protocol schema.
@@ -177,7 +188,8 @@ pub(super) fn websocket_config() -> WebSocketConfig {
 /// reconnects. `cut_off` resolves with a close, as when the connection's
 /// token was revoked: the bridge stops reading the client at once, delivers
 /// the daemon's answers to what it already read, for at most
-/// [`CUT_OFF_DRAIN`], then the client gets that close.
+/// [`CUT_OFF_DRAIN`], then sends the client that close, for at most
+/// [`CUT_OFF_CLOSE`]; one that takes nothing gets only the end.
 pub(super) async fn relay_websocket<S, D>(
     socket: S,
     daemon: D,
@@ -218,13 +230,24 @@ pub(super) async fn relay_frames<S, D>(
     let hello = PendingHellos::default();
     let hello = &hello;
     let relay = async move {
-        let outbound = daemon_to_client(daemon_read, frames.clone(), hello);
+        let forward = daemon_to_client(daemon_read, frames.clone(), hello);
+        let writer = frames.clone();
+        let outbound = async {
+            tokio::select! {
+                close = forward => close,
+                // The writer failed, as a keepalive ping to a client that
+                // left does. The daemon may have nothing to send that would
+                // tell, and may be reading nothing either.
+                () = writer.closed() => client_gone(),
+            }
+        };
         tokio::pin!(outbound);
         let inbound = client_to_daemon(ws_stream, daemon_write, relayed, hello, draining, cut_off);
         let first = tokio::select! {
             ended = inbound => First::Client(ended),
             close = &mut outbound => First::Daemon(close),
         };
+        let cut_off = matches!(first, First::Client(Inbound::CutOff(_)));
         let close = match first {
             First::Client(Inbound::ClientGone) => None,
             First::Client(Inbound::Refused(close)) => Some(close),
@@ -247,11 +270,45 @@ pub(super) async fn relay_frames<S, D>(
             First::Client(Inbound::DaemonGone) => Some(outbound.await),
             First::Daemon(close) => Some(close),
         };
-        if let Some(close) = close {
-            let _ = frames.send(WsMessage::Close(Some(close))).await;
+        let last = async move {
+            if let Some(close) = close {
+                let _ = frames.send(WsMessage::Close(Some(close))).await;
+            }
+        };
+        if cut_off {
+            // One that takes nothing gets no close, only the end.
+            let by = Instant::now() + CUT_OFF_CLOSE;
+            let _ = tokio::time::timeout_at(by, last).await;
+            Ended::CutOff { by }
+        } else {
+            last.await;
+            Ended::Closed
         }
     };
-    tokio::join!(write_frames(ws_sink, outgoing), relay);
+    let writer = write_frames(ws_sink, outgoing);
+    tokio::pin!(writer, relay);
+    let ended = tokio::select! {
+        ended = &mut relay => ended,
+        () = &mut writer => {
+            relay.await;
+            return;
+        }
+    };
+    match ended {
+        Ended::Closed => writer.await,
+        Ended::CutOff { by } => {
+            let _ = tokio::time::timeout_at(by, writer).await;
+        }
+    }
+}
+
+/// How a relay ended, once its last frame is queued.
+enum Ended {
+    /// The frames already queued are delivered first.
+    Closed,
+    /// The client was cut off: they have until `by` ([`CUT_OFF_CLOSE`]), so
+    /// one that takes nothing does not stay connected.
+    CutOff { by: Instant },
 }
 
 /// Which direction of the relay ended first.
@@ -366,8 +423,11 @@ impl PendingHellos {
 
 /// Forwards client text frames to the daemon, one NDJSON line each, until
 /// the client stops, breaks the wire contract, falls silent, `draining`
-/// resolves, or `cut_off` does. Shuts the daemon write half on the way out,
-/// so the daemon answers what it already read and then closes its side.
+/// resolves, or `cut_off` does, also while the daemon takes no requests, as
+/// when too many answers wait for this client. Shuts the daemon write half on
+/// the way out, so the daemon answers what it already read and then closes
+/// its side. A request cut half-way by that is no JSON, so the daemon never
+/// runs it.
 async fn client_to_daemon<S, W>(
     mut stream: SplitStream<WebSocketStream<S>>,
     mut daemon: W,
@@ -382,6 +442,7 @@ where
 {
     tokio::pin!(draining);
     tokio::pin!(cut_off);
+    let mut drains = false;
     let ended = loop {
         let next = tokio::select! {
             biased;
@@ -410,9 +471,25 @@ where
                     if let Some(id) = line.hello {
                         hello.forwarded(id);
                     }
-                    let bytes = &line.bytes;
-                    if daemon.write_all(bytes).await.is_err() || daemon.flush().await.is_err() {
-                        break Inbound::DaemonGone;
+                    let written = async {
+                        daemon.write_all(&line.bytes).await?;
+                        daemon.flush().await
+                    };
+                    let out_of_time = async {
+                        (&mut draining).await;
+                        drains = true;
+                        tokio::time::sleep(DRAIN_WRITE).await;
+                    };
+                    tokio::select! {
+                        biased;
+                        close = &mut cut_off => break Inbound::CutOff(close),
+                        written = written => if written.is_err() {
+                            break Inbound::DaemonGone;
+                        },
+                        () = out_of_time => break Inbound::Draining,
+                    }
+                    if drains {
+                        break Inbound::Draining;
                     }
                 }
                 Err(TooLarge { bytes }) => {
@@ -435,9 +512,10 @@ where
 }
 
 /// The client's socket, which fails a read once the client has been silent
-/// for [`IDLE_TIMEOUT`]. Bytes count rather than frames: on a slow uplink
-/// one large frame takes longer than that to arrive whole, and a client
-/// mid-frame can send no pong. So does a write that waited for room, since
+/// for [`IDLE_TIMEOUT`] while the bridge listened to it, or a write once it
+/// took nothing for that long either. Bytes count rather than frames: on a
+/// slow uplink one large frame takes longer than that to arrive whole, and a
+/// client mid-frame can send no pong. So does a write that waited for room, since
 /// only the client taking bytes makes room: on a slow downlink the bridge
 /// may send one large frame for longer than that, and a client mid-frame
 /// gets no ping to answer. A write that never waits proves nothing; pings
@@ -445,6 +523,10 @@ where
 pub(super) struct ClientSocket<S> {
     socket: S,
     silence: Pin<Box<Sleep>>,
+    /// The last read waited for bytes, so the bridge is listening. It is
+    /// not while the daemon takes no requests, which says nothing about the
+    /// client.
+    listening: bool,
     /// The last write waited for room.
     write_waited: bool,
 }
@@ -454,6 +536,7 @@ impl<S> ClientSocket<S> {
         Self {
             socket,
             silence: Box::pin(tokio::time::sleep(IDLE_TIMEOUT)),
+            listening: false,
             write_waited: false,
         }
     }
@@ -462,15 +545,30 @@ impl<S> ClientSocket<S> {
         self.silence.as_mut().reset(Instant::now() + IDLE_TIMEOUT);
     }
 
-    fn wrote(&mut self, written: &Poll<io::Result<usize>>) {
-        match written {
-            Poll::Pending => self.write_waited = true,
+    /// `written`, or a failure once the client was silent too long.
+    fn wrote(
+        &mut self,
+        cx: &mut Context<'_>,
+        written: Poll<io::Result<usize>>,
+    ) -> Poll<io::Result<usize>> {
+        match &written {
+            Poll::Pending => {
+                // Nobody measured its silence until now.
+                if !self.write_waited && !self.listening {
+                    self.heard();
+                }
+                self.write_waited = true;
+                if self.silence.as_mut().poll(cx).is_ready() {
+                    return Poll::Ready(Err(silent()));
+                }
+            }
             Poll::Ready(Ok(bytes)) if *bytes > 0 && self.write_waited => {
                 self.write_waited = false;
                 self.heard();
             }
             Poll::Ready(_) => self.write_waited = false,
         }
+        written
     }
 }
 
@@ -483,13 +581,12 @@ impl<S: AsyncRead + Unpin> AsyncRead for ClientSocket<S> {
         let this = self.get_mut();
         let before = buf.filled().len();
         let read = Pin::new(&mut this.socket).poll_read(cx, buf);
-        if buf.filled().len() > before {
+        let listened = std::mem::replace(&mut this.listening, read.is_pending());
+        if buf.filled().len() > before || (read.is_pending() && !listened) {
             this.heard();
-        } else if read.is_pending() && this.silence.as_mut().poll(cx).is_ready() {
-            return Poll::Ready(Err(io::Error::new(
-                io::ErrorKind::TimedOut,
-                format!("the client was silent for {IDLE_TIMEOUT:?} (IDLE_TIMEOUT)"),
-            )));
+        }
+        if read.is_pending() && this.silence.as_mut().poll(cx).is_ready() {
+            return Poll::Ready(Err(silent()));
         }
         read
     }
@@ -503,8 +600,7 @@ impl<S: AsyncWrite + Unpin> AsyncWrite for ClientSocket<S> {
     ) -> Poll<io::Result<usize>> {
         let this = self.get_mut();
         let written = Pin::new(&mut this.socket).poll_write(cx, buf);
-        this.wrote(&written);
-        written
+        this.wrote(cx, written)
     }
 
     fn poll_write_vectored(
@@ -514,8 +610,7 @@ impl<S: AsyncWrite + Unpin> AsyncWrite for ClientSocket<S> {
     ) -> Poll<io::Result<usize>> {
         let this = self.get_mut();
         let written = Pin::new(&mut this.socket).poll_write_vectored(cx, bufs);
-        this.wrote(&written);
-        written
+        this.wrote(cx, written)
     }
 
     fn is_write_vectored(&self) -> bool {
@@ -529,6 +624,13 @@ impl<S: AsyncWrite + Unpin> AsyncWrite for ClientSocket<S> {
     fn poll_shutdown(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
         Pin::new(&mut self.socket).poll_shutdown(cx)
     }
+}
+
+fn silent() -> io::Error {
+    io::Error::new(
+        io::ErrorKind::TimedOut,
+        format!("the client was silent for {IDLE_TIMEOUT:?} (IDLE_TIMEOUT)"),
+    )
 }
 
 /// Forwards daemon NDJSON lines to the client, one text frame each, until
@@ -788,11 +890,17 @@ fn stamp_opener(hello: &mut Value, opener: &Opener) {
 
 /// The variables a bridge gives requests for sessions on this machine: its
 /// process's own, but for `RHO_TRUST_PROJECT_HOOKS`, which would trust hooks
-/// for clients that said nothing of them, whatever Rho's setting shows.
+/// for clients that said nothing of them, whatever Rho's setting shows, and
+/// `RHO_SESSION_ID`: who writes through a bridge that a session's command
+/// started is not that session's agent.
 pub(crate) fn host_environment(process: ClientEnvironment) -> Map<String, Value> {
     process
         .into_iter()
-        .filter(|(name, _)| !client_variables::same_name(name, TRUST_PROJECT_HOOKS_ENV))
+        .filter(|(name, _)| {
+            [TRUST_PROJECT_HOOKS_ENV, SESSION_ID_ENV]
+                .iter()
+                .all(|dropped| !client_variables::same_name(name, dropped))
+        })
         .map(|(name, value)| (name, Value::String(value)))
         .collect()
 }

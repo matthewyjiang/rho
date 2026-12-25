@@ -14,7 +14,7 @@
 
 use std::{
     num::{NonZeroU32, NonZeroUsize},
-    path::PathBuf,
+    path::{Path, PathBuf},
     sync::{Arc, Mutex},
     thread::JoinHandle,
     time::Instant,
@@ -24,12 +24,13 @@ use rho_protocol::{
     ErrorCode, RpcError, SessionSearchHit, SessionSearchParams, SessionSearchResponse,
 };
 use rho_sdk::CancellationToken;
+use rusqlite::Connection;
 
 use super::{catalog::summary_to_wire, Sessions};
 use crate::{
     app::row_locations,
     session::{
-        search_index,
+        search_index::{self, Refresh},
         search_page::{self, SearchError, SearchRequest},
     },
 };
@@ -95,9 +96,45 @@ impl IndexBuild {
         }
     }
 
+    /// The search index of session root `root`, holding every change since
+    /// the last search, or every transcript there is with `reconcile`; or
+    /// while its first build runs, or another process holds it, what it
+    /// holds so far, with `indexing` set. Blocking.
+    pub(super) fn up_to_date(
+        &self,
+        root: &Path,
+        reconcile: bool,
+        stopping: &CancellationToken,
+    ) -> anyhow::Result<(Connection, Refresh)> {
+        let mut connection = search_index::open(root)?;
+        let so_far = Refresh {
+            indexing: true,
+            ..Refresh::default()
+        };
+        // Only the first read of every transcript is left to the build;
+        // afterwards a search reads changes itself.
+        if self.running() || !search_index::bootstrapped(&connection)? {
+            self.start(root.to_owned(), stopping.clone());
+            return Ok((connection, so_far));
+        }
+        let refreshed =
+            search_index::refresh(&mut connection, root, reconcile, row_locations, stopping);
+        let refresh = match refreshed {
+            Ok(refresh) => Refresh {
+                indexing: !search_index::complete(&connection)?,
+                ..refresh
+            },
+            Err(error) => {
+                tracing::warn!(%error, "could not refresh the sessions search index");
+                so_far
+            }
+        };
+        Ok((connection, refresh))
+    }
+
     /// Waits for the build under way, if one is.
     #[cfg(test)]
-    fn finish(&self) {
+    pub(super) fn finish(&self) {
         if let Some(build) = self.lock().take() {
             build.join().unwrap();
         }
@@ -132,35 +169,11 @@ impl Sessions {
             // Listing reconciles the catalog, which journals transcripts it
             // only now found for the refresh below to read.
             let listed = search_page::listed(&root, params.cwd.as_deref())?;
-            let mut connection = search_index::open(&root).map_err(SearchError::Store)?;
-            // Only the first read of every transcript is left to the
-            // build; afterwards a search reads changes itself.
-            let building = build.running()
-                || !search_index::bootstrapped(&connection)
-                    .map_err(|error| SearchError::Store(error.into()))?;
-            let indexing = if building {
-                build.start(root.clone(), stopping);
-                true
-            } else {
-                match search_index::refresh(
-                    &mut connection,
-                    &root,
-                    /*reconcile*/ false,
-                    row_locations,
-                    &stopping,
-                ) {
-                    Ok(_) => !search_index::complete(&connection)
-                        .map_err(|error| SearchError::Store(error.into()))?,
-                    // Another process may hold the index a while; answer
-                    // from what it holds, saying it may miss matches.
-                    Err(error) => {
-                        tracing::warn!(%error, "could not refresh the sessions search index");
-                        true
-                    }
-                }
-            };
+            let (connection, refresh) = build
+                .up_to_date(&root, /*reconcile*/ false, &stopping)
+                .map_err(SearchError::Store)?;
             let page = search_page::search(&connection, listed, request)?;
-            Ok::<_, SearchError>((page, indexing))
+            Ok::<_, SearchError>((page, refresh.indexing))
         })
         .await
         .map_err(|error| failed(&error.into()))?;

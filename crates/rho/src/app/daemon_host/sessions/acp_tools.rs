@@ -650,11 +650,12 @@ impl ServedTools {
         };
         let permission = &wired.permission;
         let mut builder = ToolHost::builder()
-            .workspace(workspace)
+            .workspace(permission.mode.tool_workspace(workspace))
             .workspace_policy(AppPolicy::for_mode(
                 permission.mode,
                 permission.writes.clone(),
                 search_path,
+                /*channel*/ None,
             ))
             .session_id(self.session.clone())
             // The agent's model made the call: a tool holds back what only

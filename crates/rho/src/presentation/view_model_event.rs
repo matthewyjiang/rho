@@ -3,7 +3,7 @@
 use rho_protocol::display::ToolCard;
 use rho_sdk::{
     model::{ContextUsage, ModelUsage},
-    ModelCallMetrics, ModelCallProfile, ProviderStreamResetReason,
+    ModelCallMetrics, ProviderStreamResetReason,
 };
 
 use super::compaction::{compaction_call_id, running_card, CompactionUiOutcome};
@@ -29,10 +29,7 @@ pub(crate) enum ViewModelEvent {
     ReasoningDelta(String),
     ContextUsage(ContextUsage),
     Usage(ModelUsage),
-    ModelCallCompleted {
-        profile: ModelCallProfile,
-        metrics: ModelCallMetrics,
-    },
+    ModelCallCompleted(ModelCallMetrics),
     ToolUpdated {
         call_id: rho_sdk::ToolCallId,
         card: ToolCard,
@@ -66,19 +63,6 @@ pub(crate) enum ViewModelEvent {
     ToolDetached {
         call_id: rho_sdk::ToolCallId,
     },
-}
-
-impl ViewModelEvent {
-    /// Compaction replaced older history, so the next request cannot hit the
-    /// prompt prefix the previous one established.
-    ///
-    /// Keyed on the synthetic compaction call id here, next to the events
-    /// that carry it, so consumers stay free of call-id equality checks. Both the
-    /// main-loop compact job and in-run auto-compact close the card through
-    /// this event, so one predicate covers both.
-    pub(crate) fn rewrites_prompt_prefix(&self) -> bool {
-        matches!(self, Self::ToolFinished { call_id, .. } if call_id == &compaction_call_id())
-    }
 }
 
 /// Same compact-card open the main-loop job applies.

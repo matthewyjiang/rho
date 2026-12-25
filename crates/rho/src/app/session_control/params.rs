@@ -273,6 +273,9 @@ pub(crate) struct ReadResult {
     /// Where the next page starts; absent on the last.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(crate) next_start: Option<usize>,
+    /// Whose text it is, when that is not the person's.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) note: Option<String>,
 }
 
 impl ReadResult {
@@ -287,6 +290,7 @@ impl ReadResult {
             end,
             total_chars,
             next_start: (end < total_chars).then_some(end),
+            note: None,
         }
     }
 }

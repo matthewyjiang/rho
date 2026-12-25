@@ -24,7 +24,8 @@ use super::{
     agent_fit::RhoOnly,
     capabilities,
     engine::Engine,
-    open::{bind_session_agent, OpenWith},
+    open::OpenWith,
+    open_agent::bind_session_agent,
     open_failed::{labels, mode_unsupported},
     reopen::FirstTurn,
     setup::{Base, Setup},
@@ -96,6 +97,11 @@ impl Sessions {
                 format!("could not switch to {}: {why}", to.display_name()),
             )
         };
+        if session.bot.is_some() {
+            // Its own tools would come with it.
+            let why = "the session is the machine's bot's, which runs on rho alone";
+            return Err(could_not(ErrorCode::InvalidParams, why));
+        }
         // As `rho/session/new` refuses an agent session, from the
         // environment the reopen opens it in.
         if let Some(why) = runtimes::unavailable(to, &session.environment.current()) {

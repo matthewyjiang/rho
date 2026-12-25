@@ -211,6 +211,16 @@ pub enum PromptPolicy {
     Replace(String),
 }
 
+impl PromptPolicy {
+    /// The same text without Rho's prompt, which brings the person's own
+    /// `AGENTS.md`: for a session that answers in a Discord channel.
+    pub(crate) fn alone(self) -> Self {
+        match self {
+            Self::Extend(text) | Self::Replace(text) => Self::Replace(text),
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ModelSelection {
     pub provider: Option<String>,

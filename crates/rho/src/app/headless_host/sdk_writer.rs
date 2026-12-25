@@ -162,7 +162,7 @@ fn attachment_update(
         ViewModelEvent::LiveOutputText(_) => None,
         ViewModelEvent::ContextUsage(usage) => Some(AttachmentEvent::ContextUsage(usage)),
         ViewModelEvent::Usage(usage) => Some(AttachmentEvent::Usage(usage)),
-        ViewModelEvent::ModelCallCompleted { metrics, .. } => {
+        ViewModelEvent::ModelCallCompleted(metrics) => {
             let generation_output_tokens = metrics.resolved_generation_tokens()?;
             let generation_time = metrics.generation_time?;
             Some(AttachmentEvent::ModelCallCompleted {

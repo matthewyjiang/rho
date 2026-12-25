@@ -35,7 +35,10 @@ use rho_sdk::SessionId;
 use tokio::time::Instant;
 
 use super::{
-    engine::Engine, self_questions::OwnQuestions, worktree::Act, LoadedSession, Sessions, TurnSlot,
+    engine::Engine,
+    self_questions::OwnQuestions,
+    worktree::{Act, Prune},
+    LoadedSession, Sessions, TurnSlot,
 };
 use crate::app::{
     background_delivery::CountedWork, daemon_host::jobs::SessionJob, peer_sessions::PeerInbox,
@@ -235,12 +238,13 @@ impl Sessions {
             );
         } else {
             // Nothing on disk could reopen a session that saved nothing, so
-            // its job goes with it, and its worktree when cleanup may remove
-            // it now; a later pass checks one it keeps.
+            // its job goes with it, and so does its worktree when cleanup
+            // may remove it and no other session worked there lately; a later pass checks one it keeps.
             let record = self.jobs.get(&session.job);
             self.forget_session(id);
             if let Some(record) = record {
-                self.prune_worktree(&record, Act::Remove).await;
+                self.prune_worktree(&record, Prune::Unasked, Act::Remove)
+                    .await;
             }
             self.remove_dropped_folders(HashSet::from([session.workspace.clone()]))
                 .await;

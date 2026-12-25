@@ -8,7 +8,7 @@ use rho_protocol::{
     methods::{
         MeshLink, MeshLinkCode, MeshRename, SharedFollow, SharedFollowParams, SharedGet,
         SharedGetParams, SharedItem, SharedSet, SharedSetParams, SharedSettings, SharedStart,
-        SharedStartParams, SharedStatus, SharedUnavailable, SharedWriter,
+        SharedStartParams, SharedStatus, SharedUnavailable, SharedValue, SharedWriter,
     },
     AnyPairing, CodePairing, DaemonId, MeshLinkCodeParams, MeshLinkParams, MeshRenameParams,
     SettingChange, SettingValue,
@@ -115,7 +115,7 @@ async fn runs(machine: &Machine, args: &[&str]) -> bool {
 }
 
 /// `machine`'s permission mode as it syncs it.
-async fn mode(machine: &Machine) -> (Option<SharedWriter>, SharedItem) {
+pub(super) async fn mode(machine: &Machine) -> (Option<SharedWriter>, SharedItem) {
     let get = SharedGetParams::default();
     let setup = machine.client.request::<SharedGet>(&get).await.unwrap();
     let mode = (setup.items().unwrap().iter())
@@ -125,7 +125,7 @@ async fn mode(machine: &Machine) -> (Option<SharedWriter>, SharedItem) {
 }
 
 /// A machine in Bypass that syncs with one that shares `shared`.
-async fn in_bypass_beside(shared: &str) -> (Machine, Machine) {
+pub(super) async fn in_bypass_beside(shared: &str) -> (Machine, Machine) {
     let (workstation, node) = tokio::join!(Machine::serving(), Machine::start());
     workstation.sandbox.set_config(shared, "");
     node.sandbox.set_config("bypass", "");
@@ -141,55 +141,10 @@ async fn in_bypass_beside(shared: &str) -> (Machine, Machine) {
     (node, workstation)
 }
 
-/// A machine that took the shared Supervised in place of its own Bypass,
-/// which a restore brings back, and the one it syncs with.
-pub(super) async fn left_bypass() -> (Machine, Machine) {
-    let (node, workstation) = in_bypass_beside("supervised").await;
-    let (writer, mode) = mode(&node).await;
-    let allows = mode.choices[0].allows.clone().unwrap();
-    let local = mode.local.unwrap();
-    let follow = SharedFollowParams::new(writer.unwrap(), mode.item, mode.records, local, allows);
-    let took = node.client.request::<SharedFollow>(&follow).await.unwrap();
-    assert_eq!(took.status, SharedStatus::Following);
-    (node, workstation)
-}
-
-// Covers: a restore that may bring Bypass back says what that allows, before
-// the question and also with `--yes`, which asks none.
-// Owner: the machines CLI over two real daemons.
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn a_restore_that_may_bring_bypass_back_says_so_first() {
-    let (node, _workstation) = left_bypass().await;
-    let mut asks = at_terminal(&node, &["stop", "--restore"]);
-    answer(&mut asks, "[y/N] ", &["n"]);
-    asks.wait_for_exit(WAIT).unwrap();
-    let said = String::from_utf8_lossy(asks.raw_output()).into_owned();
-    let (before, _) = said.split_once("stop syncing on ").unwrap();
-    assert!(before.contains("Bypass: "), "{said}");
-
-    let restored = tokio::process::Command::from(node.sandbox.rho("fixed"))
-        .args(["machines", "sync", "stop", "--restore", "--yes"])
-        .output()
-        .await
-        .unwrap();
-    let said = String::from_utf8(restored.stdout).unwrap();
-    let (before, _) = said.split_once("stopped syncing").unwrap();
-    assert!(before.contains("Bypass: "), "{said}");
-    let config = std::fs::read_to_string(&node.sandbox.isolated.config_path).unwrap();
-    assert!(config.contains("permission_mode = \"bypass\""), "{config}");
-}
-
-// Covers: Bypass isn't restored when another machine made this one stricter
-// only while the question was open, so that nothing said it may come back.
-// Owner: the machines CLI over two real daemons.
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn a_restore_asked_about_in_bypass_does_not_bring_it_back_later() {
-    let (node, workstation) = in_bypass_beside("bypass").await;
-    let mut asks = at_terminal(&node, &["stop", "--restore"]);
-    asks.wait_for_raw_sequence_occurrences(b"[y/N] ", 1, WAIT)
-        .unwrap();
-
-    let (writer, shared) = mode(&workstation).await;
+/// Has `workstation` share Supervised, which `node`, in the shared Bypass, takes
+/// unasked: the permission group `node` has then.
+pub(super) async fn make_stricter(node: &Machine, workstation: &Machine) -> SharedValue {
+    let (writer, shared) = mode(workstation).await;
     let mut value = shared.records[0].value.clone();
     for change in &mut value {
         if change.key().as_str() == MODE {
@@ -211,16 +166,77 @@ async fn a_restore_asked_about_in_bypass_does_not_bring_it_back_later() {
         .await
         .unwrap();
     let is_stricter = async || {
-        let here = mode(&node).await.1.local.unwrap();
+        let here = mode(node).await.1.local.unwrap();
         (here.value == value).then_some(())
     };
     (node.sandbox)
         .poll_until("the stricter mode", is_stricter)
         .await;
+    value
+}
 
+/// A machine that took the shared Supervised in place of its own Bypass,
+/// which a restore brings back, and the one it syncs with.
+pub(super) async fn left_bypass() -> (Machine, Machine) {
+    let (node, workstation) = in_bypass_beside("supervised").await;
+    let (writer, mode) = mode(&node).await;
+    let allows = mode.choices[0].allows.clone().unwrap();
+    let local = mode.local.unwrap();
+    let follow = SharedFollowParams::new(writer.unwrap(), mode.item, mode.records, local, allows);
+    let took = node.client.request::<SharedFollow>(&follow).await.unwrap();
+    assert_eq!(took.status, SharedStatus::Following);
+    (node, workstation)
+}
+
+// Covers: a restore that brings Bypass back says what that allows, before
+// the question and also with `--yes`, which asks none.
+// Owner: the machines CLI over two real daemons.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_restore_that_brings_bypass_back_says_so_first() {
+    let (node, _workstation) = left_bypass().await;
+    let mut asks = at_terminal(&node, &["stop", "--restore"]);
+    answer(&mut asks, "[y/N] ", &["n"]);
+    asks.wait_for_exit(WAIT).unwrap();
+    let said = String::from_utf8_lossy(asks.raw_output()).into_owned();
+    let (before, _) = said.split_once("stop syncing on ").unwrap();
+    assert!(before.contains("Bypass: "), "{said}");
+
+    let restored = tokio::process::Command::from(node.sandbox.rho("fixed"))
+        .args(["machines", "sync", "stop", "--restore", "--yes"])
+        .output()
+        .await
+        .unwrap();
+    let said = String::from_utf8(restored.stdout).unwrap();
+    let (before, _) = said.split_once("stopped syncing").unwrap();
+    assert!(before.contains("Bypass: "), "{said}");
+    let config = std::fs::read_to_string(&node.sandbox.isolated.config_path).unwrap();
+    assert!(config.contains("permission_mode = \"bypass\""), "{config}");
+}
+
+// Covers: Bypass isn't restored when another machine made this one stricter
+// only while the question was open: it asks again, now naming Bypass.
+// Owner: the machines CLI over two real daemons.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_restore_asked_about_in_bypass_does_not_bring_it_back_later() {
+    let (node, workstation) = in_bypass_beside("bypass").await;
+    let mut asks = at_terminal(&node, &["stop", "--restore"]);
+    asks.wait_for_raw_sequence_occurrences(b"[y/N] ", 1, WAIT)
+        .unwrap();
+
+    let stricter = make_stricter(&node, &workstation).await;
+
+    let told = String::from_utf8_lossy(asks.raw_output()).into_owned();
+    assert!(!told.contains("Bypass: "), "{told}");
     asks.inject_bytes(b"y\r").unwrap();
-    assert_ne!(asks.wait_for_exit(WAIT).unwrap(), 0);
-    assert_eq!(is_stricter().await, Some(()));
+    asks.wait_for_raw_sequence_occurrences(b"[y/N] ", 2, WAIT)
+        .unwrap();
+    let told = String::from_utf8_lossy(asks.raw_output()).into_owned();
+    assert!(told.contains("Bypass: "), "{told}");
+    asks.inject_bytes(b"n\r").unwrap();
+    asks.wait_for_exit(WAIT).unwrap();
+    let (writer, here) = mode(&node).await;
+    assert_eq!(here.local.unwrap().value, stricter);
+    assert!(writer.is_some(), "it still syncs");
 }
 
 // Covers: a restore answered while the settings can't be read, as when
@@ -235,14 +251,14 @@ async fn a_restore_answered_while_the_settings_cannot_be_read_says_why() {
         .unwrap();
 
     std::fs::write(&node.sandbox.isolated.config_path, "permission_mode = ").unwrap();
-    let why = (node.sandbox)
+    (node.sandbox)
         .poll_until("settings that can't be read", async || {
             let get = SharedGetParams::default();
             let setup = node.client.request::<SharedGet>(&get).await.unwrap();
             match setup.settings {
                 SharedSettings::Unavailable {
-                    reason: SharedUnavailable::Unreadable { message },
-                } => Some(message),
+                    reason: SharedUnavailable::Unreadable { .. },
+                } => Some(()),
                 _ => None,
             }
         })
@@ -251,7 +267,7 @@ async fn a_restore_answered_while_the_settings_cannot_be_read_says_why() {
     asks.inject_bytes(b"y\r").unwrap();
     assert_ne!(asks.wait_for_exit(WAIT).unwrap(), 0);
     let said = String::from_utf8_lossy(asks.raw_output()).into_owned();
-    assert!(said.contains(&why), "{why}: {said}");
+    assert!(said.contains("config.toml can't be read"), "{said}");
     let get = SharedGetParams::default();
     let setup = node.client.request::<SharedGet>(&get).await.unwrap();
     assert!(setup.writer.is_some(), "it still syncs");

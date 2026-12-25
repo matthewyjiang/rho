@@ -118,6 +118,7 @@ async fn switchable_session(
                 PermissionMode::Auto,
                 Default::default(),
                 /*search_path*/ None,
+                /*channel*/ None,
             ),
             approval_session: None,
             system_prompt: SystemPrompt::None,

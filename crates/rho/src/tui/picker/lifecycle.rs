@@ -79,7 +79,11 @@ impl App {
             return false;
         };
         // The child may have saved edits the parent's rows were built before.
-        let parent = self.refreshed_config_page(parent);
+        let mut parent = self.refreshed_config_page(parent);
+        // It found the row the child opened from, which may be done with.
+        if parent.matching_indices().is_empty() {
+            parent.filter.clear();
+        }
         self.set_status_quiet(parent.title.clone());
         self.input_ui.set_composer(ComposerMode::Picker(parent));
         true

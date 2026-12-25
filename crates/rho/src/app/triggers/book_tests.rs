@@ -117,8 +117,30 @@ fn an_agent_a_trigger_woke_adds_none_until_a_person_speaks() {
     let resumed = book.pause("ci", false, by, NOW);
     assert_eq!(resumed, Err(Refused::Triggered));
     assert_eq!(book.remove("ci"), Ok(()));
-    book.person_spoke(&home);
+    book.spoke(By::Person, &home);
     assert_eq!(add(&mut book, checked("more"), by), Ok(()));
+}
+
+// Covers: a session that a trigger's run began in passing what it brought to
+// another, whose agent then adds triggers for it
+// Owner: pure unit
+#[test]
+fn what_a_run_began_follows_the_messages_sent_from_it() {
+    let mut book = book_of([checked("ci")]);
+    let [home, next, last] = ["home", "next", "last"].map(session);
+    check(&mut book, "ci", "one\n").unwrap();
+    let runs = book.take(&home, NOW);
+    book.taken(&home, &runs);
+    let adds = |book: &mut Book| {
+        [&next, &last].map(|at| add(book, checked("more"), By::Agent(at)).is_ok())
+    };
+    assert_eq!(adds(&mut book), [true, true]);
+    book.spoke(By::Agent(&home), &next);
+    book.spoke(By::Agent(&next), &last);
+    assert_eq!(adds(&mut book), [false, false]);
+    book.spoke(By::Person, &next);
+    book.spoke(By::Agent(&next), &last);
+    assert_eq!(adds(&mut book), [true, false]);
 }
 
 // Covers: an agent replacing a trigger that runs elsewhere by its name

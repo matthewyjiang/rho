@@ -96,7 +96,7 @@ pub(super) async fn run(
                 everywhere,
                 restore,
             };
-            stop(client, &view, how, yes).await
+            stop(client, view, how, yes).await
         }
     };
     or_left(client, &this, done).await
@@ -666,21 +666,17 @@ fn choices(setting: &Setting, this: &str, others: &[String]) -> Vec<Choice<Optio
     choices
 }
 
-/// `rho machines sync stop`: stops as `how` says, after asking unless
-/// `yes`.
-async fn stop(client: &Client, view: &View, how: Stop, yes: bool) -> anyhow::Result<()> {
+/// Asks before stopping as `how` says, unless `yes`: whether to go ahead.
+fn agrees_to_stop(view: &View, how: Stop, yes: bool, what: &str) -> anyhow::Result<bool> {
     let this = view.this_machine.name.as_str();
-    let what = format!("stop syncing on {this}");
-    if !view.is_syncing() {
-        println!("{this} isn't syncing");
-        return Ok(());
-    }
-    if how.restore && !view.can_restore() {
-        return Err(could_not_say(
-            &what,
-            "previous settings can be restored for 7 days after syncing starts; without --restore, each setting stays as it is now",
-        ));
-    }
+    let allows = match how.restore.then(|| view.restore()) {
+        None => Vec::new(),
+        Some(Ok(allows)) => allows,
+        Some(Err(why)) => {
+            let why = format!("{why}; without --restore, each setting stays as it is now");
+            return Err(could_not_say(what, &why));
+        }
+    };
     let others = view.others();
     let names = and_list(others.iter().cloned());
     let on = match (how.everywhere, others.is_empty()) {
@@ -694,21 +690,42 @@ async fn stop(client: &Client, view: &View, how: Stop, yes: bool) -> anyhow::Res
     } else {
         "it keeps its current settings".to_owned()
     };
-    let mut question = format!("stop syncing on {on}? {then} [y/N] ");
-    if how.restore {
-        if let Some(allows) = view.restore_allows() {
-            if yes {
-                println!("{allows}");
-            }
-            question = format!("{allows}\n{question}");
+    let mut question = String::new();
+    for allows in allows {
+        if yes {
+            println!("{allows}");
         }
+        question.push_str(&format!("{allows}\n"));
     }
-    if !super::go_ahead(yes, &question, &format!("{this} still syncs"), &what)? {
-        return Ok(());
-    }
-    let skipped = machines_sync::stop(client, view, how)
-        .await
-        .map_err(|error| could_not_say(&what, &error.to_string()))?;
+    question.push_str(&format!("stop syncing on {on}? {then} [y/N] "));
+    super::go_ahead(yes, &question, &format!("{this} still syncs"), what)
+}
+
+/// `rho machines sync stop`: stops as `how` says, after asking unless
+/// `yes`; again once a restore would allow something else than it said.
+async fn stop(client: &Client, mut view: View, how: Stop, yes: bool) -> anyhow::Result<()> {
+    let this = view.this_machine.name.clone();
+    let what = format!("stop syncing on {this}");
+    let skipped = loop {
+        if !view.is_syncing() {
+            println!("{this} isn't syncing");
+            return Ok(());
+        }
+        if !agrees_to_stop(&view, how, yes, &what)? {
+            return Ok(());
+        }
+        match machines_sync::stop(client, &view, how).await {
+            Ok(skipped) => break skipped,
+            Err(error @ SyncError::RestoreChanged) if !yes => {
+                println!("not done: {error}; asking again");
+            }
+            Err(error) => return Err(could_not_say(&what, &error.to_string())),
+        }
+        view =
+            (View::read(client).await).map_err(|error| could_not_say(&what, &error.to_string()))?;
+    };
+    let others = view.others();
+    let names = and_list(others.iter().cloned());
     let mut said = format!("stopped syncing on {this}");
     if how.restore {
         said.push_str(" and restored the values that syncing replaced");

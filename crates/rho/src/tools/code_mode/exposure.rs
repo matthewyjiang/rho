@@ -42,6 +42,9 @@ pub(crate) enum ContextExposure {
     /// Declared in every mode: `ui`, which the model then uses without a
     /// script.
     Kept,
+    /// As [`Self::Kept`], and no script can call it: `message_channel` of the
+    /// bot's private chat, whose calls are what the person is shown.
+    Alone,
     /// Never declared: scripts discover and call it, and top-level
     /// `tool_search` returns its schema. Large generated catalogs, such as
     /// MCP tools, and rarely used built-ins use this so they cost no
@@ -54,7 +57,7 @@ impl ContextExposure {
     fn declared_in(self, mode: CodemodeMode) -> bool {
         match self {
             Self::Direct => mode == CodemodeMode::On,
-            Self::Kept => true,
+            Self::Kept | Self::Alone => true,
             Self::Hidden => false,
         }
     }
@@ -139,8 +142,10 @@ impl CodeModeSurface {
         context: &ToolContext,
     ) -> Result<(ToolHost, Vec<ScriptTool>), ToolError> {
         let state = self.state.read().expect("codemode surface");
-        let host = state
-            .tools
+        let callable = state.tools.iter();
+        let callable = callable.filter(|sibling| sibling.exposure != ContextExposure::Alone);
+        let callable: Vec<_> = callable.cloned().collect();
+        let host = callable
             .iter()
             .fold(ToolHost::child_builder(context), |builder, sibling| {
                 builder.tool_shared(sibling.tool.clone())
@@ -148,7 +153,7 @@ impl CodeModeSurface {
             .max_parallel_tools(crate::sdk_config::parallel_tool_limit())
             .build()
             .map_err(|error| ToolError::new(ToolErrorKind::Execution, error.to_string()))?;
-        Ok((host, state.tools.clone()))
+        Ok((host, callable))
     }
 
     /// Top-level search: the best `limit` matches for `query`, with full

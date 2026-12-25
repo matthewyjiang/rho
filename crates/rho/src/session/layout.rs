@@ -7,6 +7,8 @@ use std::{
     time::{SystemTime, UNIX_EPOCH},
 };
 
+use super::persistence::read_session_cwd;
+
 /// Canonical transcript name inside a session folder.
 pub(super) const SESSION_TRANSCRIPT_FILE_NAME: &str = "session.jsonl";
 /// Sidecar directory name for web-access blobs inside a session folder.
@@ -185,10 +187,45 @@ pub(crate) fn session_root_in(rho_home: &Path) -> PathBuf {
 /// is no workspace folder, which a delete leaves: a home that is away, as
 /// one not mounted, is no evidence that its sessions are gone.
 pub(super) fn ids_on_disk(session_root: &Path) -> anyhow::Result<HashSet<String>> {
+    let transcripts = transcripts_on_disk(session_root)?;
+    Ok(transcripts.into_iter().map(|one| one.id).collect())
+}
+
+/// The id and workspace of each session under `session_root` whose transcript
+/// changed at `since` or later, in Unix seconds. Fails as [`ids_on_disk`]
+/// does, and when it can't tell that of one, so that none is left out.
+pub(super) fn changed_since(
+    session_root: &Path,
+    since: u64,
+) -> anyhow::Result<Vec<(String, PathBuf)>> {
+    let mut changed = Vec::new();
+    for Transcript { id, path, found } in transcripts_on_disk(session_root)? {
+        let at = found
+            .and_then(|found| found.modified())
+            .with_context(|| format!("could not look at {}", path.display()))?;
+        let at = at.duration_since(UNIX_EPOCH).unwrap_or_default();
+        if at.as_secs() >= since {
+            let workspace = read_session_cwd(&path)
+                .with_context(|| format!("could not read {}", path.display()))?;
+            changed.push((id, workspace));
+        }
+    }
+    Ok(changed)
+}
+
+/// A session's transcript, and what looking at it found.
+struct Transcript {
+    id: String,
+    path: PathBuf,
+    found: std::io::Result<fs::Metadata>,
+}
+
+/// Every transcript under `session_root`, as [`ids_on_disk`] says.
+fn transcripts_on_disk(session_root: &Path) -> anyhow::Result<Vec<Transcript>> {
     let list = |folder: &Path| {
         fs::read_dir(folder).with_context(|| format!("could not list {}", folder.display()))
     };
-    let mut ids = HashSet::new();
+    let mut transcripts = Vec::new();
     let mut workspaces = 0;
     for entry in list(session_root)? {
         let entry = entry?;
@@ -211,12 +248,17 @@ pub(super) fn ids_on_disk(session_root: &Path) -> anyhow::Result<HashSet<String>
                 false => (unit.join(SESSION_TRANSCRIPT_FILE_NAME), unit.file_name()),
             };
             // What a delete cut short leaves has no transcript.
-            let gone = fs::metadata(&transcript).is_err_and(|error| {
+            let found = fs::metadata(&transcript);
+            let gone = found.as_ref().is_err_and(|error| {
                 matches!(error.kind(), ErrorKind::NotFound | ErrorKind::NotADirectory)
             });
             let name = name.filter(|_| !gone).and_then(|name| name.to_str());
             if let Some(id) = name.and_then(unit_id) {
-                ids.insert(id.to_owned());
+                transcripts.push(Transcript {
+                    id: id.to_owned(),
+                    path: transcript,
+                    found,
+                });
             }
         }
     }
@@ -225,7 +267,7 @@ pub(super) fn ids_on_disk(session_root: &Path) -> anyhow::Result<HashSet<String>
         "{} has no workspace folder",
         session_root.display()
     );
-    Ok(ids)
+    Ok(transcripts)
 }
 
 pub(super) fn session_dir_in_root(session_root: &Path, cwd: &Path) -> PathBuf {

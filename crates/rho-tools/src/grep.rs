@@ -13,7 +13,9 @@ use crate::{
     },
     text_view::read_searchable_lines,
     tool::{ToolError, ToolSpec},
-    workspace_walk::{visit_files, HiddenFiles, WalkLimits, WalkOptions, WalkStop, WalkedFile},
+    workspace_walk::{
+        visit_by, HiddenFiles, IgnoreRules, WalkLimits, WalkOptions, WalkStop, WalkedFile,
+    },
 };
 
 /// Default emitted match lines per file in `content` mode.
@@ -185,9 +187,10 @@ impl WorkspaceSearch for GrepSearch {
         root: &Path,
         display_root: &str,
         request: &GrepRequest,
+        rules: IgnoreRules,
         cancelled: &dyn Fn() -> bool,
     ) -> Result<crate::Rendered<GrepOutput>, ToolError> {
-        grep_search(root, display_root, request, cancelled)
+        grep_search(root, display_root, request, rules, cancelled)
     }
 }
 
@@ -260,6 +263,7 @@ pub(crate) fn grep_search(
     root: &Path,
     display_root: &str,
     request: &GrepRequest,
+    rules: IgnoreRules,
     cancelled: &dyn Fn() -> bool,
 ) -> Result<crate::Rendered<GrepOutput>, ToolError> {
     let options = WalkOptions {
@@ -271,7 +275,7 @@ pub(crate) fn grep_search(
     let mut shown = 0usize;
     let mut per_file_truncated = 0usize;
 
-    let walk_stop = visit_files(root, &options, |file: WalkedFile| {
+    let walk_stop = visit_by(rules, root, &options, |file: WalkedFile| {
         if cancelled() {
             return ControlFlow::Break(WalkStop::Cancelled);
         }

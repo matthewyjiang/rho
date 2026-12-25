@@ -312,7 +312,7 @@ pub(super) fn on_leaving(view: &View) -> String {
         return format!("{this} isn't syncing\n");
     }
     let left = left(view).unwrap_or_else(|why| format!("{why}\n"));
-    let back = match view.can_restore() {
+    let back = match view.restore().is_ok() {
         true => format!("`rho machines sync stop --restore` stops syncing and restores the values it replaced on {this}\n"),
         false => String::new(),
     };

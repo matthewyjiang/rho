@@ -78,7 +78,6 @@ fn fully_populated_statusline() -> StatusLine {
         Some(&ContextUsage::estimated(1_000, Some(10_000))),
         12_500,
     );
-    statusline.update_average_generation_rate(Some(42));
     statusline
 }
 
@@ -241,7 +240,6 @@ fn bottom_row_drops_fields_by_global_rank() {
         vec![
             FieldKey::Context,
             FieldKey::Cost,
-            FieldKey::Rate,
             FieldKey::Permission,
             FieldKey::Zen,
             FieldKey::Provider,
@@ -252,25 +250,14 @@ fn bottom_row_drops_fields_by_global_rank() {
     );
 
     // reasoning drops first
-    let after_reasoning = packed_keys(state, 66);
+    let after_reasoning = packed_keys(state, 51);
     assert!(
         !after_reasoning.contains(&FieldKey::Reasoning),
         "reasoning is the first drop: {after_reasoning:?}"
     );
     assert!(
-        after_reasoning.contains(&FieldKey::Rate),
-        "rate outranks reasoning: {after_reasoning:?}"
-    );
-
-    // rate before zen
-    let after_rate = packed_keys(state, 51);
-    assert!(
-        !after_rate.contains(&FieldKey::Rate) && !after_rate.contains(&FieldKey::Reasoning),
-        "rate drops next: {after_rate:?}"
-    );
-    assert!(
-        after_rate.contains(&FieldKey::Zen),
-        "zen outranks rate: {after_rate:?}"
+        after_reasoning.contains(&FieldKey::Zen),
+        "zen outranks reasoning: {after_reasoning:?}"
     );
 
     // zen before provider

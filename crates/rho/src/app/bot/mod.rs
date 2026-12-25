@@ -1,4 +1,5 @@
-//! The bot people can @ in a Discord channel. The daemon signs in as it,
+//! The machine's bot. Its person talks to it in a private chat, and people
+//! can @ it in a Discord channel: the daemon signs in as it,
 //! follows the channels a person added, and keeps each @ of an account with
 //! a level there until a turn takes it.
 //!
@@ -12,10 +13,20 @@
 //! - [`connection`]: keeping connected, and what the connection brings.
 //! - [`history`]: reading what no connection brought.
 //! - [`shown`]: the bot as clients see it.
+//! - [`owed`]: what turns leave in the record, and their limits.
+//! - [`answering`]: the record and Discord as the daemon's turns use them.
+//! - [`backlog`]: what a turn reads.
+//! - [`session`]: what a channel's session may do.
+//! - [`chat`]: the private chat's session.
+//! - [`reminder`]: a turn that owes an answer as it ends.
+//! - [`post`]: a message to post.
+//!
+//! The turns themselves are the daemon's (`daemon_host::sessions::bot_turns`).
 //!
 //! Everything Discord sends is someone else's text, names too: Rho goes by
 //! ids and shows names cleaned. Messages of a channel nobody added are
-//! dropped unread, and those of one are never kept: an @ is kept as its id.
+//! dropped unread, and those of one are kept only in the session that answers
+//! there: the record has an @ as its id.
 
 /// Turns the bot on, when `1`, in the daemon and in `rho bot`.
 const SWITCH: &str = "RHO_UNRELEASED_BOT";
@@ -28,17 +39,30 @@ pub(crate) fn is_on() -> bool {
 }
 
 mod addressed;
+mod answering;
+mod backlog;
+mod chat;
 mod connection;
 mod discord;
 mod folders;
 mod history;
 mod ids;
+mod owed;
+mod post;
 mod record;
+mod reminder;
 mod service;
+mod session;
 mod setup;
 mod shown;
 #[cfg(test)]
-mod test_support;
+pub(crate) mod test_support;
 
-pub(crate) use service::{Bots, Refused};
+pub(crate) use answering::AskedTurn;
+pub(crate) use chat::{BotSession, ChatSession};
+pub(crate) use ids::ChannelId;
+pub(crate) use owed::TurnWas;
+pub(crate) use record::Ask;
+pub(crate) use service::{bot_sessions, is_saved_chat, Bots, Refused};
+pub(crate) use session::{Asker, ChannelSession};
 pub(crate) use setup::id;

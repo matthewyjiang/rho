@@ -17,6 +17,7 @@ use super::{config::find_latest_session, SETTLE, STARTUP, STREAM};
 
 // Covers: idle UI replaces provider calibration with chars/4, preventing the next
 // prompt's automatic compact. Existing compact scenarios exercise only /compact.
+// Also: `/info` of a reopened session lacks the tokens it used before.
 // Owner: interactive lifecycle and its saved continuation, not SDK token policy.
 pub(super) const SCENARIO: Scenario = Scenario::new(
     "calibrated_context_auto_compact",
@@ -59,6 +60,22 @@ pub(super) fn run(runner: &ScenarioRunner, scenario: &Scenario) -> Result<Scenar
             }
             let result = (|| -> Result<()> {
                 harness.wait_for_text("gpt-5.5", STARTUP)?;
+                if phase == "resumed" {
+                    // Before any new request: the first run's, from the ledger.
+                    harness.set_phase("resumed_token_counts");
+                    // The replay arrives in one batch, its usage included.
+                    harness
+                        .wait_for_text("fixture response: continue calibrated fresh", STARTUP)?;
+                    harness.submit_text("/info")?;
+                    harness.wait_for_screen("the first run's input tokens", SETTLE, |screen| {
+                        screen
+                            .rows_text()
+                            .iter()
+                            .any(|row| row.contains("Input tokens") && row.contains("100,000"))
+                    })?;
+                    harness.inject_key(&crate::keys::Key::Esc)?;
+                    harness.wait_for_text_gone("Input tokens", SETTLE)?;
+                }
                 // Resume restores the genuine saved snapshot. Usage calibration
                 // is transient, so the first fresh usage receipt must seed it again.
                 harness.set_phase(format!("{phase}_seed_history"));

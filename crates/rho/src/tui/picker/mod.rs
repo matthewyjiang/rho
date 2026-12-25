@@ -22,6 +22,7 @@ mod overlay_state;
 mod rows;
 mod runner;
 mod scope;
+mod selection;
 pub(in crate::tui) mod standalone;
 
 use action::PickerFilterMode;
@@ -170,6 +171,12 @@ pub(super) struct UiPicker {
     /// selected row's detail until the selection moves. Boxed, like
     /// `overlay_options`.
     error: Option<Box<PickerDetail>>,
+    /// Whether the next change of what the selected row does is the person's
+    /// own, made from it, which leaves it selected.
+    pub(super) own_change: bool,
+    /// The row that [`Self::withdraw_selection`] took the selection from,
+    /// until the person moves to it.
+    pub(super) withdrawn: Option<Box<str>>,
     parent: Option<Box<UiPicker>>,
     /// Boxed, like `overlay_options`, to keep the struct within the same
     /// variant budget.
@@ -358,6 +365,8 @@ impl UiPicker {
             label_overflow: LabelOverflow::KeepStart,
             config_page: None,
             error: None,
+            own_change: false,
+            withdrawn: None,
             parent: None,
             matches: Box::default(),
             detail_wrap_cache: Box::default(),
@@ -506,6 +515,8 @@ impl UiPicker {
     /// Shows `message` in place of the selected row's detail until the
     /// selection moves.
     pub(super) fn show_error(&mut self, message: String) {
+        // The person's change may be what failed.
+        self.own_change = false;
         self.reset_detail_scroll();
         self.error = Some(Box::new(
             DetailSheet {
@@ -531,6 +542,8 @@ impl UiPicker {
     /// Selection changed: show it, and return the nav viewport to it.
     fn on_selection_changed(&mut self) {
         self.clear_error();
+        self.own_change = false;
+        self.forget_withdrawn_once_selected();
         self.reset_detail_scroll();
         self.nav_follows_selection = true;
     }
@@ -584,18 +597,13 @@ impl UiPicker {
             if matches.is_empty() || delta == 0 {
                 return;
             }
-            let position = matches
-                .iter()
-                .position(|index| *index == self.selected)
-                .unwrap_or(0);
-            let next_position = if delta < 0 {
-                position.saturating_sub(delta.unsigned_abs())
-            } else {
-                position
-                    .saturating_add(delta as usize)
-                    .min(matches.len().saturating_sub(1))
+            let position = matches.iter().position(|index| *index == self.selected);
+            let next_position = match position {
+                // The first step down is the first row.
+                None => delta.saturating_sub(1).max(0) as usize,
+                Some(position) => position.saturating_add_signed(delta),
             };
-            matches[next_position]
+            matches[next_position.min(matches.len() - 1)]
         };
         if next != self.selected {
             self.selected = next;
@@ -720,7 +728,7 @@ impl UiPicker {
         // Dismiss overlays use Enter and Esc for the same exit.
         if confirm == escape {
             parts.push(format!("Enter/Esc {confirm}"));
-        } else {
+        } else if !self.waits_for_a_choice() {
             parts.push(format!("Enter {confirm}"));
         }
         if self.space_confirms_selection() {
@@ -874,13 +882,13 @@ impl UiPicker {
         self.filter.push(ch);
         // The search is trimmed, so a blank narrows nothing and selects nothing.
         if !ch.is_whitespace() {
-            self.select_first_match();
+            self.select_found();
         }
     }
 
     pub(super) fn pop_filter_char(&mut self) {
         self.filter.pop();
-        self.select_first_match();
+        self.select_found();
     }
 
     pub(super) fn complete_filter(&mut self) {

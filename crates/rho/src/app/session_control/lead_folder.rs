@@ -224,7 +224,7 @@ impl NewWorkspace {
                         .make(&name)
                         .map_err(|error| ControlError::Folder(error.message))?;
                     // As the daemon records workspaces.
-                    super::canonical(&made)
+                    super::resolved(&made)
                 })
                 .await
                 .map_err(|error| ControlError::Folder(error.to_string()))??;

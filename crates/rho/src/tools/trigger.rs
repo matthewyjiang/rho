@@ -15,7 +15,7 @@ use rho_sdk::{
         PreparedToolInvocation, Tool, ToolError, ToolErrorKind, ToolInvocation, ToolMetadata,
         ToolOutput, ToolPreparationContext, ToolPrepareFuture, ToolSecurity,
     },
-    CapabilityKind, CapabilityRequest, CapabilitySource, SessionControlTarget,
+    CapabilityKind, CapabilityRequest, CapabilitySource, SessionControlTarget, Workspace,
 };
 use serde::Deserialize;
 use serde_json::{json, Value};
@@ -23,7 +23,7 @@ use serde_json::{json, Value};
 use super::{sdk_registry::StaticToolBundle, sessions};
 use crate::{
     agent::{AgentCapabilities, ToolCapability},
-    app::triggers::{added, added_line, ran, time_of, when, By, Refused, TriggerInbox},
+    app::triggers::{added, added_line, ran, time_of, when, Act, By, Refused, TriggerInbox},
     config::Config,
     session_environment::SessionEnvironment,
 };
@@ -86,7 +86,6 @@ struct TriggerTool {
     may_reach_sessions: bool,
     /// What the session's children see, its rights over sessions among it.
     environment: SessionEnvironment,
-    max_session_depth: u32,
     max_output_bytes: usize,
 }
 
@@ -113,7 +112,6 @@ pub(super) fn bundle(
                 .any(has),
                 may_reach_sessions: has(ToolCapability::Sessions),
                 environment: environment.clone(),
-                max_session_depth: config.max_session_depth,
                 max_output_bytes: config.max_output_bytes,
             })],
             "`trigger`: run a prompt on a schedule, or when what a command prints changes, such as when CI fails",
@@ -126,11 +124,17 @@ fn invalid(message: impl Into<String>) -> ToolError {
 }
 
 fn refused(refused: Refused) -> ToolError {
-    ToolError::new(ToolErrorKind::Execution, refused.to_string())
+    let kind = match refused {
+        Refused::OwnSessionOnly | Refused::Rights(_) => ToolErrorKind::PolicyDenied,
+        _ => ToolErrorKind::Execution,
+    };
+    ToolError::new(kind, refused.to_string())
 }
 
 impl TriggerTool {
-    fn parse(&self, arguments: Value) -> Result<Call, ToolError> {
+    /// The call `arguments` make. A folder they name follows the rules
+    /// of `workspace`, the session's.
+    fn parse(&self, arguments: Value, workspace: Option<&Workspace>) -> Result<Call, ToolError> {
         let arguments: Arguments =
             serde_json::from_value(arguments).map_err(|error| invalid(error.to_string()))?;
         if arguments.action == Action::List {
@@ -141,7 +145,7 @@ impl TriggerTool {
             .clone()
             .ok_or_else(|| invalid("`name` says which trigger"))?;
         Ok(match arguments.action {
-            Action::Add => Call::Add(Box::new(self.trigger(name, arguments)?)),
+            Action::Add => Call::Add(Box::new(self.trigger(name, arguments, workspace)?)),
             Action::Run => Call::Run(self.saved(&name)?),
             Action::Resume => Call::Resume(self.saved(&name)?),
             Action::Pause => Call::Pause(self.saved(&name)?),
@@ -155,7 +159,12 @@ impl TriggerTool {
         Ok(Box::new(trigger))
     }
 
-    fn trigger(&self, name: String, arguments: Arguments) -> Result<Trigger, ToolError> {
+    fn trigger(
+        &self,
+        name: String,
+        arguments: Arguments,
+        workspace: Option<&Workspace>,
+    ) -> Result<Trigger, ToolError> {
         let target =
             match (arguments.session, arguments.workspace) {
                 (None, None) => TriggerTarget::Session {
@@ -169,10 +178,17 @@ impl TriggerTool {
                     return Err(invalid("`workspace` is an absolute folder"))
                 }
                 // Resolved, so that what is approved is where it runs.
-                (None, Some(path)) => TriggerTarget::Workspace {
-                    path: crate::paths::canonicalize(&path)
-                        .map_err(|error| invalid(format!("{}: {error}", path.display())))?,
-                },
+                (None, Some(path)) => {
+                    if let Some(workspace) = workspace {
+                        workspace
+                            .resolve(&path)
+                            .map_err(|error| invalid(error.to_string()))?;
+                    }
+                    TriggerTarget::Workspace {
+                        path: crate::paths::canonicalize(&path)
+                            .map_err(|error| invalid(format!("{}: {error}", path.display())))?,
+                    }
+                }
                 (Some(_), Some(_)) => return Err(invalid(
                     "a trigger sends to one `session`, or to a new one in `workspace` each time",
                 )),
@@ -191,8 +207,11 @@ impl TriggerTool {
     async fn asks(&self, call: &Call) -> Result<Vec<CapabilityRequest>, ToolError> {
         match call {
             Call::List => Ok(Vec::new()),
-            Call::Add(trigger) | Call::Run(trigger) | Call::Resume(trigger) => {
-                self.asks_to_run(trigger).await
+            Call::Add(trigger) => self.asks_to_run(trigger, Some(self.inbox.session())).await,
+            Call::Run(trigger) | Call::Resume(trigger) => {
+                let added_by = self.inbox.triggers().added_by(&trigger.name);
+                let added_by = added_by.map_err(refused)?;
+                self.asks_to_run(trigger, added_by.as_ref()).await
             }
             Call::Pause(trigger) | Call::Remove(trigger) if self.inbox.owns(&trigger.name) => {
                 Ok(Vec::new())
@@ -202,9 +221,13 @@ impl TriggerTool {
         }
     }
 
-    /// What a run of `trigger` does: its check, and the session it goes to
-    /// unless that is this one.
-    async fn asks_to_run(&self, trigger: &Trigger) -> Result<Vec<CapabilityRequest>, ToolError> {
+    /// What a run of `trigger`, `added_by` a session's agent or a person,
+    /// does: its check, and the session it goes to unless that is this one.
+    async fn asks_to_run(
+        &self,
+        trigger: &Trigger,
+        added_by: Option<&SessionId>,
+    ) -> Result<Vec<CapabilityRequest>, ToolError> {
         let triggers = self.inbox.triggers();
         let folder = triggers.folder(&trigger.target).map_err(refused)?;
         let mut capabilities = Vec::new();
@@ -214,7 +237,7 @@ impl TriggerTool {
                 "this session may not run commands, so its triggers have no check",
             ));
         }
-        if let Some(execution) = triggers.check_of(trigger, &folder).await {
+        if let Some(execution) = triggers.check_of(trigger, &folder, added_by).await {
             capabilities.push(CapabilityRequest::process(
                 execution,
                 CapabilitySource::built_in_tool(NAME),
@@ -229,11 +252,10 @@ impl TriggerTool {
 
     /// Sending to the other session, or the new ones, that `trigger` names.
     async fn asks_to_reach(&self, trigger: &Trigger) -> Result<CapabilityRequest, ToolError> {
-        self.may_reach()?;
+        self.may_reach(Act::Run, trigger)?;
         let to = sessions::trigger_target(
             self.inbox.session(),
             &self.environment,
-            self.max_session_depth,
             &trigger.target,
             &trigger.prompt,
         );
@@ -247,7 +269,7 @@ impl TriggerTool {
         trigger: &Trigger,
         verb: &str,
     ) -> Result<CapabilityRequest, ToolError> {
-        self.may_reach()?;
+        self.may_reach(Act::End, trigger)?;
         let act = format!(
             "{verb} trigger `{}`. Nothing is sent or started.",
             trigger.name
@@ -261,14 +283,17 @@ impl TriggerTool {
         Ok(session_request(to.await?))
     }
 
-    fn may_reach(&self) -> Result<(), ToolError> {
+    /// Refuses, before anyone is asked, what the triggers would.
+    fn may_reach(&self, act: Act, trigger: &Trigger) -> Result<(), ToolError> {
         if !self.may_reach_sessions {
             return Err(ToolError::new(
                 ToolErrorKind::PolicyDenied,
                 "this session may not act on other sessions, nor on triggers that run there",
             ));
         }
-        Ok(())
+        let by = By::Agent(self.inbox.session());
+        let triggers = self.inbox.triggers();
+        triggers.permit(by, act, &trigger.target).map_err(refused)
     }
 
     /// What `call` answers the model, and, for one that changed a trigger,
@@ -384,10 +409,10 @@ impl Tool for TriggerTool {
     fn prepare<'a>(
         &'a self,
         invocation: ToolInvocation,
-        _context: ToolPreparationContext,
+        context: ToolPreparationContext,
     ) -> ToolPrepareFuture<'a> {
         Box::pin(async move {
-            let call = self.parse(invocation.into_arguments())?;
+            let call = self.parse(invocation.into_arguments(), context.workspace())?;
             let capabilities = self.asks(&call).await?;
             let summary = summary(&call);
             let metadata = ToolMetadata::new().command_summary(summary.clone());

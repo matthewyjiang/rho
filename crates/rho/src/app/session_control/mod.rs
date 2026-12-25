@@ -113,6 +113,7 @@ mod catalog;
 mod check;
 mod dispatch;
 mod driven;
+mod evidence;
 mod follow;
 mod lead_folder;
 mod list;
@@ -122,15 +123,17 @@ mod policy;
 mod router;
 mod transcript;
 
-pub(crate) use super::daemon_cli::Reach;
+pub(crate) use super::{daemon_cli::Reach, mesh::addressed};
 pub(crate) use act::{FrontEnds, OutsideCaller, OutsideGrant};
 use check::CheckedCall;
 pub(crate) use check::{ActedOn, Checked};
 use dispatch::json;
 pub(crate) use dispatch::{parse_arguments, schema_of};
+pub(crate) use evidence::{Covered, HistoryOn};
 use follow::Via;
 pub(crate) use follow::{Connect, Follow, FollowEnd, Followed, NewsKey};
 pub(crate) use lead_folder::{serve_lead_folders, LeadFolders};
+pub(crate) use list::EVERY_MACHINE;
 pub(crate) use params::{
     wait_arguments, AnswerResult, CancelResult, ListResult, NewResult, PromptResult, ReadResult,
     SteerResult, Titled, WaitResult, MAX_WAIT_SECS,
@@ -214,7 +217,8 @@ impl ControlError {
                 | MachineError::Origin { .. }
                 | MachineError::Folders { .. }
                 | MachineError::Token { .. }
-                | MachineError::NoStarter { .. },
+                | MachineError::NoStarter { .. }
+                | MachineError::NoHistory { .. },
             ) => ControlFailureKind::MachineRefused,
             Self::Machine(MachineError::Unavailable(link)) => match link {
                 // It stays so until a person links the machines again.
@@ -390,7 +394,16 @@ impl SessionControl {
         let window = params.window()?;
         let reached = self.reached(&at.target)?;
         let text = follow::transcript(Via::of(&reached), &at.session).await?;
-        Ok(ReadResult::window(at.shown(), &text, window))
+        let may_be_channels = !matches!(reached, Reached::Local(_)) || crate::app::bot::is_on();
+        let is_channels = may_be_channels
+            && jobs_of(&reached)
+                .await?
+                .iter()
+                .any(|job| job.session.as_ref() == Some(&at.session) && job.bot_channel.is_some());
+        Ok(ReadResult {
+            note: is_channels.then(|| crate::session::search::CHANNEL_NOTE.to_owned()),
+            ..ReadResult::window(at.shown(), &text, window)
+        })
     }
 
     /// Starts a turn on a session that has none in progress.
@@ -930,8 +943,19 @@ fn absolute(path: &Path) -> Result<&Path, ControlError> {
     Ok(path)
 }
 
+/// `path`, which `caller` names, as [`resolved`] has it, if the workspace of
+/// the caller's tools takes it.
+fn canonical(caller: &Caller, path: &Path) -> Result<PathBuf, ControlError> {
+    if let Some(workspace) = &caller.tool_workspace {
+        workspace
+            .resolve(absolute(path)?)
+            .map_err(|error| ControlError::Invalid(error.to_string()))?;
+    }
+    resolved(path)
+}
+
 /// `path` resolved through symlinks, as the daemon records workspaces.
-fn canonical(path: &Path) -> Result<PathBuf, ControlError> {
+fn resolved(path: &Path) -> Result<PathBuf, ControlError> {
     match absolute(path)?.canonicalize() {
         Ok(resolved) if resolved.is_dir() => Ok(resolved),
         Ok(_) => Err(ControlError::Invalid(format!(

@@ -90,6 +90,10 @@ pub(crate) struct ShownOutput {
     /// How many tools a `codemode` script called.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) script_calls: Option<u64>,
+    /// The whole checklist after a `todo` call that changed single items, as
+    /// `{"todos": [...]}`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) todo: Option<Value>,
     /// What the `ui` calls of a `codemode` script showed, in the order shown.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub(crate) surfaces: Vec<Arc<ShownSurface>>,

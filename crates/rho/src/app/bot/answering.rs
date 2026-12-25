@@ -1,0 +1,351 @@
+//! The record and Discord as the daemon's turns use them: which @ is next,
+//! what its turn reads, and what Rho itself says.
+
+use rho_protocol::MessageOrigin;
+use tokio::sync::MutexGuard;
+
+use super::{
+    backlog::{Asked, Backlog, Span},
+    discord::{
+        api::{Api, ApiError},
+        wire::Message,
+    },
+    ids::{AccountId, ChannelId, MessageId},
+    owed::{Say, Sentence, Talk, TurnWas},
+    post::{Place, Post},
+    record::{Ask, Channel, Discord, Level},
+    service::{Bots, Refused, State},
+};
+
+/// A turn to start: what its model is sent, and who asked.
+pub(crate) struct AskedTurn {
+    pub(crate) prompt: String,
+    pub(crate) origin: MessageOrigin,
+}
+
+impl Bots {
+    /// The channels where an @ waits or Rho has something to say, but those
+    /// the bot can't read; none while it isn't connected, as its app may have
+    /// another owner by then.
+    pub(crate) fn channels_to_answer(&self) -> Vec<ChannelId> {
+        let state = self.state();
+        let discord = state.record.discord().ok();
+        let waits = |channel: &Channel| !channel.waiting.is_empty() || !channel.to_say.is_empty();
+        discord
+            .into_iter()
+            .flat_map(|discord| &discord.channels)
+            .filter(|(id, channel)| waits(channel) && state.live.can_read(**id))
+            .map(|(id, _)| *id)
+            .collect()
+    }
+
+    /// As the daemon starts: the turns an earlier one left are over.
+    pub(crate) fn no_turn_runs(&self) {
+        let ended = self.change(|record, _| {
+            let discord = record.discord_mut().ok();
+            let channels = discord
+                .into_iter()
+                .flat_map(|discord| discord.channels.iter_mut());
+            channels.for_each(|(id, channel)| channel.turn_was(*id, TurnWas::Unread));
+            Ok(())
+        });
+        if let Err(error) = ended {
+            tracing::warn!(%error, "could not tell whom the bot left without an answer");
+        }
+    }
+
+    /// Changes `channel`'s part of the record, if it is still there.
+    fn change_channel(&self, channel: ChannelId, change: impl FnOnce(&mut Channel)) {
+        let changed = self.change(|record, _| {
+            let discord = record.discord_mut().ok();
+            if let Some(added) = discord.and_then(|discord| discord.channels.get_mut(&channel)) {
+                change(added);
+            }
+            Ok(())
+        });
+        if let Err(error) = changed {
+            tracing::warn!(%channel, %error, "could not save the bot");
+        }
+    }
+
+    /// The @ whose turn is next in `channel`, by what its asker may do now
+    /// and the limit for bots. It waits on until [`Self::take_ask`].
+    pub(crate) fn next_ask(&self, channel: ChannelId) -> Result<Option<Ask>, Refused> {
+        self.change(|record, live| {
+            let discord = record.discord_mut().ok().filter(|_| live.can_read(channel));
+            Ok(discord.and_then(|discord| discord.next_ask(channel)))
+        })
+    }
+
+    /// Has the turn that starts in `session` answer `ask`, in one save: the
+    /// @ waits no more, and its asker is owed an answer. `false` if the @
+    /// can't be answered so any more.
+    pub(crate) fn take_ask(
+        &self,
+        channel: ChannelId,
+        ask: &Ask,
+        session: &str,
+    ) -> Result<bool, Refused> {
+        self.change(|record, live| {
+            let discord = record.discord_mut().ok().filter(|_| live.is_connected());
+            Ok(discord.is_some_and(|discord| discord.take_ask(channel, ask, session)))
+        })
+    }
+
+    /// No session can answer `ask`.
+    pub(crate) fn cannot_answer(&self, channel: ChannelId, ask: &Ask) {
+        self.change_channel(channel, |channel| {
+            channel
+                .waiting
+                .retain(|waiting| waiting.message != ask.message);
+            let by_bot = channel.accounts.get(&ask.asker);
+            if !by_bot.is_some_and(|account| account.bot) {
+                let (ask, what) = (ask.clone(), Sentence::NotAnswered);
+                channel.to_say.push(Say { ask, what });
+            }
+        });
+    }
+
+    /// The turn that answered in `channel` ended.
+    pub(crate) fn turn_was(&self, channel: ChannelId, was: TurnWas) {
+        self.change_channel(channel, |added| added.turn_was(channel, was));
+    }
+
+    /// A message was posted that answers `ask`.
+    pub(super) fn answered(&self, channel: ChannelId, answered: &Ask) {
+        self.change_channel(channel, |channel| {
+            channel.answered(|ask| ask == answered);
+        });
+    }
+
+    /// Whether the account that wrote `ask` may still have an answer.
+    pub(crate) fn may_still_ask(&self, channel: ChannelId, ask: &Ask) -> bool {
+        let state = self.state();
+        // Never more than when he wrote it.
+        let may = |discord: &Discord| ask.level.min(discord.level(channel, ask.asker));
+        state
+            .record
+            .discord()
+            .is_ok_and(|discord| may(discord) > Level::None)
+    }
+
+    /// Held while a channel's session is found or started, so that there is
+    /// one.
+    pub(crate) async fn opening(&self) -> MutexGuard<'_, ()> {
+        self.0.opening.lock().await
+    }
+
+    /// The session that answers in `channel`; `None` where a new one is to.
+    pub(crate) fn session_of(&self, channel: ChannelId) -> Result<Option<String>, Refused> {
+        let state = self.state();
+        let discord = state.record.discord()?;
+        let added = discord.channels.get(&channel).ok_or(Refused::NotAdded)?;
+        Ok(added.talk.as_ref().map(|talk| talk.session.clone()))
+    }
+
+    /// `session` answers in `channel` from now on, and has read nothing.
+    pub(crate) fn set_session(&self, channel: ChannelId, session: &str) -> Result<(), Refused> {
+        self.change(|record, _| {
+            let discord = record.discord_mut()?;
+            let added = discord
+                .channels
+                .get_mut(&channel)
+                .ok_or(Refused::NotAdded)?;
+            added.end_talk();
+            added.talk = Some(Talk {
+                session: session.to_owned(),
+                read: Default::default(),
+            });
+            Ok(())
+        })
+    }
+
+    /// Whether `session` answers in a channel, or did.
+    pub(crate) fn has_session(&self, session: &str) -> bool {
+        let state = self.state();
+        let mut channels = state.record.discord().into_iter();
+        channels.any(|discord| {
+            discord.channels.values().any(|channel| {
+                let talk = channel.talk.iter().map(|talk| &talk.session);
+                talk.chain(&channel.earlier).any(|id| id == session)
+            })
+        })
+    }
+
+    /// The name of `channel`.
+    pub(crate) fn name_of(&self, channel: ChannelId) -> Result<String, Refused> {
+        let state = self.state();
+        let discord = state.record.discord()?;
+        let added = discord.channels.get(&channel).ok_or(Refused::NotAdded)?;
+        Ok(added.name.clone())
+    }
+
+    /// What the turn that answers `ask` reads: the @ as it stands now, after
+    /// what was written there since the session last read. `None` for one
+    /// that was deleted, which waits no more, and where the bot can't read,
+    /// where it does.
+    pub(crate) async fn read_ask(
+        &self,
+        channel: ChannelId,
+        ask: &Ask,
+    ) -> Result<Option<AskedTurn>, Refused> {
+        let api = self.api().await?;
+        let place = ask.thread.unwrap_or(channel);
+        let (me, read, channel_name, role, my_name) = {
+            let state = self.state();
+            let discord = state.record.discord()?;
+            let added = discord.channels.get(&channel).ok_or(Refused::NotAdded)?;
+            let talk = added.talk.as_ref();
+            let read = talk.and_then(|talk| talk.read.get(&place).copied());
+            let role = state.live.servers.get(&added.server.id);
+            let role = role.and_then(|server| server.role);
+            let my_name = state.record.name()?.to_owned();
+            (discord.account, read, added.name.clone(), role, my_name)
+        };
+        let message = match api.message(place, ask.message).await {
+            // It waits on, if no message here can be read.
+            Err(ApiError::NotShown) if !self.still_reads(&api, channel).await? => return Ok(None),
+            Err(ApiError::NotShown) => {
+                self.change_channel(channel, |channel| {
+                    channel
+                        .waiting
+                        .retain(|waiting| waiting.message != ask.message);
+                });
+                return Ok(None);
+            }
+            message => message?,
+        };
+        let asked = Asked::read(&api, &message, ask.thread.is_some()).await;
+        let span = Span {
+            place,
+            after: read.unwrap_or(MessageId(0)),
+            ask: ask.message,
+        };
+        let mut backlog = Backlog::read(&api, &span, me, asked.bytes()).await?;
+        if let Some(to) = &message.referenced_message {
+            backlog.add_unless_there(&api, to, me).await;
+        }
+        if let (Some(thread), None) = (ask.thread, read) {
+            // A thread started from a message has its id, and doesn't hold
+            // it; one started from none has nothing there.
+            match api.message(channel, MessageId(thread.0)).await {
+                Err(ApiError::NotShown) => {}
+                started_from => backlog.add_unless_there(&api, &started_from?, me).await,
+            }
+        }
+        Ok(Some(AskedTurn {
+            prompt: backlog.prompt(&asked),
+            origin: backlog.origin(asked, channel_name, role, &my_name),
+        }))
+    }
+
+    /// Shows for about ten seconds that the bot is writing. Best effort.
+    pub(crate) async fn show_typing(&self, channel: ChannelId, ask: &Ask) {
+        let typing = async {
+            let api = self.api().await?;
+            api.typing(ask.thread.unwrap_or(channel)).await?;
+            Ok::<_, Refused>(())
+        };
+        if let Err(error) = typing.await {
+            tracing::debug!(%channel, %error, "could not show that the bot is typing");
+        }
+    }
+
+    /// Says what Rho itself has yet to say in `channel`, each once: one that
+    /// was posted, or whose @ was answered, before Rho could save that, is
+    /// found below its @. Where the bot can't read, that waits too.
+    pub(crate) async fn say_owed(&self, channel: ChannelId) -> Result<(), Refused> {
+        loop {
+            let (me, say) = {
+                let state = self.state();
+                let discord = state.record.discord().ok();
+                let Some(discord) = discord.filter(|_| state.live.can_read(channel)) else {
+                    return Ok(());
+                };
+                let to_say = discord
+                    .channels
+                    .get(&channel)
+                    .map(|channel| &channel.to_say);
+                let Some(say) = to_say.and_then(|to_say| to_say.first()) else {
+                    return Ok(());
+                };
+                (discord.account, say.clone())
+            };
+            match self.say(channel, me, &say).await {
+                Ok(()) => {}
+                Err(error) if error.is_lasting() => {
+                    if !self.still_reads(&*self.api().await?, channel).await? {
+                        return Ok(());
+                    }
+                    // The place is gone, or takes nothing.
+                    tracing::warn!(%channel, %error, "could not say that the bot can't answer");
+                }
+                Err(error) => return Err(error),
+            }
+            self.change_channel(channel, |channel| {
+                channel.to_say.retain(|other| *other != say)
+            });
+        }
+    }
+
+    async fn say(&self, channel: ChannelId, me: AccountId, say: &Say) -> Result<(), Refused> {
+        let Say { ask, what } = say;
+        let api = self.api().await?;
+        let place = ask.thread.unwrap_or(channel);
+        let answers = |message: &Message| {
+            let to = message.referenced_message.as_ref().map(|to| to.id);
+            message.author.id == me && to == Some(ask.message)
+        };
+        let newest = api.messages(place, /*before*/ None).await?;
+        if newest.iter().any(answers) || !self.may_still_ask(channel, ask) {
+            return Ok(());
+        }
+        // An @ gets one sentence at most.
+        let post = Post::sentence(what.to_string(), ask.message.to_string());
+        let place = Place {
+            channel: place,
+            reply_to: Some(ask.message),
+        };
+        Ok(self.post(&api, channel, place, &post).await?)
+    }
+
+    /// Posts `post` in `place`, which is `channel` or a thread of it, and
+    /// notes whether the bot may write there: if not, only Rho can show it.
+    pub(super) async fn post(
+        &self,
+        api: &Api,
+        channel: ChannelId,
+        place: Place,
+        post: &Post,
+    ) -> Result<(), ApiError> {
+        let sent = api.post(place, post).await;
+        let permission = match place.channel == channel {
+            true => "Send Messages",
+            false => "Send Messages in Threads",
+        };
+        {
+            let mut state = self.state();
+            let State { record, live } = &mut *state;
+            // It may have been removed meanwhile.
+            let is_added = |discord: &Discord| discord.channels.contains_key(&channel);
+            match &sent {
+                Ok(()) if live.unwritable.get(&channel) == Some(&permission) => {
+                    live.unwritable.remove(&channel);
+                }
+                // With a file, that may be what it may not send.
+                Err(ApiError::NotAllowed)
+                    if post.whole.is_none() && record.discord().is_ok_and(is_added) =>
+                {
+                    live.unwritable.insert(channel, permission);
+                }
+                Ok(()) | Err(_) => {}
+            }
+        }
+        self.publish();
+        sent
+    }
+}
+
+#[cfg(test)]
+#[path = "answering_tests.rs"]
+mod tests;

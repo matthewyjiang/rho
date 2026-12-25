@@ -8,7 +8,7 @@
 use rho_protocol::{
     methods::{
         SharedCount, SharedEffect, SharedFollowParams, SharedLocal, SharedOnlyHereParams,
-        SharedSetParams, SharedValue, SharedWriter,
+        SharedSetParams, SharedSetQuery, SharedValue, SharedWriter,
     },
     SettingChange,
 };
@@ -51,7 +51,7 @@ pub(crate) enum Decision {
 #[derive(Clone, Debug, PartialEq)]
 pub(super) enum Request {
     /// Change the shared value; [`Decision::follow_up`] then uses it here.
-    Publish(SharedSetParams),
+    Publish(SharedSetQuery),
     Follow(SharedFollowParams),
     OnlyHere(SharedOnlyHereParams),
 }
@@ -67,14 +67,17 @@ impl Decision {
         let seen: Vec<SharedCount> = (item.records.iter())
             .flat_map(|record| record.counts.iter().cloned())
             .collect();
-        let publish = |value: SharedValue, local| {
-            Request::Publish(SharedSetParams::Edit {
+        let publish = |value: SharedValue, local: Option<SharedLocal>| {
+            // `local` holds the daemon to the value here too.
+            let replaces = item.local.clone().filter(|_| local.is_none());
+            let edit = SharedSetParams::Edit {
                 writer: writer.clone(),
                 item: item.item.clone(),
                 seen: seen.clone(),
                 value,
                 local,
-            })
+            };
+            Request::Publish(SharedSetQuery::new(edit, replaces))
         };
         let only_here = |local: &SharedLocal, value| {
             Request::OnlyHere(SharedOnlyHereParams::new(

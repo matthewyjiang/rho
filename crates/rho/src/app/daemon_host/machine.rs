@@ -15,7 +15,8 @@ use std::{
 use rho_protocol::{
     methods::{
         HostStreamId, DAEMON_RESTART, DAEMON_UPDATE, DAEMON_UPDATE_CHECK, DAEMON_UPDATE_RESULT,
-        HOST_INFO, RUNTIME_INSTALL, RUNTIME_LOGIN, RUNTIME_LOGIN_CODE, RUNTIME_SIGN_IN_STATUS,
+        GUEST_INSTALL, HOST_INFO, RUNTIME_INSTALL, RUNTIME_LOGIN, RUNTIME_LOGIN_CODE,
+        RUNTIME_SIGN_IN_STATUS,
     },
     Caller, ClientEnvironment, DaemonUpdateCheck, DaemonUpdateCheckParams, DaemonUpdateParams,
     DaemonUpdateResponse, DaemonUpdateResult, DaemonUpdateResultParams, DeviceService, ErrorCode,
@@ -38,7 +39,7 @@ use super::{
     mesh::Mesh,
     runtime_installs::{LoginEnvironment, RuntimeInstalls},
     runtime_logins, runtime_sign_in,
-    sessions::session_environment,
+    sessions::{session_environment, GuestInstalls},
 };
 use crate::{
     app::{mesh::identity::ThisMachine, pull_requests::ForgeRegistry, triggers::By},
@@ -63,6 +64,8 @@ pub(super) struct Machine {
     updates: Updates,
     /// Answers `rho/runtime/install`.
     runtime_installs: std::sync::Arc<RuntimeInstalls>,
+    /// Answers `rho/host/guest/install`.
+    guest_installs: std::sync::Arc<GuestInstalls>,
     /// Runs `rho/runtime/login`.
     logins: std::sync::Arc<Logins>,
     /// The shells `rho/host/shell/*` runs, by connection.
@@ -103,6 +106,15 @@ impl Machine {
     pub(super) fn with_runtime_installs(self, installs: std::sync::Arc<RuntimeInstalls>) -> Self {
         Self {
             runtime_installs: installs,
+            ..self
+        }
+    }
+
+    /// The machine, whose `rho/host/guest/install` runs `installs`, which
+    /// the daemon counts and waits for too.
+    pub(super) fn with_guest_installs(self, installs: std::sync::Arc<GuestInstalls>) -> Self {
+        Self {
+            guest_installs: installs,
             ..self
         }
     }
@@ -197,9 +209,11 @@ impl Machine {
             // Its own; the daemon's machine asks the sessions'.
             forges: std::sync::Arc::new(ForgeRegistry::for_daemon(std::sync::Arc::clone(&login))),
             // Its own; the daemon's machine is handed the daemon's.
-            runtime_installs: std::sync::Arc::new(RuntimeInstalls::new(
+            runtime_installs: std::sync::Arc::new(RuntimeInstalls::new(rho_home, &daemon.shutdown)),
+            guest_installs: std::sync::Arc::new(GuestInstalls::new(
                 rho_home,
-                daemon.shutdown.clone(),
+                std::sync::Arc::default(),
+                daemon.shutdown.token().clone(),
             )),
             // Its own too.
             logins: std::sync::Arc::new(Logins::new(daemon.shutdown.clone())),
@@ -315,7 +329,8 @@ impl rho_protocol::TriggerService for Machine {
 
     async fn save(&self, params: TriggersSaveParams) -> Result<TriggersSaveResponse, RpcError> {
         let sessions = self.sessions()?;
-        let saved = sessions.triggers().save(params.trigger, By::Person);
+        let by = params.session.as_ref().map_or(By::Person, By::Agent);
+        let saved = sessions.triggers().save(params.trigger, by);
         let printed = sessions.answer_on_trigger(saved).await?;
         Ok(TriggersSaveResponse::new(printed))
     }
@@ -330,9 +345,8 @@ impl rho_protocol::TriggerService for Machine {
 
     async fn pause(&self, params: TriggersPauseParams) -> Result<TriggersPauseResponse, RpcError> {
         let sessions = self.sessions()?;
-        sessions
-            .triggers()
-            .pause(&params.name, params.paused, By::Person)?;
+        let by = params.session.as_ref().map_or(By::Person, By::Agent);
+        sessions.triggers().pause(&params.name, params.paused, by)?;
         Ok(TriggersPauseResponse::default())
     }
 
@@ -367,6 +381,19 @@ impl HostService for Machine {
     ) -> Result<rho_protocol::GuestRevokeResponse, RpcError> {
         self.sessions()?.guest_revoke(Some(&params.id)).await;
         Ok(Default::default())
+    }
+
+    async fn guest_install(
+        &self,
+        caller: Caller,
+        params: rho_protocol::GuestInstallParams,
+    ) -> Result<rho_protocol::GuestInstallResponse, RpcError> {
+        log_call(&caller, GUEST_INSTALL, []);
+        let version = self
+            .guest_installs
+            .install(params.version.as_deref())
+            .await?;
+        Ok(rho_protocol::GuestInstallResponse::new(version))
     }
 
     async fn export_session(
