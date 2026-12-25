@@ -202,6 +202,10 @@ impl Channel {
         let (read, what) = match was {
             TurnWas::Finished => (true, Sentence::NoAnswer),
             TurnWas::CutShort => (true, Sentence::NotAnswered),
+            // Rho may have ended after the bot said that it asks for the work
+            // and before it could save that. Below those words,
+            // "Couldn't answer." would be left out.
+            TurnWas::Unread if !wanted.is_empty() => (false, Sentence::NotStarted),
             TurnWas::Unread => (false, Sentence::NotAnswered),
         };
         let talk = self.talk.as_mut().filter(|talk| talk.session == session);

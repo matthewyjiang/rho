@@ -32,6 +32,16 @@ async fn may(bots: &Bots, level: BotLevel) {
     bots.set_level(CHANNEL, JOHN, level).await.unwrap();
 }
 
+/// Discord takes `text` below John's @ 201, and the record isn't told.
+async fn posts(bots: &Bots, text: &str) {
+    let place = Place {
+        channel: CHANNEL,
+        reply_to: Some(MessageId(201)),
+    };
+    let post = Post::new(text, Vec::new(), text.to_owned());
+    bots.api().await.unwrap().post(place, &post).await.unwrap();
+}
+
 /// Work of the session `work`, approved for John's @ 201.
 async fn approved(fake: &Fake) -> Bots {
     let bots = fake.in_channel().await;
@@ -142,6 +152,58 @@ async fn the_question_goes_out_once_the_turn_answered() {
     }
 }
 
+// Covers: one who heard that the bot asks and then nothing more, as Rho was
+// killed before it did; and one told that nothing started though it did ask
+// Owner: runtime contract
+#[tokio::test]
+async fn work_that_a_kill_kept_from_being_asked_for_is_owned_up_to() {
+    #[derive(Clone, Copy, Debug)]
+    enum Killed {
+        BeforeThePost,
+        BeforeItIsSaved,
+        BeforeTheTurnEnds,
+        OnceItAsked,
+    }
+    for (killed, said, asked) in [
+        (Killed::BeforeThePost, &["Couldn't start."][..], 0),
+        (Killed::BeforeItIsSaved, &["I ask.", "Couldn't start."], 0),
+        (Killed::BeforeTheTurnEnds, &["I ask.", "Couldn't start."], 0),
+        (Killed::OnceItAsked, &["I ask."], 2),
+    ] {
+        let fake = Fake::start().await;
+        let bots = fake.in_channel().await;
+        let folder = tempfile::tempdir().unwrap();
+        let project = project(&bots, &folder);
+        may(&bots, BotLevel::Work).await;
+        let ask = fake.turn_on(&bots, fake.at(201, JOHN, CHANNEL), "session");
+        for task in ["x", "y"] {
+            bots.want_work(CHANNEL, &ask, project.to_str().unwrap(), task)
+                .await
+                .unwrap();
+        }
+        if !matches!(killed, Killed::BeforeThePost) {
+            posts(&bots, "I ask.").await;
+        }
+        if matches!(killed, Killed::BeforeTheTurnEnds | Killed::OnceItAsked) {
+            bots.answered(CHANNEL, &ask);
+        }
+        if matches!(killed, Killed::OnceItAsked) {
+            let modes = Modes {
+                chosen: None,
+                otherwise: PermissionMode::Bypass,
+            };
+            bots.turn_with_work_was(CHANNEL, TurnWas::Finished, Some(modes));
+        }
+        let bots = fake.bots();
+        bots.no_turn_runs();
+        fake.connect(&bots);
+        bots.say_owed(CHANNEL).await.unwrap();
+        let open = bots.open_approvals().len();
+        assert_eq!(fake.said(), said, "{killed:?}");
+        assert_eq!(open, asked, "{killed:?}");
+    }
+}
+
 // Covers: a private chat filled with requests by one account, over several
 // messages
 // Owner: bot record
@@ -229,14 +291,6 @@ async fn an_end_told_before_a_kill_is_not_told_again() {
     for told in [true, false] {
         let fake = Fake::start().await;
         let bots = approved(&fake).await;
-        let posts = async |bots: &Bots, text: &str| {
-            let place = Place {
-                channel: CHANNEL,
-                reply_to: Some(MessageId(201)),
-            };
-            let post = Post::new(text, Vec::new(), text.to_owned());
-            bots.api().await.unwrap().post(place, &post).await.unwrap();
-        };
         posts(&bots, "I ask my owner.").await;
         bots.say_owed(CHANNEL).await.unwrap();
         bots.work_is_over("work", Some("All green.".to_owned()))
