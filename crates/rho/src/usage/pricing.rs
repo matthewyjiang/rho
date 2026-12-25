@@ -71,7 +71,7 @@ pub(super) fn catalog_estimate(
 }
 
 /// Dollars for `tokens` at a per-million rate; a missing rate is free.
-pub(crate) fn cost_component(tokens: u64, micros_per_million: Option<u64>) -> u128 {
+fn cost_component(tokens: u64, micros_per_million: Option<u64>) -> u128 {
     tokens as u128 * micros_per_million.unwrap_or_default() as u128 / 1_000_000
 }
 

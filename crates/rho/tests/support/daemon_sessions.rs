@@ -3194,8 +3194,9 @@ async fn the_job_list_tells_what_a_waiting_job_asks() {
 }
 
 // Covers: a session a later daemon reopens lists the context its saved
-// conversation fills, with no cost, before it runs another turn; until it
-// is reopened the daemon follows nothing of its job.
+// conversation fills before it runs another turn, with no cost as none of its
+// requests had a price; until it is reopened the daemon follows nothing of its
+// job.
 // Owner: daemon job list.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_reopened_session_lists_its_context() {
