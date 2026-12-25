@@ -172,8 +172,8 @@ fn recorded(daemon: &Daemon) -> Vec<SocketAddr> {
     addresses
 }
 
-// Covers: a change leaves an address it does not touch as it is, socket and
-// connections; one whose settings change keeps its socket, on which a client
+// Covers: a change leaves an address it does not touch, or whose URL for
+// devices alone it changes, as it is, socket and connections; one whose settings change keeps its socket, on which a client
 // connects right away, but not its connections; one taken away keeps
 // neither, nor its place in the bridge's record; and one that cannot be
 // listened on leaves the others alone. No record closes them all.
@@ -193,6 +193,16 @@ async fn a_change_touches_only_the_addresses_it_changes() {
         assert!(listening, "{before:?}");
         connections.push(TcpStream::connect(address).await.unwrap());
         assert!(answers(connections.last_mut().unwrap()).await);
+    }
+
+    // What devices are told is no reason to close anything.
+    let mut told = kept.clone();
+    told["url"] = json!("wss://rho.example.com/ws");
+    let changed = entry(any, "bridge", "changed");
+    let status = daemon.set(record(&[told, changed])).await;
+    assert_eq!(listed(&status), before);
+    for connection in &mut connections {
+        assert!(answers(connection).await);
     }
 
     // On any port, so a socket bound anew would be on another.

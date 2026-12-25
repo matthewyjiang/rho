@@ -7,7 +7,7 @@
 use std::{fmt, io, net::SocketAddr, path::Path};
 
 use anyhow::Context as _;
-use rho_protocol::{ClientEnvironment, NetworkService};
+use rho_protocol::{BridgeUrl, ClientEnvironment, NetworkService};
 use rho_providers::credentials::CredentialStoreBackend;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
@@ -54,6 +54,15 @@ impl ListenRecord {
 pub(in crate::app) struct ListenAddress {
     pub(in crate::app) address: SocketAddr,
     pub(in crate::app) serves: Serves,
+    /// The bridge's address as devices are told it, where that is another,
+    /// as behind a TLS proxy.
+    #[serde(
+        default,
+        deserialize_with = "bridge_url",
+        serialize_with = "bridge_url_text",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub(in crate::app) url: Option<BridgeUrl>,
     /// `Host` names taken besides loopback's and the address's own.
     #[serde(default)]
     pub(in crate::app) allowed_hosts: Vec<String>,
@@ -65,6 +74,26 @@ pub(in crate::app) struct ListenAddress {
     /// session it is of, as [`change`] writes it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(in crate::app) environment: Option<ClientEnvironment>,
+}
+
+impl ListenAddress {
+    /// Whether `other` is listened on and served just as this is, whatever
+    /// devices are told.
+    pub(super) fn listens_like(&self, other: &Self) -> bool {
+        let Self {
+            address,
+            serves,
+            url: _,
+            allowed_hosts,
+            allowed_origins,
+            environment,
+        } = self;
+        *address == other.address
+            && *serves == other.serves
+            && *allowed_hosts == other.allowed_hosts
+            && *allowed_origins == other.allowed_origins
+            && *environment == other.environment
+    }
 }
 
 /// What an address serves.
@@ -133,6 +162,19 @@ fn backend<'de, D: Deserializer<'de>>(
     CredentialStoreBackend::parse(&name)
         .map(Some)
         .map_err(serde::de::Error::custom)
+}
+
+/// Only of one that is there.
+fn bridge_url_text<S: Serializer>(
+    url: &Option<BridgeUrl>,
+    serializer: S,
+) -> Result<S::Ok, S::Error> {
+    url.as_ref().map(BridgeUrl::as_str).serialize(serializer)
+}
+
+fn bridge_url<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Option<BridgeUrl>, D::Error> {
+    let url = String::deserialize(deserializer)?;
+    url.parse().map(Some).map_err(serde::de::Error::custom)
 }
 
 /// Why a record there is was not read. It never quotes the record, which
