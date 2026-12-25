@@ -867,7 +867,7 @@ mod listening {
 
         std::fs::write(
             lab.bin.join("netbird.json"),
-            format!(r#"{{"daemonStatus":"Connected","netbirdIp":"{OVERLAY_IP}/16"}}"#),
+            format!(r#"{{"daemonStatus":"Connected","netbirdIp":"{OVERLAY_IP}/16","fqdn":"lab.netbird.test"}}"#),
         )
         .unwrap();
         lab.said(&["pair", "--name", "phone", "--json"]).await;
