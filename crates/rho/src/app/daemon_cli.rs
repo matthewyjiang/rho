@@ -677,7 +677,7 @@ fn exit_past_unfinished_work(paths: &DaemonPaths, code: i32) {
             || !daemon::STARTS_BESIDE_A_STOPPED_ONE || daemon::successor_runs(&paths),
         );
         if written == under_way::Writes::GivenUp {
-            tracing::warn!("gave up on saving a credential, for another daemon");
+            tracing::warn!("gave up on saving a credential: another daemon runs, or can start only once this process ends");
         }
         std::process::exit(code);
     });

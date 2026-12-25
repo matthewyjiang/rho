@@ -57,8 +57,8 @@ pub(crate) enum Writes {
 }
 
 /// Lets no credential write begin from now on, and waits for those under
-/// way until they end or `give_up` says so. Calls `waiting` once if there
-/// are any. For a process about to exit: nothing is saved after it.
+/// way until they end or `give_up` says so. Calls `waiting` once if it
+/// has to wait for any. For a process about to exit: nothing is saved after it.
 pub(crate) fn finish_writes(waiting: impl FnOnce(), mut give_up: impl FnMut() -> bool) -> Writes {
     let (finished, finishes) = mpsc::channel();
     thread::spawn(move || {
@@ -75,11 +75,11 @@ pub(crate) fn finish_writes(waiting: impl FnOnce(), mut give_up: impl FnMut() ->
             Ok(()) | Err(RecvTimeoutError::Disconnected) => return Writes::Finished,
             Err(RecvTimeoutError::Timeout) => {}
         }
-        if let Some(waiting) = waiting.take() {
-            waiting();
-        }
         if give_up() {
             return Writes::GivenUp;
+        }
+        if let Some(waiting) = waiting.take() {
+            waiting();
         }
     }
 }
