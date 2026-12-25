@@ -103,6 +103,37 @@ cannot.
 }
 ```
 
+`trigger_held` names a trigger and what keeps it from running:
+
+```json
+{
+  "schema_version": 3,
+  "event": "trigger_held",
+  "event_id": "0d1f…",
+  "timestamp_unix_ms": 1730000000000,
+  "identity": { "session_id": "…", "parent_session_id": null, "run_id": null },
+  "workspace": { "root": null },
+  "bounds": { "truncated": false, "fields": [] },
+  "payload": {
+    "trigger": "ci",
+    "held": { "kind": "check_failed", "message": "exit status: 1: no network" }
+  }
+}
+```
+
+| Field | Meaning |
+| --- | --- |
+| `identity.session_id` | The session the trigger sends to. `null` for one that opens a new session each time. |
+| `workspace.root` | The folder the trigger opens its new sessions in. `null` for one that sends to a session. |
+| `payload.trigger` | The trigger's name. |
+| `payload.held` | What keeps it from running, as `held` in the list of triggers: `kind` is `check_failed`, `not_opened` or `limit`. Accept a `kind` you don't know, as later versions may add some. |
+| `payload.held.message` | Why, for `check_failed` and `not_opened`. Usually one line, but it can have several, as for a broken `config.toml`. For a check it can hold the last line the check wrote to stderr. |
+| `payload.held.until` | For `limit`: when it may run again, in Unix seconds. |
+
+`held.message` is unredacted, so a hook that forwards it to a push service sends
+all of it. The trigger's prompt and what its check printed as news are never
+in the event.
+
 `parent_session_id` is filled in for delegated Rho subagents. A
 `runtime: claude-cli` child does not run Rho's tool loop, so it produces
 session-boundary events only.
@@ -172,7 +203,9 @@ host, and path with userinfo and query removed, plus a `query_present` flag.
 
 Paths and shell command text **are** included, because inspecting them is the
 whole point of a deny hook. So is `payload.process` output: it is bounded but not
-redacted, so it carries whatever the command printed, secrets included.
+redacted, so it carries whatever the command printed, secrets included. The same
+goes for `payload.held.message` of `trigger_held`, which can hold the last line a
+trigger's check wrote to stderr.
 
 ## Answering a blocking event
 
@@ -324,6 +357,8 @@ The child environment is not inherited. It contains:
 - `RHO_HOME`, set to the rho home of the process running the session, and the
   session's `XDG_RUNTIME_DIR`, which together locate the session's
   [daemon](../daemon.md), so a `rho` the hook runs reaches it;
+- in a daemon session and for `trigger_held`, `RHO_DAEMON_RUNTIME_DIR` on Unix:
+  where the daemon listens, which a `rho` uses before `XDG_RUNTIME_DIR`;
 - `RHO_IN_HOOK=1`;
 - whatever names you listed in `env`, when they are set in the parent. A name
   listed here replaces the value above, except `RHO_IN_HOOK`.

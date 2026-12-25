@@ -34,10 +34,11 @@ use super::{
 };
 use crate::{
     app::triggers::{
-        Destination, Opened, Refused, Rights, TriggerHost, Triggers, Undelivered, CLOCK_LOOK,
-        START_GAP,
+        Destination, HeldTrigger, Opened, Refused, Rights, TriggerHost, Triggers, Undelivered,
+        CLOCK_LOOK, START_GAP,
     },
     daemon::user_login::UserLogin,
+    hooks::run_for_held_trigger,
     session_environment::{Ambient, SessionEnvironment},
 };
 
@@ -144,13 +145,7 @@ impl TriggerHost for Host {
         session: Option<&'a wire::SessionId>,
     ) -> Pin<Box<dyn Future<Output = ProcessEnvironment> + Send + 'a>> {
         Box::pin(async move {
-            let login = untrusting(self.login.environment().await);
-            let ambient = session_environment(&login).unwrap_or_else(|error| {
-                // Only a variable no command can be given, which no shell
-                // prints.
-                tracing::warn!(%error, "could not read the login environment");
-                Ambient::Client(Arc::default())
-            });
+            let ambient = login_ambient(&self.login).await;
             let rights = session.and_then(|session| self.rights(session));
             let ambient = match rights {
                 Some(rights) => carrying(&rights.grant, &ambient),
@@ -166,6 +161,17 @@ impl TriggerHost for Host {
             environment.process().current()
         })
     }
+}
+
+/// What runs for no session, with no one there, runs in: the environment of
+/// the user's login shell, trusting no project.
+async fn login_ambient(login: &UserLogin) -> Ambient {
+    let login = untrusting(login.environment().await);
+    session_environment(&login).unwrap_or_else(|error| {
+        // Only a variable no command can be given, which no shell prints.
+        tracing::warn!(%error, "could not read the login environment");
+        Ambient::Client(Arc::default())
+    })
 }
 
 /// `login` without the project trust it grants: what runs with no one there
@@ -207,10 +213,10 @@ impl Sessions {
 
     /// Runs the triggers as they come due, hands their runs to sessions, and
     /// tells the clients that follow them how they stand, until the daemon
-    /// starts stopping. Checks run beside each other and beside the opening
-    /// of sessions, so one that is slow holds up no other. For the first
-    /// `reconnect` a run opens no closed session, as pull request news
-    /// ([`Self::poll_pull_requests`]).
+    /// starts stopping. Checks and the user's hooks for held triggers run
+    /// beside each other and beside the opening of sessions, so one that is
+    /// slow holds up no other. For the first `reconnect` a run opens no
+    /// closed session, as pull request news ([`Self::poll_pull_requests`]).
     pub(in crate::app::daemon_host) async fn run_triggers(self: &Arc<Self>, reconnect: Duration) {
         let clients_are_back = Instant::now() + reconnect;
         let mut tasks: JoinSet<Option<Unnamed>> = JoinSet::new();
@@ -232,6 +238,21 @@ impl Sessions {
                 tasks.spawn(async move {
                     // What came of it is with the trigger.
                     let _ = triggers.check(check).await;
+                    None
+                });
+            }
+            for held in self.triggers.take_held() {
+                let (login, rho_home) = (Arc::clone(&self.login), self.rho_home.clone());
+                tasks.spawn(async move {
+                    let environment = SessionEnvironment::new(login_ambient(&login).await);
+                    // Its `rho` is to find this daemon.
+                    if let Err(error) =
+                        environment.use_daemon_dirs(&rho_home, /*temp_dir*/ None)
+                    {
+                        tracing::warn!(%error, "a hook runs without this Rho's folders");
+                    }
+                    let HeldTrigger { name, target, held } = held;
+                    run_for_held_trigger(&rho_home, environment, &name, &target, &held).await;
                     None
                 });
             }

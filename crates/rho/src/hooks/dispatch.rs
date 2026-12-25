@@ -10,6 +10,7 @@ use std::{
     time::Duration,
 };
 
+use rho_protocol::{TriggerHold, TriggerTarget};
 use rho_sdk::{
     hooks::{
         HookDecision, HookEnvelope, HookEventKind, HookGateFuture, HookObserver, HookPayloadBounds,
@@ -289,8 +290,26 @@ impl HookEngine {
             return;
         }
         match AppHookEnvelope::new(event, payload, self.bounds) {
-            Ok(envelope) => self.enqueue(ObservationalEvent::Workflow(envelope)),
-            Err(reason) => self.record_app_event_failure(event, reason, true),
+            Ok(envelope) => self.enqueue(ObservationalEvent::App(envelope)),
+            Err(reason) => {
+                self.record_app_event_failure(ConfiguredHookEvent::Workflow(event), reason, true);
+            }
+        }
+    }
+
+    /// Notifies hooks that `held` keeps the trigger named `trigger`, which
+    /// sends to `target`, from running.
+    pub(super) fn observe_trigger_held(
+        &self,
+        trigger: &str,
+        target: &TriggerTarget,
+        held: &TriggerHold,
+    ) {
+        match AppHookEnvelope::trigger_held(trigger, target, held, self.bounds) {
+            Ok(envelope) => self.enqueue(ObservationalEvent::App(envelope)),
+            Err(reason) => {
+                self.record_app_event_failure(ConfiguredHookEvent::TriggerHeld, reason, true);
+            }
         }
     }
 
@@ -306,7 +325,7 @@ impl HookEngine {
             return Some((*outcome).to_owned());
         }
         self.record_app_event_failure(
-            event,
+            ConfiguredHookEvent::Workflow(event),
             "workflow hook outcome was not a supported typed outcome".into(),
             false,
         );
@@ -315,13 +334,13 @@ impl HookEngine {
 
     fn record_app_event_failure(
         &self,
-        event: WorkflowHookEventKind,
+        event: ConfiguredHookEvent,
         reason: String,
         truncated: bool,
     ) {
         self.record(HookActivity {
             hook_id: None,
-            event: ConfiguredHookEvent::Workflow(event),
+            event,
             outcome: HookOutcome::Failed { reason },
             duration: None,
             truncated,
@@ -356,21 +375,21 @@ fn duration_millis(duration: Duration) -> u64 {
 
 enum ObservationalEvent {
     Sdk(HookEnvelope),
-    Workflow(AppHookEnvelope),
+    App(AppHookEnvelope),
 }
 
 impl ObservationalEvent {
     fn configured_event(&self) -> ConfiguredHookEvent {
         match self {
             Self::Sdk(envelope) => ConfiguredHookEvent::Sdk(envelope.event()),
-            Self::Workflow(envelope) => ConfiguredHookEvent::Workflow(envelope.event()),
+            Self::App(envelope) => envelope.event(),
         }
     }
 
     fn tool_name(&self) -> Option<&str> {
         match self {
             Self::Sdk(envelope) => envelope.payload().tool_name(),
-            Self::Workflow(_) => None,
+            Self::App(_) => None,
         }
     }
 
@@ -379,7 +398,7 @@ impl ObservationalEvent {
             Self::Sdk(envelope) => envelope
                 .to_bounded_json(bounds)
                 .map_err(|error| error.to_string()),
-            Self::Workflow(envelope) => envelope.to_bounded_json(),
+            Self::App(envelope) => envelope.to_bounded_json(),
         }
     }
 }
@@ -452,7 +471,7 @@ async fn evaluate_one(
             format!("hook `{id}` was not run: the blocking hook budget was exhausted"),
         );
     }
-    let environment = engine.environment.current();
+    let environment = engine.environment.for_hook();
     let run = run_hook(hook, event, &environment, CancellationToken::new());
     let result = match tokio::time::timeout_at(deadline, run).await {
         Ok(result) => result,
@@ -764,7 +783,7 @@ async fn run_observational_hook(
 ) {
     let id = hook.qualified_id();
     // An observational failure is visible but never fails the run.
-    let environment = engine.environment.current();
+    let environment = engine.environment.for_hook();
     let outcome = match run_hook(&hook, &encoded, &environment, cancellation).await {
         Ok(output) if output.succeeded() => (HookOutcome::Observed, Some(output)),
         Ok(output) => (
