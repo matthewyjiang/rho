@@ -192,11 +192,16 @@ async fn a_test_that_panics_leaves_no_bridge_running() {
         .kill_on_drop(true);
     let mut server = command.spawn().unwrap();
     let mut stderr = BufReader::new(server.stderr.take().unwrap()).lines();
-    let started = server.id().unwrap();
-    let mut serving = started;
     let listening = format!("rho daemon serve listening on ws://{address}/ws");
-    until_listening(&mut stderr, &listening, &mut serving).await;
-    assert_ne!(serving, started, "the bridge runs from a copy");
+    // In either order: the installed rho names the copy it started, and the
+    // copy says it listens.
+    let (mut copy, mut listens) = (None, false);
+    while copy.is_none() || !listens {
+        let line = next_line(&mut stderr).await;
+        listens |= line == listening;
+        copy = copy.or_else(|| took_over(&line));
+    }
+    let serving = copy.unwrap();
     drop(server);
     let without_its_handle = status_without_token(&address).await;
 
