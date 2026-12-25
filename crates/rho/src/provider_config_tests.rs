@@ -769,6 +769,8 @@ fn only_a_named_or_documented_prompt_cache_ttl_is_known() {
     let _lock = custom_provider_registry_test_lock();
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("config.toml");
+    // Its own file: a save in place leaves an unchanged table as it was.
+    let saved = dir.path().join("saved.toml");
     let custom = |name: &str| format!("[providers.custom.{name}]\nbase_url = 'http://h/v1'\n");
     let (five, hour) = (
         Some(Duration::from_secs(300)),
@@ -792,9 +794,9 @@ fn only_a_named_or_documented_prompt_cache_ttl_is_known() {
         std::fs::write(&path, &table).unwrap();
         Config::load(Some(path.clone()))
             .unwrap()
-            .save(Some(path.clone()))
+            .save(Some(saved.clone()))
             .unwrap();
-        let providers = Config::load(Some(path.clone())).unwrap().providers;
+        let providers = Config::load(Some(saved.clone())).unwrap().providers;
         assert_eq!(
             (
                 providers.prompt_cache_ttl(provider),
