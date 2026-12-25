@@ -8,6 +8,7 @@ use std::{sync::Arc, time::Instant};
 
 use super::{
     activity::ActivityPhase,
+    bot_talk::Speaker,
     daemon_events::{DaemonView, Moved, Rest, TurnState},
     handoff_display,
     notifications::Notification,
@@ -55,6 +56,9 @@ impl App {
                     self.insert_entry(&Entry::User(text));
                 }
                 DaemonView::BotTalk(talk) => self.show_bot_talk(talk),
+                DaemonView::Said(said) if said.by == Speaker::Reaction => {
+                    self.insert_reaction(said);
+                }
                 DaemonView::Said(said) => {
                     self.finish_streams();
                     self.insert_entry(&Entry::Said(said));
@@ -459,7 +463,7 @@ impl App {
         self.daemon_compact_turn = Some(DaemonCompactTurn::default());
         if matches!(self.history.last(), Some(Entry::User(_))) {
             let index = self.history.len() - 1;
-            self.history.remove_entries(|transcript| {
+            self.history.change_entries(|transcript| {
                 transcript.pop();
                 Some(index)
             });

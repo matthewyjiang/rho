@@ -953,21 +953,27 @@ impl SubagentManager {
             .ok_or_else(|| anyhow::anyhow!("delegated run '{id}' disappeared"))
     }
 
+    /// Stops every run. What the session's owner does next, such as deleting
+    /// it, doesn't wait longer than [`SHUTDOWN_TIMEOUT`] for one that goes on
+    /// all the same; the log says which.
     pub async fn shutdown(&self) {
         let handles = self
             .inner
             .lock()
             .expect("delegated registry lock")
-            .values()
-            .map(|entry| entry.handle.clone())
+            .iter()
+            .map(|(id, entry)| (id.clone(), entry.handle.clone()))
             .collect::<Vec<_>>();
-        for handle in &handles {
+        for (_, handle) in &handles {
             handle.cancel();
         }
-        let waits = handles.into_iter().map(|mut handle| async move {
-            handle.wait().await;
+        let waits = handles.into_iter().map(|(run, mut handle)| async move {
+            let ended = tokio::time::timeout(SHUTDOWN_TIMEOUT, handle.wait()).await;
+            if ended.is_err() {
+                tracing::warn!(%run, "a subagent still runs after it was stopped");
+            }
         });
-        let _ = tokio::time::timeout(SHUTDOWN_TIMEOUT, futures_util::future::join_all(waits)).await;
+        futures_util::future::join_all(waits).await;
     }
 }
 

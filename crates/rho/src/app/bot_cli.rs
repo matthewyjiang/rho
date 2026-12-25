@@ -261,7 +261,7 @@ async fn agreed(client: &Client, part: BotPart, question: &str) -> anyhow::Resul
     }
     let kept = match part {
         BotPart::Whole => "Sessions it started, and everything on Discord",
-        _ => "Its private chat and memory, sessions it started, and everything on Discord",
+        _ => "The bot's private chat and memory, sessions it started, and everything on Discord",
     };
     let params = BotRemovalParams::new(part);
     let removal = client.request::<methods::BotRemovalRead>(&params).await?;

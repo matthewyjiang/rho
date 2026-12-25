@@ -14,7 +14,9 @@ use rho_protocol::{
 };
 use serde_json::Value;
 
-use super::{daemon_events::DaemonView, sent_message::OLDER_LEFT_OUT, App, RuntimeModelView};
+use super::{
+    daemon_events::DaemonView, sent_message::OLDER_LEFT_OUT, App, Entry, RuntimeModelView,
+};
 use crate::{
     app::bot::{saved_talk, SavedTalk},
     session::discord_writer,
@@ -35,7 +37,7 @@ pub(super) enum Speaker {
     Bot,
     /// The model wrote it in a turn that sent nothing.
     Unsent,
-    /// The bot put this emoji on the message before it.
+    /// The bot put this emoji on the message above it.
     Reaction,
     /// Someone on Discord, whose text is shown as it is.
     Other,
@@ -118,8 +120,7 @@ impl BotTalk {
     }
 
     /// What `update` shows, if it is of a call that sends a message or a
-    /// reaction: nothing
-    /// until it is sent. One that failed is a call like any other.
+    /// reaction: nothing until it is sent. One that failed is a call like any other.
     pub(super) fn call(&mut self, update: &ToolCallUpdate) -> Option<Vec<DaemonView>> {
         let by = match update.title.as_deref() {
             Some(TOOL_NAME) => Some(Speaker::Bot),
@@ -288,6 +289,25 @@ impl App {
             self.info.runtime.bot = talk;
             self.history.set_session_header_cache(None);
         }
+    }
+
+    /// Shows a reaction below the message that @ed the bot: the last one from
+    /// Discord, as only such a message starts a turn that can react.
+    pub(super) fn insert_reaction(&mut self, said: Said) {
+        self.finish_streams();
+        let entries = self.history.entries();
+        let len = entries.len();
+        let asked = entries
+            .iter()
+            .rposition(|entry| matches!(entry, Entry::Said(said) if said.by == Speaker::Other));
+        let at = asked.map_or(len, |index| index + 1);
+        self.row_inserted(at);
+        self.history.change_entries(|entries| {
+            entries.insert(at, Entry::Said(said));
+            Some(at)
+        });
+        // It no longer stands between the text before the call and after it.
+        self.turn.close_rows(len + 1);
     }
 
     /// Turns the details of a bot's talk on or off. `false` in any other

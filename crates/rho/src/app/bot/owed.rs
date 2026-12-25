@@ -66,6 +66,26 @@ pub(super) enum Sentence {
 }
 
 impl Sentence {
+    const ALL: [Self; 9] = [
+        Self::NoAnswer,
+        Self::NotAnswered,
+        Self::BotTurns,
+        Self::Approved,
+        Self::NotApproved,
+        Self::NotStarted,
+        Self::TakenOver,
+        Self::WorkOver,
+        Self::WorkStopped,
+    ];
+
+    /// Whether `text`, which the bot's account posted, is one of these, word
+    /// for word. A session that sent the same words is taken for Rho.
+    pub(super) fn is_one(text: &str) -> bool {
+        Self::ALL
+            .iter()
+            .any(|sentence| sentence.to_string() == text)
+    }
+
     /// Whether it stands in for an answer, so that one below the @ will do.
     pub(super) fn is_for_an_answer(self) -> bool {
         match self {

@@ -15347,7 +15347,7 @@
               "type": "string"
             },
             "messages": {
-              "description": "What others than the bot wrote there since the session last read\nit, the oldest first and the account's own message last. For\ndisplay alone.",
+              "description": "What was written there since the session last read it, the oldest\nfirst and the account's own message last. Of the bot's account it\nhas only what Rho itself said there, such as that work is over:\nwhat the session sent is in its `message_channel` calls. For\ndisplay alone.",
               "items": {
                 "$ref": "#/$defs/DiscordMessage"
               },
