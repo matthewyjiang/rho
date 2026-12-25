@@ -23,7 +23,7 @@ use serde_json::{json, Value};
 use super::{sdk_registry::StaticToolBundle, sessions};
 use crate::{
     agent::{AgentCapabilities, ToolCapability},
-    app::triggers::{added, added_line, ran, time_of, when, By, Refused, TriggerInbox},
+    app::triggers::{added, added_line, ran, time_of, when, Act, By, Refused, TriggerInbox},
     config::Config,
     session_environment::SessionEnvironment,
 };
@@ -86,7 +86,6 @@ struct TriggerTool {
     may_reach_sessions: bool,
     /// What the session's children see, its rights over sessions among it.
     environment: SessionEnvironment,
-    max_session_depth: u32,
     max_output_bytes: usize,
 }
 
@@ -113,7 +112,6 @@ pub(super) fn bundle(
                 .any(has),
                 may_reach_sessions: has(ToolCapability::Sessions),
                 environment: environment.clone(),
-                max_session_depth: config.max_session_depth,
                 max_output_bytes: config.max_output_bytes,
             })],
             "`trigger`: run a prompt on a schedule, or when what a command prints changes, such as when CI fails",
@@ -126,7 +124,11 @@ fn invalid(message: impl Into<String>) -> ToolError {
 }
 
 fn refused(refused: Refused) -> ToolError {
-    ToolError::new(ToolErrorKind::Execution, refused.to_string())
+    let kind = match refused {
+        Refused::OwnSessionOnly | Refused::Rights(_) => ToolErrorKind::PolicyDenied,
+        _ => ToolErrorKind::Execution,
+    };
+    ToolError::new(kind, refused.to_string())
 }
 
 impl TriggerTool {
@@ -214,13 +216,13 @@ impl TriggerTool {
                 "this session may not run commands, so its triggers have no check",
             ));
         }
-        if let Some(execution) = triggers.check_of(trigger, &folder).await {
+        let own = self.inbox.session();
+        if let Some(execution) = triggers.check_of(trigger, &folder, own).await {
             capabilities.push(CapabilityRequest::process(
                 execution,
                 CapabilitySource::built_in_tool(NAME),
             ));
         }
-        let own = self.inbox.session();
         if !matches!(&trigger.target, TriggerTarget::Session { session } if session == own) {
             capabilities.push(self.asks_to_reach(trigger).await?);
         }
@@ -229,11 +231,10 @@ impl TriggerTool {
 
     /// Sending to the other session, or the new ones, that `trigger` names.
     async fn asks_to_reach(&self, trigger: &Trigger) -> Result<CapabilityRequest, ToolError> {
-        self.may_reach()?;
+        self.may_reach(Act::Run, trigger)?;
         let to = sessions::trigger_target(
             self.inbox.session(),
             &self.environment,
-            self.max_session_depth,
             &trigger.target,
             &trigger.prompt,
         );
@@ -247,7 +248,7 @@ impl TriggerTool {
         trigger: &Trigger,
         verb: &str,
     ) -> Result<CapabilityRequest, ToolError> {
-        self.may_reach()?;
+        self.may_reach(Act::End, trigger)?;
         let act = format!(
             "{verb} trigger `{}`. Nothing is sent or started.",
             trigger.name
@@ -261,14 +262,17 @@ impl TriggerTool {
         Ok(session_request(to.await?))
     }
 
-    fn may_reach(&self) -> Result<(), ToolError> {
+    /// Refuses, before anyone is asked, what the triggers would.
+    fn may_reach(&self, act: Act, trigger: &Trigger) -> Result<(), ToolError> {
         if !self.may_reach_sessions {
             return Err(ToolError::new(
                 ToolErrorKind::PolicyDenied,
                 "this session may not act on other sessions, nor on triggers that run there",
             ));
         }
-        Ok(())
+        let by = By::Agent(self.inbox.session());
+        let triggers = self.inbox.triggers();
+        triggers.permit(by, act, &trigger.target).map_err(refused)
     }
 
     /// What `call` answers the model, and, for one that changed a trigger,

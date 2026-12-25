@@ -2,7 +2,10 @@ use pretty_assertions::assert_eq;
 
 use super::*;
 use crate::{
-    app::triggers::{test_support::triggers_in, Opened},
+    app::triggers::{
+        test_support::{triggers_in, triggers_under},
+        Opened,
+    },
     caller_context::{Access, CallerContext, Scope, Workspaces},
     permission::PermissionMode,
     session_environment::Ambient,
@@ -103,22 +106,21 @@ async fn a_trigger_asks_for_what_the_agent_would_do_itself() {
         triggers.opened("opened-this", Opened::Session(own.clone()));
     });
     ran.unwrap();
+    let reads = CallerContext {
+        scope: Scope::of(Access::Read, Workspaces::Any),
+        ..CallerContext::ROOT
+    };
+    let limited = triggers_under(folder.path(), reads);
     let tool = |rights| {
-        let limited = CallerContext {
-            scope: Scope::of(Access::Read, Workspaces::Any),
-            ..CallerContext::ROOT
+        let triggers = match rights {
+            Rights::ReadsSessions => &limited,
+            Rights::Full | Rights::NoCommands | Rights::NoSessions => &triggers,
         };
-        let variables = match rights {
-            Rights::ReadsSessions => limited.env(),
-            Rights::Full | Rights::NoCommands | Rights::NoSessions => Vec::new(),
-        };
-        let variables: Vec<_> = variables.iter().map(|(k, v)| (*k, v.as_str())).collect();
         TriggerTool {
             inbox: triggers.inbox(own.clone()),
             may_check: !matches!(rights, Rights::NoCommands),
             may_reach_sessions: !matches!(rights, Rights::NoSessions),
-            environment: SessionEnvironment::new(Ambient::client(&variables)),
-            max_session_depth: 3,
+            environment: SessionEnvironment::new(Ambient::client(&[])),
             max_output_bytes: 1_000,
         }
     };

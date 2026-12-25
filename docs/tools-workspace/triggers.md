@@ -50,7 +50,7 @@ rho triggers add issues "Read each new issue and say what you'd do about it. Cha
 
 When you add a trigger, its check runs once. A check that fails is refused, and what it prints counts as seen.
 
-What a check prints may come from other people, such as an issue's title. Rho gives it to the agent apart from your prompt, marked as information and not as instructions. After a trigger ran in a session, its agent can't add or change triggers until you write there yourself.
+What a check prints may come from other people, such as an issue's title. Rho gives it to the agent apart from your prompt, marked as information and not as instructions. After a trigger ran in a session, its agent can't add or change triggers until you write there yourself. Neither can the agent of a session it then prompts or steers, until you write in that one.
 
 ## Run one from elsewhere
 
@@ -65,7 +65,7 @@ A trigger without `--every` and `--at` runs only this way.
 
 ## Watch them
 
-`/triggers` lists the triggers of every project. `Enter` opens the selected one's session, or the one its last run started, `r` runs it, `p` pauses or resumes it, and `d` deletes it once you confirm. `rho triggers` prints the same list.
+`/triggers` lists the triggers of every project. `Enter` opens the selected one's session, or the one its last run started, `r` runs it, `p` pauses or resumes it, and `d` deletes it once you confirm. `rho triggers` prints the same list. A trigger an agent added says so last, such as `added by session 3f2a91c0`. One that an agent added from its shell before Rho recorded this shows nothing, as yours do.
 
 | Shown | Meaning |
 | --- | --- |
@@ -86,6 +86,12 @@ Deleting a session deletes the triggers that run in it and those its agent added
 A check asks for the same permission as running its command would, when the trigger is added or changed, so plan mode refuses it. A trigger that runs in another session, or in new ones, asks for what [starting or prompting a session](/sessions#starting-and-driving-other-sessions) does, by the same rules. Running or resuming one asks again.
 
 An agent may always pause or remove a trigger that runs in its session, that it added, or whose latest run went to its session, so "until CI is green" works. Pausing or removing any other asks for what prompting the session it runs in, or starting one, does, and plan mode refuses it. Allowing that doesn't allow a run.
+
+A trigger an agent adds with `rho triggers` in its shell is that agent's too. Rho names the session to the commands of every session the [daemon](/daemon) runs, as `RHO_SESSION_ID`, and `rho triggers` passes that on. A `rho run` without `--detach` runs in your own terminal, so what its agent adds counts as yours. So adding, changing, pausing or resuming a trigger there has the limits the session has: the folders it may work in, how deep it may start sessions, and whether it may reach others. The same goes for the check of a trigger an agent added. The commands you run yourself, with `!` or in a terminal, have no `RHO_SESSION_ID`, and count as yours.
+
+A program an agent starts keeps its `RHO_SESSION_ID`, and so does what you later run inside it, such as a shell in a tmux server the agent started. There, `rho` counts as that agent's. Run `unset RHO_SESSION_ID` in that shell, or start the program yourself.
+
+This is a rule for agents, not a sandbox: a command runs as your user. What a session may run at all is up to its [permission mode](/configuration/permissions).
 
 A run has the permissions of the session it runs in, and shares the [agent budget](/daemon#subagents) when it gets a new one.
 

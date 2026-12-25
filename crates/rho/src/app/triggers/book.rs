@@ -27,8 +27,9 @@ pub(super) struct Book {
     /// By name.
     triggers: Vec<Record>,
     /// The sessions a turn of which took a trigger's run since a person last
-    /// spoke there. What the run brought may be written by anyone, so their
-    /// agents add and change no trigger.
+    /// spoke there, and those one of them sent a message since. What the run
+    /// brought may be written by anyone, so their agents add and change no
+    /// trigger.
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
     triggered: BTreeSet<SessionId>,
     /// When the clock last started a trigger.
@@ -157,10 +158,7 @@ impl Book {
         now: u64,
     ) -> Result<(), Refused> {
         self.admit(&trigger, by)?;
-        let added_by = match by {
-            By::Person => None,
-            By::Agent(session) => Some(session.clone()),
-        };
+        let added_by = by.agent().cloned();
         let same = |record: &Record| record.trigger.name == trigger.name;
         let old = self.triggers.iter().position(same);
         let old = old.map(|at| self.triggers.remove(at));
@@ -486,9 +484,18 @@ impl Book {
         }
     }
 
-    /// A person spoke in `session`.
-    pub(super) fn person_spoke(&mut self, session: &SessionId) {
-        self.triggered.remove(session);
+    /// `by` sent `session` a message: a person's ends what a trigger's run
+    /// began there, and an agent's brings along what one brought its own.
+    pub(super) fn spoke(&mut self, by: By<'_>, session: &SessionId) {
+        match by {
+            By::Person => {
+                self.triggered.remove(session);
+            }
+            By::Agent(from) if self.triggered.contains(from) => {
+                self.triggered.insert(session.clone());
+            }
+            By::Agent(_) => {}
+        }
     }
 
     /// `session` was deleted: the triggers that run in it, and those its

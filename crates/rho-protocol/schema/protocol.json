@@ -11838,6 +11838,17 @@
     "ListedTrigger": {
       "description": "A trigger, and where it stands.",
       "properties": {
+        "added_by": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/SessionId"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The session whose agent added it; absent for a person's, and for one\na daemon before this field lists."
+        },
         "held": {
           "anyOf": [
             {
@@ -29679,6 +29690,17 @@
         "paused": {
           "description": "Whether it is paused from now on.",
           "type": "boolean"
+        },
+        "session": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/SessionId"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The session whose agent asks, as [`TriggersSaveParams::session`]."
         }
       },
       "required": [
@@ -29729,6 +29751,17 @@
     "TriggersSaveParams": {
       "description": "Params of [`TRIGGERS_SAVE`].",
       "properties": {
+        "session": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/SessionId"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The session whose agent asks, as the `RHO_SESSION_ID` its commands\nrun with names it: the daemon holds the request to what that agent\nmay do, and refuses a session it does not know. Absent, a person\nasks. An earlier daemon ignores it and takes a person to ask."
+        },
         "trigger": {
           "$ref": "#/$defs/Trigger"
         }

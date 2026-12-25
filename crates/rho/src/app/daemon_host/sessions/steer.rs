@@ -20,14 +20,19 @@ use rho_protocol::{
 use rho_sdk::{SteeringId, SteeringRetraction, UserInput};
 
 use super::{
-    super::jobs::{PersonWaits, SentSteer, SessionJob},
+    super::{
+        jobs::{PersonWaits, SentSteer, SessionJob},
+        wire::session_to_wire,
+    },
     acp_steer::{AcpSteerError, STEER_SLOTS},
     reopen::parse_session,
+    sent_by::speaker,
     steer_keys, KeyDigest, LoadedSession, SessionLimit, Sessions,
 };
 use crate::{
     agent::AgentRuntime,
     app::{
+        mesh::addressed::Addressed,
         prompt_content::steer_input,
         session_events::steer_to_wire,
         session_runtime::{stamp_origin, SteerError},
@@ -104,16 +109,18 @@ impl Sessions {
         if attaches {
             session.require(SessionCapability::Attachments)?;
         }
-        let written_by = self
-            .prompter(limit, query.from)
-            .and_then(|prompter| self.written_by(&prompter, limit));
+        let prompter = self.prompter(limit, query.from);
+        let agent = prompter.as_ref().and_then(Addressed::local);
+        let agent = agent.cloned().map(session_to_wire);
+        let speaker = speaker(agent.as_ref(), by_person);
+        let written_by = prompter.and_then(|prompter| self.written_by(&prompter, limit));
         let staging = Staging {
             expected: query.expected_turn.as_ref(),
             by_person,
         };
         let response = stage(&session, input, written_by, staging).await?;
-        if by_person {
-            self.triggers.person_spoke(&query.params.session);
+        if let Some(by) = speaker {
+            self.triggers.spoke(by, &query.params.session);
         }
         if let Some((mut keys, digest)) = keyed {
             keys.insert(digest.clone(), response.id.clone());
