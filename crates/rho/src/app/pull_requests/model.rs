@@ -585,6 +585,12 @@ impl FetchPlan {
         std::iter::from_fn(next).collect()
     }
 
+    /// The repository of each thing it asks.
+    pub(crate) fn repos(&self) -> impl Iterator<Item = &RepoId> {
+        let prs = self.links.iter().chain(&self.details).map(|pr| &pr.repo);
+        self.branches.iter().map(|branch| &branch.repo).chain(prs)
+    }
+
     /// Whether it looks any checkout up by its commit.
     pub(crate) fn goes_by_commit(&self) -> bool {
         self.branches

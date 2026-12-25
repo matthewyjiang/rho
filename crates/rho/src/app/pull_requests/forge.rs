@@ -41,6 +41,12 @@ pub(crate) trait Forge: MachineForge + Send + Sync {
     /// answer in one. Nothing is dropped.
     fn split(&self, plan: FetchPlan) -> Vec<FetchPlan>;
 
+    /// `plan` as the batches a poll reads one at a time: who waits for the
+    /// host goes in between, so each takes about as long as one call.
+    fn batches(&self, plan: FetchPlan) -> Vec<FetchPlan> {
+        self.split(plan)
+    }
+
     /// Asks `host`, such as `github.com`, what `plan` asks.
     fn read<'a>(
         &'a self,

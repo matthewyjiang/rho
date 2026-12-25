@@ -403,7 +403,41 @@ if {first_answers} && [ $n = 1 ]; then says app; else fails; fi"#,
             failed_as(FailedAs::TimedOut),
         );
         assert_eq!(ended, expected, "{first_answers}, {others:?}");
+        assert_eq!(batch.out_of_reach.is_some(), expected.0 == 0);
     }
+}
+
+// Covers: the poll reads as many of an adapter's pull requests in a batch as
+// it runs at once, so who waits gets in after one call's time, and takes the
+// repositories in turn.
+// Owner: forge adapters
+#[test]
+fn a_poll_goes_in_batches_of_the_calls_that_run_at_once() {
+    let of = |name: &str, number| PrId {
+        repo: RepoId {
+            name: name.to_owned(),
+            ..repo()
+        },
+        number,
+    };
+    let plan = FetchPlan {
+        links: (1..=9).map(|number| of("a", number)).collect(),
+        details: (10..=11).map(|number| of("b", number)).collect(),
+        ..FetchPlan::default()
+    };
+
+    let batches = Fake::new("", "").forge().batches(plan);
+
+    let numbers = |prs: &[PrId]| prs.iter().map(|pr| pr.number).collect::<Vec<_>>();
+    let batches: Vec<_> = batches
+        .iter()
+        .map(|plan| (numbers(&plan.links), numbers(&plan.details)))
+        .collect();
+    let expected = [
+        (vec![1, 2, 3, 4, 5, 6], vec![10, 11]),
+        (vec![7, 8, 9], vec![]),
+    ];
+    assert_eq!(batches, expected);
 }
 
 // Covers: two sessions' lookups that share one call each go by their own

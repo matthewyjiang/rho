@@ -1,7 +1,7 @@
 //! Each forge host's line ([`Lines`]): the reads that wait for the host, and
 //! the task that makes them, one batch after another. All that wait go
-//! together, then the poll when its pass is due, then all that wait by then,
-//! so neither starves the other. A slow host holds up only its own line.
+//! together, then one batch of the poll, then all that wait by then, so
+//! neither starves the other. A slow host holds up only its own line.
 
 use std::{
     collections::{HashMap, HashSet},
@@ -123,14 +123,14 @@ impl Shared {
         }
     }
 
-    /// What waits for `host` now; `None` when nothing does, which ends the
-    /// host's task.
-    fn next(&self, host: &str) -> Option<(Vec<Ask>, Option<Poll>)> {
+    /// What waits for `host` now, the poll only when no pass is `polling`.
+    /// `None` when there is nothing left to do, which ends the host's task.
+    fn next(&self, host: &str, polling: bool) -> Option<(Vec<Ask>, Option<Poll>)> {
         let mut hosts = self.lines.0.lock().unwrap_or_else(PoisonError::into_inner);
         let line = hosts.lines.get_mut(host)?;
         let asks = std::mem::take(&mut line.asks);
-        let poll = line.poll.take();
-        if asks.is_empty() && poll.is_none() {
+        let poll = if polling { None } else { line.poll.take() };
+        if asks.is_empty() && poll.is_none() && !polling {
             line.task = None;
             return None;
         }
@@ -143,7 +143,8 @@ impl Shared {
         // What a batch is read as of never goes back: a poll that let a
         // later show go first would else keep its newer read as the older.
         let mut at = 0;
-        while let Some((mut asks, poll)) = self.next(&host) {
+        let mut pass = None;
+        while let Some((mut asks, poll)) = self.next(&host, pass.is_some()) {
             asks.retain(|ask| !ask.answer.is_closed());
             if let Some(newest) = asks.iter().map(|ask| ask.now).max() {
                 at = at.max(newest);
@@ -151,8 +152,12 @@ impl Shared {
             }
             if let Some(Poll { now, done }) = poll {
                 at = at.max(now);
-                self.tick_host(&mut reader, at).await;
-                drop(done);
+                pass = self.start_pass(&reader, at).await.map(|pass| (pass, done));
+            }
+            if let Some((mut going, done)) = pass.take() {
+                if self.poll_batch(&mut reader, &mut going, at).await {
+                    pass = Some((going, done));
+                }
             }
         }
     }

@@ -1,7 +1,7 @@
 //! [`ExternalForge`]: reads, acts and says how it is through an adapter.
 
 use std::{
-    collections::{HashSet, VecDeque},
+    collections::{HashMap, HashSet, VecDeque},
     future::Future,
     path::PathBuf,
     pin::Pin,
@@ -533,10 +533,7 @@ impl ExternalForge {
     async fn read_plan(&self, plan: &FetchPlan) -> Result<Batch, AdapterFailed> {
         let ready = &self.adapter.ready().await?;
         let offers = &*self.offers(ready).await?;
-        let branches = plan.branches.iter().map(Ask::Branch);
-        let links = plan.links.iter().map(Ask::Summary);
-        let details = plan.details.iter().map(Ask::Detail);
-        let mut asks: VecDeque<_> = branches.chain(links).chain(details).collect();
+        let mut asks: VecDeque<_> = Ask::all(plan).collect();
         let call = |ask| async move {
             let repo = Ask::repo(ask);
             let started = Instant::now();
@@ -550,6 +547,7 @@ impl ExternalForge {
         // the forge is there.
         let mut silent = HashSet::new();
         let mut asked_others = false;
+        let mut heard = false;
         while let Some((repo, answered, took)) = running.next().await {
             if may_be_out_of_reach(answered.failed_as(), took) {
                 silent.insert(repo);
@@ -562,6 +560,7 @@ impl ExternalForge {
                     running.extend(take_one_per_repo(&mut asks, &mut silent).map(call));
                 }
             } else {
+                heard = true;
                 silent.clear();
                 asked_others = false;
                 let free = asks.len().min(CALLS_AT_ONCE - running.len());
@@ -572,6 +571,7 @@ impl ExternalForge {
         for ask in asks {
             ask.given_up().keep(&mut batch);
         }
+        batch.out_of_reach = (!heard).then(|| ReadError::Adapter(not_made()));
         Ok(batch)
     }
 }
@@ -658,11 +658,24 @@ pub(super) fn may_act_at(
     }
 }
 
+/// Why a call was not made after others all failed slowly.
+fn not_made() -> AdapterFailed {
+    let why = "The adapter's last calls all failed slowly, so rho didn't make this one.";
+    AdapterFailed::new(FailedAs::TimedOut, why)
+}
+
 fn repo(repo: &RepoId) -> Repo {
     Repo::new(&repo.owner, &repo.name)
 }
 
 impl<'a> Ask<'a> {
+    fn all(plan: &'a FetchPlan) -> impl Iterator<Item = Self> {
+        let branches = plan.branches.iter().map(Self::Branch);
+        let links = plan.links.iter().map(Self::Summary);
+        let details = plan.details.iter().map(Self::Detail);
+        branches.chain(links).chain(details)
+    }
+
     fn repo(self) -> &'a RepoId {
         match self {
             Self::Branch(branch) => &branch.repo,
@@ -671,14 +684,10 @@ impl<'a> Ask<'a> {
     }
 
     fn given_up(self) -> Answered {
-        let failed = || {
-            let why = "The adapter's last calls all failed slowly, so rho didn't make this one.";
-            AdapterFailed::new(FailedAs::TimedOut, why)
-        };
         match self {
-            Self::Branch(branch) => Answered::Branch(branch.clone(), Err(failed())),
-            Self::Summary(pr) => Answered::Summary(pr.clone(), Err(failed())),
-            Self::Detail(pr) => Answered::Detail(pr.clone(), Err(failed())),
+            Self::Branch(branch) => Answered::Branch(branch.clone(), Err(not_made())),
+            Self::Summary(pr) => Answered::Summary(pr.clone(), Err(not_made())),
+            Self::Detail(pr) => Answered::Detail(pr.clone(), Err(not_made())),
         }
     }
 }
@@ -737,6 +746,33 @@ impl Forge for ExternalForge {
         plan: &'a FetchPlan,
     ) -> Pin<Box<dyn Future<Output = Result<Batch, ReadError>> + Send + 'a>> {
         Box::pin(async move { self.read_plan(plan).await.map_err(ReadError::Adapter) })
+    }
+
+    /// As many as it runs at once, the repositories in turn: a few batches
+    /// then tell whether only some of them are broken or the forge is out of
+    /// reach.
+    fn batches(&self, plan: FetchPlan) -> Vec<FetchPlan> {
+        let mut of_repo: HashMap<&RepoId, usize> = HashMap::new();
+        let mut asks: Vec<(usize, Ask<'_>)> = Ask::all(&plan)
+            .map(|ask| {
+                let turn = of_repo.entry(ask.repo()).or_default();
+                *turn += 1;
+                (*turn, ask)
+            })
+            .collect();
+        asks.sort_by_key(|(turn, _)| *turn);
+        let batch = |asks: &[(usize, Ask<'_>)]| {
+            let mut plan = FetchPlan::default();
+            for (_, ask) in asks {
+                match *ask {
+                    Ask::Branch(branch) => plan.branches.push(branch.clone()),
+                    Ask::Summary(pr) => plan.links.push(pr.clone()),
+                    Ask::Detail(pr) => plan.details.push(pr.clone()),
+                }
+            }
+            plan
+        };
+        asks.chunks(CALLS_AT_ONCE).map(batch).collect()
     }
 
     /// Never asked: only a host without an entry is served by who holds a

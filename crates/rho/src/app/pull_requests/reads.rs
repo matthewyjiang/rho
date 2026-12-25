@@ -34,6 +34,8 @@ pub(super) struct Reads {
     pub(super) prs: HashMap<PrId, Read>,
     pub(super) branches: HashMap<BranchId, Result<Found, Trouble>>,
     pub(super) default_branches: HashMap<RepoId, Option<String>>,
+    /// [`Batch::out_of_reach`] of the last query.
+    pub(super) out_of_reach: Option<ReadError>,
 }
 
 impl Reads {
@@ -84,7 +86,7 @@ impl Reads {
 /// After this many reads in a row that say the forge is out of reach
 /// ([`Batch::out_of_reach`]), the rest fails unasked: each may take as long as
 /// a call may to say the same. One alone may have asked only what hangs.
-const SILENT_READS: usize = 2;
+pub(super) const SILENT_READS: usize = 2;
 
 /// Reads `plan` from `reader`'s host into `reads`, in as many queries as
 /// its forge splits it into, while the host's budget allows.
@@ -106,27 +108,31 @@ pub(super) async fn read_into(reader: &mut Reader, plan: FetchPlan, now: u64, re
         );
     }
     let mut silent = 0;
-    let mut out_of_reach = None;
     for plan in plans {
-        if let Some(error) = out_of_reach.as_ref().filter(|_| silent >= SILENT_READS) {
-            reads.fail(&host, &plan, error);
+        let given_up = reads.out_of_reach.clone();
+        if let Some(error) = given_up.filter(|_| silent >= SILENT_READS) {
+            reads.fail(&host, &plan, &error);
             continue;
         }
         if reader.paused(now).is_some() {
             return;
         }
-        match reader.read(&*forge, &plan).await {
+        reads.out_of_reach = match reader.read(&*forge, &plan).await {
             Ok(mut batch) => {
-                out_of_reach = batch.out_of_reach.take();
-                silent = if out_of_reach.is_some() {
-                    silent + 1
-                } else {
-                    0
-                };
+                let out_of_reach = batch.out_of_reach.take();
                 reads.extend(answer(&plan, batch));
+                out_of_reach
             }
-            Err(error) => reads.fail(&host, &plan, &error),
-        }
+            Err(error) => {
+                reads.fail(&host, &plan, &error);
+                matches!(error, ReadError::Adapter(_)).then_some(error)
+            }
+        };
+        silent = if reads.out_of_reach.is_some() {
+            silent + 1
+        } else {
+            0
+        };
     }
 }
 

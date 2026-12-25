@@ -61,6 +61,15 @@ impl Reader {
         read
     }
 
+    /// `plan` as the batches a poll reads it in ([`Forge::batches`]).
+    pub(super) async fn batches(&self, plan: FetchPlan) -> Vec<FetchPlan> {
+        match self.forge().await {
+            Ok(forge) => forge.batches(plan),
+            // The read says why.
+            Err(_) => vec![plan],
+        }
+    }
+
     /// Whether the host has an adapter that goes by branch, so a checkout kept
     /// with its commit must drop it ([`Checkout::go_by_branch`]). An adapter
     /// that hasn't said yet, or not lately, is asked `describe` now, by the

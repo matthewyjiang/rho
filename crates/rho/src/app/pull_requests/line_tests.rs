@@ -12,7 +12,8 @@ use tokio::{
 use crate::app::pull_requests::{
     checkout::{Checkout, Worktree},
     inbox::PullRequestInbox,
-    model::{BranchId, CheckStatus, Head, PrId},
+    model::{BranchId, Budget, CheckStatus, Head, PrId},
+    poller::BUDGET_FLOOR,
     record::LinkOrigin,
     service::{PullRequests, ShowRead, ShowTarget},
     test_forge::ScriptedForge,
@@ -31,9 +32,10 @@ struct Fixture {
 }
 
 impl Fixture {
-    fn new() -> Self {
+    fn new(silent: &[u32]) -> Self {
         let dir = tempfile::tempdir().unwrap();
         let forge = ScriptedForge::new();
+        forge.silence(silent);
         let started = forge.step();
         let service = PullRequests::open(dir.path(), forge.clone());
         Self {
@@ -104,12 +106,12 @@ macro_rules! joined {
 
 // Covers: every read that waits goes in the next batch, each thing once, but
 // never in one that has started, whose answer may be older than the question.
-// The poll's pass goes before those who came after it was next, so neither
-// starves the other, and what it read is kept before the next starts.
+// The poll gets one batch between those of who waits, so neither starves the
+// other, and what a batch read is kept before the next starts.
 // Owner: PR poller
 #[tokio::test]
-async fn who_waits_goes_together_after_what_has_started() {
-    let fixture = Fixture::new();
+async fn who_waits_goes_together_between_the_polls_batches() {
+    let fixture = Fixture::new(&[]);
     let linked = fixture.inbox(&SessionId::new());
     for number in 1..=3 {
         let target = format!("acme/widgets#{number}");
@@ -130,22 +132,29 @@ async fn who_waits_goes_together_after_what_has_started() {
     let late = joined!(fixture.look_up("a"));
     order.push((fixture.next().await, read()));
     order.push((fixture.next().await, read()));
+    let later = joined!(fixture.look_up("c"));
+    for _ in 0..3 {
+        order.push((fixture.next().await, read()));
+    }
     fixture.forge.go(1);
-    let all = async { tokio::join!(before, first, second, same, late, pass) };
-    let (before, first, second, same, late, ()) = timeout(TRIPWIRE, all).await.unwrap();
+    let all = async { tokio::join!(before, first, second, same, late, later, pass) };
+    let (before, first, second, same, late, later, ()) = timeout(TRIPWIRE, all).await.unwrap();
 
     let expected = [
         (vec!["z"], 0),
         (vec!["a", "b"], 0),
-        (vec!["#1", "#2", "#3"], 0),
-        (vec!["a"], 3),
+        (vec!["#1"], 0),
+        (vec!["a"], 1),
+        (vec!["#2"], 1),
+        (vec!["c"], 2),
+        (vec!["#3"], 2),
     ];
     let expected = expected.map(|(asked, read)| {
         let asked: Vec<String> = asked.into_iter().map(str::to_owned).collect();
         (asked, read)
     });
     assert_eq!(order, expected);
-    assert_eq!([before, first, second, same, late], [true; 5]);
+    assert_eq!([before, first, second, same, late, later], [true; 6]);
 }
 
 // Covers: a caller that is gone, as a turn that was cancelled, takes nobody's
@@ -153,7 +162,7 @@ async fn who_waits_goes_together_after_what_has_started() {
 // Owner: PR poller
 #[tokio::test]
 async fn a_caller_that_is_gone_takes_no_answer_along() {
-    let fixture = Fixture::new();
+    let fixture = Fixture::new(&[]);
     let first = joined!(fixture.look_up("a"));
     assert_eq!(fixture.started().await, ["a"]);
     let gone_before = joined!(fixture.look_up("b"));
@@ -174,7 +183,7 @@ async fn a_caller_that_is_gone_takes_no_answer_along() {
 // Owner: PR poller
 #[tokio::test]
 async fn a_poll_that_waited_for_a_later_show_is_the_newer_read() {
-    let fixture = Fixture::new();
+    let fixture = Fixture::new(&[]);
     let (session, target) = (SessionId::new(), "acme/widgets#1");
     fixture.watched_and_failing(&session, &[target]).await;
     fixture.forge.set_open(target, &["ci"], &[]);
@@ -204,28 +213,129 @@ async fn a_poll_that_waited_for_a_later_show_is_the_newer_read() {
     assert_eq!(shown.detail.checks[0].status, CheckStatus::Failed);
 }
 
-// Covers: a daemon that stops lets go of who waits, without an answer, and
-// reads nothing more.
+// Covers: a session is told of a pass once, as soon as its last watched pull
+// request is read, and not only once those of others are.
+// Owner: PR poller
+#[tokio::test]
+async fn a_session_is_told_once_its_last_watch_is_read() {
+    let fixture = Fixture::new(&[]);
+    let (first, last) = (SessionId::new(), SessionId::new());
+    let targets = ["acme/widgets#1", "acme/widgets#2"];
+    fixture.watched_and_failing(&first, &targets).await;
+    fixture
+        .watched_and_failing(&last, &["acme/widgets#3"])
+        .await;
+    let mut wakes = fixture.service.take_wake_requests().unwrap();
+
+    let pass = joined!(fixture.service.tick(TICK));
+    let mut order = vec![(fixture.started().await, wakes.try_recv().ok())];
+    order.push((fixture.next().await, wakes.try_recv().ok()));
+    order.push((fixture.next().await, wakes.try_recv().ok()));
+    fixture.forge.go(1);
+    timeout(TRIPWIRE, pass).await.expect("the pass ends");
+
+    let asked = |pr: &str| vec![pr.to_owned()];
+    let expected = [
+        (asked("#1"), None),
+        (asked("#2"), None),
+        (asked("#3"), Some(first)),
+    ];
+    assert_eq!(order, expected);
+    assert_eq!(wakes.try_recv(), Ok(last));
+}
+
+// Covers: a host paused in the middle of a pass reads no further batch, and
+// the session is told the news of those before.
+// Owner: PR poller
+#[tokio::test]
+async fn a_pause_in_the_middle_of_a_pass_still_tells_its_news() {
+    let fixture = Fixture::new(&[]);
+    let session = SessionId::new();
+    let targets = ["acme/widgets#1", "acme/widgets#2"];
+    fixture.watched_and_failing(&session, &targets).await;
+    let mut wakes = fixture.service.take_wake_requests().unwrap();
+    fixture.forge.budget(Budget {
+        remaining: BUDGET_FLOOR,
+        resets_at: i64::MAX,
+        cost: None,
+    });
+    fixture.forge.take_asked();
+
+    fixture.forge.go(1);
+    let pass = timeout(TRIPWIRE, fixture.service.tick(TICK)).await;
+
+    pass.expect("the pass ends");
+    assert_eq!(fixture.forge.take_asked().len(), 1);
+    assert_eq!(wakes.try_recv(), Ok(session.clone()));
+    assert_eq!(fixture.inbox(&session).take_news().news.len(), 1);
+}
+
+// Covers: a daemon that stops in the middle of a pass lets go of who waits,
+// without an answer, and reads nothing more; the next daemon has the news of
+// the batches before.
 // Owner: PR poller
 #[tokio::test(start_paused = true)]
-async fn a_stop_ends_the_reads_and_lets_go_of_who_waits() {
-    let fixture = Fixture::new();
-    fixture
-        .link(&fixture.inbox(&SessionId::new()), "acme/widgets#1")
-        .await;
+async fn a_stop_ends_the_reads_and_keeps_the_news_read_before() {
+    let fixture = Fixture::new(&[]);
+    let session = SessionId::new();
+    let targets = ["acme/widgets#1", "acme/widgets#2"];
+    fixture.watched_and_failing(&session, &targets).await;
     let stop = Notify::new();
-    let stopped = async {
+    let stopped_in_the_middle = async {
         // The loop's first tick comes a period after it starts.
         let mut started = fixture.started.lock().await;
         assert_eq!(started.recv().await.unwrap(), ["#1"]);
+        fixture.forge.go(1);
+        assert_eq!(started.recv().await.unwrap(), ["#2"]);
+        drop(started);
         let waits = joined!(fixture.look_up("a"));
         stop.notify_one();
         timeout(TRIPWIRE, waits).await.expect("it is let go")
     };
     let run = fixture.service.run(stop.notified());
 
-    let ((), answered) = tokio::join!(run, stopped);
+    let ((), answered) = tokio::join!(run, stopped_in_the_middle);
     let later = timeout(TRIPWIRE, fixture.look_up("a")).await;
 
     assert_eq!((answered, later), (false, Ok(false)));
+    let next = PullRequests::open(fixture.dir.path(), ScriptedForge::new());
+    assert!(next.has_news(&session));
+}
+
+// Covers: a pass whose batches say that the forge is out of reach fails the
+// rest without a read, once each repository left was in one or two said so in
+// a row, or each batch would hold the host up for as long again. An answer in
+// between starts that anew.
+// Owner: PR poller
+#[tokio::test]
+async fn a_pass_gives_up_on_a_forge_out_of_reach() {
+    let one_repo = ["acme/a#1", "acme/a#2", "acme/a#3"].as_slice();
+    let several = &["acme/a#1", "acme/b#2", "acme/c#3", "acme/a#4"];
+    let two = &["acme/a#1", "acme/b#2", "acme/b#3", "acme/a#4"];
+    let cases = [
+        (one_repo, vec![1, 2, 3], vec![1]),
+        (several, vec![1, 2, 3, 4], vec![1, 2]),
+        (two, vec![1, 3], vec![1, 2, 3, 4]),
+    ];
+    for (prs, silent, expected) in cases {
+        let fixture = Fixture::new(&silent);
+        let inbox = fixture.inbox(&SessionId::new());
+        for target in prs {
+            fixture.link(&inbox, target).await;
+        }
+        fixture.forge.go(prs.len());
+
+        let pass = timeout(TRIPWIRE, fixture.service.tick(NOW)).await;
+
+        pass.expect("the pass ends");
+        let asked = fixture.forge.take_asked();
+        let asked: Vec<u32> = asked.iter().map(|plan| plan.links[0].number).collect();
+        let failed = inbox.list(NOW);
+        let failed = failed.iter().filter(|pr| pr.trouble.is_some()).count();
+        assert_eq!(
+            (asked, failed),
+            (expected.clone(), prs.len() - expected.len()),
+            "{prs:?} {silent:?}"
+        );
+    }
 }
