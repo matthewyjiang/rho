@@ -624,7 +624,9 @@ impl AttachmentApp {
             .unwrap_or("agent");
         let activity = status
             .and_then(|status| status.last_activity.as_deref())
-            .unwrap_or("waiting for activity");
+            .map_or("waiting for activity", |activity| {
+                crate::title::activity_label(Some(activity))
+            });
         let identity = identity_line(
             status,
             self.reasoning,

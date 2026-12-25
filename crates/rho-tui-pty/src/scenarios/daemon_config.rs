@@ -371,7 +371,7 @@ pub(super) const DAEMON_ADVISOR: Scenario = Scenario::new(
 
 const RESET_NOTICE: &str = "advisor: off, model reset; applies next turn";
 
-/// Ends the gated turn the reset ran during. The turn's footer and its
+/// Ends the gated turn the reset ran during. The idle composer and
 /// `ready` arrive in one frame, so this fails if resting drops the notice.
 fn reset_notice_outlives_the_turn(harness: &mut PtyHarness) -> Result<()> {
     super::release_fixture(harness, ".rho-fixture-release-reply")?;
@@ -379,13 +379,8 @@ fn reset_notice_outlives_the_turn(harness: &mut PtyHarness) -> Result<()> {
         "the turn rests with the reset notice still up",
         SETTLE,
         |screen| {
-            let rows = screen.rows_text();
-            let reply = rows
-                .iter()
-                .position(|row| row.contains("reply completed after release"));
-            let rested = reply
-                .is_some_and(|reply| rows[reply..].iter().any(|row| row.contains("Worked for")));
-            rested && screen.contains_text(RESET_NOTICE)
+            screen.turn_ended_after("reply completed after release")
+                && screen.contains_text(RESET_NOTICE)
         },
     )
 }

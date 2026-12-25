@@ -191,7 +191,7 @@ fn retry_planned_run(harness: &mut PtyHarness) -> Result<()> {
     let receipt = format!("workflow {run_id} (pty-background) finished - success");
     harness.wait_for_text(&receipt, STREAM)?;
     // The failed and successful notifications share an id. Wait for the new
-    // successful receipt's turn, not the earlier failure response's receipt.
+    // successful receipt's turn, not the earlier failure's.
     wait_for_turn_completion_after(harness, &receipt)?;
     let completed: serde_json::Value = serde_json::from_slice(&fs::read(&state_path)?)?;
     ensure!(

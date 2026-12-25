@@ -120,7 +120,10 @@ impl App {
                         (false, false) => self.push_transcript_entry(kind.entry(text)),
                     }
                 }
-                DaemonView::ToolRunning { call, card } => {
+                DaemonView::ToolRunning { call, kind, card } => {
+                    self.turn
+                        .tool_calls_mut()
+                        .set_kind(call.clone(), kind.into());
                     self.handle_agent_event(
                         ViewModelEvent::ToolStarted {
                             call_id: call,
@@ -475,6 +478,7 @@ impl App {
         self.suggestion = None;
         self.drop_daemon_inputs();
         self.turn.set_current_turn_start(None);
+        self.turn.reopen_rows();
         self.daemon_compact_turn = None;
         // An approval said to wait went with the rows, so it is told again
         // after them.
@@ -502,7 +506,7 @@ impl App {
     }
 
     /// Ends the busy chrome as the turn rested `rest`, with the receipt of
-    /// `end` unless the turn was a `/compact`, whose card says it. Cards
+    /// `end`, if it has one, unless the turn was a `/compact`, whose card says it. Cards
     /// still running stay in the transcript as interrupted, as a replay of a
     /// turn the daemon never closed leaves them; a session already at rest
     /// only tidies those.
@@ -528,6 +532,8 @@ impl App {
         }
         self.turn.clear_tool_calls();
         self.settle_surfaces();
+        // Also those of a session just opened at rest, which no turn showed.
+        self.turn.close_rows(self.history.len());
         // However the turn ended, it may have written files its messages named.
         self.history.lines_mut().recheck_missing_paths();
         self.turn.set_activity_phase(ActivityPhase::default());

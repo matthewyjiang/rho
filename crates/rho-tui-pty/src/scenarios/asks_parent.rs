@@ -33,20 +33,17 @@ fn lose_focus(harness: &mut PtyHarness) -> Result<()> {
     harness.inject_bytes(FOCUS_LOST)
 }
 
-/// Waits until the turn the daemon woke this session for has ended, as
-/// its closing `Worked for` line below its reply says, and the started
-/// session's rail row needs input. Following a session waits for no turn
-/// here: one still running refuses it.
+/// Waits until the turn the daemon woke this session for has ended, and the
+/// started session's rail row needs input. Following a session waits for no
+/// turn here: one still running refuses it.
 fn wait_for_needs_input_row(harness: &mut PtyHarness) -> Result<()> {
     harness.wait_for_screen(
         "the woken turn ended, giving the question back",
         STREAM,
         |screen| {
             let rows = screen.rows_text();
-            let reply = rows.iter().rposition(|line| line.contains(WOKEN_REPLY));
-            let ended = rows.iter().rposition(|line| line.contains("Worked for"));
-            let turn_over = reply.zip(ended).is_some_and(|(reply, ended)| ended > reply);
-            turn_over && started_row(&rows).is_some_and(|row| rows[row].contains("needs input"))
+            screen.turn_ended_after(WOKEN_REPLY)
+                && started_row(&rows).is_some_and(|row| rows[row].contains("needs input"))
         },
     )
 }

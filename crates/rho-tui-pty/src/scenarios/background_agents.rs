@@ -194,11 +194,8 @@ const LATE_BACKGROUND_AGENT_QUESTIONNAIRE_STEPS: &[Step] = &[
         text: "background questionnaire agent dispatched: agent",
         timeout: STREAM,
     },
-    // The completion footer proves the parent turn ended before the release.
-    Step::WaitText {
-        text: "Worked for",
-        timeout: STREAM,
-    },
+    // The parent turn ends before the release.
+    super::TURN_IDLE,
     Step::Phase("child_view_shows_its_question_waiting"),
     Step::Custom(super::subagent_rail::wait_for_worker_row),
     Step::SubmitText("/attach"),
@@ -311,10 +308,7 @@ const CANCEL_BACKGROUND_AGENT_QUESTIONNAIRE_STEPS: &[Step] = &[
         text: "background questionnaire agent dispatched: agent",
         timeout: STREAM,
     },
-    Step::WaitText {
-        text: "Worked for",
-        timeout: STREAM,
-    },
+    super::TURN_IDLE,
     Step::Custom(assert_parent_turn_not_cancelled),
     Step::Phase("child_result_follows"),
     Step::Custom(release_refused_child),
