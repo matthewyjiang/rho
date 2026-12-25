@@ -54,15 +54,12 @@ impl App {
     async fn commit_picker(&mut self, mut commit: PickerCommit<'_>) -> anyhow::Result<()> {
         let turn = commit.turn();
         let Some((action, value)) = self.active_picker_selection() else {
-            // Setup is its picker, so it stays. So does a `/config` page with
-            // rows, as a change from elsewhere may have taken the selected
-            // one. One without rows closes.
-            let config_has_rows = matches!(
+            // Setup is its picker, so it stays.
+            let waits = matches!(
                 self.input_ui.composer(),
-                ComposerMode::Picker(picker)
-                    if picker.config_page().is_some() && !picker.items.is_empty()
+                ComposerMode::Picker(picker) if picker.waits_for_a_choice()
             );
-            if config_has_rows || self.setup_step().is_some() {
+            if waits || self.setup_step().is_some() {
                 return Ok(());
             }
             self.input_ui.set_composer(ComposerMode::Input);
