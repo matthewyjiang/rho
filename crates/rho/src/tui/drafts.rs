@@ -21,6 +21,8 @@ use std::{
     sync::{mpsc::Receiver, Arc},
 };
 
+use rho_protocol::TurnId;
+
 use super::{
     chat_media::ChatTextDocument, idle_input::HeldTurn, inline_shell::InlineShellMode, App,
     ChatMedia, ComposerAttachment, DefaultTerminal, Entry, InputDraft, InputSubmissionMode,
@@ -45,12 +47,19 @@ pub(super) struct Drafts {
     saved: Draft,
     /// What the message box held, while the launch's prompt is in it.
     pub(super) aside: Option<Draft>,
+    /// The message box's [`DraftMessage::taken`].
+    pub(super) taken: Vec<TurnId>,
+    /// Whether the daemon is to be asked again for `taken`, once connected.
+    pub(super) ask_for_taken: bool,
+    /// Whether drafts have a file.
+    saves: bool,
     errors: Receiver<String>,
 }
 
 impl Drafts {
     /// Keeps drafts in the file `path`, or in memory alone without one.
     pub(super) fn new(path: Option<PathBuf>) -> Self {
+        let saves = path.is_some();
         let (writer, errors) = DraftWriter::spawn(path);
         Self {
             writer,
@@ -58,6 +67,9 @@ impl Drafts {
             message: Draft::default(),
             saved: Draft::default(),
             aside: None,
+            taken: Vec::new(),
+            ask_for_taken: false,
+            saves,
             errors,
         }
     }
@@ -159,6 +171,7 @@ fn typed(text: &str, pastes: &[PasteSegment]) -> DraftMessage {
         cursor: text.chars().count(),
         pastes: pastes.iter().map(DraftPaste::from).collect(),
         shell: None,
+        taken: Vec::new(),
     }
 }
 
@@ -179,6 +192,7 @@ fn joined(parts: Vec<DraftMessage>) -> DraftMessage {
                 ..paste
             }));
         whole.text.push_str(&part.text);
+        whole.taken.extend(part.taken);
     }
     whole
 }
@@ -202,11 +216,13 @@ impl App {
         {
             Some(draft) => DraftMessage {
                 shell: draft.shell_mode.map(DraftShell::from),
+                taken: self.drafts.taken.clone(),
                 ..typed(&draft.input, &draft.paste_segments)
             },
             None => DraftMessage {
                 cursor: input.cursor(),
                 shell: input.shell_mode().map(DraftShell::from),
+                taken: self.drafts.taken.clone(),
                 ..typed(input.text(), input.paste_segments())
             },
         };
@@ -273,6 +289,8 @@ impl App {
         if let Some(deleted) = self.drafts.owner.take_if(|current| *current != owner) {
             // A frame may have saved it again after the daemon deleted it.
             self.drafts.writer.save(deleted, Draft::default());
+            // Their queue went with the session.
+            self.drafts.taken.clear();
             self.restore_draft();
         }
     }
@@ -289,7 +307,12 @@ impl App {
         let owner = self.draft_owner();
         // The new session was saved.
         let moved = *current != owner;
-        let shown = self.message_box();
+        let mut shown = self.message_box();
+        if shown.is_empty() {
+            // The person cleared it: what still waits stays in the queue.
+            self.drafts.taken.clear();
+            shown.message.taken.clear();
+        }
         let message = match &self.drafts.aside {
             Some(aside) => stacked(aside.clone(), shown.clone()),
             None => shown.clone(),
@@ -305,6 +328,34 @@ impl App {
             self.drafts.saved = draft;
             self.save_draft_as(owner);
         }
+    }
+
+    /// Saves the draft on screen and waits until its file has it. Returns
+    /// whether it does, or needs not: a `--no-save` TUI has none.
+    pub(super) fn save_draft_now(&mut self) -> bool {
+        self.keep_draft();
+        !self.drafts.saves || (self.drafts.owner.is_some() && self.drafts.writer.flush())
+    }
+
+    /// Leaves the draft's file as it is until the draft on screen changes
+    /// again: another rho may have saved the same text there as its own.
+    pub(super) fn leave_draft_file_alone(&mut self) {
+        self.drafts.message = self.message_box();
+        self.drafts.saved = self.drafts.message.clone();
+    }
+
+    /// Sets what the message box holds aside, for the launch's prompt.
+    pub(super) fn set_message_box_aside(&mut self) {
+        self.drafts.aside = Some(self.message_box());
+        self.drafts.taken.clear();
+        self.clear_message_box();
+    }
+
+    /// Has the message box hold `draft` alone.
+    pub(super) fn replace_message_box(&mut self, draft: Draft) {
+        self.clear_message_box();
+        self.drafts.taken.clear();
+        self.show_draft(draft);
     }
 
     /// Saves the draft as `owner`'s, and no longer as whose it was.
@@ -399,6 +450,8 @@ impl App {
         let whole = stacked(draft, self.message_box());
         self.drafts.message = whole.clone();
         let message = whole.message;
+        self.drafts.ask_for_taken |= !message.taken.is_empty();
+        self.drafts.taken = message.taken;
         self.input_ui.apply_input_draft(InputDraft {
             input: message.text,
             paste_segments: message.pastes.into_iter().map(PasteSegment::from).collect(),

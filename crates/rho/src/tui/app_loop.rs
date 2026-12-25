@@ -262,6 +262,7 @@ impl App {
             // The composer decides what to ask about and changes on key events.
             needs_redraw |= self.poll_daemon_mcp_offers().await;
             needs_redraw |= self.poll_command_refresh(terminal).await?;
+            needs_redraw |= self.poll_taken().await;
             needs_redraw |= self.poll_mcp_argument_completion().await;
             needs_redraw |= self.poll_markdown_images();
             let shell_changed = self.finish_completed_inline_shells().await?;

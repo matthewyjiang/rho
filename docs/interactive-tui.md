@@ -67,7 +67,7 @@ Use a multiline prompt when you need to paste or write a longer request. Type `@
 
 ### Interrupt, steer, reset, or quit
 
-- Press `esc` to abort the current response without closing Rho. The provider request and active tool receive the same cancellation signal, and partial assistant output remains in the session. A steer the model has not read comes back to the message box with its attachments. [Queued messages](#queue-messages) stay in their list and wait for your next message.
+- Press `esc` to abort the current response without closing Rho. The provider request and active tool receive the same cancellation signal, and partial assistant output remains in the session. A steer the model has not read comes back to the message box with its attachments. So does the first [queued message](#queue-messages) when the message box is empty; the others wait for your next message.
 - Press `enter` while Rho is working to steer the run. Rho finishes every tool call from the current assistant turn, adds their results to context, then inserts the steering message before the next model request. Once applied, that text appears in the transcript as a user message. A steer carries the images and files you attached during the run ([attachments](/interactive-tui/attachments)).
 - Press `alt-enter` while Rho is working to [queue a message](#queue-messages) that starts after the current turn, instead of steering the live run. `ctrl-enter` does the same thing for terminals that bind `alt-enter` to fullscreen.
 - Press `ctrl-r` to reset the conversation history. The next message starts a new [session](/sessions).
@@ -78,7 +78,7 @@ Use a multiline prompt when you need to paste or write a longer request. Type `@
 
 A message you queue with `alt-enter` during a turn waits in the [daemon](/daemon#queued-messages) and gets a turn of its own, in order. It runs with the terminal closed too, and every terminal and app that shows the session lists the same messages above the message box, with who sent one when it wasn't you.
 
-After a turn that completed, the next message starts by itself. After you stop a turn, or it fails, the messages stay in the list under `Waiting for your next message`: what you send next runs first, and the rest follow. To go on with the first one, press `alt-up` and `enter`.
+After a turn that completed, the next message starts by itself. After you stop a turn, the first message goes into the message box, if that is empty: press `enter` to go on with it, or clear it and send something else. The others stay in the list under `Waiting for your next message`: what you send next runs first, and the rest follow. When you had something in the message box, or another session sent the first message, that one stays in the list too. So do all of them after a turn that failed or that you stopped from another terminal or app; `alt-up` then takes the first one.
 
 `alt-up` takes a message back into the message box to edit, above anything you typed there. `Alt+Q` moves to the list to pick another one or remove it. A long paste comes back in full. When Rho can't run the first message, the line above the list says why.
 

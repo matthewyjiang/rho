@@ -203,7 +203,7 @@ impl App {
         &mut self,
         terminal: &mut DefaultTerminal,
     ) -> anyhow::Result<()> {
-        if self.submission_waits_for_attachments() {
+        if self.submission_waits_for_attachments() || !self.may_send_message_box(terminal).await? {
             return Ok(());
         }
         let prompt = self.expanded_input().trim().to_string();
@@ -316,7 +316,7 @@ impl App {
         &mut self,
         terminal: &mut DefaultTerminal,
     ) -> anyhow::Result<()> {
-        if self.submission_waits_for_attachments() {
+        if self.submission_waits_for_attachments() || !self.may_send_message_box(terminal).await? {
             return Ok(());
         }
         // Queued, it would reach the model as text.

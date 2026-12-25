@@ -33,6 +33,7 @@ fn unread_steers_join_the_draft_above_the_message_box() {
             cursor: 2,
             pastes: vec![paste(3, "dir")],
             shell: Some(DraftShell::InContext),
+            taken: Vec::new(),
         },
         attachments: Arc::default(),
     };
@@ -45,6 +46,7 @@ fn unread_steers_join_the_draft_above_the_message_box() {
             cursor: 10,
             pastes: vec![paste(2, "body"), paste(11, "dir")],
             shell: None,
+            taken: Vec::new(),
         }
     );
 }

@@ -494,12 +494,15 @@ impl App {
     /// only tidies those.
     ///
     /// Steers the turn never read go back in the message box. The daemon
-    /// says what became of the messages that waited for the turn's end.
+    /// says what became of the messages that waited for the turn's end; the
+    /// first goes in the message box once this terminal stopped the turn.
     async fn end_daemon_turn(&mut self, rest: Rest, end: Option<TurnEnd>) {
         // What the stream still holds of the reply shows before the turn's
         // closing rows, and nothing of it outlasts the turn.
         self.finish_streams();
         self.reset_streams();
+        let stopped_here =
+            std::mem::take(&mut self.pending.stopped_here) && matches!(rest, Rest::Interrupted);
         let compact_turn = self.daemon_compact_turn.take();
         // The daemon withdrew the turn's own requests before it said the
         // turn ended. A prompt still open is a subagent's question, which
@@ -586,6 +589,9 @@ impl App {
         self.settled_program_status = settled;
         self.notifier.turn_ended(notification);
         self.report_resting_herdr_state().await;
+        if stopped_here {
+            self.take_back_after_stop().await;
+        }
     }
 }
 

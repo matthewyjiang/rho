@@ -20,8 +20,8 @@ pub(super) const SCENARIO: Scenario = Scenario::new(
     /*smoke*/ false,
 );
 
-const RUNS_ON: &str = "After this turn";
-const HELD: &str = "Waiting for your next message";
+pub(super) const RUNS_ON: &str = "After this turn";
+pub(super) const HELD: &str = "Waiting for your next message";
 
 /// Queues `text` as message `number`.
 pub(super) fn queue(harness: &mut PtyHarness, number: usize, text: &str) -> Result<()> {
@@ -33,9 +33,30 @@ pub(super) fn queue(harness: &mut PtyHarness, number: usize, text: &str) -> Resu
     harness.wait_for_text(RUNS_ON, SETTLE)
 }
 
+/// Checks that the conversation's answers are to `messages`, in order: each
+/// ran, and ran once.
+pub(super) fn ensure_answers(harness: &PtyHarness, messages: &[&str]) -> Result<()> {
+    let rows = harness.screen().rows_text();
+    let answers: Vec<_> = rows
+        .iter()
+        .filter_map(|row| row.split_once("fixture response: "))
+        .map(|(_, answer)| answer.trim())
+        .collect();
+    ensure!(
+        answers == messages,
+        "the messages ran as {answers:?}:\n{}",
+        harness.screen().debug_dump()
+    );
+    Ok(())
+}
+
 /// Waits until the list under `header` has `messages`, in order, and
 /// nothing else.
-fn wait_for_list(harness: &mut PtyHarness, header: &str, messages: &[&str]) -> Result<()> {
+pub(super) fn wait_for_list(
+    harness: &mut PtyHarness,
+    header: &str,
+    messages: &[&str],
+) -> Result<()> {
     harness.wait_for_screen("the queued messages", SETTLE, |screen| {
         let rows = screen.rows_text();
         let Some(top) = rows.iter().position(|row| row.contains(header)) else {
@@ -56,7 +77,7 @@ fn wait_for_list(harness: &mut PtyHarness, header: &str, messages: &[&str]) -> R
 
 // Covers: a message queued behind a setting that waits for the turn's end
 // never reaches the daemon meanwhile; a second terminal shows another list;
-// Stop drops the messages, sends them, or puts them in the message box; the
+// Stop drops the messages, sends them, or adds one to what was typed; the
 // first one taken back and sent runs after the others, twice, or takes the
 // place of what was typed; a removed one runs.
 // Owner: interactive TUI as a daemon client
@@ -97,15 +118,16 @@ pub(super) fn run(runner: &ScenarioRunner) -> Result<ScenarioOutcome> {
         wait_for_list(&mut harness, RUNS_ON, &left)?;
         second.kill()?;
 
+        // What is typed stays alone in the message box.
         harness.set_phase("stop");
-        harness.inject_key(&Key::Esc)?;
-        wait_for_list(&mut harness, HELD, &left)?;
-        harness.wait_for_text("Type a message", SETTLE)?;
-
-        harness.set_phase("take_the_first_back");
         harness.type_text("typed before")?;
         harness.wait_for_text("typed before", SETTLE)?;
         harness.settle_plain_text_input();
+        harness.inject_key(&Key::Esc)?;
+        wait_for_list(&mut harness, HELD, &left)?;
+        harness.wait_for_text("model interrupted", SETTLE)?;
+
+        harness.set_phase("take_the_first_back");
         harness.inject_key(&Key::AltUp)?;
         wait_for_list(&mut harness, HELD, &["hello second"])?;
         harness.assert_screen_contains("hello first")?;
@@ -113,17 +135,7 @@ pub(super) fn run(runner: &ScenarioRunner) -> Result<ScenarioOutcome> {
         harness.inject_key(&Key::Enter)?;
         harness.wait_for_text("fixture response: hello second", STREAM)?;
         harness.wait_for_text_gone(HELD, SETTLE)?;
-        let rows = harness.screen().rows_text();
-        let answers: Vec<_> = rows
-            .iter()
-            .filter_map(|row| row.split_once("fixture response: "))
-            .map(|(_, answer)| answer.trim())
-            .collect();
-        ensure!(
-            answers == ["hello first", "hello second"],
-            "the messages ran as {answers:?}:\n{}",
-            harness.screen().debug_dump()
-        );
+        ensure_answers(&harness, &["hello first", "hello second"])?;
         harness.assert_screen_lacks("hello third")?;
         harness.wait_for_text("Type a message", SETTLE)?;
         let code = harness.quit_with_exit_command()?;

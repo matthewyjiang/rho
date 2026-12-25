@@ -251,6 +251,7 @@ impl App {
         self.draw_running_frame(terminal, &mut frame_scheduler)?;
         while self.daemon_turn_runs() && !self.should_quit {
             let mut needs_redraw = self.update_activity_panels(terminal)?;
+            needs_redraw |= self.poll_taken().await;
             needs_redraw |= self.reconcile_overlays().await?;
             needs_redraw |= self.finish_completed_inline_shells().await?;
             if self.poll_command_refresh(terminal).await? {
@@ -330,10 +331,11 @@ impl App {
 
     /// Asks the daemon to stop its turn; the turn's end shows that it did.
     pub(super) async fn cancel_daemon_turn(&mut self) {
-        if let Err(error) = self.info.session.daemon.cancel().await {
-            self.insert_entry(&Entry::Error(format!(
+        match self.info.session.daemon.cancel().await {
+            Ok(()) => self.pending.stopped_here = true,
+            Err(error) => self.insert_entry(&Entry::Error(format!(
                 "could not cancel the turn: {error:#}"
-            )));
+            ))),
         }
     }
 

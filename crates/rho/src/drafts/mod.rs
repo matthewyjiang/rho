@@ -10,6 +10,7 @@ mod store;
 
 use std::{path::Path, sync::Arc};
 
+use rho_protocol::TurnId;
 use rho_providers::model::ImageContent;
 use serde::{Deserialize, Serialize};
 
@@ -61,6 +62,10 @@ pub(crate) struct DraftMessage {
     /// The kind of `!` command `text` is, if it is one.
     #[serde(default)]
     pub(crate) shell: Option<DraftShell>,
+    /// The turns of queued messages `text` came from, while the daemon has
+    /// not said that they left the session's queue: they may still run there.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(crate) taken: Vec<TurnId>,
 }
 
 /// A collapsed paste: its marker's place in the text, in characters, and

@@ -2130,6 +2130,15 @@ fn daemon_tui_lists_queued_messages_and_takes_the_first_back() {
     assert_pass("daemon_queue");
 }
 
+// Covers: Stop puts the first queued message in the message box of the one
+// terminal that stopped the turn, and a daemon or a TUI killed on the way
+// neither loses it nor runs it twice.
+// Owner: interactive TUI as a daemon client
+#[test]
+fn daemon_tui_takes_the_first_queued_message_back_on_stop() {
+    assert_pass("daemon_queue_stop");
+}
+
 // Covers: a session is left while its turn runs; its queued messages run, and
 // its unsent text comes back on return, after a kill and after a quit.
 // Owner: interactive TUI as a daemon client

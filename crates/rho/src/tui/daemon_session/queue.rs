@@ -34,6 +34,11 @@ impl DaemonSession {
         }
     }
 
+    /// Whether a request about the session would reach its daemon now.
+    pub(in crate::tui) fn connected(&self) -> bool {
+        self.live_link().is_ok()
+    }
+
     /// Sends `content` for the session's next turn: it waits in the daemon
     /// while one is under way, and starts one at once if that just ended.
     /// Otherwise as [`Self::prompt`], but the session's persistent reasoning

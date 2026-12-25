@@ -1,0 +1,218 @@
+//! Stop puts the first message that waits in the message box, and no crash on
+//! the way loses it or runs it twice.
+
+use anyhow::{ensure, Result};
+
+use super::{
+    assert_helpers::wait_for_composer,
+    config,
+    daemon_queue::{ensure_answers, queue, wait_for_list, HELD, RUNS_ON},
+    daemon_resume::write_daemon_config,
+    status_clicks::PNG_4X4,
+    DEFAULT_SIZE, SETTLE, STARTUP, STREAM,
+};
+use crate::{
+    artifacts::ArtifactWriter,
+    daemon::relay::{CatchAt, Relay},
+    env::{IsolatedHome, RhoLaunchPlan},
+    harness::PtyHarness,
+    keys::Key,
+    scenario::{Scenario, ScenarioOutcome, ScenarioRunner},
+};
+
+pub(super) const SCENARIO: Scenario = Scenario::new(
+    "daemon_queue_stop",
+    "Take the first queued message back on Stop, across a second Stop and crashes",
+    DEFAULT_SIZE,
+    &[],
+    /*smoke*/ false,
+);
+
+const EMPTY_BOX: &str = "Type a message";
+const IMAGE: &str = "[image 1: image/png 75 B]";
+
+/// Who dies while the first message is on its way.
+#[derive(Clone, Copy, Debug)]
+enum Killed {
+    Daemon,
+    Tui,
+}
+
+struct Sandbox<'a> {
+    runner: &'a ScenarioRunner,
+    home: IsolatedHome,
+    plan: RhoLaunchPlan,
+}
+
+impl<'a> Sandbox<'a> {
+    fn new(runner: &'a ScenarioRunner) -> Result<Self> {
+        let home = IsolatedHome::new()?;
+        write_daemon_config(&home)?;
+        let plan = RhoLaunchPlan::matrix(&runner.binary, &home, DEFAULT_SIZE)
+            .with_env("OPENAI_API_KEY", "sk-test-matrix");
+        Ok(Self { runner, home, plan })
+    }
+
+    fn spawn(&self, plan: &RhoLaunchPlan) -> Result<PtyHarness> {
+        let mut harness = PtyHarness::spawn_named(plan, SCENARIO.id)?;
+        harness.enable_timing(self.runner.record_timing);
+        if let Some(root) = &self.runner.artifact_root {
+            harness.set_artifact_writer(ArtifactWriter::new(root));
+        }
+        Ok(harness)
+    }
+
+    /// A TUI whose new session runs a turn until it is stopped.
+    fn start_turn(&self) -> Result<PtyHarness> {
+        let mut harness = self.spawn(&self.plan)?;
+        harness.wait_for_text("gpt-5.5", STARTUP)?;
+        harness.submit_text("fixture gated reply")?;
+        harness.wait_for_text("reply waiting for release", STREAM)?;
+        Ok(harness)
+    }
+
+    /// Another TUI on that session.
+    fn resume(&self) -> Result<PtyHarness> {
+        let (session, _) = config::find_latest_session(&self.home)?;
+        self.spawn(&self.plan.clone().with_arg("--resume").with_arg(&session))
+    }
+}
+
+// Covers: a queued image is lost on its way back; what the person sends
+// instead does not run first; both terminals that stop a turn get the first
+// message, or one of them gets the second; with the daemon or the TUI killed
+// before or after the daemon took the message off its list, that message is
+// gone, runs twice, or runs after the second.
+// Owner: interactive TUI as a daemon client
+pub(super) fn run(runner: &ScenarioRunner) -> Result<ScenarioOutcome> {
+    let sandbox = Sandbox::new(runner)?;
+    std::fs::write(sandbox.home.workspace.join("queued.png"), PNG_4X4)?;
+    let mut harness = sandbox.start_turn()?;
+    let result = (|| -> Result<()> {
+        stop_and_send_another(&sandbox, &mut harness)?;
+        stop_in_two_terminals(&sandbox, &mut harness)?;
+        for killed in [Killed::Daemon, Killed::Tui] {
+            for at in [CatchAt::Request, CatchAt::Answer] {
+                crash(runner, killed, at).map_err(|error| {
+                    error.context(format!("killed the {killed:?}, caught the {at:?}"))
+                })?;
+            }
+        }
+        Ok(())
+    })();
+
+    if harness.is_running() {
+        let _ = harness.kill();
+    }
+    Ok(ScenarioOutcome {
+        id: SCENARIO.id.into(),
+        passed: result.is_ok(),
+        message: result
+            .err()
+            .map(|error| format!("{error:#}"))
+            .unwrap_or_default(),
+        timing: harness.timing().clone(),
+        artifact_dir: runner.artifact_root.clone(),
+    })
+}
+
+/// Stops the turn with an image and a text waiting, and sends something else
+/// than the image, so that the next turn runs before the text.
+fn stop_and_send_another(sandbox: &Sandbox, harness: &mut PtyHarness) -> Result<()> {
+    harness.set_phase("an_image_comes_back");
+    let image = sandbox.home.workspace.join("queued.png");
+    harness.paste(&image.to_string_lossy())?;
+    harness.wait_for_text(IMAGE, SETTLE)?;
+    queue(harness, 1, "hello picture")?;
+    harness.wait_for_text_gone(IMAGE, SETTLE)?;
+    queue(harness, 2, "hello first")?;
+    queue(harness, 3, "hello second")?;
+    harness.inject_key(&Key::Esc)?;
+    let left = ["hello first", "hello second"];
+    wait_for_list(harness, HELD, &left)?;
+    wait_for_composer(harness, "hello picture")?;
+    harness.wait_for_text(IMAGE, SETTLE)?;
+
+    harness.set_phase("send_something_else");
+    harness.inject_key(&Key::Ctrl('c'))?;
+    harness.wait_for_text(EMPTY_BOX, SETTLE)?;
+    harness.submit_text("fixture gated reply")?;
+    wait_for_list(harness, RUNS_ON, &left)
+}
+
+/// Stops the turn, with two messages waiting, in two terminals at once.
+fn stop_in_two_terminals(sandbox: &Sandbox, harness: &mut PtyHarness) -> Result<()> {
+    harness.set_phase("stop_in_two_terminals");
+    let mut other = sandbox.resume()?;
+    wait_for_list(&mut other, RUNS_ON, &["hello first", "hello second"])?;
+    harness.inject_key(&Key::Esc)?;
+    other.inject_key(&Key::Esc)?;
+    wait_for_list(harness, HELD, &["hello second"])?;
+    wait_for_list(&mut other, HELD, &["hello second"])?;
+    let [here, there] = [&*harness, &other].map(|harness| {
+        let screen = harness.screen();
+        let row = usize::from(screen.cursor().0);
+        screen.rows_text()[row].contains("hello first")
+    });
+    ensure!(
+        here != there,
+        "one terminal gets the message, not {here} and {there}:\n{}\n{}",
+        harness.screen().debug_dump(),
+        other.screen().debug_dump()
+    );
+    let (winner, loser) = if here {
+        (harness, &mut other)
+    } else {
+        (&mut other, harness)
+    };
+    loser.wait_for_text(EMPTY_BOX, SETTLE)?;
+    winner.inject_key(&Key::Enter)?;
+    winner.wait_for_text("fixture response: hello second", STREAM)?;
+    ensure_answers(winner, &["hello first", "hello second"])?;
+    winner.kill()?;
+    loser.kill()
+}
+
+/// Stops a turn in a sandbox of its own, and kills `killed` with the relay
+/// holding the removal of the first message, or its answer, back.
+fn crash(runner: &ScenarioRunner, killed: Killed, at: CatchAt) -> Result<()> {
+    let sandbox = Sandbox::new(runner)?;
+    let mut harness = sandbox.start_turn()?;
+    queue(&mut harness, 1, "hello first")?;
+    queue(&mut harness, 2, "hello second")?;
+    // Unlike quit_with_exit_command, do not send Esc: it stops the turn.
+    harness.submit_text("/exit")?;
+    let code = harness.wait_for_exit(STARTUP)?;
+    ensure!(code == 0, "the TUI exited with code {code}");
+
+    let relay = Relay::catch(&sandbox.home, "rho/session/queue/remove", at)?;
+    let mut harness = sandbox.resume()?;
+    wait_for_list(&mut harness, RUNS_ON, &["hello first", "hello second"])?;
+    harness.inject_key(&Key::Esc)?;
+    relay.wait_until_caught(STREAM.duration).map_err(|error| {
+        harness.pump(SETTLE.duration);
+        error.context(harness.screen().debug_dump())
+    })?;
+    match killed {
+        Killed::Daemon => sandbox.home.kill_daemon()?,
+        Killed::Tui => {
+            harness.kill()?;
+            harness = sandbox.resume()?;
+            wait_for_list(&mut harness, HELD, &["hello second"])?;
+        }
+    }
+    wait_for_composer(&mut harness, "hello first")?;
+    harness.inject_key(&Key::Enter)?;
+    if matches!((killed, at), (Killed::Daemon, CatchAt::Answer)) {
+        // The new daemon has no such message, so the person decides.
+        harness.wait_for_text("that message is no longer in the queue", STREAM)?;
+        wait_for_composer(&mut harness, "hello first")?;
+        harness.inject_key(&Key::Enter)?;
+    }
+    harness.wait_for_text("fixture response: hello second", STREAM)?;
+    ensure_answers(&harness, &["hello first", "hello second"])?;
+    harness.wait_for_text(EMPTY_BOX, SETTLE)?;
+    let code = harness.quit_with_exit_command()?;
+    ensure!(code == 0, "the TUI exited with code {code}");
+    Ok(())
+}

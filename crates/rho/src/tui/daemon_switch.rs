@@ -122,6 +122,7 @@ impl App {
         self.keep_draft();
         // Part of the draft now.
         self.drafts.aside = None;
+        self.drafts.taken.clear();
         let unsent = self.unsent_messages();
         self.held_turns.clear();
         self.pending = Default::default();

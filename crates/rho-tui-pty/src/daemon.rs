@@ -31,6 +31,9 @@ mod platform;
 #[cfg(windows)]
 #[path = "daemon/windows.rs"]
 mod platform;
+#[cfg(unix)]
+#[path = "daemon/relay.rs"]
+pub(crate) mod relay;
 #[path = "daemon/threads.rs"]
 mod threads;
 
@@ -80,6 +83,19 @@ impl IsolatedHome {
     /// is gone.
     pub fn daemon_pid(&self) -> Option<u32> {
         self.daemon_record()?.get("pid")?.as_u64()?.try_into().ok()
+    }
+
+    /// Kills the daemon, as a crash would, and waits until it is gone.
+    #[cfg(unix)]
+    pub(crate) fn kill_daemon(&self) -> anyhow::Result<()> {
+        let pid = self.daemon_pid().filter(|&pid| pid > 0);
+        platform::kill(pid.ok_or_else(|| anyhow::anyhow!("no daemon runs"))?);
+        let lock = self.rho_home().join("daemon/daemon.lock");
+        anyhow::ensure!(
+            poll_until(DAEMON_TEARDOWN_TIMEOUT, || !lock_held(&lock)),
+            "the killed daemon still holds its lock"
+        );
+        Ok(())
     }
 
     /// The daemon's record, `daemon/daemon.json` in the rho home.

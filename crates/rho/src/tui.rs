@@ -275,6 +275,7 @@ mod streaming_mode;
 mod subagent_attach;
 mod surface;
 mod synced_backend;
+mod take_back;
 mod terminal_events;
 mod terminal_icons;
 mod terminal_probe;
