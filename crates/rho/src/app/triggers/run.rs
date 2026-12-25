@@ -273,6 +273,21 @@ pub(super) struct LastRun {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) due: Option<u64>,
     pub(super) session: SessionId,
+    /// Whether the turn that read it has yet to end. One that a stop of Rho
+    /// cut off, which may be continued, still has.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub(super) in_turn: bool,
+}
+
+/// How the turn that read a run ended.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum RunEnd {
+    /// It finished, or a person cancelled it.
+    Done,
+    /// It failed or ran past its limit.
+    Failed,
+    /// Rho stopped during it. Should it be continued, it ends anew.
+    CutOff,
 }
 
 /// A run a turn takes, as its model reads it.
@@ -285,4 +300,7 @@ pub(crate) struct Run {
     pub(super) at: u64,
     /// When it was due, if that was more than [`LATE`] before.
     pub(super) due: Option<u64>,
+    /// For one that gets a new session: that of the run before, if its turn
+    /// did not finish.
+    pub(super) unfinished: Option<SessionId>,
 }

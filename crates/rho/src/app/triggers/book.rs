@@ -13,7 +13,7 @@ use super::{
     limits::{admit_trigger, SHORTEST_EVERY, TRIGGERS},
     record::{parse, runs_at, By, Check, Record, Refused},
     rights::permit_limit,
-    run::{LastRun, Opened, Pending, Run},
+    run::{LastRun, Opened, Pending, Run, RunEnd},
     seen::{fitted, Seen},
 };
 
@@ -483,7 +483,24 @@ impl Book {
                 at: run.at,
                 due: run.due,
                 session: session.clone(),
+                in_turn: true,
             });
+        }
+    }
+
+    /// Whether the turn of `session` under way, or cut off last, read a run.
+    pub(super) fn is_in_turn(&self, session: &SessionId) -> bool {
+        self.triggers
+            .iter()
+            .any(|record| record.is_in_turn(session))
+    }
+
+    /// The turn of `session` that read the last run of its triggers ended.
+    pub(super) fn turn_ended(&mut self, session: &SessionId, end: RunEnd) {
+        for record in &mut self.triggers {
+            if record.is_in_turn(session) {
+                record.turn_ended(end);
+            }
         }
     }
 
@@ -520,6 +537,7 @@ impl Book {
                 pending.forget(session);
             }
             record.last_run.take_if(|run| &run.session == session);
+            record.last_failure.take_if(|run| &run.session == session);
         }
         self.triggered.remove(session);
     }
@@ -534,7 +552,8 @@ impl Book {
                     _ => None,
                 };
                 let last = record.last_run.as_ref().map(|run| &run.session);
-                [runs_in, record.added_by.as_ref(), last]
+                let failed = record.last_failure.as_ref().map(|run| &run.session);
+                [runs_in, record.added_by.as_ref(), last, failed]
             })
             .flatten()
             .chain(&self.triggered)

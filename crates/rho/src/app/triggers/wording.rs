@@ -92,7 +92,8 @@ pub(crate) enum Standing<'a> {
     Running,
     /// A run waits for its busy session.
     Waiting,
-    /// The last turn in its last run's session failed.
+    /// The last turn in its last run's session failed, or a stop of Rho cut
+    /// it off.
     Failed,
     Paused,
     LimitReached {
@@ -106,13 +107,16 @@ pub(crate) enum Standing<'a> {
 impl<'a> Standing<'a> {
     pub(crate) fn of(listed: &'a ListedTrigger) -> Self {
         let last = listed.last_run.as_ref().map(|run| run.state);
+        let cut_off = last == Some(JobState::Interrupted) && last_run_failed(listed);
         match &listed.held {
             _ if last == Some(JobState::WaitingForInput) => Self::NeedsYou,
             Some(TriggerHold::CheckFailed { message }) => Self::CheckFailed(message),
             Some(TriggerHold::NotOpened { message }) => Self::NotOpened(message),
             _ if last.is_some_and(JobState::in_progress) => Self::Running,
             Some(TriggerHold::Waiting) => Self::Waiting,
-            _ if matches!(last, Some(JobState::Failed | JobState::TimedOut)) => Self::Failed,
+            _ if matches!(last, Some(JobState::Failed | JobState::TimedOut)) || cut_off => {
+                Self::Failed
+            }
             _ if listed.trigger.paused => Self::Paused,
             Some(TriggerHold::Limit { until }) => Self::LimitReached {
                 limit: runs_a_day(&listed.trigger),
@@ -155,14 +159,23 @@ impl<'a> Standing<'a> {
     }
 }
 
+/// Whether the turn of its last run is the one that failed last.
+fn last_run_failed(listed: &ListedTrigger) -> bool {
+    match (&listed.last_run, &listed.last_failure) {
+        (Some(last), Some(failure)) => last.at == failure.at,
+        _ => false,
+    }
+}
+
 /// `up to 200 a day`; `None` for the normal limit.
 fn daily_limit(trigger: &Trigger) -> Option<String> {
     let limit = runs_a_day(trigger);
     (limit != RUNS_A_DAY).then(|| format!("up to {limit} a day"))
 }
 
-/// When a trigger runs next and did last, its own limit, where, and whose
-/// agent added it. What a narrow list may cut comes last.
+/// When a trigger runs next and did last, when an earlier run failed, its own
+/// limit, where, and whose agent added it. What a narrow list may cut comes
+/// last.
 pub(crate) fn facts<Z: TimeZone>(listed: &ListedTrigger, now: u64, zone: &Z) -> Vec<String> {
     let place = match &listed.trigger.target {
         TriggerTarget::Session { session } => format!("session {}", short(session)),
@@ -178,6 +191,11 @@ pub(crate) fn facts<Z: TimeZone>(listed: &ListedTrigger, now: u64, zone: &Z) -> 
         .last_run
         .as_ref()
         .map(|run| format!("last {}", ran_at(run.at, run.due, now, zone)));
+    let failed = listed
+        .last_failure
+        .as_ref()
+        .filter(|_| !last_run_failed(listed))
+        .map(|failure| format!("failed {}", clock(failure.at, now, zone)));
     let added_by = listed
         .added_by
         .as_ref()
@@ -185,6 +203,7 @@ pub(crate) fn facts<Z: TimeZone>(listed: &ListedTrigger, now: u64, zone: &Z) -> 
     [
         next,
         last,
+        failed,
         daily_limit(&listed.trigger),
         Some(place),
         added_by,

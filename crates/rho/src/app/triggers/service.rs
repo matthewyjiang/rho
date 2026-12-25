@@ -21,7 +21,7 @@ use super::{
     delivery::TriggerInbox,
     record::{By, Check, Refused},
     rights::{Act, Rights},
-    run::{Opened, Run},
+    run::{Opened, Run, RunEnd},
     store::Store,
 };
 
@@ -499,6 +499,24 @@ impl Triggers {
 
     pub(super) fn taken(&self, session: &SessionId, runs: &[Run]) {
         self.record(|book| book.taken(session, runs));
+    }
+
+    /// A turn of `session` ended.
+    pub(super) fn turn_ended(&self, session: &SessionId, end: RunEnd) {
+        // Asked at the end of each turn.
+        if self.book().is_in_turn(session) {
+            self.record(|book| book.turn_ended(session, end));
+        }
+    }
+
+    /// Finds the runs whose turn was cut off as Rho last stopped, which their
+    /// sessions' jobs say. Call once, as Rho starts.
+    pub(crate) fn find_cut_off(&self) {
+        for session in self.sessions() {
+            if self.0.host.state(&session) == Some(JobState::Interrupted) {
+                self.turn_ended(&session, RunEnd::CutOff);
+            }
+        }
     }
 
     /// `by` sent `session` a message: after a person's, its agent may add

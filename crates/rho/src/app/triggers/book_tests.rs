@@ -2,14 +2,15 @@ use std::path::PathBuf;
 
 use pretty_assertions::assert_eq;
 use rho_protocol::{
-    JobState, SessionId, Trigger, TriggerHold, TriggerRun, TriggerTarget, TriggerTime,
+    JobState, SessionId, Trigger, TriggerFailure, TriggerHold, TriggerRun, TriggerTarget,
+    TriggerTime,
 };
 
 use super::{
     super::{
         limits::{LimitReached, RUNS_A_DAY},
         record::{By, Refused},
-        run::{Opened, LATE, TRIES},
+        run::{Opened, RunEnd, LATE, TRIES},
     },
     Book, Checked, Destination, Step, Undelivered, START_GAP,
 };
@@ -440,6 +441,52 @@ fn a_session_that_does_not_open_is_tried_less_and_less_and_counts_for_nothing() 
             until: now + 24 * 60 * 60,
         };
         assert_eq!(run(&mut book), Err(Refused::Limit(held)));
+    }
+}
+
+// Covers: a failed run forgotten once the next one works or Rho restarts, one
+// that was continued after a restart shown as failed, and a new session not
+// told that the work before it may be half done
+// Owner: pure unit
+#[test]
+fn a_run_whose_turn_failed_is_shown_for_a_day_and_told_to_the_next() {
+    let (first, second) = (session("first"), session("second"));
+    let hour = 60 * 60;
+    let read = |book: &mut Book, by: &SessionId, now: u64| {
+        book.run("ci", None, MAX_BYTES, now).unwrap();
+        book.opening("ci", now);
+        book.opened("ci", Opened::Session(by.clone()), now);
+        let runs = book.take(by, now);
+        book.taken(by, &runs);
+        runs[0].unfinished.clone()
+    };
+    let shown = |book: &Book, now: u64| {
+        let list = book.listed(now, &chrono::Utc, |_| None);
+        list.triggers[0].last_failure.clone()
+    };
+    let failure = Some(TriggerFailure::new(NOW, first.clone()));
+    let cases: [(&[RunEnd], _); 5] = [
+        (&[RunEnd::Done], None),
+        (&[RunEnd::Failed], failure.clone()),
+        // A person who goes on in its session doesn't undo it.
+        (&[RunEnd::Failed, RunEnd::Done], failure.clone()),
+        (&[RunEnd::CutOff], failure),
+        (&[RunEnd::CutOff, RunEnd::Done], None),
+    ];
+    for (ends, failure) in cases {
+        let mut book = book_of([fresh("ci")]);
+        read(&mut book, &first, NOW);
+        for end in ends {
+            book.turn_ended(&first, *end);
+            book = restarted(&book);
+        }
+        let told = read(&mut book, &second, NOW + hour);
+        book.turn_ended(&second, RunEnd::Done);
+        assert_eq!(told, failure.clone().map(|run| run.session), "{ends:?}");
+        assert_eq!(shown(&book, NOW + 23 * hour), failure, "{ends:?}");
+        assert_eq!(shown(&book, NOW + 24 * hour), None, "{ends:?}");
+        // The one that worked is the last one now.
+        assert_eq!(read(&mut book, &first, NOW + 2 * hour), None, "{ends:?}");
     }
 }
 

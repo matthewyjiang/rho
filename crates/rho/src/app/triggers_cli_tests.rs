@@ -1,13 +1,13 @@
 use pretty_assertions::assert_eq;
 use rho_protocol::{
-    JobState, ListedTrigger, SessionId, Trigger, TriggerHold, TriggerList, TriggerRun,
-    TriggerTarget, TriggerTime,
+    JobState, ListedTrigger, SessionId, Trigger, TriggerFailure, TriggerHold, TriggerList,
+    TriggerRun, TriggerTarget, TriggerTime,
 };
 
 use super::text;
 
 // Covers: a trigger that waits for a person, or whose check broke, read as
-// one that works, an agent's as a person's, or one as held to another limit
+// one that works, a failed run forgotten or shown twice, an agent's as a person's, or one as held to another limit
 // than its own
 // Owner: `rho triggers`
 #[test]
@@ -38,7 +38,11 @@ fn the_list_shows_where_each_trigger_stands() {
             Some(now + hour),
             Some(run(JobState::WaitingForInput)),
             None,
-        ),
+        )
+        .last_failure(Some(TriggerFailure::new(now - 2 * hour, session.clone()))),
+        // Cut off by a stop of Rho: its own time says when.
+        ListedTrigger::new(ci.clone(), None, Some(run(JobState::Interrupted)), None)
+            .last_failure(Some(TriggerFailure::new(now - hour, session.clone()))),
         ListedTrigger::new(ci, Some(now + hour), None, Some(failed)),
         ListedTrigger::new(paused, None, None, None)
             .added_by(Some(SessionId::new("3f2a91c0deadbeef"))),
@@ -48,7 +52,9 @@ busy     Every hour  Limit reached
   next 09:00 · up to 200 a day · session 01234567
   it reached its limit of 200 runs in 24 hours; it may run again from 09:00
 ci-main  Every hour  Needs you
-  next 09:00 · last 07:00 · due 05:00 · session 01234567
+  next 09:00 · last 07:00 · due 05:00 · failed 06:00 · session 01234567
+ci-main  Every hour  Turn failed
+  last 07:00 · due 05:00 · session 01234567
 ci-main  Every hour  Check failed
   next 09:00 · session 01234567
   exit status: 1

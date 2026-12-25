@@ -92,9 +92,11 @@ Only a person can set it. Pausing and resuming keep it. A trigger that is added 
 | `Waiting` | A run waits until its session is free. More runs join that one. |
 | `Check failed` | The check failed, so nothing was sent. It runs again when next due. |
 | `Not opened` | Its session couldn't be opened, or Rho stopped 3 times as the run started. Rho tries one that couldn't be opened again after a minute, then waits twice as long each time, up to an hour. When you run it, it is tried at once. |
-| `Turn failed` | The last turn in its session failed; the session says why. |
+| `Turn failed` | The last turn in its session failed, or Rho stopped during its last run; the session says more. |
 | `Limit reached` | It reached its limit of runs in 24 hours: 50, or [its own limit](#let-one-run-more-often). |
 | `Paused` | It runs only when you run it. |
+
+A run whose turn fails, or that Rho's stop cuts off, isn't sent again, as it may have done part of its work. The list shows it for a day, such as `failed 14:20`, also when a later run went well. If each run gets a new session, the next one is told in which session the last didn't finish.
 
 Deleting a session deletes the triggers that run in it and those its agent added. A fork of a session has none.
 

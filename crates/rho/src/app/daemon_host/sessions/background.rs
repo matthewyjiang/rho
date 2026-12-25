@@ -21,7 +21,7 @@ use rho_sdk::CancellationToken;
 use tokio::sync::watch;
 
 use super::{
-    super::jobs::WorkLeft,
+    super::jobs::{TurnEnd, WorkLeft},
     awaited::{self, AwaitedWork},
     background_history::{LoadHistory, Sighting},
     LoadedSession, Sessions,
@@ -33,7 +33,7 @@ use crate::{
         self_questions::AnswerInbox,
         session_runtime::{BackgroundWait, SessionRuntime},
         subagent_manager::{BackgroundChild, SubagentManager},
-        triggers::TriggerInbox,
+        triggers::{RunEnd, TriggerInbox},
     },
     subagent::RunState,
     tools::{
@@ -122,6 +122,18 @@ impl SessionBackground {
             replaced: watch::Sender::new(0),
             dropped: CancellationToken::new(),
         }
+    }
+
+    /// Tells the triggers whose runs the session's turn read how it ended.
+    pub(super) fn tell_triggers(&self, end: &TurnEnd) {
+        let Some(triggers) = self.sources().triggers.clone() else {
+            return;
+        };
+        triggers.turn_ended(match end {
+            TurnEnd::Completed | TurnEnd::Cancelled => RunEnd::Done,
+            TurnEnd::Failed(_) | TurnEnd::TimedOut { .. } => RunEnd::Failed,
+            TurnEnd::Interrupted => RunEnd::CutOff,
+        });
     }
 
     /// The background work of session `session_id`, which waits for it as

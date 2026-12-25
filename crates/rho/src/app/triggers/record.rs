@@ -4,8 +4,8 @@ use std::path::PathBuf;
 
 use chrono::{NaiveTime, TimeZone};
 use rho_protocol::{
-    JobState, ListedTrigger, SessionId, Trigger, TriggerHold, TriggerRun, TriggerTarget,
-    TriggerTime,
+    JobState, ListedTrigger, SessionId, Trigger, TriggerFailure, TriggerHold, TriggerRun,
+    TriggerTarget, TriggerTime,
 };
 use serde::{Deserialize, Serialize};
 
@@ -13,8 +13,8 @@ use crate::app::session_control::Refusal;
 
 use super::{
     due::{Look, Schedule, Since},
-    limits::{runs_a_day, LimitReached, RecentRuns, MAY_RUN_A_DAY, SHORTEST_EVERY},
-    run::{LastRun, Opened, Pending, Run, LATE},
+    limits::{runs_a_day, LimitReached, RecentRuns, DAY, MAY_RUN_A_DAY, SHORTEST_EVERY},
+    run::{LastRun, Opened, Pending, Run, RunEnd, LATE},
     seen::Seen,
 };
 
@@ -104,6 +104,9 @@ pub(super) struct Record {
     pub(super) pending: Option<Pending>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) last_run: Option<LastRun>,
+    /// The last run whose turn did not finish.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) last_failure: Option<TriggerFailure>,
     /// While the check the clock started runs: where its clock stands once
     /// that ends. Until then it is due, should Rho stop.
     #[serde(skip)]
@@ -187,6 +190,7 @@ impl Record {
             runs: RecentRuns::default(),
             pending: None,
             last_run: None,
+            last_failure: None,
             checking: None,
             check_failed: None,
         }
@@ -208,6 +212,7 @@ impl Record {
         }
         self.runs = old.runs;
         self.last_run = old.last_run;
+        self.last_failure = old.last_failure;
     }
 
     /// The trigger as a daemon that just started has it.
@@ -292,6 +297,10 @@ impl Record {
     pub(super) fn take(&mut self, now: u64) -> Option<Run> {
         self.pending.as_ref().filter(|run| run.waits())?;
         self.count(now);
+        let unfinished = match &self.trigger.target {
+            TriggerTarget::Workspace { .. } => self.unfinished().cloned(),
+            _ => None,
+        };
         let pending = self.pending.as_mut()?;
         Some(Run {
             name: self.trigger.name.clone(),
@@ -299,7 +308,38 @@ impl Record {
             text: pending.take(),
             at: now,
             due: pending.due.filter(|due| now.saturating_sub(*due) > LATE),
+            unfinished,
         })
+    }
+
+    /// The session of the last run, if its turn did not finish.
+    fn unfinished(&self) -> Option<&SessionId> {
+        let last = self.last_run.as_ref()?;
+        let failure = self.last_failure.as_ref()?;
+        (failure.at == last.at && failure.session == last.session).then_some(&last.session)
+    }
+
+    /// Whether the turn that read its last run is one of `session`'s, and has
+    /// yet to end.
+    pub(super) fn is_in_turn(&self, session: &SessionId) -> bool {
+        self.last_run
+            .as_ref()
+            .is_some_and(|run| run.in_turn && run.session == *session)
+    }
+
+    /// The turn that read its last run ended so.
+    pub(super) fn turn_ended(&mut self, end: RunEnd) {
+        // Continued after a stop of Rho cut it off, it may have finished.
+        if self.unfinished().is_some() {
+            self.last_failure = None;
+        }
+        let Some(last) = &mut self.last_run else {
+            return;
+        };
+        last.in_turn = end == RunEnd::CutOff;
+        if end != RunEnd::Done {
+            self.last_failure = Some(TriggerFailure::new(last.at, last.session.clone()));
+        }
     }
 
     /// Until when no run starts by itself, as the session of the last one
@@ -356,6 +396,11 @@ impl Record {
         });
         ListedTrigger::new(self.trigger.clone(), next, last_run, self.held(now))
             .added_by(self.added_by.clone())
+            .last_failure(
+                self.last_failure
+                    .clone()
+                    .filter(|failure| now.saturating_sub(failure.at) < DAY),
+            )
     }
 
     fn held(&self, now: u64) -> Option<TriggerHold> {

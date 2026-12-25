@@ -1594,6 +1594,7 @@ A daemon that names the feature `triggers` sends a prompt to a session on a cloc
 - `last_run`, the last run a session took: `at`, its `session`, the `state` that session's [job](/daemon#sessions-and-jobs) is in now, and `due`, when it should have run, only if it was late.
 - `held`, what keeps it from running, by `kind`: `waiting` while a run waits for a busy session, `check_failed` and `not_opened` each with a `message`, or `limit` with the time it may run again, `until`.
 - `added_by`, the session whose agent added it. Absent for a person's, and for one added before the daemon recorded it.
+- `last_failure`, the last run whose turn failed, ran past its limit, or was cut off as the daemon stopped and not continued: `at`, as in `last_run`, and its `session`. It stays for a day, also when a later run went well.
 
 From then on the connection gets `rho/triggers/changed`, with the whole list, whenever it changes. A client ignores a `kind` it does not know.
 

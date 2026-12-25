@@ -16,7 +16,11 @@ use rho_protocol::{
     SessionId,
 };
 
-use super::{run::Run, wording::ran_at, Triggers};
+use super::{
+    run::{Run, RunEnd},
+    wording::ran_at,
+    Triggers,
+};
 use crate::{app::prompt_content::fence_context, display_transcript::NotificationRow};
 
 /// One session's side of the triggers. Cheap to clone.
@@ -87,6 +91,11 @@ impl TriggerInbox {
                 .taken(&self.session, &std::mem::take(&mut batch.0));
         }
     }
+
+    /// The session's turn ended.
+    pub(crate) fn turn_ended(&self, end: RunEnd) {
+        self.triggers.turn_ended(&self.session, end);
+    }
 }
 
 impl fmt::Debug for TriggerInbox {
@@ -124,11 +133,23 @@ impl Run {
     /// which anyone may have written, fenced and labelled.
     fn for_model(&self) -> String {
         let Self {
-            name, prompt, text, ..
+            name,
+            prompt,
+            text,
+            unfinished,
+            ..
         } = self;
         let late = self.late().map(|late| format!(" late, at {late}"));
         let late = late.unwrap_or_default();
-        let sent = format!("Trigger `{name}` ran{late}. Do what its prompt asks:\n\n{prompt}");
+        let before = unfinished.as_ref().map(|session| {
+            format!(
+                " The turn of its last run, in session {}, did not finish and may have done part of its work.",
+                session.as_str()
+            )
+        });
+        let before = before.unwrap_or_default();
+        let sent =
+            format!("Trigger `{name}` ran{late}.{before} Do what its prompt asks:\n\n{prompt}");
         if text.is_empty() {
             return sent;
         }
