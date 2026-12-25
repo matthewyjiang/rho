@@ -1,45 +1,44 @@
 //! The daemon listening on the network itself, on the addresses a private
 //! record names ([`record`]), in place of a bridge and an MCP server of
-//! processes of their own ([`hosted`]).
+//! processes of their own ([`services`]).
 //!
-//! Each address has a task that binds it, or takes over the socket the
-//! daemon this one restarted from listened on, and serves it until the
-//! daemon stops serving. An address that cannot be listened on, as one of a
-//! VPN that is not up yet, is tried again until it can, and a broken one is
+//! Each address has a task ([`address`]) that binds it, or takes over the
+//! socket the daemon this one restarted from listened on, and serves it until
+//! the daemon stops serving. An address that cannot be listened on, as one of
+//! a VPN that is not up yet, is tried again until it can, and a broken one is
 //! listened on anew; neither touches the others or the daemon's own socket.
 //! `rho/daemon/status` says how each does.
+//!
+//! The record can change while the daemon runs ([`NetworkHandle::apply`]).
+//! What did not change stays as it is, connections included.
 
+mod address;
 mod hosted;
-mod record;
+mod network;
+pub(in crate::app) mod record;
+mod recorded;
+mod services;
 mod state;
 pub(crate) mod status_text;
 
 use std::{
-    net::{SocketAddr, TcpListener},
-    path::{Path, PathBuf},
-    sync::{Arc, Mutex, PoisonError},
+    net::TcpListener,
+    path::PathBuf,
+    sync::{Arc, Mutex, MutexGuard, PoisonError},
     time::Duration,
 };
 
-use anyhow::Context as _;
+use rho_protocol::NetworkStatus;
 use rho_providers::credentials::{CredentialStore, CredentialStoreBackend};
-use tokio::task::JoinSet;
 
-pub(super) use self::state::NetworkState;
 use self::{
-    hosted::{Hosted, HostedOn},
-    record::{ListenRecord, Serves},
-    state::AddressState,
+    network::Network,
+    record::ListenRecord,
+    recorded::RecordedAddresses,
+    services::Services,
+    state::{AddressState, NetworkState},
 };
-use super::{
-    daemon_http::{
-        bridge_store::{self, OpenedOnUse, Recording},
-        hosted::HostedBridge,
-    },
-    http_upgrade::Drain,
-    mcp_server::{self, token_store::Accounts, HttpMcp, Terms},
-};
-use crate::daemon::{DaemonPaths, Ending, Pipes, Shutdown};
+use crate::daemon::{DaemonPaths, Pipes, Shutdown};
 
 /// How long after an address could not be listened on it is tried again.
 //
@@ -62,286 +61,184 @@ const RETRY_INTERVAL: Duration = Duration::from_secs(1);
 // after the requests, which may still change a watch.
 const CLOSE_TIMEOUT: Duration = Duration::from_secs(1);
 
-/// What the record asked for, read as the daemon starts, before it serves.
-pub(super) struct Network {
-    state: Arc<NetworkState>,
-    record: Option<ListenRecord>,
-    /// The MCP server's, where an address serves one.
-    terms: Option<Terms>,
-    /// The sockets the daemon this one restarted from listened on.
-    handed: Vec<TcpListener>,
-}
+/// How long an address that was taken away keeps the connections it has a
+/// request under way on, from when the change that took it away was applied.
+/// One of them may have asked for that change, whose answer goes out first.
+//
+// The same requests as a stop waits for. A device's asks are answered through
+// the daemon's own connection, which gives each write `CLOSE_GRACE`, as long.
+const ANSWER_TIMEOUT: Duration = CLOSE_TIMEOUT;
 
-impl Network {
-    /// What the record in `state_dir` asks for; `None` without one, which
-    /// closes the sockets `handed`. Blocking.
-    pub(super) fn read(state_dir: &Path, handed: Vec<TcpListener>) -> Option<Self> {
-        let (record, unread) = match record::read(state_dir) {
-            Ok(None) => return None,
-            Ok(Some(record)) => (Some(record), None),
-            Err(unread) => {
-                tracing::warn!("not listening for other machines: {unread}");
-                (None, Some(unread.to_string()))
-            }
-        };
-        let state = NetworkState::new(record.as_ref(), unread);
-        let terms = record
-            .as_ref()
-            .filter(|record| record.serves(Serves::mcp))
-            .map(|record| record.mcp.clone().resolve(/*config*/ None));
-        Some(Self {
-            state: Arc::new(state),
-            record,
-            terms,
-            handed,
-        })
-    }
+/// How long a change waits for the addresses new to it to be tried, and then
+/// to take back the record of those it took away. Both go on after that.
+//
+// Trying one is a bind and a write of the same record that a stop waits for.
+const TRY_TIMEOUT: Duration = CLOSE_TIMEOUT;
 
-    pub(super) fn state(&self) -> Arc<NetworkState> {
-        Arc::clone(&self.state)
-    }
+/// Said on each address that uses a credential store or MCP server's settings
+/// from before the record changed, as one that stayed as it was still does.
+const WAITS: &str =
+    "a changed credential store or MCP setting applies only after `rho daemon restart`";
 
-    /// Listens on every address until `shutdown`, serving the daemon
-    /// `pipes` reaches. `own_store` is the credential store the daemon
-    /// uses, for a record that names none; what is served here keeps
-    /// reading that one should the daemon choose another.
-    pub(super) fn listen(
-        self,
-        paths: &DaemonPaths,
-        pipes: Pipes,
-        own_store: impl FnOnce() -> CredentialStoreBackend,
-        shutdown: &Shutdown,
-    ) -> Option<Listening> {
-        let Self {
-            state,
-            record,
-            terms,
-            mut handed,
-        } = self;
-        let record = record?;
-        let backend = record.credential_store.unwrap_or_else(own_store);
-        let store: Arc<dyn CredentialStore> =
-            Arc::new(OpenedOnUse::new(paths.home.clone(), backend));
-        let accounts = Accounts::of(Arc::clone(&store));
-        let drain = Arc::new(Drain::new());
-        let bridge = record.serves(Serves::bridge).then(|| {
-            HostedBridge::new(
-                pipes,
-                accounts.clone(),
-                paths.state_dir.clone(),
-                Arc::clone(&drain),
-            )
-        });
-        let mcp = terms.map(|terms| {
-            let dir = paths.home.join(mcp_server::watch::DIR);
-            Arc::new(HttpMcp::in_daemon(accounts, terms, dir))
-        });
-        if mcp.is_some() {
-            state.mcp_reads(store);
-        }
-        let hosted = Hosted::new(bridge, mcp, drain);
-        state.serves(hosted.refusing());
-        let recorded = Arc::new(RecordedAddresses {
-            state_dir: paths.state_dir.clone(),
-            backend,
-            addresses: Arc::new(Mutex::new(Some(Vec::new()))),
-        });
-        let asked: Vec<_> = record.addresses.iter().map(|entry| entry.address).collect();
-        let mut serving = JoinSet::new();
-        for (entry, state) in record.addresses.into_iter().zip(&state.addresses) {
-            let address = entry.address;
-            let served = match hosted.on(entry) {
-                Ok(served) => served,
-                Err(error) => {
-                    state.down(format!("{error:#}"));
-                    continue;
-                }
-            };
-            let handed = take_over(&mut handed, address, &asked);
-            let address = Address {
-                served,
-                state: Arc::clone(state),
-                recorded: Arc::clone(&recorded),
-                shutdown: shutdown.clone(),
-            };
-            serving.spawn(address.serve(handed));
-        }
-        Some(Listening {
-            watching: hosted.watch(),
-            hosted,
-            recorded,
-            serving,
-        })
-    }
-}
+/// The daemon stops serving, so it no longer changes where it listens.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
+#[error("the daemon is stopping; where it listens was not changed")]
+pub(in crate::app) struct Stopping;
 
-/// The socket of `handed` for `address`, one of those `asked` for: the one
-/// on it, or for port 0, which is any, one that no other of them names.
-fn take_over(
-    handed: &mut Vec<TcpListener>,
-    address: SocketAddr,
-    asked: &[SocketAddr],
-) -> Option<TcpListener> {
-    let same = |a: SocketAddr, b: SocketAddr| (a.ip(), a.port()) == (b.ip(), b.port());
-    let at = handed.iter().position(|socket| {
-        socket.local_addr().is_ok_and(|local| {
-            same(local, address)
-                || address.port() == 0
-                    && local.ip() == address.ip()
-                    && !asked.iter().any(|other| same(local, *other))
-        })
-    })?;
-    Some(handed.swap_remove(at))
-}
+/// Where the daemon listens on the network, which every daemon has, also one
+/// that was not set to.
+#[derive(Clone)]
+pub(in crate::app) struct NetworkHandle(Arc<Shared>);
 
-/// One address's task.
-struct Address {
-    served: HostedOn,
-    state: Arc<AddressState>,
-    recorded: Arc<RecordedAddresses>,
-    shutdown: Shutdown,
-}
-
-impl Address {
-    /// Serves the address, on `handed` first if there is one, until the
-    /// daemon stops serving. A daemon about to restart gets its socket back,
-    /// where connections wait for the restarted one meanwhile.
-    async fn serve(self, mut handed: Option<TcpListener>) -> Option<TcpListener> {
-        loop {
-            match self.serve_once(handed.take()).await {
-                Ok(listener) if self.shutdown.ending() == Ending::Restart => {
-                    return listener
-                        .into_std()
-                        .inspect_err(
-                            |error| tracing::warn!(%error, "could not hand on a network socket"),
-                        )
-                        .ok();
-                }
-                Ok(_) => return None,
-                Err(error) => self.state.down(format!("{error:#}; trying again")),
-            }
-            tokio::select! {
-                () = self.shutdown.requested() => return None,
-                () = tokio::time::sleep(RETRY_INTERVAL) => {}
-            }
-        }
-    }
-
-    /// Serves the address until the daemon stops serving, which returns its
-    /// listener, or until that fails.
-    async fn serve_once(
-        &self,
-        handed: Option<TcpListener>,
-    ) -> anyhow::Result<tokio::net::TcpListener> {
-        let listener = match handed {
-            Some(socket) => tokio::net::TcpListener::from_std(socket),
-            None => tokio::net::TcpListener::bind(self.state.asked).await,
-        }
-        .context("could not listen there")?;
-        let bound = listener.local_addr()?;
-        if self.served.bridge() {
-            // Before the first connection, as a bridge does: whatever acts on
-            // its devices reads the store it reads.
-            tokio::select! {
-                biased;
-                // The record can hang, as while another process holds its lock.
-                // The socket is there all the same, to be handed on.
-                () = self.shutdown.requested() => return Ok(listener),
-                added = self.recorded.add(bound) => added?,
-            }
-        }
-        // A home that hangs, as one on a network can, must not hold the stop.
-        let _registration = tokio::select! {
-            biased;
-            () = self.shutdown.requested() => return Ok(listener),
-            registration = self.served.register(bound) => registration,
-        };
-        tracing::info!(address = %bound, "listening for other machines");
-        self.state.listening(bound);
-        let served = self
-            .served
-            .serve(&listener, self.shutdown.requested())
-            .await;
-        if let Err(error) = served {
-            tokio::select! {
-                () = self.shutdown.requested() => {}
-                () = self.recorded.remove(bound) => {}
-            }
-            return Err(error).context("it stopped taking connections");
-        }
-        Ok(listener)
-    }
-}
-
-/// The addresses the daemon is recorded as the bridge on
-/// ([`bridge_store`]). A change of the record can hang, and runs on when
-/// whoever asked for it no longer waits.
-struct RecordedAddresses {
+struct Shared {
     state_dir: PathBuf,
-    backend: CredentialStoreBackend,
-    /// Held while the record changes, so only ever locked where blocking is
-    /// fine. `None` once the daemon took its addresses back: a change that
-    /// comes later must not record them again.
-    addresses: Arc<Mutex<Option<Vec<SocketAddr>>>>,
+    shutdown: Shutdown,
+    state: NetworkState,
+    recorded: RecordedAddresses,
+    /// Held by the change under way.
+    network: tokio::sync::Mutex<Network>,
+    /// Held while [`NetworkHandle::change`] writes the record.
+    writing: Arc<Mutex<()>>,
 }
 
-impl RecordedAddresses {
-    async fn add(&self, address: SocketAddr) -> anyhow::Result<()> {
-        self.record(address, /*listens*/ true).await
-    }
-
-    async fn remove(&self, address: SocketAddr) {
-        if let Err(error) = self.record(address, /*listens*/ false).await {
-            tracing::warn!(%address, "could not take back a listening address: {error:#}");
+impl NetworkHandle {
+    /// Reads the record of the daemon at `paths` for its status. It listens
+    /// by it once [`Self::start`]ed, on the sockets `handed` where they are on its
+    /// addresses, until `shutdown`. What is served there reaches the daemon
+    /// through `pipes`. `own_store` reads the credential store the daemon
+    /// uses, for a record that names none; what is served keeps reading that
+    /// one should the daemon choose another. Blocking.
+    pub(super) fn read(
+        paths: &DaemonPaths,
+        handed: Vec<TcpListener>,
+        pipes: Pipes,
+        own_store: impl Fn() -> CredentialStoreBackend + Send + Sync + 'static,
+        shutdown: &Shutdown,
+    ) -> Self {
+        let state = NetworkState::default();
+        match record::read(&paths.state_dir) {
+            Ok(None) => {}
+            Ok(Some(record)) => {
+                let addresses = record.addresses.iter();
+                let addresses =
+                    addresses.map(|entry| AddressState::new(entry, /*served*/ None));
+                state.list(addresses.map(Arc::new).collect(), /*mcp_store*/ None);
+            }
+            Err(unread) => state.unread(&unread),
         }
+        let services = Services::new(
+            paths.home.clone(),
+            paths.state_dir.clone(),
+            pipes,
+            Arc::new(own_store),
+        );
+        Self(Arc::new(Shared {
+            state_dir: paths.state_dir.clone(),
+            shutdown: shutdown.clone(),
+            state,
+            recorded: RecordedAddresses::new(paths.state_dir.clone()),
+            network: tokio::sync::Mutex::new(Network::new(services, handed)),
+            writing: Arc::default(),
+        }))
     }
 
-    async fn record(&self, address: SocketAddr, listens: bool) -> anyhow::Result<()> {
-        let (state_dir, backend) = (self.state_dir.clone(), self.backend);
-        let addresses = Arc::clone(&self.addresses);
-        tokio::task::spawn_blocking(move || {
-            let mut addresses = addresses.lock().unwrap_or_else(PoisonError::into_inner);
-            let addresses = addresses.as_mut().context("the daemon is stopping")?;
-            addresses.retain(|recorded| *recorded != address);
-            let mut now = addresses.clone();
-            now.extend(listens.then_some(address));
-            let daemon = Recording {
-                backend,
-                pid: std::process::id(),
-                predecessor: None,
-            };
-            bridge_store::record(&state_dir, daemon, &now)?;
-            *addresses = now;
-            Ok(())
+    /// Begins to listen.
+    pub(super) fn start(&self) {
+        let network = self.clone();
+        tokio::spawn(async move { network.apply_now().await });
+    }
+
+    /// Makes where the daemon listens what the record says now, and returns
+    /// how that goes once each address new to it was tried, or after
+    /// [`TRY_TIMEOUT`]. One that cannot be listened on is no failure: the
+    /// status says why, and it is tried again. Fails with [`Stopping`] on a
+    /// daemon asked to stop. An unchanged entry keeps its socket and its connections, a
+    /// changed one its socket. A record that does not read changes nothing,
+    /// which the status says too, on each address that listens.
+    ///
+    /// Changes take turns, and one begun finishes though nobody waits for it.
+    /// A connection the change closes is answered first, if it asked for the
+    /// change: answer within [`ANSWER_TIMEOUT`].
+    #[cfg_attr(
+        not(test),
+        expect(dead_code, reason = "what turns listening on comes next")
+    )]
+    pub(in crate::app) async fn apply(&self) -> anyhow::Result<NetworkStatus> {
+        let network = self.clone();
+        let applied = tokio::spawn(async move { network.apply_now().await });
+        Ok(applied.await??)
+    }
+
+    /// Has `edit` change the record ([`record::change`]) and applies it
+    /// ([`Self::apply`]). Fails only where nothing was written: a daemon
+    /// asked to stop since leaves the record to the next one, and returns the
+    /// status as it is.
+    #[cfg_attr(
+        not(test),
+        expect(dead_code, reason = "what turns listening on comes next")
+    )]
+    pub(in crate::app) async fn change<T: Send + 'static>(
+        &self,
+        edit: impl FnOnce(&mut Option<ListenRecord>) -> anyhow::Result<T> + Send + 'static,
+    ) -> anyhow::Result<(T, NetworkStatus)> {
+        let network = self.clone();
+        // On its own, so that what is written is applied though the caller
+        // goes away, as a device whose connection breaks.
+        tokio::spawn(async move {
+            let shared = Arc::clone(&network.0);
+            let changed = tokio::task::spawn_blocking(move || {
+                record::change_while(&shared.state_dir, edit, || Ok(shared.permit_write()?))
+            })
+            .await??;
+            let status = network.apply_now().await;
+            Ok((changed, status.unwrap_or_else(|Stopping| network.status())))
         })
         .await?
     }
 
-    /// Takes back every address, for good, as the daemon stops serving.
-    async fn withdraw(&self) {
-        let state_dir = self.state_dir.clone();
-        let addresses = Arc::clone(&self.addresses);
-        let withdrawn = tokio::task::spawn_blocking(move || {
-            let mut addresses = addresses.lock().unwrap_or_else(PoisonError::into_inner);
-            *addresses = None;
-            bridge_store::withdraw(&state_dir, std::process::id())
-        });
-        if let Err(error) = withdrawn.await.map_err(Into::into).and_then(|done| done) {
-            tracing::warn!("could not take back where the daemon listened: {error:#}");
-        }
+    /// How listening goes, for `rho/daemon/status`; `None` for a daemon that
+    /// was not set to listen.
+    pub(in crate::app) fn report(&self) -> Option<NetworkStatus> {
+        self.0.state.report()
     }
-}
 
-/// A daemon listening on the network.
-pub(super) struct Listening {
-    hosted: Hosted,
-    recorded: Arc<RecordedAddresses>,
-    serving: JoinSet<Option<TcpListener>>,
-    /// Ends as it drops.
-    watching: JoinSet<()>,
-}
+    /// Whether the daemon was set to listen, though maybe nowhere.
+    pub(in crate::app) fn is_set(&self) -> bool {
+        self.0.state.is_set()
+    }
 
-impl Listening {
+    fn status(&self) -> NetworkStatus {
+        self.report()
+            .unwrap_or_else(|| NetworkStatus::new(Vec::new()))
+    }
+
+    /// The store the daemon's own MCP server reads its tokens, webhooks and
+    /// remotes from; `None` while it runs none.
+    pub(in crate::app) fn mcp_store(&self) -> Option<Arc<dyn CredentialStore>> {
+        self.0.state.mcp_store()
+    }
+
+    async fn apply_now(&self) -> Result<NetworkStatus, Stopping> {
+        let shared = &*self.0;
+        let followed = {
+            let mut network = shared.network.lock().await;
+            tokio::select! {
+                biased;
+                // What it leaves half done, [`Self::close`] finds in `network`.
+                () = shared.shutdown.requested() => return Err(Stopping),
+                followed = network.follow_record(shared) => followed,
+            }
+        };
+        // The next change need not wait for this.
+        if let Some(followed) = followed {
+            tokio::select! {
+                () = shared.shutdown.requested() => {}
+                () = followed.settle(shared) => {}
+            }
+        }
+        Ok(self.status())
+    }
+
     /// Ends serving, once the daemon closed its connections: waits at most
     /// [`CLOSE_TIMEOUT`] for the requests under way, such as a pairing whose
     /// code is spent, and as long to take back the record of its addresses.
@@ -352,44 +249,40 @@ impl Listening {
     /// the same pid, is taken for a bridge until it ends. Returns the sockets
     /// of a daemon about to restart, which still hold the connections made
     /// meanwhile.
-    pub(super) async fn close(self) -> Vec<TcpListener> {
-        let Self {
-            hosted,
-            recorded,
-            mut serving,
-            watching,
-        } = self;
-        drop(watching);
-        // Each ends as the daemon is asked to stop, whatever it waits for
-        // then, and cut off would lose its socket.
-        let mut sockets = Vec::new();
-        while let Some(served) = serving.join_next().await {
-            match served {
-                Ok(socket) => sockets.extend(socket),
-                // Not this task's to end with: sessions are saved beside it.
-                Err(error) => tracing::error!(%error, "serving a network address broke off"),
-            }
+    pub(super) async fn close(&self) -> Vec<TcpListener> {
+        // A change under way ended as the daemon was asked to stop.
+        let mut network = self.0.network.lock().await;
+        network.close(&self.0).await
+    }
+}
+
+impl Shared {
+    /// What [`NetworkHandle::change`] holds as it writes the record, unless
+    /// the daemon was asked to stop.
+    fn permit_write(&self) -> Result<MutexGuard<'_, ()>, Stopping> {
+        let writing = self.writing.lock().unwrap_or_else(PoisonError::into_inner);
+        if self.shutdown.is_requested() {
+            return Err(Stopping);
         }
-        let (left, withdrawn) = tokio::join!(
-            hosted.settle(CLOSE_TIMEOUT),
-            tokio::time::timeout(CLOSE_TIMEOUT, recorded.withdraw()),
-        );
-        if withdrawn.is_err() {
-            tracing::warn!(
-                "no longer waiting to take back where the daemon listened after CLOSE_TIMEOUT ({CLOSE_TIMEOUT:?}); another process may hold the lock of the bridge's record"
-            );
-        }
-        hosted.give_up_watches(CLOSE_TIMEOUT).await;
-        if left > 0 {
-            tracing::warn!(
-                left,
-                "ending connections from other machines still under way after CLOSE_TIMEOUT ({CLOSE_TIMEOUT:?})"
-            );
-        }
-        sockets
+        Ok(writing)
+    }
+
+    /// Resolves once no change writes the record, nor will, as the daemon was
+    /// asked to stop.
+    async fn writes_ended(&self) {
+        let writing = Arc::clone(&self.writing);
+        let ended = tokio::task::spawn_blocking(move || {
+            drop(writing.lock().unwrap_or_else(PoisonError::into_inner));
+        });
+        // It does not panic, and nothing cancels it.
+        let _ = ended.await;
     }
 }
 
 #[cfg(test)]
 #[path = "listen_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "apply_tests.rs"]
+mod apply_tests;

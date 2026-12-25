@@ -35,6 +35,7 @@ use super::{
     bridge::{close_frame, host_environment, relay_websocket},
     bridge::{Flow, Relayed},
     bridge_store,
+    hosted::AddressEnd,
     peer::{serve_machine, MACHINE_ENDPOINT, PEER_ENDPOINT},
     redeem::{Redeemer, PAIR_ENDPOINT},
     tokens::DaemonTokenSet,
@@ -48,7 +49,7 @@ use crate::{
         },
         http_newcomers::{Newcomers, Progress},
         http_refusal_log::RefusalLog,
-        http_upgrade::{adopted_listener, Drain, Upgrade},
+        http_upgrade::{adopted_listener, Drain, InFlight, Upgrade},
         mcp_server::{shared_reads::SharedReads, token_store::Accounts},
         mesh::{
             link::{LINK_ENDPOINT, LINK_FINISH_ENDPOINT},
@@ -364,7 +365,8 @@ pub(super) enum RunsIn {
     OwnProcess(ServerLog),
     /// The daemon. Its WebSockets end as the daemon closes their
     /// connections, once it told each client why, so they close as every
-    /// bridge's do when the daemon restarts.
+    /// bridge's do when the daemon restarts. Those of an address the daemon
+    /// no longer listens on close with `Away`, as it runs on.
     Daemon,
 }
 
@@ -387,45 +389,27 @@ pub(super) struct Shared<C, T> {
     /// Sign-ins that failed because the credential store did, which anyone
     /// who reaches the server can ask for.
     unread: RefusalLog,
-    /// Counts each connection, each open WebSocket and each redeem's store
-    /// work as under way, and tells each connection and WebSocket to close
-    /// once the server stops or upgrades.
-    pub(super) drain: Arc<Drain>,
 }
 
 impl<C: DaemonConnector, T: TokenLoader> Shared<C, T> {
     /// A server whose tokens `tokens` reads and `accounts` redeems codes
-    /// into, for the daemon whose state is in `state_dir`, which ends as
-    /// `drain` begins.
+    /// into, for the daemon whose state is in `state_dir`, counting each
+    /// redeem's store work in `redeems`.
     pub(super) fn new(
         runs_in: RunsIn,
         connector: C,
         tokens: T,
         accounts: Accounts,
         state_dir: std::path::PathBuf,
-        drain: Arc<Drain>,
+        redeems: InFlight,
     ) -> Arc<Self> {
         Arc::new(Self {
             runs_in,
             connector,
             tokens,
             unread: RefusalLog::new(runs_in.log(), "sign-ins without the saved tokens"),
-            redeemer: Redeemer::new(runs_in.log(), accounts, drain.calls(), state_dir),
-            drain,
+            redeemer: Redeemer::new(runs_in.log(), accounts, redeems, state_dir),
         })
-    }
-
-    /// Resolves once a WebSocket on which `flow` says who asks is to close
-    /// because the server goes away.
-    fn draining(&self, flow: Flow) -> BoxFuture<()> {
-        match (self.runs_in, flow) {
-            // The daemon keeps no reverse channel among the connections it
-            // closes, so the server ends those.
-            (RunsIn::OwnProcess(_), _) | (RunsIn::Daemon, Flow::Answers) => {
-                Box::pin(self.drain.began())
-            }
-            (RunsIn::Daemon, Flow::Asks) => Box::pin(std::future::pending()),
-        }
     }
 }
 
@@ -461,6 +445,7 @@ pub(super) struct ServerState<C, T> {
     /// The server's environment, the base of a remote client's.
     host_env: Map<String, Value>,
     pub(super) shared: Arc<Shared<C, T>>,
+    pub(super) end: AddressEnd,
 }
 
 impl<C: DaemonConnector, T: TokenLoader> ServerState<C, T> {
@@ -468,12 +453,31 @@ impl<C: DaemonConnector, T: TokenLoader> ServerState<C, T> {
         allowed: Allowed,
         environment: ClientEnvironment,
         shared: Arc<Shared<C, T>>,
+        end: AddressEnd,
     ) -> Arc<Self> {
         Arc::new(Self {
             allowed,
             host_env: host_environment(environment),
             shared,
+            end,
         })
+    }
+
+    /// Resolves once a WebSocket on which `flow` says who asks is to close
+    /// because the address or the server goes away.
+    fn draining(&self, flow: Flow) -> BoxFuture<()> {
+        match (self.shared.runs_in, flow) {
+            // The daemon keeps no reverse channel among the connections it
+            // closes, so the server ends those.
+            (RunsIn::OwnProcess(_), _) | (RunsIn::Daemon, Flow::Answers) => {
+                Box::pin(self.end.drain.began())
+            }
+            // It closes a client's as it stops, but knows of no address.
+            (RunsIn::Daemon, Flow::Asks) => {
+                let closing = self.end.closing.clone();
+                Box::pin(async move { closing.cancelled().await })
+            }
+        }
     }
 }
 
@@ -555,6 +559,7 @@ pub(crate) async fn serve_http(
         );
     }
     let accounts = Accounts::rho();
+    let end = AddressEnd::new();
     let shared = Shared::new(
         RunsIn::OwnProcess(LOG),
         LocalDaemonConnector {
@@ -563,13 +568,13 @@ pub(crate) async fn serve_http(
         StoreTokenLoader::new(LOG, accounts.clone()),
         accounts,
         state_dir,
-        Arc::new(Drain::new()),
+        end.drain.calls(),
     );
-    let state = ServerState::new(allowed, environment, shared);
+    let state = ServerState::new(allowed, environment, shared, end);
     let newcomers = Newcomers::new(LOG);
     let Some(upgrade) = options.upgrade else {
         accept_until(&listener, &newcomers, &state, shutdown).await?;
-        stop(&state.shared.drain).await;
+        stop(&state.end.drain).await;
         return Ok(());
     };
     let replaced = accept_until(&listener, &newcomers, &state, async {
@@ -581,12 +586,12 @@ pub(crate) async fn serve_http(
     .await?;
     match replaced {
         Some(version) => Err(state
-            .shared
+            .end
             .drain
             .finish(upgrade, &version, listener, DRAIN_TIMEOUT)
             .await),
         None => {
-            stop(&state.shared.drain).await;
+            stop(&state.end.drain).await;
             Ok(())
         }
     }
@@ -620,16 +625,15 @@ where
     C: DaemonConnector,
     T: TokenLoader,
 {
-    let shared = &state.shared;
-    let state = Arc::clone(state);
+    let serving = Arc::clone(state);
     http_connection::accept_until(
         listener,
         newcomers,
-        &shared.drain,
+        &state.end.drain,
         HalfSent::Awaited,
-        shared.runs_in.log(),
+        state.shared.runs_in.log(),
         move |request, peer, progress| {
-            let state = Arc::clone(&state);
+            let state = Arc::clone(&serving);
             async move { handle(state, request, peer, &progress).await }
         },
         until,
@@ -807,10 +811,10 @@ pub(super) async fn handle<C: DaemonConnector, T: TokenLoader>(
     let upgrade = hyper::upgrade::on(request);
     // Counted before the response, which ends the connection's own count, so
     // a drain that begins meanwhile waits for this WebSocket too.
-    let call = state.shared.drain.calls().enter();
-    let draining = shared.draining(flow);
-    tokio::spawn(async move {
-        let _call = call;
+    let call = state.end.drain.calls().enter();
+    let draining = state.draining(flow);
+    let cut = state.end.cut.clone();
+    let relaying = async move {
         match upgrade.await {
             Ok(upgraded) => {
                 tracing::debug!(%opener, "accepted daemon WebSocket client");
@@ -834,6 +838,13 @@ pub(super) async fn handle<C: DaemonConnector, T: TokenLoader>(
             Err(error) => {
                 tracing::debug!(%opener, %error, "WebSocket upgrade failed");
             }
+        }
+    };
+    tokio::spawn(async move {
+        let _call = call;
+        tokio::select! {
+            () = relaying => {}
+            () = cut.cancelled() => {}
         }
     });
 

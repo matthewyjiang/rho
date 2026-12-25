@@ -4,31 +4,40 @@
 
 use std::{
     net::SocketAddr,
-    sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError},
+    sync::{Arc, Mutex, MutexGuard, PoisonError},
 };
 
 use rho_protocol::{NetworkAddress, NetworkService, NetworkStatus};
 use rho_providers::credentials::CredentialStore;
 use tokio::sync::watch;
 
-use super::record::ListenRecord;
+use super::record::{ListenAddress, Unread};
 
 /// Why nobody of a kind is let in now, if so.
 pub(super) type Refusing = watch::Receiver<Option<String>>;
 
 /// How listening goes.
-pub(in crate::app) struct NetworkState {
-    pub(super) addresses: Vec<Arc<AddressState>>,
-    /// What keeps every address from listening, known from the start.
-    problem: Option<String>,
-    /// Set once the addresses are served.
-    served: OnceLock<Served>,
-    /// The store the daemon's own MCP server reads, where it runs one: never
-    /// part of the status.
-    mcp_store: OnceLock<Arc<dyn CredentialStore>>,
+#[derive(Default)]
+pub(super) struct NetworkState(Mutex<Listed>);
+
+#[derive(Default)]
+enum Listed {
+    /// The daemon was not set to listen.
+    #[default]
+    Unset,
+    /// The record does not read, for this reason, and nothing is open.
+    Unread(String),
+    /// The daemon was set to listen, though maybe nowhere.
+    Set {
+        addresses: Vec<Arc<AddressState>>,
+        /// The store the daemon's own MCP server reads, while it runs one:
+        /// never part of the status.
+        mcp_store: Option<Arc<dyn CredentialStore>>,
+    },
 }
 
-/// Whom the addresses serve.
+/// Whom an address serves.
+#[derive(Clone)]
 pub(super) struct Served {
     /// Why every paired device is refused; `None` without a bridge.
     pub(super) devices: Option<Refusing>,
@@ -40,7 +49,11 @@ pub(super) struct Served {
 pub(super) struct AddressState {
     pub(super) asked: SocketAddr,
     serves: Vec<NetworkService>,
-    now: Mutex<Now>,
+    now: watch::Sender<Now>,
+    /// `None` for one that is not served, or not yet.
+    served: Option<Served>,
+    /// What of its settings does not apply yet, and why.
+    note: Mutex<Option<String>>,
 }
 
 /// What an address does now.
@@ -54,97 +67,128 @@ pub(super) enum Now {
 }
 
 impl NetworkState {
-    /// Of the addresses `record` asks for, before any listens, or of none
-    /// for `problem`.
-    pub(super) fn new(record: Option<&ListenRecord>, problem: Option<String>) -> Self {
-        let addresses = record.into_iter().flat_map(|record| &record.addresses);
-        Self {
-            addresses: addresses
-                .map(|entry| {
-                    Arc::new(AddressState {
-                        asked: entry.address,
-                        serves: entry.serves.services(),
-                        now: Mutex::new(Now::Starting),
-                    })
-                })
-                .collect(),
-            problem,
-            served: OnceLock::new(),
-            mcp_store: OnceLock::new(),
+    fn listed(&self) -> MutexGuard<'_, Listed> {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Lists `addresses` as those a record asks for.
+    pub(super) fn list(
+        &self,
+        addresses: Vec<Arc<AddressState>>,
+        mcp_store: Option<Arc<dyn CredentialStore>>,
+    ) {
+        *self.listed() = Listed::Set {
+            addresses,
+            mcp_store,
+        };
+    }
+
+    /// Lists none, as there is no record.
+    pub(super) fn clear(&self) {
+        *self.listed() = Listed::Unset;
+    }
+
+    /// Lists none, as the record does not read, for `why`.
+    pub(super) fn unread(&self, why: &Unread) {
+        *self.listed() = Listed::Unread(why.to_string());
+    }
+
+    /// Whether the daemon was set to listen, though maybe nowhere.
+    pub(super) fn is_set(&self) -> bool {
+        !matches!(*self.listed(), Listed::Unset)
+    }
+
+    /// The status; `None` for a daemon that was not set to listen.
+    pub(super) fn report(&self) -> Option<NetworkStatus> {
+        match &*self.listed() {
+            Listed::Unset => None,
+            Listed::Unread(why) => {
+                Some(NetworkStatus::new(Vec::new()).with_problem(Some(why.clone())))
+            }
+            Listed::Set { addresses, .. } => {
+                let addresses = addresses.iter().map(|state| state.report());
+                Some(NetworkStatus::new(addresses.collect()))
+            }
         }
     }
 
-    /// Notes the store the daemon's own MCP server reads, once.
-    pub(super) fn mcp_reads(&self, store: Arc<dyn CredentialStore>) {
-        let _ = self.mcp_store.set(store);
-    }
-
-    /// Notes whom the addresses serve, once.
-    pub(super) fn serves(&self, served: Served) {
-        let _ = self.served.set(served);
-    }
-
-    pub(in crate::app) fn report(&self) -> NetworkStatus {
-        let addresses = self.addresses.iter();
-        NetworkStatus::new(
-            addresses
-                .map(|state| state.report(self.served.get()))
-                .collect(),
-        )
-        .with_problem(self.problem.clone())
-    }
-
-    /// The store the daemon's own MCP server reads its tokens, webhooks and
-    /// remotes from; `None` where it runs none.
-    pub(in crate::app) fn mcp_store(&self) -> Option<Arc<dyn CredentialStore>> {
-        self.mcp_store.get().cloned()
+    pub(super) fn mcp_store(&self) -> Option<Arc<dyn CredentialStore>> {
+        match &*self.listed() {
+            Listed::Set { mcp_store, .. } => mcp_store.clone(),
+            Listed::Unset | Listed::Unread(_) => None,
+        }
     }
 }
 
 impl AddressState {
-    fn now(&self) -> MutexGuard<'_, Now> {
-        self.now.lock().unwrap_or_else(PoisonError::into_inner)
+    /// Of the address `entry` asks for, before it listens, which serves
+    /// whom `served` says, if anyone yet.
+    pub(super) fn new(entry: &ListenAddress, served: Option<Served>) -> Self {
+        Self {
+            asked: entry.address,
+            serves: entry.serves.services(),
+            now: watch::Sender::new(Now::Starting),
+            served,
+            note: Mutex::default(),
+        }
+    }
+
+    /// Notes what of its settings does not apply yet, or that all do.
+    pub(super) fn note(&self, note: Option<String>) {
+        *self.note.lock().unwrap_or_else(PoisonError::into_inner) = note;
+    }
+
+    /// Resolves once it first listened, or could not.
+    pub(super) async fn tried(&self) {
+        let mut now = self.now.subscribe();
+        // The sender is `self`, so it outlives this.
+        let _ = now.wait_for(|now| *now != Now::Starting).await;
     }
 
     /// Notes that it listens, on `bound`.
     pub(super) fn listening(&self, bound: SocketAddr) {
-        *self.now() = Now::Listening(bound);
+        self.now.send_replace(Now::Listening(bound));
     }
 
     /// Notes that it does not listen, for `why`, and logs that unless it
     /// was so already.
     pub(super) fn down(&self, why: String) {
-        let mut now = self.now();
-        let down = Now::Down(why);
-        if *now != down {
+        self.now.send_if_modified(|now| {
+            let down = Now::Down(why);
+            if *now == down {
+                return false;
+            }
             if let Now::Down(why) = &down {
                 tracing::warn!(address = %self.asked, "not listening for other machines: {why}");
             }
             *now = down;
-        }
+            true
+        });
     }
 
-    /// The address now, with whom of those it is `served` to it refuses.
-    fn report(&self, served: Option<&Served>) -> NetworkAddress {
-        let (address, listening, problem) = match self.now().clone() {
+    /// The address now, with whom it refuses, or else what does not apply.
+    fn report(&self) -> NetworkAddress {
+        let (address, listening, problem) = match self.now.borrow().clone() {
             Now::Starting => (self.asked, false, None),
-            Now::Listening(bound) => (bound, true, served.and_then(|to| self.refusing(to))),
+            Now::Listening(bound) => (bound, true, self.refusing().or_else(|| self.noted())),
             Now::Down(why) => (self.asked, false, Some(why)),
         };
         NetworkAddress::new(address.to_string(), self.serves.clone(), listening)
             .with_problem(problem)
     }
 
-    /// Whom of those it is `served` to the address refuses now, and why.
-    fn refusing(&self, served: &Served) -> Option<String> {
-        let why = |service, refusing: &Option<Refusing>| {
-            let refusing = refusing
-                .as_ref()
-                .filter(|_| self.serves.contains(&service))?;
-            Some(refusing.borrow().clone())
-        };
-        let devices = why(NetworkService::Bridge, &served.devices);
-        let mcp_clients = why(NetworkService::Mcp, &served.mcp_clients);
+    fn noted(&self) -> Option<String> {
+        self.note
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
+    }
+
+    /// Whom of those it serves the address refuses now, and why.
+    fn refusing(&self) -> Option<String> {
+        let served = self.served.as_ref()?;
+        let why = |refusing: &Option<Refusing>| Some(refusing.as_ref()?.borrow().clone());
+        let (devices, mcp_clients) = (why(&served.devices), why(&served.mcp_clients));
         let (whom, why) = match (devices, mcp_clients) {
             (Some(Some(why)), Some(None)) => ("devices", why),
             (Some(None), Some(Some(why))) => ("MCP clients", why),

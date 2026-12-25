@@ -398,7 +398,7 @@ async fn ended(sandbox: &Sandbox, daemon: &mut std::process::Child) {
 // another process holds its lock, still restarts and stops in time. It hands
 // its socket on, also when it never got to record it, and the restarted one
 // listens there once it can record it.
-// Owner: daemon_listen's `Listening::close`.
+// Owner: daemon_listen's `NetworkHandle::close`.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_locked_record_holds_up_neither_a_restart_nor_a_stop() {
     let sandbox = Sandbox::new();

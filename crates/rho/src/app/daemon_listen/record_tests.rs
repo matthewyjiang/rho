@@ -1,6 +1,6 @@
 use pretty_assertions::assert_eq;
 
-use super::{parse, read, ListenAddress, ListenRecord, Serves, Unread};
+use super::{change, parse, read, ListenAddress, ListenRecord, Serves, Unread, Version};
 use crate::app::mcp_server::Settings;
 use rho_protocol::ClientEnvironment;
 use rho_providers::credentials::CredentialStoreBackend;
@@ -34,7 +34,7 @@ fn a_record_says_where_to_listen_and_what_to_serve() {
     assert_eq!(
         record,
         ListenRecord {
-            _version: 1,
+            version: Version,
             credential_store: Some(CredentialStoreBackend::File),
             mcp: Settings {
                 name: Some("rho-desk".to_owned()),
@@ -96,4 +96,97 @@ fn a_record_not_understood_is_refused_without_quoting_it() {
     }
     let later = parse(br#"{"version": 2, "listeners": {}}"#).unwrap_err();
     assert!(matches!(later, Unread::Newer), "{later}");
+}
+
+// Covers: a change is saved whole, for this user alone, without the trust in
+// projects' code and the session of whoever made it, and under a lock no
+// other process gets meanwhile, so no change is lost to another; one that
+// leaves no record deletes it.
+// Owner: daemon_listen::record.
+#[test]
+fn a_change_is_saved_whole_under_one_lock() {
+    let home = tempfile::tempdir().unwrap();
+    let state = home.path().join("daemon");
+    let variables = |names: &[&str]| {
+        let variables = names
+            .iter()
+            .map(|name| ((*name).to_owned(), "1".to_owned()));
+        Some(variables.collect::<ClientEnvironment>())
+    };
+    let listening = |environment| ListenRecord {
+        credential_store: Some(CredentialStoreBackend::File),
+        mcp: Settings {
+            max_watches: Some(3),
+            ..Settings::default()
+        },
+        addresses: vec![ListenAddress {
+            address: "127.0.0.1:8766".parse().unwrap(),
+            serves: Serves::Both,
+            allowed_hosts: vec!["rho.example.com".to_owned()],
+            allowed_origins: Vec::new(),
+            environment,
+        }],
+        ..ListenRecord::default()
+    };
+    let another_gets_the_lock = || {
+        let lock = std::fs::File::open(state.join("network.lock")).unwrap();
+        fs2::FileExt::try_lock_exclusive(&lock).is_ok()
+    };
+
+    let locked = change(&state, |record| {
+        assert_eq!(*record, None);
+        *record = Some(listening(variables(&[
+            "PATH",
+            "RHO_TRUST_PROJECT_HOOKS",
+            "RHO_SESSION_ID",
+        ])));
+        Ok(!another_gets_the_lock())
+    })
+    .unwrap();
+
+    assert!(locked);
+    assert!(another_gets_the_lock());
+    assert_eq!(read(&state).unwrap(), Some(listening(variables(&["PATH"]))));
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt as _;
+        let file = std::fs::metadata(state.join("network.json")).unwrap();
+        assert_eq!(file.permissions().mode() & 0o777, 0o600);
+    }
+
+    change(&state, |record| {
+        *record = None;
+        Ok(())
+    })
+    .unwrap();
+    assert!(!state.join("network.json").exists());
+}
+
+// Covers: a change that fails, or would save what does not read back, leaves
+// the record as it was.
+// Owner: daemon_listen::record.
+#[test]
+fn a_change_that_fails_saves_nothing() {
+    let state = tempfile::tempdir().unwrap();
+    change(state.path(), |record| {
+        *record = Some(ListenRecord::default());
+        Ok(())
+    })
+    .unwrap();
+    let saved = || std::fs::read(state.path().join("network.json")).unwrap();
+    let before = saved();
+
+    let failed = change(state.path(), |record| {
+        *record = None;
+        anyhow::bail!("no")
+    });
+    let unreadable = change(state.path(), |record| {
+        record.as_mut().unwrap().mcp.name = Some(String::new());
+        Ok(())
+    });
+
+    let failed: anyhow::Result<()> = failed;
+    assert_eq!(failed.unwrap_err().to_string(), "no");
+    assert!(unreadable.is_err());
+    assert_eq!(saved(), before);
 }

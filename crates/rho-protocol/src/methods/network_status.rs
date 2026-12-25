@@ -43,8 +43,8 @@ pub struct NetworkAddress {
     /// Whether it takes connections there now.
     pub listening: bool,
     /// What is wrong there, as a person reads it: why it does not listen, or
-    /// for one that does, why it refuses connections, as while the credential
-    /// store is locked.
+    /// for one that does, why it refuses connections or what of its settings
+    /// does not apply yet.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub problem: Option<String>,
 }

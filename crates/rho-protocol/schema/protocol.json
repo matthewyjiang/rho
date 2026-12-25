@@ -15623,7 +15623,7 @@
           "type": "boolean"
         },
         "problem": {
-          "description": "What is wrong there, as a person reads it: why it does not listen, or\nfor one that does, why it refuses connections, as while the credential\nstore is locked.",
+          "description": "What is wrong there, as a person reads it: why it does not listen, or\nfor one that does, why it refuses connections or what of its settings\ndoes not apply yet.",
           "type": [
             "string",
             "null"

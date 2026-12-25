@@ -13,6 +13,7 @@ use rho_providers::credentials::{
     CredentialError, CredentialResult, CredentialStore, CredentialStoreBackend,
     MemoryCredentialStore,
 };
+use rho_sdk::CancellationToken;
 use tokio::{
     io::{AsyncReadExt as _, AsyncWriteExt as _},
     net::{TcpListener, TcpStream},
@@ -25,8 +26,10 @@ use tokio_tungstenite::{
 
 use super::{
     hosted::Hosted,
+    network::take_over,
     record::{ListenAddress, ListenRecord},
-    take_over, NetworkState, RecordedAddresses,
+    recorded::{Claim, RecordedAddresses},
+    state::{AddressState, NetworkState},
 };
 use crate::{
     app::{
@@ -35,7 +38,6 @@ use crate::{
             hosted::{HostedBridge, RECHECK_INTERVAL},
             tokens::DaemonTokenSet,
         },
-        http_upgrade::Drain,
         mcp_server::{
             token_store::{Accounts, StoredSet as _},
             tokens::{Rotation, TokenSet},
@@ -90,12 +92,11 @@ async fn a_linked_machine_cannot_open_a_channel_as_another() {
                 .release()
         }
     });
-    let drain = Arc::new(Drain::new());
-    let bridge = HostedBridge::new(pipes, accounts, paths.state_dir.clone(), Arc::clone(&drain));
+    let bridge = HostedBridge::new(pipes, accounts, paths.state_dir.clone());
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let address = listener.local_addr().unwrap();
-    let hosted = Hosted::new(Some(bridge), /*mcp*/ None, drain);
-    let served = hosted.on(entry(record_of(address, "bridge"))).unwrap();
+    let hosted = Hosted::new(Some(bridge), /*mcp*/ None);
+    let served = hosted.on(&entry(record_of(address, "bridge"))).unwrap();
     let listening = tokio::spawn({
         let shutdown = shutdown.clone();
         async move { served.serve(&listener, shutdown.requested()).await }
@@ -245,13 +246,7 @@ async fn an_unreadable_store_refuses_those_it_keeps_until_it_reads() {
 
     // Kept, unserved, so a device let in finds the daemon there.
     let (pipes, _pipe_listener) = daemon::pipes();
-    let drain = Arc::new(Drain::new());
-    let bridge = HostedBridge::new(
-        pipes,
-        accounts.clone(),
-        home.path().to_owned(),
-        Arc::clone(&drain),
-    );
+    let bridge = HostedBridge::new(pipes, accounts.clone(), home.path().to_owned());
     let terms = Settings {
         name: Some("test".to_owned()),
         max_depth: Some(1),
@@ -259,14 +254,15 @@ async fn an_unreadable_store_refuses_those_it_keeps_until_it_reads() {
     }
     .resolve(/*config*/ None);
     let mcp = HttpMcp::in_daemon(accounts, terms, home.path().join("mcp-serve"));
-    let hosted = Hosted::new(Some(bridge), Some(Arc::new(mcp)), drain);
+    let hosted = Hosted::new(Some(bridge), Some(Arc::new(mcp)));
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let address = listener.local_addr().unwrap();
-    let record = record_of(address, "both");
-    let state = NetworkState::new(Some(&record), /*problem*/ None);
-    state.serves(hosted.refusing());
-    state.addresses[0].listening(address);
-    let served = hosted.on(entry(record)).unwrap();
+    let entry = entry(record_of(address, "both"));
+    let served = hosted.on(&entry).unwrap();
+    let at = Arc::new(AddressState::new(&entry, Some(served.refusing())));
+    at.listening(address);
+    let state = NetworkState::default();
+    state.list(vec![at], /*mcp_store*/ None);
     let serving =
         tokio::spawn(async move { served.serve(&listener, std::future::pending()).await });
 
@@ -299,7 +295,7 @@ async fn an_unreadable_store_refuses_those_it_keeps_until_it_reads() {
         let client = initialize(address, "/mcp", &client, /*origin*/ None).await;
         assert_eq!((device, client), answered, "{problem:?}");
         assert_eq!(
-            state.report(),
+            state.report().unwrap(),
             NetworkStatus::new(vec![NetworkAddress::new(
                 address.to_string(),
                 vec![NetworkService::Bridge, NetworkService::Mcp],
@@ -341,16 +337,12 @@ async fn an_allowed_origin_is_of_one_port_for_mcp_too() {
     }
     .resolve(/*config*/ None);
     let mcp = HttpMcp::in_daemon(accounts, terms, home.path().join("mcp-serve"));
-    let hosted = Hosted::new(
-        /*bridge*/ None,
-        Some(Arc::new(mcp)),
-        Arc::new(Drain::new()),
-    );
+    let hosted = Hosted::new(/*bridge*/ None, Some(Arc::new(mcp)));
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let address = listener.local_addr().unwrap();
     let mut entry = entry(record_of(address, "mcp"));
     entry.allowed_origins = vec!["http://app.example.com".to_owned()];
-    let served = hosted.on(entry).unwrap();
+    let served = hosted.on(&entry).unwrap();
     let serving =
         tokio::spawn(async move { served.serve(&listener, std::future::pending()).await });
 
@@ -405,21 +397,51 @@ fn an_address_of_any_port_leaves_a_socket_to_the_one_that_names_it() {
 #[tokio::test]
 async fn an_address_is_not_recorded_after_they_were_taken_back() {
     let home = tempfile::tempdir().unwrap();
-    let recorded = RecordedAddresses {
-        state_dir: home.path().to_owned(),
-        backend: CredentialStoreBackend::File,
-        addresses: Arc::new(Mutex::new(Some(Vec::new()))),
-    };
+    let recorded = RecordedAddresses::new(home.path().to_owned());
     let listening = || bridge_store::recorded(home.path()).unwrap().unwrap();
     let address = |port| SocketAddr::from(([127, 0, 0, 1], port));
-    recorded.add(address(1)).await.unwrap();
+    let claim = Claim::new(CredentialStoreBackend::File, CancellationToken::new());
+    let add = |port| recorded.add(&claim, address(port));
+    add(1).await.unwrap();
     let before = listening();
     recorded.withdraw().await;
     let withdrawn = listening();
     assert_ne!(withdrawn, before);
 
-    assert!(recorded.add(address(2)).await.is_err());
+    assert!(add(2).await.is_err());
     assert_eq!(listening(), withdrawn);
+}
+
+// Covers: of two addresses on one socket, as one takes over that of another,
+// the one taken away takes only itself out of the record; what it does late
+// changes nothing, though the store changed since; and the last one leaves
+// the store it read named, by which links to other machines are found.
+// Owner: daemon_listen's `RecordedAddresses`.
+#[tokio::test]
+async fn an_address_taken_away_leaves_the_record_to_the_others() {
+    let home = tempfile::tempdir().unwrap();
+    let recorded = RecordedAddresses::new(home.path().to_owned());
+    let says = || {
+        let recorded = std::fs::read(home.path().join("bridge-store.json")).unwrap();
+        let recorded: serde_json::Value = serde_json::from_slice(&recorded).unwrap();
+        let listening = recorded["listening"].as_array().unwrap().len();
+        (recorded["credential_store"].clone(), listening)
+    };
+    let socket = SocketAddr::from(([127, 0, 0, 1], 1));
+    let taken_away = CancellationToken::new();
+    let before = Claim::new(CredentialStoreBackend::File, taken_away.clone());
+    let after = Claim::new(CredentialStoreBackend::Os, CancellationToken::new());
+    recorded.add(&before, socket).await.unwrap();
+    taken_away.cancel();
+    recorded.add(&after, socket).await.unwrap();
+    recorded.add(&before, socket).await.unwrap();
+    assert_eq!(says(), ("os".into(), 1));
+    recorded.remove(vec![before]).await;
+    assert_eq!(says(), ("os".into(), 1));
+
+    recorded.remove(vec![after]).await;
+
+    assert_eq!(says(), ("os".into(), 0));
 }
 
 /// A store that is denied each read, and says so.
@@ -453,7 +475,6 @@ async fn a_denied_keychain_is_not_asked_again() {
         pipes,
         Accounts::at(Arc::new(DeniedStore(read)), home.path().to_owned()),
         home.path().to_owned(),
-        Arc::new(Drain::new()),
     );
     let mut count = 0;
     let two_reads = async {
