@@ -4,7 +4,8 @@
 //! a refresh. One that is replaced before it is ready never becomes ready, so
 //! the wait goes on to the page that replaces it. One that is ready is left
 //! for the next only if the browser says it is on its way to another address;
-//! a page that reloads itself, as a status page does, is not.
+//! a page that reloads itself, as a status page does, is not. Nor is one that
+//! goes on as it did before, as a slideshow does on its second round.
 
 use crate::cdp::page::{
     FrameClearedScheduledNavigation, FrameNavigated, FrameScheduledNavigation,
@@ -12,6 +13,7 @@ use crate::cdp::page::{
 };
 use crate::cdp::FrameId;
 use crate::Event;
+use std::collections::BTreeSet;
 
 /// The lifecycle events at which a page is ready to read.
 const READY_AT: [&str; 2] = ["load", "networkAlmostIdle"];
@@ -31,6 +33,15 @@ pub(super) enum First {
     /// As [`First::NextDocument`], for a navigation the frame has started,
     /// which may yet stop with no new document, as a download does.
     Started,
+}
+
+/// Which page a wait ends at.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Goal {
+    /// The first that is ready, wherever it goes on to.
+    FirstReady,
+    /// The one that is ready and stays.
+    Last,
 }
 
 /// A page the tab shows, since the wait began.
@@ -54,12 +65,16 @@ struct Next {
 pub(super) struct Journey {
     frame: FrameId,
     first: First,
+    goal: Goal,
     page: Option<Page>,
     next: Option<Next>,
     /// The page before this one, if this one replaced it.
     before: Option<String>,
     /// Whether the navigation the wait began with stopped with no page.
     has_stopped: bool,
+    /// Each page the tab went on from, and the URL it went on to, before any
+    /// redirect.
+    hops: BTreeSet<(String, String)>,
 }
 
 /// What a wait is waiting for now.
@@ -99,14 +114,16 @@ pub(super) enum Ended {
 }
 
 impl Journey {
-    pub(super) fn new(frame: FrameId, first: First) -> Self {
+    pub(super) fn new(frame: FrameId, first: First, goal: Goal) -> Self {
         Self {
             frame,
             first,
+            goal,
             page: None,
             next: None,
             before: None,
             has_stopped: false,
+            hops: BTreeSet::new(),
         }
     }
 
@@ -170,13 +187,22 @@ impl Journey {
                 self.gave_up();
             }
         }
-        // Chrome holds back the `load` of a page that is replaced while it is
-        // read, so one that got it began to reload itself from it, or later.
-        let reloads = match (&self.page, &self.next) {
-            (Some(page), Some(next)) => page.is_ready && !page.is_left_for(&next.url),
-            _ => false,
+        let page = self.page.as_ref().filter(|page| page.is_ready)?;
+        let has_arrived = match (self.goal, &self.next) {
+            (Goal::FirstReady, _) => true,
+            // Chrome holds back the `load` of a page that is replaced while it
+            // is read, so this one began to move on from it, or later.
+            (Goal::Last, Some(next)) => !self.leads_on(page, &next.url),
+            (Goal::Last, None) => false,
         };
-        reloads.then_some(Ended::Arrived)
+        has_arrived.then_some(Ended::Arrived)
+    }
+
+    /// Whether the wait goes along when `page`, which is ready, moves on to
+    /// `url`. A sign-in may come back to a page, but one that leaves it the
+    /// same way again goes in a circle.
+    fn leads_on(&self, page: &Page, url: &str) -> bool {
+        page.is_left_for(url) && !self.hops.contains(&hop(&page.url, url))
     }
 
     /// The navigation under way ended with no new document. Another may have
@@ -204,6 +230,9 @@ impl Journey {
             (None, First::NextDocument | First::Started) => true,
         };
         if is_ours {
+            if let (Some(page), Some(next)) = (&self.page, &self.next) {
+                self.hops.insert(hop(&page.url, &next.url));
+            }
             let page = Page {
                 loader,
                 url: String::new(),
@@ -253,7 +282,7 @@ impl Journey {
             return;
         };
         let has_begun = self.next.as_ref().is_some_and(|next| !next.is_due());
-        if due.delay <= REFRESH_SOON && page.is_left_for(&due.url) && !has_begun {
+        if due.delay <= REFRESH_SOON && self.leads_on(page, &due.url) && !has_begun {
             self.next = Some(Next {
                 url: due.url,
                 loader: None,
@@ -276,6 +305,13 @@ impl Page {
         let is_web = url.starts_with("http://") || url.starts_with("https://");
         is_web && address(url) != address(&self.url)
     }
+}
+
+/// The way from one page to another, without fragments. The queries count: a
+/// sign-in may take its steps at the same paths.
+fn hop(from: &str, to: &str) -> (String, String) {
+    let document = |url: &str| url.split('#').next().unwrap_or(url).to_owned();
+    (document(from), document(to))
 }
 
 /// `url` without its query and fragment.

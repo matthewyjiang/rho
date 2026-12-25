@@ -62,7 +62,7 @@ fn shows(loader: &str, url: &str) -> [Event; 2] {
 }
 
 fn journey(first: First) -> Journey {
-    Journey::new(FrameId::from(MAIN), first)
+    Journey::new(FrameId::from(MAIN), first, Goal::Last)
 }
 
 fn new_page() -> First {
@@ -283,6 +283,78 @@ fn a_wait_goes_on_only_to_another_page() {
     }
 }
 
+// Covers: a slideshow, or pages that forward to each other without end, holding
+// the wait to its limit; a sign-in that comes back to its first page, or takes
+// its steps at the same paths, taken for one; a person's wait going along, so
+// that its limit stops their page.
+// Owner: page readiness
+#[test]
+fn a_wait_ends_on_the_second_round_or_for_a_person_at_the_first_page() {
+    // Each page is ready before it goes on, unless marked as replaced. Before
+    // ">" is what was asked for, if that redirected.
+    let slides = ["/a", "/b", "/a", "/b"];
+    let cases = [
+        ("slides", Goal::Last, &slides[..], Some(2)),
+        (
+            "comes back and goes elsewhere",
+            Goal::Last,
+            &["/a", "/b", "/a", "/home"],
+            None,
+        ),
+        (
+            "sign-in reloads itself while loading",
+            Goal::Last,
+            &["/a", "replaced /b", "/b", "/a"],
+            None,
+        ),
+        (
+            "steps at the same paths",
+            Goal::Last,
+            &["/a?1", "/b?1", "/a?2", "/b?2", "/home"],
+            None,
+        ),
+        (
+            "slides behind a redirect",
+            Goal::Last,
+            &["/a", "/next > /b", "/next > /a", "/next > /b"],
+            Some(2),
+        ),
+        ("for a person", Goal::FirstReady, &slides[..], Some(0)),
+    ];
+    for (name, goal, pages, expected) in cases {
+        for is_refresh in [false, true] {
+            let mut journey = Journey::new(FrameId::from(MAIN), new_page(), goal);
+            let ended_at = (0..pages.len()).find(|&at| {
+                let loader = |at| match at {
+                    0 => "new".to_owned(),
+                    _ => format!("page {at}"),
+                };
+                let page = pages[at].trim_start_matches("replaced ");
+                let url = |path: &str| format!("https://a.test{path}");
+                let shown = page.rsplit(" > ").next().map(url).unwrap();
+                let is_ready = !pages[at].starts_with("replaced");
+                let next = pages.get(at + 1).map(|next| {
+                    let asked = next.trim_start_matches("replaced ").split(" > ").next();
+                    url(asked.unwrap())
+                });
+                let mut events = shows(&loader(at), &shown).to_vec();
+                if is_ready {
+                    events.push(load(&loader(at)));
+                }
+                events.extend(next.as_ref().map(|next| match is_ready && is_refresh {
+                    true => due(5.0, next),
+                    false => going(&loader(at + 1), next, "differentDocument"),
+                }));
+                let ended = events.iter().filter_map(|event| journey.take(event)).last();
+                // A refresh not waited for leaves the page as one that stays.
+                let stays = next.is_some() && journey.stage() == ready(&loader(at));
+                ended == Some(Ended::Arrived) || stays
+            });
+            assert_eq!(ended_at, expected, "{name}, refresh: {is_refresh}");
+        }
+    }
+}
+
 // Covers: an error page in place of the next one passing for a page the tab
 // arrived at, or the error of the page asked for named as a later one's.
 // Owner: page readiness
@@ -311,7 +383,7 @@ fn an_error_page_ends_the_wait_only_after_another_page() {
     };
     assert_eq!(ended, [failed]);
 
-    let mut first = super::Journey::new(FrameId::from(MAIN), First::Started);
+    let mut first = super::Journey::new(FrameId::from(MAIN), First::Started, Goal::Last);
     let ended = error("first").iter().find_map(|event| first.take(event));
     assert_eq!(ended, None);
 }

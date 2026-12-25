@@ -30,7 +30,7 @@ mod early;
 mod journey;
 mod still_loading;
 
-use journey::{Ended, First, Journey, Stage};
+use journey::{Ended, First, Goal, Journey, Stage};
 use still_loading::Noted;
 pub use still_loading::{StillLoading, Unfinished};
 
@@ -224,8 +224,20 @@ impl Tab {
     /// [goes on loading](Tab::take_unfinished), for at most `limit`
     /// in all: `Page.navigate` itself answers only once the server does. A
     /// move within the current document, such as to an anchor, is ready at
-    /// once. If the page sends the tab on, the wait is for the next one.
+    /// once. A page that is ready is left to go on wherever it leads.
     pub async fn load(&self, url: &str, limit: Duration) -> Result<(), LoadError> {
+        self.load_for(Goal::FirstReady, url, limit).await
+    }
+
+    /// As [`Tab::load`], but if a page that is ready sends the tab on to
+    /// another, the wait is for that one, within the same `limit`. If that is
+    /// still loading by then, it is stopped, so that the page before can be
+    /// read; a refresh that is only due goes ahead.
+    pub async fn load_and_follow(&self, url: &str, limit: Duration) -> Result<(), LoadError> {
+        self.load_for(Goal::Last, url, limit).await
+    }
+
+    async fn load_for(&self, goal: Goal, url: &str, limit: Duration) -> Result<(), LoadError> {
         let noted = Noted::default();
         self.within(limit, &noted, async {
             let events = self.page.events();
@@ -243,7 +255,7 @@ impl Tab {
             }
             match navigated.loader_id {
                 Some(loader) => {
-                    let journey = self.journey(First::Loader(loader));
+                    let journey = self.journey(First::Loader(loader), goal);
                     self.settle(events, journey, &noted).await
                 }
                 None => Ok(Effect::Navigated),
@@ -256,13 +268,22 @@ impl Tab {
     /// Takes `step` and waits until the page it lands on is ready, for at
     /// most `limit` in all.
     pub async fn go(&self, step: Step, limit: Duration) -> Result<(), LoadError> {
+        self.go_for(Goal::FirstReady, step, limit).await
+    }
+
+    /// As [`Tab::go`], but follows the page as [`Tab::load_and_follow`] does.
+    pub async fn go_and_follow(&self, step: Step, limit: Duration) -> Result<(), LoadError> {
+        self.go_for(Goal::Last, step, limit).await
+    }
+
+    async fn go_for(&self, goal: Goal, step: Step, limit: Duration) -> Result<(), LoadError> {
         let noted = Noted::default();
-        self.within(limit, &noted, self.step(step, &noted))
+        self.within(limit, &noted, self.step(goal, step, &noted))
             .await
             .map(drop)
     }
 
-    async fn step(&self, step: Step, noted: &Noted) -> Result<Effect, LoadError> {
+    async fn step(&self, goal: Goal, step: Step, noted: &Noted) -> Result<Effect, LoadError> {
         let events = self.page.events();
         match step {
             Step::Reload => {
@@ -282,33 +303,39 @@ impl Tab {
                     .await?;
             }
         }
-        self.settle(events, self.journey(First::NextDocument), noted)
+        self.settle(events, self.journey(First::NextDocument, goal), noted)
             .await
     }
 
-    fn journey(&self, first: First) -> Journey {
-        Journey::new(self.frame.clone(), first)
+    fn journey(&self, first: First, goal: Goal) -> Journey {
+        Journey::new(self.frame.clone(), first, goal)
     }
 
     /// `load`, or [`LoadError::TimedOut`] once `limit` passes, unless the tab
     /// then shows a page to return. A load that is not done by then, or whose
     /// caller gives up on it, is stopped: a navigation still waiting for its
-    /// server holds up the page's other commands.
+    /// server holds up the page's other commands. A page that is ready, with no
+    /// other on its way, is left alone.
     async fn within(
         &self,
         limit: Duration,
         noted: &Noted,
         load: impl std::future::Future<Output = Result<Effect, LoadError>>,
     ) -> Result<Effect, LoadError> {
-        let mut unfinished = StopOnDrop(Some(self.page.clone()));
+        let mut unfinished = StopOnDrop {
+            page: Some(self.page.clone()),
+            noted,
+        };
         let loaded = tokio::time::timeout(limit, load).await;
-        let page = unfinished.0.take().expect("set above");
+        let page = unfinished.page.take().expect("set above");
         let left = noted.take();
         self.set_unfinished(left.unfinished);
         match loaded {
             Ok(loaded) => loaded,
             Err(_) => {
-                stop_loading(&page).await;
+                if !left.is_at_rest {
+                    stop_loading(&page).await;
+                }
                 left.at_limit.unwrap_or(Err(LoadError::TimedOut(limit)))
             }
         }
@@ -476,7 +503,7 @@ impl Tab {
             .unwrap_or_else(PoisonError::into_inner) = to;
     }
 
-    /// What the latest wait for a page, by [`Tab::load`], [`Tab::go`] or
+    /// What the latest wait for a page, such as by [`Tab::load`] or
     /// [`Watch::settle`], left open. `None` if nothing, as far as could be
     /// seen, or if the page sent events faster than they were read, if none was
     /// waited for, or on a second call.
@@ -566,7 +593,7 @@ impl Watch {
     /// `drawn` resolves, which the caller makes resolve once the page has
     /// drawn a frame or two since the input, unless the tab starts a
     /// navigation first. Then it waits until the page it leads to is ready,
-    /// as [`Tab::load`] does, for at most `limit`. A navigation that ends
+    /// as [`Tab::load_and_follow`] does, for at most `limit`. A navigation that ends
     /// with no new document, such as one that became a download, leaves the
     /// page where it was.
     ///
@@ -580,7 +607,7 @@ impl Watch {
     ) -> Result<Effect, LoadError> {
         let frame = self.tab.frame.clone();
         // It says which navigation has started just before that one has.
-        let mut journey = self.tab.journey(First::Started);
+        let mut journey = self.tab.journey(First::Started, Goal::Last);
         tokio::pin!(drawn);
         loop {
             tokio::select! {
@@ -626,12 +653,16 @@ async fn stop_loading(page: &PageSession) {
 }
 
 /// Stops the page's load when dropped holding it, as when the caller of
-/// [`Tab::load`] gives up before the load ends.
-struct StopOnDrop(Option<PageSession>);
+/// [`Tab::load`] gives up before the load ends, unless the wait has noted that
+/// there is nothing to stop.
+struct StopOnDrop<'a> {
+    page: Option<PageSession>,
+    noted: &'a Noted,
+}
 
-impl Drop for StopOnDrop {
+impl Drop for StopOnDrop<'_> {
     fn drop(&mut self) {
-        let Some(page) = self.0.take() else {
+        let Some(page) = self.page.take().filter(|_| !self.noted.is_at_rest()) else {
             return;
         };
         if let Ok(runtime) = tokio::runtime::Handle::try_current() {

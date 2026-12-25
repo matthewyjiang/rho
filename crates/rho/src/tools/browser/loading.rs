@@ -32,14 +32,21 @@ pub(super) async fn left_open(page: &str, unfinished: &Unfinished) -> String {
             format!("{page} shows little text and still waits for {missing}. It may fill in or move on; wait and read again if you expected more.")
         }
         Unfinished::WentOn { to } => {
-            // The page chose it, and the browser's check may not be done.
-            let allowed = tokio::time::timeout(CHECK_LIMIT, navigation::allowed(to)).await;
-            let to = match allowed {
-                Ok(Ok(())) => text::url(to),
-                Ok(Err(_)) | Err(_) => "another address".to_owned(),
-            };
+            let to = named(to).await;
             format!("{page} went on to {to}, which had not loaded at the limit of {} s, so it was stopped.", NAVIGATION_LIMIT.as_secs())
         }
+        Unfinished::GoesOn { to } => {
+            format!("{page} is about to go on to {}.", named(to).await)
+        }
+    }
+}
+
+/// `to`, which a page chose and the browser's check may not have seen yet, if
+/// it may load.
+async fn named(to: &str) -> String {
+    match tokio::time::timeout(CHECK_LIMIT, navigation::allowed(to)).await {
+        Ok(Ok(())) => text::url(to),
+        Ok(Err(_)) | Err(_) => "another address".to_owned(),
     }
 }
 

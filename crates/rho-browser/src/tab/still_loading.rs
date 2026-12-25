@@ -29,9 +29,12 @@ pub enum Unfinished {
     /// The page is ready but shows little text, and these data requests may
     /// bring the rest or send the tab on.
     LittleText(StillLoading),
-    /// The page sent the tab on to `to`, or is about to, which had not loaded by
-    /// the limit, so that was stopped.
+    /// The page sent the tab on to `to`, which had not loaded by the limit, so
+    /// that was stopped.
     WentOn { to: String },
+    /// The page refreshes to `to` within seconds, which was not waited for, as
+    /// the limit came first.
+    GoesOn { to: String },
 }
 
 /// What a wait would leave if it ended now.
@@ -41,6 +44,9 @@ pub(super) struct Left {
     /// How the wait ends at its limit, unless by having timed out: at a page
     /// that is ready or has sent the tab on, or with a failure seen by then.
     pub(super) at_limit: Option<Result<Effect, LoadError>>,
+    /// Whether the tab is at a page that is ready, with no other on its way.
+    /// To stop it would take away what it still loads, and its refresh.
+    pub(super) is_at_rest: bool,
 }
 
 /// What one wait leaves, kept for when its limit drops the rest of it.
@@ -51,13 +57,20 @@ impl Noted {
     /// The wait is at `stage` now.
     pub(super) fn start(&self, stage: &Stage) {
         *self.lock() = match stage {
-            Stage::Coming { to: Some(to), .. } | Stage::Refresh { to } => Left {
+            Stage::Coming { to: Some(to), .. } => Left {
                 unfinished: Some(Unfinished::WentOn { to: to.clone() }),
                 at_limit: Some(Ok(Effect::Navigated)),
+                is_at_rest: false,
+            },
+            Stage::Refresh { to } => Left {
+                unfinished: Some(Unfinished::GoesOn { to: to.clone() }),
+                at_limit: Some(Ok(Effect::Navigated)),
+                is_at_rest: true,
             },
             Stage::Ready { .. } => Left {
                 unfinished: None,
                 at_limit: Some(Ok(Effect::Navigated)),
+                is_at_rest: true,
             },
             Stage::Coming { to: None, .. } | Stage::Loading { .. } | Stage::Stopped => {
                 Left::default()
@@ -72,6 +85,10 @@ impl Noted {
     /// The wait ends with `error`, of which there may be more to say.
     pub(super) fn fail(&self, error: LoadError) {
         self.lock().at_limit = Some(Err(error));
+    }
+
+    pub(super) fn is_at_rest(&self) -> bool {
+        self.lock().is_at_rest
     }
 
     pub(super) fn take(&self) -> Left {
