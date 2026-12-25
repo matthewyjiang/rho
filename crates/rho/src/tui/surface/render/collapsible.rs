@@ -11,7 +11,8 @@ use ratatui::{
     text::{Line, Span},
 };
 
-/// Cells between two actions, and between a title and the block.
+/// Cells between two actions, and between a title and the block. The
+/// keyboard's marker stands in them, so they are no fewer than its gutter.
 const ROW_GAP: usize = 2;
 
 /// Cells of the marker and the icon before a title.

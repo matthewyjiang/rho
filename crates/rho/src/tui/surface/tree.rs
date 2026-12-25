@@ -44,7 +44,8 @@ pub(super) struct Target {
 pub(super) struct Focusable {
     pub(super) target: Target,
     pub(super) control: Control,
-    /// Whether its value was sent, and takes no change until the lock ends.
+    /// Whether its value was sent, and takes no change until the lock ends. A
+    /// button's own lock is in its [`Button`].
     pub(super) locked: bool,
 }
 

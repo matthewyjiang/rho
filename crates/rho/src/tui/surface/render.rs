@@ -32,7 +32,7 @@ use crate::tui::{
 const GUTTER: usize = 2;
 
 /// The keys on a control whose answer was sent.
-const ANSWER_SENT: &str = "Answer sent  Tab move  Esc leave";
+const SENT_KEYS: &str = "Answer sent  Tab move  Esc leave";
 
 /// The widest a surface draws, so a form stays readable on a wide terminal.
 pub(super) const MAX_WIDTH: usize = 80;
@@ -146,7 +146,7 @@ impl Painter<'_> {
     }
 
     /// Puts the gutter before `lines` of the control `focus`, whose marker
-    /// stands on line `at`.
+    /// stands on line `at`. A control whose value was sent is dimmed.
     fn lead(
         &self,
         mut lines: Vec<Line<'static>>,
@@ -181,7 +181,7 @@ impl Painter<'_> {
             Keyboard::On {
                 editing: Some(_), ..
             } => Some("Enter/Esc done"),
-            Keyboard::On { index, .. } if self.is_locked(Some(*index)) => Some(ANSWER_SENT),
+            Keyboard::On { index, .. } if self.is_locked(Some(*index)) => Some(SENT_KEYS),
             Keyboard::On { index, .. } => {
                 Some(match self.view.tree.focusables.get(*index)?.control {
                     Control::Field { .. } => "Tab move  Enter edit  Esc leave",
@@ -190,7 +190,7 @@ impl Painter<'_> {
                     }
                     Control::Collapsible { open: true } => "Tab move  Enter collapse  Esc leave",
                     Control::Collapsible { open: false } => "Tab move  Enter expand  Esc leave",
-                    Control::Button(Button::Sent | Button::Locked) => ANSWER_SENT,
+                    Control::Button(Button::Sent | Button::Locked) => SENT_KEYS,
                     Control::Button(_)
                     | Control::Modal
                     | Control::CheckBox { .. }

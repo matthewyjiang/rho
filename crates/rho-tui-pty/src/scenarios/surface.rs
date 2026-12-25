@@ -576,6 +576,7 @@ const SHOW_QUESTIONS: &str = concat!(
 );
 
 /// Keyboard stops: Token store?, File, Keyring, Changelog?, Yes, No, Send.
+/// `Alt+U` starts at the first.
 const SENT_CHOICE_STEPS: &[Step] = &[
     Step::Phase("startup"),
     Step::WaitText {
@@ -615,14 +616,16 @@ const SENT_CHOICE_STEPS: &[Step] = &[
         text: FOCUSED,
         timeout: STREAM,
     },
-    Step::Key(Key::Up),
-    Step::Key(Key::Up),
-    Step::Key(Key::Up),
-    Step::Key(Key::Up),
+    Step::Key(Key::Tab),
+    Step::Key(Key::Tab),
     Step::Key(Key::Enter), // Keyring
+    Step::WaitText {
+        text: "answer already sent",
+        timeout: STREAM,
+    },
     Step::Key(Key::Tab),
     Step::Key(Key::Tab),
-    Step::Key(Key::Enter),
+    Step::Key(Key::Enter), // Yes
     Step::WaitText {
         text: "● Yes",
         timeout: STREAM,
@@ -649,8 +652,8 @@ const SENT_CHOICE_STEPS: &[Step] = &[
         text: FOCUSED,
         timeout: STREAM,
     },
-    Step::Key(Key::Up),
-    Step::Key(Key::Up),
+    Step::Key(Key::Tab),
+    Step::Key(Key::Tab),
     Step::Key(Key::Enter),
     Step::WaitText {
         text: "● Keyring",

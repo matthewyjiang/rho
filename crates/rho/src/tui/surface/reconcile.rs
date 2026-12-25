@@ -102,8 +102,8 @@ impl LocalState {
     }
 }
 
-/// Whether `value` is something the user entered, not an empty field, an
-/// empty box or a picker without a choice.
+/// Whether `value` is an answer, not an empty field, an empty box or a picker
+/// without a choice.
 fn is_entered(value: &Value) -> bool {
     match value {
         Value::Null | Value::Bool(false) => false,
@@ -224,16 +224,16 @@ impl Snapshot {
                 if !seen.insert(target.clone()) {
                     continue;
                 }
-                let binding = tree::binding(processor, surface, &target, "value");
-                if binding.is_some_and(|path| {
-                    carries(action, scope, &path)
-                        && processor
-                            .surface(surface)
-                            .and_then(|surface| surface.data().get(&path))
-                            .is_some_and(is_entered)
-                }) {
+                let Some(node) = self.nodes.get(&target) else {
+                    continue;
+                };
+                let value = node.properties.get("value").and_then(Resolved::value);
+                if value.is_some_and(is_entered)
+                    && tree::binding(processor, surface, &target, "value")
+                        .is_some_and(|path| carries(action, scope, &path))
+                {
                     carried.push((target, item.clone()));
-                } else if let Some(node) = self.nodes.get(&target) {
+                } else {
                     for value in node.properties.values() {
                         surface_children(value, &mut pending);
                     }

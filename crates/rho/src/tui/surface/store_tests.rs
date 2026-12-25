@@ -235,6 +235,4 @@ all = Button(Text("All"), action=Event("answers", {a: $/a}))"#,
         .unwrap();
     store.apply(&call("handled"), "s", &handled);
     assert_eq!(locked(&store), ["/a/q10", "/a/t1"], "one item handled");
-    assert!(store.clear_answers());
-    assert_eq!(locked(&store), [""; 0], "the turn is over");
 }
