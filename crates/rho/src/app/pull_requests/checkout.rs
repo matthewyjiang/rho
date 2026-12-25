@@ -18,13 +18,13 @@ use std::{
     process::{Output, Stdio},
 };
 
-use tokio::process::Command;
+use tokio::{process::Command, sync::oneshot};
 
 use super::{
     model::{BranchId, Head, RepoId},
     registry::ForgeRegistry,
 };
-use crate::git::{may_be_in_repository, output_within, GIT_DEADLINE};
+use crate::git::{git_may_find_repository, output_within, GIT_DEADLINE};
 
 /// The most workspaces a caller asks `git` about at once with [`resolve`]
 /// or [`held_by_git`].
@@ -102,18 +102,16 @@ pub(crate) struct Looked {
     pub(crate) cut_short: Option<CutShort>,
 }
 
-/// How far a look got that stopped at its time limit, or that git failed.
+/// How far a look got that stopped at its time limit, or that git did not
+/// answer ([`Unanswered`]).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum CutShort {
-    /// Not through the folders: the workspace may hold others, or be in a
-    /// repository.
+    /// Not through the folders, or not to what the repository it may be in
+    /// has checked out: the workspace may hold others, or be in a repository.
     Walking,
     /// Through the folders, but git had not answered for the repositories at
     /// `unread`.
     Reading { unread: HashSet<PathBuf> },
-    /// To the repository the workspace is in, of which git said nothing
-    /// ([`Unanswered`]).
-    Git,
 }
 
 impl From<Checkout> for Looked {
@@ -150,8 +148,6 @@ impl Looked {
                     let may_be_there = match &cut_short {
                         CutShort::Walking => true,
                         CutShort::Reading { unread } => unread.contains(&repo.folder),
-                        // It is in a repository now.
-                        CutShort::Git => false,
                     };
                     if may_be_there && repos.iter().all(|found| found.folder != repo.folder) {
                         repos.push(repo.clone());
@@ -161,7 +157,6 @@ impl Looked {
                 let may_be_left_out = match &cut_short {
                     CutShort::Walking => *left_out_before,
                     CutShort::Reading { unread } => unread.len().min(*left_out_before),
-                    CutShort::Git => 0,
                 };
                 let left_out = left_out
                     .max(may_be_left_out)
@@ -177,7 +172,7 @@ impl Looked {
             | Checkout::DefaultBranch { .. }
             | Checkout::Branch { .. } => {
                 let may_be_in_it = match cut_short {
-                    CutShort::Walking | CutShort::Git => self.checkout == Checkout::NotGit,
+                    CutShort::Walking => self.checkout == Checkout::NotGit,
                     CutShort::Reading { .. } => false,
                 };
                 if may_be_in_it {
@@ -307,8 +302,8 @@ impl Checkout {
 
 /// What `workspace`, which is `worktree`, has checked out: `git
 /// symbolic-ref --short -q HEAD` names the branch (exit 1 means none, and
-/// `rev-parse --short HEAD` names the commit), and `origin` its repository, when `forges` trusts its host.
-/// On a host whose adapter goes by commit, a branch is looked up with its
+/// `rev-parse --short HEAD` names the commit), and `origin` its repository,
+/// when `forges` trusts its host. On a host whose adapter goes by commit, a branch is looked up with its
 /// commit, and so are a detached head and the default branch, which have
 /// no pull request of their own, when HEAD has commits `origin`'s default
 /// branch doesn't ([`by_commit`]). It asks `git` alone, never an adapter, so
@@ -340,9 +335,14 @@ pub(crate) async fn resolve(
             return Ok(Checkout::Detached { commit, lookup });
         }
         Some(_) | None => {
+            let (tell, found) = oneshot::channel();
             let folder = workspace.to_path_buf();
-            let looked = tokio::task::spawn_blocking(move || may_be_in_repository(&folder));
-            return match tokio::time::timeout(GIT_DEADLINE, looked).await {
+            // Not a blocking task of the runtime, which its stop would wait
+            // for. One that can't start drops `tell`, which is no answer.
+            let _ = std::thread::Builder::new()
+                .name("git-search".into())
+                .spawn(move || tell.send(git_may_find_repository(&folder)));
+            return match tokio::time::timeout(GIT_DEADLINE, found).await {
                 Ok(Ok(false)) => Ok(Checkout::NotGit),
                 Ok(Ok(true) | Err(_)) | Err(_) => Err(Unanswered),
             };
@@ -564,8 +564,9 @@ async fn repo_at(forges: &ForgeRegistry, url: &str) -> Option<RepoId> {
 }
 
 /// `git -C workspace args`, run with the daemon's own environment within
-/// [`GIT_DEADLINE`] ([`output_within`]), however it exited. Past the
-/// deadline a warning names the command and the deadline.
+/// [`GIT_DEADLINE`] ([`output_within`]), whatever its exit code; one a
+/// signal ended has none, and said nothing. Past the deadline a warning
+/// names the command and the deadline.
 async fn git(workspace: &Path, args: &[&str]) -> Result<Output, Unanswered> {
     let mut command = Command::new("git");
     for name in crate::git::LOCATION_ENV {
@@ -577,8 +578,10 @@ async fn git(workspace: &Path, args: &[&str]) -> Result<Output, Unanswered> {
         .args(args)
         .stdin(Stdio::null())
         .kill_on_drop(true);
-    let output = output_within(&mut command, workspace).await;
-    output.map_err(|_| Unanswered)
+    match output_within(&mut command, workspace).await {
+        Ok(output) if output.status.code().is_some() => Ok(output),
+        Ok(_) | Err(_) => Err(Unanswered),
+    }
 }
 
 /// `output`'s stdout, trimmed.

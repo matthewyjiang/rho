@@ -34,8 +34,8 @@ const FILE_START: &[u8] = b"\ndiff --git ";
 /// that are not ASCII left as they are rather than quoted. Its headers name
 /// files `a/…` and `b/…` whatever `diff.noprefix` or `diff.mnemonicPrefix`
 /// say, a submodule's change is a patch of its commit whatever
-/// `diff.submodule` says, and it takes no optional lock, as on the index it would refresh,
-/// so it never races the user's own git.
+/// `diff.submodule` says, and it takes no optional lock, as on the index it
+/// would refresh, so it never races the user's own git.
 const DIFF: &[&str] = &[
     "--no-optional-locks",
     "-c",

@@ -89,7 +89,8 @@ pub(in crate::app::daemon_host) enum Found {
     InRepo,
     /// It is in none, and holds `repos`, most recently used first, if any.
     /// `cut_short` when the search stopped at its limit, so there may be
-    /// more, or, with none found, the folder may be in a repository.
+    /// more, or, with none found, the folder may be in a repository; or when
+    /// git did not say what some of `repos` have checked out.
     Folder {
         repos: Vec<Repo>,
         cut_short: Option<CutShort>,
@@ -104,7 +105,7 @@ pub(in crate::app::daemon_host) struct Repo {
     /// What it has checked out, when that is followed: a branch other than
     /// its `origin`'s default, or a commit its host's adapter is asked by,
     /// on a host the registry trusts. `None` too when the search was cut
-    /// short before it was read.
+    /// short before it was read, or git did not say.
     checkout: Option<Checkout>,
 }
 
@@ -138,7 +139,7 @@ impl Found {
                 Ok(checkout) => checkout.into(),
                 Err(checkout::Unanswered) => Looked {
                     checkout: Checkout::NotGit,
-                    cut_short: Some(CutShort::Git),
+                    cut_short: Some(CutShort::Walking),
                 },
             },
             Self::Folder { repos, cut_short } => Looked {

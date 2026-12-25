@@ -16,7 +16,8 @@ pub(crate) mod remote;
 pub(crate) mod test_git;
 
 pub(crate) use pointers::{
-    git_dir_at, is_missing, may_be_in_repository, may_have, open_regular, read_small,
+    git_dir_at, git_may_find_repository, is_missing, may_be_in_repository, may_have, open_regular,
+    read_small, same_device,
 };
 pub(crate) use process::{
     did_not_start, git_failure, output_within, NoOutput, Running, UNTRACKED_FILES,

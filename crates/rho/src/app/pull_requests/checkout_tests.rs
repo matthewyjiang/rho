@@ -593,24 +593,26 @@ async fn the_first_lookup_goes_as_describe_says_without_holding_up_resolve() {
 
 // Covers: git that fails in a repository, as one whose config or `HEAD`
 // can't be read, says nothing of what it has checked out; a folder with no
-// repository, or that is gone, as a worktree its session removed, is in
-// none. Otherwise a repository reads as none, and its branch's pull request
+// repository, or that is gone, as a worktree its session removed, or whose
+// repository is, is in none. Otherwise a repository reads as none, and its branch's pull request
 // is forgotten or never linked.
 // Owner: OS/process (git)
 #[tokio::test]
 async fn git_that_fails_in_a_repository_is_no_answer() {
     let forges = ForgeRegistry::from(ScriptedForge::new());
     let dir = TempDir::new().unwrap();
-    let (repo, plain) = (dir.path().join("repo"), dir.path().join("plain"));
-    for folder in [&repo, &plain] {
+    let [repo, plain, orphan] = ["repo", "plain", "orphan"].map(|name| dir.path().join(name));
+    for folder in [&repo, &plain, &orphan] {
         std::fs::create_dir(folder).unwrap();
     }
+    std::fs::write(orphan.join(".git"), "gitdir: ../gone/.git/worktrees/a\n").unwrap();
     git(&repo, &["init", "--quiet", "--initial-branch=feature"]);
     std::fs::write(repo.join(".git/config"), "[not a config\n").unwrap();
 
     let cases = [
         ("a repository", repo, Err(Unanswered)),
         ("no repository", plain, Ok(Checkout::NotGit)),
+        ("its repository gone", orphan, Ok(Checkout::NotGit)),
         ("gone", dir.path().join("gone"), Ok(Checkout::NotGit)),
     ];
     for (name, folder, expected) in cases {
@@ -693,15 +695,8 @@ fn a_search_cut_short_leaves_what_it_did_not_reach_as_it_was() {
             "in a repository git says nothing of",
             on("old"),
             Checkout::NotGit,
-            CutShort::Git,
+            CutShort::Walking,
             on("old"),
-        ),
-        (
-            "in a repository now, git says nothing of it",
-            repos(old(2), 1),
-            Checkout::NotGit,
-            CutShort::Git,
-            Checkout::NotGit,
         ),
     ];
     for (case, before, checkout, cut_short, known) in cases {

@@ -79,14 +79,56 @@ pub(crate) fn open_regular(path: &Path) -> io::Result<Option<(File, Metadata)>> 
     Ok(Some((file, metadata)))
 }
 
-/// Whether `folder` is there and it or one above it has a `.git`, or is a
-/// bare repository or a git dir itself, or may be: one that can't be looked
-/// at counts, so a repository is never taken for a folder in none.
+/// Whether `folder` or one above it has a `.git`, or is a bare repository or
+/// a git dir itself, or may be: one that can't be looked at counts, so a
+/// repository is never taken for a folder in none.
 pub(crate) fn may_be_in_repository(folder: &Path) -> bool {
-    may_have(folder, "")
-        && folder
-            .ancestors()
-            .any(|dir| may_have(dir, ".git") || may_be_git_dir(dir))
+    folder
+        .ancestors()
+        .any(|dir| may_have(dir, ".git") || may_be_git_dir(dir))
+}
+
+/// Whether git, which failed in `folder`, may have a repository to find
+/// there: `false` only where it finds none, as [`may_be_in_repository`] and
+/// also when `folder` is gone, git's search ends at a mount below the
+/// repository, or the `.git` it finds names a git dir that is gone.
+pub(crate) fn git_may_find_repository(folder: &Path) -> bool {
+    let started = folder
+        .canonicalize()
+        .and_then(|real| Ok((std::fs::metadata(&real)?, real)));
+    let (start, real) = match started {
+        Ok((start, real)) if start.is_dir() => (start, real),
+        Ok(_) => return false,
+        Err(error) => return !is_missing(&error),
+    };
+    for dir in real.ancestors() {
+        match std::fs::metadata(dir) {
+            Ok(here) if same_device(&here, &start) => {}
+            Ok(_) => return false,
+            Err(_) => return true,
+        }
+        if may_have(dir, ".git") {
+            return git_dir_at(dir).is_none_or(|git_dir| may_have(&git_dir, ""));
+        }
+        if may_be_git_dir(dir) {
+            return true;
+        }
+    }
+    false
+}
+
+/// Whether two folders are on one filesystem, past which git doesn't search
+/// for a repository.
+#[cfg(unix)]
+pub(crate) fn same_device(one: &Metadata, other: &Metadata) -> bool {
+    use std::os::unix::fs::MetadataExt as _;
+    one.dev() == other.dev()
+}
+
+/// Git searches on across drives there.
+#[cfg(not(unix))]
+pub(crate) fn same_device(_: &Metadata, _: &Metadata) -> bool {
+    true
 }
 
 /// Whether `dir` may be a bare repository or a git dir itself: git takes

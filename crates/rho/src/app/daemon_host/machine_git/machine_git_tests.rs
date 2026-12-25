@@ -130,6 +130,8 @@ async fn repos_answers_the_repositories_a_folder_holds() {
     let work = dir.path().join("work");
     repository(&work.join("app"), &[("a.txt", "a")]);
     repository(&work.join("src/lib"), &[("a.txt", "a")]);
+    repository(&work.join("unreadable"), &[("a.txt", "a")]);
+    std::fs::write(work.join("unreadable/.git/config"), "[not a config\n").unwrap();
     std::fs::create_dir_all(work.join("notes")).unwrap();
     let link = dir.path().join("link");
     std::os::unix::fs::symlink(&work, &link).unwrap();
@@ -160,7 +162,11 @@ async fn repos_answers_the_repositories_a_folder_holds() {
         [
             (
                 real(&work),
-                vec![real(&work.join("app")), real(&work.join("src/lib"))],
+                vec![
+                    real(&work.join("app")),
+                    real(&work.join("src/lib")),
+                    real(&work.join("unreadable"))
+                ],
                 false
             ),
             (real(&work.join("app")), Vec::new(), false),
