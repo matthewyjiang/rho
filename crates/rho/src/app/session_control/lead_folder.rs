@@ -55,7 +55,7 @@ pub(super) fn asked<'a>(params: &'a NewParams, target: &Target) -> Result<Asked<
             "rho makes a lead's folder only on this machine; name a folder on {machine} as `workspace`"
         ));
     }
-    if params.worktree {
+    if params.worktree.wanted() {
         return refused(
             "`worktree` needs `workspace`, the repository to add the worktree from; leave `worktree` out for a lead to get a folder of its own".to_owned(),
         );
@@ -81,7 +81,7 @@ impl SessionControl {
         let Some(starter) = &caller.session else {
             return Ok(());
         };
-        if !is_lead(params) || params.worktree {
+        if !is_lead(params) || params.worktree.wanted() {
             return Ok(());
         }
         // A starter that runs outside the daemon, as a foreground `rho run`

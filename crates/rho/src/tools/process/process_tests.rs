@@ -98,12 +98,9 @@ async fn process_tool_dispatches_start_poll_and_stop() {
         )
         .await
         .unwrap();
-    assert!(
-        stopped.content.lines().any(|line| line == "stop requested"),
-        "{}",
-        stopped.content
-    );
-    eventually(&manager, &process_id).await;
+    // The stop answers with the end, which then starts no turn.
+    assert_eq!(header_field(&stopped.content, "state"), "terminated");
+    assert!(!manager.has_pending_notification());
 }
 
 #[tokio::test]

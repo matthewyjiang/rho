@@ -381,8 +381,9 @@ async fn the_daemons_stop_ends_the_processes_its_sessions_started() {
 // Covers: a daemon session's tool processes, the shell tool's and the
 // `process` tool's, run with the prompting client's environment: its `PATH`
 // leading after login init, without its provider credentials, and with none
-// of the daemon's own; the next prompt's replaces it; neither the session
-// file nor the daemon log holds its values (#1659).
+// of the daemon's own; the next prompt's replaces it, but for the session's
+// id, which is always its own; neither the session file nor the daemon log
+// holds its values (#1659).
 // Owner: daemon session environment.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_sessions_tools_run_with_the_prompting_clients_environment() {
@@ -398,7 +399,7 @@ async fn a_sessions_tools_run_with_the_prompting_clients_environment() {
     )
     .unwrap();
     // The daemon has the fixture's mode set; no client sends it.
-    let record = "printf '%s|%s|%s|%s' \"${PATH%%:*}\" \"$PROBE\" \"${XAI_API_KEY-unset}\" \"${RHO_AUTOMATION_TEST_MODE-unset}\" > env.txt";
+    let record = "printf '%s|%s|%s|%s|%s' \"${PATH%%:*}\" \"$PROBE\" \"${XAI_API_KEY-unset}\" \"${RHO_AUTOMATION_TEST_MODE-unset}\" \"${RHO_SESSION_ID-unset}\" > env.txt";
     let calls = [
         (
             "probe-1659-bash",
@@ -423,6 +424,8 @@ async fn a_sessions_tools_run_with_the_prompting_clients_environment() {
                 ("PATH".to_owned(), path),
                 ("PROBE".to_owned(), probe.to_owned()),
                 ("XAI_API_KEY".to_owned(), "key-1659".to_owned()),
+                // As a client in another session's shell sends it.
+                ("RHO_SESSION_ID".to_owned(), "another".to_owned()),
             ])
             .collect();
         sandbox
@@ -438,8 +441,8 @@ async fn a_sessions_tools_run_with_the_prompting_clients_environment() {
     assert_eq!(
         seen,
         [
-            "/rho-client-1659|probe-1659-bash|unset|unset",
-            "/rho-client-1659|probe-1659-process|unset|unset"
+            format!("/rho-client-1659|probe-1659-bash|unset|unset|{session}"),
+            format!("/rho-client-1659|probe-1659-process|unset|unset|{session}")
         ],
         "log:\n{log}"
     );
