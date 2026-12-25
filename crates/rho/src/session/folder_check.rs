@@ -140,11 +140,6 @@ impl FolderChecks {
 
     fn look<'a>(&self, folders: impl IntoIterator<Item = &'a Path>) -> Looked {
         let deadline = Instant::now() + self.limit;
-        let mut looked = Looked::default();
-        let Some(_turn) = self.turn(deadline) else {
-            tracing::warn!(limit = ?self.limit, "another look at folders took all the time of this one (LOOK_LIMIT)");
-            return looked;
-        };
         // What to ask about once the folder above has answered, and what to
         // ask about now, by the disk of the folder above.
         let mut below: HashMap<&Path, Vec<&Path>> = HashMap::new();
@@ -165,6 +160,14 @@ impl FolderChecks {
                 }
             }
         }
+        let mut looked = Looked::default();
+        if ready.is_empty() {
+            return looked;
+        }
+        let Some(_turn) = self.turn(deadline) else {
+            tracing::warn!(limit = ?self.limit, "another look at folders took all the time of this one (LOOK_LIMIT)");
+            return looked;
+        };
         let (questions, taken) = mpsc::channel();
         let taken = Arc::new(Mutex::new(taken));
         let (tell, answers) = mpsc::channel();
@@ -173,7 +176,7 @@ impl FolderChecks {
         let mut waiting: HashMap<PathBuf, Option<Disk>> = HashMap::new();
         loop {
             for (disk, ready) in &mut ready {
-                while !ready.is_empty() && self.asked_on(disk) < ASKS_PER_DISK {
+                while !ready.is_empty() && self.asked_on(disk, &waiting) < ASKS_PER_DISK {
                     let Some(at) = ready.pop() else { break };
                     if lock(&self.asking).contains_key(at) {
                         continue;
@@ -213,10 +216,14 @@ impl FolderChecks {
         looked
     }
 
-    /// How many folders are being asked about below those on `disk`.
-    fn asked_on(&self, disk: &Option<Disk>) -> usize {
+    /// How many folders are asked about below those on `disk`: those the
+    /// look under way is `waiting` for, answered or not until it takes the
+    /// answer, as each has a thread, and those an earlier one gave up on.
+    fn asked_on(&self, disk: &Option<Disk>, waiting: &HashMap<PathBuf, Option<Disk>>) -> usize {
         let asking = lock(&self.asking);
-        asking.values().filter(|on| *on == disk).count()
+        let given_up = asking.iter().filter(|(at, _)| !waiting.contains_key(*at));
+        let on_disk = given_up.chain(waiting).filter(|(_, on)| *on == disk);
+        on_disk.count()
     }
 
     /// Starts a thread that answers `questions` through `tell` until the

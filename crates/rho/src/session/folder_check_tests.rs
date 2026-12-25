@@ -1,4 +1,5 @@
 use std::{
+    collections::HashSet,
     path::{Path, PathBuf},
     sync::{mpsc, Arc, Mutex},
     time::Duration,
@@ -101,4 +102,29 @@ fn a_dead_disk_holds_few_threads_and_no_other_answer() {
         });
         assert_eq!(look(&checks), expected(Presence::Here), "{hangs:?}");
     }
+}
+
+// Covers: a folder with many others in it, on a disk that answers at once,
+// must not take a thread for each of them.
+// Owner: session folder check
+#[test]
+fn many_folders_on_a_fast_disk_share_a_few_threads() {
+    let threads = Arc::new(Mutex::new(HashSet::new()));
+    let asked_by = Arc::clone(&threads);
+    let checks = FolderChecks::new(
+        TRIPWIRE,
+        Arc::new(move |_: &Path| {
+            lock(&asked_by).insert(std::thread::current().id());
+            (Presence::Here, Some(disks().0))
+        }),
+    );
+    let folders: Vec<PathBuf> = (0..500).map(|n| format!("near/{n}").into()).collect();
+
+    let looked = checks.look(folders.iter().map(PathBuf::as_path));
+
+    assert!(folders
+        .iter()
+        .all(|folder| looked.presence(folder) == Presence::Here));
+    let used = lock(&threads).len();
+    assert!(used <= ASKS_PER_DISK, "{used} threads");
 }
