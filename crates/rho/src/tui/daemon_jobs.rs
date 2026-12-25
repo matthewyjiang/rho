@@ -120,7 +120,7 @@ impl DaemonRail {
 
 /// Applies a push and returns the sessions whose rails gained a subagent.
 /// Its parent may arrive in the same push. Updates to a known job, such
-/// as elapsed time, leave the regular rail refresh in charge.
+/// as its usage, leave the regular rail refresh in charge.
 pub(super) fn apply_job_change(
     list: &mut JobListResponse,
     change: JobChangedParams,

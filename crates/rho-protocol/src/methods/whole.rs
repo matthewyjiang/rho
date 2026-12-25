@@ -135,7 +135,7 @@ impl Method for SessionMcpReloadAnswered {
 ///
 /// # Next major
 ///
-/// NEXT_MAJOR(rho-protocol): add follow and finished to JobListParams and remove JobListQuery and JobListQueried.
+/// NEXT_MAJOR(rho-protocol): add follow, finished and counts_turn_time to JobListParams and remove JobListQuery and JobListQueried.
 ///
 /// [`JobListParams`] cannot gain fields in a minor, so the query that
 /// carries them travels under this marker until the major.

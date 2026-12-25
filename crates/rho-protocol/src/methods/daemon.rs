@@ -251,7 +251,7 @@ pub enum DaemonFeature {
     StoppingNotice,
     /// It reads [`super::JobListQuery`] for [`super::JOB_LIST`]: it follows
     /// the list with [`super::JOB_CHANGED`] and leaves finished jobs out as
-    /// asked. An earlier daemon ignores both fields and answers every job
+    /// asked. An earlier daemon ignores every field and answers every job
     /// once, so a client polls it instead.
     JobChanges,
     /// It opens a new session on its [`super::SessionSetup::model`]. An

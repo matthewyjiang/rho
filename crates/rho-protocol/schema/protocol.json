@@ -5865,7 +5865,7 @@
         },
         {
           "const": "job_changes",
-          "description": "It reads [`super::JobListQuery`] for [`super::JOB_LIST`]: it follows\nthe list with [`super::JOB_CHANGED`] and leaves finished jobs out as\nasked. An earlier daemon ignores both fields and answers every job\nonce, so a client polls it instead.",
+          "description": "It reads [`super::JobListQuery`] for [`super::JOB_LIST`]: it follows\nthe list with [`super::JOB_CHANGED`] and leaves finished jobs out as\nasked. An earlier daemon ignores every field and answers every job\nonce, so a client polls it instead.",
           "type": "string"
         },
         {
@@ -11364,7 +11364,7 @@
       "description": "Params of [`JOB_CHANGED`]: what changed in the jobs the connection's\nfollowing [`JOB_LIST`] lists since its answer or the last notification.\nThe daemon sends one when a job is added, moves or is forgotten, about\nevery half second while a job's `live` state changes, and none when\nnothing changed.",
       "properties": {
         "jobs": {
-          "description": "Each job that is new or changed, whole. A job that is still under\nway changes as its [`JobLive::turn_elapsed_ms`] does.",
+          "description": "Each job that is new or changed, whole. A job that is still under\nway changes as its [`JobLive::turn_elapsed_ms`] does, unless the\nclient counts that time itself ([`JobListQuery::counts_turn_time`]).",
           "items": {
             "$ref": "#/$defs/JobSummary"
           },
@@ -11410,8 +11410,12 @@
       "description": "What a job runs. Protocol minors may add kinds.\n\n# Next major\n\nNEXT_MAJOR(rho-protocol): remove JobKind::Subagent and JobSummary::run; every child is a Session job that JobSummary::child describes.\n\nA subagent run became a session of its own in 3.10, but clients key off\n[`JobKind::Subagent`], so a minor keeps it. Read what a job is to its\nparent from [`JobSummary::child`]."
     },
     "JobListQuery": {
-      "description": "Params of [`JOB_LIST`] as the daemon reads them: [`JobListParams`] and\nwhether to follow the list. Send it with\n[`crate::methods::JobListQueried`]. A daemon without\n[`super::DaemonFeature::JobChanges`] ignores both fields and answers\nevery job once.\n\n# Next major\n\nNEXT_MAJOR(rho-protocol): add follow and finished to JobListParams and remove JobListQuery and JobListQueried.\n\n[`JobListParams`] is a public struct with no private field, so a minor\ncannot add fields to it; until the major, send this through\n[`crate::methods::JobListQueried`].",
+      "description": "Params of [`JOB_LIST`] as the daemon reads them: [`JobListParams`] and\nwhether to follow the list. Send it with\n[`crate::methods::JobListQueried`]. A daemon without\n[`super::DaemonFeature::JobChanges`] ignores every field and answers\nevery job once.\n\n# Next major\n\nNEXT_MAJOR(rho-protocol): add follow, finished and counts_turn_time to JobListParams and remove JobListQuery and JobListQueried.\n\n[`JobListParams`] is a public struct with no private field, so a minor\ncannot add fields to it; until the major, send this through\n[`crate::methods::JobListQueried`].",
       "properties": {
+        "counts_turn_time": {
+          "description": "Whether the client counts the time of running turns itself, from\neach [`JobLive::turn_elapsed_ms`] it receives. A job whose\n`turn_elapsed_ms` only grew with the time that passed is then no\nchange, and goes out in no [`JOB_CHANGED`] until something else of\nit changes. A turn that starts, ends or starts over still is one,\nand so is a running turn after the daemon's machine slept. The\nclient's clock may stop while its machine sleeps, so a client that\nslept follows the list again. Read only with `follow`. Absent means\nfalse: a running turn's job is sent about every half second.",
+          "type": "boolean"
+        },
         "finished": {
           "anyOf": [
             {

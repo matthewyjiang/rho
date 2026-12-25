@@ -693,6 +693,32 @@ fn an_attach_reports_the_job_state_its_replay_ends_in_and_its_turn() {
     );
 }
 
+// Covers: a turn's time goes on while it is queued and while it waits for
+// input, so a client that counts it itself stays right with no message.
+// Owner: daemon session feed.
+#[test]
+fn a_turns_time_goes_on_while_it_is_queued_or_waits() {
+    let feed = idle_feed();
+    let since = |state, turn: &str| {
+        feed.publish([wire::SessionEvent::State {
+            state,
+            turn: Some(wire::TurnId::new(turn)),
+        }]);
+        feed.state().turn_since
+    };
+    let started = since(wire::JobState::Queued, "t1");
+    assert!(started.is_some());
+    assert_eq!(
+        [
+            since(wire::JobState::Running, "t1"),
+            since(wire::JobState::WaitingForInput, "t1"),
+            since(wire::JobState::Running, "t1"),
+            since(wire::JobState::Completed, "t1"),
+        ],
+        [started, started, started, None]
+    );
+}
+
 // Covers: an attach reports the session's title, the saved one a reopened
 // session starts with until a title change replaces it, since no saved
 // transcript holds a title (#1670).
