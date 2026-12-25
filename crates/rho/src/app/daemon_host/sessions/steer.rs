@@ -17,6 +17,8 @@
 //! budget ([`super::peer_hops`]), and one that names a key the sender
 //! registered, as the `sessions` tool's `prompt` does when it joins a turn,
 //! has the turn owe the sender the notice of its end ([`super::peer_wake`]).
+//! One from a linked machine's session names none and is owed no such notice,
+//! but asks more of a session that reports to it.
 
 use rho_protocol::{
     ContentBlock, ErrorCode, IdempotencyKey, MessageOrigin, PromptedBy, RpcError,
@@ -155,8 +157,13 @@ impl Sessions {
             let slot = session.turn();
             if slot.active.as_ref() == Some(&turn) {
                 session.peer_wake.heard_message_from(prompter.clone());
-                if let Some(key) = &query.idempotency_key {
-                    self.owe_for_joined(&session, &turn, prompter, key);
+                match (prompter, &query.idempotency_key) {
+                    // Only a session here registers a key to hear by.
+                    (Addressed::There(_), _) => self.asked_more(&session, prompter),
+                    (Addressed::Here(_), Some(key)) => {
+                        self.owe_for_joined(&session, &turn, prompter, key);
+                    }
+                    (Addressed::Here(_), None) => {}
                 }
             }
         }

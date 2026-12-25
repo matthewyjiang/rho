@@ -15,7 +15,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::app::{mesh::addressed::Addressed, peer_sessions::Stop, starter_report::ReportId};
 
-use super::{persist, reports, JobRegistry};
+use super::{persist, reports, starter_job, JobRegistry};
 use crate::app::daemon_host::jobs::{
     JobId, JobRecord, JobState, JobStore, JobSubject, TurnEnd, TurnRecord,
 };
@@ -196,8 +196,10 @@ impl JobRegistry {
     /// Records that job `id`'s turn `turn`, which a message of `sender`
     /// joined, owes `sender` the notice of its end, and says as what: as its
     /// starter when it owes none yet and its session does not `report` to
-    /// one, else as its prompter. `None` when it owes two other sessions
-    /// already, or another turn started.
+    /// one, else as its prompter. The session that started this one joins as
+    /// prompter only: as the turn's starter it would hold the questions of a
+    /// turn it did not start (see [`Self::may_answer`]). `None` when it owes
+    /// two other sessions already, or another turn started.
     pub(in crate::app::daemon_host) fn owe_joined(
         &self,
         id: &JobId,
@@ -206,12 +208,15 @@ impl JobRegistry {
         reports: bool,
     ) -> Option<OwedAs> {
         let mut jobs = self.lock();
+        let started_session = starter_job(&jobs, id)
+            .and_then(|starter| starter.subject.session())
+            .is_some_and(|starter| sender.local() == Some(starter));
         let record = jobs.get_mut(id)?;
         let current = record.turn.as_mut().filter(|now| now.id == *turn)?;
         if let Some(owed_as) = owed_as(current, sender) {
             return Some(owed_as);
         }
-        let (owed, owed_as) = if current.starter.is_none() && !reports {
+        let (owed, owed_as) = if current.starter.is_none() && !reports && !started_session {
             (&mut current.starter, OwedAs::Starter)
         } else if current.prompter.is_none() {
             (&mut current.prompter, OwedAs::Prompter)
@@ -545,8 +550,9 @@ pub(in crate::app::daemon_host) enum OwedAs {
     /// joined it when no session's call did; or, for a session that reports
     /// to its starter, as that starter, who reads what it reported.
     Starter,
-    /// As a second session, whose message started or joined it: it hears
-    /// how the turn ended, never a report.
+    /// As another session, whose message started or joined it, the only one
+    /// owed when the session that started this one joined a turn no
+    /// session's call started: it hears how the turn ended, never a report.
     Prompter,
 }
 

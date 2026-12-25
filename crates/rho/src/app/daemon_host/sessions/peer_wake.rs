@@ -578,21 +578,11 @@ impl Sessions {
             return;
         };
         let peer_wake = &session.peer_wake;
-        let reports = peer_wake.reports_to();
-        let Some(owed_as) = self
-            .jobs
-            .owe_joined(&session.job, turn, sender, reports.is_some())
-        else {
+        let reports = peer_wake.reports_to().is_some();
+        let Some(owed_as) = self.jobs.owe_joined(&session.job, turn, sender, reports) else {
             return;
         };
-        if let Some(report) = peer_wake
-            .report
-            .as_ref()
-            .filter(|_| reports == Some(sender))
-        {
-            report.asked_more();
-            self.jobs.owe_word(&session.job, sender);
-        }
+        self.asked_more(session, sender);
         let mut owed = match owed_as {
             OwedAs::Starter => peer_wake.owed(),
             OwedAs::Prompter => peer_wake.prompter(),
@@ -605,6 +595,17 @@ impl Sessions {
                 starter: sender.clone(),
                 session: Arc::downgrade(loaded),
             });
+        }
+    }
+
+    /// Notes that `sender`, whose message joined `session`'s running turn,
+    /// asked more of it when `session` reports to `sender`: it owes a report
+    /// made from here on. Call under `session`'s turn lock.
+    pub(super) fn asked_more(&self, session: &LoadedSession, sender: &Addressed) {
+        let report = session.peer_wake.report.as_ref();
+        if let Some(report) = report.filter(|report| report.starter() == sender) {
+            report.asked_more();
+            self.jobs.owe_word(&session.job, sender);
         }
     }
 
