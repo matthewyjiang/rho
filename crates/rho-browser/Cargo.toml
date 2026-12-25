@@ -33,7 +33,7 @@ zip = { version = "9.1.3", default-features = false, features = ["deflate"] }
 libc = "0.2"
 
 [target.'cfg(windows)'.dependencies]
-windows-sys = { version = "0.61", features = ["Win32_Foundation"] }
+windows-sys = { version = "0.101", features = ["Win32_Foundation"] }
 
 [dev-dependencies]
 pretty_assertions = "1"

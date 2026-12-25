@@ -58,7 +58,7 @@ tokio = { version = "1.36", features = ["net", "process"] }
 # `LocalDaemon` checks that the daemon's named pipe is the current user's
 # before it writes to it, and starts `rho daemon start` with no console window.
 [target.'cfg(windows)'.dependencies]
-windows-sys = { version = "0.61", features = [
+windows-sys = { version = "0.101", features = [
     "Win32_Foundation",
     "Win32_Security",
     "Win32_Security_Authorization",

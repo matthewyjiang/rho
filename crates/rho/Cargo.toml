@@ -148,7 +148,7 @@ core-foundation-sys = "0.8.7"
 
 [target.'cfg(windows)'.dependencies]
 termwiz = "0.23.3"
-windows-sys = { version = "0.61", features = [
+windows-sys = { version = "0.101", features = [
     "Wdk_Foundation",
     "Wdk_Storage_FileSystem",
     "Win32_Foundation",
@@ -191,7 +191,7 @@ pretty_assertions = "1"
 hyper = { version = "1", features = ["http2", "server"] }
 hyper-util = { version = "0.1", features = ["tokio", "server", "http2"] }
 termwiz = "0.23.3"
-windows-sys = { version = "0.61", features = [
+windows-sys = { version = "0.101", features = [
     "Win32_Foundation",
     "Win32_System_Console",
     "Win32_System_RemoteDesktop",
