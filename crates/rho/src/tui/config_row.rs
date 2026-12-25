@@ -9,14 +9,18 @@ use rho_protocol::{SettingKey, SettingValue};
 use serde::{Deserialize, Serialize};
 
 use super::{
-    daemon_settings::SettingsNamespace, machines::MachineRow, sync_machines::SyncRow, PickerBadge,
-    PickerBadgeTone, PickerItem, UiPicker,
+    child_sessions, daemon_settings::SettingsNamespace, machines::MachineRow,
+    sync_machines::SyncRow, PickerBadge, PickerBadgeTone, PickerItem, UiPicker,
 };
 use crate::permission::PermissionMode;
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "row", rename_all = "snake_case")]
 pub(super) enum ConfigRow {
+    /// Opens a page of `/child-sessions`.
+    ChildPage { field: child_sessions::Field },
+    /// Changes the choice for child sessions.
+    ChildEdit { edit: child_sessions::Edit },
     /// Opens the session's model page.
     SessionModel,
     /// Cycles the session's reasoning level.

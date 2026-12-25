@@ -77,8 +77,8 @@ pub(crate) use tables::{apply_table_changes, read_table, table_revision, Editabl
 #[path = "config_setting.rs"]
 mod setting;
 pub(crate) use setting::{
-    any_value, load_settings, unknown_keys, AnySetting, Apply, ConfigError, IntegerSpec, Setting,
-    SettingMeta, MODEL_LEAVES,
+    any_value, load_settings, unknown_keys, AnySetting, Apply, Choice, ConfigError, IntegerSpec,
+    Setting, SettingMeta, MODEL_LEAVES,
 };
 
 #[path = "config_registry.rs"]

@@ -38,6 +38,28 @@ impl DaemonSession {
         }
     }
 
+    pub(in crate::tui) fn read_child_sessions(
+        &self,
+        lookup: crate::tui::child_sessions::Lookup,
+    ) -> anyhow::Result<()> {
+        self.ensure_followed()?;
+        self.requests
+            .as_ref()
+            .expect("attached session has requests")
+            .read_child_sessions(lookup)
+    }
+
+    pub(in crate::tui) fn edit_child_sessions(
+        &self,
+        edit: crate::tui::child_sessions::Edit,
+    ) -> anyhow::Result<()> {
+        self.ensure_followed()?;
+        self.requests
+            .as_ref()
+            .expect("attached session has requests")
+            .edit_child_sessions(edit)
+    }
+
     /// Tells the daemon the person saw the session, which stops other
     /// clients from listing it as unread. After a failure, a reattach says
     /// the session rests again.

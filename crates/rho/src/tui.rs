@@ -123,6 +123,7 @@ pub(crate) use terminal_icons::IconScreen;
 mod antigravity_login;
 mod changelog_command;
 mod chat_media;
+mod child_sessions;
 mod choice_actions;
 mod chrome_pointer;
 mod claude_login;
@@ -669,6 +670,7 @@ struct App {
     /// What the `/machines` pages show.
     machines: machines::MachinesUi,
     daemon_options: Option<rho_protocol::SessionOptions>,
+    child_sessions: child_sessions::ChildSessions,
     persistent_reasoning: Option<bool>,
     /// What runs the session's turns, and what it cannot do; see
     /// `session_engine`.
