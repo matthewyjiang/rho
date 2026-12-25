@@ -22,6 +22,7 @@ use crate::{
         mcp_server::{HttpMcp, HttpMcpAddress, Registration, ENDPOINT},
         server_log::ServerLog,
     },
+    caller_context::outside_sessions,
     client_variables::same_name,
     workspace::ProjectTrusts,
 };
@@ -95,7 +96,10 @@ impl Hosted {
             .iter()
             .map(|origin| Ok(AllowedOrigin::parse(origin).map_err(invalid)?.with_port()))
             .collect::<anyhow::Result<_>>()?;
-        let environment = entry.environment.clone().unwrap_or_else(own_environment);
+        let environment = entry
+            .environment
+            .clone()
+            .unwrap_or_else(|| for_other_machines(ClientEnvironment::of_this_process()));
         let bridge = |environment| {
             let bridge = self.bridge.as_ref().context("the daemon runs no bridge")?;
             bridge.on(ip, hosts, origins, environment).map_err(invalid)
@@ -140,13 +144,13 @@ impl Hosted {
     }
 }
 
-/// The daemon's own environment, for sessions of an address the record gives
-/// none, without what trusts projects' code: a daemon that a client started
-/// has the environment of that client's shell, which speaks for nobody on
-/// another machine.
-fn own_environment() -> ClientEnvironment {
+/// The daemon's own environment `process`, for sessions of an address the
+/// record gives none, without what trusts projects' code and what says which
+/// session a process is of: a person or a session's command may have started
+/// the daemon by hand, which speaks for nobody on another machine.
+fn for_other_machines(process: ClientEnvironment) -> ClientEnvironment {
     let trusts = ProjectTrusts::variables();
-    ClientEnvironment::of_this_process()
+    outside_sessions(process)
         .into_iter()
         .filter(|(name, _)| !trusts.iter().any(|trust| same_name(name, trust)))
         .collect()
@@ -225,3 +229,7 @@ async fn answer(
         }
     }
 }
+
+#[cfg(test)]
+#[path = "hosted_tests.rs"]
+mod tests;

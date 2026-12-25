@@ -6,11 +6,14 @@
 //! server watches them as it does its own machine's, and tells a webhook
 //! when it no longer can.
 
+use std::collections::BTreeSet;
+
 use pretty_assertions::assert_eq;
 use rho_protocol::{
-    methods::{JobList, MeshGrantSet, MeshUnlink, SessionListDetailed},
-    JobListParams, JobState, LinkGrant, MachineStarter, MeshGrantSetParams, MeshUnlinkParams,
-    SessionId, SessionListDetailedResponse, SessionListParams,
+    methods::{JobList, MeshGrantSet, MeshList, MeshUnlink, SessionListDetailed, SessionObserve},
+    JobListParams, JobState, LinkGrant, MachineStarter, MeshGrantSetParams, MeshListParams,
+    MeshUnlinkParams, SessionId, SessionListDetailedResponse, SessionListParams,
+    SessionObserveParams, TurnId,
 };
 use rmcp::{
     model::{
@@ -19,18 +22,6 @@ use rmcp::{
     service::PeerRequestOptions,
 };
 use serde_json::{json, Map, Value};
-
-#[cfg(unix)]
-use std::collections::BTreeSet;
-
-#[cfg(unix)]
-use rho_protocol::{
-    methods::{MeshList, SessionObserve},
-    MeshListParams, SessionObserveParams, TurnId,
-};
-
-#[cfg(unix)]
-use crate::mesh::online;
 
 use super::{
     super::{job_of, native, started},
@@ -43,6 +34,7 @@ use crate::mcp::{
     webhooks::{add_webhook, receiver},
     McpClient, Sandbox, BLOCKED, DEADLINE,
 };
+use crate::mesh::online;
 
 /// The token `a`'s outside agent holds.
 pub(super) const TOKEN: &str = "grok";
@@ -345,7 +337,6 @@ async fn a_wait_on_a_linked_machine_does_not_hold_up_a_stop() {
 // `new` whose session cap it was still checking reaches the machine once it
 // is back, so trying again sends each once.
 // Owner: session control's reads over a link, through two linked daemons.
-#[cfg(unix)]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_read_of_a_silent_machine_does_not_hold_up_a_stop() {
     let linked = Linked::start_with(
@@ -458,7 +449,6 @@ async fn a_read_of_a_silent_machine_does_not_hold_up_a_stop() {
 }
 
 /// The sessions `client`'s daemon has a job for.
-#[cfg(unix)]
 async fn job_sessions(client: &rho_protocol::Client) -> BTreeSet<String> {
     let jobs = client.request::<JobList>(&JobListParams {}).await.unwrap();
     jobs.jobs
@@ -469,7 +459,6 @@ async fn job_sessions(client: &rho_protocol::Client) -> BTreeSet<String> {
 
 /// The last turn of `session`, one of `sandbox`'s, on a connection of its
 /// own.
-#[cfg(unix)]
 async fn last_turn(sandbox: &Sandbox, session: &SessionId) -> Option<TurnId> {
     let client = sandbox.connect().await;
     client

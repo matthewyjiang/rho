@@ -54,7 +54,8 @@ pub(super) struct ListenAddress {
     #[serde(default)]
     pub(super) allowed_origins: Vec<String>,
     /// The environment its clients' sessions start from; when absent, the
-    /// daemon's own, without what trusts projects' code.
+    /// daemon's own, without what trusts projects' code or says which
+    /// session it is of.
     #[serde(default)]
     pub(super) environment: Option<ClientEnvironment>,
 }
