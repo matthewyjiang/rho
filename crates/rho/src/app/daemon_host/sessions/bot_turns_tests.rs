@@ -263,6 +263,9 @@ async fn a_channels_session_never_has_an_mcp_tool() {
 // Owner: daemon session opening
 #[tokio::test]
 async fn only_the_bot_opens_a_channels_folder_and_no_other() {
+    if !has_bot() {
+        return;
+    }
     let answers = Answers::on(Arc::new(HangUntilCancel)).await;
     let (folder, other) = (answers.bots.folder(CHANNEL), TempDir::new().unwrap());
     let chat = answers.bots.chat_folder();
@@ -276,7 +279,8 @@ async fn only_the_bot_opens_a_channels_folder_and_no_other() {
 }
 
 // Covers: a channel's session, new or saved, that opens as any other, with
-// all its tools, in a daemon whose bot is off, or marked as done there
+// all its tools, in a daemon whose bot is off, or marked as done there; or a
+// folder of the person's own, named as the chat's, that opens nothing there
 // Owner: daemon session opening
 #[tokio::test]
 async fn with_the_bot_off_nothing_opens_a_channels_folder() {
@@ -290,6 +294,8 @@ async fn with_the_bot_off_nothing_opens_a_channels_folder() {
     let sessions = Sessions::with_bot(jobs, &home, ScriptedForge::new(), None);
     let new = sessions.check_bot_folder(&folder, &Opener::Client);
     assert!(new.is_err());
+    let own = sessions.check_bot_folder(folder.parent().unwrap(), &Opener::Client);
+    assert!(own.is_ok());
 
     let with = OpenWith {
         environment: session_environment(&Default::default()).unwrap(),

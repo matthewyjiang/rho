@@ -54,6 +54,19 @@ impl Reader {
         }
     }
 
+    /// SQL predicate over `files f`: the sessions of a person's that it may
+    /// find besides its own.
+    pub fn finds(self) -> &'static str {
+        match self {
+            // While the bot is off, its chat is a session like any other.
+            Self::Session if !crate::app::bot::is_on() => {
+                "f.person_facing and f.bot is not 'channel'"
+            }
+            Self::Session => "f.person_facing and f.bot is null",
+            Self::BotChat => "f.person_facing and f.bot is not 'chat'",
+        }
+    }
+
     /// The scope a call with `scope` has. The chat's folder is in no
     /// repository, so it looks in all where another session keeps to its own.
     pub fn scope(self, scope: Scope) -> Scope {

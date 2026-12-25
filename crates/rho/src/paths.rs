@@ -316,8 +316,15 @@ pub(crate) enum BotPlace {
 
 /// The place of the bot whose folder in `rho_home` `cwd` is. A session that
 /// works there talks in that place, and nothing else opens one there: the
-/// folder is all that marks it. `cwd` is resolved.
+/// folder is all that marks it. While the bot is off, the chat's is a folder
+/// like any other; a channel's stays closed, for what others wrote there.
+/// `cwd` is resolved.
 pub(crate) fn bot_place(cwd: &Path, rho_home: &Path) -> Option<BotPlace> {
+    bot_folder(cwd, rho_home).filter(|place| *place != BotPlace::Chat || crate::app::bot::is_on())
+}
+
+/// [`bot_place`], whether the bot is on or off, for what outlasts that.
+pub(crate) fn bot_folder(cwd: &Path, rho_home: &Path) -> Option<BotPlace> {
     let (bot, place) = match cwd.file_name()? == BOT {
         true => (cwd, BotPlace::Chat),
         false => {

@@ -56,7 +56,7 @@ pub(super) struct World {
 
 /// Whether the test runs in a process whose Rho has the bot. In one without,
 /// it runs the test again in one with it, and the caller is done.
-pub(in crate::app) fn has_bot() -> bool {
+pub(crate) fn has_bot() -> bool {
     if super::is_on() {
         return true;
     }

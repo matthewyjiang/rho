@@ -220,10 +220,11 @@ pub(crate) fn execute(
 /// intermediate steps would crowd out the conversations a person had. The
 /// channels of the machine's bot are left out too, but for its private chat,
 /// for which they are all there is beside a person's.
-fn scoped(scope: Scope, places: &Places) -> (&'static str, String) {
+fn scoped(scope: Scope, places: &Places) -> (String, String) {
+    let persons = places.reader.finds();
     match scope {
         Scope::Repo => (
-            "f.repo in (select value from json_each(?2)) and f.id<>?3 and f.person_facing",
+            format!("f.repo in (select value from json_each(?2)) and f.id<>?3 and {persons}"),
             serde_json::json!(places
                 .repos
                 .iter()
@@ -232,17 +233,11 @@ fn scoped(scope: Scope, places: &Places) -> (&'static str, String) {
             .to_string(),
         ),
         Scope::Worktree => (
-            "f.worktree=?2 and f.id<>?3 and f.person_facing",
+            format!("f.worktree=?2 and f.id<>?3 and {persons}"),
             places.own.worktree.to_string_lossy().into_owned(),
         ),
-        Scope::All => match places.reader {
-            Reader::Session => ("?2='' and f.id<>?3 and f.person_facing", String::new()),
-            Reader::BotChat => (
-                "?2='' and f.id<>?3 and (f.person_facing or f.bot_channel)",
-                String::new(),
-            ),
-        },
-        Scope::Current => ("?2='' and f.id=?3", String::new()),
+        Scope::All => (format!("?2='' and f.id<>?3 and {persons}"), String::new()),
+        Scope::Current => ("?2='' and f.id=?3".to_owned(), String::new()),
     }
 }
 

@@ -128,7 +128,7 @@ fn migrate(connection: &mut Connection) -> Result<(), OpenError> {
              key text primary key, path text not null, id text not null,
              cwd text not null, worktree text not null, repo text not null,
              size integer not null, stamp text not null, omitted integer not null,
-             person_facing integer not null, bot_channel integer not null);
+             person_facing integer not null, bot text);
          create index files_repo on files(repo);
          create unique index files_path on files(path);
          create index files_worktree on files(worktree);
@@ -575,8 +575,8 @@ fn index_file(
     };
     let key = hex::encode(Sha256::digest(path_string.as_bytes()));
     connection.execute(
-        "insert into files(key,path,id,cwd,worktree,repo,size,stamp,omitted,person_facing,bot_channel) values(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11)",
-        params![key, path_string, id, transcript.cwd.to_string_lossy(), workspace.worktree.to_string_lossy(), workspace.repo.to_string_lossy(), stamp.size, stamp.modified, transcript.omitted, transcript.person_facing, transcript.bot_channel],
+        "insert into files(key,path,id,cwd,worktree,repo,size,stamp,omitted,person_facing,bot) values(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11)",
+        params![key, path_string, id, transcript.cwd.to_string_lossy(), workspace.worktree.to_string_lossy(), workspace.repo.to_string_lossy(), stamp.size, stamp.modified, transcript.omitted, transcript.person_facing, transcript.bot.map(in_index)],
     )?;
     let mut insert = connection.prepare(
         "insert into evidence(session,anchor,role,text,omitted,at_kind,at_id,saved_at)
@@ -612,14 +612,22 @@ struct Transcript {
     /// The workspace its header names; empty for one that does not load.
     cwd: PathBuf,
     person_facing: bool,
-    /// Whether it answers in a channel of the machine's bot, which only the
-    /// bot's private chat finds.
-    bot_channel: bool,
+    /// The place of the machine's bot whose folder it works in, whether the
+    /// bot is on or off: a search asks that.
+    bot: Option<BotPlace>,
     /// Its display rows along the active branch.
     rows: Vec<ProjectedMessage>,
     /// Records left out: a last one still being written, or the whole
     /// transcript when it does not load.
     omitted: usize,
+}
+
+/// `place` as the index names it.
+fn in_index(place: BotPlace) -> &'static str {
+    match place {
+        BotPlace::Chat => "chat",
+        BotPlace::Channel(_) => "channel",
+    }
 }
 
 impl Transcript {
@@ -651,12 +659,11 @@ impl Transcript {
             "session workspace mismatch"
         );
         // A header without an origin predates them, so its evidence stays in
-        // person-facing scopes, like an unreadable one's. What people write
-        // to the machine's bot reaches no other session's search.
+        // person-facing scopes, like an unreadable one's.
         let bot = root
             .parent()
-            .and_then(|rho_home| crate::paths::bot_place(&cwd, rho_home));
-        let is_persons = serde_json::from_value::<SessionOrigin>(header["origin"].clone())
+            .and_then(|rho_home| crate::paths::bot_folder(&cwd, rho_home));
+        let person_facing = serde_json::from_value::<SessionOrigin>(header["origin"].clone())
             .ok()
             .is_none_or(SessionOrigin::is_person_facing);
         let rows = active_display_from_tree(&SessionTree::load(path)?)?;
@@ -665,8 +672,8 @@ impl Transcript {
         let torn = torn_tail(&mut reader.into_inner(), stamp.size)?;
         Ok(Self {
             cwd,
-            person_facing: is_persons && bot.is_none(),
-            bot_channel: is_persons && matches!(bot, Some(BotPlace::Channel(_))),
+            person_facing,
+            bot,
             rows,
             omitted: usize::from(torn),
         })
@@ -677,7 +684,7 @@ impl Transcript {
         Self {
             cwd: PathBuf::new(),
             person_facing: false,
-            bot_channel: false,
+            bot: None,
             rows: Vec::new(),
             omitted: 1,
         }

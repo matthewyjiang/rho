@@ -932,7 +932,7 @@ fn a_session_is_found_once_through_either_name_of_the_home() {
     for alone in [false, true] {
         for copy in [
             "insert into files select 'older', ?1, id, cwd, worktree, repo, size, stamp,
-                 omitted, person_facing, bot_channel from files where path=?2",
+                 omitted, person_facing, bot from files where path=?2",
             "insert into evidence(session,anchor,role,text,omitted,at_kind,at_id,saved_at)
                  select 'older', e.anchor, e.role, e.text, e.omitted, e.at_kind, e.at_id,
                  e.saved_at from evidence e join files f on f.key=e.session
@@ -977,6 +977,9 @@ fn a_session_is_found_once_through_either_name_of_the_home() {
 // Owner: session storage/search integration.
 #[test]
 fn only_the_bots_chat_finds_its_channels() {
+    if !crate::app::bot::test_support::has_bot() {
+        return;
+    }
     let home = TempDir::new().unwrap();
     let root = home.path().join("sessions");
     let chat = home.path().join(crate::paths::BOT);

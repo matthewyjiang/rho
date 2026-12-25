@@ -56,7 +56,7 @@ mod session;
 mod setup;
 mod shown;
 #[cfg(test)]
-pub(in crate::app) mod test_support;
+pub(crate) mod test_support;
 
 pub(crate) use answering::AskedTurn;
 pub(crate) use chat::{BotSession, ChatSession};

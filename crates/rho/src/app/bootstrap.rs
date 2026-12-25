@@ -235,7 +235,9 @@ async fn dispatch_early_command(cli: &Cli) -> anyhow::Result<EarlyDispatch> {
             machines_cli::run(command.clone(), *json).await,
         ));
     }
-    if let (Some(Command::Bot { command, json }), false) = (&cli.command, cli.opens_terminal()) {
+    // The chat opens a terminal further on, but for a Rho with no bot.
+    let opens_chat = cli.opens_bot_chat() && super::bot::is_on();
+    if let (Some(Command::Bot { command, json }), false) = (&cli.command, opens_chat) {
         return Ok(EarlyDispatch::Handled(
             bot_cli::run(command.clone(), *json).await,
         ));
