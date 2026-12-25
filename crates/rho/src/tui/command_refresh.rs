@@ -32,7 +32,7 @@ pub(super) struct CommandRefresh {
     /// Whether the composer's command asked for a read already; cleared once
     /// the composer holds no command.
     palette_asked: bool,
-    /// The composer text whose submit waits on the read.
+    /// The composer text, pastes in full, whose submit waits on the read.
     waiting: Option<String>,
     /// What sent it, when a turn ran.
     delivery: Delivery,
@@ -73,7 +73,7 @@ impl App {
     /// composer keeps the text meanwhile, and the status says what it waits
     /// for.
     pub(super) fn wait_for_command(&mut self, name: &str) -> bool {
-        let text = self.input_ui.text().to_owned();
+        let text = self.expanded_input();
         let refresh = &mut self.command_refresh;
         if refresh.unsupported || refresh.refreshed.as_ref() == Some(&text) {
             return false;
@@ -167,7 +167,7 @@ impl App {
         }
         self.set_status_quiet("");
         // The person changed the composer since, so it sends nothing.
-        if self.input_ui.text() != waiting {
+        if self.expanded_input() != waiting {
             return Ok(true);
         }
         self.command_refresh.refreshed = Some(waiting);

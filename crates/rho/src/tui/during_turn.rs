@@ -50,7 +50,7 @@ pub(super) enum Delivery {
 /// A command that Enter did not send, as a turn runs.
 #[derive(Debug)]
 pub(super) struct UnsentCommand {
-    /// What the composer held.
+    /// What the composer held, pastes in full.
     text: String,
     notice: String,
 }
@@ -291,7 +291,7 @@ impl App {
             format!("Wait for the agent to finish, then send /{name}.")
         };
         self.unsent_command = Some(UnsentCommand {
-            text: self.input_ui.text().to_owned(),
+            text: self.expanded_input(),
             notice,
         });
     }
@@ -300,7 +300,7 @@ impl App {
     pub(super) fn unsent_command_notice(&self) -> Option<&str> {
         self.unsent_command
             .as_ref()
-            .filter(|unsent| self.daemon_turn_runs() && unsent.text == self.input_ui.text())
+            .filter(|unsent| self.daemon_turn_runs() && unsent.text == self.expanded_input())
             .map(|unsent| unsent.notice.as_str())
     }
 
