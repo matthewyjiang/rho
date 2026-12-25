@@ -10,7 +10,7 @@ use rho_providers::{
     model::{
         decision_models::{lists_decision_models, refresh_decision_models_with_store},
         force_refresh_models_dev_catalog,
-        provider_models::{refresh_provider_models_with_store, ProviderModelEndpoint},
+        provider_models::refresh_provider_models_with_store,
         ModelError,
     },
     provider::{self, ProviderDescriptor},
@@ -103,10 +103,7 @@ pub(crate) async fn refresh_provider(
         }
     }
     if descriptor.supports_model_refresh() {
-        let model_endpoint = endpoint.as_ref().map_or(
-            ProviderModelEndpoint::ProviderOwned,
-            ProviderModelEndpoint::OpenAiCompatible,
-        );
+        let model_endpoint = config.provider_model_endpoint(provider, endpoint.as_ref());
         let fetched =
             refresh_provider_models_with_store(provider, auth, store, model_endpoint).await;
         lists.push(list_refresh(
@@ -170,6 +167,7 @@ fn failure(error: &ModelError) -> String {
         ModelError::Credentials(_) => "could not read the credential store".into(),
         // rho's own words, naming at most the provider, auth mode or model.
         ModelError::MissingCredentials(_)
+        | ModelError::SignIn(_)
         | ModelError::CredentialCommand(_)
         | ModelError::Io(_)
         | ModelError::UnsupportedReasoning { .. }

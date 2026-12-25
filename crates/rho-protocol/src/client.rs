@@ -96,6 +96,8 @@ pub enum DaemonNotification {
     /// `rho/triggers/changed`: every trigger, for a connection that listed
     /// them.
     TriggersChanged(TriggerList),
+    /// `rho/bot/changed`: the machine's bot, for a connection that read it.
+    BotChanged(BotState),
     /// `rho/daemon/stopping`: the daemon closes the connection next, and
     /// what it does then. Only responses may follow it.
     DaemonStopping(DaemonStoppingParams),
@@ -868,6 +870,8 @@ fn decode(notification: jsonrpc::Notification) -> Result<DaemonNotification, Par
     } else if method == TRIGGERS_CHANGED {
         decode_params::<TriggersChangedNotification>(params)
             .map(DaemonNotification::TriggersChanged)
+    } else if method == BOT_CHANGED {
+        decode_params::<BotChangedNotification>(params).map(DaemonNotification::BotChanged)
     } else if method == DAEMON_STOPPING {
         decode_params::<DaemonStoppingNotification>(params).map(DaemonNotification::DaemonStopping)
     } else if method == BROWSER_FRAME {

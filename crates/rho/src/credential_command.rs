@@ -28,22 +28,13 @@ use serde::{Deserialize, Serialize};
 use tokio::process::Command;
 
 use crate::{
-    app::user_login::{Origin, UserLogin},
     client_variables::ClientVariables,
     config::{ConfigError, ForgeProgram, ProviderEndpointConfig},
+    daemon::user_login::{Origin, UserLogin},
     executable::{find_on, is_executable_file},
-    process_tree::{supervised_output_capped, CappedError, OutputCaps},
+    program_run::{run_within, RunFailure, RunLimits, RESTARTING},
     session_environment::Ambient,
 };
-
-/// How long a program may run and how much of what it prints rho reads.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) struct RunLimits {
-    /// Past this, the program and everything it started are killed.
-    pub(crate) deadline: Duration,
-    /// One byte more of standard output kills it too.
-    pub(crate) output_max_bytes: usize,
-}
 
 /// A credential command's limits: a credential is far smaller than 64 KiB.
 pub(crate) const CREDENTIAL_LIMITS: RunLimits = RunLimits {
@@ -169,33 +160,24 @@ impl ProgramRunner {
         let mut command = Command::new(&program);
         // First: it clears the environment.
         environment.apply_base(&mut command, crate::child_env::rho_home().as_deref());
-        command
-            .args(&self.command[1..])
-            .current_dir(&home)
-            .kill_on_drop(true);
-        let caps = OutputCaps {
-            stdout: self.limits.output_max_bytes,
-            stderr_tail: 0,
-        };
-        // Its own process group (a job on Windows), killed whole when the
-        // deadline drops the run.
-        let run = supervised_output_capped(&mut command, Vec::new(), caps);
+        command.args(&self.command[1..]).current_dir(&home);
         let shown = program.display();
-        match tokio::time::timeout(self.limits.deadline, run).await {
-            Ok(Ok(output)) if output.status.success() => Ok(output.stdout),
-            Ok(Ok(output)) => Err(match output.status.code() {
+        match run_within(command, self.limits, /*stderr_tail*/ 0, |_| ()).await {
+            Ok(output) if output.status.success() => Ok(output.stdout),
+            Ok(output) => Err(match output.status.code() {
                 Some(code) => format!("{shown} exited with status {code}"),
                 None => format!("{shown} was stopped by a signal"),
             }),
-            Ok(Err(CappedError::Io(error))) => Err(format!("couldn't run {shown}: {error}")),
-            Ok(Err(CappedError::TooLong)) => Err(format!(
+            Err(RunFailure::Io(error)) => Err(format!("couldn't run {shown}: {error}")),
+            Err(RunFailure::TooLong) => Err(format!(
                 "{shown} printed over {} bytes",
                 self.limits.output_max_bytes
             )),
-            Err(_) => Err(format!(
+            Err(RunFailure::TimedOut) => Err(format!(
                 "{shown} didn't finish within {} s",
                 self.limits.deadline.as_secs()
             )),
+            Err(RunFailure::Restarting) => Err(format!("couldn't run {shown}: {RESTARTING}")),
         }
     }
 

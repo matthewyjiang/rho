@@ -4,7 +4,8 @@
 //! `rho/config/changed`; the models read with `rho/model/list` send
 //! `rho/model/changed`; the jobs listed with `rho/job/list` and `follow`
 //! send `rho/job/changed`; the triggers read with `rho/triggers/list` send
-//! `rho/triggers/changed`. Shared settings send only an invalidation,
+//! `rho/triggers/changed`; the bot read with `rho/bot/get` sends
+//! `rho/bot/changed`. Shared settings send only an invalidation,
 //! `rho/shared/changed`, after `rho/shared/get`.
 //!
 //! For whole states published into a watch, a forwarder compares
@@ -29,11 +30,12 @@ use super::{notification, Forwarders};
 use crate::{
     jsonrpc,
     methods::{
-        ConfigChangedNotification, ConfigChangedParams, ConfigGetResponse, ConfigNamespace,
-        FinishedJobs, JobChangedNotification, JobChangedParams, JobListResponse,
-        ModelChangedNotification, ModelList, SharedChangedNotification, SharedChangedParams,
-        TriggerList, TriggersChangedNotification,
+        BotChangedNotification, BotState, ConfigChangedNotification, ConfigChangedParams,
+        ConfigGetResponse, ConfigNamespace, FinishedJobs, JobChangedNotification, JobChangedParams,
+        JobListResponse, ModelChangedNotification, ModelList, SharedChangedNotification,
+        SharedChangedParams, TriggerList, TriggersChangedNotification,
     },
+    server_bot::BotWatch,
     server_outbox::{Outbox, Outgoing},
     server_triggers::TriggerWatch,
 };
@@ -82,6 +84,7 @@ pub(super) enum Watched {
     Shared,
     Jobs,
     Triggers,
+    Bot,
 }
 
 /// A watched state's current forwarder.
@@ -180,6 +183,27 @@ impl Forwarders {
             (sent != next).then(|| {
                 notification::<TriggersChangedNotification>(next)
                     .expect("trigger notifications hold only JSON data")
+            })
+        });
+    }
+
+    /// Answers a `rho/bot/get` with `watch`'s current state through
+    /// `answer`, then forwards each later one that differs, as
+    /// [`Self::watch_models`] does.
+    ///
+    /// # Panics
+    ///
+    /// Outside a Tokio runtime.
+    pub(crate) fn watch_bot(
+        self: &Arc<Self>,
+        BotWatch(receiver): BotWatch,
+        outbox: Outbox,
+        answer: impl FnOnce(&BotState),
+    ) {
+        self.watch(Watched::Bot, receiver, outbox, answer, |sent, next| {
+            (sent != next).then(|| {
+                notification::<BotChangedNotification>(next)
+                    .expect("bot notifications hold only JSON data")
             })
         });
     }

@@ -13,6 +13,8 @@ mod antigravity_runtime;
 mod attach_previews;
 #[path = "support/tui_pty_attach_view.rs"]
 mod attach_view;
+#[path = "support/tui_pty_bedrock_login.rs"]
+mod bedrock_login;
 #[path = "support/claude_e2e.rs"]
 mod claude_e2e;
 #[path = "support/tui_pty_claude_runtime.rs"]

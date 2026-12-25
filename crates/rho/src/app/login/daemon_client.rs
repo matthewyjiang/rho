@@ -262,7 +262,18 @@ fn finished(auth: &str, outcome: LoginOutcome) -> anyhow::Result<()> {
         // the prompt said to approve it, so this claims the save, not the
         // approval.
         LoginOutcome::Succeeded => {
-            eprintln!("Saved the {auth} credential");
+            // An AWS login saves nothing: the AWS CLI keeps its session.
+            let aws_cli = rho_providers::provider::resolve_auth_mode(auth).is_some_and(|(_, mode)| {
+                matches!(
+                    mode.auth_kind,
+                    rho_providers::provider::ProviderAuthKind::AwsCli { .. }
+                )
+            });
+            if aws_cli {
+                eprintln!("Signed in with {auth}; the AWS CLI exports its credentials");
+            } else {
+                eprintln!("Saved the {auth} credential");
+            }
             Ok(())
         }
         LoginOutcome::Failed { message } => anyhow::bail!("{message}"),

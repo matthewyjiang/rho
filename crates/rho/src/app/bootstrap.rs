@@ -25,7 +25,7 @@ use super::acp;
 use super::browser_cli;
 use super::{
     agent_binding::{root_host_tools, AgentBinder, AgentInvocation, AgentRole, LaunchTools},
-    automation, cli_config,
+    automation, bot_cli, cli_config,
     config_repository::ConfigRepository,
     daemon_cli, doctor_cli, forge_cli, interactive, login, machines_cli, mcp_cli, plugins_cli,
     session_runtime::LeftOut,
@@ -233,6 +233,11 @@ async fn dispatch_early_command(cli: &Cli) -> anyhow::Result<EarlyDispatch> {
     if let Some(Command::Machines { command, json }) = &cli.command {
         return Ok(EarlyDispatch::Handled(
             machines_cli::run(command.clone(), *json).await,
+        ));
+    }
+    if let Some(Command::Bot { command, json }) = &cli.command {
+        return Ok(EarlyDispatch::Handled(
+            bot_cli::run(command.clone(), *json).await,
         ));
     }
     if let Some(Command::Triggers { command, json }) = &cli.command {

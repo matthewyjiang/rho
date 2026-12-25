@@ -39,7 +39,13 @@ fn authentication_rows_show_signed_in_and_active_modes() {
     let store = MemoryCredentialStore::default();
     save_provider_api_key(&store, "openai", "sk-test").unwrap();
 
-    let checks = authentication_checks(&store, "anthropic", "anthropic-api-key", &|_| false);
+    let checks = authentication_checks(
+        &store,
+        "anthropic",
+        "anthropic-api-key",
+        &|_| false,
+        &|_| false,
+    );
 
     assert_eq!(
         auth_check(&checks, "api-key"),
@@ -67,7 +73,7 @@ fn authentication_rows_show_signed_in_and_active_modes() {
         )
     );
 
-    let inactive = authentication_checks(&store, "openai", "api-key", &|_| false);
+    let inactive = authentication_checks(&store, "openai", "api-key", &|_| false, &|_| false);
     assert_eq!(auth_check(&inactive, "anthropic-api-key"), None);
 
     let optional_host = provider::providers()
@@ -85,6 +91,7 @@ fn authentication_rows_show_signed_in_and_active_modes() {
         "openai",
         "anthropic-api-key",
         &|_| false,
+        &|_| false,
     );
     assert_eq!(
         auth_check(&mismatched, "api-key").map(|check| check.status),
@@ -92,7 +99,13 @@ fn authentication_rows_show_signed_in_and_active_modes() {
     );
     assert_eq!(auth_check(&mismatched, "anthropic-api-key"), None);
 
-    let from_env = authentication_checks(&store, "openai", "api-key", &|mode| mode == "api-key");
+    let from_env = authentication_checks(
+        &store,
+        "openai",
+        "api-key",
+        &|mode| mode == "api-key",
+        &|_| false,
+    );
     assert_eq!(
         auth_check(&from_env, "api-key").map(|check| check.summary.as_str()),
         Some("authenticated via environment")
@@ -537,4 +550,28 @@ fn model_prompt_problems_fail_only_for_the_selected_model() {
             }
         }
     }
+}
+
+// Covers: an AWS login, which stores nothing, shows as authenticated only
+// once Bedrock is set up, and warns as missing when it is the active mode
+// without that.
+// Owner: pure unit (no process env)
+#[test]
+fn an_aws_login_counts_only_once_bedrock_is_set_up() {
+    let store = MemoryCredentialStore::default();
+    let status = |active: &str, set_up: bool| {
+        let checks = authentication_checks(&store, "aws-bedrock", active, &|_| false, &|auth| {
+            !set_up && auth == "aws-login"
+        });
+        auth_check(&checks, "aws-login").map(|check| (check.status, check.summary.clone()))
+    };
+    assert_eq!(status("aws-bedrock-api-key", false), None);
+    assert_eq!(
+        status("aws-login", false),
+        Some((DoctorStatus::Warn, "missing".into()))
+    );
+    assert_eq!(
+        status("aws-bedrock-api-key", true),
+        Some((DoctorStatus::Ok, "authenticated".into()))
+    );
 }

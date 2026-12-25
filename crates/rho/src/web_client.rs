@@ -1,7 +1,8 @@
-//! What rho's clients for URLs someone else chose share: `tools::web`'s
-//! fetches and the daemon's `rho/forge/fetch`. Each follows no redirect on
-//! its own, so a 3xx can't carry a request to a host its caller never
-//! checked, and all use one TLS configuration ([`TLS_CONFIG`]).
+//! What rho's clients that may ask only the hosts their caller checked
+//! share: `tools::web`'s fetches, the daemon's `rho/forge/fetch` and its
+//! Discord bot. Each follows no redirect on its own, so a 3xx can't carry a
+//! request to another host, and all check certificates by one TLS
+//! configuration ([`TLS_CONFIG`]).
 
 use std::sync::{Arc, LazyLock};
 
@@ -34,9 +35,23 @@ fn rustls_client_config() -> Option<rustls::ClientConfig> {
 /// caller checks a redirect's URL itself, and sets its own timeouts and
 /// proxies.
 pub(crate) fn no_redirect_builder() -> reqwest::ClientBuilder {
+    with_tls(TLS_CONFIG.clone())
+}
+
+/// [`no_redirect_builder`] for a connection that is upgraded to a WebSocket,
+/// which only HTTP/1.1 can be.
+pub(crate) fn upgrade_builder() -> reqwest::ClientBuilder {
+    let mut tls = TLS_CONFIG.clone();
+    if let Some(tls) = &mut tls {
+        tls.alpn_protocols = vec![b"http/1.1".to_vec()];
+    }
+    with_tls(tls).http1_only()
+}
+
+fn with_tls(tls: Option<rustls::ClientConfig>) -> reqwest::ClientBuilder {
     let builder = crate::reqwest_client_builder().redirect(reqwest::redirect::Policy::none());
-    match TLS_CONFIG.as_ref() {
-        Some(tls) => builder.tls_backend_preconfigured(tls.clone()),
+    match tls {
+        Some(tls) => builder.tls_backend_preconfigured(tls),
         None => builder,
     }
 }

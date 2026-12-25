@@ -19,10 +19,8 @@ use crate::app::pull_requests::{
 };
 #[cfg(unix)]
 use crate::{
-    app::{
-        pull_requests::service::{PullRequests, ShowRead, ShowTarget},
-        user_login::UserLogin,
-    },
+    app::pull_requests::service::{PullRequests, ShowRead, ShowTarget},
+    daemon::user_login::UserLogin,
     executable::write_program,
 };
 use crate::{config::ForgesConfig, git::test_git::git};

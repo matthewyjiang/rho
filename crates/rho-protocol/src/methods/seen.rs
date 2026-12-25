@@ -21,7 +21,10 @@ use super::SessionId;
 /// Say that a person saw a session: it is on screen in a client they are
 /// looking at. A client calls it when it shows the session, when it gets
 /// the person's attention back with the session showing, and when a turn
-/// of the session ends while it shows. A daemon that does not name
+/// of the session ends while it shows, each time and whether or not the
+/// session is Done: it also says that the person came back, after which
+/// the daemon may push what waits on the session's surfaces again
+/// ([`super::JobSummary::waiting`]). A daemon that does not name
 /// [`super::DaemonFeature::SessionSeen`] answers
 /// [`crate::ErrorCode::MethodNotFound`].
 pub const SESSION_SEEN: &str = "rho/session/seen";
@@ -41,9 +44,9 @@ pub struct SessionSeen {
     pub turn_ended_at_ms: Option<u64>,
     /// When a person last saw the session after its last turn ended
     /// ([`SESSION_SEEN`]). Absent until one did, and again once the next
-    /// turn starts or queues. Seeing a session that is not Done changes
-    /// nothing, this included: a turn under way when the person looks away
-    /// is Done once it ends.
+    /// turn starts or queues. Seeing a session that is not Done leaves
+    /// this as it was: a turn under way when the person looks away is Done
+    /// once it ends.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub seen_at_ms: Option<u64>,
 }

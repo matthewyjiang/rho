@@ -60,7 +60,7 @@ pub(super) fn running(pid: libc::pid_t) -> bool {
 /// Kills the process groups of the sleepers still running when dropped, so
 /// a failed test, whose daemon the harness kills without a stop, leaves
 /// none behind. Each sleeper's group is its tool's.
-struct Sleepers(Vec<libc::pid_t>);
+pub(super) struct Sleepers(pub(super) Vec<libc::pid_t>);
 
 impl Drop for Sleepers {
     fn drop(&mut self) {
