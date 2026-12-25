@@ -50,8 +50,16 @@ impl TriggerHost for Host {
 
     fn check_environment<'a>(
         &'a self,
-        _session: Option<&'a SessionId>,
+        session: Option<&'a SessionId>,
     ) -> Pin<Box<dyn Future<Output = ProcessEnvironment> + Send + 'a>> {
-        Box::pin(async { ProcessEnvironment::InheritAll })
+        // Another for each session, as the daemon's.
+        Box::pin(async move {
+            match session {
+                None => ProcessEnvironment::InheritAll,
+                Some(session) => ProcessEnvironment::InheritExcept {
+                    variable_names: vec![session.to_string()],
+                },
+            }
+        })
     }
 }

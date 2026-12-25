@@ -193,8 +193,11 @@ impl TriggerTool {
     async fn asks(&self, call: &Call) -> Result<Vec<CapabilityRequest>, ToolError> {
         match call {
             Call::List => Ok(Vec::new()),
-            Call::Add(trigger) | Call::Run(trigger) | Call::Resume(trigger) => {
-                self.asks_to_run(trigger).await
+            Call::Add(trigger) => self.asks_to_run(trigger, Some(self.inbox.session())).await,
+            Call::Run(trigger) | Call::Resume(trigger) => {
+                let added_by = self.inbox.triggers().added_by(&trigger.name);
+                let added_by = added_by.map_err(refused)?;
+                self.asks_to_run(trigger, added_by.as_ref()).await
             }
             Call::Pause(trigger) | Call::Remove(trigger) if self.inbox.owns(&trigger.name) => {
                 Ok(Vec::new())
@@ -204,9 +207,13 @@ impl TriggerTool {
         }
     }
 
-    /// What a run of `trigger` does: its check, and the session it goes to
-    /// unless that is this one.
-    async fn asks_to_run(&self, trigger: &Trigger) -> Result<Vec<CapabilityRequest>, ToolError> {
+    /// What a run of `trigger`, `added_by` a session's agent or a person,
+    /// does: its check, and the session it goes to unless that is this one.
+    async fn asks_to_run(
+        &self,
+        trigger: &Trigger,
+        added_by: Option<&SessionId>,
+    ) -> Result<Vec<CapabilityRequest>, ToolError> {
         let triggers = self.inbox.triggers();
         let folder = triggers.folder(&trigger.target).map_err(refused)?;
         let mut capabilities = Vec::new();
@@ -216,13 +223,13 @@ impl TriggerTool {
                 "this session may not run commands, so its triggers have no check",
             ));
         }
-        let own = self.inbox.session();
-        if let Some(execution) = triggers.check_of(trigger, &folder, own).await {
+        if let Some(execution) = triggers.check_of(trigger, &folder, added_by).await {
             capabilities.push(CapabilityRequest::process(
                 execution,
                 CapabilitySource::built_in_tool(NAME),
             ));
         }
+        let own = self.inbox.session();
         if !matches!(&trigger.target, TriggerTarget::Session { session } if session == own) {
             capabilities.push(self.asks_to_reach(trigger).await?);
         }

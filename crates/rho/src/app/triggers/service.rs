@@ -258,6 +258,12 @@ impl Triggers {
         self.book().trigger(name)
     }
 
+    /// The session whose agent added the trigger `name`; `None` for a
+    /// person's.
+    pub(crate) fn added_by(&self, name: &str) -> Result<Option<SessionId>, Refused> {
+        self.book().added_by(name)
+    }
+
     /// The folder a trigger that sends to `target` runs its check in.
     pub(crate) fn folder(&self, target: &TriggerTarget) -> Result<PathBuf, Refused> {
         match target {
@@ -275,16 +281,16 @@ impl Triggers {
         }
     }
 
-    /// `trigger`'s check, if it has one, as it runs in `folder` for the agent
-    /// of `session`.
+    /// `trigger`'s check, if it has one, as it runs in `folder` for a trigger
+    /// `added_by` a session's agent or a person.
     pub(crate) async fn check_of(
         &self,
         trigger: &Trigger,
         folder: &Path,
-        session: &SessionId,
+        added_by: Option<&SessionId>,
     ) -> Option<ProcessExecution> {
         let command = trigger.check.as_ref()?;
-        Some(self.execution(command, folder, Some(session)).await)
+        Some(self.execution(command, folder, added_by).await)
     }
 
     async fn execution(
@@ -390,6 +396,11 @@ impl Triggers {
         folder: &Path,
         added_by: Option<&SessionId>,
     ) -> Result<String, String> {
+        if let Some(session) = added_by {
+            // Never without the limits of a session that had some.
+            self.rights(session)
+                .map_err(|unknown| unknown.to_string())?;
+        }
         check::run(&self.execution(command, folder, added_by).await).await
     }
 

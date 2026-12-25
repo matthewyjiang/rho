@@ -121,6 +121,12 @@ impl Book {
         self.get(name).map(|record| record.trigger.clone())
     }
 
+    /// The session whose agent added the trigger `name`; `None` for a
+    /// person's.
+    pub(super) fn added_by(&self, name: &str) -> Result<Option<SessionId>, Refused> {
+        self.get(name).map(|record| record.added_by.clone())
+    }
+
     /// Refuses an agent a trigger woke, until a person speaks.
     fn may_change(&self, by: By<'_>) -> Result<(), Refused> {
         match by {
