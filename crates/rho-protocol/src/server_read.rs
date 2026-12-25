@@ -389,7 +389,8 @@ type Queued = Pin<Box<dyn Future<Output = ()> + Send>>;
 
 /// The connection's ordered lane: one task, started with its first call,
 /// that runs each call it is handed once the one before it has answered.
-/// It holds one call per request read, and ends once the reader stops, after the calls it holds.
+/// It holds one call per request read, and ends once the reader stops, after
+/// the calls it holds.
 #[derive(Default)]
 struct Lane {
     queue: Option<mpsc::UnboundedSender<Queued>>,
