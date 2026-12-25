@@ -297,7 +297,7 @@ pub(super) async fn connect_starting(
 /// answers again after a restart in place, waiting up to
 /// [`DAEMON_RESTART_TIMEOUT`] for both, declaring what `connect_as` does.
 /// Never starts one.
-pub(super) async fn request_restarted<M: rho_protocol::Method>(
+pub(super) async fn request_restarted<M: rho_protocol::methods::Method>(
     connect_as: ConnectAs,
     params: &M::Params,
 ) -> Result<

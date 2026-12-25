@@ -205,6 +205,7 @@ impl OwnService {
                 files.save_private(text)?;
                 if was_enabled {
                     platform::register_own_service(&files, &self.paths, daemon)?;
+                    platform::start_own_service(&files)?;
                 } else {
                     platform::unregister_own_service(&files, &self.paths, daemon)?;
                     platform::disable_own_service(&files)?;

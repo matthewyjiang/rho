@@ -55,13 +55,16 @@ pub(crate) fn is_copy(executable: &Path, copies: &Path) -> bool {
     copies.is_some() && executable.parent().and_then(dir) == copies
 }
 
-/// Whether `image`, a process's executable, is a rho: `rho` itself, or one of
-/// the copies in `copies`.
+/// Whether `image`, a process's executable, is a rho: `rho` itself, also one
+/// an update moved aside as `rho.old-…` while it ran, or one of the copies in
+/// `copies`.
 pub(crate) fn runs_rho(image: &Path, copies: &Path) -> bool {
-    image
-        .file_stem()
-        .is_some_and(|stem| stem.eq_ignore_ascii_case("rho"))
-        || is_copy(image, copies)
+    let named_rho = image.file_name().is_some_and(|name| {
+        let name = name.to_string_lossy();
+        let program = name.split_once('.').map_or(&*name, |(program, _)| program);
+        program.eq_ignore_ascii_case("rho")
+    });
+    named_rho || is_copy(image, copies)
 }
 
 /// `rho-<length>-<modified ns>`, keeping `executable`'s extension.
