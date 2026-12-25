@@ -8098,7 +8098,7 @@
           "description": "The repository it is in; absent outside one, as for a folder that\nis gone or one git cannot read, and with an `error`."
         },
         "repos": {
-          "description": "For a folder in no repository, the repositories it holds up to two\nfolders below `project`, such as `<project>/<repo>` and\n`<project>/src/<repo>`, most recently used first. Hidden folders and\nsymlinks are passed over, and a repository's own folders are not\nsearched. A bare one, which has no files checked out, is left out and\nits worktrees there are held like any other. A client asks [`GIT_DIFF`] of each for its changes. Absent\notherwise, and from a daemon before it.",
+          "description": "For a folder in no repository, the repositories it holds up to two\nfolders below `project`, such as `<project>/<repo>` and\n`<project>/src/<repo>`, most recently used first. Hidden folders and\nsymlinks are passed over, and a repository's own folders are not\nsearched. A bare one, which has no files checked out, is left out and\nits worktrees there are held like any other. A client asks\n[`GIT_DIFF`] of each for its changes. Absent otherwise, and from a\ndaemon before it.",
           "items": {
             "$ref": "#/$defs/GitFolderRepo"
           },
