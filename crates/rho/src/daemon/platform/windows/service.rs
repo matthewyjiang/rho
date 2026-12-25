@@ -115,6 +115,8 @@ pub(in crate::daemon) fn running_service(
     Ok(registered.then_some(RunningService {
         pid: None,
         foreign_setting: None,
+        // Task Scheduler runs its own copy.
+        linked: false,
         starts_itself: true,
     }))
 }

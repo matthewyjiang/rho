@@ -68,6 +68,8 @@ pub(super) enum Reason {
     OlderRho,
     #[error("it uses a setting rho can't take over: {0}")]
     Setting(String),
+    #[error("its service file is a link")]
+    Linked,
     #[error("its service is not enabled")]
     NotEnabled,
     #[error("it runs another rho: {}", .0.display())]
@@ -123,6 +125,9 @@ fn check_one(server: &OldServer, machine: &Machine, shared: &mut Shared) -> Resu
         NoService::Unchecked => Reason::Unchecked,
     })?;
     let Noted { note, this_rho } = server.noted.as_ref().ok_or(Reason::OlderRho)?;
+    if service.linked {
+        return Err(Reason::Linked);
+    }
     if let Some(setting) = &service.foreign_setting {
         return Err(Reason::Setting(setting.clone()));
     }

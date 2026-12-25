@@ -35,6 +35,7 @@ fn service(name: &str, pid: Option<u32>, set_up_on: Option<u16>) -> KnownService
         running: RunningService {
             pid,
             foreign_setting: None,
+            linked: false,
             starts_itself: true,
         },
         set_up_on: set_up_on.map(|port| ([127, 0, 0, 1], port).into()),

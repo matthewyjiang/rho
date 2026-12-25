@@ -132,6 +132,8 @@ pub(crate) struct RunningService {
     /// The first thing about it that rho's own service would lose, as a
     /// person reads it. Never a value that could be a secret.
     pub(crate) foreign_setting: Option<String>,
+    /// Whether its definition is a link, to a file that something else keeps.
+    pub(crate) linked: bool,
     /// Whether the manager starts it at login or boot.
     pub(crate) starts_itself: bool,
 }

@@ -513,6 +513,7 @@ These two servers date from before the daemon could listen itself. While one run
 | `it runs an older rho; restart it` | It started before an update it can't see. |
 | `it runs another rho: <path>` | Another installed `rho` runs it. |
 | `it uses a setting rho can't take over: <setting>` | You changed its unit, agent or task in a way Rho's service can't keep. |
+| `its service file is a link` | Something else keeps that file, such as a dotfiles folder. Rho wouldn't replace what it links to. |
 | `it sets <variable>` | Its service trusts projects' code through that variable, and the daemon's other clients shouldn't get that. |
 | `it uses another credential store` | Its tokens are in another store than the daemon's. |
 | `its name or limits differ from rho's own MCP server` | One daemon has one MCP name and one set of limits. |

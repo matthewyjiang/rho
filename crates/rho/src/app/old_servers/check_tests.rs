@@ -30,6 +30,7 @@ fn server(note: Note) -> OldServer {
         service: Ok(RunningService {
             pid: Some(note.pid),
             foreign_setting: None,
+            linked: false,
             starts_itself: true,
         }),
         noted: Some(Noted {
@@ -72,7 +73,7 @@ fn named(name: &str) -> Settings {
 #[test]
 fn an_old_server_is_left_for_anything_that_would_differ() {
     type Change = fn(&mut OldServer, &mut Machine);
-    let cases: [(&str, Change, Option<Reason>); 16] = [
+    let cases: [(&str, Change, Option<Reason>); 17] = [
         ("nothing differs", |_, _| {}, None),
         (
             "started by hand",
@@ -90,6 +91,16 @@ fn an_old_server_is_left_for_anything_that_would_differ() {
                 server.service.as_mut().unwrap().foreign_setting = Some("MemoryMax".to_owned());
             },
             Some(Reason::Setting("MemoryMax".to_owned())),
+        ),
+        (
+            "a link",
+            |server, _| {
+                let service = server.service.as_mut().unwrap();
+                service.linked = true;
+                // By way of the link, systemd names another file.
+                service.foreign_setting = Some("/etc/rho-mcp.service".to_owned());
+            },
+            Some(Reason::Linked),
         ),
         (
             "started once",

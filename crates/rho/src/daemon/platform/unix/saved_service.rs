@@ -26,11 +26,10 @@ pub(in crate::daemon) fn running_service(
     let Some((pid, foreign)) = running else {
         return Ok(None);
     };
-    // A link leads to a file that something else keeps.
-    let linked = !fs::symlink_metadata(&service.definition)?.is_file();
     Ok(Some(RunningService {
         pid: Some(pid),
-        foreign_setting: linked.then(|| "its file is a link".to_owned()).or(foreign),
+        foreign_setting: foreign,
+        linked: fs::symlink_metadata(&service.definition)?.is_symlink(),
         starts_itself: own_service_enabled(service)?,
     }))
 }
