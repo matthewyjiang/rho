@@ -545,7 +545,7 @@ The error names the cause rho found and how to fix it:
 
 ## Tool output limit
 
-`output.max_output_bytes` is how much output Rho keeps from [tool](/tools-workspace) calls such as command output, file reads, and loaded skills. It defaults to `64000` and must be at least `1`.
+`output.max_output_bytes` is how much output Rho keeps from [tool](/tools-workspace) calls such as command output, file reads, and loaded skills. It defaults to `64000` and must be at least `1`. A longer command output keeps its start, more of its end, and its exit code, with a line where the middle was that says how many bytes are left out. A limit of only a few hundred bytes can cut these too.
 
 `max_tool_output_lines` in `~/.rho/clients/tui.toml` is how many wrapped screen rows of a tool card show inline before the TUI collapses the rest. A shell card keeps the start and more of the end of its output, where errors are; other cards keep the start. It defaults to `10` and must be at least `1`. Delegated agent prompts use the same limit: they stream from the beginning, then keep a stable collapsed preview. Click the card or press `Ctrl+O` to expand the full prompt while it streams or after launch. Once the agent starts or finishes, run receipts and results appear before the prompt so they remain visible when collapsed.
 
