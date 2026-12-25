@@ -403,6 +403,11 @@ impl SessionRuntime {
         self.build.host.environment.project_trust()
     }
 
+    /// Who is told what hooks the session misses.
+    pub(crate) fn hooks_watch(&self) -> &crate::hooks::Watch {
+        self.build.host.environment.watch()
+    }
+
     /// The root the session's tools resolve paths against: the workspace
     /// as the permission layer canonicalized it.
     pub(crate) fn workspace_root(&self) -> &Path {

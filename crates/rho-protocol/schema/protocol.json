@@ -21963,7 +21963,7 @@
           "type": "array"
         },
         "missing": {
-          "description": "What the session runs without because a hooks file is wrong, as its\nhooks report lists it ([`super::SessionHooksReport::missing`]), which\na daemon refuses during a turn. A client that shows it tells the\nperson at once. Empty from a daemon of an earlier minor, and for a\nsession the client only observes.",
+          "description": "What the session runs without because a hooks file is wrong, as its\nhooks report lists it ([`super::SessionHooksReport::missing`]), which\na daemon refuses during a turn. A client that shows it tells the\nperson at once. Empty from a daemon of an earlier minor, on an\nobserve of a session that is neither loaded nor written by a run\nunder way of a subagent or a workflow's agent, and for a run on an\nexternal agent runtime, which runs none of Rho's hooks.",
           "items": {
             "$ref": "#/$defs/MissingHook"
           },
