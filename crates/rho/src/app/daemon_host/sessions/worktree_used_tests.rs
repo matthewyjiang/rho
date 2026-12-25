@@ -326,3 +326,95 @@ async fn commits_in_a_checkout_for_a_read_are_not_lost() {
         .await;
     assert_eq!(opened.unwrap(), Restored::OnBranch);
 }
+
+/// A session whose worktree was removed, and git killed amid the files as it
+/// was added back. Gives the session's job.
+async fn killed_adding_back(fixture: &Fixture) -> JobRecord {
+    fixture.prune(Prune::Now).await;
+    let branch = &fixture.owner.worktree.as_ref().unwrap().branch;
+    let path = fixture.path.to_str().unwrap();
+    // As git leaves it: locked in its own words, and no index yet.
+    let add = ["worktree", "add", "--quiet", "--no-checkout", path, branch];
+    git(&fixture.repository, &add);
+    let lock = ["worktree", "lock", "--reason", "initializing", path];
+    git(&fixture.repository, &lock);
+    fixture.sessions.jobs.get(&fixture.owner.id).unwrap()
+}
+
+// Covers: a half-added worktree someone moved, with a link in its place, stays
+// as it is: git may be at work behind the link, unseen. Moved back, it is made
+// again.
+// Owner: daemon worktree cleanup (adding a session's worktree back).
+#[cfg(unix)]
+#[tokio::test]
+async fn a_half_added_worktree_behind_a_link_is_left_alone() {
+    let fixture = Fixture::new().await;
+    let mut owner = killed_adding_back(&fixture).await;
+    let moved = fixture.home.path().join("moved");
+    std::fs::rename(&fixture.path, &moved).unwrap();
+    std::os::unix::fs::symlink(&moved, &fixture.path).unwrap();
+    std::fs::create_dir(moved.join("empty")).unwrap();
+
+    let sessions = &fixture.sessions;
+    let opened = sessions.restore_worktree(&mut owner, Restore::Turns).await;
+
+    assert!(opened.is_err());
+    assert!(fixture.path.is_symlink() && moved.join("empty").exists());
+    std::fs::remove_file(&fixture.path).unwrap();
+    std::fs::rename(&moved, &fixture.path).unwrap();
+    let again = sessions.restore_worktree(&mut owner, Restore::Turns).await;
+    assert_eq!(again.unwrap(), Restored::OnBranch);
+}
+
+// Covers: a session's worktree whose adding back was killed while git wrote
+// the files is made again, also when its folder is gone; not when someone's
+// file is there, which stays until it is moved away.
+// Owner: daemon worktree cleanup (adding a session's worktree back).
+#[tokio::test]
+async fn a_worktree_git_was_killed_adding_back_comes_back() {
+    let cases: [(&str, Other, bool); 4] = [
+        ("killed", |_| {}, true),
+        (
+            "killed, some files there",
+            |fixture| {
+                let file = ".gitignore";
+                std::fs::copy(fixture.repository.join(file), fixture.path.join(file)).unwrap();
+            },
+            true,
+        ),
+        (
+            "its folder is gone",
+            |fixture| std::fs::remove_dir_all(&fixture.path).unwrap(),
+            true,
+        ),
+        (
+            "someone's file",
+            |fixture| std::fs::write(fixture.path.join("notes.txt"), "notes").unwrap(),
+            false,
+        ),
+    ];
+    for (case, then, comes_back) in cases {
+        let fixture = Fixture::new().await;
+        let mut owner = killed_adding_back(&fixture).await;
+        then(&fixture);
+
+        let sessions = &fixture.sessions;
+        let opened = sessions.restore_worktree(&mut owner, Restore::Turns).await;
+
+        if !comes_back {
+            assert!(opened.is_err(), "{case}");
+            let read = sessions.restore_worktree(&mut owner, Restore::Reading);
+            assert_eq!(read.await.unwrap(), Restored::Nothing, "{case}");
+            let notes = std::fs::read_to_string(fixture.path.join("notes.txt"));
+            assert_eq!(notes.unwrap(), "notes", "{case}");
+            std::fs::rename(&fixture.path, fixture.home.path().join("moved")).unwrap();
+            let again = sessions.restore_worktree(&mut owner, Restore::Turns).await;
+            assert_eq!(again.unwrap(), Restored::OnBranch, "{case}");
+            continue;
+        }
+        assert_eq!(opened.unwrap(), Restored::OnBranch, "{case}");
+        assert_eq!(git(&fixture.path, &["status", "--porcelain"]), "", "{case}");
+        let listed = git(&fixture.repository, &["worktree", "list", "--porcelain"]);
+        assert!(!listed.contains("locked"), "{case}: {listed}");
+    }
+}

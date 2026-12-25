@@ -28,7 +28,10 @@ use super::{
 use crate::{
     app::daemon_host::jobs::{unix_now, JobRecord, JobSubject, Presence, Removed},
     session::Session as StoredSession,
-    worktree::{identify, is_opening_in, on_no_branch, survey, Folder, Head, Made, Unfit},
+    worktree::{
+        git_dir_of, identify, is_opening_in, on_no_branch, survey, Folder, Head, Made, ToBringBack,
+        Unfit, WorktreeError,
+    },
 };
 
 /// From when on work in a folder keeps it, in Unix seconds.
@@ -136,6 +139,34 @@ impl Sessions {
                 "kept the checkout a read of a session added"
             );
         }
+    }
+
+    /// Takes away what is left at `worktree`, removed at `commit`, of adding it
+    /// back when that was killed ([`ToBringBack::take_half_added`]).
+    pub(super) async fn take_half_added(
+        &self,
+        worktree: &SessionWorktree,
+        commit: &str,
+        git_dir: Option<&Path>,
+    ) -> Result<(), WorktreeError> {
+        let git_dir = match git_dir {
+            Some(git_dir) => git_dir.to_owned(),
+            None => git_dir_of(&worktree.origin).await?,
+        };
+        let half = ToBringBack {
+            folder: &worktree.path,
+            place: Path::new(""),
+            git_dir: &git_dir,
+            commit,
+            branch: Some(&worktree.branch),
+        };
+        let mut left = Vec::new();
+        let taken = half.take_half_added(&mut left).await;
+        for left in left {
+            // Logged there, and tried again later.
+            let _ = self.delete_or_sweep_later(left).await;
+        }
+        taken
     }
 
     /// Removes the checkout in the place of `record`'s worktree, which the

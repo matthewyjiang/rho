@@ -254,6 +254,11 @@ impl Sessions {
             .await
             .map_err(failed)?;
         let worktree = &resolved;
+        let half = self.take_half_added(worktree, &removed.commit, removed.git_dir.as_deref());
+        // To read, what is there will do.
+        if let (Err(error), Restore::Turns) = (half.await, purpose) {
+            return Err(failed(error));
+        }
         if crate::worktree::present(&worktree.path).map_err(failed)? {
             let removed = self.remove_checkout(record, worktree).await;
             match (removed, purpose) {
