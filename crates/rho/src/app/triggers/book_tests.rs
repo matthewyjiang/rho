@@ -67,6 +67,16 @@ fn book_of(triggers: impl IntoIterator<Item = Trigger>) -> Book {
     book
 }
 
+/// What came of opening the session of the run of `name`.
+fn opened(book: &mut Book, name: &str, opened: Opened, now: u64) {
+    let run = Undelivered {
+        name: name.to_owned(),
+        to: Destination::Session(session("home")),
+        opened_for: book.get(name).unwrap().opened_for(),
+    };
+    book.opened(&run, opened, now);
+}
+
 /// Runs the check of `name`, which prints `printed`.
 fn check(book: &mut Book, name: &str, printed: &str) -> Result<Checked, Refused> {
     let Step::Check(check) = book.run(name, None, MAX_BYTES, NOW)? else {
@@ -279,20 +289,17 @@ fn only_new_lines_of_a_check_that_worked_make_a_run() {
 #[test]
 fn a_run_opens_its_session_once() {
     let mut book = book_of([fresh("daily")]);
-    let new = Undelivered {
-        name: "daily".into(),
-        to: Destination::New {
-            folder: PathBuf::from("/work"),
-            parent: None,
-            max_mode: None,
-            last: None,
-        },
+    let new = Destination::New {
+        folder: PathBuf::from("/work"),
+        parent: None,
+        max_mode: None,
+        last: None,
     };
     book.run("daily", None, MAX_BYTES, NOW).unwrap();
-    assert_eq!(book.undelivered(), [new]);
+    assert_eq!(book.undelivered()[0].to, new);
     book.opening("daily", NOW);
     assert_eq!(book.undelivered(), []);
-    book.opened("daily", Opened::Session(session("first")), NOW);
+    opened(&mut book, "daily", Opened::Session(session("first")), NOW);
     assert_eq!(book.undelivered(), []);
     book.run("daily", None, MAX_BYTES, NOW).unwrap();
     let again = Destination::Session(session("first"));
@@ -351,7 +358,7 @@ fn a_run_outlives_the_session_opened_for_it() {
 
     let first = session("first");
     book.opening("ci", NOW);
-    book.opened("ci", Opened::Session(first.clone()), NOW);
+    opened(&mut book, "ci", Opened::Session(first.clone()), NOW);
     let runs = book.take(&first, NOW);
     book.give_back(&runs);
     book.forget(&first);
@@ -371,7 +378,7 @@ fn a_run_outlives_the_session_opened_for_it() {
     );
     let second = session("second");
     book.opening("ci", NOW);
-    book.opened("ci", Opened::Session(second.clone()), NOW);
+    opened(&mut book, "ci", Opened::Session(second.clone()), NOW);
     assert_eq!(book.take(&second, NOW)[0].text, "one\ntwo\n");
 }
 
@@ -403,7 +410,7 @@ fn a_run_not_opened_is_tried_again_though_its_check_finds_nothing_new() {
     let mut book = book_of([checked("ci")]);
     check(&mut book, "ci", "one\n").unwrap();
     book.opening("ci", NOW);
-    book.opened("ci", Opened::Failed("no config".into()), NOW);
+    opened(&mut book, "ci", Opened::Failed("no config".into()), NOW);
     assert_eq!(book.undelivered(), []);
     book.end_wait("ci");
     assert_eq!(check(&mut book, "ci", "one\n"), Ok(Checked::Waits));
@@ -446,7 +453,7 @@ fn tries_less_and_less(every: u64) {
     };
     for _ in 0..9 {
         minutes.push(tried(&mut book, &mut now));
-        book.opened("ci", Opened::Failed("no config".into()), now);
+        opened(&mut book, "ci", Opened::Failed("no config".into()), now);
     }
     assert_eq!(minutes, [every, 1, 2, 4, 8, 16, 32, 60, 60]);
 
@@ -464,7 +471,7 @@ fn tries_less_and_less(every: u64) {
     book.opening("ci", now);
     // It counts once its session opens, also when Rho stopped meanwhile.
     for mut book in [restarted(&book), book] {
-        book.opened("ci", Opened::Session(session("new")), now);
+        opened(&mut book, "ci", Opened::Session(session("new")), now);
         let runs = book.take(&session("new"), now);
         book.taken(&session("new"), &runs);
         let held = LimitReached::Runs {
@@ -486,7 +493,7 @@ fn a_run_whose_turn_failed_is_shown_for_a_day_and_told_to_the_next() {
     let read = |book: &mut Book, by: &SessionId, now: u64| {
         book.run("ci", None, MAX_BYTES, now).unwrap();
         book.opening("ci", now);
-        book.opened("ci", Opened::Session(by.clone()), now);
+        opened(book, "ci", Opened::Session(by.clone()), now);
         let runs = book.take(by, now);
         book.taken(by, &runs);
         runs[0].unfinished.clone()
@@ -672,7 +679,7 @@ fn a_run_that_brings_rho_down_is_given_up() {
         let runs = book.take(&home, NOW);
         book.give_back(&runs);
         book.opening("ci", NOW);
-        book.opened("ci", Opened::Busy, NOW);
+        opened(&mut book, "ci", Opened::Busy, NOW);
         book = restarted(&book);
     }
     for _ in 0..TRIES {
@@ -702,7 +709,7 @@ fn a_run_taken_as_its_session_opens_is_sent_once() {
     check(&mut book, "ci", "one\n").unwrap();
     book.opening("ci", NOW);
     let runs = book.take(&home, NOW);
-    book.opened("ci", Opened::Session(home.clone()), NOW);
+    opened(&mut book, "ci", Opened::Session(home.clone()), NOW);
     book.taken(&home, &runs);
     assert!(taken(&mut book).is_empty());
 }
@@ -813,4 +820,44 @@ fn an_approval_does_not_cover_a_more_permissive_mode() {
     let now = add_as(PermissionMode::Bypass);
     assert_eq!(book.is_still(&allowed), Err(Refused::Changed("ci".into())));
     assert_eq!(book.is_still(&now), Ok(()));
+}
+
+// Covers: a run of a trigger that was replaced read in the session opened for
+// what it was before, in the mode of whoever added that; a session lost to a
+// change that leaves who added it and the mode
+// Owner: pure unit
+#[test]
+fn a_replaced_triggers_run_gets_a_session_opened_for_what_it_is_now() {
+    let home = session("home");
+    let (before, after) = (session("before"), session("after"));
+    let agent = By::Agent(&home);
+    for (first, second) in [(By::Person, agent), (agent, By::Person)] {
+        for replaced_while_opening in [true, false] {
+            let mut book = Book::default();
+            add(&mut book, fresh("ci"), first).unwrap();
+            book.run("ci", None, MAX_BYTES, NOW).unwrap();
+            let old = book.undelivered().remove(0);
+            book.opening("ci", NOW);
+            if replaced_while_opening {
+                add(&mut book, fresh("ci"), second).unwrap();
+                book.opened(&old, Opened::Session(before.clone()), NOW);
+            } else {
+                book.opened(&old, Opened::Session(before.clone()), NOW);
+                let mut reworded = fresh("ci");
+                reworded.prompt = "Look again.".to_owned();
+                add(&mut book, reworded, first).unwrap();
+                assert_eq!(book.destination("ci"), Some(&before));
+                add(&mut book, fresh("ci"), second).unwrap();
+            }
+            assert_eq!(book.take(&before, NOW), []);
+            let new = book.undelivered().remove(0);
+            let Destination::New { parent, .. } = &new.to else {
+                panic!("{new:?}");
+            };
+            assert_eq!(parent.as_ref(), second.agent());
+            book.opening("ci", NOW);
+            book.opened(&new, Opened::Session(after.clone()), NOW);
+            assert_eq!(book.take(&after, NOW).len(), 1);
+        }
+    }
 }

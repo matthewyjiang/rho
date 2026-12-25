@@ -13,7 +13,7 @@ use crate::caller_context::ModeCap;
 use super::{
     due::{Look, Since},
     limits::{admit_trigger, SHORTEST_EVERY, TRIGGERS},
-    record::{parse, runs_at, By, Check, Record, HeldTrigger, Refused, Saved},
+    record::{parse, runs_at, By, Check, HeldTrigger, OpenedFor, Record, Refused, Saved},
     rights::{permit_limit, Rights},
     run::{LastRun, Opened, Pending, Run, RunTurn},
     seen::{fitted, Seen},
@@ -62,6 +62,7 @@ pub(crate) enum Checked {
 pub(crate) struct Undelivered {
     pub(crate) name: String,
     pub(crate) to: Destination,
+    pub(super) opened_for: OpenedFor,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -391,6 +392,7 @@ impl Book {
                 Some(Undelivered {
                     name: record.trigger.name.clone(),
                     to,
+                    opened_for: record.opened_for(),
                 })
             })
             .collect()
@@ -408,17 +410,25 @@ impl Book {
         }
     }
 
-    /// What came of opening the session of `name`'s run, which waits on when
-    /// that failed: for its next try, or until someone opens the session.
-    pub(super) fn opened(&mut self, name: &str, opened: Opened, now: u64) {
-        if let Ok(record) = self.get_mut(name) {
+    /// The trigger of `run`, unless it is one now that the session being
+    /// opened for `run` is not for.
+    fn still_of(&mut self, run: &Undelivered) -> Option<&mut Record> {
+        let record = self.get_mut(&run.name).ok()?;
+        (record.opened_for() == run.opened_for).then_some(record)
+    }
+
+    /// What came of opening the session of `run`, which waits on when that
+    /// failed: for its next try, or until someone opens the session.
+    pub(super) fn opened(&mut self, run: &Undelivered, opened: Opened, now: u64) {
+        if let Some(record) = self.still_of(run) {
             record.opened(opened, now);
         }
     }
 
-    /// The session of `name`'s run, busy before, is to be opened again.
-    pub(super) fn retry(&mut self, name: &str) {
-        if let Some(pending) = self.pending_mut(name) {
+    /// The session of `run`, busy before, is to be opened again.
+    pub(super) fn retry(&mut self, run: &Undelivered) {
+        let record = self.still_of(run);
+        if let Some(pending) = record.and_then(|record| record.pending.as_mut()) {
             pending.retry();
         }
     }

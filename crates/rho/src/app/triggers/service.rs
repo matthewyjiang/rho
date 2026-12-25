@@ -547,18 +547,18 @@ impl Triggers {
         self.record(|book| book.opening(name, unix_now_secs()));
     }
 
-    /// What came of opening the session of the run of `name`.
-    pub(crate) fn opened(&self, name: &str, opened: Opened) {
+    /// What came of opening the session of `run`.
+    pub(crate) fn opened(&self, run: &Undelivered, opened: Opened) {
         let is_there = matches!(opened, Opened::Session(_));
-        self.record(|book| book.opened(name, opened, unix_now_secs()));
+        self.record(|book| book.opened(run, opened, unix_now_secs()));
         if is_there {
-            self.tell_arrived(name);
+            self.tell_arrived(&run.name);
         }
     }
 
-    /// The session of the run of `name`, busy before, is to be opened again.
-    pub(crate) fn retry(&self, name: &str) {
-        self.record(|book| book.retry(name));
+    /// The session of `run`, busy before, is to be opened again.
+    pub(crate) fn retry(&self, run: &Undelivered) {
+        self.record(|book| book.retry(run));
     }
 
     /// The runs that wait for `session`, for its turn to read.

@@ -101,6 +101,16 @@ pub(crate) struct Saved {
     pub(super) max_mode: Option<ModeCap>,
 }
 
+/// What the sessions of a trigger's runs are opened for. One opened for
+/// something else, as before the trigger was replaced, takes no run of it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct OpenedFor {
+    target: TriggerTarget,
+    /// Who added it and the mode kept with it, which limit its new sessions;
+    /// `None` for one that always runs in the same session.
+    limit: Option<(Option<SessionId>, Option<ModeCap>)>,
+}
+
 /// One trigger as the state file holds it.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub(super) struct Record {
@@ -258,12 +268,25 @@ impl Record {
         self.trigger.check == trigger.check && self.trigger.target == trigger.target
     }
 
+    pub(super) fn opened_for(&self) -> OpenedFor {
+        let limit = match &self.trigger.target {
+            TriggerTarget::Session { .. } => None,
+            _ => Some((self.added_by.clone(), self.max_mode)),
+        };
+        OpenedFor {
+            target: self.trigger.target.clone(),
+            limit,
+        }
+    }
+
     /// What this one keeps of the `old` it replaces: its runs, which count
     /// towards its limit, and, while its check and where it runs stay, what
-    /// that has seen and the run no turn has read yet. What no hook heard yet
-    /// is still to be told while it is a problem.
+    /// that has seen and the run no turn has read yet, though not the session
+    /// opened for that under another limit. What no hook heard yet is still
+    /// to be told while it is a problem.
     pub(super) fn replace(&mut self, old: Self, now: u64) {
         let checks_as_before = old.checks_as(&self.trigger);
+        let same_sessions = old.opened_for() == self.opened_for();
         self.told = old.told;
         if !checks_as_before {
             // A new check just went through.
@@ -276,6 +299,9 @@ impl Record {
         if checks_as_before {
             self.seen = old.seen;
             self.pending = old.pending;
+            if let Some(pending) = self.pending.as_mut().filter(|_| !same_sessions) {
+                pending.leave_session();
+            }
         }
         self.runs = old.runs;
         self.last_run = old.last_run;

@@ -360,8 +360,8 @@ impl Sessions {
     /// Opens the session `run` goes to, whose idle watcher then starts the
     /// turn that takes it. Returns a new one, to be named.
     async fn open_for_run(self: Arc<Self>, run: Undelivered) -> Option<Unnamed> {
-        let Undelivered { name, to } = run;
-        let (opened, is_new) = match to {
+        let name = &run.name;
+        let (opened, is_new) = match run.to.clone() {
             Destination::Session(session) => (self.wake_for_run(session).await, false),
             Destination::New {
                 folder,
@@ -369,27 +369,27 @@ impl Sessions {
                 max_mode,
                 last: _,
             } => {
-                let opened = self.new_for_run(&name, folder, parent, max_mode).await;
+                let opened = self.new_for_run(name, folder, parent, max_mode).await;
                 (opened, true)
             }
         };
         match opened {
             Ok(session) => {
                 let new = is_new.then(|| (session.clone(), name.clone()));
-                self.triggers.opened(&name, Opened::Session(session));
+                self.triggers.opened(&run, Opened::Session(session));
                 new
             }
             Err(error) if cannot_open(&error) => {
                 tracing::warn!(trigger = name, %error, "could not open a session for a trigger");
-                self.triggers.opened(&name, Opened::Failed(error.message));
+                self.triggers.opened(&run, Opened::Failed(error.message));
                 None
             }
             // A deleted session takes its triggers with it.
             Err(error) => {
                 tracing::debug!(trigger = name, %error, "a trigger's session is busy");
-                self.triggers.opened(&name, Opened::Busy);
+                self.triggers.opened(&run, Opened::Busy);
                 tokio::time::sleep(BUSY_RETRY).await;
-                self.triggers.retry(&name);
+                self.triggers.retry(&run);
                 None
             }
         }

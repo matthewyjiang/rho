@@ -239,6 +239,25 @@ impl Pending {
         left
     }
 
+    /// The session opened for it, or being opened, is not for its trigger as
+    /// that is now, so it gets another. A turn that has it reads it as it was.
+    pub(super) fn leave_session(&mut self) {
+        self.session = None;
+        match self.place {
+            Place::Opening => {
+                // Nothing is heard of that opening.
+                self.tries = self.tries.saturating_sub(1);
+                self.place = Place::Waiting;
+            }
+            Place::Opened => self.place = Place::Waiting,
+            Place::Waiting
+            | Place::Taken { .. }
+            | Place::Failed(_)
+            | Place::Left
+            | Place::GivenUp => {}
+        }
+    }
+
     /// Its text, for a turn that is about to read it.
     pub(super) fn take(&mut self) -> String {
         self.end_wait();
