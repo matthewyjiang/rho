@@ -14,6 +14,7 @@ use super::{
     },
     history::PAGES,
     ids::{AccountId, ChannelId, MessageId, RoleId},
+    owed::Sentence,
     shown::cleaned,
 };
 use crate::app::prompt_content::fence_context;
@@ -96,11 +97,11 @@ impl File {
     }
 }
 
-/// What others wrote before an @, as far as it fits.
+/// What was written before an @, as far as it fits.
 #[derive(Default)]
 pub(super) struct Backlog {
-    /// The newest first, for the model and for people, who see what the bot
-    /// itself wrote where its session sent it.
+    /// The newest first, for the model and for people. Those see what the
+    /// bot's session sent where it did, so here only what Rho itself said.
     lines: Vec<(String, Option<DiscordMessage>)>,
     bytes: usize,
     left_out: bool,
@@ -165,8 +166,8 @@ impl Backlog {
         }
         let written = line.with_files(api, message, self.bytes).await;
         self.bytes += written.len();
-        let shown = (message.author.id != me).then(|| shown(message));
-        self.lines.push((written, shown));
+        let to_show = message.author.id != me || Sentence::is_one(&message.content);
+        self.lines.push((written, to_show.then(|| shown(message))));
         true
     }
 

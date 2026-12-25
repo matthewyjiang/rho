@@ -123,3 +123,20 @@ fn an_ask_is_taken_only_as_it_was_looked_at() {
 fn channel(bot: &mut Discord) -> &mut Channel {
     bot.channels.get_mut(&CHANNEL).unwrap()
 }
+
+// Covers: a sentence Rho posts that is not told from what the bot's session
+// sent, and so never shows in the channel's talk
+// Owner: bot record (pure)
+#[test]
+fn every_sentence_of_rhos_is_known_as_one() {
+    // The error names every variant, also one that `ALL` lacks.
+    let error = serde_json::from_str::<Sentence>("\"\"").unwrap_err();
+    let error = error.to_string();
+    let (_, names) = error.split_once("expected one of ").unwrap();
+    let names: Vec<_> = names.split('`').skip(1).step_by(2).collect();
+    assert_eq!(names.len(), Sentence::ALL.len());
+    for name in names {
+        let sentence: Sentence = serde_json::from_value(name.into()).unwrap();
+        assert!(Sentence::is_one(&sentence.to_string()), "{name}");
+    }
+}

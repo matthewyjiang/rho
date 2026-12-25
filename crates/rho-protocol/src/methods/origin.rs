@@ -57,8 +57,10 @@ pub enum MessageOrigin {
         name: String,
         /// The channel's name as it was then.
         channel: String,
-        /// What others than the bot wrote there since the session last read
-        /// it, the oldest first and the account's own message last. For
+        /// What was written there since the session last read it, the oldest
+        /// first and the account's own message last. Of the bot's account it
+        /// has only what Rho itself said there, such as that work is over:
+        /// what the session sent is in its `message_channel` calls. For
         /// display alone.
         messages: Vec<DiscordMessage>,
         /// Whether older ones were left out, for being too much to read.
