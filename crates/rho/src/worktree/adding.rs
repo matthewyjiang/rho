@@ -6,14 +6,20 @@ use std::{
     path::{Path, PathBuf},
 };
 
+use rho_sdk::CancellationToken;
+
 use super::{
+    cut_short::until_stopped,
     present,
     programs::{as_the_persons, command, off, Programs},
     ran,
     settings::Without,
-    succeeded, supervised_output, Ran, WorktreeError,
+    succeeded, Ran, WorktreeError,
 };
-use crate::control_chars::{escape_controls, LineBreaks};
+use crate::{
+    control_chars::{escape_controls, LineBreaks},
+    process_tree::{supervised_output, LeftRunning},
+};
 
 /// Held while a worktree is added only to read its settings, and goes again.
 /// Git fails now and then when one is added while another goes; with this it
@@ -56,6 +62,10 @@ pub(super) struct Adding<'a> {
     pub(super) target: Target,
     /// Why git keeps it locked from the start, if it does.
     pub(super) locked: Option<&'a str>,
+    /// Once this daemon stops, if one adds it, git ends with the hook it runs,
+    /// and adding fails as [`WorktreeError::Stopping`]. What git had made of the
+    /// worktree is then the caller's to undo.
+    pub(super) stopping: Option<&'a CancellationToken>,
     /// What the person runs to add it themselves.
     pub(super) by_hand: ByHand,
 }
@@ -234,11 +244,23 @@ impl Adding<'_> {
     async fn run(&self, mut command: tokio::process::Command) -> Result<(), WorktreeError> {
         // Where rho can't see on which folder a git works, on Windows, git and
         // what its hook started end with this daemon.
-        let output = match cfg!(windows) {
-            true => supervised_output(&mut command).await,
-            false => command.output().await,
+        let output = match self.stopping {
+            Some(stopping) => {
+                #[cfg(unix)]
+                let left_running = LeftRunning::Stays;
+                #[cfg(not(unix))]
+                let left_running = LeftRunning::Ends;
+                until_stopped(&mut command, left_running, stopping).await?
+            }
+            None => match cfg!(windows) {
+                true => supervised_output(&mut command).await,
+                // In the caller's process group, so that a terminal's Ctrl+C
+                // reaches git too.
+                false => command.output().await,
+            }
+            .map_err(WorktreeError::NoGit)?,
         };
-        match ran(&output.map_err(WorktreeError::NoGit)?) {
+        match ran(&output) {
             Ran::Succeeded(_) => Ok(()),
             Ran::Failed { stderr, .. } => Err(WorktreeError::Git {
                 action: format!("worktree add {}", self.path.display()),

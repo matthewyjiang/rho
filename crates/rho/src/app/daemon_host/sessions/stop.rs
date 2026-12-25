@@ -119,16 +119,26 @@ impl Sessions {
             }
             (true, None)
         });
-        let (teardowns, unloads, pending) = tokio::join!(
+        let (teardowns, unloads, pending, adding) = tokio::join!(
             tokio::time::timeout_at(deadline, futures_util::future::join_all(teardowns)),
             tokio::time::timeout_at(deadline, self.unloading.write()),
             tokio::time::timeout_at(deadline, self.finish_discards()),
+            // Git ends now, and what it had made of a new worktree goes, also
+            // where whoever asked for it is gone already.
+            tokio::time::timeout_at(deadline, self.worktrees.adds.none()),
         );
         let drained = teardowns.is_ok() && unloads.is_ok();
         if !drained {
             tracing::warn!(
                 ?timeout,
                 "sessions did not save and close within {limit}; exiting anyway"
+            );
+        }
+        if adding.is_err() {
+            tracing::warn!(
+                adding = self.worktrees.adds.count(),
+                ?timeout,
+                "git did not stop adding worktrees within {limit}; exiting anyway"
             );
         }
         let (retired, dropped): (Vec<_>, Vec<_>) =

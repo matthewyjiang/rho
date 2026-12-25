@@ -171,6 +171,11 @@ impl Sessions {
                 let why = needs_programs(&needs, &ReadOn::Here);
                 Err(NotOpened::failed(why))
             }
+            Err(NoSession::Refused(error))
+                if error.error_code() == Some(ErrorCode::DaemonStopping) =>
+            {
+                Err(NotOpened::Failed(error))
+            }
             Err(NoSession::Refused(error)) => {
                 tracing::warn!(%error, "could not open a session for the bot's work");
                 let why = "The session for this work could not be opened. The log says why.";

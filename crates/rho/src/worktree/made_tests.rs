@@ -61,3 +61,36 @@ fn a_folder_of_worktrees_stands_for_the_folder_it_was_asked_for() {
         cases.map(|(cwd, dirs)| (cwd, dirs.into_iter().map(at).collect()))
     );
 }
+
+// Covers: a worktree whose session could not start stays when a hook had
+// committed on its branch, which nothing else has; one without goes.
+// Owner: the worktrees rho made (undoing one just made).
+#[cfg(unix)]
+#[tokio::test]
+async fn a_discard_keeps_the_commits_a_hook_made() {
+    use crate::worktree::{
+        add,
+        test_held::{folder_of_repositories, post_checkout, HOOK_COMMITS},
+        Allowed, Start,
+    };
+    let home = TempDir::new().unwrap();
+    let repository = folder_of_repositories(home.path(), &["repo"], &[]).join("repo");
+    let root = home.path().join("worktrees");
+
+    let mut outcomes = Vec::new();
+    for hook in ["", HOOK_COMMITS] {
+        post_checkout(&repository, hook);
+        let added = add(&root, &repository, Start::Head, Allowed::All)
+            .await
+            .unwrap();
+        let made = Made {
+            worktree: added.worktree,
+            kind: Kind::Single,
+            starts: vec![added.start],
+        };
+        let discarded = made.discard().await.is_ok();
+        outcomes.push((discarded, made.worktree.path.exists()));
+    }
+
+    assert_eq!(outcomes, [(true, false), (false, true)]);
+}

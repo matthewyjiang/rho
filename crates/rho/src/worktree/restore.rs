@@ -6,6 +6,7 @@ use std::{
 };
 
 use rho_protocol::SessionWorktree;
+use rho_sdk::CancellationToken;
 
 use super::{
     adding::{Adding, ByHand, Hook, Target},
@@ -16,6 +17,10 @@ use super::{
     settings::Without,
     succeeded, WorktreeError,
 };
+
+/// The file rho leaves in git's record of a worktree when a stop cut adding it
+/// back short: git may have finished, but not the hook it ran.
+const CUT_SHORT: &str = "rho-cut-short";
 
 /// What [`restore`] checks out in the worktree it adds back.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -34,12 +39,16 @@ pub(crate) enum Checkout {
 /// found has its changes while the origin stays on the branch it checked,
 /// unless only the remote's default branch had them: then the worktree
 /// comes back without them, and they stay on the remote.
+///
+/// Once `stopping` it fails as [`WorktreeError::Stopping`], and leaves what git
+/// had made for the next reopen, which takes it away.
 pub(crate) async fn restore(
     worktree: &SessionWorktree,
     commit: &str,
     cwd: &Path,
     checkout: Checkout,
     allowed: Allowed,
+    stopping: &CancellationToken,
 ) -> Result<Hook, WorktreeError> {
     let origin = &worktree.origin;
     let add = add_back(
@@ -50,7 +59,7 @@ pub(crate) async fn restore(
         checkout,
     )
     .await?;
-    let hook = Adding {
+    let adding = Adding {
         dir: origin,
         git_dir: None,
         settings: Vec::new(),
@@ -58,14 +67,31 @@ pub(crate) async fn restore(
         path: &worktree.path,
         target: add.target,
         locked: None,
-    }
-    .add(allowed.in_checkout(origin).await)
-    .await?;
+        stopping: Some(stopping),
+    };
+    let hook = match adding.add(allowed.in_checkout(origin).await).await {
+        Err(stopped) if stopped.is_stop() => {
+            mark_cut_short(&worktree.path);
+            return Err(stopped);
+        }
+        added => added?,
+    };
     std::fs::create_dir_all(cwd).map_err(|error| WorktreeError::Io {
         path: cwd.to_path_buf(),
         error,
     })?;
     Ok(hook)
+}
+
+/// Says of the worktree at `path`, if git had made one, that nobody added it by
+/// hand.
+fn mark_cut_short(path: &Path) {
+    let Ok(Some(admin)) = admin_named_by(path) else {
+        return;
+    };
+    if let Err(error) = std::fs::write(admin.join(CUT_SHORT), "") {
+        tracing::warn!(path = %path.display(), %error, "could not note that adding a worktree back was cut short");
+    }
 }
 
 /// Has git forget `worktree` when rho was cut short between the two steps of
@@ -98,6 +124,9 @@ pub(crate) async fn added_by_hand(worktree: &SessionWorktree) -> Result<bool, Wo
     let Ok(Some(admin)) = admin_named_by(path) else {
         return Ok(false);
     };
+    if admin.join(CUT_SHORT).exists() {
+        return Ok(false);
+    }
     // Git writes the index last.
     let whole = admin.join("index").is_file() && !admin.join("locked").exists();
     let on_branch = crate::git::read_small(&admin.join("HEAD"))

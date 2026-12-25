@@ -4,6 +4,7 @@ use std::{
 };
 
 use pretty_assertions::assert_eq;
+use rho_sdk::CancellationToken;
 use tempfile::TempDir;
 
 use super::{Allowed, Programs};
@@ -368,6 +369,7 @@ async fn checks_and_a_removal_start_nothing() {
     let made = Made {
         worktree: added.worktree.clone(),
         kind: Kind::Single,
+        starts: vec![added.start],
     };
     let head = git(&repository, &["rev-parse", "HEAD"]);
     fixture.ran();
@@ -392,7 +394,8 @@ async fn checks_and_a_removal_start_nothing() {
         branch: Some(&added.worktree.branch),
         allowed: Allowed::Nothing,
     };
-    let refused = half_added.bring_back(&mut Vec::new()).await.unwrap_err();
+    let (mut left, never) = (Vec::new(), CancellationToken::new());
+    let refused = half_added.bring_back(&mut left, &never).await.unwrap_err();
     assert!(refused.to_string().contains("diff --cached"), "{refused}");
     assert!(!fixture.ran());
     git(&repository, &["worktree", "unlock", at]);
@@ -475,6 +478,7 @@ async fn a_repository_puts_no_words_of_its_own_in_a_refusal() {
             path: &path,
             target: Target::Detached("HEAD".to_owned()),
             locked: None,
+            stopping: None,
             by_hand: ByHand::back(&repository, &path, &Target::Branch(branch.to_owned())),
         };
 

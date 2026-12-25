@@ -23,8 +23,8 @@ use rho_protocol::{
     DaemonNotification, DaemonStoppingParams, DetachReason, ErrorCode, IdleWake,
     InstructionsFileGetParams, JobState, MessageOrigin, Notifications, PendingUpgrade,
     ReplaceParams, Replay, RhoNotice, SessionAttachParams, SessionAttachResponse,
-    SessionCancelParams, SessionEvent, SessionId, SessionNewParams, SessionSetup, StatusParams,
-    TurnId, TurnOutcome,
+    SessionCancelParams, SessionEvent, SessionId, SessionNewParams, SessionNewResponse,
+    SessionSetup, StatusParams, TurnId, TurnOutcome,
 };
 use serde_json::json;
 use tempfile::TempDir;
@@ -343,27 +343,26 @@ async fn pending_upgrade(sandbox: &Sandbox, client: &Client) -> PendingUpgrade {
         .await
 }
 
-// Covers: a daemon whose executable is replaced while a session is still
-// being opened, here one whose new worktree waits on the repository's own
-// hook, counts that session as what the upgrade waits for, lets it open, and
-// only then re-executes.
-// Owner: daemon upgrade in place.
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn an_upgrade_waits_for_a_session_being_opened() {
-    let sandbox = Sandbox::new();
+/// Has each new worktree of the workspace, a repository now, wait in the
+/// repository's own hook, until the FIFO in `dir` this returns is written to.
+fn held_checkouts(sandbox: &Sandbox, dir: &Path) -> PathBuf {
     init_repo(&sandbox.workspace);
-    let install = Install::new();
-    let release = fifo(install.dir.path().join("checkout.fifo"));
+    let release = fifo(dir.join("checkout.fifo"));
     let hook = sandbox.workspace.join(".git/hooks/post-checkout");
     fs::create_dir_all(hook.parent().unwrap()).unwrap();
     rho_tui_pty::write_program(
         &hook,
         &format!("#!/bin/sh\nread _ < '{}'\n", release.display()),
     );
-    let (daemon, client) = sandbox
-        .spawn_daemon(sandbox.rho_at(&install.path, "tool-call"), &[])
-        .await;
-    let (opener, mut notifications) = sandbox.connect_following().await;
+    release
+}
+
+/// Opens a session in a new worktree on `opener`, which it gives back with
+/// the answer, so that the connection stays open.
+fn open_in_worktree(
+    sandbox: &Sandbox,
+    opener: Client,
+) -> tokio::task::JoinHandle<(Result<SessionNewResponse, ClientError>, Client)> {
     let params = SessionNewParams {
         cwd: sandbox.workspace.clone(),
         environment: sandbox.client_environment(),
@@ -373,9 +372,24 @@ async fn an_upgrade_waits_for_a_session_being_opened() {
         grant: None,
         worktree: true,
     };
-    // Keeps the connection, which only the restart closes.
-    let opening =
-        tokio::spawn(async move { (opener.request::<SessionNew>(&params).await, opener) });
+    tokio::spawn(async move { (opener.request::<SessionNew>(&params).await, opener) })
+}
+
+// Covers: a daemon whose executable is replaced while a session is still
+// being opened, here one whose new worktree waits on the repository's own
+// hook, counts that session as what the upgrade waits for, lets it open, and
+// only then re-executes.
+// Owner: daemon upgrade in place.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_upgrade_waits_for_a_session_being_opened() {
+    let sandbox = Sandbox::new();
+    let install = Install::new();
+    let release = held_checkouts(&sandbox, install.dir.path());
+    let (daemon, client) = sandbox
+        .spawn_daemon(sandbox.rho_at(&install.path, "tool-call"), &[])
+        .await;
+    let (opener, mut notifications) = sandbox.connect_following().await;
+    let opening = open_in_worktree(&sandbox, opener);
     let mut hook = held_reader(&sandbox, &release).await;
 
     install.upgrade(None);
@@ -803,5 +817,46 @@ async fn a_title_stuck_on_its_credentials_does_not_hold_a_stop() {
     assert!(
         exited.success() && log.contains("gave up naming a session"),
         "{exited}; daemon log:\n{log}"
+    );
+}
+
+// Covers: a session being opened whose new worktree waits in a hook that
+// never ends holds no `rho daemon restart`: its client is told the daemon is
+// stopping, the daemon answers again as the same process, and nothing of the
+// worktree is left.
+// Owner: daemon restart.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_restart_ends_a_session_being_opened() {
+    let sandbox = Sandbox::new();
+    let dir = TempDir::new().unwrap();
+    let hangs = held_checkouts(&sandbox, dir.path());
+    let (daemon, client) = sandbox.spawn_daemon(sandbox.rho("fixed"), &[]).await;
+    let opening = open_in_worktree(&sandbox, client);
+    let _hook = held_reader(&sandbox, &hangs).await;
+
+    let mut restart = sandbox.rho("fixed");
+    restart.args(["daemon", "restart"]);
+    let restarted = tokio::task::spawn_blocking(move || restart.status().unwrap().success());
+    let (refused, _opener) = opening.await.unwrap();
+    let restarted = restarted.await.unwrap();
+    let status = sandbox
+        .connect()
+        .await
+        .request::<Status>(&StatusParams {})
+        .await
+        .unwrap();
+
+    let refused = match refused {
+        Err(ClientError::Rpc { error, .. }) => error.error_code(),
+        other => panic!("{other:?}"),
+    };
+    let left = fs::read_dir(sandbox.isolated.rho_home().join("worktrees"))
+        .unwrap()
+        .count();
+    assert_eq!(
+        (refused, restarted, status.pid, left),
+        (Some(ErrorCode::DaemonStopping), true, daemon.id(), 0),
+        "daemon log:\n{}",
+        sandbox.isolated.daemon_log()
     );
 }

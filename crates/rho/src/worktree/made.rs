@@ -17,8 +17,11 @@ use std::{
 use rho_protocol::SessionWorktree;
 
 use super::{
-    canonical, folder::admin_named_by, repository::dot_git_named_by, succeeded, tip_of,
-    WorktreeError,
+    canonical,
+    folder::admin_named_by,
+    repos::{discard_repos, unmoved_tip},
+    repository::dot_git_named_by,
+    succeeded, tip_of, WorktreeError,
 };
 
 /// A worktree rho made, or a folder of them.
@@ -26,6 +29,9 @@ use super::{
 pub(crate) struct Made {
     pub(crate) worktree: SessionWorktree,
     pub(crate) kind: Kind,
+    /// The commits its new branch started at, one for each repository, in
+    /// order. Empty once read from a job, which records none.
+    pub(crate) starts: Vec<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -74,7 +80,11 @@ impl Made {
             true => Kind::Single,
             false => Kind::Folder(repos),
         };
-        Some(Self { worktree, kind })
+        Some(Self {
+            worktree,
+            kind,
+            starts: Vec::new(),
+        })
     }
 
     /// What a job records of [`Self::kind`], for [`Self::recorded`].
@@ -117,11 +127,19 @@ impl Made {
     }
 
     /// Removes it and its branches, which hold nothing but their start, for
-    /// a session or run it was just added for that could not start in it.
+    /// a session or run it was just added for that could not start in it. A
+    /// single worktree stays when a hook committed on its branch since it was
+    /// added. A folder of them goes in any case, but such a branch stays.
     pub(crate) async fn discard(&self) -> Result<(), WorktreeError> {
+        let Self {
+            worktree, starts, ..
+        } = self;
         match &self.kind {
-            Kind::Single => super::discard(&self.worktree).await,
-            Kind::Folder(repos) => super::repos::discard_repos(&self.worktree, repos).await,
+            Kind::Single => {
+                unmoved_tip(worktree, starts.first().map(String::as_str)).await?;
+                super::discard(worktree).await
+            }
+            Kind::Folder(repos) => discard_repos(worktree, repos, starts).await,
         }
     }
 }
@@ -137,7 +155,7 @@ fn holding(cwd: &Path) -> Option<Made> {
 /// worktrees, or another repository in the folder, and anywhere else, its
 /// own. A `.git` in the folder itself changes nothing: rho makes none there.
 pub(crate) fn project_files_of(cwd: &Path) -> ProjectFiles {
-    let Some(Made { worktree, kind }) = holding(cwd) else {
+    let Some(Made { worktree, kind, .. }) = holding(cwd) else {
         return unrecorded(cwd).unwrap_or(ProjectFiles::Own);
     };
     if kind == Kind::Single || in_repository_below(&worktree.path, cwd) {
@@ -185,7 +203,7 @@ fn is_linked_from_outside(dir: &Path) -> bool {
 /// rho made that it is in, if it is in one: which, on what branch, and what
 /// it must leave alone. The same on every open, so the prompt cache holds.
 pub(crate) fn prompt_lines(cwd: &Path) -> Option<String> {
-    let Made { worktree, kind } = holding(cwd)?;
+    let Made { worktree, kind, .. } = holding(cwd)?;
     let [path, origin] = [&worktree.path, &worktree.origin].map(|at| crate::paths::prompt_data(at));
     let branch = &worktree.branch;
     let Kind::Folder(repos) = kind else {

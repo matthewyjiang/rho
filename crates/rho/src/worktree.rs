@@ -33,12 +33,14 @@ use std::{
 };
 
 use rho_protocol::SessionWorktree;
+use rho_sdk::CancellationToken;
 
-use crate::{config::Config, process_tree::supervised_output};
+use crate::config::Config;
 
 mod adding;
 mod aside;
 mod bring_back;
+mod cut_short;
 mod folder;
 mod forget;
 mod left;
@@ -46,6 +48,7 @@ mod made;
 mod mounts;
 mod opening;
 mod programs;
+mod remote;
 mod repos;
 mod repository;
 mod restore;
@@ -53,12 +56,14 @@ mod scan;
 mod settings;
 mod size;
 mod squash;
+#[cfg(test)]
+pub(crate) mod test_held;
 mod told;
 mod unowned;
 
 use adding::{Adding, ByHand, Target};
-use programs::{as_the_persons, command, Programs};
-use settings::Without;
+use programs::{command, Programs};
+use remote::{remote_tip, start_by};
 
 pub(crate) use adding::{Hook, NeedsPrograms};
 pub(crate) use aside::{is_held_open, remove_tree, Aside};
@@ -164,6 +169,8 @@ pub(crate) struct Added {
     pub(crate) worktree: SessionWorktree,
     pub(crate) cwd: PathBuf,
     pub(crate) started: Started,
+    /// The commit its branch started at.
+    pub(crate) start: String,
     pub(crate) hook: Hook,
     /// Keeps the worktree from being deleted until its job names it.
     pub(crate) opening: Opening,
@@ -229,8 +236,9 @@ pub(crate) enum WorktreeError {
     /// name, and nobody allowed them.
     #[error("it runs {0}, which only the repository's own git settings name, and rho doesn't start that by itself")]
     FetchNeedsPrograms(String),
-    /// The daemon began to stop before every worktree was added.
-    #[error("the daemon is stopping, so the rest of the worktrees were not added")]
+    /// The daemon began to stop before every worktree was added, or added
+    /// back.
+    #[error("the daemon is stopping")]
     Stopping,
     /// The daemon answered a request for a worktree without one, as a
     /// daemon of a build before session worktrees does: it ignores the
@@ -240,6 +248,26 @@ pub(crate) enum WorktreeError {
          run `rho daemon restart` once its jobs finish, then try again"
     )]
     DaemonIgnored,
+}
+
+impl WorktreeError {
+    /// Whether nothing went wrong but that the daemon stops.
+    pub(crate) fn is_stop(&self) -> bool {
+        match self {
+            Self::Stopping => true,
+            Self::Kept { error, .. } => error.is_stop(),
+            Self::NotARepository(_)
+            | Self::NoGit(_)
+            | Self::Git { .. }
+            | Self::Io { .. }
+            | Self::Left(_)
+            | Self::SameRepository { .. }
+            | Self::NeedsPrograms(_)
+            | Self::SettingsUnread { .. }
+            | Self::FetchNeedsPrograms(_)
+            | Self::DaemonIgnored => false,
+        }
+    }
 }
 
 /// What one git command did.
@@ -274,6 +302,28 @@ pub(crate) async fn add(
     start: Start,
     allowed: Allowed,
 ) -> Result<Added, WorktreeError> {
+    add_new(root, workspace, start, allowed, /*stopping*/ None).await
+}
+
+/// [`add`], until the daemon is `stopping`: then git and the hooks it runs
+/// end, and adding fails.
+pub(crate) async fn add_until(
+    root: &Path,
+    workspace: &Path,
+    start: Start,
+    allowed: Allowed,
+    stopping: &CancellationToken,
+) -> Result<Added, WorktreeError> {
+    add_new(root, workspace, start, allowed, Some(stopping)).await
+}
+
+async fn add_new(
+    root: &Path,
+    workspace: &Path,
+    start: Start,
+    allowed: Allowed,
+    stopping: Option<&CancellationToken>,
+) -> Result<Added, WorktreeError> {
     let toplevel = repository::toplevel(workspace).await?;
     let name = new_name(&toplevel);
     let branch = format!("rho/{name}");
@@ -288,7 +338,11 @@ pub(crate) async fn add(
     let opening = opening(&path);
     let programs = allowed.in_checkout(&toplevel).await;
     let deadline = tokio::time::Instant::now() + FETCH_TIMEOUT;
-    let (started, commit) = start_by(&toplevel, start, deadline, programs).await;
+    let never = CancellationToken::new();
+    let give_up = stopping.unwrap_or(&never);
+    let (started, commit) = start_by(&toplevel, start, deadline, programs, give_up).await?;
+    repository::refuse_taken(&toplevel, &branch).await?;
+    let commit = repository::resolved(&toplevel, &commit).await?;
     // Fails where something is, so undoing removes no folder it did not make.
     std::fs::create_dir(&path).map_err(|error| WorktreeError::Io {
         path: path.clone(),
@@ -299,19 +353,19 @@ pub(crate) async fn add(
         path,
         origin: workspace.to_path_buf(),
     };
-    let SessionWorktree { branch, path, .. } = &worktree;
-    let checked_out = check_out(&toplevel, branch, path, &commit, programs).await;
+    let new = SessionWorktree {
+        origin: toplevel.clone(),
+        ..worktree.clone()
+    };
+    let checked_out = check_out(&new, &commit, programs, stopping).await;
     let placed = checked_out.and_then(|hook| Ok((hook, place_in(&worktree, &toplevel)?)));
     let (hook, (canonical_path, cwd)) = match placed {
         Ok(placed) => placed,
         // Git keeps a worktree it made when only a hook after the checkout
         // failed, and the branch when the checkout did.
         Err(error) => {
-            let made = SessionWorktree {
-                origin: toplevel,
-                ..worktree.clone()
-            };
-            let left = repos::discard_new(&root, &worktree.path, std::iter::once(&made)).await;
+            let made = std::iter::once((&new, Some(commit.as_str())));
+            let left = repos::discard_new(&root, &worktree.path, made).await;
             return Err(repos::and_left(error, &left));
         }
     };
@@ -319,12 +373,14 @@ pub(crate) async fn add(
     let made = Made {
         worktree: worktree.clone(),
         kind: Kind::Single,
+        starts: vec![commit.clone()],
     };
     made.remember();
     Ok(Added {
         worktree,
         cwd,
         started,
+        start: commit,
         hook,
         opening,
     })
@@ -371,15 +427,19 @@ fn new_name(folder: &Path) -> String {
     )
 }
 
-/// Adds a worktree of `repository` at `path`, on the new `branch` at
-/// `commit`, with whose `programs` git may start.
+/// Adds `repo`, a worktree of one repository, on its new branch at `commit`,
+/// with whose `programs` git may start, until `stopping`, if that is given.
 async fn check_out(
-    repository: &Path,
-    branch: &str,
-    path: &Path,
+    repo: &SessionWorktree,
     commit: &str,
     programs: Programs,
+    stopping: Option<&CancellationToken>,
 ) -> Result<Hook, WorktreeError> {
+    let SessionWorktree {
+        branch,
+        path,
+        origin: repository,
+    } = repo;
     let adding = Adding {
         dir: repository,
         git_dir: None,
@@ -392,203 +452,10 @@ async fn check_out(
             start: commit.to_owned(),
         },
         locked: None,
+        stopping,
         by_hand: ByHand::beside(repository, branch),
     };
     adding.add(programs).await
-}
-
-/// Where a new worktree of the repository at `toplevel` starts, as `start`
-/// says, and the commit, or `HEAD`, to add it at. Gives up the fetch at
-/// `deadline`, as several fetches share one [`FETCH_TIMEOUT`].
-async fn start_by(
-    toplevel: &Path,
-    start: Start,
-    deadline: tokio::time::Instant,
-    programs: Programs,
-) -> (Started, String) {
-    let head = || "HEAD".to_owned();
-    match start {
-        Start::Head => (Started::Head, head()),
-        // Giving up kills the git commands still asking the remote.
-        Start::Remote => {
-            match tokio::time::timeout_at(deadline, fetch_tip(toplevel, programs)).await {
-                Ok(Ok(Some(tip))) => (Started::Remote(tip.label), tip.commit),
-                Ok(Ok(None)) => (Started::Head, head()),
-                Ok(Err(error)) => (Started::FellBack(error.to_string()), head()),
-                Err(_) => {
-                    let secs = FETCH_TIMEOUT.as_secs();
-                    let reason = format!("{REMOTE} did not answer within {secs} seconds");
-                    (Started::FellBack(reason), head())
-                }
-            }
-        }
-    }
-}
-
-/// The commit the [`REMOTE`]'s default branch is at, as far as a repository
-/// has it.
-struct RemoteTip {
-    /// The branch, as `origin/main`.
-    label: String,
-    commit: String,
-}
-
-/// Fetches the [`REMOTE`]'s default branch into `repository`, recording it
-/// as `origin/HEAD`, and returns its tip; `None` when the repository has no
-/// such remote. The remote names its default each time, since git never
-/// moves a recorded `origin/HEAD` when the remote's moves. When the fetch
-/// fails but the repository has the whole commit the remote named, that
-/// commit is used: a fetch that loses a ref's lock to another process, or
-/// runs while a worktree is being added, fails after its objects arrive. Any
-/// other failure is an error, never a stale commit.
-async fn fetch_tip(
-    repository: &Path,
-    programs: Programs,
-) -> Result<Option<RemoteTip>, WorktreeError> {
-    let remotes = succeeded(repository, "remote", ["remote"]).await?;
-    if !remotes.lines().any(|remote| remote == REMOTE) {
-        return Ok(None);
-    }
-    if programs == Programs::Persons {
-        let without = Without::read(repository, &[]).await?;
-        if let Some(runs) = without.fetch_runs() {
-            return Err(WorktreeError::FetchNeedsPrograms(runs));
-        }
-    }
-    let listed = supervised(
-        repository,
-        "ls-remote",
-        ["ls-remote", "--symref", REMOTE, "HEAD"],
-        programs,
-    )
-    .await?;
-    // `ref: refs/heads/main<TAB>HEAD`, absent when the remote's HEAD is
-    // detached.
-    let mut heads = listed
-        .lines()
-        .filter_map(|line| line.strip_suffix("\tHEAD"));
-    let branch = heads
-        .clone()
-        .find_map(|head| head.strip_prefix("ref: refs/heads/"))
-        .ok_or_else(|| no_default(repository))?;
-    // Absent when the branch has no commit yet.
-    let commit = heads
-        .find(|head| !head.starts_with("ref: "))
-        .ok_or_else(|| no_default(repository))?;
-    let target = format!("refs/remotes/{REMOTE}/{branch}");
-    let commit = match fetch_branch(repository, branch, programs).await {
-        // The remote may have moved since it named its commit.
-        Ok(()) => tracked_tip(repository, branch)
-            .await?
-            .ok_or_else(|| no_default(repository))?,
-        Err(error) if has_all_of(repository, commit).await? => {
-            // A lock a crashed git left would keep the ref, which cleanup
-            // reads, from ever moving again.
-            tracing::warn!(%error, %commit, "a fetch brought the commit but could not move its ref");
-            commit.to_owned()
-        }
-        Err(error) => return Err(error),
-    };
-    let head = format!("refs/remotes/{REMOTE}/HEAD");
-    let record = ["symbolic-ref", head.as_str(), target.as_str()];
-    // This worktree starts right without it, and another fetch that holds
-    // its lock records the same.
-    if let Err(error) = succeeded(repository, "symbolic-ref", record).await {
-        tracing::warn!(%error, "could not record the remote's default branch");
-    }
-    Ok(Some(RemoteTip {
-        label: format!("{REMOTE}/{branch}"),
-        commit,
-    }))
-}
-
-/// Whether `repository` has `commit` with all it holds, as git checks what a
-/// fetch brought: also when no ref names it yet. Unlike git's own check it
-/// leaves out what each worktree has checked out (`--all`), since one being
-/// added has no valid `HEAD` for a moment, which fails that check.
-async fn has_all_of(repository: &Path, commit: &str) -> Result<bool, WorktreeError> {
-    let walk = [
-        "rev-list",
-        "--quiet",
-        "--objects",
-        // What a partial clone left on the remote is not missing, and is not
-        // fetched one object at a time to find out.
-        "--exclude-promisor-objects",
-        commit,
-        "--not",
-        "--branches",
-        "--tags",
-        "--remotes",
-    ];
-    match supervised(repository, "rev-list", walk, Programs::Persons).await {
-        Ok(_) => Ok(true),
-        Err(WorktreeError::Git { .. }) => Ok(false),
-        Err(error) => Err(error),
-    }
-}
-
-/// Fetches the [`REMOTE`]'s `branch` into its remote-tracking ref, leaving
-/// `FETCH_HEAD` and submodules alone.
-async fn fetch_branch(
-    repository: &Path,
-    branch: &str,
-    programs: Programs,
-) -> Result<(), WorktreeError> {
-    let refspec = format!("+refs/heads/{branch}:refs/remotes/{REMOTE}/{branch}");
-    let fetch = [
-        "fetch",
-        "--quiet",
-        "--no-tags",
-        "--no-write-fetch-head",
-        "--no-recurse-submodules",
-        REMOTE,
-        refspec.as_str(),
-    ];
-    supervised(repository, "fetch", fetch, programs)
-        .await
-        .map(drop)
-}
-
-fn no_default(repository: &Path) -> WorktreeError {
-    WorktreeError::Git {
-        action: "ls-remote".to_owned(),
-        repository: repository.to_path_buf(),
-        detail: format!("{REMOTE} names no default branch"),
-    }
-}
-
-/// The [`REMOTE`]'s default branch, as `main`, that `repository` last
-/// recorded, without asking the remote.
-async fn remote_default(repository: &Path) -> Result<Option<String>, WorktreeError> {
-    let reference = format!("refs/remotes/{REMOTE}/HEAD");
-    let read = ["symbolic-ref", "--quiet", reference.as_str()];
-    let prefix = format!("refs/remotes/{REMOTE}/");
-    Ok(answered(repository, "symbolic-ref", read)
-        .await?
-        .and_then(|target| target.strip_prefix(&prefix).map(str::to_owned)))
-}
-
-/// The [`REMOTE`]'s default branch's tip as `repository` last fetched it,
-/// without asking the remote; `None` when it records no default branch, or
-/// never fetched the one it records.
-async fn remote_tip(repository: &Path) -> Result<Option<RemoteTip>, WorktreeError> {
-    let Some(branch) = remote_default(repository).await? else {
-        return Ok(None);
-    };
-    Ok(tracked_tip(repository, &branch)
-        .await?
-        .map(|commit| RemoteTip {
-            label: format!("{REMOTE}/{branch}"),
-            commit,
-        }))
-}
-
-/// The commit the [`REMOTE`]'s `branch` was at when `repository` last
-/// fetched it, if it did.
-async fn tracked_tip(repository: &Path, branch: &str) -> Result<Option<String>, WorktreeError> {
-    let object = format!("refs/remotes/{REMOTE}/{branch}^{{commit}}");
-    let verify = ["rev-parse", "--verify", "--quiet", object.as_str()];
-    answered(repository, "rev-parse", verify).await
 }
 
 /// Whether the `HEAD` of `origin`, a worktree's, or the remote's default
@@ -779,7 +646,12 @@ async fn succeeded(
     action: &str,
     args: impl IntoIterator<Item = impl AsRef<OsStr>>,
 ) -> Result<String, WorktreeError> {
-    match git(dir, args, &[]).await? {
+    said(dir, action, git(dir, args, &[]).await?)
+}
+
+/// What git printed as it `ran` in `dir`, or its failure as `action` there.
+fn said(dir: &Path, action: &str, ran: Ran) -> Result<String, WorktreeError> {
+    match ran {
         Ran::Succeeded(stdout) => Ok(stdout),
         Ran::Failed { stderr, .. } => Err(WorktreeError::Git {
             action: action.to_owned(),
@@ -800,38 +672,6 @@ async fn answered(
     match git(dir, args, &[]).await? {
         Ran::Succeeded(stdout) => Ok(Some(stdout)),
         Ran::Failed { code: Some(1), .. } => Ok(None),
-        Ran::Failed { stderr, .. } => Err(WorktreeError::Git {
-            action: action.to_owned(),
-            repository: dir.to_path_buf(),
-            detail: stderr,
-        }),
-    }
-}
-
-/// [`succeeded`] for a git command that must not outlive its caller, as one
-/// that asks a remote, so may wait on the network or on a person. It runs in
-/// a process tree of its own, which on Unix has no terminal, so ssh cannot
-/// stop it asking for a passphrase or a host key; dropping the future kills
-/// the whole tree, ssh included.
-async fn supervised(
-    dir: &Path,
-    action: &str,
-    args: impl IntoIterator<Item = impl AsRef<OsStr>>,
-    programs: Programs,
-) -> Result<String, WorktreeError> {
-    let mut command = match programs {
-        Programs::Repositorys => {
-            let mut command = as_the_persons(dir);
-            command.args(args);
-            command
-        }
-        Programs::Persons => command(dir, args).await?,
-    };
-    let output = supervised_output(&mut command)
-        .await
-        .map_err(WorktreeError::NoGit)?;
-    match ran(&output) {
-        Ran::Succeeded(stdout) => Ok(stdout),
         Ran::Failed { stderr, .. } => Err(WorktreeError::Git {
             action: action.to_owned(),
             repository: dir.to_path_buf(),
