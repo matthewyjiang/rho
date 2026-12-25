@@ -178,8 +178,9 @@ pub use jsonrpc::{
 pub use local_daemon::{LocalDaemon, LocalDaemonError};
 pub use login_relay::{login_relay, LoginRelay, LoginStream};
 pub use methods::{
-    GuestAccess, GuestCreateParams, GuestCreateResponse, GuestGrant, GuestRevokeParams,
-    GuestRevokeResponse, GuestStatusParams, GuestStatusResponse,
+    GuestAccess, GuestCreateParams, GuestCreateResponse, GuestGrant, GuestInstallParams,
+    GuestInstallResponse, GuestRevokeParams, GuestRevokeResponse, GuestStatusParams,
+    GuestStatusResponse,
 };
 pub use pairing::{
     AnyPairing, BridgeToken, BridgeTokenError, BridgeUrl, BridgeUrlError, CodePairing, Pairing,

@@ -16,7 +16,10 @@ use crate::tools::todo::{is_restatement, TodoList, TodoState};
 fn todo_state(content: &str) -> TodoState {
     let state = TodoState::default();
     state.replace(Some(
-        TodoList::parse(json!({"todos": [{"content": content, "status": "pending"}]})).unwrap(),
+        serde_json::from_value::<TodoList>(
+            json!({"todos": [{"content": content, "status": "pending"}]}),
+        )
+        .unwrap(),
     ));
     state
 }

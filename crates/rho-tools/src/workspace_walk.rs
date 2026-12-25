@@ -88,6 +88,60 @@ pub enum WalkStop {
 pub fn visit_files(
     root: &Path,
     options: &WalkOptions,
+    visit: impl FnMut(WalkedFile) -> ControlFlow<WalkStop>,
+) -> WalkStop {
+    visit_by(IgnoreRules::Any, root, options, visit)
+}
+
+/// Which files decide what a walk leaves out.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum IgnoreRules {
+    /// Git's, and `.ignore`, which can bring back a file Git ignores.
+    Any,
+    /// Git's alone, for a walk that must never show an ignored file.
+    Git,
+}
+
+/// Whether a walk of `root` by Git's rules reaches `path`, a file or a
+/// folder: it is in `root`, no `.git` is on the way to it, and Git ignores
+/// neither it nor a folder it is in. Both are resolved, so neither names a
+/// symlink.
+pub fn lists(root: &Path, path: &Path) -> bool {
+    let wanted = path.to_path_buf();
+    path.starts_with(root)
+        && builder(IgnoreRules::Git, root)
+            .hidden(false)
+            // Takes the place of the walk's own filter.
+            .filter_entry(move |entry| {
+                entry.depth() == 0 || (!is_git(entry) && wanted.starts_with(entry.path()))
+            })
+            .build()
+            .filter_map(Result::ok)
+            .any(|entry| entry.path() == path)
+}
+
+fn is_git(entry: &ignore::DirEntry) -> bool {
+    // Case does not tell names apart on every file system.
+    entry.file_name().eq_ignore_ascii_case(".git")
+}
+
+fn builder(rules: IgnoreRules, root: &Path) -> WalkBuilder {
+    let mut builder = WalkBuilder::new(root);
+    builder
+        .follow_links(false)
+        .require_git(false)
+        .ignore(rules == IgnoreRules::Any)
+        // Depth 0 is the requested root, which the caller has already chosen;
+        // only its descendants are filtered.
+        .filter_entry(|entry| entry.depth() == 0 || !is_git(entry));
+    builder
+}
+
+/// As [`visit_files`], by `rules`.
+pub(crate) fn visit_by(
+    rules: IgnoreRules,
+    root: &Path,
+    options: &WalkOptions,
     mut visit: impl FnMut(WalkedFile) -> ControlFlow<WalkStop>,
 ) -> WalkStop {
     if let Some(file) = root_file(root) {
@@ -100,15 +154,10 @@ pub fn visit_files(
         };
     }
 
-    let mut builder = WalkBuilder::new(root);
-    builder
-        .follow_links(false)
-        .require_git(false)
+    let walker = builder(rules, root)
         .hidden(matches!(options.hidden, HiddenFiles::Skip))
-        // Depth 0 is the requested root, which the caller has already chosen;
-        // only its descendants are filtered.
-        .filter_entry(|entry| entry.depth() == 0 || entry.file_name() != ".git");
-    let walker = builder.sort_by_file_name(std::ffi::OsStr::cmp).build();
+        .sort_by_file_name(std::ffi::OsStr::cmp)
+        .build();
 
     let mut entries_seen = 0usize;
     for entry in walker {

@@ -1,8 +1,7 @@
 //! Live provider stream and transcript event handling for the interactive TUI.
 //!
 //! This module owns App methods that switch and drain assistant/reasoning
-//! streams, schedule stream previews, record usage and cost from view-model
-//! events, drive tool-call lifecycle display state, and merge finished text
+//! streams, schedule stream previews, drive tool-call lifecycle display state, and merge finished text
 //! into the transcript. Expand/collapse of truncated tool output lives in
 //! `tool_output_ui`. Stream finalization that must happen before recording a
 //! lifecycle event is classified exhaustively via
@@ -15,10 +14,7 @@ use std::time::Instant;
 
 use ratatui::{backend::Backend, Terminal};
 
-use crate::{
-    presentation::view_model_event::ViewModelEvent, tui::DefaultTerminal,
-    usage::pricing::usage_difference,
-};
+use crate::{presentation::view_model_event::ViewModelEvent, tui::DefaultTerminal};
 
 use super::{
     activity::{ActivityPhase, ProviderRetryHint},
@@ -26,7 +22,6 @@ use super::{
     render::padded_content_width,
     stream::StreamFragment,
     turn_end::TurnReceipt,
-    usage_cost::{add_optional, merge_usage, usage_with_estimated_cost, CostSource},
     App, AssistantEntry, Entry, LiveStreamPreview, ReasoningEntry, StreamKind, ToolEntry,
 };
 
@@ -48,7 +43,7 @@ fn should_finish_streams_before_recording(event: &ViewModelEvent) -> bool {
         | ViewModelEvent::LiveOutputText(_)
         | ViewModelEvent::ContextUsage(_)
         | ViewModelEvent::Usage(_)
-        | ViewModelEvent::ModelCallCompleted { .. }
+        | ViewModelEvent::ModelCallCompleted(_)
         | ViewModelEvent::ToolUpdated { .. } => false,
     }
 }
@@ -226,20 +221,12 @@ impl App {
     }
 
     pub(super) fn record_agent_event(&mut self, event: ViewModelEvent) -> Option<Entry> {
-        if event.rewrites_prompt_prefix() {
-            self.usage.cache_stats.prompt_prefix_reset();
-        }
         match event {
             ViewModelEvent::RunStarted => {
-                self.usage.usage_cost_tracker.run_started();
-                self.usage.usage_before_current_run = self.usage.cumulative_usage.clone();
-                self.usage.run_usage.clear();
                 self.usage.live_stream.clear();
                 None
             }
             ViewModelEvent::StepStarted(step) => {
-                self.usage.usage_cost_tracker.step_started();
-                self.usage.run_usage.step_started();
                 self.usage.live_stream.clear();
                 self.reset_streams();
                 self.turn.provider_attempt_mut().begin(self.history.len());
@@ -285,16 +272,16 @@ impl App {
             }
             ViewModelEvent::ProviderStreamReset(reason) => {
                 self.reset_provider_attempt_stream(ProviderRetryHint { reason, wait: None });
-                self.reset_attempt_accounting();
                 self.usage.live_stream.clear();
                 None
             }
             ViewModelEvent::ProviderRetry => {
-                self.reset_attempt_accounting();
                 self.usage.live_stream.clear();
                 None
             }
             ViewModelEvent::OutputDelta(_) | ViewModelEvent::ReasoningDelta(_) => None,
+            // For a run's journal: the daemon counts the session's usage.
+            ViewModelEvent::Usage(_) | ViewModelEvent::ModelCallCompleted(_) => None,
             ViewModelEvent::LiveOutputText(text) => {
                 self.usage.live_stream.add_output_text(&text);
                 None
@@ -302,48 +289,6 @@ impl App {
             ViewModelEvent::ContextUsage(usage) => {
                 self.info.services.diagnostics.record_context(usage.clone());
                 self.usage.current_context = Some(usage);
-                None
-            }
-            ViewModelEvent::ModelCallCompleted { profile, metrics } => {
-                self.usage
-                    .cache_stats
-                    .record_request(self.model_metadata.as_ref());
-                self.usage.model_performance.record(profile, metrics);
-                None
-            }
-            ViewModelEvent::Usage(usage) => {
-                self.usage.live_stream.provider_usage_received();
-                let current_cost_source = self.usage.usage_cost_tracker.record_usage(&usage);
-                let model_metadata = self.model_metadata.as_ref();
-                let mut current_run_usage =
-                    self.usage.run_usage.apply_snapshot(usage, |snapshot| {
-                        usage_with_estimated_cost(snapshot, model_metadata)
-                    });
-                let step_baseline = self
-                    .usage
-                    .run_usage
-                    .before_step()
-                    .cloned()
-                    .map(|usage| usage_with_estimated_cost(usage, model_metadata));
-                let mut latest_usage = usage_difference(&current_run_usage, step_baseline.as_ref());
-                latest_usage = usage_with_estimated_cost(latest_usage, model_metadata);
-                if current_cost_source == CostSource::Estimated {
-                    current_run_usage.cost_usd_micros = add_optional(
-                        step_baseline
-                            .as_ref()
-                            .and_then(|usage| usage.cost_usd_micros),
-                        latest_usage.cost_usd_micros,
-                    );
-                    if let Some(current) = self.usage.run_usage.current_mut() {
-                        current.cost_usd_micros = current_run_usage.cost_usd_micros;
-                    }
-                }
-                self.usage.cache_stats.usage_updated(&latest_usage);
-                self.usage.latest_usage = Some(latest_usage);
-                self.usage
-                    .cumulative_usage
-                    .clone_from(&self.usage.usage_before_current_run);
-                merge_usage(&mut self.usage.cumulative_usage, current_run_usage);
                 None
             }
             ViewModelEvent::ToolFinished {
@@ -663,11 +608,6 @@ impl App {
             self.push_transcript_entry(Entry::Notice(notice));
         }
         changed
-    }
-
-    fn reset_attempt_accounting(&mut self) {
-        self.usage.usage_cost_tracker.attempt_restarted();
-        self.usage.run_usage.attempt_reset();
     }
 
     fn reset_provider_attempt_stream(&mut self, retry: ProviderRetryHint) {

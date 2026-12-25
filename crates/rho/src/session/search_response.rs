@@ -30,6 +30,9 @@ pub(super) struct Excerpt {
     pub total_chars: usize,
     pub text: String,
     pub omitted_blocks: usize,
+    /// When the message was saved, in the machine's time zone.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub saved: Option<String>,
 }
 
 #[derive(Serialize)]
@@ -40,6 +43,9 @@ pub(super) struct Group {
     pub matching_messages: usize,
     pub excerpts: Vec<Excerpt>,
     pub omitted_matches: usize,
+    /// Whose text it is, when that is not the person's.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub note: Option<&'static str>,
 }
 
 /// What a search page lists. Prior-session scopes page session groups;
@@ -220,6 +226,9 @@ pub(super) struct ReadResponse {
     pub next_anchor: Option<String>,
     pub previous_anchor: Option<String>,
     pub omitted_blocks: usize,
+    /// As a search group's.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub note: Option<&'static str>,
 }
 
 impl ReadResponse {

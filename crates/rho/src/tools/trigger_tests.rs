@@ -39,7 +39,7 @@ enum Rights {
 
 /// What `tool` asks for `arguments`, in Supervised and in Plan.
 async fn asks(tool: &TriggerTool, arguments: Value) -> (Asks, Asks) {
-    let asked = match tool.parse(arguments) {
+    let asked = match tool.parse(arguments, None) {
         Ok(call) => tool.asks(&call).await,
         Err(error) => Err(error),
     };
@@ -157,7 +157,7 @@ async fn a_trigger_asks_for_what_the_agent_would_do_itself() {
     let mut requests = Vec::new();
     for action in ["run", "pause", "remove"] {
         let tool = tool(Rights::Full);
-        let call = tool.parse(json!({"action": action, "name": "elsewhere"}));
+        let call = tool.parse(json!({"action": action, "name": "elsewhere"}), None);
         let asked = tool.asks(&call.unwrap()).await.unwrap();
         assert!(!requests.contains(&asked), "{action}: {asked:?}");
         requests.push(asked);
@@ -211,7 +211,7 @@ async fn a_run_asks_for_the_check_as_the_one_who_added_it_runs_it() {
         environment: SessionEnvironment::new(Ambient::client(&[])),
         max_output_bytes: 1_000,
     };
-    let asked = async |call: Value| tool.asks(&tool.parse(call).unwrap()).await.unwrap();
+    let asked = async |call: Value| tool.asks(&tool.parse(call, None).unwrap()).await.unwrap();
     let approved = asked(json!({
         "action": "add", "name": "ci", "prompt": "Look at it.", "check": "true",
     }))
@@ -223,4 +223,32 @@ async fn a_run_asks_for_the_check_as_the_one_who_added_it_runs_it() {
         ];
         assert_eq!(covered, [true, false], "{action}");
     }
+}
+
+// Covers: a trigger's folder on the network taken where the session's tools
+// take no network path.
+// Owner: trigger tool, on Windows.
+#[cfg(windows)]
+#[tokio::test]
+async fn a_folder_on_the_network_is_refused() {
+    let folder = tempfile::tempdir().unwrap();
+    let triggers = triggers_in(folder.path());
+    let tool = TriggerTool {
+        inbox: triggers.inbox(SessionId::new("own")),
+        may_check: true,
+        may_reach_sessions: true,
+        environment: SessionEnvironment::new(Ambient::client(&[])),
+        max_output_bytes: 1_000,
+    };
+    let workspace = Workspace::new(folder.path())
+        .unwrap()
+        .with_unrestricted_file_access()
+        .without_network_paths();
+    let path = r"\\localhost\C$\";
+    let refused = workspace.resolve(path).unwrap_err().to_string();
+
+    let call = json!({"action": "add", "name": "ci", "prompt": "Look.", "workspace": path});
+    let error = tool.parse(call, Some(&workspace)).err().unwrap();
+
+    assert_eq!(error.to_string(), invalid(refused).to_string());
 }

@@ -127,71 +127,67 @@ class CargoConfigFlagTests(unittest.TestCase):
 
 
 class CratesIoProbeTests(unittest.TestCase):
-    # Covers: missing versions and hard registry failures
+    # Covers: only an answer that lacks the crate or version means unpublished
     # Owner: release packaging scripts
 
-    def test_missing_version_is_unpublished(self) -> None:
-        def opener(request, timeout=0):  # noqa: ANN001, ANN202
-            raise prep.urllib.error.HTTPError(
-                url=request.full_url,
-                code=404,
-                msg="not found",
-                hdrs=None,
-                fp=io.BytesIO(),
-            )
+    INDEX = (
+        b'{"name":"rho-sdk","vers":"1.0.0","yanked":true}\n'
+        b'{"name":"rho-sdk","vers":"1.1.0","yanked":false}\n'
+    )
 
-        self.assertFalse(
-            prep.crates_io_version_available(
-                "rho-sdk", "9.9.9", opener=opener
+    def available(self, version: str, answer: bytes | Exception) -> bool:
+        """What the probe says when the index answers `answer`."""
+
+        def opener(request, timeout=0):  # noqa: ANN001, ANN202
+            self.assertEqual(
+                request.full_url, "https://index.crates.io/rh/o-/rho-sdk"
             )
+            if isinstance(answer, Exception):
+                raise answer
+            response = io.BytesIO(answer)
+            response.status = 200
+            return response
+
+        return prep.crates_io_version_available("rho-sdk", version, opener=opener)
+
+    @staticmethod
+    def http_error(code: int) -> prep.urllib.error.HTTPError:
+        return prep.urllib.error.HTTPError(
+            url="", code=code, msg="", hdrs=None, fp=io.BytesIO()
         )
 
-    def test_yanked_version_still_counts_as_published(self) -> None:
-        payload = b'{"version":{"yanked":true,"num":"1.0.0"}}'
+    def test_reads_what_the_index_lists(self) -> None:
+        for name, version, answer, expected in (
+            ("listed", "1.1.0", self.INDEX, True),
+            ("yanked", "1.0.0", self.INDEX, True),
+            ("missing version", "1.1", self.INDEX, False),
+            ("missing crate", "1.0.0", self.http_error(404), False),
+        ):
+            with self.subTest(name):
+                self.assertIs(self.available(version, answer), expected)
 
-        class Response(io.BytesIO):
-            status = 200
+    def test_fails_closed_on_any_other_answer(self) -> None:
+        for name, answer in (
+            ("rate limit", self.http_error(429)),
+            ("server error", self.http_error(500)),
+            ("offline", prep.urllib.error.URLError("offline")),
+            ("timeout", TimeoutError()),
+            ("cut off", prep.http.client.IncompleteRead(b"")),
+            ("cut-off line", self.INDEX + b'{"name":"rho-sdk","ve'),
+            ("line without a version", self.INDEX + b'{"name":"rho-sdk"}'),
+            ("line that is no object", self.INDEX + b"[]"),
+            ("no JSON", b"<html></html>"),
+            ("empty", b""),
+        ):
+            # Also for a version that a readable line lists.
+            for version in ("1.0.0", "9.9.9"):
+                with self.subTest(name, version=version):
+                    with self.assertRaises(prep.RegistryError):
+                        self.available(version, answer)
 
-            def __init__(self) -> None:
-                super().__init__(payload)
-
-            def getcode(self) -> int:
-                return 200
-
-            def __enter__(self) -> Response:
-                return self
-
-            def __exit__(self, *args: object) -> bool:
-                return False
-
-        def opener(request, timeout=0):  # noqa: ANN001, ANN202
-            return Response()
-
-        self.assertTrue(
-            prep.crates_io_version_available(
-                "rho-sdk", "1.0.0", opener=opener
-            )
-        )
-
-    def test_http_500_fails_closed(self) -> None:
-        def opener(request, timeout=0):  # noqa: ANN001, ANN202
-            raise prep.urllib.error.HTTPError(
-                url=request.full_url,
-                code=500,
-                msg="error",
-                hdrs=None,
-                fp=io.BytesIO(),
-            )
-
-        with self.assertRaises(prep.RegistryError):
-            prep.crates_io_version_available("rho-sdk", "1.0.0", opener=opener)
-
-    def test_transport_error_fails_closed(self) -> None:
-        def opener(request, timeout=0):  # noqa: ANN001, ANN202
-            raise prep.urllib.error.URLError("offline")
-
-        with self.assertRaises(prep.RegistryError):
-            prep.crates_io_version_available("rho-sdk", "1.0.0", opener=opener)
+    def test_refuses_names_the_index_files_differently(self) -> None:
+        with self.assertRaises(ValueError):
+            prep.sparse_index_url("rho")
 
 
 class WorkspaceGraphTests(unittest.TestCase):

@@ -736,7 +736,7 @@ pub enum DaemonFeature {
     /// A daemon of an earlier minor does not serve the methods, so a client
     /// tells one that does by this name until then.
     Triggers,
-    /// It keeps the bot people can @ in Discord and serves `rho/bot/*`.
+    /// It keeps the machine's bot and serves `rho/bot/*`.
     ///
     /// # Next major
     ///
@@ -761,6 +761,17 @@ pub enum DaemonFeature {
     /// A daemon of an earlier minor refuses the folder, so a client tells
     /// one that takes it by this name until then.
     RepoWorktrees,
+    /// It serves [`super::GUEST_INSTALL`], so a client reaching it over a
+    /// bridge too can have it download the pack a guest link serves. An
+    /// earlier daemon only reads a pack something else put there.
+    ///
+    /// # Next major
+    ///
+    /// NEXT_MAJOR(rho-protocol): drop the GuestPackInstall feature gate; every daemon serves the call.
+    ///
+    /// A daemon of an earlier minor does not serve the method, so a client
+    /// tells one that does by this name until then.
+    GuestPackInstall,
     /// A feature a newer daemon names that this crate does not know.
     #[serde(other)]
     #[schemars(extend("x-rho-other" = true))]
@@ -785,8 +796,9 @@ pub struct DaemonStatus {
     /// [`crate::JobState::WaitingForInput`].
     pub jobs: u64,
     /// How many things stopping or restarting the daemon would interrupt:
-    /// the jobs counted in `jobs`, logins and runtime installs
-    /// ([`super::RUNTIME_INSTALL`]) under way, and sessions with work of
+    /// the jobs counted in `jobs`, logins, runtime installs
+    /// ([`super::RUNTIME_INSTALL`]) and guest pack installs
+    /// ([`super::GUEST_INSTALL`]) under way, and sessions with work of
     /// their own, such as a background process. Zero is what the daemon
     /// waits for before it upgrades in place.
     pub in_progress: u64,

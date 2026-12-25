@@ -33,8 +33,10 @@ mod lease;
 mod loaded_history;
 mod mark;
 mod persistence;
+mod person_facing;
 pub(crate) mod recall;
 pub(crate) mod search;
+mod search_dates;
 mod search_evidence;
 pub(crate) mod search_index;
 mod search_journal;
@@ -173,10 +175,11 @@ impl SessionSummary {
             .unwrap_or_else(|| crate::agent::session_engine(self.agent.as_deref()).into())
     }
 
-    /// Whether person-facing listings show this session: its origin is
-    /// person-facing, or the file predates origins.
-    pub(crate) fn is_person_facing(&self) -> bool {
-        self.origin.is_none_or(SessionOrigin::is_person_facing)
+    /// The channel it answers in as the bot of `rho_home`, or did, by id.
+    /// While the bot is off, it is a session like any other.
+    pub(crate) fn bot_channel(&self, rho_home: &Path) -> Option<u64> {
+        let channel = crate::paths::bot_channel(&self.cwd, rho_home);
+        channel.filter(|_| crate::app::bot::is_on())
     }
 }
 
@@ -560,8 +563,7 @@ impl Session {
     }
 
     /// Lists the sessions a person picks from in workspace `cwd`, newest
-    /// first: those of person-facing origins (see
-    /// [`SessionOrigin::is_person_facing`]) and those older than origins.
+    /// first (see `person_facing.rs`).
     pub(crate) fn list(cwd: &Path) -> anyhow::Result<Vec<SessionSummary>> {
         Self::list_in_root(&session_root()?, cwd)
     }
@@ -714,7 +716,7 @@ impl Session {
 
     fn list_in_root(session_root: &Path, cwd: &Path) -> anyhow::Result<Vec<SessionSummary>> {
         let mut sessions = SessionStore::new(session_root, cwd).list()?;
-        sessions.retain(SessionSummary::is_person_facing);
+        person_facing::keep(session_root, &mut sessions);
         Ok(sessions)
     }
 
@@ -748,7 +750,7 @@ impl Session {
 
     pub(crate) fn list_all_in_root(session_root: &Path) -> anyhow::Result<Vec<SessionSummary>> {
         let mut sessions = index::list_all_sessions(session_root)?;
-        sessions.retain(SessionSummary::is_person_facing);
+        person_facing::keep(session_root, &mut sessions);
         Ok(sessions)
     }
 

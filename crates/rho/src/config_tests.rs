@@ -518,6 +518,29 @@ fn compaction_internal_agent_selects_the_summarizer_model() {
     }
 }
 
+// Covers: a summary of a Discord channel written by a model that searches X
+// Owner: config
+#[test]
+fn only_a_summarizer_of_xai_is_dropped() {
+    let summarizer = |provider: &str| {
+        let mut config = Config::default();
+        config.set_internal_agent_model(
+            "compaction",
+            provider.into(),
+            "model".into(),
+            "auth".into(),
+        );
+        config.drop_xai_summarizer();
+        crate::compaction::CompactionConfig::from(&config)
+            .summarizer
+            .map(|model| model.provider)
+    };
+    assert_eq!(
+        ["xai", "xai-oauth", "openai"].map(summarizer),
+        [None, None, Some("openai".into())]
+    );
+}
+
 // Covers: every setting the registry says applies at a loaded session's
 // next turn is one `take_next_turn_settings` carries, so the schema never
 // promises a change a running session does not take.

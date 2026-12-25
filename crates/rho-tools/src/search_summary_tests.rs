@@ -6,6 +6,7 @@ use super::{parse_search_summary, SearchSummary};
 use crate::{
     glob::{glob_search, GlobRequest},
     grep::{grep_search, GrepRequest},
+    workspace_walk::IgnoreRules,
 };
 
 // Covers: a reworded search result loses its card's count, or counts paths,
@@ -20,12 +21,12 @@ fn reads_what_each_search_writes() {
     std::fs::write(dir.path().join(odd), "3 files needle\n").unwrap();
     let grep = |arguments| {
         let request = GrepRequest::from_arguments(arguments).unwrap();
-        let output = grep_search(dir.path(), ".", &request, &|| false).unwrap();
+        let output = grep_search(dir.path(), ".", &request, IgnoreRules::Any, &|| false).unwrap();
         output.text().to_owned()
     };
     let glob = |arguments| {
         let request = GlobRequest::from_arguments(arguments).unwrap();
-        let output = glob_search(dir.path(), ".", &request, &|| false).unwrap();
+        let output = glob_search(dir.path(), ".", &request, IgnoreRules::Any, &|| false).unwrap();
         output.text().to_owned()
     };
     let matches = |found, shown, files| {

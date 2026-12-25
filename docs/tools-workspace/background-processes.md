@@ -27,7 +27,7 @@ flowchart TD
     out --> more{Need more output?}
     more -->|yes| poll
     more -->|stop or done| stop["stop: process_id"]
-    stop --> end[How it ended, and its last output]
+    stop --> done[How it ended, and its last output]
     id --> stop
 ```
 

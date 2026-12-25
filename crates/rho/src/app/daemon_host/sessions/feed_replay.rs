@@ -20,7 +20,7 @@
 
 use rho_protocol::{self as wire, Cursor, EntryId, Replay, Seq, StreamEvent};
 
-use super::{subscribers::within_message, usage_event, FeedState, ResumeFrom, TURN_START_EVICTED};
+use super::{subscribers::within_message, FeedState, ResumeFrom, TURN_START_EVICTED};
 use crate::app::session_events::{Boundary, FeedEvent, OwedSurfaces, SavedTranscript};
 
 /// The events an attach replays, oldest first, and how many there are. A
@@ -256,7 +256,7 @@ impl FeedState {
             .runtime_options
             .clone()
             .map(|options| wire::SessionEvent::RuntimeOptions { options });
-        let usage = self.saved_usage.map(usage_event);
+        let usage = self.saved_usage.events();
         let persistent =
             self.persistent_reasoning
                 .map(|enabled| wire::SessionEvent::PersistentReasoning {
@@ -269,10 +269,8 @@ impl FeedState {
             + usize::from(runtime_options.is_some());
         // The boundary at the transcript's end goes on the event after it.
         let stamps = shifted(&self.transcript, from..self.transcript.len() + 1, state);
-        let numbered = state
-            + (self.transcript.len() - from)
-            + usize::from(evicted.is_some())
-            + usize::from(usage.is_some());
+        let numbered =
+            state + (self.transcript.len() - from) + usize::from(evicted.is_some()) + usage.len();
         let turn_start = self.turn_start;
         let len = numbered + tail.len();
         let events = [agent, started]
@@ -284,7 +282,7 @@ impl FeedState {
             .map(FeedEvent::from)
             .chain(transcript)
             .chain(evicted.map(FeedEvent::from))
-            .chain(usage.map(FeedEvent::from))
+            .chain(usage.into_iter().map(FeedEvent::from))
             .enumerate()
             .map(move |(index, event)| {
                 let seq = if index + 1 == numbered {

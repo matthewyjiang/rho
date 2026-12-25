@@ -1405,6 +1405,17 @@
     "Bot": {
       "description": "The machine's bot.",
       "properties": {
+        "chat": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/SessionId"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The session of its private chat; absent until it is first opened, and\nonce that session was deleted."
+        },
         "discord": {
           "anyOf": [
             {
@@ -1416,12 +1427,16 @@
           ],
           "description": "The bot on Discord; absent for one that isn't there."
         },
+        "face": {
+          "$ref": "#/$defs/BotFace"
+        },
         "name": {
           "type": "string"
         }
       },
       "required": [
-        "name"
+        "name",
+        "face"
       ],
       "type": "object"
     },
@@ -1454,8 +1469,24 @@
       ],
       "type": "object"
     },
+    "BotAddParams": {
+      "description": "Params of [`BOT_ADD`].",
+      "properties": {
+        "face": {
+          "$ref": "#/$defs/BotFace"
+        },
+        "name": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "face"
+      ],
+      "type": "object"
+    },
     "BotChangeResponse": {
-      "description": "Result of [`BOT_REMOVE`] and of each `rho/bot/channel/*` that changes\nsomething.",
+      "description": "Result of [`BOT_REMOVE`], [`BOT_DISCORD_REMOVE`] and of each `rho/bot/channel/*` that changes\nsomething.",
       "type": "object"
     },
     "BotChannel": {
@@ -1482,6 +1513,13 @@
         "id": {
           "type": "string"
         },
+        "lacks": {
+          "description": "The permission the bot needs there and doesn't have, as Discord calls\nit. Until it does, the @s wait.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "missing": {
           "description": "Discord no longer shows it to the bot: it was deleted, or the bot\nlost its access.",
           "type": "boolean"
@@ -1491,6 +1529,17 @@
         },
         "server": {
           "$ref": "#/$defs/BotServer"
+        },
+        "session": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/SessionId"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The session that answers here now; absent until someone first @s the\nbot or it is opened. Another takes its place once an account that had\nno access gets a level."
         }
       },
       "required": [
@@ -1549,8 +1598,20 @@
       ],
       "type": "object"
     },
+    "BotChannelOpenResponse": {
+      "description": "Result of [`BOT_CHANNEL_OPEN`].",
+      "properties": {
+        "session": {
+          "$ref": "#/$defs/SessionId"
+        }
+      },
+      "required": [
+        "session"
+      ],
+      "type": "object"
+    },
     "BotChannelParams": {
-      "description": "Params of [`BOT_CHANNEL_ADD`], [`BOT_CHANNEL_REMOVE`] and\n[`BOT_CHANNEL_WRITERS`].",
+      "description": "Params of [`BOT_CHANNEL_ADD`], [`BOT_CHANNEL_OPEN`],\n[`BOT_CHANNEL_REMOVE`] and [`BOT_CHANNEL_WRITERS`].",
       "properties": {
         "channel": {
           "description": "The channel's id.",
@@ -1730,6 +1791,31 @@
       ],
       "type": "object"
     },
+    "BotDiscordRemoveParams": {
+      "description": "Params of [`BOT_DISCORD_REMOVE`].",
+      "type": "object"
+    },
+    "BotFace": {
+      "anyOf": [
+        {
+          "enum": [
+            "chat",
+            "cat",
+            "bunny",
+            "cloud",
+            "shield",
+            "sprout"
+          ],
+          "type": "string"
+        },
+        {
+          "description": "Any other value: one a later protocol minor adds.",
+          "type": "string",
+          "x-rho-other": true
+        }
+      ],
+      "description": "The drawing a client shows as the bot. Protocol minors may add faces."
+    },
     "BotFolder": {
       "description": "A folder the bot may read.",
       "properties": {
@@ -1778,6 +1864,27 @@
       ],
       "description": "What an account may do in a channel. Protocol minors may add levels."
     },
+    "BotOpenParams": {
+      "description": "Params of [`BOT_OPEN`].",
+      "type": "object"
+    },
+    "BotOpenResponse": {
+      "description": "Result of [`BOT_OPEN`].",
+      "properties": {
+        "folder": {
+          "description": "The folder the session works in, an absolute path. A session that has\nsaved nothing yet is in no list that would tell it.",
+          "type": "string"
+        },
+        "session": {
+          "$ref": "#/$defs/SessionId"
+        }
+      },
+      "required": [
+        "session",
+        "folder"
+      ],
+      "type": "object"
+    },
     "BotRemoveParams": {
       "description": "Params of [`BOT_REMOVE`].",
       "type": "object"
@@ -1798,8 +1905,43 @@
       ],
       "type": "object"
     },
+    "BotSetParams": {
+      "description": "Params of [`BOT_SET`]: what is absent stays as it is.",
+      "properties": {
+        "face": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/BotFace"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "name": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "type": "object"
+    },
+    "BotSetResponse": {
+      "description": "Result of [`BOT_SET`], once the bot has what was set.",
+      "properties": {
+        "discord_picture_failed": {
+          "description": "Why Discord didn't take the new face as the bot's picture there, for\nthe person. Only this answer tells of it.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "type": "object"
+    },
     "BotState": {
-      "description": "The machine's bot, if it has one: the result of [`BOT_GET`] and\n[`BOT_DISCORD_ADD`], and the params of [`BOT_CHANGED`].",
+      "description": "The machine's bot, if it has one: the result of [`BOT_GET`], [`BOT_ADD`]\nand [`BOT_DISCORD_ADD`], and the params of [`BOT_CHANGED`].",
       "properties": {
         "bot": {
           "anyOf": [
@@ -5382,12 +5524,17 @@
         },
         {
           "const": "bot",
-          "description": "It keeps the bot people can @ in Discord and serves `rho/bot/*`.\n\n# Next major\n\nNEXT_MAJOR(rho-protocol): drop the Bot feature gate; every daemon keeps a bot.\n\nA daemon of an earlier minor does not serve the methods, so a client\ntells one that does by this name until then.",
+          "description": "It keeps the machine's bot and serves `rho/bot/*`.\n\n# Next major\n\nNEXT_MAJOR(rho-protocol): drop the Bot feature gate; every daemon keeps a bot.\n\nA daemon of an earlier minor does not serve the methods, so a client\ntells one that does by this name until then.",
           "type": "string"
         },
         {
           "const": "repo_worktrees",
           "description": "It adds a worktree for a session whose `cwd` is in no repository but\nholds some: one of each repository named, on one branch, under one\nfolder the session works in\n([`super::SessionNewQuery::worktree_repos`]). An\nearlier daemon refuses such a `cwd` with\n[`crate::ErrorCode::SessionOpenFailed`] and ignores\n`worktree_repos`, so a client offers a worktree for a folder of\nrepositories only once the daemon names this.\n\n# Next major\n\nNEXT_MAJOR(rho-protocol): drop the RepoWorktrees feature gate; every daemon adds a worktree of each repository named in a folder of them.\n\nA daemon of an earlier minor refuses the folder, so a client tells\none that takes it by this name until then.",
+          "type": "string"
+        },
+        {
+          "const": "guest_pack_install",
+          "description": "It serves [`super::GUEST_INSTALL`], so a client reaching it over a\nbridge too can have it download the pack a guest link serves. An\nearlier daemon only reads a pack something else put there.\n\n# Next major\n\nNEXT_MAJOR(rho-protocol): drop the GuestPackInstall feature gate; every daemon serves the call.\n\nA daemon of an earlier minor does not serve the method, so a client\ntells one that does by this name until then.",
           "type": "string"
         },
         {
@@ -5471,7 +5618,7 @@
           "description": "Which daemon answered, as [`HelloAnswer::identity`] says. Absent from\na daemon that predates it.\n\n# Next major\n\nNEXT_MAJOR(rho-protocol): add clients, network and a required identity to DaemonStatus and remove DaemonStatusAnswer, StatusAnswered and Service::answer_status.\n\n[`DaemonStatus`] cannot take a field in a minor, so the identity\ntravels here, optional, until then. [`crate::serve_connection`]\nfills it from [`crate::Service::identity`] when\n[`crate::Service::answer_status`] left it empty."
         },
         "in_progress": {
-          "description": "How many things stopping or restarting the daemon would interrupt:\nthe jobs counted in `jobs`, logins and runtime installs\n([`super::RUNTIME_INSTALL`]) under way, and sessions with work of\ntheir own, such as a background process. Zero is what the daemon\nwaits for before it upgrades in place.",
+          "description": "How many things stopping or restarting the daemon would interrupt:\nthe jobs counted in `jobs`, logins, runtime installs\n([`super::RUNTIME_INSTALL`]) and guest pack installs\n([`super::GUEST_INSTALL`]) under way, and sessions with work of\ntheir own, such as a background process. Zero is what the daemon\nwaits for before it upgrades in place.",
           "format": "uint64",
           "minimum": 0,
           "type": "integer"
@@ -5799,6 +5946,13 @@
         },
         "agent": {
           "description": "The agent the session runs as, by id, as\n[`super::SessionNewParams::agent`] takes it: the one a `/agent:` first\nprompt rebound it to, if one did, and `default` for the default\nagent. Absent for a session saved before agents were recorded.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "bot_channel": {
+          "description": "The Discord channel this session answers in as the machine's bot, by\nid ([`super::BotChannel::id`]), also once another session has taken\nits place; absent for any other session.",
           "type": [
             "string",
             "null"
@@ -6389,6 +6543,27 @@
         }
       ],
       "description": "What a diff row represents, which decides its sign and color."
+    },
+    "DiscordMessage": {
+      "description": "A message someone wrote on Discord, as people see it there: it @s\naccounts by name.",
+      "properties": {
+        "bot": {
+          "description": "Whether a bot wrote it, or a webhook, which takes any name.",
+          "type": "boolean"
+        },
+        "name": {
+          "description": "The name of whoever wrote it, as it was then.",
+          "type": "string"
+        },
+        "text": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "text"
+      ],
+      "type": "object"
     },
     "EndedBackgroundWork": {
       "description": "One piece of a session's ended background work: as the session's\nbackground work listed it last, and when it ran.",
@@ -8397,6 +8572,32 @@
         "origin",
         "access",
         "expires_at"
+      ],
+      "type": "object"
+    },
+    "GuestInstallParams": {
+      "description": "Params of [`GUEST_INSTALL`]. The daemon alone decides where it downloads\nfrom, so they name a release and nothing else.",
+      "properties": {
+        "version": {
+          "description": "The oldest Rho UI release that will do, as `0.31.0`: a pack of that\nrelease or a newer one that the daemon can read stays. Absent: the\nnewest release.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "type": "object"
+    },
+    "GuestInstallResponse": {
+      "description": "Result of [`GUEST_INSTALL`]: the pack is there and the daemon can read it.",
+      "properties": {
+        "version": {
+          "description": "The Rho UI release whose pack is there now, as `0.31.0`.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "version"
       ],
       "type": "object"
     },
@@ -10643,6 +10844,13 @@
             "null"
           ]
         },
+        "bot_channel": {
+          "description": "The Discord channel the session of a [`JobKind::Session`] job answers\nin as the machine's bot, by id ([`super::BotChannel::id`]), also once\nanother session has taken its place; absent for any other job.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "child": {
           "anyOf": [
             {
@@ -10880,7 +11088,7 @@
       "description": "A session's context use and spend, as [`super::SessionEvent::Usage`]\nreports them.",
       "properties": {
         "cost_usd_micros": {
-          "description": "The session's whole spend so far in millionths of a US dollar.\nAbsent while no request has a price, for a subagent run, whose\nspend its parent session's counts, and for a session the daemon\nreopened, until its next turn reports usage.",
+          "description": "The session's whole spend so far in millionths of a US dollar.\nAbsent while no request has a price, and for a subagent run, whose\nspend its parent session's counts.",
           "format": "uint64",
           "minimum": 0,
           "type": [
@@ -14368,6 +14576,46 @@
           "type": "object"
         },
         {
+          "description": "Someone wrote it on Discord, to the bot in a channel. The message's\ntext is what the model gets, with notes for it: show `messages`.",
+          "properties": {
+            "account": {
+              "description": "The account's id.",
+              "type": "string"
+            },
+            "channel": {
+              "description": "The channel's name as it was then.",
+              "type": "string"
+            },
+            "kind": {
+              "const": "discord",
+              "type": "string"
+            },
+            "messages": {
+              "description": "What was written there since the session last read it, the oldest\nfirst and the account's own message last. For display alone.",
+              "items": {
+                "$ref": "#/$defs/DiscordMessage"
+              },
+              "type": "array"
+            },
+            "name": {
+              "description": "The account's name as it was then, which another may share.",
+              "type": "string"
+            },
+            "older_left_out": {
+              "description": "Whether older ones were left out, for being too much to read.",
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "kind",
+            "account",
+            "name",
+            "channel",
+            "messages"
+          ],
+          "type": "object"
+        },
+        {
           "description": "Any other value: one a later protocol minor adds.",
           "properties": {
             "kind": {
@@ -14381,7 +14629,7 @@
           "x-rho-other": true
         }
       ],
-      "description": "Who wrote a user message, when the person did not. A message without\none is the person's, or comes from a daemon that does not name\n[`super::DaemonFeature::MessageOrigins`]. Protocol minors may add kinds,\nand fields to each kind: build one with [`Self::session`] or\n[`Self::rho`], and match a kind with `..`."
+      "description": "Who wrote a user message, when the person did not. A message without\none is the person's, or comes from a daemon that does not name\n[`super::DaemonFeature::MessageOrigins`]. Protocol minors may add kinds,\nand fields to each kind: build one with [`Self::session`],\n[`Self::discord`] or [`Self::rho`], and match a kind with `..`."
     },
     "ModelChoice": {
       "description": "One model a session may switch to.\n\n# Next major\n\nNEXT_MAJOR(rho-protocol): mark ModelChoice #[non_exhaustive] and build it with a constructor, so a part added in a minor breaks no struct literal or destructuring.\n\nIts fields are public and it is not `#[non_exhaustive]`, so `reasoning`,\nadded in a minor as [`StartedSessionDefaults::runtime`] was, breaks Rust\nclients that build it with a struct literal or destructure it without\n`..`; the wire only gained an optional field.",
@@ -22751,6 +22999,20 @@
           "type": "object"
         },
         {
+          "$ref": "#/$defs/TokenUsage",
+          "description": "The tokens the session has used so far, over the same requests as\n[`Self::Usage`]'s cost: every purpose (turns, compaction, titles,\nprompt suggestions, keep-warm pings, advisor, permission classifier)\nand the sessions it started directly, such as subagents, turns before\na daemon restart included. Sent after each [`Self::Usage`], live and\nin a replay, once a request reported tokens. Daemons before 3.35\nnever send it.\n\n# Next major\n\nNEXT_MAJOR(rho-protocol): fold SessionEvent::TokenUsage into a tokens field of SessionEvent::Usage and JobUsage.\n\nNeither is `#[non_exhaustive]`, so a field is a major change; until\nthen read both events.",
+          "properties": {
+            "type": {
+              "const": "token_usage",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type"
+          ],
+          "type": "object"
+        },
+        {
           "description": "Any other value: one a later protocol minor adds.",
           "properties": {
             "type": {
@@ -28080,6 +28342,57 @@
       ],
       "type": "object"
     },
+    "TokenUsage": {
+      "description": "The tokens a session's requests used, as [`super::SessionEvent::TokenUsage`]\nreports them. `input_tokens`, `cache_read_tokens` and\n`cache_write_tokens` count no token twice: together they are what the\nsession's prompts held, whichever way a provider reports them. A count is\nabsent while no request reported it, never 0.",
+      "properties": {
+        "cache_prompt_tokens": {
+          "description": "The whole prompts, cached tokens included, of only those requests\nwhose provider reported cache reads: what `cache_read_tokens` is a\nshare of. [`Self::cache_hit_percent`] is that share.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "cache_read_tokens": {
+          "description": "Prompt tokens read from the provider's prompt cache.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "cache_write_tokens": {
+          "description": "Prompt tokens written to the provider's prompt cache.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "input_tokens": {
+          "description": "Prompt tokens neither read from the provider's prompt cache nor\nwritten to it. Holds the whole prompt of a request whose provider\nreported no cache counts.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "output_tokens": {
+          "description": "Tokens the models wrote, reasoning included.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        }
+      },
+      "type": "object"
+    },
     "ToolBody": {
       "description": "Optional expandable body content.\n\nEvery variant except [`Self::Diff`] carries plain text lines; [`Self::Code`]\nand [`Self::Search`] add the metadata renderers need to highlight them.\n\nClosed: its variants carry their content under `lines`, which serde\ncannot read into a unit `Unknown`, so a new variant is a protocol major.",
       "oneOf": [
@@ -29172,7 +29485,7 @@
           "description": "The id the prompt's [`super::SessionEvent::UserMessage`] carries,\nlive and replayed alike, so a client finds it in its transcript."
         },
         "text": {
-          "description": "The prompt's text, cut to its first 200 characters with a trailing\n`…` when longer; empty for a prompt with no text, such as an image\nalone.",
+          "description": "The prompt's text, cut to its first 200 characters with a trailing\n`…` when longer; empty for a prompt with no text, such as an image\nalone. Of one from Discord, what its asker wrote.",
           "type": "string"
         }
       },
@@ -32590,6 +32903,14 @@
         "$ref": "#/$defs/AuthLogoutResponse"
       }
     },
+    "rho/bot/add": {
+      "params": {
+        "$ref": "#/$defs/BotAddParams"
+      },
+      "result": {
+        "$ref": "#/$defs/BotState"
+      }
+    },
     "rho/bot/channel/add": {
       "params": {
         "$ref": "#/$defs/BotChannelParams"
@@ -32612,6 +32933,14 @@
       },
       "result": {
         "$ref": "#/$defs/BotChangeResponse"
+      }
+    },
+    "rho/bot/channel/open": {
+      "params": {
+        "$ref": "#/$defs/BotChannelParams"
+      },
+      "result": {
+        "$ref": "#/$defs/BotChannelOpenResponse"
       }
     },
     "rho/bot/channel/remove": {
@@ -32646,6 +32975,14 @@
         "$ref": "#/$defs/BotState"
       }
     },
+    "rho/bot/discord/remove": {
+      "params": {
+        "$ref": "#/$defs/BotDiscordRemoveParams"
+      },
+      "result": {
+        "$ref": "#/$defs/BotChangeResponse"
+      }
+    },
     "rho/bot/get": {
       "params": {
         "$ref": "#/$defs/BotGetParams"
@@ -32654,12 +32991,28 @@
         "$ref": "#/$defs/BotState"
       }
     },
+    "rho/bot/open": {
+      "params": {
+        "$ref": "#/$defs/BotOpenParams"
+      },
+      "result": {
+        "$ref": "#/$defs/BotOpenResponse"
+      }
+    },
     "rho/bot/remove": {
       "params": {
         "$ref": "#/$defs/BotRemoveParams"
       },
       "result": {
         "$ref": "#/$defs/BotChangeResponse"
+      }
+    },
+    "rho/bot/set": {
+      "params": {
+        "$ref": "#/$defs/BotSetParams"
+      },
+      "result": {
+        "$ref": "#/$defs/BotSetResponse"
       }
     },
     "rho/browser/close": {
@@ -33100,6 +33453,14 @@
       },
       "result": {
         "$ref": "#/$defs/GuestCreateResponse"
+      }
+    },
+    "rho/host/guest/install": {
+      "params": {
+        "$ref": "#/$defs/GuestInstallParams"
+      },
+      "result": {
+        "$ref": "#/$defs/GuestInstallResponse"
       }
     },
     "rho/host/guest/revoke": {

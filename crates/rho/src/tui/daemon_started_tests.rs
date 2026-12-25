@@ -42,6 +42,7 @@ fn job(state: JobState) -> JobSummary {
         agent: None,
         engine: None,
         title: None,
+        bot_channel: None,
     }
 }
 

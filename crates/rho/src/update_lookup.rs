@@ -62,12 +62,27 @@ pub(crate) enum LookupError {
 
 impl From<reqwest::Error> for LookupError {
     fn from(error: reqwest::Error) -> Self {
+        Self::of(&error, REQUEST_TIMEOUT)
+    }
+}
+
+/// The tag of the release that a repository's "latest release" page
+/// redirects to, as `answer` to a request that follows no redirect names it.
+pub(crate) fn redirected_tag(answer: &Response) -> Option<&str> {
+    let location = answer.headers().get(LOCATION)?.to_str().ok()?;
+    location.rsplit('/').next()
+}
+
+impl LookupError {
+    /// Why a request failed with `error`, where `limit` is the time it had
+    /// for what it was doing.
+    pub(crate) fn of(error: &reqwest::Error, limit: Duration) -> Self {
         if error.is_timeout() {
-            return Self::Unreachable(format!("no answer within {} s", REQUEST_TIMEOUT.as_secs()));
+            return Self::Unreachable(format!("no answer within {} s", limit.as_secs()));
         }
         // The innermost error says what happened, such as a failed DNS
         // lookup; the ones around it only name the request.
-        let mut cause: &dyn std::error::Error = &error;
+        let mut cause: &dyn std::error::Error = error;
         while let Some(source) = cause.source() {
             cause = source;
         }
@@ -78,9 +93,16 @@ impl From<reqwest::Error> for LookupError {
             Self::Unreachable(cause)
         }
     }
-}
 
-impl LookupError {
+    /// Why `answer`, whose status says it is none, gives nothing.
+    pub(crate) fn answered_by(answer: &Response) -> Self {
+        Self::answered(
+            answer.status(),
+            answer.headers(),
+            chrono::Utc::now().timestamp(),
+        )
+    }
+
     /// Why GitHub's answer of `status` with `headers`, at `now`, is no
     /// release. Only an answer that says it is the limit counts as such: a
     /// company proxy answers 403 too.
@@ -160,12 +182,7 @@ impl Repository {
             .head(format!("{}/releases/latest", self.website))
             .send()
             .await?;
-        let Some(tag) = latest
-            .headers()
-            .get(LOCATION)
-            .and_then(|location| location.to_str().ok())
-            .and_then(|location| location.rsplit('/').next())
-            .filter(|tag| release_tag_to_version(tag).is_some())
+        let Some(tag) = redirected_tag(&latest).filter(|tag| release_tag_to_version(tag).is_some())
         else {
             return Ok(None);
         };
@@ -196,11 +213,7 @@ impl Repository {
                 .send()
                 .await?;
             if !answer.status().is_success() {
-                return Err(LookupError::answered(
-                    answer.status(),
-                    answer.headers(),
-                    chrono::Utc::now().timestamp(),
-                ));
+                return Err(LookupError::answered_by(&answer));
             }
             let releases = answer.json::<Vec<Release>>().await?;
             let listed = releases.len();

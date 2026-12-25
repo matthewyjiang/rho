@@ -17,7 +17,7 @@ use super::{
     router::{permit_peer, qualified, MachineError, Reached, Target},
     workspaces_of, Caller, ControlError, SessionControl,
 };
-use crate::app::mesh::reach::MeshReach;
+use crate::app::{bot::is_saved_chat, mesh::reach::MeshReach};
 
 /// What `list` names every machine with.
 const EVERY_MACHINE: &str = "*";
@@ -106,7 +106,7 @@ impl SessionControl {
         // Another machine records its own workspaces' canonical paths.
         let workspace = match (&params.workspace, target) {
             (None, _) => None,
-            (Some(path), Target::Local) => Some(canonical(path)?),
+            (Some(path), Target::Local) => Some(canonical(caller, path)?),
             (Some(path), Target::Peer(_)) => Some(super::absolute(path)?.to_path_buf()),
         };
         let jobs = jobs_of(&reached).await?;
@@ -117,6 +117,12 @@ impl SessionControl {
         let mut jobs: Vec<JobSummary> = jobs
             .into_iter()
             .filter(|job| job.kind == JobKind::Session && job.session.is_some())
+            // The bot's chat is its person's alone.
+            .filter(|job| {
+                let session = job.session.as_ref();
+                let is_chat = |id: &SessionId| is_saved_chat(id.as_str(), &job.workspace);
+                *target != Target::Local || !session.is_some_and(is_chat)
+            })
             .filter(|job| {
                 workspaces_of(job)
                     .into_iter()

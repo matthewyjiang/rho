@@ -389,6 +389,14 @@ impl SessionEnvironment {
         }
     }
 
+    /// It, trusting no project whatever `RHO_TRUST_PROJECT_*` it has.
+    pub(crate) fn trusting_no_project(self) -> Self {
+        Self {
+            project_trust: ProjectTrusts::UNTRUSTED,
+            ..self
+        }
+    }
+
     /// This environment as it is now, on a handle of its own that no later
     /// prompt replaces, with the session's project trust: what a workflow
     /// run the session starts or resumes runs in (#1659). Without the

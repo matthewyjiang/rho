@@ -956,24 +956,18 @@ impl App {
             self.model_names()
                 .name(&self.info.runtime.provider, &self.info.runtime.model),
         );
-        let display_usage = super::usage_cost::display_usage_with_live(
-            self.usage.cumulative_usage.as_ref(),
+        let main_cost = super::usage_cost::main_cost_with_live(
+            self.usage.main_cost_usd_micros,
             &self.usage.live_stream,
             self.model_metadata.as_ref(),
         );
         self.statusline.update_usage(
-            display_usage.as_ref(),
+            main_cost,
             self.usage.current_context.as_ref(),
             self.usage.extra_cost_usd_micros(),
         );
         self.statusline
             .update_cache_warm(self.usage.daemon_cache_warm);
-        let performance = self
-            .usage
-            .model_performance
-            .summary(&self.info.runtime.model_call_profile());
-        self.statusline
-            .update_average_generation_rate(performance.rounded_generation_rate());
         self.statusline
             .update_model_metadata(self.model_metadata.as_ref());
     }

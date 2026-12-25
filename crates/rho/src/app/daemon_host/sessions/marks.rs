@@ -120,7 +120,10 @@ impl Sessions {
                 () = self.stopping.cancelled() => return,
                 else => return,
             };
-            if self.jobs.session_started_in_progress(&session) {
+            // The bot's chat lasts, whatever work it did.
+            if self.jobs.session_started_in_progress(&session)
+                || self.bot.as_ref().is_some_and(|bot| bot.is_chat(&session))
+            {
                 continue;
             }
             let merged_at = at / 1000;
@@ -372,6 +375,8 @@ impl Said {
 /// started still in progress, as one the turn started on hearing of the
 /// merge; nothing marks the session once that job ends.
 ///
+/// Nothing settles a session of the machine's bot, which lasts.
+///
 /// A session that reports to its starter settles on what the turn told it
 /// first, as the module says: a `done` report returns a [`Settle`], and
 /// anything else told clears a done mark now.
@@ -381,6 +386,9 @@ pub(super) fn turn_ended(
     origin: TurnOrigin,
     close: &TurnClose<'_>,
 ) -> Option<Settle> {
+    if session.bot.is_some() {
+        return None;
+    }
     let told = marked
         .pull_requests
         .and_then(PullRequestInbox::take_merge_told);

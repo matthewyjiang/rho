@@ -59,6 +59,8 @@ pub mod list_dir;
 #[cfg(windows)]
 pub mod powershell;
 pub mod read_file;
+mod read_limit;
+pub use read_limit::ReadLimit;
 mod rendered;
 mod rtk;
 pub use rendered::{json_len, output_schema, Rendered};
