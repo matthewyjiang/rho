@@ -33,7 +33,10 @@ use crate::{
 /// Makes the tables, and the trigger that names every row that leaves the
 /// index. An entry whose text is cleared no longer needs its id: a row that
 /// leaves after that is of a session that was back.
-pub(super) fn install(transaction: &Transaction<'_>) -> rusqlite::Result<()> {
+///
+/// Earlier deletes left nothing in an index that `is_new`. It may stand in for
+/// one that is away with all its sessions, whose jobs must keep their text.
+pub(super) fn install(transaction: &Transaction<'_>, is_new: bool) -> rusqlite::Result<()> {
     transaction.execute_batch(
         "create table if not exists to_clear (
              path text primary key, id text, cwd text,
@@ -41,7 +44,6 @@ pub(super) fn install(transaction: &Transaction<'_>) -> rusqlite::Result<()> {
              named_at integer not null default (cast(strftime('%s','now') as integer)));
          create table if not exists clearing (
              words_cleared_at integer, is_rewritten integer not null);
-         insert into clearing(is_rewritten) select 0 where not exists (select 1 from clearing);
          create trigger if not exists to_clear_session_delete after delete on sessions begin
              insert into to_clear(path) values(old.path)
                  on conflict(path) do update set
@@ -49,7 +51,12 @@ pub(super) fn install(transaction: &Transaction<'_>) -> rusqlite::Result<()> {
                      cwd=case when text_cleared then null else cwd end,
                      text_cleared=0, named_at=excluded.named_at;
          end;",
-    )
+    )?;
+    transaction.execute(
+        "insert into clearing(is_rewritten) select ?1 where not exists (select 1 from clearing)",
+        [is_new],
+    )?;
+    Ok(())
 }
 
 /// A session whose transcript was at `path` and left the index.
@@ -80,7 +87,7 @@ impl Gone {
 }
 
 /// What is still to clear.
-#[derive(Debug)]
+#[derive(Debug, Default)]
 pub(crate) struct Pending {
     /// Those whose text is still to clear.
     pub(crate) gone: Vec<Gone>,
@@ -130,8 +137,12 @@ pub(super) fn record_delete(root: &Path, session: &ResolvedSession) -> anyhow::R
     index::sync_committed_writes(connection)
 }
 
-/// What is to clear in session root `root`.
+/// What is to clear in session root `root`. Without an index, as in a new home
+/// or one where nothing is saved, nothing is, and none is made.
 pub(crate) fn pending(root: &Path) -> anyhow::Result<Pending> {
+    if !index::database_path(root).try_exists()? {
+        return Ok(Pending::default());
+    }
     with_index(root, |connection| {
         let gone = connection
             .prepare("select path,id,cwd from to_clear where not text_cleared")?

@@ -90,9 +90,6 @@ impl Sessions {
     /// older Rho didn't tell a deleted session from one whose files are away,
     /// so such a job stays, without its text.
     async fn clear_leftovers(&self) -> anyhow::Result<()> {
-        let stopping = self.stopping.clone();
-        self.on_store(move |root| clearing::clear_leftovers(root, &stopping))
-            .await?;
         // The jobs first: a session that is saved after this look has none.
         let jobs = self.jobs.list();
         let saved = match jobs.is_empty() {
@@ -109,7 +106,14 @@ impl Sessions {
                 self.jobs.clear_text_of(&id)?;
             }
         }
-        self.on_store(clearing::leftovers_are_cleared).await
+        // Last, so that a job that can't be saved doesn't have the databases
+        // written anew at every start.
+        let stopping = self.stopping.clone();
+        self.on_store(move |root| {
+            clearing::clear_leftovers(root, &stopping)?;
+            clearing::leftovers_are_cleared(root)
+        })
+        .await
     }
 
     /// The ids of all saved sessions, whatever their workspace.

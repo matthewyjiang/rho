@@ -3,9 +3,12 @@ use std::sync::Arc;
 use pretty_assertions::assert_eq;
 use rho_sdk::SessionId;
 
-use super::super::{
-    test_sessions::{isolated_delete_home, load, Load},
-    Sessions,
+use super::{
+    super::{
+        test_sessions::{isolated_delete_home, load, Load},
+        Sessions,
+    },
+    Progress,
 };
 use crate::{
     app::{
@@ -65,4 +68,41 @@ async fn a_session_deleted_elsewhere_leaves_no_text_in_its_job() {
     assert_eq!(sessions.jobs.get(&kept.id), Some(kept));
     // The test's parent process looks for it.
     let _ = root.keep();
+}
+
+// Covers: the jobs of all sessions lose their last outcome and reports because
+// the whole sessions folder is away at the first start, as on a drive that
+// isn't mounted, or because a session is saved in its place meanwhile; or a
+// start makes an index where nothing was saved.
+// Owner: what the daemon keeps of a session.
+#[tokio::test]
+async fn nothing_is_cleared_while_the_sessions_folder_is_away() {
+    let home = tempfile::TempDir::new().unwrap();
+    let sessions = Sessions::new(
+        Arc::new(JobRegistry::open(JobStore::open(home.path()).unwrap())),
+        home.path(),
+        ScriptedForge::new(),
+    );
+    let away = JobRecord {
+        title: Some("kept".into()),
+        presence: Presence::Away,
+        ..JobRecord::new_session(JobId::generate(), home.path().into(), SessionId::new())
+    };
+    sessions.jobs.register(away.clone()).unwrap();
+    let start = || Progress {
+        logs_hold_text: true,
+        skips_leftovers: false,
+    };
+    sessions.clear_deleted(&mut start()).await.unwrap();
+    assert_eq!(sessions.jobs.get(&away.id), Some(away.clone()));
+    assert!(!home.path().join("sessions").exists());
+
+    let root = tempfile::Builder::new()
+        .prefix("sessions")
+        .rand_bytes(0)
+        .tempdir_in(&home)
+        .unwrap();
+    load(&sessions, &root, Load::Saved).await;
+    sessions.clear_deleted(&mut start()).await.unwrap();
+    assert_eq!(sessions.jobs.get(&away.id), Some(away));
 }
