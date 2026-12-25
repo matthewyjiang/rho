@@ -91,7 +91,7 @@ fn an_agent_in_a_folder_of_worktrees_is_given_the_original_folders_files() {
     };
 
     let given = |cwd: &Path| {
-        let text = agent_session_instructions(
+        let (text, _unread) = agent_session_instructions(
             "",
             cwd,
             &[],
