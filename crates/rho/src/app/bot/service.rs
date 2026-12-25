@@ -1,0 +1,368 @@
+//! The daemon's bot: its record, and where its connection stands.
+
+use std::{
+    collections::{BTreeMap, BTreeSet, HashMap, HashSet},
+    future::Future,
+    io,
+    path::{Path, PathBuf},
+    sync::{Arc, Mutex, MutexGuard, PoisonError},
+};
+
+use rho_protocol::{BotConnection, BotState, ErrorCode, RpcError};
+use rho_providers::credentials::CredentialStore;
+use tokio::sync::{watch, Notify};
+
+use super::{
+    discord::{
+        api::{Api, ApiError},
+        Hosts,
+    },
+    ids::{AccountId, ChannelId, MessageId, RoleId, ServerId},
+    record::{Ask, Record},
+};
+use crate::app::mesh::state_file;
+
+/// The file's name in the daemon's state directory.
+const FILE: &str = "bot.json";
+
+/// The rho home's folder that holds one for each channel, by its id.
+const FOLDERS: &str = "bot";
+
+/// Tells the name of the lead whose folder this is.
+pub(crate) type LeadName = Box<dyn Fn(&Path) -> Option<String> + Send + Sync>;
+
+/// Why a request about the bot was refused.
+#[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
+pub(crate) enum Refused {
+    #[error("this Rho has no bot; add one with `rho bot add discord`")]
+    NoBot,
+    #[error("the bot is not on Discord; add it there with `rho bot add discord`")]
+    NotOnDiscord,
+    #[error("that is not a token; copy it from the Bot page of your app")]
+    NotAToken,
+    #[error("Discord doesn't know this token; copy it again from the Bot page of your app")]
+    BadToken,
+    #[error(
+        "this app belongs to a team; a bot needs an app of your own, whose owner is one person"
+    )]
+    Team,
+    #[error("this Rho already has a bot, {0}; remove it first")]
+    AnotherBot(String),
+    #[error("Rho is not connected to Discord now")]
+    NotConnected,
+    #[error("`{0}` is not a Discord id")]
+    Id(String),
+    #[error("that is not a text channel of a server the bot is on")]
+    NotAChannel,
+    #[error("that channel is not added")]
+    NotAdded,
+    #[error("the bot is yours, so you can always start work")]
+    Owner,
+    #[error("no account on Discord has this id")]
+    NoAccount,
+    #[error("the level of that account changed meanwhile; try again")]
+    LevelChanged,
+    #[error("the bot can't read that folder anyway")]
+    NotReadable,
+    #[error("this Rho does not know that level")]
+    UnknownLevel,
+    #[error("{0}")]
+    Folder(String),
+    #[error(transparent)]
+    Discord(ApiError),
+    #[error("could not read the bot's token: {0}")]
+    TokenNotRead(String),
+    #[error("could not save the bot: {0}")]
+    NotSaved(String),
+    /// The state file, and why it can't be read.
+    #[error("{0}")]
+    Unreadable(String),
+}
+
+impl From<ApiError> for Refused {
+    fn from(error: ApiError) -> Self {
+        match error {
+            ApiError::BadToken => Self::BadToken,
+            error => Self::Discord(error),
+        }
+    }
+}
+
+impl From<Refused> for RpcError {
+    fn from(refused: Refused) -> Self {
+        let code = match refused {
+            Refused::NotSaved(_) | Refused::TokenNotRead(_) | Refused::Unreadable(_) => {
+                ErrorCode::InternalError
+            }
+            Refused::Discord(_) | Refused::NotConnected => ErrorCode::HostCallFailed,
+            _ => ErrorCode::InvalidParams,
+        };
+        Self::new(code, refused.to_string())
+    }
+}
+
+/// The machine's bot, if it has one. Cheap to clone; clones share it.
+#[derive(Clone)]
+pub(crate) struct Bots(pub(super) Arc<Shared>);
+
+pub(super) struct Shared {
+    /// The rho home, symlinks followed.
+    pub(super) rho_home: PathBuf,
+    file: PathBuf,
+    /// Why the state file could not be read, which then takes no change.
+    unreadable: Option<String>,
+    pub(super) hosts: Hosts,
+    pub(super) credentials: Arc<dyn CredentialStore>,
+    pub(super) lead_name: LeadName,
+    state: Mutex<State>,
+    /// Held while the bot is added or removed, so its token and its record
+    /// are of one bot.
+    pub(super) signing: tokio::sync::Mutex<()>,
+    /// Held while a channel's history is read and while a level is raised,
+    /// so no older @ gets the raised one.
+    pub(super) reading: tokio::sync::Mutex<()>,
+    /// Told when the bot is another, or has another token.
+    pub(super) signed_in: Notify,
+    /// Told when a server is to be looked at or a channel's history read.
+    pub(super) behind: Notify,
+    /// Told when an @ starts to wait, and when those that wait can be taken
+    /// again.
+    asked: Notify,
+    shown: watch::Sender<Arc<BotState>>,
+}
+
+pub(super) struct State {
+    pub(super) record: Record,
+    pub(super) live: Live,
+}
+
+/// What Rho knows until it stops.
+pub(super) struct Live {
+    /// Asks Discord as the bot, once its token was read.
+    pub(super) api: Option<Arc<Api>>,
+    pub(super) connection: BotConnection,
+    /// The servers the bot is on, as the connection told.
+    pub(super) servers: BTreeMap<ServerId, LiveServer>,
+    /// The channel each public thread is of.
+    pub(super) threads: HashMap<ChannelId, ChannelId>,
+    /// How each added channel is read; the history of one not here is still
+    /// to be asked for.
+    pub(super) reading: HashMap<ChannelId, Reading>,
+    /// The added channels Discord doesn't show to the bot.
+    pub(super) missing: HashSet<ChannelId>,
+    /// The servers whose channels changed since Rho looked.
+    pub(super) changed: BTreeSet<ServerId>,
+}
+
+pub(super) struct LiveServer {
+    pub(super) name: String,
+    /// The bot's own role there.
+    pub(super) role: Option<RoleId>,
+}
+
+/// How the messages of a channel are read: from its history once, then as
+/// the connection brings them.
+pub(super) struct Reading {
+    /// The @s the connection brought since the history was asked for, which
+    /// come after those in it; `None` once it is read.
+    //
+    // Three ids for each, and only of accounts with a level: nothing to
+    // bound.
+    pub(super) heard: Option<Vec<At>>,
+    /// The messages the history had, which the connection may bring too.
+    pub(super) read: HashSet<MessageId>,
+}
+
+/// An account @s the bot, in a channel or this thread of it.
+#[derive(Clone, Copy, Debug)]
+pub(super) struct At {
+    pub(super) message: MessageId,
+    pub(super) thread: Option<ChannelId>,
+    pub(super) asker: AccountId,
+}
+
+impl Default for Reading {
+    fn default() -> Self {
+        Self {
+            heard: Some(Vec::new()),
+            read: HashSet::new(),
+        }
+    }
+}
+
+impl Default for Live {
+    fn default() -> Self {
+        Self {
+            api: None,
+            connection: BotConnection::Connecting,
+            servers: BTreeMap::new(),
+            threads: HashMap::new(),
+            reading: HashMap::new(),
+            missing: HashSet::new(),
+            changed: BTreeSet::new(),
+        }
+    }
+}
+
+impl Bots {
+    /// The bot saved in the daemon's `state_dir`.
+    pub(crate) fn open(
+        state_dir: &Path,
+        rho_home: &Path,
+        credentials: Arc<dyn CredentialStore>,
+        lead_name: LeadName,
+    ) -> Self {
+        Self::at(
+            Hosts::discord(),
+            state_dir,
+            rho_home,
+            credentials,
+            lead_name,
+        )
+    }
+
+    pub(super) fn at(
+        hosts: Hosts,
+        state_dir: &Path,
+        rho_home: &Path,
+        credentials: Arc<dyn CredentialStore>,
+        lead_name: LeadName,
+    ) -> Self {
+        let file = state_dir.join(FILE);
+        let (record, unreadable) = match state_file::read(&file, "a bot's record") {
+            Ok(record) => (record, None),
+            Err(error) => {
+                let why = format!("could not read {}: {error:#}", file.display());
+                tracing::error!("{why}; the bot stays offline until it is repaired or deleted and Rho starts again");
+                (Record::default(), Some(why))
+            }
+        };
+        let live = Live::default();
+        Self(Arc::new(Shared {
+            rho_home: crate::paths::canonicalize(rho_home)
+                .unwrap_or_else(|_| rho_home.to_path_buf()),
+            file,
+            unreadable,
+            hosts,
+            credentials,
+            lead_name,
+            state: Mutex::new(State { record, live }),
+            signing: tokio::sync::Mutex::default(),
+            reading: tokio::sync::Mutex::default(),
+            signed_in: Notify::new(),
+            behind: Notify::new(),
+            asked: Notify::new(),
+            shown: watch::Sender::default(),
+        }))
+    }
+
+    pub(super) fn state(&self) -> MutexGuard<'_, State> {
+        // A change that panicked halfway left the last whole record saved,
+        // and each is a few field writes.
+        self.0.state.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Refuses when the state file could not be read, whose bot must not
+    /// look like none.
+    pub(super) fn readable(&self) -> Result<(), Refused> {
+        match &self.0.unreadable {
+            None => Ok(()),
+            Some(why) => Err(Refused::Unreadable(why.clone())),
+        }
+    }
+
+    /// Makes a change someone asked for: it holds only once it is saved.
+    pub(super) fn change<T>(
+        &self,
+        change: impl FnOnce(&mut Record, &Live) -> Result<T, Refused>,
+    ) -> Result<T, Refused> {
+        self.readable()?;
+        let mut state = self.state();
+        let State { record, live } = &mut *state;
+        let before = record.clone();
+        let changed = change(record, live).and_then(|answer| {
+            if *record != before {
+                self.save(record)
+                    .map_err(|error| Refused::NotSaved(error.to_string()))?;
+            }
+            Ok(answer)
+        });
+        if changed.is_err() {
+            *record = before;
+        }
+        drop(state);
+        self.publish();
+        changed
+    }
+
+    /// Saves a change that happened, which a restart forgets when it can't be.
+    pub(super) fn save_or_warn(&self, record: &Record) {
+        if let Err(error) = self.save(record) {
+            tracing::warn!(%error, "could not save the bot");
+        }
+    }
+
+    fn save(&self, record: &Record) -> io::Result<()> {
+        state_file::write(&self.0.file, record).map_err(io::Error::other)
+    }
+
+    /// Saves how far the channels were read as the daemon stops, which a
+    /// message that was no @ leaves unsaved.
+    pub(super) fn save_noticed(&self) {
+        let state = self.state();
+        if state.record.bot.is_some() {
+            self.save_or_warn(&state.record);
+        }
+    }
+
+    pub(super) fn tell_asked(&self) {
+        self.0.asked.notify_waiters();
+    }
+
+    /// Resolves once an @ starts to wait or the bot is connected from now
+    /// on, subscribed when called.
+    #[cfg_attr(not(test), expect(dead_code, reason = "the bot's turns take them"))]
+    pub(crate) fn asked(&self) -> impl Future<Output = ()> + '_ {
+        self.0.asked.notified()
+    }
+
+    /// Takes the first @ that waits in `channel`, with what its asker may
+    /// do: the lower of his levels when he wrote it and now. It waits no
+    /// more, even after a restart. None while the bot isn't connected, as
+    /// its app may have another owner by then.
+    #[cfg_attr(not(test), expect(dead_code, reason = "the bot's turns take them"))]
+    pub(crate) fn take_ask(&self, channel: ChannelId) -> Result<Option<Ask>, Refused> {
+        self.change(|record, live| {
+            let connected = live.connection == BotConnection::Connected;
+            let discord = record.discord_mut().ok().filter(|_| connected);
+            Ok(discord.and_then(|discord| discord.take_ask(channel)))
+        })
+    }
+
+    pub(super) fn folder(&self, channel: ChannelId) -> PathBuf {
+        self.0.rho_home.join(FOLDERS).join(channel.to_string())
+    }
+
+    /// The bot as it stands, and each later change.
+    pub(crate) fn follow(&self) -> Result<watch::Receiver<Arc<BotState>>, Refused> {
+        self.readable()?;
+        let followed = self.0.shown.subscribe();
+        self.publish();
+        Ok(followed)
+    }
+
+    /// Tells the followers how the bot stands, if that changed.
+    pub(super) fn publish(&self) {
+        if self.0.shown.receiver_count() == 0 {
+            return;
+        }
+        self.0.shown.send_if_modified(|current| {
+            let next = self.shown();
+            let differs = **current != next;
+            if differs {
+                *current = Arc::new(next);
+            }
+            differs
+        });
+    }
+}

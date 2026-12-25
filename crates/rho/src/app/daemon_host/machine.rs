@@ -288,7 +288,7 @@ impl Machine {
         self.folder_repos.look(&self.forges, folder).await
     }
 
-    fn sessions(&self) -> Result<std::sync::Arc<super::sessions::Sessions>, RpcError> {
+    pub(super) fn sessions(&self) -> Result<std::sync::Arc<super::sessions::Sessions>, RpcError> {
         self.sessions
             .upgrade()
             .ok_or_else(|| RpcError::new(ErrorCode::DaemonStopping, "daemon stopping"))
@@ -585,6 +585,11 @@ impl HostService for Machine {
     }
 
     fn triggers(&self) -> &impl rho_protocol::TriggerService {
+        self
+    }
+
+    /// Answered in `machine_bot.rs`.
+    fn bot(&self) -> &impl rho_protocol::BotService {
         self
     }
 }

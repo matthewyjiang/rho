@@ -355,6 +355,9 @@ mod hooks;
 #[path = "support/daemon_hooks_trust.rs"]
 mod hooks_trust;
 
+#[path = "support/daemon_bot.rs"]
+mod bot;
+
 // Unix: its hooks are shell scripts, and it reads `/proc`.
 #[cfg(unix)]
 #[path = "support/daemon_identity.rs"]

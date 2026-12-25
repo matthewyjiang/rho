@@ -297,6 +297,9 @@ pub(crate) fn user_agent_dirs(home: &Path) -> [PathBuf; 2] {
     ]
 }
 
+/// The rho home's folder that holds a folder for each lead.
+pub(crate) const LEADS: &str = "leads";
+
 /// Durable workflow plans and runs: `$RHO_HOME/workflows` or `~/.rho/workflows`.
 pub(crate) fn user_workflows_dir(rho_home: &Path) -> PathBuf {
     rho_home.join("workflows")

@@ -81,6 +81,7 @@ mod attach;
 mod awaited;
 mod background;
 mod background_history;
+mod bot;
 mod browser;
 #[cfg(feature = "browser")]
 mod browser_drive;
@@ -281,6 +282,8 @@ pub(super) struct Sessions {
     pull_requests: pull_request_wake::PullRequestWake,
     /// The machine's triggers, whose clock [`triggers`] runs.
     triggers: Triggers,
+    /// The machine's bot (see [`bot`]).
+    bot: Option<crate::app::bot::Bots>,
     /// Each session's ended background work (see [`background_history`]).
     background_history: background_history::BackgroundHistory,
     /// The browser the daemon's sessions share; `None` in a build without
@@ -738,6 +741,7 @@ impl Sessions {
         let login = Arc::clone(forges.login());
         Arc::new_cyclic(|myself| Self {
             triggers: triggers::open(rho_home, myself, &jobs, &settings, &login),
+            bot: bot::open(rho_home, &jobs),
             myself: Weak::clone(myself),
             settings,
             subagents,
