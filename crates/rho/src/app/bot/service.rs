@@ -19,8 +19,10 @@ use super::{
     },
     ids::{AccountId, ChannelId, MessageId, RoleId, ServerId},
     record::{Channel, Discord, Record},
+    reminder::Tallies,
+    shown::NAME_CHARS,
 };
-use crate::app::mesh::state_file;
+use crate::{app::mesh::state_file, paths::BotPlace};
 
 /// The file's name in the daemon's state directory.
 const FILE: &str = "bot.json";
@@ -34,8 +36,14 @@ pub(crate) type LeadName = Box<dyn Fn(&Path) -> Option<String> + Send + Sync>;
 /// Why a request about the bot was refused.
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
 pub(crate) enum Refused {
-    #[error("this Rho has no bot; add one with `rho bot add discord`")]
+    #[error("this Rho has no bot; add one with `rho bot add`")]
     NoBot,
+    #[error("a bot needs a name")]
+    NoName,
+    #[error("a bot's name can have {NAME_CHARS} characters; this one has {0}")]
+    LongName(usize),
+    #[error("this Rho does not know that face")]
+    UnknownFace,
     #[error("the bot is not on Discord; add it there with `rho bot add discord`")]
     NotOnDiscord,
     #[error("that is not a token; copy it from the Bot page of your app")]
@@ -113,16 +121,35 @@ impl From<Refused> for RpcError {
     }
 }
 
-/// The sessions that answer in a channel of the bot of `rho_home`, as its
-/// record names them now: none where that is gone or can't be read, so that
-/// a list which leaves them out hides none for good.
-pub(crate) fn answering_sessions(rho_home: &Path) -> BTreeSet<String> {
+/// What is saved of the bot of `rho_home`: nothing where that is gone or
+/// can't be read.
+fn saved(rho_home: &Path) -> Record {
     let file = crate::daemon::state_dir(rho_home).join(FILE);
-    let record: Record = state_file::read(&file, "a bot's record").unwrap_or_default();
+    state_file::read(&file, "a bot's record").unwrap_or_default()
+}
+
+/// Whether `session`, which works in `workspace`, is the private chat of this
+/// machine's bot. A subagent of the chat works there too and is not.
+pub(crate) fn is_saved_chat(session: &str, workspace: &Path) -> bool {
+    let Ok(rho_home) = crate::paths::rho_dir() else {
+        return false;
+    };
+    // The folder first, which spares other sessions the read.
+    crate::paths::bot_place(workspace, &rho_home) == Some(BotPlace::Chat)
+        && saved(&rho_home).bot.and_then(|bot| bot.chat).as_deref() == Some(session)
+}
+
+/// The sessions of the bot of `rho_home`, its private chat's and each that
+/// answers in a channel, as its record names them now: none without one, so
+/// that a list which leaves them out hides none for good.
+pub(crate) fn bot_sessions(rho_home: &Path) -> BTreeSet<String> {
+    let record = saved(rho_home);
     let channels = record.discord().ok().into_iter();
     let channels = channels.flat_map(|discord| discord.channels.values());
     let talks = channels.filter_map(|channel| channel.talk.as_ref());
-    talks.map(|talk| talk.session.clone()).collect()
+    let talks = talks.map(|talk| talk.session.clone());
+    let chat = record.bot.as_ref().and_then(|bot| bot.chat.clone());
+    talks.chain(chat).collect()
 }
 
 /// The machine's bot, if it has one. Cheap to clone; clones share it.
@@ -154,6 +181,7 @@ pub(super) struct Shared {
     /// Held while a channel's session is found or started.
     pub(super) opening: tokio::sync::Mutex<()>,
     shown: watch::Sender<Arc<BotState>>,
+    pub(super) reminded: Tallies,
 }
 
 pub(super) struct State {
@@ -318,6 +346,7 @@ impl Bots {
             changed: Notify::new(),
             opening: tokio::sync::Mutex::default(),
             shown: watch::Sender::default(),
+            reminded: Tallies::default(),
         }))
     }
 

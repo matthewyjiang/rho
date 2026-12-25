@@ -12,15 +12,20 @@ use rho_sdk::SessionId;
 use rho_tools::{workspace_walk, ReadLimit};
 
 use super::{
+    chat::BotSession,
     discord::api::{Api, ApiError},
     folders,
     ids::{AccountId, ChannelId},
     post::{Place, Post, LONGEST},
     record::Ask,
+    reminder::Reminder,
     service::Bots,
     shown::cleaned,
 };
-use crate::prompt::{HostPrompt, HostPromptMode};
+use crate::{
+    paths::BotPlace,
+    prompt::{HostPrompt, HostPromptMode},
+};
 
 /// The most messages of one turn.
 //
@@ -90,7 +95,7 @@ struct Turn {
     posts: usize,
     /// The bots it @ed.
     called: BTreeSet<AccountId>,
-    reminded: bool,
+    reminder: Reminder,
 }
 
 /// An account the bot may @.
@@ -100,20 +105,28 @@ struct Someone {
 }
 
 impl Bots {
-    /// What `session`, which works in `cwd`, may do as a channel's; `None`
-    /// for any other session.
-    pub(crate) fn channel_session(
+    /// `session` as the bot's in `place`.
+    pub(crate) fn session_in(&self, place: BotPlace, session: &SessionId) -> BotSession {
+        match place {
+            BotPlace::Chat => BotSession::Chat(self.chat_session(session)),
+            BotPlace::Channel(channel) => {
+                BotSession::Channel(self.channel_session(ChannelId(channel), session))
+            }
+        }
+    }
+
+    /// What `session` may do as `channel`'s.
+    pub(super) fn channel_session(
         &self,
-        cwd: &Path,
+        channel: ChannelId,
         session: &SessionId,
-    ) -> Option<ChannelSession> {
-        let channel = ChannelId(crate::paths::bot_channel(cwd, &self.0.rho_home)?);
-        Some(ChannelSession(Arc::new(Inner {
+    ) -> ChannelSession {
+        ChannelSession(Arc::new(Inner {
             bots: self.clone(),
             channel,
             session: session.clone(),
             turn: Mutex::default(),
-        })))
+        }))
     }
 
     /// The folders `channel` may read now, its own first.
@@ -200,7 +213,11 @@ impl ChannelSession {
             let answering = discord.channels.get(&self.0.channel)?.answering.as_ref()?;
             answering.owed && answering.ask == ask
         };
-        (owed && !std::mem::replace(&mut turn.reminded, true)).then(|| {
+        let due = owed
+            && turn
+                .reminder
+                .due(&self.0.bots.0.reminded.channels, "channel");
+        due.then(|| {
             "[Rho] Nothing was posted yet, and nobody in the channel sees what you write here. Answer with message_channel.".to_owned()
         })
     }

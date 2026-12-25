@@ -178,7 +178,7 @@ impl SessionControl {
                         NewWorkspace::LeadFolder(LeadFolder::propose(caller, name)?)
                     }
                     (Asked::Named(workspace), Target::Local) => {
-                        let workspace = canonical(workspace)?;
+                        let workspace = canonical(caller, workspace)?;
                         caller.grant.reach(&workspace)?;
                         self.keep_briefs_apart(caller, &params, &workspace).await?;
                         NewWorkspace::Named(workspace)

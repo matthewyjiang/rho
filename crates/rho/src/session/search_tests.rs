@@ -932,7 +932,7 @@ fn a_session_is_found_once_through_either_name_of_the_home() {
     for alone in [false, true] {
         for copy in [
             "insert into files select 'older', ?1, id, cwd, worktree, repo, size, stamp,
-                 omitted, person_facing from files where path=?2",
+                 omitted, person_facing, bot from files where path=?2",
             "insert into evidence(session,anchor,role,text,omitted,at_kind,at_id,saved_at)
                  select 'older', e.anchor, e.role, e.text, e.omitted, e.at_kind, e.at_id,
                  e.saved_at from evidence e join files f on f.key=e.session
@@ -986,4 +986,62 @@ fn a_busy_index_answers_and_says_it_may_be_behind() {
         true
     );
     assert!(or_behind(Err(anyhow::anyhow!("sessions indexing cancelled"))).is_err());
+}
+
+// Covers: the bot's chat that can't find what was said in its channels, or
+// takes it for its person's words; the chat or a channel found by any other
+// session's search
+// Owner: session storage/search integration.
+#[test]
+fn only_the_bots_chat_finds_its_channels() {
+    if !crate::app::bot::test_support::has_bot() {
+        return;
+    }
+    let home = TempDir::new().unwrap();
+    let root = home.path().join("sessions");
+    let chat = home.path().join(crate::paths::BOT);
+    let channel = chat.join("100");
+    let project = TempDir::new().unwrap();
+    fs::create_dir_all(&channel).unwrap();
+    fs::create_dir_all(&root).unwrap();
+    let [in_chat, in_channel, in_project] = [&chat, &channel, project.path()].map(|cwd| {
+        let session = Session::create_in_root(&root, cwd).unwrap();
+        session
+            .append_message(&Message::user_text("botneedle"))
+            .unwrap();
+        session.id().to_owned()
+    });
+    let search = |cwd: &Path, current: &str, scope: Value| {
+        let mut args = json!({"action": "search", "query": "botneedle"});
+        args["scope"] = scope;
+        run(&root, cwd, current, args)
+    };
+
+    // It searches everything though its request names a narrower scope.
+    let found = search(&chat, &in_chat, json!("repo"));
+    let mut expected = [in_channel.as_str(), in_project.as_str()];
+    expected.sort_unstable();
+    let mut ids = ids(&found);
+    ids.sort_unstable();
+    assert_eq!(ids, expected);
+    for group in found["sessions"].as_array().unwrap() {
+        let read = json!({
+            "action": "read", "session": group["session"],
+            "anchor": group["excerpts"][0]["anchor"],
+        });
+        let read = run(&root, &chat, &in_chat, read);
+        let of_others = group["id"] == in_channel.as_str();
+        assert_eq!(group["note"].is_string(), of_others);
+        assert_eq!(read["note"], group["note"]);
+    }
+
+    for scope in ["repo", "worktree", "all"] {
+        let found = search(&channel, &in_channel, json!(scope));
+        assert!(
+            !super::tests::ids(&found).contains(&in_chat.as_str()),
+            "{scope}"
+        );
+        let found = search(project.path(), &in_project, json!(scope));
+        assert_eq!(super::tests::ids(&found), [""; 0], "{scope}");
+    }
 }

@@ -20,6 +20,7 @@ fn group(text: &str) -> Group {
             saved: None,
         }],
         omitted_matches: 2,
+        note: None,
     }
 }
 

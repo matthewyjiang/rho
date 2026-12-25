@@ -89,11 +89,9 @@ async fn a_channel_added_again_has_no_session() {
     let bots = fake.in_channel().await;
     bots.set_session(CHANNEL, SESSION).unwrap();
     let id = rho_sdk::SessionId::from_string(SESSION).unwrap();
-    let session = bots.channel_session(&bots.folder(CHANNEL), &id).unwrap();
+    let session = bots.channel_session(CHANNEL, &id);
     assert!(session.is_current());
-    assert!(bots
-        .channel_session(&bots.folder(OTHER), &id)
-        .is_some_and(|other| !other.is_current()));
+    assert!(!bots.channel_session(OTHER, &id).is_current());
     bots.remove_channel(CHANNEL).unwrap();
     assert!(!session.is_current());
     bots.add_channel(CHANNEL).await.unwrap();

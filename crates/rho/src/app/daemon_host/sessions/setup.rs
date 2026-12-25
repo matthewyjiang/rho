@@ -100,6 +100,18 @@ impl Setup {
     }
 }
 
+/// `requested` as the bot's private chat takes it, whatever client opens it.
+pub(super) fn for_chat(requested: SessionSetup) -> SessionSetup {
+    SessionSetup {
+        // A client shows of the chat what `message_channel` sent, so a `ui`
+        // call would wait unseen.
+        surfaces: Surfaces::Unsupported,
+        child_threads: ChildThreads::Daemon,
+        idle_wake: IdleWake::Turn,
+        ..requested
+    }
+}
+
 /// The saved session a setup builds on, if any.
 #[derive(Clone, Copy)]
 pub(super) enum Base<'a> {

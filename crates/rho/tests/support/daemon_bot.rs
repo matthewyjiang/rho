@@ -6,13 +6,13 @@ use std::process::Stdio;
 use pretty_assertions::assert_eq;
 use rho_protocol::{
     methods::{AgentsList, BotGet},
-    AgentsListParams, Bot, BotGetParams, BotState, ClientError, DaemonFeature, ErrorCode,
+    AgentsListParams, Bot, BotFace, BotGetParams, BotState, ClientError, DaemonFeature, ErrorCode,
 };
 
 use super::sessions::Sandbox;
 
 /// A bot that is not on Discord, so that nothing is connected.
-const SAVED: &str = r#"{"bot":{"name":"probe"}}"#;
+const SAVED: &str = r#"{"bot":{"name":"probe","face":"cat"}}"#;
 
 // Covers: without the switch a bot that is there already would be offered,
 // its file read or changed, or its agent listed; with it, a daemon that a
@@ -51,7 +51,10 @@ async fn the_bot_is_there_only_with_its_switch() {
         assert_eq!(command.status.success(), has_bot, "{switch:?}");
         match answer {
             Ok(state) if has_bot => {
-                assert_eq!(state, BotState::new(Some(Bot::new("probe", None))));
+                assert_eq!(
+                    state,
+                    BotState::new(Some(Bot::new("probe", BotFace::Cat, None, None)))
+                );
             }
             Err(ClientError::Rpc { error, .. }) if !has_bot => {
                 assert_eq!(error.error_code(), Some(ErrorCode::MethodNotFound));

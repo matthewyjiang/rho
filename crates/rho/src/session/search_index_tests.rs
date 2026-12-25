@@ -627,7 +627,7 @@ fn an_update_rewrites_evidence_from_the_first_difference() {
         let transaction = begin(&mut connection).unwrap();
         transaction
             .execute(
-                "insert into files values('key','','','','','',0,'',0,1)",
+                "insert into files values('key','','','','','',0,'',0,1,null)",
                 [],
             )
             .unwrap();
@@ -771,7 +771,7 @@ fn a_search_looks_sessions_up_instead_of_reading_them_all() {
     connection
         .execute_batch(
             "with recursive n(i) as (select 1 union all select i+1 from n where i<2000)
-             insert into files select i,i,i,'','','',0,'',0,1 from n",
+             insert into files select i,i,i,'','','',0,'',0,1,null from n",
         )
         .unwrap();
 

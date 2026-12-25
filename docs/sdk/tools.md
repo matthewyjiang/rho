@@ -163,6 +163,8 @@ Each `CapabilityRequest` contains a `CapabilityOperation` and `CapabilitySource`
 
 Relative paths resolve under the primary root. By default, absolute paths are accepted only when they are component-wise under the primary root or a root deliberately attached with `Workspace::with_granted_root`. Hosts that need process-wide path resolution can opt in with `Workspace::with_unrestricted_file_access`; this also permits parent components in requested paths. A path under an attached root is labeled `PathScope::GrantedRoot`; a path accepted by the broad mode is labeled `PathScope::UnrestrictedFilesystem`. Both scopes remain distinct from the primary workspace for policy checks. The unrestricted path-resolution mode does not grant read or write authority by itself.
 
+`Workspace::without_network_paths` refuses Windows network paths, such as `\\server\share\a.txt`, outside the primary and attached roots, even with unrestricted path resolution. It goes by how the path is written. The shares of WSL are on the same machine and still resolve. It changes nothing on other platforms.
+
 Use the operation-specific APIs:
 
 - `resolve_for_read` requires an existing target, follows symlinks, returns the canonical target, and rejects any target outside the workspace's configured path scope.

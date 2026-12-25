@@ -45,20 +45,17 @@ use super::{
     agent_fit,
     budget::ModelSlot,
     engine::Engine,
+    open_agent::{bind_agent, bind_saved_agent, Wanted},
     open_failed::open_failed,
     reopen::reading_trust,
     run_services::RunServices,
-    setup::{Base, Setup},
+    setup::{for_chat, Base, Setup},
     Owner,
 };
 use crate::{
-    agent::{
-        session_agent_runtime, AgentCapabilities, AgentCatalog, AgentRuntime, SessionAge,
-        DEFAULT_AGENT_ID,
-    },
+    agent::{AgentRuntime, DEFAULT_AGENT_ID},
     app::{
-        agent_binding::{root_host_tools, AgentBinder, BoundAgent, ExternalAgent, LaunchTools},
-        agent_reopen::{self, Instructions},
+        agent_binding::{root_host_tools, LaunchTools},
         cli_config::{settle_bound_config, ProviderRefreshStatus, SettledConfig},
         mesh::addressed::Addressed,
         peer_sessions::PeerInbox,
@@ -76,8 +73,9 @@ use crate::{
     browser::SessionBrowser,
     caller_context::CallerContext,
     config::Config,
+    paths::BotPlace,
     permission::PermissionMode,
-    session::{SavedAgent, SavedRoot, Session as StoredSession},
+    session::Session as StoredSession,
     session_environment::{Ambient, SessionEnvironment},
     session_temp_dir::{self, SessionTempDir},
     tools::mcp::McpAuthorizationMode,
@@ -327,6 +325,8 @@ enum Purpose<'a> {
         /// Boxed: a setup is several times the size of the rest.
         setup: Box<SessionSetup>,
         services: RunServices<'a>,
+        /// Where it talks, if it is the bot's.
+        place: Option<BotPlace>,
         /// Who opens it, which an agent of another runtime that runs the
         /// session asks what its policy leaves to a person.
         opener: Opener,
@@ -404,12 +404,12 @@ pub(super) async fn open_session(
         job,
         remote_starter,
     } = under;
-    let channel = crate::paths::bot_channel(opening.cwd(), services.rho_home).is_some();
-    if channel && services.bot.is_none() {
+    let place = opening.bot_place(services.rho_home).map_err(open_failed)?;
+    if place.is_some() && services.bot.is_none() {
         // It would open as any other, with all its tools.
         return Err(RpcError::new(
             ErrorCode::InvalidParams,
-            "This session answers in a Discord channel, and this Rho has no bot.",
+            "This session is the bot's, and this Rho has no bot.",
         ));
     }
     let base = match &opening {
@@ -417,16 +417,22 @@ pub(super) async fn open_session(
         Opening::Saved(stored) => Base::Reopened(stored),
         Opening::Fork(parent) => Base::Forked(parent),
     };
-    let mut setup = Setup::resolve(&with.setup, opening.cwd(), base)?;
+    let requested = match place {
+        Some(BotPlace::Chat) => for_chat(with.setup.clone()),
+        _ => with.setup.clone(),
+    };
+    let mut setup = Setup::resolve(&requested, opening.cwd(), base)?;
     let mut environment = SessionEnvironment::new(with.environment.clone())
         .with_hooks(with.hooks, ProjectTrust::of_hooks_setting(&global));
-    if channel {
+    if matches!(place, Some(BotPlace::Channel(_))) {
         // Whatever its client brought: the channel alone gives it tools.
         setup.confine();
+    }
+    if place.is_some() {
         environment = environment.trusting_no_project();
     }
     let opener = Opener::of(&with.grant);
-    let sign_in = match with.setup.sign_in {
+    let sign_in = match requested.sign_in {
         rho_protocol::SignIn::Required => SignIn::Required,
         rho_protocol::SignIn::Later => SignIn::Optional,
     };
@@ -436,8 +442,9 @@ pub(super) async fn open_session(
         setup,
         Purpose::Run {
             sign_in,
-            setup: Box::new(with.setup.clone()),
+            setup: Box::new(requested),
             services,
+            place,
             opener,
             remote_starter,
         },
@@ -495,21 +502,30 @@ async fn open_runtime(
     global: Arc<Config>,
 ) -> anyhow::Result<OpenedSession> {
     // A session opened to read takes no setup but what its file keeps.
-    let (session_use, requested, services, opener, remote_starter) = match purpose {
+    let (session_use, requested, services, place, opener, remote_starter) = match purpose {
         Purpose::Run {
             sign_in,
             setup,
             services,
+            place,
             opener,
             remote_starter,
         } => (
             SessionUse::Run(sign_in),
             *setup,
             Some(services),
+            place,
             Some(opener),
             remote_starter,
         ),
-        Purpose::Read => (SessionUse::Read, SessionSetup::default(), None, None, None),
+        Purpose::Read => (
+            SessionUse::Read,
+            SessionSetup::default(),
+            None,
+            None,
+            None,
+            None,
+        ),
     };
     let cwd = &opening.cwd().to_path_buf();
     let config_path = settings.agent_path().to_path_buf();
@@ -589,15 +605,26 @@ async fn open_runtime(
     // the tools that need a wake, for Rho's loop and an agent of another
     // runtime alike.
     let background_wait = BackgroundWait::of(children, idle_turns);
-    let is_channel = services
-        .is_some_and(|services| crate::paths::bot_channel(cwd, services.rho_home).is_some());
+    // Bound before the tools are built, so the session's pull request inbox
+    // is keyed by the id it opens with, and its processes' temp dir named
+    // by it.
+    let id = match &opening {
+        Opening::New { .. } | Opening::Fork(_) => rho_sdk::SessionId::new(),
+        Opening::Saved(stored) => rho_sdk::SessionId::from_string(stored.id())?,
+    };
+    let bots = services.and_then(|services| services.bot);
+    let bot = bots
+        .zip(place)
+        .map(|(bots, place)| bots.session_in(place, &id));
+    let is_new = matches!(opening, Opening::New { .. });
+    let is_channel = bot.as_ref().is_some_and(|bot| bot.channel().is_some());
     // An agent on another runtime runs the session's turns itself, with
     // none of what Rho's loop builds below.
     let agent = match agent.into_external() {
         Ok(external) => {
             anyhow::ensure!(
-                !is_channel,
-                "A session that answers in a Discord channel runs on Rho alone."
+                bot.is_none(),
+                "A session of the machine's bot runs on Rho alone."
             );
             let (Some(opener), Some(services)) = (opener, services) else {
                 anyhow::bail!("an agent's session is read from its journal, not opened");
@@ -651,9 +678,13 @@ async fn open_runtime(
         }
         Err(rho) => *rho,
     };
-    let agent = match is_channel {
-        true => agent.with_prompt(agent.prompt().clone().alone()),
-        false => agent,
+    let agent = match &bot {
+        // One that goes on keeps its own, until a compaction can bring it
+        // the current one.
+        Some(bot) if bot.channel().is_some() || is_new => {
+            agent.with_prompt(bot.agent_prompt(agent.prompt().clone()))
+        }
+        _ => agent,
     };
     // The agent's own config, which may pin a model and reasoning, replaces
     // the loaded one.
@@ -680,13 +711,6 @@ async fn open_runtime(
         IdleTurns::Host if config.keep_cache_warm => CacheWarming::Host(Default::default()),
         IdleTurns::Host => CacheWarming::Followed(Default::default()),
         IdleTurns::Never => CacheWarming::None,
-    };
-    // Bound before the tools are built, so the session's pull request inbox
-    // is keyed by the id it opens with, and its processes' temp dir named
-    // by it.
-    let id = match &opening {
-        Opening::New { .. } | Opening::Fork(_) => rho_sdk::SessionId::new(),
-        Opening::Saved(stored) => rho_sdk::SessionId::from_string(stored.id())?,
     };
     if let Some(services) = services {
         environment.name_session(id.as_str());
@@ -725,7 +749,6 @@ async fn open_runtime(
     let browsers = services.filter(|_| !is_channel);
     let browser =
         crate::browser::Browsers::session(browsers.and_then(|services| services.browsers), &id);
-    let channel = services.and_then(|services| services.bot?.channel_session(cwd, &id));
     let model_slot = Arc::new(ModelSlot::default());
     let build = SessionBuild {
         launch: SessionLaunch {
@@ -762,7 +785,7 @@ async fn open_runtime(
             },
             cache_warming,
             model_requests: Some(Arc::clone(&model_slot) as Arc<dyn rho_sdk::ModelRequestGate>),
-            channel,
+            bot,
         },
         run: RunShape {
             role: SessionRole::Daemon,
@@ -839,157 +862,6 @@ async fn open_runtime(
         browser,
         model_slot,
     })
-}
-
-/// The root agent `stored` runs under, bound with `available_tools`: the
-/// agent it was saved as, refused when that agent is gone, so a reopen never
-/// runs a session as another agent (#1661), on the runtime that runs its
-/// turns. It runs the agent's current
-/// tools and model with the instructions its conversation runs
-/// on (see [`agent_reopen::reopened`]). A session `/agent:` rebound binds
-/// the root it was rebound from; the runtime then binds the child again
-/// under that root's tools, with the child's own instructions. A runtime's
-/// session agent runs its current definition, as it does a session a
-/// handoff moved to its runtime.
-fn bind_saved_agent(
-    cwd: &Path,
-    config: &Config,
-    stored: &StoredSession,
-    available_tools: AgentCapabilities,
-    environment: &SessionEnvironment,
-) -> anyhow::Result<BoundAgent> {
-    // A handoff moved its turns to another runtime, whose agent runs them.
-    if let Some((agent, runtime)) = stored
-        .handed_off_agent()?
-        .and_then(|runtime| Some((runtime.session_agent()?, runtime)))
-    {
-        let wanted = Wanted::Current(agent);
-        return bind_agent(cwd, config, wanted, runtime, available_tools, environment);
-    }
-    let runtime = AgentRuntime::try_from(stored.runtime()?)
-        .map_err(|_| anyhow::anyhow!("the session runs on a runtime this rho does not know"))?;
-    let Some(root) = stored.root_agent()? else {
-        // A delegated session written before launch identities were saved:
-        // nothing names its root, so it runs under the default agent, as it
-        // did then.
-        return bind_agent(
-            cwd,
-            config,
-            Wanted::Current(DEFAULT_AGENT_ID),
-            runtime,
-            available_tools,
-            environment,
-        );
-    };
-    let read = || stored.stored_system_prompt();
-    let (agent, instructions) = match &root {
-        SavedRoot::Own(agent) => (agent, Instructions::Rendered(&read)),
-        SavedRoot::LaunchedFrom(agent) => (agent, Instructions::NotRendered),
-    };
-    // A runtime's session agent is rho's own, under an id no file takes:
-    // its prompt and tools follow rho's releases, and the agent keeps its
-    // conversation itself, so its sessions reopen on the current one.
-    let wanted = match session_agent_runtime(&agent.id) {
-        Some(_) => Wanted::Current(&agent.id),
-        None => Wanted::Saved {
-            agent,
-            instructions,
-        },
-    };
-    bind_agent(cwd, config, wanted, runtime, available_tools, environment)
-}
-
-/// The session agent of `runtime`, an agent's runtime, bound for a session
-/// in `cwd` under `config`, as a session it runs reopens as it (see
-/// [`bind_saved_agent`]): what a switch to `runtime` checks the session
-/// against. Blocking.
-pub(super) fn bind_session_agent(
-    cwd: &Path,
-    config: &Config,
-    runtime: AgentRuntime,
-    environment: &SessionEnvironment,
-) -> anyhow::Result<ExternalAgent> {
-    let id = runtime
-        .session_agent()
-        .ok_or_else(|| anyhow::anyhow!("rho's own loop runs no session agent"))?;
-    bind_external(cwd, config, id, runtime, environment)
-}
-
-/// The agent `id` of `cwd`'s catalog, bound for a new session `runtime`, an
-/// agent's runtime, runs in `cwd` under `config`. Blocking.
-pub(super) fn bind_external(
-    cwd: &Path,
-    config: &Config,
-    id: &str,
-    runtime: AgentRuntime,
-    environment: &SessionEnvironment,
-) -> anyhow::Result<ExternalAgent> {
-    let tools = root_host_tools(config, LaunchTools::All);
-    bind_agent(
-        cwd,
-        config,
-        Wanted::Current(id),
-        runtime,
-        tools,
-        environment,
-    )?
-    .into_external()
-    .map_err(|_| anyhow::anyhow!("{} runs on rho's own loop", runtime.display_name()))
-}
-
-/// Which definition of an agent a daemon session's root binds.
-enum Wanted<'a> {
-    /// The current definition of the agent with this id, as a new session
-    /// binds.
-    Current(&'a str),
-    /// The agent a saved session reopens as, with whether its instructions
-    /// are the session's.
-    Saved {
-        agent: &'a SavedAgent,
-        instructions: Instructions<'a>,
-    },
-}
-
-/// The `wanted` agent of `cwd`'s catalog as `environment`'s project trust
-/// finds it, its model chosen among those `environment`'s credentials can
-/// use, bound as the root of a daemon session on `runtime` with
-/// `available_tools`.
-fn bind_agent(
-    cwd: &Path,
-    config: &Config,
-    wanted: Wanted<'_>,
-    runtime: AgentRuntime,
-    available_tools: AgentCapabilities,
-    environment: &SessionEnvironment,
-) -> anyhow::Result<BoundAgent> {
-    let catalog = AgentCatalog::discover(cwd, environment.project_trust())?;
-    let (entry, definition, age) = match wanted {
-        Wanted::Current(id) => {
-            let entry = catalog.find(id)?;
-            (entry, entry.definition.clone(), SessionAge::New)
-        }
-        Wanted::Saved {
-            agent,
-            instructions,
-        } => {
-            let entry = catalog.find(&agent.id)?;
-            (
-                entry,
-                agent_reopen::reopened(agent, &entry.definition, instructions)?,
-                SessionAge::Saved,
-            )
-        }
-    };
-    let definition = Arc::new(definition);
-    let mut bound = AgentBinder::bind_session(
-        definition,
-        (runtime, age),
-        available_tools,
-        config,
-        environment.credentials().as_ref(),
-    )?;
-    bound.origin = Some(entry.metadata.origin);
-    Ok(bound)
 }
 
 #[cfg(test)]
