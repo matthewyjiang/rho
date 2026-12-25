@@ -167,7 +167,7 @@ impl Machine {
 
 /// Whether a client of `daemon` follows `session`, whose turn is under way:
 /// what a delete that refuses both says, the client first.
-async fn followed(daemon: &Client, session: &SessionId) -> bool {
+pub(super) async fn followed(daemon: &Client, session: &SessionId) -> bool {
     let refused = daemon
         .request::<SessionDelete>(&SessionDeleteParams {
             session: session.clone(),

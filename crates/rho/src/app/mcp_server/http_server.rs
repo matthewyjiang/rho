@@ -1,5 +1,6 @@
-//! `rho mcp serve --http`: the tools over rmcp's streamable HTTP service,
-//! for hosts that reach MCP servers by URL through a tunnel.
+//! The tools over rmcp's streamable HTTP service, for hosts that reach MCP
+//! servers by URL through a tunnel: `rho mcp serve --http`, and the server
+//! the daemon runs on the addresses it listens on (`app::daemon_listen`).
 //!
 //! What this layer guards, in order:
 //! - it binds a loopback address, which the network reaches only through a
@@ -16,7 +17,7 @@
 //!   `--allow-host`) and refuses any `Origin` that is not an
 //!   `--allow-origin`, so a web page cannot drive it from a browser.
 //!
-//! The requests it refuses, it says on stderr (`http_refusals.rs`).
+//! The requests it refuses, it says in its log (`http_refusals.rs`).
 //!
 //! Once bound, it records itself for its daemon (`status/`), takes the rho
 //! home's webhook watches (`watch/`) and resumes them. Once `rho update`
@@ -30,13 +31,18 @@
 //! no longer knows.
 
 use std::{
-    convert::Infallible, future::Future, net::SocketAddr, path::PathBuf, sync::Arc, time::Duration,
+    net::{IpAddr, SocketAddr},
+    path::PathBuf,
+    sync::Arc,
+    time::Duration,
 };
 
 use anyhow::Context;
 use bytes::Bytes;
-use http_body_util::{combinators::BoxBody, BodyExt, Full};
+use futures_util::FutureExt as _;
+use http_body_util::{BodyExt, Full};
 use hyper::{body::Incoming, header, Request, Response, StatusCode};
+use rho_protocol::ClientEnvironment;
 use rmcp::transport::{
     common::http_header::HEADER_SESSION_ID,
     streamable_http_server::{StreamableHttpServerConfig, StreamableHttpService},
@@ -45,22 +51,22 @@ use rmcp::transport::{
 use super::{
     remotes::{Servers, CALL_TIMEOUT},
     server_id,
+    settings::Terms,
     shared_reads::SharedReads,
-    status::{self, RecordedTransport, UseRecorder},
+    status::{self, RecordedTransport, Registration, UseRecorder},
     token_store::Accounts,
     tokens::TokenSet,
-    watch::Watches,
+    watch::{WatchMode, Watches, WhyOff},
     DaemonControl, SessionTools, Transport,
 };
-use crate::{
-    accept::Accepting,
-    app::{
-        http_guard::{bearer_token, is_private, own_hosts, LOOPBACK_HOSTS},
-        http_newcomers::{Newcomers, Progress},
-        http_upgrade::{adopted_listener, Drain, Upgrade},
-        server_log::ServerLog,
-        session_control::Limits,
-    },
+use crate::app::{
+    http_connection::{self, Body, HalfSent},
+    http_guard::{bearer_token, is_private, own_hosts, LOOPBACK_HOSTS},
+    http_newcomers::{Newcomers, Progress},
+    http_refusal_log::RefusalLog,
+    http_upgrade::{adopted_listener, Drain, Upgrade},
+    server_log::ServerLog,
+    session_control::Limits,
 };
 
 /// The log of `rho mcp serve --http`.
@@ -70,9 +76,6 @@ const LOG: ServerLog = ServerLog::Stderr("rho mcp serve");
 /// re-executing in place: one forwarded call (`CALL_TIMEOUT`) plus 20 s to
 /// flush its answer.
 const DRAIN_TIMEOUT: Duration = CALL_TIMEOUT.saturating_add(Duration::from_secs(20));
-
-#[path = "http_connection.rs"]
-mod connection;
 
 #[path = "http_sessions.rs"]
 mod sessions;
@@ -84,7 +87,7 @@ use refusals::{Asked, Refusals};
 use sessions::{Owner, Sessions};
 
 /// The path the MCP endpoint answers on.
-const ENDPOINT: &str = "/mcp";
+pub(crate) const ENDPOINT: &str = "/mcp";
 
 /// How `rho mcp serve --http` listens.
 pub(crate) struct HttpOptions {
@@ -95,13 +98,8 @@ pub(crate) struct HttpOptions {
     /// Browser origins to accept; requests with any other `Origin` are
     /// refused, and requests without one pass.
     pub(crate) allowed_origins: Vec<String>,
-    /// The name webhook news says it is from (`--name`).
-    pub(crate) name: String,
-    /// What every call is held to: `--max-sessions`, and `--max-depth`,
-    /// else `behavior.max_session_depth`.
-    pub(crate) limits: Limits,
-    /// How many sessions each token may watch at once (`--max-watches`).
-    pub(crate) max_watches: u32,
+    /// Its name and limits.
+    pub(crate) terms: Terms,
     /// Where the watches and the server's record for its daemon are kept:
     /// `<rho home>/mcp-serve`.
     pub(crate) dir: PathBuf,
@@ -113,14 +111,146 @@ pub(crate) struct HttpOptions {
     pub(crate) upgrade: Option<Upgrade>,
 }
 
-type Body = BoxBody<Bytes, Infallible>;
 type Service = StreamableHttpService<SessionTools, Sessions>;
 
-struct HttpServer {
-    tokens: SharedReads<TokenSet>,
-    service: Service,
+/// An HTTP MCP server, on however many addresses ([`Self::on`]): one name,
+/// one set of limits, and one set of webhook watches for them all.
+pub(crate) struct HttpMcp {
+    control: DaemonControl,
+    tokens: Arc<SharedReads<TokenSet>>,
+    servers: Servers,
+    limits: Limits,
+    watches: WatchMode,
+    uses: UseRecorder,
     sessions: Arc<Sessions>,
     refusals: Refusals,
+    /// Requests refused because the credential store did not say whose they
+    /// are, which anyone who reaches the server can send.
+    unread: RefusalLog,
+    /// `<rho home>/mcp-serve`.
+    dir: PathBuf,
+}
+
+impl HttpMcp {
+    /// A server that logs to `log`, on `terms`, with its tokens, webhook
+    /// targets and remotes in `accounts` and its files in `dir`, `<rho
+    /// home>/mcp-serve`, reaching the daemon through `control`. Fails where
+    /// the watches in `dir` cannot be read. Blocking, within a runtime.
+    pub(crate) fn new(
+        log: ServerLog,
+        control: DaemonControl,
+        accounts: Accounts,
+        terms: Terms,
+        dir: PathBuf,
+    ) -> anyhow::Result<Self> {
+        let watches = Watches::open(control.clone(), accounts.clone(), &terms, dir.clone())?;
+        Ok(Self::with_watches(
+            log, control, accounts, terms, dir, watches,
+        ))
+    }
+
+    /// The server the daemon runs: it reaches only the daemon it runs in,
+    /// and where the watches cannot be read it serves on without them, as
+    /// the daemon must not stop for them.
+    pub(crate) fn in_daemon(accounts: Accounts, terms: Terms, dir: PathBuf) -> Self {
+        let control = DaemonControl::within_daemon();
+        let watches = Watches::open(control.clone(), accounts.clone(), &terms, dir.clone())
+            .unwrap_or_else(|error| {
+                tracing::error!("keeping no webhook watches: {error:#}");
+                WatchMode::Off(WhyOff::Unread)
+            });
+        Self::with_watches(ServerLog::Daemon, control, accounts, terms, dir, watches)
+    }
+
+    fn with_watches(
+        log: ServerLog,
+        control: DaemonControl,
+        accounts: Accounts,
+        terms: Terms,
+        dir: PathBuf,
+        watches: WatchMode,
+    ) -> Self {
+        Self {
+            control,
+            servers: Servers::new(terms.name, accounts.clone()),
+            limits: terms.limits,
+            watches,
+            uses: UseRecorder::start(dir.clone(), accounts.clone()),
+            sessions: Arc::default(),
+            refusals: Refusals::new(log, dir.clone()),
+            unread: RefusalLog::new(log, "MCP requests without the saved tokens"),
+            tokens: Arc::new(SharedReads::new(log, accounts)),
+            dir,
+        }
+    }
+
+    /// The server on an address of `ip`, taking requests whose `Host` and
+    /// `Origin` are its own or among `hosts` and `origins`, the sessions
+    /// they start running with `environment`. An origin without a port
+    /// allows any port ([`AllowedOrigin::with_port`]).
+    ///
+    /// [`AllowedOrigin::with_port`]: crate::app::http_guard::AllowedOrigin::with_port
+    pub(crate) fn on(
+        self: &Arc<Self>,
+        ip: IpAddr,
+        hosts: Vec<String>,
+        origins: Vec<String>,
+        environment: ClientEnvironment,
+    ) -> HttpMcpAddress {
+        let config = StreamableHttpServerConfig::default()
+            .with_allowed_hosts(
+                LOOPBACK_HOSTS
+                    .iter()
+                    .map(|host| (*host).to_owned())
+                    .chain(own_hosts(ip))
+                    .chain(hosts),
+            )
+            .with_allowed_origins(origins)
+            .enforce_origin_validation();
+        let tools = SessionTools {
+            control: self.control.clone(),
+            transport: Transport::Http {
+                watches: self.watches.clone(),
+                uses: self.uses.clone(),
+            },
+            servers: self.servers.clone(),
+            environment,
+            limits: self.limits,
+        };
+        HttpMcpAddress {
+            service: StreamableHttpService::new(
+                move || Ok(tools.clone()),
+                Arc::clone(&self.sessions),
+                config,
+            ),
+            server: Arc::clone(self),
+        }
+    }
+
+    /// Gives the webhook watches up to the next server ([`Watches::close`]).
+    /// Blocking.
+    pub(crate) fn close(&self) {
+        if let WatchMode::On(watches) = &self.watches {
+            watches.close();
+        }
+    }
+
+    /// The reads of the tokens.
+    pub(crate) fn tokens(&self) -> &Arc<SharedReads<TokenSet>> {
+        &self.tokens
+    }
+}
+
+/// The server's endpoint on `address`.
+fn url_on(address: SocketAddr) -> String {
+    format!("http://{address}{ENDPOINT}")
+}
+
+/// The server on one address.
+#[derive(Clone)]
+pub(crate) struct HttpMcpAddress {
+    server: Arc<HttpMcp>,
+    service: Service,
 }
 
 /// Serves the tools on `options.address` until the process is stopped,
@@ -128,7 +258,7 @@ struct HttpServer {
 pub(crate) async fn serve_http(
     control: DaemonControl,
     options: HttpOptions,
-    environment: rho_protocol::ClientEnvironment,
+    environment: ClientEnvironment,
 ) -> anyhow::Result<()> {
     let ip = options.address.ip();
     if !is_private(ip) {
@@ -137,7 +267,6 @@ pub(crate) async fn serve_http(
             options.address
         );
     }
-    let own_hosts = own_hosts(ip);
     crate::daemon::raise_open_file_limit();
     let listener = match options.inherited_listener {
         Some(socket) => adopted_listener(socket, options.address)?,
@@ -146,163 +275,128 @@ pub(crate) async fn serve_http(
             .with_context(|| format!("could not listen on {}", options.address))?,
     };
     let local = listener.local_addr()?;
-    let url = format!("http://{local}{ENDPOINT}");
-    let _registration = status::register(
-        &options.dir,
-        &server_id(),
-        RecordedTransport::Http { url: url.clone() },
-    );
-    let uses = UseRecorder::start(options.dir.clone());
-    let refusals = Refusals::new(options.dir.clone());
-    let servers = Servers::new(options.name.clone());
-    let limits = options.limits;
-    let watches = Watches::open(
-        control.clone(),
-        options.name,
-        options.max_watches,
+    let server = Arc::new(HttpMcp::new(
+        LOG,
+        control,
+        Accounts::rho(),
+        options.terms,
         options.dir,
-    )?;
-    let config = StreamableHttpServerConfig::default()
-        .with_allowed_hosts(
-            LOOPBACK_HOSTS
-                .iter()
-                .map(|host| (*host).to_owned())
-                .chain(own_hosts.iter().cloned())
-                .chain(options.allowed_hosts),
-        )
-        .with_allowed_origins(options.allowed_origins)
-        .enforce_origin_validation();
-    let sessions = Arc::new(Sessions::default());
-    let service: Service = StreamableHttpService::new(
-        move || {
-            Ok(SessionTools {
-                control: control.clone(),
-                transport: Transport::Http {
-                    watches: watches.clone(),
-                    uses: uses.clone(),
-                },
-                servers: servers.clone(),
-                environment: environment.clone(),
-                limits,
-            })
-        },
-        Arc::clone(&sessions),
-        config,
+    )?);
+    let served = server.on(
+        ip,
+        options.allowed_hosts,
+        options.allowed_origins,
+        environment,
     );
-    let server = Arc::new(HttpServer {
-        tokens: SharedReads::new(LOG, Accounts::rho()),
-        service,
-        sessions,
-        refusals,
-    });
-    eprintln!("rho mcp serve listening on {url}");
-    if !own_hosts.is_empty() {
+    let _registration = served.register(local);
+    eprintln!("rho mcp serve listening on {}", url_on(local));
+    if !own_hosts(ip).is_empty() {
         eprintln!(
             "rho mcp serve: plain HTTP on a network address: anyone who can read traffic on that network can read requests, bearer tokens included"
         );
     }
     let drain = Drain::new();
-    let Some(upgrade) = options.upgrade else {
-        let never = std::future::pending::<String>();
-        return Ok(accept_until(&listener, &server, &drain, never)
-            .await
-            .map(drop)?);
+    let newcomers = Newcomers::new(LOG);
+    let handle = move |request, _peer, progress| {
+        let served = served.clone();
+        async move { served.handle(request, &progress).await }
     };
-    let version = accept_until(&listener, &server, &drain, upgrade.replaced()).await?;
+    let accept_until = |until| {
+        http_connection::accept_until(
+            &listener,
+            &newcomers,
+            &drain,
+            HalfSent::Awaited,
+            LOG,
+            handle,
+            until,
+        )
+    };
+    let Some(upgrade) = options.upgrade else {
+        accept_until(std::future::pending::<String>().boxed()).await?;
+        return Ok(());
+    };
+    let version = accept_until(upgrade.replaced().boxed()).await?;
     Err(drain
         .finish(upgrade, &version, listener, DRAIN_TIMEOUT)
         .await)
 }
 
-/// Serves each connection `listener` accepts until `replaced` resolves
-/// with the version to upgrade to. `drain` counts each from here on
-/// (`http_connection.rs`), and tells it to close.
-async fn accept_until(
-    mut listener: &tokio::net::TcpListener,
-    server: &Arc<HttpServer>,
-    drain: &Drain,
-    replaced: impl Future<Output = String>,
-) -> std::io::Result<String> {
-    let mut accepting = Accepting::new(|notice| eprintln!("rho mcp serve: {notice}"));
-    let newcomers = Newcomers::new(LOG);
-    tokio::pin!(replaced);
-    loop {
-        let (stream, peer) = tokio::select! {
-            accepted = accepting.next(&mut listener) => accepted?,
-            version = &mut replaced => return Ok(version),
-        };
-        let server = Arc::clone(server);
-        let newcomer = newcomers.admit(peer).await;
-        let progress = newcomer.progress();
-        tokio::spawn(connection::serve(stream, newcomer, drain, move |request| {
-            let (server, progress) = (Arc::clone(&server), progress.clone());
-            async move {
-                let handling = handle(&server, request, &progress);
-                progress.until_answered(handling).await
-            }
-        }));
+impl HttpMcpAddress {
+    /// Records that the server listens on `address`, for `rho/mcp/get`,
+    /// until the registration drops. Blocking.
+    pub(crate) fn register(&self, address: SocketAddr) -> Option<Registration> {
+        let url = url_on(address);
+        status::register(
+            &self.server.dir,
+            &server_id(),
+            RecordedTransport::Http { url },
+        )
     }
-}
 
-/// Serves `request` on the endpoint, and says on stderr when it refuses
-/// it. Any other path is not found, unsaid: an MCP client asks for its
-/// OAuth discovery documents there each time it starts.
-async fn handle(
-    server: &HttpServer,
-    request: Request<Incoming>,
-    progress: &Progress,
-) -> Response<Body> {
-    if request.uri().path() != ENDPOINT {
-        return refusal(StatusCode::NOT_FOUND, "not found");
-    }
-    let asked = Asked::of(&request);
-    let (response, token) = authenticated(server, request, progress).await;
-    server.refusals.observe(asked, token, response).await
-}
-
-/// Authenticates `request` and hands it to rmcp with its token's grant;
-/// with the answer, the token, once the request is found to carry one.
-async fn authenticated(
-    server: &HttpServer,
-    mut request: Request<Incoming>,
-    progress: &Progress,
-) -> (Response<Body>, Option<Owner>) {
-    // rmcp reads the body, once the token is known.
-    progress.arrived();
-    let Some(presented) = bearer_token(&request) else {
-        return (unauthorized("missing bearer token"), None);
-    };
-    // Read past the OS store's per-process cache, so a rotation or revoke
-    // another process saved applies to the next request.
-    let tokens = match server.tokens.load_fresh().await {
-        Ok(tokens) => tokens,
-        Err(error) => {
-            tracing::warn!(error = %format!("{error:#}"), "could not read the MCP server tokens");
-            let response = refusal(
-                StatusCode::INTERNAL_SERVER_ERROR,
-                "could not read the server's tokens",
-            );
-            return (response, None);
+    /// Answers `request` on the endpoint, and says in the log when it
+    /// refuses it. Any other path is not found, unsaid: an MCP client asks
+    /// for its OAuth discovery documents there each time it starts.
+    pub(crate) async fn handle(
+        &self,
+        request: Request<Incoming>,
+        progress: &Progress,
+    ) -> Response<Body> {
+        if request.uri().path() != ENDPOINT {
+            return refusal(StatusCode::NOT_FOUND, "not found");
         }
-    };
-    let Some(token) = tokens.authenticate(&presented) else {
-        return (unauthorized("invalid bearer token"), None);
-    };
-    progress.signed_in();
-    let owner = Owner(token.name.clone());
-    if request
-        .headers()
-        .get(HEADER_SESSION_ID)
-        .is_some_and(|id| !server.sessions.owns(id, &owner))
-    {
-        // Do not disclose whether a session exists for a different
-        // principal: rmcp's text for a session it does not know.
-        let response = refusal(StatusCode::NOT_FOUND, "Not Found: Session not found");
-        return (response, Some(owner));
+        let asked = Asked::of(&request);
+        let (response, token) = self.authenticated(request, progress).await;
+        self.server.refusals.observe(asked, token, response).await
     }
-    request.extensions_mut().insert(owner.clone());
-    request.extensions_mut().insert(token.grant());
-    (server.service.handle(request).await, Some(owner))
+
+    /// Authenticates `request` and hands it to rmcp with its token's grant;
+    /// with the answer, the token, once the request is found to carry one.
+    async fn authenticated(
+        &self,
+        mut request: Request<Incoming>,
+        progress: &Progress,
+    ) -> (Response<Body>, Option<Owner>) {
+        let server = &self.server;
+        // rmcp reads the body, once the token is known.
+        progress.arrived();
+        let Some(presented) = bearer_token(&request) else {
+            return (unauthorized("missing bearer token"), None);
+        };
+        // Read past the OS store's per-process cache, so a rotation or revoke
+        // another process saved applies to the next request.
+        let tokens = match server.tokens.load_fresh().await {
+            Ok(tokens) => tokens,
+            Err(error) => {
+                server.unread.log(format_args!(
+                    "could not read the MCP server tokens: {error:#}"
+                ));
+                let response = refusal(
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    "could not read the server's tokens",
+                );
+                return (response, None);
+            }
+        };
+        let Some(token) = tokens.authenticate(&presented) else {
+            return (unauthorized("invalid bearer token"), None);
+        };
+        progress.signed_in();
+        let owner = Owner(token.name.clone());
+        if request
+            .headers()
+            .get(HEADER_SESSION_ID)
+            .is_some_and(|id| !server.sessions.owns(id, &owner))
+        {
+            // Do not disclose whether a session exists for a different
+            // principal: rmcp's text for a session it does not know.
+            let response = refusal(StatusCode::NOT_FOUND, "Not Found: Session not found");
+            return (response, Some(owner));
+        }
+        request.extensions_mut().insert(owner.clone());
+        request.extensions_mut().insert(token.grant());
+        (self.service.handle(request).await, Some(owner))
+    }
 }
 
 fn unauthorized(message: &str) -> Response<Body> {

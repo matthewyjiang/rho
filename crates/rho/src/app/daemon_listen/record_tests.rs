@@ -1,6 +1,7 @@
 use pretty_assertions::assert_eq;
 
 use super::{parse, read, ListenAddress, ListenRecord, Serves, Unread};
+use crate::app::mcp_server::Settings;
 use rho_protocol::ClientEnvironment;
 use rho_providers::credentials::CredentialStoreBackend;
 
@@ -16,6 +17,7 @@ fn a_record_says_where_to_listen_and_what_to_serve() {
         br#"{
             "version": 1,
             "credential_store": "file",
+            "mcp": {"name": "rho-desk", "max_sessions": 3},
             "addresses": [
                 {"address": "100.64.0.1:8766", "serves": "bridge"},
                 {
@@ -23,7 +25,6 @@ fn a_record_says_where_to_listen_and_what_to_serve() {
                     "serves": "both",
                     "allowed_hosts": ["rho.example.com"],
                     "allowed_origins": ["https://ui.example.com"],
-                    "mcp_server_name": "rho-desk",
                     "environment": {"PATH": "/bin"}
                 }
             ]
@@ -35,13 +36,17 @@ fn a_record_says_where_to_listen_and_what_to_serve() {
         ListenRecord {
             _version: 1,
             credential_store: Some(CredentialStoreBackend::File),
+            mcp: Settings {
+                name: Some("rho-desk".to_owned()),
+                max_sessions: Some(3),
+                ..Settings::default()
+            },
             addresses: vec![
                 ListenAddress {
                     address: "100.64.0.1:8766".parse().unwrap(),
                     serves: Serves::Bridge,
                     allowed_hosts: Vec::new(),
                     allowed_origins: Vec::new(),
-                    mcp_server_name: None,
                     environment: None,
                 },
                 ListenAddress {
@@ -49,7 +54,6 @@ fn a_record_says_where_to_listen_and_what_to_serve() {
                     serves: Serves::Both,
                     allowed_hosts: vec!["rho.example.com".to_owned()],
                     allowed_origins: vec!["https://ui.example.com".to_owned()],
-                    mcp_server_name: Some("rho-desk".to_owned()),
                     environment: Some(ClientEnvironment::from_iter([(
                         "PATH".to_owned(),
                         "/bin".to_owned()
@@ -74,6 +78,8 @@ fn a_record_not_understood_is_refused_without_quoting_it() {
     for malformed in [
         r#"{"version": 1, "addresses": [], "sEcret": 1}"#.to_owned(),
         r#"{"version": 1, "credential_store": "sEcret", "addresses": []}"#.to_owned(),
+        r#"{"version": 1, "mcp": {"sEcret": 1}, "addresses": []}"#.to_owned(),
+        r#"{"version": 1, "mcp": {"name": " "}, "addresses": []}"#.to_owned(),
         r#"{"version": 1}"#.to_owned(),
         r#"{"addresses": []}"#.to_owned(),
         r#"{"version": 0, "addresses": []}"#.to_owned(),

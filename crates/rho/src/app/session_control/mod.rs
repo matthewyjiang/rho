@@ -174,6 +174,11 @@ pub(crate) enum ControlError {
     Machine(#[from] MachineError),
     #[error(transparent)]
     Daemon(#[from] DaemonError),
+    /// The daemon was asked to end while a linked machine kept a read
+    /// waiting ([`router::unless_ending`]). A call that changes something
+    /// fails so only for a read before it was sent, so trying again is safe.
+    #[error("the daemon you are connected to is stopping; try again")]
+    Stopping,
 }
 
 impl ControlError {
@@ -192,7 +197,8 @@ impl ControlError {
             | Self::NotSteerable(_)
             | Self::PeerConversationLimit { .. }
             | Self::Machine(_)
-            | Self::Daemon(_) => false,
+            | Self::Daemon(_)
+            | Self::Stopping => false,
         }
     }
 
@@ -234,7 +240,7 @@ impl ControlError {
                 ControlFailureKind::MachineUnavailable
             }
             Self::Machine(MachineError::Busy { .. }) => ControlFailureKind::Busy,
-            Self::Folder(_) | Self::Daemon(_) => ControlFailureKind::Daemon,
+            Self::Folder(_) | Self::Daemon(_) | Self::Stopping => ControlFailureKind::Daemon,
         }
     }
 }
@@ -902,7 +908,7 @@ fn session_job(jobs: Vec<JobSummary>, session: &SessionId) -> Option<JobSummary>
 }
 
 async fn jobs_of(daemon: &Reached<'_>) -> Result<Vec<JobSummary>, ControlError> {
-    Ok(daemon.request::<JobList>(&JobListParams {}).await?.jobs)
+    Ok(daemon.read::<JobList>(&JobListParams {}).await?.jobs)
 }
 
 /// Where a session works: its workspace, and the project it works for,

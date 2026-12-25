@@ -183,17 +183,17 @@ async fn refusals_are_said_once_then_summed_up_each_window() {
     tokio::time::sleep(WINDOW).await;
     stuck().await;
 
-    let said = "rho mcp serve: refused POST /mcp: 400 Bad Request: Session <redacted> is required";
+    let said = "refused POST /mcp: 400 Bad Request: Session <redacted> is required";
     let more = |count: &str| {
         format!(
-            "rho mcp serve: refused {count} with 400 Bad Request: Session <redacted> is required in the last 60 s"
+            "refused {count} with 400 Bad Request: Session <redacted> is required in the last 60 s"
         )
     };
     assert_eq!(
         *lines.lock().unwrap(),
         [
-            "rho mcp serve: refused POST /mcp: 401 missing bearer token".to_owned(),
-            "rho mcp serve: refused POST /mcp: 401 invalid bearer token".to_owned(),
+            "refused POST /mcp: 401 missing bearer token".to_owned(),
+            "refused POST /mcp: 401 invalid bearer token".to_owned(),
             said.to_owned(),
             more("2 more requests"),
             more("1 more request"),
