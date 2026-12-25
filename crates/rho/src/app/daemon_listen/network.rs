@@ -122,7 +122,6 @@ impl Network {
             }
         };
         let record = record.unwrap_or_default();
-        let set = !record.addresses.is_empty();
         let applied = Applied(CancellationToken::new());
         let gone = self.take_away(shared, &record, &applied).await;
         let kept: Vec<_> = (self.open.iter())
@@ -154,13 +153,9 @@ impl Network {
         }
         // Those of no address: closed.
         self.handed.clear();
-        if set {
-            let open = self.open.iter().map(|open| Arc::clone(&open.state));
-            let mcp_store = self.services.mcp_store();
-            shared.state.list(open.collect(), mcp_store);
-        } else {
-            shared.state.clear();
-        }
+        let open = self.open.iter().map(|open| Arc::clone(&open.state));
+        let mcp_store = self.services.mcp_store();
+        shared.state.list(open.collect(), mcp_store);
         Some(Followed {
             tried: join_all(tried).map(drop).boxed(),
             gone,

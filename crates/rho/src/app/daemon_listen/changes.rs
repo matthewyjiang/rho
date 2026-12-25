@@ -199,6 +199,19 @@ impl ListenRecord {
         there.url = url;
     }
 
+    /// Notes that the daemon reads its tokens from the store `used`, where the
+    /// one in the service would not find that `by_config`, as when only this
+    /// one's environment names it. Else it follows a change of the config.
+    pub(in crate::app) fn keep_store(
+        &mut self,
+        used: CredentialStoreBackend,
+        by_config: CredentialStoreBackend,
+    ) {
+        if self.credential_store.is_none() && used != by_config {
+            self.credential_store = Some(used);
+        }
+    }
+
     /// Has it no longer serve the bridge; where it did.
     pub(in crate::app) fn drop_bridge(&mut self) -> Vec<SocketAddr> {
         let bridges = self.addresses.iter().filter(|entry| entry.serves.bridge());

@@ -157,3 +157,29 @@ fn setup_moves_the_bridge_alone() {
         assert_eq!(moved.addresses, expected, "{there:?}");
     }
 }
+
+// Covers: the tokens stay in the store they are in, also once the service
+// runs the daemon and after listening was off; one that only the config
+// names is left to it, so a person can change it there.
+// Owner: daemon_listen::changes.
+#[test]
+fn the_store_of_the_tokens_is_kept() {
+    use CredentialStoreBackend::{File, Os};
+
+    let kept = |used, by_config, chosen_later| {
+        let mut there = Some(record(vec![entry(OVERLAY, Both, &[])]));
+        if let Some(there) = &mut there {
+            there.keep_store(used, by_config);
+        }
+        assert!(clear(&mut there));
+        begun(&mut there, chosen_later).credential_store
+    };
+    assert_eq!(
+        [
+            kept(File, Os, None),
+            kept(File, Os, Some(Os)),
+            kept(Os, Os, None),
+        ],
+        [Some(File), Some(Os), None]
+    );
+}
