@@ -18,6 +18,7 @@
 //! - [`backlog`]: what a turn reads.
 //! - [`session`]: what a channel's session may do.
 //! - [`chat`]: the private chat's session.
+//! - [`memory`]: its `MEMORY.md`.
 //! - [`approvals`]: work that waits for the person's yes.
 //! - [`reminder`]: a turn that owes an answer as it ends.
 //! - [`post`]: a message to post.
@@ -49,8 +50,10 @@ mod discord;
 mod folders;
 mod history;
 mod ids;
+mod memory;
 mod owed;
 mod post;
+mod prompts;
 mod record;
 mod reminder;
 mod service;
@@ -65,7 +68,8 @@ pub(crate) use approvals::{approval_ask, asked_by_bot, ended_line, Ended};
 pub(crate) use chat::{BotSession, ChatSession};
 pub(crate) use ids::ChannelId;
 pub(crate) use owed::TurnWas;
+pub(crate) use post::LONGEST;
 pub(crate) use record::Ask;
 pub(crate) use service::{bot_sessions, is_saved_chat, Bots, Refused};
-pub(crate) use session::{Asker, ChannelSession};
+pub(crate) use session::{Asker, ChannelSession, POSTS};
 pub(crate) use setup::id;
