@@ -92,7 +92,7 @@ pub(super) use copy as copy_where_possible;
 /// which of them came from its folder, and whether it takes its folder's.
 #[cfg(windows)]
 #[derive(Debug, PartialEq, Eq)]
-pub(super) struct AccessList(
+pub(crate) struct AccessList(
     /// A security descriptor with nothing but the list, aligned as one.
     Vec<usize>,
 );
