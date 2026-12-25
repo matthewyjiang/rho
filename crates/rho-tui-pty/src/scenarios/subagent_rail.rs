@@ -391,9 +391,10 @@ pub(super) const QUEUED_SESSION_SCENARIO: Scenario = Scenario::new(
         ),
         // Following one waits for this turn to end.
         Step::WaitText {
-            text: "Worked for",
+            text: "sessions calls complete: 2",
             timeout: STREAM,
         },
+        super::TURN_IDLE,
         Step::Phase("follow_the_queued_one"),
         Step::Custom(click_queued_session),
         Step::Custom(wait_for_queued_line),

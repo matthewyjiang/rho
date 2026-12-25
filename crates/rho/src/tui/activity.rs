@@ -9,9 +9,11 @@ use rho_sdk::{ProviderErrorKind, ProviderStreamResetReason};
 
 use super::{
     render::{display_width, truncate_one_line},
+    running_calls::RunningCalls,
     theme::Theme,
 };
 use crate::presentation::{compaction::compaction_call_id, view_model_event::ViewModelEvent};
+use crate::title::{THINKING, WRITING};
 
 /// Rows occupied by the spinner/jump activity rail.
 pub(super) const ACTIVITY_RAIL_ROWS: usize = 1;
@@ -245,10 +247,11 @@ impl ActivityPhase {
         match self {
             Self::Starting => "starting",
             Self::WaitingForProvider => "waiting for provider",
-            Self::Thinking => "thinking",
-            Self::Responding => "responding",
+            Self::Thinking => THINKING,
+            Self::Responding => WRITING,
             Self::PreparingTool => "preparing tool",
-            Self::RunningTool => "running tool",
+            // The line names the calls that run instead ([`RunningCalls`]).
+            Self::RunningTool => "using a tool",
             Self::RetryingProvider => "retrying provider",
             Self::LoadingToolSources => "loading external tools",
             Self::Compacting => "compacting context",
@@ -440,6 +443,8 @@ pub(super) enum ActivityStatus {
     Parent {
         phase: ActivityPhase,
         retry: Option<PendingRetry>,
+        /// The calls under way while [`ActivityPhase::RunningTool`].
+        calls: RunningCalls,
         background: BackgroundCounts,
     },
     Background(BackgroundCounts),
@@ -451,14 +456,15 @@ pub(super) enum ActivityStatus {
 
 impl ActivityStatus {
     pub(super) fn from_parent_and_background(
-        parent: Option<(ActivityPhase, Option<PendingRetry>)>,
+        parent: Option<(ActivityPhase, Option<PendingRetry>, RunningCalls)>,
         background: BackgroundCounts,
         rail_occupied: bool,
     ) -> Option<Self> {
         match (parent, background.is_empty(), rail_occupied) {
-            (Some((phase, retry)), _, _) => Some(Self::Parent {
+            (Some((phase, retry, calls)), _, _) => Some(Self::Parent {
                 phase,
                 retry,
+                calls,
                 background,
             }),
             (None, false, _) => Some(Self::Background(background)),
@@ -478,13 +484,12 @@ impl ActivityStatus {
     }
 }
 
-fn phase_label(phase: ActivityPhase, retry: Option<PendingRetry>) -> String {
-    if matches!(phase, ActivityPhase::RetryingProvider) {
-        if let Some(retry) = retry {
-            return retry.label();
-        }
+fn phase_label(phase: ActivityPhase, retry: Option<PendingRetry>, calls: RunningCalls) -> String {
+    match (phase, retry) {
+        (ActivityPhase::RetryingProvider, Some(retry)) => retry.label(),
+        (ActivityPhase::RunningTool, _) => calls.label(),
+        _ => phase.label().to_string(),
     }
-    phase.label().to_string()
 }
 
 fn counted_noun(count: usize, singular: &str, plural: &str) -> String {
@@ -501,8 +506,9 @@ fn activity_status_labels(status: ActivityStatus) -> Vec<String> {
         ActivityStatus::Parent {
             phase,
             retry,
+            calls,
             background,
-        } => parent_background_rungs(spinner, &phase_label(phase, retry), background),
+        } => parent_background_rungs(spinner, &phase_label(phase, retry, calls), background),
         ActivityStatus::Background(background) => background_only_rungs(spinner, background),
         ActivityStatus::FinishedRowsOnly => vec![String::new()],
     }

@@ -577,7 +577,7 @@ async fn open_runtime(
     // A session another session started as an agent that reports to its
     // starter reports to it, and runs on the daemon's turns, whatever its
     // client asked. Its file decides on every open, so a reopen keeps them,
-    // which a client's setup, never saved, could not: a prompt carries none.
+    // which a client's setup could not: a client's prompt carries none.
     // One another machine's session started reports to that session, which
     // its job records instead.
     let (freshness, local_starter) = opening.admission(starter.clone());

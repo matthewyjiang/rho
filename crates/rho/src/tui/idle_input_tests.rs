@@ -115,6 +115,7 @@ fn mcp_hold_uses_connecting_activity_without_joining_pending_input() {
         Some(ActivityStatus::Parent {
             phase: ActivityPhase::LoadingToolSources,
             retry: None,
+            calls: Default::default(),
             background: crate::tui::activity::BackgroundCounts::default(),
         })
     );

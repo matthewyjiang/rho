@@ -196,9 +196,8 @@ fn completion_after_new(harness: &mut PtyHarness) -> Result<()> {
     harness.wait_for_text("new session", STREAM)?;
     // This first prompt attaches storage for the new session before spawning.
     harness.submit_text("fixture quiet completion subagent")?;
-    harness.wait_for_text("quiet completion child dispatched", STREAM)?;
-    // The completion footer proves the parent turn ended before child release.
-    harness.wait_for_text("Worked for", STREAM)?;
+    // The parent turn ends before the child is released.
+    harness.wait_for_turn_end("quiet completion child dispatched", STREAM)?;
     wait_signal(harness, &socket, &mut HashSet::new(), "completion")?;
     socket.send_to(b"!", cwd.join(".quiet-child-completion.sock"))?;
     harness.wait_for_text("quiet final delivery requests=1 occurrences=1", STREAM)?;
