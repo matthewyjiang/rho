@@ -6,6 +6,7 @@ use rho_protocol::BotConnection;
 use tokio::sync::MutexGuard;
 
 use super::{
+    addressed::by_person,
     discord::{
         api::{Api, ApiError, PAGE},
         wire::{Channel, Message},
@@ -14,19 +15,19 @@ use super::{
     service::{Bots, Refused, State},
 };
 
-/// The most pages read back of one channel's or thread's messages, or of a
+/// The most pages read back in one go of one channel's or thread's messages, or of a
 /// channel's archived threads: 1,000 of each.
 //
 // 2 s for one at the 5 reads a second Discord allowed in the try, and far
 // more than the 64,000 bytes a turn reads.
-const PAGES: usize = 10;
+pub(super) const PAGES: usize = 10;
 
 /// The first message of Unix time 0 for Discord, 2015, in milliseconds.
 const EPOCH_MS: u64 = 1_420_070_400_000;
 
 impl MessageId {
     /// When it was written, in Unix milliseconds.
-    fn at_ms(self) -> i64 {
+    pub(super) fn at_ms(self) -> i64 {
         i64::try_from((self.0 >> 22) + EPOCH_MS).unwrap_or(i64::MAX)
     }
 }
@@ -41,7 +42,10 @@ impl Bots {
     ) -> Result<MessageId, ApiError> {
         let threads = api.open_threads(server).await?;
         // A thread anyone writes in is open for an hour at least after.
-        let archived = api.archived_threads(channel.id, None).await?.threads;
+        let archived = api
+            .archived_threads(channel.id, /*before*/ None)
+            .await?
+            .threads;
         Ok(threads
             .iter()
             .chain(&archived)
@@ -70,7 +74,7 @@ impl Bots {
             // What comes meanwhile is only heard while connected, and which
             // role there is the bot's comes with the server.
             let is_known = live.servers.contains_key(&added.server.id);
-            if !is_known || live.connection != BotConnection::Connected {
+            if !is_known || !live.is_connected() {
                 return Err(Refused::NotConnected);
             }
             let reading = live.reading.entry(channel).or_default();
@@ -115,6 +119,9 @@ impl Bots {
         let read = found.iter().map(|(_, message)| message.id);
         reading.read.extend(read);
         let mut asked = false;
+        if found.iter().any(|(_, message)| by_person(message)) {
+            discord.person_wrote(channel);
+        }
         for at in &ats {
             asked |= discord.notice(channel, at);
         }
@@ -131,7 +138,7 @@ impl Bots {
         }
         drop(state);
         if asked {
-            self.tell_asked();
+            self.tell_changed();
         }
         Ok(())
     }

@@ -10,8 +10,10 @@
 //! unit tests.
 
 use std::{
+    collections::HashSet,
     num::NonZeroU32,
     path::{Path, PathBuf},
+    time::Duration,
 };
 
 use pretty_assertions::assert_eq;
@@ -49,6 +51,16 @@ async fn list(client: &Client, params: SessionListParams) -> SessionListResponse
 
 /// Opens a session in `cwd`, which saves nothing until its first prompt.
 async fn open_session(sandbox: &Sandbox, client: &Client, cwd: PathBuf) -> SessionId {
+    open_session_of(sandbox, client, cwd, /*parent*/ None).await
+}
+
+/// [`open_session`], started by session `parent`, if any.
+async fn open_session_of(
+    sandbox: &Sandbox,
+    client: &Client,
+    cwd: PathBuf,
+    parent: Option<SessionId>,
+) -> SessionId {
     call::<SessionNew>(
         client,
         &SessionNewParams {
@@ -56,7 +68,7 @@ async fn open_session(sandbox: &Sandbox, client: &Client, cwd: PathBuf) -> Sessi
             environment: sandbox.client_environment(),
             agent: None,
             setup: SessionSetup::default(),
-            parent: None,
+            parent,
             grant: None,
             worktree: false,
         },
@@ -105,6 +117,13 @@ fn without_time(sessions: &[SessionSummary]) -> Vec<SessionSummary> {
             ..summary
         })
         .collect()
+}
+
+/// The sessions the daemon lists the job of.
+async fn sessions_with_jobs(client: &Client) -> HashSet<SessionId> {
+    let listed = call::<JobList>(client, &JobListParams {}).await.unwrap();
+    let sessions = listed.jobs.into_iter().filter_map(|job| job.session);
+    sessions.collect()
 }
 
 /// Attaches `session` on a connection of its own; the connection, kept
@@ -531,15 +550,18 @@ async fn a_delete_can_spare_a_session_a_client_is_attached_to() {
 }
 
 // Covers: deleting an idle session the daemon has loaded detaches its
-// attached client as `deleted`, drops it from the list, and leaves nothing
-// to reattach, while the other session stays listed (#1670, #1667).
+// attached client as `deleted`, drops it and its job from the lists, and
+// leaves nothing to reattach, while the session it started stays in both
+// (#1670, #1667).
 // Owner: daemon session catalog.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_delete_detaches_a_loaded_sessions_clients_and_removes_it() {
     let sandbox = Sandbox::new();
     let client = sandbox.start_daemon("fixed").await;
     let deleted = saved_session(&sandbox, &client, sandbox.workspace.clone()).await;
-    let kept = saved_session(&sandbox, &client, sandbox.workspace.clone()).await;
+    let cwd = sandbox.workspace.clone();
+    let kept = open_session_of(&sandbox, &client, cwd, Some(deleted.clone())).await;
+    answer(&sandbox, &client, &kept).await;
     let (_watcher, mut notifications) = follow(&sandbox, &deleted).await;
 
     call::<SessionDelete>(
@@ -560,6 +582,7 @@ async fn a_delete_detaches_a_loaded_sessions_clients_and_removes_it() {
     })
     .await;
     let listed = list(&client, SessionListParams::default()).await;
+    let jobs = sessions_with_jobs(&client).await;
     let reattached = call::<SessionAttach>(
         &client,
         &SessionAttachParams {
@@ -572,13 +595,14 @@ async fn a_delete_detaches_a_loaded_sessions_clients_and_removes_it() {
     .await
     .map(|_| ());
     assert_eq!(
-        (detached, without_time(&listed.sessions), reattached),
+        (detached, without_time(&listed.sessions), jobs, reattached),
         (
             SessionDetachedParams {
                 session: deleted.clone(),
                 reason: DetachReason::Deleted,
             },
             vec![prompted_once(&kept, &sandbox.workspace)],
+            HashSet::from([kept]),
             Err(RpcError::new(
                 ErrorCode::SessionNotFound,
                 format!("no session is saved under {deleted}"),
@@ -656,4 +680,62 @@ async fn a_delete_is_refused_while_the_turn_runs() {
     call::<SessionCancel>(&client, &SessionCancelParams { session })
         .await
         .unwrap();
+}
+
+// Covers: `rho sessions rm` has the daemon that runs forget the session's
+// job at once, and a daemon started after a session was deleted without one
+// forgets its job; a session not deleted keeps its.
+// Owner: what the daemon keeps of a session, over `rho sessions rm`.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_session_removed_on_the_command_line_leaves_no_job() {
+    // Under the minute after which the daemon looks by itself.
+    const AT_ONCE: Duration = Duration::from_secs(30);
+    let sandbox = Sandbox::new();
+    let (mut daemon, client) = sandbox
+        .spawn_daemon(sandbox.rho("fixed"), &UNLOAD_SOON)
+        .await;
+    let kept = saved_session(&sandbox, &client, sandbox.workspace.clone()).await;
+    let removed = saved_session(&sandbox, &client, sandbox.workspace.clone()).await;
+    let later = saved_session(&sandbox, &client, sandbox.workspace.clone()).await;
+    for session in [&removed, &later] {
+        sandbox.wait_unloaded(session, /*times*/ 1).await;
+    }
+    let remove = |session: &SessionId| {
+        let mut rm = sandbox.rho("fixed");
+        rm.args(["sessions", "rm", "--yes", session.as_str()]);
+        rm.status().unwrap().success()
+    };
+
+    assert!(remove(&removed));
+    tokio::time::timeout(
+        AT_ONCE,
+        sandbox.poll_until("the daemon to forget the job", async || {
+            let left = sessions_with_jobs(&client).await;
+            (left == HashSet::from([kept.clone(), later.clone()])).then_some(())
+        }),
+    )
+    .await
+    .unwrap_or_else(|_| {
+        panic!(
+            "the daemon forgets it only when it looks by itself; log:\n{}",
+            sandbox.isolated.daemon_log()
+        )
+    });
+
+    drop(client);
+    let stop = sandbox
+        .rho("fixed")
+        .args(["daemon", "stop"])
+        .status()
+        .unwrap();
+    assert!(stop.success(), "log:\n{}", sandbox.isolated.daemon_log());
+    daemon.wait().unwrap();
+    assert!(remove(&later));
+    let client = sandbox.start_daemon("fixed").await;
+    sandbox
+        .poll_until("the started daemon to forget the job", async || {
+            let left = sessions_with_jobs(&client).await;
+            (left == HashSet::from([kept.clone()])).then_some(())
+        })
+        .await;
 }

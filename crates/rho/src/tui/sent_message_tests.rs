@@ -1,5 +1,5 @@
 use pretty_assertions::assert_eq;
-use rho_protocol::{MessageOrigin, RhoNotice, SessionId};
+use rho_protocol::{DiscordMessage, MessageOrigin, RhoNotice, SessionId};
 
 use super::{user_view, DaemonView};
 use crate::app::RESUME_NOTICE;
@@ -34,7 +34,7 @@ fn shown(view: DaemonView) -> Shown {
 // the restart notice for rho's restart turn; otherwise as a card titled by
 // its sender and first line, as plain text: a session by its title's first line, or its
 // short id without one, rho by name, and an unknown kind by no one, so it
-// never passes for the person's.
+// never passes for the person's; one from Discord as people see it there.
 // Owner: TUI transcript view of message origins (`sent_message.rs`).
 #[test]
 fn user_messages_show_who_wrote_them() {
@@ -91,6 +91,21 @@ fn user_messages_show_who_wrote_them() {
             card("PR 1 is ready for review: #2339", None),
         ),
     ];
+    let messages = vec![
+        DiscordMessage::new("matt", "it went\nmissing", /*bot*/ true),
+        DiscordMessage::new("john", "@matt-rho which PR?", /*bot*/ false),
+    ];
+    let discord = MessageOrigin::discord(
+        "3", "john", "agents", messages, /*older_left_out*/ true,
+    );
+    let from_discord = Shown::Card {
+        title: "john in #agents · @matt-rho which PR?".to_owned(),
+        subtitle: Some("from john on Discord (3)".to_owned()),
+        body:
+            "(older messages left out)\nmatt (bot): it went\n  missing\njohn: @matt-rho which PR?"
+                .to_owned(),
+    };
+    let cases = cases.into_iter().chain([(Some(discord), from_discord)]);
     for (origin, expected) in cases {
         assert_eq!(
             shown(user_view(text.to_owned(), origin.as_ref())),

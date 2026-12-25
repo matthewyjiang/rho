@@ -255,6 +255,9 @@ branch, when all of these are true:
   checkout hasn't moved (a commit, checkout, or reset) within a day.
   Reading files or running commands there without moving the checkout
   doesn't count as use once the process exits.
+- For the daemon's own pass, no session that still exists worked in it, or in
+  a folder in it, for a day: the worktree's own, a fork, or any other. If the
+  daemon can't tell, the worktree stays.
 - `git worktree lock` hasn't locked it.
 - The worktree has no uncommitted or untracked changes, those `git status`
   doesn't show included: edits to files marked `assume-unchanged` or
@@ -559,7 +562,7 @@ Rho accepts global options before an optional subcommand. Provider, model, auth,
 | `rho worktrees status` | List each worktree under `~/.rho/worktrees/`, and each folder left there that is no longer one, largest first, with its size and whether a prune removes it, then the total and what a prune frees. Changes nothing. |
 | `rho worktrees delete <WORKTREE>... [--yes]` | Delete the worktrees named, by folder name or path, with their uncommitted changes, after saying what each loses and asking. Their branches stay. See [Deleting worktrees](#deleting-worktrees). |
 | `rho triggers [--json]` | List the [triggers](/tools-workspace/triggers) and where each stands. |
-| `rho triggers add <NAME> <PROMPT>... [--every TIME\|--at HH:MM] [--check COMMAND] [--session ID]` | Add a trigger, or replace the one of its name. Each run gets a new session in the current folder, or goes to the one `--session` names. |
+| `rho triggers add <NAME> <PROMPT>... [--every TIME\|--at HH:MM] [--check COMMAND] [--session ID] [--daily-limit COUNT]` | Add a trigger, or replace the one of its name. Each run gets a new session in the current folder, or goes to the one `--session` names. `--daily-limit` sets [how often it may run](/tools-workspace/triggers#let-one-run-more-often), which only a person can. From a session's shell, it is [that agent's](/tools-workspace/triggers#what-an-agent-may-do). |
 | `rho triggers run <NAME> [--stdin]` | Run a trigger now. `--stdin` sends the text on stdin with the prompt and skips the check. |
 | `rho triggers pause\|resume\|rm <NAME>` | Stop a trigger from running by itself, let it run again, or remove it. |
 | `rho forge check [--host HOST] [--env NAME[=SOURCE]]... <PULL REQUEST> -- <COMMAND>...` | Check a [forge adapter](/integrations/forge-adapters#checking-an-adapter) against a pull request and name every field that doesn't match the format. Never changes the pull request. Exits 1 when anything is wrong. |

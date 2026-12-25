@@ -4,7 +4,7 @@
 use std::{
     collections::HashMap,
     net::SocketAddr,
-    path::PathBuf,
+    path::{Path, PathBuf},
     sync::{Arc, Mutex, MutexGuard},
     time::Duration,
 };
@@ -25,14 +25,16 @@ use super::{
 };
 
 pub(super) const TOKEN: &str = "fake-token";
-pub(super) const CHANNEL: ChannelId = ChannelId(100);
+pub(in crate::app) const CHANNEL: ChannelId = ChannelId(100);
 pub(super) const OTHER: ChannelId = ChannelId(101);
 pub(super) const OWNER: AccountId = AccountId(1);
 pub(super) const BOT: AccountId = AccountId(2);
-pub(super) const JOHN: AccountId = AccountId(3);
+pub(in crate::app) const JOHN: AccountId = AccountId(3);
+/// Another bot.
+pub(super) const ROBOT: AccountId = AccountId(8);
 const SERVER: &str = "50";
 /// How long a wake that is due may take, on however busy a machine.
-pub(super) const TRIPWIRE: Duration = Duration::from_secs(30);
+pub(in crate::app) const TRIPWIRE: Duration = Duration::from_secs(30);
 
 /// What the fake answers with; tests change it as people would.
 pub(super) struct World {
@@ -42,17 +44,42 @@ pub(super) struct World {
     /// The last archived first.
     pub(super) archived: Vec<Value>,
     pub(super) asked: Vec<String>,
-    /// Answers nothing but errors.
-    pub(super) down: bool,
+    /// What the bot posted, and where, the oldest first.
+    pub(super) posted: Vec<(ChannelId, Value)>,
+    /// The reactions of the bot, each with where, on what and as it came.
+    pub(super) reactions: Vec<String>,
+    /// Refuses what the bot writes, with this code of Discord's.
+    pub(super) refuses: Option<u64>,
+    /// Lets the bot read what is written as it comes, but no history.
+    pub(super) no_history: bool,
+    /// Answers nothing but this error.
+    pub(super) down: Option<u16>,
     /// Happens as messages are next asked for.
     pub(super) meanwhile: Option<Box<dyn FnOnce() + Send>>,
 }
 
-pub(super) struct Fake {
+/// Whether the test runs in a process whose Rho has the bot. In one without,
+/// it runs the test again in one with it, and the caller is done.
+pub(crate) fn has_bot() -> bool {
+    if super::is_on() {
+        return true;
+    }
+    let thread = std::thread::current();
+    let status = std::process::Command::new(std::env::current_exe().unwrap())
+        .args(["--exact", thread.name().unwrap(), "--nocapture"])
+        .env(super::SWITCH, "1")
+        .status();
+    assert!(status.unwrap().success());
+    false
+}
+
+pub(in crate::app) struct Fake {
     address: SocketAddr,
     world: Arc<Mutex<World>>,
     pub(super) credentials: Arc<MemoryCredentialStore>,
-    folder: tempfile::TempDir,
+    home: PathBuf,
+    /// Holds `home`, if the fake made it.
+    _folder: Option<tempfile::TempDir>,
 }
 
 pub(super) fn app(id: &str) -> Value {
@@ -73,7 +100,17 @@ pub(super) fn thread(id: u64, last: u64, archived_at: &str) -> Value {
 }
 
 impl Fake {
-    pub(super) async fn start() -> Self {
+    pub(in crate::app) async fn start() -> Self {
+        let folder = tempfile::tempdir().unwrap();
+        let fake = Self::start_in(folder.path().to_path_buf()).await;
+        Self {
+            _folder: Some(folder),
+            ..fake
+        }
+    }
+
+    /// One whose bot is kept in the Rho home `home`.
+    pub(in crate::app) async fn start_in(home: PathBuf) -> Self {
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let address = listener.local_addr().unwrap();
         let world = Arc::new(Mutex::new(World {
@@ -82,7 +119,11 @@ impl Fake {
             open: Vec::new(),
             archived: Vec::new(),
             asked: Vec::new(),
-            down: false,
+            posted: Vec::new(),
+            reactions: Vec::new(),
+            refuses: None,
+            no_history: false,
+            down: None,
             meanwhile: None,
         }));
         let served = Arc::clone(&world);
@@ -91,37 +132,48 @@ impl Fake {
                 tokio::spawn(answer(stream, Arc::clone(&served)));
             }
         });
-        Self {
+        let fake = Self {
             address,
             world,
             credentials: Arc::default(),
-            folder: tempfile::tempdir().unwrap(),
-        }
+            home,
+            _folder: None,
+        };
+        std::fs::create_dir_all(fake.state_dir()).unwrap();
+        fake
+    }
+
+    pub(in crate::app) fn home(&self) -> &Path {
+        &self.home
     }
 
     pub(super) fn world(&self) -> MutexGuard<'_, World> {
         self.world.lock().unwrap()
     }
 
+    fn state_dir(&self) -> PathBuf {
+        crate::daemon::state_dir(&self.home)
+    }
+
     pub(super) fn file(&self) -> PathBuf {
-        self.folder.path().join("bot.json")
+        self.state_dir().join("bot.json")
     }
 
     /// The daemon's bot, as one that starts finds it.
     pub(super) fn bots(&self) -> Bots {
         Bots::at(
             Hosts::fake(self.address),
-            self.folder.path(),
-            self.folder.path(),
+            &self.state_dir(),
+            &self.home,
             Arc::clone(&self.credentials) as _,
             Box::new(|_| None),
         )
     }
 
     /// A bot in [`CHANNEL`], where John can ask, connected and read so far.
-    pub(super) async fn in_channel(&self) -> Bots {
+    pub(in crate::app) async fn in_channel(&self) -> Bots {
         let bots = self.bots();
-        bots.add(&SecretValue::new(TOKEN)).await.unwrap();
+        bots.add_discord(&SecretValue::new(TOKEN)).await.unwrap();
         self.connect(&bots);
         bots.add_channel(CHANNEL).await.unwrap();
         self.read(&bots).await;
@@ -152,10 +204,24 @@ impl Fake {
     /// `who` @s the bot in `place`, which the history has from now on.
     /// Returns the event that brings it.
     pub(super) fn at(&self, id: u64, who: AccountId, place: ChannelId) -> Event {
+        self.wrote(id, who, place, &format!("<@{BOT}> look"))
+    }
+
+    /// John @s the bot in [`CHANNEL`].
+    pub(in crate::app) fn asks(&self, bots: &Bots, id: u64) {
+        bots.hear(self.at(id, JOHN, CHANNEL));
+    }
+
+    /// `who` writes `text`, as [`Self::at`] an @.
+    pub(super) fn wrote(&self, id: u64, who: AccountId, place: ChannelId, text: &str) -> Event {
+        let mentions = match text.contains(&format!("<@{BOT}>")) {
+            true => json!([{ "id": BOT, "username": name_of(BOT) }]),
+            false => json!([]),
+        };
         let message = json!({
             "id": id.to_string(), "channel_id": place, "type": 0,
-            "author": { "id": who, "username": "john" },
-            "content": format!("<@{BOT}> look"), "mentions": [{ "id": BOT }],
+            "author": { "id": who, "username": name_of(who), "bot": who == ROBOT },
+            "content": text, "mentions": mentions,
         });
         let mut world = self.world();
         let messages = world.messages.entry(place).or_default();
@@ -164,6 +230,33 @@ impl Fake {
             channel: place,
             message,
         }
+    }
+
+    /// The @ of `event` waits, and a turn of `session` takes it.
+    pub(super) fn turn_on(&self, bots: &Bots, event: Event, session: &str) -> Ask {
+        bots.hear(event);
+        if bots.session_of(CHANNEL).unwrap().as_deref() != Some(session) {
+            bots.set_session(CHANNEL, session).unwrap();
+        }
+        let ask = bots.next_ask(CHANNEL).unwrap().expect("an @ waits");
+        assert!(bots.take_ask(CHANNEL, &ask, session).unwrap());
+        ask
+    }
+
+    /// What the bot posted, by its text.
+    pub(in crate::app) fn said(&self) -> Vec<String> {
+        let text = |(_, post): &(ChannelId, Value)| post["content"].as_str().unwrap().to_owned();
+        self.world().posted.iter().map(text).collect()
+    }
+}
+
+fn name_of(who: AccountId) -> &'static str {
+    match who {
+        OWNER => "matt",
+        BOT => "matt-rho",
+        JOHN => "john",
+        ROBOT => "robot",
+        _ => "mallory",
     }
 }
 
@@ -178,7 +271,11 @@ pub(super) fn ask(id: u64, thread: Option<ChannelId>, asker: AccountId, level: L
 
 /// Every @ that waits in [`CHANNEL`], taken.
 pub(super) fn take_all(bots: &Bots) -> Vec<Ask> {
-    std::iter::from_fn(|| bots.take_ask(CHANNEL).unwrap()).collect()
+    let taken = bots.change(|record, _| {
+        let channel = record.discord_mut().unwrap().channels.get_mut(&CHANNEL);
+        Ok(std::mem::take(&mut channel.unwrap().waiting))
+    });
+    taken.unwrap()
 }
 
 /// Answers the one request of `stream`.
@@ -217,10 +314,18 @@ async fn answer(stream: TcpStream, world: Arc<Mutex<World>>) {
     let _ = stream.write_all((head + &answer).as_bytes()).await;
 }
 
+fn replies(post: &[u8]) -> bool {
+    serde_json::from_slice(post).is_ok_and(|post: Value| post["message_reference"].is_object())
+}
+
+fn id_of(message: &Value) -> u64 {
+    message["id"].as_str().unwrap().parse().unwrap()
+}
+
 impl World {
     fn answer(&mut self, request: &str, body: &[u8]) -> (u16, Value) {
-        if self.down {
-            return (500, json!({}));
+        if let Some(error) = self.down {
+            return (error, json!({}));
         }
         let mut words = request.split(' ');
         let (method, target) = (words.next().unwrap(), words.next().unwrap());
@@ -248,6 +353,11 @@ impl World {
             ["guilds", _, "channels"] => json!([name(CHANNEL), name(OTHER)]),
             ["guilds", ..] => json!({ "threads": self.open }),
             ["channels", id] => name(ChannelId(id.parse().unwrap())),
+            ["channels", _, "threads", ..] | ["channels", _, "messages", _] if self.no_history => {
+                return (403, json!({}))
+            }
+            // As Discord does.
+            ["channels", _, "messages"] if self.no_history && method == "get" => json!([]),
             ["channels", _, "threads", ..] => {
                 let from = before.map_or(0, |at| {
                     let at = at.replace("%3a", ":");
@@ -263,12 +373,54 @@ impl World {
                 json!({ "threads": page, "has_more": rest.len() > 100 })
             }
             ["channels", "404", "messages"] => return (404, json!({})),
+            ["channels", id, "typing"] => {
+                assert!(method == "post" && !id.is_empty());
+                return (204, Value::Null);
+            }
+            ["channels", id, "messages", message] => {
+                let all = self.messages.get(&ChannelId(id.parse().unwrap()));
+                let found = |found: &&Value| found["id"] == message;
+                match all.into_iter().flatten().find(found) {
+                    Some(message) => message.clone(),
+                    None => return (404, json!({})),
+                }
+            }
+            ["channels", ..] if self.refuses.is_some() && method != "get" => {
+                return (403, json!({ "code": self.refuses }))
+            }
+            ["channels", _, "messages", _, "reactions", ..] => {
+                self.reactions.push(path.to_owned());
+                return (204, Value::Null);
+            }
+            // A reply shows an older message.
+            ["channels", _, "messages"] if self.no_history && replies(body) => {
+                return (400, json!({}))
+            }
+            ["channels", id, "messages"] if method == "post" => {
+                let place = ChannelId(id.parse().unwrap());
+                let post: Value = serde_json::from_slice(body).unwrap();
+                self.posted.push((place, post.clone()));
+                let messages = self.messages.entry(place).or_default();
+                let last = messages.first().map_or(0, id_of);
+                let message = json!({
+                    "id": (last + 1).to_string(), "channel_id": place, "type": 0,
+                    "author": { "id": BOT, "username": name_of(BOT), "bot": true },
+                    "content": post["content"], "mentions": [],
+                    "referenced_message": messages
+                        .iter()
+                        .find(|to| to["id"] == post["message_reference"]["message_id"]),
+                });
+                messages.insert(0, message.clone());
+                message
+            }
             ["channels", id, "messages"] => {
                 let all = self.messages.get(&ChannelId(id.parse().unwrap()));
                 let all = all.map(Vec::as_slice).unwrap_or_default();
-                let id = |message: &Value| message["id"].as_str().unwrap().parse::<u64>().unwrap();
                 let before = before.map_or(u64::MAX, |before| before.parse().unwrap());
-                let page = all.iter().filter(|message| id(message) < before).take(100);
+                let page = all
+                    .iter()
+                    .filter(|message| id_of(message) < before)
+                    .take(100);
                 json!(page.collect::<Vec<_>>())
             }
             _ => return (404, json!({})),

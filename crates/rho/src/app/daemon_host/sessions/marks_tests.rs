@@ -608,7 +608,9 @@ async fn a_prompt_that_tells_of_an_earlier_merge_marks_nothing() {
 // without the lookup hides the fifth, and one that keeps what the lookup
 // read unread leaves it active once its pull request merged; one that reads
 // the links through the session's tools leaves the fourth active; one that
-// looks the branch up on every lead turn reads the forge for the last.
+// looks the branch up on every lead turn reads the forge for the last; one
+// that takes a git that fails for no repository marks the sixth done, whose
+// new pull request nothing linked.
 // Owner: daemon session marks.
 #[tokio::test]
 async fn a_session_control_prompt_keeps_a_finished_session_finished() {
@@ -629,6 +631,8 @@ async fn a_session_control_prompt_keeps_a_finished_session_finished() {
         Merged,
         /// Its branch has a new pull request, open.
         Retasked,
+        /// As `Retasked`, but git fails there.
+        Unreadable,
     }
     const LINKED_AT: u64 = 1_700_000_000_000;
     const NEW_PULL_REQUEST: &str = "acme/widgets#13";
@@ -670,6 +674,12 @@ async fn a_session_control_prompt_keeps_a_finished_session_finished() {
             Worktree::Retasked,
         ),
         (
+            "session control, git fails",
+            Some(lead.clone()),
+            finished,
+            Worktree::Unreadable,
+        ),
+        (
             "session control, active worker",
             Some(lead),
             active,
@@ -680,7 +690,7 @@ async fn a_session_control_prompt_keeps_a_finished_session_finished() {
     for (name, grant, offset, worktree) in cases {
         let load = match worktree {
             Worktree::None => Load::Waking,
-            Worktree::Merged | Worktree::Retasked => Load::InOwnWorktree,
+            Worktree::Merged | Worktree::Retasked | Worktree::Unreadable => Load::InOwnWorktree,
         };
         let mut fixture = Fixture::prompted(Told::AtTheNextPrompt, load).await;
         // Its pull request merged, as the poll read it.
@@ -695,7 +705,7 @@ async fn a_session_control_prompt_keeps_a_finished_session_finished() {
         service.tick(LINKED_AT + 60_000).await;
         match worktree {
             Worktree::None => {}
-            Worktree::Merged | Worktree::Retasked => {
+            Worktree::Merged | Worktree::Retasked | Worktree::Unreadable => {
                 let root = fixture.root.path();
                 git(root, &["init", "--quiet", "--initial-branch=feature"]);
                 git(
@@ -705,9 +715,13 @@ async fn a_session_control_prompt_keeps_a_finished_session_finished() {
                 fixture.forge.set_branch(TEST_PULL_REQUEST, "feature");
             }
         }
-        if let Worktree::Retasked = worktree {
+        if let Worktree::Retasked | Worktree::Unreadable = worktree {
             fixture.forge.set_open(NEW_PULL_REQUEST, &["ci"], &[]);
             fixture.forge.set_branch(NEW_PULL_REQUEST, "feature");
+        }
+        if let Worktree::Unreadable = worktree {
+            let config = fixture.root.path().join(".git/config");
+            std::fs::write(config, "[not a config\n").unwrap();
         }
         let done_at = fixture.listed().updated_at.saturating_add_signed(offset);
         let done = Some(SessionMark::Done { at: done_at });
@@ -761,7 +775,7 @@ async fn a_session_control_prompt_keeps_a_finished_session_finished() {
                 let marked = |at: u64| at != done_at && at >= listed.updated_at;
                 Some(matches!(listed.mark, Some(SessionMark::Done { at }) if marked(at)))
             }
-            Worktree::None | Worktree::Merged | Worktree::Retasked => None,
+            Worktree::None | Worktree::Merged | Worktree::Retasked | Worktree::Unreadable => None,
         };
         seen.push((name, mark, looked_up, linked, settled_later));
     }
@@ -796,6 +810,13 @@ async fn a_session_control_prompt_keeps_a_finished_session_finished() {
                 true,
                 vec![12, 13],
                 Some(true)
+            ),
+            (
+                "session control, git fails",
+                Some(Mark::Left),
+                false,
+                vec![12],
+                None
             ),
             (
                 "session control, active worker",

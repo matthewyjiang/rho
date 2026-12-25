@@ -6,7 +6,7 @@ use rho_protocol::BotConnection;
 use serde_json::Value;
 
 use super::{
-    addressed::addresses,
+    addressed::{addresses, by_person},
     discord::{
         api::{Api, ApiError},
         gateway::{self, Ended, Event, Session},
@@ -14,7 +14,7 @@ use super::{
     },
     ids::{ChannelId, ServerId},
     record::{self, Level},
-    service::{At, Bots, Live, LiveServer, Refused, State},
+    service::{At, Bots, Live, LiveServer, Refused, State, Why},
     shown::cleaned,
 };
 
@@ -119,7 +119,7 @@ impl Bots {
                 if state.hear_message(channel, message) {
                     self.save_or_warn(&state.record);
                     drop(state);
-                    self.tell_asked();
+                    self.tell_changed();
                 }
                 return;
             }
@@ -130,14 +130,14 @@ impl Bots {
                 live.threads.clear();
                 live.reading.clear();
                 live.changed = with_channels.collect();
-                self.tell_asked();
+                self.tell_changed();
             }
             Event::Resumed => {
                 tracing::info!("the bot is connected to Discord again");
                 live.connection = BotConnection::Connected;
                 // One may have been looked at as the connection was lost.
                 live.changed.extend(with_channels);
-                self.tell_asked();
+                self.tell_changed();
             }
             Event::Server(server) => {
                 let Guild {
@@ -209,26 +209,48 @@ impl Bots {
         while let Some(channel) = self.next_behind() {
             let reading = self.0.reading.lock().await;
             match self.read_history(api, channel, &reading).await {
-                Err(Refused::Discord(ApiError::NotShown)) => {
-                    self.state().live.missing.insert(channel);
-                    self.publish();
-                }
+                Err(Refused::Discord(ApiError::NotShown))
+                    if !self.still_reads(api, channel).await? => {}
                 read => read?,
             }
         }
         Ok(())
     }
 
+    /// Finds out whether the bot can read `channel` at all, once Discord
+    /// didn't take a request there, and notes why not. That lasts until its
+    /// server changes.
+    pub(super) async fn still_reads(
+        &self,
+        api: &Api,
+        channel: ChannelId,
+    ) -> Result<bool, ApiError> {
+        let Some(why) = why_unreadable(api, channel).await? else {
+            return Ok(true);
+        };
+        tracing::warn!(%channel, ?why, "the bot can't read a channel, whose @s wait until it can");
+        {
+            let mut state = self.state();
+            let State { record, live } = &mut *state;
+            // It may have been removed meanwhile.
+            if record
+                .discord()
+                .is_ok_and(|discord| discord.channels.contains_key(&channel))
+            {
+                live.unreadable.insert(channel, why);
+            }
+        }
+        self.publish();
+        Ok(false)
+    }
+
     fn next_behind(&self) -> Option<ChannelId> {
         let state = self.state();
         let discord = state.record.discord().ok()?;
         let live = &state.live;
-        if live.connection != BotConnection::Connected {
-            return None;
-        }
         // The bot's role is known with its server, and may be what is @ed.
         let is_behind = |(id, channel): &(&ChannelId, &record::Channel)| {
-            !live.missing.contains(id)
+            live.can_read(**id)
                 && live.servers.contains_key(&channel.server.id)
                 && live
                     .reading
@@ -256,11 +278,15 @@ impl Bots {
                 continue;
             }
             let Some(now) = seen.iter().find(|seen| seen.id == *id) else {
-                live.missing.insert(*id);
+                live.unreadable.insert(*id, Why::Missing);
                 live.reading.remove(id);
                 continue;
             };
-            live.missing.remove(id);
+            live.unwritable.remove(id);
+            // Tried again, as it may be readable now.
+            if live.unreadable.remove(id).is_some() {
+                self.tell_changed();
+            }
             let server_name = live.servers.get(&server).map(|server| server.name.clone());
             let names = (
                 cleaned(now.name.as_deref().unwrap_or_default()),
@@ -280,9 +306,21 @@ impl Bots {
     }
 }
 
+async fn why_unreadable(api: &Api, channel: ChannelId) -> Result<Option<Why>, ApiError> {
+    match api.channel(channel).await {
+        Err(ApiError::NotShown) => return Ok(Some(Why::Missing)),
+        seen => drop(seen?),
+    }
+    match api.archived_threads(channel, /*before*/ None).await {
+        Err(ApiError::NotShown) => Ok(Some(Why::NoHistory)),
+        read => read.map(|_| None),
+    }
+}
+
 impl State {
     /// A message came in `at`, a channel or a thread. Of one nobody added,
-    /// nothing else is read. Returns whether it is an @ that now waits.
+    /// nothing else is read. Returns whether it changed what a turn goes by,
+    /// as an @ that now waits.
     fn hear_message(&mut self, at: ChannelId, message: Value) -> bool {
         let (channel, thread) = match self.live.threads.get(&at) {
             Some(of) => (*of, Some(at)),
@@ -301,19 +339,25 @@ impl State {
         let Ok(discord) = record.discord_mut() else {
             return false;
         };
+        let changed = by_person(&message) && discord.person_wrote(channel);
         // Until its history is asked for, that will have this one too.
         let Some(reading) = live.reading.get_mut(&channel) else {
-            return false;
+            return changed;
         };
         match (&mut reading.heard, at) {
-            (Some(heard), Some(at)) => heard.push(at),
+            (Some(heard), Some(at)) => {
+                match heard.iter_mut().find(|earlier| at.replaces(earlier)) {
+                    Some(earlier) => *earlier = at,
+                    None => heard.push(at),
+                }
+            }
             (Some(_), None) => {}
             (None, Some(at)) if !reading.read.contains(&at.message) => {
-                return discord.notice(channel, &at)
+                return discord.notice(channel, &at) || changed
             }
             (None, _) => discord.noticed(channel, message.id),
         }
-        false
+        changed
     }
 
     /// The @ that `message`, in `channel` or its `thread`, is; `None` if it

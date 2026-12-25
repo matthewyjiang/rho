@@ -9,7 +9,7 @@ use rho_protocol::{
     TriggerTarget, TriggerTime,
 };
 
-use super::limits::LimitReached;
+use super::limits::{runs_a_day, LimitReached, RUNS_A_DAY};
 
 /// The time `every` or `at` names: `30m` or `1 day`, or `09:00`. Neither is
 /// a trigger that runs only by hand.
@@ -88,8 +88,11 @@ pub(crate) enum Standing<'a> {
     /// The last turn in its last run's session failed.
     Failed,
     Paused,
-    /// Until this unix second.
-    LimitReached(u64),
+    LimitReached {
+        limit: u32,
+        /// The unix second it lasts until.
+        until: u64,
+    },
     Ready,
 }
 
@@ -104,7 +107,10 @@ impl<'a> Standing<'a> {
             Some(TriggerHold::Waiting) => Self::Waiting,
             _ if matches!(last, Some(JobState::Failed | JobState::TimedOut)) => Self::Failed,
             _ if listed.trigger.paused => Self::Paused,
-            Some(TriggerHold::Limit { until }) => Self::LimitReached(*until),
+            Some(TriggerHold::Limit { until }) => Self::LimitReached {
+                limit: runs_a_day(&listed.trigger),
+                until: *until,
+            },
             None | Some(_) => Self::Ready,
         }
     }
@@ -118,7 +124,7 @@ impl<'a> Standing<'a> {
             Self::Waiting => "Waiting",
             Self::Failed => "Turn failed",
             Self::Paused => "Paused",
-            Self::LimitReached(_) => "Limit reached",
+            Self::LimitReached { .. } => "Limit reached",
             Self::Ready => "Ready",
         }
     }
@@ -127,9 +133,9 @@ impl<'a> Standing<'a> {
     pub(crate) fn why<Z: TimeZone>(self, now: u64, zone: &Z) -> Option<String> {
         match self {
             Self::CheckFailed(message) | Self::NotOpened(message) => Some(message.to_owned()),
-            Self::LimitReached(until) => Some(format!(
+            Self::LimitReached { limit, until } => Some(format!(
                 "{}; it may run again from {}",
-                LimitReached::Runs { until },
+                LimitReached::Runs { limit, until },
                 clock(until, now, zone)
             )),
             Self::NeedsYou
@@ -142,8 +148,14 @@ impl<'a> Standing<'a> {
     }
 }
 
-/// When a trigger runs next and did last, and where. The place comes last,
-/// for a narrow list to cut.
+/// `up to 200 a day`; `None` for the normal limit.
+fn daily_limit(trigger: &Trigger) -> Option<String> {
+    let limit = runs_a_day(trigger);
+    (limit != RUNS_A_DAY).then(|| format!("up to {limit} a day"))
+}
+
+/// When a trigger runs next and did last, its own limit, where, and whose
+/// agent added it. What a narrow list may cut comes last.
 pub(crate) fn facts<Z: TimeZone>(listed: &ListedTrigger, now: u64, zone: &Z) -> Vec<String> {
     let place = match &listed.trigger.target {
         TriggerTarget::Session { session } => format!("session {}", short(session)),
@@ -159,18 +171,32 @@ pub(crate) fn facts<Z: TimeZone>(listed: &ListedTrigger, now: u64, zone: &Z) -> 
         .last_run
         .as_ref()
         .map(|run| format!("last {}", ran_at(run.at, run.due, now, zone)));
-    [next, last, Some(place)].into_iter().flatten().collect()
+    let added_by = listed
+        .added_by
+        .as_ref()
+        .map(|session| format!("added by session {}", short(session)));
+    [
+        next,
+        last,
+        daily_limit(&listed.trigger),
+        Some(place),
+        added_by,
+    ]
+    .into_iter()
+    .flatten()
+    .collect()
 }
 
 fn short(session: &SessionId) -> String {
     session.as_str().chars().take(8).collect()
 }
 
-/// `Added trigger ci-main · Every hour`.
+/// `Added trigger ci-main · Every hour`, and its own limit if it has one.
 pub(crate) fn added_line(trigger: &Trigger) -> String {
     let time = when(trigger.when.as_ref());
     let paused = if trigger.paused { " · Paused" } else { "" };
-    format!("Added trigger {} · {time}{paused}", trigger.name)
+    let limit = daily_limit(trigger).map_or_else(String::new, |limit| format!(" · {limit}"));
+    format!("Added trigger {} · {time}{limit}{paused}", trigger.name)
 }
 
 /// That `trigger` was added, with what its new check `printed`.

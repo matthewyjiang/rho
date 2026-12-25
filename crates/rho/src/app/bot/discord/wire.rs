@@ -14,12 +14,6 @@ pub(in crate::app::bot) struct User {
     pub(in crate::app::bot) bot: bool,
 }
 
-/// Someone a message @s.
-#[derive(Clone, Debug, Deserialize)]
-pub(in crate::app::bot) struct Mention {
-    pub(in crate::app::bot) id: AccountId,
-}
-
 #[derive(Clone, Debug, Deserialize)]
 pub(in crate::app::bot) struct Message {
     pub(in crate::app::bot) id: MessageId,
@@ -27,12 +21,27 @@ pub(in crate::app::bot) struct Message {
     #[serde(default)]
     pub(in crate::app::bot) content: String,
     #[serde(default)]
-    pub(in crate::app::bot) mentions: Vec<Mention>,
+    pub(in crate::app::bot) mentions: Vec<User>,
     /// Set for one a webhook posted, whose `author` is no account.
     #[serde(default)]
     pub(in crate::app::bot) webhook_id: Option<String>,
     #[serde(rename = "type")]
     pub(in crate::app::bot) kind: u8,
+    #[serde(default)]
+    pub(in crate::app::bot) attachments: Vec<Attachment>,
+    /// What it replies to, unless that was deleted.
+    #[serde(default)]
+    pub(in crate::app::bot) referenced_message: Option<Box<Message>>,
+}
+
+/// A file with a message.
+#[derive(Clone, Debug, Deserialize)]
+pub(in crate::app::bot) struct Attachment {
+    pub(in crate::app::bot) filename: String,
+    pub(in crate::app::bot) size: u64,
+    pub(in crate::app::bot) url: String,
+    #[serde(default)]
+    pub(in crate::app::bot) content_type: Option<String>,
 }
 
 /// A channel or a thread.

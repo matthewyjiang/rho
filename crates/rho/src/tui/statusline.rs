@@ -8,10 +8,7 @@ use ratatui::{
 use super::{
     render::{display_width, truncate_one_line},
     theme::Theme,
-    usage_cost::{
-        context_fill_percent, resolved_context_window, resolved_usage_cost_usd_micros,
-        session_total_cost_usd_micros,
-    },
+    usage_cost::{context_fill_percent, resolved_context_window, session_total_cost_usd_micros},
     workspace::git_branch,
     RuntimeModelView,
 };
@@ -20,7 +17,7 @@ use {
     crate::cache_warm::WarmProgress,
     crate::permission::PermissionMode,
     rho_providers::model::{
-        ContextUsage, ContextUsageSource, ModelMetadata, ModelUsage, ReasoningCapabilities,
+        ContextUsage, ContextUsageSource, ModelMetadata, ReasoningCapabilities,
     },
     rho_providers::reasoning::ReasoningLevel,
 };
@@ -85,7 +82,7 @@ pub(super) struct StatusLineState {
     cwd: PathBuf,
     branch: Option<String>,
     cwd_extra: Option<CwdExtra>,
-    usage: Option<ModelUsage>,
+    main_cost_usd_micros: Option<u64>,
     context_usage: Option<ContextUsage>,
     provider: String,
     model: String,
@@ -100,7 +97,6 @@ pub(super) struct StatusLineState {
     model_metadata: Option<ModelMetadata>,
     /// Non-main session cost (subagents + advisor) folded into one total.
     extra_cost_usd_micros: u64,
-    average_generation_rate: Option<u64>,
     /// Keep-warm pings sent, while the session's host warms the prompt cache.
     cache_warm: Option<WarmProgress>,
     /// The active provider resolved to usable credentials. When false the row
@@ -137,7 +133,7 @@ impl Default for StatusLineState {
             cwd: PathBuf::new(),
             branch: None,
             cwd_extra: None,
-            usage: None,
+            main_cost_usd_micros: None,
             context_usage: None,
             provider: String::new(),
             model: String::new(),
@@ -150,7 +146,6 @@ impl Default for StatusLineState {
             permission_mode: PermissionMode::default(),
             model_metadata: None,
             extra_cost_usd_micros: 0,
-            average_generation_rate: None,
             cache_warm: None,
             signed_in: true,
             not_saved: false,
@@ -165,7 +160,7 @@ impl StatusLineState {
             cwd: info.cwd.clone(),
             branch: git_branch(&info.cwd),
             cwd_extra: None,
-            usage: None,
+            main_cost_usd_micros: None,
             context_usage: None,
             provider: info.provider.clone(),
             model: info.model.clone(),
@@ -178,7 +173,6 @@ impl StatusLineState {
             permission_mode: info.permission_mode,
             model_metadata: None,
             extra_cost_usd_micros: 0,
-            average_generation_rate: None,
             cache_warm: None,
             signed_in: true,
             not_saved: false,
@@ -297,15 +291,15 @@ impl StatusLine {
 
     pub(super) fn update_usage(
         &mut self,
-        usage: Option<&ModelUsage>,
+        main_cost_usd_micros: Option<u64>,
         context_usage: Option<&ContextUsage>,
         extra_cost_usd_micros: u64,
     ) {
-        if self.state.usage.as_ref() != usage
+        if self.state.main_cost_usd_micros != main_cost_usd_micros
             || self.state.context_usage.as_ref() != context_usage
             || self.state.extra_cost_usd_micros != extra_cost_usd_micros
         {
-            self.state.usage = usage.cloned();
+            self.state.main_cost_usd_micros = main_cost_usd_micros;
             self.state.context_usage = context_usage.cloned();
             self.state.extra_cost_usd_micros = extra_cost_usd_micros;
             self.invalidate();
@@ -323,13 +317,6 @@ impl StatusLine {
     pub(super) fn update_signed_in(&mut self, signed_in: bool) {
         if self.state.signed_in != signed_in {
             self.state.signed_in = signed_in;
-            self.invalidate();
-        }
-    }
-
-    pub(super) fn update_average_generation_rate(&mut self, average_generation_rate: Option<u64>) {
-        if self.state.average_generation_rate != average_generation_rate {
-            self.state.average_generation_rate = average_generation_rate;
             self.invalidate();
         }
     }
@@ -442,7 +429,6 @@ const CONTEXT_CRITICAL_PERCENT: f64 = 90.0;
 /// Comes and goes on its own, so it must never push out a standing field.
 const RANK_CACHE_WARM: u8 = 5;
 const RANK_REASONING: u8 = 10;
-const RANK_RATE: u8 = 20;
 const RANK_ZEN: u8 = 30;
 const RANK_PROVIDER: u8 = 40;
 const RANK_COST: u8 = 50;
@@ -465,7 +451,6 @@ const RANK_SIGNED_OUT: u8 = 80;
 enum FieldKey {
     Context,
     Cost,
-    Rate,
     CacheWarm,
     Permission,
     Zen,
@@ -595,21 +580,20 @@ fn statusline_lines(
 /// Bottom row layout with an explicit field hierarchy.
 ///
 /// Sides:
-/// - left: `not saved · context · cost · rate · cache warming`
+/// - left: `not saved · context · cost · cache warming`
 /// - right identity: `permission · zen · provider · model · reasoning`
 ///
 /// Drop order when width is scarce (first dropped first):
 /// 1. cache-warming counter
 /// 2. reasoning
-/// 3. generation rate
-/// 4. zen indicator
-/// 5. provider label
-/// 6. session cost
-/// 7. context usage (ambient; promotes above model at warning/critical fill, rank 65)
-/// 8. model id
-/// 9. unsaved-session warning
-/// 10. permission mode
-/// 11. signed-out warning (kept last)
+/// 3. zen indicator
+/// 4. provider label
+/// 5. session cost
+/// 6. context usage (ambient; promotes above model at warning/critical fill, rank 65)
+/// 7. model id
+/// 8. unsaved-session warning
+/// 9. permission mode
+/// 10. signed-out warning (kept last)
 ///
 /// Warning and critical fill share the urgent rank; only style differs at 90%.
 fn pack_bottom_status(
@@ -645,16 +629,6 @@ fn bottom_fields(state: &StatusLineState) -> Vec<StatusField> {
             RANK_COST,
             1,
             cost,
-            Theme::dim(),
-        ));
-    }
-    if let Some(rate) = state.average_generation_rate {
-        fields.push(field(
-            FieldKey::Rate,
-            Side::Left,
-            RANK_RATE,
-            2,
-            format!("{rate} tok/s"),
             Theme::dim(),
         ));
     }
@@ -862,11 +836,8 @@ fn truncate_fields(fields: &mut [StatusField], width: usize) {
 }
 
 fn status_cost(state: &StatusLineState) -> Option<String> {
-    let main_cost_micros = state
-        .usage
-        .as_ref()
-        .and_then(|usage| resolved_usage_cost_usd_micros(usage, state.model_metadata.as_ref()));
-    session_total_cost_usd_micros(main_cost_micros, state.extra_cost_usd_micros).map(format_usd)
+    session_total_cost_usd_micros(state.main_cost_usd_micros, state.extra_cost_usd_micros)
+        .map(format_usd)
 }
 
 fn render_cwd_row(

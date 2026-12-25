@@ -9,9 +9,11 @@ use rho_protocol::{
 };
 use serde::{Deserialize, Serialize};
 
+use crate::app::session_control::Refusal;
+
 use super::{
     due::{Look, Schedule, Since},
-    limits::{LimitReached, RecentRuns, SHORTEST_EVERY},
+    limits::{runs_a_day, LimitReached, RecentRuns, MAY_RUN_A_DAY, SHORTEST_EVERY},
     run::{LastRun, Pending},
     seen::Seen,
 };
@@ -28,6 +30,10 @@ pub(crate) enum Refused {
     NoPrompt,
     #[error("a trigger runs at most once a minute")]
     TooOften,
+    #[error("a trigger's daily limit is from {} to {} runs", MAY_RUN_A_DAY.start(), MAY_RUN_A_DAY.end())]
+    DailyLimit,
+    #[error("only a person can set a trigger's daily limit")]
+    PersonSetsLimit,
     #[error("a time of day is written as 09:00, not `{0}`")]
     TimeOfDay(String),
     #[error("this Rho does not know that kind of trigger")]
@@ -40,6 +46,13 @@ pub(crate) enum Refused {
         "a trigger started this work, so it can't add or change one until a person writes here"
     )]
     Triggered,
+    /// A session no job of the daemon's is of, as one of another Rho's.
+    #[error("this Rho runs no session {}, whose agent asks", .0.as_str())]
+    UnknownSession(SessionId),
+    #[error("this session's rights over others are limited, so its triggers run in it or in new sessions")]
+    OwnSessionOnly,
+    #[error(transparent)]
+    Rights(#[from] Refusal),
     #[error("{0}")]
     Session(String),
     #[error("the check failed: {0}")]
@@ -59,6 +72,16 @@ pub(crate) enum By<'a> {
     Person,
     /// The agent of this session.
     Agent(&'a SessionId),
+}
+
+impl<'a> By<'a> {
+    /// The session whose agent it is; `None` for a person.
+    pub(super) fn agent(self) -> Option<&'a SessionId> {
+        match self {
+            Self::Person => None,
+            Self::Agent(session) => Some(session),
+        }
+    }
 }
 
 /// One trigger as the state file holds it.
@@ -96,6 +119,8 @@ pub(crate) struct Check {
     pub(super) folder: PathBuf,
     /// When it was due; `None` for one started by hand.
     pub(super) due: Option<u64>,
+    /// The session whose agent added its trigger, whose command it is.
+    pub(super) added_by: Option<SessionId>,
 }
 
 /// `trigger`'s schedule, once everything about it holds.
@@ -111,6 +136,9 @@ pub(super) fn parse(trigger: &Trigger) -> Result<Option<Schedule>, Refused> {
     }
     if matches!(trigger.target, TriggerTarget::Unknown) {
         return Err(Refused::UnknownKind);
+    }
+    if !MAY_RUN_A_DAY.contains(&runs_a_day(trigger)) {
+        return Err(Refused::DailyLimit);
     }
     schedule(trigger.when.as_ref())
 }
@@ -216,6 +244,7 @@ impl Record {
             command: command.clone(),
             folder: self.folder.clone(),
             due,
+            added_by: self.added_by.clone(),
         })
     }
 
@@ -242,7 +271,7 @@ impl Record {
     pub(super) fn admit(&self, now: u64) -> Result<(), LimitReached> {
         match &self.pending {
             Some(pending) if !pending.is_held() => Ok(()),
-            Some(_) | None => self.runs.admit(now),
+            Some(_) | None => self.runs.admit(now, runs_a_day(&self.trigger)),
         }
     }
 
@@ -278,6 +307,7 @@ impl Record {
             ))
         });
         ListedTrigger::new(self.trigger.clone(), next, last_run, self.held(now))
+            .added_by(self.added_by.clone())
     }
 
     fn held(&self, now: u64) -> Option<TriggerHold> {
@@ -290,8 +320,8 @@ impl Record {
         if self.pending.as_ref().is_some_and(Pending::waits) {
             return Some(TriggerHold::Waiting);
         }
-        match self.runs.admit(now) {
-            Err(LimitReached::Runs { until }) => Some(TriggerHold::Limit { until }),
+        match self.runs.admit(now, runs_a_day(&self.trigger)) {
+            Err(LimitReached::Runs { until, .. }) => Some(TriggerHold::Limit { until }),
             Err(LimitReached::Triggers) | Ok(()) => None,
         }
     }

@@ -30,7 +30,7 @@ use rho_protocol::{
 };
 
 use super::canonical;
-use crate::git::{is_missing, open_regular, read_small};
+use crate::git::{is_missing, open_regular, read_small, same_device};
 
 /// The files alone could answer otherwise than git: ask git.
 #[derive(Debug, PartialEq, Eq)]
@@ -501,19 +501,6 @@ fn owned_by_me(metadata: &Metadata) -> bool {
 /// Not reached: [`Files::for_environment`] leaves Windows to git.
 #[cfg(not(unix))]
 fn owned_by_me(_: &Metadata) -> bool {
-    false
-}
-
-/// Whether two folders are on one filesystem.
-#[cfg(unix)]
-fn same_device(one: &Metadata, other: &Metadata) -> bool {
-    use std::os::unix::fs::MetadataExt as _;
-    one.dev() == other.dev()
-}
-
-/// Not reached: [`Files::for_environment`] leaves Windows to git.
-#[cfg(not(unix))]
-fn same_device(_: &Metadata, _: &Metadata) -> bool {
     false
 }
 

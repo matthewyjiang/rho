@@ -8,6 +8,7 @@ use std::{
 
 use questionnaire::QuestionnaireCancelReason;
 use synced_backend::{repaint_every_row, DefaultTerminal};
+mod acting_row;
 mod activity;
 mod add_dir_command;
 mod advisor_command;
@@ -25,7 +26,6 @@ pub(crate) mod attachment;
 mod background_polls;
 mod background_tasks;
 mod background_view;
-mod cache_stats;
 mod cache_warm;
 mod card_selection;
 mod click_sequence;
@@ -177,7 +177,6 @@ mod message_render;
 mod model_actions;
 mod model_cycle;
 mod model_names;
-mod model_performance;
 mod model_picker;
 pub(crate) mod model_prompt_picker;
 mod model_switch;
@@ -296,6 +295,7 @@ mod tool_search;
 mod tree_actions;
 mod triggers_view;
 mod turn_prompt;
+mod unsent_answer;
 mod usage_cost;
 mod view;
 mod view_composer;
@@ -355,8 +355,6 @@ use theme::Theme;
 use turn_prompt::TurnPrompt;
 use workflow_panel::WorkflowPanel;
 
-#[cfg(test)]
-use rho_providers::model::ModelUsage;
 use {
     crate::app::config_repository::ConfigRepository,
     crate::commands::{self, CommandId, CommandInvocation},
@@ -440,15 +438,6 @@ pub(crate) enum ReasoningChrome {
 }
 
 impl RuntimeModelView {
-    fn model_call_profile(&self) -> rho_sdk::ModelCallProfile {
-        rho_sdk::ModelCallProfile {
-            provider: self.provider.clone(),
-            model: self.model.clone(),
-            reasoning: self.reasoning,
-            service_tier: self.service_tier,
-        }
-    }
-
     /// Exclusive reasoning display policy for the current session settings.
     pub(crate) fn reasoning_chrome(&self) -> ReasoningChrome {
         if self.zen_mode {

@@ -20,12 +20,19 @@ use super::*;
 use crate::{
     app::{
         daemon_host::{
-            jobs::{JobId, JobRegistry, JobStore, RemovedWorktree},
-            sessions::{test_sessions::files, Pass, Prune},
+            jobs::{unix_now, JobId, JobRegistry, JobStore, RemovedWorktree},
+            sessions::{
+                open::OpenWith,
+                reopen::FirstTurn,
+                test_sessions::{files, isolated_delete_home},
+                Pass, Prune,
+            },
         },
         pull_requests::ScriptedForge,
     },
+    caller_context::{CallerContext, Scope},
     git::test_git::git,
+    worktree::Aside,
 };
 
 const NAME: &str = "shop-1a2b3c4d";
@@ -169,6 +176,8 @@ fn unused_for_days(at: &Path) {
 }
 
 fn daemon(home: &TempDir) -> Arc<Sessions> {
+    // Else the daemon can't tell what is saved, and keeps every worktree.
+    std::fs::create_dir_all(home.path().join("sessions/elsewhere")).unwrap();
     let jobs = Arc::new(JobRegistry::open(JobStore::open(home.path()).unwrap()));
     Sessions::new(jobs, home.path(), ScriptedForge::new())
 }
@@ -955,7 +964,7 @@ async fn a_read_checks_nothing_out_and_a_half_folder_forgets_none() {
         .await
         .unwrap();
     let during = files(&shop.folder);
-    Sessions::end_read_checkout(&record).await;
+    shop.sessions.end_read_checkout(&record).await;
 
     assert_eq!(
         (read, during, shop.folder.exists()),
@@ -974,6 +983,161 @@ async fn a_read_checks_nothing_out_and_a_half_folder_forgets_none() {
     );
     assert_eq!(reopen(&restarted).await, Ok(Restored::OnBranch));
     assert!(PLACES.iter().all(|place| shop.at(place).exists()));
+}
+
+/// Deletes the session the folder was added for, as the daemon does.
+fn delete_session(sessions: &Sessions) {
+    sessions.forget_session(job(sessions).subject.session().unwrap());
+}
+
+/// What the daemon keeps of the one session.
+fn kept(sessions: &Sessions) -> Option<Presence> {
+    sessions.jobs.list().first().map(|job| job.presence)
+}
+
+async fn clean_up(sessions: &Sessions) {
+    let pass = Pass {
+        prune: Prune::Now,
+        measure: false,
+    };
+    sessions.prune_worktrees(pass).await.unwrap();
+}
+
+// Covers: the job of a deleted session stays while its folder holds any of
+// its worktrees, whether cleanup keeps them, they were only half back or a
+// failed delete left them set aside, and
+// goes with the folder, whether cleanup, a person or the next daemon removes
+// it.
+// Owner: what the daemon keeps of a session (folders of worktrees).
+#[tokio::test]
+async fn a_deleted_sessions_job_goes_with_its_folder_of_worktrees() {
+    let shop = Shop::new();
+    std::fs::write(shop.at("web/one.txt"), "edit").unwrap();
+    delete_session(&shop.sessions);
+    clean_up(&shop.sessions).await;
+    assert_eq!(kept(&shop.sessions), Some(Presence::Deleted));
+    git(&shop.at("web"), &["checkout", "--quiet", "one.txt"]);
+    clean_up(&shop.sessions).await;
+    assert_eq!((kept(&shop.sessions), shop.folders()), (None, vec![]));
+
+    let half_back = Shop::new();
+    let (_, seen) = allowed(&half_back.sessions).await;
+    delete(&half_back.sessions, seen).await;
+    half_back
+        .dies_at(Step::BroughtBack, 1, |sessions| async move {
+            reopen(&sessions).await
+        })
+        .await;
+    let sessions = half_back.restarted().await;
+    delete_session(&sessions);
+    // Nothing brings the rest back now, so other sessions may work there.
+    let others = sessions.refuse_half_back(&half_back.folder);
+    assert_eq!((kept(&sessions), others), (Some(Presence::Deleted), Ok(())));
+    let (_, seen) = allowed(&sessions).await;
+    assert_eq!(
+        delete(&sessions, seen).await,
+        WorktreeDeleteOutcome::Deleted
+    );
+    assert_eq!((kept(&sessions), half_back.folders()), (None, vec![]));
+
+    // As Windows leaves it when something opens a file in it meanwhile.
+    let waiting = Shop::new();
+    delete_session(&waiting.sessions);
+    let aside = Aside::checking(&waiting.root.join("worktrees"), NAME);
+    std::fs::rename(&waiting.folder, aside).unwrap();
+    clean_up(&waiting.sessions).await;
+    assert_eq!(kept(&waiting.sessions), Some(Presence::Deleted));
+    waiting.restarted().await;
+    assert_eq!(waiting.folders(), [NAME]);
+
+    let cut_short = Shop::new();
+    delete_session(&cut_short.sessions);
+    let (_, seen) = allowed(&cut_short.sessions).await;
+    cut_short
+        .dies_at(Step::Forgotten, 1, |sessions| async move {
+            delete(&sessions, seen).await
+        })
+        .await;
+    let restarted = cut_short.restarted().await;
+    assert_eq!((kept(&restarted), cut_short.folders()), (None, vec![]));
+}
+
+// Covers: a session deleted while only part of its folder was back is not
+// found, and the rest of its worktrees stay away, though its job is kept
+// for the part on disk.
+// Owner: reopening a session (folders of worktrees).
+#[tokio::test]
+async fn a_deleted_session_does_not_come_back_with_its_worktrees() {
+    let Some(rho_home) = isolated_delete_home() else {
+        return;
+    };
+    std::fs::create_dir_all(rho_home.join("sessions")).unwrap();
+    let shop = Shop::new();
+    let (_, seen) = allowed(&shop.sessions).await;
+    delete(&shop.sessions, seen).await;
+    shop.dies_at(Step::BroughtBack, 1, |sessions| async move {
+        reopen(&sessions).await
+    })
+    .await;
+    let sessions = shop.restarted().await;
+    let id = job(&sessions).subject.session().unwrap().clone();
+    delete_session(&sessions);
+    let with = OpenWith::under(CallerContext::ROOT, &Default::default(), Default::default());
+
+    let reopened = sessions
+        .reopen(&id, &with.unwrap(), FirstTurn::Prompt, /*within*/ None)
+        .await;
+
+    assert_eq!(
+        (
+            reopened.err().and_then(|error| error.error_code()),
+            shop.known_there()
+        ),
+        (Some(ErrorCode::SessionNotFound), [1, 0, 0])
+    );
+    assert_eq!(kept(&sessions), Some(Presence::Deleted));
+}
+
+// Covers: a session under a limit whose files were away gets its folder of
+// worktrees back, and is held to the limit still, also by the next daemon.
+// Owner: what the daemon keeps of a session (folders of worktrees).
+#[tokio::test]
+async fn a_session_whose_files_were_away_gets_its_worktrees_and_limit_back() {
+    let shop = Shop::unowned();
+    let limit = CallerContext {
+        depth: 1,
+        scope: Scope::FULL,
+    };
+    let id = rho_sdk::SessionId::new();
+    let record = JobRecord {
+        worktree: Some(SessionWorktree {
+            branch: BRANCH.to_owned(),
+            path: shop.folder.clone(),
+            origin: shop.shop.clone(),
+        }),
+        grant_limit: Some(limit.clone()),
+        ..JobRecord::new_session(JobId::generate(), shop.folder.clone(), id.clone())
+    };
+    shop.sessions.jobs.register(record).unwrap();
+    let (_, seen) = allowed(&shop.sessions).await;
+    delete(&shop.sessions, seen).await;
+
+    shop.sessions.jobs.files_away(&id);
+    clean_up(&shop.sessions).await;
+    let away = kept(&shop.sessions);
+    shop.sessions.jobs.files_back(&id);
+    let restored = reopen(&shop.sessions).await;
+
+    let restarted = shop.restarted().await;
+    let after = job(&restarted);
+    assert_eq!(
+        (away, restored, shop.known_there()),
+        (Some(Presence::Away), Ok(Restored::OnBranch), [1, 1, 1])
+    );
+    assert_eq!(
+        (after.presence, after.held(CallerContext::ROOT)),
+        (Presence::There, limit)
+    );
 }
 
 // Covers: the removal of a single worktree is read from, and written to, the
@@ -1022,4 +1186,41 @@ fn an_older_daemon_finds_only_the_removal_of_a_single_worktree() {
             ),
         ]
     );
+}
+
+// Covers: a folder of worktrees stays whole while another session worked in
+// one of them within a day, though its own session is long unused.
+// Owner: daemon worktree cleanup (folders of worktrees).
+#[tokio::test]
+async fn another_sessions_work_in_one_keeps_the_whole_folder() {
+    for (ago, stays) in [(60 * 60, true), (48 * 60 * 60, false)] {
+        let shop = Shop::unowned();
+        let jobs = &shop.sessions.jobs;
+        let job = |workspace: PathBuf, updated_at| JobRecord {
+            updated_at,
+            ..JobRecord::new_session(JobId::generate(), workspace, rho_sdk::SessionId::new())
+        };
+        let worktree = SessionWorktree {
+            branch: BRANCH.to_owned(),
+            path: shop.folder.clone(),
+            origin: shop.shop.clone(),
+        };
+        let owner = JobRecord {
+            worktree: Some(worktree),
+            ..job(shop.folder.clone(), 1)
+        };
+        jobs.register(owner).unwrap();
+        jobs.register(job(shop.at(PLACES[0]), unix_now() - ago))
+            .unwrap();
+        let before = files(&shop.folder);
+
+        let pass = Pass {
+            prune: Prune::Unasked,
+            measure: false,
+        };
+        shop.sessions.prune_worktrees(pass).await.unwrap();
+
+        let after = shop.folder.exists().then(|| files(&shop.folder));
+        assert_eq!(after, stays.then_some(before), "{ago}");
+    }
 }

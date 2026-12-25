@@ -21,7 +21,8 @@ const ONLY_TURN_RUNS: Step = Step::WaitText {
 };
 
 // Covers: Esc cancels a running inline shell, idle or during a model turn,
-// where it leaves the turn running, and during a turn `!!` and `!` commands run to their end.
+// where it leaves the turn running, and during a turn `!!` and `!` commands run to their end,
+// a person's and no session's.
 // Owner: interactive UX (PTY)
 pub(super) const INLINE_SHELL_DURING_TURN_SCENARIO: Scenario = Scenario::new(
     "inline_shell_during_turn",
@@ -64,9 +65,9 @@ pub(super) const INLINE_SHELL_DURING_TURN_SCENARIO: Scenario = Scenario::new(
         },
         ONLY_TURN_RUNS,
         Step::Phase("context_shell"),
-        Step::SubmitText("!printf 'context-%s' ran"),
+        Step::SubmitText("!printf 'context-%s' \"${RHO_SESSION_ID-person}\""),
         Step::WaitText {
-            text: "context-ran",
+            text: "context-person",
             timeout: STREAM,
         },
         ONLY_TURN_RUNS,

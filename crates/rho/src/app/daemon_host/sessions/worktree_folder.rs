@@ -26,7 +26,7 @@ use super::{
     Sessions,
 };
 use crate::{
-    app::daemon_host::jobs::{JobRecord, Removed, RemovedInFolder},
+    app::daemon_host::jobs::{JobRecord, Presence, Removed, RemovedInFolder},
     worktree::{Folder, InFolder, ToBringBack},
 };
 
@@ -273,10 +273,13 @@ impl Sessions {
 
     /// Refuses to open a session in `cwd` while it is in a folder whose
     /// worktrees aren't all back, for a session other than the one that gets
-    /// them back: a fork of that one, which would work on half of them.
+    /// them back: a fork of that one, which would work on half of them. Once
+    /// that one is deleted nothing brings the rest back, so what is there is
+    /// all there is.
     pub(super) fn refuse_half_back(&self, cwd: &Path) -> Result<(), RpcError> {
         let half_back = self.jobs.list().into_iter().find(|job| {
-            matches!(job.removed_worktree(), Some(Removed::Folder(_)))
+            job.presence != Presence::Deleted
+                && matches!(job.removed_worktree(), Some(Removed::Folder(_)))
                 && job
                     .worktree
                     .as_ref()

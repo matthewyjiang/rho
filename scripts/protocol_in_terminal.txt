@@ -44,6 +44,7 @@ event/steering_delivered tui
 event/suggestion tui
 event/thought_chunk tui
 event/title_changed tui
+event/token_usage tui
 event/tool_call tui
 event/turn_ended tui
 event/usage tui
@@ -63,16 +64,21 @@ rho/auth/login_cancel tui
 rho/auth/login_finished tui
 rho/auth/login_prompt tui
 rho/auth/logout tui
+rho/bot/add cli: rho bot add
 rho/bot/changed cli: rho bot add discord
 rho/bot/channel/add cli: rho bot channel add
 rho/bot/channel/can_read cli: rho bot can-read
 rho/bot/channel/level cli: rho bot access
+rho/bot/channel/open gap: opening a channel's session with the bot
 rho/bot/channel/remove cli: rho bot channel rm
 rho/bot/channel/writers cli: rho bot access
 rho/bot/channels cli: rho bot channel
 rho/bot/discord/add cli: rho bot add discord
+rho/bot/discord/remove gap: taking the bot off Discord and keeping it
 rho/bot/get cli: rho bot
+rho/bot/open cli: rho bot chat
 rho/bot/remove cli: rho bot rm
+rho/bot/set cli: rho bot set
 rho/browser/close no: a terminal can't show the browser
 rho/browser/control no: a terminal can't show the browser
 rho/browser/cursor no: a terminal can't show the browser
@@ -132,6 +138,7 @@ rho/hooks/file/set no: a file for your own editor
 rho/hooks/list no: /hooks shows the open session's hooks
 rho/hooks/trust/set tui
 rho/host/guest/create gap: sharing a session by a guest link
+rho/host/guest/install gap: sharing a session by a guest link
 rho/host/guest/revoke gap: sharing a session by a guest link
 rho/host/guest/status gap: sharing a session by a guest link
 rho/host/info no: the TUI runs on the machine itself
@@ -220,6 +227,7 @@ rho/session/delete tui
 rho/session/detach tui
 rho/session/detached tui
 rho/session/event tui
+rho/session/evidence no: one daemon asks another
 rho/session/export/begin no: /export reads the session file
 rho/session/export/close no: /export reads the session file
 rho/session/export/read no: /export reads the session file

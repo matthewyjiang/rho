@@ -233,8 +233,10 @@ pub struct SessionNewParams {
     /// it. The branch starts from the `origin` remote's default branch,
     /// fetched first, or from the repository's `HEAD` when there is no
     /// `origin`, the fetch fails or takes over 30 seconds, or the daemon's
-    /// `git.worktree_from_remote` is off. A `cwd` in no git repository, or
-    /// one git cannot add a worktree of, is
+    /// `git.worktree_from_remote` is off. A `cwd` in no git repository that
+    /// holds some, up to two folders below it, gets one of each that
+    /// [`SessionNewQuery::worktree_repos`] names, or of its only one. A `cwd` in no git
+    /// repository that holds none, or one git cannot add a worktree of, is
     /// [`crate::ErrorCode::SessionOpenFailed`]. The daemon's own pass
     /// removes the worktree once it is clean, merged, not locked, and unused
     /// for a day, and [`super::WORKTREE_PRUNE`] does without waiting the
@@ -350,6 +352,20 @@ pub struct SessionNewQuery {
     /// answer's options show.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub permission_mode: Option<super::PermissionMode>,
+    /// For a [`SessionNewParams::worktree`] session whose `cwd` is in no git
+    /// repository: those it holds to add a worktree of, by their folders
+    /// relative to `cwd` with `/` between parts, up to two below it; empty,
+    /// the one it holds. All are on one new branch, under one new folder
+    /// that holds each at its place in `cwd`, which the session works in and
+    /// [`SessionNewResponse::worktree`] names. All are added or none.
+    ///
+    /// A name `cwd` does not hold, none for a `cwd` that holds several (the
+    /// message names them), two checkouts of one repository, a `cwd` in a
+    /// repository, or names without `worktree`, is
+    /// [`crate::ErrorCode::InvalidParams`]. A daemon that does not name
+    /// [`super::DaemonFeature::RepoWorktrees`] ignores it.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub worktree_repos: Vec<String>,
 }
 
 impl SessionNewQuery {
@@ -362,6 +378,7 @@ impl SessionNewQuery {
             started_by_machine: None,
             runtime_options: BTreeMap::new(),
             permission_mode: None,
+            worktree_repos: Vec::new(),
         }
     }
 

@@ -90,15 +90,10 @@ async fn apply_hunks_inner(
     .map_err(|error| ToolError::Message(format!("patch task failed: {error}")))?;
     planned = returned;
     let saved = saved?;
-    for (change, saved) in planned.iter_mut().zip(saved) {
-        if let Some(saved) = saved {
-            change.record_saved(saved);
-        }
-    }
-
-    let summary_lines = planned
-        .iter()
-        .map(FileChange::summary_line)
+    let applied = planned
+        .iter_mut()
+        .zip(saved)
+        .map(|(change, saved)| change.applied(saved))
         .collect::<Vec<_>>();
     let diff = planned
         .iter()
@@ -110,18 +105,19 @@ async fn apply_hunks_inner(
         .flat_map(FileChange::affected_display_paths)
         .map(str::to_string)
         .collect::<Vec<_>>();
-    let snapshots = planned
-        .iter()
-        .filter_map(FileChange::chain_snapshot)
-        .collect::<Vec<_>>();
-
-    let mut content = format!(
-        "Success. Updated the following files:\n{}",
-        summary_lines.join("\n")
-    );
-    if !snapshots.is_empty() {
-        content.push_str("\n\n");
-        content.push_str(&snapshots.join("\n\n"));
+    let mut content = String::from("Success. Updated the following files:");
+    for change in &applied {
+        content.push('\n');
+        content.push_str(&change.summary);
+    }
+    for change in applied.iter().filter(|change| !change.detail.is_empty()) {
+        // The summary names the file when there is only one.
+        if applied.len() > 1 {
+            content.push_str("\n\n");
+            content.push_str(&change.path);
+        }
+        content.push('\n');
+        content.push_str(&change.detail);
     }
     Ok(FileMutationOutcome {
         content: truncate(content, max_output_bytes),

@@ -1,12 +1,10 @@
-use std::{
-    fs,
-    path::{Path, PathBuf},
-};
+use std::{fs, path::Path};
 
 use base64::{engine::general_purpose::STANDARD as BASE64_STANDARD, Engine as _};
 use serde_json::{json, Value};
 use url::Url;
 
+use rho_sdk::{Workspace, WorkspacePathError, WorkspacePathErrorKind};
 use rho_tools::tool::ToolError;
 
 use crate::error_causes::with_causes;
@@ -197,20 +195,22 @@ pub(in crate::tools::web) fn token(
         .or_else(|| credentials.environment_variable("GH_TOKEN"))
 }
 
+/// Reads what `github` names from its clone at `local_path`, and nothing
+/// outside it: neither by the path nor through a link in the repository.
 pub(in crate::tools::web) async fn read_clone(
     github: &GitHubTarget,
     local_path: &Path,
 ) -> Result<FetchedTarget, ToolError> {
-    let target_path = local_path.join(&github.path);
+    let clone = Workspace::new(local_path)
+        .map_err(|error| ToolError::Message(error.to_string()))?
+        .without_network_paths();
+    let target_path = clone
+        .resolve_for_read(&github.path)
+        .map_err(|error| ToolError::Message(unread(Path::new(&github.path), &error)))?;
     match github.kind {
         GitHubKind::Root | GitHubKind::Tree => {
-            let dir = if github.kind == GitHubKind::Root {
-                local_path
-            } else {
-                &target_path
-            };
-            let tree = directory_listing(dir)?;
-            let readme = find_readme(dir).and_then(|path| fs::read_to_string(path).ok());
+            let tree = directory_listing(target_path.path())?;
+            let readme = readme(&clone, &github.path);
             let content = format!(
                 "GitHub repository {}/{}\n\n{}{}",
                 github.owner,
@@ -228,7 +228,7 @@ pub(in crate::tools::web) async fn read_clone(
             })
         }
         GitHubKind::Blob => {
-            let content = fs::read_to_string(&target_path)?;
+            let content = fs::read_to_string(target_path.path())?;
             Ok(FetchedTarget {
                 title: Some(github.path.clone()),
                 content,
@@ -238,6 +238,16 @@ pub(in crate::tools::web) async fn read_clone(
         GitHubKind::Commit => Err(ToolError::Message(
             "commit URLs must use the GitHub API fetch plan".into(),
         )),
+    }
+}
+
+/// Why `path` of a clone isn't read.
+fn unread(path: &Path, error: &WorkspacePathError) -> String {
+    let path = path.display();
+    match error.kind() {
+        WorkspacePathErrorKind::Missing => format!("path '{path}' is not in the repository"),
+        WorkspacePathErrorKind::Io => error.to_string(),
+        _ => format!("path '{path}' is outside the repository"),
     }
 }
 
@@ -254,11 +264,20 @@ fn directory_listing(path: &Path) -> Result<String, ToolError> {
     Ok(entries.join("\n"))
 }
 
-fn find_readme(path: &Path) -> Option<PathBuf> {
-    ["README.md", "README.txt", "README"]
-        .into_iter()
-        .map(|name| path.join(name))
-        .find(|path| path.is_file())
+/// The README of the folder `dir` of `clone`; for one that leads outside, a
+/// line that says so.
+fn readme(clone: &Workspace, dir: &str) -> Option<String> {
+    for name in ["README.md", "README.txt", "README"] {
+        let path = Path::new(dir).join(name);
+        match clone.resolve_for_read(&path) {
+            Ok(found) if found.path().is_file() => return fs::read_to_string(found.path()).ok(),
+            Err(error) if error.kind() == WorkspacePathErrorKind::OutsideGrantedRoots => {
+                return Some(unread(&path, &error));
+            }
+            Ok(_) | Err(_) => {}
+        }
+    }
+    None
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -419,3 +438,7 @@ fn is_common_github_path_start(segment: &str) -> bool {
             | ".github"
     )
 }
+
+#[cfg(test)]
+#[path = "github_tests.rs"]
+mod tests;

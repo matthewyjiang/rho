@@ -37,11 +37,11 @@ use super::{
 // `tui/daemon_jobs.rs`).
 const LIVE_TICK: Duration = Duration::from_millis(500);
 
-/// Every job, as `rho/job/list` reports them, oldest first.
+/// Every job clients are shown, as `rho/job/list` reports them, oldest first.
 pub(super) fn list(registry: &JobRegistry, sessions: &Sessions) -> JobListResponse {
     // A drive marks its run finished before its job ends, so a job read
     // first that has ended is already in the tracker read second.
-    let records = registry.list();
+    let records = registry.listed();
     let parents = wire::ParentJob::of(&records);
     let undelivered = sessions.undelivered_workflow_runs();
     let in_use = sessions.worktrees_in_use(&records);

@@ -27,7 +27,7 @@ flowchart TD
     out --> more{Need more output?}
     more -->|yes| poll
     more -->|stop or done| stop["stop: process_id"]
-    stop --> end[Process tree terminated]
+    stop --> done[How it ended, and its last output]
     id --> stop
 ```
 
@@ -37,7 +37,7 @@ flowchart TD
 | --- | --- | --- | --- |
 | `start` | `command` | `kind` (`task` or `service`, default `task`), `timeout_seconds` (≥ 1) | Compact snapshot with `process_id`, `command`, and early output |
 | `poll` | `process_id` | `cursor`, `wait_seconds` (0–30) | Compact snapshot of retained output from the cursor |
-| `stop` | `process_id` | | Stop request for that managed process tree |
+| `stop` | `process_id` | | How the process ended, for a task |
 
 ### `start`
 
@@ -82,9 +82,28 @@ Requests termination of the managed process tree (process group on Unix, job
 object on Windows), not only the direct child. On Unix, Rho waits a short grace
 period, then force-kills if needed. Windows terminates the job immediately.
 
+For a task, `stop` waits for the end and answers with it: the final state, the
+exit code or signal, how long it ran, and up to the last 4 KiB of output that no
+`poll` returned. If that leaves some out, the answer names the cursor that reads
+all of it. This exit is not delivered again, so it doesn't wake the session. A
+task that exited by itself just before the stop reached it is `exited`, not
+`terminated`.
+
+Once the task ended, Rho reads its output for up to 2 more seconds. A program
+that left the process group can hold it open longer; `detail` then says that
+Rho stopped reading.
+
+If the task still runs after 7 seconds, the answer says so, and the exit is
+delivered when it comes. The same goes for a call cancelled while it waits: the
+stop goes on.
+
+For a service, `stop` answers `stop requested` at once, as its exit never wakes
+the session. A stop from the activity rail or another client doesn't wait
+either; the model gets that exit as any other.
+
 ## Snapshot fields
 
-`start` and `poll` return compact text, not JSON. Typical lines:
+`start`, `poll`, and a task's `stop` return compact text, not JSON. Typical lines:
 
 | Line | Meaning |
 | --- | --- |
@@ -96,6 +115,11 @@ period, then force-kills if needed. Windows terminates the job immediately.
 | `pending` | More retained output exists past this window |
 | `exit: …` | Non-zero or failed exit code |
 | `detail: …` | Extra detail for failed or forced ends |
+| `ran: …` | `stop` only: how long the process ran |
+| `signal: …` | `stop` only, on Unix: the signal that ended the process |
+| `output: from cursor …` | `stop` only: what polls already returned is left out |
+| `start left out: …` | `stop` only: just the end of the output follows; how to read all of it |
+| `still running: …` | `stop` only: the process outlived the wait |
 | `stdout:` / `stderr:` | Coalesced stream text after a blank line; omitted when empty |
 | `kind: service` | `start` only: the process is a service, which does not hold the turn or wake the session |
 
@@ -112,6 +136,7 @@ Default manager limits (per Rho instance):
 | Completed-record retention | 30 minutes |
 | `poll` wait | 0–30 seconds |
 | `stop` grace | 2 seconds |
+| `stop` wait for a task's end | 7 seconds, the grace included |
 
 Rho prunes completed records past retention and drops the oldest completed
 records when the record cap is hit. Live processes count against `max_live`.

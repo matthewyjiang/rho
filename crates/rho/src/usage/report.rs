@@ -35,7 +35,7 @@ mod history;
 pub(crate) use history::load_usage_history;
 #[path = "session_spend.rs"]
 mod session_spend;
-pub(crate) use session_spend::SessionSpends;
+pub(crate) use session_spend::{SessionSpends, SessionUsage};
 
 /// Time window a [`SpendReport`] covers. Windows other than
 /// [`Self::AllTime`] start at local midnight.

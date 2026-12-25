@@ -11,6 +11,14 @@ use tokio::{
     io::{AsyncRead, AsyncReadExt},
     sync::mpsc,
 };
+
+/// How long a stopped process's output may take to end after the process: as
+/// long as the process itself had.
+const DRAIN_GRACE: Duration = super::STOP_GRACE;
+
+/// Why the output of a stopped process may go on without being read.
+const OUTPUT_LEFT_OPEN: &str = "stopped reading its output, which was still open: something it started may have left its process group and still run";
+
 /// Forwards `r`'s output in reads, each cut where its UTF-8 is whole: a
 /// sequence a read splits waits for the rest, so the chunk text holds the
 /// bytes the process wrote. What is left at the end goes as it is.
@@ -73,6 +81,8 @@ pub(super) async fn supervise(
     tokio::spawn(reader(Stream::Stdout, stdout, tx.clone()));
     tokio::spawn(reader(Stream::Stderr, stderr, tx));
     let mut final_state = State::Exited;
+    // When to stop reading output that doesn't end, once a stop was asked.
+    let mut give_up: Option<tokio::time::Instant> = None;
     // A `pending` deadline makes the timeout arm inert when no timeout is set,
     // so both modes share one select loop.
     let deadline = async {
@@ -86,13 +96,21 @@ pub(super) async fn supervise(
         tokio::select! {
             Some((stream, bytes)) = rx.recv() => push(&rec, stream, bytes, &limits),
             grace = stop.recv() => {
-                final_state = State::Terminated;
-                tree.terminate(&mut child, grace.unwrap_or_default()).await;
+                // An exit the stop came too late for is told as it was.
+                if let Ok(Some(status)) = child.try_wait() {
+                    record_exit(&rec, Ok(status));
+                    tree.kill();
+                } else {
+                    final_state = State::Terminated;
+                    let status = tree.terminate(&mut child, grace.unwrap_or_default()).await;
+                    record_exit(&rec, status);
+                }
+                give_up = Some(tokio::time::Instant::now() + DRAIN_GRACE);
                 break;
             }
             _ = &mut deadline => {
                 final_state = State::TimedOut;
-                tree.terminate(&mut child, Duration::ZERO).await;
+                let _ = tree.terminate(&mut child, Duration::ZERO).await;
                 break;
             }
             status = child.wait() => {
@@ -106,17 +124,27 @@ pub(super) async fn supervise(
             }
         }
     }
+    // The process has ended, and so has its tree: only output is left. A
+    // descendant that left the tree can hold the pipes open for good, so a
+    // stop, before or during this, bounds it. How the process ended stays.
     loop {
+        let given_up = async {
+            match give_up {
+                Some(at) => tokio::time::sleep_until(at).await,
+                None => std::future::pending().await,
+            }
+        };
         tokio::select! {
             output = rx.recv() => {
                 let Some((stream, bytes)) = output else { break };
                 push(&rec, stream, bytes, &limits);
             }
-            grace = stop.recv() => {
-                if let Some(grace) = grace {
-                    final_state = State::Terminated;
-                    tree.terminate(&mut child, grace).await;
-                }
+            Some(grace) = stop.recv() => {
+                let at = tokio::time::Instant::now() + grace;
+                give_up = Some(give_up.map_or(at, |earlier| earlier.min(at)));
+            }
+            () = given_up => {
+                rec.lock().unwrap().detail = Some(OUTPUT_LEFT_OPEN.into());
                 break;
             }
         }
@@ -132,8 +160,13 @@ pub(super) async fn supervise(
     exited.notify_waiters();
 }
 fn record_exit(rec: &SharedRecord, status: std::io::Result<std::process::ExitStatus>) {
+    let Ok(status) = status else { return };
     let mut r = rec.lock().unwrap();
-    r.exit_code = status.ok().and_then(|status| status.code());
+    r.exit_code = status.code();
+    #[cfg(unix)]
+    {
+        r.signal = std::os::unix::process::ExitStatusExt::signal(&status);
+    }
 }
 fn push(rec: &SharedRecord, stream: Stream, b: Vec<u8>, limits: &ProcessLimits) {
     let mut r = rec.lock().unwrap();

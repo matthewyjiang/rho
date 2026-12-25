@@ -5,7 +5,18 @@
 use rho_protocol::MessageOrigin;
 
 use super::{limit::SessionLimit, reopen::parse_session, Sessions};
-use crate::app::mesh::addressed::Addressed;
+use crate::app::{mesh::addressed::Addressed, triggers::By};
+
+/// Who speaks to a session with a message, as its triggers count it: the
+/// agent of this daemon's session `from`, or else a person if one sent it.
+/// `None` for another agent, whose message neither ends nor brings what a
+/// trigger's run began.
+pub(super) fn speaker(from: Option<&rho_protocol::SessionId>, by_person: bool) -> Option<By<'_>> {
+    match from {
+        Some(from) => Some(By::Agent(from)),
+        None => by_person.then_some(By::Person),
+    }
+}
 
 impl Sessions {
     /// The session that sends a message: a linked machine's, which its

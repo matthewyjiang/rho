@@ -490,6 +490,7 @@ async fn a_cancel_before_the_prompt_begins_saves_nothing() {
         rho_protocol::PromptAuthor::Person,
         super::marks::Sender::Person,
         /*written_by*/ None,
+        crate::app::bot::Asker::Other,
     );
     let start = began(start).await;
     // Released once the turn recorded its end.
@@ -544,6 +545,7 @@ async fn a_client_prompt_that_starts_no_workflow_saves_nothing() {
             rho_protocol::PromptAuthor::Client,
             super::marks::Sender::Person,
             /*written_by*/ None,
+            crate::app::bot::Asker::Other,
         );
         let start = began(start).await;
         // Released once the turn recorded its end.
@@ -661,6 +663,7 @@ async fn the_daemon_times_a_turn_out_at_its_limit() {
             rho_protocol::PromptAuthor::Person,
             super::marks::Sender::Person,
             /*written_by*/ None,
+            crate::app::bot::Asker::Other,
         );
         if case.cancelled_first {
             session.cancel_turn();

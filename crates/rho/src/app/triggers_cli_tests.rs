@@ -7,7 +7,8 @@ use rho_protocol::{
 use super::text;
 
 // Covers: a trigger that waits for a person, or whose check broke, read as
-// one that works
+// one that works, an agent's as a person's, or one as held to another limit
+// than its own
 // Owner: `rho triggers`
 #[test]
 fn the_list_shows_where_each_trigger_stands() {
@@ -26,7 +27,12 @@ fn the_list_shows_where_each_trigger_stands() {
     let failed = TriggerHold::CheckFailed {
         message: "exit status: 1\nno network".into(),
     };
+    let mut busy = ci.clone();
+    busy.name = "busy".into();
+    busy.daily_limit = Some(200);
+    let limit = TriggerHold::Limit { until: now + hour };
     let list = TriggerList::new(vec![
+        ListedTrigger::new(busy, Some(now + hour), None, Some(limit)),
         ListedTrigger::new(
             ci.clone(),
             Some(now + hour),
@@ -34,9 +40,13 @@ fn the_list_shows_where_each_trigger_stands() {
             None,
         ),
         ListedTrigger::new(ci, Some(now + hour), None, Some(failed)),
-        ListedTrigger::new(paused, None, None, None),
+        ListedTrigger::new(paused, None, None, None)
+            .added_by(Some(SessionId::new("3f2a91c0deadbeef"))),
     ]);
     let expected = "\
+busy     Every hour  Limit reached
+  next 09:00 · up to 200 a day · session 01234567
+  it reached its limit of 200 runs in 24 hours; it may run again from 09:00
 ci-main  Every hour  Needs you
   next 09:00 · last 07:00 · due 05:00 · session 01234567
 ci-main  Every hour  Check failed
@@ -44,7 +54,7 @@ ci-main  Every hour  Check failed
   exit status: 1
   no network
 old      By hand     Paused
-  session 01234567
+  session 01234567 · added by session 3f2a91c0
 ";
     assert_eq!(text(&list, now, &chrono::Utc), expected);
 }

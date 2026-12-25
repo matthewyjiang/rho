@@ -8,10 +8,7 @@ use super::super::{
     reasoning_is_configurable,
     render::truncate_one_line,
     theme::Theme,
-    usage_cost::{
-        context_fill_percent, format_usage_token_summary, resolved_context_window,
-        resolved_usage_cost_usd_micros,
-    },
+    usage_cost::{context_fill_percent, format_usage_token_summary, resolved_context_window},
 };
 use crate::presentation::number::{format_token_count, format_usd};
 use crate::subagent::{self, RunState, RunStatus};
@@ -183,7 +180,7 @@ pub(super) fn format_run_cost(
     }
     // Attach has no model metadata, so this resolves provider-reported cost only.
     run_usage
-        .and_then(|usage| resolved_usage_cost_usd_micros(usage, None))
+        .and_then(|usage| usage.cost_usd_micros)
         .map(format_usd)
 }
 

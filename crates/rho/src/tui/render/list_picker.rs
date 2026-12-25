@@ -154,13 +154,9 @@ pub(in crate::tui) fn list_picker_frame(
         lines.push(line);
     }
 
-    let selected_position = matching_indices
-        .iter()
-        .position(|index| *index == picker.selected)
-        .unwrap_or(0);
     lines.push(styled_line(
         truncate_one_line(
-            &format!("  ({}/{})", selected_position + 1, matching_indices.len()),
+            &format!("  ({}/{})", picker.selected_place(), matching_indices.len()),
             width,
         ),
         width,

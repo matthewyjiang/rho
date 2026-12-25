@@ -62,3 +62,37 @@ fn a_child_opens_with_no_more_than_its_parents_turn_could_give() {
         assert_eq!(opening(asked, parents.as_ref()), limit, "{name}");
     }
 }
+
+// Covers: a session the daemon opens again without the hooks trust it had
+// knows that Rho withheld it, also when an earlier such opening did, and one
+// that never had the trust does not. A miss refuses each prompt of the
+// client that trusted the hooks, or takes one that grants new trust.
+// Owner: unit (what a request brings a session)
+#[test]
+fn an_opening_knows_whether_rho_withheld_its_hooks_trust() {
+    use HooksSaid::{Trust, Withheld};
+    use ProjectTrust::{Trusted, Untrusted};
+    let trusting = |hooks| ProjectTrusts {
+        hooks,
+        ..ProjectTrusts::UNTRUSTED
+    };
+    let cases = [
+        (Trust(Trusted), Trusted, Trusted, Trust(Trusted)),
+        (Trust(Trusted), Trusted, Untrusted, Withheld),
+        (Withheld, Untrusted, Untrusted, Withheld),
+        (Trust(Trusted), Untrusted, Untrusted, Trust(Untrusted)),
+    ];
+    for (said, had, left, expected) in cases {
+        let with = OpenWith {
+            environment: Ambient::client(&[]),
+            hooks: said,
+            setup: SessionSetup::default(),
+            grant: CallerContext::ROOT,
+        };
+        assert_eq!(
+            with.holding(trusting(had), trusting(left)).hooks,
+            expected,
+            "{said:?}, had {had:?}, left {left:?}"
+        );
+    }
+}
