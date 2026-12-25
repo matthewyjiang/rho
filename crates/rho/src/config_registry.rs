@@ -44,6 +44,7 @@ pub(crate) static AGENT_SETTINGS: &[&dyn AnySetting<Config>] = &[
     &QUESTIONNAIRE_TIMEOUT,
     &WORKSPACE_REWIND,
     &KEEP_CACHE_WARM,
+    &SUGGEST_NEXT_MESSAGE,
     &AUTO_COMPACT,
     &COMPACT_THRESHOLD,
     &COMPACT_TARGET,
@@ -442,6 +443,21 @@ static KEEP_CACHE_WARM: Setting<Config, bool> = Setting {
     spec: (),
     get: |config| config.keep_cache_warm,
     set: |config, enabled| config.keep_cache_warm = enabled,
+    validate: any_value,
+};
+
+static SUGGEST_NEXT_MESSAGE: Setting<Config, bool> = Setting {
+    key: "behavior.suggest_next_message",
+    meta: meta(
+        "agent",
+        Some("Workspace"),
+        "Suggest next message",
+        "Shows your likely next message. Uses tokens after each reply.",
+        Apply::Immediately,
+    ),
+    spec: (),
+    get: |config| config.suggest_next_message,
+    set: |config, enabled| config.suggest_next_message = enabled,
     validate: any_value,
 };
 

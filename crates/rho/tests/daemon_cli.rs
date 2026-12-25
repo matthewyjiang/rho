@@ -394,6 +394,9 @@ mod key_checking_provider;
 #[path = "support/scripted_host.rs"]
 mod scripted_host;
 
+#[path = "support/daemon_suggestion.rs"]
+mod suggestion;
+
 use sessions::Sandbox;
 
 fn stderr(output: &Output) -> String {

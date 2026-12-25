@@ -8,7 +8,7 @@ use tempfile::TempDir;
 
 use super::{BUDGET_FLOOR, LINKED_POLL, WATCHES_PER_SESSION};
 use crate::app::pull_requests::{
-    checkout::{ByCommit, Checkout, HeldRepo, Worktree},
+    checkout::{ByCommit, Checkout, CutShort, HeldRepo, Looked, Worktree},
     due::QUIET_REREAD,
     gh::ReadError,
     inbox::{
@@ -1702,11 +1702,7 @@ fn holding(held: &[(&str, &str)], left_out: usize) -> Checkout {
             },
         })
         .collect();
-    Checkout::Repos {
-        repos,
-        left_out,
-        cut_short: false,
-    }
+    Checkout::Repos { repos, left_out }
 }
 
 // Covers: a session whose folder holds repositories has each one's branch
@@ -1795,12 +1791,14 @@ async fn each_repository_a_folder_holds_is_looked_up_and_shown_but_never_linked(
 }
 
 // Covers: a list whose search of the workspace was cut short, as on a disk
-// that stopped answering, says so and forgets nothing: the session keeps
-// its link, a client that shows the PR still gets its detail without a
-// read, and sees it change, and once a search ends again the branch shows the PR its last
-// lookup found, for a session in a repository and for one in a folder of
-// them. Otherwise a disk away for a moment closes the PR on screen, and
-// drops every one listed until the forge is read again.
+// that stopped answering, says so and forgets nothing: it names what it
+// found, then what it did not reach as it was, and the session keeps its
+// link. A client that shows the PR still gets its detail without a read,
+// and sees it change. Once a search ends again the branch shows the PR its
+// last lookup found, and a repository that is gone goes. For a session in a
+// repository and for one in a folder of them. Otherwise a disk away for a
+// moment closes the PR on screen, and drops every one listed until the
+// forge is read again.
 // Owner: PR service
 #[tokio::test]
 async fn a_search_cut_short_forgets_no_pull_request() {
@@ -1812,42 +1810,54 @@ async fn a_search_cut_short_forgets_no_pull_request() {
         worktree: Worktree::Own { added_at: 0 },
         builds_on: Vec::new(),
     };
-    let in_folder = holding(&[("/work/app", "app-work")], /*left_out*/ 0);
-    let app = ShowTarget::Repo("/work/app".into());
-    for (checkout, target_shown, links) in [(in_repo, ShowTarget::Branch, 1), (in_folder, app, 0)] {
+    let (app, lib) = (("/work/app", "app-work"), ("/work/lib", "lib-work"));
+    let in_folder = holding(&[app, lib], /*left_out*/ 0);
+    let show_app = ShowTarget::Repo(app.0.into());
+    let not_git = Some(wire::BranchPullRequest::new(
+        None,
+        wire::BranchLookup::NotGit,
+        None,
+    ));
+    // What a search cut short finds in each: nothing, and `lib` alone.
+    let only_lib = holding(&[lib], /*left_out*/ 0);
+    for (checkout, reached, target_shown, links) in [
+        (in_repo, Checkout::NotGit, ShowTarget::Branch, 1),
+        (in_folder, only_lib, show_app, 0),
+    ] {
         let fixture = Fixture::new();
         let session = SessionId::new();
         fixture.forge.set(open(12, CheckStatus::Passed));
         fixture.forge.set_branch(&target(12), "app-work");
         fixture.service.list(&session, checkout.clone(), NOW);
         fixture.service.tick(NOW).await;
-        let show = async |checkout: &Checkout, at| {
+        let show = async |look: Looked, at| {
             let (target, read) = (target_shown.clone(), ShowRead::Cached);
             let service = &fixture.service;
-            let shown = service.show(&session, checkout.clone(), target, read, at);
+            let shown = service.show(&session, look, target, read, at);
             let shown = shown.await.unwrap();
             shown.map(|shown| (shown.detail.summary.id.number, shown.at))
         };
-        assert_eq!(show(&checkout, NOW).await, Some((12, NOW)));
+        assert_eq!(show(checkout.clone().into(), NOW).await, Some((12, NOW)));
         let before = fixture.service.view(&session, NOW);
-        let cut_short = Checkout::Repos {
-            repos: Vec::new(),
-            left_out: 0,
-            cut_short: true,
+        let cut_short = Looked {
+            checkout: reached.clone(),
+            cut_short: Some(CutShort::Walking),
         };
 
         // Twice, as a disk stays away.
         for at in [NOW + 1, NOW + 2] {
             fixture.service.list(&session, cut_short.clone(), at);
             fixture.service.tick(at).await;
-            assert_eq!(show(&cut_short, at).await, Some((12, NOW)));
+            assert_eq!(show(cut_short.clone(), at).await, Some((12, NOW)));
         }
         let meanwhile = fixture.service.view(&session, NOW + 2);
         fixture.service.list(&session, checkout, NOW + 3);
         let after = fixture.service.view(&session, NOW + 3);
 
-        assert!(meanwhile.repos_cut_short && meanwhile.repos.is_empty());
-        assert_eq!(meanwhile.linked, before.linked);
+        let mut named = before.clone();
+        named.repos.reverse();
+        named.repos_cut_short = true;
+        assert_eq!(meanwhile, named);
         let branches = after.branch.iter();
         let branches = branches.chain(after.repos.iter().map(|repo| &repo.branch));
         let found = branches
@@ -1860,7 +1870,16 @@ async fn a_search_cut_short_forgets_no_pull_request() {
         fixture.service.list(&session, cut_short.clone(), later);
         fixture.forge.set(open(12, CheckStatus::Failed));
         fixture.service.tick(later).await;
-        assert_eq!(show(&cut_short, later).await, Some((12, later)));
+        assert_eq!(show(cut_short, later).await, Some((12, later)));
+
+        fixture.service.list(&session, reached, later);
+        let gone = fixture.service.view(&session, later);
+        let mut left = before.clone();
+        left.branch = not_git.clone();
+        left.repos.retain(|repo| repo.folder.as_str() == lib.0);
+        // The link's own PR was read again.
+        left.linked = gone.linked.clone();
+        assert_eq!(gone, left);
     }
 }
 

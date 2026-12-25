@@ -434,6 +434,8 @@ impl JobRegistry {
         if record.agent.as_ref() != Some(&agent) {
             record.agent = Some(agent);
             persist(&self.store, record);
+            // The job list names it, even with nothing else live.
+            self.changed.notify_waiters();
         }
     }
 

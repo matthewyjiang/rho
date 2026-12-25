@@ -37,6 +37,7 @@ use crate::config::SearchBackend;
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) enum ConfigPage {
     Root,
+    ChildSessions(Option<super::child_sessions::Field>),
     SessionModel,
     SessionPermissionMode,
     Category {
@@ -79,6 +80,7 @@ impl ConfigPage {
             | Self::Linking
             | Self::SyncSetup => true,
             Self::Root
+            | Self::ChildSessions(_)
             | Self::SessionModel
             | Self::SessionPermissionMode
             | Self::Category { .. }
@@ -118,6 +120,7 @@ impl App {
     pub(super) fn config_page_picker(&mut self, page: &ConfigPage) -> Option<UiPicker> {
         let mut picker = match page {
             ConfigPage::Root => self.daemon_root_picker()?,
+            ConfigPage::ChildSessions(field) => self.child_sessions_picker(*field)?,
             ConfigPage::SessionModel => self.daemon_model_picker()?,
             ConfigPage::SessionPermissionMode => self.daemon_permission_picker()?,
             ConfigPage::Category { namespace, id } => {
@@ -151,8 +154,10 @@ impl App {
             // `/permissions` open them too.
             ConfigPage::Setting { .. }
             | ConfigPage::AdvisorOn
-            | ConfigPage::MachineAccess { .. } => picker.select_badged(),
+            | ConfigPage::MachineAccess { .. }
+            | ConfigPage::ChildSessions(Some(_)) => picker.select_badged(),
             ConfigPage::Root
+            | ConfigPage::ChildSessions(None)
             | ConfigPage::Category { .. }
             | ConfigPage::SyncSetup
             | ConfigPage::SessionModel
@@ -277,6 +282,7 @@ impl App {
                     self.close_value_page();
                     self.refresh_open_config_page();
                 }
+                ConfigPage::ChildSessions(_) => self.close_value_page(),
                 _ => self.reopen_config_root(""),
             }
             return;
@@ -297,6 +303,10 @@ impl App {
             page.clear_error();
         }
         match row {
+            ConfigRow::ChildPage { field } => {
+                self.open_config_page(ConfigPage::ChildSessions(Some(field)));
+            }
+            ConfigRow::ChildEdit { edit } => self.save_child_choice(edit),
             // Child pages stack on the page they open from, so Esc returns
             // to it.
             ConfigRow::SessionModel => self.open_config_page(ConfigPage::SessionModel),

@@ -31,6 +31,9 @@ fn subagent(run: Option<&str>, child: Option<ChildInfo>) -> JobSummary {
         child,
         seen: Default::default(),
         prompted_by: None,
+        agent: None,
+        engine: None,
+        title: None,
     }
 }
 

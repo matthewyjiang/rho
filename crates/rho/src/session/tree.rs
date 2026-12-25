@@ -58,6 +58,9 @@ pub(crate) struct ProjectedMessage {
     /// How the turn whose final save holds the row ended; `None` for rows
     /// any other save holds, and for rows the load adds.
     pub(crate) turn_end: Option<TurnEnd>,
+    /// Whether a turn saved the row: not one added between turns, as a
+    /// shell command's output, nor one an older rho saved without saying.
+    pub(crate) in_turn: bool,
     /// The subagent the `agent` call whose result this row is started, as
     /// saved with the row; `None` for any other row, and for one saved
     /// before subagents were.

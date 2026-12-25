@@ -35,6 +35,9 @@ fn job(id: &str, state: JobState) -> JobSummary {
         child: None,
         seen: SessionSeen::new(state.ended().then_some(5), None),
         prompted_by: Some(PromptedBy::Person),
+        agent: None,
+        engine: None,
+        title: None,
     }
 }
 

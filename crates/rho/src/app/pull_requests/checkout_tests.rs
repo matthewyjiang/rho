@@ -1,4 +1,4 @@
-use std::path::Path;
+use std::path::{Path, PathBuf};
 #[cfg(unix)]
 use std::sync::{Arc, Mutex};
 
@@ -9,7 +9,7 @@ use rho_protocol::ClientEnvironment;
 use rho_sdk::SessionId;
 use tempfile::TempDir;
 
-use super::{resolve, ByCommit, Checkout, Worktree};
+use super::{resolve, ByCommit, Checkout, CutShort, HeldRepo, Looked, Worktree, MAX_REPOS};
 use crate::app::pull_requests::{
     model::{BranchId, Head, RepoId},
     registry::ForgeRegistry,
@@ -580,5 +580,85 @@ async fn the_first_lookup_goes_as_describe_says_without_holding_up_resolve() {
             look_up(resolve_each().await).await;
             assert_eq!(requests(), expected, "{case}: edited to {edited}");
         }
+    }
+}
+
+// Covers: a folder whose search was cut short has what it found, then each
+// repository it may still hold as it was before, once and at most
+// `MAX_REPOS`, with the rest counted. One that git alone kept from ending
+// says which those are: a repository that is gone, or back on its default
+// branch, goes, and so does the one the workspace was in. Otherwise a
+// repository shows twice, or for as long as another one's git hangs.
+// Owner: PR service
+#[test]
+fn a_search_cut_short_leaves_what_it_did_not_reach_as_it_was() {
+    let on = |name: &str| Checkout::Branch {
+        branch: BranchId {
+            repo: RepoId {
+                host: "github.com".into(),
+                owner: "acme".into(),
+                name: "app".into(),
+            },
+            head: Head::Branch(name.into()),
+        },
+        worktree: Worktree::Shared,
+        builds_on: Vec::new(),
+    };
+    let folder = |ix: usize| PathBuf::from(format!("/work/r{ix}"));
+    let held = |ix, branch| HeldRepo {
+        folder: folder(ix),
+        checkout: on(branch),
+    };
+    let repos = |repos, left_out| Checkout::Repos { repos, left_out };
+    let old = |count| (0..count).map(|ix| held(ix, "old")).collect::<Vec<_>>();
+    let new = || held(MAX_REPOS, "new");
+    let reading = |unread: &[usize]| CutShort::Reading {
+        unread: unread.iter().copied().map(folder).collect(),
+    };
+    // What was known before, what the search found, how far it got, and what
+    // is known then.
+    let cases = [
+        (
+            "one switched, one not reached",
+            repos(old(2), 0),
+            repos(vec![held(1, "new")], 0),
+            CutShort::Walking,
+            repos(vec![held(1, "new"), held(0, "old")], 0),
+        ),
+        (
+            "past the most",
+            repos(old(MAX_REPOS), 0),
+            repos(vec![new()], 0),
+            CutShort::Walking,
+            repos([vec![new()], old(MAX_REPOS - 1)].concat(), 1),
+        ),
+        (
+            "one not read, the others gone",
+            repos(old(3), 5),
+            Checkout::NotGit,
+            reading(&[1]),
+            repos(vec![held(1, "old")], 1),
+        ),
+        (
+            "all gone",
+            repos(old(2), 0),
+            Checkout::NotGit,
+            reading(&[2]),
+            Checkout::NotGit,
+        ),
+        (
+            "no repository any more",
+            on("old"),
+            Checkout::NotGit,
+            reading(&[0]),
+            Checkout::NotGit,
+        ),
+    ];
+    for (case, before, checkout, cut_short, known) in cases {
+        let looked = Looked {
+            checkout,
+            cut_short: Some(cut_short),
+        };
+        assert_eq!(looked.or_before(&before), known, "{case}");
     }
 }

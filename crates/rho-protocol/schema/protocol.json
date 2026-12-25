@@ -10183,6 +10183,13 @@
     "JobSummary": {
       "description": "One job, as [`JOB_LIST`] reports it.",
       "properties": {
+        "agent": {
+          "description": "The agent the session of a [`JobKind::Session`] job runs as, by id,\nwhoever started it: as it last opened or an `/agent:` rebind moved\nit. A started session's is its [`ChildInfo::agent`] too. Absent for\nother jobs, for a job an earlier daemon recorded until its session\nreopens, and from a daemon of an earlier minor: a client reads a\nsession's from [`super::SESSION_LIST_DETAILED`] then.\n\nNEXT_MAJOR(rho-protocol): name every job's agent, engine and title on JobSummary and remove them from ChildInfo.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "child": {
           "anyOf": [
             {
@@ -10199,6 +10206,17 @@
           "format": "uint64",
           "minimum": 0,
           "type": "integer"
+        },
+        "engine": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/AgentRuntime"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "What runs the session's turns, known whenever [`Self::agent`] is."
         },
         "error": {
           "description": "Why the job failed, when its state is [`JobState::Failed`].",
@@ -10334,6 +10352,13 @@
         },
         "state": {
           "$ref": "#/$defs/JobState"
+        },
+        "title": {
+          "description": "What the session of a [`JobKind::Session`] job shows as, whoever\nstarted it, by the rules of a started session's\n[`ChildInfo::title`]: it stays once the session unloads or the\ndaemon restarts, unlike [`JobLive::title`]. Absent until the\nsession's first prompt, for a session whose prompt has no text, and\nwhere [`Self::agent`] says a daemon does not know or send it.",
+          "type": [
+            "string",
+            "null"
+          ]
         },
         "turn_ended_at_ms": {
           "description": "When the session's last turn ended, however it ended, the daemon's\nstop or death included. Absent while a turn is under way or queued,\nbefore the first turn ends, and when the turn ended under a daemon\nthat predates this.",
@@ -22097,6 +22122,25 @@
           "type": "object"
         },
         {
+          "description": "What the person is likely to type next, `text`, a guess to show in an\nempty message box and never to send or act on by itself: one line of\nplain text, checked by the daemon. Absent `text` withdraws the last\none, as when a turn starts. Replaces the last one this stream gave,\nand only a daemon with the `behavior.suggest_next_message` setting on\nsends any. No saved conversation holds it. An attach or observe of a\nloaded session that has one replays it just before the trailing\n[`Self::Activity`], counted in\n[`super::SessionAttachResponse::replay_events`].\n\n# Next major\n\nNEXT_MAJOR(rho-protocol): report a session's suggestion as SessionAttachResponse::suggestion and stop replaying a trailing synthetic SessionEvent::Suggestion.\n\n`SessionAttachResponse` is not `#[non_exhaustive]`, so a field is a\nmajor change; until then the replay carries the suggestion as this\nevent.",
+          "properties": {
+            "text": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "type": {
+              "const": "suggestion",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type"
+          ],
+          "type": "object"
+        },
+        {
           "description": "How a turn of the saved conversation ended, after its last saved row\nand in that row's entry. Only a replay and a\n[`super::SESSION_HISTORY`] page hold it. Take a saved turn's end from\nit alone: once a replay held one, ignore each [`Self::TurnEnded`] of\nthat replay whose turn no [`Self::State`] of the replay started,\nwhich is there for clients that do not know this event. A turn cut\noff before it saved its end, as one the daemon died in, is\n[`super::PastEnd::Stopped`]. One an older rho left without an end has\nnone, and of the turns another runtime ran, only the last has one.",
           "properties": {
             "duration_ms": {
@@ -24191,14 +24235,14 @@
           "type": "array"
         },
         "repos": {
-          "description": "When the workspace is in no repository but holds some, up to two\nfolders below it, those on a branch other than their `origin`'s\ndefault, or that a forge adapter looks up by commit, most recently\nused first, as many as the daemon follows; `branch` is then [`BranchLookup::NotGit`]. Their pull requests are\nshown, never linked by the daemon. Each folder is as\n[`super::GitFolder::repos`] names it. Absent otherwise, and from a\ndaemon before it.",
+          "description": "When the workspace is in no repository but holds some, up to two\nfolders below it, those on a branch other than their `origin`'s\ndefault, or that a forge adapter looks up by commit, most recently\nused first, as many as the daemon follows; `branch` is then\n[`BranchLookup::NotGit`]. Their pull requests are shown, never\nlinked by the daemon. Each folder is as [`super::GitFolder::repos`]\nnames it. Absent otherwise, and from a daemon before it.",
           "items": {
             "$ref": "#/$defs/RepoPullRequest"
           },
           "type": "array"
         },
         "repos_cut_short": {
-          "description": "Whether the daemon's search for the repositories the workspace holds\nstopped at its time limit, as for a folder on a disk that stopped\nanswering: `repos` holds those found by then, and there may be more,\nor there may be some, or the workspace be in a repository itself,\nwhen `branch` says [`BranchLookup::NotGit`].\nAbsent otherwise.",
+          "description": "Whether the daemon's search for the repositories the workspace holds\nstopped at its time limit, as for a folder on a disk that stopped\nanswering. What it did not reach is then as the daemon last knew it:\n`repos` holds those it found, then the others known from before, and\n`branch` is the last known one of a workspace in a repository. There\nmay be more, and some may be gone. With nothing known from before,\n`branch` may say [`BranchLookup::NotGit`] of a workspace that is in a\nrepository or holds some. Absent otherwise.",
           "type": "boolean"
         },
         "repos_left_out": {

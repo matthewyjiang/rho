@@ -30,6 +30,11 @@ auto_compact = true # set false to opt out
 # model = "gpt-5.6-sol"
 # auth = "api-key"
 
+[internal_agents.prompt-suggestion]
+# provider = "openai" # sees the end of each conversation while suggestions are on
+# model = "gpt-5.6-sol"
+# auth = "api-key"
+
 [internal_agents.advisor]
 # provider = "anthropic"
 # model = "claude-fable-5"
@@ -113,6 +118,7 @@ advisor_mode = false
 enable_subagents = true
 agent_concurrency = 10 # 1 to 512, or "unlimited"
 provider_max_retries = 9 # waits double from 1 second up to 5 minutes; 0 never retries
+suggest_next_message = false # true suggests your next message; uses tokens after each reply
 workspace_rewind = true # native file-tool checkpoints; restart after changing; false opts out
 edit_tool = "auto" # auto, str_replace, or apply_patch
 permission_mode = "bypass" # bypass, auto, allow_edits, plan, or supervised

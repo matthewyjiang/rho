@@ -57,7 +57,7 @@ mod parent_steering;
 pub(crate) mod peer_sessions;
 mod plugins_cli;
 mod policy;
-mod prompt_content;
+pub(crate) mod prompt_content;
 pub(crate) mod provider_context_report;
 pub(crate) mod pull_requests;
 pub(crate) mod push;
@@ -108,7 +108,8 @@ pub(crate) use daemon_http::setup::stop_for_uninstall;
 pub(crate) use login::confirms_sign_in;
 pub(crate) use session_events::{row_locations, RESUME_NOTICE};
 pub(crate) use session_options::{
-    available_auths, config_for_new_session, read_config_file, reasoning_from_wire, DraftOptions,
-    LaunchFlag, ModelIds, OfferedModels, SettingOrigin, SettingOrigins,
+    available_auths, config_for_new_session, read_config_file, reasoning_from_wire,
+    reasoning_to_wire, DraftOptions, LaunchFlag, ModelIds, OfferedModels, SettingOrigin,
+    SettingOrigins,
 };
 pub(crate) use session_runtime::SettingChangeError;

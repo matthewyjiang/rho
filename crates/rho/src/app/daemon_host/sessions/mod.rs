@@ -167,6 +167,7 @@ mod steer;
 mod steer_keys;
 mod stop;
 mod store;
+mod suggestion;
 mod surfaces;
 mod t3_wake;
 #[cfg(test)]
