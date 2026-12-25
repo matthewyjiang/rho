@@ -404,6 +404,16 @@ pub trait HostService: Send + Sync {
         unsupported(DAEMON_SERVICE_OFF)
     }
 
+    /// Answers `rho/daemon/service/seen`: once it is noted.
+    fn service_seen(
+        &self,
+        caller: Caller,
+        params: DaemonServiceSeenParams,
+    ) -> impl Future<Output = Result<DaemonServiceSeenResponse, RpcError>> + Send {
+        let _ = (caller, params);
+        unsupported(DAEMON_SERVICE_SEEN)
+    }
+
     /// Answers `rho/runtime/install`: once the program `params`' runtime
     /// runs is installed on the machine and runs, or why it is not. The
     /// install goes on when `caller`'s connection ends.
@@ -609,6 +619,7 @@ pub(crate) enum HostCall {
     UpdateCheck(DaemonUpdateCheckParams),
     ServiceOn(DaemonServiceOnParams),
     ServiceOff(DaemonServiceOffParams),
+    ServiceSeen(DaemonServiceSeenParams),
     InstallRuntime(RuntimeInstallParams),
     RuntimeSignInStatus(RuntimeSignInStatusParams),
     RuntimeLoginCode(RuntimeLoginCodeParams),
@@ -624,9 +635,10 @@ impl HostCall {
     pub(crate) const PREFIX: &str = "rho/host/";
 
     /// The host calls named outside a host prefix.
-    const ELSEWHERE: [&str; 8] = [
+    const ELSEWHERE: [&str; 9] = [
         DAEMON_SERVICE_ON,
         DAEMON_SERVICE_OFF,
+        DAEMON_SERVICE_SEEN,
         DAEMON_UPDATE,
         DAEMON_UPDATE_RESULT,
         DAEMON_UPDATE_CHECK,
@@ -670,6 +682,7 @@ impl HostCall {
             | Self::UpdateCheck(_)
             | Self::ServiceOn(_)
             | Self::ServiceOff(_)
+            | Self::ServiceSeen(_)
             | Self::InstallRuntime(_)
             | Self::RuntimeSignInStatus(_)
             | Self::RuntimeLoginCode(_)
@@ -708,6 +721,9 @@ impl HostCall {
             }
             DAEMON_SERVICE_ON => decode_params::<DaemonServiceOn>(params).map(Self::ServiceOn),
             DAEMON_SERVICE_OFF => decode_params::<DaemonServiceOff>(params).map(Self::ServiceOff),
+            DAEMON_SERVICE_SEEN => {
+                decode_params::<DaemonServiceSeen>(params).map(Self::ServiceSeen)
+            }
             RUNTIME_INSTALL => {
                 decode_params::<RuntimeInstallMethod>(params).map(Self::InstallRuntime)
             }
@@ -786,6 +802,9 @@ impl HostCall {
             }
             Self::ServiceOff(params) => {
                 encode_result::<DaemonServiceOff>(&host.service_off(caller, params).await?)
+            }
+            Self::ServiceSeen(params) => {
+                encode_result::<DaemonServiceSeen>(&host.service_seen(caller, params).await?)
             }
             Self::InstallRuntime(params) => {
                 encode_result::<RuntimeInstallMethod>(&host.install_runtime(caller, params).await?)

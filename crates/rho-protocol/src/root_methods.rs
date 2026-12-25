@@ -3,6 +3,7 @@
 //! changes that each add one merge cleanly: a list rustfmt wraps rewraps
 //! whole at one more name.
 
+pub use crate::methods::old_services::*;
 pub use crate::methods::transcript::*;
 pub use crate::methods::AfterLogout;
 pub use crate::methods::AgentAccess;

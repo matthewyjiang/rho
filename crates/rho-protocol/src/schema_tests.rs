@@ -362,6 +362,14 @@ fn enums_marked_open_read_unknown_values_as_unknown() {
             "NotificationVisibility",
             reads_as(unseen(), NotificationVisibility::Unknown),
         ),
+        // Its state is flat in it.
+        (
+            "OldService",
+            reads_as(
+                json!({"name": "rho-mcp.service", "address": "127.0.0.1:1", "state": "new"}),
+                OldService::new("rho-mcp.service", "127.0.0.1:1", OldServiceState::Unknown),
+            ),
+        ),
         ("Operation", reads_as(unseen_kind(), Operation::Unknown)),
         ("OwnedAs", reads_as(unseen(), OwnedAs::Unknown)),
         ("PastEnd", reads_as(unseen(), PastEnd::Unknown)),

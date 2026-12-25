@@ -5639,8 +5639,28 @@
       ],
       "type": "object"
     },
+    "DaemonServiceSeenParams": {
+      "description": "Params of [`DAEMON_SERVICE_SEEN`].",
+      "properties": {
+        "services": {
+          "description": "The services the person was shown, as `rho/daemon/status` had them:\nthe daemon's list may have changed since.",
+          "items": {
+            "$ref": "#/$defs/OldService"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "services"
+      ],
+      "type": "object"
+    },
+    "DaemonServiceSeenResponse": {
+      "description": "Result of [`DAEMON_SERVICE_SEEN`].",
+      "type": "object"
+    },
     "DaemonStatusAnswer": {
-      "description": "What a [`super::DAEMON_STATUS`] answer carries: [`DaemonStatus`], flat, and\nwhat that struct cannot take in a protocol minor. A client that reads\nonly [`DaemonStatus`] ignores the rest; one that reads this type asks\nwith [`super::StatusAnswered`].\n\n# Next major\n\nNEXT_MAJOR(rho-protocol): add clients, network, service and a required identity to DaemonStatus and remove DaemonStatusAnswer, StatusAnswered and Service::answer_status.\n\n`DaemonStatus` has only public fields and is not `#[non_exhaustive]`, so\na field is a major change. Until then the schema publishes\n[`super::DAEMON_STATUS`]'s result as this type.",
+      "description": "What a [`super::DAEMON_STATUS`] answer carries: [`DaemonStatus`], flat, and\nwhat that struct cannot take in a protocol minor. A client that reads\nonly [`DaemonStatus`] ignores the rest; one that reads this type asks\nwith [`super::StatusAnswered`].\n\n# Next major\n\nNEXT_MAJOR(rho-protocol): add clients, network, service, old_services and a required identity to DaemonStatus and remove DaemonStatusAnswer, StatusAnswered and Service::answer_status.\n\n`DaemonStatus` has only public fields and is not `#[non_exhaustive]`, so\na field is a major change. Until then the schema publishes\n[`super::DAEMON_STATUS`]'s result as this type.",
       "properties": {
         "clients": {
           "description": "How many other connections the daemon accepted a hello from and\nthat have not left, the asking one not counted: the clients a stop\nor restart would disconnect, as [`crate::RestartCost::clients`] counts\nthem. Absent from a daemon that predates it.",
@@ -5664,7 +5684,7 @@
               "type": "null"
             }
           ],
-          "description": "Which daemon answered, as [`super::HelloAnswer::identity`] says. Absent from\na daemon that predates it.\n\n# Next major\n\nNEXT_MAJOR(rho-protocol): add clients, network, service and a required identity to DaemonStatus and remove DaemonStatusAnswer, StatusAnswered and Service::answer_status.\n\n[`DaemonStatus`] cannot take a field in a minor, so the identity\ntravels here, optional, until then. [`crate::serve_connection`]\nfills it from [`crate::Service::identity`] when\n[`crate::Service::answer_status`] left it empty."
+          "description": "Which daemon answered, as [`super::HelloAnswer::identity`] says. Absent from\na daemon that predates it.\n\n# Next major\n\nNEXT_MAJOR(rho-protocol): add clients, network, service, old_services and a required identity to DaemonStatus and remove DaemonStatusAnswer, StatusAnswered and Service::answer_status.\n\n[`DaemonStatus`] cannot take a field in a minor, so the identity\ntravels here, optional, until then. [`crate::serve_connection`]\nfills it from [`crate::Service::identity`] when\n[`crate::Service::answer_status`] left it empty."
         },
         "in_progress": {
           "description": "How many things stopping or restarting the daemon would interrupt:\nthe jobs counted in `jobs`, logins, runtime installs\n([`super::RUNTIME_INSTALL`]) and guest pack installs\n([`super::GUEST_INSTALL`]) under way, and sessions with work of\ntheir own, such as a background process. Zero is what the daemon\nwaits for before it upgrades in place.",
@@ -5687,7 +5707,18 @@
               "type": "null"
             }
           ],
-          "description": "Where the daemon itself listens for other machines. Absent from a\ndaemon that was not set to, whose bridge and MCP server, if any, are\nprocesses of their own, and from one that predates it.\n\n# Next major\n\nNEXT_MAJOR(rho-protocol): add clients, network, service and a required identity to DaemonStatus and remove DaemonStatusAnswer, StatusAnswered and Service::answer_status.\n\n[`DaemonStatus`] cannot take a field in a minor, so this travels here\nuntil then."
+          "description": "Where the daemon itself listens for other machines. Absent from a\ndaemon that was not set to, whose bridge and MCP server, if any, are\nprocesses of their own, and from one that predates it.\n\n# Next major\n\nNEXT_MAJOR(rho-protocol): add clients, network, service, old_services and a required identity to DaemonStatus and remove DaemonStatusAnswer, StatusAnswered and Service::answer_status.\n\n[`DaemonStatus`] cannot take a field in a minor, so this travels here\nuntil then."
+        },
+        "old_services": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/OldServices"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The services of a bridge or an MCP server of its own, beside this\ndaemon, and what became of them. Absent until the daemon looked, a\nminute or two after it started, from one that cannot have rho's\nservice, and from one that predates it.\n\n# Next major\n\nNEXT_MAJOR(rho-protocol): add clients, network, service, old_services and a required identity to DaemonStatus and remove DaemonStatusAnswer, StatusAnswered and Service::answer_status.\n\n[`DaemonStatus`] cannot take a field in a minor, so this travels here\nuntil then."
         },
         "pid": {
           "format": "uint32",
@@ -5706,7 +5737,7 @@
               "type": "null"
             }
           ],
-          "description": "Whether a service keeps rho running on the daemon's machine. Absent\nfrom a daemon that predates it.\n\n# Next major\n\nNEXT_MAJOR(rho-protocol): add clients, network, service and a required identity to DaemonStatus and remove DaemonStatusAnswer, StatusAnswered and Service::answer_status.\n\n[`DaemonStatus`] cannot take a field in a minor, so this travels here\nuntil then."
+          "description": "Whether a service keeps rho running on the daemon's machine. Absent\nfrom a daemon that predates it.\n\n# Next major\n\nNEXT_MAJOR(rho-protocol): add clients, network, service, old_services and a required identity to DaemonStatus and remove DaemonStatusAnswer, StatusAnswered and Service::answer_status.\n\n[`DaemonStatus`] cannot take a field in a minor, so this travels here\nuntil then."
         },
         "socket": {
           "description": "The socket the daemon listens on.",
@@ -16283,6 +16314,91 @@
         }
       ],
       "description": "Whether the card belongs to the conversation or only to the activity\naround it."
+    },
+    "OldService": {
+      "anyOf": [
+        {
+          "description": "The daemon serves its address, and the service is gone.",
+          "properties": {
+            "state": {
+              "const": "moved",
+              "type": "string"
+            }
+          },
+          "required": [
+            "state"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "It still runs on its own.",
+          "properties": {
+            "reason": {
+              "description": "Why, as a person reads it.",
+              "type": "string"
+            },
+            "state": {
+              "const": "left",
+              "type": "string"
+            }
+          },
+          "required": [
+            "state",
+            "reason"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Any other value: one a later protocol minor adds.",
+          "properties": {
+            "state": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "state"
+          ],
+          "type": "object",
+          "x-rho-other": true
+        }
+      ],
+      "description": "One old service.",
+      "properties": {
+        "address": {
+          "description": "The IP address and port it serves, or served.",
+          "type": "string"
+        },
+        "name": {
+          "description": "What its service manager calls it, such as `rho-mcp.service`, or the\ncommand where nothing known started the server.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "address"
+      ],
+      "type": "object"
+    },
+    "OldServices": {
+      "description": "What became of the old services on the daemon's machine.",
+      "properties": {
+        "seen": {
+          "description": "Whether a client said it showed the person all of them\n([`DAEMON_SERVICE_SEEN`]), so that no other tells them again.",
+          "type": "boolean"
+        },
+        "services": {
+          "description": "Each service once it is settled what became of it.",
+          "items": {
+            "$ref": "#/$defs/OldService"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "services",
+        "seen"
+      ],
+      "type": "object"
     },
     "Operation": {
       "anyOf": [
@@ -33287,6 +33403,14 @@
       },
       "result": {
         "$ref": "#/$defs/DaemonServiceOnResponse"
+      }
+    },
+    "rho/daemon/service/seen": {
+      "params": {
+        "$ref": "#/$defs/DaemonServiceSeenParams"
+      },
+      "result": {
+        "$ref": "#/$defs/DaemonServiceSeenResponse"
       }
     },
     "rho/daemon/status": {
