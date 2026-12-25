@@ -7,11 +7,13 @@ use std::{
 };
 
 use rho_sdk::{model::Message, RunEvent, ToolCallId};
+use serde_json::Value;
 
 use crate::{
     session::tree::{finished_call, DisplayOutputs, ShownOutput, ShownSurface},
     tools::{
         code_mode::{script_calls, CODEMODE_TOOL_NAME},
+        todo::changed_list,
         ui::ReportedSurface,
     },
 };
@@ -22,6 +24,7 @@ pub(super) struct FinishedCall {
     call: String,
     diff: Option<String>,
     script_calls: Option<u64>,
+    todo: Option<Value>,
     surfaces: Vec<Arc<ShownSurface>>,
 }
 
@@ -63,6 +66,7 @@ impl CallWatcher {
                     script_calls: output
                         .filter(|_| script.is_some())
                         .and_then(|output| script_calls(output.structured_content()?)),
+                    todo: output.and_then(changed_list).cloned(),
                     surfaces: script.unwrap_or_default(),
                 })
             }
@@ -80,6 +84,7 @@ impl CallWatcher {
                 call: call.to_string(),
                 diff: None,
                 script_calls: None,
+                todo: None,
                 surfaces,
             })
     }
@@ -110,6 +115,7 @@ impl UnsavedOutputs {
         *place += 1;
         if finished.diff.is_some()
             || finished.script_calls.is_some()
+            || finished.todo.is_some()
             || !finished.surfaces.is_empty()
         {
             self.unsaved.push((*place, finished));
@@ -131,6 +137,7 @@ impl UnsavedOutputs {
                     newer: written.checked_sub(*place)?,
                     diff: finished.diff.clone(),
                     script_calls: finished.script_calls,
+                    todo: finished.todo.clone(),
                     surfaces: finished.surfaces.clone(),
                 }))
             })

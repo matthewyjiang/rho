@@ -338,7 +338,7 @@ async fn second_handoff_before_any_reply_sends_no_request() {
     );
     let todo = crate::tools::todo::TodoState::default();
     todo.replace(Some(
-        crate::tools::todo::TodoList::parse(serde_json::json!({
+        serde_json::from_value::<crate::tools::todo::TodoList>(serde_json::json!({
             "todos": [{"content": "ship the fix", "status": "pending"}]
         }))
         .unwrap(),
