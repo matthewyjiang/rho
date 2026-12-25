@@ -34,10 +34,7 @@ fn hook_running(script: &str, timeout: &str, env: &[&str], home: &TempDir) -> Ho
         ),
     )
     .unwrap();
-    HookCatalog::discover(Some(home.path()), None, ProjectTrust::Untrusted)
-        .unwrap()
-        .hooks()[0]
-        .clone()
+    HookCatalog::discover(Some(home.path()), None, ProjectTrust::Untrusted).hooks()[0].clone()
 }
 
 async fn run(hook: &HookDefinition, event: &str) -> Result<HookRunOutput, HookRunError> {

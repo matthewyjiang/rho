@@ -36,17 +36,18 @@
 //! of it owes a notice: the outside agent learns how its turns end by
 //! waiting on it.
 
-use std::sync::Arc;
+use std::{path::Path, sync::Arc};
 
 use rho_protocol::{
     methods::{
         SESSION_ANSWER_QUESTION, SESSION_ANSWER_QUESTION_BY_AGENT, SESSION_CANCEL, SESSION_NEW,
         SESSION_PROMPT, SESSION_STEER,
     },
+    BotLinkedFolderParams, BotLinkedFolderResponse, BotLinkedReadParams, BotLinkedReadResponse,
     DaemonIdentity, ErrorCode, LinkGrant, LinkedService, MachineStarter, RpcError, SessionAddress,
     SessionAnswerQuestionByAgentParams, SessionAnswerQuestionByAgentResponse,
     SessionAnswerQuestionParams, SessionAnswerQuestionResponse, SessionCancelParams,
-    SessionCancelResponse, SessionEvidenceParams, SessionEvidenceResponse, SessionGrant,
+    SessionCancelResponse, SessionEvidenceParams, SessionEvidenceResponse, SessionGrant, SessionId,
     SessionNewQuery, SessionNewResponse, SessionPromptAnswer, SessionPromptQuery,
     SessionSteerQuery, SessionSteerResponse,
 };
@@ -64,6 +65,17 @@ use crate::{
     permission::PermissionMode,
 };
 
+/// What a linked machine may do with the sessions here.
+pub(super) enum Driving<'a> {
+    /// Start and drive them, within this limit.
+    Within(&'a Arc<Sessions>, SessionLimit),
+    /// Only list and read them.
+    SessionsOff {
+        /// What this machine calls it.
+        machine: String,
+    },
+}
+
 impl Mesh {
     /// The sessions `peer` may drive with `method`, and the limit it drives
     /// them within, read from its link now. Refused when this daemon runs
@@ -74,6 +86,21 @@ impl Mesh {
         peer: &DaemonIdentity,
         method: &'static str,
     ) -> Result<(&Arc<Sessions>, SessionLimit), RpcError> {
+        match self.may_drive(peer, method).await? {
+            Driving::Within(sessions, limit) => Ok((sessions, limit)),
+            Driving::SessionsOff { machine } => Err(RpcError::new(
+                ErrorCode::NotForLinkedMachines,
+                format!("{machine} may not call {method} here: this machine lets it list and read sessions, not start or drive them"),
+            )),
+        }
+    }
+
+    /// [`Self::driving`], where a grant that turned sessions off is an answer.
+    pub(super) async fn may_drive(
+        &self,
+        peer: &DaemonIdentity,
+        method: &'static str,
+    ) -> Result<Driving<'_>, RpcError> {
         let refused = |machine: &str, why: &str| {
             RpcError::new(
                 ErrorCode::NotForLinkedMachines,
@@ -98,9 +125,8 @@ impl Mesh {
             ..
         } = link.may_here.clone();
         if !allowed {
-            return Err(refused(
-                "this machine lets it list and read sessions, not start or drive them",
-            ));
+            let machine = link.name.clone();
+            return Ok(Driving::SessionsOff { machine });
         }
         let max_mode = PermissionMode::try_from(max_permission_mode)
             .map_err(|_| refused("its grant names a permission mode this rho does not know"))?;
@@ -112,7 +138,7 @@ impl Mesh {
             workspaces: folders.map_or(Workspaces::Any, Workspaces::Only),
             sender: None,
         };
-        Ok((&this.sessions, limit))
+        Ok(Driving::Within(&this.sessions, limit))
     }
 
     /// How this machine names `session`, which `peer` names as one of its
@@ -139,6 +165,23 @@ impl Mesh {
 }
 
 impl LinkedService for Mesh {
+    /// All but the private chat of this machine's bot. What the chat starts
+    /// there still tells it how it ended: that comes as a notice.
+    /// The folder tells, so an earlier chat stays private too, and one whose
+    /// bot's record can't be read.
+    fn shows_in(&self, folder: &Path) -> bool {
+        let this = self.this.as_ref();
+        this.is_none_or(|this| !this.sessions.is_chat_folder(folder))
+    }
+
+    async fn shows(&self, session: &SessionId) -> bool {
+        let Some(this) = &self.this else {
+            return true;
+        };
+        let folder = this.sessions.folder_of(session).await;
+        folder.is_ok_and(|folder| self.shows_in(&folder))
+    }
+
     async fn new_session(
         &self,
         peer: &DaemonIdentity,
@@ -312,6 +355,22 @@ impl LinkedService for Mesh {
             ));
         };
         this.sessions.evidence(params).await
+    }
+
+    async fn bot_folder(
+        &self,
+        peer: &DaemonIdentity,
+        params: BotLinkedFolderParams,
+    ) -> Result<BotLinkedFolderResponse, RpcError> {
+        self.folder_for_bot(peer, params).await
+    }
+
+    async fn bot_read(
+        &self,
+        peer: &DaemonIdentity,
+        params: BotLinkedReadParams,
+    ) -> Result<BotLinkedReadResponse, RpcError> {
+        self.read_for_bot(peer, params).await
     }
 }
 

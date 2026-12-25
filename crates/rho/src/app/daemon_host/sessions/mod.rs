@@ -134,6 +134,7 @@ mod next_turn;
 mod observe;
 mod open;
 mod open_agent;
+mod open_count;
 mod open_failed;
 mod opening;
 mod options;
@@ -201,6 +202,7 @@ use cache_warm::KeepWarm;
 pub(super) use child_feeds::{ChildFeeds, ChildStream};
 use child_questions::ChildQuestions;
 use feed::{attach_response, Feed, ResumeFrom};
+use grant::OpenWith;
 pub(super) use guest::GuestInstalls;
 use hold::{Held, Hold};
 use idle_wake::IdleWatch;
@@ -208,8 +210,8 @@ use inputs::Inputs;
 use job_record::{JobOpening, SessionJobRecord};
 pub(super) use limit::SessionLimit;
 pub(super) use new::{Opener, RemoteStarter};
+use open::OpenedSession;
 pub(super) use open::{session_environment, Workspace};
-use open::{OpenWith, OpenedSession};
 use open_failed::open_failed;
 pub(super) use prompt_keys::KeyDigest;
 use prompt_keys::PromptKeys;
@@ -236,6 +238,8 @@ pub(super) struct Sessions {
     /// Lock order: a session's turn lock, then this; never the reverse.
     loaded: Mutex<HashMap<SessionId, Arc<LoadedSession>>>,
     choices: choices::Transactions,
+    /// The sessions being opened (see [`open_count`]).
+    open_count: open_count::OpenCount,
     /// The saved sessions being reopened, one at a time each, and those the
     /// idle unload or a delete is tearing down, which a reopen waits for. A
     /// delete holds a session's until its files are gone, so a reopen then
@@ -766,6 +770,7 @@ impl Sessions {
             jobs,
             loaded: Mutex::default(),
             choices: choices::Transactions::default(),
+            open_count: open_count::OpenCount::default(),
             reopening: ReopenLocks::default(),
             tree_reads: Default::default(),
             uploads: uploads::Batches::default(),

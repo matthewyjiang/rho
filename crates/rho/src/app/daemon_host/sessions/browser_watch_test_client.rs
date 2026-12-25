@@ -149,6 +149,7 @@ impl PersonTabs for Pointing {
         &self,
         _: String,
         _: BrowserInput,
+        _: u64,
     ) -> BoxFuture<'_, Result<Option<BrowserCursor>, Refused>> {
         Box::pin(async { Ok(Some(BrowserCursor::Pointer)) })
     }

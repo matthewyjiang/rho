@@ -46,7 +46,7 @@ use std::{
 
 use anyhow::Context;
 use rho_protocol::{
-    display::NotificationSubject, methods::SessionAttach, ClientEnvironment, ContentBlock,
+    display::NotificationSubject, methods::SessionAttachQueried, ClientEnvironment, ContentBlock,
     DetachReason, SessionAttachParams, SessionAttachResponse, SessionId, SessionNewParams,
     SessionOptions,
 };
@@ -588,9 +588,9 @@ impl DaemonSession {
                         // A lost connection never sends prompts or answers on
                         // a new unseen attachment.
                         let link = daemon.current().await.context(LOST)?;
-                        let response = link.ask::<SessionAttach>(&params).await?;
+                        let answer = link.ask::<SessionAttachQueried>(&params.into()).await?;
                         Ok(Reattached {
-                            response,
+                            answer,
                             relinked: None,
                         })
                     }));
@@ -848,13 +848,16 @@ async fn next_request_view(requests: &mut Option<DaemonRequests>) -> Option<Daem
 /// Starts the replay `response` begins and returns the views it makes. A
 /// tail keeps message/card state, but open prompts are rebuilt from the
 /// attach snapshot and replay, just as for a reset. `launch` is the switch
-/// the launch asked for, shown once the replay ends.
+/// the launch asked for, shown once the replay ends, as are the hooks the
+/// session runs without, `missing`.
 fn begin_replay(
     events: &mut DaemonEvents,
     response: &SessionAttachResponse,
+    missing: Vec<rho_protocol::MissingHook>,
     launch: Option<LaunchSwitch>,
 ) -> Vec<DaemonView> {
     let mut views = vec![events.replay(response.replay)];
+    events.missing_hooks = missing;
     if response.replay == rho_protocol::Replay::Reset {
         events.awaiting_persistent = true;
     }

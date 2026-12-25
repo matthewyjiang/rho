@@ -14,6 +14,7 @@ use super::{
     ids::{AccountId, ApplicationId, ChannelId, MessageId, ServerId},
     owed::{Answering, Limits, Say, Talk},
     service::{At, Refused},
+    there::FolderThere,
 };
 
 impl Channel {
@@ -24,6 +25,7 @@ impl Channel {
             server,
             accounts: BTreeMap::new(),
             can_read: BTreeSet::new(),
+            can_read_there: Vec::new(),
             noticed,
             waiting: Vec::new(),
             talk: None,
@@ -140,6 +142,9 @@ pub(super) struct Channel {
     pub(super) accounts: BTreeMap<AccountId, Account>,
     /// The folders the bot may read for this channel, besides its own.
     pub(super) can_read: BTreeSet<PathBuf>,
+    /// Those on linked machines.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(super) can_read_there: Vec<FolderThere>,
     /// Every @ up to this message, in the channel or a thread of it, was
     /// kept in `waiting` or was none.
     pub(super) noticed: MessageId,

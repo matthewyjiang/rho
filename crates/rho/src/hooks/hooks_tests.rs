@@ -71,7 +71,7 @@ timeout = "10s"
     }
 
     fn catalog(&self, trust: ProjectTrust) -> HookCatalog {
-        HookCatalog::discover(Some(self.home.path()), Some(self.project.path()), trust).unwrap()
+        HookCatalog::discover(Some(self.home.path()), Some(self.project.path()), trust)
     }
 
     fn edits(&self) -> String {
@@ -341,4 +341,81 @@ timeout = "10s"
         "the session boundary hook ran: {recorded}"
     );
     assert!(recorded.contains("\"runs\":1"));
+}
+
+// Covers: with nobody there, a session whose hooks may miss a blocking one
+// does not start, and names it; a person's starts and is told. A hook that
+// only observes stops neither.
+// Owner: hook start
+#[tokio::test]
+async fn a_missing_blocking_hook_stops_only_a_session_with_nobody_there() {
+    let entry = |on: &str| format!("version = 1\n\n[[hook]]\nid = \"wrong\"\non = \"{on}\"\n");
+    for (presence, on, starts) in [
+        (Presence::PersonThere, "before_tool_use", true),
+        (Presence::NobodyThere, "before_tool_use", false),
+        (Presence::NobodyThere, "after_tool_use", true),
+    ] {
+        let fixture = Fixture::new();
+        std::fs::write(fixture.project.path().join(".rho/hooks.toml"), entry(on)).unwrap();
+        let environment = SessionEnvironment::default().watched(Watch::new(presence));
+
+        let started = start_catalog(fixture.catalog(ProjectTrust::Trusted), environment.clone());
+
+        let told: Vec<_> = environment
+            .watch()
+            .missing()
+            .into_iter()
+            .map(|missing| missing.hook_id)
+            .collect();
+        let wrong = Some("wrong".to_owned());
+        assert_eq!(
+            (started.is_ok(), told),
+            (starts, if starts { vec![wrong] } else { vec![] }),
+            "{presence:?} {on}"
+        );
+        match started {
+            Ok(hooks) => {
+                let hooks = hooks.expect("a reload can run the hook once it is right");
+                hooks.shutdown(Duration::from_secs(10)).await;
+            }
+            Err(error) => assert!(error.to_string().contains("hook 'wrong'"), "{error}"),
+        }
+    }
+}
+
+// Covers: a session that runs the blocking hooks alone, as one that answers
+// in a Discord channel, still does after a reload of a file that was wrong.
+// A miss runs the user's commands on other people's messages.
+// Owner: hook reload
+#[tokio::test]
+async fn a_reload_brings_no_observing_hook_to_a_session_that_runs_none() {
+    let fixture = Fixture::new();
+    let file = fixture.project.path().join(".rho/hooks.toml");
+    let right = std::fs::read_to_string(&file).unwrap();
+    std::fs::write(&file, right.replacen("timeout = \"10s\"", "", 1)).unwrap();
+    let blocking = || {
+        let mut catalog = fixture.catalog(ProjectTrust::Trusted);
+        catalog.retain_blocking();
+        catalog
+    };
+    let environment = SessionEnvironment::default().watched(Watch::new(Presence::PersonThere));
+    let hooks = start_catalog(blocking(), environment.clone())
+        .unwrap()
+        .expect("a reload can run the hook once it is right");
+
+    std::fs::write(&file, right).unwrap();
+    let files = fixture.catalog(ProjectTrust::Trusted);
+    let report = HookSnapshot::checked(Some(&hooks), files.clone(), vec![]).session_report();
+    let listed: Vec<_> = report.hooks.into_iter().map(|hook| hook.id).collect();
+    assert_eq!(listed, ["project:deny-bash"], "what `/hooks` lists");
+    hooks.reload(files).unwrap();
+
+    assert_eq!(*hooks.engine().catalog(), blocking());
+    assert_eq!(
+        (blocking().len(), hooks.observer.is_none()),
+        (1, true),
+        "the one hook that denies"
+    );
+    assert_eq!(environment.watch().missing(), vec![]);
+    hooks.shutdown(Duration::from_secs(10)).await;
 }

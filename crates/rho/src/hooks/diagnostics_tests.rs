@@ -48,8 +48,7 @@ async fn the_session_report_types_each_hook_and_the_untrusted_file() {
         Some(home.path()),
         Some(project.path()),
         ProjectTrust::Untrusted,
-    )
-    .unwrap();
+    );
     let runtime = HookPipeline::start(
         catalog,
         SessionEnvironment::default(),
@@ -183,13 +182,14 @@ async fn a_report_tells_which_hooks_a_reload_or_only_a_reopen_loads() {
     for (started, now, expected) in cases {
         let pipeline = started.map(|hooks| {
             HookPipeline::start(
-                catalog(hooks).unwrap(),
+                catalog(hooks),
                 SessionEnvironment::default(),
                 rho_sdk::CancellationToken::new(),
             )
             .unwrap()
         });
-        let report = HookSnapshot::checked(pipeline.as_ref(), catalog(now)).session_report();
+        let report =
+            HookSnapshot::checked(pipeline.as_ref(), catalog(now), Vec::new()).session_report();
 
         let listed: Vec<_> = report
             .hooks

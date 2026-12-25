@@ -12,7 +12,7 @@ use crate::{
         daemon_host::{
             jobs::{JobRegistry, JobStore, TurnRecord},
             sessions::{
-                open::OpenWith,
+                grant::OpenWith,
                 reopen::FirstTurn,
                 test_sessions::{load, Load},
                 LoadedSession, Sessions,

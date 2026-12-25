@@ -8,8 +8,9 @@
 //! [`Executable::probe`]); from then on `rho/daemon/status` reports the
 //! upgrade pending, and the daemon keeps serving and taking new work until a
 //! check finds nothing the restart would cut short: no job in progress, no
-//! login, runtime install or guest pack install under way, and no loaded
-//! session with work of its own (see `Sessions::upgrade_blockers`). Jobs
+//! login, runtime install or guest pack install under way, no session being
+//! opened, and no loaded session with work of its own (see
+//! `Sessions::being_opened` and `Sessions::upgrade_blockers`). Jobs
 //! waiting for input count as in progress until a restarted daemon can ask
 //! again (#1660, #1661).
 //!
@@ -240,7 +241,7 @@ impl DaemonHost {
     /// job went in progress since the daemon was found idle, before the
     /// other checks, so a turn that began and ended meanwhile cannot leave
     /// work those checks missed. Background work and subagents both start in
-    /// a turn. A login, upload or settings change begun between the checks
+    /// a turn. A login, open, upload or settings change begun between the checks
     /// and the close can still be interrupted, as it would be by a stop.
     pub(super) fn claim_idle(&self) -> bool {
         let Some(idle) = self.jobs.idle() else {
