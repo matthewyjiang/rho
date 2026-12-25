@@ -5518,6 +5518,11 @@
           "type": "string"
         },
         {
+          "const": "shared_checks",
+          "description": "It says what a restore would allow ([`super::SharedSetup::restore`])\nand which machines still have to stop\n([`super::SharedSetup::stopping`]), and checks what the person saw\n([`super::SharedStopParams::allows`],\n[`super::SharedSetQuery::replaces`]). An earlier daemon leaves the\nfirst two out and ignores the others.\n\n# Next major\n\nNEXT_MAJOR(rho-protocol): drop the SharedChecks gate once every daemon that names SharedSetup does this.",
+          "type": "string"
+        },
+        {
           "const": "triggers",
           "description": "It keeps triggers and serves `rho/triggers/*`.\n\n# Next major\n\nNEXT_MAJOR(rho-protocol): drop the Triggers feature gate; every daemon keeps triggers.\n\nA daemon of an earlier minor does not serve the methods, so a client\ntells one that does by this name until then.",
           "type": "string"
@@ -26716,8 +26721,24 @@
       ],
       "type": "object"
     },
-    "SharedSetParams": {
-      "description": "`writer` is the receiving machine's current writer in both cases.",
+    "SharedRestore": {
+      "description": "What a restore would do here now.",
+      "properties": {
+        "allows": {
+          "description": "What it would allow that isn't allowed now, as in\n[`SharedChoice::allows`]. An app that can't show one of them doesn't\noffer the restore.",
+          "items": {
+            "$ref": "#/$defs/SharedEffect"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "allows"
+      ],
+      "type": "object"
+    },
+    "SharedSetQuery": {
+      "description": "What [`SHARED_SET`]'s params carry: [`SharedSetParams`], flat, and what\nthat enum's published variants cannot take in a protocol minor. Sent with\n[`super::SharedSetQueried`].\n\n# Next major\n\nNEXT_MAJOR(rho-protocol): fold SharedSetQuery::replaces into SharedSetParams::Edit and remove SharedSetQuery, SharedSetQueried and SettingsService::shared_set_query.",
       "oneOf": [
         {
           "description": "Stamp a change against all counts the person saw, concatenating\nconcurrent records' counts without removing duplicates. Refuse\na stale view with [`crate::ErrorCode::ConfigConflict`].",
@@ -26786,7 +26807,21 @@
           ],
           "type": "object"
         }
-      ]
+      ],
+      "properties": {
+        "replaces": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/SharedLocal"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The value here that the person saw, whatever an edit publishes: if\nthis machine's value or its revision is another now, the edit is\nrefused with [`crate::ErrorCode::ConfigConflict`] and\n[`SharedMoved::Local`]. Absent, nothing is checked. A delivery that\ncarries it is refused. A daemon that doesn't name\n[`super::DaemonFeature::SharedChecks`] ignores it."
+        }
+      },
+      "type": "object"
     },
     "SharedSettings": {
       "anyOf": [
@@ -26867,8 +26902,26 @@
           },
           "type": "array"
         },
+        "restore": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/SharedRestore"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "What [`SharedStopParams::undo`] would do now. Present, with nothing\nin it, when that would put nothing back. Absent while `can_undo` is\nfalse, which it is from seven days after the start, while the\nsettings can't be read, and from a daemon that doesn't name\n[`super::DaemonFeature::SharedChecks`]."
+        },
         "settings": {
           "$ref": "#/$defs/SharedSettings"
+        },
+        "stopping": {
+          "description": "The starts in `machines` that this machine holds a stop for, also\nafter it stopped itself: each stops once it hears of it, if it lets\nthe stop in. One that is connected and stays listed hasn't answered\nyet, or refused. A daemon that doesn't name\n[`super::DaemonFeature::SharedChecks`] leaves it out.",
+          "items": {
+            "$ref": "#/$defs/SharedWriter"
+          },
+          "type": "array"
         },
         "writer": {
           "anyOf": [
@@ -27017,6 +27070,16 @@
     },
     "SharedStopParams": {
       "properties": {
+        "allows": {
+          "description": "With `undo`, what the person was shown that it allows\n([`SharedSetup::restore`]), empty when that was nothing. If it would\nallow anything else now, it is refused with\n[`crate::ErrorCode::ConfigConflict`] and [`SharedMoved::Allows`]:\nnothing is written, and this machine goes on sharing. Absent, as from\nan app that doesn't know the field, nothing is checked. A daemon that\ndoesn't name [`super::DaemonFeature::SharedChecks`] ignores it.",
+          "items": {
+            "$ref": "#/$defs/SharedEffect"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        },
         "stop_others": {
           "description": "Other machines the person asked to stop, including sleeping ones.",
           "items": {
@@ -34473,7 +34536,7 @@
     },
     "rho/shared/set": {
       "params": {
-        "$ref": "#/$defs/SharedSetParams"
+        "$ref": "#/$defs/SharedSetQuery"
       },
       "result": {
         "$ref": "#/$defs/SharedItem"

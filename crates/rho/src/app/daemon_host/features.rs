@@ -47,6 +47,7 @@ fn always() -> BTreeSet<DaemonFeature> {
         DaemonFeature::RuntimeSignIn,
         DaemonFeature::SessionSeen,
         DaemonFeature::SetupModels,
+        DaemonFeature::SharedChecks,
         DaemonFeature::SharedSetup,
         DaemonFeature::StartedSessionReasoning,
         DaemonFeature::StartedSessionRuntimes,

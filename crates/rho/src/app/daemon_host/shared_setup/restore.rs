@@ -13,6 +13,14 @@ pub(super) struct Restore {
     pub(super) skipped: Vec<SettingKey>,
 }
 
+impl Restore {
+    /// What it allows that the setup in `snapshot`, which it was planned
+    /// for, doesn't.
+    pub(super) fn allows(&self, snapshot: &Snapshot) -> Vec<SharedEffect> {
+        snapshot.setup_allows(&self.next, &self.restored)
+    }
+}
+
 /// What a restore does to the config.toml in `snapshot`, all of it in one
 /// write.
 pub(super) fn planned_restore(active: &Active, snapshot: &Snapshot) -> Restore {

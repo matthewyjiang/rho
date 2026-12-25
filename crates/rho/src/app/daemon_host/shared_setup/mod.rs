@@ -10,6 +10,9 @@ mod records;
 mod registry;
 mod restore;
 #[cfg(test)]
+#[path = "restore_tests.rs"]
+mod restore_tests;
+#[cfg(test)]
 #[path = "saving_tests.rs"]
 pub(super) mod saving_tests;
 #[cfg(test)]
@@ -143,6 +146,11 @@ fn conflict() -> RpcError {
     )
 }
 
+/// [`conflict`], naming what isn't as the person saw it.
+fn moved(what: SharedMoved) -> RpcError {
+    conflict().with_data(serde_json::json!(what))
+}
+
 fn invalid(message: &str) -> RpcError {
     RpcError::new(ErrorCode::InvalidParams, message)
 }
@@ -180,7 +188,16 @@ impl State {
                 reason: self.unavailable(error),
             },
         };
-        view.can_undo = self.active.as_ref().is_some_and(Active::can_undo);
+        let undoable = self.active.as_ref().filter(|active| active.can_undo());
+        view.can_undo = undoable.is_some();
+        view.restore = (undoable.zip(read.as_ref().ok())).map(|(active, snapshot)| {
+            SharedRestore::new(planned_restore(active, snapshot).allows(snapshot))
+        });
+        let shares = |writer: &SharedWriter| self.peers.values().any(|peer| peer.writer == *writer);
+        view.stopping = (self.stops.iter())
+            .map(|stop| stop.target.clone())
+            .filter(shares)
+            .collect();
         view.machines.extend(self.peers.values().map(|peer| {
             let received = peer.received && self.active.is_some();
             SharedMachine::new(peer.writer.clone(), received)
@@ -365,6 +382,9 @@ impl SharedStore {
             // whole undo, leaving sharing on and the restoration retryable.
             let snapshot = registry::read(&self.config, active.recovery().as_deref()).await?;
             let plan = planned_restore(active, &snapshot);
+            if (params.allows).is_some_and(|shown| shown != plan.allows(&snapshot)) {
+                return Err(moved(SharedMoved::Allows));
+            }
             response.skipped = plan.skipped;
             if !plan.restored.is_empty() {
                 match snapshot
