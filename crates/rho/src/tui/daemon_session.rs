@@ -60,6 +60,7 @@ use super::{
     daemon_settings::DaemonSettings,
     daemon_settings_read::{load_settings, settings_loaded},
     model_switch::LaunchSwitch,
+    notification_card_render::fits_its_title,
 };
 use crate::{
     app::{
@@ -547,7 +548,7 @@ impl DaemonSession {
                     seq,
                     event,
                     origin,
-                    subject,
+                    notification,
                     ..
                 }) => {
                     let part = attachment.position.observe(seq);
@@ -566,9 +567,12 @@ impl DaemonSession {
                         _ => {}
                     }
                     let mapped = attachment.events.map(event, origin.map(|origin| *origin));
-                    views.extend(match subject.as_deref() {
-                        Some(NotificationSubject::ProjectHooks) => {
+                    views.extend(match notification.as_deref() {
+                        Some(info) if info.subject == NotificationSubject::ProjectHooks => {
                             mapped.into_iter().map(DaemonView::hooks_off).collect()
+                        }
+                        Some(info) if fits_its_title(info) => {
+                            mapped.into_iter().map(DaemonView::on_one_line).collect()
                         }
                         _ => mapped,
                     });

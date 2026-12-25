@@ -551,12 +551,21 @@ const BOARD_STEPS: &[Step] = &[
         text: r#"surface action delivered: answer choice="keyring""#,
         timeout: STREAM,
     },
+    Step::Phase("the_answer_is_one_line_that_opens"),
+    Step::AssertText("↳ Second item: Keyring"),
+    Step::AssertTextGone("on surface board"),
+    Step::Key(Key::Esc),
+    Step::Key(Key::Ctrl('o')),
+    Step::WaitText {
+        text: "on surface board",
+        timeout: STREAM,
+    },
     Step::ExitCommand,
 ];
 
 pub(super) const BOARD: Scenario = Scenario::new(
     "surface_board",
-    "An open item and the keyboard on its answer stay when another item goes",
+    "An open item and the keyboard on its answer stay when another item goes, and the answer shows",
     TALL,
     BOARD_STEPS,
     /*smoke*/ false,
