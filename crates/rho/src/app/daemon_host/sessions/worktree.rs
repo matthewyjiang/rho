@@ -38,7 +38,8 @@
 //! back once removed.
 //!
 //! What the daemon removes unasked, any of these, also stays while any session
-//! worked in it lately (see [`super::worktree_used`]).
+//! worked in it lately, and while it has commits on no branch (see
+//! [`super::worktree_used`]).
 //!
 //! A folder in the directory that holds worktrees of several repositories is
 //! checked, removed and added back as one (see [`super::worktree_folder`]).
@@ -102,9 +103,9 @@ const WORKTREE_PRUNE_AFTER_START: Duration = Duration::from_secs(60);
 /// What a cleanup pass does with the worktrees it may remove.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(in crate::app::daemon_host) enum Prune {
-    /// Nobody asked, as in the daemon's own pass: removes those no session
-    /// worked in for [`QUIET_BEFORE_DAILY`] ([`Sessions::keeps_used`]), and
-    /// skips the rest unreported.
+    /// Nobody asked, as in the daemon's own pass: removes those
+    /// [`Sessions::keeps_unasked`] doesn't keep, and skips unreported those a
+    /// session worked in within [`QUIET_BEFORE_DAILY`].
     Unasked,
     /// A person's request: removes them all now.
     Now,
@@ -554,14 +555,25 @@ impl Sessions {
             return failed(STOPPING);
         };
         let removable = self.unless_stopping(self.removable(worktree, job, &checked));
-        let Removable { base, folder, seen } =
-            match removable.await.unwrap_or_else(|| Err(failed(STOPPING))) {
-                Ok(removable) => removable,
-                Err(kept) => return kept,
-            };
+        let Removable {
+            base,
+            folder,
+            survey,
+        } = match removable.await.unwrap_or_else(|| Err(failed(STOPPING))) {
+            Ok(removable) => removable,
+            Err(kept) => return kept,
+        };
         // Last, so that nothing slow is between it and the removal.
         let used = match prune {
-            Prune::Unasked => self.keeps_used(path, quiet_since(), /*but*/ None).await,
+            Prune::Unasked => {
+                self.keeps_unasked(
+                    path,
+                    (folder, &survey.loss),
+                    quiet_since(),
+                    /*but*/ None,
+                )
+                .await
+            }
             Prune::Now | Prune::DryRun => None,
         };
         if let Some(kept) = used {
@@ -575,7 +587,7 @@ impl Sessions {
         if let Some(kept) = self.keeps_unowned(path, job, folder) {
             return kept;
         }
-        let deleted = match self.take_folder(path, folder, seen, job).await {
+        let deleted = match self.take_folder(path, folder, &survey.seen, job).await {
             Ok(deleted) => deleted,
             Err(not_taken) => return kept_by_failing(path, not_taken),
         };
@@ -634,7 +646,7 @@ impl Sessions {
             WorktreeVerdict::Merged { base } => Ok(Removable {
                 base,
                 folder,
-                seen: &survey.seen,
+                survey,
             }),
             kept => Err(kept),
         }
@@ -697,9 +709,8 @@ pub(super) struct Removable<'a> {
     /// What has its changes.
     pub(super) base: String,
     folder: &'a Folder,
-    /// Stands for what the check found in it, as [`super::worktree_delete`]
-    /// says.
-    seen: &'a str,
+    /// What the check found in it.
+    survey: &'a Survey,
 }
 
 /// Why a prune keeps the worktrees it did not get to.

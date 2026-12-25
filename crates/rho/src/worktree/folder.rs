@@ -602,7 +602,7 @@ impl Linked {
 
     /// How many commits `head` has that are on no other branch, tag or
     /// remote branch.
-    async fn commits(&self, head: &Head) -> Result<u64, WorktreeError> {
+    pub(super) async fn commits(&self, head: &Head) -> Result<u64, WorktreeError> {
         let own = head.branch().map(|branch| format!("--exclude={branch}"));
         let args = ["rev-list", "--count", head.commit(), "--not"]
             .into_iter()

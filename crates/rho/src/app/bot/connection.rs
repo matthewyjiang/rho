@@ -282,6 +282,7 @@ impl Bots {
                 live.reading.remove(id);
                 continue;
             };
+            live.unwritable.remove(id);
             // Tried again, as it may be readable now.
             if live.unreadable.remove(id).is_some() {
                 self.tell_changed();

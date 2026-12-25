@@ -19,6 +19,7 @@ use serde_json::{json, Value};
 use super::{ask, job_of, native, started};
 use crate::{
     devices::{serve_bridge_at, serve_restartable_bridge},
+    gate::Gate,
     mcp::{
         bash, call, http_client, http_server, rotate, stdio_server, McpClient, Sandbox, BLOCKED,
     },
@@ -254,6 +255,8 @@ impl Linked {
     }
 }
 
+#[path = "daemon_mcp_native_mesh_history.rs"]
+mod history;
 #[path = "daemon_mcp_native_mesh_machine.rs"]
 mod machine;
 #[path = "daemon_mcp_native_mesh_notices.rs"]
@@ -263,7 +266,6 @@ mod notices;
 mod servers;
 #[path = "daemon_mcp_native_mesh_switch.rs"]
 mod switch;
-use switch::Gate;
 
 /// The id on `b` of the session `qualified` names there.
 fn on_b(qualified: &SessionId) -> SessionId {

@@ -44,6 +44,14 @@ fn pressed(surface: &str, component: &str, name: &str) -> Value {
     })
 }
 
+/// What pressing [`CONFIRM`]'s button answers.
+fn merge() -> SurfaceAnswer {
+    SurfaceAnswer {
+        question: None,
+        reply: "Merge".to_owned(),
+    }
+}
+
 /// The id of the component of `content` that is a `kind`.
 fn component_id(content: &SurfaceContent, kind: &str) -> String {
     content.messages[0]["createSurface"]["components"]
@@ -113,6 +121,7 @@ fn an_action_whose_call_stopped_waiting_is_kept_for_a_turn() {
         vec![SurfaceAction {
             surface: "s".to_owned(),
             action: pressed("s", &button, "merge")["action"].clone(),
+            answers: vec![merge()],
         }]
     );
 }
@@ -183,6 +192,7 @@ async fn a_waiting_call_gets_the_next_action_on_a_surface_already_shown() {
             Some(SurfaceAction {
                 surface: "s".to_owned(),
                 action: pressed("s", &button, "merge")["action"].clone(),
+                answers: vec![merge()],
             }),
             Vec::new(),
         )
@@ -208,6 +218,7 @@ fn an_action_a_cancelled_call_already_had_is_kept_for_a_turn() {
         vec![SurfaceAction {
             surface: "s".to_owned(),
             action: pressed("s", &button, "merge")["action"].clone(),
+            answers: vec![merge()],
         }]
     );
 }

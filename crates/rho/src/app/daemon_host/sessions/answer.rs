@@ -39,6 +39,11 @@ impl Sessions {
             }
             answer => {
                 session.change_inputs(|inputs| {
+                    if let Some(answered) =
+                        inputs.answer_bot_approval(request, &answer, fingerprint)?
+                    {
+                        return self.settle_bot_approval(&session, request, answered);
+                    }
                     let asker = inputs.answer(request, answer, fingerprint)?;
                     // A person's: no agent's connection may call this. The
                     // answer is sent as this change ends, so the turn is

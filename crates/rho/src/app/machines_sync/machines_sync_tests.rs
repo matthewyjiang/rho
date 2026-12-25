@@ -4,14 +4,15 @@ use pretty_assertions::assert_eq;
 use rho_protocol::{
     methods::{
         SharedChoice, SharedClassifier, SharedCount, SharedEffect, SharedFollowParams, SharedItem,
-        SharedLocal, SharedMachine, SharedOnlyHereParams, SharedRecord, SharedSetParams,
-        SharedSettings, SharedSetup, SharedStatus, SharedUnavailable, SharedValue, SharedWriter,
+        SharedLocal, SharedMachine, SharedOnlyHereParams, SharedRecord, SharedRestore,
+        SharedSetParams, SharedSetQuery, SharedSettings, SharedSetup, SharedStatus,
+        SharedUnavailable, SharedValue, SharedWriter,
     },
     DaemonId, DaemonIdentity, LinkGrant, LinkState, LinkedMachine, ModelSelection, SettingChange,
     SettingKey, SettingValue,
 };
 
-use super::{decision::Request, steps::may_yet_tell, view::Side, *};
+use super::{decision::Request, restore::NoRestore, steps::may_yet_tell, view::Side, *};
 use crate::permission::PermissionMode;
 
 const HERE: &str = "67e55044-10b1-426f-9247-bb680e5fe0c8";
@@ -21,7 +22,7 @@ const FAR: &str = "0b4e7a1c-2d3f-4a5b-8c6d-7e8f9a0b1c2d";
 
 const THRESHOLD: &str = "compaction.compact_threshold_percent";
 const TARGET: &str = "compaction.compact_target_percent";
-const TIMEOUT: &str = "questionnaire.timeout_seconds";
+pub(super) const TIMEOUT: &str = "questionnaire.timeout_seconds";
 const NEWER: &str = "behavior.from_a_newer_rho";
 
 fn writer(id: &str) -> SharedWriter {
@@ -56,7 +57,7 @@ fn record(item: &str, by: &str, value: SharedValue) -> SharedRecord {
 }
 
 /// `key` as the daemon tells it, where no value allows anything new.
-fn item(
+pub(super) fn item(
     key: &str,
     here: Option<SharedValue>,
     records: Vec<SharedRecord>,
@@ -97,7 +98,7 @@ fn mode(from: &str, to: &str) -> SharedEffect {
 }
 
 /// workstation, linked with mac.
-fn view(items: Vec<SharedItem>) -> View {
+pub(super) fn view(items: Vec<SharedItem>) -> View {
     let mac = LinkedMachine::new(
         DaemonIdentity::new(DaemonId::new(MAC).unwrap(), "mac"),
         "mac",
@@ -417,14 +418,17 @@ fn each_decision_asks_for_exactly_what_the_person_saw() {
     let counts = |records: &[&SharedRecord]| -> Vec<SharedCount> {
         records.iter().flat_map(|r| r.counts.clone()).collect()
     };
-    let publish = |value: &SharedValue, seen, local| {
-        Request::Publish(SharedSetParams::Edit {
+    let publish = |value: &SharedValue, seen, local: Option<SharedLocal>| {
+        // What it doesn't publish from here, it names as what it replaces.
+        let replaces = (local.is_none()).then(|| self::local(here.clone()));
+        let edit = SharedSetParams::Edit {
             writer: writer(HERE),
             item: SettingKey::new(TIMEOUT),
             seen,
             value: value.clone(),
             local,
-        })
+        };
+        Request::Publish(SharedSetQuery::new(edit, replaces))
     };
     let one = |status| item(TIMEOUT, Some(here.clone()), vec![from_mac.clone()], status);
     let effects = vec![mode("supervised", "bypass")];
@@ -835,35 +839,50 @@ fn a_connected_machine_whose_rho_cannot_sync_is_not_waited_for() {
     );
 }
 
-// Covers: a restore is said to bring Bypass back only where it can: not on a
-// machine that is in Bypass, or whose mode syncing never settled. While the
-// settings can't be read, it may.
+/// `view` in the seven days in which it can be restored.
+pub(super) fn restorable(mut view: View) -> View {
+    view.setup.can_undo = true;
+    view
+}
+
+// Covers: a restore is offered only where a person can be told all it allows:
+// not with an effect this rho has no name for, nor while the settings can't
+// be read, nor after seven days.
 // Owner: the view every client shows.
 #[test]
-fn a_restore_names_bypass_only_where_it_may_come_back() {
-    const MODE: &str = "behavior.permission_mode";
-    let says = |here: &str, settled_here: bool| {
-        let value = vec![SettingChange::Set {
-            key: SettingKey::new(MODE),
-            value: SettingValue::Text(here.to_owned()),
-        }];
-        let mut mode = item(MODE, Some(value), vec![], SharedStatus::Following);
-        if !settled_here {
-            mode.local.as_mut().unwrap().revision = None;
-        }
-        view(vec![mode]).restore_allows().is_some()
+fn a_restore_is_offered_only_with_all_it_allows() {
+    let offered = |allows: Vec<SharedEffect>| {
+        let mut view = restorable(view(vec![]));
+        view.checks = true;
+        view.setup.restore = Some(SharedRestore::new(allows));
+        view
     };
-    let mut unreadable = view(vec![]);
+    let bypass = || mode("supervised", "bypass");
+    let mut unreadable = offered(vec![]);
+    unreadable.setup.restore = None;
     unreadable.setup.settings = SharedSettings::Unavailable {
         reason: SharedUnavailable::Saving,
     };
+    let mut late = offered(vec![]);
+    late.setup.can_undo = false;
+    let said = [
+        offered(vec![]),
+        offered(vec![bypass(), bypass()]),
+        offered(vec![bypass(), SharedEffect::Unknown]),
+        offered(vec![mode("supervised", "a newer mode")]),
+        unreadable,
+        late,
+    ]
+    .map(|view| view.restore().map(|allows| allows.len()));
     assert_eq!(
+        said,
         [
-            says("supervised", true),
-            says("bypass", true),
-            says("supervised", false),
-            unreadable.restore_allows().is_some(),
-        ],
-        [true, false, false, true]
+            Ok(0),
+            Ok(2),
+            Err(NoRestore::UpdateRequired),
+            Err(NoRestore::UpdateRequired),
+            Err(NoRestore::Unreadable(Unreadable::StillSaving)),
+            Err(NoRestore::Expired),
+        ]
     );
 }

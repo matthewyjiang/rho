@@ -8,6 +8,7 @@
 use rho_protocol as wire;
 
 use super::{Feed, FeedState};
+use crate::app::bot::asked_by_bot;
 
 /// A waiting spell the feed started: the session's `number`th, begun by
 /// `request`. Only the feed numbers spells, so only it makes one.
@@ -21,7 +22,8 @@ impl Feed {
     /// [`Self::publish`]es `events`, a change of the session's input
     /// requests, and returns the waiting spell the change started, if it
     /// started one: the session went from no open request waiting on the
-    /// person to one ([`wire::InputRequest::for_person`]).
+    /// person to one ([`wire::InputRequest::for_person`]). What the bot asks
+    /// can wait for days, so it holds back no spell of a turn's request.
     pub(in crate::app::daemon_host::sessions) fn publish_inputs(
         &self,
         events: impl IntoIterator<Item = wire::SessionEvent>,
@@ -89,25 +91,38 @@ impl FeedState {
         &mut self,
         events: impl IntoIterator<Item = wire::SessionEvent>,
     ) -> Option<Spell> {
-        let was_waiting = self.inputs.values().any(wire::InputRequest::for_person);
+        let bot_waited = self.waits_on_person(Asks::Bot).is_some();
+        let turn_waited = self.waits_on_person(Asks::Turn).is_some();
         for event in events {
             self.push(event);
         }
-        if was_waiting {
+        if turn_waited {
             return None;
         }
-        // Begun by the oldest request that waits on the person.
-        let request = self
-            .inputs
-            .values()
-            .find(|request| request.for_person())
-            .cloned()?;
+        let of_turn = self.waits_on_person(Asks::Turn);
+        let of_bot = || self.waits_on_person(Asks::Bot).filter(|_| !bot_waited);
+        let request = of_turn.or_else(of_bot)?.clone();
         self.spells += 1;
         Some(Spell {
             number: self.spells,
             request,
         })
     }
+
+    /// The oldest request `by` such that waits on the person.
+    fn waits_on_person(&self, by: Asks) -> Option<&wire::InputRequest> {
+        self.inputs.values().find(|request| {
+            let of_bot = asked_by_bot(&request.ask).is_some();
+            request.for_person() && of_bot == (by == Asks::Bot)
+        })
+    }
+}
+
+/// Who asks: the machine's bot, or a turn or anything else of the session.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Asks {
+    Bot,
+    Turn,
 }
 
 #[cfg(test)]

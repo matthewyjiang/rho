@@ -194,7 +194,8 @@ than transactionally atomic across registries:
 5. binary assets and the Arch and Fedora package **builds** start after the
    app draft tag exists, beside crate publication
 6. Arch and Fedora package **publication** to mjiang-extras starts only after
-   crates succeed
+   crates succeed, and its jobs pass only once the public repositories have the
+   new version
 7. the app GitHub release is undrafted only after crates succeed and every
    binary asset uploads; package publication stays asynchronous and does not
    block that flip

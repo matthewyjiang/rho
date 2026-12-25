@@ -42,9 +42,9 @@ use crate::{
 };
 
 use super::{
+    file_limit,
     list_dir::{list_directory, ListDir},
     read_file::{read_file_content, read_file_display_content, ReadFile},
-    read_limit,
     write_file::{write_file_content, WriteFile},
 };
 
@@ -56,6 +56,7 @@ pub(crate) fn build_edit_sdk_tool(
     mutation_observer: Option<Arc<dyn crate::WorkspaceMutationObserver>>,
     host_files: Option<Arc<dyn crate::HostTextFiles>>,
     seen_files: crate::SeenFiles,
+    limit: Option<Arc<dyn crate::FileLimit>>,
 ) -> Arc<dyn Tool> {
     edit::build_sdk_tool(
         format,
@@ -63,6 +64,7 @@ pub(crate) fn build_edit_sdk_tool(
         mutation_observer,
         host_files,
         seen_files,
+        limit,
     )
 }
 
@@ -85,7 +87,7 @@ pub(super) struct ReadFileTool {
     pub(super) max_output_bytes: usize,
     pub(super) host_files: Option<Arc<dyn crate::HostTextFiles>>,
     pub(super) seen_files: crate::SeenFiles,
-    pub(super) limit: Option<Arc<dyn crate::ReadLimit>>,
+    pub(super) limit: Option<Arc<dyn crate::FileLimit>>,
 }
 
 pub(super) struct WriteFileTool {
@@ -93,6 +95,7 @@ pub(super) struct WriteFileTool {
     pub(super) mutation_observer: Option<Arc<dyn crate::WorkspaceMutationObserver>>,
     pub(super) host_files: Option<Arc<dyn crate::HostTextFiles>>,
     pub(super) seen_files: crate::SeenFiles,
+    pub(super) limit: Option<Arc<dyn crate::FileLimit>>,
 }
 
 #[derive(Deserialize)]
@@ -200,7 +203,7 @@ impl Tool for ReadFileTool {
             check_preparation_cancelled(&context)?;
             let args: ReadArgs = parse_args(invocation.into_arguments())?;
             let workspace = preparation_workspace(&context)?.clone();
-            let resolved = read_limit::resolve(&workspace, &args.path, self.limit.as_ref()).await?;
+            let resolved = file_limit::resolve(&workspace, &args.path, self.limit.as_ref()).await?;
             let metadata =
                 path_start_metadata(&serde_json::json!({"path": args.path}), OperationKind::Read);
             Ok(PreparedToolInvocation::resource_aware(
@@ -291,9 +294,8 @@ impl Tool for WriteFileTool {
             check_preparation_cancelled(&context)?;
             let args: WriteArgs = parse_args(invocation.into_arguments())?;
             let workspace = preparation_workspace(&context)?.clone();
-            let resolved = workspace
-                .resolve_for_write(&args.path)
-                .map_err(map_path_error)?;
+            let resolved =
+                file_limit::resolve_for_write(&workspace, &args.path, self.limit.as_ref()).await?;
             let mut capabilities = vec![path_request(&resolved, PathCapability::Write, "write")];
             if resolved.state() == WorkspacePathState::Existing {
                 capabilities.push(path_request(&resolved, PathCapability::Read, "write"));

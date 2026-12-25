@@ -971,6 +971,23 @@ fn a_session_is_found_once_through_either_name_of_the_home() {
     );
 }
 
+// Covers: agents searching at once must get an answer that says it may be
+// behind, not an error, while another search refreshes the index. Owner:
+// sessions tool lookup.
+#[test]
+fn a_busy_index_answers_and_says_it_may_be_behind() {
+    let busy =
+        rusqlite::Error::SqliteFailure(rusqlite::ffi::Error::new(rusqlite::ffi::SQLITE_BUSY), None);
+
+    let answered = or_behind(Err(busy.into())).unwrap();
+
+    assert_eq!(
+        serde_json::to_value(answered).unwrap()["may_miss_recent"],
+        true
+    );
+    assert!(or_behind(Err(anyhow::anyhow!("sessions indexing cancelled"))).is_err());
+}
+
 // Covers: the bot's chat that can't find what was said in its channels, or
 // takes it for its person's words; the chat or a channel found by any other
 // session's search

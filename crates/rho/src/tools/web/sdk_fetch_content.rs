@@ -239,7 +239,7 @@ impl TargetPlan {
                         process_environment: options.process_environment,
                         store: options.store,
                     },
-                )));
+                )?));
             }
             let api_url = github::api_url(&target);
             return Ok(Self::GitHubApi(GitHubApiPlan {

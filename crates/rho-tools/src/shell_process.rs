@@ -161,6 +161,9 @@ pub(crate) struct ShellOutcome {
     pub(crate) process: ProcessResult,
 }
 
+/// How the text of a command that ran out of time starts.
+pub(crate) const TIMED_OUT: &str = "command timed out";
+
 /// Dropped output kept per stream: enough for the end the model reads, and to
 /// fill one hook payload field ([`ShellOutcome::process`]) at its default bound.
 fn stream_tail(max_output_bytes: usize) -> StreamTail {
@@ -544,7 +547,7 @@ pub(crate) fn timeout_error(
     timeout: Duration,
     max_output_bytes: usize,
 ) -> ToolError {
-    let notice = format!("command timed out after {}s", timeout.as_secs());
+    let notice = format!("{TIMED_OUT} after {}s", timeout.as_secs());
     if stdout.is_empty() && stderr.is_empty() {
         return ToolError::Message(notice);
     }
@@ -636,7 +639,8 @@ pub fn parse_shell_content(content: &str) -> ShellContent {
         return parsed;
     }
 
-    // It is about the tool's data, not the command, and would hide the labels.
+    // They are for the model, not about the command, and would hide the labels.
+    let content = crate::rtk::note::without_note(content);
     let content = crate::rendered::without_dropped_data_note(content);
     let (notice, rest) = split_shell_notice(content);
     parsed.notice = notice;
@@ -662,7 +666,7 @@ fn split_shell_notice(content: &str) -> (Option<String>, &str) {
     {
         return (Some(notice.to_string()), &content[notice.len() + 2..]);
     }
-    if content.starts_with("command timed out") {
+    if content.starts_with(TIMED_OUT) {
         if let Some((notice, rest)) = content.split_once("\n\n") {
             return (Some(notice.to_string()), rest);
         }

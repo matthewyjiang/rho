@@ -258,6 +258,10 @@ mod sync;
 #[cfg(unix)]
 #[path = "support/daemon_devices.rs"]
 mod devices;
+// Unix: it stands before a bridge `devices` sets up.
+#[cfg(unix)]
+#[path = "support/daemon_gate.rs"]
+mod gate;
 #[cfg(unix)]
 #[path = "support/daemon_limits.rs"]
 mod limits;

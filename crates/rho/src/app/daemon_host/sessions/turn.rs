@@ -785,7 +785,10 @@ async fn run_turn(
     // A turn builds a large future; keep it on the heap.
     let ended = Box::pin(runtime.run_prompt_turn(view, &scope, turn, config)).await?;
     Ok(match ended {
-        TurnOutcome::Completed(run) => Ran::Completed(outcome::finished(&run)),
+        TurnOutcome::Completed(run) => {
+            view.session.channel_turn_stopped(run.stop_reason());
+            Ran::Completed(outcome::finished(&run))
+        }
         TurnOutcome::Cancelled => Ran::Cancelled,
     })
 }

@@ -88,6 +88,7 @@ fn enums_marked_open_read_unknown_values_as_unknown() {
             "BackgroundStatus",
             reads_as(unseen(), BackgroundStatus::Unknown),
         ),
+        ("BotAction", reads_as(unseen_kind(), BotAction::Unknown)),
         (
             "BotConnection",
             reads_as(unseen_kind(), BotConnection::Unknown),
@@ -186,6 +187,7 @@ fn enums_marked_open_read_unknown_values_as_unknown() {
         ("DeviceKind", reads_as(unseen(), DeviceKind::Unknown)),
         ("DiffRowKind", reads_as(unseen(), DiffRowKind::Unknown)),
         ("ExcerptRole", reads_as(unseen(), ExcerptRole::Unknown)),
+        ("ForgeDiff", reads_as(unseen_kind(), ForgeDiff::Unknown)),
         ("ForgeKind", reads_as(unseen_kind(), ForgeKind::Unknown)),
         (
             "ForgePullRequestAction",
@@ -246,6 +248,7 @@ fn enums_marked_open_read_unknown_values_as_unknown() {
         ("JobKind", reads_as(unseen(), JobKind::Unknown)),
         ("JobState", reads_as(unseen(), JobState::Unknown)),
         ("JoinOutcome", reads_as(unseen_kind(), JoinOutcome::Unknown)),
+        ("LeftOutWhy", reads_as(unseen(), LeftOutWhy::Unknown)),
         ("LimitsFailure", reads_as(unseen(), LimitsFailure::Unknown)),
         ("LimitsOrigin", reads_as(unseen(), LimitsOrigin::Unknown)),
         (
@@ -436,6 +439,10 @@ fn enums_marked_open_read_unknown_values_as_unknown() {
         (
             "PullRequestState",
             reads_as(unseen(), PullRequestState::Unknown),
+        ),
+        (
+            "PullRequestThreadSide",
+            reads_as(unseen(), PullRequestThreadSide::Unknown),
         ),
         (
             "PullRequestThreadState",
