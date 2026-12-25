@@ -39,6 +39,16 @@ impl ConfigRepository {
             .unwrap_or_else(Config::default_path)
     }
 
+    /// [`Self::configured_path`], from the current directory when relative.
+    pub(crate) fn absolute_path(&self) -> anyhow::Result<PathBuf> {
+        let path = self.configured_path()?;
+        if path.is_absolute() {
+            Ok(path)
+        } else {
+            Ok(std::env::current_dir()?.join(path))
+        }
+    }
+
     pub(crate) fn load(&self) -> anyhow::Result<Config> {
         Config::load(self.path.clone())
     }
