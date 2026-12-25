@@ -46,7 +46,7 @@ pub enum BotCommand {
         level: Option<BotLevelName>,
     },
     /// Let the bot read a folder for a channel. A lead's is its folder in
-    /// Rho's `leads`.
+    /// Rho's `leads`. One on a linked machine is `machine:folder`.
     CanRead {
         /// An added channel: its name or its id.
         channel: String,
@@ -97,6 +97,4 @@ pub enum BotLevelName {
     None,
     /// Can ask.
     Ask,
-    /// Can start work, once you approve it.
-    Work,
 }

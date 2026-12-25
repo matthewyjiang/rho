@@ -27,8 +27,10 @@ use rho_protocol::{ErrorCode, RpcError};
 use rho_sdk::SessionId;
 
 use super::{
+    grant::OpenWith,
     keyed_locks::{KeyGuard, KeyedLocks},
-    open::{config_for_saved, open_session, OpenWith, Opening, OpensUnder},
+    open::{config_for_saved, open_session, Opening, OpensUnder},
+    open_count::CountedOpen,
     open_failed,
     store::{store_blocking, store_failed},
     worktree::{Restore, Restored},
@@ -68,12 +70,13 @@ impl Sessions {
         if let Some(session) = self.loaded().get(&id) {
             return Ok(Arc::clone(session));
         }
+        let open = self.begin_open();
         let _reopening = self.reopening.lock(&id).await;
         // A request that held the lock first may have opened it.
         let loaded = self.loaded().get(&id).cloned();
         match loaded {
             Some(session) => Ok(session),
-            None => self.reopen(&id, with, first, /*within*/ None).await,
+            None => self.reopen(&open, &id, with, first, /*within*/ None).await,
         }
     }
 
@@ -124,9 +127,13 @@ impl Sessions {
     /// Reopens saved session `id` from its file, with what `with` brings,
     /// and records its turns on the session's last job, or a new one when
     /// no daemon has run it. One no client opens runs on its own model, in
-    /// no more permissive a mode than `within` (see `unattended.rs`).
+    /// no more permissive a mode than `within` (see `unattended.rs`). The
+    /// caller counts the open from before it waits for the session's reopen
+    /// lock, or, if it unloads the session itself, from before that: an
+    /// unloaded session is counted nowhere else.
     pub(super) async fn reopen(
         &self,
+        _open: &CountedOpen<'_>,
         id: &SessionId,
         with: &OpenWith,
         first: FirstTurn,

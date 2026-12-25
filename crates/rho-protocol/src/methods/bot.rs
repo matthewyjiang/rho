@@ -10,7 +10,7 @@ use std::path::PathBuf;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
-use super::{SecretValue, SessionId};
+use super::{DaemonId, DaemonIdentity, SecretValue, SessionId};
 
 /// Read the bot, and follow it: from then on the connection hears
 /// [`BOT_CHANGED`].
@@ -227,12 +227,11 @@ pub struct BotChannel {
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub missing: bool,
     /// The permission the bot needs there and doesn't have, as Discord calls
-    /// it. Until it does, the @s wait.
+    /// it. Until it can read the channel's history, the @s wait.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub lacks: Option<String>,
     /// The session that answers here now; absent until someone first @s the
-    /// bot or it is opened. Another takes its place once an account that had
-    /// no access gets a level.
+    /// bot or it is opened.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub session: Option<SessionId>,
 }
@@ -310,16 +309,31 @@ pub enum BotLevel {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[non_exhaustive]
 pub struct BotFolder {
+    /// Its path, on `machine` if there is one.
     pub path: PathBuf,
+    /// The linked machine it is on, by the name it had last. Absent for one
+    /// on the daemon's own.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub machine: Option<DaemonIdentity>,
     /// The name of the lead whose folder it is, if it is one's.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub lead: Option<String>,
 }
 
 impl BotFolder {
-    /// Builds it from each of its fields.
+    /// One on the daemon's own machine.
     pub fn new(path: PathBuf, lead: Option<String>) -> Self {
-        Self { path, lead }
+        Self {
+            path,
+            machine: None,
+            lead,
+        }
+    }
+
+    /// The same path on the linked machine `machine`.
+    pub fn on(mut self, machine: DaemonIdentity) -> Self {
+        self.machine = Some(machine);
+        self
     }
 }
 
@@ -554,18 +568,30 @@ pub struct BotChannelCanReadParams {
     /// The channel's id.
     pub channel: String,
     /// An absolute path. A folder of Rho's own is refused, except a lead's.
+    /// On a linked `machine` it may also start with `~`, its home there.
     pub path: PathBuf,
+    /// The linked machine the folder is on, which has to name
+    /// [`super::DaemonFeature::LinkedBot`]. Absent for the daemon's own.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub machine: Option<DaemonId>,
     /// Whether the bot may read it from now on.
     pub allowed: bool,
 }
 
 impl BotChannelCanReadParams {
-    /// Builds it from each of its fields.
+    /// For a folder on the daemon's own machine.
     pub fn new(channel: impl Into<String>, path: PathBuf, allowed: bool) -> Self {
         Self {
             channel: channel.into(),
             path,
+            machine: None,
             allowed,
         }
+    }
+
+    /// For `path` on the linked machine `machine`.
+    pub fn on(mut self, machine: DaemonId) -> Self {
+        self.machine = Some(machine);
+        self
     }
 }

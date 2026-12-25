@@ -8,8 +8,9 @@
 //! [`Executable::probe`]); from then on `rho/daemon/status` reports the
 //! upgrade pending, and the daemon keeps serving and taking new work until a
 //! check finds nothing the restart would cut short: no job in progress, no
-//! login, runtime install or guest pack install under way, and no loaded
-//! session with work of its own (see `Sessions::upgrade_blockers`). Jobs
+//! login, runtime install or guest pack install under way, no session being
+//! opened, and no loaded session with work of its own (see
+//! `Sessions::being_opened` and `Sessions::upgrade_blockers`). Jobs
 //! waiting for input count as in progress until a restarted daemon can ask
 //! again (#1660, #1661).
 //!
@@ -54,6 +55,9 @@ pub(super) struct Upgrades {
     newer_client: Mutex<Option<String>>,
     /// Wakes the watch once such a client said hello.
     heard_newer: Notify,
+    /// The rho a restart runs in place of the one at the daemon's path, once
+    /// an update put it elsewhere.
+    moved_to: Mutex<Option<PathBuf>>,
 }
 
 /// Where the watch stands between checks.
@@ -159,7 +163,7 @@ impl Upgrades {
 impl DaemonHost {
     /// The rho a restart runs, when it is not the one at the daemon's path.
     pub(in crate::app) fn moved_to(&self) -> Option<PathBuf> {
-        lock(&self.moved_to).clone()
+        lock(&self.upgrades.moved_to).clone()
     }
 
     /// Restarts the daemon once `executable` was replaced and nothing would
@@ -227,7 +231,7 @@ impl DaemonHost {
             return false;
         };
         let landed = service.follow(landed).await;
-        *lock(&self.moved_to) = Some(landed);
+        *lock(&self.upgrades.moved_to) = Some(landed);
         true
     }
 
@@ -237,7 +241,7 @@ impl DaemonHost {
     /// job went in progress since the daemon was found idle, before the
     /// other checks, so a turn that began and ended meanwhile cannot leave
     /// work those checks missed. Background work and subagents both start in
-    /// a turn. A login, upload or settings change begun between the checks
+    /// a turn. A login, open, upload or settings change begun between the checks
     /// and the close can still be interrupted, as it would be by a stop.
     pub(super) fn claim_idle(&self) -> bool {
         let Some(idle) = self.jobs.idle() else {

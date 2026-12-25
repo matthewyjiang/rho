@@ -3,9 +3,9 @@
 //! approve the call, or `rho triggers` in its shell. [`super::Triggers`]
 //! holds every request of an agent's to it.
 
-use rho_protocol::{ClientEnvironment, SessionId, TriggerTarget};
+use rho_protocol::{ClientEnvironment, SessionId, Trigger, TriggerTarget};
 
-use super::record::Refused;
+use super::record::{By, Refused};
 use crate::{
     app::session_control::{Action, Caller, Limits},
     caller_context::{CallerContext, Scope},
@@ -28,6 +28,14 @@ pub(crate) enum Act {
     /// Pauses or removes it. Nothing starts, so its folder may be gone and
     /// the nesting depth doesn't count.
     End,
+}
+
+/// Whether `by` may save `trigger` with the daily limit it names, if any.
+pub(super) fn permit_limit(by: By<'_>, trigger: &Trigger) -> Result<(), Refused> {
+    match by {
+        By::Agent(_) if trigger.daily_limit.is_some() => Err(Refused::PersonSetsLimit),
+        By::Agent(_) | By::Person => Ok(()),
+    }
 }
 
 impl Rights {

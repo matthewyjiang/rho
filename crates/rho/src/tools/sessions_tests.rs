@@ -238,6 +238,14 @@ async fn an_own_reach_gives_nothing_of_another_session() {
             }
         }
     }
+    for elsewhere in [
+        json!({"action": "search", "query": "needle", "machine": "*"}),
+        json!({"action": "search", "query": "needle", "machine": "mac"}),
+        json!({"action": "read", "session": "mac:handle", "anchor": anchor}),
+    ] {
+        let refused = format!("tool failed: {OWN_ONLY}");
+        assert_eq!(call(&limited, elsewhere).await, Err(refused));
+    }
     // It does find its own word, and nothing else worked at all.
     assert_eq!(worked.into_iter().collect::<Vec<_>>(), ["\"search\""]);
 }

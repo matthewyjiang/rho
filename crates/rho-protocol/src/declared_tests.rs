@@ -17,7 +17,8 @@ fn the_methods_that_need_answer_are_in_name_order() {
 }
 
 // Covers: only a person's frontend may inspect or commit inference setup, vouch for a device,
-// manage guest links or change plugins, triggers or the bot, while an agent may still read those.
+// read a pull request's changes with the person's sign-in, manage guest links or change
+// plugins, triggers or the bot, while an agent may still read those.
 // Owner: daemon protocol admission, before params are decoded.
 #[test]
 fn only_a_persons_frontend_may_do_what_acts_for_the_person() {
@@ -53,6 +54,7 @@ fn only_a_persons_frontend_may_do_what_acts_for_the_person() {
             opener,
         };
         for method in [
+            DAEMON_NETWORK_APPLY,
             DAEMON_SERVICE_OFF,
             LIMITS_CLIPROXYAPI_GET,
             LIMITS_CLIPROXYAPI_VALIDATE,
@@ -76,6 +78,7 @@ fn only_a_persons_frontend_may_do_what_acts_for_the_person() {
             DAEMON_SERVICE_ON,
             DAEMON_SERVICE_SEEN,
             DEVICE_VOUCH,
+            FORGE_DIFF,
             GUEST_CREATE,
             GUEST_INSTALL,
             GUEST_STATUS,

@@ -27,6 +27,12 @@ impl RefusingListener {
         Self(Listener::bind(paths).unwrap())
     }
 
+    /// Takes the next client and ends without answering it, as a daemon that
+    /// makes way at that moment does.
+    pub(crate) async fn leave_next(mut self) {
+        drop(self.0.accept().await.unwrap());
+    }
+
     /// Answers the next client's hello with `refusal`.
     pub(crate) async fn refuse_next(&mut self, refusal: rho_protocol::VersionMismatch) {
         use rho_protocol::{Message, MessageReader, MessageWriter, Response};

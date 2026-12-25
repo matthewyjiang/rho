@@ -15,14 +15,14 @@ use std::{
 
 use tokio::{
     io::{AsyncRead, AsyncWrite},
-    sync::{mpsc, watch},
+    sync::watch,
 };
 
 use crate::{
     forward::Forwarders,
     server_host::HostService as _,
     server_in_flight::Calls,
-    server_outbox::{self, Outgoing},
+    server_outbox::{self, Outbox, Outgoing},
     server_read::{read_requests, Stopped},
     DaemonInfo, FrameError, MessageReader, MessageWriter, Service,
 };
@@ -68,6 +68,11 @@ pub const CLOSE_GRACE: Duration = Duration::from_secs(1);
 /// it completes: a slow request does not hold up later ones, and responses
 /// may arrive out of order, paired with their requests by id. Every outgoing
 /// message goes through one writer, so frames never interleave.
+///
+/// While 64 MiB of answers wait for the peer to read them, or 256 of its
+/// requests for an answer that needs only this machine, the connection reads
+/// no more requests, and goes on by itself once fewer do. Nothing is dropped,
+/// and events are sent meanwhile. So a peer keeps reading while it sends.
 ///
 /// Requests also *run* concurrently, so a client that needs one request to
 /// take effect before another sends the second only after the first's
@@ -129,7 +134,7 @@ where
     Svc: Service + 'static,
 {
     let (reader, writer) = tokio::io::split(stream);
-    let (outbox, inbox) = mpsc::unbounded_channel();
+    let (outbox, inbox) = Outbox::new();
     let mut calls = Calls::default();
     let in_flight = Arc::clone(&calls.in_flight);
     let forwarders = Arc::new(Forwarders::new());

@@ -3,6 +3,7 @@ pub mod agent;
 mod agent_output;
 #[cfg(feature = "browser")]
 mod browser;
+mod channel_reads;
 pub(crate) mod code_mode;
 mod coding;
 pub(crate) mod mcp;

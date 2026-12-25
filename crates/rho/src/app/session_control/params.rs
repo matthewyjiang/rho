@@ -345,24 +345,84 @@ pub(crate) struct NewParams {
     /// showed them; any the agent offers may be set here.
     #[serde(default)]
     pub(crate) options: BTreeMap<String, String>,
-    /// `true` to work in a new git worktree of the workspace's repository,
-    /// on a new branch, so the session's edits cannot collide with other
-    /// sessions' in that repository. The branch starts from `origin`'s
+    /// Work in a new git worktree on a new branch, so the session's edits
+    /// cannot collide with other sessions': `true` for one of the
+    /// workspace's repository, or, for a workspace in no repository that
+    /// holds several, a list of the ones to add a worktree of, by their
+    /// folders relative to it, such as `["api", "src/web"]`. The branch starts from `origin`'s
     /// default branch, fetched first, or from `HEAD` when there is no
     /// `origin`, the fetch fails or takes over 30 seconds, or
     /// `git.worktree_from_remote` is off. The daemon removes the worktree
     /// once it is clean, merged, not locked, and unused for a day, keeps the
     /// branch, and adds the worktree back if the session reopens; one with
-    /// unmerged work stays. For a `workspace` in no git repository that
-    /// holds some, as `<workspace>/<repo>` or `<workspace>/src/<repo>`: the
-    /// repositories to add a worktree of, by their folders relative to it,
-    /// such as `["api", "src/web"]`, all on one branch, under one folder the
-    /// session works in that holds each at the same place; `true` takes the
-    /// one it holds, and is refused with their names when it holds several.
+    /// unmerged work stays. The worktrees of repositories listed, each at
+    /// `<workspace>/<repo>` or `<workspace>/src/<repo>`, are all on one
+    /// branch, under one folder the session works in that holds each at the
+    /// same place; there `true` takes the one repository the workspace
+    /// holds, and is refused with their names when it holds several.
     /// Two checkouts of one repository are refused too: they would make the
     /// same branch.
     #[serde(default)]
     pub(crate) worktree: WorktreeAsk,
+}
+
+impl NewParams {
+    /// How the session runs, as an approval says it beside the workspace and
+    /// the prompt: `In a new git worktree of each of 2 repositories, as agent
+    /// "lead", with model "m": "api", "src/web"`. `None` when the call leaves
+    /// it all to the defaults. Two calls that differ in any of it read apart.
+    ///
+    /// The caller's words are quoted and escaped, so none passes for rho's.
+    /// The repositories come last and their number first, so a long list
+    /// that is cut hides neither how many there are nor the rest.
+    pub(super) fn setup(&self) -> Option<String> {
+        // Every field, so that a new one is named here too, or left out on
+        // purpose: the approval names these three already.
+        let Self {
+            machine: _,
+            workspace: _,
+            prompt: _,
+            agent,
+            runtime,
+            model,
+            options,
+            worktree,
+        } = self;
+        let worktree_of = match worktree {
+            WorktreeAsk::Wanted(false) => None,
+            WorktreeAsk::Wanted(true) => Some(
+                "in a new git worktree of the folder's repository, or of the one it holds"
+                    .to_owned(),
+            ),
+            WorktreeAsk::Repos(repos) if repos.len() == 1 => {
+                Some("in a new git worktree of one repository".to_owned())
+            }
+            WorktreeAsk::Repos(repos) => Some(format!(
+                "in a new git worktree of each of {} repositories",
+                repos.len()
+            )),
+        };
+        let parts: Vec<String> = [
+            worktree_of,
+            agent.as_ref().map(|agent| format!("as agent {agent:?}")),
+            runtime.map(|runtime| format!("on runtime {runtime}")),
+            model.as_ref().map(|model| format!("with model {model:?}")),
+            (!options.is_empty()).then(|| format!("with options {options:?}")),
+        ]
+        .into_iter()
+        .flatten()
+        .collect();
+        if parts.is_empty() {
+            return None;
+        }
+        let mut setup = parts.join(", ");
+        setup[..1].make_ascii_uppercase();
+        if let named @ [_, ..] = worktree.repos() {
+            let named: Vec<String> = named.iter().map(|repo| format!("{repo:?}")).collect();
+            setup.push_str(&format!(": {}", named.join(", ")));
+        }
+        Some(setup)
+    }
 }
 
 /// What `new`'s `worktree` asks for: a worktree or none, or a worktree of

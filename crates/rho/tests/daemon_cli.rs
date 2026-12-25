@@ -155,6 +155,11 @@ mod tool_output;
 #[path = "support/daemon_worktrees.rs"]
 mod worktrees;
 
+// Unix: its hooks are shell commands.
+#[cfg(unix)]
+#[path = "support/daemon_folder_of_worktrees.rs"]
+mod folder_of_worktrees;
+
 // Unix: the tool processes are shell commands, found by process group.
 #[cfg(unix)]
 #[path = "support/daemon_tools.rs"]
@@ -253,6 +258,10 @@ mod sync;
 #[cfg(unix)]
 #[path = "support/daemon_devices.rs"]
 mod devices;
+// Unix: it stands before a bridge `devices` sets up.
+#[cfg(unix)]
+#[path = "support/daemon_gate.rs"]
+mod gate;
 #[cfg(unix)]
 #[path = "support/daemon_limits.rs"]
 mod limits;

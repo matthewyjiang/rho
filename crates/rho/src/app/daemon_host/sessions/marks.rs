@@ -71,6 +71,7 @@ use rho_sdk::SessionId;
 use super::{
     acp_tools::ServedTools,
     engine::Engine,
+    pull_request_wake::AtTurnEnd,
     pull_requests::worktree_of,
     reopen::{not_found, parse_session},
     store::store_blocking,
@@ -80,7 +81,10 @@ use crate::{
     app::{
         daemon_host::jobs::TurnEnd,
         peer_sessions::PeerTurnEnd,
-        pull_requests::{checkout::Unanswered, unix_ms, AllMerged, PullRequestInbox, PullRequests},
+        pull_requests::{
+            checkout::{Checkout, Worktree},
+            unix_ms, AllMerged, PullRequestInbox,
+        },
         starter_report::{ReportKind, StarterReport},
     },
     session::{MarkChange, NewMark, Session as StoredSession, SessionMark},
@@ -468,7 +472,7 @@ impl Settle {
         self,
         session: &LoadedSession,
         marked: Marked<'_>,
-        pull_requests: &PullRequests,
+        pull_requests: &AtTurnEnd,
     ) {
         let (remark, over) = match self {
             Self::StillDone { done_since, over } => (Remark::StillDone { done_since }, over),
@@ -500,24 +504,33 @@ fn remark_saved(session: &LoadedSession, marked: Marked<'_>, remark: Remark) {
 
 /// Whether `session`'s work is over as `over` says, by its linked pull
 /// requests as the daemon's `pull_requests` keep them as a turn ends:
-/// first, for a session in a worktree of its own, a lookup of its branch
-/// now links a pull request the turn opened there, as a worker's `gh pr
-/// create` does, which no client may have listed it for. Read from the
-/// service, not the session's tools: a session a lead opens through session
-/// control has no inbox there, as its client asked for no idle wake. When
-/// git doesn't say which branch that is, a pull request may be missing, so
-/// the work is not known to be over.
-async fn work_over(session: &LoadedSession, pull_requests: &PullRequests, over: WorkOver) -> bool {
-    let inbox = pull_requests.inbox(&session.id, &session.workspace);
+/// first, for a session in a worktree of its own, or a folder of them, a
+/// lookup of its branch now links a pull request the turn opened there, as a
+/// worker's `gh pr create` does, which no client may have listed it for. Read
+/// from the service, not the session's tools: a session a lead opens through
+/// session control has no inbox there, as its client asked for no idle wake.
+/// When not every branch could be read, a pull request may be missing, so the
+/// work is not known to be over.
+async fn work_over(session: &LoadedSession, pull_requests: &AtTurnEnd, over: WorkOver) -> bool {
+    let service = &pull_requests.service;
+    let inbox = service.inbox(&session.id, &session.workspace);
     let own = session
         .jobs
         .session_worktrees(std::slice::from_ref(&session.id))
         .pop()
         .flatten();
     let worktree = worktree_of(&session.workspace, own.as_ref());
-    if let Err(Unanswered) = inbox.look_up_own_branch(worktree, unix_ms()).await {
-        tracing::info!(session = %session.id, "left a session's mark as its turn ended: git did not say which branch it is on");
-        return false;
+    if let Worktree::Own { .. } = worktree {
+        let (forges, workspace) = (service.forges(), &session.workspace);
+        let found = pull_requests.folder_repos.look(forges, workspace).await;
+        let looked = found.checkout(forges, workspace, worktree).await;
+        let left_out = matches!(looked.checkout, Checkout::Repos { left_out: 1.., .. });
+        let now = unix_ms();
+        inbox.look_up_own_branches(looked.checkout, now).await;
+        if looked.cut_short.is_some() || left_out {
+            tracing::info!(session = %session.id, "left a session's mark as its turn ended: not every branch it is on could be read");
+            return false;
+        }
     }
     match over {
         WorkOver::Merged => inbox.all_merged(),

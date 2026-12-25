@@ -734,7 +734,22 @@ impl MeshGrantSetParams {
 /// Params of [`MESH_LISTEN`].
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[non_exhaustive]
-pub struct MeshListenParams {}
+pub struct MeshListenParams {
+    /// MCP clients are to connect, rather than other machines and devices.
+    /// Each address that serves the bridge then serves them too, any address
+    /// that does is enough, and a machine without a Tailscale or NetBird
+    /// address listens on loopback alone. Without this, loopback alone is not
+    /// enough, and such a machine refuses.
+    #[serde(default, skip_serializing_if = "super::is_false")]
+    pub for_mcp: bool,
+}
+
+impl MeshListenParams {
+    /// Asking for MCP clients to connect ([`Self::for_mcp`]).
+    pub fn for_mcp() -> Self {
+        Self { for_mcp: true }
+    }
+}
 
 /// Result of [`MESH_LISTEN`]: this machine listens. Protocol minors may add
 /// optional fields.
@@ -807,7 +822,8 @@ pub enum ListenRefusal {
     /// The bridge was set up on `address`, which this machine no longer
     /// has, as when its overlay is disconnected or gave it another address.
     AddressGone { address: String },
-    /// rho does not run the bridge as a service on this OS.
+    /// An earlier daemon does not run the bridge as a service on this OS.
+    // NEXT_MAJOR(rho-protocol): remove; the daemon listens itself on every OS.
     Unsupported,
     /// The service manager did not start the bridge, or it did not answer:
     /// `why`.

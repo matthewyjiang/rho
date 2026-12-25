@@ -7,6 +7,8 @@
 //! - [`record`]: what is kept of the bot, and what each account may do.
 //! - [`addressed`]: which messages @ the bot.
 //! - [`folders`]: which folders it may be let read.
+//! - [`there`]: those of them on linked machines, and [`lent`]: this
+//!   machine's, for the bot of a linked one.
 //! - [`discord`]: Discord's API and live connection.
 //! - [`service`]: the one way to all of it, for `rho/bot/*` and `rho bot`.
 //! - [`setup`]: signing in, and choosing channels and levels.
@@ -18,6 +20,8 @@
 //! - [`backlog`]: what a turn reads.
 //! - [`session`]: what a channel's session may do.
 //! - [`chat`]: the private chat's session.
+//! - [`memory`]: its `MEMORY.md`.
+//! - [`approvals`]: work that waits for the person's yes.
 //! - [`reminder`]: a turn that owes an answer as it ends.
 //! - [`post`]: a message to post.
 //!
@@ -40,6 +44,7 @@ pub(crate) fn is_on() -> bool {
 
 mod addressed;
 mod answering;
+mod approvals;
 mod backlog;
 mod chat;
 mod connection;
@@ -47,8 +52,11 @@ mod discord;
 mod folders;
 mod history;
 mod ids;
+mod lent;
+mod memory;
 mod owed;
 mod post;
+mod prompts;
 mod record;
 mod reminder;
 mod service;
@@ -57,12 +65,16 @@ mod setup;
 mod shown;
 #[cfg(test)]
 pub(crate) mod test_support;
+mod there;
 
 pub(crate) use answering::AskedTurn;
+pub(crate) use approvals::{approval_ask, asked_by_bot, ended_line, Ended};
 pub(crate) use chat::{BotSession, ChatSession};
 pub(crate) use ids::ChannelId;
+pub(crate) use lent::{Lent, NotLent};
 pub(crate) use owed::TurnWas;
+pub(crate) use post::LONGEST;
 pub(crate) use record::Ask;
 pub(crate) use service::{bot_sessions, is_saved_chat, Bots, Refused};
-pub(crate) use session::{Asker, ChannelSession};
+pub(crate) use session::{Asker, ChannelSession, POSTS};
 pub(crate) use setup::id;

@@ -16,7 +16,7 @@
 use std::{collections::HashSet, sync::Arc, time::Duration};
 
 use rho_protocol::{self as wire, ErrorCode, PromptedBy, RpcError, SessionSetup};
-use rho_sdk::UserInput;
+use rho_sdk::{StopReason, UserInput};
 use tokio::task::{JoinError, JoinHandle, JoinSet};
 
 use super::{
@@ -26,10 +26,10 @@ use super::{
     },
     bot::NO_HOOKS,
     errors::stopping,
+    grant::OpenWith,
     hold::Hold,
     marks,
     new::Opener,
-    open::OpenWith,
     prompt_keys::PromptMessage,
     reopen::parse_session,
     start::Entered,
@@ -44,6 +44,7 @@ use crate::{
         session_commands::{BuiltInCommand, CommandSet, Hosting},
     },
     config::searches_x,
+    hooks::Presence,
     paths::BotPlace,
 };
 
@@ -84,6 +85,13 @@ impl LoadedSession {
             return Err("A session that answers in a Discord channel can't run on xAI, whose models search X by themselves.".to_owned());
         }
         Ok(())
+    }
+
+    /// The turn's model stopped for `reason`, before another turn can begin.
+    pub(super) fn channel_turn_stopped(&self, reason: StopReason) {
+        if let (Some(channel), StopReason::EndTurn) = (self.channel(), reason) {
+            channel.finished();
+        }
     }
 }
 
@@ -142,7 +150,9 @@ impl Sessions {
         channel: ChannelId,
     ) -> Result<wire::SessionId, RpcError> {
         let place = channel.place();
-        let session = self.bot_session(self.bot()?, place).await?;
+        let session = self
+            .bot_session(self.bot()?, place, Presence::NobodyThere)
+            .await?;
         Ok(session_to_wire(session.id.clone()))
     }
 
@@ -199,7 +209,7 @@ impl Sessions {
         let Some(ask) = next else {
             return Ok(false);
         };
-        let session = match self.bot_session(bot, place).await {
+        let session = match self.bot_session(bot, place, Presence::NobodyThere).await {
             Ok(session) => session,
             Err(error) if cannot_open(&error) => {
                 tracing::warn!(%channel, %error, "could not open a channel's session");
@@ -259,6 +269,7 @@ impl Sessions {
             environment: session.environment.current(),
             setup: SessionSetup::default(),
             hooks: NO_HOOKS,
+            watch: session.environment.watch().clone(),
             grant,
         };
         let turn = {
@@ -275,9 +286,14 @@ impl Sessions {
                 return Ok(None);
             }
             let by = Some(PromptedBy::Agent);
-            let entered = self.start_turn(session, &mut turn, &with, None, None, by);
+            let entered = self.start_turn(
+                session, &mut turn, &with, /*key*/ None, /*limit*/ None, by,
+            );
             match entered {
-                Ok(Entered::Started(turn)) => turn,
+                Ok(Entered::Started(turn)) => {
+                    self.background_history.prompted(&session.id);
+                    turn
+                }
                 // With no key and no wake wait it starts, or is refused.
                 Ok(Entered::SentAgain(_) | Entered::BehindWakeWait) => {
                     bot.turn_was(channel, TurnWas::Unread);
@@ -295,7 +311,7 @@ impl Sessions {
             session: Arc::clone(session),
             turn,
             stopping: self.stopping.clone(),
-            pull_requests: self.pull_requests.service().clone(),
+            pull_requests: self.pull_requests.at_turn_end(),
         }
         .spawn(
             Prompt {

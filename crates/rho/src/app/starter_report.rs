@@ -22,6 +22,7 @@
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use rho_protocol::AnswerStop;
+use rho_sdk::model::{ContentBlock, Message};
 use serde::{Deserialize, Serialize};
 
 use super::{mesh::addressed::Addressed, self_questions::SelfQuestions};
@@ -148,6 +149,14 @@ impl StarterReport {
         }
     }
 
+    /// Rho's loop saved its last message, `message`: as [`Self::replied`],
+    /// if the model ended on it.
+    pub(crate) fn saved(&self, message: &Message) {
+        if let Some(reply) = ending_reply(message) {
+            self.replied(&reply);
+        }
+    }
+
     /// Whether a report is marked whose text the model has yet to write.
     pub(crate) fn is_writing(&self) -> bool {
         self.turn().marked.is_some()
@@ -194,4 +203,18 @@ impl StarterReport {
         // Each change is whole once its line runs.
         self.turn.lock().unwrap_or_else(PoisonError::into_inner)
     }
+}
+
+/// The text of `message`, if it is a model reply that calls no tool, which
+/// its turn ends on unless something makes the turn go on.
+fn ending_reply(message: &Message) -> Option<String> {
+    message
+        .completed_assistant_content()?
+        .iter()
+        .filter_map(|block| match block {
+            ContentBlock::Text(text) => Some(Some(text.as_str())),
+            ContentBlock::ToolCall(_) => Some(None),
+            ContentBlock::Image(_) => None,
+        })
+        .collect()
 }

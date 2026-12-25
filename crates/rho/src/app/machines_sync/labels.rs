@@ -148,6 +148,17 @@ impl Labels {
         }
     }
 
+    /// What a restore that brings `effect` puts back, as a sentence. `None`
+    /// for one a newer rho names.
+    pub(super) fn restores(&self, effect: &SharedEffect) -> Option<String> {
+        if let SharedEffect::Mode { to, .. } = effect {
+            let mode: PermissionMode = to.parse().ok()?;
+            let (mode, allows) = (mode.label(), mode.description());
+            return Some(format!("This puts back {mode}. {mode}: {allows}"));
+        }
+        Some(format!("This {}.", self.effect_text(effect)?))
+    }
+
     /// `value` of `item` as it reads beside `others`: the setting the item
     /// is named after, then each other setting of its group on which they
     /// differ, as in `80%, target 50%`.

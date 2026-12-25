@@ -79,6 +79,7 @@ use crate::{
     app::{
         agent_binding::{BoundRuntime, ExternalAgent},
         background_delivery::HeldNotices,
+        lost_processes::LostInbox,
         peer_sessions::PeerInbox,
         policy::AppPolicy,
         session_assembly::{ApprovalInputs, SessionApproval},
@@ -91,7 +92,7 @@ use crate::{
     },
     config::Config,
     diagnostics::RuntimeDiagnostics,
-    hooks::HookPipeline,
+    hooks::{BlockingHookMissing, HookPipeline},
     permission::PermissionMode,
     prompt::agent_session::{QuestionWait, ServedToolGuide},
     run_artifacts::AttachmentEvent,
@@ -185,7 +186,7 @@ impl ToolsSetup<'_> {
         id: &SessionId,
         file: &StoredSession,
         agent: &ExternalAgent,
-    ) -> Option<ServedTools> {
+    ) -> Result<Option<ServedTools>, BlockingHookMissing> {
         let (reach, client, rho_tools) = match agent.agent().runtime() {
             BoundRuntime::ClaudeCli {
                 tools, rho_tools, ..
@@ -208,7 +209,7 @@ impl ToolsSetup<'_> {
             ),
             // Rho's loop serves its own tools, and Devin's agent works on
             // its own cloud VM, which has no way back to them.
-            BoundRuntime::Rho { .. } | BoundRuntime::Devin { .. } => return None,
+            BoundRuntime::Rho { .. } | BoundRuntime::Devin { .. } => return Ok(None),
         };
         let identity = agent.agent().artifact_identity();
         let Self {
@@ -241,7 +242,7 @@ impl ToolsSetup<'_> {
         );
         diagnostics.update_agent(&identity.agent_id, &identity.agent_fingerprint);
         // The session's hooks gate and hear the calls, as a Rho session's.
-        let hooks = crate::hooks::start_for_cwd(&cwd, environment.clone());
+        let hooks = crate::hooks::start_for_cwd(&cwd, environment.clone())?;
         if let Some(hooks) = &hooks {
             diagnostics.attach_hooks(hooks);
         }
@@ -335,7 +336,7 @@ impl ToolsSetup<'_> {
             cwd: cwd.clone(),
             links: LinkSources::new(set.processes().cloned(), set.subagents().cloned()),
         };
-        Some(ServedTools {
+        Ok(Some(ServedTools {
             cards,
             set,
             served,
@@ -353,10 +354,11 @@ impl ToolsSetup<'_> {
             child_questions,
             idle,
             peers,
+            lost_processes: services.lost_inbox(id),
             report,
             client,
             claude_names: rho_tools.claude_names(),
-        })
+        }))
     }
 }
 
@@ -495,6 +497,8 @@ pub(super) struct ServedTools {
     /// Notices of the turns the session's `sessions` calls start in other
     /// sessions, where the daemon wakes it for them.
     peers: Option<PeerInbox>,
+    /// The processes an earlier daemon's end took from the session.
+    lost_processes: LostInbox,
     /// Where the session reports and asks its own questions, when it
     /// reports to the session that started it.
     report: Option<StarterReport>,
@@ -704,6 +708,11 @@ impl ServedTools {
     /// Whether the daemon wakes the idle session for the tools' results.
     pub(super) fn idle(&self) -> IdleDelivery {
         self.idle
+    }
+
+    /// The processes an earlier daemon's end took from the session.
+    pub(super) fn lost_processes(&self) -> &LostInbox {
+        &self.lost_processes
     }
 
     /// Where the session hears of the turns its `sessions` calls start in

@@ -12,6 +12,7 @@ use crate::daemon::{
     manager_request::{ask, tell},
     own_service::Daemon,
     service::{ServiceFiles, ServiceManager},
+    DaemonPaths,
 };
 
 /// What runs a user's services here, or what is missing.
@@ -100,18 +101,33 @@ fn is_disabled(listed: &str, label: &str) -> bool {
     })
 }
 
-/// Has the manager start the service just saved at every login.
-pub(in crate::daemon) fn register_own_service(files: &ServiceFiles) -> io::Result<()> {
+/// Has the manager start the service just saved at every login, and ends a
+/// process of it that waits for a daemon elsewhere, which would go on with
+/// the rho it was started from.
+pub(in crate::daemon) fn register_own_service(
+    files: &ServiceFiles,
+    _: &DaemonPaths,
+    daemon: Daemon,
+) -> io::Result<()> {
     match files.manager {
         ServiceManager::Systemd => {
             tell(user_manager_request("systemctl").arg("daemon-reload"))?;
-            tell(user_manager_request("systemctl").args(["enable", &files.unit]))
+            tell(user_manager_request("systemctl").args(["enable", &files.unit]))?;
         }
         // launchd reads the file at login; this undoes a `disable`.
-        ServiceManager::Launchd => launchctl(&["enable", &launchd_target(files)]),
-        ServiceManager::TaskScheduler => Err(no_task_scheduler()),
+        ServiceManager::Launchd => launchctl(&["enable", &launchd_target(files)])?,
+        ServiceManager::TaskScheduler => return Err(no_task_scheduler()),
+    }
+    match daemon {
+        Daemon::MayBeInService => Ok(()),
+        // Last, as systemd stops only what it knows.
+        Daemon::Elsewhere => stop_own_service(files),
     }
 }
+
+/// Stopping the service here ends the process that waits, so nothing has to
+/// find it.
+pub(in crate::daemon) fn record_waiting(_: &DaemonPaths) {}
 
 /// Starts the service, unless its process runs.
 pub(in crate::daemon) fn start_own_service(files: &ServiceFiles) -> io::Result<()> {
@@ -171,6 +187,7 @@ pub(in crate::daemon) fn stop_own_service(files: &ServiceFiles) -> io::Result<()
 /// its process only when that cannot be the daemon.
 pub(in crate::daemon) fn unregister_own_service(
     files: &ServiceFiles,
+    _: &DaemonPaths,
     daemon: Daemon,
 ) -> io::Result<()> {
     match (files.manager, daemon) {

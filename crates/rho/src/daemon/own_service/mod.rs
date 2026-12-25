@@ -241,11 +241,7 @@ impl OwnService {
             .save_private(&text)
             .with_context(|| format!("could not write {}", files.definition.display()))?;
         let started = || {
-            platform::register_own_service(&files)?;
-            if daemon == Daemon::Elsewhere {
-                // A process that waits would run the rho it was started from.
-                platform::stop_own_service(&files)?;
-            }
+            platform::register_own_service(&files, &self.paths, daemon)?;
             platform::start_own_service(&files)
         };
         started().map_err(|error| {
@@ -265,14 +261,15 @@ impl OwnService {
             Saved::Ours { text, .. } => {
                 files.save_private(text)?;
                 if was_enabled {
-                    platform::register_own_service(&files)?;
+                    platform::register_own_service(&files, &self.paths, daemon)?;
+                    platform::start_own_service(&files)?;
                 } else {
-                    platform::unregister_own_service(&files, daemon)?;
+                    platform::unregister_own_service(&files, &self.paths, daemon)?;
                     platform::disable_own_service(&files)?;
                 }
             }
             Saved::Absent | Saved::ByHand => {
-                let unregistered = platform::unregister_own_service(&files, daemon);
+                let unregistered = platform::unregister_own_service(&files, &self.paths, daemon);
                 files.delete()?;
                 unregistered?;
                 files.forget()?;
@@ -288,7 +285,7 @@ impl OwnService {
         let Saved::Ours { record, text } = Saved::of(&files)? else {
             return Ok(());
         };
-        platform::unregister_own_service(&files, daemon)?;
+        platform::unregister_own_service(&files, &self.paths, daemon)?;
         match (self.manager, daemon) {
             // systemd forgets `KillMode=process` if it reloads without the
             // file, and would then end a session's work with the daemon.
@@ -460,6 +457,11 @@ fn wait_for_turn_observing(
                         source,
                     })
                 }
+            }
+            platform::record_waiting(paths);
+            // Turned off as this process came to wait.
+            if turned_off() {
+                return Ok(Turn::StayStopped);
             }
             on_held();
             (lock::acquire_waiting(paths)?, record)

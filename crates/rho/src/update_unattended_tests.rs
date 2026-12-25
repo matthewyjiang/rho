@@ -2,7 +2,7 @@ use std::path::Path;
 
 use pretty_assertions::assert_eq;
 
-use super::{is_copy, newer};
+use super::newer;
 
 // Covers: an installer that finished without changing the version, as
 // mise holding a pinned version does, is an error naming the file and the
@@ -21,30 +21,6 @@ fn an_installed_rho_no_newer_than_the_running_one_is_an_error() {
         "the installer finished, but /opt/rho/bin/rho still reports rho 3.10.0"
     );
     assert_eq!(newer_one, "3.11.0");
-}
-
-// Covers: the daemon tells it runs from its own copy of rho, as for a
-// Scoop install, only when its file is in the copies directory, through a
-// symlink too, so it names the Scoop command rather than updating the copy
-// as if the install script had put it there.
-// Owner: unattended update, install method detection.
-#[test]
-fn only_a_file_in_the_copies_directory_is_a_copy() {
-    let (state, elsewhere) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
-    let copies = state.path().join("bin");
-    std::fs::create_dir(&copies).unwrap();
-    let copy = copies.join("rho-3.10.0");
-    std::fs::write(&copy, "").unwrap();
-    let installed = elsewhere.path().join("rho");
-    std::fs::write(&installed, "").unwrap();
-
-    let found = [
-        is_copy(&copy, &copies),
-        is_copy(&installed, &copies),
-        is_copy(&copy, &state.path().join("missing")),
-    ];
-
-    assert_eq!(found, [true, false, false]);
 }
 
 #[cfg(not(windows))]

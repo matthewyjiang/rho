@@ -10,9 +10,11 @@ use rho_protocol::{BotFace, BotLevel};
 use serde::{Deserialize, Serialize};
 
 use super::{
+    approvals::Approval,
     ids::{AccountId, ApplicationId, ChannelId, MessageId, ServerId},
     owed::{Answering, Limits, Say, Talk},
     service::{At, Refused},
+    there::FolderThere,
 };
 
 impl Channel {
@@ -23,6 +25,7 @@ impl Channel {
             server,
             accounts: BTreeMap::new(),
             can_read: BTreeSet::new(),
+            can_read_there: Vec::new(),
             noticed,
             waiting: Vec::new(),
             talk: None,
@@ -30,6 +33,7 @@ impl Channel {
             answering: None,
             to_say: Vec::new(),
             limits: Limits::default(),
+            approvals: Vec::new(),
         }
     }
 }
@@ -138,6 +142,9 @@ pub(super) struct Channel {
     pub(super) accounts: BTreeMap<AccountId, Account>,
     /// The folders the bot may read for this channel, besides its own.
     pub(super) can_read: BTreeSet<PathBuf>,
+    /// Those on linked machines.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(super) can_read_there: Vec<FolderThere>,
     /// Every @ up to this message, in the channel or a thread of it, was
     /// kept in `waiting` or was none.
     pub(super) noticed: MessageId,
@@ -153,6 +160,9 @@ pub(super) struct Channel {
     /// What Rho itself has yet to say here.
     pub(super) to_say: Vec<Say>,
     pub(super) limits: Limits,
+    /// The work asked for here that waits for a yes.
+    #[serde(default)]
+    pub(super) approvals: Vec<Approval>,
 }
 
 /// An account someone gave a level.
@@ -198,7 +208,7 @@ impl Discord {
             channel.accounts.remove(&owner.id);
             if owner.id != before {
                 channel.owes_nobody(before);
-                channel.renew();
+                channel.end_talk();
             }
         }
         self.owner = owner;

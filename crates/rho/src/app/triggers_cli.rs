@@ -49,7 +49,15 @@ async fn ask(client: &Client, command: TriggersCommand) -> anyhow::Result<()> {
             at,
             check,
             session,
+            daily_limit,
         } => {
+            if daily_limit.is_some() {
+                needs(
+                    client,
+                    &DaemonFeature::TriggerDailyLimit,
+                    "keeps no trigger's own daily limit",
+                )?;
+            }
             let folder = std::env::current_dir()?;
             let target = match session {
                 Some(prefix) => TriggerTarget::Session {
@@ -60,6 +68,7 @@ async fn ask(client: &Client, command: TriggersCommand) -> anyhow::Result<()> {
             let mut trigger = Trigger::new(name, prompt.join(" "), target);
             trigger.when = time_of(every.as_deref(), at.as_deref()).map_err(anyhow::Error::msg)?;
             trigger.check = check;
+            trigger.daily_limit = daily_limit;
             let agent = calling_session()?;
             if agent.is_some() {
                 // As the `trigger` tool: one a person paused stays so.
@@ -96,12 +105,18 @@ async fn connect() -> anyhow::Result<Client> {
     // A frontend's connection, which alone may change what runs by itself.
     let connection = daemon_cli::connect_with(Reach::StartIfNeeded, ConnectAs::Frontend).await?;
     let client = connection.client;
-    if !client.daemon_features().contains(&DaemonFeature::Triggers) {
+    needs(&client, &DaemonFeature::Triggers, "has no triggers")?;
+    Ok(client)
+}
+
+/// Refuses a daemon without `feature`, which then `lacks` what was asked.
+fn needs(client: &Client, feature: &DaemonFeature, lacks: &str) -> anyhow::Result<()> {
+    if !client.daemon_features().contains(feature) {
         anyhow::bail!(
-            "the Rho that runs is older than this one and has no triggers; run `rho daemon restart` once its jobs finish, then try again"
+            "the Rho that runs is older than this one and {lacks}; run `rho daemon restart` once its jobs finish, then try again"
         );
     }
-    Ok(client)
+    Ok(())
 }
 
 async fn pause(client: &Client, name: &str, paused: bool) -> anyhow::Result<()> {

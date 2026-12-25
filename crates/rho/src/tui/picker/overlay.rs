@@ -59,7 +59,7 @@ struct OverlayContent<'a> {
     items: &'a [PickerItem],
     matching: &'a [usize],
     selected: usize,
-    selected_position: usize,
+    selected_place: usize,
     match_count: usize,
     detail: &'a [Line<'static>],
     detail_badge: Option<&'a PickerBadge>,
@@ -96,10 +96,6 @@ pub(in crate::tui) fn render_picker_overlay(picker: &UiPicker, area: Rect) -> Ov
     let footer = picker.action_footer();
     let empty_match_message = picker.empty_match_message();
     let matching = picker.matching_indices();
-    let selected_position = matching
-        .iter()
-        .position(|index| *index == picker.selected)
-        .unwrap_or(0);
     let options = picker.overlay_options.as_deref();
     let chrome = chrome_view(options.and_then(|o| o.chrome.as_ref()));
     let subtitle = options
@@ -113,7 +109,7 @@ pub(in crate::tui) fn render_picker_overlay(picker: &UiPicker, area: Rect) -> Ov
         items: &picker.items,
         matching: &matching,
         selected: picker.selected,
-        selected_position,
+        selected_place: picker.selected_place(),
         match_count: matching.len(),
         detail,
         detail_badge: picker.selected_detail_badge(),
@@ -477,15 +473,7 @@ fn detail_viewport_rows(
 fn footer_line(layout: OverlayLayout, content: &OverlayContent<'_>) -> Line<'static> {
     // Priority when width is tight: keep nav/page/action/match count, then a
     // short overflow cue, and only then the full detail line-range.
-    let position = if content.match_count == 0 {
-        "0/0".to_string()
-    } else {
-        format!(
-            "{}/{}",
-            content.selected_position.saturating_add(1),
-            content.match_count
-        )
-    };
+    let position = format!("{}/{}", content.selected_place, content.match_count);
     let pane_hint = match layout.panes {
         OverlayPanes::NavOnly { .. } => None,
         OverlayPanes::NavAndDetail { .. } => Some("←/→ pane"),

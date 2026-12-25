@@ -22,7 +22,6 @@
 
 mod bridge;
 pub(super) mod bridge_store;
-pub(super) mod by_hand;
 pub(super) mod cli;
 pub(super) mod device_origins;
 pub(super) mod device_pair;
@@ -37,11 +36,13 @@ pub(super) mod pairing_codes;
 pub(crate) mod peer;
 pub(crate) use bridge::host_environment;
 mod push_registrations;
+pub(super) mod reached;
 pub(super) mod redeem;
 mod self_check;
-mod server;
+pub(super) mod server;
 pub(super) mod setup;
-mod setup_overlay;
+pub(super) mod setup_daemon;
+pub(super) mod setup_overlay;
 mod setup_service;
 #[cfg(test)]
 mod test_store;

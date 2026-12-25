@@ -93,9 +93,10 @@ pub(super) enum DaemonView {
     InputsReset,
     /// A user message the person wrote, as the transcript shows it.
     User(String),
-    /// A user message another session sent or rho wrote, as the card that
-    /// names who wrote it ([`super::sent_message`]).
-    Sent(Box<rho_protocol::display::NotificationCard>),
+    /// A card that shows as its title until opened: a user message another
+    /// session sent or rho wrote ([`super::sent_message`]), or a card
+    /// that fits its title ([`Self::on_one_line`]).
+    LineCard(Box<rho_protocol::display::NotificationCard>),
     /// More of the agent's reply or reasoning. `opens` starts a new
     /// transcript row, as a new message does, instead of extending the last.
     /// `replayed` text was said before this TUI followed: history, to
@@ -201,6 +202,8 @@ pub(super) enum DaemonView {
         report: rho_protocol::SessionReport,
         result: Result<serde_json::Value, super::daemon_reports::ReportRefusal>,
     },
+    /// The hooks the session runs without, all of them.
+    MissingHooks(Vec<crate::hooks::MissingHookView>),
     /// The daemon answered `/hooks`' reload: `refused` says why the session
     /// keeps the hooks it had. The hooks report follows.
     HooksReloaded {
@@ -350,6 +353,9 @@ pub(super) enum Rest {
 #[derive(Default)]
 pub(super) struct DaemonEvents {
     pub(super) awaiting_persistent: bool,
+    /// The hooks the session runs without, as its attach answered, for once
+    /// the replay is over.
+    pub(super) missing_hooks: Vec<rho_protocol::MissingHook>,
     /// The message the last text chunk extended, and its kind.
     open_message: Option<(StreamKind, MessageId)>,
     /// What the turn's last agent message said so far, which its answer
@@ -459,6 +465,12 @@ impl DaemonEvents {
         views.extend(self.end_replay());
         if unavailable {
             views.push(DaemonView::PersistentReasoning(None));
+        }
+        // None is left to the hooks report: an earlier daemon says nothing.
+        let missing = std::mem::take(&mut self.missing_hooks);
+        if !missing.is_empty() {
+            let missing = missing.iter().map(Into::into).collect();
+            views.push(DaemonView::MissingHooks(missing));
         }
         views
     }

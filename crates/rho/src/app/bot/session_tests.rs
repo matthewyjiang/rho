@@ -6,6 +6,7 @@ use serde_json::{json, Value};
 use super::{
     super::{
         ids::MessageId,
+        owed::TurnWas,
         test_support::{Fake, CHANNEL, JOHN, OTHER, OWNER, ROBOT},
     },
     *,
@@ -23,15 +24,25 @@ fn asked(bots: &Bots) -> Asker {
 
 /// The channel's session, and its own tools under its own policy, for a
 /// model that does whatever it is told.
-async fn obeying(fake: &Fake) -> (Bots, ChannelSession, ToolHost) {
+pub(in crate::app::bot) async fn obeying(fake: &Fake) -> (Bots, ChannelSession, ToolHost) {
     let bots = fake.in_channel().await;
     fake.turn_on(&bots, fake.at(201, JOHN, CHANNEL), SESSION);
     let folder = bots.folder(CHANNEL);
     let id = SessionId::from_string(SESSION).unwrap();
     let session = bots.channel_session(CHANNEL, &id);
     session.turn_began(asked(&bots));
+    let (host, _) = tools_of(&session, &folder);
+    (bots, session, host)
+}
+
+/// The tools of `session`, which works in `folder`, for an agent of their
+/// own, and what it saw of files.
+pub(in crate::app::bot) fn tools_of(
+    session: &ChannelSession,
+    folder: &Path,
+) -> (ToolHost, SeenFiles) {
     let mut tools = AppToolSet::disabled();
-    tools.add_channel_tools(&session, 64 * 1024);
+    tools.add_channel_tools(session, 64 * 1024);
     tools.bind_session_search(SESSION);
     let host = tools.tools().iter().cloned();
     let host = host.fold(ToolHost::builder(), |host, tool| host.tool_shared(tool));
@@ -39,21 +50,25 @@ async fn obeying(fake: &Fake) -> (Bots, ChannelSession, ToolHost) {
         PermissionMode::Bypass,
         Default::default(),
         /*search_path*/ None,
-        Some(&session),
+        Some(session),
     );
     let host = host
         .workspace(
-            Workspace::new(&folder)
+            Workspace::new(folder)
                 .unwrap()
                 .with_unrestricted_file_access(),
         )
         .workspace_policy(policy)
         .build()
         .unwrap();
-    (bots, session, host)
+    (host, tools.seen_files().clone())
 }
 
-async fn call(host: &ToolHost, tool: &str, arguments: Value) -> Result<String, String> {
+pub(in crate::app::bot) async fn call(
+    host: &ToolHost,
+    tool: &str,
+    arguments: Value,
+) -> Result<String, String> {
     host.invoke(ToolHostCall::new(tool, arguments))
         .await
         .map(|output| output.content().to_owned())
@@ -91,7 +106,8 @@ async fn it_reads_the_channels_folders_and_nothing_else() {
 
     let read = |path: &Path| call(&host, "read_file", json!({ "path": path }));
     assert!(read(&shared.join("notes.md")).await.is_err());
-    bots.set_can_read(CHANNEL, &shared, true).unwrap();
+    bots.set_can_read(CHANNEL, &shared, /*allowed*/ true)
+        .unwrap();
     assert!(read(&shared.join("notes.md"))
         .await
         .unwrap()
@@ -121,19 +137,41 @@ async fn it_reads_the_channels_folders_and_nothing_else() {
             );
         }
     }
-    let rules = bots.folder(CHANNEL).join("MEMORY.md");
-    write(rules.clone(), "be brief");
     write(bots.folder(CHANNEL).join("AGENTS.md"), "be loud");
-    let told = session.host_prompt().text;
-    assert!(told.contains("be brief") && !told.contains("be loud"));
-    #[cfg(unix)]
-    {
-        std::fs::remove_file(&rules).unwrap();
-        std::os::unix::fs::symlink(fake.file(), &rules).unwrap();
-        assert!(!session.host_prompt().text.contains("noticed"));
-    }
-    bots.set_can_read(CHANNEL, &shared, false).unwrap();
+    assert!(!session
+        .host_prompt(&SeenFiles::default())
+        .text
+        .contains("be loud"));
+    bots.set_can_read(CHANNEL, &shared, /*allowed*/ false)
+        .unwrap();
     assert!(read(&shared.join("notes.md")).await.is_err());
+}
+
+// Covers: a channel's session, in bypass here, that goes to a share nobody
+// allowed it, or can't read one its owner did
+// Owner: the session's tools, as the daemon builds them
+#[cfg(windows)]
+#[tokio::test]
+async fn it_reads_a_share_only_if_that_is_a_channels_folder() {
+    let fake = Fake::start().await;
+    let (bots, session, host) = obeying(&fake).await;
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("notes.md"), "a needle").unwrap();
+    let real = crate::paths::canonicalize(dir.path()).unwrap();
+    let (drive, rest) = real.to_str().unwrap().split_once(':').unwrap();
+    let share = PathBuf::from(format!(r"\\localhost\{drive}$")).join(rest.trim_start_matches('\\'));
+    let notes = share.join("notes.md");
+    let is_refused = || {
+        let workspace = session.workspace(&bots.folder(CHANNEL)).unwrap();
+        workspace.resolve(&notes).is_err()
+    };
+    let read = || call(&host, "read_file", json!({ "path": notes }));
+
+    assert!(is_refused() && read().await.is_err());
+    bots.set_can_read(CHANNEL, &share, /*allowed*/ true)
+        .unwrap();
+    assert!(!is_refused());
+    assert!(read().await.unwrap().contains("a needle"));
 }
 
 // Covers: an obeying model that posts elsewhere, pings everyone, floods the
@@ -176,6 +214,61 @@ async fn it_posts_five_messages_where_it_was_asked() {
     assert_eq!(posted[0].1["allowed_mentions"], mentions);
 }
 
+// Covers: an obeying model that reacts to another message, more than once or
+// where nobody asked, an emoji that changes the address, and no other try
+// after Discord refused one
+// Owner: the session's tools and policy, as the daemon builds them
+#[tokio::test]
+async fn it_reacts_once_and_only_to_its_ask() {
+    let fake = Fake::start().await;
+    let (_, session, host) = obeying(&fake).await;
+    let react = |emoji: &str| call(&host, "react", json!({ "emoji": emoji }));
+    for no_emoji in ["", "ok", "..", "/", "lunar:123", "<:lunar:123>", "👍:1"] {
+        assert!(react(no_emoji).await.is_err(), "{no_emoji:?}");
+    }
+    fake.world().refuses = Some(50013);
+    assert!(react("👍").await.is_err());
+    fake.world().refuses = None;
+
+    react("👍/../?x#y").await.unwrap();
+    assert!(react("🎉").await.is_err());
+    let one_part = "%f0%9f%91%8d%2f..%2f%3fx%23y";
+    let reacted = format!("/channels/100/messages/201/reactions/{one_part}/@me");
+    assert_eq!(fake.world().reactions, [reacted]);
+    session.turn_began(Asker::Owner);
+    assert!(react("👍").await.is_err());
+}
+
+// Covers: an asker told "No answer." below the bot's reaction, or left with
+// the reaction alone when the turn broke off, or its words failed, after it
+// Owner: runtime contract
+#[tokio::test]
+async fn a_reaction_answers_only_a_turn_that_ended_well() {
+    let fake = Fake::start().await;
+    let (bots, session, _) = obeying(&fake).await;
+    assert!(session.reminder().is_some());
+    session.finished();
+    bots.turn_was(CHANNEL, TurnWas::Finished);
+    bots.say_owed(CHANNEL).await.unwrap();
+    for (id, words_failed, ended_well) in
+        [(301, false, true), (302, false, false), (303, true, true)]
+    {
+        fake.turn_on(&bots, fake.at(id, JOHN, CHANNEL), SESSION);
+        session.turn_began(asked(&bots));
+        session.react("👀").await.unwrap();
+        if words_failed {
+            session.post("", &[]).await.unwrap_err();
+        }
+        assert_eq!(session.reminder().is_some(), words_failed);
+        if ended_well {
+            session.finished();
+        }
+        bots.turn_was(CHANNEL, TurnWas::Finished);
+        bots.say_owed(CHANNEL).await.unwrap();
+    }
+    assert_eq!(fake.said(), ["No answer."; 3]);
+}
+
 // Covers: a post for an account that lost its level, or from a session whose
 // place another took
 // Owner: runtime contract
@@ -186,11 +279,14 @@ async fn it_posts_only_while_its_asker_may_ask_and_it_is_the_channels() {
     bots.set_level(CHANNEL, JOHN, BotLevel::None).await.unwrap();
     assert!(session.reminder().is_none());
     assert!(session.post("hi", &[]).await.is_err());
+    assert!(session.react("👍").await.is_err());
     // His @ was of a level he lost since, whatever he has now.
     bots.set_level(CHANNEL, JOHN, BotLevel::Ask).await.unwrap();
     bots.set_session(CHANNEL, "another").unwrap();
     assert!(session.post("hi", &[]).await.is_err());
+    assert!(session.react("👍").await.is_err());
     assert_eq!(fake.said(), [""; 0]);
+    assert!(fake.world().reactions.is_empty());
 }
 
 // Covers: a post refused for good after Discord was down, or a reminder that

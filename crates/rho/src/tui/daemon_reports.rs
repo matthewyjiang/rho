@@ -16,6 +16,7 @@
 use rho_protocol::SessionReport;
 
 use super::{App, ComposerMode, Entry, PanelOverlay};
+use crate::hooks::HookReport;
 
 /// Why the daemon did not answer a report.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -97,6 +98,10 @@ impl App {
     /// Asks the daemon to reload the followed session's hooks, then for its
     /// hooks report, for `/hooks`.
     pub(super) fn reload_daemon_hooks(&mut self) {
+        // Nothing to reload yet, but the files may be right by now.
+        if self.info.session.daemon.is_draft() {
+            self.read_missing_hooks();
+        }
         let asked = self.info.session.daemon.reload_hooks();
         self.await_daemon_report(SessionReport::Hooks, asked);
     }
@@ -199,6 +204,11 @@ impl App {
             return self.show_daemon_info_compaction(result);
         }
         let result = result.map_err(|refusal| refusal.message);
+        if let (SessionReport::Hooks, Ok(value)) = (report, &result) {
+            if let Ok(report) = serde_json::from_value::<HookReport>(value.clone()) {
+                self.show_missing_hooks(report.missing);
+            }
+        }
         // An answer to a report the person asked for before another, or
         // before moving on, is not what they wait on.
         if self.awaited_daemon_report != Some(report) {

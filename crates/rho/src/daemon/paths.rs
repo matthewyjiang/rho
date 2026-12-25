@@ -134,6 +134,13 @@ impl DaemonPaths {
         self.state_dir.join("service.next")
     }
 
+    /// `<state dir>/service.next.pid`, on Windows: the process that holds
+    /// [`Self::successor_lock`].
+    #[cfg(windows)]
+    pub(super) fn successor_pid(&self) -> PathBuf {
+        self.state_dir.join("service.next.pid")
+    }
+
     /// `<state dir>/service.lock`, held while rho's own service is changed.
     pub(super) fn service_lock(&self) -> PathBuf {
         self.state_dir.join("service.lock")

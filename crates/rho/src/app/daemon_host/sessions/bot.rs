@@ -1,6 +1,11 @@
 //! The machine's bot as its sessions see it (see `crate::app::bot`).
 
-use std::{future::Future, path::Path, sync::Arc, time::Duration};
+use std::{
+    future::Future,
+    path::{Path, PathBuf},
+    sync::Arc,
+    time::Duration,
+};
 
 use rho_protocol::{
     self as wire, ErrorCode, IdleWake, PermissionMode, RpcError, SecretAsks, SessionNewParams,
@@ -11,9 +16,10 @@ use super::{
     super::jobs::JobRegistry,
     engine::Engine,
     errors::stopping,
+    grant::OpenWith,
     new::Opener,
-    open::{OpenWith, Opening},
-    reopen::{parse_session, FirstTurn},
+    open::Opening,
+    reopen::{parse_session, saved_workspace, FirstTurn},
     ForgeRegistry, LoadedSession, Sessions,
 };
 use crate::{
@@ -24,7 +30,8 @@ use crate::{
     },
     caller_context::CallerContext,
     credential_store::UntrackedCredentialStore,
-    paths::{bot_place, BotPlace},
+    hooks::{Presence, Watch},
+    paths::{bot_folder, bot_place, BotPlace},
     quiet_compaction::AGENT_LIFETIME,
     session::SessionOrigin,
     workspace::{HooksSaid, ProjectTrust},
@@ -94,7 +101,8 @@ impl LoadedSession {
         self.check_channel_model(&runtime.current_model().provider)
             .map_err(anyhow::Error::msg)?;
         bot.turn_began(asker);
-        runtime.set_host_prompt(bot.host_prompt())
+        let prompt = bot.host_prompt(runtime.seen_files());
+        runtime.set_host_prompt(prompt)
     }
 }
 
@@ -134,12 +142,33 @@ impl Sessions {
         self.bot.is_some()
     }
 
+    /// Whether `folder` is the private chat's, also while the bot is off.
+    pub(in crate::app::daemon_host) fn is_chat_folder(&self, folder: &Path) -> bool {
+        bot_folder(folder, &self.rho_home) == Some(BotPlace::Chat)
+    }
+
+    /// The folder session `id` works in; `SessionNotFound` for none here.
+    pub(in crate::app::daemon_host) async fn folder_of(
+        &self,
+        id: &wire::SessionId,
+    ) -> Result<PathBuf, RpcError> {
+        let id = parse_session(id)?;
+        let loaded = self.loaded().get(&id).cloned();
+        match loaded {
+            Some(session) => Ok(session.workspace.clone()),
+            None => saved_workspace(&id).await,
+        }
+    }
+
     /// The session of the bot that talks in `place`, loaded: the one that
     /// did, or a new one, if that is gone or gives its place to another.
+    /// `presence` says who sees what hooks it misses as it opens; in a
+    /// channel's, nobody ever does (see `open_session`).
     pub(super) async fn bot_session(
         &self,
         bot: &Bots,
         place: BotPlace,
+        presence: Presence,
     ) -> Result<Arc<LoadedSession>, RpcError> {
         self.refuse_when_stopping()?;
         // Before the lock: a login shell may be slow.
@@ -164,6 +193,7 @@ impl Sessions {
         if let Some(session) = bot.talks_in(place)? {
             let with = OpenWith {
                 hooks: NO_HOOKS,
+                watch: Watch::new(presence),
                 ..OpenWith::under(CallerContext::ROOT, &environment, setup.clone())?
             };
             let session = wire::SessionId::new(session);
@@ -186,6 +216,7 @@ impl Sessions {
             worktree: false,
         });
         query.permission_mode = mode;
+        query.unattended = presence == Presence::NobodyThere;
         // Boxed, as `open_new` is: opening keeps much on the stack.
         let opened = Box::pin(self.open_new_for(query, Opener::Bot(place))).await?;
         let id = parse_session(&opened.session)?;
@@ -223,13 +254,14 @@ impl Sessions {
         Ok(done.ok_or_else(stopping)??)
     }
 
-    /// Keeps the bot connected, and its channels answered, until the daemon
-    /// starts stopping.
+    /// Keeps the bot connected, its channels answered and what it asks
+    /// open, until the daemon starts stopping.
     pub(in crate::app::daemon_host) async fn run_bot(self: &Arc<Self>) {
         if let Some(bot) = &self.bot {
             tokio::join!(
                 bot.run(self.stopping.cancelled()),
                 self.answer_channels(bot),
+                self.show_bot_approvals(bot),
             );
         }
     }

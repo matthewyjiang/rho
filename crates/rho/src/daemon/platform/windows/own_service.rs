@@ -3,7 +3,7 @@
 //! may be the daemon, so nothing here ends it while one runs.
 
 use std::{
-    io,
+    fs, io,
     os::windows::process::CommandExt as _,
     process::Command,
     ptr,
@@ -24,9 +24,11 @@ use windows_sys::Win32::{
 
 use super::service::task_path;
 use crate::daemon::{
+    executable_copy::runs_rho,
     manager_request::{ask, tell},
-    own_service::Daemon,
+    own_service::{successor_waits, Daemon},
     service::{ServiceFiles, ServiceManager},
+    DaemonPaths,
 };
 
 pub(in crate::daemon) fn service_manager() -> Result<ServiceManager, &'static str> {
@@ -138,9 +140,21 @@ fn task_xml(printed: &[u8]) -> String {
     String::from_utf16_lossy(&units)
 }
 
-/// Registers the task from the definition just saved. One that runs keeps
-/// running.
-pub(in crate::daemon) fn register_own_service(files: &ServiceFiles) -> io::Result<()> {
+/// Registers the task from the definition just saved, and ends a process of
+/// it that waits for a daemon elsewhere, which would go on with the rho it
+/// was started from. Registering a task starts it, so that one ends first.
+pub(in crate::daemon) fn register_own_service(
+    files: &ServiceFiles,
+    paths: &DaemonPaths,
+    daemon: Daemon,
+) -> io::Result<()> {
+    match daemon {
+        Daemon::MayBeInService => {}
+        Daemon::Elsewhere => {
+            stop_own_service(files)?;
+            end_waiting(paths)?;
+        }
+    }
     let definition = files.definition.to_str().ok_or_else(|| {
         io::Error::new(
             io::ErrorKind::InvalidInput,
@@ -162,17 +176,17 @@ pub(in crate::daemon) fn start_own_service(files: &ServiceFiles) -> io::Result<(
     tell(&mut schtasks(&["/run", "/tn", &task_path(&files.unit)]))
 }
 
-/// Ends the task's process, which the caller knows is not the daemon. The
-/// task's next run is what the stop marker is for.
+/// Ends the task's `conhost`. The rho it ran goes on; [`end_waiting`] ends
+/// one that waits. The task's next run is what the stop marker is for.
 pub(in crate::daemon) fn stop_own_service(files: &ServiceFiles) -> io::Result<()> {
     // Fails for a task that does not run, which is what this asks for.
     ask(&mut schtasks(&["/end", "/tn", &task_path(&files.unit)])).map(drop)
 }
 
-/// Deletes the task, ending its process first only when that cannot be the
-/// daemon.
+/// Deletes the task, ending its processes only when none can be the daemon.
 pub(in crate::daemon) fn unregister_own_service(
     files: &ServiceFiles,
+    paths: &DaemonPaths,
     daemon: Daemon,
 ) -> io::Result<()> {
     match daemon {
@@ -180,13 +194,44 @@ pub(in crate::daemon) fn unregister_own_service(
         Daemon::Elsewhere => stop_own_service(files)?,
     }
     let task = task_path(&files.unit);
-    if !ask(&mut schtasks(&["/query", "/tn", &task]))?
+    if ask(&mut schtasks(&["/query", "/tn", &task]))?
         .status
         .success()
     {
+        tell(&mut schtasks(&["/delete", "/tn", &task, "/f"]))?;
+    }
+    match daemon {
+        Daemon::MayBeInService => Ok(()),
+        // Last, as the task may start one until it is gone.
+        Daemon::Elsewhere => end_waiting(paths),
+    }
+}
+
+/// Records this process, which holds the successor's lock, as the one that
+/// waits, for [`end_waiting`]. In a file of its own: the lock keeps others
+/// from reading the file it is on.
+pub(in crate::daemon) fn record_waiting(paths: &DaemonPaths) {
+    let path = paths.successor_pid();
+    if let Err(error) = fs::write(&path, std::process::id().to_string()) {
+        tracing::warn!(%error, "could not record which process waits for the daemon");
+        // It would name an earlier one.
+        let _ = fs::remove_file(&path);
+    }
+}
+
+/// Ends the process that waits for the running daemon to end. One that only
+/// just started, and does not wait yet, is missed.
+fn end_waiting(paths: &DaemonPaths) -> io::Result<()> {
+    if !successor_waits(paths) {
         return Ok(());
     }
-    tell(&mut schtasks(&["/delete", "/tn", &task, "/f"]))
+    let pid = fs::read_to_string(paths.successor_pid()).ok();
+    let Some(pid) = pid.and_then(|pid| pid.parse().ok()) else {
+        return Ok(());
+    };
+    // Another program may have the pid by now.
+    let copies = paths.copies_dir();
+    super::process::end_process(pid, &|image| runs_rho(image, &copies))
 }
 
 fn schtasks(args: &[&str]) -> Command {

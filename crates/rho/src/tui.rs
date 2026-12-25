@@ -8,6 +8,7 @@ use std::{
 
 use questionnaire::QuestionnaireCancelReason;
 use synced_backend::{repaint_every_row, DefaultTerminal};
+mod acting_row;
 mod activity;
 mod add_dir_command;
 mod advisor_command;
@@ -173,6 +174,7 @@ mod mcp_source;
 mod media_attach;
 mod message_history;
 mod message_render;
+mod missing_hooks;
 mod model_actions;
 mod model_cycle;
 mod model_names;
@@ -316,7 +318,7 @@ use types::*;
 use activity::{ActivityPhase, ActivityStatus, BackgroundCounts};
 use agent_rail::AgentRail;
 use app_state::{HistoryUi, InputUi, PendingWorkUi, TurnUi};
-use approval::{approval_frame, ApprovalKeyOutcome};
+use approval::approval_frame;
 use chat_media::{
     ChatMedia, ChatTextDocument, ComposerAttachment, MediaAttachId, PendingAttachmentSource,
 };
@@ -676,6 +678,8 @@ struct App {
     awaited_daemon_report: Option<rho_protocol::SessionReport>,
     /// Why the session's hooks did not reload, as the transcript last said.
     hooks_refusal_shown: Option<String>,
+    /// The hooks the session runs without, as last read.
+    missing_hooks: Vec<crate::hooks::MissingHookView>,
     /// The rails' job-list polling for the daemon session.
     daemon_rail: daemon_jobs::DaemonRail,
     /// The session's pull requests, and when to ask for them again.

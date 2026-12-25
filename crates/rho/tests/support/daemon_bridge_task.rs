@@ -1,5 +1,6 @@
-//! `rho daemon bridge setup` on Windows, through the real binary and Task
-//! Scheduler: it registers the bridge as a scheduled task of this user's,
+//! `rho daemon bridge setup` on Windows where an earlier rho's setup left the
+//! bridge a scheduled task, through the real binary and Task Scheduler: it
+//! registers the bridge as one of this user's again,
 //! which runs it under `conhost --headless` with no console window; a
 //! second machine links with it; an update hands the bridge over while the
 //! task keeps running; setup again ends the bridge the task left running,
@@ -116,6 +117,7 @@ impl Machine {
     /// Sets the bridge up on `address` with the rho at `program`: the
     /// pairing string it printed.
     async fn set_up(&self, program: &Path, address: &str) -> Pairing {
+        self.set_up_by_earlier_rho();
         let printed = self
             .said(
                 program,
@@ -128,6 +130,30 @@ impl Machine {
             panic!("not a version-1 pairing string: {printed:?}");
         };
         pairing
+    }
+
+    /// Leaves what an earlier rho's setup left, unless something is there:
+    /// only then does setup keep the bridge as a task of its own.
+    fn set_up_by_earlier_rho(&self) {
+        let definition = self
+            .sandbox
+            .isolated
+            .home
+            .join("AppData/Local/rho/rho-daemon-http.xml");
+        if definition.exists() {
+            return;
+        }
+        fs::create_dir_all(definition.parent().unwrap()).unwrap();
+        let text = "<!-- Written by `rho daemon bridge setup`, which rewrites it; `rho daemon bridge remove` removes it. -->";
+        let utf16: Vec<u8> = std::iter::once(0xFEFF)
+            .chain(text.encode_utf16())
+            .flat_map(u16::to_le_bytes)
+            .collect();
+        fs::write(&definition, utf16).unwrap();
+        let task = self.task();
+        let create = ["/create", "/f", "/tn", &task, "/tr", "cmd /c exit"];
+        schtasks(&[&create[..], &["/sc", "once", "/st", "00:00"]].concat())
+            .expect("the earlier task is registered");
     }
 
     async fn listed(&self) -> Listed {

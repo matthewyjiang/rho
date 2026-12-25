@@ -42,6 +42,7 @@ mod bring_back;
 mod folder;
 mod forget;
 mod left;
+mod made;
 mod mounts;
 mod opening;
 mod repos;
@@ -52,12 +53,13 @@ mod squash;
 mod unowned;
 
 pub(crate) use aside::{is_held_open, remove_tree, Aside};
-pub(crate) use bring_back::ToBringBack;
+pub(crate) use bring_back::{on_no_branch, ToBringBack};
 pub(crate) use folder::{identify, survey, Folder, Head, InFolder, Linked, Survey, Unfit};
 pub(crate) use forget::{forget_all, NotForgotten};
 pub(crate) use left::left_of;
+pub(crate) use made::{project_files_of, prompt_lines, Kind, Made, ProjectFiles};
 pub(crate) use opening::{is_opening_in, opening, Opening};
-pub(crate) use repos::{add_repos, same_repository};
+pub(crate) use repos::add_repos;
 pub(crate) use repository::{
     for_restore, git_dir_of, holds_repositories, in_repository, lists, merge_origin,
     place_in_repository, present, tip_of,
@@ -177,21 +179,31 @@ pub(crate) enum WorktreeError {
         #[source]
         error: std::io::Error,
     },
-    /// A step after `git worktree add` failed, which leaves the worktree.
-    #[error("{error}; the worktree stays at {} on branch {branch}", path.display())]
+    /// A worktree, or one of a folder of them, could not be added, and what
+    /// `left` names of it, or of the others, could not be removed again.
+    #[error("{error}; not all that was added could be removed: {left}")]
     Kept {
-        path: PathBuf,
-        branch: String,
-        #[source]
-        error: Box<WorktreeError>,
-    },
-    /// One of the worktrees of a folder of repositories could not be added,
-    /// and what `left` names of the others, or of it, could not be removed.
-    #[error("{error}; not all that was added before could be removed: {left}")]
-    KeptRepos {
         left: String,
         #[source]
         error: Box<WorktreeError>,
+    },
+    /// What [`Made::discard`] could not remove of a folder of worktrees.
+    #[error("{0}")]
+    Left(String),
+    /// Two of the repositories named for one folder of worktrees are
+    /// checkouts of one, in which a worktree of each would make the same
+    /// branch.
+    #[error(
+        "`{}` and `{}` in {} are checkouts of one repository, and a worktree of each would make \
+         the same branch in it: name only one of them",
+        one.display(),
+        other.display(),
+        workspace.display()
+    )]
+    SameRepository {
+        workspace: PathBuf,
+        one: PathBuf,
+        other: PathBuf,
     },
     /// The daemon began to stop before every worktree was added.
     #[error("the daemon is stopping, so the rest of the worktrees were not added")]
@@ -230,19 +242,15 @@ pub(crate) enum Merge {
 /// Adds a worktree under `root` for a session asked to work in
 /// `workspace`, a canonical directory: of the repository `workspace` is in,
 /// on a new branch from where `start` says. The worktree and its branch
-/// share one name, the repository's directory name and a random suffix.
+/// share one name, the repository's directory name and a random suffix. If
+/// adding it fails, neither is left, or the error says what is.
 pub(crate) async fn add(
     root: &Path,
     workspace: &Path,
     start: Start,
 ) -> Result<Added, WorktreeError> {
     let toplevel = repository::toplevel(workspace).await?;
-    let repository_name = toplevel.file_name().map(|name| name.to_string_lossy());
-    let name = format!(
-        "{}-{}",
-        branch_safe(&repository_name.unwrap_or_default()),
-        &uuid::Uuid::new_v4().simple().to_string()[..8]
-    );
+    let name = new_name(&toplevel);
     let branch = format!("rho/{name}");
     std::fs::create_dir_all(root).map_err(|error| WorktreeError::Io {
         path: root.to_path_buf(),
@@ -250,9 +258,98 @@ pub(crate) async fn add(
     })?;
     // Without the Windows verbatim prefix a rho home can carry, which git
     // cannot create directories under.
-    let path = canonical(root)?.join(&name);
+    let root = canonical(root)?;
+    let path = root.join(&name);
     let opening = opening(&path);
     let (started, commit) = start_of(&toplevel, start).await;
+    // Fails where something is, so undoing removes no folder it did not make.
+    std::fs::create_dir(&path).map_err(|error| WorktreeError::Io {
+        path: path.clone(),
+        error,
+    })?;
+    let mut worktree = SessionWorktree {
+        branch,
+        path,
+        origin: workspace.to_path_buf(),
+    };
+    let checked_out = check_out(&toplevel, &worktree.branch, &worktree.path, &commit).await;
+    let placed = checked_out.and_then(|()| place_in(&worktree, &toplevel));
+    let (canonical_path, cwd) = match placed {
+        Ok(placed) => placed,
+        // Git keeps a worktree it made when only a hook after the checkout
+        // failed, and the branch when the checkout did.
+        Err(error) => {
+            let made = SessionWorktree {
+                origin: toplevel,
+                ..worktree.clone()
+            };
+            let left = repos::discard_new(&root, &worktree.path, std::iter::once(&made)).await;
+            return Err(repos::and_left(error, &left));
+        }
+    };
+    worktree.path = canonical_path;
+    let made = Made {
+        worktree: worktree.clone(),
+        kind: Kind::Single,
+    };
+    made.remember();
+    Ok(Added {
+        worktree,
+        cwd,
+        started,
+        opening,
+    })
+}
+
+/// The canonical path of the new `worktree` of the repository at `toplevel`,
+/// and the place in it of the workspace it was asked for; a directory git
+/// does not track, such as an empty or ignored one, is made there.
+fn place_in(
+    worktree: &SessionWorktree,
+    toplevel: &Path,
+) -> Result<(PathBuf, PathBuf), WorktreeError> {
+    let path = canonical(&worktree.path)?;
+    let inside = worktree
+        .origin
+        .strip_prefix(toplevel)
+        .map_err(|_| WorktreeError::Git {
+            action: "rev-parse".to_owned(),
+            repository: worktree.origin.clone(),
+            detail: format!(
+                "the repository root {} does not hold it",
+                toplevel.display()
+            ),
+        })?;
+    let cwd = match inside.as_os_str().is_empty() {
+        true => path.clone(),
+        false => path.join(inside),
+    };
+    std::fs::create_dir_all(&cwd).map_err(|error| WorktreeError::Io {
+        path: cwd.clone(),
+        error,
+    })?;
+    Ok((path, cwd))
+}
+
+/// A name for a new worktree, or folder of them, of `folder`: its own and a
+/// random suffix, so that no two are the same.
+fn new_name(folder: &Path) -> String {
+    let name = folder.file_name().map(|name| name.to_string_lossy());
+    format!(
+        "{}-{}",
+        branch_safe(&name.unwrap_or_default()),
+        &uuid::Uuid::new_v4().simple().to_string()[..8]
+    )
+}
+
+/// Adds a worktree of `repository` at `path`, on the new `branch` at
+/// `commit`.
+async fn check_out(
+    repository: &Path,
+    branch: &str,
+    path: &Path,
+    commit: &str,
+) -> Result<(), WorktreeError> {
     // A commit, not the remote branch's name, so the new branch tracks
     // nothing: a push never lands on the remote's default branch.
     let args: [&OsStr; 6] = [
@@ -263,53 +360,8 @@ pub(crate) async fn add(
         path.as_os_str(),
         commit.as_ref(),
     ];
-    if let Ran::Failed { stderr: detail, .. } = git(&toplevel, args, &[]).await? {
-        // git keeps a worktree it made when only a hook after the checkout
-        // failed.
-        return Err(WorktreeError::Git {
-            action: format!("worktree add {} on branch {branch}", path.display()),
-            repository: toplevel,
-            detail,
-        });
-    }
-    let kept = |error| WorktreeError::Kept {
-        path: path.clone(),
-        branch: branch.clone(),
-        error: Box::new(error),
-    };
-    let canonical_path = canonical(&path).map_err(kept)?;
-    let inside = workspace.strip_prefix(&toplevel).map_err(|_| {
-        kept(WorktreeError::Git {
-            action: "rev-parse".to_owned(),
-            repository: workspace.to_path_buf(),
-            detail: format!(
-                "the repository root {} does not hold it",
-                toplevel.display()
-            ),
-        })
-    })?;
-    // The same place in the worktree; a directory git does not track, such
-    // as an empty or ignored one, is made there.
-    let cwd = match inside.as_os_str().is_empty() {
-        true => canonical_path.clone(),
-        false => canonical_path.join(inside),
-    };
-    std::fs::create_dir_all(&cwd).map_err(|error| {
-        kept(WorktreeError::Io {
-            path: cwd.clone(),
-            error,
-        })
-    })?;
-    Ok(Added {
-        worktree: SessionWorktree {
-            branch,
-            path: canonical_path,
-            origin: workspace.to_path_buf(),
-        },
-        cwd,
-        started,
-        opening,
-    })
+    let action = format!("worktree add {} on branch {branch}", path.display());
+    succeeded(repository, &action, args).await.map(drop)
 }
 
 /// Where a new worktree of the repository at `toplevel` starts, as `start`
@@ -342,8 +394,8 @@ async fn start_by(
     }
 }
 
-/// The commit the [`REMOTE`]'s default branch is at, as a repository last
-/// fetched it.
+/// The commit the [`REMOTE`]'s default branch is at, as far as a repository
+/// has it.
 struct RemoteTip {
     /// The branch, as `origin/main`.
     label: String,
@@ -353,8 +405,11 @@ struct RemoteTip {
 /// Fetches the [`REMOTE`]'s default branch into `repository`, recording it
 /// as `origin/HEAD`, and returns its tip; `None` when the repository has no
 /// such remote. The remote names its default each time, since git never
-/// moves a recorded `origin/HEAD` when the remote's moves. A fetch that
-/// fails is an error, never a stale commit.
+/// moves a recorded `origin/HEAD` when the remote's moves. When the fetch
+/// fails but the repository has the whole commit the remote named, that
+/// commit is used: a fetch that loses a ref's lock to another process, or
+/// runs while a worktree is being added, fails after its objects arrive. Any
+/// other failure is an error, never a stale commit.
 async fn fetch_tip(repository: &Path) -> Result<Option<RemoteTip>, WorktreeError> {
     let remotes = succeeded(repository, "remote", ["remote"]).await?;
     if !remotes.lines().any(|remote| remote == REMOTE) {
@@ -368,22 +423,67 @@ async fn fetch_tip(repository: &Path) -> Result<Option<RemoteTip>, WorktreeError
     .await?;
     // `ref: refs/heads/main<TAB>HEAD`, absent when the remote's HEAD is
     // detached.
-    let branch = listed
+    let mut heads = listed
         .lines()
-        .find_map(|line| {
-            line.strip_prefix("ref: refs/heads/")?
-                .strip_suffix("\tHEAD")
-        })
+        .filter_map(|line| line.strip_suffix("\tHEAD"));
+    let branch = heads
+        .clone()
+        .find_map(|head| head.strip_prefix("ref: refs/heads/"))
         .ok_or_else(|| no_default(repository))?;
-    fetch_branch(repository, branch).await?;
-    let head = format!("refs/remotes/{REMOTE}/HEAD");
+    // Absent when the branch has no commit yet.
+    let commit = heads
+        .find(|head| !head.starts_with("ref: "))
+        .ok_or_else(|| no_default(repository))?;
     let target = format!("refs/remotes/{REMOTE}/{branch}");
+    let commit = match fetch_branch(repository, branch).await {
+        // The remote may have moved since it named its commit.
+        Ok(()) => tracked_tip(repository, branch)
+            .await?
+            .ok_or_else(|| no_default(repository))?,
+        Err(error) if has_all_of(repository, commit).await? => {
+            // A lock a crashed git left would keep the ref, which cleanup
+            // reads, from ever moving again.
+            tracing::warn!(%error, %commit, "a fetch brought the commit but could not move its ref");
+            commit.to_owned()
+        }
+        Err(error) => return Err(error),
+    };
+    let head = format!("refs/remotes/{REMOTE}/HEAD");
     let record = ["symbolic-ref", head.as_str(), target.as_str()];
-    succeeded(repository, "symbolic-ref", record).await?;
-    remote_tip(repository)
-        .await?
-        .ok_or_else(|| no_default(repository))
-        .map(Some)
+    // This worktree starts right without it, and another fetch that holds
+    // its lock records the same.
+    if let Err(error) = succeeded(repository, "symbolic-ref", record).await {
+        tracing::warn!(%error, "could not record the remote's default branch");
+    }
+    Ok(Some(RemoteTip {
+        label: format!("{REMOTE}/{branch}"),
+        commit,
+    }))
+}
+
+/// Whether `repository` has `commit` with all it holds, as git checks what a
+/// fetch brought: also when no ref names it yet. Unlike git's own check it
+/// leaves out what each worktree has checked out (`--all`), since one being
+/// added has no valid `HEAD` for a moment, which fails that check.
+async fn has_all_of(repository: &Path, commit: &str) -> Result<bool, WorktreeError> {
+    let walk = [
+        "rev-list",
+        "--quiet",
+        "--objects",
+        // What a partial clone left on the remote is not missing, and is not
+        // fetched one object at a time to find out.
+        "--exclude-promisor-objects",
+        commit,
+        "--not",
+        "--branches",
+        "--tags",
+        "--remotes",
+    ];
+    match supervised(repository, "rev-list", walk).await {
+        Ok(_) => Ok(true),
+        Err(WorktreeError::Git { .. }) => Ok(false),
+        Err(error) => Err(error),
+    }
 }
 
 /// Fetches the [`REMOTE`]'s `branch` into its remote-tracking ref, leaving
@@ -428,14 +528,20 @@ async fn remote_tip(repository: &Path) -> Result<Option<RemoteTip>, WorktreeErro
     let Some(branch) = remote_default(repository).await? else {
         return Ok(None);
     };
-    let object = format!("refs/remotes/{REMOTE}/{branch}^{{commit}}");
-    let verify = ["rev-parse", "--verify", "--quiet", object.as_str()];
-    Ok(answered(repository, "rev-parse", verify)
+    Ok(tracked_tip(repository, &branch)
         .await?
         .map(|commit| RemoteTip {
             label: format!("{REMOTE}/{branch}"),
             commit,
         }))
+}
+
+/// The commit the [`REMOTE`]'s `branch` was at when `repository` last
+/// fetched it, if it did.
+async fn tracked_tip(repository: &Path, branch: &str) -> Result<Option<String>, WorktreeError> {
+    let object = format!("refs/remotes/{REMOTE}/{branch}^{{commit}}");
+    let verify = ["rev-parse", "--verify", "--quiet", object.as_str()];
+    answered(repository, "rev-parse", verify).await
 }
 
 /// Whether the `HEAD` of `origin`, a worktree's, or the remote's default

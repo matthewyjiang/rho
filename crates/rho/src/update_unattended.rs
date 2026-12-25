@@ -29,7 +29,7 @@ use super::{
 };
 use crate::{
     client_variables,
-    daemon::{probe_version, started_path, DaemonPaths},
+    daemon::{is_copy, probe_version, started_path, DaemonPaths},
     daemon_install::Installed,
     installation::{installed_scoop_scope, scoop_root, Probe, ScoopInstallScope},
 };
@@ -379,14 +379,6 @@ pub(crate) fn scoop_rho_of_copy(executable: &Path) -> anyhow::Result<Option<Path
                 executable.display()
             )
         })
-}
-
-/// Whether `executable` is one of the copies in `copies`, the directory
-/// a daemon or a bridge runs copies of rho from (`daemon::RunFrom::Copy`).
-pub(crate) fn is_copy(executable: &Path, copies: &Path) -> bool {
-    let dir = |path: &Path| std::fs::canonicalize(path).ok();
-    let copies = dir(copies);
-    copies.is_some() && executable.parent().and_then(dir) == copies
 }
 
 /// The version the rho `method` installed prints, and where it is: at

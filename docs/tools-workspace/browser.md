@@ -28,7 +28,7 @@ the model with the `codemode` result.
 | `find` | Up to 20 elements matching a plain description, such as "search field", in `read_page`'s format |
 | `get_page_text` | The page's visible text: its main or article element's, else the whole page's |
 | `screenshot` | An image of the viewport |
-| `zoom` | A cropped, upscaled image of a region of the viewport |
+| `zoom` | A cropped, upscaled image of a region of the viewport. A frame that Chrome runs in a process of its own comes out blurry |
 | `scroll` | Scroll at a viewport position, by 1 to 10 wheel notches of 100 px |
 | `scroll_to` | Scroll a referenced element into view |
 | `left_click`, `right_click`, `middle_click`, `double_click`, `triple_click` | Click a referenced element or a viewport coordinate, optionally holding keys such as `shift` |
@@ -131,8 +131,8 @@ that knows it. Without `stacks`, rho found no way for a page to tell, in some
 failure, type, size, time and URL. `failed`, `type`, `text` and `after` narrow
 it. With `request_id` it shows that request's headers and bodies, or a
 WebSocket's messages. The browser keeps the bodies, not rho, and lets go of
-them when the page navigates or newer ones fill its buffer; the reply then
-says so. Binary bodies are described, not shown.
+them when the page or the frame that made the request navigates, or when newer
+ones fill its buffer; the reply then says so. Binary bodies are described, not shown.
 
 Not recorded: exceptions in a window that another page writes into with
 `document.write`, unhandled rejections in workers, and what service workers and
@@ -274,6 +274,11 @@ you drive it, the agent's browser calls wait. They go on once you hand the
 browser back or your client disconnects, and the model is told that a person
 drove the browser, so references from its earlier reads may be stale.
 
+A mouse button or a key you still hold down then is released, before the agent's
+next input or that of a person who takes over from you. rho cancels a drag and
+drop, and releases the button outside the page, so that it clicks nothing. A page
+that handles drags itself, such as a map or a slider, sees your drag end there.
+
 While you drive, the tabs render at the size of the view you watch them in,
 when your client reports it, from 320 by 256 up to 4096 by 4096 CSS pixels,
 and follow it as you resize it. Once you hand the browser back they return to the agent's 1280 by 800,
@@ -336,8 +341,7 @@ included, say how far it is and where it was saved.
   goes unreported.
 - **Unfinished downloads** stay out of `downloads`. One is cancelled and deleted
   when it fails, when its tab is closed, and when the session closes or unloads.
-  A frame that is gone from the page by then, or that a full Chrome runs apart
-  from it because it is another site's, isn't counted as the tab's, so its
+  A frame that is gone from the page by then isn't counted as the tab's, so its
   download goes on within the limits and is reported. A download that a frame in
   the page starts, and that fails before the browser has made its file, goes
   unreported. What a crashed daemon left is deleted when the next one opens its

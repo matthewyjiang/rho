@@ -414,6 +414,17 @@ pub trait HostService: Send + Sync {
         unsupported(DAEMON_SERVICE_SEEN)
     }
 
+    /// Answers `rho/daemon/network/apply`: once the daemon listens where its
+    /// listen record says, or could not.
+    fn network_apply(
+        &self,
+        caller: Caller,
+        params: DaemonNetworkApplyParams,
+    ) -> impl Future<Output = Result<DaemonNetworkApplyResponse, RpcError>> + Send {
+        let _ = (caller, params);
+        unsupported(DAEMON_NETWORK_APPLY)
+    }
+
     /// Answers `rho/runtime/install`: once the program `params`' runtime
     /// runs is installed on the machine and runs, or why it is not. The
     /// install goes on when `caller`'s connection ends.
@@ -620,6 +631,7 @@ pub(crate) enum HostCall {
     ServiceOn(DaemonServiceOnParams),
     ServiceOff(DaemonServiceOffParams),
     ServiceSeen(DaemonServiceSeenParams),
+    NetworkApply(DaemonNetworkApplyParams),
     InstallRuntime(RuntimeInstallParams),
     RuntimeSignInStatus(RuntimeSignInStatusParams),
     RuntimeLoginCode(RuntimeLoginCodeParams),
@@ -636,6 +648,7 @@ impl HostCall {
 
     /// The host calls named outside a host prefix.
     const ELSEWHERE: [&str; 9] = [
+        DAEMON_NETWORK_APPLY,
         DAEMON_SERVICE_ON,
         DAEMON_SERVICE_OFF,
         DAEMON_SERVICE_SEEN,
@@ -683,6 +696,7 @@ impl HostCall {
             | Self::ServiceOn(_)
             | Self::ServiceOff(_)
             | Self::ServiceSeen(_)
+            | Self::NetworkApply(_)
             | Self::InstallRuntime(_)
             | Self::RuntimeSignInStatus(_)
             | Self::RuntimeLoginCode(_)
@@ -723,6 +737,9 @@ impl HostCall {
             DAEMON_SERVICE_OFF => decode_params::<DaemonServiceOff>(params).map(Self::ServiceOff),
             DAEMON_SERVICE_SEEN => {
                 decode_params::<DaemonServiceSeen>(params).map(Self::ServiceSeen)
+            }
+            DAEMON_NETWORK_APPLY => {
+                decode_params::<DaemonNetworkApply>(params).map(Self::NetworkApply)
             }
             RUNTIME_INSTALL => {
                 decode_params::<RuntimeInstallMethod>(params).map(Self::InstallRuntime)
@@ -805,6 +822,9 @@ impl HostCall {
             }
             Self::ServiceSeen(params) => {
                 encode_result::<DaemonServiceSeen>(&host.service_seen(caller, params).await?)
+            }
+            Self::NetworkApply(params) => {
+                encode_result::<DaemonNetworkApply>(&host.network_apply(caller, params).await?)
             }
             Self::InstallRuntime(params) => {
                 encode_result::<RuntimeInstallMethod>(&host.install_runtime(caller, params).await?)

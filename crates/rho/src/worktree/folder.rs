@@ -177,10 +177,8 @@ pub(crate) async fn identify(dir: &Path) -> Result<Folder, Unfit> {
 async fn linked(dir: &Path, admin: PathBuf, holder: &Path) -> Result<Linked, Unfit> {
     // The other way around, before git runs here: git records a copy of a
     // worktree as the worktree itself when it runs in the copy.
-    let gitdir = admin.join("gitdir");
-    let named = crate::git::read_small(&gitdir)
-        .ok_or_else(|| Unfit::Unreadable(format!("could not read {}", gitdir.display())))?;
-    let named = admin.join(named.trim_end_matches(['\r', '\n']));
+    let named = repository::dot_git_named_by(&admin)
+        .ok_or_else(|| Unfit::Unreadable(format!("could not read {}", admin.display())))?;
     let of = named.parent().and_then(|parent| canonical(parent).ok());
     if of.as_deref() != Some(dir) {
         return Err(Unfit::Unreadable(format!(
@@ -604,7 +602,7 @@ impl Linked {
 
     /// How many commits `head` has that are on no other branch, tag or
     /// remote branch.
-    async fn commits(&self, head: &Head) -> Result<u64, WorktreeError> {
+    pub(super) async fn commits(&self, head: &Head) -> Result<u64, WorktreeError> {
         let own = head.branch().map(|branch| format!("--exclude={branch}"));
         let args = ["rev-list", "--count", head.commit(), "--not"]
             .into_iter()

@@ -510,17 +510,18 @@ pub(crate) fn prompt_base(agent: &BoundAgent, no_system_prompt: bool) -> PromptB
 /// The prompt of a session without a template, laid out as a template's
 /// is: the agent's `replacing` prompt ([`PromptBase::Untemplated`]), or the
 /// host's override in its place; then `suffix`; then the host's appended
-/// section. Without Rho's prompt or an agent's, the host's text stands
-/// alone.
+/// section. Without Rho's prompt or an agent's, or with an empty one, the
+/// host's text stands alone.
 pub(crate) fn untemplated_prompt(
     replacing: Option<&str>,
     host: Option<&HostPrompt>,
     suffix: Option<&str>,
 ) -> ActivePrompt {
-    let replacing = replacing.map(|text| match text {
-        "" => "You are a coding agent.".to_owned(),
-        text => text.to_owned(),
-    });
+    let replacing = match (replacing, host) {
+        (Some(""), Some(_)) => None,
+        (Some(""), None) => Some("You are a coding agent.".to_owned()),
+        (text, _) => text.map(str::to_owned),
+    };
     let (lead, section) = match host {
         None => (replacing, None),
         Some(host) => match (host.override_text(), replacing) {

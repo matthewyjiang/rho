@@ -25,7 +25,7 @@ mod record;
 mod report;
 mod uses;
 
-pub(crate) use record::{running_http, RecordedTransport};
+pub(crate) use record::{running_http, RecordedTransport, RunningHttp};
 pub(crate) use report::read;
 pub(crate) use uses::{forget, last_client, UseRecorder, UsedBy};
 

@@ -10,7 +10,7 @@ use serde::{Deserialize, Serialize};
 
 /// Install the service, or refresh what it holds, and turn it on.
 pub const DAEMON_SERVICE_ON: &str = "rho/daemon/service/on";
-/// Remove the service. Only a client on the daemon's own machine may.
+/// Remove the service and stop listening on the network. Only a client on the daemon's own machine may.
 pub const DAEMON_SERVICE_OFF: &str = "rho/daemon/service/off";
 
 /// Whether a service keeps rho running on the daemon's machine. Protocol
@@ -88,7 +88,17 @@ impl DaemonServiceOnResponse {
 pub struct DaemonServiceOffParams {}
 
 /// Result of [`DAEMON_SERVICE_OFF`]: the service is off. The daemon and its
-/// sessions go on.
+/// sessions go on, but it listens on the network no more.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[non_exhaustive]
-pub struct DaemonServiceOffResponse {}
+pub struct DaemonServiceOffResponse {
+    /// It was set to listen for other machines or MCP clients until now.
+    #[serde(default, skip_serializing_if = "super::is_false")]
+    pub stopped_listening: bool,
+}
+
+impl DaemonServiceOffResponse {
+    pub fn new(stopped_listening: bool) -> Self {
+        Self { stopped_listening }
+    }
+}

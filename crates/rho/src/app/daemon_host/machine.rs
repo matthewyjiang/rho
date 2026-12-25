@@ -13,22 +13,22 @@ use std::{
 
 use rho_protocol::{
     methods::{
-        HostStreamId, DAEMON_RESTART, DAEMON_UPDATE, DAEMON_UPDATE_CHECK, DAEMON_UPDATE_RESULT,
-        GUEST_INSTALL, HOST_INFO, RUNTIME_INSTALL, RUNTIME_LOGIN, RUNTIME_LOGIN_CODE,
-        RUNTIME_SIGN_IN_STATUS,
+        HostStreamId, DAEMON_NETWORK_APPLY, DAEMON_RESTART, DAEMON_UPDATE, DAEMON_UPDATE_CHECK,
+        DAEMON_UPDATE_RESULT, GUEST_INSTALL, HOST_INFO, RUNTIME_INSTALL, RUNTIME_LOGIN,
+        RUNTIME_LOGIN_CODE, RUNTIME_SIGN_IN_STATUS,
     },
-    Caller, ClientEnvironment, DaemonServiceOffParams, DaemonServiceOffResponse,
-    DaemonServiceOnParams, DaemonServiceOnResponse, DaemonServiceSeenParams,
-    DaemonServiceSeenResponse, DaemonUpdateCheck, DaemonUpdateCheckParams, DaemonUpdateParams,
-    DaemonUpdateResponse, DaemonUpdateResult, DaemonUpdateResultParams, DeviceService, ErrorCode,
-    ForgeService, FsService, GitService, HostInfo, HostInfoParams, HostPath, HostService,
-    HostStreamWriter, LoginStream, RpcError, RuntimeInstallParams, RuntimeInstallResponse,
-    RuntimeLoginCodeParams, RuntimeLoginCodeResponse, RuntimeLoginParams, RuntimeLoginResponse,
-    RuntimeSignInStatusParams, RuntimeSignInStatusResponse, ShellService, SlowClose,
-    TriggerRunAnswer, TriggerWatch, TriggersListParams, TriggersPauseParams, TriggersPauseResponse,
-    TriggersRemoveParams, TriggersRemoveResponse, TriggersRunParams, TriggersSaveParams,
-    TriggersSaveResponse, WorktreeDeleteParams, WorktreeDeleteResponse, WorktreeListParams,
-    WorktreeListResponse,
+    Caller, ClientEnvironment, DaemonNetworkApplyParams, DaemonNetworkApplyResponse,
+    DaemonServiceOffParams, DaemonServiceOffResponse, DaemonServiceOnParams,
+    DaemonServiceOnResponse, DaemonServiceSeenParams, DaemonServiceSeenResponse, DaemonUpdateCheck,
+    DaemonUpdateCheckParams, DaemonUpdateParams, DaemonUpdateResponse, DaemonUpdateResult,
+    DaemonUpdateResultParams, DeviceService, ErrorCode, ForgeService, FsService, GitService,
+    HostInfo, HostInfoParams, HostPath, HostService, HostStreamWriter, LoginStream, RpcError,
+    RuntimeInstallParams, RuntimeInstallResponse, RuntimeLoginCodeParams, RuntimeLoginCodeResponse,
+    RuntimeLoginParams, RuntimeLoginResponse, RuntimeSignInStatusParams,
+    RuntimeSignInStatusResponse, ShellService, SlowClose, TriggerRunAnswer, TriggerWatch,
+    TriggersListParams, TriggersPauseParams, TriggersPauseResponse, TriggersRemoveParams,
+    TriggersRemoveResponse, TriggersRunParams, TriggersSaveParams, TriggersSaveResponse,
+    WorktreeDeleteParams, WorktreeDeleteResponse, WorktreeListParams, WorktreeListResponse,
 };
 
 use super::{
@@ -40,11 +40,14 @@ use super::{
     mesh::Mesh,
     runtime_installs::{LoginEnvironment, RuntimeInstalls},
     runtime_logins, runtime_sign_in,
-    service::HostedService,
+    service::{HostedService, Listening},
     sessions::{session_environment, GuestInstalls},
 };
 use crate::{
-    app::{mesh::identity::ThisMachine, pull_requests::ForgeRegistry, triggers::By},
+    app::{
+        daemon_listen::NetworkHandle, mesh::identity::ThisMachine, pull_requests::ForgeRegistry,
+        triggers::By,
+    },
     claude_runtime::install::has_npm,
     daemon::user_login::{Login, UserLogin},
 };
@@ -87,11 +90,30 @@ pub(super) struct Machine {
     pub(super) mcp_status: super::mcp_status::McpStatus,
     /// Answers `rho/daemon/service/*`.
     service: Option<std::sync::Arc<HostedService>>,
+    listening: Option<std::sync::Arc<Listening>>,
 }
 
 impl Machine {
-    pub(super) fn set_service(&mut self, service: std::sync::Arc<HostedService>) {
+    /// Answers for `service`, and for where the daemon listens, which is on
+    /// `network`.
+    pub(super) fn set_service(
+        &mut self,
+        service: std::sync::Arc<HostedService>,
+        network: Option<NetworkHandle>,
+    ) {
+        let pairing = std::sync::Arc::clone(&service.pairing);
+        self.devices.pairing_noted(std::sync::Arc::clone(&pairing));
+        self.mesh.pairing_noted(pairing);
+        self.listening = network.map(|network| {
+            let service = std::sync::Arc::clone(&service);
+            std::sync::Arc::new(Listening::new(network, service))
+        });
+        self.mesh.listen_with(self.listening.clone());
         self.service = Some(service);
+    }
+
+    fn listening(&self) -> Result<&Listening, RpcError> {
+        Listening::required(self.listening.as_ref())
     }
 
     fn service(&self) -> Result<&HostedService, RpcError> {
@@ -231,6 +253,7 @@ impl Machine {
             mesh: Mesh::default(),
             sessions: Default::default(),
             service: None,
+            listening: None,
             made_folders: std::sync::Arc::new(super::machine_fs::MadeFolders::new(rho_home)),
             // Its own; the daemon's machine shares the sessions' searches.
             folder_repos: std::sync::Arc::default(),
@@ -491,7 +514,16 @@ impl HostService for Machine {
         caller: Caller,
         params: DaemonServiceOffParams,
     ) -> Result<DaemonServiceOffResponse, RpcError> {
-        self.service()?.turn_off(&caller, params).await
+        self.listening()?.turn_off(&caller, params).await
+    }
+
+    async fn network_apply(
+        &self,
+        caller: Caller,
+        _: DaemonNetworkApplyParams,
+    ) -> Result<DaemonNetworkApplyResponse, RpcError> {
+        log_call(&caller, DAEMON_NETWORK_APPLY, []);
+        self.listening()?.apply().await
     }
 
     async fn service_seen(

@@ -81,6 +81,8 @@ struct Scroll {
     /// selected row's ask.
     list_rows: Cell<usize>,
     ask_rows: Cell<usize>,
+    /// Whether that left some of the ask out.
+    ask_cut: Cell<bool>,
     /// The first line of a long ask that shows.
     ask_top: Cell<usize>,
 }

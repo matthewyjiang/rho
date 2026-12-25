@@ -39,6 +39,8 @@ All three use the daemon's credential store, the one its config selects, even wh
 
 A session's **waiting spell** starts when it opens a request a person must answer, while none was open, the same moment the `input_requested` [hook](/hooks) fires. It ends once every such request is answered or withdrawn. The daemon sends at most one notification per spell, to every registered device. A question the daemon gave the session that started the asking one, which may answer it, starts no spell.
 
+A spell also ends when its notification tells no one: you answered its request before the notification went, or it reached no device, as when the daemon can't read the registered devices, none is registered, or every one failed after the retries. The oldest other request that waits for you and has had no notification then starts a new spell, with a grace period and one notification of its own; if there is none, the next one to open does. What the machine's bot asks can wait for days, so it doesn't hold back the notification for a turn's request, which also goes first. A notification that reached no device isn't sent again while its request waits for you. A session sends one notification about its requests at a time.
+
 The notification waits out a **grace period** first and goes only if the request that started the spell is still open, so one you answer at your desk doesn't buzz your phone. The period is the `push.grace_secs` setting, 10 seconds by default; a change applies from the next spell.
 
 **Delivery** is HTTP/2 to Apple's endpoint for the device's environment, with an ES256 provider token signed by your key and renewed every 40 minutes. A `429` or `5xx`, or no answer, is retried 5 times with a doubling gap from 1 second; anything else is not. When APNs answers `410 Unregistered` or `400 BadDeviceToken`, the device's token is dead and its registration is dropped; the app registers again when it next runs. The daemon logs failures by device name, never with a token or the payload.
@@ -135,7 +137,7 @@ The request carries these headers:
 | `request` | The open request's number, which an answer names. A daemon with the `unique_input_ids` feature never gives it to another of the session's requests; an earlier one starts the numbers over when it restarts or reloads the session. |
 | `fingerprint` | What the request asked, as an opaque 22-character token. An answer echoes it, and a daemon with the `answer_fingerprints` feature refuses one that no longer matches with `FingerprintMismatch`. Don't compute it. |
 | `title` | The session's title, cut to fit. |
-| `question` | What the request asks, cut to fit: the command a tool would run, the plan's summary, or the first question. |
+| `question` | What the request asks, cut to fit: the command a tool would run, followed by the reason in parentheses if it has one, the plan's summary, or the first question. A reason can hold text an agent wrote, such as a trigger's prompt. |
 | `choices` | The answers the notification offers, in order: a tool approval's Allow once and Deny. Absent for any other request, which is answered in the app. |
 
 Later versions may add fields; a device ignores ones it doesn't know.

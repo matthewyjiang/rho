@@ -126,19 +126,11 @@ impl Recorded {
             .map(|listener| listener.pid)
     }
 
-    /// Where a bridge that runs listens for other machines: the address off
-    /// loopback it recorded, the first where it recorded several. A
-    /// bridge on loopback serves this machine alone, and an earlier rho's
-    /// said nowhere. Only where setup has no service manager does a bridge
-    /// count by its record alone ([`super::by_hand`]).
-    #[cfg(any(not(any(target_os = "linux", target_os = "macos", windows)), test))]
-    pub(super) fn reachable(&self) -> Option<SocketAddr> {
+    /// Every bridge that runs and said where it listens.
+    pub(super) fn running(&self) -> impl Iterator<Item = &Listener> + '_ {
         self.listening
             .iter()
-            .find(|listener| {
-                !listener.address.ip().to_canonical().is_loopback() && process_runs(listener.pid)
-            })
-            .map(|listener| listener.address)
+            .filter(|listener| process_runs(listener.pid))
     }
 }
 
@@ -308,7 +300,7 @@ fn running(state_dir: &Path) -> anyhow::Result<Option<Recorded>> {
 
 /// What the bridges on `rho_home` recorded while one runs; `None` when
 /// none does.
-pub(super) fn running_on(rho_home: &Path) -> anyhow::Result<Option<Recorded>> {
+pub(crate) fn running_on(rho_home: &Path) -> anyhow::Result<Option<Recorded>> {
     running(&crate::daemon::state_dir(rho_home))
 }
 
@@ -332,7 +324,7 @@ pub(crate) fn open_recorded(rho_home: &Path) -> anyhow::Result<Option<Arc<dyn Cr
 }
 
 /// The `backend` store of `rho_home`, whichever this process's config selects.
-fn open_backend(
+pub(crate) fn open_backend(
     rho_home: &Path,
     backend: CredentialStoreBackend,
 ) -> CredentialResult<Arc<dyn CredentialStore>> {

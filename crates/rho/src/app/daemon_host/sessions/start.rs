@@ -148,6 +148,7 @@ impl Sessions {
         let answers = query.from_frontend();
         let from_person = query.from_person();
         let from = query.from;
+        let unattended = query.unattended;
         let params = query.params;
         self.refuse_when_stopping()?;
         let key = params.idempotency_key;
@@ -208,6 +209,12 @@ impl Sessions {
         self.check_channel_sender(&params.session, prompted_by)?;
         if prompted_by == PromptedBy::Agent {
             self.limit_hooks_to(&parse_session(&params.session)?, &mut with);
+            let prompting = prompter
+                .as_ref()
+                .and_then(|prompter| self.loaded_above(prompter));
+            with = with.watched_like(prompting.as_deref());
+        } else if unattended {
+            with = with.watched_like(None);
         }
         let agent = prompter.as_ref().and_then(Addressed::local);
         // One that a session's shell sent, as with `rho run --detach`, names
@@ -270,6 +277,9 @@ impl Sessions {
                             Some(prompted_by),
                         )?;
                         if let Entered::Started(started) = &entered {
+                            if prompted_by == PromptedBy::Person {
+                                self.background_history.prompted(&session.id);
+                            }
                             if let Some(by) = speaker {
                                 self.triggers.spoke(by, &params.session);
                             }
@@ -297,7 +307,7 @@ impl Sessions {
                         session,
                         turn,
                         stopping: self.stopping.clone(),
-                        pull_requests: self.pull_requests.service().clone(),
+                        pull_requests: self.pull_requests.at_turn_end(),
                     }
                     .spawn(
                         prompt,

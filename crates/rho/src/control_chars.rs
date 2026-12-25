@@ -12,8 +12,8 @@ pub(crate) enum LineBreaks {
     Keep,
 }
 
-/// `text` with C0 and C1 control characters and Unicode format controls,
-/// such as bidirectional overrides, written as `\u{..}` escapes.
+/// `text` with C0 and C1 control characters, Unicode format controls, such
+/// as bidirectional overrides, and characters that show nothing written as `\u{..}` escapes.
 pub(crate) fn escape_controls(text: &str, breaks: LineBreaks) -> String {
     let mut escaped = String::with_capacity(text.len());
     let mut chars = text.chars().peekable();
@@ -34,27 +34,34 @@ pub(crate) fn escape_controls(text: &str, breaks: LineBreaks) -> String {
     escaped
 }
 
+/// Whether `ch` changes how others are shown, or shows nothing itself.
 fn is_unicode_format_control(ch: char) -> bool {
     matches!(
         ch,
         '\u{00ad}'
+            | '\u{034f}'
             | '\u{061c}'
             | '\u{070f}'
             | '\u{0890}'..='\u{0891}'
             | '\u{08e2}'
-            | '\u{180e}'
+            | '\u{115f}'..='\u{1160}'
+            | '\u{17b4}'..='\u{17b5}'
+            | '\u{180b}'..='\u{180f}'
             | '\u{200b}'..='\u{200f}'
-            | '\u{202a}'..='\u{202e}'
+            | '\u{2028}'..='\u{202e}'
             | '\u{2060}'..='\u{206f}'
+            | '\u{3164}'
+            // Not U+FE0F, which emoji have.
+            | '\u{fe00}'..='\u{fe0e}'
             | '\u{feff}'
+            | '\u{ffa0}'
             | '\u{fff9}'..='\u{fffb}'
             | '\u{110bd}'
             | '\u{110cd}'
             | '\u{13430}'..='\u{1343f}'
             | '\u{1bca0}'..='\u{1bca3}'
             | '\u{1d173}'..='\u{1d17a}'
-            | '\u{e0001}'
-            | '\u{e0020}'..='\u{e007f}'
+            | '\u{e0000}'..='\u{e0fff}'
     )
 }
 

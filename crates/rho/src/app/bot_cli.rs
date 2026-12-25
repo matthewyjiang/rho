@@ -13,7 +13,7 @@ use rho_protocol::{
     BotChannelLevelParams, BotChannelParams, BotChannelsParams, BotConnection, BotDiscord,
     BotDiscordAddParams, BotFace, BotFolder, BotGetParams, BotLevel, BotOpenParams,
     BotRemoveParams, BotSetParams, BotState, BotVisibleChannel, Client, ClientError, DaemonFeature,
-    DaemonNotification, SecretValue, SessionId,
+    DaemonIdentity, DaemonNotification, MeshListParams, SecretValue, SessionId,
 };
 use rho_providers::auth::browser::{self, BrowserAvailability};
 
@@ -72,7 +72,7 @@ fn for_a_person(command: &BotCommand) -> Option<&'static str> {
             command: Some(BotChannelCommand::Rm { .. }),
         } => Some("remove a channel"),
         BotCommand::Access {
-            level: Some(BotLevelName::Ask | BotLevelName::Work),
+            level: Some(BotLevelName::Ask),
             ..
         } => Some("give someone access"),
         BotCommand::CanRead { rm: false, .. } => Some("let the bot read a folder"),
@@ -102,6 +102,9 @@ pub(super) async fn run(command: Option<BotCommand>, json: bool) -> anyhow::Resu
         })
 }
 
+/// What helps when the Rho that runs lacks what this one has.
+const RESTART: &str = "run `rho daemon restart` once its jobs finish, then try again";
+
 async fn connect() -> anyhow::Result<Connection> {
     if !bot::is_on() {
         anyhow::bail!("this Rho has no bot");
@@ -109,9 +112,7 @@ async fn connect() -> anyhow::Result<Connection> {
     // A frontend's connection, which alone may change what others can ask.
     let rho = daemon_cli::connect_with(Reach::StartIfNeeded, ConnectAs::Frontend).await?;
     if !rho.client.daemon_features().contains(&DaemonFeature::Bot) {
-        anyhow::bail!(
-            "the Rho that runs is older than this one and has no bot; run `rho daemon restart` once its jobs finish, then try again"
-        );
+        anyhow::bail!("the Rho that runs is older than this one and has no bot; {RESTART}");
     }
     Ok(rho)
 }
@@ -216,7 +217,11 @@ async fn ask(rho: &mut Connection, command: Option<BotCommand>, json: bool) -> a
             rm,
         } => {
             let channel = added(client, &channel).await?;
-            can_read(client, &channel.id, &folder, !rm).await?;
+            if rm {
+                no_longer_read(client, &channel, &folder).await?;
+            } else {
+                can_read(client, &channel.id, &folder).await?;
+            }
             println!("{}", can_read_line(&added(client, &channel.id).await?));
         }
     }
@@ -419,10 +424,9 @@ async fn choose_access(client: &Client, channel: &str) -> anyhow::Result<()> {
 
 fn turned(level: BotLevel, turn: Turn) -> BotLevel {
     match (level, turn) {
-        (BotLevel::Ask, Turn::Left) | (BotLevel::None, Turn::Left) => BotLevel::None,
-        (BotLevel::None, Turn::Right) | (BotLevel::Work, Turn::Left) => BotLevel::Ask,
-        (BotLevel::Ask, Turn::Right) | (BotLevel::Work, Turn::Right) => BotLevel::Work,
-        (other, _) => other,
+        (_, Turn::Left) => BotLevel::None,
+        (BotLevel::None, Turn::Right) => BotLevel::Ask,
+        (other, Turn::Right) => other,
     }
 }
 
@@ -434,20 +438,71 @@ async fn choose_folders(client: &Client, channel: &str) -> anyhow::Result<()> {
         if typed.is_empty() {
             return Ok(());
         }
-        match can_read(client, channel, Path::new(&typed), /*allowed*/ true).await {
+        match can_read(client, channel, Path::new(&typed)).await {
             Ok(()) => println!("{}", can_read_line(&added(client, channel).await?)),
             Err(error) => println!("{}", error.to_string().red()),
         }
     }
 }
 
-async fn can_read(
+/// Lets the bot read `folder` for `channel`, on the linked machine it names
+/// as `machine:path`, if it names one.
+async fn can_read(client: &Client, channel: &str, folder: &Path) -> anyhow::Result<()> {
+    // One of this machine names no other, also with a drive's `:` in it.
+    let may_name_machine = !folder.is_absolute() && folder.to_string_lossy().contains(':');
+    let machines = if may_name_machine {
+        let asked = MeshListParams::default();
+        let listed = client.request::<methods::MeshList>(&asked);
+        listed.await.map_err(plain)?.machines
+    } else {
+        Vec::new()
+    };
+    let machines = machines
+        .into_iter()
+        .map(|machine| DaemonIdentity::new(machine.identity.id, machine.name));
+    set_can_read(client, channel, folder, machines, /*allowed*/ true).await
+}
+
+/// Lets it no longer. The channel's own folders say which machine is meant,
+/// which may be linked no more.
+async fn no_longer_read(
+    client: &Client,
+    channel: &BotChannel,
+    folder: &Path,
+) -> anyhow::Result<()> {
+    let folders = channel.can_read.iter();
+    let machines = folders.filter_map(|folder| folder.machine.clone());
+    set_can_read(
+        client,
+        &channel.id,
+        folder,
+        machines,
+        /*allowed*/ false,
+    )
+    .await
+}
+
+async fn set_can_read(
     client: &Client,
     channel: &str,
     folder: &Path,
+    mut machines: impl Iterator<Item = DaemonIdentity>,
     allowed: bool,
 ) -> anyhow::Result<()> {
-    let params = BotChannelCanReadParams::new(channel, full(folder)?, allowed);
+    let there = folder.to_str().and_then(|folder| {
+        let (name, path) = folder.split_once(':')?;
+        Some((machines.find(|machine| machine.name == name)?.id, path))
+    });
+    let params = match there {
+        Some((machine, path)) => {
+            // An older one would take it for a folder of this machine.
+            if !client.daemon_features().contains(&DaemonFeature::LinkedBot) {
+                anyhow::bail!("the Rho that runs is older than this one and reads on no linked machine; {RESTART}");
+            }
+            BotChannelCanReadParams::new(channel, path.into(), allowed).on(machine)
+        }
+        None => BotChannelCanReadParams::new(channel, full(folder)?, allowed),
+    };
     let read = client.request::<methods::BotChannelCanRead>(&params);
     read.await.map(drop).map_err(plain)
 }
@@ -479,7 +534,6 @@ async fn set_access(
     let level = match level {
         BotLevelName::None => BotLevel::None,
         BotLevelName::Ask => BotLevel::Ask,
-        BotLevelName::Work => BotLevel::Work,
     };
     let params = BotChannelLevelParams::new(&channel.id, id, level);
     client
@@ -569,8 +623,8 @@ fn one_of<'a, T>(
 fn level_words(level: BotLevel) -> &'static str {
     match level {
         BotLevel::None => "No access",
-        BotLevel::Ask => "Can ask",
-        BotLevel::Work => "Can start work",
+        // `Work` gives nothing more until the bot can start work.
+        BotLevel::Ask | BotLevel::Work => "Can ask",
         _ => "Unknown",
     }
 }
@@ -581,9 +635,11 @@ fn access(account: &BotAccount) -> String {
 }
 
 fn can_read_line(channel: &BotChannel) -> String {
-    let shown = |folder: &BotFolder| match &folder.lead {
-        Some(lead) => format!("{lead} (lead)"),
-        None => shown_folder(&folder.path, crate::paths::home_dir().as_deref()),
+    let shown = |folder: &BotFolder| match (&folder.machine, &folder.lead) {
+        (Some(machine), Some(lead)) => format!("{lead} (lead on {})", machine.name),
+        (Some(machine), None) => format!("{}:{}", machine.name, folder.path.display()),
+        (None, Some(lead)) => format!("{lead} (lead)"),
+        (None, None) => shown_folder(&folder.path, crate::paths::home_dir().as_deref()),
     };
     let folders: Vec<_> = channel.can_read.iter().map(shown).collect();
     match folders.is_empty() {

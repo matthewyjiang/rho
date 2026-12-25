@@ -43,7 +43,7 @@ use rho_protocol::{McpServer, RpcError};
 use rho_sdk::SessionId;
 
 use super::{
-    super::machine_git::FolderRepos, open::OpenWith, unattended::NotUnattended, LoadedSession,
+    super::machine_git::FolderRepos, grant::OpenWith, unattended::NotUnattended, LoadedSession,
     Sessions,
 };
 #[cfg(test)]
@@ -63,6 +63,14 @@ pub(super) struct PullRequestWake {
     folder_repos: Arc<FolderRepos>,
     /// By session; see [`Kept`].
     kept: Mutex<HashMap<SessionId, Kept>>,
+}
+
+/// What a turn's end reads its session's pull requests through.
+#[derive(Clone)]
+pub(super) struct AtTurnEnd {
+    pub(super) service: PullRequests,
+    /// As [`PullRequestWake::folder_repos`].
+    pub(super) folder_repos: Arc<FolderRepos>,
 }
 
 /// What the daemon keeps to reopen one unloaded session for news or a run.
@@ -89,6 +97,14 @@ impl PullRequestWake {
     /// The inbox of session `id`, which works in `cwd`.
     pub(super) fn inbox(&self, id: &SessionId, cwd: &Path) -> PullRequestInbox {
         self.service.inbox(id, cwd)
+    }
+
+    /// What a turn holds for its end.
+    pub(super) fn at_turn_end(&self) -> AtTurnEnd {
+        AtTurnEnd {
+            service: self.service.clone(),
+            folder_repos: Arc::clone(&self.folder_repos),
+        }
     }
 
     /// The service itself, which clients list and show sessions' pull
@@ -239,6 +255,7 @@ impl Sessions {
             .await?;
         tracing::info!(trusted, "set whether projects' hooks are trusted");
         self.request_wakes();
+        self.hooks_trust_set.notify_one();
         Ok(())
     }
 
@@ -269,7 +286,7 @@ impl Sessions {
         let Some(grant) = self.jobs.grant_of(&session.job) else {
             return;
         };
-        let opening = OpenWith::of_open(session, grant);
+        let opening = OpenWith::of_open(session, grant).unloaded();
         let reopened_for = {
             let mut kept = self.pull_requests.kept();
             let kept = kept.entry(id.clone()).or_default();

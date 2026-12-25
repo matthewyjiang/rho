@@ -11,18 +11,17 @@
 use serde::Serialize;
 use serde_json::{Map, Value};
 
-use super::{serve::open_credential_store, webhook::read_secret};
+use super::{serve::token_stores, webhook::read_secret};
 use crate::{
     app::{
         mcp_server::{
             remotes::{self, check_name, check_url, Remote, RemoteError, RemoteSet},
-            token_store::{self, Accounts},
+            token_store::Accounts,
         },
         session_control::Action,
     },
     caller_context::CallerContext,
     cli::{Cli, McpRemoteCommand},
-    credential_store::UntrackedCredentialStore,
 };
 
 /// What `rho mcp remote` and a `rho mcp serve` that has remotes print on
@@ -41,7 +40,7 @@ pub(super) async fn note_if_configured() {
 
 pub(in crate::app) async fn remote(command: &McpRemoteCommand, cli: &Cli) -> anyhow::Result<()> {
     eprintln!("{DEPRECATED}");
-    open_credential_store(cli)?;
+    let stores = token_stores(cli)?;
     match command {
         McpRemoteCommand::Add { name, url } => {
             // Before the secret is read, so a typo fails before anything else.
@@ -53,7 +52,7 @@ pub(in crate::app) async fn remote(command: &McpRemoteCommand, cli: &Cli) -> any
             let remote = Remote::new(name, url, &secret)?;
             probe(&remote).await?;
             let url = remote.url.clone();
-            token_store::update(|remotes: &mut RemoteSet| {
+            stores.update(|remotes: &mut RemoteSet| {
                 remotes.upsert(remote);
                 Ok(())
             })?;
@@ -62,7 +61,7 @@ pub(in crate::app) async fn remote(command: &McpRemoteCommand, cli: &Cli) -> any
             );
         }
         McpRemoteCommand::List { json } => {
-            let remotes = RemoteSet::load(&UntrackedCredentialStore)?;
+            let remotes = RemoteSet::load(&*stores.store()?)?;
             let listing: Vec<Entry<'_>> = remotes
                 .remotes
                 .iter()
@@ -82,12 +81,9 @@ pub(in crate::app) async fn remote(command: &McpRemoteCommand, cli: &Cli) -> any
             }
         }
         McpRemoteCommand::Remove { name } => {
-            token_store::update(|remotes: &mut RemoteSet| {
-                if !remotes.remove(name) {
-                    anyhow::bail!("no MCP server remote named {name:?}");
-                }
-                Ok(())
-            })?;
+            if !stores.remove(|remotes: &mut RemoteSet| remotes.remove(name))? {
+                anyhow::bail!("no MCP server remote named {name:?}");
+            }
             println!("removed remote {name:?}");
         }
     }

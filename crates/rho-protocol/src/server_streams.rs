@@ -14,16 +14,18 @@ use crate::{
     methods::{
         AuthLogin, AuthLoginParams, BotGet, BotGetParams, BrowserWatch, BrowserWatchParams,
         DaemonFeature, JobList, JobListQuery, LoginId, McpLogin, McpLoginParams, RuntimeLogin,
-        RuntimeLoginParams, SessionAttachQueried, SessionAttachQuery, SessionObserveQuery,
-        TriggersList, TriggersListParams,
+        RuntimeLoginParams, SessionAttachQueried, SessionAttachQuery, SessionId,
+        SessionObserveQuery, TriggersList, TriggersListParams,
     },
     server::Service,
     server_bot::BotService as _,
     server_codec::encode_result,
     server_host::{Caller, HostService as _},
+    server_linked::{not_found, LinkedService as _},
     server_outbox::Responder,
     server_settings::{self, WatchRequest},
     server_triggers::TriggerService as _,
+    ErrorCode,
 };
 
 /// A request the service answers in its own task, after which the
@@ -31,7 +33,7 @@ use crate::{
 pub(crate) enum StreamRequest {
     /// `rho/session/attach` or `rho/session/observe`: then the session's
     /// events.
-    Attach(AttachRequest),
+    Attach(AttachRequest, Caller),
     /// `rho/auth/login`: then the login's prompt and end.
     Login(AuthLoginParams),
     /// `rho/mcp/login`: then the login's prompt and end, as a provider's.
@@ -41,8 +43,9 @@ pub(crate) enum StreamRequest {
     RuntimeLogin(RuntimeLoginParams, Caller),
     /// `rho/config/get` or `rho/model/list`: then the state's changes.
     Watch(WatchRequest),
-    /// `rho/job/list`: then, if it follows the list, the jobs' changes.
-    Jobs(JobListQuery),
+    /// `rho/job/list`, from this caller: then, if it follows the list, the
+    /// jobs' changes.
+    Jobs(JobListQuery, Caller),
     /// `rho/triggers/list`: then the list's changes.
     Triggers(TriggersListParams),
     /// `rho/bot/get`: then the bot's changes.
@@ -60,7 +63,13 @@ pub(crate) async fn serve<Svc: Service>(
     forwarders: &Arc<Forwarders>,
 ) {
     match request {
-        StreamRequest::Attach(request) => attach(service, request, responder, forwarders).await,
+        StreamRequest::Attach(request, caller) => {
+            let linked = service.host().linked();
+            if caller.bridge_peer().is_some() && !linked.shows(request.session()).await {
+                return responder.send(Err(not_found(request.session())));
+            }
+            attach(service, request, responder, forwarders).await;
+        }
         StreamRequest::Login(params) => login(service, params, responder, forwarders).await,
         StreamRequest::McpLogin(params) => {
             mcp_login(service, params, responder, forwarders).await;
@@ -71,7 +80,18 @@ pub(crate) async fn serve<Svc: Service>(
         StreamRequest::Watch(request) => {
             server_settings::watch(service, request, responder, forwarders).await;
         }
-        StreamRequest::Jobs(query) => list_jobs(service, query, responder, forwarders).await,
+        // No rho follows the jobs of a linked machine.
+        StreamRequest::Jobs(query, caller) if caller.bridge_peer().is_some() && query.follow => {
+            let refused = "a linked machine can read the job list, not follow it";
+            responder.send(Err(RpcError::new(ErrorCode::InvalidParams, refused)));
+        }
+        StreamRequest::Jobs(query, caller) if caller.bridge_peer().is_some() => {
+            let mut list = service.list_jobs().await.listed(query.finished_jobs());
+            let linked = service.host().linked();
+            list.jobs.retain(|job| linked.shows_in(&job.workspace));
+            responder.send(encode_result::<JobList>(&list));
+        }
+        StreamRequest::Jobs(query, _) => list_jobs(service, query, responder, forwarders).await,
         StreamRequest::Triggers(params) => {
             list_triggers(service, params, responder, forwarders).await;
         }
@@ -121,6 +141,15 @@ pub(crate) enum AttachRequest {
     /// Boxed for `clippy::large_enum_variant`: it carries a setup.
     Attach(Box<SessionAttachQuery>),
     Observe(SessionObserveQuery),
+}
+
+impl AttachRequest {
+    fn session(&self) -> &SessionId {
+        match self {
+            Self::Attach(query) => &query.params.session,
+            Self::Observe(query) => &query.params.session,
+        }
+    }
 }
 
 /// Answers an attach or observe through `responder`, then forwards the

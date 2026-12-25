@@ -36,7 +36,15 @@ impl App {
         } else {
             // This is the first project AGENTS.md loaded by prompt discovery:
             // Git root when present, otherwise the current working directory.
-            crate::workspace::project_ancestor_dirs(&self.info.runtime.cwd)[0].join("AGENTS.md")
+            // One written where another folder's applies would never be read.
+            let Some(root) = crate::workspace::known_project_root(&self.info.runtime.cwd) else {
+                self.insert_entry(&Entry::Error(
+                    "could not remember instruction: these are worktrees of another folder, whose AGENTS.md applies here; add it there".into(),
+                ));
+                self.set_status("remember failed");
+                return Ok(());
+            };
+            root.join("AGENTS.md")
         };
         let display_path = compact_cwd(&path);
         let saved = crate::paths::rho_dir().and_then(|rho_dir| {

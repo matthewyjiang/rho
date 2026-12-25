@@ -35,7 +35,7 @@ pub(crate) use in_place::remove_update_leftovers;
 pub(crate) use in_place::{process_runs, verify_checksum};
 pub(crate) use lookup::{latest_release_tag, redirected_tag, LookupError};
 pub(crate) use unattended::{
-    check_unattended, is_copy, scoop_rho_of_copy, update_unattended, Lands, Unattended,
+    check_unattended, scoop_rho_of_copy, update_unattended, Lands, Unattended,
 };
 
 const CRATE_NAME: &str = "rho-coding-agent";

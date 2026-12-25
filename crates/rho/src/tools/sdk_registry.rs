@@ -662,9 +662,10 @@ impl AppToolSet {
     ) {
         let recall = crate::session::recall::RecallStore::default();
         self.recall = Some(recall.clone());
-        self.add_bundle(super::coding::limited_bundle(
-            Arc::new(channel.clone()),
+        self.add_bundle(super::channel_reads::bundle(
+            channel,
             max_output_bytes,
+            self.seen_files.clone(),
         ));
         self.add_bundle(super::sessions::own_bundle(
             self.session_search.clone(),
@@ -709,6 +710,11 @@ impl AppToolSet {
                 crate::session::seen_files::keep(&seen, session);
             }
         }
+    }
+
+    /// What the agent saw of files.
+    pub(crate) fn seen_files(&self) -> &rho_tools::SeenFiles {
+        &self.seen_files
     }
 
     /// Gives a fork what `parent`'s agent saw of files.

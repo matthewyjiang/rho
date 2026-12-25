@@ -221,13 +221,11 @@ fn pair_finds_where_clients_reach_the_installed_bridge() {
     assert_eq!(
         [
             pairs(Installed::BySetup(text)),
-            pairs(Installed::Absent),
             pairs(Installed::ByHand),
             pairs(Installed::BySetup(unrecorded)),
         ],
         [
             Ok(spec.pair_with.clone()),
-            Err(Unpairable::NotInstalled),
             Err(Unpairable::ByHand),
             Err(Unpairable::Unrecorded),
         ]

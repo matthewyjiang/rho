@@ -29,6 +29,7 @@ use super::{
     marks,
     opening::saved_replay,
     options::available_auths,
+    pull_request_wake::AtTurnEnd,
     start::StartedTurn,
     suggestion::PersonTurn,
     LoadedSession,
@@ -37,7 +38,7 @@ use crate::{
     app::{
         bot::Asker,
         prompt_content::Prompt,
-        pull_requests::{unix_ms, PullRequests},
+        pull_requests::unix_ms,
         session_commands::{
             self, BuiltInCommand, CommandScope, CommandSet, Hosting, PromptCommand,
         },
@@ -151,7 +152,7 @@ pub(super) struct TurnTask {
     /// The daemon's pull request service, which the turn's end reads the
     /// session's links from (see [`marks::turn_ended`]), whether or not its
     /// tools hold an inbox.
-    pub(super) pull_requests: PullRequests,
+    pub(super) pull_requests: AtTurnEnd,
 }
 
 impl TurnTask {
@@ -784,7 +785,10 @@ async fn run_turn(
     // A turn builds a large future; keep it on the heap.
     let ended = Box::pin(runtime.run_prompt_turn(view, &scope, turn, config)).await?;
     Ok(match ended {
-        TurnOutcome::Completed(run) => Ran::Completed(outcome::finished(&run)),
+        TurnOutcome::Completed(run) => {
+            view.session.channel_turn_stopped(run.stop_reason());
+            Ran::Completed(outcome::finished(&run))
+        }
         TurnOutcome::Cancelled => Ran::Cancelled,
     })
 }

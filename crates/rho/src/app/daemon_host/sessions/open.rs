@@ -45,6 +45,7 @@ use super::{
     agent_fit,
     budget::ModelSlot,
     engine::Engine,
+    grant::OpenWith,
     open_agent::{bind_agent, bind_saved_agent, Wanted},
     open_failed::open_failed,
     reopen::reading_trust,
@@ -71,15 +72,15 @@ use crate::{
         tools_prompt::{ModelSettles, ToolSourceLoad},
     },
     browser::SessionBrowser,
-    caller_context::CallerContext,
     config::Config,
+    hooks::Presence,
     paths::BotPlace,
     permission::PermissionMode,
     session::Session as StoredSession,
     session_environment::{Ambient, SessionEnvironment},
     session_temp_dir::{self, SessionTempDir},
     tools::mcp::McpAuthorizationMode,
-    workspace::{HooksSaid, ProjectTrust},
+    workspace::ProjectTrust,
 };
 
 /// The directory a session works in: an existing directory, canonicalized
@@ -267,23 +268,6 @@ async fn open_on_own_model(
     }
 }
 
-/// What a request brings for the session it names, which applies only when
-/// that request opens the session: a new session, or a saved one it
-/// reopens. A session the daemon has loaded keeps what it opened with, so a
-/// request for it leaves this unused.
-pub(super) struct OpenWith {
-    /// The environment the session's children start in.
-    pub(super) environment: Ambient,
-    /// What it says of the project's hooks, which `environment` alone does
-    /// not tell.
-    pub(super) hooks: HooksSaid,
-    /// The client's choices for the session.
-    pub(super) setup: SessionSetup,
-    /// What a turn the request starts may do through session control, which
-    /// `environment` carries too (see `grant.rs`).
-    pub(super) grant: CallerContext,
-}
-
 /// A session, open, and the config it runs with.
 pub(super) struct OpenedSession {
     pub(super) freshness: super::Freshness,
@@ -423,8 +407,12 @@ pub(super) async fn open_session(
     };
     let mut setup = Setup::resolve(&requested, opening.cwd(), base)?;
     let mut environment = SessionEnvironment::new(with.environment.clone())
-        .with_hooks(with.hooks, ProjectTrust::of_hooks_setting(&global));
+        .with_hooks(with.hooks, ProjectTrust::of_hooks_setting(&global))
+        .watched(with.watch.clone());
     if matches!(place, Some(BotPlace::Channel(_))) {
+        // Whoever opens it, the channel is answered next, and its people see
+        // no warning.
+        environment = environment.watched(with.watch.reopened(Presence::NobodyThere));
         // Whatever its client brought: the channel alone gives it tools.
         setup.confine();
     }
@@ -765,6 +753,7 @@ async fn open_runtime(
             surfaces,
             pull_requests,
             triggers,
+            lost_processes: services.map(|services| services.lost_inbox(&id)),
             browser: browser.clone(),
             peer_sessions,
             starter_report,

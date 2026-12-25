@@ -1,5 +1,6 @@
 use std::fs::OpenOptions;
 use std::io::Write;
+use std::path::Path;
 use std::sync::Arc;
 
 use pretty_assertions::assert_eq;
@@ -8,6 +9,7 @@ use rho_providers::model::{Message, ModelIdentity, ToolResult};
 use rho_sdk::{CompactionState, Revision, SessionId, SessionSnapshot};
 
 use super::super::loaded_history::active_display_from_tree;
+use super::super::search_evidence;
 use super::super::settled_turn::{TurnEnd, TurnMark, TurnSave, UserRow};
 use super::super::tree::{
     DisplayKeys, DisplayMarks, DisplayRowOrigin, MessageKey, NodeId, RowPrompt, SessionNodeKind,
@@ -180,8 +182,8 @@ fn turn_rows_join_the_nodes_that_carry_a_prompt_on() -> anyhow::Result<()> {
     Ok(())
 }
 
-// Covers: a turn from Discord listed by the notes its prompt starts with, the
-// same for each, rather than by what its asker wrote.
+// Covers: a turn from Discord listed, summed up or found by the JSON its model
+// reads rather than by what people wrote.
 // Owner: session tree projection.
 #[test]
 fn a_turn_from_discord_is_listed_by_its_askers_words() -> anyhow::Result<()> {
@@ -191,14 +193,21 @@ fn a_turn_from_discord_is_listed_by_its_askers_words() -> anyhow::Result<()> {
         "1",
         "john",
         "agents",
-        vec![said("matt", "it broke"), said("john", "@rho why?")],
+        vec![
+            said("matt", "it\rbroke\r\nagain"),
+            said("john", "@rho why?\nnow"),
+        ],
         /*older_left_out*/ false,
     );
     let marks = DisplayMarks {
         origins: vec![(0, origin)],
         ..DisplayMarks::default()
     };
-    let snapshot = snapshot(&session, 1, vec![Message::user_text("[Rho] notes")]);
+    let snapshot = snapshot(
+        &session,
+        1,
+        vec![Message::user_text(r#"{"text":"@rho why?\\nnow"}"#)],
+    );
     let node =
         session.save_snapshot_node(&snapshot, snapshot.history(), marks, UserRow::Context)?;
 
@@ -207,10 +216,20 @@ fn a_turn_from_discord_is_listed_by_its_askers_words() -> anyhow::Result<()> {
         SessionTreeItemContent::Turn { prompt, .. } => prompt.and_then(|prompt| prompt.text),
         other => panic!("not a turn: {other:?}"),
     });
-    let asked = Some("@rho why?".to_owned());
+    let asked = Some("@rho why?\nnow".to_owned());
     assert_eq!(
         (listed.collect::<Vec<_>>(), tree.turn_prompt(&node)),
-        (vec![asked.clone()], asked)
+        (vec![asked.clone()], asked.clone())
+    );
+    let summary = tree.summary_record(session.path(), Path::new("/"))?.summary;
+    assert_eq!(summary.last_user_message, asked);
+    let rows = active_display_from_tree(&tree)?;
+    let locations = vec![None; rows.len()];
+    let found = search_evidence::extract(&rows, locations);
+    let found: Vec<_> = found.iter().map(|found| &*found.text).collect();
+    assert_eq!(
+        found,
+        ["matt: it\n  broke\n  again\n\njohn: @rho why?\n  now"]
     );
     Ok(())
 }

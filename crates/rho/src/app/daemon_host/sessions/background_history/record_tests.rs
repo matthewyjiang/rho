@@ -9,7 +9,8 @@ use rho_protocol::{
     SessionBackgroundEndedResponse, SessionId,
 };
 
-use super::{InFlight, LoadId, Record, Sighting, ENDED_PER_SESSION};
+use super::{DaemonPhase, InFlight, LoadId, Record, Sighting, ENDED_PER_SESSION};
+use crate::app::lost_processes::{LostEnd, LostKind, LostProcess};
 
 const LOAD: LoadId = LoadId(0);
 
@@ -204,7 +205,7 @@ fn a_run_no_live_load_has_is_lost() {
     );
     let in_sight = ended(process("p3", Completed, Some(0)), 2, Some(2));
 
-    let unloaded = record.unload(old);
+    let unloaded = record.unload(old, DaemonPhase::Running);
     let after_unload = record.listing(InFlight::Running).work;
     let saved: Record = serde_json::from_value(serde_json::to_value(&record).unwrap()).unwrap();
     let read_back = saved.listing(InFlight::Lost).work;
@@ -233,4 +234,131 @@ fn a_run_no_live_load_has_is_lost() {
             true,
         )
     );
+}
+
+/// `record` as the next daemon reads it.
+fn next_daemon(record: &Record) -> Record {
+    let saved: Record = serde_json::from_value(serde_json::to_value(record).unwrap()).unwrap();
+    saved.reopened().0
+}
+
+// Covers: the next daemon has every process whose end the agent does not
+// have, with who ended it: this daemon as it stopped, the process itself
+// before that, or nobody known, as after a crash; none the agent was told
+// of, none that went while the daemon ran on, and none told since.
+// Owner: daemon ended-work record.
+#[test]
+fn the_next_daemon_has_what_the_agent_was_not_told() {
+    use BackgroundStatus::{Cancelled, Completed, Running};
+    use DaemonPhase::Ending;
+
+    /// What happens to a running task `p1` until its daemon is gone.
+    type Until = fn(&mut Record);
+    let task = |status, exit_code| first(process("p1", status, exit_code)).untold(LostKind::Task);
+    let lost = |held, end| {
+        vec![LostProcess {
+            id: "p1".into(),
+            command: "run p1".into(),
+            kind: LostKind::Task,
+            held,
+            end,
+        }]
+    };
+    let cases: Vec<(&str, Until, Vec<LostProcess>)> = vec![
+        (
+            "ended by the stop",
+            |record| {
+                let ended = first(process("p1", Cancelled, None)).untold(LostKind::Task);
+                record.observe(LOAD, &[ended], 5);
+                record.unload(LOAD, Ending);
+            },
+            lost(false, LostEnd::ByDaemon { at: Some(5) }),
+        ),
+        (
+            "ended by the stop with results held",
+            |record| {
+                record.set_held(true);
+                let ended = first(process("p1", Cancelled, None)).untold(LostKind::Task);
+                record.observe(LOAD, &[ended], 5);
+                record.unload(LOAD, Ending);
+            },
+            lost(true, LostEnd::ByDaemon { at: Some(5) }),
+        ),
+        (
+            "ended by the stop, a hold released since",
+            |record| {
+                record.set_held(true);
+                record.set_held(false);
+                let ended = first(process("p1", Cancelled, None)).untold(LostKind::Task);
+                record.observe(LOAD, &[ended], 5);
+                record.unload(LOAD, Ending);
+            },
+            lost(false, LostEnd::ByDaemon { at: Some(5) }),
+        ),
+        (
+            "started and lost while results were held",
+            |record| {
+                *record = Record::default();
+                record.set_held(true);
+                let started = first(process("p1", Running, None)).untold(LostKind::Task);
+                record.observe(LOAD, &[started], 2);
+            },
+            lost(true, LostEnd::OutOfSight),
+        ),
+        (
+            "exited just before the stop",
+            |record| {
+                let exited = first(process("p1", Completed, Some(3))).untold(LostKind::Task);
+                record.observe(LOAD, std::slice::from_ref(&exited), 2);
+                record.observe(LOAD, &[exited], 5);
+                record.unload(LOAD, Ending);
+            },
+            lost(false, LostEnd::Exited(Some(3))),
+        ),
+        (
+            "still ending as asked when the stop came",
+            |record| {
+                let ended = first(process("p1", Cancelled, None)).untold(LostKind::Task);
+                record.observe(LOAD, &[ended.stop_asked()], 5);
+                record.unload(LOAD, Ending);
+            },
+            lost(false, LostEnd::Stopped),
+        ),
+        ("crashed", |_| {}, lost(false, LostEnd::OutOfSight)),
+        (
+            "told of its exit",
+            |record| {
+                for sighting in [
+                    first(process("p1", Completed, Some(0))).untold(LostKind::Task),
+                    first(process("p1", Completed, Some(0))),
+                ] {
+                    record.observe(LOAD, &[sighting], 2);
+                }
+                record.unload(LOAD, Ending);
+            },
+            vec![],
+        ),
+        (
+            "unloaded while the daemon ran on",
+            |record| {
+                record.unload(LOAD, DaemonPhase::Running);
+            },
+            vec![],
+        ),
+    ];
+    for (name, until, untold) in cases {
+        let mut record = Record::default();
+        record.observe(LOAD, &[task(Running, None)], 1);
+        until(&mut record);
+        let mut next = next_daemon(&record);
+        // A second restart before the agent read it.
+        let again = next_daemon(&next).untold();
+        let before = next.untold();
+        next.tell(&before);
+        assert_eq!(
+            (before, again, next_daemon(&next).untold()),
+            (untold.clone(), untold, vec![]),
+            "{name}"
+        );
+    }
 }

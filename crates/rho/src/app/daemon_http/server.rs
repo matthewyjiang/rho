@@ -69,7 +69,7 @@ const LOG: ServerLog = ServerLog::Stderr("rho daemon serve");
 pub(super) const ENDPOINT: &str = "/ws";
 
 /// Where clients reach a bridge that listens on `listen`.
-pub(super) fn ws_url(listen: SocketAddr) -> anyhow::Result<BridgeUrl> {
+pub(crate) fn ws_url(listen: SocketAddr) -> anyhow::Result<BridgeUrl> {
     Ok(format!("ws://{listen}{ENDPOINT}").parse()?)
 }
 

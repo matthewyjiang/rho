@@ -5,6 +5,7 @@
 //! already [`Effect::Reads`], so check what its handler does with it.
 
 use crate::{
+    methods::ControlAction,
     server_bot::BotCall,
     server_browser::BrowserCall,
     server_calls::ServiceCall,
@@ -54,6 +55,7 @@ impl ServiceCall {
             | Self::ListSessionsDetailed(_)
             | Self::ListOwnedSessions(_)
             | Self::SearchSessions(_)
+            | Self::SessionEvidence(_)
             | Self::ReadUsageHistory(_)
             | Self::ListProviders(_)
             | Self::GetCliProxyApi(_)
@@ -101,7 +103,6 @@ impl ServiceCall {
             | Self::AnswerSession(_)
             | Self::AnswerQuestion(_)
             | Self::AnswerQuestionByAgent(_)
-            | Self::ControlAct(_)
             | Self::HoldSession(_)
             | Self::SurfaceAction(_)
             | Self::ConfigureSession(_)
@@ -149,6 +150,7 @@ impl ServiceCall {
             | Self::SharedOnlyHere(_)
             | Self::SharedFollow(_)
             | Self::RefreshModels(_) => Effect::Changes,
+            Self::ControlAct(params) => params.action.effect(),
             Self::GlobalFiles(call) => call.effect(),
             Self::Skills(call) => call.effect(),
             Self::Sync(call) => call.effect(),
@@ -157,6 +159,19 @@ impl ServiceCall {
             Self::Host(call) => call.effect(),
             Self::Triggers(call) => call.effect(),
             Self::Bot(call) => call.effect(),
+        }
+    }
+}
+
+impl ControlAction {
+    fn effect(self) -> Effect {
+        match self {
+            // `read` and `wait` observe the session on a connection of their
+            // own, or a linked machine's. The observe is a call there, which
+            // restores the worktree of a session the daemon has not loaded
+            // and removes it again whatever becomes of this one.
+            Self::List | Self::Read | Self::Wait => Effect::Reads,
+            Self::New | Self::Prompt | Self::Steer | Self::Cancel | Self::Answer => Effect::Changes,
         }
     }
 }
@@ -174,6 +189,7 @@ impl BotCall {
         match self {
             // They ask Discord with a token that no use spends.
             Self::Channels(_) | Self::ChannelWriters(_) => Effect::Reads,
+            Self::LinkedFolder(_) | Self::LinkedRead(_) => Effect::Reads,
             Self::Add(_)
             | Self::Set(_)
             | Self::Open(_)
@@ -295,6 +311,7 @@ impl HostCall {
             | Self::ServiceOn(_)
             | Self::ServiceOff(_)
             | Self::ServiceSeen(_)
+            | Self::NetworkApply(_)
             | Self::Shell(_) => Effect::Changes,
             Self::Fs(call) => call.effect(),
             Self::Git(call) => call.effect(),
@@ -331,7 +348,7 @@ impl ForgeCall {
     fn effect(&self) -> Effect {
         match self {
             // They run `gh` or a forge adapter, which may refresh a sign-in.
-            Self::List(_) | Self::Status(_) => Effect::Changes,
+            Self::List(_) | Self::Status(_) | Self::Diff(_) => Effect::Changes,
             Self::ActByHost(_) | Self::Act(_) | Self::Fetch(_) => Effect::Changes,
         }
     }
@@ -357,14 +374,14 @@ impl StreamRequest {
     pub(crate) fn effect(&self) -> Effect {
         match self {
             Self::Watch(WatchRequest::Config(_) | WatchRequest::Models(_))
-            | Self::Jobs(_)
+            | Self::Jobs(..)
             | Self::Triggers(_)
             | Self::Bot(_) => Effect::Reads,
             // `SharedStore::get` may save recovered state and write
             // `config.toml`.
             Self::Watch(WatchRequest::Shared(_)) => Effect::Changes,
             // An observe restores a worktree as `rho/session/history` does.
-            Self::Attach(AttachRequest::Attach(_) | AttachRequest::Observe(_))
+            Self::Attach(AttachRequest::Attach(_) | AttachRequest::Observe(_), _)
             | Self::Login(_)
             | Self::McpLogin(_)
             | Self::RuntimeLogin(..)

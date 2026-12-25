@@ -6,18 +6,18 @@ use std::time::{Duration, Instant};
 
 use rho_protocol::{
     methods::{
-        ConfigSchemaAnswered, MeshList, SharedFollow, SharedGet, SharedGetParams, SharedMoved,
-        SharedOnlyHere, SharedSet, SharedSettings, SharedStart, SharedStartParams, SharedStatus,
-        SharedStop, SharedStopParams,
+        ConfigSchemaAnswered, DaemonFeature, MeshList, SharedFollow, SharedGet, SharedGetParams,
+        SharedMoved, SharedOnlyHere, SharedSetQueried, SharedStart, SharedStartParams,
+        SharedStatus,
     },
-    Client, ClientError, ConfigSchemaParams, ErrorCode, LinkState, MeshListParams, SettingKey,
+    Client, ClientError, ConfigSchemaParams, ErrorCode, LinkState, MeshListParams,
 };
-
-use crate::permission::PermissionMode;
 
 use super::{
     decision::{Decision, Request},
-    labels::{plain, MODE},
+    labels::plain,
+    restore::NoRestore,
+    unchecked,
     view::{Setting, Standing, Unreadable, View, Waiting},
 };
 
@@ -47,6 +47,10 @@ pub(crate) enum SyncError {
     LinksUnknown(String),
     #[error(transparent)]
     Unreadable(#[from] Unreadable),
+    #[error(transparent)]
+    NoRestore(#[from] NoRestore),
+    #[error("what a restore allows here changed meanwhile")]
+    RestoreChanged,
     #[error("{}", daemon_text(.0))]
     Daemon(#[from] ClientError),
 }
@@ -71,17 +75,20 @@ impl SyncError {
     /// changed since it was read, or `config.toml` is being saved.
     pub(crate) fn may_retry(&self) -> bool {
         match self {
-            Self::NotSyncing | Self::LinksUnknown(_) | Self::Unreadable(Unreadable::Broken(_)) => {
-                false
+            Self::NotSyncing
+            | Self::LinksUnknown(_)
+            | Self::NoRestore(_)
+            | Self::Unreadable(Unreadable::Broken(_)) => false,
+            Self::Changed | Self::RestoreChanged | Self::Unreadable(Unreadable::StillSaving) => {
+                true
             }
-            Self::Changed | Self::Unreadable(Unreadable::StillSaving) => true,
             Self::Daemon(error) => error.error_code() == Some(ErrorCode::ConfigConflict),
         }
     }
 
     /// What changed since the person saw it, when the daemon refused for
     /// that.
-    fn moved(&self) -> Option<SharedMoved> {
+    pub(super) fn moved(&self) -> Option<SharedMoved> {
         match self {
             Self::Daemon(ClientError::Rpc { error, .. })
                 if error.error_code() == Some(ErrorCode::ConfigConflict) =>
@@ -91,6 +98,12 @@ impl SyncError {
             _ => None,
         }
     }
+}
+
+/// Whether the daemon says what a restore allows, and refuses a restore or a
+/// change for all once what the person saw is no longer so.
+pub(super) fn daemon_checks(client: &Client) -> bool {
+    (client.daemon_features()).contains(&DaemonFeature::SharedChecks)
 }
 
 impl View {
@@ -118,7 +131,10 @@ impl View {
             }
             Err(error) => return Err(error.into()),
         };
-        Ok(Self::new(setup, settings, this_machine, machines))
+        Ok(Self {
+            checks: daemon_checks(client),
+            ..Self::new(setup, settings, this_machine, machines)
+        })
     }
 }
 
@@ -332,19 +348,12 @@ pub(crate) async fn decide(
     let request = decision
         .request(setting, writer)
         .ok_or(SyncError::Changed)?;
-    // A value kept here since then adds no count, so the daemon can't tell.
     let shares_the_group = matches!(decision, Decision::ForAll(_) | Decision::ForAllWithKept(_));
-    if shares_the_group && setting.standing == Standing::NotShared {
-        let now = client
-            .request::<SharedGet>(&SharedGetParams::default())
-            .await?;
-        if !matches!(&now.settings, SharedSettings::Available { items } if items.contains(&setting.item))
-        {
-            return Err(SyncError::Changed);
-        }
+    if shares_the_group && setting.standing == Standing::NotShared && !daemon_checks(client) {
+        unchecked::still_as_seen(client, setting).await?;
     }
     let answered = match &request {
-        Request::Publish(params) => client.request::<SharedSet>(params).await,
+        Request::Publish(params) => client.request::<SharedSetQueried>(params).await,
         Request::Follow(params) => client.request::<SharedFollow>(params).await,
         Request::OnlyHere(params) => client.request::<SharedOnlyHere>(params).await,
     };
@@ -363,76 +372,4 @@ pub(crate) async fn decide(
         }
     }
     Ok(Outcome::of(decision, &now.standing))
-}
-
-/// How a person stops syncing.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub(crate) struct Stop {
-    /// Ask every other machine that syncs to stop too, each once it is
-    /// connected. They keep their settings.
-    pub(crate) everywhere: bool,
-    /// Put back the values that syncing replaced here. Values given to other
-    /// machines stay there.
-    pub(crate) restore: bool,
-}
-
-impl View {
-    /// Whether [`Stop::restore`] is possible: for seven days after syncing
-    /// started here.
-    pub(crate) fn can_restore(&self) -> bool {
-        self.setup.can_undo
-    }
-
-    /// What a person reads before [`Stop::restore`], when it may loosen this
-    /// machine to Bypass: the daemon says that it can restore, not what.
-    /// `None` when it can't, as the machine is in Bypass or syncing never
-    /// settled its mode. It may also be said where nothing was replaced.
-    pub(crate) fn restore_allows(&self) -> Option<String> {
-        // While the settings can't be read, it may.
-        if let Some(mode) = self.holding(&SettingKey::new(MODE)) {
-            let here = mode.item.local.as_ref()?;
-            let settled_here = here.revision.is_some();
-            if !settled_here || self.labels.mode(&here.value) == Some(PermissionMode::Bypass) {
-                return None;
-            }
-        }
-        let (bypass, allows) = (
-            PermissionMode::Bypass.label(),
-            PermissionMode::Bypass.description(),
-        );
-        Some(format!(
-            "If syncing replaced {bypass} here, it may come back. {bypass}: {allows}"
-        ))
-    }
-}
-
-/// Stops syncing, leaving every link as it is: the labels of the settings
-/// [`Stop::restore`] did not restore.
-pub(crate) async fn stop(
-    client: &Client,
-    view: &View,
-    how: Stop,
-) -> Result<Vec<String>, SyncError> {
-    let writer = view.setup.writer.clone().ok_or(SyncError::NotSyncing)?;
-    // A stricter mode from another machine takes effect unasked, so Bypass
-    // may be what a restore brings back only since the person was asked.
-    if how.restore && view.restore_allows().is_none() {
-        let now = View::read(client).await?;
-        // Settings that can't be read don't tell whether it may: say why.
-        now.settings()?;
-        if now.restore_allows().is_some() {
-            return Err(SyncError::Changed);
-        }
-    }
-    let mut params = SharedStopParams::new(writer);
-    params.undo = how.restore;
-    if how.everywhere {
-        params.stop_others = (view.setup.machines.iter())
-            .map(|other| other.writer.clone())
-            .filter(|other| other.machine != view.this_machine.id)
-            .collect();
-    }
-    let stopped = client.request::<SharedStop>(&params).await?;
-    let skipped = stopped.skipped.iter();
-    Ok(skipped.map(|item| view.labels.label(item)).collect())
 }

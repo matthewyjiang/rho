@@ -15,7 +15,7 @@ use crate::{
     daemon::{
         self,
         own_service::{self, Daemon, NoService, OwnService, ServiceState},
-        DaemonPaths, Executable, LockHolder,
+        replaced_services, DaemonPaths, Executable, LockHolder,
     },
     installation,
 };
@@ -131,6 +131,75 @@ pub(crate) fn turn_on_as_is(paths: &DaemonPaths, daemon: Daemon) -> anyhow::Resu
     };
     turned_on()
         .map_err(|error: anyhow::Error| anyhow::anyhow!("could not turn the service on: {error:#}"))
+}
+
+/// What keeps the daemon running once it accepts connections.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum KeptRunning {
+    /// The service did already.
+    Already,
+    /// The service, turned on just now.
+    TurnedOn {
+        after_logout: AfterLogout,
+        /// A person had turned it off before.
+        had_declined: bool,
+    },
+    /// Nothing: a person disabled the service.
+    Disabled,
+    /// Nothing: this machine or this rho home has no service, or it could
+    /// not be turned on, as the log says.
+    Impossible,
+}
+
+impl KeptRunning {
+    /// What has the service be as it was before; `None` where nothing
+    /// changed.
+    pub(crate) fn undo(self) -> Option<fn(&DaemonPaths, Daemon) -> anyhow::Result<()>> {
+        match self {
+            Self::TurnedOn {
+                had_declined: true, ..
+            } => Some(decline),
+            Self::TurnedOn {
+                had_declined: false,
+                ..
+            } => Some(turn_off),
+            Self::Already | Self::Disabled | Self::Impossible => None,
+        }
+    }
+}
+
+/// Turns the service on, unless a person disabled it. Blocking.
+pub(crate) fn keep_running(paths: &DaemonPaths, daemon: Daemon) -> KeptRunning {
+    let kept = || {
+        let service = OwnService::of(paths)?;
+        if let ServiceState::On { .. } = service.state()? {
+            return Ok(KeptRunning::Already);
+        }
+        if service.written()?.is_some_and(|written| !written.off) {
+            return Ok(KeptRunning::Disabled);
+        }
+        let had_declined = replaced_services::read(paths)?.declined;
+        let after_logout = turn_on(paths, daemon)?;
+        Ok(KeptRunning::TurnedOn {
+            after_logout,
+            had_declined,
+        })
+    };
+    kept().unwrap_or_else(|error: anyhow::Error| {
+        tracing::warn!("nothing keeps rho running: {error:#}");
+        KeptRunning::Impossible
+    })
+}
+
+/// What a person should know once the service is on, of when they log out.
+pub(crate) fn after_logout_text(after_logout: AfterLogout) -> Option<&'static str> {
+    match after_logout {
+        AfterLogout::KeepsRunning => Some("rho keeps running after you log out"),
+        AfterLogout::Stops => {
+            Some("rho stops when you log out; to change that: `sudo loginctl enable-linger $USER`")
+        }
+        _ => None,
+    }
 }
 
 /// The unit of a person's own that runs the daemon now. Blocking.

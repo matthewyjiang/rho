@@ -101,10 +101,7 @@ impl Declared {
                 ));
             }
             Opener::Device if LOCAL_ONLY.contains(&method) => {
-                return Err(RpcError::new(
-                    ErrorCode::LocalOnly,
-                    format!("{method} is served on the daemon's own socket only, not through its bridge"),
-                ));
+                return Err(RpcError::new(ErrorCode::LocalOnly, local_only(method)));
             }
             Opener::LinkedMachine | Opener::Device | Opener::Client => {}
         }
@@ -377,6 +374,10 @@ const NEEDS_ANSWER: &[&str] = &[
 /// ([`crate::MeshService::device_mint`], [`crate::MeshService::link_mint`]);
 /// the rest read, or take access away.
 const FOR_LINKED_MACHINES: &[&str] = &[
+    // What the caller's bot may do in a folder here, and what it reads there:
+    // no more than a session the link lets it start there could.
+    BOT_LINKED_FOLDER,
+    BOT_LINKED_READ,
     JOB_LIST,
     // What two linked machines say to each other over their live link,
     // each about the link to the caller alone.
@@ -415,6 +416,7 @@ const FOR_LINKED_MACHINES: &[&str] = &[
     SESSION_ANSWER_QUESTION_BY_AGENT,
     SESSION_CANCEL,
     SESSION_DETACH,
+    SESSION_EVIDENCE,
     SESSION_HISTORY,
     SESSION_LIST,
     SESSION_NEW,
@@ -428,13 +430,26 @@ const FOR_LINKED_MACHINES: &[&str] = &[
 /// machine may. A linked machine never reaches them either, as none is in
 /// [`FOR_LINKED_MACHINES`].
 const LOCAL_ONLY: &[&str] = &[
+    DAEMON_NETWORK_APPLY,
     // A device could otherwise keep the machine out of everyone's reach.
+    DAEMON_REPLACE,
     DAEMON_SERVICE_OFF,
+    DAEMON_STOP,
     LIMITS_CLIPROXYAPI_ENABLE,
     LIMITS_CLIPROXYAPI_GET,
     LIMITS_CLIPROXYAPI_VALIDATE,
     SESSION_CONTROL_ACT,
 ];
+
+/// Why `method`, one of [`LOCAL_ONLY`], is refused to a device.
+fn local_only(method: &str) -> String {
+    match method {
+        DAEMON_STOP | DAEMON_REPLACE => "rho can only be stopped on the machine itself".to_owned(),
+        method => {
+            format!("{method} is served on the daemon's own socket only, not through its bridge")
+        }
+    }
+}
 
 /// `role` as the wire names it.
 fn role_name(role: ClientRole) -> &'static str {

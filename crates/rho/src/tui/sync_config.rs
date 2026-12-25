@@ -17,7 +17,6 @@ use super::{
     machines::shown,
     picker::{PickerDetail, PickerScope},
     settings_screen::{applies_status, status_label, ConfigPage},
-    sync_machines::SyncRow,
     sync_state::{
         allowed, share_kept_choice, shared_status, sharing_allows, Attention, SyncTrouble,
     },
@@ -856,56 +855,8 @@ impl App {
     }
 }
 
-/// Whether Enter on the row selected in `fresh` would share settings with all
-/// machines, though in `stale`, the page before, that row said something else
-/// or shared nothing.
-pub(super) fn shares_unseen(stale: &UiPicker, fresh: &UiPicker) -> bool {
-    // Only the person's own Tab leaves this machine's scope.
-    let own = shown_scope(stale) == Some(ConfigScope::ThisMachine);
-    let text = sharing_text(fresh);
-    !own && text.is_some() && text != sharing_text(stale)
-}
-
-/// What the row selected in `page` says, when Enter on it shares settings with
-/// all machines. The detail names a permission mode that goes along.
-fn sharing_text(page: &UiPicker) -> Option<(&str, Option<&PickerDetail>)> {
-    let row = page.items.get(page.selected)?;
-    let shares = match ConfigRow::parse(&row.value)? {
-        ConfigRow::Sync(SyncRow::Share) => true,
-        ConfigRow::Set { .. } | ConfigRow::Reset { .. } => {
-            shown_scope(page) == Some(ConfigScope::AllMachines)
-        }
-        // A switch shares the value it flips to, and no permission mode along
-        // with it. The others open something or change this machine alone.
-        ConfigRow::ChildPage { .. }
-        | ConfigRow::ChildEdit { .. }
-        | ConfigRow::SessionModel
-        | ConfigRow::SessionReasoning
-        | ConfigRow::SessionFastMode
-        | ConfigRow::SessionPersistentReasoning
-        | ConfigRow::SessionPermissionMode
-        | ConfigRow::SetPermissionMode { .. }
-        | ConfigRow::Theme
-        | ConfigRow::ClearPromptHistory
-        | ConfigRow::Category { .. }
-        | ConfigRow::Setting { .. }
-        | ConfigRow::Machine(_)
-        | ConfigRow::EnterValue { .. }
-        | ConfigRow::UseShared { .. }
-        | ConfigRow::Sync(
-            SyncRow::SetUp
-            | SyncRow::Finish
-            | SyncRow::Answer { .. }
-            | SyncRow::Settings
-            | SyncRow::Stop,
-        )
-        | ConfigRow::EnableAdvisor { .. } => false,
-    };
-    shares.then_some((row.label.as_str(), row.detail.as_ref()))
-}
-
 /// The machines that the changes on `page` go to, where Tab switches them.
-fn shown_scope(page: &UiPicker) -> Option<ConfigScope> {
+pub(super) fn shown_scope(page: &UiPicker) -> Option<ConfigScope> {
     let PickerScope::Either { scopes, .. } = page.scope()? else {
         return None;
     };

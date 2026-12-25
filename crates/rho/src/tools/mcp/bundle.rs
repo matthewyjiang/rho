@@ -268,6 +268,9 @@ async fn start(
     let connect_jobs = to_start.into_iter().map(|(identity, server)| {
         let identity = identity.clone();
         let server = server.clone();
+        if !server.tools.read_only.is_empty() {
+            tracing::warn!(server = %identity, "this version of Rho does not limit MCP tools by `read_only` yet");
+        }
         async move {
             let transport = McpTransportSummary::from_server(&server);
             let begun = options.sightings.begin(&identity);

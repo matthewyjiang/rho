@@ -198,6 +198,28 @@ RFC 3339 with a zone of its own. The limit goes by when each message was saved,
 not by the session's last change. Every excerpt shows that time as `saved`; a
 message saved without a readable time has none, and no date limit leaves it out.
 
+`machine` searches a [linked machine](/mesh) instead, by its name, and `"*"`
+searches this machine and every linked one at once, always in scope `all`:
+
+```json
+{"action":"search","query":"cancellation session index","machine":"*"}
+```
+
+A hit on another machine has the machine's name before its `session` and `id`,
+as `mac:<handle>`, and a read takes that `session` as it is. How well a hit
+matches can't be compared between machines, so the list takes each machine's
+own order in turn: the best hit of every machine, then every second best.
+`limit`, `offset` and the total count over that one list. If a machine comes or
+goes between two pages, the second may repeat a hit or miss one.
+
+Each machine decides what may be found on it: what a session of its own would
+find in scope `all`. Days in `since` and `until` are this machine's.
+`not_searched` names each machine that wasn't searched and why: it's off, its
+Rho is older than 3.35, or it didn't answer within 10 seconds. A machine that was
+too slow finishes its search anyway, so searching again is usually quick.
+`still_indexing` names each that hasn't read all its sessions yet, whose hits
+may be incomplete.
+
 Queries are literal AND terms with English stemming. They are not regular
 expressions, arbitrary substring searches, or SQLite FTS expressions. Use a
 distinctive error code, identifier, or a few topic words; shorten an overly
@@ -273,7 +295,10 @@ queries do not walk session directories or read transcript contents. Changed
 sessions are reindexed individually. Imports, manual edits/deletes, or writes
 from an older Rho that does not update the catalog require `"refresh":true` to
 reconcile the filesystem. The response reports reconciliation, files checked,
-bytes read, skipped files and incomplete/malformed records.
+bytes read, skipped files and incomplete/malformed records. When another search
+or the clearing of deleted sessions keeps the index busy for more than 5
+seconds, the call answers from what the index holds and reports
+`may_miss_recent`.
 
 Older caches with position-only anchors rebuild automatically on first use.
 
@@ -319,7 +344,9 @@ offers, with the same rules. Know these before you approve one:
 
 - `new`, `prompt`, `steer`, `cancel`, and `answer` ask for approval, and
   `plan` mode refuses them. `list`, `read`, and `wait` ask for read access to
-  session storage.
+  session storage. The approval of `new` names what the call sets: a new
+  worktree and the repositories it lists for one, the agent, the runtime, its
+  options, and the model. "Allow for session" covers only the same start again.
 - A new session runs in its workspace's permission mode, which can be looser
   than the agent's, unless a person chose the permission mode and model of the
   sessions this agent's session starts. A Rho frontend sets that choice with
@@ -553,6 +580,16 @@ Review a transcript before sharing. Tool arguments, files and output can contain
 Deleting a session also deletes the sessions it owns, such as its subagents' sessions, and their children, in any workspace. Sessions it started with the `sessions` tool are kept. Each child goes through the same checks listed below. If Rho refuses one, the error names it, and the parent stays. Delete the parent again once you fix that. Deleting a child keeps its parent. Deleting the session that started a workflow keeps the workflow's node sessions.
 
 The daemon forgets a deleted session: its place in lists, its pull requests and its triggers. `rm` and `cleanup` tell a running daemon. If none runs, the next one forgets the session as it starts.
+
+The daemon also clears a deleted session's text from Rho's databases: its title and messages in the session list and the search index, what you left unsent in it, and its title and last answer in the daemon's records. The text itself goes at once. Single words of it can stay in the search index for up to about a day, because clearing them rewrites much of that index. Rho does that once nothing was deleted for 10 minutes, but not twice within a day. If no daemon runs, as after `rm` alone, the next one does this as it starts. The first start after an upgrade also clears what earlier deletes left. This also takes the title and last answer from the daemon's record of a session whose files are only away at that start; its title comes back when you open it. That rewrites the databases once and needs free disk space of about twice the size of `search.sqlite3`. If there is less, the daemon's log says how much it needs, and the next start tries again. A Rho of an older version that still runs beside it doesn't overwrite what it deletes, so quit those when you upgrade.
+
+Rho overwrites the text in its files. It can't reach copies your disk, file system or backups keep. A delete also leaves:
+
+- the prompts you sent, in the terminal's prompt history
+- files you exported
+- workflow runs the session started
+- what other sessions or linked machines got from it
+- what the model's provider keeps of what it was sent
 
 Delete refuses:
 

@@ -47,6 +47,26 @@ pub(crate) fn stage(executable: &Path, dir: &Path) -> io::Result<PathBuf> {
     Ok(copy)
 }
 
+/// Whether `executable` is one of the copies in `copies`, the directory
+/// a daemon or a bridge runs copies of rho from ([`super::RunFrom::Copy`]).
+pub(crate) fn is_copy(executable: &Path, copies: &Path) -> bool {
+    let dir = |path: &Path| fs::canonicalize(path).ok();
+    let copies = dir(copies);
+    copies.is_some() && executable.parent().and_then(dir) == copies
+}
+
+/// Whether `image`, a process's executable, is a rho: `rho` itself, also one
+/// an update moved aside as `rho.old-…` while it ran, or one of the copies in
+/// `copies`.
+pub(crate) fn runs_rho(image: &Path, copies: &Path) -> bool {
+    let named_rho = image.file_name().is_some_and(|name| {
+        let name = name.to_string_lossy();
+        let program = name.split_once('.').map_or(&*name, |(program, _)| program);
+        program.eq_ignore_ascii_case("rho")
+    });
+    named_rho || is_copy(image, copies)
+}
+
 /// `rho-<length>-<modified ns>`, keeping `executable`'s extension.
 fn copy_name(executable: &Path) -> io::Result<OsString> {
     let metadata = fs::metadata(executable)?;
