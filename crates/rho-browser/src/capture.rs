@@ -104,6 +104,10 @@ impl Capture {
             sessions: Arc::default(),
             answered: Arc::default(),
         };
+        // Only so that a page whose process died can be told of with a reason.
+        if let Err(error) = connection.tell_crashes().await {
+            tracing::warn!(%error, "the browser will not say how a page's process died");
+        }
         let attached = connection.attached_targets();
         tokio::spawn(capture.clone().run(connection.clone(), attached, redact));
         connection
@@ -502,8 +506,9 @@ impl TabCapture {
         let mut stacks = Stacks::default();
         for session in sessions {
             match stacks.read(&session, redact).await {
-                // A frame or worker that went away meanwhile.
-                Ok(()) | Err(CdpError::Detached { .. }) => {}
+                // A frame or worker that went away meanwhile, or whose process
+                // died.
+                Ok(()) | Err(CdpError::Detached { .. } | CdpError::Crashed { .. }) => {}
                 Err(error) => return Err(error),
             }
         }

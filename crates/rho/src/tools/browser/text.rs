@@ -5,6 +5,7 @@
 use super::tabs::{PageTabs, TAB_LIMIT};
 use rho_browser::cdp::page::DialogKind;
 use rho_browser::tab::Dialogs;
+use rho_browser::Crash;
 use url::Url;
 
 /// The most a page read returns: 50,000 bytes, the cap Anthropic's browser
@@ -132,6 +133,8 @@ pub(super) struct TabLine {
     pub(super) id: String,
     pub(super) title: String,
     pub(super) url: String,
+    /// Set while the page is gone, whose title and URL the browser still gives.
+    pub(super) crash: Option<Crash>,
 }
 
 /// The tab list `list_tabs` returns.
@@ -190,8 +193,12 @@ pub(super) fn tab_context(tabs: &[TabLine], executed_on: &str) -> String {
 }
 
 fn tab_entry(tab: &TabLine) -> String {
+    let gone = match &tab.crash {
+        Some(crash) => format!(" [page gone: {crash}]"),
+        None => String::new(),
+    };
     format!(
-        "• tab_id {}: {} ({})",
+        "• tab_id {}: {} ({}){gone}",
         tab.id,
         quoted(&tab.title),
         url(&tab.url)

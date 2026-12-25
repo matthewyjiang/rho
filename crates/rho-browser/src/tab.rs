@@ -20,8 +20,10 @@ use crate::cdp::page::{
     SetLifecycleEventsEnabled, StopLoading,
 };
 use crate::cdp::runtime::Evaluate;
-use crate::cdp::target::{CloseTarget, CreateTarget, GetTargetInfo, TargetInfo};
-use crate::cdp::{BrowserContextId, FrameId, TargetId};
+use crate::cdp::target::{
+    CloseTarget, CreateTarget, GetTargetInfo, InspectorTargetCrashed, TargetInfo,
+};
+use crate::cdp::{BrowserContextId, EventKind, FrameId, TargetId};
 use crate::{CdpError, Connection, EventStream, PageSession, StreamEnd};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
@@ -80,6 +82,9 @@ pub enum LoadError {
     /// to.
     #[error("there is no page to go {} to in this tab's history", direction(*.0))]
     NoHistory(Step),
+    /// The page's process died. [`PageSession::crash`] says how.
+    #[error("the page's process died while it loaded")]
+    Crashed,
     /// The tab closed, or the browser exited, while the page loaded.
     #[error("the tab closed while the page loaded")]
     Closed,
@@ -409,6 +414,10 @@ impl Tab {
                 },
             };
             let ended = match event {
+                // The browser gives up any navigation with it.
+                Ok(event) if event.method == InspectorTargetCrashed::METHOD => {
+                    return Err(LoadError::Crashed);
+                }
                 Ok(event) => journey.take(&event),
                 // The page sent thousands of events since the load began, so it
                 // is well under way; waiting longer could only end at the limit.
