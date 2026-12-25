@@ -24329,7 +24329,7 @@
           "type": "array"
         },
         "repos_cut_short": {
-          "description": "Whether the daemon's search for the repositories the workspace holds\nstopped at its time limit, as for a folder on a disk that stopped\nanswering, or git did not say what a repository there, or the one the\nworkspace is in, has checked out. What it did not reach is then as\nthe daemon last knew it: `repos` holds those it found, then the others\nknown from before, and `branch` is the last known one of a workspace\nin a repository. There may be more, and some may be gone. With nothing known from before,\n`branch` may say [`BranchLookup::NotGit`] of a workspace that is in a\nrepository or holds some. Absent otherwise.",
+          "description": "Whether the daemon's search for the repositories the workspace holds\nstopped at its time limit, as for a folder on a disk that stopped\nanswering, or git did not say what a repository there, or the one the\nworkspace is in, has checked out. What it did not reach is then as\nthe daemon last knew it: `repos` holds those it found, then the others\nknown from before, and `branch` is the last known one of a workspace\nin a repository. There may be more, and some may be gone. With nothing\nknown from before, `branch` may say [`BranchLookup::NotGit`] of a\nworkspace that is in a repository or holds some. Absent otherwise.",
           "type": "boolean"
         },
         "repos_left_out": {
