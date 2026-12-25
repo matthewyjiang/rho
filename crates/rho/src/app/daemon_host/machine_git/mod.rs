@@ -41,7 +41,7 @@ mod diff;
 mod dot_git;
 mod folder_repos;
 
-pub(super) use folder_repos::{FolderRepos, Found};
+pub(super) use folder_repos::{FolderRepos, Found, SEARCH_LIMIT};
 
 /// The most folders `repos` asks git about at once.
 //

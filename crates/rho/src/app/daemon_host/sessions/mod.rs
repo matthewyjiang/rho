@@ -189,6 +189,7 @@ mod workflows;
 mod worktree;
 mod worktree_delete;
 mod worktree_folder;
+mod worktree_repos;
 
 use super::settings::ConfigStore;
 use background::SessionBackground;
