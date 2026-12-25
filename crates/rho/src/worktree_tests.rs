@@ -324,6 +324,40 @@ async fn a_squash_of_oddly_named_files_reads_as_merged() {
     assert_eq!(merge(&added).await, merged("main"));
 }
 
+// Covers: a squash merge that left out a submodule's new commit, its lines
+// edited since, reads as unmerged also where the config shows submodules as
+// a log, which no patch ID covers, or leaves them out: otherwise cleanup
+// removes a worktree whose work never landed.
+// Owner: session worktrees (git plumbing under the daemon's cleanup).
+#[tokio::test]
+async fn a_squash_without_the_branchs_submodule_commit_is_no_merge() {
+    let home = TempDir::new().unwrap();
+    let origin = repository(home.path());
+    edit_line(&origin, 1, "1");
+    let link = |dir: &Path, commit: &str| {
+        let entry = format!("160000,{commit},sub");
+        git(dir, &["update-index", "--add", "--cacheinfo", &entry]);
+        git(dir, &["commit", "--quiet", "-m", "link sub"]);
+    };
+    link(&origin, &"1".repeat(40));
+    let added = add(&home.path().join("worktrees"), &origin, Start::Head)
+        .await
+        .unwrap();
+    let path = &added.worktree.path;
+    edit_line(path, 10, "ten");
+    let without = git(path, &["rev-parse", "HEAD"]);
+    link(path, &"2".repeat(40));
+    git(&origin, &["merge", "--quiet", "--squash", without.as_str()]);
+    git(&origin, &["commit", "--quiet", "-m", "squash"]);
+    edit_line(&origin, 10, "ten, edited again");
+
+    for (key, value) in [("diff.submodule", "log"), ("diff.ignoreSubmodules", "all")] {
+        git(&origin, &["config", key, value]);
+        assert_eq!(merge(&added).await, unmerged("main"), "{key}");
+        git(&origin, &["config", "--unset", key]);
+    }
+}
+
 /// Commits, in the checkout at `dir`, `lines.txt` with line `number` of 20
 /// set to `text`; the first commit writes the lines `1` to `20`.
 fn edit_line(dir: &Path, number: usize, text: &str) {
