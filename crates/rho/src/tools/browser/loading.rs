@@ -1,8 +1,12 @@
-//! What a reply says of a page that was still loading when its wait ended.
+//! What a reply says of a page that was not done when its wait ended.
 
+use super::schema::NAVIGATION_LIMIT;
+use super::text;
+use crate::browser::{connect, navigation};
 use rho_browser::capture::Resource;
-use rho_browser::tab::StillLoading;
+use rho_browser::tab::{StillLoading, Unfinished};
 use std::collections::BTreeMap;
+use std::time::Duration;
 use url::Url;
 
 /// How many hosts a reply names. They tell a missing advertisement from the
@@ -13,22 +17,80 @@ const HOSTS: usize = 2;
 /// is. The page chose the rest, up to 253 of them.
 const HOST_LIMIT: usize = 60;
 
-/// For an action's or `navigate`'s reply: `page` can be read, but `still`
-/// waits for something.
-pub(super) fn is_loading(page: &str, still: &StillLoading) -> String {
-    let missing = match missing(still) {
-        Some(missing) => format!(": {missing}"),
-        None => String::new(),
-    };
-    format!("{page} is still loading{missing}. Its text may be incomplete; wait and read again if something is missing.")
+/// For an action's or `navigate`'s reply, sentences on what `page` left open.
+pub(super) async fn left_open(page: &str, unfinished: &Unfinished) -> String {
+    match unfinished {
+        Unfinished::Loading(still) => {
+            let missing = match missing(still) {
+                Some(missing) => format!(": {missing}"),
+                None => String::new(),
+            };
+            format!("{page} is still loading{missing}. Its text may be incomplete; wait and read again if something is missing.")
+        }
+        Unfinished::LittleText(still) => {
+            let missing = missing(still).unwrap_or_else(|| "data".to_owned());
+            format!("{page} shows little text and still waits for {missing}. It may fill in or move on; wait and read again if you expected more.")
+        }
+        Unfinished::WentOn { to } => {
+            // The page chose it, and the browser's check may not be done.
+            let allowed = tokio::time::timeout(CHECK_LIMIT, navigation::allowed(to)).await;
+            let to = match allowed {
+                Ok(Ok(())) => text::url(to),
+                Ok(Err(_)) | Err(_) => "another address".to_owned(),
+            };
+            format!("{page} went on to {to}, which had not loaded at the limit of {} s, so it was stopped.", NAVIGATION_LIMIT.as_secs())
+        }
+    }
 }
 
 /// For a page whose loading was stopped at the limit, a sentence to add, if it
 /// is known what it waited for.
-pub(super) fn was_missing(still: Option<StillLoading>) -> String {
-    still
-        .and_then(|still| missing(&still))
-        .map_or_else(String::new, |missing| format!(" Still missing: {missing}."))
+pub(super) fn was_missing(unfinished: Option<Unfinished>) -> String {
+    let Some(Unfinished::Loading(still)) = unfinished else {
+        return String::new();
+    };
+    let missing = missing(&still);
+    missing.map_or_else(String::new, |missing| format!(" Still missing: {missing}."))
+}
+
+/// How long the check of an address may take before a reply leaves it out: as
+/// long as a slow name lookup, which the browser's own check waited for too.
+const CHECK_LIMIT: Duration = Duration::from_secs(1);
+
+/// Why the page at `from` leading to `to` ended at an error page, given the
+/// browser's `reason`.
+pub(super) async fn next_failed(from: &str, to: &str, reason: Option<&str>) -> String {
+    let why = match reason {
+        Some(REFUSED) => format!("was refused: {WHY_REFUSED}"),
+        Some(UNCONNECTED) => match unconnected(to).await {
+            Some(why) => format!("failed: {why}"),
+            None => "failed: the browser could not connect".to_owned(),
+        },
+        Some(reason) => format!("failed: {reason}"),
+        None => "did not load".to_owned(),
+    };
+    format!(
+        "{} went on to {}, which {why}. The tab shows an error page.",
+        text::url(from),
+        text::url(to)
+    )
+}
+
+/// What Chrome reports for a page that the browser's check on each load
+/// refused; nothing else does.
+pub(super) const REFUSED: &str = "net::ERR_BLOCKED_BY_CLIENT";
+
+pub(super) const WHY_REFUSED: &str =
+    "it led to a link-local or cloud-metadata address, which the browser does not load";
+
+/// What Chrome reports for a page whose connection rho's proxy did not
+/// make, whatever the reason.
+pub(super) const UNCONNECTED: &str = "net::ERR_SOCKS_CONNECTION_FAILED";
+
+/// Why the browser could not connect to `url`'s host.
+pub(super) async fn unconnected(url: &str) -> Option<String> {
+    let url = Url::parse(url).ok()?;
+    Some(connect::explain(url.host_str()?, url.port_or_known_default()?).await)
 }
 
 /// Such as `1 script, 3 images (from cdn.example, ads.example and 2 more

@@ -296,6 +296,17 @@ reply counts what is still missing and names up to two hosts it is from. Any
 other load gives up after 30 seconds and stops, so the tab shows what had
 loaded by then. Any other call to the browser gives up after 10 seconds.
 
+A page may send the tab on by itself, as a sign-in does. When it is replaced
+while it loads, the agent gets the page that replaced it. The same holds when
+it has loaded and is already on its way to another address, or refreshes to one
+within 5 seconds. A page that reloads itself, also with another query, is
+returned as it is. The 30 seconds are for all of these pages together: when the
+next one has not loaded by then, the reply says where the tab was going, and
+the tab stays on the last page that did. Chrome does not say that a script will send the
+tab on later, so a page that has loaded, shows fewer than 200 characters outside
+links, menus and banners, and still waits for data is returned with a note that
+it may fill in or move on.
+
 The tab answers dialogs a page opens: it dismisses `alert`, `confirm` and
 `prompt`, and accepts a leave-page prompt, then tells the model what each
 said.
@@ -394,7 +405,8 @@ where it connects is up to it. Two checks hold this:
   not just the URL the agent typed: a redirect, a history step, a link the
   page follows, a popup or a frame that leads there is refused too. A host
   name is looked up first, and refused if any of its addresses is. A refused
-  page fails with `net::ERR_BLOCKED_BY_CLIENT`, and `navigate` says why.
+  page fails with `net::ERR_BLOCKED_BY_CLIENT`, and `navigate` says why, also
+  when it was a page on the way that led there.
 - **Every connection.** The browser makes all its connections, for pages,
   images, scripts, `fetch` and WebSockets alike, through a proxy inside rho,
   which listens on 127.0.0.1 at a new port each time the browser starts.
