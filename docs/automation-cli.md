@@ -255,6 +255,9 @@ branch, when all of these are true:
   checkout hasn't moved (a commit, checkout, or reset) within a day.
   Reading files or running commands there without moving the checkout
   doesn't count as use once the process exits.
+- For the daemon's own pass, a worktree on no branch has no commits that no
+  branch or tag has, even when your branch has the same changes, as after a
+  squash merge.
 - For the daemon's own pass, no session that still exists worked in it, or in
   a folder in it, for a day: the worktree's own, a fork, or any other. If the
   daemon can't tell, the worktree stays.
@@ -274,14 +277,15 @@ path, Rho checks again that nothing uses it and that nothing in it changed.
 
 Rho checks only local git and fetches nothing for cleanup. The next worktree
 that starts from the remote fetches its default branch, and so does a `git
-fetch` of your own. A squash merge whose base changed nearby lines first
-needs git 2.38 or later to detect. Files git ignores, such as `.env` or
+fetch` of your own. A squash merge whose base changed nearby lines first needs
+git 2.38 or later to detect. Files git ignores, such as `.env` or
 `node_modules`, go with the worktree, and Rho doesn't look inside folders git
 ignores: a repository in one goes too. So do commits that only the worktree's
-reflog names, such as ones you amended. A worktree on no branch goes once its
-changes are merged, and nothing keeps its own commits after a squash or rebase
-merge. If the repository has a git clean filter, such as one that strips the
-output from notebooks, what it left out of your commits goes too.
+reflog names, such as ones you amended. A prune you run removes a worktree on
+no branch once its changes are merged, and nothing keeps its own commits after
+a squash or rebase merge. If the repository has a git clean filter, such as one
+that strips the output from notebooks, what it left out of your commits goes
+too.
 
 If you reopen a daemon session later, the daemon restores its worktree on the
 branch. A worktree no session owns doesn't come back.
