@@ -4,10 +4,18 @@
 //! map its summaries to their own wire. [`owned`] pages the sessions one
 //! session owns, which those lists leave out, the same way.
 
-use std::{borrow::Cow, cmp::Ordering, num::NonZeroUsize, path::Path};
+use std::{
+    borrow::Cow,
+    cmp::Ordering,
+    num::NonZeroUsize,
+    path::{Path, PathBuf},
+};
 
 use super::{
-    index, layout::session_dir_in_root, session_root, Session, SessionSummary, SessionTarget,
+    folder_check::{self, Presence},
+    index,
+    layout::session_dir_in_root,
+    session_root, Session, SessionSummary, SessionTarget,
 };
 
 /// Sessions per page unless a caller asks for another size. Zed's thread
@@ -43,8 +51,9 @@ pub(crate) enum CatalogError {
 /// page's `next_cursor`, newest first: those saved in workspace `cwd`, an
 /// absolute path, or in every workspace without one. `cwd` is canonicalized
 /// as a new session's workspace is, so a symlink to a workspace lists its
-/// sessions; one that does not resolve to a directory lists none. Blocking:
-/// reads SQLite and walks session directories.
+/// sessions; one that does not resolve to a directory lists none, and one
+/// whose disk doesn't answer those saved in it as spelled. Blocking: reads
+/// SQLite and walks session directories.
 pub(crate) fn list(
     cwd: Option<&Path>,
     cursor: Option<&str>,
@@ -101,7 +110,7 @@ fn owned_in_root(
     let children = index::child_summaries(root, &SessionTarget::new(owner, cwd))
         .map_err(CatalogError::Store)?;
     // Every child, an empty one too: deleting the owner deletes them all.
-    Ok(Some(page(children, |_| true, after.as_ref(), limit)))
+    Ok(Some(page(children, after.as_ref(), limit)))
 }
 
 /// The place `cursor`, a page's `next_cursor`, names.
@@ -123,12 +132,7 @@ fn list_in_root(
         return Err(CatalogError::RelativeCwd);
     }
     let after = parse_cursor(cursor)?;
-    Ok(page(
-        saved_in_root(root, cwd)?,
-        listable,
-        after.as_ref(),
-        limit,
-    ))
+    Ok(page(listable_in_root(root, cwd)?, after.as_ref(), limit))
 }
 
 /// Every session the catalog lists, in no order: [`list`]'s sessions,
@@ -141,7 +145,7 @@ pub(crate) fn listable_in_root(
         return Err(CatalogError::RelativeCwd);
     }
     let mut summaries = saved_in_root(root, cwd)?;
-    summaries.retain(listable);
+    retain_listable(&mut summaries);
     Ok(summaries)
 }
 
@@ -149,46 +153,57 @@ pub(crate) fn listable_in_root(
 /// workspace without one, listable or not.
 fn saved_in_root(root: &Path, cwd: Option<&Path>) -> Result<Vec<SessionSummary>, CatalogError> {
     match cwd {
-        // In the form a session's workspace is saved under.
-        Some(cwd) => match crate::paths::canonicalize(cwd) {
-            // Checked before listing, which creates the workspace's session
-            // directory; a session in a missing workspace cannot load anyway.
-            Ok(cwd) if cwd.is_dir() => Session::list_in_root(root, &cwd),
-            Ok(_) | Err(_) => Ok(Vec::new()),
+        // Looked at before listing, which creates the workspace's session
+        // directory; a session in a missing workspace cannot load anyway.
+        Some(cwd) => match folder_check::look([cwd]).presence(cwd) {
+            // In the form a session's workspace is saved under.
+            Presence::Here => match crate::paths::canonicalize(cwd) {
+                Ok(cwd) => Session::list_in_root(root, &cwd),
+                Err(_) => Ok(Vec::new()),
+            },
+            Presence::Unknown if session_dir_in_root(root, cwd).is_dir() => {
+                Session::list_in_root(root, cwd)
+            }
+            Presence::Unknown | Presence::Gone => Ok(Vec::new()),
         },
         None => Session::list_all_in_root(root),
     }
     .map_err(CatalogError::Store)
 }
 
-/// Whether the catalog lists `summary`: sessions `/resume` hides, those with
-/// nothing saved yet, are left out, as are sessions whose workspace
+/// Keeps the `summaries` the catalog lists: sessions `/resume` hides, those
+/// with nothing saved yet, are left out, as are sessions whose workspace
 /// directory is gone, which neither ACP's `session/load` nor the daemon's
-/// attach reopens.
-fn listable(summary: &SessionSummary) -> bool {
-    summary.has_messages() && summary.cwd.is_dir()
+/// attach reopens. One whose disk doesn't answer is not known to be gone,
+/// so its sessions stay.
+fn retain_listable(summaries: &mut Vec<SessionSummary>) {
+    summaries.retain(SessionSummary::has_messages);
+    let folders = folder_check::look(summaries.iter().map(|summary| summary.cwd.as_path()));
+    summaries.retain(|summary| folders.presence(&summary.cwd) != Presence::Gone);
 }
 
-/// The page of at most `limit` of the `summaries` it should `keep`, after
-/// `after`, newest first.
+/// The page of at most `limit` of the `summaries` after `after`, newest
+/// first.
 fn page(
     mut summaries: Vec<SessionSummary>,
-    keep: fn(&SessionSummary) -> bool,
     after: Option<&Cursor<'_>>,
     limit: NonZeroUsize,
 ) -> CatalogPage {
     let limit = limit.get();
-    summaries.retain(|summary| keep(summary) && after.is_none_or(|after| after.precedes(summary)));
+    summaries.retain(|summary| after.is_none_or(|after| after.precedes(summary)));
     summaries.sort_by(|left, right| Cursor::at(left).cmp_list_order(&Cursor::at(right)));
     let next_cursor = summaries
         .get(limit)
         .map(|_| Cursor::at(&summaries[limit - 1]).encode());
     summaries.truncate(limit);
+    // Like the workspace, only the added directories not gone: an attach
+    // restores them, and ACP's `session/load` refuses one that is gone.
+    let added = summaries.iter().flat_map(|summary| &summary.added_dirs);
+    let folders = folder_check::look(added.map(PathBuf::as_path));
     for summary in &mut summaries {
-        // Like the workspace, only the added directories still there: an
-        // attach restores them, and ACP's `session/load` refuses one that is
-        // gone.
-        summary.added_dirs.retain(|dir| dir.is_dir());
+        summary
+            .added_dirs
+            .retain(|dir| folders.presence(dir) != Presence::Gone);
     }
     CatalogPage {
         sessions: summaries,
