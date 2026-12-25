@@ -20,9 +20,7 @@ pub(super) struct UnsentAnswer {
 impl UnsentAnswer {
     /// For a session that works in `workspace`; `None` for all but the chat.
     pub(super) fn of(workspace: &Path) -> Option<Self> {
-        let home = crate::paths::rho_dir().ok()?;
-        let place = crate::paths::bot_place(workspace, &home)?;
-        (place == crate::paths::BotPlace::Chat).then(Self::default)
+        crate::paths::is_bot_chat(workspace).then(Self::default)
     }
 
     /// Whether `event` ends a turn that answered and sent nothing.

@@ -409,7 +409,7 @@ pub(super) async fn open_session(
         // It would open as any other, with all its tools.
         return Err(RpcError::new(
             ErrorCode::InvalidParams,
-            "This session is a bot's, and this Rho has none.",
+            "This session is the bot's, and this Rho has no bot.",
         ));
     }
     let base = match &opening {

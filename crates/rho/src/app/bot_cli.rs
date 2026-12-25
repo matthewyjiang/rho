@@ -48,9 +48,6 @@ fn in_terminal() -> bool {
 
 /// Runs `command`; without one, shows the bot, as JSON when `json`.
 pub(super) async fn run(command: Option<BotCommand>, json: bool) -> anyhow::Result<()> {
-    if !bot::is_on() {
-        anyhow::bail!("this Rho has no bot");
-    }
     let mut rho = connect().await?;
     ask(&mut rho, command, json)
         .await
@@ -61,6 +58,9 @@ pub(super) async fn run(command: Option<BotCommand>, json: bool) -> anyhow::Resu
 }
 
 async fn connect() -> anyhow::Result<Connection> {
+    if !bot::is_on() {
+        anyhow::bail!("this Rho has no bot");
+    }
     // A frontend's connection, which alone may change what others can ask.
     let rho = daemon_cli::connect_with(Reach::StartIfNeeded, ConnectAs::Frontend).await?;
     if !rho.client.daemon_features().contains(&DaemonFeature::Bot) {

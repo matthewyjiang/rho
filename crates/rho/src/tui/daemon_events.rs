@@ -529,23 +529,17 @@ impl DaemonEvents {
             .flatten()
             .into_iter()
             .collect();
-        let unsent = self.unsent.as_mut();
-        let unsent = unsent.is_some_and(|turn| turn.ends_unsent(&event));
-        // As with how a turn ended: its saved end told it already.
-        let told = matches!(event, SessionEvent::TurnEnded { .. })
-            && self.reset
-            && self.replay_end.is_some()
-            && self.ends.told();
         views.extend(self.map_event(event, origin));
-        if unsent && !told {
-            views.push(DaemonView::Notice("not sent to you as a message".into()));
-        }
         views
     }
 
     fn map_event(&mut self, event: SessionEvent, origin: Option<MessageOrigin>) -> Vec<DaemonView> {
         let missing_reply = self.reply.observe(&event);
         self.handoff_need.observe(&event);
+        let unsent = self.unsent.as_mut();
+        let unsent = unsent
+            .is_some_and(|turn| turn.ends_unsent(&event))
+            .then(|| DaemonView::Notice("not sent to you as a message".into()));
         match event {
             SessionEvent::UserMessage { content, steer, .. } => {
                 self.end_messages();
@@ -650,6 +644,7 @@ impl DaemonEvents {
                     .map(|error| DaemonView::Error(error.message))
                     .into_iter()
                     .chain(row.map(DaemonView::PastTurnEnd))
+                    .chain(unsent)
                     .collect()
             }
             SessionEvent::TurnEnded { turn, outcome } => {
@@ -662,6 +657,7 @@ impl DaemonEvents {
                 // The saved turns' own ends told their reasons.
                 views.retain(|view| !(told && matches!(view, DaemonView::Error(_))));
                 views.extend(past.map(DaemonView::PastTurnEnd));
+                views.extend(unsent.filter(|_| !told));
                 self.end_messages();
                 views
             }
