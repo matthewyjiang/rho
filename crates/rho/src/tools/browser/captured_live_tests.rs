@@ -334,3 +334,33 @@ async fn a_request_that_spans_a_restart_says_so_and_still_ends() {
     assert!(read.contains("200 OK"), "{read}");
     assert!(read.contains("Response body: gone"), "{read}");
 }
+
+// Covers: a message from another site's frame names the frame's address, also
+// in a process of its own, which has none yet as capture attaches to it.
+// Otherwise the agent cannot tell which frame failed.
+// Owner: browser capture tools, end to end
+#[cfg(unix)]
+#[tokio::test]
+#[ignore = "needs chrome-headless-shell in RHO_BROWSER_EXECUTABLE"]
+async fn a_message_from_a_frame_names_its_address() {
+    use crate::tools::browser::recipient::live_tests::{Fixture, FRAME_HOST};
+    let fixture = Fixture::new(/*isolated*/ true, "/logs").await;
+    let mut held = fixture.tabs.hold().await.unwrap();
+    let capture = &held.tabs.capture_of(None).await.unwrap();
+    let open = held.tabs.get(None).unwrap();
+    let logged = async {
+        loop {
+            let read = console(open, capture, &ALL, LIMIT).await.unwrap().text;
+            if read.contains("from the frame") {
+                return read;
+            }
+            tokio::task::yield_now().await;
+        }
+    };
+    let within = std::time::Duration::from_secs(20);
+    let read = tokio::time::timeout(within, logged)
+        .await
+        .expect("the frame should log");
+    let frame = format!("in frame {}: ", fixture.address(FRAME_HOST, "/logged"));
+    assert!(read.contains(&frame), "{read}");
+}

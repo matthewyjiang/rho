@@ -163,6 +163,34 @@ impl FramePath {
         }
         Ok(drawn)
     }
+
+    /// Where `(x, y)` of the tab's viewport is in that of the outermost frame
+    /// that [`FramePath::frame`]'s session serves, which is what the session
+    /// takes input in. The point may be outside it. Fails once a frame around
+    /// it shows another document.
+    pub async fn inward(&self, x: f64, y: f64) -> Result<(f64, f64), CdpError> {
+        let (mut x, mut y) = (x, y);
+        for pair in self.0.windows(2) {
+            let [around, inside] = pair else {
+                unreachable!("windows of two")
+            };
+            if inside.session.session_id() == around.session.session_id() {
+                continue;
+            }
+            let area = async {
+                let owner = around.owner_of(&inside.document.frame).await?;
+                let area = GetBoxModel {
+                    backend_node_id: owner,
+                };
+                Ok(around.session.call(&area).await?.model.content)
+            };
+            let (area, view) = tokio::try_join!(area, inside.read::<View>(VIEW))?;
+            (x, y) = view
+                .within(&area, x, y)
+                .ok_or_else(|| unexpected("the frame has no size".to_owned()))?;
+        }
+        Ok((x, y))
+    }
 }
 
 /// Where an element is drawn, in the tab's viewport.
@@ -282,6 +310,13 @@ impl View {
             (*x, *y) = drawn.at(*x / self.width, *y / self.height);
         }
         spread
+    }
+
+    /// Where `(x, y)` of the viewport around is in this one, drawn in `area`:
+    /// the inverse of [`View::spread`]. `None` for an area of no size.
+    fn within(&self, area: &Quad, x: f64, y: f64) -> Option<(f64, f64)> {
+        let (right, down) = share(area, x, y)?;
+        Some((right * self.width, down * self.height))
     }
 }
 
@@ -564,6 +599,32 @@ impl Tab {
         })
     }
 
+    /// The ids of the tab's frames, as far as those in each process say within
+    /// `limit`: of a silent process, only the outermost frame's.
+    pub async fn frame_ids(&self, limit: Duration) -> Vec<FrameId> {
+        let isolated = self.isolated_frames().unwrap_or_default();
+        let isolated = isolated.into_iter().map(|(_, session)| session);
+        let mut asked = JoinSet::new();
+        for session in isolated.chain([self.page().clone()]) {
+            asked.spawn(async move {
+                let tree = tokio::time::timeout(limit, session.call(&GetFrameTree {})).await;
+                match tree {
+                    Ok(Ok(tree)) => tree.frame_tree.0.into_iter().map(|it| it.id).collect(),
+                    // A target's id is that of its outermost frame.
+                    _ => vec![FrameId::from(session.target_id().as_str())],
+                }
+            });
+        }
+        asked.join_all().await.concat()
+    }
+
+    /// Whether some frame of the tab is known to run in a process apart from
+    /// the page's. Asks the browser nothing.
+    pub fn has_isolated_frames(&self) -> bool {
+        self.isolated_frames()
+            .is_some_and(|frames| !frames.is_empty())
+    }
+
     /// The frame that gets a pointer at `(x, y)` of the viewport.
     pub async fn frame_at(&self, x: f64, y: f64) -> Result<FramePath, FrameError> {
         self.node_at(x, y).await.map(|hit| hit.path)
@@ -624,11 +685,7 @@ impl Tab {
             frames = served(inner, Some(parent)).await?;
             view = frames[0].read(VIEW).await?;
             // In the inner frame's viewport.
-            let within = |x, y| {
-                share(&drawn, x, y)
-                    .map(|(right, down)| (right * view.width, down * view.height))
-                    .ok_or(FrameError::Unsettled)
-            };
+            let within = |x, y| view.within(&drawn, x, y).ok_or(FrameError::Unsettled);
             let depth = |(x, y): (f64, f64)| x.min(view.width - x).min(y).min(view.height - y);
             let inner = within(x, y)?;
             let deep = depth(inner);
