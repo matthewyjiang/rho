@@ -270,7 +270,7 @@ async fn an_input_is_waited_for_until_it_takes_effect() {
 }
 
 // Covers: a page whose scripts or pictures never come holding up a wait to its
-// limit although its text is there; the wait then stopping them, or not saying
+// limit although its text, or its frame's, is there; or the wait not saying
 // what is missing.
 // Owner: tab, end to end
 #[tokio::test]
