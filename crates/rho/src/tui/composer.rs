@@ -471,9 +471,12 @@ impl App {
                     Ok(None) | Err(_) => {
                         let text = self.expanded_input();
                         let first_line = text.trim_start().lines().next().unwrap_or_default();
-                        let command = commands::parse_command(first_line)?;
-                        Ok(command
-                            .filter(|command| command_route(command.id) == CommandRoute::Prompt))
+                        match commands::parse_command(first_line)? {
+                            Some(command) if command_route(command.id) == CommandRoute::Prompt => {
+                                Ok(Some(command))
+                            }
+                            _ => result,
+                        }
                     }
                 }
             }
