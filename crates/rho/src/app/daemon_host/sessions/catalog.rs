@@ -378,6 +378,7 @@ impl Sessions {
                 bot.forget_chat(gone);
             }
         }
+        self.to_clear.notify_one();
         tracing::info!(session = %id, child_sessions = child_sessions.len(), "deleted session");
         Ok(SessionDeleteResponse {})
     }
