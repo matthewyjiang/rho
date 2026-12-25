@@ -238,7 +238,7 @@ fn names_the_places_it_does_not_show() {
         receipt,
         Receipt {
             length: "2000 lines".into(),
-            changed: format!("lines {listed} and 150 more, which grep finds"),
+            changed: format!("lines {listed}, and 150 more after line 500"),
             detail: format!(
                 "{places}\n[195 of 200 changed places not shown in full, from line 58 on; re-read with offset/limit]"
             ),

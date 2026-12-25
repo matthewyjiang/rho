@@ -100,24 +100,26 @@ impl Receipt {
                 middle_sent: false,
             })
             .collect();
-        // One long stretch is all that is known then.
-        let within = if too_long_to_compare(&sent_lines, &saved_lines) {
-            "somewhere in "
-        } else {
-            ""
+        // All that is known then is one stretch that holds every difference.
+        let stretch = differing
+            .first()
+            .map(|place| place.lines.clone())
+            .filter(|lines| lines.len() > 1 && too_long_to_compare(&sent_lines, &saved_lines));
+        let list = |places: &[Place]| {
+            let inside = places
+                .iter()
+                .any(|place| Some(&place.lines) == stretch.as_ref());
+            let within = if inside { "somewhere in " } else { "" };
+            format!("{within}{}", line_list(places))
         };
         let detail = format!(
-            "The editor changed the text as it saved the file. It differs from what you sent: {within}{}\n{}",
-            line_list(&differing),
+            "The editor changed the text as it saved the file. It differs from what you sent: {}\n{}",
+            list(&differing),
             rows(&saved_lines, &differing, MAX_HOST_ROWS)
         );
         Self {
             length,
-            changed: if edited.is_empty() {
-                String::new()
-            } else {
-                format!("{within}{}", line_list(&edited))
-            },
+            changed: list(&edited),
             detail: detail.trim_end_matches('\n').to_string(),
         }
     }
@@ -437,9 +439,9 @@ fn line_list(places: &[Place]) -> String {
         _ => "lines",
     };
     let after = if only_removed { "after " } else { "" };
-    let more = match places.len() - names.len() {
-        0 => String::new(),
-        more => format!(" and {more} more, which grep finds"),
+    let more = match (places.len() - names.len(), places.get(names.len() - 1)) {
+        (0, _) | (_, None) => String::new(),
+        (more, Some(last)) => format!(", and {more} more after line {}", last.lines.end),
     };
     format!("{after}{noun} {}{more}", names.join(", "))
 }
