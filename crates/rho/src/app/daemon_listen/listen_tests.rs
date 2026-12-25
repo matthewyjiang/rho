@@ -466,6 +466,8 @@ async fn a_denied_keychain_is_not_asked_again() {
     tokio::select! {
         () = two_reads => {}
         () = Arc::clone(bridge.tokens()).watch("devices", RECHECK_INTERVAL) => {}
+        // Long enough for a second read, if one is to come.
+        () = tokio::time::sleep(2 * RECHECK_INTERVAL) => {}
     }
     while reads.try_recv().is_ok() {
         count += 1;
