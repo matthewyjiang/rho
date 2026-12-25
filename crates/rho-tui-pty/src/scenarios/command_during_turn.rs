@@ -87,9 +87,10 @@ fn run(harness: &mut PtyHarness) -> Result<()> {
         harness.wait_for_text_gone("saves automatically", SETTLE)?;
     }
 
-    for (typed, pasted) in [
-        ("", "/compact 1\n2\n3\n4\n5\n6"),
-        ("/compact", "\n2\n3\n4\n5\n6"),
+    for (typed, pasted, notice) in [
+        ("", "/compact 1\n2\n3\n4\n5\n6", "then send /compact."),
+        ("/compact", "\n2\n3\n4\n5\n6", "then send /compact."),
+        ("/side", "\n2\n3\n4\n5\n6", "did you mean /side?"),
     ] {
         harness.set_phase(format!("pasted after {typed:?}"));
         harness.type_text(typed)?;
@@ -98,7 +99,7 @@ fn run(harness: &mut PtyHarness) -> Result<()> {
         harness.wait_for_text("pasted: 6 lines", SETTLE)?;
         harness.settle_plain_text_input();
         harness.inject_key(&Key::Enter)?;
-        harness.wait_for_text("then send /compact.", SETTLE)?;
+        harness.wait_for_text(notice, SETTLE)?;
         harness.inject_key(&Key::Ctrl('c'))?;
         harness.wait_for_text("esc abort", SETTLE)?;
     }
