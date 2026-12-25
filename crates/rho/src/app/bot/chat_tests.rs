@@ -64,20 +64,18 @@ async fn a_chat_lasts_until_it_or_the_bot_is_deleted() {
     assert_eq!(bots.chat(), Ok(None));
 }
 
-// Covers: a chat that can't find what was said in its channels
+// Covers: a chat that can't find what was said in its channels, or is told of
+// channels it doesn't have
 // Owner: runtime contract
 #[tokio::test]
 async fn it_knows_the_session_of_each_channel() {
     let fake = Fake::start().await;
     let bots = fake.in_channel().await;
     let chat = bots.chat_session(&id("chat"));
-    assert!(!chat
-        .host_prompt(&SeenFiles::default())
-        .text
-        .contains("session"));
-    bots.set_session(CHANNEL, "talk").unwrap();
-    assert!(chat
-        .host_prompt(&SeenFiles::default())
-        .text
-        .contains("session talk"));
+    let says = |what: &str| chat.host_prompt(&SeenFiles::default()).text.contains(what);
+    assert!(says("Lunar") && !says("0e1f-talk"));
+    bots.set_session(CHANNEL, "0e1f-talk").unwrap();
+    assert!(says("0e1f-talk"));
+    bots.remove_channel(CHANNEL).unwrap();
+    assert!(!says("Lunar"));
 }

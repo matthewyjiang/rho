@@ -1,10 +1,12 @@
 use pretty_assertions::assert_eq;
 use rho_protocol::BotLevel;
 use rho_sdk::{SessionId, ToolHost};
+use serde_json::json;
 
 use super::*;
 use crate::{
     app::bot::{
+        prompts,
         session::{
             tests::{call, obeying, tools_of},
             Asker,
@@ -111,20 +113,30 @@ async fn a_channel_writes_the_memory_and_nothing_else() {
 fn a_long_memory_is_never_cut_unsaid() {
     let folder = tempfile::tempdir().unwrap();
     let folder = crate::paths::canonicalize(folder.path()).unwrap();
-    let says = |size: u64| {
-        let text = "x".repeat(usize::try_from(size).unwrap());
+    let says = |(char, size): (&str, u64)| {
+        let text = char.repeat(usize::try_from(size).unwrap());
         std::fs::write(folder.join(FILE), &text).unwrap();
-        let told = told(&folder, &SeenFiles::default());
-        let number = told.contains(&format!("{size} bytes long"));
-        (told.contains(&text), number, told.contains("none of one"))
+        let told = read(&folder, &SeenFiles::default());
+        let number = told.note.contains(&format!("{size} bytes long"));
+        (told.text == text, number)
     };
     assert_eq!(
-        [FULL, FULL + 1, READABLE, READABLE + 1].map(says),
         [
-            (true, false, false),
-            (true, true, false),
-            (true, true, false),
-            (false, true, true)
+            ("x", FULL),
+            ("x", FULL + 1),
+            // The quotes make it as long as one may be.
+            ("x", READABLE - 2),
+            ("x", READABLE - 1),
+            // Six bytes each, once quoted.
+            ("\u{1}", READABLE / 6 + 1),
+        ]
+        .map(says),
+        [
+            (true, false),
+            (true, true),
+            (true, true),
+            (false, true),
+            (false, true)
         ]
     );
 }
@@ -139,7 +151,11 @@ fn no_text_of_the_memory_leaves_it() {
     std::fs::write(folder.path().join(FILE), note).unwrap();
     let folder = crate::paths::canonicalize(folder.path()).unwrap();
 
-    let told = told(&folder, &SeenFiles::default());
+    let told = prompts::chat(
+        "Pip",
+        /*discord*/ None,
+        &read(&folder, &SeenFiles::default()),
+    );
 
     let quoted = |line: &&str| serde_json::from_str::<String>(line).is_ok_and(|read| read == note);
     assert_eq!(told.lines().filter(quoted).count(), 1, "{told}");
