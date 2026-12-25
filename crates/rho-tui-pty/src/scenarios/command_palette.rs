@@ -84,12 +84,12 @@ const TAB_COMPLETE_ENTER_BARE_COMMAND_STEPS: &[Step] = &[
     // The agents catalog opens only for the bare command; `/agents create`
     // would start the guided creator turn instead.
     Step::WaitText {
-        text: "session-title",
+        text: "Loaded agents",
         timeout: SETTLE,
     },
     Step::Key(Key::Esc),
     Step::WaitTextGone {
-        text: "session-title",
+        text: "Loaded agents",
         timeout: SETTLE,
     },
     Step::ExitCommand,

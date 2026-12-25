@@ -258,6 +258,9 @@ pub struct Config {
     /// Offer `keep_warm` on `process start`, letting the model keep the
     /// provider prompt cache warm while it waits on a long background command.
     pub keep_cache_warm: bool,
+    /// Ask a model for the person's likely next message after a reply to
+    /// them, for clients to show (off by default).
+    pub suggest_next_message: bool,
     /// Start a new session worktree from the `origin` remote's default
     /// branch, fetched first, instead of the checkout's `HEAD` (on by
     /// default). See [`crate::worktree::Start`].
@@ -345,6 +348,7 @@ impl Default for Config {
             advisor_mode: false,
             workspace_rewind: true,
             keep_cache_warm: true,
+            suggest_next_message: false,
             worktree_from_remote: true,
             push_grace_secs: crate::app::push::trigger::DEFAULT_GRACE.as_secs(),
             permission_mode: PermissionMode::Bypass,
@@ -960,17 +964,11 @@ impl From<&Config> for CompactionConfig {
             .and_then(|selection| {
                 // The compaction agent cannot delegate, so config load keeps
                 // every selection on Rho's stack.
-                let rho = selection.rho()?;
-                Some(crate::agent::ResolvedRhoModel {
-                    providers: config.providers.clone(),
-                    provider: rho.provider.clone(),
-                    model: rho.model.clone(),
-                    auth: rho.auth.clone(),
-                    reasoning: crate::agent::effective_internal_agent_reasoning(
-                        crate::agent::COMPACTION_AGENT_ID,
-                        selection,
-                    ),
-                })
+                crate::agent::ResolvedRhoModel::for_agent(
+                    crate::agent::COMPACTION_AGENT_ID,
+                    &config.providers,
+                    selection,
+                )
             });
         Self {
             auto_compact: config.auto_compact,

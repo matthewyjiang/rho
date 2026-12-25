@@ -24,7 +24,7 @@ use crate::{
     tools::plan_exit::{PlanExitResolution, ProposalTurn},
 };
 
-const IMPLEMENT_PLAN: &str = "Implement the approved plan now. Follow the plan and verify the changes; the host has switched this session's permission mode.";
+pub(crate) const IMPLEMENT_PLAN: &str = "Implement the approved plan now. Follow the plan and verify the changes; the host has switched this session's permission mode.";
 
 /// How a host shows a prompt's turns. It does not own the runtime:
 /// [`SessionRuntime::run_prompt_turn`] lends it the runtime to read as each

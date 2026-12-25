@@ -121,6 +121,7 @@ impl Branch {
         let asked = (Message::Assistant(asked.into()), None);
         for (message, output) in [asked].into_iter().chain(results) {
             self.rows.push(ProjectedMessage {
+                in_turn: true,
                 message_origin: None,
                 origin: Some(DisplayRowOrigin {
                     node: NodeId::from_string("node").unwrap(),
