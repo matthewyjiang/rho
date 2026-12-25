@@ -557,6 +557,7 @@ async fn run_foreground(
     let (pipes, pipe_listener) = daemon::pipes();
     let own_store = move || crate::credential_store::current_selection(store_environment).backend;
     let network = NetworkHandle::read(paths, handed_network, pipes, own_store, &shutdown);
+    let service = HostedService::new(paths.clone());
     let host = Arc::new(
         DaemonHost::new(
             jobs,
@@ -568,7 +569,7 @@ async fn run_foreground(
             crate::app::mesh::identity::ThisMachine::new(paths.state_dir.clone(), identity),
         )
         .with_network(network.clone())
-        .with_service(HostedService::new(paths.clone())),
+        .with_service(Arc::clone(&service)),
     );
     // Connections made meanwhile wait: serving starts after.
     host.recover_worktree_deletes().await;
@@ -610,6 +611,7 @@ async fn run_foreground(
         let host = Arc::clone(&host);
         tokio::spawn(async move { host.prune_worktrees_daily().await })
     };
+    let old_servers = tokio::spawn(Arc::clone(service.old_servers()).watch(own_store));
     let links = host.links().clone();
     crate::app::mesh::power::watch(links.clone());
     let kept_up = {
@@ -711,6 +713,7 @@ async fn run_foreground(
     triggers.abort();
     bot.abort();
     worktree_prunes.abort();
+    old_servers.abort();
     if let Some(upgrades) = upgrades {
         upgrades.abort();
     }
@@ -938,6 +941,7 @@ fn status_text(answer: &DaemonStatusAnswer, worktree_jobs: &[JobSummary]) -> Str
         _ => String::new(),
     };
     let network = crate::app::daemon_listen::status_text::rows(answer.network.as_ref());
+    let old_services = crate::app::old_servers::status_text::rows(answer.old_services.as_ref());
     let (store, chosen) = crate::credential_store::wire::words(credential_store);
     let reach = match &credential_store.unreachable {
         None => String::new(),
@@ -958,7 +962,7 @@ fn status_text(answer: &DaemonStatusAnswer, worktree_jobs: &[JobSummary]) -> Str
         })
         .collect();
     format!(
-        "rho daemon is running{machine}\n  pid          {pid}\n  version      {version}\n  protocol     {protocol}\n  uptime       {uptime}\n  jobs         {jobs}{clients}{upgrade}{service}\n  socket       {}\n  credentials  {store} store, chosen {chosen}{reach}{network}{worktrees}\n",
+        "rho daemon is running{machine}\n  pid          {pid}\n  version      {version}\n  protocol     {protocol}\n  uptime       {uptime}\n  jobs         {jobs}{clients}{upgrade}{service}{old_services}\n  socket       {}\n  credentials  {store} store, chosen {chosen}{reach}{network}{worktrees}\n",
         socket.display()
     )
 }

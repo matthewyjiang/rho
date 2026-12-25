@@ -75,10 +75,6 @@ pub(super) use http_server::{serve_http, HttpMcp, HttpMcpAddress, HttpOptions, E
 use lasts::Lasts;
 use remotes::{Arrival, Asked, Machines, Route, Servers, LASTING};
 pub(super) use settings::{Settings, Terms};
-#[cfg_attr(
-    not(test),
-    expect(unused_imports, reason = "the token commands read it next")
-)]
 pub(super) use status::running_http;
 pub(crate) use status::{forget as forget_token_uses, read as read_status};
 use status::{RecordedTransport, UseRecorder, UsedBy};

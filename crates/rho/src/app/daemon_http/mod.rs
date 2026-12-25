@@ -48,3 +48,14 @@ mod test_store;
 pub(super) mod tokens;
 #[cfg(any(windows, test))]
 mod windows_firewall;
+
+/// Where `service` has the bridge listen, if `rho daemon bridge setup` wrote
+/// it. Blocking.
+pub(super) fn setup_listens_on(
+    service: &crate::daemon::ServiceFiles,
+) -> anyhow::Result<Option<std::net::SocketAddr>> {
+    let pair_with = setup_service::Installed::of(service)?.pair_with();
+    Ok(pair_with.ok().map(|pair_with| pair_with.listen))
+}
+#[cfg(windows)]
+pub(super) use windows_firewall::blocks_this_process as firewall_blocks_this_process;

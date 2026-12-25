@@ -10,17 +10,19 @@ use std::{path::PathBuf, sync::Arc, time::Duration};
 
 use rho_protocol::{
     Caller, DaemonServiceOffParams, DaemonServiceOffResponse, DaemonServiceOnParams,
-    DaemonServiceOnResponse, ErrorCode, RpcError, ServiceStatus, DAEMON_SERVICE_OFF,
-    DAEMON_SERVICE_ON,
+    DaemonServiceOnResponse, DaemonServiceSeenParams, DaemonServiceSeenResponse,
+    DaemonStatusAnswer, ErrorCode, RpcError, ServiceStatus, DAEMON_SERVICE_OFF, DAEMON_SERVICE_ON,
+    DAEMON_SERVICE_SEEN,
 };
 use tokio::{sync::Mutex, time::Instant};
 
 use super::{
-    machine::{blocking, log_call},
+    machine::{blocking, failed, log_call},
     machine_update::Follow,
     DaemonHost,
 };
 use crate::{
+    app::old_servers::OldServers,
     daemon::{
         own_service::{self, Daemon},
         DaemonPaths,
@@ -42,17 +44,30 @@ const START_SUCCESSOR_EVERY: Duration = Duration::from_secs(60);
 pub(in crate::app) struct HostedService {
     paths: DaemonPaths,
     status: Mutex<Option<(Instant, ServiceStatus)>>,
+    old_servers: Arc<OldServers>,
 }
 
 impl HostedService {
     pub(in crate::app) fn new(paths: DaemonPaths) -> Arc<Self> {
         Arc::new(Self {
+            old_servers: Arc::new(OldServers::new(paths.clone())),
             paths,
             status: Mutex::default(),
         })
     }
 
-    pub(super) async fn status(&self) -> Option<ServiceStatus> {
+    /// The servers that rho's own service could take the place of.
+    pub(in crate::app) fn old_servers(&self) -> &Arc<OldServers> {
+        &self.old_servers
+    }
+
+    /// Adds what `rho/daemon/status` says of the services.
+    pub(super) async fn describe(&self, answer: &mut DaemonStatusAnswer) {
+        answer.service = self.status().await;
+        answer.old_services = self.old_servers.status();
+    }
+
+    async fn status(&self) -> Option<ServiceStatus> {
         let mut status = self.status.lock().await;
         if let Some((found, status)) = &*status {
             if found.elapsed() < STATUS_AGE {
@@ -86,6 +101,19 @@ impl HostedService {
         log_call(caller, DAEMON_SERVICE_OFF, []);
         self.change(daemon_service::decline).await?;
         Ok(DaemonServiceOffResponse::default())
+    }
+
+    pub(super) async fn seen(
+        &self,
+        caller: &Caller,
+        params: DaemonServiceSeenParams,
+    ) -> Result<DaemonServiceSeenResponse, RpcError> {
+        log_call(caller, DAEMON_SERVICE_SEEN, []);
+        let old_servers = Arc::clone(&self.old_servers);
+        blocking(move || old_servers.mark_seen(&params.services))
+            .await?
+            .map_err(|error| failed(format!("{error:#}")))?;
+        Ok(DaemonServiceSeenResponse::default())
     }
 
     /// Has the service run the rho an update put at `landed` instead of this

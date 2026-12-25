@@ -18,16 +18,17 @@ use rho_protocol::{
         RUNTIME_SIGN_IN_STATUS,
     },
     Caller, ClientEnvironment, DaemonServiceOffParams, DaemonServiceOffResponse,
-    DaemonServiceOnParams, DaemonServiceOnResponse, DaemonUpdateCheck, DaemonUpdateCheckParams,
-    DaemonUpdateParams, DaemonUpdateResponse, DaemonUpdateResult, DaemonUpdateResultParams,
-    DeviceService, ErrorCode, ForgeService, FsService, GitService, HostInfo, HostInfoParams,
-    HostPath, HostService, HostStreamWriter, LoginStream, RpcError, RuntimeInstallParams,
-    RuntimeInstallResponse, RuntimeLoginCodeParams, RuntimeLoginCodeResponse, RuntimeLoginParams,
-    RuntimeLoginResponse, RuntimeSignInStatusParams, RuntimeSignInStatusResponse, ShellService,
-    SlowClose, TriggerRunAnswer, TriggerWatch, TriggersListParams, TriggersPauseParams,
-    TriggersPauseResponse, TriggersRemoveParams, TriggersRemoveResponse, TriggersRunParams,
-    TriggersSaveParams, TriggersSaveResponse, WorktreeDeleteParams, WorktreeDeleteResponse,
-    WorktreeListParams, WorktreeListResponse,
+    DaemonServiceOnParams, DaemonServiceOnResponse, DaemonServiceSeenParams,
+    DaemonServiceSeenResponse, DaemonUpdateCheck, DaemonUpdateCheckParams, DaemonUpdateParams,
+    DaemonUpdateResponse, DaemonUpdateResult, DaemonUpdateResultParams, DeviceService, ErrorCode,
+    ForgeService, FsService, GitService, HostInfo, HostInfoParams, HostPath, HostService,
+    HostStreamWriter, LoginStream, RpcError, RuntimeInstallParams, RuntimeInstallResponse,
+    RuntimeLoginCodeParams, RuntimeLoginCodeResponse, RuntimeLoginParams, RuntimeLoginResponse,
+    RuntimeSignInStatusParams, RuntimeSignInStatusResponse, ShellService, SlowClose,
+    TriggerRunAnswer, TriggerWatch, TriggersListParams, TriggersPauseParams, TriggersPauseResponse,
+    TriggersRemoveParams, TriggersRemoveResponse, TriggersRunParams, TriggersSaveParams,
+    TriggersSaveResponse, WorktreeDeleteParams, WorktreeDeleteResponse, WorktreeListParams,
+    WorktreeListResponse,
 };
 
 use super::{
@@ -491,6 +492,14 @@ impl HostService for Machine {
         params: DaemonServiceOffParams,
     ) -> Result<DaemonServiceOffResponse, RpcError> {
         self.service()?.turn_off(&caller, params).await
+    }
+
+    async fn service_seen(
+        &self,
+        caller: Caller,
+        params: DaemonServiceSeenParams,
+    ) -> Result<DaemonServiceSeenResponse, RpcError> {
+        self.service()?.seen(&caller, params).await
     }
 
     async fn update_result(

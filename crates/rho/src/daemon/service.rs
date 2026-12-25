@@ -123,7 +123,27 @@ fn systemd_user_dir(home: &Path, xdg_config_home: Option<&Path>) -> PathBuf {
         .join("systemd/user")
 }
 
+/// How its manager runs a saved service now.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct RunningService {
+    /// Its main process; `None` where the manager does not say, as Task
+    /// Scheduler does not.
+    pub(crate) pid: Option<u32>,
+    /// The first thing about it that rho's own service would lose, as a
+    /// person reads it. Never a value that could be a secret.
+    pub(crate) foreign_setting: Option<String>,
+    /// Whether the manager starts it at login or boot.
+    pub(crate) starts_itself: bool,
+}
+
 impl ServiceFiles {
+    /// How its manager runs it now; `None` while it does not. Task Scheduler
+    /// does not tell, so there it is any task that is enabled. Changes
+    /// nothing. Blocking.
+    pub(crate) fn running(&self) -> io::Result<Option<RunningService>> {
+        platform::running_service(self)
+    }
+
     /// Where `manager` keeps `unit`, a unit name or launchd label, in `home`,
     /// whether or not it is saved; see [`find_services`] for
     /// `xdg_config_home`.

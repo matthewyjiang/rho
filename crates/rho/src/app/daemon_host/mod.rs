@@ -394,7 +394,7 @@ impl Service for DaemonHost {
         let mut answer = DaemonStatusAnswer::new(self.status().await, Some(others));
         answer.network = self.network.as_ref().and_then(NetworkHandle::report);
         if let Some(service) = &self.service {
-            answer.service = service.status().await;
+            service.describe(&mut answer).await;
         }
         answer
     }

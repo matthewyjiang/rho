@@ -10,7 +10,7 @@ There is one daemon per user and Rho home (`~/.rho`, or `$RHO_HOME`). Rho starts
 
 | Command | What it does |
 | --- | --- |
-| `rho daemon status` | Show whether the daemon runs, which machine it is, its version, its jobs, the other clients connected to it, and a pending update. Add `--json` for JSON. |
+| `rho daemon status` | Show whether the daemon runs, which machine it is, its version, its jobs, the other clients connected to it, a pending update, and [older servers](#older-servers) it can't replace. Add `--json` for JSON. |
 | `rho daemon start` | Start the daemon if none runs. Safe to run again. Add `--json` for JSON, which also reports a daemon that refused this `rho` over its protocol version ([Versions](#versions)). |
 | `rho daemon stop` | Stop the daemon. Running turns stop and show as `interrupted`. |
 | `rho daemon restart` | Restart the daemon, for example after an update. Running turns stop, then continue once the TUI reattaches ([Updates](#upgrading-in-place)). |
@@ -489,6 +489,28 @@ To have the daemon running just once before anything connects, for example in a 
 - Leave the daemon running when you stop or restart the service. Stop the daemon itself with `rho daemon stop`.
 - Set `PATH`. A service doesn't get your shell's environment, and the sessions it starts for clients that send no environment look up tools, MCP servers, and CLI subagents on this `PATH`. Rho UI and the mobile app send the machine's login environment instead, whose `PATH` your login files build. Add the directories your tools live in, and any variable your sessions need, such as a provider key. On Linux, keep `/usr/bin` in it.
 - Listen on `127.0.0.1`, or on this machine's private network address for a remote client or [hub](/mcp-server#remotes) to reach it. To reach the server from anywhere else, use a tunnel ([Over HTTP](#over-http)). An overlay network's address, such as NetBird's, can come up after `network.target`, and listening on it fails until then. The units below wait 10 seconds between tries (`RestartSec=10`); with systemd's default of 100 milliseconds, the unit reaches the start limit within a second and gives up. [Grok Bot](/integrations/grok-bot#hub-service) has complete units for a hub and its remotes, with `--name`.
+
+#### Older servers {#older-servers}
+
+These two servers date from before the daemon could listen itself. While one runs, `rho daemon status` lists it as `old service`, and `rho doctor` in a row of its own, if [Rho's service](#running-as-a-service) can't replace it:
+
+| It says | What it means |
+| --- | --- |
+| `no known service started it` | You started it by hand, or its service has a name of its own. Rho knows the names on this page. |
+| `it runs an older rho; restart it` | It started before an update it can't see. |
+| `it runs another rho: <path>` | Another installed `rho` runs it. |
+| `it uses a setting rho can't take over: <setting>` | You changed its unit, agent or task in a way Rho's service can't keep. |
+| `it sets <variable>` | Its service trusts projects' code through that variable, and the daemon's other clients shouldn't get that. |
+| `it uses another credential store` | Its tokens are in another store than the daemon's. |
+| `its name or limits differ from rho's own MCP server` | One daemon has one MCP name and one set of limits. |
+| `rho could not check its service` | The service manager didn't answer, or the service's file doesn't read. |
+| `its service is not enabled` | Its service wouldn't start again after a reboot. |
+| `lingering is off` | On Linux, Rho would stop when you log out. |
+| `rho's service is off` | You turned it off with `rho daemon service off`. |
+| `rho runs from your own <unit>` | A unit of your own runs the daemon. |
+| `Windows Firewall blocks <path>` | Other machines couldn't reach the address through that program. |
+
+For this, each server keeps a file in `~/.rho/daemon/old-servers` while it runs, with its address, its options and its environment, which can hold secrets. Only you can read it. The server deletes it when it stops, and the daemon deletes one that a killed server left within a minute.
 
 ### systemd
 

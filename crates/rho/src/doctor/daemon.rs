@@ -5,7 +5,9 @@
 //! `daemon_observe` observes each from outside, never starting a daemon; the
 //! credential store row is in `daemon_store`.
 
-use rho_protocol::{ProtocolVersion, RestartCost, VersionFix, VersionMismatch};
+use rho_protocol::{
+    OldServiceState, OldServices, ProtocolVersion, RestartCost, VersionFix, VersionMismatch,
+};
 
 use super::report::{DoctorCheck, DoctorCheckId, DoctorStatus};
 
@@ -36,6 +38,8 @@ pub(crate) enum DaemonProcess {
         pid: u32,
         version: String,
         protocol: ProtocolVersion,
+        /// The bridge and MCP server that run beside it, as it said.
+        old_services: Option<OldServices>,
     },
     /// It refused the handshake over its protocol. `recorded` is the pid and
     /// rho version its info file names, when it wrote one.
@@ -187,6 +191,7 @@ pub(crate) fn process_check(process: &DaemonProcess, client_version: &str) -> Do
             pid,
             version,
             protocol,
+            old_services: _,
         } => {
             let summary = format!("running, pid {pid}, version {version}, protocol {protocol}");
             if version == client_version {
@@ -301,6 +306,37 @@ pub(crate) fn service_check(service: &DaemonService) -> DoctorCheck {
         }
         DaemonService::Unknown(reason) => row(DoctorStatus::Warn, "unknown".into(), reason.clone()),
     }
+}
+
+/// A row for each old service beside the daemon `process` that still runs on
+/// its own, saying why. It works as before, so this is no issue.
+pub(crate) fn old_service_checks(process: &DaemonProcess) -> Vec<DoctorCheck> {
+    let DaemonProcess::Running {
+        old_services: Some(old),
+        ..
+    } = process
+    else {
+        return Vec::new();
+    };
+    old.services
+        .iter()
+        .filter_map(|service| match &service.state {
+            OldServiceState::Left { reason, .. } => {
+                let id = DoctorCheckId::OldService {
+                    name: service.name.clone(),
+                    address: service.address.clone(),
+                };
+                Some(DoctorCheck::new(
+                    id,
+                    &service.name,
+                    DoctorStatus::Info,
+                    format!("still runs on its own: {reason}"),
+                ))
+            }
+            // Moved, or a state this rho does not know.
+            _ => None,
+        })
+        .collect()
 }
 
 /// The row for the daemon's environment. Network and daemon settings that

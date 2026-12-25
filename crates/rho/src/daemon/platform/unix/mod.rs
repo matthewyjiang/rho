@@ -13,6 +13,7 @@ mod memory;
 mod open_files;
 mod own_service;
 mod process;
+mod saved_service;
 mod service;
 pub(crate) mod uploads;
 mod user_scope;
@@ -42,6 +43,7 @@ pub(in crate::daemon) use own_service::{
 pub(crate) use process::end_process;
 pub(in crate::daemon) use process::{is_variable, request_stop, spawn_detached, MACHINE_VARIABLES};
 pub(crate) use process::{stderr_is_journal_stream, StopRequests};
+pub(in crate::daemon) use saved_service::running_service;
 pub(crate) use service::{
     current_user_sid, keep_user_services_running, user_services_keep_running,
 };

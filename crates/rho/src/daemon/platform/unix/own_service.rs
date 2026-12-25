@@ -187,7 +187,7 @@ pub(in crate::daemon) fn unregister_own_service(
     }
 }
 
-fn launchd_target(files: &ServiceFiles) -> String {
+pub(super) fn launchd_target(files: &ServiceFiles) -> String {
     format!("{}/{}", launchd_domain(), files.unit)
 }
 

@@ -368,6 +368,8 @@ fn profiles(profiles: &[Profile]) -> String {
 }
 
 #[cfg(windows)]
+pub(in crate::app) use probe::blocks_this_process;
+#[cfg(windows)]
 pub(super) use probe::bridge_warning;
 
 #[cfg(windows)]
@@ -417,6 +419,24 @@ mod probe {
             Err(error) => {
                 tracing::debug!(error = %format!("{error:#}"), "could not read Windows Firewall's state");
                 None
+            }
+        }
+    }
+
+    /// Whether it keeps other machines from this process on `listen`: also
+    /// where that cannot be told, as Group Policy decides or it does not
+    /// read.
+    pub(in crate::app) async fn blocks_this_process(listen: SocketAddr) -> bool {
+        let listen = SocketAddr::new(listen.ip().to_canonical(), listen.port());
+        if super::private_range(listen.ip()).is_none() {
+            return false;
+        }
+        match read(Some(std::process::id()), READ_TIMEOUT).await {
+            Ok(Reading::Local(firewall)) => verdict(&firewall, listen) != Verdict::default(),
+            Ok(Reading::ManagedByPolicy) => true,
+            Err(error) => {
+                tracing::debug!(error = %format!("{error:#}"), "could not read Windows Firewall's state");
+                true
             }
         }
     }

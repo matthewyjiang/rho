@@ -10,6 +10,7 @@ fn running(version: &str) -> DaemonProcess {
         pid: 4242,
         version: version.into(),
         protocol: PROTOCOL_VERSION,
+        old_services: None,
     }
 }
 

@@ -48,7 +48,7 @@ pub(in crate::app) struct ListenRecord {
 
 impl ListenRecord {
     /// Whether an address serves what `service` says one does.
-    pub(super) fn serves(&self, service: fn(Serves) -> bool) -> bool {
+    pub(in crate::app) fn serves(&self, service: fn(Serves) -> bool) -> bool {
         self.addresses.iter().any(|entry| service(entry.serves))
     }
 }
@@ -115,7 +115,7 @@ impl Serves {
         matches!(self, Self::Bridge | Self::Both)
     }
 
-    pub(super) fn mcp(self) -> bool {
+    pub(in crate::app) fn mcp(self) -> bool {
         matches!(self, Self::Mcp | Self::Both)
     }
 
@@ -313,6 +313,11 @@ fn lock(state_dir: &Path) -> anyhow::Result<Locked> {
     fs2::FileExt::lock_exclusive(&lock)
         .with_context(|| format!("could not lock {}", path.display()))?;
     Ok(Locked(lock))
+}
+
+/// Where the record of a daemon whose state is in `state_dir` is.
+pub(in crate::app) fn path(state_dir: &Path) -> std::path::PathBuf {
+    state_dir.join(FILE)
 }
 
 /// The record in `state_dir`; `None` when there is none. Blocking.

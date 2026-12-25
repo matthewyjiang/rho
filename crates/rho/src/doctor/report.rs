@@ -70,10 +70,16 @@ impl DoctorSectionId {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub(crate) enum DoctorCheckId {
-    ProviderAuth { auth_mode: String },
+    ProviderAuth {
+        auth_mode: String,
+    },
     DaemonCredentialStore,
-    ModelCache { provider: String },
-    ProviderEndpoint { provider: String },
+    ModelCache {
+        provider: String,
+    },
+    ProviderEndpoint {
+        provider: String,
+    },
     SelectedModel,
     PermissionScreen,
     ClaudeAuth,
@@ -94,6 +100,11 @@ pub(crate) enum DoctorCheckId {
     DaemonSocket,
     DaemonService,
     DaemonEnvironment,
+    /// A bridge or an MCP server with a service of its own.
+    OldService {
+        name: String,
+        address: String,
+    },
 }
 
 impl DoctorCheckId {
@@ -122,7 +133,8 @@ impl DoctorCheckId {
             Self::DaemonProcess
             | Self::DaemonSocket
             | Self::DaemonService
-            | Self::DaemonEnvironment => DoctorSectionId::Daemon,
+            | Self::DaemonEnvironment
+            | Self::OldService { .. } => DoctorSectionId::Daemon,
         }
     }
 }

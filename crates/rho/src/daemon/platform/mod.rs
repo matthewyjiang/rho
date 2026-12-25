@@ -15,7 +15,7 @@
 //! | Memory | [`release_freed_memory`] |
 //! | Open files | [`raise_open_file_limit`] |
 //! | Restart | [`relaunch`], [`run_copy`], [`take_handoff`]; on Unix, for any process re-executing itself: `adopt`, `set_close_on_exec`, `reap_exited_children`; on Windows, for a process started by one that exits to make way for it: `wait_for_exit` |
-//! | Install | [`REPLACEABLE_WHILE_RUNNING`], [`stop_service`], [`start_service`], [`reload_services`], [`keep_user_services_running`], [`user_services_keep_running`], [`current_user_sid`], [`end_process`]; on Windows `process_image` |
+//! | Install | [`REPLACEABLE_WHILE_RUNNING`], [`stop_service`], [`start_service`], [`running_service`], [`reload_services`], [`keep_user_services_running`], [`user_services_keep_running`], [`current_user_sid`], [`end_process`]; on Windows `process_image` |
 //! | Own service | [`service_manager`], [`own_service_enabled`], [`register_own_service`], [`start_own_service`], [`stop_own_service`], [`unregister_own_service`], [`login_restarting_services`], [`unit_that_started`] |
 //!
 //! What each must guarantee:
@@ -64,7 +64,8 @@
 //!   whether an update restarts the daemon after installing or stops it
 //!   before. [`stop_service`] asks the manager of a saved
 //!   `rho mcp serve --http` service to stop it and not start it again;
-//!   [`start_service`] to start one now and at every login. On Windows,
+//!   [`start_service`] to start one now and at every login;
+//!   [`running_service`] how it runs one now. On Windows,
 //!   where stopping the bridge's task leaves the bridge that took over from
 //!   the task's process running, [`end_process`] ends it.
 //!   [`current_user_sid`] and [`end_process`] serve only Windows, and
@@ -90,8 +91,8 @@ pub(crate) use imp::uploads;
 pub(super) use imp::{
     account_home, connect, connect_restarting, inspect_endpoint, is_variable, open_lock_file,
     open_log_file, relaunch, reload_services, remove_endpoint, request_stop, run_copy,
-    running_identity, spawn_detached, start_service, stop_service, take_handoff, Listener,
-    MACHINE_VARIABLES,
+    running_identity, running_service, spawn_detached, start_service, stop_service, take_handoff,
+    Listener, MACHINE_VARIABLES,
 };
 pub(crate) use imp::{
     account_lock_path, connect_local, create_private_dir, create_private_file, lock_account_file,

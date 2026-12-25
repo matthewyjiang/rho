@@ -163,6 +163,11 @@ pub(crate) fn turn_off(paths: &DaemonPaths, daemon: Daemon) -> anyhow::Result<()
     turned_off().map_err(|error| anyhow::anyhow!("could not turn the service off: {error:#}"))
 }
 
+/// Whether `program` is the rho the service would run. Blocking.
+pub(crate) fn is_this_rho(program: &Path) -> bool {
+    self::program().is_ok_and(|this| same_file(program, &this))
+}
+
 /// The service as `rho/daemon/status` says it. Blocking.
 pub(crate) fn status(paths: &DaemonPaths) -> ServiceStatus {
     let state = || anyhow::Ok(OwnService::of(paths)?.state()?);

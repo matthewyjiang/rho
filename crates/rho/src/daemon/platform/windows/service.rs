@@ -13,7 +13,9 @@ use std::{
 
 use windows_sys::Win32::System::Threading::CREATE_NO_WINDOW;
 
-use crate::daemon::service::{Registration, ServiceManager, TASK_FOLDER};
+use crate::daemon::service::{
+    Registration, RunningService, ServiceFiles, ServiceManager, TASK_FOLDER,
+};
 
 /// What a debug build takes as the prefix of a task's path in place of
 /// [`TASK_FOLDER`], so each test registers its tasks under a name of its
@@ -98,6 +100,23 @@ fn no_systemd() -> io::Error {
         io::ErrorKind::Unsupported,
         "systemd does not run on Windows",
     )
+}
+
+/// How Task Scheduler runs `service`; `None` for a task it does not have or
+/// that is disabled. Its process is not known, as a bridge an update started
+/// is no longer the task's.
+pub(in crate::daemon) fn running_service(
+    service: &ServiceFiles,
+) -> io::Result<Option<RunningService>> {
+    if service.manager != ServiceManager::TaskScheduler {
+        return Ok(None);
+    }
+    let registered = super::own_service::own_service_enabled(service)?;
+    Ok(registered.then_some(RunningService {
+        pid: None,
+        foreign_setting: None,
+        starts_itself: true,
+    }))
 }
 
 /// Fails for the managers that do not run on Windows: a file found under

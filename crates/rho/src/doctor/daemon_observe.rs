@@ -15,7 +15,7 @@ use std::{
     time::Duration,
 };
 
-use rho_protocol::{methods::Status, ClientError, StatusParams};
+use rho_protocol::{methods::StatusAnswered, ClientError, StatusParams};
 
 use crate::{
     daemon::{
@@ -27,8 +27,8 @@ use crate::{
 
 use super::{
     daemon::{
-        environment_check, process_check, service_check, socket_check, DaemonEnvironment,
-        DaemonProcess, DaemonService, DaemonSocket, InstalledService, StartedBy,
+        environment_check, old_service_checks, process_check, service_check, socket_check,
+        DaemonEnvironment, DaemonProcess, DaemonService, DaemonSocket, InstalledService, StartedBy,
     },
     daemon_store::{daemon_store_check, DaemonStore},
     report::DoctorCheck,
@@ -53,15 +53,17 @@ pub(crate) struct DaemonObservation {
 
 impl DaemonObservation {
     /// One row per observation, in [`super::daemon::ROWS`] order, the order
-    /// the probe's placeholders show.
+    /// the probe's placeholders show, then one per old service.
     pub(super) fn rows(&self) -> Vec<DoctorCheck> {
-        vec![
+        let mut rows = vec![
             process_check(&self.process, env!("CARGO_PKG_VERSION")),
             socket_check(&self.socket),
             service_check(&self.service),
             environment_check(&self.environment, self.started_by),
             daemon_store_check(&self.store),
-        ]
+        ];
+        rows.extend(old_service_checks(&self.process));
+        rows
     }
 }
 
@@ -175,14 +177,21 @@ async fn ask(paths: &DaemonPaths, deadline: Duration) -> (DaemonProcess, DaemonS
             }
             Err(error) => return unanswered(error.to_string()),
         };
+        let status = connection
+            .client
+            .request::<StatusAnswered>(&StatusParams {});
+        let (store, old_services) = match status.await {
+            Ok(answer) => (
+                DaemonStore::Reported(answer.status.credential_store),
+                answer.old_services,
+            ),
+            Err(error) => (DaemonStore::Unanswered(error.to_string()), None),
+        };
         let process = DaemonProcess::Running {
             pid: connection.hello.daemon.pid,
             version: connection.hello.daemon.version.clone(),
             protocol: connection.hello.protocol,
-        };
-        let store = match connection.client.request::<Status>(&StatusParams {}).await {
-            Ok(status) => DaemonStore::Reported(status.credential_store),
-            Err(error) => DaemonStore::Unanswered(error.to_string()),
+            old_services,
         };
         (process, store)
     };

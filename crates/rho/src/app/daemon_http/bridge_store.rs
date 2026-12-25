@@ -104,8 +104,16 @@ impl Recorded {
     }
 
     /// The pid of a bridge that runs and said it listens on `address`.
-    pub(super) fn listening_on(&self, address: SocketAddr) -> Option<u32> {
+    pub(crate) fn listening_on(&self, address: SocketAddr) -> Option<u32> {
         self.listeners_on(address).next()
+    }
+
+    /// Where the bridge that runs as `pid` said it listens.
+    pub(crate) fn address_of(&self, pid: u32) -> Option<SocketAddr> {
+        self.listening
+            .iter()
+            .find(|listener| listener.pid == pid)
+            .map(|listener| listener.address)
     }
 
     /// The pids of every bridge that runs and said it listens on `address`:

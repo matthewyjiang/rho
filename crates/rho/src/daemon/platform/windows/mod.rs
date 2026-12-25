@@ -49,7 +49,9 @@ pub(crate) use restart::wait_for_exit;
 pub(in crate::daemon) use restart::{relaunch, run_copy, take_handoff};
 pub(crate) use security::current_user_sid;
 pub(crate) use service::{keep_user_services_running, user_services_keep_running};
-pub(in crate::daemon) use service::{reload_services, start_service, stop_service};
+pub(in crate::daemon) use service::{
+    reload_services, running_service, start_service, stop_service,
+};
 
 #[cfg(test)]
 pub(crate) mod test_support;
