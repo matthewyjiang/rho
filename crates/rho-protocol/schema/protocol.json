@@ -1871,12 +1871,17 @@
     "BotOpenResponse": {
       "description": "Result of [`BOT_OPEN`].",
       "properties": {
+        "folder": {
+          "description": "The folder the session works in, an absolute path. A session that has\nsaved nothing yet is in no list that would tell it.",
+          "type": "string"
+        },
         "session": {
           "$ref": "#/$defs/SessionId"
         }
       },
       "required": [
-        "session"
+        "session",
+        "folder"
       ],
       "type": "object"
     },

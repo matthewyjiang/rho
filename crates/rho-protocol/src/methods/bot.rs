@@ -392,12 +392,15 @@ pub struct BotOpenParams {}
 #[non_exhaustive]
 pub struct BotOpenResponse {
     pub session: SessionId,
+    /// The folder the session works in, an absolute path. A session that has
+    /// saved nothing yet is in no list that would tell it.
+    pub folder: PathBuf,
 }
 
 impl BotOpenResponse {
     /// Builds it from each of its fields.
-    pub fn new(session: SessionId) -> Self {
-        Self { session }
+    pub fn new(session: SessionId, folder: PathBuf) -> Self {
+        Self { session, folder }
     }
 }
 
