@@ -42,9 +42,8 @@ use crate::{
         daemon_listen::NetworkState,
         mesh::identity::ThisMachine,
         pull_requests::{unix_ms, ForgeRegistry},
-        user_login::UserLogin,
     },
-    daemon::{Ending, Shutdown},
+    daemon::{user_login::UserLogin, Ending, Shutdown},
 };
 
 mod agents;
@@ -67,6 +66,7 @@ mod jobs;
 mod limits;
 mod logins;
 mod machine;
+mod machine_bot;
 mod machine_forge;
 mod machine_fs;
 mod machine_git;
@@ -291,9 +291,13 @@ impl DaemonHost {
     }
 
     /// Unloads each session once it sat idle for `grace`, or discards it
-    /// when it saved nothing, until the daemon starts stopping (#1661).
+    /// when it saved nothing, and forgets the sessions deleted without the
+    /// daemon, until the daemon starts stopping (#1661).
     pub(super) async fn unload_idle_sessions(&self, grace: Duration) {
-        self.sessions.unload_idle(grace).await;
+        tokio::join!(
+            self.sessions.unload_idle(grace),
+            self.sessions.forget_deleted_sessions(),
+        );
     }
 
     /// Deletes the sync journal if it expired while the daemon was down.

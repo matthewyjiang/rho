@@ -35,6 +35,7 @@ fn job(id: &str, state: JobState) -> JobSummary {
         child: None,
         seen: SessionSeen::new(state.ended().then_some(5), None),
         prompted_by: Some(PromptedBy::Person),
+        waiting: None,
         agent: None,
         engine: None,
         title: None,
@@ -125,15 +126,13 @@ fn a_session_has_one_state() {
     }
 }
 
-// Covers: a session is counted once, by its newest job; a child's turn end
-// is its starter's to read, but its ask is the person's; and a deleted
-// session, whose job the daemon keeps, calls nobody for good.
+// Covers: a session is counted once, by its newest job; and a child's
+// turn end is its starter's to read, but its ask is the person's.
 // Owner: session states (pure)
 #[test]
 fn the_sessions_that_call_the_person() {
     let jobs = [
         job("reopened", JobState::Failed),
-        job("deleted", JobState::Completed),
         child(job("child-done", JobState::Completed)),
         child(job("child-failed", JobState::Failed)),
         child(asking(
@@ -172,11 +171,10 @@ fn the_sessions_that_call_the_person() {
             },
         },
     ];
-    let saved = |session: &SessionId| session.as_str() != "deleted";
-    assert_eq!(calling(&jobs, /*open*/ None, saved), expected);
+    assert_eq!(calling(&jobs, /*open*/ None), expected);
     // The person who opened a child hears how its turns end.
     let open = SessionId::new("child-failed");
-    let with_open: Vec<_> = calling(&jobs, Some(&open), saved)
+    let with_open: Vec<_> = calling(&jobs, Some(&open))
         .into_iter()
         .filter(|calling| !expected.contains(calling))
         .collect();

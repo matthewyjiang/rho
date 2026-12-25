@@ -308,7 +308,11 @@ fn enter_shares_no_mode_the_row_did_not_show() {
             .position(|item| item.label == *row)
             .expect("a row of the page");
         match after {
-            Some(reading) => app.show_sync_update(reading),
+            Some(reading) => {
+                app.show_sync_update(reading);
+                // One change often refreshes the page more than once.
+                app.refresh_open_config_page();
+            }
             None => {
                 app.switch_config_scope();
                 app.switch_config_scope();

@@ -12,23 +12,8 @@ use std::{
 
 use rho_protocol::RpcError;
 
-use super::{JobId, LoadedSession, Sessions, Workspace};
+use super::{Sessions, Workspace};
 use crate::app::daemon_host::machine_fs::{Discarded, MadeFolders, OpeningIn};
-
-/// A session dropped unsaved: its job, and the folder it worked in.
-pub(super) struct Dropped {
-    job: JobId,
-    folder: PathBuf,
-}
-
-impl Dropped {
-    pub(super) fn of(session: &LoadedSession) -> Self {
-        Self {
-            job: session.job.clone(),
-            folder: session.workspace.clone(),
-        }
-    }
-}
 
 impl Sessions {
     /// The folders the daemon made for sessions, which `make_folder`
@@ -61,32 +46,23 @@ impl Sessions {
         }
     }
 
-    /// Removes the folders of the sessions `dropped`, those the daemon made
-    /// for them that nothing else uses, and forgets the jobs of the sessions
-    /// whose folder went. Nothing reopens one, and a record left naming the
-    /// folder would keep a later one of the same name from being removed.
-    pub(super) async fn remove_dropped_folders(&self, dropped: Vec<Dropped>) {
+    /// Removes those of `folders`, which dropped sessions worked in, that the
+    /// daemon made for them and nothing else uses. Call once the sessions'
+    /// jobs are forgotten ([`Self::forget_session`]): one left uses its folder.
+    pub(super) async fn remove_dropped_folders(&self, folders: HashSet<PathBuf>) {
         let (made, jobs) = (Arc::clone(&self.made_folders), Arc::clone(&self.jobs));
         let work = tokio::task::spawn_blocking(move || {
-            let gone: HashSet<&JobId> = dropped.iter().map(|session| &session.job).collect();
-            let folders: HashSet<&PathBuf> =
-                dropped.iter().map(|session| &session.folder).collect();
             // Read once, and only if a folder gets that far: it lists every
             // process.
             let cwds = LazyCell::new(crate::process_cwds::scan_blocking);
-            for folder in folders {
+            for folder in &folders {
                 let in_use = || {
-                    jobs.list()
-                        .iter()
-                        .any(|job| job.workspace == *folder && !gone.contains(&job.id))
+                    jobs.list().iter().any(|job| job.workspace == *folder)
                         || a_process_works_in(folder, cwds.as_deref())
                 };
                 let shown = folder.display();
                 match made.discard(folder, in_use) {
                     Discarded::Removed => {
-                        for session in dropped.iter().filter(|session| session.folder == *folder) {
-                            jobs.remove(&session.job);
-                        }
                         tracing::info!(folder = %shown, "removed the empty folder made for an unsaved session");
                     }
                     Discarded::Kept => {}

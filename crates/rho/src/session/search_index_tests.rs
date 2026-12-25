@@ -663,20 +663,26 @@ fn locate_meanwhile(rows: &[ProjectedMessage]) -> Vec<Option<SearchLocation>> {
 // other refreshes fail on their busy timeout; and what others do meanwhile
 // must not lose evidence. A newer read another refresh finished stands, and
 // a transcript that changed under the read keeps its earlier evidence until
-// it is read again. Refreshes in this process wait their turn instead, or
-// each search at once would hold its own parsed copy in memory. Owner:
-// search index refresh.
+// it is read again. A transcript another refresh left to have its scope
+// resolved stays due for that. Refreshes in this process wait their turn
+// instead, or each search at once would hold its own parsed copy in memory.
+// Owner: search index refresh.
 #[test]
 fn others_write_while_a_transcript_is_read() {
     enum Meanwhile {
         TakesTheLock,
         SavesAndRefreshes,
+        SavesAndRefreshesWithoutScope,
         Saves,
     }
     let cases = [
-        (Meanwhile::TakesTheLock, (true, [1, 1, 0])),
-        (Meanwhile::SavesAndRefreshes, (true, [1, 1, 1])),
-        (Meanwhile::Saves, (false, [1, 0, 0])),
+        (Meanwhile::TakesTheLock, (None, [1, 1, 0])),
+        (Meanwhile::SavesAndRefreshes, (None, [1, 1, 1])),
+        (
+            Meanwhile::SavesAndRefreshesWithoutScope,
+            (Some(MAX_COUNTED_ATTEMPTS), [1, 1, 1]),
+        ),
+        (Meanwhile::Saves, (Some(1), [1, 0, 0])),
     ];
     for (meanwhile, expected) in cases {
         let root = TempDir::new().unwrap();
@@ -687,6 +693,13 @@ fn others_write_while_a_transcript_is_read() {
         save("firstneedle");
         refreshed(&mut connection, root.path(), row_locations).unwrap();
         save("secondneedle");
+        // It waits for its scope alone, which is no failed read to count on from.
+        connection
+            .execute(
+                "insert into pending select path,?1 from files",
+                [MAX_COUNTED_ATTEMPTS],
+            )
+            .unwrap();
 
         let (done, ran) = mpsc::channel();
         let (path, other) = (root.path().to_owned(), session.clone());
@@ -705,7 +718,7 @@ fn others_write_while_a_transcript_is_read() {
                     Meanwhile::TakesTheLock => {
                         begin(&mut peer).unwrap();
                     }
-                    Meanwhile::SavesAndRefreshes => {
+                    Meanwhile::SavesAndRefreshes | Meanwhile::SavesAndRefreshesWithoutScope => {
                         save();
                         // As another process does: this one's wait their turn.
                         let spelling = RootSpelling::of(&path);
@@ -718,6 +731,13 @@ fn others_write_while_a_transcript_is_read() {
                             &mut Refresh::default(),
                         )
                         .unwrap();
+                        if matches!(meanwhile, Meanwhile::SavesAndRefreshesWithoutScope) {
+                            peer.execute(
+                                "insert into pending select path,?1 from files",
+                                [MAX_COUNTED_ATTEMPTS],
+                            )
+                            .unwrap();
+                        }
                     }
                     Meanwhile::Saves => save(),
                 }
@@ -727,9 +747,12 @@ fn others_write_while_a_transcript_is_read() {
         refreshed(&mut connection, root.path(), locate_meanwhile).unwrap();
         ran.try_recv().expect("the refresh read no transcript");
 
+        let attempts: Option<u32> = connection
+            .query_row("select max(attempts) from pending", [], |row| row.get(0))
+            .unwrap();
         assert_eq!(
             (
-                complete(&connection).unwrap(),
+                attempts,
                 ["firstneedle", "secondneedle", "thirdneedle"]
                     .map(|word| matching(&connection, word))
             ),
@@ -779,6 +802,31 @@ thread_local! {
     static BEFORE_LOCK: RefCell<Option<Box<dyn FnOnce()>>> = const { RefCell::new(None) };
 }
 
+/// Has another process hold the write lock until `connection` waits for it,
+/// then make `change` and let go.
+fn change_before_lock(
+    connection: &mut Connection,
+    root: &Path,
+    change: impl FnOnce(&Connection) + 'static,
+) {
+    let peer = open(root).unwrap();
+    peer.execute_batch("begin immediate").unwrap();
+    BEFORE_LOCK.with(|slot| {
+        *slot.borrow_mut() = Some(Box::new(move || {
+            change(&peer);
+            peer.execute_batch("commit").unwrap();
+        }));
+    });
+    connection
+        .busy_handler(Some(|_| {
+            BEFORE_LOCK
+                .with(|slot| slot.borrow_mut().take())
+                .map(|change| change())
+                .is_some()
+        }))
+        .unwrap();
+}
+
 // Covers: a transcript that changes after a refresh looked at it, and before
 // that refresh has the write lock, must stay due for another read, which
 // another process may have left to it. Owner: search index refresh.
@@ -803,30 +851,16 @@ fn what_was_seen_before_the_lock_is_checked_under_it() {
             fs::remove_file(&path).unwrap();
         }
 
-        // Another process has the lock. While this refresh waits for it, the
-        // transcript grows, and the other fails to read it.
-        let peer = open(root.path()).unwrap();
-        peer.execute_batch("begin immediate").unwrap();
+        // The transcript grows, and the other process fails to read it.
         let changed = path.clone();
-        BEFORE_LOCK.with(|slot| {
-            *slot.borrow_mut() = Some(Box::new(move || {
-                fs::write(&changed, grown).unwrap();
-                peer.execute(
-                    "insert into pending values(?1,1)",
-                    [changed.to_string_lossy()],
-                )
-                .unwrap();
-                peer.execute_batch("commit").unwrap();
-            }));
-        });
-        connection
-            .busy_handler(Some(|_| {
-                BEFORE_LOCK
-                    .with(|slot| slot.borrow_mut().take())
-                    .map(|change| change())
-                    .is_some()
-            }))
+        change_before_lock(&mut connection, root.path(), move |peer| {
+            fs::write(&changed, grown).unwrap();
+            peer.execute(
+                "insert into pending values(?1,1)",
+                [changed.to_string_lossy()],
+            )
             .unwrap();
+        });
         refresh_file(
             &mut connection,
             spelling.stored_root(),
@@ -851,6 +885,45 @@ fn what_was_seen_before_the_lock_is_checked_under_it() {
             ("new", true, 0),
             ("missing", true, 1)
         ]
+    );
+}
+
+// Covers: a session's folder must be looked at before the write lock is
+// taken, as its disk may take seconds, and one whose disk didn't answer stays
+// due for another look without counting as missing, whether its transcript was
+// written or unchanged. Owner: search index refresh.
+#[cfg(unix)]
+#[test]
+fn a_folder_is_looked_at_before_the_lock() {
+    let root = TempDir::new().unwrap();
+    let disk = TempDir::new().unwrap();
+    let folder = disk.path().canonicalize().unwrap().join("project");
+    // A link to itself fails every look, but not as something missing does.
+    std::os::unix::fs::symlink(&folder, &folder).unwrap();
+    let session = Session::create_in_root(root.path(), &folder).unwrap();
+    session
+        .append_message(&Message::user_text("firstneedle"))
+        .unwrap();
+    let mut connection = open(root.path()).unwrap();
+    let due = |connection: &mut Connection| {
+        refreshed(connection, root.path(), row_locations).unwrap();
+        let due: i64 = connection
+            .query_row("select count(*) from pending", [], |row| row.get(0))
+            .unwrap();
+        (due, complete(connection).unwrap())
+    };
+
+    let written = due(&mut connection);
+    change_before_lock(&mut connection, root.path(), move |_| {
+        fs::remove_file(&folder).unwrap();
+        fs::create_dir(&folder).unwrap();
+    });
+    let unchanged = due(&mut connection);
+    BEFORE_LOCK.with(|slot| assert!(slot.borrow().is_none(), "it never waited for the lock"));
+
+    assert_eq!(
+        (written, unchanged, due(&mut connection)),
+        ((1, true), (1, true), (0, true))
     );
 }
 

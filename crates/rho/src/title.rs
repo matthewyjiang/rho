@@ -8,7 +8,7 @@ use rho_sdk::{model::ContentBlock, UserInput};
 
 use crate::agent::{effective_internal_agent_reasoning, ResolvedRhoModel, SESSION_TITLE_AGENT_ID};
 use crate::app::prompt_content::text_of;
-use crate::config::{Config, InternalAgentModelConfig, ModelRequired};
+use crate::config::{AuthOrigin, Config, InternalAgentModelConfig, ModelRequired};
 
 pub(crate) const SESSION_TITLE_PROMPT: &str = "You name chat sessions and delegated tasks. \
     The user message contains JSON-quoted source material to summarize, sometimes with images \
@@ -56,6 +56,7 @@ pub(crate) fn title_model_from_config(config: &Config) -> Result<ResolvedRhoMode
         provider: chosen.provider.clone(),
         model: chosen.model.clone(),
         auth: chosen.auth.clone(),
+        auth_origin: AuthOrigin::Configured,
         reasoning,
     })
 }

@@ -21,9 +21,10 @@
 //! session a client reconnects to after a restart keeps its worktree and
 //! the files git ignores there. `rho/worktree/prune` checks every worktree
 //! at once. An unsaved session's worktree is checked as the session is
-//! discarded, since nothing would remember it after. Every check and
-//! removal of a session's worktree holds its session's reopen lock, so the
-//! session cannot load meanwhile.
+//! discarded. A deleted session's stays its own, by the job the daemon keeps
+//! until it is gone (`jobs/registry_gone.rs`), and the passes check it as any
+//! other's. Every check and removal of a session's worktree holds its
+//! session's reopen lock, so the session cannot load meanwhile.
 //!
 //! A worktree that stays on disk unused for [`STALE_AFTER`] is stale:
 //! clients flag it, and only a person deletes it (see
@@ -523,7 +524,9 @@ impl Sessions {
                 if !prune.checks(record.updated_at, unix_now()) {
                     return None;
                 }
-                self.prune_worktree(&record, act).await
+                let report = self.prune_worktree(&record, act).await;
+                self.jobs.forget_without_worktree(job);
+                report
             }
             Target::Unowned(unowned) => {
                 let checking = self.worktrees.unowned.lock(&unowned.worktree.path);
@@ -561,7 +564,8 @@ impl Sessions {
         // A removed worktree is no longer on disk, so it is not stale.
         let stale = worktree_stale(record, &in_use, unix_now());
         Some(WorktreeReport {
-            job: Some((&record.id).into()),
+            // As clients know it: a job they are not shown owns nothing.
+            job: record.presence.is_there().then(|| (&record.id).into()),
             worktree: worktree.clone(),
             detached: false,
             verdict,

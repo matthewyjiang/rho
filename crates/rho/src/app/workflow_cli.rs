@@ -27,7 +27,7 @@ use crate::{
 use crate::workflow::PlanConsent;
 
 use super::{
-    automation, bootstrap::host_capabilities, cli_config, config_repository::ConfigRepository,
+    agent_binding::host_capabilities, automation, cli_config, config_repository::ConfigRepository,
 };
 
 #[cfg(test)]
@@ -354,7 +354,7 @@ async fn prepare_plan(
     // Register custom hosts and open this config's credential store before
     // `apply_overrides` picks the auth the plan freezes.
     config.providers.activate()?;
-    let config_path = super::bootstrap::absolute_config_path(&config_repository)?;
+    let config_path = config_repository.absolute_path()?;
     crate::credential_store::initialize_from_config(&mut config, &config_path)?;
     cli_config::apply_overrides(
         &mut config,
@@ -416,7 +416,7 @@ async fn run_frozen_plan(
     config_path: Option<PathBuf>,
 ) -> anyhow::Result<()> {
     #[cfg(debug_assertions)]
-    if run_matrix_tui(crate::tui::workflow::MatrixWorkflowStart::Run, output).await? {
+    if runtime_tui::run_matrix(output).await? {
         return Ok(());
     }
     let ops = WorkflowOps::open(
@@ -488,7 +488,7 @@ async fn run_resume(
     config_path: Option<PathBuf>,
 ) -> anyhow::Result<()> {
     #[cfg(debug_assertions)]
-    if run_matrix_tui(crate::tui::workflow::MatrixWorkflowStart::Resume, output).await? {
+    if runtime_tui::resume_matrix(output).await? {
         return Ok(());
     }
     let ops = WorkflowOps::open(
@@ -546,20 +546,6 @@ fn print_recovery_preview(
             Ok(())
         }
     }
-}
-
-#[cfg(debug_assertions)]
-async fn run_matrix_tui(
-    start: crate::tui::workflow::MatrixWorkflowStart,
-    output: Option<WorkflowRunFormat>,
-) -> anyhow::Result<bool> {
-    if output.is_none()
-        && std::env::var_os("RHO_TUI_TEST_MODE").as_deref() == Some(std::ffi::OsStr::new("matrix"))
-    {
-        crate::tui::workflow::run(crate::tui::workflow::matrix_adapter(start)).await?;
-        return Ok(true);
-    }
-    Ok(false)
 }
 
 pub(super) fn workflow_service() -> anyhow::Result<WorkflowService> {

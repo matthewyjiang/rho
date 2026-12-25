@@ -151,6 +151,7 @@ fn fixed_decision_models(id: ProviderId) -> Option<&'static [&'static str]> {
         | ProviderId::OllamaCloud
         | ProviderId::OpenAiCodex
         | ProviderId::Anthropic
+        | ProviderId::Bedrock
         | ProviderId::Google
         | ProviderId::GithubCopilot
         | ProviderId::Xai
@@ -191,6 +192,7 @@ fn discovery_host(id: ProviderId) -> Option<DiscoveryHost> {
         | ProviderId::OpenAi
         | ProviderId::OpenAiCodex
         | ProviderId::Anthropic
+        | ProviderId::Bedrock
         | ProviderId::Google
         | ProviderId::GithubCopilot
         | ProviderId::Xai

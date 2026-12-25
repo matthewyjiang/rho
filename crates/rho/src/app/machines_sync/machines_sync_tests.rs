@@ -824,9 +824,15 @@ fn a_connected_machine_whose_rho_cannot_sync_is_not_waited_for() {
         rtt_ms: None,
     };
     let next = |view: &View| view.could_join().count();
-    assert_eq!((may_yet_tell(&view, false), next(&view)), (true, 1));
+    assert_eq!(
+        (may_yet_tell(&view, /*connecting*/ false), next(&view)),
+        (true, 1)
+    );
     view.setup.needs_update = vec![DaemonId::new(MAC).unwrap()];
-    assert_eq!((may_yet_tell(&view, false), next(&view)), (false, 0));
+    assert_eq!(
+        (may_yet_tell(&view, /*connecting*/ false), next(&view)),
+        (false, 0)
+    );
 }
 
 // Covers: a restore is said to bring Bypass back only where it can: not on a

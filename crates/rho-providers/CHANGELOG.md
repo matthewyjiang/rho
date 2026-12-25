@@ -1,5 +1,20 @@
 # Changelog
 
+## [3.21.0](https://github.com/matthewyjiang/rho/compare/rho-providers-v3.20.0...rho-providers-v3.21.0) (2026-12-25)
+
+
+### Features
+
+* **daemon:** listen on the network itself, from a private record ([#2893](https://github.com/matthewyjiang/rho/issues/2893)) ([2005fa5](https://github.com/matthewyjiang/rho/commit/2005fa5592a0aa86e2e6f266f283650ca38ddab0))
+* **tui:** make A2UI forms easier to read and navigate ([#2866](https://github.com/matthewyjiang/rho/issues/2866)) ([32e8503](https://github.com/matthewyjiang/rho/commit/32e8503f58ffc7b8c29ee2684c802a5122e682ed))
+* **tui:** show how a turn ended only when it was cut short ([#2936](https://github.com/matthewyjiang/rho/issues/2936)) ([01bade4](https://github.com/matthewyjiang/rho/commit/01bade477de0a3c3103001f1fc9161bb558cebfa))
+* **tui:** show the suggested next message in the empty message box ([#2928](https://github.com/matthewyjiang/rho/issues/2928)) ([99e06f6](https://github.com/matthewyjiang/rho/commit/99e06f6535c3ca3fda3d27cbfb4cac35476951a8))
+
+
+### Bug Fixes
+
+* **auth:** name the place of a damaged sign-in instead of the parser's message ([#2926](https://github.com/matthewyjiang/rho/issues/2926)) ([011c2b3](https://github.com/matthewyjiang/rho/commit/011c2b3388c10f2c03c391b511d5c4f304ef6da0))
+
 ## [3.20.0](https://github.com/matthewyjiang/rho/compare/rho-providers-v3.19.0...rho-providers-v3.20.0) (2026-12-24)
 
 

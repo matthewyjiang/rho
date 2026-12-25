@@ -13,6 +13,8 @@ mod antigravity_runtime;
 mod attach_previews;
 #[path = "support/tui_pty_attach_view.rs"]
 mod attach_view;
+#[path = "support/tui_pty_bedrock_login.rs"]
+mod bedrock_login;
 #[path = "support/claude_e2e.rs"]
 mod claude_e2e;
 #[path = "support/tui_pty_claude_runtime.rs"]
@@ -1364,6 +1366,15 @@ fn surface_stays_in_zen_mode() {
 #[test]
 fn surface_board_keeps_the_users_place_when_an_item_goes() {
     assert_pass("surface_board");
+}
+
+// Covers: what the user entered on a surface and has not sent is there again
+// after another session, a daemon restart and a quit; a password never
+// reaches the disk, and what was sent does not come back.
+// Owner: interactive TUI as a daemon client
+#[test]
+fn surface_keeps_what_was_entered_and_not_sent() {
+    assert_pass("surface_unsent");
 }
 
 // Covers: the questionnaire shows the agent's reason; hover lifts and drops

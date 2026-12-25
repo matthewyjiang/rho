@@ -93,6 +93,15 @@ impl CredentialStore for ClientCredentialStore {
     fn environment_variable(&self, name: &str) -> Option<String> {
         self.environment.get(name).map(str::to_owned)
     }
+
+    fn environment(&self) -> Option<Vec<(String, String)>> {
+        Some(
+            self.environment
+                .iter()
+                .map(|(name, value)| (name.to_owned(), value.to_owned()))
+                .collect(),
+        )
+    }
 }
 
 #[cfg(test)]

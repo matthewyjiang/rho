@@ -401,7 +401,7 @@ impl Frame {
         Ok(self.session.call(&owner).await?.backend_node_id)
     }
 
-    async fn read<T: DeserializeOwned>(&self, expression: &str) -> Result<T, CdpError> {
+    pub(crate) async fn read<T: DeserializeOwned>(&self, expression: &str) -> Result<T, CdpError> {
         serde_json::from_value(self.evaluate(expression).await?)
             .map_err(|error| unexpected(error.to_string()))
     }

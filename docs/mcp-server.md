@@ -10,7 +10,7 @@ The server speaks stdio by default. For hosts that connect by URL, use [`--http`
 
 | Tool | What it does | Access |
 | --- | --- | --- |
-| `list` | Lists sessions with their id, workspace, state, who opened them, title, and parent session. Filter by `workspace`, `state`, or `opened_by`; `hide_idle` leaves out sessions in state `idle`. See [Sessions you opened yourself](#sessions-you-opened-yourself). | read |
+| `list` | Lists sessions with their id, workspace, state, who opened them, title, parent session, and how many things on their surfaces wait for the person (`waiting`). Filter by `workspace`, `state`, or `opened_by`; `hide_idle` leaves out sessions in state `idle`. See [Sessions you opened yourself](#sessions-you-opened-yourself). | read |
 | `read` | Returns a session's transcript as text, a page at a time. | read |
 | `new` | Starts a session in `workspace` (an absolute path) with a first `prompt`. Optional `agent` and `model`, or `runtime` (`claude-cli`, `antigravity`, `devin`, or `kiro`) to run it on that runtime's own agent and model, with `options` setting that agent's own [session options](/protocol#runtime-options), such as `{"platform": "macos"}` for Devin. `claude-cli` also runs an `agent` of rho's that can run there, such as `lead` ([which can](/protocol#session-runtimes)). `worktree: true` runs it in a new [git worktree](/daemon#sessions-in-worktrees). The agent `lead` needs no `workspace`: Rho makes it [a folder of its own](/sessions#starting-a-lead), which a token must reach. | write |
 | `prompt` | Starts the session's next turn with `prompt`. | write |

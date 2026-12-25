@@ -81,6 +81,7 @@ mod attach;
 mod awaited;
 mod background;
 mod background_history;
+mod bot;
 mod browser;
 #[cfg(feature = "browser")]
 mod browser_drive;
@@ -102,6 +103,7 @@ mod engine;
 mod engine_replay;
 mod errors;
 mod feed;
+mod forget;
 mod fork;
 mod grant;
 mod guest;
@@ -183,6 +185,7 @@ mod unattended;
 mod unload;
 mod unloaded;
 pub(super) mod uploads;
+mod waiting;
 mod workflows;
 mod worktree;
 mod worktree_delete;
@@ -276,13 +279,18 @@ pub(super) struct Sessions {
     model_lists: tokio::sync::watch::Sender<()>,
     /// The environment of the user's login shell, which a session no client
     /// opens runs in (see [`unattended`]).
-    login: Arc<crate::app::user_login::UserLogin>,
+    login: Arc<crate::daemon::user_login::UserLogin>,
     /// The daemon's pull request service (see [`pull_request_wake`]).
     pull_requests: pull_request_wake::PullRequestWake,
     /// The machine's triggers, whose clock [`triggers`] runs.
     triggers: Triggers,
+    /// The machine's bot (see [`bot`]).
+    bot: Option<crate::app::bot::Bots>,
     /// Each session's ended background work (see [`background_history`]).
     background_history: background_history::BackgroundHistory,
+    /// Told when sessions may be gone that the daemon did not forget (see
+    /// [`forget`]).
+    deleted_elsewhere: tokio::sync::Notify,
     /// The browser the daemon's sessions share; `None` in a build without
     /// it.
     browsers: Option<Arc<crate::browser::Browsers>>,
@@ -640,6 +648,8 @@ impl LoadedSession {
     /// tells it then (see [`peer_wake`]).
     fn end_turn(&self, turn: rho_protocol::TurnId, outcome: Option<TurnOutcome>, end: TurnEnd) {
         self.report_background();
+        // First, so a client that hears of the end has the count that stays.
+        self.recount_waiting();
         // Where the questions this session holds go up, should it report
         // to its starter (see `held_questions`).
         let up = self.peer_wake.report_target();
@@ -738,6 +748,7 @@ impl Sessions {
         let login = Arc::clone(forges.login());
         Arc::new_cyclic(|myself| Self {
             triggers: triggers::open(rho_home, myself, &jobs, &settings, &login),
+            bot: bot::open(rho_home, &jobs),
             myself: Weak::clone(myself),
             settings,
             subagents,
@@ -760,6 +771,7 @@ impl Sessions {
             model_lists: tokio::sync::watch::Sender::new(()),
             login,
             pull_requests: pull_request_wake::PullRequestWake::open(rho_home, forges),
+            deleted_elsewhere: tokio::sync::Notify::new(),
             background_history: background_history::BackgroundHistory::open(
                 &rho_home.join("daemon"),
             ),
@@ -880,6 +892,7 @@ impl Sessions {
                     // Before its first activity: questions it waits on keep
                     // it from reading as settled.
                     let reopening = self.reopen_self_questions(&entry);
+                    self.follow_waiting(&entry);
                     // Before any attach, so every replay ends with it.
                     entry.report_activity();
                     self.watch_idle_results(&entry);
@@ -926,33 +939,6 @@ impl Sessions {
             session.cancel_turn();
         }
         Ok(SessionCancelResponse {})
-    }
-
-    /// Takes each session, loaded as its id, out of `loaded` and marks it
-    /// unloaded, all or none: none when the daemon is stopping or an id now
-    /// names another session; whether it did. Each comes with its turn
-    /// lock, held, so a request either used the session before this or
-    /// finds it gone and looks it up again. Under the lock `begin_stop`
-    /// takes, so a stop either drains the sessions first or finds them gone.
-    /// Lock order: the turn locks, then `loaded`.
-    fn evict(&self, sessions: &mut [(&SessionId, &Arc<LoadedSession>, &mut TurnSlot)]) -> bool {
-        let mut loaded = self.loaded();
-        let current = sessions.iter().all(|(id, session, _)| {
-            loaded
-                .get(*id)
-                .is_some_and(|loaded| Arc::ptr_eq(loaded, session))
-        });
-        if self.stopping.is_cancelled() || !current {
-            return false;
-        }
-        for (id, _, turn) in sessions {
-            loaded.remove(*id);
-            if let Some(guest) = turn.guest.take() {
-                guest.cancel();
-            }
-            turn.residency = Residency::Unloaded;
-        }
-        true
     }
 
     fn loaded(&self) -> MutexGuard<'_, HashMap<SessionId, Arc<LoadedSession>>> {

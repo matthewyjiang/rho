@@ -1402,6 +1402,438 @@
       ],
       "type": "object"
     },
+    "Bot": {
+      "description": "The machine's bot.",
+      "properties": {
+        "discord": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/BotDiscord"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The bot on Discord; absent for one that isn't there."
+        },
+        "name": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "name"
+      ],
+      "type": "object"
+    },
+    "BotAccount": {
+      "description": "A Discord account, in one channel.",
+      "properties": {
+        "bot": {
+          "description": "It is a bot's.",
+          "type": "boolean"
+        },
+        "id": {
+          "type": "string"
+        },
+        "level": {
+          "$ref": "#/$defs/BotLevel"
+        },
+        "name": {
+          "description": "Its name, which another account may share.",
+          "type": "string"
+        },
+        "owner": {
+          "description": "It owns the bot, so its level is always [`BotLevel::Work`].",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "id",
+        "name",
+        "level"
+      ],
+      "type": "object"
+    },
+    "BotChangeResponse": {
+      "description": "Result of [`BOT_REMOVE`] and of each `rho/bot/channel/*` that changes\nsomething.",
+      "type": "object"
+    },
+    "BotChannel": {
+      "description": "A channel the bot answers in.",
+      "properties": {
+        "accounts": {
+          "description": "Who has a level here, the owner first.",
+          "items": {
+            "$ref": "#/$defs/BotAccount"
+          },
+          "type": "array"
+        },
+        "can_read": {
+          "description": "The other folders the bot may read for this channel.",
+          "items": {
+            "$ref": "#/$defs/BotFolder"
+          },
+          "type": "array"
+        },
+        "folder": {
+          "description": "The channel's own folder on the daemon's machine.",
+          "type": "string"
+        },
+        "id": {
+          "type": "string"
+        },
+        "missing": {
+          "description": "Discord no longer shows it to the bot: it was deleted, or the bot\nlost its access.",
+          "type": "boolean"
+        },
+        "name": {
+          "type": "string"
+        },
+        "server": {
+          "$ref": "#/$defs/BotServer"
+        }
+      },
+      "required": [
+        "id",
+        "name",
+        "server",
+        "folder",
+        "accounts",
+        "can_read"
+      ],
+      "type": "object"
+    },
+    "BotChannelCanReadParams": {
+      "description": "Params of [`BOT_CHANNEL_CAN_READ`].",
+      "properties": {
+        "allowed": {
+          "description": "Whether the bot may read it from now on.",
+          "type": "boolean"
+        },
+        "channel": {
+          "description": "The channel's id.",
+          "type": "string"
+        },
+        "path": {
+          "description": "An absolute path. A folder of Rho's own is refused, except a lead's.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "channel",
+        "path",
+        "allowed"
+      ],
+      "type": "object"
+    },
+    "BotChannelLevelParams": {
+      "description": "Params of [`BOT_CHANNEL_LEVEL`].",
+      "properties": {
+        "account": {
+          "description": "The account's id.",
+          "type": "string"
+        },
+        "channel": {
+          "description": "The channel's id.",
+          "type": "string"
+        },
+        "level": {
+          "$ref": "#/$defs/BotLevel",
+          "description": "Its level from now on; [`BotLevel::None`] takes it off the list. The\nowner's can't be changed."
+        }
+      },
+      "required": [
+        "channel",
+        "account",
+        "level"
+      ],
+      "type": "object"
+    },
+    "BotChannelParams": {
+      "description": "Params of [`BOT_CHANNEL_ADD`], [`BOT_CHANNEL_REMOVE`] and\n[`BOT_CHANNEL_WRITERS`].",
+      "properties": {
+        "channel": {
+          "description": "The channel's id.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "channel"
+      ],
+      "type": "object"
+    },
+    "BotChannelWritersResponse": {
+      "description": "Result of [`BOT_CHANNEL_WRITERS`].",
+      "properties": {
+        "accounts": {
+          "description": "Those with a level first, then the others by name.",
+          "items": {
+            "$ref": "#/$defs/BotAccount"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "accounts"
+      ],
+      "type": "object"
+    },
+    "BotChannelsParams": {
+      "description": "Params of [`BOT_CHANNELS`].",
+      "type": "object"
+    },
+    "BotChannelsResponse": {
+      "description": "Result of [`BOT_CHANNELS`].",
+      "properties": {
+        "channels": {
+          "description": "By server and name, those already added too.",
+          "items": {
+            "$ref": "#/$defs/BotVisibleChannel"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "channels"
+      ],
+      "type": "object"
+    },
+    "BotConnection": {
+      "anyOf": [
+        {
+          "properties": {
+            "kind": {
+              "const": "connecting",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "kind": {
+              "const": "connected",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "It was lost, and is tried again.",
+          "properties": {
+            "kind": {
+              "const": "offline",
+              "type": "string"
+            },
+            "message": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "message"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Discord refused the bot or its app went to a team, which lasts until\nthe bot is added again.",
+          "properties": {
+            "kind": {
+              "const": "refused",
+              "type": "string"
+            },
+            "message": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "message"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Any other value: one a later protocol minor adds.",
+          "properties": {
+            "kind": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object",
+          "x-rho-other": true
+        }
+      ],
+      "description": "How the bot's connection to Discord stands. Protocol minors may add\nkinds."
+    },
+    "BotDiscord": {
+      "description": "The machine's bot on Discord, and where it stands there.",
+      "properties": {
+        "application": {
+          "description": "The id of its Discord app.",
+          "type": "string"
+        },
+        "channels": {
+          "description": "The channels added, by server and name.",
+          "items": {
+            "$ref": "#/$defs/BotChannel"
+          },
+          "type": "array"
+        },
+        "connection": {
+          "$ref": "#/$defs/BotConnection"
+        },
+        "invite": {
+          "description": "The link that adds it to a server.",
+          "type": "string"
+        },
+        "owner": {
+          "description": "The name of the app's owner, who may ask in every channel.",
+          "type": "string"
+        },
+        "servers": {
+          "description": "The servers it is on, by name, as far as Discord told.",
+          "items": {
+            "$ref": "#/$defs/BotServer"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "application",
+        "owner",
+        "invite",
+        "connection",
+        "servers",
+        "channels"
+      ],
+      "type": "object"
+    },
+    "BotDiscordAddParams": {
+      "description": "Params of [`BOT_DISCORD_ADD`].",
+      "properties": {
+        "token": {
+          "$ref": "#/$defs/SecretValue",
+          "description": "The bot's token, which the daemon keeps in its credential store and\nnever returns."
+        }
+      },
+      "required": [
+        "token"
+      ],
+      "type": "object"
+    },
+    "BotFolder": {
+      "description": "A folder the bot may read.",
+      "properties": {
+        "lead": {
+          "description": "The name of the lead whose folder it is, if it is one's.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "path": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "path"
+      ],
+      "type": "object"
+    },
+    "BotGetParams": {
+      "description": "Params of [`BOT_GET`].",
+      "type": "object"
+    },
+    "BotLevel": {
+      "anyOf": [
+        {
+          "const": "none",
+          "description": "The bot ignores it.",
+          "type": "string"
+        },
+        {
+          "const": "ask",
+          "description": "It gets answers.",
+          "type": "string"
+        },
+        {
+          "const": "work",
+          "description": "It gets answers, and may ask for work, which a person approves.",
+          "type": "string"
+        },
+        {
+          "description": "Any other value: one a later protocol minor adds.",
+          "type": "string",
+          "x-rho-other": true
+        }
+      ],
+      "description": "What an account may do in a channel. Protocol minors may add levels."
+    },
+    "BotRemoveParams": {
+      "description": "Params of [`BOT_REMOVE`].",
+      "type": "object"
+    },
+    "BotServer": {
+      "description": "A Discord server.",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "name"
+      ],
+      "type": "object"
+    },
+    "BotState": {
+      "description": "The machine's bot, if it has one: the result of [`BOT_GET`] and\n[`BOT_DISCORD_ADD`], and the params of [`BOT_CHANGED`].",
+      "properties": {
+        "bot": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Bot"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "type": "object"
+    },
+    "BotVisibleChannel": {
+      "description": "A channel the bot can see.",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "server": {
+          "$ref": "#/$defs/BotServer"
+        }
+      },
+      "required": [
+        "id",
+        "name",
+        "server"
+      ],
+      "type": "object"
+    },
     "BranchLookup": {
       "anyOf": [
         {
@@ -4949,6 +5381,11 @@
           "type": "string"
         },
         {
+          "const": "bot",
+          "description": "It keeps the bot people can @ in Discord and serves `rho/bot/*`.\n\n# Next major\n\nNEXT_MAJOR(rho-protocol): drop the Bot feature gate; every daemon keeps a bot.\n\nA daemon of an earlier minor does not serve the methods, so a client\ntells one that does by this name until then.",
+          "type": "string"
+        },
+        {
           "description": "Any other value: one a later protocol minor adds.",
           "type": "string",
           "x-rho-other": true
@@ -5425,7 +5862,7 @@
           "description": "The session of another machine that started this one through\nsession control, as its job keeps it\n([`super::JobSummary::parent_address`]); `parent` is then absent.\nAbsent for a session no job of the daemon runs.\n\nNEXT_MAJOR(rho-protocol): make DetailedSessionSummary::parent a SessionAddress and remove parent_address."
         },
         "seen_at_ms": {
-          "description": "When a person last saw the session after its last turn ended\n([`SESSION_SEEN`]). Absent until one did, and again once the next\nturn starts or queues. Seeing a session that is not Done changes\nnothing, this included: a turn under way when the person looks away\nis Done once it ends.",
+          "description": "When a person last saw the session after its last turn ended\n([`SESSION_SEEN`]). Absent until one did, and again once the next\nturn starts or queues. Seeing a session that is not Done leaves\nthis as it was: a turn under way when the person looks away is Done\nonce it ends.",
           "format": "uint64",
           "minimum": 0,
           "type": [
@@ -10331,7 +10768,7 @@
           ]
         },
         "seen_at_ms": {
-          "description": "When a person last saw the session after its last turn ended\n([`SESSION_SEEN`]). Absent until one did, and again once the next\nturn starts or queues. Seeing a session that is not Done changes\nnothing, this included: a turn under way when the person looks away\nis Done once it ends.",
+          "description": "When a person last saw the session after its last turn ended\n([`SESSION_SEEN`]). Absent until one did, and again once the next\nturn starts or queues. Seeing a session that is not Done leaves\nthis as it was: a turn under way when the person looks away is Done\nonce it ends.",
           "format": "uint64",
           "minimum": 0,
           "type": [
@@ -10385,6 +10822,17 @@
           "format": "uint64",
           "minimum": 0,
           "type": "integer"
+        },
+        "waiting": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/JobWaiting"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "What waits for a person on the surfaces of a [`JobKind::Session`]\njob's session, whatever the job's state: a session whose turn ended\nmay still show questions. Absent while nothing does, for other jobs,\nand from a daemon of an earlier minor. Not a request that holds a\nturn ([`Self::waits_on_person`]): a client may prompt, snooze or\ndelete the session all the same."
         },
         "workflow_run": {
           "description": "The workflow run a [`JobKind::Workflow`] job drives.",
@@ -10451,6 +10899,28 @@
       },
       "required": [
         "used_tokens"
+      ],
+      "type": "object"
+    },
+    "JobWaiting": {
+      "description": "What waits for a person on a session's surfaces, as\n[`JobSummary::waiting`] says: the parts its agent marked as waiting, and\neach `ui` call that waits for an action on a surface with none.",
+      "properties": {
+        "count": {
+          "description": "How many wait; never 0. One a person acted on does not count from\nthen on, and counts again if the turn that took the action ends with\nit still there.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "newest_at_ms": {
+          "description": "Unix time, in milliseconds, when one last began to wait that had not\nbefore. For one session it only goes up, also when the daemon's\nclock is set back, and it stays when a surface is written again, one\ncounts again, or the daemon restarts: a client that alerts a person\ndoes so once for each value.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "count",
+        "newest_at_ms"
       ],
       "type": "object"
     },
@@ -18790,7 +19260,7 @@
       ]
     },
     "ReplayWindow": {
-      "description": "How much of a session's saved conversation a reset replays: the newest\nentries whose events fit in `max_bytes`, counting each event's `event`\nand `notification` as JSON as it is sent, with its tool output deferred\nwhen the query asked ([`super::ToolOutputDeferral`]), and at least the\nnewest one, however large.\nThe events since the last save, the turn in progress among them, follow\nwhole, outside the budget. The window's first saved-conversation event\ncarries [`SessionAttachAnswer::earlier`] as its `after_entry`.",
+      "description": "How much of a session's saved conversation a reset replays: the newest\nentries whose events fit in `max_bytes`, counting each event's `event`\nand `notification` as JSON as it is sent, with its tool output deferred\nwhen the query asked ([`super::ToolOutputDeferral`]), and at least the\nnewest one, however large. It does not count what a surface shown whole\nadds ([`super::ToolContent::Surface`]).\nThe events since the last save, the turn in progress among them, follow\nwhole, outside the budget. The window's first saved-conversation event\ncarries [`SessionAttachAnswer::earlier`] as its `after_entry`.",
       "properties": {
         "max_bytes": {
           "format": "uint64",
@@ -21431,7 +21901,7 @@
       "type": "object"
     },
     "SessionDeleteResponse": {
-      "description": "Result of [`SESSION_DELETE`]: the session's files are gone, with those\nof the sessions it owns, its subagents' and forks',\nand the daemon has unloaded it, detaching its clients as\n[`super::DetachReason::Deleted`]. Its job stays in [`super::JOB_LIST`].\nThe sessions it started through session control\n([`super::SessionNewParams::parent`]) stay, still naming it as\n[`DetailedSessionSummary::parent`].\n\nA session whose turn is under way, a settings change waiting or\napplying, background work running, such as a subagent, or a run it started not yet\nfinished is refused as [`crate::ErrorCode::SessionBusy`], its turn and\nits background work only under [`DeleteWork::Refuse`]; one another\nprocess has open, or one a session it started is open in, as\n[`crate::ErrorCode::SessionInUse`]. Either refusal leaves a loaded\nsession loaded. A session the daemon loaded but that has saved nothing\nyet is unloaded all the same. An id the daemon has not loaded and nothing\nis saved under is [`crate::ErrorCode::SessionNotFound`].",
+      "description": "Result of [`SESSION_DELETE`]: the session's files are gone, with those\nof the sessions it owns, its subagents' and forks',\nand the daemon has unloaded it, detaching its clients as\n[`super::DetachReason::Deleted`]. Their jobs leave [`super::JOB_LIST`],\nwhich a client that follows it hears as [`super::JobChangedParams::removed`].\nThe sessions it started through session control\n([`super::SessionNewParams::parent`]) stay, still naming it as\n[`DetailedSessionSummary::parent`].\n\nA session whose turn is under way, a settings change waiting or\napplying, background work running, such as a subagent, or a run it started not yet\nfinished is refused as [`crate::ErrorCode::SessionBusy`], its turn and\nits background work only under [`DeleteWork::Refuse`]; one another\nprocess has open, or one a session it started is open in, as\n[`crate::ErrorCode::SessionInUse`]. Either refusal leaves a loaded\nsession loaded. A session the daemon loaded but that has saved nothing\nyet is unloaded all the same. An id the daemon has not loaded and nothing\nis saved under is [`crate::ErrorCode::SessionNotFound`].",
       "type": "object"
     },
     "SessionDetachParams": {
@@ -24777,7 +25247,7 @@
       "description": "Result of [`SESSION_SEEN`]: the session's [`SessionSeen`] after the\ncall, which clients following finished jobs receive with its job in\n[`super::JOB_CHANGED`] if it changed. A session nothing is saved under,\nand no job of the daemon runs the turns of, is\n[`crate::ErrorCode::SessionNotFound`].",
       "properties": {
         "seen_at_ms": {
-          "description": "When a person last saw the session after its last turn ended\n([`SESSION_SEEN`]). Absent until one did, and again once the next\nturn starts or queues. Seeing a session that is not Done changes\nnothing, this included: a turn under way when the person looks away\nis Done once it ends.",
+          "description": "When a person last saw the session after its last turn ended\n([`SESSION_SEEN`]). Absent until one did, and again once the next\nturn starts or queues. Seeing a session that is not Done leaves\nthis as it was: a turn under way when the person looks away is Done\nonce it ends.",
           "format": "uint64",
           "minimum": 0,
           "type": [
@@ -32075,6 +32545,78 @@
         "$ref": "#/$defs/AuthLogoutResponse"
       }
     },
+    "rho/bot/channel/add": {
+      "params": {
+        "$ref": "#/$defs/BotChannelParams"
+      },
+      "result": {
+        "$ref": "#/$defs/BotChangeResponse"
+      }
+    },
+    "rho/bot/channel/can_read": {
+      "params": {
+        "$ref": "#/$defs/BotChannelCanReadParams"
+      },
+      "result": {
+        "$ref": "#/$defs/BotChangeResponse"
+      }
+    },
+    "rho/bot/channel/level": {
+      "params": {
+        "$ref": "#/$defs/BotChannelLevelParams"
+      },
+      "result": {
+        "$ref": "#/$defs/BotChangeResponse"
+      }
+    },
+    "rho/bot/channel/remove": {
+      "params": {
+        "$ref": "#/$defs/BotChannelParams"
+      },
+      "result": {
+        "$ref": "#/$defs/BotChangeResponse"
+      }
+    },
+    "rho/bot/channel/writers": {
+      "params": {
+        "$ref": "#/$defs/BotChannelParams"
+      },
+      "result": {
+        "$ref": "#/$defs/BotChannelWritersResponse"
+      }
+    },
+    "rho/bot/channels": {
+      "params": {
+        "$ref": "#/$defs/BotChannelsParams"
+      },
+      "result": {
+        "$ref": "#/$defs/BotChannelsResponse"
+      }
+    },
+    "rho/bot/discord/add": {
+      "params": {
+        "$ref": "#/$defs/BotDiscordAddParams"
+      },
+      "result": {
+        "$ref": "#/$defs/BotState"
+      }
+    },
+    "rho/bot/get": {
+      "params": {
+        "$ref": "#/$defs/BotGetParams"
+      },
+      "result": {
+        "$ref": "#/$defs/BotState"
+      }
+    },
+    "rho/bot/remove": {
+      "params": {
+        "$ref": "#/$defs/BotRemoveParams"
+      },
+      "result": {
+        "$ref": "#/$defs/BotChangeResponse"
+      }
+    },
     "rho/browser/close": {
       "params": {
         "$ref": "#/$defs/BrowserCloseParams"
@@ -33717,6 +34259,11 @@
     "rho/auth/login_prompt": {
       "params": {
         "$ref": "#/$defs/AuthLoginPromptParams"
+      }
+    },
+    "rho/bot/changed": {
+      "params": {
+        "$ref": "#/$defs/BotState"
       }
     },
     "rho/browser/cursor": {

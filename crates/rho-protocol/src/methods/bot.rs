@@ -1,0 +1,414 @@
+//! `rho/bot/*`: the machine's bot, which people can @ in a Discord channel.
+//! The daemon signs in to Discord as it, and keeps its channels there and
+//! what each account may do in them.
+//! Discord's ids travel as strings; its names are other people's text,
+//! which the daemon cleans of control characters.
+
+use std::path::PathBuf;
+
+use schemars::JsonSchema;
+use serde::{Deserialize, Serialize};
+
+use super::SecretValue;
+
+/// Read the bot, and follow it: from then on the connection hears
+/// [`BOT_CHANGED`].
+pub const BOT_GET: &str = "rho/bot/get";
+
+/// Put the bot on Discord, signed in with this token. A bot is one Discord
+/// app: another token of it replaces the one it has, and another app's is
+/// refused.
+pub const BOT_DISCORD_ADD: &str = "rho/bot/discord/add";
+
+/// Remove the bot, with its token and channels.
+pub const BOT_REMOVE: &str = "rho/bot/remove";
+
+/// List the channels the bot can see on its servers.
+pub const BOT_CHANNELS: &str = "rho/bot/channels";
+
+/// Add a channel, in which only the bot's owner may ask at first.
+pub const BOT_CHANNEL_ADD: &str = "rho/bot/channel/add";
+
+/// Remove a channel.
+pub const BOT_CHANNEL_REMOVE: &str = "rho/bot/channel/remove";
+
+/// List who wrote in an added channel of late, with everyone who has a
+/// level there.
+pub const BOT_CHANNEL_WRITERS: &str = "rho/bot/channel/writers";
+
+/// Set what an account may do in an added channel.
+pub const BOT_CHANNEL_LEVEL: &str = "rho/bot/channel/level";
+
+/// Let the bot read a folder for an added channel, or no longer.
+pub const BOT_CHANNEL_CAN_READ: &str = "rho/bot/channel/can_read";
+
+/// The bot changed: sent, whole, to each connection that read it with
+/// [`BOT_GET`].
+pub const BOT_CHANGED: &str = "rho/bot/changed";
+
+/// The machine's bot, if it has one: the result of [`BOT_GET`] and
+/// [`BOT_DISCORD_ADD`], and the params of [`BOT_CHANGED`].
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[non_exhaustive]
+pub struct BotState {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bot: Option<Bot>,
+}
+
+impl BotState {
+    /// Builds it from each of its fields.
+    pub fn new(bot: Option<Bot>) -> Self {
+        Self { bot }
+    }
+}
+
+/// The machine's bot.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[non_exhaustive]
+pub struct Bot {
+    pub name: String,
+    /// The bot on Discord; absent for one that isn't there.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub discord: Option<BotDiscord>,
+}
+
+impl Bot {
+    /// Builds it from each of its fields.
+    pub fn new(name: impl Into<String>, discord: Option<BotDiscord>) -> Self {
+        Self {
+            name: name.into(),
+            discord,
+        }
+    }
+}
+
+/// The machine's bot on Discord, and where it stands there.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[non_exhaustive]
+pub struct BotDiscord {
+    /// The id of its Discord app.
+    pub application: String,
+    /// The name of the app's owner, who may ask in every channel.
+    pub owner: String,
+    /// The link that adds it to a server.
+    pub invite: String,
+    pub connection: BotConnection,
+    /// The servers it is on, by name, as far as Discord told.
+    pub servers: Vec<BotServer>,
+    /// The channels added, by server and name.
+    pub channels: Vec<BotChannel>,
+}
+
+impl BotDiscord {
+    /// A bot not connected yet, with no channel, until those are set.
+    pub fn new(
+        application: impl Into<String>,
+        owner: impl Into<String>,
+        invite: impl Into<String>,
+    ) -> Self {
+        Self {
+            application: application.into(),
+            owner: owner.into(),
+            invite: invite.into(),
+            connection: BotConnection::Connecting,
+            servers: Vec::new(),
+            channels: Vec::new(),
+        }
+    }
+}
+
+/// How the bot's connection to Discord stands. Protocol minors may add
+/// kinds.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+#[non_exhaustive]
+pub enum BotConnection {
+    Connecting,
+    Connected,
+    /// It was lost, and is tried again.
+    Offline {
+        message: String,
+    },
+    /// Discord refused the bot or its app went to a team, which lasts until
+    /// the bot is added again.
+    Refused {
+        message: String,
+    },
+    /// A kind a newer daemon sends.
+    #[serde(other)]
+    #[schemars(extend("x-rho-other" = true))]
+    Unknown,
+}
+
+/// A Discord server.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[non_exhaustive]
+pub struct BotServer {
+    pub id: String,
+    pub name: String,
+}
+
+impl BotServer {
+    /// Builds it from each of its fields.
+    pub fn new(id: impl Into<String>, name: impl Into<String>) -> Self {
+        Self {
+            id: id.into(),
+            name: name.into(),
+        }
+    }
+}
+
+/// A channel the bot answers in.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[non_exhaustive]
+pub struct BotChannel {
+    pub id: String,
+    pub name: String,
+    pub server: BotServer,
+    /// The channel's own folder on the daemon's machine.
+    pub folder: PathBuf,
+    /// Who has a level here, the owner first.
+    pub accounts: Vec<BotAccount>,
+    /// The other folders the bot may read for this channel.
+    pub can_read: Vec<BotFolder>,
+    /// Discord no longer shows it to the bot: it was deleted, or the bot
+    /// lost its access.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub missing: bool,
+}
+
+impl BotChannel {
+    /// A channel there, with no accounts or folders to read, until those
+    /// are set.
+    pub fn new(
+        id: impl Into<String>,
+        name: impl Into<String>,
+        server: BotServer,
+        folder: PathBuf,
+    ) -> Self {
+        Self {
+            id: id.into(),
+            name: name.into(),
+            server,
+            folder,
+            accounts: Vec::new(),
+            can_read: Vec::new(),
+            missing: false,
+        }
+    }
+}
+
+/// A Discord account, in one channel.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[non_exhaustive]
+pub struct BotAccount {
+    pub id: String,
+    /// Its name, which another account may share.
+    pub name: String,
+    /// It is a bot's.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub bot: bool,
+    /// It owns the bot, so its level is always [`BotLevel::Work`].
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub owner: bool,
+    pub level: BotLevel,
+}
+
+impl BotAccount {
+    /// A person who doesn't own the bot, until those are set.
+    pub fn new(id: impl Into<String>, name: impl Into<String>, level: BotLevel) -> Self {
+        Self {
+            id: id.into(),
+            name: name.into(),
+            bot: false,
+            owner: false,
+            level,
+        }
+    }
+}
+
+/// What an account may do in a channel. Protocol minors may add levels.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+#[non_exhaustive]
+pub enum BotLevel {
+    /// The bot ignores it.
+    None,
+    /// It gets answers.
+    Ask,
+    /// It gets answers, and may ask for work, which a person approves.
+    Work,
+    /// A level a newer daemon sends.
+    #[serde(other)]
+    #[schemars(extend("x-rho-other" = true))]
+    Unknown,
+}
+
+/// A folder the bot may read.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[non_exhaustive]
+pub struct BotFolder {
+    pub path: PathBuf,
+    /// The name of the lead whose folder it is, if it is one's.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lead: Option<String>,
+}
+
+impl BotFolder {
+    /// Builds it from each of its fields.
+    pub fn new(path: PathBuf, lead: Option<String>) -> Self {
+        Self { path, lead }
+    }
+}
+
+/// Params of [`BOT_GET`].
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[non_exhaustive]
+pub struct BotGetParams {}
+
+/// Params of [`BOT_DISCORD_ADD`].
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[non_exhaustive]
+pub struct BotDiscordAddParams {
+    /// The bot's token, which the daemon keeps in its credential store and
+    /// never returns.
+    pub token: SecretValue,
+}
+
+impl BotDiscordAddParams {
+    /// Builds it from each of its fields.
+    pub fn new(token: SecretValue) -> Self {
+        Self { token }
+    }
+}
+
+/// Params of [`BOT_REMOVE`].
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[non_exhaustive]
+pub struct BotRemoveParams {}
+
+/// Result of [`BOT_REMOVE`] and of each `rho/bot/channel/*` that changes
+/// something.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[non_exhaustive]
+pub struct BotChangeResponse {}
+
+/// Params of [`BOT_CHANNELS`].
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[non_exhaustive]
+pub struct BotChannelsParams {}
+
+/// Result of [`BOT_CHANNELS`].
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[non_exhaustive]
+pub struct BotChannelsResponse {
+    /// By server and name, those already added too.
+    pub channels: Vec<BotVisibleChannel>,
+}
+
+impl BotChannelsResponse {
+    /// Builds it from each of its fields.
+    pub fn new(channels: Vec<BotVisibleChannel>) -> Self {
+        Self { channels }
+    }
+}
+
+/// A channel the bot can see.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[non_exhaustive]
+pub struct BotVisibleChannel {
+    pub id: String,
+    pub name: String,
+    pub server: BotServer,
+}
+
+impl BotVisibleChannel {
+    /// Builds it from each of its fields.
+    pub fn new(id: impl Into<String>, name: impl Into<String>, server: BotServer) -> Self {
+        Self {
+            id: id.into(),
+            name: name.into(),
+            server,
+        }
+    }
+}
+
+/// Params of [`BOT_CHANNEL_ADD`], [`BOT_CHANNEL_REMOVE`] and
+/// [`BOT_CHANNEL_WRITERS`].
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[non_exhaustive]
+pub struct BotChannelParams {
+    /// The channel's id.
+    pub channel: String,
+}
+
+impl BotChannelParams {
+    /// Builds it from each of its fields.
+    pub fn new(channel: impl Into<String>) -> Self {
+        Self {
+            channel: channel.into(),
+        }
+    }
+}
+
+/// Result of [`BOT_CHANNEL_WRITERS`].
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[non_exhaustive]
+pub struct BotChannelWritersResponse {
+    /// Those with a level first, then the others by name.
+    pub accounts: Vec<BotAccount>,
+}
+
+impl BotChannelWritersResponse {
+    /// Builds it from each of its fields.
+    pub fn new(accounts: Vec<BotAccount>) -> Self {
+        Self { accounts }
+    }
+}
+
+/// Params of [`BOT_CHANNEL_LEVEL`].
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[non_exhaustive]
+pub struct BotChannelLevelParams {
+    /// The channel's id.
+    pub channel: String,
+    /// The account's id.
+    pub account: String,
+    /// Its level from now on; [`BotLevel::None`] takes it off the list. The
+    /// owner's can't be changed.
+    pub level: BotLevel,
+}
+
+impl BotChannelLevelParams {
+    /// Builds it from each of its fields.
+    pub fn new(channel: impl Into<String>, account: impl Into<String>, level: BotLevel) -> Self {
+        Self {
+            channel: channel.into(),
+            account: account.into(),
+            level,
+        }
+    }
+}
+
+/// Params of [`BOT_CHANNEL_CAN_READ`].
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[non_exhaustive]
+pub struct BotChannelCanReadParams {
+    /// The channel's id.
+    pub channel: String,
+    /// An absolute path. A folder of Rho's own is refused, except a lead's.
+    pub path: PathBuf,
+    /// Whether the bot may read it from now on.
+    pub allowed: bool,
+}
+
+impl BotChannelCanReadParams {
+    /// Builds it from each of its fields.
+    pub fn new(channel: impl Into<String>, path: PathBuf, allowed: bool) -> Self {
+        Self {
+            channel: channel.into(),
+            path,
+            allowed,
+        }
+    }
+}

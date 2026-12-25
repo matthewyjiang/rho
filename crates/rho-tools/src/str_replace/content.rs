@@ -6,6 +6,7 @@ use crate::{
     diff::unified_diff,
     file_mutation::{normalize_newlines, preferred_line_ending, FileMutationOutcome},
     host_files::{CommitError, HostTextFiles, TextRoute},
+    text_view::{changed_places, lines_holding, Receipt, Splice},
     tool::*,
 };
 
@@ -25,12 +26,13 @@ pub(crate) async fn str_replace_content(
     let route = TextRoute::for_path(host_files, path);
     let original = route.read(path, display_path).await?;
     let spans = replacement_spans(&original, old_string);
-    validate_match_count(display_path, spans.len(), replace_all)?;
+    validate_match_count(display_path, &original, &spans, replace_all)?;
     let replacement = match_file_eol(&original, new_string);
-    let updated = replace_spans(&original, &spans, &replacement);
+    let (sent, splices) = replace_spans(&original, &spans, &replacement);
+    let places = changed_places(&original, &sent, &splices);
 
     let updated = route
-        .commit(path, display_path, original.as_bytes(), &updated)
+        .commit(path, display_path, original.as_bytes(), &sent)
         .await
         .map_err(|error| match error {
             CommitError::PathChanged => ToolError::Message(format!(
@@ -44,10 +46,16 @@ pub(crate) async fn str_replace_content(
 
     let diff = unified_diff(&original, &updated, display_path, /*created*/ false);
     let replaced = spans.len();
-    let snapshot = crate::text_view::format_chain_snapshot(display_path, &updated, &[]);
+    let Receipt {
+        length,
+        changed,
+        detail,
+    } = Receipt::new(&places, &sent, &updated);
     Ok(FileMutationOutcome {
         content: truncate(
-            format!("edited {display_path}; replaced {replaced} occurrence(s)\n\n{snapshot}"),
+            format!(
+                "edited {display_path} ({length}); replaced {replaced} occurrence(s): {changed}\n{detail}"
+            ),
             max_output_bytes,
         ),
         display_paths: vec![display_path.to_string()],
@@ -72,9 +80,11 @@ pub(super) fn validate_edit_args(old_string: &str, new_string: &str) -> Result<(
 
 fn validate_match_count(
     display_path: &str,
-    actual: usize,
+    content: &str,
+    spans: &[Range<usize>],
     replace_all: bool,
 ) -> Result<(), ToolError> {
+    let actual = spans.len();
     if replace_all {
         if actual == 0 {
             return Err(ToolError::Message(format!(
@@ -86,13 +96,14 @@ fn validate_match_count(
     if actual == 1 {
         return Ok(());
     }
-    let reason = if actual == 0 {
-        "missing match"
-    } else {
-        "ambiguous match"
-    };
+    if actual == 0 {
+        return Err(ToolError::Message(format!(
+            "edit {display_path} failed: missing match: found 0 occurrence(s), expected 1"
+        )));
+    }
+    let found = lines_holding(content, spans.iter().map(|span| span.start));
     Err(ToolError::Message(format!(
-        "edit {display_path} failed: {reason}: found {actual} occurrence(s), expected 1"
+        "edit {display_path} failed: ambiguous match: found {actual} occurrence(s), expected 1: {found}"
     )))
 }
 
@@ -151,16 +162,23 @@ fn source_offsets_for_normalized_boundaries(source: &str, boundaries: &[usize]) 
     offsets
 }
 
-fn replace_spans(content: &str, spans: &[Range<usize>], new_string: &str) -> String {
+/// `content` with `new_string` in place of each span, and where each went.
+fn replace_spans(content: &str, spans: &[Range<usize>], new_string: &str) -> (String, Vec<Splice>) {
     let mut output = String::with_capacity(content.len());
+    let mut splices = Vec::with_capacity(spans.len());
     let mut last = 0;
     for span in spans {
         output.push_str(&content[last..span.start]);
+        let start = output.len();
         output.push_str(new_string);
+        splices.push(Splice {
+            old: span.clone(),
+            new: start..output.len(),
+        });
         last = span.end;
     }
     output.push_str(&content[last..]);
-    output
+    (output, splices)
 }
 
 fn match_file_eol(content: &str, new_string: &str) -> String {

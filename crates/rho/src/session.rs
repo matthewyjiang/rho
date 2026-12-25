@@ -1,9 +1,10 @@
-#[cfg(test)]
-use std::{fs, io::Write};
 use std::{
+    collections::HashSet,
     path::{Path, PathBuf},
     sync::{Arc, Mutex},
 };
+#[cfg(test)]
+use std::{fs, io::Write};
 
 #[cfg(test)]
 use uuid::Uuid;
@@ -23,6 +24,7 @@ mod display_marks;
 mod display_rows;
 mod engine;
 mod engine_change;
+mod folder_check;
 mod id_match;
 mod index;
 mod instructions;
@@ -344,6 +346,12 @@ impl Session {
         ids: &[String],
     ) -> Vec<anyhow::Result<Option<PathBuf>>> {
         SessionStore::workspaces_of(&layout::session_root_in(rho_home), ids)
+    }
+
+    /// The ids of the sessions `rho_home` has files of, for telling which are
+    /// gone: it fails rather than leave out one it could not look for.
+    pub(crate) fn ids_on_disk(rho_home: &Path) -> anyhow::Result<HashSet<String>> {
+        layout::ids_on_disk(&layout::session_root_in(rho_home))
     }
 
     /// Opens the session saved under exactly `id` in `cwd`'s workspace, with

@@ -237,6 +237,11 @@ def _forbidden_source_patterns(raw: object) -> tuple[ForbiddenSourcePattern, ...
                     isinstance(token, str) and token,
                     f"{sequence_label} entries must be non-empty strings",
                 )
+                _require(
+                    rust_tokens(token) == [token],
+                    f"{sequence_label} {sequence} can never match: "
+                    f"{token!r} is not a token that rust_tokens returns",
+                )
             parsed_sequences.append(tuple(sequence))
         _require(isinstance(allow, list), f"{label}.allow must be an array")
         for path in allow:
@@ -593,7 +598,8 @@ def contains_token_sequence(tokens: list[str], sequence: tuple[str, ...]) -> boo
 
 
 def format_token_sequence(sequence: tuple[str, ...]) -> str:
-    return "".join(sequence)
+    """The sequence as source, with a space between adjacent identifiers."""
+    return " ".join(sequence).replace(" ::", "::").replace(":: ", "::")
 
 
 def check_forbidden_source_patterns(
@@ -941,6 +947,17 @@ class ArchitectureCheckTests(unittest.TestCase):
                     errors,
                     [f"{file}: must not use reqwest::Client::builder" for file in files],
                 )
+
+    def test_parse_config_rejects_sequences_that_can_never_match(self) -> None:
+        def pattern(sequence: list[str]) -> dict[str, object]:
+            return {"forbidden_source_patterns": [{"roots": ["src"], "sequences": [sequence]}]}
+
+        live = parse_config(pattern(["parse", "::", "toml"])).forbidden_source_patterns[0]
+        tokens = rust_tokens("text.parse::<toml::Table>()")
+        self.assertTrue(contains_token_sequence(tokens, live.sequences[0]))
+
+        with self.assertRaisesRegex(ConfigError, r"\['parse', '::', '<', 'toml'\].*'<'"):
+            parse_config(pattern(["parse", "::", "<", "toml"]))
 
     def test_forbidden_source_pattern_roots_may_be_globs(self) -> None:
         with tempfile.TemporaryDirectory() as directory:

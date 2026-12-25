@@ -112,7 +112,7 @@ impl App {
         if self.handle_questionnaire_key(key)? {
             return Ok(());
         }
-        if self.handle_text_input_key(key)? {
+        if self.handle_text_input_key(key, terminal).await? {
             return Ok(());
         }
         if self.handle_running_picker_key(key, terminal).await? {
@@ -554,7 +554,7 @@ impl App {
         terminal: &mut DefaultTerminal,
     ) -> Result<StreamControl, RunningTerminalError> {
         self.observe_questionnaire_input(&first_event);
-        self.observe_focus(&first_event);
+        self.notifier.observe_focus(&first_event);
         self.give_up_wanted(&first_event);
         self.pull_requests.observe(&first_event, Instant::now());
         // Only a resolution caused by this event counts.

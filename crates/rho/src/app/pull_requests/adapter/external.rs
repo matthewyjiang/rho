@@ -26,17 +26,15 @@ use super::{
     run::{Adapter, AdapterFailed, FailedAs, Ready, Verb},
 };
 use crate::{
-    app::{
-        pull_requests::{
-            gh::{Forge, ReadError},
-            interest::SHOWN_POLL,
-            model::{
-                Batch, BranchId, FetchPlan, Found, Head, PrDetail, PrId, PrState, PrSummary, RepoId,
-            },
+    app::pull_requests::{
+        gh::{Forge, ReadError},
+        interest::SHOWN_POLL,
+        model::{
+            Batch, BranchId, FetchPlan, Found, Head, PrDetail, PrId, PrState, PrSummary, RepoId,
         },
-        user_login::UserLogin,
     },
     config::{AdapterConfig, ForgeProgram},
+    daemon::user_login::UserLogin,
 };
 
 /// How many calls of one adapter a read runs at once.

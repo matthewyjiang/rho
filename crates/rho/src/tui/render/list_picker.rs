@@ -14,12 +14,10 @@ use crate::tui::{
 
 /// Rows the inline list picker spends on its own chrome, matching what
 /// `list_picker_frame` emits around the item rows.
-fn list_picker_chrome_rows(picker: &UiPicker, detail_rows: usize, footer_rows: usize) -> usize {
+fn list_picker_chrome_rows(scope_rows: usize, detail_rows: usize, footer_rows: usize) -> usize {
     // filter + blank + count + blank + footer lines, plus the scope, and
     // detail + blank, when shown.
-    4 + footer_rows
-        + usize::from(picker.scope().is_some())
-        + if detail_rows > 0 { detail_rows + 1 } else { 0 }
+    4 + footer_rows + scope_rows + if detail_rows > 0 { detail_rows + 1 } else { 0 }
 }
 
 /// Item rows a picker can list when it has `rows` rows for itself.
@@ -28,13 +26,17 @@ fn list_picker_chrome_rows(picker: &UiPicker, detail_rows: usize, footer_rows: u
 /// the default height fallback, so a tall window shows a long model or session
 /// list without scrolling.
 fn picker_visible_item_cap(
-    picker: &UiPicker,
+    scope_rows: usize,
     rows: usize,
     detail_rows: usize,
     footer_rows: usize,
 ) -> usize {
-    rows.saturating_sub(list_picker_chrome_rows(picker, detail_rows, footer_rows))
-        .max(1)
+    rows.saturating_sub(list_picker_chrome_rows(
+        scope_rows,
+        detail_rows,
+        footer_rows,
+    ))
+    .max(1)
 }
 
 /// Inline list picker rows plus one pointer hit per painted item row.
@@ -85,16 +87,32 @@ pub(in crate::tui) fn list_picker_frame(
         .any(|(item, line)| {
             *item == Some(picker.selected) && says_its_detail(line, &picker.items[picker.selected])
         });
+    // As many rows as leave one item row; at least one.
+    let scope_cap = picker_visible_item_cap(
+        /*scope_rows*/ 1,
+        rows,
+        usize::from(picker.has_item_details()),
+        footer_text.len(),
+    );
+    let scope_lines = picker
+        .scope()
+        .map(|scope| scope.lines(width, scope_cap))
+        .unwrap_or_default();
     let detail_lines = if said_by_row && !picker.shows_error() {
         vec![Line::raw("")]
     } else {
-        list_picker_detail_lines(picker, width, rows, footer_text.len())
+        list_picker_detail_lines(picker, width, rows, scope_lines.len(), footer_text.len())
     };
-    let item_cap = picker_visible_item_cap(picker, rows, detail_lines.len(), footer_text.len());
+    let item_cap = picker_visible_item_cap(
+        scope_lines.len(),
+        rows,
+        detail_lines.len(),
+        footer_text.len(),
+    );
     let mut lines = Vec::with_capacity(item_cap + 7);
     let mut hits = Vec::new();
     lines.push(picker_filter_line(picker, width));
-    lines.extend(picker.scope().map(|scope| scope.line(width)));
+    lines.extend(scope_lines);
     lines.push(Line::raw(""));
 
     if matching_indices.is_empty() {
@@ -174,6 +192,7 @@ fn list_picker_detail_lines(
     picker: &UiPicker,
     width: usize,
     rows: usize,
+    scope_rows: usize,
     footer_rows: usize,
 ) -> Vec<Line<'static>> {
     if !picker.has_item_details() {
@@ -184,7 +203,7 @@ fn list_picker_detail_lines(
     let wraps =
         picker.shows_error() || (picker.selected_item()).is_some_and(|item| item.detail_wraps);
     if wraps {
-        let rows = picker_visible_item_cap(picker, rows, /*detail_rows*/ 1, footer_rows);
+        let rows = picker_visible_item_cap(scope_rows, rows, /*detail_rows*/ 1, footer_rows);
         return picker
             .wrapped_detail_lines(inner_width)
             .iter()

@@ -60,6 +60,7 @@ pub(super) fn turn_started(record: &mut JobRecord) {
         turn.prompted_by = Some(PromptedBy::Person);
     }
     if turn.prompted_by == Some(PromptedBy::Person) {
+        record.waiting.person_came();
         record.person_waits = PersonWaits::Result;
     }
 }
@@ -101,6 +102,7 @@ impl JobRegistry {
             return;
         };
         let before = (record.person_waits, prompted_by(record));
+        let came_back = record.waiting.person_came();
         match &mut record.turn {
             Some(turn) if record.state.in_progress() => {
                 turn.prompted_by = Some(PromptedBy::Person);
@@ -110,7 +112,7 @@ impl JobRegistry {
             Some(_) | None if record.person_waits == PersonWaits::NextTurn => {}
             Some(_) | None => record.person_waits = idle,
         }
-        if before == (record.person_waits, prompted_by(record)) {
+        if (record.person_waits, prompted_by(record)) == before && !came_back {
             return;
         }
         persist(&self.store, record);

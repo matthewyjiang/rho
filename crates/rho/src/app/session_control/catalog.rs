@@ -8,9 +8,12 @@ use std::{
     path::Path,
 };
 
-use rho_protocol::{methods::SessionList, SessionId, SessionListParams, SessionSummary};
+use rho_protocol::{
+    methods::SessionList, ClientError, SessionId, SessionListParams, SessionSummary,
+};
 
 use super::{router::Reached, ControlError};
+use crate::app::daemon_client::DaemonError;
 
 /// The catalog page a walk asks for: the daemon's largest
 /// (`rho/session/list` refuses more than 1000).
@@ -48,7 +51,8 @@ pub(super) async fn scan<T>(
 /// with the workspace it is saved in. Asks each workspace's catalog, so a
 /// title never comes from another workspace's session of the same id, and
 /// a session the catalog does not list, as one with nothing saved is not,
-/// costs a walk of its own workspace's sessions only.
+/// costs a walk of its own workspace's sessions only. Those it could not
+/// read are left out, and logged.
 //
 // One request a workspace, unless one holds over `PAGE` sessions. Measured
 // on a workstation's store of 505 sessions in 55 workspaces: `rho sessions
@@ -57,14 +61,14 @@ pub(super) async fn scan<T>(
 pub(super) async fn titles<'a>(
     daemon: &Reached<'_>,
     wanted: impl IntoIterator<Item = (&'a SessionId, &'a Path)>,
-) -> Result<HashMap<SessionId, String>, ControlError> {
+) -> HashMap<SessionId, String> {
     let mut workspaces: HashMap<&Path, HashSet<&SessionId>> = HashMap::new();
     for (session, workspace) in wanted {
         workspaces.entry(workspace).or_default().insert(session);
     }
     let mut titles = HashMap::new();
     for (workspace, mut wanted) in workspaces {
-        scan(daemon, Some(workspace), |saved| {
+        let scanned = scan(daemon, Some(workspace), |saved| {
             if wanted.remove(&saved.session) {
                 if let Some(title) = saved.title {
                     titles.insert(saved.session, title);
@@ -72,7 +76,20 @@ pub(super) async fn titles<'a>(
             }
             wanted.is_empty().then_some(())
         })
-        .await?;
+        .await;
+        if let Err(error) = scanned {
+            tracing::warn!(%error, workspace = %workspace.display(), "could not read the titles saved in a workspace");
+            // The daemon answered of this one alone, as for a folder on a
+            // disk that doesn't: the others keep theirs. Any other error
+            // would hold up each of them as long.
+            let of_this_one = matches!(
+                error,
+                ControlError::Daemon(DaemonError::Request(ClientError::Rpc { .. }))
+            );
+            if !of_this_one {
+                break;
+            }
+        }
     }
-    Ok(titles)
+    titles
 }

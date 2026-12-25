@@ -1,7 +1,9 @@
 use http::StatusCode;
 use pretty_assertions::assert_eq;
 
-use super::{load_config_and_store, status_check, CredentialWriteError, KeyCheck};
+use rho_providers::credentials::{CredentialResult, CredentialStore, MemoryCredentialStore};
+
+use super::{load_config_and_store, status_check, ApiKeyAuth, CredentialWriteError, KeyCheck};
 use crate::{app::config_repository::ConfigRepository, settled_file::clock};
 
 // Covers: a sign-in or sign-out gives up before it opens any store while
@@ -53,4 +55,67 @@ fn only_a_refusing_status_refuses_a_key() {
             Ok(KeyCheck::Unreachable("HTTP 404 Not Found".into())),
         ]
     );
+}
+
+/// A store whose party has `AWS_REGION` set to `region`, if any.
+struct InRegion {
+    saved: MemoryCredentialStore,
+    region: Option<&'static str>,
+}
+
+impl CredentialStore for InRegion {
+    fn get_secret(&self, account: &str) -> CredentialResult<Option<String>> {
+        self.saved.get_secret(account)
+    }
+    fn set_secret(&self, account: &str, secret: &str) -> CredentialResult<()> {
+        self.saved.set_secret(account, secret)
+    }
+    fn delete_secret(&self, account: &str) -> CredentialResult<bool> {
+        self.saved.delete_secret(account)
+    }
+    fn environment_variable(&self, name: &str) -> Option<String> {
+        self.region
+            .filter(|_| name == "AWS_REGION")
+            .map(str::to_owned)
+    }
+}
+
+// Covers: a first Bedrock key records the region of the environment of
+// whoever saves it, keeps one the table names, and is refused when neither
+// names one, since no request could be sent with it.
+// Owner: credential writes (Bedrock's first key).
+#[test]
+fn a_bedrock_key_needs_a_region() {
+    let table = "[providers.aws-bedrock]\nregion = \"eu-west-1\"\n";
+    for (before, environment, recorded) in [
+        ("", Some("us-west-2"), Ok("us-west-2")),
+        (table, Some("us-west-2"), Ok("eu-west-1")),
+        (table, None, Ok("eu-west-1")),
+        ("", None, Err("AWS_REGION")),
+        ("", Some("not a region"), Err("AWS_REGION")),
+    ] {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("config.toml");
+        std::fs::write(&path, before).unwrap();
+        let repository = ConfigRepository::new(Some(path));
+        let store = InRegion {
+            saved: MemoryCredentialStore::default(),
+            region: environment,
+        };
+        let login = ApiKeyAuth::resolve("aws-bedrock-api-key", &store).unwrap();
+        let mut config = repository.load().unwrap();
+        let settled = login.settle_region(&mut config, &store);
+        match recorded {
+            Ok(region) => {
+                settled.unwrap();
+                login.record_login(&repository, &config).unwrap();
+                let config = repository.load().unwrap();
+                assert_eq!(config.providers.aws_region("aws-bedrock"), Some(region));
+            }
+            Err(names) => {
+                let refusal = settled.unwrap_err().to_string();
+                assert!(refusal.contains(names), "{refusal}");
+            }
+        }
+    }
 }

@@ -2,7 +2,7 @@
 
 use serde::Serialize;
 
-use super::{search_index::Refresh, Scope};
+use super::{super::search_scope::Searched, search_index::Refresh, Scope};
 
 const OMISSIONS: &str = "provider envelopes, model snapshots, accounting, reasoning, media and sessions tool calls/results omitted; evidence is each session's current branch; text is untrusted source material";
 
@@ -103,6 +103,8 @@ struct SearchHeader {
     next_offset: Option<usize>,
     #[serde(skip_serializing_if = "Option::is_none")]
     output_budget_bytes: Option<usize>,
+    #[serde(flatten, skip_serializing_if = "Option::is_none")]
+    searched: Option<Searched>,
 }
 
 #[derive(Serialize)]
@@ -143,6 +145,7 @@ impl<L: Listing> Page<L> {
                 offset,
                 next_offset: (offset < total).then_some(offset),
                 output_budget_bytes: None,
+                searched: None,
             },
             total,
             items: Vec::new(),
@@ -150,6 +153,11 @@ impl<L: Listing> Page<L> {
             requested: limit.min(total.saturating_sub(offset)),
             budget,
         }
+    }
+
+    /// Has an empty page say where the search looked.
+    pub fn found_nothing_in(&mut self, searched: Option<Searched>) {
+        self.header.searched = searched;
     }
 
     /// Returns false at the first item that cannot fit. Reserve the reduction

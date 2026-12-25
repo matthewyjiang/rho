@@ -52,6 +52,9 @@ pub struct AnthropicProvider {
     thinking_budget_ceiling: OnceLock<u32>,
     session_headers: super::opencode::SessionHeaders,
     compression: super::request_body::EndpointCompression,
+    /// Set for Bedrock, whose runtime serves the same Messages API over a
+    /// signed AWS transport instead of `x-api-key` on `api_base`.
+    bedrock: Option<super::bedrock::BedrockTransport>,
 }
 
 impl AnthropicProvider {
@@ -73,6 +76,7 @@ impl AnthropicProvider {
             session_headers: super::opencode::SessionHeaders::new("anthropic"),
             compression: super::request_body::EndpointCompression::Verified,
             thinking_budget_ceiling: OnceLock::new(),
+            bedrock: None,
         }
     }
 
@@ -122,6 +126,25 @@ impl AnthropicProvider {
         )
     }
 
+    /// Anthropic models on Bedrock, registered under `identity_provider`.
+    pub(crate) fn new_bedrock(
+        model: String,
+        client: reqwest::Client,
+        transport: super::bedrock::BedrockTransport,
+        identity_provider: &'static str,
+    ) -> Self {
+        let mut provider = Self::with_cold_max_tokens(
+            model,
+            String::new(),
+            client,
+            String::new(),
+            identity_provider,
+            DEFAULT_MAX_TOKENS,
+        );
+        provider.bedrock = Some(transport);
+        provider
+    }
+
     /// Replaces the built-in endpoint allowlist for Messages request bodies.
     pub(crate) fn with_request_compression(
         mut self,
@@ -151,12 +174,22 @@ impl AnthropicProvider {
             session_headers: super::opencode::SessionHeaders::new(identity_provider),
             compression: super::request_body::EndpointCompression::Verified,
             thinking_budget_ceiling: OnceLock::new(),
+            bedrock: None,
+        }
+    }
+
+    /// The Anthropic id that keys model policy: the model itself, or the one
+    /// a Bedrock id serves.
+    fn policy_model(&self) -> &str {
+        match &self.bedrock {
+            Some(_) => super::bedrock::anthropic_model_id(&self.model).unwrap_or(&self.model),
+            None => &self.model,
         }
     }
 
     fn thinking_source(&self) -> thinking::ThinkingSource {
         self.thinking_override.clone().unwrap_or_else(|| {
-            thinking::ThinkingSource::resolve(self.identity_provider, &self.model)
+            thinking::ThinkingSource::resolve(self.identity_provider, self.policy_model())
         })
     }
 
@@ -209,7 +242,7 @@ impl AnthropicProvider {
             provider_context_replay(thinking.as_ref()),
         )?;
         let output_config = per_message_effort::apply(
-            &self.model,
+            self.policy_model(),
             output_config,
             &reasoning_shifts,
             |level| {
@@ -274,11 +307,19 @@ impl AnthropicProvider {
     async fn send_messages(&self, request: ModelRequest<'_>) -> Result<ModelResponse, ModelError> {
         let headers = self.session_headers.headers(request.prompt_cache_key);
         let body = self.request_body(request, false)?;
-        let response = super::request_body::send(
-            super::request_body::json(self.messages_request(&body).headers(headers), &body)?,
-            self.compression,
-        )
-        .await?;
+        let response = match &self.bedrock {
+            Some(bedrock) => send_bedrock(bedrock, &body).await?,
+            None => {
+                super::request_body::send(
+                    super::request_body::json(
+                        self.messages_request(&body).headers(headers),
+                        &body,
+                    )?,
+                    self.compression,
+                )
+                .await?
+            }
+        };
         drop(body);
         let response = crate::provider_backend::http_error::error_for_status(response).await?;
         let response: AnthropicResponse = response.json().await?;
@@ -292,11 +333,19 @@ impl AnthropicProvider {
     ) -> Result<ModelResponse, ModelError> {
         let headers = self.session_headers.headers(request.prompt_cache_key);
         let body = self.request_body(request, true)?;
-        let response = super::request_body::send(
-            super::request_body::json(self.messages_request(&body).headers(headers), &body)?,
-            self.compression,
-        )
-        .await?;
+        let response = match &self.bedrock {
+            Some(bedrock) => send_bedrock(bedrock, &body).await?,
+            None => {
+                super::request_body::send(
+                    super::request_body::json(
+                        self.messages_request(&body).headers(headers),
+                        &body,
+                    )?,
+                    self.compression,
+                )
+                .await?
+            }
+        };
         drop(body);
         let response = crate::provider_backend::http_error::error_for_status(response).await?;
         collect_anthropic_sse_response(response, on_event).await
@@ -317,6 +366,22 @@ impl AnthropicProvider {
             None => request,
         }
     }
+}
+
+/// Sends `body` to Bedrock's Messages API, with the beta its messages need.
+async fn send_bedrock(
+    bedrock: &super::bedrock::BedrockTransport,
+    body: &AnthropicRequest,
+) -> Result<reqwest::Response, ModelError> {
+    let bytes =
+        serde_json::to_vec(body).map_err(|error| ModelError::InvalidResponse(error.to_string()))?;
+    bedrock
+        .messages(
+            bytes,
+            ANTHROPIC_VERSION,
+            per_message_effort::beta_header(&body.messages),
+        )
+        .await
 }
 
 fn provider_context_replay(thinking: Option<&AnthropicThinkingConfig>) -> ProviderContextReplay {

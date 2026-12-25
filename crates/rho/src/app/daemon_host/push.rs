@@ -14,6 +14,8 @@ impl super::DaemonHost {
             Ok(Err(error)) => tracing::warn!("push stays off: {error:#}"),
             Err(error) => tracing::warn!("push stays off: {error}"),
         }
+        // Also with push off, which leaves nothing due.
+        self.sessions.push_what_still_waits();
     }
 }
 

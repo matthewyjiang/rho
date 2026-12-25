@@ -146,6 +146,8 @@ pub(super) fn job_summary(
         agent,
         title,
         keeping: _,
+        // One whose session is not there is not listed at all.
+        presence: _,
         // Not on the wire yet: the notices it makes are.
         word: _,
         // Not on the wire: the notices it makes are.
@@ -157,6 +159,7 @@ pub(super) fn job_summary(
         seen,
         // On the wire once it makes a turn the person's.
         person_waits: _,
+        waiting,
         // Not on the wire: a prompt past the budget is refused.
         peer_hops: _,
         // Not on the wire: the notices they make are.
@@ -223,6 +226,7 @@ pub(super) fn job_summary(
         child,
         seen,
         prompted_by: turn.and_then(|turn| turn.prompted_by),
+        waiting: waiting.wire(),
         agent,
         engine,
         title,

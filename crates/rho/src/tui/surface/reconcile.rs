@@ -3,8 +3,8 @@
 //! tree does not. An incomplete walk cannot prove an item gone.
 
 use rho_a2ui::{
-    Action, DataContext, Expr, Functions, MessageProcessor, Resolved, ResolvedComponent, Scope,
-    Surface,
+    parse_template, resolve_path, Action, DataContext, Expr, Functions, MessageProcessor, Pointer,
+    Resolved, ResolvedComponent, Scope, Surface,
 };
 use serde_json::Value;
 use std::{
@@ -35,6 +35,39 @@ pub(super) fn payload(surface: &Surface, scope: &Scope, action: &Action) -> Opti
     Some(serde_json::json!([args, message]))
 }
 
+/// Whether the event `action` sends from `scope` carries what is entered at
+/// `path`: a binding in its context or its message is that place, a parent
+/// of it, or a part of it, as `$/store/0` is of a choice.
+pub(super) fn carries(action: &Action, scope: &Scope, path: &Pointer) -> bool {
+    let Action::Event(event) = action else {
+        return false;
+    };
+    let reads = |bound: &str| {
+        Pointer::parse(&resolve_path(bound, Some(scope.path())))
+            .is_ok_and(|bound| bound.is_prefix_of(path) || path.is_prefix_of(&bound))
+    };
+    let mut pending = vec![event.context.clone()];
+    pending.extend(event.user_message.clone());
+    while let Some(expr) = pending.pop() {
+        match expr {
+            Expr::Literal(_) => {}
+            Expr::Path(bound) if reads(&bound) => return true,
+            Expr::Path(_) => {}
+            Expr::List(items) => pending.extend(items),
+            Expr::Object(members) => pending.extend(members.into_values()),
+            Expr::Call(call) => {
+                if let ("formatString", Some(Expr::Literal(Value::String(template)))) =
+                    (call.name.as_str(), call.args.get("value"))
+                {
+                    pending.extend(parse_template(template).unwrap_or_default());
+                }
+                pending.extend(call.args.into_values());
+            }
+        }
+    }
+    false
+}
+
 /// The outermost list owns the positions of nested template rows too.
 pub(super) fn template_list<'a, 's>(
     surface: &'a Surface,
@@ -44,9 +77,7 @@ pub(super) fn template_list<'a, 's>(
     let path = scope.path();
     path.match_indices('/').find_map(|(end, _)| {
         let parent = &path[..end];
-        let value = surface
-            .data()
-            .get(&rho_a2ui::Pointer::parse(parent).ok()?)?;
+        let value = surface.data().get(&Pointer::parse(parent).ok()?)?;
         value.is_array().then_some((parent, value))
     })
 }

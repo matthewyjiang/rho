@@ -18,7 +18,9 @@ pub(super) use connection::{open_index, sync_committed_writes};
 use connection::{open_spelled, OpenIndex};
 #[path = "index_list.rs"]
 mod list;
-pub(super) use list::{child_summaries, list_all_sessions, summaries_matching_id_prefix};
+pub(super) use list::{
+    child_summaries, list_all_sessions, summaries_matching_id_prefix, workplace,
+};
 #[path = "index_paths.rs"]
 mod paths;
 pub(super) use paths::RootSpelling;

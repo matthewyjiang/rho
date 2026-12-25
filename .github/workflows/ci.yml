@@ -75,36 +75,48 @@ jobs:
           cargo check -p rho-agent-tools --no-default-features --features document-docx --locked
           cargo check -p rho-agent-tools --no-default-features --features document-pdf --locked
       - name: Check rho without the browser feature
-        run: cargo clippy -p rho-coding-agent --no-default-features --features bundled-sqlite --locked -- -D warnings
+        # `--test limits` is there for its dev-dependencies: they turn on
+        # tokio's `test-util`, as in the Clippy run above, so rho-protocol isn't
+        # checked again. Any test that needs no browser would do. What needs
+        # such a feature by mistake fails in the package job, except in code
+        # behind `cfg(not(feature = "browser"))`.
+        run: >-
+          cargo clippy -p rho-coding-agent --no-default-features --features bundled-sqlite
+          --lib --bins --test limits --locked -- -D warnings
       # Last, so a timing hit doesn't hide the steps above; runs even if one failed.
       - name: Check test timing (check-test-timing)
         if: ${{ !cancelled() }}
         run: python3 scripts/check_test_timing.py
 
-  # Run workspace doctests here alongside quality's Clippy build. This job
-  # already has the current Rust and finishes early, so no extra runner is needed.
   sdk:
     name: SDK contracts and MSRV
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
-      - name: Read the rho-sdk MSRV from Cargo metadata
+      - name: Read both MSRVs from Cargo metadata
         id: msrv
         shell: bash
         run: |
-          version="$(python3 -c 'import sys, tomllib; print(tomllib.load(open(sys.argv[1], "rb"))["package"]["rust-version"])' crates/rho-sdk/Cargo.toml)"
-          echo "version=$version" >> "$GITHUB_OUTPUT"
-      - name: Install Rust ${{ steps.msrv.outputs.version }}
+          read_msrv() { python3 -c 'import sys, tomllib; print(tomllib.load(open(sys.argv[1], "rb"))["package"]["rust-version"])' "$1"; }
+          sdk="$(read_msrv crates/rho-sdk/Cargo.toml)"
+          app="$(read_msrv crates/rho/Cargo.toml)"
+          echo "sdk=$sdk" >> "$GITHUB_OUTPUT"
+          echo "app=$app" >> "$GITHUB_OUTPUT"
+      - name: Install Rust ${{ steps.msrv.outputs.sdk }}
         uses: dtolnay/rust-toolchain@master
         with:
-          toolchain: ${{ steps.msrv.outputs.version }}
+          toolchain: ${{ steps.msrv.outputs.sdk }}
+      - name: Install Rust ${{ steps.msrv.outputs.app }}
+        uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: ${{ steps.msrv.outputs.app }}
       - name: Install Rust
-        # Installed last, so it is the default toolchain, not the MSRV.
+        # Installed last, so it is the default toolchain, not an MSRV.
         uses: ./.github/actions/rust
       - name: Cache Cargo registry
         uses: swatinem/rust-cache@v2
         with:
-          shared-key: sdk-docs-msrv-${{ steps.msrv.outputs.version }}
+          shared-key: sdk-msrv-${{ steps.msrv.outputs.sdk }}-${{ steps.msrv.outputs.app }}
           save-if: ${{ github.ref == 'refs/heads/main' }}
       - name: Install cargo-nextest
         uses: taiki-e/install-action@v2
@@ -114,36 +126,13 @@ jobs:
         run: python3 scripts/check_sdk_compatibility.py --test-features
       - name: Compile downstream-only fixtures
         run: python3 scripts/check_sdk_compatibility.py --test-downstream
-      - name: Test rho-sdk on its MSRV
-        # A failing step above still leaves the MSRV verdict running.
+      # A failing step above still leaves both MSRV verdicts running.
+      - name: Test rho-sdk on its MSRV, Rust ${{ steps.msrv.outputs.sdk }}
         if: ${{ !cancelled() }}
-        run: cargo +${{ steps.msrv.outputs.version }} nextest run -p rho-sdk --all-targets --all-features --locked --no-fail-fast
-      - name: Run documentation tests
+        run: cargo +${{ steps.msrv.outputs.sdk }} nextest run -p rho-sdk --all-targets --all-features --locked --no-fail-fast
+      - name: Check the workspace on rho-coding-agent's MSRV, Rust ${{ steps.msrv.outputs.app }}
         if: ${{ !cancelled() }}
-        run: cargo test --workspace --doc --all-features --locked
-
-  msrv:
-    name: MSRV rho-coding-agent
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v7
-      - name: Read MSRV from Cargo metadata
-        id: msrv
-        shell: bash
-        run: |
-          version="$(python3 -c 'import sys, tomllib; print(tomllib.load(open(sys.argv[1], "rb"))["package"]["rust-version"])' crates/rho/Cargo.toml)"
-          echo "version=$version" >> "$GITHUB_OUTPUT"
-      - name: Install Rust ${{ steps.msrv.outputs.version }}
-        uses: dtolnay/rust-toolchain@master
-        with:
-          toolchain: ${{ steps.msrv.outputs.version }}
-      - name: Cache Cargo registry
-        uses: swatinem/rust-cache@v2
-        with:
-          shared-key: msrv-rho-coding-agent-${{ steps.msrv.outputs.version }}
-          save-if: ${{ github.ref == 'refs/heads/main' }}
-      - name: Validate MSRV
-        run: cargo check --workspace --all-targets --locked
+        run: cargo +${{ steps.msrv.outputs.app }} check --workspace --all-targets --locked
 
   # The Linux workspace tests as one build-then-shards chain
   # (workspace-tests.yml). Windows runs two such chains from windows.yml.
@@ -153,7 +142,7 @@ jobs:
     with:
       os: ubuntu-latest
       shards: '[1, 2, 3]'
-      docs-proof-plate: true
+      docs-checks: true
 
   package:
     name: release package checks

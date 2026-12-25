@@ -23,6 +23,7 @@ use sha2::{Digest, Sha256};
 use crate::sqlite_support::{OwnerOnlySqlite, ParentDirectoryPrivacy, BUSY_TIMEOUT};
 
 use super::{
+    folder_check::{self, Presence},
     index::RootSpelling,
     layout::{self, SessionUnit},
     loaded_history::active_display_from_tree,
@@ -207,16 +208,33 @@ impl IndexedFile {
     }
 }
 
+/// The scope of a session, and whether its folder's disk answered. One that
+/// didn't leaves a guess, to resolve again on the next refresh.
+struct Scope {
+    workspace: Workspace,
+    answered: bool,
+}
+
 /// Retain known scope when the original cwd cannot be resolved. Walking its
 /// surviving ancestors could otherwise assign a deleted worktree to another repo.
-fn resolve_workspace(cwd: &Path, indexed: Option<&IndexedFile>) -> Workspace {
-    if let Some(existing) = cwd.canonicalize().ok().filter(|path| path.is_dir()) {
-        return Workspace::resolve(&existing);
+/// So is that of one whose disk doesn't answer; with no known scope it is its
+/// own until then. The look is bounded, as other searches wait for this
+/// refresh's turn.
+fn resolve_scope(cwd: &Path, indexed: Option<&IndexedFile>) -> Scope {
+    let presence = folder_check::look([cwd]).presence(cwd);
+    let known = indexed.filter(|indexed| indexed.cwd == cwd);
+    let workspace = match (presence, known) {
+        (Presence::Here, _) | (Presence::Gone, None) => Workspace::resolve(cwd),
+        (Presence::Gone | Presence::Unknown, Some(indexed)) => indexed.workspace.clone(),
+        (Presence::Unknown, None) => Workspace {
+            worktree: cwd.to_path_buf(),
+            repo: cwd.to_path_buf(),
+        },
+    };
+    Scope {
+        workspace,
+        answered: presence != Presence::Unknown,
     }
-    if let Some(indexed) = indexed.filter(|indexed| indexed.cwd == cwd) {
-        return indexed.workspace.clone();
-    }
-    Workspace::resolve(cwd)
 }
 
 /// The first and last indexed paths, which stand for all of them: a path
@@ -421,8 +439,7 @@ fn refresh_file(
             // Git metadata can change independently of the transcript. Refresh
             // scope from the cached cwd without rebuilding evidence or anchors.
             (Ok(stamp), Some(indexed)) if *stamp == indexed.stamp => {
-                scope = Some(resolve_workspace(&indexed.cwd, Some(indexed)))
-                    .filter(|workspace| *workspace != indexed.workspace);
+                scope = Some(resolve_scope(&indexed.cwd, Some(indexed)));
             }
             _ => {
                 read = stamp
@@ -436,6 +453,13 @@ fn refresh_file(
 
     let transaction = begin(connection)?;
     let clear_pending = || transaction.execute("delete from pending where path=?1", [&path_string]);
+    // Not counted as missing: its messages are read.
+    let await_scope = || {
+        transaction.execute(
+            "insert or replace into pending(path,attempts) values(?1,?2)",
+            params![path_string, MAX_COUNTED_ATTEMPTS],
+        )
+    };
     if !listed || !path.try_exists()? {
         clear_pending()?;
         transaction.execute("delete from files where path=?1", [&path_string])?;
@@ -448,32 +472,51 @@ fn refresh_file(
         Ok(read) if Some(&read.stamp) == on_disk.as_ref() => {
             clear_pending()?;
             read.write(&transaction, &path_string)?;
+            if !read.scope.answered {
+                await_scope()?;
+            }
             report.files_updated += 1;
             report.bytes_read += read.stamp.size;
         }
-        _ if stored.is_some() && stored == on_disk => {
-            clear_pending()?;
-            if let Some(workspace) = scope {
+        _ if stored.is_some() && stored == on_disk => match scope {
+            Some(Scope {
+                workspace,
+                answered,
+            }) => {
+                clear_pending()?;
+                let (worktree, repo) = (&workspace.worktree, &workspace.repo);
                 transaction.execute(
-                    "update files set worktree=?1,repo=?2 where path=?3",
+                    "update files set worktree=?1,repo=?2
+                     where path=?3 and (worktree,repo)<>(?1,?2)",
                     params![
-                        workspace.worktree.to_string_lossy(),
-                        workspace.repo.to_string_lossy(),
-                        path_string,
+                        worktree.to_string_lossy(),
+                        repo.to_string_lossy(),
+                        path_string
                     ],
                 )?;
+                if !answered {
+                    await_scope()?;
+                }
             }
-        }
+            // Another process read it, and may have left its scope to resolve.
+            None => {
+                transaction.execute(
+                    "delete from pending where path=?1 and attempts<>?2",
+                    params![path_string, MAX_COUNTED_ATTEMPTS],
+                )?;
+            }
+        },
         read => {
             let error = read.err().unwrap_or_else(|| ChangedWhileRead.into());
             if !error.is::<ChangedWhileRead>() {
                 transaction.execute("delete from files where path=?1", [&path_string])?;
             }
             if transient(&error) {
+                // One already indexed may have waited for its scope alone.
                 transaction.execute(
                     "insert into pending(path,attempts) values(?1,1)
-                     on conflict(path) do update set attempts=attempts+1",
-                    [&path_string],
+                     on conflict(path) do update set attempts=iif(?2,1,attempts+1)",
+                    params![path_string, stored.is_some()],
                 )?;
             } else {
                 clear_pending()?;
@@ -564,7 +607,7 @@ struct Reading {
     id: String,
     stamp: Stamp,
     cwd: PathBuf,
-    workspace: Workspace,
+    scope: Scope,
     person_facing: bool,
     omitted: usize,
     /// In transcript order.
@@ -611,13 +654,16 @@ impl Reading {
                 Transcript::unloadable()
             }
         };
-        let workspace = if transcript.cwd.as_os_str().is_empty() {
-            Workspace {
-                worktree: PathBuf::new(),
-                repo: PathBuf::new(),
+        let scope = if transcript.cwd.as_os_str().is_empty() {
+            Scope {
+                workspace: Workspace {
+                    worktree: PathBuf::new(),
+                    repo: PathBuf::new(),
+                },
+                answered: true,
             }
         } else {
-            resolve_workspace(&transcript.cwd, indexed)
+            resolve_scope(&transcript.cwd, indexed)
         };
         let locations = locate(&transcript.rows);
         let evidence = search_evidence::extract(&transcript.rows, locations);
@@ -625,7 +671,7 @@ impl Reading {
             id,
             stamp,
             cwd: transcript.cwd,
-            workspace,
+            scope,
             person_facing: transcript.person_facing,
             omitted: transcript.omitted,
             evidence,
@@ -642,7 +688,7 @@ impl Reading {
                  id=excluded.id, cwd=excluded.cwd, worktree=excluded.worktree,
                  repo=excluded.repo, size=excluded.size, stamp=excluded.stamp,
                  omitted=excluded.omitted, person_facing=excluded.person_facing",
-            params![key, path, self.id, self.cwd.to_string_lossy(), self.workspace.worktree.to_string_lossy(), self.workspace.repo.to_string_lossy(), self.stamp.size, self.stamp.modified, self.omitted, self.person_facing],
+            params![key, path, self.id, self.cwd.to_string_lossy(), self.scope.workspace.worktree.to_string_lossy(), self.scope.workspace.repo.to_string_lossy(), self.stamp.size, self.stamp.modified, self.omitted, self.person_facing],
         )?;
         search_evidence::write(transaction, &key, &self.evidence)
     }

@@ -92,6 +92,10 @@ pub fn run_named(runner: &ScenarioRunner, name: &str) -> Result<ScenarioOutcome>
         return super::daemon_switch::run(runner);
     }
     #[cfg(unix)]
+    if name == super::surface_unsent::SCENARIO.id {
+        return super::surface_unsent::run(runner);
+    }
+    #[cfg(unix)]
     if name == super::daemon_leave::SCENARIO.id {
         return super::daemon_leave::run(runner);
     }

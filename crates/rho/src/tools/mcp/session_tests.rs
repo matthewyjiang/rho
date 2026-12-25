@@ -310,6 +310,7 @@ fn a_server_reads_its_sessions_environment() {
         // As the client spelled it, relative to its own directory.
         ("RHO_HOME", "rho-dev"),
         ("XDG_RUNTIME_DIR", "/run/user/client"),
+        ("RHO_SESSION_ID", "s1"),
         ("RHO_SESSION_DEPTH", "2"),
         (
             "RHO_SESSION_SCOPE",
@@ -345,6 +346,7 @@ fn a_server_reads_its_sessions_environment() {
         ("HOME", "/home/client"),
         ("RHO_HOME", "/srv/rho"),
         ("XDG_RUNTIME_DIR", "/run/user/client"),
+        ("RHO_SESSION_ID", "s1"),
         ("RHO_SESSION_DEPTH", "2"),
         (
             "RHO_SESSION_SCOPE",

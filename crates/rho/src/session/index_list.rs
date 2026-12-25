@@ -3,15 +3,54 @@
 //! Reconciliation mechanics live in the index module; this module owns the
 //! canonical global summary queries.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
-use rusqlite::params;
+use rusqlite::{params, OptionalExtension};
 
 use super::super::id_match::prefer_exact;
 use super::{
     open_spelled, reconcile_all_workspaces, summary_from_row, workspace_key, SessionSummary,
-    SessionTarget, ID_PREFIX_MATCH, SUMMARY_COLUMNS,
+    SessionTarget, StampedAgentStarter, StampedDirs, ID_PREFIX_MATCH, SUMMARY_COLUMNS,
 };
+
+/// Where a saved session works, and which session it works for.
+pub(in crate::session) struct Workplace {
+    pub cwd: PathBuf,
+    /// Its additional workspace directories, some possibly gone.
+    pub added_dirs: Vec<PathBuf>,
+    /// The id of the session that started it, or that owns it, as a
+    /// subagent's parent does.
+    pub starter: Option<String>,
+}
+
+/// The workplace of session `id`, from its index row alone; `None` for one
+/// the index doesn't have.
+pub(in crate::session) fn workplace(
+    session_root: &Path,
+    id: &str,
+) -> anyhow::Result<Option<Workplace>> {
+    let index = open_spelled(session_root)?;
+    let connection = index.db.lock().expect("session index connection poisoned");
+    let workplace = connection
+        .query_row(
+            "select cwd, added_dirs, agent_starter, parent_id from sessions
+             where id = ?1 order by updated_at desc limit 1",
+            [id],
+            |row| {
+                let started_by =
+                    StampedAgentStarter::decode(row.get(2)?).and_then(|stamped| stamped.started_by);
+                Ok(Workplace {
+                    cwd: PathBuf::from(row.get::<_, String>(0)?),
+                    added_dirs: StampedDirs::decode(row.get(1)?)
+                        .map(|stamped| stamped.dirs)
+                        .unwrap_or_default(),
+                    starter: started_by.or(row.get(3)?),
+                })
+            },
+        )
+        .optional()?;
+    Ok(workplace)
+}
 
 /// Lists sessions across every workspace under `session_root`.
 ///

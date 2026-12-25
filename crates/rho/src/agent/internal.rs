@@ -231,13 +231,21 @@ pub struct ResolvedRhoModel {
     pub providers: ProviderConfigs,
     pub provider: String,
     pub model: String,
+    /// Read through [`Self::auth_for`].
     pub auth: String,
+    pub(crate) auth_origin: crate::config::AuthOrigin,
     /// The agent's effective reasoning (see
     /// [`effective_internal_agent_reasoning`]).
     pub reasoning: ReasoningLevel,
 }
 
 impl ResolvedRhoModel {
+    /// The auth a run signed in with `store` uses (see
+    /// [`crate::config::RhoInternalAgentModel::auth_for`]).
+    pub(crate) fn auth_for(&self, store: &dyn rho_providers::CredentialStore) -> String {
+        crate::config::auth_to_run(&self.provider, &self.auth, self.auth_origin, store)
+    }
+
     /// `selection`, what internal agent `id` runs on, looked up on
     /// `providers`; `None` for one that delegates to another runtime.
     pub(crate) fn for_agent(
@@ -251,6 +259,7 @@ impl ResolvedRhoModel {
             provider: rho.provider.clone(),
             model: rho.model.clone(),
             auth: rho.auth.clone(),
+            auth_origin: rho.auth_source.origin(),
             reasoning: effective_internal_agent_reasoning(id, selection),
         })
     }

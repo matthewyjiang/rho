@@ -17,21 +17,19 @@ use tempfile::TempDir;
 use tokio::sync::mpsc::UnboundedSender;
 
 use super::{super::dot_git::Held, followed, walk, FolderRepos, Found, Repo, Walked};
+#[cfg(unix)]
+use crate::{
+    app::pull_requests::{checkout::resolve, PullRequests},
+    config::ForgesConfig,
+    daemon::user_login::UserLogin,
+    executable::write_program,
+};
 use crate::{
     app::pull_requests::{
         checkout::{Checkout, CutShort, HeldRepo, Worktree, MAX_REPOS},
         BranchId, ForgeRegistry, Head, RepoId, ScriptedForge,
     },
     git::test_git::git,
-};
-#[cfg(unix)]
-use crate::{
-    app::{
-        pull_requests::{checkout::resolve, PullRequests},
-        user_login::UserLogin,
-    },
-    config::ForgesConfig,
-    executable::write_program,
 };
 
 /// A repository at `folder` on `branch`, with `origin` at `origin` if any
@@ -500,11 +498,12 @@ fn a_search_past_its_limit_answers_what_it_found_and_holds_up_no_stop() {
     assert_eq!((WALKS.load(Ordering::SeqCst), returned), (1, false));
 }
 
-/// Whether [`walk_and_say`] returned.
+/// Whether [`walk_and_say`] told all it tells, its end included.
 static WALKED: (Mutex<bool>, Condvar) = (Mutex::new(false), Condvar::new());
 
 fn walk_and_say(folder: &Path, tell: &UnboundedSender<Walked>) {
     walk(folder, tell);
+    let _ = tell.send(Walked::End);
     *WALKED.0.lock().unwrap() = true;
     WALKED.1.notify_all();
 }
