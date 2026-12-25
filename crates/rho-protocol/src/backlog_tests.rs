@@ -120,7 +120,10 @@ fn ids(seen: Vec<Seen>) -> BTreeSet<i64> {
 #[tokio::test(start_paused = true)]
 async fn a_client_that_does_not_read_is_read_no_further_and_loses_nothing() {
     const ANSWER: usize = 1 << 20;
-    let service = HeldService::new(/*padding*/ ANSWER, /*open*/ Semaphore::MAX_PERMITS);
+    let service = HeldService::new(
+        /*padding*/ ANSWER,
+        /*open*/ Semaphore::MAX_PERMITS,
+    );
     let mut peer = Peer::connect(Arc::clone(&service));
     peer.send(hello_line(1, PROTOCOL_VERSION)).await;
     let mut asked = 0;
