@@ -16,9 +16,6 @@ use crate::tui::{
 pub(in crate::tui) struct PendingWorkUi {
     steering_prompts: VecDeque<QueuedPrompt>,
     accepted_steering: VecDeque<AcceptedSteering>,
-    /// Whether this terminal asked the turn under way to stop, rather than
-    /// another client.
-    pub(in crate::tui) stopped_here: bool,
     /// What waits in the daemon, as it last said.
     queue: SessionQueue,
     input_panel: PendingInputPanel,

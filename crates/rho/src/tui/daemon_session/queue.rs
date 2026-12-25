@@ -3,9 +3,9 @@
 //! full and taking one out. What waits arrives as `DaemonView::Queue`.
 
 use rho_protocol::{
-    methods::{SessionQueueRead, SessionQueueRemove},
+    methods::{SessionPromptSent, SessionQueueRead, SessionQueueRemove},
     ContentBlock, DaemonFeature, ErrorCode, IdempotencyKey, PromptAuthor, QueueRemoval,
-    SessionQueueMessageParams, TurnId,
+    SessionPromptAnswer, SessionPromptSentParams, SessionQueueMessageParams, TurnId,
 };
 
 use super::{DaemonSession, Target};
@@ -21,7 +21,7 @@ pub(super) struct Unconfirmed {
 
 /// The prompt is one whose answer never came, and its turn had begun by then.
 #[derive(Debug, thiserror::Error)]
-#[error("that message was already sent")]
+#[error("that message was already sent; send it again to repeat it")]
 pub(in crate::tui) struct AlreadySent;
 
 impl DaemonSession {
@@ -70,6 +70,32 @@ impl DaemonSession {
         let params = SessionQueueMessageParams::new(self.opened_id()?, turn.clone());
         let answer = self.live_link()?.ask::<SessionQueueRemove>(&params).await?;
         Ok(answer.outcome)
+    }
+
+    /// Whether the answer to a prompt never came, and its text is still the
+    /// person's to send.
+    pub(in crate::tui) fn has_unconfirmed(&self) -> bool {
+        self.unconfirmed.is_some()
+    }
+
+    pub(in crate::tui) fn forget_unconfirmed(&mut self) {
+        self.unconfirmed = None;
+    }
+
+    /// Asks what became of the prompt whose answer never came: nothing, when
+    /// the daemon doesn't know it.
+    pub(in crate::tui) async fn settle_unconfirmed(
+        &mut self,
+    ) -> anyhow::Result<Option<SessionPromptAnswer>> {
+        let Some(sent) = &self.unconfirmed else {
+            return Ok(None);
+        };
+        let params = SessionPromptSentParams::new(self.opened_id()?, sent.key.clone());
+        let answer = self.live_link()?.ask::<SessionPromptSent>(&params).await?;
+        if answer.answer.is_some() {
+            self.unconfirmed = None;
+        }
+        Ok(answer.answer)
     }
 
     /// The key to send `content` under, and whether it went under it before.

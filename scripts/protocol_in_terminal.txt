@@ -242,7 +242,7 @@ rho/session/observe no: the TUI attaches instead
 rho/session/owned no: /attach and the agent rail list a session's subagents
 rho/session/processes tui
 rho/session/prompt tui
-rho/session/prompt_sent no: the TUI sends the prompt again with its key
+rho/session/prompt_sent tui
 rho/session/pull_request/link tui
 rho/session/pull_request/list tui
 rho/session/pull_request/show tui

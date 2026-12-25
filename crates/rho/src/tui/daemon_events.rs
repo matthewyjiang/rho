@@ -156,6 +156,8 @@ pub(super) enum DaemonView {
     /// The turn a `/compact` prompt started is over, live or replayed:
     /// what follows shows as any turn's does.
     CompactTurnOver,
+    /// The turn that just rested did so because this terminal stopped it.
+    StoppedHere,
     /// The launch asked for another model than a saved session runs, which
     /// the TUI switches to, asking first when that hands conversation off.
     LaunchSwitch(LaunchSwitch),
@@ -370,6 +372,8 @@ pub(super) struct DaemonEvents {
     turn_under_way: bool,
     /// That turn, when the daemon named it.
     turn: Option<TurnId>,
+    /// The turn this terminal asked to stop, until one rests.
+    stopping: Option<TurnId>,
     /// The live title a turn under way holds back. The daemon names a
     /// session seconds into its first turn; saying so then would put the
     /// notice amid the turn's rows, so it follows the turn's rest.
@@ -407,6 +411,7 @@ impl DaemonEvents {
                 *self = Self {
                     reset: true,
                     turn: self.turn.take(),
+                    stopping: self.stopping.take(),
                     launch_switch: self.launch_switch.take(),
                     ..Self::default()
                 };
@@ -445,6 +450,22 @@ impl DaemonEvents {
         self.turn.as_ref()
     }
 
+    /// This terminal asked `turn` to stop, or no longer waits for one to.
+    pub(super) fn stopping(&mut self, turn: Option<TurnId>) {
+        self.stopping = turn;
+    }
+
+    /// Whether the job's `state` rests `turn` because this terminal asked it
+    /// to: not another turn, which followed the one asked unseen.
+    fn stopped_here(&mut self, state: JobState, turn: Option<&TurnId>) -> Option<DaemonView> {
+        if state.in_progress() {
+            return None;
+        }
+        let stopping = self.stopping.take()?;
+        (matches!(state, JobState::Cancelled | JobState::Interrupted) && turn == Some(&stopping))
+            .then_some(DaemonView::StoppedHere)
+    }
+
     /// The replay is over, ending where the attach said: whether a turn
     /// runs, then each request still open.
     pub(super) fn finish_attachment(&mut self) -> Vec<DaemonView> {
@@ -477,7 +498,12 @@ impl DaemonEvents {
                     .take()
                     .filter(|_| state.in_progress())
                     .map(DaemonView::TurnSince);
-                past.into_iter().chain([rest]).chain(over).chain(since)
+                let stopped_here = self.stopped_here(state, turn.as_ref());
+                past.into_iter()
+                    .chain([rest])
+                    .chain(over)
+                    .chain(since)
+                    .chain(stopped_here)
             })
             .into_iter()
             .flatten()
@@ -687,6 +713,7 @@ impl DaemonEvents {
                     }
                     Some(_) | None => vec![self.turn(state, turn.as_ref())],
                 };
+                let shown = !views.is_empty();
                 if !state.in_progress() && self.compact_turn == CompactTurn::UnderWay {
                     if views.is_empty() {
                         self.compact_turn = CompactTurn::RestedUnshown;
@@ -698,6 +725,9 @@ impl DaemonEvents {
                 }
                 if !self.turn_under_way {
                     views.extend(self.held_title.take().as_deref().map(title_notice));
+                }
+                if shown {
+                    views.extend(self.stopped_here(state, turn.as_ref()));
                 }
                 views
             }

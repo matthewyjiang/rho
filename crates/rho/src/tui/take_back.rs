@@ -14,8 +14,8 @@ use rho_protocol::{ContentBlock, ErrorCode, QueueRemoval, TurnId};
 use rho_providers::model::ImageContent;
 
 use super::{
-    chat_media::ChatTextDocument, daemon_failure::DaemonFailure, drafts, App, ChatMedia,
-    ComposerMode, DefaultTerminal,
+    chat_media::ChatTextDocument, daemon_failure::DaemonFailure, daemon_session::AlreadySent,
+    drafts, App, ChatMedia, ComposerMode, DefaultTerminal,
 };
 use crate::drafts::Draft;
 
@@ -175,7 +175,7 @@ impl App {
         &mut self,
         terminal: &mut DefaultTerminal,
     ) -> anyhow::Result<bool> {
-        if self.drafts.taken.is_empty() {
+        if self.drafts.taken.is_empty() && !self.info.session.daemon.has_unconfirmed() {
             return Ok(true);
         }
         if !self
@@ -183,6 +183,22 @@ impl App {
             .await?
         {
             return Ok(false);
+        }
+        // The person may have changed its text since, so its key alone would
+        // not keep it from running as well.
+        match self.info.session.daemon.settle_unconfirmed().await {
+            Ok(Some(sent)) if sent.queued => self.drafts.taken.push(sent.response.turn),
+            Ok(Some(_)) => {
+                self.say_refused(AlreadySent.to_string());
+                return Ok(false);
+            }
+            Ok(None) => {}
+            // An older daemon, which only the key can ask.
+            Err(error) if was_refused(&error) => {}
+            Err(error) => {
+                self.notify_status(format!("could not send the message: {error:#}"));
+                return Ok(false);
+            }
         }
         if let Err(why) = self.finish_taking_back().await {
             self.notify_status(why.notice());
@@ -197,19 +213,19 @@ impl App {
             Ok(QueueRemoval::Started) => Err(NotTaken::Started),
             // Nor does it wait under an outcome this rho does not know.
             Ok(_) => Err(NotTaken::NotQueued),
-            Err(error) => {
-                let failure = error.downcast_ref::<DaemonFailure>();
-                let refused = failure.is_some_and(|failure| {
-                    failure.was_refused() && failure.error_code() != Some(ErrorCode::DaemonStopping)
-                });
-                Err(if refused {
-                    NotTaken::Refused(error)
-                } else {
-                    NotTaken::Unanswered
-                })
-            }
+            Err(error) if was_refused(&error) => Err(NotTaken::Refused(error)),
+            Err(_) => Err(NotTaken::Unanswered),
         }
     }
+}
+
+/// Whether the daemon answered with `error`, and goes on running.
+fn was_refused(error: &anyhow::Error) -> bool {
+    error
+        .downcast_ref::<DaemonFailure>()
+        .is_some_and(|failure| {
+            failure.was_refused() && failure.error_code() != Some(ErrorCode::DaemonStopping)
+        })
 }
 
 /// A message's `content` as the message box holds it: its texts, and images

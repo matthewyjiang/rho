@@ -324,6 +324,9 @@ impl App {
         // The new session was saved.
         let moved = *current != owner;
         let mut shown = self.message_box();
+        if shown.is_empty() {
+            self.info.session.daemon.forget_unconfirmed();
+        }
         if shown.is_empty() && !self.drafts.taken.is_empty() {
             // The person cleared it: what still waits stays in the queue. An
             // undo would bring the text back as if it did not.

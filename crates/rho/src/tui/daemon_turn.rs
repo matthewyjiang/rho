@@ -182,9 +182,7 @@ impl App {
                 TurnOutcome::Failed { .. } | TurnOutcome::Cancelled | TurnOutcome::TimedOut { .. },
             ) => {}
             None if error.is::<AlreadySent>() => {
-                self.say_refused(
-                    "that message was already sent; send it again to repeat it".into(),
-                );
+                self.say_refused(AlreadySent.to_string());
             }
             None if failure.and_then(DaemonFailure::error_code) == Some(ErrorCode::SessionBusy)
                 && !self.info.session.daemon.keeps_messages() =>
@@ -247,6 +245,8 @@ impl App {
         &mut self,
         terminal: &mut DefaultTerminal,
     ) -> anyhow::Result<()> {
+        // A message that waited for the command list may be a steer by now.
+        self.send_daemon_pending_input(terminal).await?;
         let mut frame_scheduler = FrameScheduler::new(Instant::now());
         self.draw_running_frame(terminal, &mut frame_scheduler)?;
         while self.daemon_turn_runs() && !self.should_quit {
@@ -331,12 +331,10 @@ impl App {
 
     /// Asks the daemon to stop its turn; the turn's end shows that it did.
     pub(super) async fn cancel_daemon_turn(&mut self) {
-        match self.info.session.daemon.cancel().await {
-            // Nothing was sent without a connection.
-            Ok(()) => self.pending.stopped_here = self.info.session.daemon.connected(),
-            Err(error) => self.insert_entry(&Entry::Error(format!(
+        if let Err(error) = self.info.session.daemon.cancel().await {
+            self.insert_entry(&Entry::Error(format!(
                 "could not cancel the turn: {error:#}"
-            ))),
+            )));
         }
     }
 

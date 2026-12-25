@@ -82,7 +82,8 @@ impl<'a> Sandbox<'a> {
 // instead does not run first; both terminals that stop a turn get the first
 // message, or one of them gets the second; with the daemon or the TUI killed
 // before or after the daemon took the message off its list, that message is
-// gone, runs twice, or runs after the second.
+// gone, runs twice, or runs after the second; one whose answer never came
+// runs as it was as well, once the person changed and sent it.
 // Owner: interactive TUI as a daemon client
 pub(super) fn run(runner: &ScenarioRunner) -> Result<ScenarioOutcome> {
     let sandbox = Sandbox::new(runner)?;
@@ -98,7 +99,7 @@ pub(super) fn run(runner: &ScenarioRunner) -> Result<ScenarioOutcome> {
                 })?;
             }
         }
-        Ok(())
+        crash_while_queueing(runner)
     })();
 
     if harness.is_running() {
@@ -171,6 +172,39 @@ fn stop_in_two_terminals(sandbox: &Sandbox, harness: &mut PtyHarness) -> Result<
     ensure_answers(winner, &["hello first", "hello second"])?;
     winner.kill()?;
     loser.kill()
+}
+
+/// Kills the daemon once it has a queued message and before the TUI knows,
+/// then changes the message, which came back, and sends it.
+fn crash_while_queueing(runner: &ScenarioRunner) -> Result<()> {
+    let sandbox = Sandbox::new(runner)?;
+    let mut harness = sandbox.start_turn()?;
+    harness.submit_text("/exit")?;
+    let code = harness.wait_for_exit(STARTUP)?;
+    ensure!(code == 0, "the TUI exited with code {code}");
+
+    let relay = Relay::catch(&sandbox.home, "rho/session/prompt", CatchAt::Answer)?;
+    let mut harness = sandbox.resume()?;
+    harness.set_phase("crash_while_queueing");
+    harness.wait_for_text("reply waiting for release", STREAM)?;
+    harness.type_text("hello first")?;
+    wait_for_composer(&mut harness, "hello first")?;
+    harness.settle_plain_text_input();
+    harness.inject_key(&Key::AltEnter)?;
+    relay.wait_until_caught(STREAM.duration)?;
+    sandbox.home.kill_daemon()?;
+    wait_for_list(&mut harness, HELD, &["hello first"])?;
+    wait_for_composer(&mut harness, "hello first")?;
+    harness.type_text(" changed")?;
+    wait_for_composer(&mut harness, "hello first changed")?;
+    harness.settle_plain_text_input();
+    harness.inject_key(&Key::Enter)?;
+    harness.wait_for_turn_end("fixture response: hello first changed", STREAM)?;
+    harness.wait_for_text_gone(HELD, SETTLE)?;
+    ensure_answers(&harness, &["hello first changed"])?;
+    let code = harness.quit_with_exit_command()?;
+    ensure!(code == 0, "the TUI exited with code {code}");
+    Ok(())
 }
 
 /// Stops a turn in a sandbox of its own, and kills `killed` with the relay

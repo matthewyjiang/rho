@@ -169,6 +169,8 @@ enum Step {
     ReplayEnded,
     Answering(InputRequestId),
     Refused(InputRequestId, AnswerRefusal),
+    /// This terminal stops the turn that shows.
+    Stop,
 }
 
 /// The turn the steps' states and ends are of, unless they name another.
@@ -195,6 +197,7 @@ fn map(steps: Vec<Step>) -> Vec<DaemonView> {
             Step::ReplayEnded => views.extend(events.end_replay()),
             Step::Answering(id) => events.answering(id),
             Step::Refused(id, refusal) => views.extend(events.answer_refused(id, refusal)),
+            Step::Stop => events.stopping(events.turn_shown().cloned()),
         }
     }
     // The tables compare what text shows, not when it was said; the test
@@ -236,6 +239,65 @@ fn replayed_text_is_marked_until_the_replay_ends() {
         (during, replayed(events.map(chunk("m2"), /*origin*/ None))),
         (true, false)
     );
+}
+
+// Covers: a Stop while a replay arrives names no turn, so it stops whichever
+// runs by then; a Stop too late for its turn counts for the next one, which
+// another client stops, so this terminal takes a message out of the queue.
+// Owner: tui daemon session events
+#[test]
+fn only_the_turn_that_showed_counts_as_stopped_here() {
+    let cases = [
+        (
+            "live",
+            vec![
+                state(JobState::Running),
+                Step::Stop,
+                state(JobState::Cancelled),
+            ],
+            true,
+        ),
+        (
+            "during a replay",
+            vec![
+                state(JobState::Running),
+                Step::Reset,
+                Step::Stop,
+                Step::Attached(Vec::new(), JobState::Cancelled),
+                Step::ReplayEnded,
+            ],
+            true,
+        ),
+        (
+            "too late, and the next turn stopped elsewhere",
+            vec![
+                state_of("t0", JobState::Running),
+                Step::Reset,
+                Step::Stop,
+                Step::Attached(Vec::new(), JobState::Running),
+                Step::ReplayEnded,
+                state(JobState::Cancelled),
+            ],
+            false,
+        ),
+        (
+            "completed first",
+            vec![
+                state(JobState::Running),
+                Step::Stop,
+                state(JobState::Completed),
+            ],
+            false,
+        ),
+    ];
+    for (case, steps, stopped_here) in cases {
+        let views = map(steps);
+        assert_eq!(
+            views.last() == Some(&DaemonView::StoppedHere),
+            stopped_here,
+            "{case}: {views:?}"
+        );
+    }
 }
 
 // Covers: a `/compact` turn is over once its job rests or the next prompt

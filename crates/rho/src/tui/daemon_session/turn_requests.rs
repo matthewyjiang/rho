@@ -23,7 +23,7 @@ impl DaemonSession {
     /// Asks the turn under way, as last shown, to stop: never the next one,
     /// when that ended meanwhile. A closed connection has already ended what
     /// the TUI followed, so it asks nothing.
-    pub(in crate::tui) async fn cancel(&self) -> anyhow::Result<()> {
+    pub(in crate::tui) async fn cancel(&mut self) -> anyhow::Result<()> {
         // Only on the connection the session is attached on: one the
         // TUI reconnects on has no turn of its to cancel yet.
         let (Ok(link), Ok(session)) = (self.live_link(), self.opened_id()) else {
@@ -32,13 +32,27 @@ impl DaemonSession {
         let params = SessionCancelParams { session };
         let shown = self
             .attachment()
-            .and_then(|attachment| attachment.events.turn_shown());
-        link.ask::<SessionCancelQueried>(&match shown {
+            .and_then(|attachment| attachment.events.turn_shown())
+            .cloned();
+        link.ask::<SessionCancelQueried>(&match &shown {
             Some(turn) => SessionCancelQuery::of_turn(params, turn.clone()),
             None => params.into(),
         })
         .await?;
+        self.stopping(shown);
         Ok(())
+    }
+
+    /// Forgets that this terminal stopped the turn under way: what the person
+    /// wants next is not what waits.
+    pub(in crate::tui) fn forget_stop(&mut self) {
+        self.stopping(None);
+    }
+
+    fn stopping(&mut self, turn: Option<TurnId>) {
+        if let Following::Attached(attachment) = &mut self.following {
+            attachment.events.stopping(turn);
+        }
     }
 
     /// Hands `text` and `media` to the running turn's next model request;

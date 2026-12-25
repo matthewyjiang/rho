@@ -58,7 +58,7 @@ impl App {
         terminal: &mut DefaultTerminal,
     ) -> anyhow::Result<()> {
         // What the person wants next is this, not what waits.
-        self.pending.stopped_here = false;
+        self.info.session.daemon.forget_stop();
         let mut prompts = prompts.into_iter();
         if !self.info.session.daemon.keeps_messages() {
             prompts
