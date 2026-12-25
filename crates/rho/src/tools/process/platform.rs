@@ -25,11 +25,6 @@ impl ProcessTree {
     pub(crate) fn of_long_command(child: &Child) -> Self {
         Self::attach(child).expect("a command that runs has a pid")
     }
-    fn signal(&self, signal: i32) {
-        unsafe {
-            libc::kill(-self.0, signal);
-        }
-    }
     /// Ends the tree, giving `child` `grace` to exit on its own first.
     /// Returns how `child` ended.
     pub(crate) async fn terminate(
@@ -37,18 +32,18 @@ impl ProcessTree {
         child: &mut Child,
         grace: Duration,
     ) -> io::Result<ExitStatus> {
-        self.signal(libc::SIGTERM);
+        let tree = rho_tools::process_tree::terminate(self.0);
         let exited = tokio::time::timeout(grace, child.wait()).await;
         // Also after an exit: the group leader can exit while descendants
         // still own output pipes.
-        self.signal(libc::SIGKILL);
+        drop(tree);
         match exited {
             Ok(status) => status,
             Err(_) => child.wait().await,
         }
     }
     pub(crate) fn kill(&self) {
-        self.signal(libc::SIGKILL);
+        rho_tools::process_tree::kill(self.0);
     }
 }
 

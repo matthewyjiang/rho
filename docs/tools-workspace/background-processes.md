@@ -105,8 +105,8 @@ you do not re-read the same chunks.
 
 ### `stop`
 
-Requests termination of the managed process tree (process group on Unix, job
-object on Windows), not only the direct child. On Unix, Rho waits a short grace
+Requests termination of the process and
+[what it started](#what-ends-with-a-command), not only the direct child. On Unix, Rho waits a short grace
 period, then force-kills if needed. Windows terminates the job immediately.
 
 For a task, `stop` waits for the end and answers with it: the final state, the
@@ -118,8 +118,8 @@ task that exited by itself just before the stop reached it is `exited`, not
 
 Once the task ended, Rho reads its output for up to 2 more seconds, as it does
 after a [command that took long](#commands-that-take-long) ended by itself. A
-program that left the process group can hold it open longer; `detail` then says
-that Rho stopped reading.
+program that keeps running, such as one with a session of its own, can hold it
+open longer; `detail` then says that Rho stopped reading.
 
 If the task still runs after 7 seconds, the answer says so, and the exit is
 delivered when it comes. The same goes for a call cancelled while it waits: the
@@ -128,6 +128,25 @@ stop goes on.
 For a service, `stop` answers `stop requested` at once, as its exit never wakes
 the session. A stop from the activity rail or another client doesn't wait
 either; the model gets that exit as any other.
+
+## What ends with a command
+
+When Rho ends a `bash` or `process` command, because you cancel it, it reaches
+its time limit, or the daemon stops or restarts, it also ends what the command
+started:
+
+- On Linux, everything in the command's process group, and what moved to another
+  group, as `timeout` does with the command it runs. A job with a session of its
+  own, started with `setsid`, keeps running.
+- On macOS, everything in the command's process group.
+- On Windows, everything in its job object.
+
+When a command ends by itself, Rho ends what is left in its process group (its
+job object on Windows).
+
+`nohup` doesn't leave the process group, so `nohup server &` ends with the
+command that started it. Start a server with the `process` tool as a `service`,
+or with `setsid` if it must outlive Rho.
 
 ## Snapshot fields
 

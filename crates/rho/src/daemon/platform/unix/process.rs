@@ -63,8 +63,9 @@ pub(in crate::daemon) fn spawn_detached(
 ) -> io::Result<()> {
     // Without the caller's terminal: its Ctrl+C and hangup do not reach the
     // daemon, and a daemon that has no terminal starts its own children
-    // without forking itself.
-    rho_tools::process_session::start_new_session(command);
+    // without forking itself. In a session of its own also when the caller has
+    // no terminal, as in a tool's command, so ending the tool leaves it be.
+    rho_tools::process_session::start_in_own_session(command);
     // Not the caller's directory, which the daemon would otherwise hold for
     // its whole life (blocking an unmount, say). It opens each session in
     // that session's own workspace.

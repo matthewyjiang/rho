@@ -36,6 +36,9 @@ pub use process_stream::StreamKind;
 #[cfg(windows)]
 #[doc(hidden)]
 pub mod process_supervision;
+#[cfg(unix)]
+#[doc(hidden)]
+pub mod process_tree;
 mod search;
 mod search_summary;
 pub use search_summary::{parse_search_summary, SearchSummary};
