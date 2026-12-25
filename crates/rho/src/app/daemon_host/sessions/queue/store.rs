@@ -45,7 +45,7 @@ impl QueueFile {
 
     /// Replaces the file with `saved`, or deletes it when nothing waits.
     pub(super) fn write(&self, saved: &Saved) -> io::Result<()> {
-        let dir = self.0.parent().expect("a queue file sits in a directory");
+        let dir = self.dir();
         if saved.messages.is_empty() {
             return match fs::remove_file(&self.0) {
                 Ok(()) => crate::daemon::sync_dir(dir),
@@ -59,15 +59,24 @@ impl QueueFile {
         crate::daemon::sync_dir(dir)
     }
 
+    fn dir(&self) -> &Path {
+        self.0.parent().expect("a queue file sits in a directory")
+    }
+
     /// Deletes the file, and the one set aside for it.
     pub(super) fn delete(&self) -> io::Result<()> {
+        let mut deleted = false;
         for path in [&self.0, &self.0.with_extension(ASIDE)] {
             match fs::remove_file(path) {
-                Err(error) if error.kind() != io::ErrorKind::NotFound => return Err(error),
-                _ => {}
+                Ok(()) => deleted = true,
+                Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+                Err(error) => return Err(error),
             }
         }
-        Ok(())
+        match deleted {
+            true => crate::daemon::sync_dir(self.dir()),
+            false => Ok(()),
+        }
     }
 }
 
