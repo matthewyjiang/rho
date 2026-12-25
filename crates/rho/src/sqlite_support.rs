@@ -9,6 +9,7 @@ use std::{
     time::{Duration, Instant},
 };
 
+use rho_sdk::CancellationToken;
 use rusqlite::{Connection, ErrorCode, OpenFlags, Transaction, TransactionBehavior};
 
 pub(crate) const BUSY_TIMEOUT: Duration = Duration::from_secs(5);
@@ -123,11 +124,90 @@ fn connect(path: &Path) -> Result<Connection, rusqlite::Error> {
     )?;
     connection.busy_timeout(BUSY_TIMEOUT)?;
     connection.pragma_update(None, "synchronous", "NORMAL")?;
+    // Overwrite what is deleted or changed, which holds people's text.
+    connection.pragma_update(None, "secure_delete", true)?;
     // sqlite's default page cache is 2 MB per connection (cache_size
     // -2000). These stores live for the whole process and touch a
     // handful of pages per write, so cap the cache at 512 KB.
     connection.pragma_update(None, "cache_size", -512)?;
     Ok(connection)
+}
+
+/// How long [`empty_log`] waits for readers and writers. Not a measurement:
+/// its caller tries again.
+const EMPTY_LOG_TIMEOUT: Duration = Duration::from_millis(250);
+
+/// Moves the write-ahead log of the database at `path` into it and empties
+/// the log; `false` while another connection holds that up.
+pub(crate) fn empty_log(path: &Path) -> Result<bool, rusqlite::Error> {
+    // One of its own, so nobody waits for a shared one meanwhile.
+    let connection = connect(path)?;
+    connection.busy_timeout(EMPTY_LOG_TIMEOUT)?;
+    let is_held_up: bool =
+        connection.query_row("pragma wal_checkpoint(truncate)", [], |row| row.get(0))?;
+    Ok(!is_held_up)
+}
+
+/// Writes the commits in the write-ahead log of the database at `path` to the
+/// disk itself. Those no longer in the log are there already.
+pub(crate) fn sync_log(path: &Path) -> std::io::Result<()> {
+    // SQLite names the log after the file a link leads to. Only the log may be
+    // opened beside it: closing another file of a database drops its locks.
+    let mut log = fs::canonicalize(path)?.into_os_string();
+    log.push("-wal");
+    // Windows flushes only a file opened for writing.
+    match fs::OpenOptions::new().write(true).open(log) {
+        Ok(log) => log.sync_data(),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(error) => Err(error),
+    }
+}
+
+/// How many steps of SQLite's machine pass between two looks at whether to
+/// stop a [`vacuum`]: a few for each row, so far under a second.
+const VACUUM_CHECK_STEPS: i32 = 10_000;
+
+/// Fails when the disk has too little free for a [`vacuum`] of the database at
+/// `path`.
+pub(crate) fn check_room_to_vacuum(path: &Path) -> anyhow::Result<()> {
+    // The new database is written to a temporary file, then to the log.
+    let size = fs::metadata(path)?.len();
+    let own = path.parent().unwrap_or(path).to_owned();
+    for (folder, needed) in [(own, size * 2), (temporary_folder(), size)] {
+        let free = fs2::available_space(&folder)?;
+        anyhow::ensure!(
+            free > needed,
+            "rewriting {} takes {} MB free in {}, which has {} MB",
+            path.display(),
+            needed / 1_000_000,
+            folder.display(),
+            free / 1_000_000
+        );
+    }
+    Ok(())
+}
+
+/// Rewrites the database at `path` without its free space, unless `stopping`
+/// ends it first, which leaves it as it was.
+pub(crate) fn vacuum(path: &Path, stopping: &CancellationToken) -> Result<(), rusqlite::Error> {
+    let mut connection = connect(path)?;
+    let stopping = stopping.clone();
+    connection.progress_handler(VACUUM_CHECK_STEPS, Some(move || stopping.is_cancelled()))?;
+    connection.execute_batch("vacuum")
+}
+
+/// Where SQLite writes a temporary file.
+fn temporary_folder() -> PathBuf {
+    #[cfg(unix)]
+    {
+        let set = ["SQLITE_TMPDIR", "TMPDIR"].into_iter();
+        let set = set.filter_map(std::env::var_os).map(PathBuf::from);
+        let known = [PathBuf::from("/var/tmp"), PathBuf::from("/tmp")];
+        if let Some(folder) = set.chain(known).find(|folder| folder.is_dir()) {
+            return folder;
+        }
+    }
+    std::env::temp_dir()
 }
 
 /// Opens the write connection, enables WAL, and migrates, retrying while

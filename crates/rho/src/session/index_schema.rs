@@ -131,6 +131,7 @@ pub(super) fn migrate_index_with_hook(
     transaction.pragma_update(None, "user_version", INDEX_SCHEMA_VERSION)?;
     before_commit(&transaction)?;
     crate::session::search_journal::install(&transaction)?;
+    crate::session::clearing::install(&transaction)?;
     transaction.commit()?;
     Ok(())
 }
