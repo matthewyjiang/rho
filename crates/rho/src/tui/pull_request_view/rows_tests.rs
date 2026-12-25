@@ -28,6 +28,7 @@ fn tree() -> Tree {
     let member = |session: &str, depth, stream| Member {
         session: SessionId::new(session),
         title: session.into(),
+        folder: "/w".into(),
         depth,
         stream,
     };

@@ -74,9 +74,16 @@ pub(super) fn take_summary(set: &mut SessionPullRequests, now: &PullRequestSumma
     }
 }
 
+/// How many branches of `set` are being looked up for the first time.
+pub(super) fn still_looking(set: &SessionPullRequests) -> usize {
+    branches(set)
+        .filter(|branch| branch.lookup == BranchLookup::Looking && branch.trouble.is_none())
+        .count()
+}
+
 /// Whether a branch of `set` is being looked up for the first time.
 pub(super) fn is_looking(set: &SessionPullRequests) -> bool {
-    branches(set).any(|branch| branch.lookup == BranchLookup::Looking && branch.trouble.is_none())
+    still_looking(set) > 0
 }
 
 #[cfg(test)]

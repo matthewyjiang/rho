@@ -164,6 +164,7 @@ async fn only_a_folder_git_lost_is_a_leftover() {
             Ok(other) => format!("{other:?}"),
             Err(Unfit::HoldsRepository(path)) => format!("repository at {}", path.display()),
             Err(Unfit::Unreadable(_)) => "unreadable".to_owned(),
+            Err(other) => format!("{other:?}"),
         });
     }
 

@@ -16,12 +16,21 @@
 //! 3. renames it to where it is as good as deleted ([`Aside::Deleted`]);
 //! 4. records the removal in the session's job, which then adds the
 //!    worktree back when it reopens;
-//! 5. has git forget the worktree, which keeps its branch;
+//! 5. has git forget the worktree, which keeps its branch, and renames the
+//!    folder to say so ([`Aside::Forgotten`]);
 //! 6. deletes the files.
+//!
+//! A folder of several worktrees takes each step once, whole: one rename, one
+//! save that names them all. Only git forgets them one by one. When it can't
+//! forget one, those before it are put back in their repositories, and the
+//! folder in its place. Where even that fails the delete has begun for good:
+//! the job says that all are removed, the folder waits where step 3 put it,
+//! and the next daemon goes on with step 5.
 //!
 //! A daemon that finds a folder set aside as it starts
 //! ([`Sessions::recover_worktree_deletes`]) puts back one from step 2 and
-//! goes on with one from step 3, before any session can open.
+//! goes on with one from step 3, before any session can open. Of one from step
+//! 5 it only deletes the files left.
 
 use std::{
     io,
@@ -31,25 +40,26 @@ use std::{
 
 use futures_util::future::join_all;
 use rho_protocol::{
-    ErrorCode, RpcError, SessionWorktree, WorktreeContents, WorktreeDeleteOutcome,
-    WorktreeDeleteResult, WorktreeDeletion, WorktreeFolder, WorktreeHead, WorktreeRefusal,
-    WorktreeToDelete, WorktreeVerdict,
+    ErrorCode, RpcError, WorktreeContents, WorktreeDeleteOutcome, WorktreeDeleteResult,
+    WorktreeDeletion, WorktreeFolder, WorktreeInFolderRefusal, WorktreeRefusal, WorktreeToDelete,
+    WorktreeVerdict,
 };
 
 use super::{
     keyed_locks::KeyGuard,
     reopen::ReopenGuard,
-    worktree::{used_at, worktree_stale, Removable},
+    worktree::{used_at, wire_head, worktree_stale, Removable},
+    worktree_folder::{described, removed_with, still_removed, verdicts},
     Sessions,
 };
 use crate::{
     app::daemon_host::{
-        jobs::{unix_now, JobRecord, JobSubject, RemovedWorktree},
+        jobs::{unix_now, JobRecord, JobSubject, Removed, RemovedWorktree},
         wire::session_to_wire,
     },
     worktree::{
-        identify, is_held_open, is_opening_in, remove_tree, survey, Aside, Folder, Head, Linked,
-        Survey, Unfit, Unowned, WorktreeError,
+        forget_all, identify, is_held_open, is_opening_in, left_of, remove_tree, survey, Aside,
+        Folder, Head, NotForgotten, Survey, Unfit, Unowned, WorktreeError,
     },
 };
 
@@ -100,7 +110,19 @@ pub(super) enum Step {
     /// Checked again, and as good as deleted.
     Deleted,
     Recorded,
+    /// Forgotten by git: of a folder of worktrees, one more of them.
     Forgotten,
+    /// One more worktree of such a folder is back, for its session.
+    BroughtBack,
+}
+
+/// What becomes of a folder git doesn't forget.
+enum Unforgotten {
+    /// It goes back to its place, with the removal its job had recorded
+    /// before.
+    PutBack(Option<Removed>),
+    /// It waits for the next daemon: git forgot some of it already.
+    Waits,
 }
 
 /// What a test does at each [`Step`].
@@ -282,43 +304,59 @@ impl Sessions {
         self.reached(Step::Deleted);
         // It may have been a checkout for a read, recorded as removed.
         let before = job.and_then(JobRecord::removed_worktree);
-        self.forget_folder(path, &deleted, found, job, before)
+        self.forget_folder(path, &deleted, found, job, Unforgotten::PutBack(before))
             .await
-            .map_err(NotTaken::Failed)?;
-        Ok(deleted)
+            .map_err(NotTaken::Failed)
     }
 
     /// Steps 4 and 5: records that the folder deleted from `path`, now at
-    /// `deleted`, is gone, and has git forget it. When either fails it puts
-    /// the folder back, and the removal its job had recorded `before`, and
-    /// says why.
+    /// `deleted`, is gone, and has git forget it; then says where its files
+    /// are. When either fails it says why, and does with the folder what
+    /// `unforgotten` says, or leaves it waiting when what git forgot of it
+    /// can't be put back.
     async fn forget_folder(
         &self,
         path: &Path,
         deleted: &Path,
         found: &Folder,
         job: Option<&JobRecord>,
-        before: Option<RemovedWorktree>,
-    ) -> Result<(), String> {
+        unforgotten: Unforgotten,
+    ) -> Result<PathBuf, String> {
+        let whole = |error: String| NotForgotten {
+            error,
+            undone: true,
+        };
         let forgotten = async {
             if let Some(job) = job {
                 if let Some(removed) = removed_as(found, job).await {
                     self.jobs
                         .set_worktree_removed(&job.id, Some(removed))
-                        .map_err(|error| format!("could not record its removal: {error}"))?;
+                        .map_err(|error| whole(format!("could not record its removal: {error}")))?;
                 }
             }
             self.reached(Step::Recorded);
-            if let Folder::Worktree(linked, _) = found {
-                linked
-                    .forget(path)
-                    .await
-                    .map_err(|error| error.to_string())?;
+            let forgot = || self.reached(Step::Forgotten);
+            match found {
+                Folder::Worktree(linked, _) => {
+                    let forgotten = linked.forget(path).await;
+                    forgotten.map_err(|error| whole(error.to_string()))?;
+                    forgot();
+                }
+                Folder::Worktrees(worktrees) => forget_all(path, worktrees, forgot).await?,
+                Folder::Leftover => forgot(),
             }
-            self.reached(Step::Forgotten);
             Ok(())
         };
-        if let Err(error) = forgotten.await {
+        if let Err(NotForgotten { error, undone }) = forgotten.await {
+            let before = match unforgotten {
+                Unforgotten::PutBack(before) if undone => before,
+                Unforgotten::PutBack(_) | Unforgotten::Waits => {
+                    return Err(format!(
+                        "{error}; the folder waits in {}, and the next daemon goes on with it",
+                        deleted.display()
+                    ));
+                }
+            };
             if let Some(job) = job {
                 self.record_removed(&job.id, before);
             }
@@ -332,13 +370,29 @@ impl Sessions {
         }
         // Git may give the session's next worktree the name this file has,
         // and the folder must not read as that one.
-        match std::fs::remove_file(deleted.join(".git")) {
-            Err(error) if error.kind() != io::ErrorKind::NotFound => {
-                tracing::warn!(path = %deleted.display(), %error, "could not unlink a deleted worktree");
+        let worktrees = match found {
+            Folder::Worktrees(worktrees) => worktrees.as_slice(),
+            Folder::Worktree(..) | Folder::Leftover => &[],
+        };
+        let within = worktrees.iter().map(|one| deleted.join(&one.place));
+        for worktree in within.chain([deleted.to_owned()]) {
+            match std::fs::remove_file(worktree.join(".git")) {
+                Err(error) if error.kind() != io::ErrorKind::NotFound => {
+                    tracing::warn!(path = %worktree.display(), %error, "could not unlink a deleted worktree");
+                }
+                _ => {}
             }
-            _ => {}
         }
-        Ok(())
+        let forgotten = Aside::forgotten(deleted).unwrap_or_else(|| deleted.to_owned());
+        Ok(match std::fs::rename(deleted, &forgotten) {
+            Ok(()) => forgotten,
+            // As on Windows, while something reads in it. The next daemon
+            // finds nothing left for git to forget.
+            Err(error) => {
+                tracing::warn!(path = %deleted.display(), %error, "could not mark a deleted worktree as forgotten");
+                deleted.to_owned()
+            }
+        })
     }
 
     async fn delete_files(&self, deleted: &Path) -> io::Result<()> {
@@ -364,16 +418,17 @@ impl Sessions {
         let mut aside = set_aside(&root);
         // Those to put back first: files left of an earlier delete of the
         // same worktree must not pass for it.
-        aside.sort_by_key(|(aside, _)| matches!(aside, Aside::Deleted { .. }));
+        aside.sort_by_key(|(aside, _)| !matches!(aside, Aside::Checking { .. }));
         for (aside, at) in aside {
             let recovered = match &aside {
                 Aside::Checking { name } => {
                     put_back(&at, &root.join(name)).map_err(|error| error.to_string())
                 }
-                Aside::Deleted { name } => self
-                    .recover_deleted(&root.join(name), &at)
-                    .await
-                    .map(|()| self.sweep_later(at.clone())),
+                Aside::Deleted { name } => self.recover_deleted(&root.join(name), &at).await,
+                Aside::Forgotten => {
+                    self.sweep_later(at.clone());
+                    Ok(())
+                }
             };
             match recovered {
                 Ok(()) => {
@@ -386,28 +441,47 @@ impl Sessions {
         }
     }
 
-    /// Goes on with the delete of the folder from `path` left at `deleted`.
+    /// Goes on with the delete of the folder from `path` left at `deleted`, or
+    /// undoes one that had not begun and can't tell a session all it lost.
     async fn recover_deleted(&self, path: &Path, deleted: &Path) -> Result<(), String> {
-        let job = self.job_of(path);
-        // A session reopened since has its worktree there again, and what
-        // git and its job say is of that one.
-        let reopened = path.join(".git").exists();
-        let linked = match reopened {
-            true => None,
-            false => Linked::left_at(deleted, path).map_err(|unfit| format!("{unfit:?}"))?,
-        };
-        let found = match linked {
-            Some(linked) => {
-                let head = linked.head().await.map_err(|error| error.to_string())?;
-                Folder::Worktree(linked, head)
-            }
-            None => Folder::Leftover,
-        };
-        let job = job.filter(|_| !reopened);
-        // What its job has recorded may be this delete's.
-        let before = None;
-        self.forget_folder(path, deleted, &found, job.as_ref(), before)
+        let recorded = self.job_of(path).and_then(|job| job.removed_worktree());
+        // What an older daemon left of a single worktree once git forgot it,
+        // which it didn't mark: worktrees still in there are none of the
+        // session's, and must not be recorded in place of its own.
+        let linked = crate::worktree::present(&deleted.join(".git"));
+        let linked = linked.map_err(|error| error.to_string())?;
+        if matches!(recorded, Some(Removed::Worktree(_))) && !linked {
+            self.sweep_later(deleted.to_owned());
+            return Ok(());
+        }
+        let left = left_of(deleted, path)
             .await
+            .map_err(|unfit| format!("{unfit:?}"))?;
+        // A session reopened since has its worktree there again, and what
+        // its job says is of that one.
+        let job = self.job_of(path).filter(|_| !left.back);
+        let recorded = job.as_ref().and_then(JobRecord::removed_worktree);
+        // Recorded before git forgets any, so none was forgotten: the
+        // repository of one is away, and the session would never get it back.
+        if left.away && job.is_some() && recorded.is_none() {
+            if path.exists() {
+                return Err(format!(
+                    "a worktree's repository is away, and something else is at {}, so the folder waits",
+                    path.display()
+                ));
+            }
+            return keep_undeleted(deleted, path).map_err(|error| error.to_string());
+        }
+        let unforgotten = match left.begun || left.back {
+            // What its job has recorded may be this delete's.
+            false => Unforgotten::PutBack(still_removed(recorded, &left.folder)),
+            true => Unforgotten::Waits,
+        };
+        let files = self
+            .forget_folder(path, deleted, &left.folder, job.as_ref(), unforgotten)
+            .await?;
+        self.sweep_later(files);
+        Ok(())
     }
 
     /// Leaves the files of the deleted folder at `deleted`, which nothing
@@ -538,10 +612,8 @@ impl Sessions {
                 ),
             });
         }
-        if let (Folder::Leftover, Some(worktree)) =
-            (&found, job.and_then(|job| job.worktree.as_ref()))
-        {
-            if let Err(why) = no_longer_registered(path, worktree).await {
+        if let (Folder::Leftover, Some(job)) = (&found, job) {
+            if let Err(why) = no_longer_registered(path, job).await {
                 return unknown(why);
             }
         }
@@ -565,10 +637,19 @@ impl Sessions {
         if is_opening_in(path) || self.worktrees_in_use(&self.jobs.list()).holds(path) {
             return Err(WorktreeRefusal::InUse);
         }
-        if let Folder::Worktree(linked, _) = &*found {
-            if linked.locked() {
+        match &*found {
+            Folder::Worktree(linked, _) if linked.locked() => {
                 return Err(WorktreeRefusal::Locked);
             }
+            Folder::Worktrees(worktrees) => {
+                if let Some(locked) = worktrees.iter().find(|one| one.linked.locked()) {
+                    return Err(WorktreeRefusal::InWorktree {
+                        path: locked.place.clone(),
+                        why: WorktreeInFolderRefusal::Locked,
+                    });
+                }
+            }
+            Folder::Worktree(..) | Folder::Leftover => {}
         }
         match crate::process_cwds::scan().await {
             Some(cwds) => {
@@ -602,31 +683,37 @@ impl Sessions {
         if !path.exists() {
             return None;
         }
-        let moved_at = match &checked.folder {
-            Some(Folder::Worktree(linked, _)) => linked.moved_at(),
-            Some(Folder::Leftover) | None => None,
-        };
+        let moved_at = checked.folder.as_ref().and_then(Folder::moved_at);
         let worktree = match (job, &checked.unowned) {
             (Some(job), _) => job.worktree.as_ref(),
             (None, Some(unowned)) => Some(&unowned.worktree),
             (None, None) => None,
         };
+        let stale = job.is_some_and(|job| {
+            worktree_stale(job, &self.worktrees_in_use(&self.jobs.list()), unix_now())
+        });
         let contents = match (&checked.folder, worktree) {
             (Some(Folder::Leftover), _) => WorktreeContents::Leftover,
             (Some(Folder::Worktree(_, head)), Some(worktree)) => WorktreeContents::Worktree {
                 origin: worktree.origin.clone(),
-                head: match head.clone() {
-                    Head::Branch { name, .. } => WorktreeHead::Branch { name },
-                    Head::Detached { commit } => WorktreeHead::Detached { commit },
-                },
+                head: wire_head(head),
                 verdict: match self.removable(worktree, job, &checked).await {
                     Ok(Removable { base, .. }) => WorktreeVerdict::Merged { base },
                     Err(kept) => kept,
                 },
-                stale: job.is_some_and(|job| {
-                    worktree_stale(job, &self.worktrees_in_use(&self.jobs.list()), unix_now())
-                }),
+                stale,
             },
+            (Some(Folder::Worktrees(worktrees)), _) => {
+                let (verdict, each) = match self.keeps(path, job, &checked) {
+                    Err(kept) => (kept, Vec::new()),
+                    Ok((_, survey)) => verdicts(worktrees, &survey.loss).await,
+                };
+                WorktreeContents::Worktrees {
+                    worktrees: described(worktrees, each),
+                    verdict,
+                    stale,
+                }
+            }
             (Some(Folder::Worktree(..)), None) | (None, _) => WorktreeContents::Unknown,
         };
         let deletion = match checked.deletion {
@@ -643,7 +730,7 @@ impl Sessions {
     }
 
     /// Tells a test that a delete got to `step`.
-    fn reached(&self, step: Step) {
+    pub(super) fn reached(&self, step: Step) {
         #[cfg(test)]
         if let Some(at_step) = &*self
             .worktrees
@@ -733,25 +820,45 @@ fn put_back(from: &Path, path: &Path) -> io::Result<()> {
 }
 
 fn refusal(unfit: Unfit) -> WorktreeRefusal {
+    // A client can't be sent one that isn't Unicode, nor then the list.
+    let shown = |path: PathBuf| PathBuf::from(path.to_string_lossy().into_owned());
     match unfit {
-        Unfit::HoldsRepository(path) => WorktreeRefusal::HoldsRepository { path },
+        Unfit::HoldsRepository(path) => WorktreeRefusal::HoldsRepository { path: shown(path) },
         Unfit::Unreadable(error) => WorktreeRefusal::Unreadable { error },
+        Unfit::InWorktree(place, why) => WorktreeRefusal::InWorktree {
+            path: shown(place),
+            why: match *why {
+                // The second never comes up: none is read inside another.
+                Unfit::HoldsRepository(path) | Unfit::InWorktree(path, _) => {
+                    WorktreeInFolderRefusal::HoldsRepository { path: shown(path) }
+                }
+                Unfit::Unreadable(error) => WorktreeInFolderRefusal::Unreadable { error },
+            },
+        },
     }
 }
 
 /// Refuses a folder at `path` that is no worktree itself while git still
-/// keeps the `worktree` a session had there: git would not add it back, and
-/// may hold commits for it that nobody would be told of.
-async fn no_longer_registered(
-    path: &Path,
-    worktree: &SessionWorktree,
-) -> Result<(), WorktreeRefusal> {
+/// keeps the worktree `job`'s session had there: git would not add it back,
+/// and may hold commits for it that nobody would be told of.
+async fn no_longer_registered(path: &Path, job: &JobRecord) -> Result<(), WorktreeRefusal> {
+    let Some(worktree) = &job.worktree else {
+        return Ok(());
+    };
     // One whose `.git` file is still there names what git kept, and that is
     // gone.
     if path.join(".git").exists() {
         return Ok(());
     }
     let origin = &worktree.origin;
+    // It was a folder of worktrees, of repositories below its origin: git
+    // keeps none at the folder itself.
+    let was_folder = matches!(job.removed_worktree(), Some(Removed::Folder(_)))
+        || !crate::worktree::in_repository(origin).await
+            && crate::worktree::holds_repositories(origin);
+    if was_folder {
+        return Ok(());
+    }
     let error = match crate::worktree::lists(origin, path).await {
         Ok(false) => return Ok(()),
         Ok(true) => format!(
@@ -768,36 +875,45 @@ async fn no_longer_registered(
 /// How `job`'s session adds its worktree back once `found` is deleted.
 /// `None` for a leftover whose branch or repository is gone, or already
 /// recorded.
-async fn removed_as(found: &Folder, job: &JobRecord) -> Option<RemovedWorktree> {
+async fn removed_as(found: &Folder, job: &JobRecord) -> Option<Removed> {
     let removed = job.removed_worktree();
     match found {
         // Its commit alone, checked out to read the session, which the
         // daemon did not get to remove: its branch is recorded already.
         Folder::Worktree(_, Head::Detached { commit })
-            if removed
-                .as_ref()
-                .is_some_and(|removed| removed.commit == *commit) =>
+            if removed.as_ref().is_some_and(
+                |removed| matches!(removed, Removed::Worktree(one) if one.commit == *commit),
+            ) =>
         {
             None
         }
-        Folder::Worktree(linked, head) => Some(RemovedWorktree {
+        Folder::Worktree(linked, head) => Some(Removed::Worktree(RemovedWorktree {
             commit: head.commit().to_owned(),
             branch: head.branch().map(str::to_owned),
             git_dir: Some(linked.common.clone()),
-        }),
+        })),
+        Folder::Worktrees(worktrees) => Some(removed_with(removed, worktrees)),
         Folder::Leftover if removed.is_some() => None,
         Folder::Leftover => {
             let worktree = job.worktree.as_ref()?;
             let found = async {
+                // Else it was a folder of worktrees, whose branches aren't
+                // known any more: one of them alone would be another folder.
+                let place = crate::worktree::place_in_repository(&worktree.origin).await?;
+                if worktree.path.join(place) != job.workspace {
+                    return Ok(None);
+                }
                 let tip = crate::worktree::tip_of(&worktree.origin, &worktree.branch).await?;
                 let git_dir = crate::worktree::git_dir_of(&worktree.origin).await?;
                 Ok::<_, WorktreeError>(tip.map(|commit| (commit, git_dir)))
             };
             match found.await {
-                Ok(found) => found.map(|(commit, git_dir)| RemovedWorktree {
-                    commit,
-                    branch: None,
-                    git_dir: Some(git_dir),
+                Ok(found) => found.map(|(commit, git_dir)| {
+                    Removed::Worktree(RemovedWorktree {
+                        commit,
+                        branch: None,
+                        git_dir: Some(git_dir),
+                    })
                 }),
                 Err(error) => {
                     tracing::warn!(path = %worktree.path.display(), %error, "a deleted worktree won't come back: could not read its branch");
