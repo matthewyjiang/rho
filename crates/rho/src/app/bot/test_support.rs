@@ -332,7 +332,11 @@ async fn answer(stream: TcpStream, world: Arc<Mutex<World>>) {
         let meanwhile = world.lock().unwrap().meanwhile.take();
         meanwhile.into_iter().for_each(|happens| happens());
     }
+    // A server in front of the real one may refuse a write that doesn't say
+    // how long it is.
+    let is_unmeasured = length.is_none() && !head[0].starts_with("get ");
     let (status, answer) = match signed {
+        _ if is_unmeasured => (411, json!({})),
         true => world.lock().unwrap().answer(&head[0], &body),
         false => (401, json!({})),
     };
