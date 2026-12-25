@@ -490,6 +490,10 @@ async fn run_foreground(
         let host = Arc::clone(&host);
         tokio::spawn(async move { host.run_triggers(unload_idle_after).await })
     };
+    let lost_tasks = {
+        let host = Arc::clone(&host);
+        tokio::spawn(async move { host.wake_for_lost_tasks(unload_idle_after).await })
+    };
     let bot = {
         let host = Arc::clone(&host);
         tokio::spawn(async move { host.run_bot().await })
@@ -600,6 +604,7 @@ async fn run_foreground(
     kept_up.abort();
     pull_request_polls.abort();
     triggers.abort();
+    lost_tasks.abort();
     bot.abort();
     worktree_prunes.abort();
     if let Some(upgrades) = upgrades {
@@ -622,9 +627,10 @@ async fn run_foreground(
         // ends, as a stop does; the next client starts a new daemon.
         (served, ..) => served.release().map_err(Into::into),
     };
-    // The network's own reads of the credential store are on no connection
-    // the host hears of, and one can hang, as on a keychain that asks.
-    if host.abandoned_reads() || listened {
+    // The reads of the credential store by the network, and by the bot, are on
+    // no connection the host hears of, and one can hang, as on a keychain that
+    // asks.
+    if host.abandoned_reads() || listened || super::bot::is_on() {
         exit_past_abandoned_reads(i32::from(ended.is_err()));
     }
     ended

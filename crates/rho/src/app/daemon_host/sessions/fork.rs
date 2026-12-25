@@ -75,6 +75,7 @@ impl Sessions {
             environment,
             setup,
         } = params;
+        let _open = self.begin_open();
         self.refuse_when_stopping()?;
         let source = parse_session(&source)?;
         // Held until the fork is loaded, so a delete of the session, which

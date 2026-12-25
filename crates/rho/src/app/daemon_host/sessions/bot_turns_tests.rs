@@ -371,6 +371,12 @@ async fn only_the_bot_opens_a_channels_folder_and_no_other() {
     assert!(may(&folder, Opener::Bot(CHANNEL.place())) && may(other.path(), Opener::Client));
     assert!(may(&chat, Opener::Bot(BotPlace::Chat)) && !may(&chat, Opener::Client));
     assert!(!may(&folder, Opener::Client) && !may(other.path(), Opener::Bot(CHANNEL.place())));
+    // One in it goes with the bot, and its session would stay.
+    let home = crate::paths::canonicalize(answers.fake.home()).unwrap();
+    assert!(!may(
+        &home.join(crate::paths::BOT).join("project"),
+        Opener::Client
+    ));
 }
 
 // Covers: a channel's session, new or saved, that opens as any other, with

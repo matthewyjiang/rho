@@ -21,6 +21,7 @@
 //! - [`session`]: what a channel's session may do.
 //! - [`chat`]: the private chat's session.
 //! - [`memory`]: its `MEMORY.md`.
+//! - [`removal`]: deleting it, or a part of it, with all Rho holds of it.
 //! - [`approvals`]: work that waits for the person's yes.
 //! - [`reminder`]: a turn that owes an answer as it ends.
 //! - [`post`]: a message to post.
@@ -59,6 +60,7 @@ mod post;
 mod prompts;
 mod record;
 mod reminder;
+mod removal;
 mod service;
 mod session;
 mod setup;
@@ -75,6 +77,7 @@ pub(crate) use lent::{Lent, NotLent};
 pub(crate) use owed::TurnWas;
 pub(crate) use post::LONGEST;
 pub(crate) use record::Ask;
+pub(crate) use removal::{Part, Removal};
 pub(crate) use service::{bot_sessions, is_saved_chat, saved_talk, Bots, Refused, SavedTalk};
 pub(crate) use session::{Asker, ChannelSession, POSTS};
 pub(crate) use setup::id;

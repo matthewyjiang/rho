@@ -39,7 +39,7 @@ use super::{
 };
 use crate::{
     app::{
-        bot::{Ask, AskedTurn, Asker, Bots, ChannelId, TurnWas},
+        bot::{self, Ask, AskedTurn, Asker, Bots, ChannelId, TurnWas},
         prompt_content::Prompt,
         session_commands::{BuiltInCommand, CommandSet, Hosting},
     },
@@ -132,6 +132,10 @@ impl Sessions {
         let refused = match (place, opener) {
             (Some(place), Opener::Bot(talks)) if place == *talks => return Ok(()),
             (_, Opener::Bot(_)) => "The bot's folder is a link to another.",
+            // It would lose its folder with the bot.
+            (None, _) if bot::is_on() && crate::paths::is_in_bot(folder, &self.rho_home) => {
+                "That folder is in the bot's, which goes when the bot is deleted."
+            }
             (None, _) => return Ok(()),
             (Some(BotPlace::Channel(_)), _) => {
                 "That folder is a Discord channel's. `rho bot` opens its one session."
@@ -290,7 +294,10 @@ impl Sessions {
                 session, &mut turn, &with, /*key*/ None, /*limit*/ None, by,
             );
             match entered {
-                Ok(Entered::Started(turn)) => turn,
+                Ok(Entered::Started(turn)) => {
+                    self.background_history.prompted(&session.id);
+                    turn
+                }
                 // With no key and no wake wait it starts, or is refused.
                 Ok(Entered::SentAgain(_) | Entered::BehindWakeWait) => {
                     bot.turn_was(channel, TurnWas::Unread);
@@ -308,7 +315,7 @@ impl Sessions {
             session: Arc::clone(session),
             turn,
             stopping: self.stopping.clone(),
-            pull_requests: self.pull_requests.service().clone(),
+            pull_requests: self.pull_requests.at_turn_end(),
         }
         .spawn(
             Prompt {

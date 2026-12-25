@@ -111,29 +111,38 @@ fn a_spells_request_becomes_its_push() {
     );
 }
 
-// Covers: a command allowed from the lock screen by a person who isn't told
-// that it will run again and again
+// Covers: a command or a prompt allowed from the lock screen by a person who
+// isn't told that it will run again and again, or what is sent
 // Owner: push trigger (pure).
 #[test]
 fn an_approval_says_its_reason() {
-    let check = requested(
-        1,
-        wire::Ask::Approval(wire::ApprovalAsk {
+    let check = wire::Operation::RunProcess {
+        program: "bash".into(),
+        args: vec!["-lc".to_owned()],
+        shell_command: Some("ci".to_owned()),
+        cwd: "/work".into(),
+    };
+    let send = wire::Operation::ControlSession {
+        action: wire::SessionControlAction::New,
+        session: None,
+        workspace: "/work".into(),
+        text: Some("say hello\nand wave".to_owned()),
+    };
+    for (operation, question) in [
+        (check, "Run ci (Every hour)"),
+        (
+            send,
+            "Act on a session in /work (Every hour): say hello and wave",
+        ),
+    ] {
+        let ask = wire::Ask::Approval(wire::ApprovalAsk {
             source: wire::ApprovalSource::Rho,
-            operation: wire::Operation::RunProcess {
-                program: "bash".into(),
-                args: vec!["-lc".to_owned()],
-                shell_command: Some("ci".to_owned()),
-                cwd: "/work".into(),
-            },
-            reason: "Every hour, as trigger q: say hello".to_owned(),
-        }),
-        /*held_by*/ None,
-    );
-    assert_eq!(
-        due(&check).question,
-        "Run ci (Every hour, as trigger q: say hello)"
-    );
+            operation,
+            reason: "Every hour".to_owned(),
+        });
+        let due = due(&requested(1, ask, /*held_by*/ None));
+        assert_eq!(due.question, question);
+    }
 }
 
 // Covers: content cut to fit keeps the session, request and choices, and

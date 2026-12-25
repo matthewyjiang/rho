@@ -298,6 +298,8 @@ impl Sessions {
             () = self.stopping.cancelled() => return Err(stopping()),
             reopening = self.reopening.lock(id) => reopening,
         };
+        // From before it is unloaded.
+        let open = self.begin_open();
         {
             let mut turn = session.turn();
             if !self.evict(&mut [(id, session, &mut *turn)]) {
@@ -318,7 +320,7 @@ impl Sessions {
             ..OpenWith::of_open(session, grant)
         };
         let reopened = self
-            .reopen(id, &with, FirstTurn::Daemon, /*within*/ None)
+            .reopen(&open, id, &with, FirstTurn::Daemon, /*within*/ None)
             .await;
         // Either way: a client attaching again finds the reopened session,
         // or reopens it itself and is told why it does not open. Evicted,

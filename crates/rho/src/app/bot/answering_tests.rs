@@ -2,7 +2,10 @@ use pretty_assertions::assert_eq;
 use rho_protocol::BotLevel;
 use rho_sdk::model::Message;
 
-use super::super::test_support::{has_bot, Fake, CHANNEL, JOHN, OTHER};
+use super::super::{
+    removal::Part,
+    test_support::{has_bot, Fake, CHANNEL, JOHN, OTHER},
+};
 
 use super::*;
 use crate::session::{Session, SessionMark, SessionSummary};
@@ -86,7 +89,7 @@ async fn a_channel_added_again_has_no_session() {
     let session = bots.channel_session(CHANNEL, &id);
     assert!(session.is_current());
     assert!(!bots.channel_session(OTHER, &id).is_current());
-    bots.remove_channel(CHANNEL).unwrap();
+    fake.remove(&bots, Part::Channel(CHANNEL)).await;
     assert!(!session.is_current());
     bots.add_channel(CHANNEL).await.unwrap();
     assert!(!session.is_current());
@@ -126,13 +129,13 @@ async fn a_session_that_answers_no_more_is_listed_as_done() {
     bots.set_session(CHANNEL, "first").unwrap();
     bots.set_session(CHANNEL, "second").unwrap();
     assert_eq!(listed(), ["first"], "replaced");
-    bots.remove_channel(CHANNEL).unwrap();
+    fake.remove(&bots, Part::Channel(CHANNEL)).await;
     assert_eq!(listed(), ["first", "second"], "channel removed");
     bots.add_channel(CHANNEL).await.unwrap();
     bots.set_session(CHANNEL, "second").unwrap();
     let restarted = fake.bots();
     assert_eq!(listed(), ["first"], "restarted");
-    restarted.remove().await.unwrap();
+    fake.remove(&restarted, Part::Whole).await;
     assert_eq!(listed(), ["first", "second"], "bot removed");
     std::fs::write(fake.file(), "{").unwrap();
     assert_eq!(listed(), ["first", "second"], "record unreadable");

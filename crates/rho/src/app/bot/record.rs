@@ -13,6 +13,7 @@ use super::{
     approvals::Approval,
     ids::{AccountId, ApplicationId, ChannelId, MessageId, ServerId},
     owed::{Answering, Limits, Say, Talk},
+    removal::Removal,
     service::{At, Refused, SavedTalk},
     there::FolderThere,
 };
@@ -65,6 +66,9 @@ impl From<Level> for BotLevel {
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub(super) struct Record {
     pub(super) bot: Option<Bot>,
+    /// What was removed and is still to be deleted.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) removal: Option<Removal>,
 }
 
 impl Record {

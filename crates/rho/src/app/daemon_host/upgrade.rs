@@ -8,8 +8,9 @@
 //! [`Executable::probe`]); from then on `rho/daemon/status` reports the
 //! upgrade pending, and the daemon keeps serving and taking new work until a
 //! check finds nothing the restart would cut short: no job in progress, no
-//! login, runtime install or guest pack install under way, and no loaded
-//! session with work of its own (see `Sessions::upgrade_blockers`). Jobs
+//! login, runtime install or guest pack install under way, no session being
+//! opened, and no loaded session with work of its own (see
+//! `Sessions::being_opened` and `Sessions::upgrade_blockers`). Jobs
 //! waiting for input count as in progress until a restarted daemon can ask
 //! again (#1660, #1661).
 //!

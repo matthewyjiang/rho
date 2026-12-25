@@ -46,7 +46,8 @@ use crate::{
     },
     session::{
         catalog::{self, CatalogError},
-        ExactDelete, NoSessionFound, Session as StoredSession, SessionOrigin, SessionSummary,
+        DeleteOptions, ExactDelete, NoSessionFound, Session as StoredSession, SessionOrigin,
+        SessionSummary,
     },
     sqlite_support::extended_code,
 };
@@ -275,15 +276,21 @@ impl Sessions {
                 None,
             ));
         }
+        // Stopping its work ends the runs too, as its runtime is torn down. One
+        // still marked as running then, or that no loaded session has, was left
+        // by a crash: whoever runs one holds the session that started it.
+        let options = DeleteOptions {
+            force: params.work == wire::DeleteWork::Stop,
+        };
         // The store's refusals, checked while the sessions are still loaded,
         // whose leases on their files it skips: only those, since another
         // process may hold the session's file while the daemon has it
         // unloaded.
         {
-            let id = id.clone();
+            let (id, options) = (id.clone(), options.clone());
             let open: Vec<String> = holds.iter().map(|(hold, _)| hold.id.to_string()).collect();
             store_blocking("check the session's delete", move || {
-                StoredSession::check_delete_exact(id.as_str(), &open)
+                StoredSession::check_delete_exact(id.as_str(), &options, &open)
             })
             .await?;
         }
@@ -330,7 +337,7 @@ impl Sessions {
         let deleted = {
             let id = id.clone();
             store_blocking("delete the session", move || {
-                StoredSession::delete_exact(id.as_str())
+                StoredSession::delete_exact(id.as_str(), options)
             })
             .await
         };
@@ -375,9 +382,10 @@ impl Sessions {
         for gone in &gone {
             self.forget_session(gone);
             if let Some(bot) = &self.bot {
-                bot.forget_chat(gone);
+                bot.forget_session(gone);
             }
         }
+        self.to_clear.notify_one();
         tracing::info!(session = %id, child_sessions = child_sessions.len(), "deleted session");
         Ok(SessionDeleteResponse {})
     }

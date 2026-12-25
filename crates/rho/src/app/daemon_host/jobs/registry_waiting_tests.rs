@@ -374,7 +374,7 @@ fn a_later_daemon_knows_what_waits_and_what_push_is_due() {
     let due = last.end_grace(&job, /*send*/ true);
     assert_eq!(due.map(|due| due.question), Some("b".to_owned()));
 
-    last.forget_session(&session);
+    last.forget_session(&session).unwrap();
     assert_eq!(
         open().get(&job).unwrap().waiting,
         WaitingOnSurfaces::default()

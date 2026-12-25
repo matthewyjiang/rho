@@ -9,7 +9,9 @@ use std::{
     time::Duration,
 };
 
-use rho_protocol::{JobState, SessionId, Trigger, TriggerList, TriggerRunAnswer, TriggerTarget};
+use rho_protocol::{
+    JobState, SessionId, Trigger, TriggerList, TriggerRunAnswer, TriggerTarget, TurnId,
+};
 use rho_sdk::{ProcessEnvironment, ProcessExecution};
 use tokio::sync::{broadcast, watch, Notify};
 
@@ -21,7 +23,7 @@ use super::{
     delivery::TriggerInbox,
     record::{By, Check, Refused},
     rights::{Act, Rights},
-    run::{Opened, Run},
+    run::{Opened, Run, RunTurn},
     store::Store,
 };
 
@@ -58,6 +60,9 @@ pub(crate) trait TriggerHost: Send + Sync {
 
     /// `output.max_output_bytes`, as the settings have it now.
     fn max_output_bytes(&self) -> usize;
+
+    /// `session`'s last turn, if Rho stopped during it.
+    fn cut_off_turn(&self, session: &SessionId) -> Option<TurnId>;
 
     /// `session`'s rights over others; `None` for one it does not know.
     fn rights(&self, session: &SessionId) -> Option<Rights>;
@@ -321,11 +326,13 @@ impl Triggers {
     }
 
     /// Runs the trigger `name` now, with `text` in place of its check, and
-    /// says which session has the run once there is one.
+    /// says which session has the run once there is one. A person is not held
+    /// up by a session that could not be opened before.
     pub(crate) async fn run(
         &self,
         name: &str,
         text: Option<&str>,
+        by: By<'_>,
     ) -> Result<TriggerRunAnswer, Refused> {
         let started = unix_now_secs();
         let max_bytes = self.0.host.max_output_bytes();
@@ -335,7 +342,13 @@ impl Triggers {
             TriggerTarget::Session { session } => self.is_busy(&session),
             _ => false,
         };
-        match self.change(|book| book.run(name, text, max_bytes, started))? {
+        let run = |book: &mut Book| {
+            if by == By::Person {
+                book.end_wait(name);
+            }
+            book.run(name, text, max_bytes, started)
+        };
+        match self.change(run)? {
             Step::Waits(name) => self.tell_arrived(&name),
             Step::Check(check) => match self.check(check).await? {
                 Checked::Waits => {}
@@ -458,13 +471,13 @@ impl Triggers {
 
     /// The session of the run of `name` is about to be opened.
     pub(crate) fn opening(&self, name: &str) {
-        self.record(|book| book.opening(name));
+        self.record(|book| book.opening(name, unix_now_secs()));
     }
 
     /// What came of opening the session of the run of `name`.
     pub(crate) fn opened(&self, name: &str, opened: Opened) {
         let is_there = matches!(opened, Opened::Session(_));
-        self.record(|book| book.opened(name, opened));
+        self.record(|book| book.opened(name, opened, unix_now_secs()));
         if is_there {
             self.tell_arrived(name);
         }
@@ -491,6 +504,30 @@ impl Triggers {
 
     pub(super) fn taken(&self, session: &SessionId, runs: &[Run]) {
         self.record(|book| book.taken(session, runs));
+    }
+
+    /// The turn of `session` under way ended so.
+    pub(super) fn turn_ended(&self, session: &SessionId, turn: &RunTurn) {
+        // Asked at the end of each turn.
+        if self.book().is_read_in(session) {
+            self.record(|book| book.turn_ended(session, turn));
+        }
+    }
+
+    /// Finds the runs whose turn was cut off as Rho last stopped, which their
+    /// sessions' jobs say. Call once, as Rho starts, before any is continued.
+    pub(crate) fn find_cut_off(&self) {
+        for session in self.sessions() {
+            if let Some(turn) = self.0.host.cut_off_turn(&session) {
+                self.turn_ended(&session, &RunTurn::CutOff(turn));
+            }
+        }
+    }
+
+    /// Rho continues `turn`, which its stop cut off: how that ends is how the
+    /// turn ended for the runs it read.
+    pub(crate) fn continued(&self, turn: &TurnId) {
+        self.record(|book| book.continued(turn));
     }
 
     /// `by` sent `session` a message: after a person's, its agent may add

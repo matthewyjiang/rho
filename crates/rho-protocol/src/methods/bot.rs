@@ -33,11 +33,19 @@ pub const BOT_OPEN: &str = "rho/bot/open";
 /// refused.
 pub const BOT_DISCORD_ADD: &str = "rho/bot/discord/add";
 
-/// Take the bot off Discord, with its token and channels. The bot stays, and
-/// so does its private chat.
+/// Read what deleting the bot, or a part of it, would delete: what to show
+/// before [`BOT_REMOVE`], [`BOT_DISCORD_REMOVE`] or [`BOT_CHANNEL_REMOVE`].
+pub const BOT_REMOVAL: &str = "rho/bot/removal";
+
+/// Take the bot off Discord, and delete its token and all that
+/// [`BOT_CHANNEL_REMOVE`] deletes of each channel. The bot stays, and so do
+/// its private chat and its memory.
 pub const BOT_DISCORD_REMOVE: &str = "rho/bot/discord/remove";
 
-/// Remove the bot, with its private chat, its token and its channels.
+/// Delete the bot and everything Rho holds of it: its private chat, its
+/// memory, its folder, and all that [`BOT_DISCORD_REMOVE`] deletes. Sessions
+/// it started stay. It answers once all is deleted. What fails is tried again,
+/// after a restart too, and [`BotState::removal_waits`] says why meanwhile.
 pub const BOT_REMOVE: &str = "rho/bot/remove";
 
 /// List the channels the bot can see on its servers.
@@ -46,7 +54,8 @@ pub const BOT_CHANNELS: &str = "rho/bot/channels";
 /// Add a channel, in which only the bot's owner may ask at first.
 pub const BOT_CHANNEL_ADD: &str = "rho/bot/channel/add";
 
-/// Remove a channel.
+/// Remove a channel, and delete its conversations and its folder. The bot's
+/// memory stays, which it has for all its channels.
 pub const BOT_CHANNEL_REMOVE: &str = "rho/bot/channel/remove";
 
 /// List who wrote in an added channel of late, with everyone who has a
@@ -74,12 +83,16 @@ pub const BOT_CHANGED: &str = "rho/bot/changed";
 pub struct BotState {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub bot: Option<Bot>,
+    /// Why Rho couldn't delete all of the bot, or of a part of it, yet, for
+    /// the person. While it is there, no bot, Discord or channel can be added.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub removal_waits: Option<String>,
 }
 
 impl BotState {
     /// Builds it from each of its fields.
-    pub fn new(bot: Option<Bot>) -> Self {
-        Self { bot }
+    pub fn new(bot: Option<Bot>, removal_waits: Option<String>) -> Self {
+        Self { bot, removal_waits }
     }
 }
 
@@ -431,6 +444,74 @@ impl BotDiscordAddParams {
     /// Builds it from each of its fields.
     pub fn new(token: SecretValue) -> Self {
         Self { token }
+    }
+}
+
+/// The bot, or a part of it that can be deleted by itself.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+#[non_exhaustive]
+pub enum BotPart {
+    /// As [`BOT_REMOVE`] deletes it.
+    Whole,
+    /// As [`BOT_DISCORD_REMOVE`] deletes it.
+    Discord,
+    /// As [`BOT_CHANNEL_REMOVE`] deletes it.
+    Channel { channel: String },
+}
+
+/// Params of [`BOT_REMOVAL`].
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[non_exhaustive]
+pub struct BotRemovalParams {
+    pub part: BotPart,
+}
+
+impl BotRemovalParams {
+    /// Builds it from each of its fields.
+    pub fn new(part: BotPart) -> Self {
+        Self { part }
+    }
+}
+
+/// What deleting a [`BotPart`] would delete: the result of [`BOT_REMOVAL`].
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[non_exhaustive]
+pub struct BotRemoval {
+    /// Its private chat.
+    pub chat: bool,
+    /// How many conversations in channels, earlier ones included.
+    pub channel_conversations: u64,
+    /// Its `MEMORY.md`.
+    pub memory: bool,
+    /// Its Discord token.
+    pub token: bool,
+    /// Some of the files in the folder that goes which Rho didn't put there,
+    /// by their path in it.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub files: Vec<String>,
+    /// How many such files there are.
+    pub file_count: u64,
+}
+
+impl BotRemoval {
+    /// Builds it from each of its fields.
+    pub fn new(
+        chat: bool,
+        channel_conversations: u64,
+        memory: bool,
+        token: bool,
+        files: Vec<String>,
+        file_count: u64,
+    ) -> Self {
+        Self {
+            chat,
+            channel_conversations,
+            memory,
+            token,
+            files,
+            file_count,
+        }
     }
 }
 

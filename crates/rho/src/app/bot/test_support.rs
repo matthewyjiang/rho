@@ -10,7 +10,7 @@ use std::{
 };
 
 use rho_protocol::SecretValue;
-use rho_providers::credentials::MemoryCredentialStore;
+use rho_providers::credentials::{CredentialStore as _, MemoryCredentialStore};
 use serde_json::{json, Value};
 use tokio::{
     io::{AsyncBufReadExt as _, AsyncReadExt as _, AsyncWriteExt as _, BufReader},
@@ -22,7 +22,9 @@ use super::{
     discord::{gateway::Event, wire::Guild, Hosts},
     ids::{AccountId, ChannelId, MessageId},
     record::{Ask, Level},
+    removal::Part,
     service::{Bots, Refused},
+    setup::TOKEN as ACCOUNT,
 };
 use crate::permission::PermissionMode;
 
@@ -162,7 +164,7 @@ impl Fake {
     }
 
     /// The daemon's bot, as one that starts finds it.
-    pub(super) fn bots(&self) -> Bots {
+    pub(in crate::app) fn bots(&self) -> Bots {
         Bots::at(
             Hosts::fake(self.address),
             &self.state_dir(),
@@ -183,6 +185,17 @@ impl Fake {
         bots.set_level(CHANNEL, JOHN, ask).await.unwrap();
         self.world().asked.clear();
         bots
+    }
+
+    /// Whether a token is saved.
+    pub(in crate::app) fn has_token(&self) -> bool {
+        self.credentials.get_secret(ACCOUNT).unwrap().is_some()
+    }
+
+    /// Removes `part`, as if all of it were deleted.
+    pub(super) async fn remove(&self, bots: &Bots, part: Part) {
+        bots.begin_removal(part).await.unwrap();
+        bots.end_removal(Ok(())).unwrap();
     }
 
     /// John asks for work in the channel.

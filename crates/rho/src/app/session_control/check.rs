@@ -81,6 +81,10 @@ pub(crate) struct ActedOn {
     /// What it sends: the first prompt, the prompt's or steer's text, or
     /// the answer with the request it answers.
     pub(crate) text: Option<String>,
+    /// How a session it starts runs, where the call says so
+    /// ([`NewParams::setup`]). Kept out of `text`, which the caller writes,
+    /// so no prompt can pass for it.
+    pub(crate) setup: Option<String>,
 }
 
 impl Checked {
@@ -137,6 +141,7 @@ impl SessionControl {
                 session: Some(at.shown()),
                 workspace,
                 text,
+                setup: None,
             })
         };
         let (call, acted_on) = match action {
@@ -207,6 +212,7 @@ impl SessionControl {
                     session: None,
                     workspace: workspace.path().to_path_buf(),
                     text: Some(params.prompt.clone()),
+                    setup: params.setup(),
                 });
                 let call = CheckedCall::New {
                     params,

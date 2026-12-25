@@ -2296,6 +2296,54 @@
       ],
       "type": "object"
     },
+    "BotPart": {
+      "description": "The bot, or a part of it that can be deleted by itself.",
+      "oneOf": [
+        {
+          "description": "As [`BOT_REMOVE`] deletes it.",
+          "properties": {
+            "kind": {
+              "const": "whole",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "As [`BOT_DISCORD_REMOVE`] deletes it.",
+          "properties": {
+            "kind": {
+              "const": "discord",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "As [`BOT_CHANNEL_REMOVE`] deletes it.",
+          "properties": {
+            "channel": {
+              "type": "string"
+            },
+            "kind": {
+              "const": "channel",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "channel"
+          ],
+          "type": "object"
+        }
+      ]
+    },
     "BotReadTool": {
       "anyOf": [
         {
@@ -2313,6 +2361,62 @@
         }
       ],
       "description": "A tool that reads for a channel. Protocol minors may add tools."
+    },
+    "BotRemoval": {
+      "description": "What deleting a [`BotPart`] would delete: the result of [`BOT_REMOVAL`].",
+      "properties": {
+        "channel_conversations": {
+          "description": "How many conversations in channels, earlier ones included.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "chat": {
+          "description": "Its private chat.",
+          "type": "boolean"
+        },
+        "file_count": {
+          "description": "How many such files there are.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "files": {
+          "description": "Some of the files in the folder that goes which Rho didn't put there,\nby their path in it.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "memory": {
+          "description": "Its `MEMORY.md`.",
+          "type": "boolean"
+        },
+        "token": {
+          "description": "Its Discord token.",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "chat",
+        "channel_conversations",
+        "memory",
+        "token",
+        "file_count"
+      ],
+      "type": "object"
+    },
+    "BotRemovalParams": {
+      "description": "Params of [`BOT_REMOVAL`].",
+      "properties": {
+        "part": {
+          "$ref": "#/$defs/BotPart"
+        }
+      },
+      "required": [
+        "part"
+      ],
+      "type": "object"
     },
     "BotRemoveParams": {
       "description": "Params of [`BOT_REMOVE`].",
@@ -2380,6 +2484,13 @@
             {
               "type": "null"
             }
+          ]
+        },
+        "removal_waits": {
+          "description": "Why Rho couldn't delete all of the bot, or of a part of it, yet, for\nthe person. While it is there, no bot, Discord or channel can be added.",
+          "type": [
+            "string",
+            "null"
           ]
         }
       },
@@ -6090,7 +6201,7 @@
           "description": "Which daemon answered, as [`HelloAnswer::identity`] says. Absent from\na daemon that predates it.\n\n# Next major\n\nNEXT_MAJOR(rho-protocol): add clients, network and a required identity to DaemonStatus and remove DaemonStatusAnswer, StatusAnswered and Service::answer_status.\n\n[`DaemonStatus`] cannot take a field in a minor, so the identity\ntravels here, optional, until then. [`crate::serve_connection`]\nfills it from [`crate::Service::identity`] when\n[`crate::Service::answer_status`] left it empty."
         },
         "in_progress": {
-          "description": "How many things stopping or restarting the daemon would interrupt:\nthe jobs counted in `jobs`, logins, runtime installs\n([`super::RUNTIME_INSTALL`]) and guest pack installs\n([`super::GUEST_INSTALL`]) under way, and sessions with work of\ntheir own, such as a background process. Zero is what the daemon\nwaits for before it upgrades in place.",
+          "description": "How many things stopping or restarting the daemon would interrupt:\nthe jobs counted in `jobs`, logins, runtime installs\n([`super::RUNTIME_INSTALL`]) and guest pack installs\n([`super::GUEST_INSTALL`]) under way, sessions being opened, and\nsessions with work of their own, such as a background process. Zero\nis what the daemon waits for before it upgrades in place.",
           "format": "uint64",
           "minimum": 0,
           "type": "integer"
@@ -12692,6 +12803,17 @@
           ],
           "description": "What keeps it from running, or kept its last run from a session."
         },
+        "last_failure": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/TriggerFailure"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The last run whose turn failed, for a day, also when a later one went\nwell."
+        },
         "last_run": {
           "anyOf": [
             {
@@ -17035,7 +17157,7 @@
           "type": "object"
         },
         {
-          "description": "Act on another agent session: `session` is the session the tool\nacts on, absent for one it starts, `workspace` that session's\nworkspace, and `text` what it sends, absent for a cancel.",
+          "description": "Act on another agent session: `session` is the session the tool\nacts on, absent for one it starts, `workspace` that session's\nworkspace, and `text` what it sends. `new`, `prompt`,\n`steer` or `answer` without `text` starts neither a session nor a turn,\nsuch as pausing a trigger that sends there: the ask's `reason` says what\nis done.",
           "properties": {
             "action": {
               "$ref": "#/$defs/SessionControlAction"
@@ -25101,7 +25223,7 @@
               "type": "null"
             }
           ],
-          "description": "The permission mode the session opens in, in place of the one its\nconfig or its starter's choice would give it\n([`super::SessionChange::StartedSessionPermissionMode`]); absent,\nthat one. Checked as [`super::SessionChange::PermissionMode`] is on\nan open session: a mode its runtime does not take, such as one\nstricter than Bypass on Devin, is\n[`crate::ErrorCode::PermissionModeUnsupported`] naming the modes it\ntakes ([`super::RuntimeInfo::permission_modes`] lists them first),\n[`crate::ErrorCode::SessionOpenFailed`] from a daemon of an earlier\nminor, as is the config's mode when it names none, and one more\npermissive\nthan its grant allows ([`super::SessionGrant::max_permission_mode`],\nas a linked machine's grant caps it) is\n[`crate::ErrorCode::InvalidParams`]. A linked machine, which changes\nno session's mode, opens one only in a mode no more permissive than\nthe session would open in without it; a looser one is\n[`crate::ErrorCode::InvalidParams`], and one the session's runtime\ndoes not take is [`crate::ErrorCode::SessionOpenFailed`], once the\nsession opened in its config's mode, which the runtime must take. A\nrefused open leaves no session, though a worktree added for it\nstays. A daemon that does not name\n[`super::DaemonFeature::NewSessionPermissionMode`]\nignores it and opens the session in that other mode, which the\nanswer's options show."
+          "description": "The permission mode the session opens in, in place of the one its\nconfig or its starter's choice would give it\n([`super::SessionChange::StartedSessionPermissionMode`]); absent,\nthat one. Checked as [`super::SessionChange::PermissionMode`] is on\nan open session: a mode its runtime does not take, such as one\nstricter than Bypass on Devin, is\n[`crate::ErrorCode::PermissionModeUnsupported`] naming the modes it\ntakes ([`super::RuntimeInfo::permission_modes`] lists them first),\n[`crate::ErrorCode::SessionOpenFailed`] from a daemon of an earlier\nminor, as is the config's mode when it names none, and one more\npermissive\nthan its grant allows ([`super::SessionGrant::max_permission_mode`],\nas a linked machine's grant caps it) is\n[`crate::ErrorCode::InvalidParams`]. A linked machine, which changes\nno session's mode, opens one only in a mode no more permissive than\nthe session would open in without it; a looser one is\n[`crate::ErrorCode::InvalidParams`], and one the session's runtime\ndoes not take is [`crate::ErrorCode::SessionOpenFailed`], once the\nsession opened in its config's mode, which the runtime must take. A\nrefused open leaves no session, nor a worktree added for it.\nA daemon that does not name\n[`super::DaemonFeature::NewSessionPermissionMode`]\nignores it and opens the session in that other mode, which the\nanswer's options show."
         },
         "runtime": {
           "anyOf": [
@@ -30530,6 +30652,25 @@
       ],
       "type": "object"
     },
+    "TriggerFailure": {
+      "description": "A run of a trigger whose turn did not finish: it failed, ran past its\nlimit, or Rho stopped during it. One that Rho continues after a restart ends\nas the continuation does.",
+      "properties": {
+        "at": {
+          "description": "When the run started, in Unix seconds, as in [`TriggerRun::at`].",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "session": {
+          "$ref": "#/$defs/SessionId"
+        }
+      },
+      "required": [
+        "at",
+        "session"
+      ],
+      "type": "object"
+    },
     "TriggerHold": {
       "anyOf": [
         {
@@ -33851,6 +33992,14 @@
       },
       "result": {
         "$ref": "#/$defs/BotOpenResponse"
+      }
+    },
+    "rho/bot/removal": {
+      "params": {
+        "$ref": "#/$defs/BotRemovalParams"
+      },
+      "result": {
+        "$ref": "#/$defs/BotRemoval"
       }
     },
     "rho/bot/remove": {

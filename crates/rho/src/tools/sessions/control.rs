@@ -13,12 +13,12 @@
 //! a session it starts records this one as its parent. The core checks a
 //! call before anyone is asked to approve it; acting calls then ask for the
 //! session-control capability naming the action, the session, its workspace,
-//! and the text sent. Watching calls ask for the read of the session store
-//! that searching history asks for, since they show other sessions'
-//! transcripts. The core reaches only a daemon already running: a tool call
-//! never starts one. An approval of a call on another machine names it: a
-//! session by its qualified id, `<machine>:<id>`, and a workspace as
-//! `@<machine>:<path>`.
+//! the text sent, and for a session it starts, how it runs. Watching calls
+//! ask for the read of the session store that searching history asks for,
+//! since they show other sessions' transcripts. The core reaches only a
+//! daemon already running: a tool call never starts one. An approval of a
+//! call on another machine names it: a session by its qualified id,
+//! `<machine>:<id>`, and a workspace as `@<machine>:<path>`.
 
 use std::{
     collections::BTreeMap,
@@ -175,19 +175,18 @@ pub(super) async fn prepare<'a>(
     }
     // Another machine's daemon tells this one of no turn yet.
     let told = told && !checked.remote();
-    let source = CapabilitySource::built_in_tool(crate::session::search::TOOL_NAME);
     let (capability, metadata) = match checked.acted_on() {
         None => {
             let root = root
                 .clone()
                 .map_err(|message| ToolError::new(ToolErrorKind::Execution, message))?;
             (
-                CapabilityRequest::read_path(root, PathScope::UnrestrictedFilesystem, source),
+                CapabilityRequest::read_path(root, PathScope::UnrestrictedFilesystem, source()),
                 metadata(action, None, None, None),
             )
         }
         Some(acted_on) => (
-            CapabilityRequest::session_control(capability_target(acted_on)?, source),
+            capability(acted_on)?,
             metadata(
                 action,
                 acted_on.machine.as_deref(),
@@ -287,20 +286,22 @@ pub(in crate::tools) async fn trigger_target(
 }
 
 /// What pausing or removing a trigger that sends to `target` asks `session`
-/// to approve. `act` says what is done, in place of the prompt, so allowing
-/// it for the session doesn't allow a run as well. No session starts, so the
-/// folder may be gone.
+/// to approve. It sends nothing, so it has no text; the request's purpose says
+/// what is done. No session starts, so the folder may be gone.
 pub(in crate::tools) async fn ended_trigger_target(
     session: &SessionId,
     environment: &SessionEnvironment,
     target: &TriggerTarget,
-    act: &str,
 ) -> Result<SessionControlTarget, ToolError> {
-    let TriggerTarget::Workspace { path } = target else {
-        return trigger_target(session, environment, target, act).await;
+    let mut ended = if let TriggerTarget::Workspace { path } = target {
+        let workspace = path.canonicalize().unwrap_or_else(|_| path.clone());
+        SessionControlTarget::start(workspace, String::new())
+    } else {
+        // Checked as a prompt there would be, which is never empty.
+        trigger_target(session, environment, target, "nothing").await?
     };
-    let workspace = path.canonicalize().unwrap_or_else(|_| path.clone());
-    Ok(SessionControlTarget::start(workspace, act))
+    ended.text = None;
+    Ok(ended)
 }
 
 /// Adds the core's actions to the history `schema`, with each action's
@@ -513,6 +514,21 @@ fn inline_refs(value: &mut Value, defs: &Value) {
         Value::Array(items) => items.iter_mut().for_each(|item| inline_refs(item, defs)),
         _ => {}
     }
+}
+
+/// The tool as an approval names it.
+fn source() -> CapabilitySource {
+    CapabilitySource::built_in_tool(crate::session::search::TOOL_NAME)
+}
+
+/// What a person who allows a call on `acted_on` allows, for this call or, as
+/// "Allow for session", for each like it.
+fn capability(acted_on: &ActedOn) -> Result<CapabilityRequest, ToolError> {
+    let request = CapabilityRequest::session_control(capability_target(acted_on)?, source());
+    Ok(match &acted_on.setup {
+        Some(setup) => request.with_purpose(setup),
+        None => request,
+    })
 }
 
 /// The capability target an approval names for `acted_on`, its workspace

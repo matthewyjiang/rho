@@ -347,6 +347,16 @@ fn remember_appends_instructions_without_model_turn() {
     assert_pass("remember_instruction");
 }
 
+// Covers: in a folder of worktrees made for another folder, whose AGENTS.md
+// applies there, `/remember` says so and writes none; `/remember global`
+// still works. Otherwise it reports an instruction as saved that no later
+// session reads, in a file that keeps the folder from cleanup.
+// Owner: interactive TUI command lifecycle and filesystem effects.
+#[test]
+fn remember_refuses_where_another_folders_instructions_apply() {
+    assert_pass("remember_refused");
+}
+
 // Covers: model-scoped prompt switches are visible and invalid files do not
 // interrupt the interactive session. Owner: interactive TUI lifecycle.
 #[test]

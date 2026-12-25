@@ -127,10 +127,12 @@ async fn tools_list_validates_only_selected_output_schemas() {
             McpToolFilter {
                 allow: vec!["count".into()],
                 deny: vec![],
+                ..McpToolFilter::default()
             },
             McpToolFilter {
                 allow: vec!["count".into(), "broken".into()],
                 deny: vec!["broken".into()],
+                ..McpToolFilter::default()
             },
         ] {
             let discovered = list_tool_definitions(

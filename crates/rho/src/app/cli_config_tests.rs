@@ -969,6 +969,36 @@ fn validate_cli_refuses_session_flags_with_a_detached_run() {
     assert_eq!(found, expected);
 }
 
+// Covers: a trigger whose runs get another permission mode or agent than the
+// flags beside `rho triggers` say
+// Owner: cli config validation
+#[test]
+fn validate_cli_refuses_session_flags_with_triggers() {
+    let refused = |args: &str| {
+        let cli = Cli::try_parse_from(args.split(' ')).unwrap();
+        validate(&cli).err().map(|error| error.to_string())
+    };
+    let refusal = |flags: &str| {
+        Some(format!(
+            "rho triggers does not take {flags}: the sessions triggers open use the workspace's config"
+        ))
+    };
+    for (args, expected) in [
+        ("rho triggers", None),
+        ("rho triggers add x hi --session ab", None),
+        (
+            "rho --permission-mode plan triggers add --agent a x hi",
+            refusal("--permission-mode, --agent"),
+        ),
+        (
+            "rho --no-tools --minimal triggers",
+            refusal("--no-tools, --minimal"),
+        ),
+    ] {
+        pretty_assertions::assert_eq!(refused(args), expected, "{args}");
+    }
+}
+
 // Covers: `rho login --config` and `rho acp --login --config` are
 // refused, since the daemon saves under its own config and would ignore the
 // file; plain `rho login` still runs.

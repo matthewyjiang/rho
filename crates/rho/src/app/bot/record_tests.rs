@@ -122,7 +122,10 @@ fn only_its_own_session_is_a_talk() {
     let mut pip = Bot::new("Pip".to_owned(), BotFace::default());
     pip.chat = Some("chat".to_owned());
     pip.discord = Some(discord);
-    let record = Record { bot: Some(pip) };
+    let record = Record {
+        bot: Some(pip),
+        removal: None,
+    };
     let talk = |channel: Option<&str>| {
         let (bot, channel) = ("Pip".to_owned(), channel.map(str::to_owned));
         Some(SavedTalk { bot, channel })
