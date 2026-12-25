@@ -14,6 +14,7 @@ mod basic_steps;
 mod boundary_notifications;
 mod calibrated_context;
 mod changelog;
+mod child_sessions;
 mod code_wrap;
 mod codemode_stream;
 mod command_palette;
@@ -87,6 +88,8 @@ mod first_run;
 #[cfg(unix)]
 mod header_hints;
 mod hooks;
+#[cfg(unix)]
+mod hooks_trust;
 mod hover_clicks;
 mod init_command;
 mod inline_choice_click;
@@ -440,6 +443,8 @@ const ALL_SCENARIOS: &[Scenario] = &[
     pull_request_view::SCENARIO,
     #[cfg(unix)]
     pull_request_view::LIST,
+    #[cfg(unix)]
+    pull_request_view::FOLDER,
     status_clicks::STATUSLINE_NO_REASONING_CLICK_SCENARIO,
     status_clicks::ATTACHMENT_CLICK_REMOVE_SCENARIO,
     Scenario::new(
@@ -604,6 +609,8 @@ const ALL_SCENARIOS: &[Scenario] = &[
     #[cfg(unix)]
     daemon_reports::SCENARIO,
     #[cfg(unix)]
+    hooks_trust::SCENARIO,
+    #[cfg(unix)]
     daemon_tree::SCENARIO,
     #[cfg(unix)]
     daemon_rewind::SCENARIO,
@@ -673,6 +680,7 @@ const ALL_SCENARIOS: &[Scenario] = &[
     session_commands::SCENARIO,
     sessions_tool::SESSIONS_TOOL_SCENARIO,
     sessions_control::SESSIONS_CONTROL_SCENARIO,
+    child_sessions::SCENARIO,
     tool_card_output::TOOL_CARD_OUTPUT_SCENARIO,
     Scenario::new(
         "open_model_picker",

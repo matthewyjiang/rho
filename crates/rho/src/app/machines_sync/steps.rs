@@ -108,7 +108,7 @@ impl View {
             client.request::<MeshList>(&mesh),
         );
         let setup = setup?;
-        let settings = schema?.schema.settings;
+        let settings = schema?;
         let (this_machine, machines) = match mesh {
             Ok(mesh) => (mesh.this_machine, Ok(mesh.machines)),
             // Who syncs is known all the same, by id, and can stop.

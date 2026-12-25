@@ -18,7 +18,7 @@ If `config.toml` links to a file in a read-only folder, such as the Nix store, R
 
 | 2.x key | Rho 3 location |
 | --- | --- |
-| Every `[display]` key except `theme` | Top level of `clients/tui.toml` |
+| Every `[display]` key except `theme` and `cache_miss_notices` | Top level of `clients/tui.toml` |
 | Top-level `zen_mode`, `show_reasoning_output`, `max_tool_output_lines`, `check_for_updates` | Top level of `clients/tui.toml` |
 | `behavior.check_for_updates`, `keybindings.editing_mode` | Top level of `clients/tui.toml` |
 | `display.theme`, `[keybindings]` chords | `tui.toml` |
@@ -30,7 +30,7 @@ If `config.toml` links to a file in a read-only folder, such as the Nix store, R
 | `web_search_*_api_key`, `web_search.*_api_key` | The [credential store](/authentication-and-models#where-credentials-live) |
 | `web_search.hosted`, `web_search.provider`, `web_search_provider` | `web_search.mode` and `web_search.backend` |
 | `edit_tool = "hashline"`, in `[behavior]` or a custom provider | `edit_tool = "str_replace"` |
-| `behavior.experimental_workspace_rewind` | Removed |
+| `behavior.experimental_workspace_rewind`, `display.cache_miss_notices` | Removed |
 
 - Rho first backs up each file it rewrites as `<name>.2x.bak`, or `<name>.2x.bak.1` and so on if a backup exists. A backup keeps any plaintext web-search keys, so delete it once the upgrade looks right. While Rho cannot write `config.toml`, a backup you deleted comes back at the next start.
 - `hosted = true` with `provider = "disabled"` becomes `mode = "off"`.
@@ -73,7 +73,6 @@ output_streaming = "live"
 show_header_hints = true
 notifications = true
 window_title = true
-cache_miss_notices = false
 max_tool_output_lines = 10
 prompt_history_limit = 1000
 editing_mode = "default"
@@ -144,7 +143,7 @@ If the file changes during those two seconds, Rho then needs only a quarter of a
 | Tools | Inline shell, edit tool, RTK, codemode, web search, SpaceXSI image generation |
 | Git | Where session worktrees start |
 | Notifications | How long a request waits before its push notification goes |
-| Display | The TUI's own settings in `clients/tui.toml`: zen mode, reasoning display, output streaming, header hints, notifications, window title, cache miss notices, collapsed tool-output lines, prompt history, editing mode, update check |
+| Display | The TUI's own settings in `clients/tui.toml`: zen mode, reasoning display, output streaming, header hints, notifications, window title, collapsed tool-output lines, prompt history, editing mode, update check |
 
 A change the daemon refuses shows why under the list, and nothing is saved.
 
@@ -160,8 +159,6 @@ When a change applies:
 - Restart: hand edits to `tui.toml`, the keybindings and the theme. `/theme` applies and saves a theme at once.
 
 `/advisor` turns the advisor on or off, and `/advisor model` picks its model. See [Advisor mode](/configuration/advisor-mode).
-
-When `cache_miss_notices` is on, a completed turn that re-billed a large uncached prompt, over 20K tokens or $0.10, inserts a transcript notice. `/info` always shows session and latest-request cache hit rates, plus re-billed totals once misses were counted.
 
 `show_header_hints` controls the keyboard hint block under the session header. It defaults to on. Turning it off hides the shortcut list; a signed-out session still shows its `/login` hints.
 
@@ -429,7 +426,7 @@ Checkpoints capture original file contents for `write` and the selected native e
 
 Checkpoint journals live at `<session>/workspace-checkpoints/checkpoints.jsonl`. The per-file capture budget is **2 MiB**: larger files are marked unsupported, and a transcript notice names the budget, limit, and file size. The serialized per-session journal budget is **64 MiB**: a turn that would exceed it is not appended, and a visible notice names the budget, limit, requested total, and turn size. Further capture pauses for that running session; earlier turns remain rewindable. See [workspace checkpoints](/sessions#workspace-checkpoints) for storage and privacy details.
 
-`trust_project_hooks` lets sessions run the hooks in a project's `.rho/hooks.toml`, for every project on this machine. It is off until you set it, and until it is on, a project's hooks that block commands don't run either. A change applies to sessions opened afterwards, and `RHO_TRUST_PROJECT_HOOKS` overrides it for the sessions you open with it. See [Trust](/hooks/protocol#trust). Rho 3.32.0 and earlier refuse a `config.toml` with this key: remove the line after a downgrade.
+`trust_project_hooks` lets sessions run the hooks in a project's `.rho/hooks.toml`, for every project on this machine. It is off until you set it, in `/hooks`, `/config`, or here, and until it is on, a project's hooks that block commands don't run either. A change applies to sessions opened afterwards, and `RHO_TRUST_PROJECT_HOOKS` overrides it for the sessions you open with it. See [Trust](/hooks/protocol#trust). Rho 3.32.0 and earlier refuse a `config.toml` with this key: remove the line after a downgrade.
 
 `advisor_mode` controls whether the advisor tool is available. It defaults to `false`. See [Advisor mode](/configuration/advisor-mode).
 
@@ -500,7 +497,7 @@ mode = "on" # or "only"
 
 `/codemode on|only` changes the next model request without rebuilding the runtime and saves the preference. Neither mode is a permission level: nested calls inherit `permission_mode`. MCP tools, OpenAPI tools and rarely used built-ins (`workflow`, `rho`, the browser) are script-only in both modes. Top-level `tool_search` returns its matches' full argument schemas for the model to call through `codemode`; it never changes the declared tools. See [Codemode](/tools-workspace/codemode).
 
-Scripts call one tool with `call_tool(name, args)` or run independent calls concurrently with `call_tools([(name, args), ...])`, which returns results in order. Pass exact tool names and argument dictionaries. Results are native Starlark dictionaries with `"is_error"`, `"content"`, and `"data"` keys; use bracket indexing, not dot access. A batch runs up to 4 calls at once, the same width as a model-issued parallel tool batch, and the whole batch counts toward the 64-call limit per script before any call starts. Script `list_tools()` and `search_tools(query)` return `{name, description}` rows; `describe_tool(name)` adds the parameter and `data` schemas. A script that fails keeps its printed output and call log. See [Codemode](/tools-workspace/codemode) for the full guide.
+Scripts call one tool with `call_tool(name, args)` or run independent calls concurrently with `call_tools([(name, args), ...])`, which returns results in order. Pass argument dictionaries and the tool names `list_tools()` returns, even if a proxy declares a tool to the model under a longer name. Results are native Starlark dictionaries with `"is_error"`, `"content"`, and `"data"` keys; use bracket indexing, not dot access. A batch runs up to 4 calls at once, the same width as a model-issued parallel tool batch, and the whole batch counts toward the 64-call limit per script before any call starts. Script `list_tools()` and `search_tools(query)` return `{name, description}` rows; `describe_tool(name)` adds the parameter and `data` schemas. A script that fails keeps its printed output and call log. See [Codemode](/tools-workspace/codemode) for the full guide.
 
 ## Browser
 

@@ -10,6 +10,7 @@ use rho_protocol::{
 use rho_sdk::ToolCallId;
 
 use super::DaemonView;
+use crate::presentation::close_running_card;
 
 /// Each open call's last running card.
 #[derive(Default)]
@@ -41,7 +42,7 @@ impl OpenCards {
             (Some(status), None) => {
                 // Its last card, closed; a call never drawn has none.
                 let mut card = self.0.remove(&id)?;
-                card.status = status;
+                close_running_card(&mut card, status);
                 Some(DaemonView::ToolFinished {
                     call,
                     presentation: card.into(),

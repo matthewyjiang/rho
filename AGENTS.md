@@ -1,6 +1,6 @@
 # AGENTS.md
 
-Fork pull requests follow [CONTRIBUTING.md](CONTRIBUTING.md).
+Every pull request follows [CONTRIBUTING.md](CONTRIBUTING.md). Read its "What we check before merging" before you plan a change: it says what to ask first and what we don't take.
 
 ## Commits and pull requests
 
@@ -86,6 +86,7 @@ Short defaults:
 - Split files that accumulate unrelated responsibilities along ownership boundaries: shared types and mechanics together, feature setup and policy in focused modules.
 - If a file is subject to a custom legacy line budget, refactor cohesive behavior into appropriate modules to reduce the legacy file size. Do not satisfy the budget with formatting tricks, shortened names, compressed code, or other line-count workarounds.
 - Design reusable components around stable concepts rather than current UI text or provider names, so new features provide data instead of adding component conditionals.
+- A new daemon method, notification or session event needs a line in `scripts/protocol_in_terminal.txt` saying what the terminal does with it; CI checks. Change the line when the terminal changes.
 - Avoid broad abstractions before boundaries are clear. Once a pattern repeats, extract shared mechanics and leave differing policy at call sites.
 
 ## Rust tests
@@ -107,6 +108,15 @@ Short defaults:
 - Avoid mutating process environment; inject environment-derived values instead.
 - Interactive TUI defaults to PTY (`rho-tui-pty-testing`).
 - When a test flakes in CI or locally, fix the race or the product so the run is deterministic. Do not rerun the failed job, empty-commit, or otherwise retry as the resolution.
+
+## SQLite queries
+
+A home can hold thousands of sessions and millions of usage rows, so a query that runs often must not cost more as they grow.
+
+- Give a query an index that covers its filter and its order, and compare the bare column: an expression on it can't use the index.
+- Work done at each model step, save, or keystroke must not reread history: remember the last row read and continue from there.
+- Page by key, not by offset, and sort keys rather than wide rows, then read the page's rows.
+- Hold a write transaction for SQL only: parse and touch files before or after it. Run long reads on their own connection, off the async workers.
 
 ## UI copy
 

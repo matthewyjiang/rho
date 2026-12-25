@@ -179,12 +179,12 @@ impl Action {
                 NAVIGATION_LIMIT.as_secs(),
             ),
             Self::ReadPage => format!(
-                "Return the page's accessibility tree as text, each element tagged with a reference such as [ref_2]. With filter omitted, every element in the viewport; \"interactive\", only the viewport's controls; \"all\", also elements outside the viewport. depth caps the tree depth (default {DEFAULT_DEPTH}) and ref reads that element's subtree. Output is capped at {READ_LIMIT} bytes; narrow with depth, ref or filter."
+                "Return the page's accessibility tree as text, each element tagged with a reference such as [ref_2]. With filter omitted, every element in the viewport; \"interactive\", only the viewport's controls; \"all\", also elements outside the viewport. What a frame shows is nested under its line, which names its origin (from \"https://pay.example\") if not the page's; a long one is cut, and its ref reads all of it. depth caps the tree depth (default {DEFAULT_DEPTH}) and ref reads that element's subtree. Output is capped at {READ_LIMIT} bytes; narrow with depth, ref or filter."
             ),
             Self::Find => format!(
-                "Find elements matching a description such as \"search field\" or \"add to cart button\", matched against their roles, names and values, and return up to {FIND_LIMIT} in read_page's format."
+                "Find elements matching a description such as \"search field\" or \"add to cart button\", matched against their roles, names and values, in frames too, and return up to {FIND_LIMIT} in read_page's format."
             ),
-            Self::GetPageText => "Return the page's visible text as plain text: the main or article element's when the page has one, else the whole page's. Suited to articles and documentation.".to_owned(),
+            Self::GetPageText => "Return the page's visible text as plain text: the main or article element's when the page has one, else the whole page's. Leaves frames out and says how many. Suited to articles and documentation.".to_owned(),
             Self::Screenshot => format!(
                 "Capture the viewport ({}x{}) as an image.",
                 VIEWPORT.width, VIEWPORT.height

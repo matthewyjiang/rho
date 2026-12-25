@@ -36,15 +36,17 @@ use std::{
 
 use rho_protocol::{
     methods::{
-        ConfigSet, SessionBackgroundStop, SessionConfigure, SessionHooksReload, SessionInspect,
-        SessionMcpReload, SessionPrompt, SessionRename, SessionRewind, SessionRewindPreview,
+        ConfigSet, HooksTrustSet, SessionBackgroundStop, SessionConfigure, SessionHooksReload,
+        SessionInspect, SessionMcpReload, SessionPrompt, SessionRename, SessionRewind,
+        SessionRewindPreview,
     },
     BackgroundItem, ClientEnvironment, ConfigNamespace, ConfigSetParams, ConfigSetResponse,
-    ConfigWriter, ContentBlock, ErrorCode, HooksReloadOutcome, IdempotencyKey, ProcessOutputParams,
-    PromptAuthor, SessionBackgroundStopParams, SessionChange, SessionConfigureParams,
-    SessionHooksReloadParams, SessionId, SessionInspectParams, SessionInspectResponse,
-    SessionMcpReloadParams, SessionPromptParams, SessionRenameParams, SessionReport,
-    SessionRewindParams, SessionRewindPreviewParams, SessionRewindResponse, TreeNodeId,
+    ConfigWriter, ContentBlock, ErrorCode, HooksReloadOutcome, HooksTrustSetParams, IdempotencyKey,
+    ProcessOutputParams, PromptAuthor, SessionBackgroundStopParams, SessionChange,
+    SessionConfigureParams, SessionHooksReloadParams, SessionId, SessionInspectParams,
+    SessionInspectResponse, SessionMcpReloadParams, SessionPromptParams, SessionRenameParams,
+    SessionReport, SessionRewindParams, SessionRewindPreviewParams, SessionRewindResponse,
+    SettingKey, TreeNodeId,
 };
 use tokio::sync::{mpsc, oneshot, watch};
 
@@ -53,6 +55,7 @@ use self::{
     reads::{Read, Reads},
 };
 use super::{
+    child_sessions::{Edit, Lookup, Update},
     daemon_background::BackgroundUpdate,
     daemon_events::{DaemonView, PreviewAsked},
     daemon_failure::DaemonFailure,
@@ -266,6 +269,7 @@ enum Control {
 
 /// A control request that may change something, or reads what one may.
 enum Change {
+    ChildSessions(Edit),
     /// Reloads the session's MCP servers, for `/mcp reload`.
     ReloadMcp,
     /// Stops a piece of the session's background work.
@@ -279,6 +283,12 @@ enum Change {
         params: ConfigSetParams,
         words: SettingsWords,
     },
+    /// Whether projects' hooks are trusted, as a person chose, whose end
+    /// `words` says.
+    SetHooksTrust {
+        trusted: bool,
+        words: SettingsWords,
+    },
     /// What a person decided about syncing.
     Sync(SyncChange),
 }
@@ -289,11 +299,16 @@ pub(super) struct SettingsWords {
     /// Names what was written in a refusal.
     pub(super) label: String,
     /// The status once it saved; `None` for a write nobody asked for by
-    /// name.
+    /// name, or where the open view shows the change itself.
     pub(super) saved: Option<String>,
 }
 
 impl SettingsWords {
+    /// What a refusal begins with.
+    pub(super) fn failure(&self) -> String {
+        format!("could not save {}", self.label)
+    }
+
     /// What the TUI shows of the write `params`, answered `answer`; `None`
     /// when the connection was gone.
     fn view(
@@ -301,33 +316,46 @@ impl SettingsWords {
         params: &ConfigSetParams,
         answer: Option<Result<ConfigSetResponse, DaemonFailure>>,
     ) -> Option<DaemonView> {
+        let file = match &params.namespace {
+            ConfigNamespace::Client { name } => format!("clients/{name}.toml"),
+            ConfigNamespace::Agent => "config.toml".to_owned(),
+            // Non-exhaustive, and the TUI writes no other.
+            _ => "the settings file".to_owned(),
+        };
+        // The label names the setting of a single change; of several, the
+        // message says which was refused.
+        let named = match params.changes.as_slice() {
+            [change] => Some(change.key()),
+            _ => None,
+        };
+        self.view_of(&file, named, answer)
+    }
+
+    /// What the TUI shows of a write to `file`, answered `answer`: `named`
+    /// is the setting the label already names.
+    fn view_of<T>(
+        self,
+        file: &str,
+        named: Option<&SettingKey>,
+        answer: Option<Result<T, DaemonFailure>>,
+    ) -> Option<DaemonView> {
         let why = match answer {
             Some(Ok(_)) => return self.saved.map(DaemonView::Status),
             Some(Err(error)) if error.error_code() == Some(ErrorCode::ConfigInvalid) => {
-                let file = match &params.namespace {
-                    ConfigNamespace::Client { name } => format!("clients/{name}.toml"),
-                    ConfigNamespace::Agent => "config.toml".to_owned(),
-                    // Non-exhaustive, and the TUI writes no other.
-                    _ => "the settings file".to_owned(),
-                };
                 format!("{file}: {error}")
             }
             Some(Err(error)) => {
                 let message = error.to_string();
-                // The label names the setting of a single change; of
-                // several, the message says which was refused.
-                match params.changes.as_slice() {
-                    [change] => message.strip_prefix(&format!("`{}`: ", change.key())),
-                    _ => None,
-                }
-                .unwrap_or(&message)
-                .to_owned()
+                named
+                    .and_then(|key| message.strip_prefix(&format!("`{key}`: ")))
+                    .unwrap_or(&message)
+                    .to_owned()
             }
             None => LOST.to_owned(),
         };
         Some(DaemonView::SettingRefused(format!(
-            "could not save {}: {why}",
-            self.label
+            "{}: {why}",
+            self.failure()
         )))
     }
 }
@@ -494,6 +522,16 @@ impl DaemonRequests {
                             result: report_answer(answer),
                         });
                     }
+                    Change::ChildSessions(edit) => {
+                        // A daemon that can't apply it during a turn answers
+                        // after the turn, which must not hold up the queue.
+                        let mut target = control_target.clone();
+                        let views = control_views.clone();
+                        tokio::spawn(async move {
+                            let result = edit.send(&mut target).await;
+                            let _ = views.send(DaemonView::ChildSessions(Update::Saved(result)));
+                        });
+                    }
                     Change::Rename(title) => {
                         let answer = on_attachment(&mut control_target, |link, session| {
                             let title = title.clone();
@@ -523,6 +561,19 @@ impl DaemonRequests {
                         // `rho/config/changed`, not this response, updates
                         // what the TUI shows.
                         if let Some(view) = words.view(&params, answer) {
+                            let _ = control_views.send(view);
+                        }
+                    }
+                    Change::SetHooksTrust { trusted, words } => {
+                        let answer =
+                            on_connection(&mut control_target, &daemon, |link| async move {
+                                link.ask::<HooksTrustSet>(&HooksTrustSetParams::new(trusted))
+                                    .await
+                            })
+                            .await;
+                        // `rho/config/changed` updates what the TUI shows.
+                        let view = words.view_of("config.toml", /*named*/ None, answer);
+                        if let Some(view) = view {
                             let _ = control_views.send(view);
                         }
                     }
@@ -745,6 +796,18 @@ impl DaemonRequests {
             .map_err(|_| anyhow::anyhow!(LOST))
     }
 
+    pub(super) fn read_child_sessions(&self, lookup: Lookup) -> anyhow::Result<()> {
+        self.control
+            .send(Control::Read(Read::ChildSessions(lookup)))
+            .map_err(|_| anyhow::anyhow!(LOST))
+    }
+
+    pub(super) fn edit_child_sessions(&self, edit: Edit) -> anyhow::Result<()> {
+        self.control
+            .send(Control::Change(Change::ChildSessions(edit)))
+            .map_err(|_| anyhow::anyhow!(LOST))
+    }
+
     pub(super) fn request_background_ended(&self) -> anyhow::Result<()> {
         self.control
             .send(Control::Read(Read::BackgroundEnded))
@@ -771,6 +834,18 @@ impl DaemonRequests {
     ) -> anyhow::Result<()> {
         self.control
             .send(Control::Change(Change::SetConfig { params, words }))
+            .map_err(|_| anyhow::anyhow!(LOST))
+    }
+
+    /// Saves whether projects' hooks are trusted, without waiting for the
+    /// active turn.
+    pub(super) fn set_hooks_trust(
+        &self,
+        trusted: bool,
+        words: SettingsWords,
+    ) -> anyhow::Result<()> {
+        self.control
+            .send(Control::Change(Change::SetHooksTrust { trusted, words }))
             .map_err(|_| anyhow::anyhow!(LOST))
     }
 

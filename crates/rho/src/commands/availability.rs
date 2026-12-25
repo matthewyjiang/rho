@@ -98,6 +98,7 @@ impl Need {
             CommandId::AddDir => Self::Session(SessionCapability::AddDirectory),
             // A handoff starts over from a summary Rho's compaction writes.
             CommandId::Compact | CommandId::Handoff => Self::Session(SessionCapability::Compact),
+            CommandId::ChildSessions => Self::Session(SessionCapability::Delegation),
             CommandId::Context => Self::Session(SessionCapability::ContextReports),
             CommandId::Hooks => Self::Session(SessionCapability::Hooks),
             // A session that cannot reload Rho's MCP servers has none to list.

@@ -599,8 +599,8 @@ impl Theme {
         }
     }
 
-    /// Bold ink on a solid accent fill: a pressed row, a primary button.
-    pub(super) fn accent_fill() -> Style {
+    /// Bold ink on a solid accent fill.
+    fn accent_fill() -> Style {
         let accent = Palette::current().accent;
         Style::default()
             .fg(Self::contrasting_ink_on(accent))

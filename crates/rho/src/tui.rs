@@ -123,6 +123,7 @@ pub(crate) use terminal_icons::IconScreen;
 mod antigravity_login;
 mod changelog_command;
 mod chat_media;
+mod child_sessions;
 mod choice_actions;
 mod chrome_pointer;
 mod claude_login;
@@ -140,6 +141,7 @@ mod history_jump;
 mod history_soft_settings;
 mod hook_actions;
 mod hooks_overlay;
+mod hooks_trust;
 mod info_command;
 mod info_overlay;
 mod inline_choice;
@@ -190,6 +192,7 @@ mod mouse;
 mod mouse_capture;
 mod notification_card_render;
 mod notifications;
+mod older_rows;
 mod overlay_panel;
 mod palette;
 mod palette_pointer;
@@ -212,6 +215,7 @@ mod prompt_history_search;
 mod provider_actions;
 mod provider_attempt;
 mod provider_picker;
+mod pull_request_set;
 mod pull_request_view;
 mod pull_requests;
 mod questionnaire;
@@ -402,10 +406,6 @@ pub struct RuntimeModelView {
     pub zen_mode: bool,
     /// Offer the advisor tool, backed by the `advisor` internal agent's model.
     pub advisor_mode: bool,
-    /// Show a transcript notice after a turn that re-billed a large uncached prompt.
-    pub cache_miss_notices: bool,
-    /// Resolved cache lifetime for the active provider, shared by scheduling and notices.
-    pub prompt_cache_ttl: Duration,
     /// Show the keyboard hint block in the session header.
     pub show_header_hints: bool,
     /// Notify through the terminal when a turn finishes or needs the user
@@ -670,6 +670,7 @@ struct App {
     /// What the `/machines` pages show.
     machines: machines::MachinesUi,
     daemon_options: Option<rho_protocol::SessionOptions>,
+    child_sessions: child_sessions::ChildSessions,
     persistent_reasoning: Option<bool>,
     /// What runs the session's turns, and what it cannot do; see
     /// `session_engine`.

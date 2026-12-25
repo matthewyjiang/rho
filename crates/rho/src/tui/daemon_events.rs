@@ -173,6 +173,7 @@ pub(super) enum DaemonView {
     },
     Title(String),
     Options(Box<rho_protocol::SessionOptions>),
+    ChildSessions(super::child_sessions::Update),
     PersistentReasoning(Option<bool>),
     /// What runs the session's turns, and what it cannot do.
     Engine(SessionEngine),
@@ -726,9 +727,12 @@ impl DaemonEvents {
             SessionEvent::Activity { .. } => Vec::new(),
             // The transcript shows no agent change.
             SessionEvent::Agent { .. } => Vec::new(),
-            // The TUI offers no control for what the sessions this one
-            // starts open with.
-            SessionEvent::StartedSessionDefaults(_) => Vec::new(),
+            SessionEvent::StartedSessionDefaults(defaults) => vec![DaemonView::ChildSessions(
+                super::child_sessions::Update::Defaults(defaults),
+            )],
+            SessionEvent::StartedSessionsSource(source) => vec![DaemonView::ChildSessions(
+                super::child_sessions::Update::Source(source),
+            )],
             SessionEvent::Engine {
                 engine: runtime,
                 capabilities,

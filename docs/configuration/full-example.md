@@ -22,8 +22,8 @@ max_output_bytes = 64000
 
 [compaction]
 auto_compact = true # set false to opt out
-compact_threshold_percent = 85
-compact_target_percent = 50
+# compact_threshold_percent = 70 # both follow the model's context window while unset
+# compact_target_percent = 30
 
 [internal_agents.session-title]
 # provider = "openai"
@@ -132,7 +132,6 @@ zen_mode = false
 output_streaming = "live" # live, paragraph, off; /config → Display → Output streaming
 max_tool_output_lines = 10
 prompt_history_limit = 1000 # 0 disables saving; at most 10000
-cache_miss_notices = false
 show_header_hints = true # keyboard hints under the session header; sign-in hints stay while signed out
 notifications = true # OSC 9 or bell when a session finishes, fails or needs you while unfocused; off under Herdr
 window_title = true # the session's title, after how many sessions need you

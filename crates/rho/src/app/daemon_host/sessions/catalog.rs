@@ -244,6 +244,20 @@ impl Sessions {
                 return Err(writing(&job, &id));
             }
         }
+        let reached: Vec<_> = {
+            let loaded = self.loaded();
+            let ids = owned.iter().map(|(child, _)| child).chain([&id]);
+            ids.filter_map(|id| loaded.get(id).cloned()).collect()
+        };
+        // Refused below, so it stops nothing.
+        let refused = reached.iter().any(|session| {
+            let busy = || matches!(self.jobs.session_job(&session.id), SessionJob::Busy(_));
+            (params.unless_attached && session.feed.followed())
+                || (params.work == wire::DeleteWork::Refuse && busy())
+        });
+        for session in reached.iter().filter(|_| !refused) {
+            session.stop_quiet_compaction(params.work).await;
+        }
         // Each loaded session the delete reaches, those it owns first, is
         // held and checked before any is let go or has its turn cancelled,
         // so a refused delete leaves them all loaded and their turns running.
@@ -527,6 +541,7 @@ impl Sessions {
             let (session, runtime, hold) = held.unloaded();
             self.drain_uploads(&session).await;
             runtime.shutdown().await;
+            self.jobs.forget_unused(&session.job);
             drop(hold);
             sessions.push(session);
         }

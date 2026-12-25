@@ -262,7 +262,7 @@ impl App {
                 /*room*/
                 self.viewport_under_rails(viewport_height)
                     .saturating_sub(PICKER_RESERVED_FEED_ROWS),
-                /*return_to_parent*/ modal.parent_picker.is_some(),
+                /*return_to_parent*/ modal.returns(),
             ),
             request @ (ComposerMode::Questionnaire(_)
             | ComposerMode::Approval(_)

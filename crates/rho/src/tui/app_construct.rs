@@ -116,6 +116,7 @@ impl App {
             sessions_view_opens: None,
             sessions_leftovers: Default::default(),
             daemon_options: None,
+            child_sessions: Default::default(),
             persistent_reasoning: None,
             session_engine: Default::default(),
             daemon_option_requests: Default::default(),

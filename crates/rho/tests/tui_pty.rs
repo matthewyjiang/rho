@@ -27,6 +27,8 @@ mod key_checking_provider;
 mod login;
 #[path = "support/tui_pty_seen.rs"]
 mod seen;
+#[path = "support/seen_state.rs"]
+mod seen_state;
 #[path = "support/tui_pty_session_calls.rs"]
 mod session_calls;
 #[path = "support/tui_pty_session_engine.rs"]
@@ -858,6 +860,17 @@ fn hooks_overlay_shows_a_hooks_latest_failure() {
     assert_pass("hook_failure");
 }
 
+// Covers: `/hooks` and `/config` turn on the trust in projects' hooks, which
+// runs their commands outside the sandbox, only with the answer that says
+// so: no paste and no number of Enters gives it. A session opened after that
+// loads the project's hooks, and stopping asks nothing.
+// Owner: interactive TUI
+#[cfg(unix)]
+#[test]
+fn projects_hooks_are_trusted_only_by_the_answer_that_says_so() {
+    assert_pass("hooks_trust");
+}
+
 // Covers: an agent file that cannot load is listed in /agents with its reason
 // and never reported in the transcript, however often /agents opens.
 // Owner: interactive TUI
@@ -1503,6 +1516,14 @@ fn text_selection_highlight_follows_drag_before_release() {
     assert_pass("text_selection_drag");
 }
 
+// Covers: scrolling a resumed session reaches its first rows and the header,
+// and find reaches the header and returns to the same rows.
+// Owner: interactive TUI
+#[test]
+fn resume_scrollback() {
+    assert_pass("resume_scrollback");
+}
+
 // Covers: find steps through matches, and Esc and Enter leave it as they say.
 // Owner: interactive TUI
 #[test]
@@ -1661,6 +1682,14 @@ fn pull_request_list() {
     assert_pass("pull_request_list");
 }
 
+// Covers: `/pr` shows and merges the pull requests of the repositories a
+// folder holds, with nothing linked.
+// Owner: interactive TUI (PTY).
+#[test]
+fn pull_request_folder() {
+    assert_pass("pull_request_folder");
+}
+
 // Covers: Tab completes one nested path component at a time in the inline
 // shell composer. Owner: interactive TUI
 #[test]
@@ -1680,6 +1709,13 @@ fn sessions_tool_cards_show_real_evidence() {
 #[test]
 fn sessions_control_cards_name_the_session() {
     assert_pass("sessions_control_cards");
+}
+
+// Covers: a mid-turn change reaches an open follower and its next worker
+// after removing a local override. Owner: interactive TUI as a daemon client.
+#[test]
+fn child_sessions_follow_live() {
+    assert_pass("child_sessions_follow_live");
 }
 
 // Covers: reasoning levels survive compatible pinned-model cycles and normalize
