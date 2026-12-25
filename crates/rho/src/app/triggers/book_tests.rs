@@ -861,3 +861,42 @@ fn a_replaced_triggers_run_gets_a_session_opened_for_what_it_is_now() {
         }
     }
 }
+
+// Covers: a trigger replaced while a turn has its run: the run given back to
+// the session it was opened for before, or one that turn read sent again or
+// not listed as the last
+// Owner: pure unit
+#[test]
+fn a_turn_that_has_the_run_of_a_replaced_trigger_ends_it_or_gives_it_back() {
+    let home = session("home");
+    let before = session("before");
+    let mut book = Book::default();
+    add(&mut book, fresh("ci"), By::Person).unwrap();
+    book.run("ci", None, MAX_BYTES, NOW).unwrap();
+    book.opening("ci", NOW);
+    opened(&mut book, "ci", Opened::Session(before.clone()), NOW);
+    let runs = book.take(&before, NOW);
+    assert_eq!(runs.len(), 1);
+    add(&mut book, fresh("ci"), By::Agent(&home)).unwrap();
+
+    let mut read = book.clone();
+    read.taken(&before, &runs);
+    let list = read.listed(NOW, &chrono::Utc, |_| Some(JobState::Running));
+    let last = TriggerRun::new(NOW, /*due*/ None, before.clone(), JobState::Running);
+    assert_eq!(list.triggers[0].last_run, Some(last));
+    assert_eq!((read.waits("ci"), read.undelivered()), (false, vec![]));
+
+    let limited = Destination::New {
+        folder: PathBuf::from("/work"),
+        parent: Some(home),
+        max_mode: Some(ModeCap(PermissionMode::Supervised)),
+        last: None,
+    };
+    // Rho stopped during the turn, or the turn failed or was cancelled.
+    let stopped = restarted(&book);
+    book.give_back(&runs);
+    for mut book in [stopped, book] {
+        assert_eq!(book.take(&before, NOW), []);
+        assert_eq!(book.undelivered()[0].to, limited);
+    }
+}

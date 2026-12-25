@@ -72,8 +72,10 @@ enum Place {
     /// without taking it, only another run opens it again: one that fails
     /// each time must not be opened over and over.
     Opened,
-    /// A turn has this much of its text, and is about to read it.
-    Taken { bytes: usize },
+    /// A turn has this much of its text, and is about to read it. It is not
+    /// its session's any more once `left`: should the turn give it back,
+    /// another is opened for it.
+    Taken { bytes: usize, left: bool },
     /// Its session could not be opened, and why. It is tried again, and one
     /// that someone opens meanwhile takes it.
     Failed(String),
@@ -250,11 +252,8 @@ impl Pending {
                 self.place = Place::Waiting;
             }
             Place::Opened => self.place = Place::Waiting,
-            Place::Waiting
-            | Place::Taken { .. }
-            | Place::Failed(_)
-            | Place::Left
-            | Place::GivenUp => {}
+            Place::Taken { ref mut left, .. } => *left = true,
+            Place::Waiting | Place::Failed(_) | Place::Left | Place::GivenUp => {}
         }
     }
 
@@ -264,6 +263,7 @@ impl Pending {
         self.tries += 1;
         self.place = Place::Taken {
             bytes: self.text.len(),
+            left: false,
         };
         self.text.clone()
     }
@@ -271,15 +271,15 @@ impl Pending {
     /// The turn that had it ended without reading it. One that came since,
     /// for a trigger added anew meanwhile, is not that turn's.
     pub(super) fn give_back(&mut self) {
-        if let Place::Taken { .. } = self.place {
+        if let Place::Taken { left, .. } = self.place {
             self.tries = self.tries.saturating_sub(1);
-            self.place = Place::Opened;
+            self.place = if left { Place::Waiting } else { Place::Opened };
         }
     }
 
     /// The turn that had it read it: what is left is what came since.
     pub(super) fn read(mut self) -> Option<Self> {
-        let Place::Taken { bytes } = self.place else {
+        let Place::Taken { bytes, .. } = self.place else {
             return Some(self);
         };
         let rest = self.text.split_off(bytes);
