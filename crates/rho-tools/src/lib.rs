@@ -19,6 +19,9 @@ mod host_files;
 mod host_terminals;
 pub mod image_format;
 mod image_preview;
+mod long_text;
+#[doc(hidden)]
+pub use long_text::end_within;
 mod path_glob;
 mod paths;
 mod process_env;

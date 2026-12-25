@@ -5,9 +5,10 @@
 //! loop, and result formatting live here so bash and PowerShell cannot drift.
 
 use crate::cancellation::RunCancellation;
+use crate::long_text::{most_start, LongText};
 use crate::process_env::apply_process_environment;
 use crate::process_stream::{capture_failure_notice, StreamKind, StreamTail};
-use crate::tool::{truncate, ToolError, ToolSpec};
+use crate::tool::{ToolError, ToolSpec};
 use rho_sdk::{
     tool::ProcessResult, ExecutableSelection, ProcessEnvironment, ProcessExecution,
     ProcessInvocation,
@@ -87,7 +88,7 @@ pub(crate) fn shell_tool_spec(name: &str, launch: &str, scratch: &str) -> ToolSp
 Each call is a fresh process: `cd`, variables, and other shell state do not carry over to the next call. \
 The call blocks until the command exits; there is no timeout unless `timeout_seconds` is set, and a timeout kills the whole process tree. \
 Write scratch files with {scratch}, which another session can overwrite. \
-Output beyond the tool-output limit is truncated."
+Output beyond the tool-output limit loses its middle."
         ),
         input_schema: serde_json::json!({
             "type": "object",
@@ -160,9 +161,18 @@ pub(crate) struct ShellOutcome {
     pub(crate) process: ProcessResult,
 }
 
-/// Dropped output kept per stream for [`ShellOutcome::process`]: enough to fill
-/// one hook payload field at its default bound.
-const PROCESS_TAIL_BYTES: usize = rho_sdk::hooks::DEFAULT_MAX_FIELD_BYTES;
+/// Dropped output kept per stream: enough for the end the model reads, and to
+/// fill one hook payload field ([`ShellOutcome::process`]) at its default bound.
+fn stream_tail(max_output_bytes: usize) -> StreamTail {
+    StreamTail::new(max_output_bytes.max(rho_sdk::hooks::DEFAULT_MAX_FIELD_BYTES))
+}
+
+/// Stands where output was left out. Nothing keeps a finished command's output.
+fn left_out_note(bytes: usize) -> String {
+    format!(
+        "[{bytes} bytes left out here; to read them, write the output to a file and read a range]"
+    )
+}
 
 /// Spawns `execution`, supervises it with `S`, and streams output updates.
 pub(crate) async fn run<S: ProcessSupervisor>(
@@ -217,8 +227,8 @@ pub(crate) async fn run<S: ProcessSupervisor>(
                 let _ = child.wait().await;
                 let output = streams.finish().await;
                 return Err(timeout_error(
-                    &output.stdout,
-                    &output.stderr,
+                    &LongText::captured(&output.stdout, &output.stdout_tail),
+                    &LongText::captured(&output.stderr, &output.stderr_tail),
                     timeout.unwrap_or_default(),
                     max_output_bytes,
                 ));
@@ -234,7 +244,7 @@ pub(crate) async fn run<S: ProcessSupervisor>(
         joined(&output.stdout, &output.stdout_tail),
         joined(&output.stderr, &output.stderr_tail),
     )
-    .with_truncated(output.stdout_tail.lost() || output.stderr_tail.lost());
+    .with_truncated(output.stdout_tail.lost() + output.stderr_tail.lost() > 0);
     let outcome = ShellOutcome {
         stdout: String::from_utf8_lossy(&output.stdout).into_owned(),
         stderr: String::from_utf8_lossy(&output.stderr).into_owned(),
@@ -243,12 +253,14 @@ pub(crate) async fn run<S: ProcessSupervisor>(
         wall_time_ms: u64::try_from(elapsed.as_millis()).unwrap_or(u64::MAX),
         process,
     };
+    let room = crate::rendered::text_room(max_output_bytes, &outcome)
+        .map_err(|error| ToolError::Message(format!("could not encode the result: {error}")))?;
     let result = finished_result(
         status,
-        outcome.stdout.as_bytes(),
-        outcome.stderr.as_bytes(),
+        &LongText::captured(&output.stdout, &output.stdout_tail),
+        &LongText::captured(&output.stderr, &output.stderr_tail),
         elapsed,
-        max_output_bytes,
+        room,
     );
     Ok(crate::Rendered::new(result, outcome).failed_if(!status.success()))
 }
@@ -325,7 +337,9 @@ const CHUNK_CHANNEL_CAPACITY: usize = 32;
 
 /// Collects child stdout/stderr and owns reader teardown.
 ///
-/// Retained stdout+stderr never exceed `max_output_bytes`. Readers keep draining
+/// Retained stdout+stderr share `max_output_bytes`, but a stream that starts
+/// after the other used it up still keeps the start a result can show
+/// ([`most_start`]). Readers keep draining
 /// the pipes after that budget is full so a noisy command cannot exhaust memory
 /// before timeout or completion. `finish` is the only graceful shutdown path;
 /// Drop aborts any still-running readers so cancel/error returns cannot leak
@@ -335,7 +349,7 @@ struct StreamSession {
     readers: Vec<tokio::task::JoinHandle<()>>,
     stdout: Vec<u8>,
     stderr: Vec<u8>,
-    /// Bytes past the retained budget, kept for the process result.
+    /// Last bytes past the retained budget.
     stdout_tail: StreamTail,
     stderr_tail: StreamTail,
     retained_bytes: usize,
@@ -377,8 +391,8 @@ impl StreamSession {
             readers,
             stdout: Vec::new(),
             stderr: Vec::new(),
-            stdout_tail: StreamTail::new(PROCESS_TAIL_BYTES),
-            stderr_tail: StreamTail::new(PROCESS_TAIL_BYTES),
+            stdout_tail: stream_tail(max_output_bytes),
+            stderr_tail: stream_tail(max_output_bytes),
             retained_bytes: 0,
             max_output_bytes: max_output_bytes.max(1),
             truncated: false,
@@ -395,12 +409,13 @@ impl StreamSession {
         match chunk {
             Some((kind, bytes)) => {
                 let remaining = self.max_output_bytes.saturating_sub(self.retained_bytes);
-                let take = bytes.len().min(remaining);
-                self.truncated |= take < bytes.len();
                 let (retained, tail) = match kind {
                     StreamKind::Stdout => (&mut self.stdout, &mut self.stdout_tail),
                     StreamKind::Stderr => (&mut self.stderr, &mut self.stderr_tail),
                 };
+                let start = most_start(self.max_output_bytes).saturating_sub(retained.len());
+                let take = bytes.len().min(remaining.max(start));
+                self.truncated |= take < bytes.len();
                 tail.push(&bytes[take..]);
                 if take > 0 {
                     retained.extend_from_slice(&bytes[..take]);
@@ -487,8 +502,8 @@ fn running_content(stdout: &[u8], stderr: &[u8]) -> String {
 
 fn finished_result(
     status: std::process::ExitStatus,
-    stdout: &[u8],
-    stderr: &[u8],
+    stdout: &LongText,
+    stderr: &LongText,
     elapsed: Duration,
     max_output_bytes: usize,
 ) -> String {
@@ -499,8 +514,8 @@ fn finished_result(
         .unwrap_or_else(|| "signal".into());
     finished_content(
         (!status.success()).then_some(exit_code.as_str()),
-        &String::from_utf8_lossy(stdout),
-        &String::from_utf8_lossy(stderr),
+        stdout,
+        stderr,
         elapsed,
         max_output_bytes,
     )
@@ -510,35 +525,53 @@ fn finished_result(
 /// signal of a command that did not succeed.
 pub(crate) fn finished_content(
     exit: Option<&str>,
-    stdout: &str,
-    stderr: &str,
+    stdout: &LongText,
+    stderr: &LongText,
     elapsed: Duration,
     max_output_bytes: usize,
 ) -> String {
-    truncate(
-        format_shell_output(stdout, stderr, ShellFooter::Finished { elapsed, exit }),
+    shell_output_within(
+        stdout,
+        stderr,
+        ShellFooter::Finished { elapsed, exit },
         max_output_bytes,
     )
 }
 
 pub(crate) fn timeout_error(
-    stdout: &[u8],
-    stderr: &[u8],
+    stdout: &LongText,
+    stderr: &LongText,
     timeout: Duration,
     max_output_bytes: usize,
 ) -> ToolError {
-    let secs = timeout.as_secs();
-    let streams = format_shell_output(
-        &String::from_utf8_lossy(stdout),
-        &String::from_utf8_lossy(stderr),
-        ShellFooter::None,
-    );
-    let message = if streams.is_empty() {
-        format!("command timed out after {secs}s")
-    } else {
-        format!("command timed out after {secs}s\n\n{streams}")
-    };
-    ToolError::Message(truncate(message, max_output_bytes))
+    let notice = format!("command timed out after {}s", timeout.as_secs());
+    if stdout.is_empty() && stderr.is_empty() {
+        return ToolError::Message(notice);
+    }
+    let room = max_output_bytes.saturating_sub(notice.len() + "\n\n".len());
+    let streams = shell_output_within(stdout, stderr, ShellFooter::None, room);
+    ToolError::Message(format!("{notice}\n\n{streams}"))
+}
+
+/// [`format_shell_output`] in at most `max` bytes. Only the streams are cut,
+/// each in its middle; labels and footer always stay. A stream shorter than
+/// half the room stays whole and leaves the rest of its half to the other.
+fn shell_output_within(
+    stdout: &LongText,
+    stderr: &LongText,
+    footer: ShellFooter<'_>,
+    max: usize,
+) -> String {
+    let filler = |stream: &LongText| if stream.is_empty() { "" } else { "x" };
+    let (out, err) = (filler(stdout), filler(stderr));
+    let envelope = format_shell_output(out, err, footer).len() - out.len() - err.len();
+    let room = max.saturating_sub(envelope);
+    let share = |other: &LongText| room.saturating_sub(other.len()).max(room / 2);
+    format_shell_output(
+        &stdout.within(share(stderr), left_out_note),
+        &stderr.within(share(stdout), left_out_note),
+        footer,
+    )
 }
 
 #[derive(Clone, Copy)]
@@ -603,6 +636,8 @@ pub fn parse_shell_content(content: &str) -> ShellContent {
         return parsed;
     }
 
+    // It is about the tool's data, not the command, and would hide the labels.
+    let content = crate::rendered::without_dropped_data_note(content);
     let (notice, rest) = split_shell_notice(content);
     parsed.notice = notice;
 

@@ -113,17 +113,19 @@ pub(crate) fn notification_prompt(notifications: &[ProcessNotification]) -> Stri
     format!("{NOTIFICATION_HEADER}{body}{NOTIFICATION_FOOTER}")
 }
 
-/// The first `budget` bytes of `text`, cut at a character boundary.
-pub(crate) fn excerpt_output(mut text: String, budget: usize) -> String {
+/// The end of `text`, where a failed command says why, in at most `budget`
+/// bytes with a first line that says the start is left out.
+pub(crate) fn excerpt_output(text: String, budget: usize) -> String {
     if text.len() <= budget {
         return text;
     }
-    let mut end = budget;
-    while end > 0 && !text.is_char_boundary(end) {
-        end -= 1;
-    }
-    text.truncate(end);
-    text
+    // The record may have dropped older output, so count only what it kept.
+    let note = format!(
+        "[start left out; `poll` from cursor 0, then each `next`, reads the {} bytes kept]\n",
+        text.len()
+    );
+    let end = rho_tools::end_within(&text, budget.saturating_sub(note.len()));
+    note + end
 }
 
 pub(crate) const fn output_excerpt_budget() -> usize {

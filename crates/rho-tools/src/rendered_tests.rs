@@ -50,17 +50,23 @@ fn concurrent_schema_requests_share_generation() {
     pretty_assertions::assert_eq!(GENERATED.load(Ordering::SeqCst), 1);
 }
 
-// Covers: omitting oversized script data must not silently cut model-facing text.
+// Covers: the note about oversized script data must not cost the end of a text
+// that fits, nor silently cut a longer one.
 // Owner: generic rendered output budgets.
 #[test]
-fn oversized_data_marks_text_truncation() {
+fn oversized_data_note_keeps_the_end_of_fitting_text() {
     let limit = crate::DEFAULT_MAX_OUTPUT_BYTES;
-    let rendered = Rendered::new("é".repeat(limit / "é".len()), "x".repeat(limit))
-        .limit_data(limit)
-        .unwrap();
-    assert!(rendered.data().is_none());
-    assert!(rendered.text().ends_with(crate::tool::TRUNCATION_MARKER));
-    assert!(rendered.text().len() <= limit);
+    let summary = "\n3 matches";
+    let fits = "é".repeat((limit - summary.len()) / "é".len()) + summary;
+    let over = "é".repeat(limit);
+    for (text, end) in [(fits, summary), (over, crate::tool::TRUNCATION_MARKER)] {
+        let rendered = Rendered::new(text, "x".repeat(limit))
+            .limit_data(limit)
+            .unwrap();
+        assert!(rendered.data().is_none());
+        assert!(rendered.text().ends_with(end), "{end:?}");
+        assert!(rendered.text().len() <= limit);
+    }
 }
 
 // Covers: serialize-mode schemas must accept explicit nulls for Option fields.
