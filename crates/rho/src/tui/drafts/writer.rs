@@ -1,7 +1,7 @@
 //! The thread that owns the drafts file, so no key waits for the disk.
 
 use std::{
-    collections::{HashMap, HashSet},
+    collections::{BTreeMap, HashMap, HashSet},
     path::{Path, PathBuf},
     sync::{
         mpsc::{self, Receiver, Sender},
@@ -10,7 +10,10 @@ use std::{
 };
 
 use super::stacked;
-use crate::drafts::{Draft, DraftAttachment, DraftError, DraftOwner, DraftStore};
+use crate::drafts::{
+    Draft, DraftAttachment, DraftError, DraftOwner, DraftStore, InputChanges, InputPlace,
+    SurfaceInput,
+};
 
 enum Op {
     /// An empty draft drops the owner's.
@@ -18,6 +21,8 @@ enum Op {
     Leave(DraftOwner, Draft),
     Add(DraftOwner, Draft),
     Take(DraftOwner, Sender<Option<Draft>>),
+    Enter(DraftOwner, InputChanges),
+    Entered(DraftOwner, Sender<BTreeMap<InputPlace, SurfaceInput>>),
     /// Tries once more to save those the file could not take, and answers
     /// whether it has every draft now.
     Flush(Sender<bool>),
@@ -62,8 +67,21 @@ impl DraftWriter {
         answer.recv().ok()?
     }
 
+    /// Saves what changed of what is entered on `owner`'s surfaces.
+    pub(super) fn enter(&self, owner: DraftOwner, changes: InputChanges) {
+        let _ = self.ops.send(Op::Enter(owner, changes));
+    }
+
+    /// What was entered on `owner`'s surfaces and not sent, once every change
+    /// asked for before is saved.
+    pub(super) fn entered(&self, owner: DraftOwner) -> BTreeMap<InputPlace, SurfaceInput> {
+        let (reply, answer) = mpsc::channel();
+        let _ = self.ops.send(Op::Entered(owner, reply));
+        answer.recv().unwrap_or_default()
+    }
+
     /// Waits until every save asked for is done. Returns whether the file has
-    /// them all.
+    /// every draft.
     pub(super) fn flush(&self) -> bool {
         let (reply, done) = mpsc::channel();
         self.ops.send(Op::Flush(reply)).is_ok() && done.recv().unwrap_or(false)
@@ -83,6 +101,9 @@ struct DraftFile {
     /// it is set aside before another is written there, unless it is one of
     /// these, which memory had.
     unread: HashMap<DraftOwner, Vec<Draft>>,
+    /// What changed on surfaces that the file does not have: all of it
+    /// without a path, else what it could not take.
+    unentered: HashMap<DraftOwner, InputChanges>,
     /// The attachments last written for each owner, and the revision that
     /// names them in the file.
     attachments: HashMap<DraftOwner, (String, Arc<Vec<DraftAttachment>>)>,
@@ -98,6 +119,7 @@ impl DraftFile {
             unsaved: HashMap::new(),
             unleft: HashMap::new(),
             unread: HashMap::new(),
+            unentered: HashMap::new(),
             attachments: HashMap::new(),
             failed: Some(failed),
         }
@@ -126,7 +148,14 @@ impl DraftFile {
                 Op::Take(owner, reply) => {
                     let _ = reply.send(self.take(&owner));
                 }
+                Op::Enter(owner, changes) => self.enter(owner, changes),
+                Op::Entered(owner, reply) => {
+                    let _ = reply.send(self.entered(&owner));
+                }
                 Op::Flush(reply) => {
+                    for owner in self.unentered.keys().cloned().collect::<Vec<_>>() {
+                        self.enter(owner, InputChanges::new());
+                    }
                     let waiting = self.unsaved.keys().chain(self.unleft.keys());
                     for owner in waiting.cloned().collect::<HashSet<_>>() {
                         self.retry(&owner);
@@ -280,6 +309,58 @@ impl DraftFile {
                 None
             }
         }
+    }
+
+    /// Saves `changes` after those that wait of `owner`'s.
+    fn enter(&mut self, owner: DraftOwner, changes: InputChanges) {
+        let mut waiting = self.unentered.remove(&owner).unwrap_or_default();
+        waiting.extend(changes);
+        match self.write_inputs(&owner, &waiting) {
+            Ok(true) => {}
+            Ok(false) => {
+                self.unentered.insert(owner, waiting);
+            }
+            Err(error) => {
+                self.report("save what you entered; it lasts until you quit", &error);
+                self.unentered.insert(owner, waiting);
+            }
+        }
+    }
+
+    /// Whether the file has `changes` now: not without a path.
+    fn write_inputs(
+        &mut self,
+        owner: &DraftOwner,
+        changes: &InputChanges,
+    ) -> Result<bool, DraftError> {
+        let Some(path) = &self.path else {
+            return Ok(false);
+        };
+        if changes.values().any(Option::is_some) {
+            open(&mut self.store, path)?;
+        }
+        // No file is made to say there is nothing.
+        if let Some(store) = self.existing()? {
+            store.save_inputs(owner, changes)?;
+        }
+        Ok(true)
+    }
+
+    fn entered(&mut self, owner: &DraftOwner) -> BTreeMap<InputPlace, SurfaceInput> {
+        let saved = self
+            .existing()
+            .and_then(|store| store.map_or(Ok(BTreeMap::new()), |store| store.inputs(owner)));
+        let mut inputs = saved.unwrap_or_else(|error| {
+            self.report("read what you entered before", &error);
+            BTreeMap::new()
+        });
+        for (place, input) in self.unentered.get(owner).into_iter().flatten() {
+            match input {
+                Some(input) => inputs.insert(place.clone(), input.clone()),
+                None => inputs.remove(place),
+            };
+        }
+        inputs
     }
 
     fn existing(&mut self) -> Result<Option<&DraftStore>, DraftError> {
