@@ -157,8 +157,9 @@ impl Bots {
         })
     }
 
-    /// Removes the bot. Its token goes first, so none outlives it.
-    pub(crate) async fn remove(&self) -> Result<(), Refused> {
+    /// Removes the bot, and returns the session its private chat had. Its
+    /// token goes first, so none outlives it.
+    pub(crate) async fn remove(&self) -> Result<Option<String>, Refused> {
         let _signing = self.0.signing.lock().await;
         self.readable()?;
         let on_discord = self.state().record.discord().is_ok();
@@ -170,10 +171,10 @@ impl Bots {
                 return Err(Refused::NotSaved(error.to_string()));
             }
         }
-        self.change(|record, _| record.bot.take().map(drop).ok_or(Refused::NoBot))?;
+        let removed = self.change(|record, _| record.bot.take().ok_or(Refused::NoBot))?;
         self.state().live = Live::default();
         self.0.signed_in.notify_one();
-        Ok(())
+        Ok(removed.chat)
     }
 
     /// Asks Discord as the bot, with the token read from the credential
