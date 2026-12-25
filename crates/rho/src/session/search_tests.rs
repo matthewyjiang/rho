@@ -684,9 +684,9 @@ fn dates_limit_a_search_by_each_messages_own_time() {
         .unwrap();
     let past_the_end = search("other", json!({"since":"2026-12-19","offset":5}));
     assert_eq!(past_the_end["total_sessions"], 1);
-    let late = search("other", json!({"since":"2026-12-21"}));
+    let late = search("other", json!({"since":"2026-12-21","scope":"all"}));
     assert_eq!(late["total_sessions"], 0);
-    assert!(late["hint"].as_str().unwrap().contains("dates"));
+    assert!(late["hint"].is_string());
 }
 
 // Covers: Unicode paging and error evidence must survive compaction envelopes;

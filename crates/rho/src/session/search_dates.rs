@@ -1,7 +1,7 @@
 //! The dates a search is limited to, in the machine's own time zone, which
 //! is what a person means by a day, and how an excerpt shows its own.
 
-use chrono::{DateTime, Days, NaiveDate, NaiveDateTime, NaiveTime, TimeDelta, TimeZone};
+use chrono::{DateTime, NaiveDate, NaiveDateTime, NaiveTime, TimeDelta, TimeZone};
 use serde::Deserialize;
 
 /// How an excerpt shows when its message was saved. [`Date`] reads it back.
@@ -41,35 +41,48 @@ impl TryFrom<String> for Date {
 }
 
 impl Date {
-    /// Its first second and the first one after it, in unix seconds.
+    /// Its first second and the first one after it, in unix seconds. A minute
+    /// that clocks went back over is all from its first time to its second,
+    /// since a shown time doesn't say which it is.
     fn span<Z: TimeZone>(self, zone: &Z) -> (i64, i64) {
-        let of = |from: NaiveDateTime, to: Option<NaiveDateTime>| {
-            let start = first_second(from, zone);
-            (start, to.map_or(i64::MAX, |to| first_second(to, zone)))
-        };
+        let midnight = |day: NaiveDate| instants(day.and_time(NaiveTime::MIN), zone).0;
         match self {
-            Self::Day(day) => of(
-                day.and_time(NaiveTime::MIN),
-                day.checked_add_days(Days::new(1))
-                    .map(|next| next.and_time(NaiveTime::MIN)),
-            ),
+            Self::Day(day) => (midnight(day), day.succ_opt().map_or(i64::MAX, midnight)),
             Self::Minute(time) => {
-                let (start, _) = of(time, None);
-                (start, start.saturating_add(60))
+                let (first, last) = instants(time, zone);
+                (first, last.saturating_add(60))
             }
             Self::Second(second) => (second, second.saturating_add(1)),
         }
     }
 }
 
-/// The unix second `time` is in `zone`: the earlier one when clocks went back
-/// over it, and the first after the gap when they skipped it.
-fn first_second<Z: TimeZone>(time: NaiveDateTime, zone: &Z) -> i64 {
-    // Clocks skip a few hours at most; a day a zone left out is 24.
-    (0..=24 * 4)
-        .filter_map(|quarters| time.checked_add_signed(TimeDelta::minutes(15 * quarters)))
-        .find_map(|time| zone.from_local_datetime(&time).earliest())
-        .map_or_else(|| time.and_utc().timestamp(), |time| time.timestamp())
+/// The first and the last unix second at which `zone` shows `time`: two when
+/// clocks went back over it, and the first after the gap when they skipped
+/// it. The order `LocalResult` has the two in differs by platform.
+fn instants<Z: TimeZone>(time: NaiveDateTime, zone: &Z) -> (i64, i64) {
+    // Zones change on whole minutes, and the longest gap was a day.
+    (0..=24 * 60)
+        .filter_map(|minutes| time.checked_add_signed(TimeDelta::minutes(minutes)))
+        .find_map(|time| {
+            let found = zone.from_local_datetime(&time);
+            // The moment clocks go back counts as ambiguous too, though they
+            // never show the time it would have been.
+            let shows = |at: &DateTime<Z>| {
+                let at = zone.timestamp_opt(at.timestamp(), 0).single();
+                at.is_some_and(|at| at.naive_local() == time)
+            };
+            let found = [found.clone().earliest(), found.latest()];
+            let found = found.into_iter().flatten().filter(shows);
+            let found = found.map(|at| at.timestamp());
+            Some((found.clone().min()?, found.max()?))
+        })
+        // No zone leaves out more; a time chrono can't place is past any
+        // message's.
+        .unwrap_or_else(|| {
+            let utc = time.and_utc().timestamp();
+            (utc, utc)
+        })
 }
 
 /// The unix seconds a search is limited to: from `from` to before `before`.
