@@ -184,10 +184,21 @@ impl OwnService {
             .save_private(&text)
             .with_context(|| format!("could not write {}", files.definition.display()))?;
         let started = || {
-            platform::register_own_service(&files)?;
-            if daemon == Daemon::Elsewhere {
-                // A process that waits would run the rho it was started from.
-                platform::stop_own_service(&files)?;
+            // A process that waits would run the rho it was started from.
+            match (self.manager, daemon) {
+                (_, Daemon::MayBeInService) => platform::register_own_service(&files)?,
+                // Registering a task starts it, so only the one before it may
+                // be stopped.
+                (ServiceManager::TaskScheduler, Daemon::Elsewhere) => {
+                    platform::stop_own_service(&files)?;
+                    self.end_waiting()?;
+                    platform::register_own_service(&files)?;
+                }
+                // systemd stops only what it knows.
+                (ServiceManager::Systemd | ServiceManager::Launchd, Daemon::Elsewhere) => {
+                    platform::register_own_service(&files)?;
+                    platform::stop_own_service(&files)?;
+                }
             }
             platform::start_own_service(&files)
         };
@@ -243,7 +254,32 @@ impl OwnService {
                 files.forget()?;
             }
         }
+        if daemon == Daemon::Elsewhere {
+            // One that waits only from now on finds no file, and ends.
+            self.end_waiting()?;
+        }
         Ok(())
+    }
+
+    /// Ends the process of the task that waits for the running daemon: Task
+    /// Scheduler ends only the `conhost` it started, and what runs in it goes
+    /// on.
+    fn end_waiting(&self) -> io::Result<()> {
+        if self.manager != ServiceManager::TaskScheduler || !successor_waits(&self.paths) {
+            return Ok(());
+        }
+        let pid = std::fs::read_to_string(self.paths.successor_pid()).ok();
+        let Some(pid) = pid.and_then(|pid| pid.parse().ok()) else {
+            return Ok(());
+        };
+        // Also a copy of rho, as Scoop's runs. Another program may have the
+        // pid by now.
+        let is_rho = |image: &Path| {
+            image
+                .file_name()
+                .is_some_and(|name| name.to_string_lossy().starts_with("rho"))
+        };
+        platform::end_process(pid, &is_rho)
     }
 
     /// Has the daemon keep running once the user logs out, where that is a
@@ -404,6 +440,18 @@ fn wait_for_turn_observing(
                         source,
                     })
                 }
+            }
+            if cfg!(windows) {
+                // For `OwnService::end_waiting`. The lock keeps others from
+                // reading the file it is on.
+                let pid = std::process::id().to_string();
+                if let Err(error) = std::fs::write(paths.successor_pid(), pid) {
+                    tracing::warn!(%error, "could not say which process waits for the daemon");
+                }
+            }
+            // Turned off as this process came to wait.
+            if turned_off() {
+                return Ok(Turn::StayStopped);
             }
             on_held();
             (lock::acquire_waiting(paths)?, record)
