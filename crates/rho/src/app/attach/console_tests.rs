@@ -380,7 +380,6 @@ fn a_reset_shows_a_plan_approval_again_with_its_plan() {
     assert_eq!(asked_again, asked);
 }
 
-/// [`question`], queued behind an older request: its clock waits to start.
 // Covers: a question of the bot, open for days, that keeps the person from the
 // turn's own requests or from steering it
 // Owner: rho attach console (unit).
@@ -389,7 +388,7 @@ fn what_the_bot_asks_comes_after_the_turn() {
     let work = BotWork::new("~/shop", "Fix it", PermissionMode::Bypass);
     let of_bot = Operation::Bot(BotApproval::new(BotAction::StartWork(work), None));
     let of_bot = approve(0, of_bot, "john asks for work");
-    let asks = "rho: the bot waits for a yes\njohn asks for work\n  1 allow · 2 refuse\n";
+    let asks = "rho: the bot waits for a yes\njohn asks for work\n  /allow · /refuse\n";
     play(vec![
         (requested(of_bot), vec![], asks.to_owned()),
         (
@@ -412,12 +411,18 @@ fn what_the_bot_asks_comes_after_the_turn() {
         ),
         (
             Step::Line("1"),
+            vec![Action::Steer("1".to_owned())],
+            String::new(),
+        ),
+        (
+            Step::Line("/allow"),
             vec![Action::Answer(InputRequestId(0), InputAnswer::AllowOnce)],
             String::new(),
         ),
     ]);
 }
 
+/// [`question`], queued behind an older request: its clock waits to start.
 fn queued_question(id: u64) -> InputRequest {
     let mut request = question(id, None);
     if let Some(timeout) = request.timeout.as_mut() {

@@ -1,6 +1,6 @@
 use std::path::Path;
 
-use ratatui::text::Line;
+use ratatui::{style::Style, text::Line};
 use rho_sdk::CapabilityKind;
 
 use super::{ApprovalChoice, ApprovalComposer, Offer};
@@ -39,6 +39,10 @@ pub(in crate::tui) struct ApprovalPrompt {
 }
 
 impl ApprovalPrompt {
+    pub(in crate::tui) fn offer(&self) -> Offer {
+        self.offer
+    }
+
     /// The prompt as plain lines, for a view that lists it rather than
     /// opens it: its title, what it would allow with the context the full
     /// prompt shows, such as a command's directory, and the policy's
@@ -177,21 +181,7 @@ pub(super) fn approval_detail_page_lines(viewport_height: usize) -> usize {
 fn wrapped_detail_lines(prompt: &ApprovalPrompt, width: usize) -> Vec<Line<'static>> {
     let mut lines = Vec::new();
     for text in &prompt.details.primary {
-        // The rows a line goes on in keep its indent, which sets another's
-        // words apart from Rho's.
-        let text_only = text.trim_start_matches(' ');
-        let indent = (text.len() - text_only.len()).min(width / 2);
-        let first = lines.len();
-        push_wrapped_text(
-            &mut lines,
-            text_only,
-            width - indent,
-            Theme::text(),
-            LineFill::Natural,
-        );
-        for line in &mut lines[first..] {
-            line.spans.insert(0, " ".repeat(indent).into());
-        }
+        push_indented(&mut lines, text, width, Theme::text());
     }
     for text in &prompt.details.meta {
         push_wrapped_text(&mut lines, text, width, Theme::dim(), LineFill::Natural);
@@ -207,6 +197,23 @@ fn wrapped_detail_lines(prompt: &ApprovalPrompt, width: usize) -> Vec<Line<'stat
         );
     }
     lines
+}
+
+/// Adds `text`, wrapped to `width`. The rows it goes on in keep its indent,
+/// which sets another's words apart from Rho's.
+pub(in crate::tui) fn push_indented(
+    lines: &mut Vec<Line<'static>>,
+    text: &str,
+    width: usize,
+    style: Style,
+) {
+    let text_only = text.trim_start_matches(' ');
+    let indent = (text.len() - text_only.len()).min(width / 2);
+    let first = lines.len();
+    push_wrapped_text(lines, text_only, width - indent, style, LineFill::Natural);
+    for line in &mut lines[first..] {
+        line.spans.insert(0, " ".repeat(indent).into());
+    }
 }
 
 /// Who asks for a capability, as an approval title names it.

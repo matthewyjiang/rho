@@ -27,7 +27,8 @@ use crate::{
     paths::BotPlace,
 };
 
-/// The wait before a chat that could not be opened is tried again.
+/// The wait before the next look while something is open: the chat may not
+/// have opened, or a delete that failed took it out of the daemon.
 const PAUSE: Duration = Duration::from_secs(60);
 
 impl Sessions {
@@ -37,17 +38,16 @@ impl Sessions {
             // Before the look, so no change after it is missed.
             let changed = bot.changed();
             tokio::pin!(changed);
-            let shown = self.show_bot_approvals_now(bot).await;
+            self.show_bot_approvals_now(bot).await;
             tokio::select! {
                 () = self.stopping.cancelled() => return,
                 () = changed => {}
-                () = tokio::time::sleep(PAUSE), if !shown => {}
+                () = tokio::time::sleep(PAUSE), if !bot.open_approvals().is_empty() => {}
             }
         }
     }
 
-    /// Returns whether there is a chat to ask in, if anything waits.
-    async fn show_bot_approvals_now(&self, bot: &Bots) -> bool {
+    async fn show_bot_approvals_now(&self, bot: &Bots) {
         let is_chat = |session: &Arc<LoadedSession>| matches!(&session.bot, Some(bot @ BotSession::Chat(_)) if bot.is_current());
         if !bot.open_approvals().is_empty() && !self.loaded().values().any(is_chat) {
             if let Err(error) = self.bot_session(bot, BotPlace::Chat).await {
@@ -71,8 +71,6 @@ impl Sessions {
                 }
             }
         }
-        // The chat may have been unloaded meanwhile.
-        bot.open_approvals().is_empty() || self.loaded().values().any(is_chat)
     }
 
     /// The person answered `answered`, which was request `id` in `session`.

@@ -8,6 +8,7 @@ use rho_protocol::{Ask, InputAnswer, SessionId};
 
 use super::{nodes::Node, SessionsView};
 use crate::tui::{
+    approval::{ApprovalChoice, ApprovalPrompt, Offer},
     key_hints::{hint, Hint},
     line_editor::LineEditor,
     overlay_panel::{is_copy_key, PanelKeyOutcome},
@@ -106,8 +107,18 @@ impl Dialog {
     }
 }
 
-pub(super) fn asks_approval(node: &Node) -> bool {
-    matches!(&node.ask, Some((_, request)) if matches!(request.ask, Ask::Approval(_)))
+/// What the approval `node` asks for lets the person choose, if it asks for
+/// one.
+pub(super) fn offer(node: &Node) -> Option<Offer> {
+    match &node.ask.as_ref()?.1.ask {
+        Ask::Approval(ask) => Some(ApprovalPrompt::of_daemon_ask(ask).offer()),
+        _ => None,
+    }
+}
+
+/// Whether `offer` has `choice`.
+fn offers(offer: Option<Offer>, choice: ApprovalChoice) -> bool {
+    offer.is_some_and(|offer| offer.choices().contains(&choice))
 }
 
 impl SessionsView {
@@ -174,13 +185,19 @@ impl SessionsView {
     }
 
     fn act_key(&mut self, key: KeyEvent) -> PanelKeyOutcome {
-        let approval = self.selected_node().is_some_and(asks_approval);
+        let offer = self.selected_node().and_then(offer);
         match key.code {
             KeyCode::Tab => self.next_ask(),
             KeyCode::Esc => self.letters = Letters::Filter,
-            KeyCode::Char('y') if approval => self.answer(InputAnswer::AllowOnce),
-            KeyCode::Char('a') if approval => self.answer(InputAnswer::AllowForSession),
-            KeyCode::Char('d') if approval => self.answer(InputAnswer::Deny { reason: None }),
+            KeyCode::Char('y') if offers(offer, ApprovalChoice::AllowOnce) => {
+                self.answer(InputAnswer::AllowOnce)
+            }
+            KeyCode::Char('a') if offers(offer, ApprovalChoice::AllowForSession) => {
+                self.answer(InputAnswer::AllowForSession);
+            }
+            KeyCode::Char('d') if offers(offer, ApprovalChoice::Deny) => {
+                self.answer(InputAnswer::Deny { reason: None })
+            }
             KeyCode::Char('m') => self.begin_message(),
             KeyCode::Char('r') => self.begin_rename(),
             KeyCode::Char('s') => self.confirm(Confirm::Stop),
@@ -327,7 +344,7 @@ impl SessionsView {
                     hints.push(hint("Enter open", 9));
                 }
                 hints.push(match node {
-                    Some(node) if asks_approval(node) => hint("Tab answer", 8),
+                    Some(node) if offer(node).is_some() => hint("Tab answer", 8),
                     _ => hint("Tab actions", 8),
                 });
                 match row {
@@ -342,14 +359,18 @@ impl SessionsView {
             }
             (None, Letters::Act) => {
                 if let Some(node) = node {
-                    if asks_approval(node) && self.answerable_ask(Instant::now()).is_some() {
-                        hints.push(hint("y allow once", 14));
-                        hints.push(if width < ANSWERS_WIDTH {
-                            hint("a for session", 13)
-                        } else {
-                            hint("a allow for session", 13)
-                        });
-                        hints.push(hint("d deny", 12));
+                    let answerable = self.answerable_ask(Instant::now()).is_some();
+                    if let Some(offer) = offer(node).filter(|_| answerable) {
+                        for choice in offer.choices() {
+                            hints.push(match choice {
+                                ApprovalChoice::AllowOnce => hint("y allow once", 14),
+                                ApprovalChoice::AllowForSession if width < ANSWERS_WIDTH => {
+                                    hint("a for session", 13)
+                                }
+                                ApprovalChoice::AllowForSession => hint("a allow for session", 13),
+                                ApprovalChoice::Deny => hint("d deny", 12),
+                            });
+                        }
                     } else if node.session.is_some() && node.ask.is_none() {
                         hints.push(hint("m message", 10));
                     }

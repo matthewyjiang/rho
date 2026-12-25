@@ -8,7 +8,7 @@ use rho_protocol::{Ask, InputRequest, PullRequestRollup, PullRequestState, PullR
 
 use super::{nodes::Node, reads::Preview};
 use crate::tui::{
-    approval::ApprovalPrompt,
+    approval::{push_indented, ApprovalPrompt},
     message_render::render_assistant_content,
     render::{display_width, truncate_one_line, wrap_text_lines},
     session_states::SessionState,
@@ -161,7 +161,7 @@ fn ask_lines(request: &InputRequest, width: usize) -> Vec<Line<'static>> {
                     1 => Theme::text(),
                     _ => Theme::dim(),
                 };
-                add(line, style);
+                push_indented(&mut lines, line, width.max(1), style);
             }
         }
         Ask::PlanApproval(plan) => {
@@ -198,3 +198,7 @@ pub(super) fn pull_request_style(pull_request: &PullRequestSummary) -> Style {
         _ => Theme::dim(),
     }
 }
+
+#[cfg(test)]
+#[path = "pane_tests.rs"]
+mod tests;

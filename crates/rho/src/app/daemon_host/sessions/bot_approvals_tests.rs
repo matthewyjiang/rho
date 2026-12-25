@@ -13,7 +13,7 @@ use crate::app::{
         sessions::{
             feed::ResumeFrom,
             inputs::AgentAnswerer,
-            test_sessions::{insert, opened_waking, until},
+            test_sessions::{insert, opened_unsaved, until},
         },
         wire::session_to_wire,
     },
@@ -42,9 +42,10 @@ impl Asking {
         }
     }
 
-    /// A session that talks in `place` from now on.
+    /// A session that talks in `place` from now on, which nobody has written
+    /// in yet.
     async fn session(&self, place: BotPlace) -> Arc<LoadedSession> {
-        let session = opened_waking(&self.sessions, &self.root).await;
+        let session = opened_unsaved(&self.sessions, &self.root).await;
         let bot = self.bots.session_in(place, &session.id);
         self.bots.set_talks_in(place, &session.id).unwrap();
         let session = LoadedSession {
@@ -59,7 +60,7 @@ impl Asking {
         let work = BotLevel::Work;
         self.bots.set_level(CHANNEL, JOHN, work).await.unwrap();
         self.fake.asks_for_work(&self.bots, "Fix it").unwrap();
-        assert!(self.sessions.show_bot_approvals_now(&self.bots).await);
+        self.sessions.show_bot_approvals_now(&self.bots).await;
     }
 
     async fn answers(&self, session: &LoadedSession, answer: InputAnswer) -> Result<(), String> {
@@ -106,7 +107,7 @@ fn lines(session: &LoadedSession) -> Vec<String> {
 
 // Covers: work that a session, a starter or a program approves, or a yes
 // for all later ones; an answer that counts twice; and an end nobody can see
-// afterwards
+// afterwards, as in a chat nobody has written in
 // Owner: daemon bot approvals
 #[tokio::test]
 async fn only_the_person_answers_and_once() {

@@ -125,6 +125,9 @@ impl App {
         }
         self.insert_entry(&Entry::Notice(notice));
         self.show_next_daemon_input().await;
+        if !self.daemon_turn_runs() {
+            self.report_resting_herdr_state().await;
+        }
     }
 
     /// Request `id` no longer times out: its countdown stops.

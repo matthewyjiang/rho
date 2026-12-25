@@ -508,6 +508,9 @@ impl Inputs {
     /// Stops request `id`'s timeout for good, so it waits for an answer. A
     /// request without one, or already held, is left as it is.
     pub(super) fn hold(&mut self, id: InputRequestId) -> Result<(), RpcError> {
+        if self.is_bot_approval(id) {
+            return Ok(());
+        }
         let open = self.open.get_mut(&id).ok_or_else(|| not_open(id))?;
         if open.timeout.take().is_some() {
             self.events.push(wire::SessionEvent::InputHeld { id });
@@ -608,11 +611,17 @@ impl Inputs {
         fingerprint: Option<&wire::AskFingerprint>,
     ) -> Result<SecretTarget, RpcError> {
         self.check_fingerprint(id, fingerprint)?;
+        let no_secret = || {
+            invalid(format!(
+                "input request {id} is not a secret ask: only a secret ask takes a secret"
+            ))
+        };
+        if self.is_bot_approval(id) {
+            return Err(no_secret());
+        }
         let open = self.open.get_mut(&id).ok_or_else(|| not_open(id))?;
         let Waiting::Secret(asked) = &mut open.waiting else {
-            return Err(invalid(format!(
-                "input request {id} is not a secret ask: only a secret ask takes a secret"
-            )));
+            return Err(no_secret());
         };
         if asked.storing {
             return Err(storing(id));

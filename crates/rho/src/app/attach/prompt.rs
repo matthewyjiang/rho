@@ -8,6 +8,8 @@ use rho_protocol::{
     Ask, DefaultStyle, InputAnswer, InputRequest, InputRequestId, Question, QuestionAsk, Selection,
 };
 
+use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
+
 use super::console::one_line;
 use crate::{
     app::bot::asked_by_bot,
@@ -28,6 +30,9 @@ enum Kind {
     /// One of numbered options: an approval's three, or a plan approval's
     /// permission modes, then keeping on planning.
     Pick { options: Vec<(String, InputAnswer)> },
+    /// What the bot asks, open for days beside turns that are steered here.
+    /// So only its own words answer it: a number may be meant for a turn.
+    BotApproval,
     /// Questions asked in turn and answered together.
     Questions {
         ask: QuestionAsk,
@@ -36,6 +41,36 @@ enum Kind {
         /// The question being asked.
         index: usize,
     },
+}
+
+/// The words that answer [`Kind::BotApproval`].
+const ALLOW: &str = "/allow";
+const REFUSE: &str = "/refuse";
+
+/// How wide the terminal is, or is taken to be when it can't be told.
+fn columns() -> usize {
+    crossterm::terminal::size().map_or(80, |(columns, _)| usize::from(columns))
+}
+
+/// `text` in rows of `columns`, each with the indent of its line: a terminal
+/// starts the rows it breaks a line into at its edge, where another's words
+/// would pass for Rho's.
+fn indented_rows(text: &str, columns: usize) -> String {
+    let mut rows = Vec::new();
+    for line in text.lines() {
+        let rest = line.trim_start_matches(' ');
+        let indent = &line[..(line.len() - rest.len()).min(columns / 2)];
+        let mut row = indent.to_owned();
+        for shown in rest.chars() {
+            let width = |text: &str| UnicodeWidthStr::width(text);
+            if width(&row) + shown.width().unwrap_or(0) > columns && row != indent {
+                rows.push(std::mem::replace(&mut row, indent.to_owned()));
+            }
+            row.push(shown);
+        }
+        rows.push(row);
+    }
+    rows.join("\n")
 }
 
 /// What a line typed at a prompt comes to.
@@ -56,13 +91,8 @@ impl Prompt {
         let preface = |text: &str| Some(escape_controls(text.trim_end(), LineBreaks::Keep));
         let (preface, kind) = match &request.ask {
             Ask::Approval(approval) if asked_by_bot(&request.ask).is_some() => (
-                preface(&approval.reason),
-                Kind::Pick {
-                    options: vec![
-                        ("allow".to_owned(), InputAnswer::AllowOnce),
-                        ("refuse".to_owned(), InputAnswer::Deny { reason: None }),
-                    ],
-                },
+                preface(&approval.reason).map(|text| indented_rows(&text, columns())),
+                Kind::BotApproval,
             ),
             Ask::Approval(_) => (
                 None,
@@ -142,6 +172,7 @@ impl Prompt {
                     .collect();
                 format!("  {}\n", options.join(" · "))
             }
+            Kind::BotApproval => format!("  {ALLOW} · {REFUSE}\n"),
             Kind::Questions { ask, index, .. } => question_text(ask, *index),
         }
     }
@@ -158,6 +189,11 @@ impl Prompt {
             {
                 Some((_, answer)) => Reply::Answer(answer.clone()),
                 None => Reply::Retry(format!("answer a number from 1 to {}", options.len())),
+            },
+            Kind::BotApproval => match line {
+                ALLOW => Reply::Answer(InputAnswer::AllowOnce),
+                REFUSE => Reply::Answer(InputAnswer::Deny { reason: None }),
+                _ => Reply::Retry(format!("answer {ALLOW} or {REFUSE}")),
             },
             Kind::Questions {
                 ask,

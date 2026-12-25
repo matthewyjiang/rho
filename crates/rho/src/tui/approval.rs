@@ -11,7 +11,7 @@ mod daemon_ask;
 mod render;
 
 use render::{approval_detail_line_count, approval_detail_page_lines};
-pub(in crate::tui) use render::{approval_frame, ApprovalPrompt};
+pub(in crate::tui) use render::{approval_frame, push_indented, ApprovalPrompt};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum ApprovalKeyOutcome {
@@ -21,7 +21,7 @@ pub(super) enum ApprovalKeyOutcome {
 
 /// Fail-closed choice set for the supervised approval prompt.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub(super) enum ApprovalChoice {
+pub(in crate::tui) enum ApprovalChoice {
     AllowOnce,
     AllowForSession,
     #[default]
@@ -30,7 +30,7 @@ pub(super) enum ApprovalChoice {
 
 /// What an approval prompt lets the person choose.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum Offer {
+pub(in crate::tui) enum Offer {
     /// A tool may use a capability. The prompt takes the keyboard and
     /// starts on [`ApprovalChoice::Deny`], as a turn waits.
     Capability,
@@ -40,7 +40,7 @@ pub(super) enum Offer {
 }
 
 impl Offer {
-    pub(super) const fn choices(self) -> &'static [ApprovalChoice] {
+    pub(in crate::tui) const fn choices(self) -> &'static [ApprovalChoice] {
         match self {
             Self::Capability => &ApprovalChoice::ALL,
             Self::Bot { .. } => &[ApprovalChoice::AllowOnce, ApprovalChoice::Deny],

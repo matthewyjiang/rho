@@ -35,6 +35,7 @@ use super::{
 };
 use crate::{
     app::{
+        bot::asked_by_bot,
         daemon_cli::{self, Reach},
         mesh::{
             routes::{Busy, Route},
@@ -494,7 +495,10 @@ impl Watch {
                 });
             }
             SessionEvent::InputRequested { request } => {
-                if !self.inputs.iter().any(|open| open.id == request.id) {
+                // What the bot asks holds up no turn, and only its person is
+                // to answer it, so nothing waits for that here.
+                let is_new = !self.inputs.iter().any(|open| open.id == request.id);
+                if is_new && asked_by_bot(&request.ask).is_none() {
                     self.inputs.push((**request).clone());
                 }
             }

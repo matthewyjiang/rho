@@ -453,9 +453,10 @@ impl SessionRuntime {
         self.save_state_with(&[])
     }
 
-    /// Saves `row`, which the person is shown between turns. No model reads
-    /// it.
+    /// Saves `row`, which the person is shown between turns, also as the
+    /// first of a new session. No model reads it.
     pub(crate) fn save_row(&mut self, row: DisplayRow) -> anyhow::Result<()> {
+        self.stored()?;
         self.save_state_with(&[DisplayTranscript(vec![row]).display_message()])
     }
 
