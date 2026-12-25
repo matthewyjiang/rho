@@ -277,3 +277,11 @@ fn parses_hidden_workflow_planner_worker_command() {
     assert!(matches!(cli.command, Some(Command::WorkflowPlannerWorker)));
     assert!(Cli::try_parse_from(["rho", "workflow", "validate", "worker.star"]).is_ok());
 }
+
+#[test]
+fn parses_human_durations_and_rejects_invalid_values() {
+    assert_eq!(parse_duration("20m").unwrap(), Duration::from_secs(1_200));
+    assert!(parse_duration("soon")
+        .unwrap_err()
+        .contains("invalid duration"));
+}

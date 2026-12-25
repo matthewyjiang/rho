@@ -280,6 +280,7 @@ mod mesh_notices;
 mod model_prompts;
 mod models;
 mod monitor;
+mod network_status;
 mod options;
 mod origin;
 mod outcome;
@@ -366,6 +367,7 @@ pub use mesh_notices::*;
 pub use model_prompts::*;
 pub use models::*;
 pub use monitor::*;
+pub use network_status::*;
 pub use options::*;
 pub use origin::*;
 pub use outcome::*;
@@ -722,7 +724,7 @@ protocol! {
         // NEXT_MAJOR(rho-protocol): add features, compression, host_info and a required identity to HelloResponse and remove HelloAnswer, HelloAnswered, Client::daemon_features, Client::host_info and Client::daemon_identity.
         // NEXT_MAJOR(rho-protocol): add compression, host_info, hooks_setting, bridge_device and bridge_peer to HelloParams and remove HelloQuery and HelloQueried.
         Hello = HELLO: HelloParams as HelloQuery => HelloResponse as HelloAnswer,
-        // NEXT_MAJOR(rho-protocol): add clients and a required identity to DaemonStatus and remove DaemonStatusAnswer, StatusAnswered and Service::answer_status.
+        // NEXT_MAJOR(rho-protocol): add clients, network and a required identity to DaemonStatus and remove DaemonStatusAnswer, StatusAnswered and Service::answer_status.
         Status = DAEMON_STATUS: StatusParams => DaemonStatus as DaemonStatusAnswer,
         Stop = DAEMON_STOP: StopParams => StopResponse,
         Restart = DAEMON_RESTART: RestartParams => RestartResponse,

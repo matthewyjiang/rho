@@ -28,9 +28,9 @@ use super::{
     ScoopFolder, UpdateCheck,
 };
 use crate::{
-    app::daemon_install::Installed,
     client_variables,
     daemon::{probe_version, started_path, DaemonPaths},
+    daemon_install::Installed,
     installation::{installed_scoop_scope, scoop_root, Probe, ScoopInstallScope},
 };
 

@@ -5002,7 +5002,7 @@
       "type": "object"
     },
     "DaemonStatusAnswer": {
-      "description": "What a [`DAEMON_STATUS`] answer carries: [`DaemonStatus`], flat, and\nwhat that struct cannot take in a protocol minor. A client that reads\nonly [`DaemonStatus`] ignores the rest; one that reads this type asks\nwith [`super::StatusAnswered`].\n\n# Next major\n\nNEXT_MAJOR(rho-protocol): add clients and a required identity to DaemonStatus and remove DaemonStatusAnswer, StatusAnswered and Service::answer_status.\n\n`DaemonStatus` has only public fields and is not `#[non_exhaustive]`, so\na field is a major change. Until then the schema publishes\n[`DAEMON_STATUS`]'s result as this type.",
+      "description": "What a [`DAEMON_STATUS`] answer carries: [`DaemonStatus`], flat, and\nwhat that struct cannot take in a protocol minor. A client that reads\nonly [`DaemonStatus`] ignores the rest; one that reads this type asks\nwith [`super::StatusAnswered`].\n\n# Next major\n\nNEXT_MAJOR(rho-protocol): add clients, network and a required identity to DaemonStatus and remove DaemonStatusAnswer, StatusAnswered and Service::answer_status.\n\n`DaemonStatus` has only public fields and is not `#[non_exhaustive]`, so\na field is a major change. Until then the schema publishes\n[`DAEMON_STATUS`]'s result as this type.",
       "properties": {
         "clients": {
           "description": "How many other connections the daemon accepted a hello from and\nthat have not left, the asking one not counted: the clients a stop\nor restart would disconnect, as [`crate::RestartCost::clients`] counts\nthem. Absent from a daemon that predates it.",
@@ -5026,7 +5026,7 @@
               "type": "null"
             }
           ],
-          "description": "Which daemon answered, as [`HelloAnswer::identity`] says. Absent from\na daemon that predates it.\n\n# Next major\n\nNEXT_MAJOR(rho-protocol): add clients and a required identity to DaemonStatus and remove DaemonStatusAnswer, StatusAnswered and Service::answer_status.\n\n[`DaemonStatus`] cannot take a field in a minor, so the identity\ntravels here, optional, until then. [`crate::serve_connection`]\nfills it from [`crate::Service::identity`] when\n[`crate::Service::answer_status`] left it empty."
+          "description": "Which daemon answered, as [`HelloAnswer::identity`] says. Absent from\na daemon that predates it.\n\n# Next major\n\nNEXT_MAJOR(rho-protocol): add clients, network and a required identity to DaemonStatus and remove DaemonStatusAnswer, StatusAnswered and Service::answer_status.\n\n[`DaemonStatus`] cannot take a field in a minor, so the identity\ntravels here, optional, until then. [`crate::serve_connection`]\nfills it from [`crate::Service::identity`] when\n[`crate::Service::answer_status`] left it empty."
         },
         "in_progress": {
           "description": "How many things stopping or restarting the daemon would interrupt:\nthe jobs counted in `jobs`, logins and runtime installs\n([`super::RUNTIME_INSTALL`]) under way, and sessions with work of\ntheir own, such as a background process. Zero is what the daemon\nwaits for before it upgrades in place.",
@@ -5039,6 +5039,17 @@
           "format": "uint64",
           "minimum": 0,
           "type": "integer"
+        },
+        "network": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/NetworkStatus"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Where the daemon itself listens for other machines. Absent from a\ndaemon that was not set to, whose bridge and MCP server, if any, are\nprocesses of their own, and from one that predates it.\n\n# Next major\n\nNEXT_MAJOR(rho-protocol): add clients, network and a required identity to DaemonStatus and remove DaemonStatusAnswer, StatusAnswered and Service::answer_status.\n\n[`DaemonStatus`] cannot take a field in a minor, so this travels here\nuntil then."
         },
         "pid": {
           "format": "uint32",
@@ -14805,6 +14816,82 @@
         }
       ],
       "description": "Counts refer to advertised plugin coverage, not successful quota reads."
+    },
+    "NetworkAddress": {
+      "description": "One address a daemon was set to listen on.",
+      "properties": {
+        "address": {
+          "description": "The IP address and port, such as `100.101.102.103:8766`.",
+          "type": "string"
+        },
+        "listening": {
+          "description": "Whether it takes connections there now.",
+          "type": "boolean"
+        },
+        "problem": {
+          "description": "What is wrong there, as a person reads it: why it does not listen, or\nfor one that does, why it refuses every connection, as while the\ncredential store is locked, or what it does not serve.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "serves": {
+          "description": "What it was set to serve there.",
+          "items": {
+            "$ref": "#/$defs/NetworkService"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "address",
+        "serves",
+        "listening"
+      ],
+      "type": "object"
+    },
+    "NetworkService": {
+      "anyOf": [
+        {
+          "const": "bridge",
+          "description": "The bridge: this protocol over WebSockets, for paired devices and\nlinked machines.",
+          "type": "string"
+        },
+        {
+          "const": "mcp",
+          "description": "rho's MCP server.",
+          "type": "string"
+        },
+        {
+          "description": "Any other value: one a later protocol minor adds.",
+          "type": "string",
+          "x-rho-other": true
+        }
+      ],
+      "description": "Something a daemon serves on an address it listens on. Protocol minors\nmay add values."
+    },
+    "NetworkStatus": {
+      "description": "The addresses a daemon was set to listen on itself, and how that goes.",
+      "properties": {
+        "addresses": {
+          "description": "Each address, in the order they were set. Empty when `problem` is\nthat they could not be read.",
+          "items": {
+            "$ref": "#/$defs/NetworkAddress"
+          },
+          "type": "array"
+        },
+        "problem": {
+          "description": "What keeps every address from listening, as a person reads it.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "addresses"
+      ],
+      "type": "object"
     },
     "NewSessionMark": {
       "description": "The mark [`SESSION_MARK`] sets, each kind as [`SessionMark`]'s of the\nsame name. The daemon stamps the time a mark is `at`; only a snooze's\nend is the client's.",
@@ -30488,6 +30575,36 @@
           "type": "object"
         },
         {
+          "description": "A folder that is no git worktree itself and holds some, of one\nrepository or several.",
+          "properties": {
+            "kind": {
+              "const": "worktrees",
+              "type": "string"
+            },
+            "stale": {
+              "description": "As [`Self::Worktree`] has it.",
+              "type": "boolean"
+            },
+            "verdict": {
+              "$ref": "#/$defs/WorktreeVerdict",
+              "description": "What a [`WORKTREE_PRUNE`] dry run says of the folder."
+            },
+            "worktrees": {
+              "description": "Each of them, by its path.",
+              "items": {
+                "$ref": "#/$defs/WorktreeInFolder"
+              },
+              "type": "array"
+            }
+          },
+          "required": [
+            "kind",
+            "worktrees",
+            "verdict"
+          ],
+          "type": "object"
+        },
+        {
           "description": "Files left where a worktree was: no longer a git worktree.",
           "properties": {
             "kind": {
@@ -30823,6 +30940,268 @@
       ],
       "description": "What a worktree has checked out."
     },
+    "WorktreeInFolder": {
+      "description": "A git worktree in a folder that holds several\n([`WorktreeContents::Worktrees`]).",
+      "properties": {
+        "head": {
+          "$ref": "#/$defs/WorktreeHead"
+        },
+        "origin": {
+          "description": "Its repository's main checkout.",
+          "type": "string"
+        },
+        "path": {
+          "description": "Where it is, relative to the folder.",
+          "type": "string"
+        },
+        "verdict": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/WorktreeInFolderVerdict"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "What it would be to a [`WORKTREE_PRUNE`] on its own. Absent when\nsomething keeps the folder before each worktree in it is checked,\nwhich the folder's own verdict says."
+        }
+      },
+      "required": [
+        "path",
+        "origin",
+        "head"
+      ],
+      "type": "object"
+    },
+    "WorktreeInFolderLoss": {
+      "anyOf": [
+        {
+          "description": "As [`WorktreeLoss::Worktree`].",
+          "properties": {
+            "changed": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "commits": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "kind": {
+              "const": "worktree",
+              "type": "string"
+            },
+            "untracked": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "kind",
+            "changed",
+            "untracked",
+            "commits"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Every file where a worktree was.",
+          "properties": {
+            "files": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "kind": {
+              "const": "leftover",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "files"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Any other value: one a later protocol minor adds.",
+          "properties": {
+            "kind": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object",
+          "x-rho-other": true
+        }
+      ],
+      "description": "What is lost of one worktree, as [`WorktreeLoss`] counts it for a folder\nthat is that worktree."
+    },
+    "WorktreeInFolderRefusal": {
+      "anyOf": [
+        {
+          "description": "As [`WorktreeRefusal::Locked`].",
+          "properties": {
+            "kind": {
+              "const": "locked",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "As [`WorktreeRefusal::HoldsRepository`].",
+          "properties": {
+            "kind": {
+              "const": "holds_repository",
+              "type": "string"
+            },
+            "path": {
+              "description": "Where, relative to the worktree.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "path"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "As [`WorktreeRefusal::Unreadable`].",
+          "properties": {
+            "error": {
+              "type": "string"
+            },
+            "kind": {
+              "const": "unreadable",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "error"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Any other value: one a later protocol minor adds.",
+          "properties": {
+            "kind": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object",
+          "x-rho-other": true
+        }
+      ],
+      "description": "Why one worktree of a folder that holds several can't be deleted: what of\na [`WorktreeRefusal`] is of that one alone."
+    },
+    "WorktreeInFolderVerdict": {
+      "anyOf": [
+        {
+          "description": "As [`WorktreeVerdict::Merged`]. It goes only once all of them are.",
+          "properties": {
+            "base": {
+              "type": "string"
+            },
+            "kind": {
+              "const": "merged",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "base"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "As [`WorktreeVerdict::Locked`].",
+          "properties": {
+            "kind": {
+              "const": "locked",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "As [`WorktreeVerdict::Dirty`].",
+          "properties": {
+            "kind": {
+              "const": "dirty",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "As [`WorktreeVerdict::Unmerged`].",
+          "properties": {
+            "base": {
+              "type": "string"
+            },
+            "kind": {
+              "const": "unmerged",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "base"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "As [`WorktreeVerdict::Failed`].",
+          "properties": {
+            "error": {
+              "type": "string"
+            },
+            "kind": {
+              "const": "failed",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "error"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Any other value: one a later protocol minor adds.",
+          "properties": {
+            "kind": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object",
+          "x-rho-other": true
+        }
+      ],
+      "description": "What a [`WORKTREE_PRUNE`] finds one worktree of a folder that holds\nseveral to be: what of a [`WorktreeVerdict`] is of that one alone."
+    },
     "WorktreeListParams": {
       "description": "Params of [`WORKTREE_LIST`].",
       "properties": {
@@ -30904,6 +31283,34 @@
           "type": "object"
         },
         {
+          "description": "Of a [`WorktreeContents::Worktrees`].",
+          "properties": {
+            "kind": {
+              "const": "worktrees",
+              "type": "string"
+            },
+            "loose_files": {
+              "description": "Files outside them, ignored by no repository.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "worktrees": {
+              "description": "What each of them loses, in the order of the contents, then a\n[`WorktreeInFolderLoss::Leftover`] for each place where one was\nwhose repository is gone or away: that one never comes back.",
+              "items": {
+                "$ref": "#/$defs/WorktreeLossInFolder"
+              },
+              "type": "array"
+            }
+          },
+          "required": [
+            "kind",
+            "worktrees",
+            "loose_files"
+          ],
+          "type": "object"
+        },
+        {
           "description": "Any other value: one a later protocol minor adds.",
           "properties": {
             "kind": {
@@ -30918,6 +31325,23 @@
         }
       ],
       "description": "What deleting a [`WorktreeFolder`] loses, besides the files git ignores."
+    },
+    "WorktreeLossInFolder": {
+      "description": "What deleting a folder loses of one worktree in it.",
+      "properties": {
+        "loss": {
+          "$ref": "#/$defs/WorktreeInFolderLoss"
+        },
+        "path": {
+          "description": "Its [`WorktreeInFolder::path`].",
+          "type": "string"
+        }
+      },
+      "required": [
+        "path",
+        "loss"
+      ],
+      "type": "object"
     },
     "WorktreePruneParams": {
       "description": "Params of [`WORKTREE_PRUNE`].",
@@ -31039,6 +31463,27 @@
           "type": "object"
         },
         {
+          "description": "It is a folder of worktrees, and the one at `path` in it can't be\ndeleted, for `why`, whose own paths are relative to that worktree.",
+          "properties": {
+            "kind": {
+              "const": "in_worktree",
+              "type": "string"
+            },
+            "path": {
+              "type": "string"
+            },
+            "why": {
+              "$ref": "#/$defs/WorktreeInFolderRefusal"
+            }
+          },
+          "required": [
+            "kind",
+            "path",
+            "why"
+          ],
+          "type": "object"
+        },
+        {
           "description": "Any other value: one a later protocol minor adds.",
           "properties": {
             "kind": {
@@ -31067,7 +31512,7 @@
           ]
         },
         "detached": {
-          "description": "Whether the worktree has a commit checked out alone, on no branch:\n`worktree.branch` names the commit, and removing it keeps no branch.",
+          "description": "Whether the worktree has a commit checked out alone, on no branch:\n`worktree.branch` names the commit, and removing it keeps no branch.\nFor a folder of worktrees, whether each of them does.",
           "type": "boolean"
         },
         "job": {
@@ -31079,7 +31524,7 @@
               "type": "null"
             }
           ],
-          "description": "The job of the session the worktree was added for; absent for one\nno daemon session owns. For that one, `worktree` names the branch\nchecked out, or the commit when [`Self::detached`], and as its\n`origin` the repository's main checkout."
+          "description": "The job of the session the worktree was added for; absent for one\nno daemon session owns. For that one, `worktree` names the branch\nchecked out, or the commit when [`Self::detached`], and as its\n`origin` the repository's main checkout; for a folder of worktrees,\nevery branch or commit checked out in it, and the folder all their\nmain checkouts are in."
         },
         "stale": {
           "description": "Whether the worktree is stale, as\n[`super::JobSummary::worktree_stale`] says.",
@@ -31119,7 +31564,7 @@
     "WorktreeVerdict": {
       "anyOf": [
         {
-          "description": "Clean, and its branch is merged into `base`, the current `HEAD` of\nthe checkout it was added from: removed with its branch kept, or, in\na dry run, would be. A [`WorktreeReport::detached`] one has no branch\nto keep: `base` has its changes, but maybe not its commits.",
+          "description": "Clean, and its branch is merged into `base`, the current `HEAD` of\nthe checkout it was added from: removed with its branch kept, or, in\na dry run, would be. A [`WorktreeReport::detached`] one has no branch\nto keep: `base` has its changes, but maybe not its commits. A folder\nof worktrees is when each of them is, and `base` then names each\nbase once, with commas between.\n\n# Next major\n\nNEXT_MAJOR(rho-protocol): report a merged folder of worktrees with the base of each worktree, not as `Merged` with their names in one string.\n\nAn older client takes only `Merged` for removed, so a kind of its own\nwould have it say that the folder stayed.",
           "properties": {
             "base": {
               "type": "string"
@@ -31231,6 +31676,46 @@
           "required": [
             "kind",
             "error"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "It is a folder of worktrees, and the one at `path` in it keeps it,\nfor `why`. Others in it may too.",
+          "properties": {
+            "kind": {
+              "const": "in_worktree",
+              "type": "string"
+            },
+            "path": {
+              "type": "string"
+            },
+            "why": {
+              "$ref": "#/$defs/WorktreeInFolderVerdict"
+            }
+          },
+          "required": [
+            "kind",
+            "path",
+            "why"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "It is a folder of worktrees that holds this many files outside them,\nwhich no commit has.",
+          "properties": {
+            "files": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "kind": {
+              "const": "loose_files",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "files"
           ],
           "type": "object"
         },

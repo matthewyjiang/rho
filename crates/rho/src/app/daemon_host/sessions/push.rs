@@ -87,10 +87,12 @@ impl super::LoadedSession {
             if let Some(fixed) = fixed {
                 return fixed;
             }
-            let seconds = settings.agent_config().await.map_or(
-                crate::app::push::trigger::DEFAULT_GRACE.as_secs(),
-                |config| config.push_grace_secs,
-            );
+            let seconds = settings
+                .agent_config()
+                .await
+                .map_or(crate::config::DEFAULT_PUSH_GRACE_SECS, |config| {
+                    config.push_grace_secs
+                });
             Duration::from_secs(seconds)
         };
         session_push.push.schedule(

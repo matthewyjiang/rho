@@ -330,6 +330,67 @@ pub(super) const FOLDER: Scenario = Scenario::new(
 )
 .with_setup(setup_folder);
 
+// Covers: in a session alone, `/pr` opens on a list where the folder's
+// repositories have more pull requests than the row of numbers shows; Enter
+// opens one, and Esc goes back.
+// Owner: interactive TUI (PTY)
+pub(super) const FOLDER_LIST: Scenario = Scenario::new(
+    "pull_request_folder_list",
+    "List in /pr the pull requests of the many repositories a folder holds",
+    DEFAULT_SIZE,
+    &[
+        Step::Phase("startup"),
+        Step::WaitText {
+            text: "gpt-5.5",
+            timeout: STARTUP,
+        },
+        Step::SubmitText("hello"),
+        Step::WaitText {
+            text: "fixture response: hello",
+            timeout: STREAM,
+        },
+        Step::Phase("list"),
+        Step::SubmitText("/pr"),
+        Step::WaitText {
+            text: "Type to search",
+            timeout: STREAM,
+        },
+        Step::WaitText {
+            text: "canal #21",
+            timeout: STREAM,
+        },
+        Step::WaitText {
+            text: "dune #22",
+            timeout: STREAM,
+        },
+        Step::AssertText("parcel #12"),
+        Step::AssertText("atlas #15"),
+        Step::Phase("open"),
+        Step::Key(Key::Enter),
+        Step::WaitText {
+            text: "Esc back",
+            timeout: STREAM,
+        },
+        Step::WaitText {
+            text: "src/router.py:42",
+            timeout: STREAM,
+        },
+        Step::Key(Key::Esc),
+        Step::WaitText {
+            text: "Type to search",
+            timeout: STREAM,
+        },
+        Step::Key(Key::Esc),
+        Step::WaitTextGone {
+            text: "Type to search",
+            timeout: STREAM,
+        },
+        Step::ExitCommand,
+    ],
+    /*smoke*/ false,
+)
+.with_setup(setup_folder_of_many);
+
 fn merge(harness: &mut PtyHarness) -> Result<()> {
     // Typed as one, so nobody read the question.
     harness.inject_bytes(b"m\r")?;
@@ -401,6 +462,19 @@ fn setup_folder(home: &IsolatedHome) -> Result<()> {
     Ok(())
 }
 
+/// Two repositories more than [`setup_folder`]'s.
+fn setup_folder_of_many(home: &IsolatedHome) -> Result<()> {
+    setup_folder(home)?;
+    for (repository, number) in [("canal", 21), ("dune", 22)] {
+        let forge = home.path().join(FORGE);
+        write_pull_request(&forge, number, repository, "open", FIRST)?;
+        let folder = home.workspace.join(repository);
+        std::fs::create_dir(&folder)?;
+        check_out(&folder, repository)?;
+    }
+    Ok(())
+}
+
 fn set_up_forge(home: &IsolatedHome) -> Result<()> {
     let forge = home.path().join(FORGE);
     std::fs::create_dir(&forge)?;
@@ -423,6 +497,8 @@ act*)
   esac
   echo '{{}}' ;;
 *'"number":15'* | *'"name":"atlas"'*) cat '{dir}/15.json' ;;
+*'"name":"canal"'*) cat '{dir}/21.json' ;;
+*'"name":"dune"'*) cat '{dir}/22.json' ;;
 *) cat '{dir}/12.json' ;;
 esac
 "#

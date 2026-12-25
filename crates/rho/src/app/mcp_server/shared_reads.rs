@@ -11,17 +11,19 @@
 //! the request asked.
 
 use std::{
+    fmt,
     sync::{Arc, Mutex, PoisonError},
     time::Duration,
 };
 
+use rho_providers::credentials::CredentialError;
 use tokio::{
     sync::{watch, Semaphore},
     time::timeout,
 };
 
 use super::token_store::{Accounts, StoredSet};
-use crate::app::http_refusal_log::RefusalLog;
+use crate::app::{http_refusal_log::RefusalLog, server_log::ServerLog};
 
 /// How long a read holds up the next one.
 //
@@ -29,7 +31,7 @@ use crate::app::http_refusal_log::RefusalLog;
 // `RECHECK_INTERVAL`), and rho gives up on one on Linux after 2 s, so only a
 // read that hangs, or waits for a person at a keychain's dialog, takes this
 // long.
-const READ_PATIENCE: Duration = Duration::from_secs(5);
+pub(crate) const READ_PATIENCE: Duration = Duration::from_secs(5);
 
 /// The most reads under way at once, each on a blocking thread: one, and those
 /// past [`READ_PATIENCE`]. With this many hanging, the store is taken not to
@@ -40,8 +42,32 @@ const READ_PATIENCE: Duration = Duration::from_secs(5);
 // in reads, of the 512 tokio allows for blocking work.
 const MAX_READS: usize = 8;
 
-/// A read's result, once it has one; an error as people read it.
-type Outcome<S> = Option<Result<S, String>>;
+/// A read's result, once it has one.
+type Outcome<S> = Option<Result<S, SharedError>>;
+
+/// Why a read failed, for each that shared it. It says all of the error,
+/// which quotes nothing the store holds ([`super::token_store::load`]).
+#[derive(Clone, Debug)]
+pub(crate) struct SharedError(Arc<anyhow::Error>);
+
+impl fmt::Display for SharedError {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(formatter, "{:#}", self.0)
+    }
+}
+
+impl std::error::Error for SharedError {}
+
+impl SharedError {
+    /// Why the store itself could not be read, as when it is locked; `None`
+    /// when what it holds does not read.
+    pub(crate) fn unavailable(&self) -> Option<&str> {
+        match self.0.downcast_ref()? {
+            CredentialError::StoreUnavailable(why) => Some(why),
+            CredentialError::InvalidData(_) => None,
+        }
+    }
+}
 
 /// The reads of one set from one store.
 pub(crate) struct SharedReads<S> {
@@ -57,14 +83,14 @@ pub(crate) struct SharedReads<S> {
 }
 
 impl<S: StoredSet + Clone + Send + Sync + 'static> SharedReads<S> {
-    /// The reads the server `label` makes from `accounts`.
-    pub(crate) fn new(label: &'static str, accounts: Accounts) -> Self {
+    /// The reads a server that logs to `log` makes from `accounts`.
+    pub(crate) fn new(log: ServerLog, accounts: Accounts) -> Self {
         Self {
             accounts,
             next: Arc::default(),
             turn: Arc::default(),
             under_way: Arc::new(Semaphore::new(MAX_READS)),
-            overdue: Arc::new(RefusalLog::new(label, "slow reads of the credential store")),
+            overdue: Arc::new(RefusalLog::new(log, "slow reads of the credential store")),
         }
     }
 
@@ -77,7 +103,7 @@ impl<S: StoredSet + Clone + Send + Sync + 'static> SharedReads<S> {
             .map_err(|_| anyhow::anyhow!("reading the {} was cut short", S::WHAT))?;
         match &*outcome {
             Some(Ok(set)) => Ok(set.clone()),
-            Some(Err(error)) => Err(anyhow::anyhow!("{error}")),
+            Some(Err(error)) => Err(error.clone().into()),
             None => unreachable!("waited for an outcome"),
         }
     }
@@ -117,7 +143,7 @@ impl<S: StoredSet + Clone + Send + Sync + 'static> SharedReads<S> {
                 Ok(outcome) => outcome,
                 Err(_) => reading.await,
             };
-            done.send_replace(Some(outcome.map_err(|error| format!("{error:#}"))));
+            done.send_replace(Some(outcome.map_err(|error| SharedError(Arc::new(error)))));
         });
         read
     }

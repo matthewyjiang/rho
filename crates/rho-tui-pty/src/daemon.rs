@@ -38,7 +38,7 @@ mod threads;
 /// asked to stop, and again after it was killed.
 //
 // Same budget as `rho daemon stop` (`DAEMON_STOP_TIMEOUT` in
-// `crates/rho/src/app/daemon_cli.rs`), which waits for the same release: it
+// `crates/rho/src/daemon/stop.rs`), which waits for the same release: it
 // covers `DRAIN_TIMEOUT` (4 s) while running turns save, plus the exit
 // measured there at max 44 ms with all 24 cores saturated. Once killed
 // the daemon has nothing left to do, so the same budget only waits out a

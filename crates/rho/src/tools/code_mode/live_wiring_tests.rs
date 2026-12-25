@@ -107,7 +107,7 @@ fn surface(tools: Vec<Arc<dyn Tool>>) -> Arc<CodeModeSurface> {
 
 fn host(probe: StubTool) -> ToolHost {
     ToolHost::builder()
-        .event_capacity(crate::app::sdk_config::parallel_tool_limit())
+        .event_capacity(crate::sdk_config::parallel_tool_limit())
         .tool(CodeModeTool::new(surface(vec![Arc::new(probe)])))
         .build()
         .unwrap()
@@ -766,7 +766,7 @@ async fn nested_events_reach_parent_and_finish() {
     );
     let runtime = Rho::builder()
         .provider(provider.clone())
-        .max_parallel_tools(crate::app::sdk_config::parallel_tool_limit())
+        .max_parallel_tools(crate::sdk_config::parallel_tool_limit())
         .tool(CodeModeTool::new(surface(vec![Arc::new(StubTool {
             progress: true,
             ask: true,
@@ -932,7 +932,7 @@ impl RendezvousTool {
 // Owner: codemode batch bridge.
 #[tokio::test]
 async fn call_tools_runs_batch_concurrently_in_order() {
-    let width = crate::app::sdk_config::parallel_tool_limit().get();
+    let width = crate::sdk_config::parallel_tool_limit().get();
     let surface = surface(vec![Arc::new(RendezvousTool {
         barrier: tokio::sync::Barrier::new(width),
         release_first: tokio::sync::Notify::new(),
@@ -1027,7 +1027,7 @@ impl ApprovalHandler for RendezvousApproval {
 // Owner: codemode batch bridge.
 #[tokio::test]
 async fn call_tools_awaits_every_approval_at_once() {
-    let batch = crate::app::sdk_config::parallel_tool_limit().get() + 2;
+    let batch = crate::sdk_config::parallel_tool_limit().get() + 2;
     let host = ToolHost::builder()
         .tool(CodeModeTool::new(surface(vec![Arc::new(DeclaredTool)])))
         .workspace_policy(RequireApproval)

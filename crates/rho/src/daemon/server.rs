@@ -9,18 +9,23 @@ use std::{
     fs,
     future::Future,
     io,
+    net::TcpListener,
     sync::Arc,
     time::{SystemTime, UNIX_EPOCH},
 };
 
 use rho_protocol::{BuildId, DaemonInfo, FrameError, Service, PROTOCOL_VERSION};
 use rho_sdk::CancellationToken;
-use tokio::task::JoinSet;
+use tokio::{
+    io::{AsyncRead, AsyncWrite},
+    task::JoinSet,
+};
 
 use super::{
     executable::Executable,
     lock::{self, DaemonLock, DaemonRecord},
     paths::DaemonPaths,
+    pipe::{PipeListener, Piped},
     platform::{self, Accepted, Listener},
     reverse::{self, Opened, ReverseChannels, ReverseKey},
     served_here::ServedHere,
@@ -105,25 +110,46 @@ impl Restarting {
     /// returns only an error. Either way an error comes once the lock is
     /// released and the socket removed, so the next client starts a new
     /// daemon.
+    ///
+    /// The new run also gets the sockets of `network`, the addresses this
+    /// daemon listened on, where the platform's restart passes them; the
+    /// caller hands them only to a binary that knows how to take them
+    /// ([`Executable::takes_network_sockets`]).
     pub(crate) fn relaunch(
         self,
         executable: &Executable,
+        network: Vec<TcpListener>,
         args: impl FnOnce(Option<String>) -> Vec<OsString>,
     ) -> io::Result<()> {
-        platform::relaunch(self, executable.path(), args)
+        platform::relaunch(self, executable.path(), network, args)
     }
 }
 
-/// Takes over the lock and the listener the handoff `token` names, for a
-/// daemon its predecessor restarted with one, before anything else this
-/// process starts could inherit them. Where a restart keeps no listener,
-/// there is none to take over, and the caller binds one as any daemon does.
-pub(crate) fn take_handoff(
-    paths: &DaemonPaths,
-    token: &str,
-) -> io::Result<(DaemonLock, Option<Inherited>)> {
-    let (lock, listener) = platform::take_handoff(paths, token)?;
-    Ok((DaemonLock::adopt(lock)?, listener.map(Inherited)))
+/// What a restarted daemon takes over from its predecessor.
+pub(crate) struct Handed {
+    pub(crate) lock: DaemonLock,
+    /// The daemon's listener; none where a restart keeps none, and the
+    /// caller binds one as any daemon does.
+    pub(crate) socket: Option<Inherited>,
+    /// The sockets the predecessor listened on for the network, whichever
+    /// addresses they are on.
+    pub(crate) network: Vec<TcpListener>,
+}
+
+/// Takes over what the handoff `token` names, for a daemon its predecessor
+/// restarted with one, before anything else this process starts could
+/// inherit it.
+pub(crate) fn take_handoff(paths: &DaemonPaths, token: &str) -> io::Result<Handed> {
+    let platform::TakenOver {
+        lock,
+        socket,
+        network,
+    } = platform::take_handoff(paths, token)?;
+    Ok(Handed {
+        lock: DaemonLock::adopt(lock)?,
+        socket: socket.map(Inherited),
+        network,
+    })
 }
 
 /// The listener a restarted daemon inherited, checked to be this home's;
@@ -232,7 +258,9 @@ impl BoundDaemon {
     /// `shutdown` is requested, by the service (on `rho/daemon/stop` or
     /// `rho/daemon/restart`) or by the caller (for example on a signal).
     /// A connection that opens as a reverse channel goes to `reverse`
-    /// instead ([`super::reverse`]), which owns it from then on.
+    /// instead ([`super::reverse`]), which owns it from then on. What `pipes`
+    /// opens is served as a connection is, until shutdown is requested, from
+    /// when opening one fails.
     ///
     /// Shutdown is graceful: stop accepting, await `before_closing` with how
     /// the daemon ends, which may still use the open connections, as linked
@@ -246,6 +274,7 @@ impl BoundDaemon {
         self,
         service: Arc<Svc>,
         shutdown: Shutdown,
+        mut pipes: PipeListener,
         reverse: ReverseChannels,
         before_closing: impl FnOnce(Ending) -> Before,
     ) -> Served {
@@ -277,6 +306,18 @@ impl BoundDaemon {
                 biased;
                 () = shutdown.requested() => break Ok(()),
                 Some(_) = connections.join_next(), if !connections.is_empty() => {}
+                Some(piped) = pipes.next() => match piped {
+                    Piped::Client(stream) => {
+                        let client = serve_client(
+                            stream,
+                            Arc::clone(&info),
+                            Arc::clone(&service),
+                            closing.clone(),
+                        );
+                        connections.spawn(client);
+                    }
+                    Piped::Reverse { peer, stream } => reverse(peer, stream),
+                },
                 accepted = accepting.next(&mut listener) => match accepted {
                     Ok(stream) => {
                         let service = Arc::clone(&service);
@@ -292,7 +333,7 @@ impl BoundDaemon {
                             let stream = match opened {
                                 Ok(Opened::Client(stream)) => stream,
                                 Ok(Opened::Reverse { peer, stream }) => {
-                                    reverse(peer, stream);
+                                    reverse(peer, Box::new(stream));
                                     return;
                                 }
                                 Err(error) if error.kind() == io::ErrorKind::PermissionDenied => {
@@ -304,24 +345,7 @@ impl BoundDaemon {
                                     return;
                                 }
                             };
-                            let served = rho_protocol::serve_connection(
-                                stream,
-                                &info,
-                                service,
-                                closing.cancelled(),
-                            )
-                            .await;
-                            match served {
-                                Ok(()) => {}
-                                // A budget a client can hit is logged where
-                                // it is seen.
-                                Err(error @ FrameError::Stalled { .. }) => {
-                                    tracing::warn!(%error, "dropped a client that stopped reading");
-                                }
-                                Err(error) => {
-                                    tracing::debug!(%error, "connection closed with an error");
-                                }
-                            }
+                            serve_client(stream, info, service, closing).await;
                         });
                     }
                     Err(error) => {
@@ -332,6 +356,8 @@ impl BoundDaemon {
                 },
             }
         };
+        // Whoever opens a pipe from here on hears that the daemon ends.
+        drop(pipes);
         // A stopping daemon closes its socket now, so a client that
         // connects meanwhile finds nothing listening and waits for the lock
         // instead. A restarting one holds it as the platform's restart
@@ -369,6 +395,26 @@ impl BoundDaemon {
                 Served::Stopped { result, lock }
             }
         }
+    }
+}
+
+/// Serves one client's connection until it ends, or `closing` ends it.
+async fn serve_client<S, Svc>(
+    stream: S,
+    info: Arc<DaemonInfo>,
+    service: Arc<Svc>,
+    closing: CancellationToken,
+) where
+    S: AsyncRead + AsyncWrite + Send + 'static,
+    Svc: Service + 'static,
+{
+    match rho_protocol::serve_connection(stream, &info, service, closing.cancelled()).await {
+        Ok(()) => {}
+        // A budget a client can hit is logged where it is seen.
+        Err(error @ FrameError::Stalled { .. }) => {
+            tracing::warn!(%error, "dropped a client that stopped reading");
+        }
+        Err(error) => tracing::debug!(%error, "connection closed with an error"),
     }
 }
 
