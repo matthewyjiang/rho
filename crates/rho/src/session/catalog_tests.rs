@@ -3,7 +3,9 @@ use std::path::{Path, PathBuf};
 use pretty_assertions::assert_eq;
 use rho_sdk::model::Message;
 
-use super::{CatalogError, list_in_root, owned_in_root, page, retain_listable, Cursor, DEFAULT_PAGE_SIZE};
+use super::{
+    list_in_root, owned_in_root, page, retain_listable, CatalogError, Cursor, DEFAULT_PAGE_SIZE,
+};
 use crate::session::{
     layout::session_dir_in_root, Session as StoredSession, SessionOrigin, SessionProvenance,
     SessionSummary, SessionTarget,

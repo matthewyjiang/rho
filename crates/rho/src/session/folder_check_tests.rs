@@ -97,8 +97,8 @@ fn a_dead_disk_holds_few_threads_and_no_other_answer() {
                 assert_eq!(look(&checks), expected(Presence::Unknown), "{hangs:?}");
             }
             let alive = Path::new("dead/alive");
-            let alive = [Look::Some, Look::Named]
-                .map(|look| checks.look([alive], look).presence(alive));
+            let alive =
+                [Look::Some, Look::Named].map(|look| checks.look([alive], look).presence(alive));
             let named = match hangs {
                 Hangs::Disk => Presence::Unknown,
                 Hangs::Inside => Presence::Here,
