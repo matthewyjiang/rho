@@ -21,6 +21,10 @@
 //! chooses, are what the session's providers and tools read for as long as
 //! it is open (see [`SessionEnvironment::credentials`]). A later prompt's
 //! environment changes neither.
+//!
+//! The daemon names each session it runs in its environment
+//! ([`SessionEnvironment::name_session`]), so a command says which session's
+//! it is. No client can: the variable it sent is dropped.
 
 use std::{
     ffi::OsString,
@@ -33,6 +37,7 @@ use rho_providers::credentials::CredentialStore;
 use rho_sdk::ProcessEnvironment;
 
 use crate::{
+    caller_context::SESSION_ID_ENV,
     client_variables::{self, ClientVariables},
     config::Config,
     credential_store::{AppCredentialStore, ClientCredentialStore},
@@ -97,6 +102,17 @@ impl Ambient {
             }
             (Some(_), _) | (None, None) => self,
         }
+    }
+
+    /// This environment naming `session`, or none, whatever it named.
+    fn naming(self, session: Option<&str>) -> Self {
+        if session.is_none() && self.read_os(SESSION_ID_ENV).is_none() {
+            return self;
+        }
+        self.edited(|variables| match session {
+            Some(session) => variables.insert(SESSION_ID_ENV.into(), session.to_owned()),
+            None => variables.remove(SESSION_ID_ENV),
+        })
     }
 
     /// Clears `command`'s environment and installs the sanitized base set of
@@ -306,6 +322,9 @@ impl CommandDirs {
 #[derive(Clone)]
 pub(crate) struct SessionEnvironment {
     ambient: Arc<RwLock<Ambient>>,
+    /// The session's id, once the daemon named it, which every `ambient`
+    /// carries.
+    session: Arc<OnceLock<String>>,
     /// `ambient`'s process environment, the handle process tools snapshot.
     process: rho_tools::SharedProcessEnvironment,
     /// Shared by clones and snapshots across prompt replacements.
@@ -326,7 +345,9 @@ impl SessionEnvironment {
     /// A session's environment, starting as `ambient`, with the project
     /// trust `ambient` grants for as long as the session is open.
     pub(crate) fn new(ambient: Ambient) -> Self {
+        let ambient = ambient.naming(None);
         Self {
+            session: Arc::default(),
             process: ambient.process_environment(None, Vec::new()).into(),
             dirs: Arc::default(),
             project_trust: ambient.project_trusts(),
@@ -359,6 +380,7 @@ impl SessionEnvironment {
     pub(crate) fn snapshot(&self) -> Self {
         let current = self.current();
         Self {
+            session: Arc::clone(&self.session),
             process: self
                 .process_environment_of(&current, /*secrets*/ Vec::new())
                 .into(),
@@ -367,6 +389,17 @@ impl SessionEnvironment {
             opened_with: self.opened_with.clone(),
             ambient: Arc::new(RwLock::new(current)),
             secrets: SessionSecrets::default(),
+        }
+    }
+
+    /// Names session `id` to every child it starts from now on, as
+    /// [`SESSION_ID_ENV`], through every later [`Self::replace`]. The first
+    /// name stays.
+    pub(crate) fn name_session(&self, id: &str) {
+        let mut current = self.ambient.write().unwrap_or_else(PoisonError::into_inner);
+        if self.session.set(id.to_owned()).is_ok() {
+            *current = current.clone().naming(Some(id));
+            self.process.replace(self.process_environment_now(&current));
         }
     }
 
@@ -537,6 +570,7 @@ impl SessionEnvironment {
     pub(crate) fn replace(&self, ambient: Ambient) {
         let ambient = ambient.keeping_hooks_variable_of(&self.opened_with);
         let mut current = self.ambient.write().unwrap_or_else(PoisonError::into_inner);
+        let ambient = ambient.naming(self.session.get().map(String::as_str));
         self.process.replace(self.process_environment_now(&ambient));
         *current = ambient;
     }
