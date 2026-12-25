@@ -131,7 +131,10 @@ impl LoadedSession {
                     output: None,
                     details: Vec::new(),
                 },
-                NotificationSubject::BotApproval { session: None },
+                NotificationSubject::BotApproval {
+                    session: None,
+                    machine: None,
+                },
                 NotificationOutcome::Completed,
             );
             let row = DisplayRow::Notification(Box::new(row));
