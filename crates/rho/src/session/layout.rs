@@ -1,5 +1,8 @@
+use anyhow::Context as _;
 use std::{
+    collections::HashSet,
     fs,
+    io::ErrorKind,
     path::{Path, PathBuf},
     time::{SystemTime, UNIX_EPOCH},
 };
@@ -177,6 +180,54 @@ pub(crate) fn session_root_in(rho_home: &Path) -> PathBuf {
     rho_home.join("sessions")
 }
 
+/// The ids of the sessions with a transcript under `session_root`, one that
+/// cannot be read too. Fails when a folder cannot be listed, or when there
+/// is no workspace folder, which a delete leaves: a home that is away, as
+/// one not mounted, is no evidence that its sessions are gone.
+pub(super) fn ids_on_disk(session_root: &Path) -> anyhow::Result<HashSet<String>> {
+    let list = |folder: &Path| {
+        fs::read_dir(folder).with_context(|| format!("could not list {}", folder.display()))
+    };
+    let mut ids = HashSet::new();
+    let mut workspaces = 0;
+    for entry in list(session_root)? {
+        let entry = entry?;
+        // The index's files, which come and go.
+        if entry.file_type()?.is_file() {
+            continue;
+        }
+        let workspace = entry.path();
+        // Not `is_dir`, which says no of a folder it could not look at.
+        let found = fs::metadata(&workspace)
+            .with_context(|| format!("could not look at {}", workspace.display()))?;
+        if !found.is_dir() {
+            continue;
+        }
+        workspaces += 1;
+        for unit in list(&workspace)? {
+            let unit = unit?.path();
+            let (transcript, name) = match is_legacy_transcript(&unit) {
+                true => (unit.clone(), unit.file_stem()),
+                false => (unit.join(SESSION_TRANSCRIPT_FILE_NAME), unit.file_name()),
+            };
+            // What a delete cut short leaves has no transcript.
+            let gone = fs::metadata(&transcript).is_err_and(|error| {
+                matches!(error.kind(), ErrorKind::NotFound | ErrorKind::NotADirectory)
+            });
+            let name = name.filter(|_| !gone).and_then(|name| name.to_str());
+            if let Some(id) = name.and_then(unit_id) {
+                ids.insert(id.to_owned());
+            }
+        }
+    }
+    anyhow::ensure!(
+        workspaces > 0,
+        "{} has no workspace folder",
+        session_root.display()
+    );
+    Ok(ids)
+}
+
 pub(super) fn session_dir_in_root(session_root: &Path, cwd: &Path) -> PathBuf {
     session_root.join(workspace_key(cwd))
 }
@@ -254,3 +305,7 @@ pub(super) fn unix_timestamp_secs() -> u64 {
         .map(|duration| duration.as_secs())
         .unwrap_or_default()
 }
+
+#[cfg(test)]
+#[path = "layout_tests.rs"]
+mod tests;

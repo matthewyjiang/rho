@@ -8,10 +8,12 @@
 
 use pretty_assertions::assert_eq;
 use rho_protocol::{
-    methods::{JobList, SessionAttach, SessionNew, SessionNewQueried, SessionPrompt},
-    Client, ClientEnvironment, ContentBlock, ErrorCode, GrantAccess, GrantWorkspaces,
-    JobListParams, JobSummary, PermissionMode, SessionAttachParams, SessionGrant, SessionId,
-    SessionNewParams, SessionNewQuery, SessionPromptParams, SessionSetup,
+    methods::{
+        JobList, SessionAttach, SessionDelete, SessionNew, SessionNewQueried, SessionPrompt,
+    },
+    Client, ClientEnvironment, ContentBlock, DeleteWork, ErrorCode, GrantAccess, GrantWorkspaces,
+    JobListParams, JobSummary, PermissionMode, SessionAttachParams, SessionDeleteParams,
+    SessionGrant, SessionId, SessionNewParams, SessionNewQuery, SessionPromptParams, SessionSetup,
 };
 use serde_json::{json, Value};
 
@@ -364,6 +366,72 @@ async fn a_reopened_child_session_keeps_its_limit() {
         (reopened, depths),
         // The child opening and reopening, and the parent opening.
         (Some(held), ["1", "1", "unset"].map(str::to_owned).to_vec()),
+        "log:\n{}",
+        sandbox.isolated.daemon_log()
+    );
+}
+
+// Covers: a session under a limit, whose files are away while the daemon
+// checks for deleted sessions, as in a folder moved for a minute or restored
+// from a backup, leaves the job list, and once they are back a person's
+// attach, whose environment carries no limit, reopens it under its limit.
+// Owner: daemon job records, session grants.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_session_whose_files_were_away_keeps_its_limit() {
+    let sandbox = Sandbox::new();
+    sandbox.set_permission_mode("bypass");
+    let client = sandbox.start_daemon_with("tool-call", &UNLOAD_SOON).await;
+    let held = limited_to_the_workspace(&sandbox, 1);
+    let parent = open(&sandbox, &client, sandbox.client_environment(), None, None).await;
+    let child = open(
+        &sandbox,
+        &client,
+        sandbox.client_environment(),
+        Some(&parent),
+        Some(held.clone()),
+    )
+    .await;
+    seen_in_a_turn(&sandbox, &client, &child, Some(held.clone())).await;
+    sandbox.wait_unloaded(&child, /*times*/ 1).await;
+    let files = sandbox.session_dir(&child).expect("the child is saved");
+    let away = sandbox.isolated.home.join("away");
+
+    std::fs::rename(&files, &away).unwrap();
+    // Asked to delete a session nothing is saved under, the daemon checks.
+    client
+        .request::<SessionDelete>(&SessionDeleteParams {
+            session: SessionId::new(rho_sdk::SessionId::new().as_str()),
+            unless_attached: false,
+            work: DeleteWork::Refuse,
+        })
+        .await
+        .unwrap_err();
+    sandbox
+        .poll_until("the job to leave the list", async || {
+            let listed = client.request::<JobList>(&JobListParams {}).await.unwrap();
+            let gone = listed
+                .jobs
+                .iter()
+                .all(|job| job.session.as_ref() != Some(&child));
+            gone.then_some(())
+        })
+        .await;
+    std::fs::rename(&away, &files).unwrap();
+    let (person, _notifications) = sandbox.connect_following().await;
+    person
+        .request::<SessionAttach>(&SessionAttachParams {
+            session: child.clone(),
+            after: None,
+            environment: sandbox.client_environment(),
+            setup: SessionSetup::default(),
+        })
+        .await
+        .unwrap();
+
+    let reopened = job_of(&client, &child).await;
+    assert_eq!(
+        (reopened.grant, reopened.grant_limit),
+        (Some(held.clone()), Some(held)),
         "log:\n{}",
         sandbox.isolated.daemon_log()
     );

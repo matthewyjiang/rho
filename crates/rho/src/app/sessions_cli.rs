@@ -4,18 +4,22 @@ use std::{
     collections::BTreeMap,
     io::{self, Write},
     path::{Path, PathBuf},
+    time::Duration,
 };
 
+use rho_protocol::{methods::SessionDelete, DeleteWork, SessionDeleteParams, SessionId};
 use serde::Serialize;
 
+use super::daemon_cli::{self, Reach};
 use crate::{
     cli::SessionsCommand,
+    daemon::ConnectAs,
     export::{self, ExportWriteOptions},
     presentation::label::{format_updated_ago, short_id},
     session::{is_cross_project, DeleteOptions, Session, SessionSummary},
 };
 
-pub(super) fn run(command: &SessionsCommand) -> anyhow::Result<()> {
+pub(super) async fn run(command: &SessionsCommand) -> anyhow::Result<()> {
     let cwd = std::env::current_dir()?;
     match command {
         SessionsCommand::List {
@@ -43,9 +47,9 @@ pub(super) fn run(command: &SessionsCommand) -> anyhow::Result<()> {
             format,
             force,
         } => export_one(&cwd, id_prefix, output.as_deref(), *format, *force)?,
-        SessionsCommand::Rm { ids, force, yes } => delete_sessions(&cwd, ids, *force, *yes)?,
+        SessionsCommand::Rm { ids, force, yes } => delete_sessions(&cwd, ids, *force, *yes).await?,
         SessionsCommand::Cleanup { force, yes } => {
-            cleanup_missing_workspaces(*force, *yes)?;
+            cleanup_missing_workspaces(*force, *yes).await?;
         }
         SessionsCommand::Rename { id_prefix, title } => {
             rename_one(&cwd, id_prefix, &title.join(" "))?;
@@ -199,11 +203,38 @@ fn rename_one(cwd: &Path, id_prefix: &str, title: &str) -> anyhow::Result<()> {
     Ok(())
 }
 
+/// How long a delete waits for a daemon that does not answer. Not a
+/// measurement: one that runs answers in milliseconds, and nothing is lost
+/// when it does not.
+const TELL_DAEMON_TIMEOUT: Duration = Duration::from_secs(5);
+
+/// Has a daemon that runs forget the sessions just deleted now, also after
+/// a failure, which may have deleted a session's children. Asked to delete
+/// a session nothing is saved under, it looks for every one deleted without
+/// it, so the request names a new id: a deleted one may also be saved in
+/// another workspace, whose session would go. Best effort: the daemon also
+/// looks by itself.
+async fn tell_daemon() {
+    let tell = async {
+        let connection = daemon_cli::connect_with(Reach::Running, ConnectAs::Command).await;
+        if let Ok(connection) = connection {
+            let params = SessionDeleteParams {
+                session: SessionId::new(rho_sdk::SessionId::new().as_str()),
+                unless_attached: true,
+                work: DeleteWork::Refuse,
+            };
+            // It answers that it found none.
+            let _ = connection.client.request::<SessionDelete>(&params).await;
+        }
+    };
+    let _ = tokio::time::timeout(TELL_DAEMON_TIMEOUT, tell).await;
+}
+
 /// Deletes the sessions `ids` name. Every id is resolved, and confirmed
 /// when it is another workspace's, before any is deleted; they are deleted
 /// in one batch, so naming a child after the parent it went with is no
 /// failure, and one that fails does not stop the rest.
-fn delete_sessions(cwd: &Path, ids: &[String], force: bool, yes: bool) -> anyhow::Result<()> {
+async fn delete_sessions(cwd: &Path, ids: &[String], force: bool, yes: bool) -> anyhow::Result<()> {
     let mut targets = Vec::with_capacity(ids.len());
     for id_prefix in ids {
         // Resolve once so confirmation and deletion retain the same workspace identity.
@@ -245,6 +276,7 @@ fn delete_sessions(cwd: &Path, ids: &[String], force: bool, yes: bool) -> anyhow
             failure.error
         );
     }
+    tell_daemon().await;
     if !outcome.failures.is_empty() {
         anyhow::bail!(
             "could not delete {} of {} session(s)",
@@ -255,7 +287,7 @@ fn delete_sessions(cwd: &Path, ids: &[String], force: bool, yes: bool) -> anyhow
     Ok(())
 }
 
-fn cleanup_missing_workspaces(force: bool, yes: bool) -> anyhow::Result<()> {
+async fn cleanup_missing_workspaces(force: bool, yes: bool) -> anyhow::Result<()> {
     let candidates = Session::list_missing_workspaces()?;
     if candidates.is_empty() {
         println!("no sessions found for missing workspace directories");
@@ -295,6 +327,7 @@ fn cleanup_missing_workspaces(force: bool, yes: bool) -> anyhow::Result<()> {
 
     let deleted = outcome.deleted.len();
     if !outcome.failures.is_empty() {
+        tell_daemon().await;
         anyhow::bail!(
             "cleanup deleted {deleted} session(s), but {} failed",
             outcome.failures.len()
@@ -308,6 +341,7 @@ fn cleanup_missing_workspaces(force: bool, yes: bool) -> anyhow::Result<()> {
     } else {
         println!("deleted {deleted} session(s) for missing workspace directories");
     }
+    tell_daemon().await;
     Ok(())
 }
 
