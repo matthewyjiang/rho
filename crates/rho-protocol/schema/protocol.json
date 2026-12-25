@@ -5269,7 +5269,7 @@
         },
         {
           "const": "stopping_notice",
-          "description": "It sends [`DAEMON_STOPPING`] on every connection whose hello it\naccepted before it closes them for a stop, a restart, or an upgrade,\nso a connection it closes while its client still sends and reads,\nwithout one, ended some other way, as by a crash. It also serves\n[`DAEMON_REPLACE`]. An earlier daemon closes connections without\nsaying why, and answers [`DAEMON_REPLACE`] with\n[`crate::ErrorCode::MethodNotFound`].",
+          "description": "It sends [`super::DAEMON_STOPPING`] on every connection whose hello it\naccepted before it closes them for a stop, a restart, or an upgrade,\nso a connection it closes while its client still sends and reads,\nwithout one, ended some other way, as by a crash. It also serves\n[`super::DAEMON_REPLACE`]. An earlier daemon closes connections without\nsaying why, and answers [`super::DAEMON_REPLACE`] with\n[`crate::ErrorCode::MethodNotFound`].",
           "type": "string"
         },
         {
@@ -5289,7 +5289,7 @@
         },
         {
           "const": "host",
-          "description": "It serves [`super::HOST_INFO`] and the streams host calls open\n([`super::HOST_STREAM_READ`], [`super::HOST_STREAM_CLOSE`]) to a connection\nthat declared [`ClientCapability::Answer`]. A daemon that does not\nname it answers [`super::HOST_INFO`] with\n[`crate::ErrorCode::MethodNotFound`] and opens no stream.",
+          "description": "It serves [`super::HOST_INFO`] and the streams host calls open\n([`super::HOST_STREAM_READ`], [`super::HOST_STREAM_CLOSE`]) to a connection\nthat declared [`super::ClientCapability::Answer`]. A daemon that does not\nname it answers [`super::HOST_INFO`] with\n[`crate::ErrorCode::MethodNotFound`] and opens no stream.",
           "type": "string"
         },
         {
@@ -5329,7 +5329,7 @@
         },
         {
           "const": "daemon_update",
-          "description": "It serves [`super::DAEMON_UPDATE`] and\n[`super::DAEMON_UPDATE_RESULT`] to a connection that declared\n[`ClientCapability::Answer`], also one whose hello it refused for its\nversion ([`crate::RefusedConnection`]). A daemon that does not name\nit answers them with [`crate::ErrorCode::MethodNotFound`].",
+          "description": "It serves [`super::DAEMON_UPDATE`] and\n[`super::DAEMON_UPDATE_RESULT`] to a connection that declared\n[`super::ClientCapability::Answer`], also one whose hello it refused for its\nversion ([`crate::RefusedConnection`]). A daemon that does not name\nit answers them with [`crate::ErrorCode::MethodNotFound`].",
           "type": "string"
         },
         {
@@ -5349,7 +5349,7 @@
         },
         {
           "const": "daemon_update_check",
-          "description": "It serves [`super::DAEMON_UPDATE_CHECK`] to a connection that\ndeclared [`ClientCapability::Answer`], also one whose hello it\nrefused for its version, where [`crate::RefusedConnection`] says so.\nA daemon that does not name it answers it with\n[`crate::ErrorCode::MethodNotFound`], or, on a refused connection,\n[`crate::ErrorCode::HandshakeRequired`].",
+          "description": "It serves [`super::DAEMON_UPDATE_CHECK`] to a connection that\ndeclared [`super::ClientCapability::Answer`], also one whose hello it\nrefused for its version, where [`crate::RefusedConnection`] says so.\nA daemon that does not name it answers it with\n[`crate::ErrorCode::MethodNotFound`], or, on a refused connection,\n[`crate::ErrorCode::HandshakeRequired`].",
           "type": "string"
         },
         {
@@ -5379,7 +5379,7 @@
         },
         {
           "const": "devices",
-          "description": "It serves the `rho/device/*` methods, such as [`super::DEVICE_PAIR`],\nto a connection that declared [`ClientCapability::Answer`]. A daemon\nthat does not name it answers them with\n[`crate::ErrorCode::MethodNotFound`].",
+          "description": "It serves the `rho/device/*` methods, such as [`super::DEVICE_PAIR`],\nto a connection that declared [`super::ClientCapability::Answer`]. A daemon\nthat does not name it answers them with\n[`crate::ErrorCode::MethodNotFound`].",
           "type": "string"
         },
         {
@@ -5504,7 +5504,7 @@
         },
         {
           "const": "worktree_delete",
-          "description": "It serves [`super::WORKTREE_LIST`] and [`super::WORKTREE_DELETE`] to\na connection that declared [`ClientCapability::Answer`]. An earlier\ndaemon answers them with [`crate::ErrorCode::MethodNotFound`], so a\nclient offers to delete a worktree only once the daemon names this.\n\n# Next major\n\nNEXT_MAJOR(rho-protocol): drop the WorktreeDelete feature gate; every daemon lists and deletes worktrees.\n\nA daemon of an earlier minor does not serve the methods, so a client\ntells one that does by this name until then.",
+          "description": "It serves [`super::WORKTREE_LIST`] and [`super::WORKTREE_DELETE`] to\na connection that declared [`super::ClientCapability::Answer`]. An earlier\ndaemon answers them with [`crate::ErrorCode::MethodNotFound`], so a\nclient offers to delete a worktree only once the daemon names this.\n\n# Next major\n\nNEXT_MAJOR(rho-protocol): drop the WorktreeDelete feature gate; every daemon lists and deletes worktrees.\n\nA daemon of an earlier minor does not serve the methods, so a client\ntells one that does by this name until then.",
           "type": "string"
         },
         {
@@ -5514,7 +5514,7 @@
         },
         {
           "const": "shared_setup",
-          "description": "A frontend with [`ClientCapability::Answer`] can manage shared\nsettings with `rho/shared/*`. This feature also gates\n[`super::MESH_SHARED_EXCHANGE`] between linked machines.\nIt does not mean sharing is on.\n\n# Next major\n\nNEXT_MAJOR(rho-protocol): drop the SharedSetup gate once every daemon serves rho/shared/* and rho/mesh/shared/exchange.",
+          "description": "A frontend with [`super::ClientCapability::Answer`] can manage shared\nsettings with `rho/shared/*`. This feature also gates\n[`super::MESH_SHARED_EXCHANGE`] between linked machines.\nIt does not mean sharing is on.\n\n# Next major\n\nNEXT_MAJOR(rho-protocol): drop the SharedSetup gate once every daemon serves rho/shared/* and rho/mesh/shared/exchange.",
           "type": "string"
         },
         {
@@ -5548,7 +5548,7 @@
           "x-rho-other": true
         }
       ],
-      "description": "Something a daemon does that one of an earlier release may not, which it\nnames in [`HelloAnswer::features`]. Later releases may add features."
+      "description": "Something a daemon does that one of an earlier release may not, which it\nnames in [`super::HelloAnswer::features`]. Later releases may add features."
     },
     "DaemonId": {
       "description": "A daemon's stable id: a UUID the daemon makes once for its rho home and\nkeeps, in the lowercase hyphenated form. It names the daemon for as long\nas that home lasts, across restarts, upgrades and renames.\n\nIt is parsed, not trusted: [`DaemonId::new`] and decoding accept any\nUUID in its hyphenated form, either case, and keep it lowercase, so two\nids of one daemon compare equal.",
