@@ -487,19 +487,21 @@ async fn has_all_of(repository: &Path, commit: &str) -> Result<bool, WorktreeErr
 }
 
 /// Fetches the [`REMOTE`]'s `branch` into its remote-tracking ref, leaving
-/// `FETCH_HEAD` and submodules alone.
+/// submodules alone, and `FETCH_HEAD` where git can.
 async fn fetch_branch(repository: &Path, branch: &str) -> Result<(), WorktreeError> {
     let refspec = format!("+refs/heads/{branch}:refs/remotes/{REMOTE}/{branch}");
-    let fetch = [
-        "fetch",
-        "--quiet",
-        "--no-tags",
-        "--no-write-fetch-head",
-        "--no-recurse-submodules",
-        REMOTE,
-        refspec.as_str(),
-    ];
-    supervised(repository, "fetch", fetch).await.map(drop)
+    let fetch = async |more: &[&str]| {
+        let fetch = ["fetch", "--quiet", "--no-tags", "--no-recurse-submodules"];
+        let fetch = [&fetch[..], more, &[REMOTE, refspec.as_str()]].concat();
+        supervised(repository, "fetch", fetch).await.map(drop)
+    };
+    match fetch(&["--no-write-fetch-head"]).await {
+        // Git before 2.29 names the option it doesn't know.
+        Err(WorktreeError::Git { detail, .. }) if detail.contains("no-write-fetch-head") => {
+            fetch(&[]).await
+        }
+        fetched => fetched,
+    }
 }
 
 fn no_default(repository: &Path) -> WorktreeError {
@@ -642,8 +644,7 @@ async fn has_changes_of(dir: &Path, base: &str, commit: &str) -> Result<bool, Wo
     // A squash merge `base` edited again since, so merging conflicts.
     match squash::squashed_into(dir, &fork, base, commit).await {
         Ok(squashed) => Ok(squashed),
-        // As on a git before 2.28, which has no `--no-relative`: the
-        // worktree reads as unmerged and stays.
+        // The worktree reads as unmerged and stays.
         Err(error) => {
             tracing::warn!(%error, "could not look for a worktree branch's squash commit");
             Ok(false)

@@ -11,25 +11,28 @@ use super::{command, WorktreeError};
 
 /// What every patch here is printed with, whatever the person's config
 /// sets: color, external diffs, text conversion, rename detection, a
-/// submodule shown as a log, which no ID covers, or left out, or a diff
-/// relative to a subdirectory would change the patch IDs, or which changes
-/// they cover. Pathspecs are taken literally. One line of context:
+/// submodule shown as a log, which no ID covers, or left out would change the
+/// patch IDs, or which changes they cover, as would a diff relative to a
+/// subdirectory ([`NOT_RELATIVE`]). Pathspecs are taken literally. One line of
+/// context:
 /// a squash commit made after `base` changed a line two or more away from
 /// the branch's still has the branch's patch ID, while an unrelated commit
 /// making the same one-line change elsewhere in a file, as deleting a blank
 /// line does, has other context and does not match. An ID ignores line
 /// numbers, so the context is all that places a change.
-const PLAIN: [&str; 9] = [
-    "--literal-pathspecs",
+const PLAIN: [&str; 7] = [
     "--no-color",
     "--no-ext-diff",
     "--no-textconv",
     "--no-renames",
-    "--no-relative",
     "--unified=1",
     "--submodule=short",
     "--ignore-submodules=none",
 ];
+
+/// Overrides the person's `diff.relative`, which git has from 2.28 on, as it
+/// has `--no-relative`. An older one ignores the setting, but not the option.
+const NOT_RELATIVE: &str = "diff.relative=false";
 
 /// Whether a commit on `base` since it and `commit` parted, at `fork`,
 /// makes exactly the changes `commit` has since then, in the files it
@@ -58,11 +61,12 @@ pub(super) async fn squashed_into(
     // in it leaves the commits unlimited. `-z` keeps names unquoted, and
     // they stay bytes, untrimmed, as git wrote them.
     let names = [
+        "-c",
+        NOT_RELATIVE,
         "diff",
         "--name-only",
         "-z",
         "--no-renames",
-        "--no-relative",
         "--ignore-submodules=none",
     ];
     let names = command(dir, [&names[..], &[fork, commit]].concat(), &[])
@@ -114,8 +118,8 @@ async fn patch_ids(
     stdin: Option<Vec<u8>>,
 ) -> Result<Vec<String>, WorktreeError> {
     let (reader, writer) = std::io::pipe().map_err(WorktreeError::NoGit)?;
-    let [literal, rest @ ..] = PLAIN;
-    let full = [&[literal, subcommand][..], &rest, args].concat();
+    let own = ["--literal-pathspecs", "-c", NOT_RELATIVE, subcommand];
+    let full = [&own[..], &PLAIN, args].concat();
     // Each builder drops once its child spawns, closing its copy of its
     // pipe end, so neither side waits on a reader or writer that is gone.
     let mut patches = command(dir, full, &[])

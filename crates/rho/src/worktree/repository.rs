@@ -75,7 +75,6 @@ pub(super) struct Repository {
 pub(super) async fn checkout(path: &Path) -> Result<Repository, WorktreeError> {
     let args = [
         "rev-parse",
-        "--path-format=absolute",
         "--show-toplevel",
         "--absolute-git-dir",
         "--git-common-dir",
@@ -93,7 +92,8 @@ pub(super) async fn checkout(path: &Path) -> Result<Repository, WorktreeError> {
     Ok(Repository {
         root: canonical(Path::new(root))?,
         admin: canonical(Path::new(admin))?,
-        common: canonical(Path::new(common))?,
+        // Relative to where git runs. `--path-format` needs git 2.31.
+        common: canonical(&path.join(common))?,
     })
 }
 
@@ -159,7 +159,7 @@ pub(crate) async fn for_restore(
 /// The canonical Git directory every worktree of the repository at `path`
 /// shares, a bare one's too.
 pub(crate) async fn git_dir_of(path: &Path) -> Result<PathBuf, WorktreeError> {
-    // Relative to where it runs. `--path-format` needs git 2.31.
+    // As in `checkout`.
     let args = ["rev-parse", "--git-common-dir"];
     canonical(&path.join(succeeded(path, "rev-parse", args).await?))
 }

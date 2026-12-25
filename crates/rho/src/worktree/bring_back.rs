@@ -165,10 +165,17 @@ impl ToBringBack<'_> {
         // From the folder, where a later daemon sees it at work. Where rho
         // can't see that, on Windows, git and what its hook started end with
         // this daemon.
-        match cfg!(windows) {
-            true => supervised(self.folder, "worktree add", args).await?,
-            false => succeeded(self.folder, "worktree add", args).await?,
+        let added = match cfg!(windows) {
+            true => supervised(self.folder, "worktree add", args).await,
+            false => succeeded(self.folder, "worktree add", args).await,
         };
+        added.map_err(|error| match error {
+            // Git names the option it doesn't know.
+            WorktreeError::Git { detail, .. } if detail.contains("`reason'") => {
+                self.failed("adding back a folder of worktrees needs git 2.33 or later")
+            }
+            error => error,
+        })?;
         let unlock = ["worktree".as_ref(), "unlock".as_ref(), at.as_os_str()];
         self.git("worktree unlock", unlock).await
     }

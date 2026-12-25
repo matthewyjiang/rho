@@ -293,7 +293,8 @@ branch. A worktree no session owns doesn't come back.
 A folder there that holds worktrees of several repositories is
 [one thing](/daemon#sessions-in-worktrees): it goes only when all of this is
 true of every worktree in it, and it holds no files outside them. `status`
-lists each of its worktrees on a line below it.
+lists each of its worktrees on a line below it. Bringing such a folder back
+needs git 2.33 or later.
 
 On Windows, Rho can't see which processes work in a worktree, so it keeps
 those no session owns. To keep any worktree,
